@@ -1,6 +1,8 @@
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher as _, Hasher as _};
 use std::io::{self, Write as _};
 use std::net::{Shutdown, TcpStream};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -15,6 +17,15 @@ use super::{
     SLIDES_CSP, SSE_KEEPALIVE, SseChannel, SseClient, State, WS_IDLE, WS_PING, json_error, lock,
     shell,
 };
+
+/// The count separates the servers of one process. The random number separates
+/// two processes.
+pub(super) fn new_server_id() -> String {
+    static STARTED: AtomicU64 = AtomicU64::new(0);
+    let count = STARTED.fetch_add(1, Ordering::Relaxed);
+    let random = RandomState::new().build_hasher().finish();
+    format!("{random:x}-{count:x}")
+}
 
 fn last_query_value(query: &str, name: &str) -> Option<String> {
     let decode = |text: &str| {

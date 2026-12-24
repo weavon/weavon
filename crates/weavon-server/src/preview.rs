@@ -68,8 +68,6 @@
 //! preview shell can inspect `[data-source-line]` elements and drive scroll
 //! synchronization. Only slides get scripts (for reveal.js), in an opaque origin.
 
-use std::collections::hash_map::RandomState;
-use std::hash::{BuildHasher as _, Hasher as _};
 use std::io::{self, Write as _};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -275,15 +273,6 @@ impl std::fmt::Debug for PreviewHandle {
     }
 }
 
-/// The count separates the servers of one process. The random number separates
-/// two processes.
-fn new_server_id() -> String {
-    static STARTED: AtomicU64 = AtomicU64::new(0);
-    let count = STARTED.fetch_add(1, Ordering::Relaxed);
-    let random = RandomState::new().build_hasher().finish();
-    format!("{random:x}-{count:x}")
-}
-
 /// Starts a preview server and renders the input one time.
 ///
 /// # Errors
@@ -296,7 +285,7 @@ pub fn start_preview(config: PreviewConfig) -> io::Result<PreviewHandle> {
         config,
         page: Mutex::default(),
         show_order: Mutex::default(),
-        server_id: new_server_id(),
+        server_id: connection::new_server_id(),
         clients: Mutex::new(Vec::new()),
         sse_clients: Mutex::new(Vec::new()),
         cursor: Mutex::new(CursorState::default()),
