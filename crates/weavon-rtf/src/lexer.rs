@@ -134,6 +134,8 @@ pub(crate) fn tokenize<'a>(
             continue;
         }
         let range = || SourceSpan::from_range(start..pos).unwrap_or_default();
+        // An unknown word writes nothing, so one token stands for a run of them. It
+        // has the range of the last one, because the end of a table span can be there.
         if let (Token::Word(Word::Other, _), Some(Token::Word(Word::Other, _))) =
             (token, tokens.last())
         {

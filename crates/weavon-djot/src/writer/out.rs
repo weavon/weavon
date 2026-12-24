@@ -133,14 +133,14 @@ impl Out {
     fn chomped(&self, scope: &Scope) -> Chomped {
         let wrote = self.sink.wrote_since(scope.mark);
         let first = if wrote { 0 } else { scope.first };
-        let mut closes = 0;
+        let mut closes = 0usize;
         for (kept, item) in self.held.iter().enumerate().skip(first).rev() {
             match item {
                 Held::Close => closes += 1,
                 Held::Nest(_) | Held::Quote => {
                     return Chomped {
                         kept,
-                        closes: closes - 1,
+                        closes: closes.saturating_sub(1),
                         stop: ChompStop::Container,
                     };
                 }
