@@ -55,8 +55,7 @@ impl CompactLexer<'_> {
         let xml = kind == TagKind::Xml;
         let xml_end = if xml { FLAG_XML_Q } else { 0 };
         let bare_values = matches!(kind, TagKind::Xml | TagKind::Decl | TagKind::Script);
-        // The last attribute has no value yet and takes the next one.
-        let mut open_name = false;
+        let mut last_needs_value = false;
         let mut after_name = false;
         loop {
             self.skip_white();
@@ -87,7 +86,7 @@ impl CompactLexer<'_> {
                     continue;
                 }
                 b'=' if after_name => self.byte += 1,
-                b'"' | b'\'' if bare_values => open_name &= !after_name,
+                b'"' | b'\'' if bare_values => last_needs_value &= !after_name,
                 _ => {
                     let start = self.byte;
                     self.byte += 1;
@@ -99,7 +98,7 @@ impl CompactLexer<'_> {
                         key: encode_span(start, len, false, &mut self.wide_spans),
                         value: TextSpan::EMPTY,
                     });
-                    open_name = true;
+                    last_needs_value = true;
                     after_name = self.head_byte() != b'=';
                     if after_name {
                         continue;
@@ -129,13 +128,13 @@ impl CompactLexer<'_> {
                 self.byte += 1;
             }
             match self.attrs.last_mut() {
-                Some(last) if open_name => last.value = value,
+                Some(last) if last_needs_value => last.value = value,
                 _ => self.attrs.push(CompactAttr {
                     key: TextSpan::EMPTY,
                     value,
                 }),
             }
-            open_name = false;
+            last_needs_value = false;
         }
     }
 
@@ -149,7 +148,6 @@ impl CompactLexer<'_> {
         }
     }
 
-    /// Reads the rest of a value that starts at `start` from its first `&`.
     #[inline(never)]
     fn decoded_value(&mut self, start: usize, quote: Option<u8>, xml_end: u8) -> TextSpan {
         let mut value = TextBuf::Slice(start, self.byte);

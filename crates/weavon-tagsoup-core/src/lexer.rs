@@ -14,7 +14,6 @@ struct CompactLexer<'a> {
     wide_spans: Vec<(usize, usize)>,
     text: TextBuf,
     text_start: usize,
-    /// The last lookup of each group of entity names.
     entities: [(&'a str, Option<&'static str>); 32],
     /// Conservative hint: `true` when every emitted tag and attribute name is
     /// already in Pandoc's canonical form (ASCII lowercase without namespace
@@ -22,11 +21,9 @@ struct CompactLexer<'a> {
     all_canonical: bool,
 }
 
-/// Splits `input` into a `Copy`, zero-drop [`CompactTokens`] stream along with
-/// a conservative `all_canonical` hint.
+/// Splits `input` into a token stream. The flag is true only when each tag name
+/// and attribute name is canonical.
 pub fn tokenize_compact(input: &str) -> (CompactTokens, bool) {
-    // Conservative capacity estimates avoid a full pre-pass over `input` and
-    // prevent adversarial over-reservation on inputs like `<=======...`.
     let token_cap = (input.len() / 8).clamp(16, 1 << 20);
     let attr_cap = (input.len() / 24).clamp(8, 1 << 19);
     let mut lexer = CompactLexer {
@@ -74,7 +71,6 @@ impl<'a> CompactLexer<'a> {
         self.input.as_bytes().get(self.byte).copied().unwrap_or(0)
     }
 
-    /// Returns true when the character at `byte` starts a tag name.
     #[inline]
     fn alpha_at(&self, byte: usize) -> bool {
         match self.input.as_bytes().get(byte) {
@@ -215,7 +211,6 @@ impl<'a> CompactLexer<'a> {
         ));
     }
 
-    /// The data state: text, character references and the start of markup.
     fn data(&mut self) {
         while let Some(&head) = self.input.as_bytes().get(self.byte) {
             let mark = self.byte;
@@ -261,10 +256,10 @@ impl<'a> CompactLexer<'a> {
         tag_follows
     }
 
-    /// Reads the markup or the text from the `<` at `mark`.
     #[inline]
     fn markup(&mut self, mark: usize) {
-        let Some((name_start, kind)) = self.plain_name(mark).or_else(|| self.odd_name(mark)) else {
+        let Some((name_start, kind)) = self.plain_name(mark).or_else(|| self.odd_markup(mark))
+        else {
             return;
         };
         let name_len = self.byte - name_start;
@@ -333,7 +328,7 @@ impl<'a> CompactLexer<'a> {
     /// Reads all other markup from the `<` at `mark`. Returns the start and
     /// the kind of a tag after it moves to the end of the tag name.
     #[inline(never)]
-    fn odd_name(&mut self, mark: usize) -> Option<(usize, TagKind)> {
+    fn odd_markup(&mut self, mark: usize) -> Option<(usize, TagKind)> {
         let bytes = self.input.as_bytes();
         let start = mark + 1;
         self.byte = start;
@@ -521,7 +516,6 @@ impl<'a> CompactLexer<'a> {
         self.push_token(CompactKind::Comment, content, AttrRange::default(), mark);
     }
 
-    /// The content of a `script` element: text up to `</script`.
     #[inline(never)]
     fn script_body(&mut self) {
         let bytes = self.input.as_bytes();
@@ -545,8 +539,6 @@ impl<'a> CompactLexer<'a> {
         }
     }
 
-    /// Reads the character reference after the `&` at `amp_start` and returns
-    /// its decoded form.
     #[inline(never)]
     fn char_ref(&mut self, amp_start: usize) -> CharRef {
         if self.head_byte() == b'#' {

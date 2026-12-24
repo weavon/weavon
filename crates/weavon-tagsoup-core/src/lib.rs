@@ -187,8 +187,6 @@ fn find_two_bytes(bytes: &[u8], from: usize, n1: u8, n2: u8) -> usize {
     bytes.len()
 }
 
-/// 256-byte ASCII classification table. Non-ASCII bytes (`>= 0x80`) have all
-/// stop flags clear so byte loops always stop on UTF-8 character boundaries.
 const BYTE_FLAGS: [u8; 256] = {
     let mut table = [FLAG_ODD_KEY; 256];
     // Whitespace: ' ', '\t', '\n', '\x0c', '\r'.

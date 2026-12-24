@@ -167,7 +167,6 @@ fn advance_line_column(bytes: &[u8], start: usize, end: usize, line: &mut u32, c
     const HIGH: u64 = u64::from_ne_bytes([0x80; 8]);
     let mut rest = bytes.get(start..end).unwrap_or(&[]);
     while let Some((&b, tail)) = rest.split_first() {
-        // Eight printable ASCII bytes move the column by eight.
         if let Some((word, tail)) = rest.split_first_chunk::<8>() {
             let word = u64::from_ne_bytes(*word);
             // The subtraction sets bit 7 for a byte below 0x20.
