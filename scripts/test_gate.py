@@ -1960,6 +1960,40 @@ class CargoPlantedFaultTests(GateTestCase):
         self.assertIn("cargo fmt", reason)
         self.assertPasses(self._run("rust-fmt", "pub fn f() -> u8 {\n    1\n}\n"))
 
+    def test_on_windows_rust_fmt_checks_each_crate_of_the_workspace(self) -> None:
+        crates = ("first", "second", "third")
+        with tempfile.TemporaryDirectory(prefix="weavon-rust-fmt-") as tmp:
+            root = Path(tmp)
+            for name in crates:
+                _cargo_crate(root / name, name, "pub fn f() -> u8 {\n    1\n}\n")
+                manifest = root / name / "Cargo.toml"
+                manifest.write_text(manifest.read_text(encoding="utf-8").replace("[workspace]\n", ""), encoding="utf-8")
+            (root / "Cargo.toml").write_text(f"[workspace]\nresolver = \"2\"\nmembers = {json.dumps(crates)}\n", encoding="utf-8")
+            context = gate.GateContext(root=root, profile="platform")
+            for limit in (1, gate.WINDOWS_RUSTFMT_PATHS):
+                with mock.patch.object(gate, "host_os", return_value="windows"), \
+                        mock.patch.object(gate, "WINDOWS_RUSTFMT_PATHS", limit):
+                    self.assertPasses(gate.check_rust_fmt(context))
+                    for name in crates:
+                        source = root / name / "src/lib.rs"
+                        formatted = source.read_text(encoding="utf-8")
+                        source.write_text("pub fn f( )->u8{1}\n", encoding="utf-8")
+                        with self.subTest(limit=limit, crate=name):
+                            self.assertIn(f"-p {name}", self.assertFails(gate.check_rust_fmt(context)))
+                        source.write_text(formatted, encoding="utf-8")
+
+    def test_rust_fmt_commands_stay_below_the_limit(self) -> None:
+        lengths = {"a": 10, "b": 10, "c": 60, "d": 5}
+        packages = [{"name": name, "targets": [{"src_path": "x" * length}]} for name, length in lengths.items()]
+        self.assertEqual(
+            gate.rust_fmt_commands({"packages": packages}, 26),
+            [
+                ["cargo", "fmt", "-p", "a", "-p", "b", "--", "--check"],
+                ["cargo", "fmt", "-p", "c", "--", "--check"],
+                ["cargo", "fmt", "-p", "d", "--", "--check"],
+            ],
+        )
+
     @planted_fault("rust-clippy")
     def test_planted_fault_clippy_lint_fails(self) -> None:
         reason = self.assertFails(self._run("rust-clippy", "pub fn f(x: u8) -> bool {\n    x == x\n}\n"))

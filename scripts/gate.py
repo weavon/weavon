@@ -347,6 +347,39 @@ def cmd_check(
     return _run
 
 
+# Windows accepts at most 32,767 characters in a command line. The rest of the
+# limit is for the path of rustfmt and its options.
+WINDOWS_RUSTFMT_PATHS = 24_000
+
+
+def rust_fmt_commands(metadata: dict, limit: int) -> list[list[str]]:
+    """The `cargo fmt` calls that check each package of `cargo metadata`.
+
+    `cargo fmt` gives rustfmt the path of each target in one command line.
+    """
+    batches: list[list[str]] = []
+    length = limit
+    for package in metadata["packages"]:
+        paths = sum(len(target["src_path"]) + 3 for target in package["targets"])
+        if length + paths > limit:
+            batches.append([])
+            length = 0
+        batches[-1].append(package["name"])
+        length += paths
+    return [["cargo", "fmt", *(arg for name in names for arg in ("-p", name)), "--", "--check"] for names in batches]
+
+
+def check_rust_fmt(ctx: GateContext) -> Result:
+    if host_os() != "windows":
+        return cmd_check(["cargo", "fmt", "--all", "--", "--check"])(ctx)
+    argv = ["cargo", "metadata", "--no-deps", "--format-version", "1"]
+    proc = subprocess.run(argv, cwd=ctx.root, capture_output=True, encoding="utf-8")
+    if proc.returncode != 0:
+        return failed(f"{' '.join(argv)} failed: {proc.stderr.strip()}")
+    results = [cmd_check(command)(ctx) for command in rust_fmt_commands(json.loads(proc.stdout), WINDOWS_RUSTFMT_PATHS)]
+    return next((result for result in results if result.status is not Status.PASS), PASSED)
+
+
 def check_roundtrip(ctx: GateContext) -> Result:
     weavon = os.environ.get("WEAVON_BIN") or str(repo_paths.cargo_binary("weavon", "release", root=ctx.root))
     argv = [PYTHON, "-B", "tools/roundtrip/run.py", "--weavon", weavon, "--out", "target/roundtrip/result.json", "--baseline", "benchmarks/roundtrip/baseline.json"]
@@ -2488,7 +2521,7 @@ def check_trust_check_cost(ctx: GateContext) -> Result:
 # Single canonical check registry. Adding a check is one entry here.
 CHECKS: list[Check] = [
     Check("workflow-gate-audit", check_workflow_gate_audit, ("local", "quick", "ci", "platform", "pages", "release", "publish", "measure"), "All workflows invoke the unified gate"),
-    Check("rust-fmt", cmd_check(["cargo", "fmt", "--all", "--", "--check"]), ("local", "quick", "ci", "platform", "measure", "precheck"), "Rust formatting"),
+    Check("rust-fmt", check_rust_fmt, ("local", "quick", "ci", "platform", "measure", "precheck"), "Rust formatting"),
     Check("binding-locks", check_binding_locks, ("precheck",), "Each Cargo.lock under bindings/ is current (cargo metadata --locked --offline)"),
     Check("no-oracle-call", check_no_oracle_call, ("local", "quick", "ci", "platform", "release", "publish", "measure"), "No Pandoc oracle calls in library crates"),
     Check("msrv-metadata", check_msrv_metadata, ("local", "quick", "ci", "platform", "msrv", "release", "publish", "measure"), "Single-source MSRV metadata consistency"),
