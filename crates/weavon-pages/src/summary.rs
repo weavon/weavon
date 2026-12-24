@@ -1,8 +1,8 @@
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
 
 use crate::geometry::Rect;
 use crate::page::{Page, PageItem, WritingDirection};
+use crate::sort::sort_by;
 
 /// How much of the document an analysis knew when it read a page.
 #[non_exhaustive]
@@ -72,7 +72,8 @@ pub struct RepeatedBand {
 #[derive(Clone, Debug)]
 struct SpaceSaving<K> {
     cap: usize,
-    entries: BTreeMap<K, Tally>,
+    /// In the order of the keys.
+    entries: Vec<(K, Tally)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -85,7 +86,7 @@ impl<K: Ord + Clone> SpaceSaving<K> {
     fn new(cap: usize) -> Self {
         Self {
             cap,
-            entries: BTreeMap::new(),
+            entries: Vec::new(),
         }
     }
 
@@ -93,19 +94,20 @@ impl<K: Ord + Clone> SpaceSaving<K> {
         if weight == 0 || self.cap == 0 {
             return;
         }
-        if let Some(tally) = self.entries.get_mut(&key) {
-            tally.count = tally.count.saturating_add(weight);
-            return;
-        }
+        let mut place = match self.entries.binary_search_by(|(known, _)| known.cmp(&key)) {
+            Ok(place) => {
+                let count = &mut self.entries[place].1.count;
+                *count = count.saturating_add(weight);
+                return;
+            }
+            Err(place) => place,
+        };
         let mut floor = 0;
         if self.entries.len() >= self.cap {
-            let smallest = self
-                .entries
-                .iter()
-                .min_by_key(|(_, tally)| tally.count)
-                .map(|(key, tally)| (key.clone(), tally.count));
-            if let Some((victim, count)) = smallest {
-                self.entries.remove(&victim);
+            let counts = self.entries.iter().map(|(_, tally)| tally.count);
+            if let Some((victim, count)) = counts.enumerate().min_by_key(|&(_, count)| count) {
+                self.entries.remove(victim);
+                place -= usize::from(victim < place);
                 floor = count;
             }
         }
@@ -113,7 +115,7 @@ impl<K: Ord + Clone> SpaceSaving<K> {
             count: floor.saturating_add(weight),
             inherited: floor,
         };
-        self.entries.insert(key, tally);
+        self.entries.insert(place, (key, tally));
     }
 
     fn lower_bounds(&self) -> impl Iterator<Item = (&K, u64)> {
@@ -624,7 +626,7 @@ fn count_band(runs: Vec<BandRun<'_>>, max_bytes: usize, counts: [&mut SpaceSavin
             .map(|line| line_text(line, max_bytes, keep_digits))
             .filter(|text| !text.is_empty())
             .collect();
-        texts.sort();
+        sort_by(&mut texts, String::cmp);
         texts.dedup();
         for text in texts {
             count.add(text, 1);
@@ -654,7 +656,7 @@ fn band_lines(mut runs: Vec<BandRun<'_>>) -> Vec<Vec<BandRun<'_>>> {
 }
 
 fn sort_runs(runs: &mut [BandRun<'_>], row: fn(Rect) -> f32) {
-    runs.sort_by(|a, b| {
+    sort_by(runs, |a, b| {
         row(a.bbox)
             .total_cmp(&row(b.bbox))
             .then(a.bbox.x0().total_cmp(&b.bbox.x0()))

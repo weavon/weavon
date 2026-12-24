@@ -6,6 +6,7 @@ use std::ops::Range;
 use super::boxes::PageBox;
 use super::{BoxDiff, BoxEdit, Prepared};
 use crate::geometry::Rect;
+use crate::sort::sort_by;
 
 const MAX_PAGE_CELLS: usize = 1_000_000;
 const PAGE_PERCENT: u32 = 30;
@@ -285,7 +286,7 @@ impl Matcher<'_> {
             }
             let order = |boxes: &[PageBox], list: &mut Vec<usize>| {
                 let place = |at: &usize| boxes.get(*at).map(|b| (b.bbox.y0(), b.bbox.x0()));
-                list.sort_by(|a, b| {
+                sort_by(list, |a, b| {
                     let (a, b) = (place(a).unwrap_or_default(), place(b).unwrap_or_default());
                     a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
                 });
@@ -294,7 +295,9 @@ impl Matcher<'_> {
             order(self.new, &mut new);
             pairs.extend(old.into_iter().zip(new).map(|(a, b)| (0.0, a, b)));
         }
-        pairs.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+        sort_by(&mut pairs, |a, b| {
+            a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2)))
+        });
         for (_, a, b) in pairs {
             self.link(a, b);
         }
@@ -321,7 +324,7 @@ impl Matcher<'_> {
                 }
             }
         }
-        pairs.sort_by(|a, b| {
+        sort_by(&mut pairs, |a, b| {
             let order = b.0.cmp(&a.0).then(a.1.total_cmp(&b.1));
             order.then((a.2, a.3).cmp(&(b.2, b.3)))
         });
@@ -382,7 +385,7 @@ pub(super) fn pair_boxes(
         let side = diff.new.as_ref().or(diff.old.as_ref());
         side.map_or([0.0; 4], |side| side.bbox.edges())
     };
-    out.sort_by(|a, b| {
+    sort_by(&mut out, |a, b| {
         let (x, y) = (place(a), place(b));
         let order = x[1].total_cmp(&y[1]).then(x[0].total_cmp(&y[0]));
         order.then(a.kind.cmp(&b.kind))
