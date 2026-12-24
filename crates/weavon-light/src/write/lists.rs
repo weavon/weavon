@@ -1,11 +1,11 @@
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Block, Inline};
-use weavon_layout as layout;
-use weavon_layout::{Doc, literal};
+use weavon_layout::sink::TapeEvent;
+use weavon_layout::{Sink, Tape, doc_to_tape, strip_suffix, tape_to_doc};
 
-use super::State;
 use super::blocks::{ends_plain, muse_blank_before, textile_native_code};
+use super::{Gap, State};
 use crate::Format;
 
 impl<'a, 'd> State<'a, 'd> {
@@ -13,11 +13,10 @@ impl<'a, 'd> State<'a, 'd> {
         &mut self,
         items: &'d [Vec<Block>],
         ordered: Option<weavon_ast::ListAttributes>,
-    ) -> Result<Doc> {
+        out: &mut Sink,
+    ) -> Result<()> {
         use Format::*;
-        let mut out = Doc::default();
-        let kind = if ordered.is_some() { "#" } else { "*" };
-        self.list.push(kind);
+        self.list.push(if ordered.is_some() { "#" } else { "*" });
         let loose = match self.format {
             Haddock => !items.iter().all(|item| starts_plain(item)),
             Vimdoc => items
@@ -25,173 +24,225 @@ impl<'a, 'd> State<'a, 'd> {
                 .any(|item| matches!(item.first(), Some(Block::Para(_)))),
             _ => false,
         };
+        let start = out.mark();
+        let last = items.len().saturating_sub(1);
         for (index, blocks) in items.iter().enumerate() {
-            let prefix = match self.format {
-                Textile => match ordered {
-                    Some(attr) if index == 0 && attr.start > 1 => {
-                        weavon_data::wrap_i64(&self.list.concat(), attr.start, " ")
-                    }
-                    _ => weavon_data::concat2(&(self.list.concat()), " "),
-                },
-                Muse | Haddock | Vimdoc => {
-                    let pad = if self.format == Muse && self.list.len() == 1 {
-                        " "
-                    } else {
-                        ""
-                    };
-                    if let Some(attr) = ordered {
-                        let n = attr.start.saturating_add(index as i64);
-                        let marker = list_marker(attr, n, self.format);
-                        if self.format == Haddock {
-                            format!("{marker:4}")
-                        } else {
-                            weavon_data::concat3(pad, &marker, " ")
-                        }
-                    } else if self.format == Haddock {
-                        "-   ".into()
-                    } else {
-                        weavon_data::concat2(pad, "- ")
-                    }
-                }
-                T2t => {
-                    let indent = 2 * (self.list.len() - 1);
-                    self.charge_generated(indent + 2)?;
-                    let marker = if ordered.is_some() { "+ " } else { "- " };
-                    format!("{:indent$}{marker}", "")
-                }
-                Opml => "- ".into(),
-            };
-            if self.format == Haddock {
-                let body = self.blocks(blocks)?;
-                self.charge_generated(prefix.len())?;
-                let mut item = layout::hang(prefix.len(), literal(prefix.as_str()), body);
-                if !haddock_ends_plain(blocks) {
-                    item += layout::blankline();
-                }
-                out = if loose {
-                    out.above_blank(item)
-                } else {
-                    out.above(item)
-                };
-                continue;
-            }
-            let mut item = Doc::default();
-            let mut started = false;
-            let mut blank_before = false;
-            for (i, block) in blocks.iter().enumerate() {
-                let body = self.block(block)?;
-                if self.format == Vimdoc
-                    && body.is_empty()
-                    && !writes_blank_line_when_empty(block)
-                    && (started
-                        || blocks[i + 1..]
-                            .first()
-                            .is_some_and(|next| !matches!(next, Block::Table(_))))
+            let prefix = self.list_prefix(ordered, index)?;
+            let gap = Gap::after(start, loose, out);
+            if self.format == T2t
+                && index == last
+                && self.list.len() > 1
+                && !t2t_ends_without_space(blocks)
+            {
+                // A txt2tags list in an item ends without the space of an empty item.
+                gap.write(out);
+                out.begin();
+                self.item(blocks, &prefix, Gap::None, out)?;
+                let item = out.end();
+                let mut final_space = false;
+                item.for_each_event(|event| {
+                    final_space = matches!(event, TapeEvent::Text(text, _) if text.ends_with(' '));
+                });
+                if final_space
+                    && let Some(item) = doc_to_tape(&strip_suffix(tape_to_doc(&item), " ").0)
                 {
-                    continue;
+                    out.append(&item);
+                } else {
+                    out.append(&item);
                 }
-                let first = if self.format == Vimdoc {
-                    !started
-                } else {
-                    i == 0
-                };
-                started = true;
-                let nested = matches!(block, Block::BulletList(_) | Block::OrderedList(..));
-                if first {
-                    item = if nested && self.format == T2t {
-                        literal(prefix.as_str()) + body
-                    } else if nested && matches!(self.format, Muse | Vimdoc) {
-                        // A Muse or Vimdoc list that opens an item starts on the
-                        // marker line.
-                        self.charge_generated(prefix.len())?;
-                        layout::hang(prefix.len(), literal(prefix.as_str()), body)
-                    } else if nested {
-                        literal(prefix.trim_end()).above(body)
-                    } else if self.format == Textile {
-                        literal(prefix.as_str()) + body
-                    } else if self.format == T2t && matches!(block, Block::HorizontalRule) {
-                        // A txt2tags rule needs a line of its own.
-                        literal(prefix.as_str()).above(body)
-                    } else if self.format == T2t {
-                        let rendered = self.render_unwrapped(&body)?;
-                        let trimmed = rendered.trim_end_matches([' ', '\n']);
-                        literal(prefix.as_str()) + literal(trimmed)
-                    } else {
-                        self.charge_generated(prefix.len())?;
-                        let body = if self.format == Muse && muse_blank_before(block) {
-                            layout::blankline() + body
-                        } else {
-                            body
-                        };
-                        layout::hang(prefix.len(), literal(prefix.as_str()), body)
-                    };
-                } else {
-                    let indent = if matches!(self.format, Textile | T2t) {
-                        0
-                    } else {
-                        prefix.len()
-                    };
-                    self.charge_generated(indent)?;
-                    let body = layout::nest(indent, body);
-                    // As between top level blocks, a Muse block follows a
-                    // plain block without an empty line. So does a Vimdoc
-                    // block other than a table, since a Vimdoc header brings
-                    // its own.
-                    let after_plain = match self.format {
-                        Muse => !muse_blank_before(block) && ends_plain(blocks.at(i - 1)),
-                        Vimdoc => !matches!(block, Block::Table(_)) && !blank_before,
-                        _ => false,
-                    };
-                    let t2t_rule = self.format == T2t && matches!(block, Block::HorizontalRule);
-                    item = if self.format == Vimdoc
-                        && blank_before
-                        && body.is_empty()
-                        && matches!(block, Block::Table(_))
-                    {
-                        // Pandoc writes the blank line before a table without
-                        // rows.
-                        item + layout::blankline() + layout::vfill("")
-                    } else if self.format == T2t && !t2t_rule
-                        || after_plain
-                        || nested
-                            && !(matches!(self.format, Muse | Vimdoc)
-                                && matches!(blocks.first(), Some(Block::Para(_))))
-                    {
-                        item.above(body)
-                    } else {
-                        item.above_blank(body)
-                    };
+                out.recycle(item);
+            } else if self.format == Haddock {
+                gap.write(out);
+                self.charge_generated(prefix.len())?;
+                out.text(&prefix);
+                out.open_nest(prefix.len());
+                self.blocks(blocks, out)?;
+                out.close();
+                if !haddock_ends_plain(blocks) {
+                    out.blankline();
                 }
-                blank_before = vimdoc_blank_after(block, blank_before);
-            }
-            if blocks.is_empty() {
-                // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps the space after the marker of an empty
-                // Textile or txt2tags item.
-                item = if matches!(self.format, Textile | T2t) {
-                    literal(prefix.as_str())
-                } else {
-                    literal(prefix.trim_end())
-                };
-            }
-            out = if loose {
-                out.above_blank(item)
             } else {
-                out.above(item)
-            };
+                self.item(blocks, &prefix, gap, out)?;
+            }
         }
         self.list.pop();
-        if self.format == T2t && !self.list.is_empty() {
-            // A txt2tags list in an item ends without the space of an empty item.
-            out = layout::strip_suffix(out, " ").0;
+        Ok(())
+    }
+
+    /// Returns the marker of a list item with the spaces around the marker.
+    fn list_prefix(
+        &mut self,
+        ordered: Option<weavon_ast::ListAttributes>,
+        index: usize,
+    ) -> Result<String> {
+        use Format::*;
+        Ok(match self.format {
+            Textile => match ordered {
+                Some(attr) if index == 0 && attr.start > 1 => {
+                    weavon_data::wrap_i64(&self.list.concat(), attr.start, " ")
+                }
+                _ => weavon_data::concat2(&(self.list.concat()), " "),
+            },
+            Muse | Haddock | Vimdoc => {
+                let pad = if self.format == Muse && self.list.len() == 1 {
+                    " "
+                } else {
+                    ""
+                };
+                if let Some(attr) = ordered {
+                    let n = attr.start.saturating_add(index as i64);
+                    let marker = list_marker(attr, n, self.format);
+                    if self.format == Haddock {
+                        format!("{marker:4}")
+                    } else {
+                        weavon_data::concat3(pad, &marker, " ")
+                    }
+                } else if self.format == Haddock {
+                    "-   ".into()
+                } else {
+                    weavon_data::concat2(pad, "- ")
+                }
+            }
+            T2t => {
+                let indent = 2 * (self.list.len() - 1);
+                self.charge_generated(indent + 2)?;
+                let marker = if ordered.is_some() { "+ " } else { "- " };
+                format!("{:indent$}{marker}", "")
+            }
+            Opml => "- ".into(),
+        })
+    }
+
+    /// Writes one item of a list that is not a Haddock list.
+    fn item(&mut self, blocks: &'d [Block], prefix: &str, gap: Gap, out: &mut Sink) -> Result<()> {
+        use Format::*;
+        if blocks.is_empty() {
+            gap.write(out);
+            // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> keeps the space after the marker of an empty
+            // Textile or txt2tags item.
+            out.text(if matches!(self.format, Textile | T2t) {
+                prefix
+            } else {
+                prefix.trim_end()
+            });
+            return Ok(());
         }
-        Ok(out)
+        let mut started = false;
+        let mut blank_before = false;
+        for (i, block) in blocks.iter().enumerate() {
+            let part = if self.writes(block) {
+                None
+            } else {
+                out.begin();
+                self.block(block, out)?;
+                Some(out.end())
+            };
+            let empty = part.as_ref().is_some_and(Tape::is_empty);
+            if self.format == Vimdoc
+                && empty
+                && !writes_blank_line_when_empty(block)
+                && (started
+                    || blocks[i + 1..]
+                        .first()
+                        .is_some_and(|next| !matches!(next, Block::Table(_))))
+            {
+                continue;
+            }
+            let first = !std::mem::replace(&mut started, true);
+            let nested = matches!(block, Block::BulletList(_) | Block::OrderedList(..));
+            let rule = matches!(block, Block::HorizontalRule);
+            let mut indent = None;
+            if first {
+                gap.write(out);
+                if self.format == T2t && !nested && !rule {
+                    out.text(prefix);
+                    let text = match part {
+                        Some(part) => self.render_tape(&part, self.budget)?,
+                        None => {
+                            self.rendered(self.budget, &mut |state, out| state.block(block, out))?
+                        }
+                    };
+                    out.text(text.trim_end_matches([' ', '\n']));
+                    continue;
+                }
+                if nested && matches!(self.format, Textile | Opml) {
+                    out.text(prefix.trim_end());
+                    if !empty {
+                        out.cr();
+                    }
+                } else {
+                    out.text(prefix);
+                    if self.format == T2t && rule {
+                        // A txt2tags rule needs a line of its own.
+                        out.cr();
+                    } else if !matches!(self.format, Textile | T2t) {
+                        self.charge_generated(prefix.len())?;
+                        indent = Some(prefix.len());
+                    }
+                }
+            } else {
+                let width = if matches!(self.format, Textile | T2t) {
+                    0
+                } else {
+                    prefix.len()
+                };
+                self.charge_generated(width)?;
+                indent = Some(width);
+                // As between top level blocks, a Muse block follows a
+                // plain block without an empty line. So does a Vimdoc
+                // block other than a table, since a Vimdoc header brings
+                // its own.
+                let after_plain = match self.format {
+                    Muse => !muse_blank_before(block) && ends_plain(blocks.at(i - 1)),
+                    Vimdoc => !matches!(block, Block::Table(_)) && !blank_before,
+                    _ => false,
+                };
+                if empty {
+                    if self.format == Vimdoc && blank_before && matches!(block, Block::Table(_)) {
+                        // Pandoc writes the blank line before a table without
+                        // rows.
+                        super::bare_table(out);
+                    }
+                } else if self.format == T2t && !rule
+                    || after_plain
+                    || nested
+                        && !(matches!(self.format, Muse | Vimdoc)
+                            && matches!(blocks.first(), Some(Block::Para(_))))
+                {
+                    out.cr();
+                } else {
+                    out.blankline();
+                }
+            }
+            let blank = first && self.format == Muse && !nested && muse_blank_before(block);
+            if !empty || blank {
+                if let Some(indent) = indent {
+                    out.open_nest(indent);
+                }
+                if blank {
+                    out.blankline();
+                }
+                match &part {
+                    Some(part) => out.append(part),
+                    None => self.block(block, out)?,
+                }
+                if indent.is_some() {
+                    out.close();
+                }
+            }
+            if let Some(part) = part {
+                out.recycle(part);
+            }
+            blank_before = vimdoc_blank_after(block, blank_before);
+        }
+        Ok(())
     }
 
     pub(super) fn definitions(
         &mut self,
         items: &'d [(Vec<Inline>, Vec<Vec<Block>>)],
-    ) -> Result<Doc> {
-        let mut out = Doc::default();
+        out: &mut Sink,
+    ) -> Result<()> {
         let mut definitions = items.iter().flat_map(|(_, definitions)| definitions);
         let loose = match self.format {
             Format::Haddock => !definitions.all(|blocks| starts_plain(blocks)),
@@ -200,134 +251,163 @@ impl<'a, 'd> State<'a, 'd> {
             }
             _ => false,
         };
-        let t2t_indent = 2 * self.list.len();
-        let t2t_lead = t2t_indent + 2;
-        for (term, definitions) in items {
-            let term = match (self.format, term.as_slice()) {
-                (Format::Vimdoc, [Inline::Code(b)]) if !b.0.id.is_empty() => {
-                    let (attr, code) = &**b;
-                    self.charge_generated(self.columns)?;
-                    literal(self.vim_tag(code, &attr.id, true))
-                }
-                (Format::Vimdoc, [Inline::Span(b)]) if !b.0.id.is_empty() => {
-                    let (attr, xs) = &**b;
-                    let doc = self.inlines(xs)?;
-                    let label = self.render_unwrapped(&doc)?;
-                    self.charge_generated(self.columns)?;
-                    literal(self.vim_tag(&label, &attr.id, true))
-                }
-                _ => {
-                    let prev =
-                        std::mem::replace(&mut self.muse_single_line, self.format == Format::Muse);
-                    let doc = self.inlines(term)?;
-                    self.muse_single_line = prev;
-                    if matches!(self.format, Format::Muse | Format::Vimdoc) {
-                        layout::nowrap(doc)
-                    } else {
-                        doc
-                    }
-                }
-            };
-            let mut row = match self.format {
-                Format::Textile => literal("<dt>") + term + literal("</dt>"),
-                Format::T2t => {
-                    self.charge_generated(t2t_indent)?;
-                    literal(" ".repeat(t2t_indent) + ": **") + term + literal("**")
-                }
-                Format::Haddock => literal("[") + term + literal("]"),
-                Format::Muse => literal(" ") + term + literal(" :: "),
-                _ => term,
-            };
-            let muse_indent = row.offset();
-            for (index, blocks) in definitions.iter().enumerate() {
-                if self.format == Format::Muse {
-                    self.list.push("");
-                }
-                let prior_definition = self.textile_definition;
-                self.textile_definition |= self.format == Format::Textile;
-                let body = if self.format == Format::T2t {
-                    let mut body = Doc::default();
-                    for (i, block) in blocks.iter().enumerate() {
-                        let rendered = self.block(block)?;
-                        body = if i == 0 {
-                            if matches!(block, Block::OrderedList(..) | Block::BulletList(_)) {
-                                self.charge_generated(t2t_lead)?;
-                                let lead = literal(" ".repeat(t2t_lead));
-                                body.above(layout::nest(2, lead + rendered))
-                            } else {
-                                let text = self.render_unwrapped(&rendered)?;
-                                let trimmed = text.trim_end_matches([' ', '\n']);
-                                self.charge_generated(t2t_lead)?;
-                                let lead = literal(" ".repeat(t2t_lead));
-                                body.above(lead + literal(trimmed))
-                            }
-                        } else if matches!(block, Block::BlockQuote(_)) {
-                            body.above_blank(rendered)
-                        } else if matches!(block, Block::OrderedList(..) | Block::BulletList(_)) {
-                            body.above(layout::nest(2, rendered))
-                        } else {
-                            body.above(rendered)
-                        };
-                    }
-                    body
-                } else {
-                    self.blocks(blocks)?
-                };
-                self.textile_definition = prior_definition;
-                if self.format == Format::Muse {
-                    self.list.pop();
-                }
-                let indent = match self.format {
-                    Format::Muse => muse_indent,
-                    Format::Haddock | Format::Vimdoc => 4,
-                    _ => 0,
-                };
-                self.charge_generated(indent)?;
-                row = match self.format {
-                    Format::Textile => {
-                        let body = if matches!(
-                            blocks.last(),
-                            Some(Block::BlockQuote(_) | Block::CodeBlock(..))
-                        ) {
-                            body + layout::blankline()
-                        } else if matches!(
-                            blocks.last(),
-                            Some(Block::OrderedList(..) | Block::BulletList(_))
-                        ) {
-                            body + layout::cr()
-                        } else {
-                            body
-                        };
-                        row.above(literal("<dd>") + body + literal("</dd>"))
-                    }
-                    Format::Muse if index == 0 => row + layout::nest(muse_indent, body),
-                    Format::Muse => row.above(layout::hang(
-                        muse_indent,
-                        literal(weavon_data::concat2(
-                            &(" ".repeat(muse_indent.saturating_sub(3))),
-                            ":: ",
-                        )),
-                        body,
-                    )),
-                    Format::T2t => row.above(body),
-                    _ if loose && index > 0 => row.above_blank(layout::nest(4, body)),
-                    _ => row.above(layout::nest(4, body)),
-                };
-            }
-            out = if loose {
-                out.above_blank(row)
-            } else {
-                out.above(row)
-            };
+        let textile = self.format == Format::Textile;
+        if textile {
+            out.text("<dl>");
         }
-        Ok(if self.format == Format::Textile {
-            literal("<dl>").above(out).above(literal("</dl>"))
-        } else {
-            out
-        })
+        let start = out.mark();
+        for item in items {
+            let gap = if textile {
+                Gap::Line
+            } else {
+                Gap::after(start, loose, out)
+            };
+            let certain = self.format != Format::Vimdoc;
+            self.below(out, gap, None, certain, &mut |state, out| {
+                state.definition(item, loose, out)
+            })?;
+        }
+        if textile {
+            out.cr();
+            out.text("</dl>");
+        }
+        Ok(())
     }
 
-    pub(super) fn html_list(&mut self, block: &Block) -> Result<Doc> {
+    fn definition(
+        &mut self,
+        (term, definitions): &'d (Vec<Inline>, Vec<Vec<Block>>),
+        loose: bool,
+        out: &mut Sink,
+    ) -> Result<()> {
+        let start = out.mark();
+        let mut muse_indent = 0;
+        match self.format {
+            Format::Textile => {
+                out.text("<dt>");
+                self.inlines(term, out)?;
+                out.text("</dt>");
+            }
+            Format::T2t => {
+                let indent = 2 * self.list.len();
+                self.charge_generated(indent)?;
+                out.text_parts(&[&" ".repeat(indent), ": **"]);
+                self.inlines(term, out)?;
+                out.text("**");
+            }
+            Format::Haddock => {
+                out.text("[");
+                self.inlines(term, out)?;
+                out.text("]");
+            }
+            Format::Muse => {
+                out.begin();
+                out.text(" ");
+                let single_line = std::mem::replace(&mut self.muse_single_line, true);
+                let nowrap = std::mem::replace(&mut self.nowrap, true);
+                self.inlines(term, out)?;
+                self.nowrap = nowrap;
+                self.muse_single_line = single_line;
+                out.text(" :: ");
+                let lead = out.end();
+                muse_indent = tape_to_doc(&lead).offset();
+                out.append(&lead);
+                out.recycle(lead);
+            }
+            Format::Vimdoc => self.vimdoc_term(term, out)?,
+            Format::Opml => self.inlines(term, out)?,
+        }
+        for (index, blocks) in definitions.iter().enumerate() {
+            match self.format {
+                Format::T2t => self.t2t_definition(blocks, out)?,
+                Format::Textile => {
+                    let prior = std::mem::replace(&mut self.textile_definition, true);
+                    out.cr();
+                    out.text("<dd>");
+                    self.blocks(blocks, out)?;
+                    match blocks.last() {
+                        Some(Block::BlockQuote(_) | Block::CodeBlock(..)) => out.blankline(),
+                        Some(Block::OrderedList(..) | Block::BulletList(_)) => out.cr(),
+                        _ => {}
+                    }
+                    out.text("</dd>");
+                    self.textile_definition = prior;
+                }
+                Format::Muse => {
+                    self.charge_generated(muse_indent)?;
+                    if index > 0 {
+                        out.cr();
+                        out.text_parts(&[&" ".repeat(muse_indent.saturating_sub(3)), ":: "]);
+                    }
+                    self.list.push("");
+                    out.open_nest(muse_indent);
+                    self.blocks(blocks, out)?;
+                    out.close();
+                    self.list.pop();
+                }
+                _ => {
+                    self.charge_generated(4)?;
+                    let gap = Gap::after(start, loose && index > 0, out);
+                    self.blocks_below(blocks, gap, Some(4), out)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn vimdoc_term(&mut self, term: &'d [Inline], out: &mut Sink) -> Result<()> {
+        let label;
+        let (label, id) = match term {
+            [Inline::Code(b)] if !b.0.id.is_empty() => (b.1.as_str(), &b.0.id),
+            [Inline::Span(b)] if !b.0.id.is_empty() => {
+                label = self.rendered(self.budget, &mut |state, out| state.inlines(&b.1, out))?;
+                (label.as_str(), &b.0.id)
+            }
+            _ => {
+                let nowrap = std::mem::replace(&mut self.nowrap, true);
+                self.inlines(term, out)?;
+                self.nowrap = nowrap;
+                return Ok(());
+            }
+        };
+        self.charge_generated(self.columns)?;
+        out.text(&self.vim_tag(label, id, true));
+        Ok(())
+    }
+
+    fn t2t_definition(&mut self, blocks: &'d [Block], out: &mut Sink) -> Result<()> {
+        let lead = 2 * self.list.len() + 2;
+        for (i, block) in blocks.iter().enumerate() {
+            let list = matches!(block, Block::OrderedList(..) | Block::BulletList(_));
+            if i > 0 {
+                let gap = if matches!(block, Block::BlockQuote(_)) {
+                    Gap::Blank(1)
+                } else {
+                    Gap::Line
+                };
+                let certain = self.writes(block);
+                self.below(out, gap, list.then_some(2), certain, &mut |state, out| {
+                    state.block(block, out)
+                })?;
+                continue;
+            }
+            self.charge_generated(lead)?;
+            out.cr();
+            if list {
+                out.open_nest(2);
+                out.text(&" ".repeat(lead));
+                self.block(block, out)?;
+                out.close();
+            } else {
+                let text = self.rendered(self.budget, &mut |state, out| state.block(block, out))?;
+                out.text(&" ".repeat(lead));
+                out.text(text.trim_end_matches([' ', '\n']));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn html_list(&mut self, block: &Block, out: &mut Sink) -> Result<()> {
         let mut block = block.clone();
         weavon_ast::walk::walk_inlines_mut(&mut block, |inline| {
             if let Inline::Str(text) = inline {
@@ -339,16 +419,17 @@ impl<'a, 'd> State<'a, 'd> {
                 && textile_native_code(&b.1)
             {
                 let (attr, code) = &**b;
-                let raw = self.code_block(attr, code).render(None);
+                let mut raw = Sink::new(None, usize::MAX);
+                self.code_block(attr, code, &mut raw);
+                let raw = raw.finish().unwrap_or_default();
                 *block = Block::raw_block(
                     weavon_ast::Format::new("html"),
                     weavon_core::shared::text_owned(weavon_data::concat2(&raw, "\n\n")),
                 );
             }
         });
-        let doc = self.html(&block)?;
-        let source = self.render_unwrapped(&doc)?;
-        let out = source
+        let html = self
+            .html(&block)?
             .lines()
             .map(|line| {
                 let line = line.trim_start();
@@ -363,13 +444,13 @@ impl<'a, 'd> State<'a, 'd> {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        let out = out
+        let html = html
             .replace("</ol></li>", "</ol>\n</li>")
             .replace("</ul></li>", "</ul>\n</li>");
         // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes a blank line after a nested list when another
         // block of the same item follows it.
-        let lines: Vec<&str> = out.split('\n').collect();
-        let mut spaced = String::with_capacity(out.len());
+        let lines: Vec<&str> = html.split('\n').collect();
+        let mut spaced = String::with_capacity(html.len());
         for (index, line) in lines.iter().enumerate() {
             if index > 0 {
                 spaced.push('\n');
@@ -383,7 +464,8 @@ impl<'a, 'd> State<'a, 'd> {
                 spaced.push('\n');
             }
         }
-        Ok(literal(spaced))
+        out.text(&spaced);
+        Ok(())
     }
 }
 
@@ -493,6 +575,23 @@ fn haddock_ends_plain(blocks: &[Block]) -> bool {
             .last()
             .and_then(|(_, definitions)| definitions.last())
             .is_some_and(|blocks| haddock_ends_plain(blocks)),
+        _ => false,
+    }
+}
+
+/// Whether it is certain that the txt2tags text of the blocks does not end in
+/// a space.
+fn t2t_ends_without_space(blocks: &[Block]) -> bool {
+    match blocks.last() {
+        Some(Block::Plain(xs) | Block::Para(xs)) => match xs.last() {
+            Some(Inline::Str(text)) => !text.is_empty() && !text.ends_with([' ', '\n']),
+            Some(Inline::Emph(_) | Inline::Strong(_) | Inline::Code(_)) => true,
+            _ => false,
+        },
+        Some(Block::BulletList(items)) => items
+            .last()
+            .is_some_and(|item| t2t_ends_without_space(item)),
+        Some(Block::OrderedList(b)) => b.1.last().is_some_and(|item| t2t_ends_without_space(item)),
         _ => false,
     }
 }

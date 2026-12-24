@@ -5,106 +5,129 @@ use weavon_ast::{Attr, Block, Format as RawFormat, Inline, MathType, QuoteType, 
 use weavon_core::FormatId;
 use weavon_core::WrapOption;
 use weavon_core::shared::stringify;
-use weavon_layout as layout;
-use weavon_layout::{Doc, literal};
+use weavon_layout::sink::TapeEvent;
+use weavon_layout::{Sink, chomp, doc_to_tape, tape_to_doc};
 use weavon_markdown_writer::{autolink_label, escape_uri};
 
 use super::vimdoc::{dimension_pixels, vim_help, vim_url};
 use super::{Note, State};
-use crate::Format;
+use crate::{ByteSets, Format, output_limit};
+
+pub(super) const EMPTY_VERBATIM: &str = "<verbatim></verbatim>";
 
 impl<'a, 'd> State<'a, 'd> {
-    pub(super) fn inlines(&mut self, xs: &'d [Inline]) -> Result<Doc> {
-        Ok(self.inlines_and_tag_next(xs)?.0)
+    pub(super) fn inlines(&mut self, xs: &'d [Inline], out: &mut Sink) -> Result<()> {
+        if self.format == Format::Muse {
+            self.muse_inlines(xs, out)?;
+            return Ok(());
+        }
+        for x in xs {
+            self.inline(x, out)?;
+        }
+        Ok(())
     }
 
-    fn inlines_and_tag_next(&mut self, xs: &'d [Inline]) -> Result<(Doc, bool)> {
-        let mut out = Doc::default();
+    /// Returns whether emphasis after the inlines needs a tag.
+    fn muse_inlines(&mut self, xs: &'d [Inline], out: &mut Sink) -> Result<bool> {
         let mut index = 0;
         let mut tag_next = false;
         while let Some(x) = xs.get(index) {
             let start = index;
             index += 1;
-            if self.format == Format::Muse {
-                let tag_before = if is_empty_str(x) {
-                    tag_next
+            let tag_before = if is_empty_str(x) {
+                tag_next
+            } else {
+                std::mem::take(&mut tag_next)
+            };
+            if start == 0 && !self.in_inline && matches!(x, Inline::Space | Inline::SoftBreak) {
+                out.text(EMPTY_VERBATIM);
+            }
+            if !matches!(x, Inline::Str(text) if !text.is_empty())
+                && let Some((parts, end)) = self.muse_emphasis_run(xs, start)?
+            {
+                index = end;
+                let next = xs.at(end..).iter().find(|x| !is_empty_str(x));
+                let mut tag = tag_before || muse_emph_tag(next) || muse_loose(&parts);
+                // A strong run does not convert the math after it. The body goes
+                // first, so that the warnings stay in document order.
+                let body = if !tag && let Some(Inline::Math(kind, tex)) = next {
+                    out.begin();
+                    self.muse_parts(&parts, out)?;
+                    let body = out.end();
+                    tag = self
+                        .muse_math(*kind, tex)?
+                        .starts_with(char::is_alphanumeric);
+                    Some(body)
                 } else {
-                    std::mem::take(&mut tag_next)
+                    None
                 };
-                if start == 0 && !self.in_inline && matches!(x, Inline::Space | Inline::SoftBreak) {
-                    out += literal("<verbatim></verbatim>");
+                let (open, close) = match (!matches!(x, Inline::Strong(_)), tag) {
+                    (true, true) => ("<em>", "</em>"),
+                    (true, false) => ("*", "*"),
+                    (false, true) => ("<strong>", "</strong>"),
+                    (false, false) => ("**", "**"),
+                };
+                tag_next = !tag;
+                out.text(open);
+                if let Some(body) = body {
+                    out.append(&body);
+                    out.recycle(body);
+                } else {
+                    self.muse_parts(&parts, out)?;
                 }
-                if let Some((parts, end)) = self.muse_emphasis_run(xs, start)? {
-                    index = end;
-                    let prev_inline = std::mem::replace(&mut self.in_inline, true);
-                    let mut body = Doc::default();
-                    for part in &parts {
-                        body += match part {
-                            MusePart::Inlines(part) => self.inlines(part)?,
-                            MusePart::Math(text) => literal(text.clone()),
-                        };
-                    }
-                    self.in_inline = prev_inline;
-                    let next = xs.at(end..).iter().find(|x| !is_empty_str(x));
-                    let tag = tag_before || self.muse_next_tag(next)? || muse_loose(&parts);
-                    let (open, close) = match (!matches!(x, Inline::Strong(_)), tag) {
-                        (true, true) => ("<em>", "</em>"),
-                        (true, false) => ("*", "*"),
-                        (false, true) => ("<strong>", "</strong>"),
-                        (false, false) => ("**", "**"),
-                    };
-                    tag_next = !tag;
-                    out += literal(open) + body + literal(close);
-                    continue;
-                }
-                if let Inline::Math(kind, tex) = x {
+                out.text(close);
+                continue;
+            }
+            match x {
+                Inline::Math(kind, tex) => {
                     // Math written as one emphasis joined the emphasis run
                     // above. Other math reads like a word next to emphasis.
                     let rendered = self.muse_math(*kind, tex)?;
                     tag_next = rendered.ends_with(char::is_alphanumeric);
-                    out += literal(rendered);
+                    out.text(&rendered);
                     continue;
                 }
-                if let Inline::Underline(ys) = x {
+                Inline::Underline(ys) => {
                     let prev_inline = std::mem::replace(&mut self.in_inline, true);
-                    let inner = self.inlines_and_tag_next(ys);
+                    out.text("_");
+                    tag_next = self.muse_inlines(ys, out)?;
+                    out.text("_");
                     self.in_inline = prev_inline;
-                    let (body, tag) = inner?;
-                    tag_next = tag;
-                    out += literal("_") + body + literal("_");
                     continue;
                 }
-                if let Inline::Str(text) = x
-                    && !text.is_empty()
-                {
-                    tag_next = text.ends_with(char::is_alphanumeric) && !muse_verbatim(text);
-                }
-                if matches!(x, Inline::Str(text) if text.strip_prefix('>').is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace)))
-                    && (start == 0
+                Inline::Str(text) if !text.is_empty() => {
+                    // A space after the word clears the tag, so the word needs no
+                    // scan.
+                    tag_next = !matches!(xs.get(index), Some(Inline::Space))
+                        && text.ends_with(char::is_alphanumeric)
+                        && !muse_verbatim(text);
+                    if text.strip_prefix('>').is_some_and(|rest| {
+                        rest.is_empty() || rest.starts_with(char::is_whitespace)
+                    }) && (start == 0
                         || matches!(xs.get(start - 1), Some(Inline::LineBreak))
                         || self.options.wrap_text == WrapOption::WrapPreserve
                             && matches!(xs.get(start - 1), Some(Inline::SoftBreak)))
-                {
-                    out += literal("<verbatim></verbatim>");
+                    {
+                        out.text(EMPTY_VERBATIM);
+                    }
+                    // A line that starts like a rule, or like a list marker inside
+                    // a list item or definition, is escaped as Pandoc does.
+                    if !self.muse_line_block
+                        && (muse_rule(text) || !self.list.is_empty() && muse_list_marker(text))
+                        && xs[..start]
+                            .iter()
+                            .rev()
+                            .find(|x| !is_empty_str(x))
+                            .map_or(!self.in_inline, |x| matches!(x, Inline::LineBreak))
+                        && xs[index..]
+                            .iter()
+                            .find(|x| !is_empty_str(x))
+                            .is_none_or(|x| matches!(x, Inline::Space | Inline::LineBreak))
+                    {
+                        out.text(EMPTY_VERBATIM);
+                    }
                 }
-                // A line that starts like a rule, or like a list marker inside
-                // a list item or definition, is escaped as Pandoc does.
-                if let Inline::Str(text) = x
-                    && !self.muse_line_block
-                    && xs[..start]
-                        .iter()
-                        .rev()
-                        .find(|x| !is_empty_str(x))
-                        .map_or(!self.in_inline, |x| matches!(x, Inline::LineBreak))
-                    && xs[index..]
-                        .iter()
-                        .find(|x| !is_empty_str(x))
-                        .is_none_or(|x| matches!(x, Inline::Space | Inline::LineBreak))
-                    && (muse_rule(text) || !self.list.is_empty() && muse_list_marker(text))
-                {
-                    out += literal("<verbatim></verbatim>");
-                }
-                if let Inline::Code(b) = x {
+                Inline::Code(b) => {
                     let mut text = b.1.to_string();
                     while let Some(Inline::Code(next)) = xs.get(index) {
                         text.push_str(&next.1);
@@ -112,219 +135,258 @@ impl<'a, 'd> State<'a, 'd> {
                     }
                     // Like emphasis, code next to a word takes a tag.
                     let next = xs.at(index..).iter().find(|x| !is_empty_str(x));
-                    out += literal(if tag_before || muse_emph_tag(next) {
-                        weavon_data::concat3("<code>", &text, "</code>")
-                    } else {
-                        muse_code(&text)
-                    });
+                    muse_code(&text, tag_before || muse_emph_tag(next), out);
                     continue;
                 }
-                if matches!(x, Inline::Space | Inline::SoftBreak)
-                    && matches!(xs.get(index), Some(Inline::Note(_)))
+                Inline::Space | Inline::SoftBreak
+                    if matches!(xs.get(index), Some(Inline::Note(_))) =>
                 {
-                    out += literal(" ");
+                    out.text(" ");
                     continue;
                 }
+                _ => {}
             }
-            out += self.inline(x)?;
+            self.inline(x, out)?;
         }
-        Ok((out, tag_next))
+        Ok(tag_next)
     }
 
-    pub(super) fn inline(&mut self, x: &'d Inline) -> Result<Doc> {
+    fn muse_parts(&mut self, parts: &[MusePart<'d>], out: &mut Sink) -> Result<()> {
+        let prev_inline = std::mem::replace(&mut self.in_inline, true);
+        for part in parts {
+            match part {
+                MusePart::Inlines(part) => self.inlines(part, out)?,
+                MusePart::Math(text) => out.text(text),
+            }
+        }
+        self.in_inline = prev_inline;
+        Ok(())
+    }
+
+    fn space(&self, out: &mut Sink) {
+        if self.nowrap || matches!(self.format, Format::T2t | Format::Textile) {
+            out.text(" ");
+        } else {
+            out.space();
+        }
+    }
+
+    pub(super) fn inline(&mut self, x: &'d Inline, out: &mut Sink) -> Result<()> {
         use Format::*;
         let f = self.format;
-        let doc = match x {
-            Inline::Str(s) => literal(escape(f, s)),
-            Inline::Space => {
-                if matches!(f, T2t | Textile) {
-                    literal(" ")
-                } else {
-                    layout::space()
-                }
+        match x {
+            Inline::Str(s) => out.text(&escape(f, s)),
+            Inline::Space => self.space(out),
+            Inline::SoftBreak
+                if f != Textile && self.options.wrap_text == WrapOption::WrapPreserve =>
+            {
+                out.cr();
             }
-            Inline::SoftBreak => {
-                if f == Textile {
-                    literal(" ")
-                } else if self.options.wrap_text == WrapOption::WrapPreserve {
-                    layout::cr()
-                } else if f == T2t {
-                    literal(" ")
-                } else {
-                    layout::space()
-                }
-            }
+            Inline::SoftBreak => self.space(out),
             Inline::LineBreak => match f {
-                Muse if self.muse_single_line => literal("<br>"),
-                Muse => literal("<br>") + layout::cr(),
-                T2t => literal("\\\\\n"),
-                Textile | Vimdoc => literal("\n"),
-                _ => layout::cr(),
+                Muse => {
+                    out.text("<br>");
+                    if !self.muse_single_line {
+                        out.cr();
+                    }
+                }
+                T2t => out.text("\\\\\n"),
+                Textile | Vimdoc => out.newline(),
+                _ => out.cr(),
             },
-            Inline::Emph(xs) => self.enclose(
-                xs,
-                match f {
-                    Textile => ("_", "_"),
-                    Muse => ("*", "*"),
-                    T2t => ("//", "//"),
-                    Haddock => ("/", "/"),
-                    _ => ("", ""),
-                },
-            )?,
-            Inline::Strong(xs) => self.enclose(
-                xs,
-                match f {
-                    Textile => ("*", "*"),
-                    Muse | T2t => ("**", "**"),
-                    Haddock => ("__", "__"),
-                    _ => ("", ""),
-                },
-            )?,
-            Inline::Underline(xs) => self.enclose(
-                xs,
-                match f {
-                    Textile => ("+", "+"),
-                    T2t => ("__", "__"),
-                    Muse => ("_", "_"),
-                    Haddock => ("/", "/"),
-                    _ => ("", ""),
-                },
-            )?,
-            Inline::Strikeout(xs) => self.enclose(
-                xs,
-                match f {
+            Inline::Emph(xs) => {
+                let mark = match f {
+                    Textile => "_",
+                    Muse => "*",
+                    T2t => "//",
+                    Haddock => "/",
+                    _ => "",
+                };
+                self.enclose(xs, mark, mark, out)?;
+            }
+            Inline::Strong(xs) => {
+                let mark = match f {
+                    Textile => "*",
+                    Muse | T2t => "**",
+                    Haddock => "__",
+                    _ => "",
+                };
+                self.enclose(xs, mark, mark, out)?;
+            }
+            Inline::Underline(xs) => {
+                let mark = match f {
+                    Textile => "+",
+                    T2t => "__",
+                    Muse => "_",
+                    Haddock => "/",
+                    _ => "",
+                };
+                self.enclose(xs, mark, mark, out)?;
+            }
+            Inline::Strikeout(xs) => {
+                let (open, close) = match f {
                     Textile => ("-", "-"),
                     Muse => ("<del>", "</del>"),
                     T2t => ("--", "--"),
                     Haddock => ("~~", "~~"),
                     _ => ("", ""),
-                },
-            )?,
-            Inline::Superscript(xs) => self.enclose(
-                xs,
-                match f {
+                };
+                self.enclose(xs, open, close, out)?;
+            }
+            Inline::Superscript(xs) => {
+                let (open, close) = match f {
                     Textile => ("[^", "^]"),
                     Muse | T2t => ("<sup>", "</sup>"),
                     _ => ("", ""),
-                },
-            )?,
-            Inline::Subscript(xs) => self.enclose(
-                xs,
-                match f {
+                };
+                self.enclose(xs, open, close, out)?;
+            }
+            Inline::Subscript(xs) => {
+                let (open, close) = match f {
                     Textile => ("[~", "~]"),
                     Muse | T2t => ("<sub>", "</sub>"),
                     _ => ("", ""),
-                },
-            )?,
+                };
+                self.enclose(xs, open, close, out)?;
+            }
             Inline::SmallCaps(xs) => {
-                self.enclose(xs, if f == Muse { ("*", "*") } else { ("", "") })?
+                let mark = if f == Muse { "*" } else { "" };
+                self.enclose(xs, mark, mark, out)?;
             }
             Inline::Quoted(kind, xs) => {
-                let quotes = match (f, kind) {
+                let (open, close) = match (f, kind) {
                     (Muse | T2t | Haddock, QuoteType::SingleQuote) => ("‘", "’"),
                     (Muse | T2t | Haddock, QuoteType::DoubleQuote) => ("“", "”"),
                     (_, QuoteType::SingleQuote) => ("'", "'"),
                     (_, QuoteType::DoubleQuote) => ("\"", "\""),
                 };
-                self.enclose(xs, quotes)?
+                self.enclose(xs, open, close, out)?;
             }
             Inline::Code(b) => {
                 let (attr, s) = &**b;
-                literal(code_markup(f, attr, s))
+                code_markup(f, attr, s, out);
             }
-            Inline::Math(kind, s) if f == Muse => self.math(*kind, s)?,
-            Inline::Math(kind, s) => literal(math_markup(f, *kind, s)),
+            Inline::Math(kind, s) if f == Muse => out.text(&self.math(*kind, s)?),
+            Inline::Math(kind, s) => math_markup(f, *kind, s, out),
             Inline::RawInline(b) => {
                 let (format, s) = &**b;
-                raw_inline(f, format, s)
+                raw_inline(f, format, s, out);
             }
             Inline::Link(b) => {
                 let (attr, xs, target) = &**b;
-                self.link(attr, xs, target)?
+                self.link(attr, xs, target, out)?;
             }
             Inline::Image(b) => {
                 let (attr, xs, target) = &**b;
-                self.image(attr, xs, target)?
+                out.text(&self.image(attr, xs, target)?);
             }
-            Inline::Note(blocks) => self.note(blocks)?,
+            Inline::Note(blocks) => self.note(blocks, out)?,
             Inline::Span(b) if f == Textile && b.0.has_class("underline") => {
-                let (_, xs) = &**b;
-                self.enclose(xs, ("+", "+"))?
+                self.enclose(&b.1, "+", "+", out)?;
             }
             Inline::Span(b) if f == Muse => {
                 let (attr, xs) = &**b;
-                let mut span = Doc::default();
                 if !attr.id.is_empty() {
-                    span += literal(weavon_data::concat2("#", &(attr.id)));
+                    out.text_parts(&["#", &attr.id]);
                     if !xs.is_empty() {
-                        span += literal(" ");
+                        out.text(" ");
                     }
                 }
                 if attr.id.is_empty() || !xs.is_empty() {
-                    let open = attr.classes.first().map_or_else(
-                        || "<class>".into(),
-                        |class| weavon_data::concat3("<class name=\"", class, "\">"),
-                    );
-                    span += literal(open) + self.inlines(xs)? + literal("</class>");
+                    match attr.classes.first() {
+                        Some(class) => out.text_parts(&["<class name=\"", class, "\">"]),
+                        None => out.text("<class>"),
+                    }
+                    self.inlines(xs, out)?;
+                    out.text("</class>");
                 }
-                span
             }
             Inline::Span(b) if f == Haddock && !b.0.id.is_empty() && b.1.is_empty() => {
-                let (attr, _) = &**b;
-                literal(weavon_data::concat3("#", &(attr.id), "#"))
+                out.text_parts(&["#", &b.0.id, "#"]);
             }
-            Inline::Span(b) => {
-                let (_, xs) = &**b;
-                self.inlines(xs)?
-            }
-            Inline::Cite(b) => {
-                let (_, xs) = &**b;
-                self.inlines(xs)?
-            }
-        };
-        Ok(doc)
+            Inline::Span(b) => self.inlines(&b.1, out)?,
+            Inline::Cite(b) => self.inlines(&b.1, out)?,
+        }
+        Ok(())
     }
 
-    fn note(&mut self, blocks: &'d [Block]) -> Result<Doc> {
+    fn note(&mut self, blocks: &'d [Block], out: &mut Sink) -> Result<()> {
         use Format::*;
         let f = self.format;
-        Ok(if f == T2t {
-            let body = layout::chomp(self.blocks(blocks)?);
-            // White space at either end of a txt2tags note is dropped.
-            let text = self.render_unwrapped(&body)?;
-            let trimmed = text.trim_matches(char::is_whitespace);
-            let body = if trimmed.len() == text.len() {
-                body
-            } else {
-                literal(trimmed.to_owned())
-            };
-            literal("(") + body + literal(")")
-        } else {
-            self.notes.push(Note {
-                blocks,
-                compact: f == Textile && !self.list.is_empty(),
+        if f == T2t {
+            out.begin();
+            self.blocks(blocks, out)?;
+            let body = out.end();
+            let mut opens = None;
+            let mut closes = false;
+            body.for_each_event(|event| {
+                let text = if let TapeEvent::Text(text, _) = event {
+                    text
+                } else {
+                    " "
+                };
+                let edge = |c: char| !c.is_whitespace();
+                opens.get_or_insert(text.starts_with(edge));
+                closes = text.ends_with(edge);
             });
-            let n = self.notes.len();
-            match f {
-                Haddock => literal(weavon_data::wrap_u64("<#notes [", (n) as u64, "]>")),
-                // The space before a Vimdoc reference merges with a space
-                // before it and goes away at the start of a line.
-                Vimdoc => {
-                    layout::space() + literal(weavon_data::wrap_u64("|footnote", (n) as u64, "|"))
-                }
-                _ => literal(weavon_data::wrap_u64("[", (n) as u64, "]")),
+            if closes && opens == Some(true) {
+                out.text("(");
+                out.append(&body);
+                out.text(")");
+                out.recycle(body);
+                return Ok(());
             }
-        })
+            let doc = chomp(tape_to_doc(&body));
+            out.recycle(body);
+            // White space at either end of a txt2tags note is dropped.
+            let text = super::render_unwrapped(&doc, self.budget)?;
+            let trimmed = text.trim_matches(char::is_whitespace);
+            out.text("(");
+            if trimmed.len() == text.len()
+                && let Some(body) = doc_to_tape(&doc)
+            {
+                out.append(&body);
+            } else {
+                out.text(trimmed);
+            }
+            out.text(")");
+            return Ok(());
+        }
+        self.notes.push(Note {
+            blocks,
+            compact: f == Textile && !self.list.is_empty(),
+        });
+        let n = self.notes.len() as u64;
+        let reference = match f {
+            Haddock => weavon_data::wrap_u64("<#notes [", n, "]>"),
+            // The space before a Vimdoc reference merges with a space
+            // before it and goes away at the start of a line.
+            Vimdoc => {
+                self.space(out);
+                weavon_data::wrap_u64("|footnote", n, "|")
+            }
+            _ => weavon_data::wrap_u64("[", n, "]"),
+        };
+        out.text(&reference);
+        Ok(())
     }
 
-    fn enclose(&mut self, xs: &'d [Inline], (before, after): (&str, &str)) -> Result<Doc> {
+    fn enclose(
+        &mut self,
+        xs: &'d [Inline],
+        before: &str,
+        after: &str,
+        out: &mut Sink,
+    ) -> Result<()> {
         let prev = std::mem::replace(&mut self.in_inline, true);
-        let body = self.inlines(xs);
+        out.text(before);
+        self.inlines(xs, out)?;
+        out.text(after);
         self.in_inline = prev;
-        Ok(literal(before) + body? + literal(after))
+        Ok(())
     }
 
-    fn math(&mut self, kind: MathType, tex: &str) -> Result<Doc> {
+    fn math(&mut self, kind: MathType, tex: &str) -> Result<String> {
         use weavon_archive::xml::{XmlLimits, XmlNode, XmlOptions, parse_fragment};
         let mut options = self.options.clone();
         options.template = None;
@@ -347,9 +409,12 @@ impl<'a, 'd> State<'a, 'd> {
             },
         );
         let Ok(xml) = xml else {
-            return Ok(literal(tex));
+            return self.rendered(self.budget, &mut |_, out| {
+                out.text(tex);
+                Ok(())
+            });
         };
-        let mut out = Doc::default();
+        let mut out = Sink::new(None, self.budget);
         let mut pending = xml
             .nodes
             .iter()
@@ -368,12 +433,12 @@ impl<'a, 'd> State<'a, 'd> {
                         pending.extend(next.children.iter().rev().map(|node| (Some(node), "")));
                     }
                 }
-                None => out += literal(close),
+                None => out.text(close),
                 Some(XmlNode::Text(text)) => {
                     if self.format == Format::Muse && text.contains(['=', '*', '[', ']']) {
-                        out += literal(weavon_data::concat3("<verbatim>", text, "</verbatim>"));
+                        out.text_parts(&["<verbatim>", text, "</verbatim>"]);
                     } else {
-                        out += literal(text);
+                        out.text(text);
                     }
                 }
                 Some(XmlNode::Element(element)) => {
@@ -384,71 +449,97 @@ impl<'a, 'd> State<'a, 'd> {
                         (_, "sup") => ("<sup>", "</sup>"),
                         _ => ("", ""),
                     };
-                    out += literal(start);
+                    out.text(start);
                     pending.push((None, close));
                     pending.extend(element.children.iter().rev().map(|node| (Some(node), "")));
                 }
             }
         }
-        Ok(out)
+        out.finish().ok_or_else(|| output_limit().into())
     }
 
-    fn link(&mut self, attr: &Attr, xs: &'d [Inline], target: &Target) -> Result<Doc> {
-        let url = &target.url;
+    /// Numbers the notes of a link label that the output does not show.
+    fn hidden_label(&mut self, xs: &'d [Inline], out: &mut Sink) -> Result<()> {
+        out.begin();
+        self.label(xs, out)?;
+        let label = out.end();
+        out.recycle(label);
+        Ok(())
+    }
+
+    fn label(&mut self, xs: &'d [Inline], out: &mut Sink) -> Result<()> {
+        if self.format != Format::Muse {
+            return self.inlines(xs, out);
+        }
+        for x in xs {
+            match x {
+                Inline::Str(text) if text.contains(['[', ']']) => {
+                    out.text_parts(&["<verbatim>", text, "</verbatim>"]);
+                }
+                _ => self.inline(x, out)?,
+            }
+        }
+        Ok(())
+    }
+
+    fn link(
+        &mut self,
+        attr: &Attr,
+        xs: &'d [Inline],
+        target: &Target,
+        out: &mut Sink,
+    ) -> Result<()> {
+        let url = target.url.as_str();
         let plain = stringify(xs);
-        let auto = plain == *url || url.strip_prefix("mailto:") == Some(plain.as_str());
-        let label = if self.format == Format::Haddock {
-            literal(escape(Format::Haddock, &plain))
-        } else if self.format == Format::Muse {
-            let mut label = Doc::default();
-            for x in xs {
-                if let Inline::Str(text) = x
-                    && text.contains(['[', ']'])
-                {
-                    label += literal(weavon_data::concat3("<verbatim>", text, "</verbatim>"));
+        let mail = url.strip_prefix("mailto:");
+        let auto = plain == url || mail == Some(plain.as_str());
+        match self.format {
+            Format::Textile => {
+                let same = plain == url;
+                out.text("\"");
+                if !(attr.classes.is_empty() || same && attr.classes == ["uri"]) {
+                    out.text_parts(&["(", &attr.classes.join(" "), ")"]);
+                }
+                if same {
+                    self.hidden_label(xs, out)?;
+                    out.text("$");
                 } else {
-                    label += self.inline(x)?;
+                    self.label(xs, out)?;
+                }
+                out.text_parts(&["\":", url]);
+            }
+            Format::Muse if auto && mail.is_none() || xs.is_empty() => {
+                self.hidden_label(xs, out)?;
+                out.text_parts(&["[[", url, "]]"]);
+            }
+            Format::Muse => {
+                out.text_parts(&["[[", url, "]["]);
+                self.label(xs, out)?;
+                out.text("]]");
+            }
+            Format::T2t if auto => {
+                self.hidden_label(xs, out)?;
+                if mail.is_some() {
+                    out.text_parts(&["<", &plain, ">"]);
+                } else {
+                    out.text(&plain);
                 }
             }
-            label
-        } else {
-            self.inlines(xs)?
-        };
-        Ok(match self.format {
-            Format::Textile => {
-                let label = if plain == *url { literal("$") } else { label };
-                let classes = if attr.classes.is_empty() || plain == *url && attr.classes == ["uri"]
-                {
-                    String::new()
-                } else {
-                    weavon_data::concat3("(", &(attr.classes.join(" ")), ")")
-                };
-                layout::nowrap(
-                    literal(weavon_data::concat2("\"", &classes))
-                        + label
-                        + literal(weavon_data::concat2("\":", url)),
-                )
-            }
-            Format::Muse if auto && !url.starts_with("mailto:") || xs.is_empty() => {
-                literal(weavon_data::concat3("[[", url, "]]"))
-            }
-            Format::Muse => literal(weavon_data::concat3("[[", url, "][")) + label + literal("]]"),
-            Format::T2t if auto && url.starts_with("mailto:") => {
-                literal(weavon_data::concat3("<", &plain, ">"))
-            }
-            Format::T2t if auto => literal(&plain),
             Format::T2t => {
-                let url = url.strip_prefix('/').unwrap_or(url);
-                layout::nowrap(literal("[") + label + literal(weavon_data::concat3(" ", url, "]")))
+                out.text("[");
+                self.label(xs, out)?;
+                out.text_parts(&[" ", url.strip_prefix('/').unwrap_or(url), "]"]);
             }
             Format::Haddock
-                if matches!(xs, [Inline::Str(text)] if escape_uri(text) == *url)
+                if matches!(xs, [Inline::Str(text)] if escape_uri(text) == url)
                     && autolink_label(url).is_some() =>
             {
-                literal(weavon_data::concat3("<", url, ">"))
+                out.text_parts(&["<", url, ">"]);
             }
             Format::Haddock => {
-                layout::nowrap(literal(weavon_data::concat3("<", url, " ")) + label + literal(">"))
+                out.text_parts(&["<", url, " "]);
+                out.text(&escape(Format::Haddock, &plain));
+                out.text(">");
             }
             Format::Vimdoc => {
                 // Only a URL with a known scheme reads as an autolink, and
@@ -458,30 +549,26 @@ impl<'a, 'd> State<'a, 'd> {
                     && url
                         .split_once(':')
                         .is_some_and(|(scheme, _)| weavon_core::shared::is_uri_scheme(scheme));
-                if let Some(tag) = vim_url(url) {
-                    let help = literal(weavon_data::concat3("|", &tag, "|"));
-                    if auto || xs.is_empty() {
-                        help
-                    } else {
-                        label + layout::space() + help
-                    }
-                } else if auto || xs.is_empty() {
-                    literal(url.strip_prefix("mailto:").unwrap_or(url))
-                } else {
-                    label + layout::space() + literal(url.strip_prefix("mailto:").unwrap_or(url))
+                if !auto && !xs.is_empty() {
+                    self.label(xs, out)?;
+                    self.space(out);
+                }
+                match vim_url(url) {
+                    Some(tag) => out.text_parts(&["|", &tag, "|"]),
+                    None => out.text(mail.unwrap_or(url)),
                 }
             }
-            Format::Opml => label,
-        })
+            Format::Opml => self.label(xs, out)?,
+        }
+        Ok(())
     }
 
-    fn image(&mut self, attr: &Attr, xs: &'d [Inline], target: &Target) -> Result<Doc> {
+    fn image(&mut self, attr: &Attr, xs: &'d [Inline], target: &Target) -> Result<String> {
         let url = &target.url;
         let alt = if self.format == Format::Haddock {
             stringify(xs).into_string()
         } else {
-            let doc = self.inlines(xs)?;
-            self.render_unwrapped(&doc)?
+            self.rendered(self.budget, &mut |state, out| state.inlines(xs, out))?
         };
         let title: &str =
             if target.title.is_empty() || self.format == Format::Haddock && !alt.is_empty() {
@@ -493,7 +580,7 @@ impl<'a, 'd> State<'a, 'd> {
             attr.get(name)
                 .and_then(weavon_html::shared::Dimension::parse)
         };
-        Ok(literal(match self.format {
+        Ok(match self.format {
             Format::Textile => {
                 let (width, height) = (dimension("width"), dimension("height"));
                 let style = if width.is_none() && height.is_none() {
@@ -550,72 +637,55 @@ impl<'a, 'd> State<'a, 'd> {
                 }
             }
             _ => String::new(),
-        }))
+        })
     }
 }
 
-fn code_markup(f: Format, attr: &Attr, s: &str) -> String {
+fn code_markup(f: Format, attr: &Attr, s: &str, out: &mut Sink) {
     use Format::*;
     match f {
-        Vimdoc if vim_help(s).is_some() => {
-            weavon_data::concat3("|", vim_help(s).unwrap_or(""), "|")
-        }
-        Textile => weavon_data::concat3("@", s, "@"),
-        Muse => muse_code(s),
-        T2t => weavon_data::concat3("``", s, "``"),
-        Haddock if attr.has_class("identifier") => weavon_data::concat3("'", s, "'"),
-        Haddock if attr.has_class("module") => weavon_data::concat3("\"", s, "\""),
-        Haddock => weavon_data::concat3("@", &(escape(f, s)), "@"),
-        Vimdoc => weavon_data::concat3("`", s, "`"),
-        _ => s.to_string(),
+        Textile => out.text_parts(&["@", s, "@"]),
+        Muse => muse_code(s, false, out),
+        T2t => out.text_parts(&["``", s, "``"]),
+        Haddock if attr.has_class("identifier") => out.text_parts(&["'", s, "'"]),
+        Haddock if attr.has_class("module") => out.text_parts(&["\"", s, "\""]),
+        Haddock => out.text_parts(&["@", &escape(f, s), "@"]),
+        Vimdoc => match vim_help(s) {
+            Some(topic) => out.text_parts(&["|", topic, "|"]),
+            None => out.text_parts(&["`", s, "`"]),
+        },
+        Opml => out.text(s),
     }
 }
 
-fn math_markup(f: Format, kind: MathType, s: &str) -> String {
+fn math_markup(f: Format, kind: MathType, s: &str, out: &mut Sink) {
     use Format::*;
-    match f {
-        Textile => weavon_data::concat3(
-            "<span class=\"math\">",
-            &(weavon_html::shared::escape_text(s, false).replace('"', "&quot;")),
-            "</span>",
-        ),
-        Haddock => {
-            if kind == MathType::DisplayMath {
-                weavon_data::concat3("\\[", s, "\\]")
-            } else {
-                weavon_data::concat3("\\(", s, "\\)")
-            }
+    let (open, close) = match (f, kind) {
+        (Textile, _) => {
+            let text = weavon_html::shared::escape_text(s, false).replace('"', "&quot;");
+            out.text_parts(&["<span class=\"math\">", &text, "</span>"]);
+            return;
         }
-        Vimdoc => weavon_data::concat3("`$", s, "$`"),
-        T2t if kind == MathType::DisplayMath => weavon_data::concat3("$$", s, "$$"),
-        T2t => weavon_data::concat3("$", s, "$"),
-        _ => s.to_string(),
-    }
+        (Haddock, MathType::DisplayMath) => ("\\[", "\\]"),
+        (Haddock, MathType::InlineMath) => ("\\(", "\\)"),
+        (Vimdoc, _) => ("`$", "$`"),
+        (T2t, MathType::DisplayMath) => ("$$", "$$"),
+        (T2t, MathType::InlineMath) => ("$", "$"),
+        (Muse | Opml, _) => ("", ""),
+    };
+    out.text_parts(&[open, s, close]);
 }
 
-fn raw_inline(f: Format, format: &RawFormat, s: &str) -> Doc {
+fn raw_inline(f: Format, format: &RawFormat, s: &str, out: &mut Sink) {
     use Format::*;
-    if f == Muse && format.as_str() != FormatId::Muse {
-        literal(weavon_data::concat5(
-            "<literal style=\"",
-            format.as_str(),
-            "\">",
-            s,
-            "</literal>",
-        ))
-    } else if f == T2t
-        && format
-            .as_str()
-            .eq_ignore_ascii_case(FormatId::Html.as_str())
-    {
+    let format = format.as_str();
+    if f == Muse && format != FormatId::Muse {
+        out.text_parts(&["<literal style=\"", format, "\">", s, "</literal>"]);
+    } else if f == T2t && format.eq_ignore_ascii_case(FormatId::Html.as_str()) {
         // txt2tags passes tagged text through between doubled quotes.
-        literal(weavon_data::concat3("\"\"", s, "\"\""))
-    } else if format.as_str() == FormatId::Html && f == Textile
-        || Format::get(format.as_str()) == Some(f)
-    {
-        literal(s)
-    } else {
-        Doc::default()
+        out.text_parts(&["\"\"", s, "\"\""]);
+    } else if format == FormatId::Html && f == Textile || Format::get(format) == Some(f) {
+        out.text(s);
     }
 }
 
@@ -667,25 +737,13 @@ impl<'d> State<'_, 'd> {
         Ok(muse_single_emphasis(&rendered).map(str::to_owned))
     }
 
-    /// Tells whether emphasis before `next` needs a tag. Math that renders
-    /// as a word counts as one.
-    fn muse_next_tag(&mut self, next: Option<&'d Inline>) -> Result<bool> {
-        if let Some(Inline::Math(kind, tex)) = next {
-            return Ok(self
-                .muse_math(*kind, tex)?
-                .starts_with(char::is_alphanumeric));
-        }
-        Ok(muse_emph_tag(next))
-    }
-
     /// Converts each math node once, so it reports each warning once.
     fn muse_math(&mut self, kind: MathType, tex: &'d Text) -> Result<String> {
         let key = std::ptr::from_ref(tex);
         if let Some(rendered) = self.muse_maths.get(&key) {
             return Ok(rendered.clone());
         }
-        let doc = self.math(kind, tex)?;
-        let rendered = self.render_unwrapped(&doc)?;
+        let rendered = self.math(kind, tex)?;
         self.muse_maths.insert(key, rendered.clone());
         Ok(rendered)
     }
@@ -746,75 +804,98 @@ fn muse_loose(parts: &[MusePart<'_>]) -> bool {
         || loose(nodes().next_back(), |text| text.chars().next_back())
 }
 
-/// Writes Muse code as `=…=`, or as a `<code>` tag when the text cannot sit
-/// between `=` marks.
-fn muse_code(s: &str) -> String {
-    if s.is_empty()
+/// Writes Muse code as `=…=`, or as a `<code>` tag when `tag` is set or the
+/// text cannot sit between `=` marks.
+fn muse_code(s: &str, tag: bool, out: &mut Sink) {
+    if tag
+        || s.is_empty()
         || s.contains('=')
         || s.starts_with(char::is_whitespace)
         || s.ends_with(char::is_whitespace)
     {
-        weavon_data::concat3("<code>", s, "</code>")
+        out.text_parts(&["<code>", s, "</code>"]);
     } else {
-        weavon_data::concat3("=", s, "=")
+        out.text_parts(&["=", s, "="]);
     }
 }
 
 /// Tells whether a Muse word needs `<verbatim>`, because it holds markup
 /// characters or a `::` that would read as a definition.
 fn muse_verbatim(text: &str) -> bool {
-    text.contains(['*', '=', '#', '<', '|']) || text.contains("::")
+    text.bytes()
+        .any(|byte| matches!(byte, b'*' | b'=' | b'#' | b'<' | b'|'))
+        || text.contains("::")
 }
 
+/// The bytes that can start text that a format escapes.
+const ESCAPED: ByteSets = ByteSets::new(&[
+    (Format::Textile, b"<>&\"*+-@_|\xe2"),
+    (Format::Muse, b"*=#<|:"),
+    (Format::T2t, b"-*/_`"),
+    (Format::Haddock, b"/'`\"@<\\"),
+    (Format::Vimdoc, b"\xe2"),
+]);
+
 fn escape(format: Format, s: &str) -> Cow<'_, str> {
-    if format == Format::Muse && muse_verbatim(s) {
-        let text = s.replace("</verbatim>", "<</verbatim><verbatim>/verbatim>");
-        return Cow::Owned(weavon_data::concat3("<verbatim>", &text, "</verbatim>"));
+    if !s.bytes().any(|byte| ESCAPED.has(format, byte)) {
+        return Cow::Borrowed(s);
     }
     if format == Format::T2t {
         return t2t_escape(s);
     }
-    let Some(start) = s.find(|c| escape_of(format, c).is_some()) else {
-        return Cow::Borrowed(s);
-    };
-    let mut out = String::with_capacity(s.len());
-    out.push_str(s.at(..start));
-    for c in s.at(start..).chars() {
-        match escape_of(format, c) {
-            Some(Escaped::Text(text)) => out.push_str(text),
-            Some(Escaped::NumericReference) => {
-                out.push_str(&weavon_data::wrap_u64("&#", u64::from(c as u32), ";"));
+    if format == Format::Muse {
+        if !muse_verbatim(s) {
+            return Cow::Borrowed(s);
+        }
+        let text = s.replace("</verbatim>", "<</verbatim><verbatim>/verbatim>");
+        return Cow::Owned(weavon_data::concat3("<verbatim>", &text, "</verbatim>"));
+    }
+    let mut out = String::with_capacity(s.len() + 8);
+    let mut copied = 0;
+    for (at, c) in s.char_indices() {
+        let Some(escaped) = escape_of(format, c) else {
+            continue;
+        };
+        out.push_str(s.at(copied..at));
+        copied = at + c.len_utf8();
+        match escaped {
+            Escaped::Text(text) => out.push_str(text),
+            Escaped::NumericReference => {
+                out.push_str(&weavon_data::wrap_u64("&#", u64::from(c), ";"));
             }
-            Some(Escaped::BackslashBefore) => {
+            Escaped::BackslashBefore => {
                 out.push('\\');
                 out.push(c);
             }
-            None => out.push(c),
         }
     }
+    out.push_str(s.at(copied..));
     Cow::Owned(out)
 }
 
 /// Wraps each doubled txt2tags markup pair in a word in `%%` so it reads as
 /// text, scanning left to right.
 pub(super) fn t2t_escape(s: &str) -> Cow<'_, str> {
-    const PAIRS: [&str; 5] = ["--", "**", "//", "__", "``"];
-    let at = |i: usize| PAIRS.iter().any(|pair| s.at(i..).starts_with(pair));
-    if !s.char_indices().any(|(i, _)| at(i)) {
-        return Cow::Borrowed(s);
-    }
-    let mut out = String::with_capacity(s.len() + 8);
-    let mut chars = s.char_indices();
-    while let Some((i, c)) = chars.next() {
-        if at(i) {
+    let bytes = s.as_bytes();
+    let mut out = String::new();
+    let mut copied = 0;
+    let mut at = 0;
+    while let Some(byte) = bytes.get(at) {
+        if b"-*/_`".contains(byte) && bytes.get(at + 1) == Some(byte) {
+            out.push_str(s.at(copied..at));
             out.push_str("%%");
-            out.push_str(s.at(i..i + 2));
+            out.push_str(s.at(at..at + 2));
             out.push_str("%%");
-            chars.next();
+            at += 2;
+            copied = at;
         } else {
-            out.push(c);
+            at += 1;
         }
     }
+    if copied == 0 {
+        return Cow::Borrowed(s);
+    }
+    out.push_str(s.at(copied..));
     Cow::Owned(out)
 }
 

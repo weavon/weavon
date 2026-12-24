@@ -2,22 +2,22 @@ use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Block, Cell, ColWidth, Row, Table};
 use weavon_layout as layout;
-use weavon_layout::{Doc, literal};
+use weavon_layout::{Sink, Tape, literal, tape_to_doc};
 
-use super::State;
 use super::blocks::textile_native_code;
+use super::{Gap, State};
 use crate::{Format, output_limit};
 
 impl<'a, 'd> State<'a, 'd> {
-    pub(super) fn table(&mut self, table: &'d Table) -> Result<Doc> {
+    pub(super) fn table(&mut self, table: &'d Table, out: &mut Sink) -> Result<()> {
         let columns = table.col_specs.len();
         if columns == 0 {
-            return Ok(Doc::default());
+            return Ok(());
         }
         let mode = match self.format {
-            Format::Textile if !native_textile_table(table) => return self.html_table(table),
+            Format::Textile if !native_textile_table(table) => return self.html_table(table, out),
             Format::Textile => TableMode::Textile,
-            Format::Haddock => return self.grid_table(table, true, None),
+            Format::Haddock => return self.grid_table(table, true, None, out),
             Format::Muse
                 if columns < 2
                     || table
@@ -25,12 +25,12 @@ impl<'a, 'd> State<'a, 'd> {
                         .iter()
                         .any(|col| col.width != ColWidth::ColWidthDefault) =>
             {
-                return self.grid_table(table, false, None);
+                return self.grid_table(table, false, None, out);
             }
             Format::Muse => TableMode::Muse,
             Format::T2t => TableMode::T2t,
             Format::Vimdoc => TableMode::Vimdoc,
-            Format::Opml => return Ok(Doc::default()),
+            Format::Opml => return Ok(()),
         };
         let rows = table
             .head
@@ -45,7 +45,7 @@ impl<'a, 'd> State<'a, 'd> {
             }))
             .chain(table.foot.rows.iter().map(|row| (row, false)));
         let mut cells = Vec::new();
-        let mut muse_docs: Option<Vec<(*const Cell, Doc)>> =
+        let mut muse_tapes: Option<Vec<(*const Cell, Tape)>> =
             (mode == TableMode::Muse).then(Vec::new);
         let mut headers = Vec::new();
         let mut generated = 0usize;
@@ -57,8 +57,18 @@ impl<'a, 'd> State<'a, 'd> {
             }
             let mut rendered = Vec::new();
             for cell in row.cells.iter().take(columns) {
-                let doc = self.blocks(&cell.content)?;
-                let mut content = doc.render_limited(remaining).ok_or_else(output_limit)?;
+                let mut content = if let Some(tapes) = &mut muse_tapes {
+                    out.begin();
+                    self.blocks(&cell.content, out)?;
+                    let tape = out.end();
+                    let content = self.render_tape(&tape, remaining)?;
+                    tapes.push((std::ptr::from_ref(cell), tape));
+                    content
+                } else {
+                    self.rendered(remaining, &mut |state, out| {
+                        state.blocks(&cell.content, out)
+                    })?
+                };
                 remaining -= content.len();
                 if mode == TableMode::T2t {
                     if matches!(cell.content.as_slice(), [Block::Plain(_)])
@@ -68,22 +78,18 @@ impl<'a, 'd> State<'a, 'd> {
                     }
                     content = content.replace('\n', " ");
                 }
-                if let Some(docs) = &mut muse_docs {
-                    docs.push((std::ptr::from_ref(cell), doc));
-                }
                 rendered.push(content);
             }
             headers.push(header);
             cells.push(rendered);
         }
-        let caption = self
-            .blocks(&table.caption.long)?
-            .render_limited(remaining)
-            .ok_or_else(output_limit)?;
-        if let Some(docs) = muse_docs
+        let caption = self.rendered(remaining, &mut |state, out| {
+            state.blocks(&table.caption.long, out)
+        })?;
+        if let Some(tapes) = muse_tapes
             && cells.iter().flatten().any(|s| s.contains('\n'))
         {
-            return self.grid_table(table, false, Some(docs));
+            return self.grid_table(table, false, Some(tapes), out);
         }
         let mut widths = vec![0usize; columns];
         for row in &mut cells {
@@ -185,15 +191,17 @@ impl<'a, 'd> State<'a, 'd> {
         if result.len() > self.budget {
             return Err(crate::BoxError::from(output_limit()));
         }
-        Ok(literal(result))
+        out.text(&result);
+        Ok(())
     }
 
     fn grid_table(
         &mut self,
         table: &'d Table,
         haddock: bool,
-        mut prepared: Option<Vec<(*const Cell, Doc)>>,
-    ) -> Result<Doc> {
+        mut prepared: Option<Vec<(*const Cell, Tape)>>,
+        out: &mut Sink,
+    ) -> Result<()> {
         let mut remaining = self.budget;
         let mut result = weavon_markdown_writer::render_grid_table(
             table,
@@ -207,21 +215,23 @@ impl<'a, 'd> State<'a, 'd> {
                     let doc = prepared
                         .iter()
                         .position(|&(k, _)| k == key)
-                        .map(|idx| prepared.swap_remove(idx).1)
+                        .map(|idx| tape_to_doc(&prepared.swap_remove(idx).1))
                         .unwrap_or_default();
                     return Ok(doc);
                 }
-                let doc = self.blocks(&cell.content)?;
-                let text = doc.render_limited(remaining).ok_or_else(output_limit)?;
-                remaining -= text.len();
+                out.begin();
+                self.blocks(&cell.content, out)?;
+                let tape = out.end();
+                remaining -= self.render_tape(&tape, remaining)?.len();
+                let doc = tape_to_doc(&tape);
+                out.recycle(tape);
                 Ok(doc)
             },
         )?;
         if haddock {
-            let caption = self
-                .blocks(&table.caption.long)?
-                .render_limited(remaining)
-                .ok_or_else(output_limit)?;
+            let caption = self.rendered(remaining, &mut |state, out| {
+                state.blocks(&table.caption.long, out)
+            })?;
             if !caption.is_empty() {
                 result.push_str("\n\n");
                 result.push_str(&caption);
@@ -230,7 +240,8 @@ impl<'a, 'd> State<'a, 'd> {
         if result.len() > self.budget {
             return Err(crate::BoxError::from(output_limit()));
         }
-        Ok(literal(result))
+        out.text(&result);
+        Ok(())
     }
 
     fn check_table_width(&self, widths: &[usize], rows: usize, separator: usize) -> Result<()> {
@@ -246,7 +257,7 @@ impl<'a, 'd> State<'a, 'd> {
         Ok(())
     }
 
-    fn html_table(&mut self, table: &'d Table) -> Result<Doc> {
+    fn html_table(&mut self, table: &'d Table, out: &mut Sink) -> Result<()> {
         let columns = table.col_specs.len();
         let rows = table.head.rows.len()
             + table
@@ -259,13 +270,19 @@ impl<'a, 'd> State<'a, 'd> {
             return Err(crate::BoxError::from(output_limit()));
         }
 
-        let mut out = literal("<table>");
+        out.text("<table>");
         if !table.caption.long.is_empty() {
-            let mut caption = Doc::default();
+            out.cr();
+            out.text("<caption>");
+            let start = out.mark();
             for block in &table.caption.long {
-                caption = caption.above(self.block(block)?);
+                let gap = Gap::after(start, false, out);
+                let certain = self.writes(block);
+                self.below(out, gap, None, certain, &mut |state, out| {
+                    state.block(block, out)
+                })?;
             }
-            out = out.above(literal("<caption>") + caption + literal("</caption>"));
+            out.text("</caption>");
         }
         if table
             .col_specs
@@ -277,7 +294,8 @@ impl<'a, 'd> State<'a, 'd> {
                     ColWidth::ColWidthDefault => 0.0,
                     ColWidth::ColWidth(width) => (width * 100.0).floor(),
                 };
-                out = out.above(literal(format!("<col width=\"{percent:.0}%\" />")));
+                out.cr();
+                out.text(&format!("<col width=\"{percent:.0}%\" />"));
             }
         }
 
@@ -286,26 +304,32 @@ impl<'a, 'd> State<'a, 'd> {
         if let Some(row) = head.next()
             && row.cells.iter().any(|cell| !cell.content.is_empty())
         {
-            out = out
-                .above(literal("<thead>"))
-                .above(self.textile_table_row(table, row, &mut spans, "th")?)
-                .above(literal("</thead>"));
+            out.cr();
+            out.text("<thead>");
+            self.textile_table_row(table, row, &mut spans, "th", out)?;
+            out.cr();
+            out.text("</thead>");
         }
-        out = out.above(literal("<tbody>"));
+        out.cr();
+        out.text("<tbody>");
         for row in head {
-            out = out.above(self.textile_table_row(table, row, &mut spans, "td")?);
+            self.textile_table_row(table, row, &mut spans, "td", out)?;
         }
         for body in &table.bodies {
             spans.fill(0);
             for row in body.head.iter().chain(&body.body) {
-                out = out.above(self.textile_table_row(table, row, &mut spans, "td")?);
+                self.textile_table_row(table, row, &mut spans, "td", out)?;
             }
         }
         spans.fill(0);
         for row in &table.foot.rows {
-            out = out.above(self.textile_table_row(table, row, &mut spans, "td")?);
+            self.textile_table_row(table, row, &mut spans, "td", out)?;
         }
-        Ok(out.above(literal("</tbody>")).above(literal("</table>")))
+        out.cr();
+        out.text("</tbody>");
+        out.cr();
+        out.text("</table>");
+        Ok(())
     }
 
     fn textile_table_row(
@@ -314,8 +338,10 @@ impl<'a, 'd> State<'a, 'd> {
         row: &'d Row,
         spans: &mut [i64],
         tag: &str,
-    ) -> Result<Doc> {
-        let mut out = literal("<tr>");
+        out: &mut Sink,
+    ) -> Result<()> {
+        out.cr();
+        out.text("<tr>");
         let mut cells = row.cells.iter();
         for (column, spec) in table.col_specs.iter().enumerate() {
             let align = match spec.align {
@@ -323,28 +349,27 @@ impl<'a, 'd> State<'a, 'd> {
                 Alignment::AlignRight => "right",
                 _ => "left",
             };
-            let mut content = Doc::default();
+            out.cr();
+            out.text_parts(&["<", tag, " align=\"", align, "\">"]);
             if spans.copy_at(column) == 0
                 && let Some(cell) = cells.next()
             {
                 let width = usize::try_from(cell.col_span.max(1)).unwrap_or(usize::MAX);
                 let end = column.saturating_add(width).min(spans.len());
                 spans[column..end].fill(cell.row_span.max(1));
-                content = self.blocks(&cell.content)?;
-                content += match cell.content.last() {
-                    Some(Block::Para(_)) => layout::cr(),
-                    Some(Block::CodeBlock(b)) if textile_native_code(&b.1) => layout::blankline(),
-                    _ => Doc::default(),
-                };
+                self.blocks(&cell.content, out)?;
+                match cell.content.last() {
+                    Some(Block::Para(_)) => out.cr(),
+                    Some(Block::CodeBlock(b)) if textile_native_code(&b.1) => out.blankline(),
+                    _ => {}
+                }
             }
             spans[column] = spans[column].saturating_sub(1).max(0);
-            out = out.above(
-                literal(weavon_data::concat5("<", tag, " align=\"", align, "\">"))
-                    + content
-                    + literal(weavon_data::concat3("</", tag, ">")),
-            );
+            out.text_parts(&["</", tag, ">"]);
         }
-        Ok(out.above(literal("</tr>")))
+        out.cr();
+        out.text("</tr>");
+        Ok(())
     }
 }
 
