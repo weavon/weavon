@@ -154,9 +154,7 @@ impl W<'_> {
     fn write_blocks_before(&mut self, blocks: &[Block], after: Option<&Block>) -> Result<()> {
         self.enter()?;
         for (index, block) in blocks.iter().enumerate() {
-            if index.is_multiple_of(128) {
-                self.check_deadline()?;
-            }
+            self.step()?;
             let previous = index.checked_sub(1).and_then(|i| blocks.get(i));
             let next = blocks.get(index + 1).or(after);
             self.block_with_spacing(previous, block, next)?;
@@ -279,7 +277,11 @@ impl W<'_> {
                 self.header(*level, attr, inlines)?;
             }
             Block::HorizontalRule => self.horizontal_rule(),
-            Block::Table(table) => self.table(block, table)?,
+            Block::Table(table) => {
+                let cell_room = self.cell_room;
+                self.table(block, table)?;
+                self.cell_room = cell_room;
+            }
             Block::Figure(b) => {
                 let (attr, caption, blocks) = &**b;
                 self.figure(block, attr, caption, blocks)?;

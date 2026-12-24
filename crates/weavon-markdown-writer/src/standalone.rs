@@ -15,12 +15,11 @@ use crate::Result;
 use weavon_ast::{Attr, Block, Inline, Pandoc, Text};
 use weavon_core::{Context, Extension, ReferenceLocation};
 use weavon_layout::{
-    Doc, Sink, chomp, cr, double_quotes, empty, hang, literal, nest, nowrap, space, tape_to_doc,
-    vcat,
+    Doc, chomp, cr, doc_to_tape, double_quotes, empty, hang, literal, nest, nowrap, space,
+    tape_to_doc, vcat,
 };
 use weavon_templates::{Context as TemplateContext, Template, Val};
 
-use crate::out::Out;
 use crate::{Variant, W, depth_error};
 
 impl W<'_> {
@@ -84,11 +83,30 @@ impl W<'_> {
                 .or_insert(Val::Simple(value));
         }
         let width = crate::line_width_for(self.opts, self.variant);
-        let outer = std::mem::replace(&mut self.out, Out::new(Sink::recorder()));
-        self.document(blocks)?;
-        let body = std::mem::replace(&mut self.out, outer).into_tape();
+        let stop = || conversion.check_deadline().is_err();
+        let around = template
+            .render_around_until(&mut context, "body", self.out.work_limit(), stop)
+            .and_then(|(before, after)| Some((doc_to_tape(&before)?, doc_to_tape(&after)?)));
+        let body = match around {
+            Some((before, after)) => {
+                self.out.append_layout(&before);
+                let start = self.out.mark();
+                self.document(blocks)?;
+                if self.out.wrote_since(start) {
+                    self.out.remove_final_newline();
+                    self.out.append_layout(&after);
+                    return Ok(self.finish()?);
+                }
+                Doc::default()
+            }
+            None => tape_to_doc(&self.tape(|w| w.document(blocks))?),
+        };
+        context
+            .0
+            .entry("body".to_owned())
+            .or_insert(Val::Simple(body));
         conversion
-            .render_template_body(template, context, body, width)
+            .render_template_owned(template, context, width)
             .map(Text::from)
     }
 

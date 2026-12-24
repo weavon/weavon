@@ -629,7 +629,21 @@ impl W<'_> {
         self.in_table = true;
         let tape = self.tape(|w| w.write_blocks(&cell.content));
         self.in_table = false;
-        tape
+        let tape = tape?;
+        self.cell_room = self
+            .cell_room
+            .checked_sub(tape.text_len())
+            .ok_or_else(crate::output_limit_error)?;
+        Ok(tape)
+    }
+
+    /// Fails when `lines` table lines of `width` characters are larger than
+    /// the output limit.
+    fn check_table_size(&self, width: usize, lines: usize) -> Result<()> {
+        if width.saturating_mul(lines) > self.out.limit() {
+            return Err(crate::output_limit_error().into());
+        }
+        Ok(())
     }
 
     fn cell_doc(&mut self, cell: &Cell) -> Result<Doc> {
@@ -803,6 +817,7 @@ impl W<'_> {
             self.out.cr();
         }
         for (index, row) in docs.1.iter().enumerate() {
+            self.step()?;
             if index > 0 {
                 self.out.blankline();
             }

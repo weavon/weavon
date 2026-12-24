@@ -24,6 +24,9 @@ impl W<'_> {
         let mut context = Context::pure();
         context.limits.max_nesting_depth = self.max_depth.saturating_sub(self.depth);
         context.limits.max_table_cells = self.max_table_cells;
+        context.limits.max_output_size = u64::try_from(self.out.work_limit()).unwrap_or(u64::MAX);
+        context.set_deadline(self.deadline);
+        context.set_cancel_token(self.cancel.clone());
         context.hold_messages();
         let stripped;
         let blocks = if self.breaks_as_spaces || (self.in_heading && !self.heading_has_breaks) {

@@ -46,7 +46,7 @@ use weavon_core::{
     CancelToken, Context, Error, Extension, Extensions, FormatId, LogMessage, ReferenceLocation,
     WrapOption, Writer, WriterOptions,
 };
-use weavon_layout::{Sink, Tape, tape_to_doc};
+use weavon_layout::{Tape, tape_to_doc};
 
 use crate::escape::Escapes;
 use crate::out::{Mark, Out};
@@ -121,7 +121,7 @@ pub fn write_round_trip_markdown(
     let mut w = W::for_context(options, Variant::Markdown, context);
     w.round_trip = true;
     w.document(&doc.blocks)?;
-    let body = w.finish().into_text();
+    let body = w.finish()?;
     for message in std::mem::take(&mut w.messages) {
         context.report(message);
     }
@@ -172,7 +172,7 @@ pub(crate) fn write_dialect(
                 w.out.blankline();
             }
             w.document(blocks)?;
-            w.finish().into_text()
+            w.finish()?
         }
     };
     for message in std::mem::take(&mut w.messages) {
@@ -336,6 +336,8 @@ pub(crate) struct W<'a> {
     pub max_depth: usize,
     /// The largest number of grid positions (rows times columns) of one table.
     pub max_table_cells: usize,
+    /// The bytes of text that the cells of the open tables can still hold.
+    pub cell_room: usize,
     pub deadline: Option<Instant>,
     pub cancel: Option<CancelToken>,
     pub messages: Vec<LogMessage>,
@@ -400,7 +402,6 @@ pub(crate) struct W<'a> {
     /// The number of note contents that the writer copied.
     #[cfg(test)]
     pub note_copies: usize,
-    /// The number of times that the writer read the deadline.
     #[cfg(test)]
     pub deadline_checks: std::cell::Cell<usize>,
 }
@@ -414,7 +415,7 @@ impl<'a> W<'a> {
             callout_fence: 0,
             ext: opts.extensions,
             escapes: Escapes::new(variant, opts.extensions, opts.prefer_ascii),
-            out: Out::new(Sink::new(line_width_for(opts, variant), usize::MAX)),
+            out: Out::new(line_width_for(opts, variant), usize::MAX),
             notes: Vec::new(),
             note_count: 0,
             note_keys: Vec::new(),
@@ -422,6 +423,7 @@ impl<'a> W<'a> {
             depth: 0,
             max_depth,
             max_table_cells: weavon_core::Limits::default().max_table_cells,
+            cell_room: usize::MAX,
             deadline: None,
             cancel: None,
             messages: Vec::new(),
@@ -461,6 +463,9 @@ impl<'a> W<'a> {
     fn for_context(opts: &'a WriterOptions, variant: Variant, context: &Context) -> Self {
         let mut w = W::new(opts, variant, context.limits.max_nesting_depth);
         w.max_table_cells = context.limits.max_table_cells;
+        let limit = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
+        w.out = Out::new(line_width_for(opts, variant), limit);
+        w.cell_room = w.out.work_limit();
         w.deadline = context.deadline();
         w.cancel = context.cancel_token().cloned();
         w
@@ -473,6 +478,25 @@ impl<'a> W<'a> {
             return Err(Error::Cancelled.into());
         }
         Context::check_deadline_at(self.deadline).map_err(Into::into)
+    }
+
+    /// Counts one step. After enough work, the step fails when the output is
+    /// over its limit, at a cancel, or at the deadline.
+    #[inline(always)]
+    pub(crate) fn step(&mut self) -> Result<()> {
+        if self.out.step() {
+            return self.check_limits();
+        }
+        Ok(())
+    }
+
+    #[cold]
+    fn check_limits(&mut self) -> Result<()> {
+        if self.out.exceeded() {
+            return Err(output_limit_error().into());
+        }
+        self.out.restart_work();
+        self.check_deadline()
     }
 
     pub(crate) fn has(&self, extension: Extension) -> bool {
@@ -509,6 +533,7 @@ impl<'a> W<'a> {
 
     /// Counts one nesting level and fails when the document is too deep.
     pub(crate) fn enter(&mut self) -> Result<()> {
+        self.step()?;
         self.depth += 1;
         if self.depth > self.max_depth {
             return Err(depth_error().into());
@@ -520,8 +545,11 @@ impl<'a> W<'a> {
         self.depth = self.depth.saturating_sub(1);
     }
 
-    fn finish(&mut self) -> String {
-        std::mem::replace(&mut self.out, Out::new(Sink::recorder())).finish()
+    fn finish(&mut self) -> Result<Text> {
+        let text = std::mem::replace(&mut self.out, Out::new(None, 0)).finish();
+        self.check_deadline()?;
+        let text = text.ok_or_else(output_limit_error)?;
+        Ok(text.into_text())
     }
 
     pub(crate) fn tape(&mut self, write: impl FnOnce(&mut Self) -> Result<()>) -> Result<Tape> {
@@ -591,9 +619,7 @@ impl<'a> W<'a> {
         self.enter()?;
         let start = self.out.mark();
         for (index, block) in blocks.iter().enumerate() {
-            if index.is_multiple_of(128) {
-                self.check_deadline()?;
-            }
+            self.step()?;
             if location == ReferenceLocation::EndOfSection
                 && !self.in_section_flush
                 && matches!(block, Block::Header(..))
@@ -656,6 +682,7 @@ impl<'a> W<'a> {
         self.below(start, true, |w| {
             w.out.open_nest(2);
             for (index, reference) in refs.iter().enumerate() {
+                w.step()?;
                 if index > 0 {
                     w.out.cr();
                 }
@@ -986,6 +1013,10 @@ pub(crate) fn depth_error() -> Error {
     Error::App(text_from(
         "The document is nested too deeply for the Markdown writer",
     ))
+}
+
+pub(crate) fn output_limit_error() -> Error {
+    Error::App(text_from("The document exceeds the output limit."))
 }
 
 /// The error for a table with more grid positions than the table-cell limit.

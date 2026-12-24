@@ -17,7 +17,6 @@ fn options(template: Option<&str>) -> WriterOptions {
     options
 }
 
-/// Writes `blocks` with a small output limit and returns the writer.
 fn write_to_limit<'a>(options: &'a WriterOptions, blocks: Vec<Block>) -> W<'a> {
     let mut context = Context::pure();
     context.limits.max_output_size = 1_024;

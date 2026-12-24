@@ -597,7 +597,6 @@ fn the_border_of_a_headless_grid_table_is_linear_in_the_columns() {
     }
 }
 
-/// Writes `doc` with an output limit in one of the dialects of this crate.
 fn write_within(
     doc: &Pandoc,
     format: &str,

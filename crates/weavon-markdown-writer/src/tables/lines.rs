@@ -131,6 +131,7 @@ impl W<'_> {
         self.out.text(&dashes);
         self.out.cr();
         for row in &cells.1 {
+            self.step()?;
             self.simple_row(g, &widths, row);
         }
         if cells.0.is_none() {
@@ -215,6 +216,9 @@ impl W<'_> {
             };
             sep.push_str(&cell);
             sep.push('|');
+        }
+        if padded {
+            self.check_table_size(natural_sum, cells.1.len())?;
         }
         let widths = padded.then_some(natural.as_slice());
         let empty_head = Vec::new();

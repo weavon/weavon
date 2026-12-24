@@ -197,6 +197,7 @@ impl W<'_> {
         let plain_words = !self.upper && !self.in_script;
         let mut index = 0;
         while let Some(inline) = inlines.get(index) {
+            self.step()?;
             if plain_words && !at_start {
                 let words = self
                     .out
@@ -464,6 +465,7 @@ impl W<'_> {
     }
 
     /// Outer breakable spaces and line breaks go outside non-HTML delimiters.
+    /// Under `nowrap`, a recording keeps them breakable for this step.
     fn delimited(
         &mut self,
         content: &[Inline],
@@ -480,8 +482,6 @@ impl W<'_> {
             return self.enclosed(content, open, close);
         }
         if self.out.nowrap {
-            // A recording keeps the spaces breakable, so that the outer ones
-            // go outside the delimiters.
             let tape = self.tape(|w| w.delimited(content, open, close))?;
             self.out.append(&tape);
             return Ok(());
@@ -859,8 +859,7 @@ mod tests {
             .spawn(|| {
                 for n in [500, 1_000, 2_000, 4_000] {
                     let marks = "***".repeat(n / 2);
-                    // The spaces of a heading do not break, so all of them stay.
-                    let spaces = " ".repeat(n + 1);
+                    let unbreakable_spaces = " ".repeat(n + 1);
                     let list = nested(n);
                     let heading = vec![Block::header(1, Attr::default(), list.clone())];
                     let blocks = vec![Block::Para(list)];
@@ -868,15 +867,17 @@ mod tests {
                     options.columns = 100_000;
                     for (blocks, text) in [
                         (blocks, format!("{marks}x{marks}\n")),
-                        (heading, format!("# {spaces}{marks}x{marks}{spaces}\n")),
+                        (
+                            heading,
+                            format!("# {unbreakable_spaces}{marks}x{marks}{unbreakable_spaces}\n"),
+                        ),
                     ] {
                         let mut w = W::new(&options, Variant::Markdown, 2 * n + 10);
                         w.document(&blocks)
                             .expect("the nesting is within the limit");
-                        // A replay at each level would take in about n² events.
                         let replayed = w.out.replayed;
                         assert!(replayed <= 8 * n, "{n}: {replayed} events");
-                        let written = w.finish();
+                        let written = w.finish().expect("the output has no limit");
                         assert!(written == text, "{n}: {written}");
                         std::mem::forget(blocks);
                     }
