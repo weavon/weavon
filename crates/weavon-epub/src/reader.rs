@@ -231,6 +231,8 @@ fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<
         } else {
             Sources::from_text(text)
         };
+        let may_have_title_page = options.extensions.contains(Extension::EpubHtmlExts)
+            && xhtml::may_have_title_page(&sources.as_cow());
         context.limits.max_table_cells = remaining;
         context.limits.max_nesting_depth = depth;
         let chapter = html.read(&sources, options, context);
@@ -244,7 +246,7 @@ fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<
                 " cells that the input does not write",
             )))
         })?;
-        if options.extensions.contains(Extension::EpubHtmlExts) {
+        if may_have_title_page {
             remove_title_pages(&mut chapter.blocks);
         }
         let mut visitor = ChapterVisitor {

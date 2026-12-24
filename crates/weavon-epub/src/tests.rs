@@ -250,6 +250,24 @@ fn native_links_keep_chapters_with_the_same_filename_distinct() {
 }
 
 #[test]
+fn removes_title_pages_in_each_spelling_that_the_html_reader_knows() {
+    for kind in [
+        "titlepage",
+        "halftitlepage",
+        "title&#112;age",
+        "title&#x70;age",
+    ] {
+        let one = format!("<div epub:type=\"{kind}\"><p>gone</p></div><p>kept</p>");
+        let doc = read(&fixture(OPF, &one, ""), &mut Context::pure()).unwrap();
+        let text = weavon_core::shared::stringify_blocks(&doc.blocks);
+        assert!(
+            text.contains("kept") && !text.contains("gone"),
+            "{kind}: {text}"
+        );
+    }
+}
+
+#[test]
 fn leaves_images_outside_the_package_unloaded() {
     let bytes = fixture(
         OPF,
