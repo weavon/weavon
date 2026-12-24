@@ -335,15 +335,23 @@ impl Writer<'_> {
     fn media_table(&mut self, out: &mut Page, table: &Table, depth: usize) -> Result<()> {
         self.depth(depth)?;
         let width = table.col_specs.len();
-        let heads = (table.head.rows.iter()).map(|row| (row, width));
-        let bodies = table.bodies.iter().flat_map(|body| {
-            let columns = usize::try_from(body.row_head_columns).unwrap_or(0);
-            let heads = body.head.iter().map(|row| (row, width));
-            heads.chain(body.body.iter().map(move |row| (row, columns)))
-        });
-        let foot = table.foot.rows.iter().map(|row| (row, width));
-        let rows: Vec<_> = heads.chain(bodies).chain(foot).collect();
-        self.charge_spans(rows.iter().map(|(row, _)| *row))?;
+        let mut rows = Vec::new();
+        let mut add = |section, columns| {
+            for row in section {
+                self.charge_spans(row)?;
+                rows.push((row, columns));
+            }
+            Result::Ok(())
+        };
+        add(&table.head.rows, width)?;
+        for body in &table.bodies {
+            add(&body.head, width)?;
+            add(
+                &body.body,
+                usize::try_from(body.row_head_columns).unwrap_or(0),
+            )?;
+        }
+        add(&table.foot.rows, width)?;
 
         out.parts(&["{|", &html_attr("wikitable", &table.attr, &[])]);
         out.cr();

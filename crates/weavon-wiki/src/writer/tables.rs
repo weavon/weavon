@@ -13,11 +13,14 @@ pub(super) fn table_rows(table: &Table) -> (bool, Vec<&Row>) {
     let heading = (table.head.rows.first())
         .filter(|_| !table.col_specs.is_empty())
         .is_some_and(|row| row.cells.iter().any(|cell| !cell.content.is_empty()));
-    let bodies = table.bodies.iter();
-    let rows = (table.head.rows.iter().skip(usize::from(!heading)))
-        .chain(bodies.flat_map(|body| body.head.iter().chain(&body.body)))
-        .chain(&table.foot.rows)
-        .collect();
+    let head = table.head.rows.get(usize::from(!heading)..);
+    let mut rows = Vec::new();
+    rows.extend(head.unwrap_or_default());
+    for body in &table.bodies {
+        rows.extend(&body.head);
+        rows.extend(&body.body);
+    }
+    rows.extend(&table.foot.rows);
     (heading, rows)
 }
 
@@ -29,7 +32,9 @@ pub(super) fn expand<'w, T: Default>(
     width: usize,
     render: &mut dyn FnMut(&mut Writer<'w>, &Cell) -> Result<T>,
 ) -> Result<Vec<Vec<T>>> {
-    writer.charge_spans(rows.iter().copied())?;
+    for row in rows {
+        writer.charge_spans(row)?;
+    }
     let mut next_free_row = vec![0; width];
     let mut grid = Vec::with_capacity(rows.len());
     for (index, row) in rows.iter().enumerate() {
@@ -71,8 +76,8 @@ impl Writer<'_> {
     }
 
     /// Takes the extra cells of spans from the cells that the document can have.
-    pub(super) fn charge_spans<'a>(&mut self, rows: impl Iterator<Item = &'a Row>) -> Result<()> {
-        for cell in rows.flat_map(|row| &row.cells) {
+    pub(super) fn charge_spans(&mut self, row: &Row) -> Result<()> {
+        for cell in &row.cells {
             let cells = span(cell.col_span).checked_mul(span(cell.row_span));
             self.charge(cells.ok_or_else(cell_error)? - 1)?;
         }
