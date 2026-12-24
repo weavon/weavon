@@ -1,6 +1,9 @@
 //! A search vault: static HTML, JavaScript and JSON files that search a
 //! corpus in a browser with no server and no network.
 
+#[cfg(test)]
+mod pages;
+
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -446,8 +449,8 @@ mod tests {
     #[test]
     fn each_asset_is_its_source_file() {
         assert_eq!(asset(Asset::Script), include_str!("vault.js"));
-        assert_eq!(asset(Asset::Head), include_str!("head.html"));
-        assert_eq!(asset(Asset::Search), include_str!("search.html"));
+        assert_eq!(asset(Asset::Head), pages::HEAD);
+        assert_eq!(asset(Asset::Search), pages::SEARCH);
     }
 
     #[test]

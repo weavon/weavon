@@ -1,7 +1,7 @@
 //! A stable sort by number keys with one shared copy of the sort code.
 //!
-//! The standard `sort_by` makes one copy of its algorithm, of 1 KB to 3 KB,
-//! for each element type and each comparison.
+//! The standard `sort_by` makes one copy of its algorithm for each element type
+//! and each comparison.
 
 pub(crate) fn sort_by_keys<T>(items: &mut [T], keys: &[&dyn Fn(&T) -> u32]) {
     if items.len() < 2 {
