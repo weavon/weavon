@@ -34,9 +34,9 @@ impl Job {
 
 pub(super) fn summary(command: Subcommand) -> Option<&'static str> {
     Some(match command {
-        Subcommand::Index => cold!("Build or update the search index of a folder"),
-        Subcommand::Grep => cold!("Find the documents and blocks that hold words"),
-        Subcommand::Read => cold!("Read a document or one part of it in a token limit"),
+        Subcommand::Index => "Build or update the search index of a folder",
+        Subcommand::Grep => "Find the documents and blocks that hold words",
+        Subcommand::Read => "Read a document or one part of it in a token limit",
         _ => return None,
     })
 }
