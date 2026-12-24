@@ -34,12 +34,14 @@ fn decode_group(group: usize) -> Option<String> {
     }
 }
 
-/// The streams of the syntax at `position` in `group`. The group starts with
+/// The streams of the syntax at `position` of a group. The group starts with
 /// the number of syntaxes and the stream lengths of each syntax. The first
 /// streams of all syntaxes follow, then the second streams, and so on.
-fn streams(group: usize, position: usize) -> Option<[&'static str; STREAMS]> {
-    let mut rest = group_text(group);
+fn streams(mut rest: &str, position: usize) -> Option<[&str; STREAMS]> {
     let count = take_number(&mut rest)?;
+    if count > rest.len() / STREAMS {
+        return None;
+    }
     let mut lens = Vec::with_capacity(count);
     for _ in 0..count {
         let mut syntax = [0; STREAMS];
@@ -133,7 +135,7 @@ pub(super) fn parse_builtin(meta: &BuiltinMeta) -> Option<Syntax> {
         meta.short_name(),
         meta.path(),
         meta.extensions(),
-        streams(meta.group, meta.position)?,
+        streams(group_text(meta.group), meta.position)?,
     )?;
     inline_nested_includes(&mut syntax);
     Some(syntax)
@@ -197,6 +199,18 @@ fn without_includes(syntax: &Syntax, name: &str) -> Option<Vec<Rule>> {
 mod tests {
     use super::*;
     use crate::Registry;
+
+    #[test]
+    fn a_damaged_group_gives_no_streams() {
+        let group = "\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}abcde";
+        assert_eq!(streams(group, 0), Some(["a", "b", "c", "d", "e"]));
+        for end in 0..group.len() {
+            assert_eq!(streams(&group[..end], 0), None, "{end}");
+        }
+        for damaged in ["\u{10ffff}", "\u{10ffff}\u{1}\u{1}\u{1}\u{1}\u{1}abcde"] {
+            assert_eq!(streams(damaged, 0), None, "{damaged:?}");
+        }
+    }
 
     #[test]
     fn common_languages_need_no_lzma_group() {

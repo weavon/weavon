@@ -19,6 +19,10 @@ pub(crate) const STREAMS: usize = 5;
 
 const INCLUDED_LIST: usize = 31;
 
+/// The most pops of one switch in a definition that is not damaged. A document
+/// writer has no deeper context stack.
+const MAX_POPS: usize = 128;
+
 pub(crate) fn decode<'a>(
     name: &str,
     short_name: &str,
@@ -291,6 +295,9 @@ impl<'a> Reader<'a> {
     fn switch(&mut self) -> Option<Vec<ContextSwitch>> {
         let number = self.number()?;
         let (pops, pushes) = (number / 8, number % 8);
+        if pops > MAX_POPS {
+            return None;
+        }
         let mut out = Vec::with_capacity(pops + pushes);
         out.resize(pops, ContextSwitch::Pop);
         for _ in 0..pushes {
