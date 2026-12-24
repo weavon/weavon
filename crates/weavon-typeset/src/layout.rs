@@ -130,7 +130,7 @@ pub(crate) use line::{
 pub(crate) use links::accepts_link;
 use links::{link_target, push_bounded};
 use lists::{indent, ordered_markers, split_task_item};
-use media::{image_alt, single_image};
+use media::{caption_alt, image_alt, single_image};
 use notes::Footnotes;
 pub use notes::{NotePlacement, note_placement};
 use page_setup::PageCounter;
@@ -857,6 +857,9 @@ struct Layout<'d, 'c> {
     box_end: Option<FlowPos>,
     /// Sequential counter for figures (used to synthesize LOF anchors when `attr.id` is empty).
     figure_counter: usize,
+    /// The caption of the innermost open figure, for an image with no text of
+    /// its own.
+    figure_caption: String,
     /// Sequential counter for tables (used to synthesize LOT anchors when `attr.id` is empty).
     table_counter: usize,
     /// True when `title_block` rendered visible content on page 1.

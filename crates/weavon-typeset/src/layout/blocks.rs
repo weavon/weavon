@@ -252,7 +252,10 @@ impl<'d> Layout<'d, '_> {
                     if caption_above && !caption.long.is_empty() {
                         layout.caption(&caption.long, x, w, depth)?;
                     }
+                    let outer =
+                        std::mem::replace(&mut layout.figure_caption, caption_alt(&caption.long));
                     layout.blocks(children, x, w, depth + 1)?;
+                    layout.figure_caption = outer;
                     if !caption_above && !caption.long.is_empty() {
                         layout.caption(&caption.long, x, w, depth)?;
                     }

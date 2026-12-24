@@ -187,3 +187,15 @@ fn a_caption_describes_only_the_images_of_its_figure() {
         [text("Inner"), text("Outer"), None, None]
     );
 }
+
+#[test]
+fn a_long_caption_gives_its_start_as_the_text_of_an_image() {
+    for (caption, alt) in [
+        ("word ".repeat(400), "word ".repeat(200)),
+        ("\u{56fe}".repeat(2000), "\u{56fe}".repeat(1000)),
+    ] {
+        let bare = Block::Para(vec![image(&[], "", "")]);
+        let blocks = vec![figure(vec![Block::Plain(words(&caption))], vec![bare])];
+        assert_eq!(figure_texts(blocks), [Some(alt.trim_end().to_owned())]);
+    }
+}

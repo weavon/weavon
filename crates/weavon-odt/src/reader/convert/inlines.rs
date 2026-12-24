@@ -409,13 +409,12 @@ impl<'a, 'b> Converter<'a, 'b> {
         if !self.context.compat_mode().is_native() {
             return None;
         }
-        let description = frame.child(SVG, "desc")?.all_text();
-        let description = description.trim();
-        if description.is_empty() {
-            return None;
-        }
+        let mut texts = ["desc", "title"]
+            .into_iter()
+            .filter_map(|name| Some(frame.child(SVG, name)?.all_text()));
+        let text = texts.find(|text| !text.trim().is_empty())?;
         let mut alt = Vec::new();
-        push_prose_text(description, &mut alt);
+        push_prose_text(text.trim(), &mut alt);
         Some(alt)
     }
 

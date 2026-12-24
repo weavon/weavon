@@ -112,7 +112,7 @@ impl<'d> Layout<'d, '_> {
                         {
                             let idx = *fig_idx;
                             *fig_idx += 1;
-                            let alt_text = image_alt(alt, &target.title);
+                            let alt_text = image_alt(attr, alt, &target.title);
                             let label = if alt_text.is_empty() {
                                 cat_u("Figure ", (idx + 1) as u64, "")
                             } else {
