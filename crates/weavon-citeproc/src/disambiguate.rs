@@ -5,36 +5,30 @@
 //! The searches that upstream makes over all pairs of items use maps here,
 //! with the same result.
 
+use std::collections::HashSet;
+use std::rc::Rc;
 use std::sync::Arc;
 use weavon_ast::SortCold as _;
-use weavon_ast::slicing::EditExt as _;
 
-use crate::citeproc::{Citation, CitationItem, Engine, Positions};
+use crate::citeproc::{Citation, CitationItem, Engine};
 use crate::eval::{DisambiguationData, EvalError, NameHint, initialize_name};
+use crate::item_cache::{Analysis, DisambData, ItemCache};
 use crate::output::{self, Output, Tag};
-use crate::reference::{Date, Name};
+use crate::reference::{Name, Val};
 use crate::sort::{self, SortKeyValue};
 use crate::types::{
     GivenNameDisambiguationRule, ItemType, Position, SubsequentAuthorSubstituteRule,
 };
 
-/// `DisambData`: the parts of a rendered item that make it ambiguous.
-/// The derived order is the order of upstream.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct DisambData {
-    item: String,
-    names: Vec<Name>,
-    dates: Vec<Date>,
-    rendered: String,
-}
-
-/// `RenderedCitation`: a citation, the positions of its items and the
-/// disambiguation data of its items.
+/// `RenderedCitation`: the positions of the items of a citation, and what
+/// disambiguation reads from each item that gives output.
 struct Rendered {
     positions: Vec<Vec<Position>>,
-    output: Output,
-    data: Vec<DisambData>,
+    items: Vec<(ItemType, Rc<Analysis>)>,
 }
+
+/// Items with the same rendered text.
+type Group = Vec<Rc<DisambData>>;
 
 type States = Vec<DisambiguationData>;
 
@@ -78,7 +72,8 @@ pub(crate) fn disambiguate_citations(
         items: vec![CitationItem::new(id)],
         ..Citation::default()
     }));
-    let mut rendered = render_all(engine, &all)?;
+    let mut cache = ItemCache::new(engine, citations);
+    let mut rendered = analyze_all(engine, &mut cache, &all)?;
 
     let lang = engine.locale.language.clone();
     let strategy = engine.style.options.disambiguation;
@@ -86,10 +81,17 @@ pub(crate) fn disambiguate_citations(
         && rule != GivenNameDisambiguationRule::ByCite
     {
         let names_map = Arc::new(global_names_map(&rendered, rule, lang.as_ref()));
-        for d in &mut engine.disamb {
+        for (n, (d, reference)) in engine.disamb.iter_mut().zip(&engine.refs).enumerate() {
             d.name_map = Arc::clone(&names_map);
+            let has_hint = |value: &Val<_>| match value {
+                Val::Names(names) => names.iter().any(|name| d.name_hint(name).is_some()),
+                _ => false,
+            };
+            if reference.variables.values().any(has_hint) {
+                cache.forget(n);
+            }
         }
-        rendered = render_all(engine, &all)?;
+        rendered = analyze_all(engine, &mut cache, &all)?;
     }
 
     let states = engine.disamb.clone();
@@ -102,40 +104,69 @@ pub(crate) fn disambiguate_citations(
             citations: &all,
             rendered,
             states,
+            cache: &mut cache,
         };
         disamb.analyze(ambiguities)?;
     }
-    let rendered_out = render_all(engine, citations)?;
-    let mut outputs = Vec::with_capacity(rendered_out.len());
-    for r in rendered_out {
-        outputs.push(r.output);
+    engine.clear_history();
+    let layout = &engine.style.citation;
+    let mut outputs = Vec::with_capacity(citations.len());
+    for (group, citation) in (1..).zip(citations) {
+        outputs.push(engine.eval_layout(layout, group, citation, Some(&mut cache))?);
     }
     Ok(outputs)
 }
 
 /// `renderAll`: each citation with an empty cite history at the start.
-fn render_all(engine: &mut Engine, citations: &[Citation]) -> Result<Vec<Rendered>, EvalError> {
+fn analyze_all(
+    engine: &mut Engine,
+    cache: &mut ItemCache,
+    citations: &[Citation],
+) -> Result<Vec<Rendered>, EvalError> {
     engine.clear_history();
-    let style = engine.style;
     let mut out = Vec::with_capacity(citations.len());
     for (group, citation) in (1..).zip(citations) {
-        let (output, positions) =
-            engine.eval_layout(&style.citation, group, citation, Positions::History)?;
-        out.push(rendered(output, positions));
+        let mut seen = Vec::with_capacity(citation.items.len());
+        engine.walk_cites(
+            group,
+            citation,
+            &citation.items,
+            |engine, item, positions| {
+                // An item reads the history before its own cite changes it.
+                let analysis = analyze_item(engine, cache, citation, item, &positions, seen.len())?;
+                seen.push((item.kind, positions, analysis));
+                Ok(())
+            },
+        )?;
+        let mut rendered = Rendered {
+            positions: Vec::with_capacity(seen.len()),
+            items: Vec::with_capacity(seen.len()),
+        };
+        for (kind, positions, analysis) in seen {
+            rendered.positions.push(positions);
+            rendered
+                .items
+                .extend(analysis.map(|analysis| (kind, analysis)));
+        }
+        out.push(rendered);
     }
     Ok(out)
 }
 
-fn rendered(output: Output, positions: Vec<Vec<Position>>) -> Rendered {
-    let data = extract_tag_items(&output)
-        .into_iter()
-        .map(|(item, x)| to_disamb_data(item, x))
-        .collect();
-    Rendered {
-        positions,
-        output,
-        data,
-    }
+/// The analysis of the item at `place` in a citation.
+fn analyze_item(
+    engine: &mut Engine,
+    cache: &mut ItemCache,
+    citation: &Citation,
+    item: &CitationItem,
+    positions: &[Position],
+    place: usize,
+) -> Result<Option<Rc<Analysis>>, EvalError> {
+    let layout = &engine.style.citation;
+    let name_options = engine.name_options(layout);
+    let is_last = place + 1 == citation.items.len() && citation.suffix.is_none();
+    let suffix = layout.formatting.suffix.as_deref().filter(|_| is_last);
+    cache.analyze(engine, name_options, positions, item, suffix)
 }
 
 /// `universe`: the output and each part inside it, in pre-order.
@@ -155,76 +186,26 @@ pub(crate) fn universe(x: &Output) -> Vec<&Output> {
     out
 }
 
-/// `extractTagItems`: the normal items, without the items that hold the
-/// term `ibid`.
-fn extract_tag_items(x: &Output) -> Vec<(&str, &Output)> {
-    universe(x)
-        .into_iter()
-        .filter_map(|y| match y {
-            Output::Tagged(
-                Tag::Item {
-                    kind: ItemType::NormalCite,
-                    id,
-                },
-                inner,
-            ) if !has_ibid(inner) => Some((id.as_str(), inner.as_ref())),
-            _ => None,
-        })
-        .collect()
-}
-
-fn has_ibid(x: &Output) -> bool {
-    universe(x)
-        .iter()
-        .any(|y| matches!(y, Output::Tagged(Tag::Term(term), _) if term.name == "ibid"))
-}
-
-/// `toDisambData`.
-fn to_disamb_data(item: &str, x: &Output) -> DisambData {
-    let mut names = Vec::new();
-    let mut dates = Vec::new();
-    for y in universe(x) {
-        match y {
-            Output::Tagged(Tag::Names { names: ns, .. }, _) => names.extend(ns.iter().cloned()),
-            Output::Tagged(Tag::Date(date), _) => dates.push((**date).clone()),
-            _ => {}
-        }
-    }
-    DisambData {
-        item: item.to_owned(),
-        names,
-        dates,
-        rendered: output::output_to_text(x),
-    }
-}
-
 /// `groupAmbiguities`: the groups of at least two items with the same
 /// rendered text, each item once.
-fn group_ambiguities(rendered: &[Rendered]) -> Vec<Vec<DisambData>> {
-    let mut data: Vec<DisambData> = Vec::new();
-    for r in rendered {
-        data.extend(r.data.iter().cloned());
-    }
+fn group_ambiguities(rendered: &[Rendered]) -> Vec<Group> {
+    let mut data: Vec<&Rc<DisambData>> = rendered
+        .iter()
+        .flat_map(|r| &r.items)
+        .filter(|(kind, analysis)| {
+            analysis.is_comparable(*kind) && !analysis.data.rendered.is_empty()
+        })
+        .map(|(_, analysis)| &analysis.data)
+        .collect();
     data.sort_cold_by(|a, b| a.rendered.cmp(&b.rendered));
     let mut out = Vec::new();
-    let mut start = 0;
-    while let Some(first) = data.get(start) {
-        let rest = data.get(start..).unwrap_or_default();
-        let end = rest
+    for run in data.chunk_by(|a, b| a.rendered == b.rendered) {
+        let mut seen = HashSet::new();
+        let unique: Group = run
             .iter()
-            .position(|d| d.rendered != first.rendered)
-            .map_or(data.len(), |n| start + n);
-        let run = data.get(start..end).unwrap_or_default();
-        start = end;
-        if run.len() < 2 || run.first().is_none_or(|d| d.rendered.is_empty()) {
-            continue;
-        }
-        let mut unique: Vec<DisambData> = Vec::new();
-        for d in run {
-            if !unique.iter().any(|u| u.item == d.item) {
-                unique.push(d.clone());
-            }
-        }
+            .filter(|d| seen.insert(d.item.as_str()))
+            .map(|d| Rc::clone(d))
+            .collect();
         if unique.len() >= 2 {
             out.push(unique);
         }
@@ -239,50 +220,29 @@ fn global_names_map(
     rule: GivenNameDisambiguationRule,
     lang: Option<&crate::lang::Lang>,
 ) -> Vec<(Name, NameHint)> {
-    let mut groups: Vec<&Vec<Name>> = Vec::new();
-    for r in rendered {
-        for y in universe(&r.output) {
-            if let Output::Tagged(Tag::Names { names, .. }, _) = y {
-                groups.push(names);
-            }
-        }
-    }
-    let mut relevant: Vec<&Name> = Vec::new();
-    match rule {
+    let primary_only = matches!(
+        rule,
         GivenNameDisambiguationRule::PrimaryName
-        | GivenNameDisambiguationRule::PrimaryNameWithInitials => {
-            for names in &groups {
-                if let Some(n) = names.first()
-                    && !relevant.contains(&n)
-                {
-                    relevant.push(n);
-                }
-            }
-        }
-        _ => {
-            for names in &groups {
-                for n in *names {
-                    if !relevant.contains(&n) {
-                        relevant.push(n);
-                    }
-                }
-            }
-        }
-    }
-    type MemberGroup<'a> = ((&'a Option<String>, &'a Option<String>), Vec<&'a Name>);
-    let mut members: Vec<MemberGroup<'_>> = Vec::new();
-    for name in &relevant {
-        if name.family.is_some() {
-            let short = (&name.non_dropping_particle, &name.family);
-            if let Some((_, list)) = members.iter_mut().find(|(k, _)| *k == short) {
-                list.push(name);
+            | GivenNameDisambiguationRule::PrimaryNameWithInitials
+    );
+    let mut relevant: Vec<&Name> = Vec::new();
+    for (kind, analysis) in rendered.iter().flat_map(|r| &r.items) {
+        for names in analysis.name_groups(*kind) {
+            let names = if primary_only {
+                names.get(..1).unwrap_or_default()
             } else {
-                members.push((short, vec![name]));
-            }
+                names
+            };
+            relevant.extend(names.iter().filter(|name| name.family.is_some()));
         }
     }
+    fn short(name: &Name) -> (&Option<String>, &Option<String>) {
+        (&name.non_dropping_particle, &name.family)
+    }
+    relevant.sort_cold_by(|a, b| short(a).cmp(&short(b)).then_with(|| a.cmp(b)));
+    relevant.dedup();
     let mut map: Vec<(Name, NameHint)> = Vec::new();
-    for (_, names) in members {
+    for names in relevant.chunk_by(|a, b| short(a) == short(b)) {
         if names.len() <= 1 {
             continue;
         }
@@ -290,43 +250,20 @@ fn global_names_map(
         // initials exists when two names of the group have them.
         let initials: Vec<Option<String>> = names.iter().map(|n| initials(lang, n)).collect();
         for (name, init) in names.iter().zip(&initials) {
-            let initials_match = init.as_deref().is_some_and(|text| {
-                initials
-                    .iter()
-                    .filter(|other| other.as_deref() == Some(text))
-                    .count()
-                    > 1
-            });
-            let hint = if initials_match {
-                match rule {
-                    GivenNameDisambiguationRule::AllNamesWithInitials
-                    | GivenNameDisambiguationRule::PrimaryNameWithInitials => None,
-                    GivenNameDisambiguationRule::PrimaryName => {
-                        Some(NameHint::AddGivenNameIfPrimary)
-                    }
-                    _ => Some(NameHint::AddGivenName),
-                }
-            } else {
-                match rule {
-                    GivenNameDisambiguationRule::PrimaryNameWithInitials
-                    | GivenNameDisambiguationRule::PrimaryName => {
-                        Some(NameHint::AddInitialsIfPrimary)
-                    }
-                    _ => Some(NameHint::AddInitials),
-                }
+            let initials_match =
+                init.is_some() && initials.iter().filter(|other| *other == init).count() > 1;
+            let hint = match (initials_match, rule) {
+                (true, GivenNameDisambiguationRule::AllNamesWithInitials)
+                | (true, GivenNameDisambiguationRule::PrimaryNameWithInitials) => continue,
+                (true, GivenNameDisambiguationRule::PrimaryName) => NameHint::AddGivenNameIfPrimary,
+                (true, _) => NameHint::AddGivenName,
+                (false, _) if primary_only => NameHint::AddInitialsIfPrimary,
+                (false, _) => NameHint::AddInitials,
             };
-            if let Some(hint) = hint {
-                match map.binary_search_by(|(k, _)| k.cmp(name)) {
-                    Ok(idx) => {
-                        if let Some(slot) = map.get_mut(idx) {
-                            slot.1 = hint;
-                        }
-                    }
-                    Err(idx) => map.insert_at(idx, ((*name).clone(), hint)),
-                }
-            }
+            map.push(((*name).clone(), hint));
         }
     }
+    map.sort_cold_by(|(a, _), (b, _)| a.cmp(b));
     map
 }
 
@@ -344,11 +281,12 @@ struct Disambiguation<'e, 'a, 'k> {
     citations: &'k [Citation],
     rendered: Vec<Rendered>,
     states: States,
+    cache: &'k mut ItemCache,
 }
 
 impl Disambiguation<'_, '_, '_> {
     /// `analyzeAmbiguities`.
-    fn analyze(&mut self, ambiguities: Vec<Vec<DisambData>>) -> Result<(), EvalError> {
+    fn analyze(&mut self, ambiguities: Vec<Group>) -> Result<(), EvalError> {
         let strategy = self.engine.style.options.disambiguation;
         let mut ambiguities = ambiguities;
         if !ambiguities.is_empty() && strategy.add_names {
@@ -378,22 +316,15 @@ impl Disambiguation<'_, '_, '_> {
                 }
             }
         }
+        self.forget_changed();
         Ok(())
     }
 
     /// `refreshAmbiguities` with `refreshCitations`: the citations with a
     /// changed item render again with their earlier positions.
-    fn refresh(&mut self) -> Result<Vec<Vec<DisambData>>, EvalError> {
-        let changed: Vec<bool> = self
-            .engine
-            .disamb
-            .iter()
-            .zip(&self.states)
-            .map(|(a, b)| a != b)
-            .collect();
-        let style = self.engine.style;
-        for (group, (citation, cached)) in (1..).zip(self.citations.iter().zip(&mut self.rendered))
-        {
+    fn refresh(&mut self) -> Result<Vec<Group>, EvalError> {
+        let changed = self.forget_changed();
+        for (citation, cached) in self.citations.iter().zip(&mut self.rendered) {
             if citation.items.iter().any(|i| {
                 self.engine
                     .index
@@ -402,18 +333,32 @@ impl Disambiguation<'_, '_, '_> {
                     .copied()
                     .unwrap_or(false)
             }) {
-                let (output, _) = self.engine.eval_layout(
-                    &style.citation,
-                    group,
-                    citation,
-                    Positions::Replay(&cached.positions),
-                )?;
-                let positions = std::mem::take(&mut cached.positions);
-                *cached = rendered(output, positions);
+                cached.items.clear();
+                let items = citation.items.iter().zip(&cached.positions);
+                for (place, (item, positions)) in items.enumerate() {
+                    let analysis =
+                        analyze_item(self.engine, self.cache, citation, item, positions, place)?;
+                    cached
+                        .items
+                        .extend(analysis.map(|analysis| (item.kind, analysis)));
+                }
             }
         }
-        self.states = self.engine.disamb.clone();
         Ok(group_ambiguities(&self.rendered))
+    }
+
+    /// The references with changed disambiguation data. The cache forgets
+    /// their evaluations.
+    fn forget_changed(&mut self) -> Vec<bool> {
+        let mut changed = Vec::with_capacity(self.states.len());
+        for (n, (new, old)) in self.engine.disamb.iter().zip(&self.states).enumerate() {
+            if new != old {
+                self.cache.forget(n);
+            }
+            changed.push(new != old);
+        }
+        self.states = self.engine.disamb.clone();
+        changed
     }
 
     fn set(&mut self, id: &str, f: impl FnOnce(&mut DisambiguationData)) {
@@ -427,13 +372,17 @@ impl Disambiguation<'_, '_, '_> {
     /// `tryAddNames`. The key of an item stands for its first `n` names in
     /// the form of the rule: each step extends the key of the step before
     /// by one name, so a step costs one name for each item.
-    fn try_add_names(&mut self, rule: Option<GivenNameDisambiguationRule>, group: &[DisambData]) {
+    fn try_add_names(
+        &mut self,
+        rule: Option<GivenNameDisambiguationRule>,
+        group: &[Rc<DisambData>],
+    ) {
         if rule == Some(GivenNameDisambiguationRule::ByCite) {
             self.try_add_given_names(group);
         }
         // Key 0 is the empty list of names.
-        let mut remaining: Vec<(&DisambData, usize)> = group.iter().map(|d| (d, 0)).collect();
-        let mut keys: Vec<(usize, Name)> = Vec::new();
+        let mut remaining: Vec<(&DisambData, usize)> = group.iter().map(|d| (&**d, 0)).collect();
+        let mut last_key = 0;
         let mut n = 1usize;
         loop {
             let max_names = remaining
@@ -444,16 +393,18 @@ impl Disambiguation<'_, '_, '_> {
             if n > max_names {
                 return;
             }
-            for (d, key) in &mut remaining {
-                if let Some(name) = d.names.get(n - 1) {
-                    let name = name_in_form(self.lang, rule, n - 1, name);
-                    let target = (*key, name);
-                    if let Some(idx) = keys.iter().position(|k| k == &target) {
-                        *key = idx + 1;
-                    } else {
-                        keys.push(target);
-                        *key = keys.len();
-                    }
+            let mut extended: Vec<(&mut usize, Name)> = remaining
+                .iter_mut()
+                .filter_map(|(d, key)| {
+                    let name = d.names.get(n - 1)?;
+                    Some((key, name_in_form(self.lang, rule, n - 1, name)))
+                })
+                .collect();
+            extended.sort_cold();
+            for same in extended.chunk_by_mut(|a, b| a == b) {
+                last_key += 1;
+                for (key, _) in same {
+                    **key = last_key;
                 }
             }
             let done = disambiguated(&remaining);
@@ -476,7 +427,7 @@ impl Disambiguation<'_, '_, '_> {
 
     /// `tryAddGivenNames`: for each name position, the names that another
     /// name of the position shares the family name with get a hint.
-    fn try_add_given_names(&mut self, group: &[DisambData]) {
+    fn try_add_given_names(&mut self, group: &[Rc<DisambData>]) {
         let mut remaining: Vec<&str> = group.iter().map(|d| d.item.as_str()).collect();
         let longest = group.iter().map(|d| d.names.len()).max().unwrap_or(0);
         for position in 0..longest {
@@ -501,7 +452,7 @@ impl Disambiguation<'_, '_, '_> {
         let col_initials: Vec<Option<String>> =
             column.iter().map(|n| initials(self.lang, n)).collect();
         let mut hinted: Vec<&'s str> = Vec::new();
-        for (item, name) in pairs {
+        for ((item, name), init) in pairs.iter().zip(&col_initials) {
             let family = (&name.family, &name.non_dropping_particle);
             let mut same = 0usize;
             let mut fam_count = 0usize;
@@ -516,13 +467,13 @@ impl Disambiguation<'_, '_, '_> {
             if fam_count <= same {
                 continue;
             }
-            let initials_match = initials(self.lang, name).is_some_and(|init| {
+            let initials_match = init.as_ref().is_some_and(|init| {
                 column
                     .iter()
                     .zip(&col_initials)
                     .filter(|(other, other_init)| {
                         (&other.family, &other.non_dropping_particle) == family
-                            && other_init.as_deref() == Some(init.as_str())
+                            && other_init.as_ref() == Some(init)
                     })
                     .count()
                     > same
@@ -545,8 +496,8 @@ impl Disambiguation<'_, '_, '_> {
 
     /// `addYearSuffixes`: the items of each set of companion groups in the
     /// order of the bibliography, the groups in the order of upstream's set.
-    fn add_year_suffixes(&mut self, groups: &[Vec<DisambData>]) {
-        let mut membership: Vec<(&DisambData, Vec<usize>)> = Vec::new();
+    fn add_year_suffixes(&mut self, groups: &[Group]) {
+        let mut membership: Vec<(&Rc<DisambData>, Vec<usize>)> = Vec::new();
         for (n, group) in groups.iter().enumerate() {
             for d in group {
                 if let Some((_, entry)) = membership.iter_mut().find(|(k, _)| *k == d) {
@@ -566,7 +517,7 @@ impl Disambiguation<'_, '_, '_> {
                 .and_then(|&i| keys.get(i))
                 .map_or(&[][..], Vec::as_slice)
         };
-        let mut companions: Vec<Vec<DisambData>> = Vec::new();
+        let mut companions: Vec<Group> = Vec::new();
         let mut done: Vec<&[usize]> = Vec::new();
         for (_, indices) in &membership {
             let slice = indices.as_slice();
@@ -574,7 +525,7 @@ impl Disambiguation<'_, '_, '_> {
                 continue;
             }
             done.push(slice);
-            let mut list: Vec<DisambData> = indices
+            let mut list: Group = indices
                 .iter()
                 .filter_map(|n| groups.get(*n))
                 .flatten()
@@ -659,38 +610,37 @@ fn disambiguated(items: &[(&DisambData, usize)]) -> Vec<bool> {
 pub(crate) fn subsequent_author_substitutes(
     text: &str,
     rule: SubsequentAuthorSubstituteRule,
-    entries: Vec<Output>,
+    entries: &mut [Output],
     depth: usize,
-) -> Result<Vec<Output>, EvalError> {
+) -> Result<(), EvalError> {
     let replacement = output::from_text(text);
-    let mut out = Vec::with_capacity(entries.len());
-    let mut entries = entries.into_iter().peekable();
-    while let Some(x) = entries.next() {
-        let names = get_names(&x).unwrap_or_else(|| (Vec::new(), Output::Null));
-        out.push(x);
-        while let Some(next) = entries.peek() {
-            let mut candidate = next.clone();
-            if !replace_match(rule, &replacement, &names, &mut candidate, depth)? {
+    let no_names = Output::Null;
+    let mut rest = entries;
+    while let Some((x, after)) = rest.split_first_mut() {
+        let names = get_names(x).unwrap_or((&[], &no_names));
+        let mut matched = 0;
+        for candidate in after.iter_mut() {
+            if !replace_match(rule, &replacement, names, candidate, depth)? {
                 break;
             }
-            entries.next();
-            out.push(candidate);
+            matched += 1;
         }
+        rest = after.get_mut(matched..).unwrap_or_default();
     }
-    Ok(out)
+    Ok(())
 }
 
 /// The names and the rendered output of the first names of an entry.
-type FirstNames = (Vec<Name>, Output);
+type FirstNames<'x> = (&'x [Name], &'x Output);
 
 /// `getNames`: the first names inside the first part of an entry.
-fn get_names(x: &Output) -> Option<FirstNames> {
+fn get_names(x: &Output) -> Option<FirstNames<'_>> {
     let Output::Formatted(_, parts) = x else {
         return None;
     };
     let first = parts.first()?;
     universe(first).into_iter().find_map(|y| match y {
-        Output::Tagged(Tag::Names { names, .. }, inner) => Some((names.clone(), (**inner).clone())),
+        Output::Tagged(Tag::Names { names, .. }, inner) => Some((names.as_slice(), &**inner)),
         _ => None,
     })
 }
@@ -699,7 +649,7 @@ fn get_names(x: &Output) -> Option<FirstNames> {
 fn replace_match(
     rule: SubsequentAuthorSubstituteRule,
     replacement: &[weavon_ast::Inline],
-    first: &FirstNames,
+    first: FirstNames,
     z: &mut Output,
     depth: usize,
 ) -> Result<bool, EvalError> {
@@ -720,7 +670,7 @@ fn replace_match(
 fn replace_names(
     rule: SubsequentAuthorSubstituteRule,
     replacement: &[weavon_ast::Inline],
-    (names, raw): &FirstNames,
+    (names, raw): FirstNames,
     z: &mut Output,
     depth: usize,
 ) -> Result<bool, EvalError> {
@@ -775,7 +725,7 @@ fn replace_names(
             Ok(true)
         }
         SubsequentAuthorSubstituteRule::CompleteEach => {
-            if ns != *names {
+            if ns != names {
                 return Ok(false);
             }
             transform(z, depth, &mut |y| {

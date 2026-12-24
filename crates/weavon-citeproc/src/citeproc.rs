@@ -16,6 +16,7 @@ use weavon_ast::Inline;
 use crate::abbreviations::Abbreviations;
 use crate::collate::Collator;
 use crate::eval::{self, DisambiguationData, EvalError, ItemContext};
+use crate::item_cache::ItemCache;
 use crate::output::{self, Output, RenderOptions, Tag};
 use crate::reference::{self, Reference, Val};
 use crate::sort::{self, SortKeyValue};
@@ -180,17 +181,6 @@ pub(crate) struct Cited {
     locator: Option<String>,
 }
 
-/// How a layout evaluation finds the positions of its items.
-pub(crate) enum Positions<'p> {
-    /// From the cite history, which the evaluation updates.
-    History,
-    /// The positions of an earlier evaluation of the same citation: they
-    /// depend only on the citations, which disambiguation does not change.
-    Replay(&'p [Vec<Position>]),
-    /// The bibliography: no positions and no update.
-    Bibliography,
-}
-
 /// The state of an evaluation (`EvalState` and `Context`).
 pub(crate) struct Engine<'a> {
     pub style: &'a Style,
@@ -206,7 +196,7 @@ pub(crate) struct Engine<'a> {
     notes: Vec<(i64, Option<String>)>,
     pub warnings: Vec<String>,
     pub max_depth: usize,
-    budget: eval::EvalBudget,
+    pub budget: eval::EvalBudget,
 }
 
 /// `evalStyle`: the output trees of the citations and of the bibliography.
@@ -353,14 +343,13 @@ fn evaluate_with_budget(input: Input, budget: eval::EvalBudget) -> Result<Evalua
     let mut bibliography = Vec::with_capacity(bib_citations.len());
     if let Some(layout) = &style.bibliography {
         for (group, citation) in (1..).zip(&bib_citations) {
-            let (x, _) = engine.eval_layout(layout, group, citation, Positions::Bibliography)?;
-            bibliography.push(x);
+            bibliography.push(engine.eval_layout(layout, group, citation, None)?);
         }
         if let Some((text, rule)) = &style.options.subsequent_author_substitute {
-            bibliography = crate::disambiguate::subsequent_author_substitutes(
+            crate::disambiguate::subsequent_author_substitutes(
                 text,
                 *rule,
-                bibliography,
+                &mut bibliography,
                 engine.max_depth,
             )?;
         }
@@ -527,7 +516,7 @@ impl Engine<'_> {
                         .with(name_format),
                     locator: None,
                     label: None,
-                    positions: Vec::new(),
+                    positions: &[],
                     in_sort_key: true,
                     in_bibliography: false,
                 };
@@ -662,7 +651,7 @@ impl Engine<'_> {
             && let Some(reference) = self.refs.get_mut(n)
         {
             let note = Val::Num(citation.note_number.unwrap_or(group));
-            set_variable(reference, FIRST_NOTE, note);
+            set_variable(reference, eval::FIRST_NOTE, note);
         }
         if item.kind == ItemType::AuthorOnly {
             return;
@@ -698,55 +687,85 @@ impl Engine<'_> {
         self.notes.clear();
     }
 
-    /// `evalLayout`: one citation, or one bibliography entry. The second
-    /// value holds the positions of the items.
+    /// The value of [`eval::FIRST_NOTE`] in a note style, which sets it.
+    pub(crate) fn first_note(&self, reference: usize) -> Option<&Val<Vec<Inline>>> {
+        let reference = self.refs.get(reference)?;
+        let is_note = self.style.options.is_note_style;
+        reference
+            .variables
+            .get(eval::FIRST_NOTE)
+            .filter(|_| is_note)
+    }
+
+    /// Calls `eval` with each item of a citation and its positions, and
+    /// puts the item in the cite history after the call.
+    pub(crate) fn walk_cites(
+        &mut self,
+        group: i64,
+        citation: &Citation,
+        items: &[CitationItem],
+        mut eval: impl FnMut(&mut Self, &CitationItem, Vec<Position>) -> Result<(), EvalError>,
+    ) -> Result<(), EvalError> {
+        if citation.reset_position {
+            self.clear_history();
+        }
+        let first_position = match items.first() {
+            Some(item) if item.kind == ItemType::AuthorOnly => 0,
+            _ => 1,
+        };
+        for (position_in_group, item) in (first_position..).zip(items) {
+            let positions = self.position(group, citation.note_number, item, position_in_group);
+            eval(self, item, positions)?;
+            self.update_history(group, citation, item, position_in_group);
+        }
+        Ok(())
+    }
+
+    /// The name options of a layout and of the style.
+    pub(crate) fn name_options<'s>(&self, layout: &'s Layout) -> NameOptions<'s>
+    where
+        Self: 's,
+    {
+        NameOptions::default()
+            .with(&self.style.options.name_format)
+            .with(&layout.options.name_format)
+    }
+
+    /// `evalLayout`: one citation in the last pass, or one bibliography
+    /// entry when there is no cache.
     pub(crate) fn eval_layout(
         &mut self,
         layout: &Layout,
         group: i64,
         citation: &Citation,
-        positions: Positions,
-    ) -> Result<(Output, Vec<Vec<Position>>), EvalError> {
+        cache: Option<&mut ItemCache>,
+    ) -> Result<Output, EvalError> {
         let style = self.style;
-        let name_format = NameOptions::default()
-            .with(&style.options.name_format)
-            .with(&layout.options.name_format);
-        let first_position = match citation.items.first() {
-            Some(item) if item.kind == ItemType::AuthorOnly => 0,
-            _ => 1,
-        };
-        if citation.reset_position {
-            self.clear_history();
-        }
-        let in_bibliography = matches!(positions, Positions::Bibliography);
+        let name_format = self.name_options(layout);
+        let in_bibliography = cache.is_none();
         let is_note = style.options.is_note_style;
         let second_field_align = in_bibliography && style.options.second_field_align.is_some();
         let items = eval::add_citation_affixes(citation);
         let mut outputs = Vec::with_capacity(items.len());
-        let mut seen = Vec::with_capacity(items.len());
-        for (n, (position_in_group, item)) in (first_position..).zip(&items).enumerate() {
-            let item_positions = match &positions {
-                Positions::History => {
-                    self.position(group, citation.note_number, item, position_in_group)
-                }
-                Positions::Replay(known) => known.get(n).cloned().unwrap_or_default(),
-                Positions::Bibliography => Vec::new(),
-            };
-            let xs = self.eval_item(
-                layout,
-                name_format,
-                item_positions.clone(),
-                item,
-                in_bibliography,
-            )?;
-            if matches!(positions, Positions::History) {
-                self.update_history(group, citation, item, position_in_group);
-            }
-            seen.push(item_positions);
+        let mut push = |item: &CitationItem, xs| {
             outputs.push(eval::wrap_item(item, xs, is_note, second_field_align));
+        };
+        match cache {
+            Some(cache) => {
+                self.walk_cites(group, citation, &items, |engine, item, positions| {
+                    push(item, cache.take(engine, name_format, &positions, item)?);
+                    Ok(())
+                })?
+            }
+            None => {
+                for item in &*items {
+                    let (xs, _) = self.eval_item(layout, name_format, &[], item, true)?;
+                    push(item, xs);
+                }
+            }
         }
         let formatting = &layout.formatting;
-        let output = match &formatting.suffix {
+        Ok(match &formatting.suffix {
             None => output::formatted(formatting.clone(), outputs),
             Some(suffix) => {
                 match eval::move_suffix_inside_display(&outputs, suffix, self.max_depth)? {
@@ -760,29 +779,27 @@ impl Engine<'_> {
                     ),
                 }
             }
-        };
-        Ok((output, seen))
+        })
     }
 
     /// `evalItem`.
-    fn eval_item(
+    pub(crate) fn eval_item(
         &mut self,
         layout: &Layout,
         name_format: NameOptions,
-        positions: Vec<Position>,
+        positions: &[Position],
         item: &CitationItem,
         in_bibliography: bool,
-    ) -> Result<Vec<Output>, EvalError> {
+    ) -> Result<(Vec<Output>, eval::Used), EvalError> {
         let Some(&n) = self.index.get(&item.id) else {
             self.warnings
                 .push(weavon_data::concat3("citation ", &item.id, " not found"));
-            return Ok(vec![Output::Literal(output::add_font_weight(
-                crate::types::FontWeight::Bold,
-                output::from_text(&weavon_data::concat2(&item.id, "?")),
-            ))]);
+            let name = output::from_text(&weavon_data::concat2(&item.id, "?"));
+            let bold = output::add_font_weight(crate::types::FontWeight::Bold, name);
+            return Ok((vec![Output::Literal(bold)], eval::Used::default()));
         };
         let Some(reference) = self.refs.get(n) else {
-            return Ok(Vec::new());
+            return Ok(Default::default());
         };
         let context = ItemContext {
             style: self.style,
@@ -824,11 +841,9 @@ impl Engine<'_> {
         if let Some(lang) = eval::reference_lang(reference) {
             eval::add_language(&mut xs, &lang);
         }
-        Ok(xs)
+        Ok((xs, used))
     }
 }
-
-const FIRST_NOTE: &str = "first-reference-note-number";
 
 /// Sets a variable with a lower-case name.
 fn set_variable(reference: &mut Reference<Vec<Inline>>, name: &str, value: Val<Vec<Inline>>) {
@@ -1070,6 +1085,50 @@ mod tests {
         assert_eq!(
             texts(&style, refs, &[citation(&["a", "b", "c"])]),
             ["1,2,3", "c=3", "b=2", "a=1"]
+        );
+    }
+
+    #[test]
+    fn an_item_changes_with_its_position_its_first_note_and_its_ambiguity() {
+        let style = format!(
+            "<style {NS} class=\"note\"><citation disambiguate-add-year-suffix=\"true\"><layout delimiter=\";\">\
+             <names variable=\"author\"/><choose><if position=\"subsequent\"><text value=\"S\"/></if></choose>\
+             <text variable=\"first-reference-note-number\" prefix=\"n\"/>\
+             <date variable=\"issued\"><date-part name=\"year\"/></date></layout></citation></style>"
+        );
+        let work = |id: &str, family: &str| {
+            let mut r = reference(id, id);
+            let name = crate::reference::Name {
+                family: Some(family.to_owned()),
+                ..Default::default()
+            };
+            let date = crate::reference::Date {
+                parts: vec![crate::reference::DateParts(vec![2001])],
+                ..Default::default()
+            };
+            r.variables
+                .insert(Variable::new("author"), Val::Names(vec![name]));
+            r.variables.insert(Variable::new("issued"), Val::Date(date));
+            r
+        };
+        let refs = vec![work("a", "X"), work("b", "X"), work("c", "Y")];
+        let cites: Vec<Citation> = [("a", 1), ("c", 2), ("a", 3), ("b", 4), ("c", 5), ("c", 6)]
+            .into_iter()
+            .map(|(id, note)| Citation {
+                note_number: Some(note),
+                ..citation(&[id])
+            })
+            .collect();
+        assert_eq!(
+            texts(&style, refs, &cites),
+            [
+                "Xn12001a",
+                "Yn22001",
+                "XSn12001a",
+                "Xn42001b",
+                "YSn22001",
+                "YSn22001"
+            ]
         );
     }
 

@@ -217,7 +217,12 @@ impl<'a> Eval<'a, '_> {
     }
 
     fn et_al_cut(&self, name_format: &NameOptions, names: &[Name]) -> EtAlCut {
-        let subsequent = !self.in_bibliography && self.positions.contains(&Position::Subsequent);
+        let has_subsequent_options = name_format.et_al_subsequent_min.is_some()
+            || name_format.et_al_subsequent_use_first.is_some();
+        let subsequent = has_subsequent_options && !self.in_bibliography && {
+            self.used.positions.set(true);
+            self.positions.contains(&Position::Subsequent)
+        };
         let (et_al_min, et_al_use_first) = if subsequent {
             (
                 name_format.et_al_subsequent_min.or(name_format.et_al_min),

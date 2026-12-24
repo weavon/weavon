@@ -65,7 +65,10 @@ pub fn eval_citation(
 /// of the first item, the suffix after the suffix of the last item.
 pub(crate) fn add_citation_affixes(
     citation: &crate::citeproc::Citation,
-) -> Vec<crate::citeproc::CitationItem> {
+) -> Cow<'_, [crate::citeproc::CitationItem]> {
+    if citation.prefix.is_none() && citation.suffix.is_none() {
+        return Cow::Borrowed(&citation.items);
+    }
     let mut items = citation.items.clone();
     if let (Some(prefix), Some(first)) = (&citation.prefix, items.first_mut()) {
         let mut joined = crate::csljson::Inlines(prefix.clone());
@@ -77,7 +80,7 @@ pub(crate) fn add_citation_affixes(
         joined.extend(suffix.clone());
         last.suffix = Some(joined.0);
     }
-    items
+    Cow::Owned(items)
 }
 
 /// The steps of `evalItem'` after the evaluation of the layout.
@@ -98,7 +101,8 @@ pub(crate) fn wrap_item(
         capitalize_initial_term(&mut xs);
     }
     if item.kind == ItemType::AuthorOnly {
-        xs = vec![get_authors(&output::formatted(Formatting::default(), xs))];
+        let x = output::formatted(Formatting::default(), xs);
+        xs = vec![first_names(&x).cloned().unwrap_or(Output::Null)];
     }
     let mut x = match output::formatted(Formatting::default(), xs) {
         Output::Null => Output::Null,
@@ -188,12 +192,12 @@ fn capitalize_initial_term(xs: &mut [Output]) {
     }
 }
 
-/// `getAuthors`: the first names output in pre-order, or nothing.
-pub(crate) fn get_authors(x: &Output) -> Output {
+/// `getAuthors`: the first names output in pre-order.
+pub(crate) fn first_names(x: &Output) -> Option<&Output> {
     let mut pending = vec![x];
     while let Some(x) = pending.pop() {
         match x {
-            Output::Tagged(Tag::Names { .. }, _) => return x.clone(),
+            Output::Tagged(Tag::Names { .. }, _) => return Some(x),
             Output::Tagged(_, inner) | Output::InNote(inner) => pending.push(inner),
             Output::Formatted(_, parts) | Output::Linked(_, parts) => {
                 pending.extend(parts.iter().rev());
@@ -201,7 +205,7 @@ pub(crate) fn get_authors(x: &Output) -> Output {
             Output::Literal(_) | Output::Null => {}
         }
     }
-    Output::Null
+    None
 }
 
 /// `moveSuffixInsideDisplay`: the suffix of the layout goes into the last
@@ -312,8 +316,8 @@ pub(crate) fn remove_names_if_suppress_author(
         },
         inner,
     ) = x
+        && let Some(authors) = first_names(inner).cloned()
     {
-        let authors = get_authors(inner);
         remove_equal(inner, &authors, depth)?;
     }
     Ok(())

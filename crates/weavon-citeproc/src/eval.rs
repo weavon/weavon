@@ -7,6 +7,7 @@
 //! [`eval_citation`] evaluates one citation alone.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::HashSet;
 use weavon_ast::slicing::EditExt as _;
 
@@ -19,7 +20,7 @@ mod variables;
 
 pub use citation_output::eval_citation;
 pub(crate) use citation_output::{
-    add_citation_affixes, children_mut, citation_label, handle_author_only,
+    add_citation_affixes, children_mut, citation_label, first_names, handle_author_only,
     move_suffix_inside_display, remove_names_if_suppress_author, wrap_item,
 };
 pub(crate) use names::initialize_name;
@@ -74,6 +75,19 @@ impl EvalBudget {
         {
             return Err(EvalError::Deadline);
         }
+        Ok(())
+    }
+
+    /// Uses the steps of an evaluation that is not done again.
+    pub(crate) fn charge(&mut self, steps: usize) -> Result<(), EvalError> {
+        let used = MAX_EVALUATION_STEPS - self.remaining;
+        if used / 256 != (used + steps) / 256 {
+            self.check_deadline()?;
+        }
+        self.remaining = self
+            .remaining
+            .checked_sub(steps)
+            .ok_or(EvalError::WorkLimit)?;
         Ok(())
     }
 
@@ -255,17 +269,23 @@ pub(crate) struct ItemContext<'a> {
     pub name_format: NameOptions<'a>,
     pub locator: Option<&'a str>,
     pub label: Option<&'a str>,
-    pub positions: Vec<Position>,
+    pub positions: &'a [Position],
     pub in_sort_key: bool,
     pub in_bibliography: bool,
 }
 
-/// What the evaluation of an item used (`stateUsedIdentifier`, `stateUsedTitle`).
-#[derive(Debug, Clone, Copy, Default)]
+/// What the evaluation of an item used (`stateUsedIdentifier`, `stateUsedTitle`),
+/// and what it read of the state that changes from cite to cite.
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Used {
     pub identifier: bool,
     pub title: bool,
+    pub positions: Cell<bool>,
+    pub first_note: Cell<bool>,
 }
+
+/// The variable with the note of the first cite of a reference.
+pub(crate) const FIRST_NOTE: &str = "first-reference-note-number";
 
 /// `eElements` for one item: the outputs, with the language of the item on
 /// each formatted part.
@@ -315,7 +335,7 @@ struct Eval<'a, 'w> {
     reference_lang: Option<Lang>,
     locator: Option<&'a str>,
     label: Option<&'a str>,
-    positions: Vec<Position>,
+    positions: &'a [Position],
     var_count: VarCount,
     /// The name options of the active substitution.
     substitute_names_form: Option<NamesFormat>,
@@ -482,6 +502,9 @@ impl<'a> Eval<'a, '_> {
         {
             return Some(Found::Substituted);
         }
+        if folded == FIRST_NOTE {
+            self.used.first_note.set(true);
+        }
         lookup_variable(self.reference, folded).map(Found::Value)
     }
 
@@ -603,7 +626,10 @@ impl<'a> Eval<'a, '_> {
                 Some(label) => same(label, t.folded_name()),
                 None => t.folded_name() == "page" && self.locator.is_some(),
             },
-            Condition::HasPosition(position) => self.positions.contains(position),
+            Condition::HasPosition(position) => {
+                self.used.positions.set(true);
+                self.positions.contains(position)
+            }
             Condition::WouldDisambiguate => self.disamb.is_some_and(|d| d.condition),
         };
         match matching {
