@@ -98,8 +98,7 @@ pub(super) struct HeaderPath {
     /// The number of bytes in the header. The text can have more bytes, because a
     /// replacement character is in the place of each part that is not UTF-8.
     pub(super) len: usize,
-    /// The number of bytes in the name field, without the prefix field.
-    pub(super) name_len: usize,
+    pub(super) name_field_len: usize,
 }
 
 #[derive(Default)]
@@ -280,9 +279,7 @@ enum Cut {
 /// The length of the name in a tar header.
 const NAME_LEN: usize = 100;
 
-/// Tells whether the header has the start of `path`, and the name has no space for
-/// the next letter.
-fn is_cut_start(header: &HeaderPath, path: &str) -> bool {
+fn is_cut_at_name_end(header: &HeaderPath, path: &str) -> bool {
     /// A program can remove these parts from the end of a full name.
     const REMOVED: [&str; 3] = ["", "/", "/."];
     let short = header.text.strip_prefix("./").unwrap_or(&header.text);
@@ -296,7 +293,7 @@ fn is_cut_start(header: &HeaderPath, path: &str) -> bool {
         let next = rest
             .strip_prefix(removed)
             .and_then(|rest| rest.chars().next());
-        next.is_some_and(|next| header.name_len + removed.len() + next.len_utf8() > NAME_LEN)
+        next.is_some_and(|next| header.name_field_len + removed.len() + next.len_utf8() > NAME_LEN)
     })
 }
 
@@ -339,8 +336,7 @@ struct Header<'i> {
     path: &'i str,
     /// See [`is_short_form`].
     is_short: bool,
-    /// See [`is_cut_start`].
-    is_start: bool,
+    is_cut_at_name_end: bool,
     cut: Option<Cut>,
     is_folder_of_full_path: bool,
 }
@@ -363,12 +359,12 @@ fn places(items: &[Item]) -> Vec<Placed<'_>> {
         places.extend(item.header_path.as_ref().map(|path| {
             let place = place(&path.text);
             let is_short = is_short_form(&place, &full);
-            let is_start = is_cut_start(path, &item.path);
+            let is_cut_at_name_end = is_cut_at_name_end(path, &item.path);
             let header = Header {
                 path: &path.text,
                 is_short,
-                is_start,
-                cut: if is_start {
+                is_cut_at_name_end,
+                cut: if is_cut_at_name_end {
                     Some(Cut::TooLong)
                 } else {
                     cut(path, &item.path, is_short)
@@ -483,7 +479,7 @@ fn check_header_path(
     });
     let path = header.path.strip_prefix("./").unwrap_or(header.path);
     let inside = path.strip_prefix(base).unwrap_or(path);
-    let is_wrong = if header.is_start {
+    let is_wrong = if header.is_cut_at_name_end {
         // The last part of the start of a path can be empty or a dot.
         let folder = inside.rsplit_once('/').map_or("", |(folder, _)| folder);
         goes_out(inside) || path_problem(folder).is_some()

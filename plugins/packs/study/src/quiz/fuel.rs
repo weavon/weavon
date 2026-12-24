@@ -42,10 +42,9 @@ const USUAL_TEXT_BYTES: usize = 2_048;
 const UNITS_PER_ADDED: u64 = 420;
 /// The start of the full name of a tag such as `!!str`.
 const CORE_TAGS: &str = "tag:yaml.org,2002:";
-/// The measured fuel to compare a tag with a `%TAG` line, and to copy one byte of the
-/// line into the name of the tag.
-const UNITS_PER_TAG_LINE: u64 = 150;
-const UNITS_PER_TAG_LINE_BYTE: u64 = 55;
+/// The measured fuel to compare one tag with one `%TAG` line, and with each byte of it.
+const UNITS_PER_TAG_AND_LINE: u64 = 150;
+const UNITS_PER_TAG_AND_LINE_BYTE: u64 = 55;
 /// The measured fuel to compare the text after a `*` with the names of anchors.
 const UNITS_PER_STAR: u64 = 900;
 /// The measured fuel of one value of a quiz with aliases, and of one byte of its
@@ -173,7 +172,6 @@ pub(super) fn has_alias(text: &str, work: &Work) -> Result<bool, Failure> {
     Ok(names('*').any(|name| anchors.contains(name)))
 }
 
-/// The `%TAG` lines of `text`. The parser removes a byte order mark from the start.
 fn tag_lines(text: &str) -> impl Iterator<Item = &str> {
     let lines = text.split(['\n', '\r']);
     lines.filter(|line| line.trim_start_matches('\u{FEFF}').starts_with("%TAG"))
@@ -185,10 +183,9 @@ fn count_tags(text: &str) -> usize {
     tags.filter(is_tag).count()
 }
 
-/// The measured fuel to read the `%TAG` lines of `text`, and to compare each tag with
-/// them and write its full name.
-pub(super) fn units_of_tag_lines(text: &str) -> u64 {
-    let units = |line: &str| UNITS_PER_TAG_LINE + line.len() as u64 * UNITS_PER_TAG_LINE_BYTE;
+pub(super) fn units_to_compare_tags(text: &str) -> u64 {
+    let units =
+        |line: &str| UNITS_PER_TAG_AND_LINE + line.len() as u64 * UNITS_PER_TAG_AND_LINE_BYTE;
     count_tags(text) as u64 * tag_lines(text).map(units).sum::<u64>()
 }
 

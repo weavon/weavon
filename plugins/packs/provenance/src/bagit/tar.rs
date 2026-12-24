@@ -206,11 +206,11 @@ pub(super) fn items(bytes: &Bytes<'_>, work: &Work) -> Result<Vec<Item>, Failure
                 };
                 let prefixed = paths.other.map(other).transpose()?;
                 let header_path = header_path.map(|path| {
-                    let (len, name_len) = (path.len(), field(&header[..100]).len());
+                    let (len, name_field_len) = (path.len(), field(&header[..100]).len());
                     other(path).map(|text| HeaderPath {
                         text,
                         len,
-                        name_len,
+                        name_field_len,
                     })
                 });
                 let header_path = header_path.transpose()?;
