@@ -16,6 +16,7 @@ use weavon_core::{CompatMode, Error, Limits};
 use weavon_core::cfb::CompoundFile;
 
 mod budget;
+mod deflater;
 mod directory;
 mod overlay;
 mod raw;
@@ -30,8 +31,6 @@ pub use writer::ArchiveWriter;
 
 #[cfg(test)]
 use reader::next_zip_buffer_extra;
-#[cfg(test)]
-use writer::deflate_into;
 
 /// Threshold above which compression-ratio protection is checked (1 MiB).
 const RATIO_CHECK_MIN_BYTES: u64 = 1 << 20;
@@ -487,6 +486,32 @@ mod tests {
         le_u32(bytes, eocd + 16).unwrap() as usize
     }
 
+    #[test]
+    fn a_stream_cannot_copy_bytes_of_an_entry_read_before_it() {
+        // A block with fixed codes that only copies 3 bytes from distance 1.
+        let copy = [0x03, 0x02, 0x00];
+        let mut bytes = make_zip(&[("a", b"secret secret", false), ("b", &copy, true)]);
+        let central = central_start(&bytes);
+        let local_b = le_u32(&bytes, central + CENTRAL_LEN + 1 + 42).unwrap() as usize;
+        for method in [local_b + 8, central + CENTRAL_LEN + 1 + 10] {
+            assert_eq!(bytes[method..method + 2], STORED.to_le_bytes());
+            bytes[method..method + 2].copy_from_slice(&DEFLATED.to_le_bytes());
+        }
+        for mode in [CompatMode::Native, CompatMode::Pandoc3_14] {
+            let open = || Archive::open_in_mode(&bytes, ArchiveLimits::default(), mode).unwrap();
+            let alone = open().read("b");
+            assert!(
+                matches!(&alone, Err(ArchiveError::Corrupt { .. })),
+                "{alone:?}"
+            );
+            let mut archive = open();
+            for _ in 0..2 {
+                assert_eq!(archive.read("a"), Ok(Some(b"secret secret".to_vec())));
+                assert_eq!(archive.read("b"), alone);
+            }
+        }
+    }
+
     /// A hand-built entry for archives that the writer cannot produce.
     /// The offset of the name in a local header at the archive start.
     const LOCAL_HEADER_NAME: usize = 30;
@@ -519,7 +544,9 @@ mod tests {
         for entry in entries {
             let data = if entry.method == DEFLATED {
                 let mut data = Vec::new();
-                deflate_into(&mut data, entry.payload, &mut || false).unwrap();
+                deflater::Deflater::new()
+                    .append(&mut data, entry.payload, &mut || false)
+                    .unwrap();
                 data
             } else {
                 entry.payload.to_vec()

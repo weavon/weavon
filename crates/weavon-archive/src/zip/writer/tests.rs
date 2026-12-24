@@ -3,7 +3,7 @@ use std::io::Write;
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
 
-use super::{ArchiveWriter, deflate_into};
+use super::{ArchiveWriter, Deflater};
 
 /// Large enough that a split of the input changes the deflated bytes.
 const LARGE: usize = 5 << 19;
@@ -27,11 +27,12 @@ fn a_checked_write_keeps_the_deflated_bytes() {
         let bytes = xml(len);
         let mut checks = 0;
         let mut data = Vec::new();
-        deflate_into(&mut data, &bytes, &mut || {
-            checks += 1;
-            false
-        })
-        .unwrap();
+        Deflater::new()
+            .append(&mut data, &bytes, &mut || {
+                checks += 1;
+                false
+            })
+            .unwrap();
         assert_eq!(data, deflated_in_one_write(&bytes), "{len} bytes");
         assert!(checks >= 1, "{len} bytes");
 
@@ -70,4 +71,32 @@ fn a_failed_check_stops_the_write_and_drops_the_entry() {
         .write_deflated("word/document.xml", b"<w:document/>")
         .unwrap();
     assert_eq!(writer.finish(), expected.finish());
+}
+
+#[test]
+fn each_entry_has_the_bytes_that_it_has_alone_in_an_archive() {
+    const CENTRAL_AND_END: usize = 46 + "000".len() + 22;
+    let small = xml(300);
+    let noise: Vec<u8> = (0..40_000_u32)
+        .map(|index| (index.wrapping_mul(0x9E37_79B1) >> 24) as u8)
+        .collect();
+    let mut other = small.clone();
+    other[299] ^= 1;
+    let mut inputs = vec![small.clone(), xml(LARGE), noise, small, other, Vec::new()];
+    inputs.extend((0..40).map(|len| xml(1000 + len)));
+    inputs.extend_from_within(..);
+
+    let mut shared = ArchiveWriter::new();
+    let mut expected = Vec::new();
+    for (index, input) in inputs.iter().enumerate() {
+        let stopped = shared.write_deflated_checked("stopped", input, None, || Err(()));
+        assert_eq!(stopped, Err(()));
+        let name = format!("{index:03}");
+        shared.write_deflated(&name, input).unwrap();
+        let mut alone = ArchiveWriter::new();
+        alone.write_deflated(&name, input).unwrap();
+        let alone = alone.finish().unwrap();
+        expected.extend_from_slice(&alone[..alone.len() - CENTRAL_AND_END]);
+    }
+    assert!(shared.finish().unwrap().starts_with(&expected));
 }

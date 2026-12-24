@@ -1,6 +1,7 @@
 //! The bounded ZIP archive reader.
 
 use std::collections::{HashMap, HashSet};
+use std::panic::AssertUnwindSafe;
 use weavon_ast::slicing::SliceExt as _;
 
 use flate2::{Decompress, FlushDecompress, Status};
@@ -37,6 +38,7 @@ pub struct Archive<'a> {
     pub(super) entries: Vec<Entry<'a>>,
     index: HashMap<&'a str, usize>,
     eocd: usize,
+    inflater: Option<Inflater>,
 }
 
 impl<'a> Archive<'a> {
@@ -76,8 +78,9 @@ impl<'a> Archive<'a> {
                 .max_total
                 .min(size.saturating_mul(ratio).max(RATIO_CHECK_MIN_BYTES));
         }
+        let mut inflater = None;
         if !mode.is_native() {
-            let (entries, eocd) = sequential::entries(bytes, &limits)?;
+            let (entries, eocd) = sequential::entries(bytes, &limits, &mut inflater)?;
             let mut index = HashMap::with_capacity(entries.len());
             for (idx, entry) in entries.iter().enumerate() {
                 if let Some(name) = entry.name {
@@ -91,6 +94,7 @@ impl<'a> Archive<'a> {
                 entries,
                 index,
                 eocd,
+                inflater,
             });
         }
         let (mut cursor, first) = eocd_start(bytes);
@@ -163,6 +167,7 @@ impl<'a> Archive<'a> {
             entries,
             index,
             eocd,
+            inflater,
         })
     }
 
@@ -316,7 +321,7 @@ impl<'a> Archive<'a> {
         let mut buf = Vec::with_capacity(initial_cap);
         let mut actual: u64 = 0;
         let mut crc = flate2::Crc::new();
-        let mut decomp = Decompress::new(false);
+        let decomp = start_inflate(&mut self.inflater);
         let mut in_pos = 0usize;
         let mut stream_done = false;
 
@@ -408,6 +413,19 @@ impl<'a> Archive<'a> {
         }
         Ok(buf)
     }
+}
+
+/// The inflater that all entries share. A panic can leave a half-read state, and
+/// [`start_inflate`] resets it.
+pub(super) type Inflater = AssertUnwindSafe<Decompress>;
+
+/// Starts a new raw DEFLATE stream. The reset forgets the window, so a stream
+/// cannot refer to an earlier entry.
+pub(super) fn start_inflate(inflater: &mut Option<Inflater>) -> &mut Decompress {
+    if let Some(used) = inflater {
+        used.reset(false);
+    }
+    inflater.get_or_insert_with(|| AssertUnwindSafe(Decompress::new(false)))
 }
 
 pub(super) struct LocalRecord<'a> {

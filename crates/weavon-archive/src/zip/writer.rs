@@ -1,13 +1,11 @@
 //! The deterministic ZIP archive writer.
 
 use std::collections::HashSet;
-use std::io::{self, Write};
 use weavon_ast::slicing::CopyExt as _;
 
-use flate2::Compression;
-use flate2::write::DeflateEncoder;
 use weavon_core::shared::civil_date;
 
+use super::deflater::Deflater;
 use super::raw::RawEntry;
 use super::{
     ArchiveError, ArchiveLimits, CENTRAL_SIG, DEFLATED, DOS_EPOCH, EOCD_SIG, FLAG_UTF8, HOST_UNIX,
@@ -121,37 +119,6 @@ fn deflate_bound(len: u64) -> u64 {
     len + (len >> 12) + (len >> 14) + (len >> 25) + 13
 }
 
-/// `Stoppable` checks `stop` on the output because a split of the input
-/// changes the deflated bytes.
-struct Stoppable<'a> {
-    out: &'a mut Vec<u8>,
-    stop: &'a mut dyn FnMut() -> bool,
-}
-
-impl Write for Stoppable<'_> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if (self.stop)() {
-            return Err(io::Error::other("the caller stopped the entry"));
-        }
-        self.out.extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-pub(super) fn deflate_into(
-    out: &mut Vec<u8>,
-    bytes: &[u8],
-    stop: &mut dyn FnMut() -> bool,
-) -> io::Result<()> {
-    let mut encoder = DeflateEncoder::new(Stoppable { out, stop }, Compression::default());
-    encoder.write_all(bytes)?;
-    encoder.finish().map(drop)
-}
-
 /// Deterministic ZIP archive writer supporting uncompressed `Stored` first
 /// entries (such as ODF/EPUB `mimetype`) and `Deflated` entries.
 pub struct ArchiveWriter {
@@ -162,6 +129,7 @@ pub struct ArchiveWriter {
     max_input: u64,
     remaining_input: u64,
     max_ratio: Option<u64>,
+    deflater: Option<Deflater>,
 }
 
 impl Default for ArchiveWriter {
@@ -186,6 +154,7 @@ impl ArchiveWriter {
             max_input: max,
             remaining_input: max,
             max_ratio: None,
+            deflater: None,
         }
     }
 
@@ -341,7 +310,8 @@ impl ArchiveWriter {
             record.zip64_sizes = deflate_bound(uncompressed) >= SENTINEL32;
             record.local_header(name.as_bytes(), name_len, &mut self.out);
             let data_start = self.out.len();
-            if let Err(error) = deflate_into(&mut self.out, bytes, stop) {
+            let deflater = self.deflater.get_or_insert_with(Deflater::new);
+            if let Err(error) = deflater.append(&mut self.out, bytes, stop) {
                 self.out.truncate(start);
                 return Err(write_error(error.to_string()));
             }

@@ -3,7 +3,7 @@
 use weavon_archive::xml::{
     self, DEFAULT_MAX_DOM_BYTES, DEFAULT_MAX_DOM_NODES, XmlError, XmlLimits, XmlOptions,
 };
-use weavon_archive::zip::{Archive, ArchiveError, ArchiveLimits};
+use weavon_archive::zip::{Archive, ArchiveError, ArchiveLimits, ArchiveWriter};
 use weavon_core::{CompatMode, Limits};
 
 #[test]
@@ -84,4 +84,12 @@ fn an_archive_error_match_with_the_0_3_0_variants_is_exhaustive() {
         .and_then(|error| error.native_refusal("DOCX", CompatMode::Native));
     assert!(native.is_some(), "the cause stays in native mode");
     assert_eq!(message, "Did not find end of central directory signature");
+}
+
+#[test]
+fn the_archive_types_keep_the_auto_traits_of_0_3_0() {
+    use std::panic::{RefUnwindSafe, UnwindSafe};
+    fn check<T: Send + Sync + Unpin + UnwindSafe + RefUnwindSafe>() {}
+    check::<ArchiveWriter>();
+    check::<Archive<'static>>();
 }

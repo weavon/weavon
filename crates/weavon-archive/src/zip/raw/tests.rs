@@ -1,7 +1,7 @@
 use weavon_core::CompatMode;
 
+use super::super::deflater::Deflater;
 use super::super::directory::{EndRecord, parse_directory};
-use super::super::writer::deflate_into;
 use super::super::{
     ArchiveLimits, ArchiveOpenError, ArchiveWriter, CENTRAL_SIG, DEFLATED, EOCD_SIG, HOST_UNIX,
     LOCAL_SIG, Malformed, crc32_bytes, put16, put32, put64,
@@ -48,7 +48,9 @@ fn build(prefix: &[u8], entries: &[Spec<'_>]) -> Vec<u8> {
     for entry in entries {
         let mut data = Vec::new();
         if entry.deflate {
-            deflate_into(&mut data, entry.payload, &mut || false).unwrap();
+            Deflater::new()
+                .append(&mut data, entry.payload, &mut || false)
+                .unwrap();
         } else {
             data.extend_from_slice(entry.payload);
         }
