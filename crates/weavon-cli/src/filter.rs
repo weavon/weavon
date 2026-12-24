@@ -1,10 +1,12 @@
 //! JSON filters: external programs that read the document as JSON on
 //! standard input and write the changed document as JSON on standard output.
 
+use crate::BoxError;
+use crate::Result;
 use weavon::ast::Pandoc;
 use weavon::search_path::Platform;
 use weavon::shared::{IntoText, text_from};
-use weavon::{Context, Error, LogMessage, ReaderOptions, Result, Text, TrackChanges, Verbosity};
+use weavon::{Context, Error, LogMessage, ReaderOptions, Text, TrackChanges, Verbosity};
 
 use crate::convert::data_file;
 use crate::native::FilterApiVersion;
@@ -309,7 +311,7 @@ pub(crate) fn run(
                 if error.stops_scientific() {
                     weavon::json_format::scientific_stop()
                 } else {
-                    failure(label, error.to_string())
+                    failure(label, error.to_string()).into()
                 }
             },
         )?
@@ -463,7 +465,8 @@ mod wasm {
     use std::time::{Duration, Instant};
 
     use super::{Found, failure, on_path};
-    use weavon::{Context, ProcessOutput, ProcessRequest, Result, Text};
+    use crate::Result;
+    use weavon::{Context, ProcessOutput, ProcessRequest, Text};
     use weavon_wasm_filter::{WasmError, WasmFilterLimits};
 
     /// The largest standard error text of the fallback runtime.
@@ -529,7 +532,7 @@ mod wasm {
                     ))
                 }
             }
-            Err(WasmError::Interrupted(error)) => Err(error),
+            Err(WasmError::Interrupted(error)) => Err(error.into()),
             Err(error) => {
                 crate::stderr::child(&output.stderr);
                 Err(failure(label, error.to_string()))
@@ -694,11 +697,12 @@ pub(crate) fn report_progress(context: &mut Context, message: LogMessage) {
     }
 }
 
-fn failure(label: &str, message: String) -> Error {
+fn failure(label: &str, message: String) -> BoxError {
     Error::Filter {
         filter: label.into_text(),
         message: message.into_text(),
     }
+    .into()
 }
 
 /// The JSON form of the reader options that a filter gets in

@@ -1,4 +1,4 @@
-use weavon::Result;
+use crate::Result;
 use weavon::byte_source::SliceSource;
 use weavon_cos::{CosDoc, StandardClaims, remove_claims};
 use weavon_pdf::{ComplianceStandard, check_pdf_compliance};

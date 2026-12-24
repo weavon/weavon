@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+use crate::Result;
 use std::time::{Duration, Instant};
 use weavon::shared::IntoText;
 
@@ -12,8 +13,8 @@ use weavon::shared::{stringify, stringify_blocks};
 use weavon::{
     CancelToken, CompatMode, ConfiguredNativeHost, Context, Error, FetchRequest, FetchResponse,
     FormatId, GuardedNativeHost, Host, Limits, NativeHost, NetworkPolicy, PdfPageFallback,
-    PdfPageInfo, ProcessRequest, ReaderOptions, Result, Source, Sources, WriterOptions,
-    copy_pdf_page, formats, read_pdf_with_fallback,
+    PdfPageInfo, ProcessRequest, ReaderOptions, Source, Sources, WriterOptions, copy_pdf_page,
+    formats, read_pdf_with_fallback,
 };
 
 use crate::convert::clipper::{ClippedPage, clip_html_article, fetch_page, validate_url};
@@ -156,7 +157,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         &mut context,
     )?;
     if needs_ocr && has_scanned_page(context.diagnostics()) {
-        return Err(Error::ocr_pack_missing());
+        return Err(Error::ocr_pack_missing().into());
     }
     let mut result = match (FormatId::from_name(format.as_str()), format.as_str()) {
         (_, "chunks") => chunks_to_jsonl(&chunk_document(&doc, &chunks, &mut context)?),
@@ -196,7 +197,7 @@ fn installed_ocr(json: bool) -> Result<Option<Vec<Text>>> {
         }
     } else if command.is_none() && !refused.is_empty() {
         let messages: Vec<String> = refused.iter().map(ToString::to_string).collect();
-        return Err(Error::ocr_pack_refused(&messages.join("\n")));
+        return Err(Error::ocr_pack_refused(&messages.join("\n")).into());
     }
     Ok(command)
 }
@@ -206,7 +207,7 @@ fn require_tool(program: &str) -> Result<()> {
     if !std::path::Path::new(program).is_file()
         && super::doctor::find_program(program, &path).is_none()
     {
-        return Err(Error::tool_missing(program));
+        return Err(Error::tool_missing(program).into());
     }
     Ok(())
 }
@@ -351,7 +352,7 @@ fn read_document(
     }
     let mut doc = read_pdf_with_fallback(&bytes, &options, context, Some(&mut ocr))?;
     if let Some(failure) = ocr.failure {
-        return Err(failure);
+        return Err(failure.into());
     }
     if ocr.skipped > 0 && !json {
         let plural = if ocr.skipped == 1 { "" } else { "s" };
@@ -405,7 +406,7 @@ impl Host for RemoteHost {
         true
     }
 
-    fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<FetchResponse> {
+    fn fetch(&mut self, request: &FetchRequest<'_>) -> weavon::Result<FetchResponse> {
         self.fetch_with_idle(request, Some(FetchRequest::DEFAULT_IDLE_TIMEOUT))
     }
 
@@ -413,7 +414,7 @@ impl Host for RemoteHost {
         &mut self,
         request: &FetchRequest<'_>,
         idle_timeout: Option<std::time::Duration>,
-    ) -> Result<FetchResponse> {
+    ) -> weavon::Result<FetchResponse> {
         Context::check_deadline_at(Some(self.deadline))?;
         let left = self.deadline.saturating_duration_since(Instant::now());
         self.host.fetch_with_idle(
@@ -882,7 +883,7 @@ mod tests {
             true
         }
 
-        fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<FetchResponse> {
+        fn fetch(&mut self, request: &FetchRequest<'_>) -> weavon::Result<FetchResponse> {
             let html = r#"<html><head><title>Page title</title></head><body><main><h1>Web extraction</h1><p>Read the <a href="next">next chapter</a> for another example of this document.</p></main></body></html>"#;
             Ok(FetchResponse {
                 status: 200,

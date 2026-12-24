@@ -14,7 +14,8 @@ use std::time::SystemTime;
 /// `W_PDF_GLYPH_MISSING`, also fails `--fail-if-warnings`.
 pub(super) fn finalize_log_and_warnings(settings: &Settings, context: &Context) -> Result<()> {
     if let Some(path) = &settings.log_file {
-        write_log(path, context.log()).map_err(|error| error.uncaught_io(settings.native.mode))?;
+        write_log(path, context.log())
+            .map_err(|error| Error::from(error).uncaught_io(settings.native.mode))?;
     }
     let logged_warning = context
         .log()
@@ -28,7 +29,7 @@ pub(super) fn finalize_log_and_warnings(settings: &Settings, context: &Context) 
             )
         });
     if settings.fail_if_warnings && (logged_warning || structured_warning) {
-        return Err(Error::FailOnWarning);
+        return Err(Error::FailOnWarning.into());
     }
     Ok(())
 }
@@ -61,19 +62,19 @@ fn create_dir_if_missing(dir: &str) -> Result<()> {
                 let parent_str = parent.to_string_lossy();
                 if !parent_str.is_empty() && parent_str != dir {
                     create_dir_if_missing(&parent_str)?;
-                    return std::fs::create_dir(dir).or_else(|retry_error| {
+                    return Ok(std::fs::create_dir(dir).or_else(|retry_error| {
                         if Path::new(dir).is_dir() {
                             Ok(())
                         } else {
                             Err(io_error(dir, "createDirectory", &retry_error))
                         }
-                    });
+                    })?);
                 }
             }
-            Err(io_error(dir, "createDirectory", &error))
+            Err(io_error(dir, "createDirectory", &error).into())
         }
         Err(_) if Path::new(dir).is_dir() => Ok(()),
-        Err(error) => Err(io_error(dir, "createDirectory", &error)),
+        Err(error) => Err(io_error(dir, "createDirectory", &error).into()),
     }
 }
 
@@ -87,7 +88,7 @@ pub(super) fn write_output(output: Option<&str>, bytes: &[u8]) -> Result<()> {
             create_parent_dirs(path)?;
             std::fs::write(path, bytes).map_err(|error| write_error(path, "withFile", &error))
         }
-        None => crate::write_stdout(bytes),
+        None => Ok(crate::write_stdout(bytes)?),
     }
 }
 
@@ -132,7 +133,8 @@ pub(super) fn write_chunked_html_dir(dir: &str, zip: &[u8]) -> Result<()> {
             return Err(Error::Io(
                 weavon_data::concat3(dir, ": unsafe path in the chunkedhtml archive: ", &name)
                     .into_text(),
-            ));
+            )
+            .into());
         }
         let path = Path::new(dir).join(&name);
         let shown = path.to_string_lossy().into_owned();
@@ -234,7 +236,7 @@ impl OutputWriter {
         context: &mut Context,
     ) -> Result<Output> {
         match self {
-            OutputWriter::Builtin(writer) => writer.write(doc, options, context),
+            OutputWriter::Builtin(writer) => Ok(writer.write(doc, options, context)?),
             OutputWriter::Script(script, kind, names) => {
                 script.write(*kind, doc, options, names, context)
             }
@@ -259,7 +261,7 @@ pub(crate) fn replace_atomically(output: &str, bytes: &[u8]) -> Result<()> {
     let temporary = stage(output, bytes)?;
     std::fs::rename(&temporary, output).map_err(|error| {
         let _ = std::fs::remove_file(&temporary);
-        weavon::error::io_error(output, "withFile", &error)
+        crate::io_error(output, "withFile", &error)
     })
 }
 
@@ -269,7 +271,7 @@ fn stage(output: &str, bytes: &[u8]) -> Result<PathBuf> {
         && !parent.as_os_str().is_empty()
     {
         std::fs::create_dir_all(parent).map_err(|error| {
-            weavon::error::io_error(&parent.to_string_lossy(), "createDirectory", &error)
+            crate::io_error(&parent.to_string_lossy(), "createDirectory", &error)
         })?;
     }
     // `create_new` fails on each existing name, also on a symbolic link, so
@@ -286,13 +288,13 @@ fn stage(output: &str, bytes: &[u8]) -> Result<PathBuf> {
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && attempts < 8 => {
                 attempts += 1;
             }
-            Err(error) => return Err(weavon::error::io_error(output, "withFile", &error)),
+            Err(error) => return Err(crate::io_error(output, "withFile", &error)),
         }
     };
     if let Err(error) = file.write_all(bytes) {
         drop(file);
         let _ = std::fs::remove_file(&temporary);
-        return Err(weavon::error::io_error(output, "withFile", &error));
+        return Err(crate::io_error(output, "withFile", &error));
     }
     Ok(temporary)
 }
@@ -383,7 +385,7 @@ pub(super) fn commit(
             .find(|(dir, _)| std::fs::symlink_metadata(dir).is_ok())
         {
             let exists = std::io::ErrorKind::AlreadyExists.into();
-            return Err(io_error(dir, "createDirectory", &exists));
+            return Err(io_error(dir, "createDirectory", &exists).into());
         }
         for StagedMedia { dir, path, bytes } in media {
             write_media(None, &dir, &path, bytes, context)

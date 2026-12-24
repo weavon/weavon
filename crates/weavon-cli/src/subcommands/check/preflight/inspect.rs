@@ -1,4 +1,4 @@
-use crate::CliResult as Result;
+use crate::Result;
 use weavon::Diagnostic;
 use weavon::ast::SortCold as _;
 use weavon_pages::{Color, Page, PageItem, Rect};

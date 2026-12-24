@@ -1,6 +1,6 @@
 //! `weavon chunk`: JSON Lines chunks for retrieval (ADR 34 item 6).
 
-use weavon::Result;
+use crate::Result;
 use weavon::rag::{ChunkOptions, chunk_document, chunks_to_jsonl};
 
 use crate::envelope::Facts;

@@ -3,6 +3,7 @@
 //! Compat mode never calls these functions, so its messages stay equal to
 //! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
 
+use crate::BoxError;
 use std::path::Path;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
@@ -83,7 +84,7 @@ pub fn native_io_error(path: &str, error: &std::io::Error) -> Error {
 }
 
 #[cfg(any(feature = "office-edit", feature = "pdf-edit"))]
-pub(crate) fn native_write_error(path: &Path, error: &std::io::Error) -> Error {
+pub(crate) fn native_write_error(path: &Path, error: &std::io::Error) -> BoxError {
     use std::io::ErrorKind;
     let path = path.to_string_lossy();
     let cause = match error.kind() {
@@ -104,6 +105,7 @@ pub(crate) fn native_write_error(path: &Path, error: &std::io::Error) -> Error {
         error,
         cause.into_text(),
     )
+    .into()
 }
 
 /// Formats an I/O error according to the active compatibility mode: native mode
@@ -118,7 +120,7 @@ pub fn io_error_for_mode(
     if mode.is_native() {
         native_io_error(path, error)
     } else {
-        weavon::error::io_error(path, operation, error)
+        crate::io_error(path, operation, error).into()
     }
 }
 

@@ -2,6 +2,7 @@
 //! theirs when it can, because a block that Weavon writes again can lose its
 //! format and its list number.
 
+use crate::Result;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::sync::Arc;
@@ -12,7 +13,7 @@ use weavon::ast::walk::{query_blocks, walk_mut};
 use weavon::ast::{Block, Inline, Pandoc, Text};
 use weavon::shared::stringify;
 use weavon::{
-    BlockHash, CompatMode, Context, Error, Extensions, OfficeShadow, Reader, ReaderOptions, Result,
+    BlockHash, CompatMode, Context, Error, Extensions, OfficeShadow, Reader, ReaderOptions,
     SourcePackage, TrackChanges, formats, hash_block,
 };
 use weavon_archive::media::sha1_hex;
@@ -169,8 +170,8 @@ fn read_docx(bytes: &[u8], extensions: Extensions, context: &mut Context) -> Res
     options.native_features = true;
     options.track_changes = TrackChanges::AllChanges;
     match formats::reader_with_mode("docx", CompatMode::Native) {
-        Some(Reader::Binary(reader)) => reader.read(bytes, &options, context),
-        _ => Err(Error::UnknownReader("docx".into())),
+        Some(Reader::Binary(reader)) => Ok(reader.read(bytes, &options, context)?),
+        _ => Err(Error::UnknownReader("docx".into()).into()),
     }
 }
 

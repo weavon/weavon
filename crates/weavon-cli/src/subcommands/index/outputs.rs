@@ -1,7 +1,8 @@
+use crate::Result;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use weavon::{FormatId, Result};
+use weavon::FormatId;
 use weavon_index::{CitationGraph, IndexConfig, Interrupt, Schema, Vault, VaultFile, VaultOptions};
 
 use super::super::args::{Arg, Args};
@@ -94,7 +95,7 @@ fn holds_other_files(folder: &Path) -> Result<bool> {
         Ok(mut entries) => entries.next().is_none(),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
         Err(error) => {
-            return Err(weavon::error::io_error(
+            return Err(crate::io_error(
                 &folder.to_string_lossy(),
                 "getDirectoryContents",
                 &error,
@@ -126,7 +127,7 @@ fn remove_old_files(folder: &Path, files: &[VaultFile]) -> Result<()> {
                 && entry.file_type().is_ok_and(|kind| kind.is_file())
             {
                 std::fs::remove_file(&path).map_err(|error| {
-                    weavon::error::io_error(&path.to_string_lossy(), "removeFile", &error)
+                    crate::io_error(&path.to_string_lossy(), "removeFile", &error)
                 })?;
             }
         }

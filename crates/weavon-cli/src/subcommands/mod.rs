@@ -45,9 +45,8 @@ mod setup;
 mod trust;
 mod watch;
 
+use crate::Result;
 use std::borrow::Cow;
-
-use weavon::Result;
 
 /// A native subcommand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -273,8 +272,8 @@ impl Subcommand {
 ///
 /// A bad option gives [`weavon::Error::Option`]. A read, conversion or
 /// write error stops the subcommand.
-pub fn run(command: Subcommand, arguments: &[String]) -> Result<i32> {
-    run_with_mode(command, arguments, crate::JsonMode::Off)
+pub fn run(command: Subcommand, arguments: &[String]) -> weavon::Result<i32> {
+    Ok(run_with_mode(command, arguments, crate::JsonMode::Off)?)
 }
 
 fn excerpt(text: &str) -> String {

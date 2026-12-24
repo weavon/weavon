@@ -19,11 +19,12 @@ mod standards;
 #[cfg(feature = "pdf-edit")]
 pub(super) mod x509;
 
+use crate::BoxError;
+use crate::Result;
 use std::borrow::Cow;
 
 use self::citations::CitationCheck;
 use self::pdf_file::PdfChecks;
-use crate::CliResult;
 use weavon::ast::json::JsonWriter;
 use weavon::audit::{LossReport, LossSeverity};
 use weavon::formats::is_lua_script;
@@ -32,7 +33,7 @@ use weavon::shared::IntoText;
 use weavon::shield::{ShieldFinding, ShieldInput, ShieldOptions, ShieldSeverity, scan};
 use weavon::{
     ByteSpan, CompatMode, Diagnostic, DiagnosticFormat, Error, FileId, FormatId, FormatSpec,
-    Result, Severity, SourceMap, Verbosity, WEAVON_VERSION, render_human, render_json,
+    Severity, SourceMap, Verbosity, WEAVON_VERSION, render_human, render_json,
 };
 
 use super::args::{Arg, Args};
@@ -114,7 +115,7 @@ impl FailOn {
     pub(super) const WARNING: FailOn = FailOn(ERROR | WARNING);
     pub(super) const DROPPED: FailOn = FailOn(DROPPED);
 
-    pub(super) fn parse(command: &str, value: &str) -> CliResult<FailOn> {
+    pub(super) fn parse(command: &str, value: &str) -> Result<FailOn> {
         let never_alone = value == "never" || value.split(',').all(|item| item != "never");
         bits(&FAIL_ON, value)
             .filter(|_| never_alone)
@@ -123,7 +124,7 @@ impl FailOn {
                 crate::opt_err_fmt(format_args!(
                     "weavon {command}: unknown --fail-on value '{value}'. Give a comma list of error, warning, dropped, degraded and any, or never alone."
                 ))
-            }).map_err(Into::into)
+            })
     }
 
     fn severity(diagnostic: &Diagnostic) -> u8 {
@@ -271,8 +272,8 @@ fn both(format: DiagnosticFormat, findings: &str, audit: &str) -> String {
     [open, findings, between, audit, close].concat()
 }
 
-fn option_error(text: String) -> Error {
-    Error::Option(text.into_text())
+fn option_error(text: String) -> BoxError {
+    Error::Option(text.into_text()).into()
 }
 
 fn bits(table: &[(&str, u8)], value: &str) -> Option<u8> {
@@ -284,16 +285,14 @@ fn bits(table: &[(&str, u8)], value: &str) -> Option<u8> {
     })
 }
 
-fn parse_checks(value: &str) -> CliResult<u8> {
-    bits(&CHECKS, value)
-        .ok_or_else(|| {
-            option_error(weavon::ast::join_text!(
-                "weavon check: unknown --checks value '",
-                value,
-                "'. Give a comma list of lint, audit, fonts, pdf and injection, or all."
-            ))
-        })
-        .map_err(Into::into)
+fn parse_checks(value: &str) -> Result<u8> {
+    bits(&CHECKS, value).ok_or_else(|| {
+        option_error(weavon::ast::join_text!(
+            "weavon check: unknown --checks value '",
+            value,
+            "'. Give a comma list of lint, audit, fonts, pdf and injection, or all."
+        ))
+    })
 }
 
 struct Request<'a> {
@@ -686,7 +685,7 @@ pub(super) fn convert(
     mut settings: Settings,
     input: String,
     preloaded: Option<Vec<u8>>,
-) -> CliResult<Conversion> {
+) -> Result<Conversion> {
     settings.native.mode = CompatMode::Native;
     settings.output_file = Some("-".to_owned());
     settings.verbosity = Verbosity::Error;
@@ -721,14 +720,9 @@ pub(super) fn convert(
                 weavon::ast::join_text!("The check thread: ", error).into_text(),
             )
         })?;
-    thread
-        .join()
-        .unwrap_or_else(|_| {
-            Err(Error::ShouldNeverHappen(
-                "The check thread stopped.".into_text(),
-            ))
-        })
-        .map_err(Into::into)
+    thread.join().unwrap_or_else(|_| {
+        Err(Error::ShouldNeverHappen("The check thread stopped.".into_text()).into())
+    })
 }
 
 #[cfg(test)]

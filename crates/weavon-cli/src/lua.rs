@@ -6,8 +6,9 @@
 //! also under `--sandbox`, because Pandoc runs Lua scripts outside the
 //! sandbox (ADR 11).
 
+use crate::Result;
 use weavon::ast::Pandoc;
-use weavon::{Context, Output, ReaderOptions, Result, WriterOptions};
+use weavon::{Context, Output, ReaderOptions, WriterOptions};
 
 #[cfg(feature = "lua")]
 use weavon::{Host, LogMessage, NativeHost, shared::IntoText};
@@ -80,12 +81,18 @@ fn environment(
     environment.readers = weavon::formats::reader;
     environment.writers = weavon::formats::writer;
     environment.citeproc = Some(|context, doc, environment| {
-        crate::convert::run_lua_citeproc(context, doc, environment)
+        Ok(crate::convert::run_lua_citeproc(context, doc, environment)?)
     });
     environment.references = Some(|context, doc, environment| {
-        crate::convert::with_lua_citation_hooks(context, environment, |context, mut hooks| {
-            weavon_citeproc::filter::collect_references(context, doc, &mut hooks)
-        })
+        Ok(crate::convert::with_lua_citation_hooks(
+            context,
+            environment,
+            |context, mut hooks| {
+                Ok(weavon_citeproc::filter::collect_references(
+                    context, doc, &mut hooks,
+                )?)
+            },
+        )?)
     });
     environment.json_filter = Some(|context, doc, path, args, environment| {
         let data_dir = context.state.user_data_dir.clone().unwrap_or_default();
@@ -104,7 +111,7 @@ fn environment(
         if let Some(host) = saved {
             context.replace_host(host);
         }
-        result
+        Ok(result?)
     });
     environment.sandbox = settings.sandbox;
     environment.context_system_host = !settings.sandbox;
@@ -374,7 +381,7 @@ pub(crate) fn run(
                 "PandocIOError ",
                 weavon::ast::json::show_string(&path),
                 " ",
-                weavon::error::io_error(&path, "withBinaryFile", &error)
+                crate::io_error(&path, "withBinaryFile", &error)
             ),
             InitFailure::Refused(message) => message,
         };
@@ -511,7 +518,7 @@ fn read_custom_in_folder(
 
     match read_outside_as_missing(path, max_bytes) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(crate::native::hints::native_io_error(path, &error)),
+        Err(error) => return Err(crate::native::hints::native_io_error(path, &error).into()),
         Ok(source) => return Ok((path.to_owned(), source)),
     }
     let file = crate::convert::data_file(data_dir, "custom", path);
@@ -557,10 +564,8 @@ pub(crate) fn load_custom(
     environment.loader_guard = trusted.map(|(_, guard)| guard);
     environment.init =
         read_init(&environment, settings, data_dir, context).map_err(|failure| match failure {
-            InitFailure::Read(path, error) => {
-                weavon::error::io_error(&path, "withBinaryFile", &error)
-            }
-            InitFailure::Refused(message) => weavon::Error::Lua(message.into_text()),
+            InitFailure::Read(path, error) => crate::io_error(&path, "withBinaryFile", &error),
+            InitFailure::Refused(message) => weavon::Error::Lua(message.into_text()).into(),
         })?;
     let sandboxed = environment.mode == weavon_lua::Mode::Sandboxed;
     let guarded = settings.native.guards(path);
@@ -584,12 +589,12 @@ pub(crate) fn load_custom(
 impl CustomScript {
     /// The kind of the reader; an error when the script has no reader.
     pub(crate) fn reader_kind(&self) -> Result<ScriptKind> {
-        self.script.reader_kind()
+        Ok(self.script.reader_kind()?)
     }
 
     /// The kind of the writer; an error when the script has no writer.
     pub(crate) fn writer_kind(&self) -> Result<ScriptKind> {
-        self.script.writer_kind()
+        Ok(self.script.writer_kind()?)
     }
 
     /// The names that `opts.extensions` shows and the known extensions,
@@ -598,7 +603,7 @@ impl CustomScript {
         &self,
         spec: &weavon::FormatSpec,
     ) -> Result<(Vec<weavon::ast::Text>, weavon::Extensions)> {
-        self.script.extensions(&spec.changes, &spec.name)
+        Ok(self.script.extensions(&spec.changes, &spec.name)?)
     }
 
     fn run_scoped<T>(
@@ -630,9 +635,9 @@ impl CustomScript {
         extensions: &[weavon::ast::Text],
         context: &mut Context,
     ) -> Result<Pandoc> {
-        self.run_scoped(context, |script, context| {
+        Ok(self.run_scoped(context, |script, context| {
             script.read_text(sources, options, extensions, context)
-        })
+        })?)
     }
 
     /// Reads the bytes of one input with `ByteStringReader`.
@@ -643,9 +648,9 @@ impl CustomScript {
         extensions: &[weavon::ast::Text],
         context: &mut Context,
     ) -> Result<Pandoc> {
-        self.run_scoped(context, |script, context| {
+        Ok(self.run_scoped(context, |script, context| {
             script.read_binary(bytes, options, extensions, context)
-        })
+        })?)
     }
 
     /// Writes the document with `Writer` or `ByteStringWriter`.
@@ -657,9 +662,9 @@ impl CustomScript {
         extensions: &[weavon::ast::Text],
         context: &mut Context,
     ) -> Result<Output> {
-        self.run_scoped(context, |script, context| {
+        Ok(self.run_scoped(context, |script, context| {
             script.write(kind, doc, options, extensions, context)
-        })
+        })?)
     }
 }
 
@@ -693,7 +698,8 @@ pub(crate) fn interpreter(program: &str, args: &[String]) -> Result<()> {
                     " bytes"
                 )
                 .into_text(),
-            ));
+            )
+            .into());
         }
         Some(("stdin".to_owned(), bytes))
     } else if let Some(path) = request.script.as_deref() {
@@ -718,13 +724,13 @@ pub(crate) fn interpreter(program: &str, args: &[String]) -> Result<()> {
         writer: &writer,
     };
     let environment = environment("", &settings, &data_dir, options, &context);
-    weavon_lua::run_interpreter(
+    Ok(weavon_lua::run_interpreter(
         &request,
         script.as_ref(),
         &environment,
         &mut context,
         stdin_is_terminal,
-    )
+    )?)
 }
 
 /// A program without the Cargo feature `lua` (for example a WebAssembly

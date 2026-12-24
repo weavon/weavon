@@ -1,8 +1,10 @@
+use crate::BoxError;
+use crate::Result;
 use std::borrow::Cow;
 use std::fmt;
 use std::path::Path;
 
-use weavon::{Error, Result};
+use weavon::Error;
 
 pub(super) const SUMMARY: &str = "Edit DOCX, XLSX and PPTX files";
 pub(super) const USAGE: &str = r#"Usage: weavon edit OPERATION FILE [--FIELD VALUE]... [-o OUT]
@@ -108,6 +110,6 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
     Ok(0)
 }
 
-fn app(message: impl fmt::Display) -> Error {
-    Error::App(message.to_string().into())
+fn app(message: impl fmt::Display) -> BoxError {
+    Error::App(message.to_string().into()).into()
 }

@@ -1,9 +1,11 @@
+use crate::BoxError;
+use crate::Result;
 use std::fs::{self, File, Permissions};
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf, is_separator};
 
+use weavon::Error;
 use weavon::error::io_error;
-use weavon::{Error, Result};
 use weavon_pages::{OverlayOptions, Page, PageNumber, render_overlay_svg};
 use weavon_understand::PageUnderstanding;
 
@@ -55,8 +57,8 @@ impl Drop for Rollback {
     }
 }
 
-fn shown_error(path: &Path, operation: &str, error: &std::io::Error) -> Error {
-    io_error(&path.to_string_lossy(), operation, error)
+fn shown_error(path: &Path, operation: &str, error: &std::io::Error) -> BoxError {
+    io_error(&path.to_string_lossy(), operation, error).into()
 }
 
 pub(super) struct RecordFile<'a> {
@@ -79,14 +81,14 @@ impl<'a> RecordFile<'a> {
 
     pub(super) fn create(&mut self, rollback: &mut Rollback) -> Result<File> {
         rollback.parent_folder(&self.temporary)?;
-        rollback
+        Ok(rollback
             .file(&self.temporary, self.permissions.take())
-            .map_err(|error| io_error(self.path, "withFile", &error))
+            .map_err(|error| io_error(self.path, "withFile", &error))?)
     }
 
     pub(super) fn publish(&self) -> Result<()> {
-        fs::rename(&self.temporary, self.path)
-            .map_err(|error| io_error(self.path, "withFile", &error))
+        Ok(fs::rename(&self.temporary, self.path)
+            .map_err(|error| io_error(self.path, "withFile", &error))?)
     }
 }
 
@@ -181,7 +183,7 @@ impl<'a> Overlay<'a> {
     }
 }
 
-fn exists(file: &Path) -> Error {
+fn exists(file: &Path) -> BoxError {
     crate::opt_err_fmt(format_args!(
         "{} exists. Give --overlay a new name.",
         file.display()

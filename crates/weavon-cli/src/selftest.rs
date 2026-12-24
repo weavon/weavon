@@ -1,6 +1,6 @@
 //! `weavon selftest`: checks the functions that the program finds at their first call.
 
-use weavon::Result;
+use crate::Result;
 use weavon::ast::json::JsonWriter;
 
 use crate::JsonMode;

@@ -301,7 +301,7 @@ pub(super) fn harvest_input_sensitive_artifacts(bytes: &[u8]) -> (Vec<String>, V
 ///   `docProps/app.xml`, and `docProps/custom.xml` when `scrubs_metadata` is enabled;
 /// - strips EXIF/XMP/comment metadata from every embedded JPEG/PNG/GIF under `word/media/`, and
 ///   refuses a malformed one.
-pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> Result<Vec<u8>> {
+pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> weavon::Result<Vec<u8>> {
     let mut archive = open_package(bytes, "Cannot open DOCX archive for deep scrub")?;
     let names = part_names(&archive);
     let mut writer = ArchiveWriter::new();
@@ -364,7 +364,8 @@ pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> Result<Vec<u8>> {
                 {
                     return Err(crate::app_err_fmt(format_args!(
                         "Cannot remove the metadata of the image {name}. The image is malformed."
-                    )));
+                    ))
+                    .into());
                 }
                 None => data,
             }
@@ -375,9 +376,9 @@ pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> Result<Vec<u8>> {
             crate::app_err_fmt(format_args!("Cannot write DOCX entry {name}: {err}"))
         })?;
     }
-    writer.finish().map_err(|err| {
+    Ok(writer.finish().map_err(|err| {
         crate::app_err_fmt(format_args!("Cannot finalize scrubbed DOCX archive: {err}"))
-    })
+    })?)
 }
 
 pub(super) fn has_jpeg_png_or_gif_signature(bytes: &[u8]) -> bool {

@@ -1,3 +1,4 @@
+use crate::Result;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use weavon::shared::{IntoText, Sha256Hasher};
@@ -6,7 +7,7 @@ use weavon::revision::Sha256Digest;
 use weavon::shield::{
     EnvelopeMeta, ShieldInput, ShieldOptions, ShieldVerdict, UntrustedEnvelope, scan,
 };
-use weavon::{Context, Error, Result};
+use weavon::{Context, Error};
 
 use crate::convert::{Depfile, real_path};
 

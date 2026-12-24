@@ -1,8 +1,9 @@
 //! `weavon help licenses`, from the rows of `licenses.tsv` that `build.rs` packs.
 
+use crate::Result;
+use weavon::Error;
 use weavon::ast::json::JsonWriter;
 use weavon::shared::IntoText;
-use weavon::{Error, Result};
 use weavon_data::fonts::{FONT_PACKS, OFFICE_GROUP, OFFICE_PACK_LICENSE};
 
 static TABLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/licenses.bwt"));
@@ -27,7 +28,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
     let json = match arguments {
         [] => false,
         [flag] if flag == "--json" => true,
-        _ => return Err(Error::Option(USAGE.into_text())),
+        _ => return Err(Error::Option(USAGE.into_text()).into()),
     };
     let table = weavon::decompress_bwt(TABLE)
         .and_then(|bytes| String::from_utf8(bytes).ok())

@@ -5,9 +5,8 @@ mod find;
 #[cfg(feature = "index")]
 mod outputs;
 
-use weavon::Result;
-
 use super::Subcommand;
+use crate::Result;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Job {

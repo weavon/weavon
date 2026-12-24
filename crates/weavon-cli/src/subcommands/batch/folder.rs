@@ -3,7 +3,7 @@
 use super::dep_hash::build_dep_hash_for_batch;
 use super::links::rewrite_folder_markdown_links;
 use super::*;
-use crate::CliResult;
+use crate::Result;
 
 /// Converts each input of a batch with the settings of the command line.
 /// `settings.native.output_dir` is the output folder.
@@ -12,7 +12,7 @@ use crate::CliResult;
 ///
 /// An input that does not exist, or no input, gives [`Error::Option`]. A
 /// failed file does not give an error: it gives exit code 1.
-pub fn run_conversion_batch(settings: Settings, inputs: Vec<String>) -> Result<i32> {
+pub fn run_conversion_batch(settings: Settings, inputs: Vec<String>) -> weavon::Result<i32> {
     run_conversion_batch_inner(settings, inputs, false, false, None).map_err(Into::into)
 }
 
@@ -22,13 +22,13 @@ pub(super) fn run_conversion_batch_inner(
     clean_output: bool,
     force: bool,
     project_root: Option<PathBuf>,
-) -> CliResult<i32> {
+) -> Result<i32> {
     let json = settings.native.json;
     refuse_single_output_options(&settings)?;
     let started = Instant::now();
     let output_dir = settings.native.output_dir.clone().unwrap_or_default();
     let approved_output_root = resolve_real_path(Path::new(&output_dir))
-        .map_err(|error| weavon::error::io_error(&output_dir, "canonicalize", &error))?;
+        .map_err(|error| crate::io_error(&output_dir, "canonicalize", &error))?;
     let mut inputs = inputs;
     if let Some(files) = &settings.input_files {
         inputs.splice(0..0, files.iter().cloned());
@@ -43,7 +43,7 @@ pub(super) fn run_conversion_batch_inner(
     if jobs.is_empty() {
         return Err(crate::opt_err(
             "weavon: the batch has no input files.\nhint: pass a file, folder, or glob, for example: weavon build .",
-        ).into());
+        ));
     }
     let outputs: Vec<String> = jobs
         .iter()
@@ -217,34 +217,31 @@ fn report_file_error(json: crate::JsonMode, input: &str, error: &Error, errors: 
 
 /// Refuses the options that need one output file. The workers run at the
 /// same time, so each would overwrite the one report file of the others.
-fn refuse_single_output_options(settings: &Settings) -> CliResult<()> {
+fn refuse_single_output_options(settings: &Settings) -> Result<()> {
     if settings.native.loss_report_file.is_some() {
         return Err(crate::opt_err(
             "weavon: --loss-report-file needs one output file, not --output-dir. Use --loss-report to write the report of each file to standard error.",
-        ).into());
+        ));
     }
     if settings.native.depfile.is_some() {
-        return Err(
-            crate::opt_err("weavon: --depfile needs one conversion, not --output-dir.").into(),
-        );
+        return Err(crate::opt_err(
+            "weavon: --depfile needs one conversion, not --output-dir.",
+        ));
     }
     if settings.native.max_memory.is_some() {
         return Err(crate::opt_err(
             "weavon: --max-memory needs one output file, not --output-dir.",
-        )
-        .into());
+        ));
     }
     if !settings.native.outputs.is_empty() {
         return Err(crate::opt_err(
             "weavon: more than one -o needs output files, not --output-dir.",
-        )
-        .into());
+        ));
     }
     if settings.native.envelope {
         return Err(crate::opt_err(
             "weavon: --envelope needs -o or standard output, not --output-dir.",
-        )
-        .into());
+        ));
     }
     Ok(())
 }
@@ -349,7 +346,7 @@ fn convert_one(
     optimizer: Option<&AssetOptimizer>,
     persistent_cache: Option<&Arc<PersistentCache>>,
     build_dep_hash: Option<&str>,
-) -> CliResult<(Option<String>, Option<LlmsEntry>)> {
+) -> Result<(Option<String>, Option<LlmsEntry>)> {
     let mut file_settings = settings.clone();
     file_settings.input_files = None;
     file_settings.output_file = Some(output.to_owned());
@@ -446,7 +443,7 @@ fn llms_entry(
     job: &Job,
     output: &str,
     mut document: Pandoc,
-) -> CliResult<LlmsEntry> {
+) -> Result<LlmsEntry> {
     clean_ast_for_llm(&mut document, settings.native.base_url.as_deref());
     let writer = formats::writer_with_mode("llm-markdown", CompatMode::Native)
         .ok_or_else(|| crate::unknown_writer_err("llm-markdown"))?;
@@ -487,7 +484,7 @@ fn write_llms_txt(
     output_dir: &str,
     entries: &[LlmsEntry],
     journal: &crate::subcommands::output_record::Journal,
-) -> CliResult<()> {
+) -> Result<()> {
     let site = Path::new(output_dir).file_name().map_or_else(
         || "Documentation".to_owned(),
         |name| name.to_string_lossy().into_owned(),
@@ -584,7 +581,7 @@ fn expand_inputs(
     output_dir: &Path,
     target_extension: &str,
     force: bool,
-) -> CliResult<Vec<Job>> {
+) -> Result<Vec<Job>> {
     let skip = resolve_real_path(output_dir).ok();
     let record = skip.as_deref().map(OutputRecord::load);
     let mut jobs = Vec::new();
@@ -677,7 +674,7 @@ fn expand_inputs(
         } else {
             return Err(crate::opt_err_fmt(format_args!(
                 "weavon: the input '{input}' is not a file, a folder or a glob pattern that matches files."
-            )).into());
+            )));
         }
     }
     for ((index, _), relative) in files.iter().zip(relative_paths(&files)) {
@@ -731,7 +728,7 @@ fn is_generated_weavon_html(path: &Path) -> bool {
     text.contains("<meta name=\"generator\" content=\"weavon ") || text.contains("id=\"book-toc\"")
 }
 
-fn clean_planned_paths(input_paths: &[PathBuf], outputs: &[PathBuf]) -> CliResult<()> {
+fn clean_planned_paths(input_paths: &[PathBuf], outputs: &[PathBuf]) -> Result<()> {
     let input_set: HashSet<String> = input_paths
         .iter()
         .map(|p| p.to_string_lossy().to_lowercase())
@@ -745,12 +742,11 @@ fn clean_planned_paths(input_paths: &[PathBuf], outputs: &[PathBuf]) -> CliResul
                 if let Err(error) = std::fs::remove_file(path)
                     && error.kind() != std::io::ErrorKind::NotFound
                 {
-                    return Err(weavon::error::io_error(
+                    return Err(crate::io_error(
                         &path.to_string_lossy(),
                         "removeFile",
                         &error,
-                    )
-                    .into());
+                    ));
                 }
             }
             _ => {}

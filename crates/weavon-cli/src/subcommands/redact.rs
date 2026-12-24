@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use crate::CliResult;
+use crate::Result;
 use weavon::shared::IntoText;
 mod docx;
 mod markup;
@@ -22,8 +22,8 @@ use weavon::redact::{
 };
 use weavon::{
     CapabilityPolicy, CompatMode, ConfiguredNativeHost, Context, Error, Extension, FormatId,
-    FormatSpec, MediaItem, NetworkPolicy, ReaderOptions, Result, ScopedNativeHost, Writer,
-    WriterOptions, formats,
+    FormatSpec, MediaItem, NetworkPolicy, ReaderOptions, ScopedNativeHost, Writer, WriterOptions,
+    formats,
 };
 use weavon_archive::media::{
     base64_encode, decode_data_uri, decode_data_uri_as_browser, decode_percent_bytes,
@@ -239,8 +239,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         if output_file.is_some() && (passed || report_format.is_some()) {
             crate::write_stdout(text.as_bytes())?;
         } else {
-            crate::stderr::text(&text)
-                .map_err(|e| weavon::error::io_error("<stderr>", "hPutStr", &e))?;
+            crate::stderr::text(&text).map_err(|e| crate::io_error("<stderr>", "hPutStr", &e))?;
         }
     }
 
@@ -278,7 +277,7 @@ fn redacted_bytes(
     spec: &FormatSpec,
     scrubs_metadata: bool,
     context: &mut Context,
-) -> CliResult<Vec<u8>> {
+) -> Result<Vec<u8>> {
     let mode = CompatMode::Native;
     Ok(if spec.name == FormatId::Pdf {
         let mut options = WriterOptions::default();
@@ -316,6 +315,7 @@ fn redacted_bytes(
                 spec.name,
                 ". Use -o or -t with a format such as docx, pdf, html or markdown."
             ))
+            .into()
         })?;
         let mut options = WriterOptions::default();
         options.extensions = spec.extensions_with_mode(mode)?;
@@ -364,7 +364,7 @@ fn write_metadata(
     writer: &Writer,
     options: &WriterOptions,
     context: &mut Context,
-) -> CliResult<()> {
+) -> Result<()> {
     let blocks = match value {
         MetaValue::MetaMap(map) => {
             out.try_object(|out| {

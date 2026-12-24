@@ -3,9 +3,10 @@
 mod ecdsa;
 mod key;
 
+use crate::Result;
 use std::path::Path;
 
-use weavon::{Error, Result, shared::sha256_hex};
+use weavon::{Error, shared::sha256_hex};
 use weavon_trust::{
     CheckLimits, CheckOptions, SignatureDraft, SigningPolicy, Verdict, check_signatures,
 };
@@ -93,7 +94,8 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         (true, _, _) => {
             return Err(Error::Option(
                 "Use --in-place with --expect-sha256 and without -o.".into(),
-            ));
+            )
+            .into());
         }
         (false, Some(out), _) => Destination::Copy(out.into()),
         (false, None, _) => Destination::Copy(input.with_extension("signed.pdf")),

@@ -1,6 +1,6 @@
+use crate::Result;
 use std::path::Path;
 
-use weavon::Result;
 use weavon_cos::{EmbeddedFont, FontFormat};
 use weavon_font::{Face, FontLimits, GlyphSet, SubsetFormat, subset};
 

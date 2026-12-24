@@ -1,9 +1,11 @@
+use crate::BoxError;
+use crate::Result;
 use std::path::Path;
 
 use weavon::ast::{Block, Inline, Pandoc};
 use weavon::byte_source::{ByteSource, SliceSource};
 use weavon::redact::{RedactOptions as Rule, RedactOutcome, redact_document_with_tokens};
-use weavon::{Error, MediaBag, Result};
+use weavon::{Error, MediaBag};
 use weavon_cos::{
     CosDoc, CosError, LeakPlace, ObjRef, Rect, RedactOptions, RedactTarget, RedactionReport,
     redact_pdf, remaining_text, verify_redaction,
@@ -56,7 +58,7 @@ fn region(text: &str) -> Option<RedactTarget> {
     })
 }
 
-fn damaged(error: CosError) -> Error {
+fn damaged(error: CosError) -> BoxError {
     match error {
         CosError::Malformed { .. } => failed(format_args!(
             "{error}. Run weavon pdf repair FILE -o FIXED.pdf, then redact FIXED.pdf"
@@ -159,7 +161,7 @@ pub(super) fn check(args: &[String]) -> Result<i32> {
     if !report.clean {
         let lines = lines_by_number(&report, &targets);
         let text = weavon::ast::join_text!("The file did not pass the redaction check.\n", lines);
-        return Err(Error::App(text.into()));
+        return Err(Error::App(text.into()).into());
     }
     if targets
         .iter()

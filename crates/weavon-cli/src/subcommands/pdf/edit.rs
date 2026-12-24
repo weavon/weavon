@@ -1,6 +1,8 @@
+use crate::BoxError;
+use crate::Result;
 use std::path::Path;
 
-use weavon::{Error, Result, byte_source::SliceSource, shared::sha256_hex};
+use weavon::{Error, byte_source::SliceSource, shared::sha256_hex};
 use weavon_cos::{
     CosDoc, CosError, CosLimits, FillOptions, InfoKey, OptimizeOptions, PageRange, Placement, Rect,
     RedactOptions, RedactTarget, Rotation, Stamp, StampContent, StampFont, TextStamp, Turn,
@@ -57,25 +59,25 @@ fn sentence(text: impl std::fmt::Display) -> String {
     format!("{head}{}{stop}", chars.as_str())
 }
 
-pub(super) fn failed(error: impl std::fmt::Display) -> Error {
-    Error::App(sentence(error).into())
+pub(super) fn failed(error: impl std::fmt::Display) -> BoxError {
+    Error::App(sentence(error).into()).into()
 }
 
-fn font_advice(problem: impl std::fmt::Display) -> Error {
+fn font_advice(problem: impl std::fmt::Display) -> BoxError {
     failed(format_args!(
         "{problem}. Install the font pack of its script with `weavon setup --fonts`, or a system font that has it"
     ))
 }
 
-pub(super) fn unopened(file: &str, error: CosError) -> Error {
+pub(super) fn unopened(file: &str, error: CosError) -> BoxError {
     failed(format_args!("cannot open {file} because {error}"))
 }
 
 fn page_list(list: &str) -> Result<PageRange> {
-    list.parse().map_err(|e| Error::Option(sentence(e).into()))
+    list.parse().map_err(|e| crate::opt_err(&sentence(e)))
 }
 
-pub(super) fn invalid(reason: &str) -> Error {
+pub(super) fn invalid(reason: &str) -> BoxError {
     failed(weavon::ast::join_text!(
         "The edited PDF did not pass verification because ",
         reason,
@@ -83,7 +85,7 @@ pub(super) fn invalid(reason: &str) -> Error {
     ))
 }
 
-fn with_damage(op: &Edit<'_>, source: &SliceSource<Vec<u8>>, error: Error) -> Error {
+fn with_damage(op: &Edit<'_>, source: &SliceSource<Vec<u8>>, error: BoxError) -> BoxError {
     if matches!(op, Edit::Repair)
         && let Err(damage) = CosDoc::open(source, limits(false))
     {
@@ -137,7 +139,8 @@ fn parse(args: &[String]) -> Result<Job<'_>> {
         (true, _, _) => {
             return Err(Error::Option(
                 "Use --in-place with --expect-sha256 and without -o.".into(),
-            ));
+            )
+            .into());
         }
         (false, Some(out), _) => Destination::Copy(out.into()),
         (false, None, _) => Destination::Copy(Path::new(file).with_extension("edited.pdf")),

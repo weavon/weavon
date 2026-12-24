@@ -1,8 +1,9 @@
 //! The options of `pdf_file.rs` in a build without the `pdf-edit` feature.
 
+use crate::Result;
 use std::marker::PhantomData;
 
-use weavon::{Diagnostic, Result};
+use weavon::Diagnostic;
 
 use super::Detail;
 use crate::subcommands::args::Args;

@@ -1,10 +1,11 @@
+use crate::Result;
 use std::io;
 use std::path::Path;
 
 use weavon::ast::json::{JsonTape, JsonWriter};
 use weavon::pack::{PublicKey, Signature, SigningKey};
 use weavon::revision::Sha256Digest;
-use weavon::{Diagnostic, DiagnosticFormat, Host, Result, Severity, SourceMap};
+use weavon::{Diagnostic, DiagnosticFormat, Host, Severity, SourceMap};
 use weavon_archive::media::{base64_decode, base64_encode};
 use weavon_archive::zip::ArchiveWriter;
 
@@ -70,7 +71,7 @@ fn key_bytes(path: &str, sandbox: bool) -> Result<[u8; 32]> {
     let mut data = match sandbox {
         true => super::read_in_folder(path, MAX_KEY as u64)?,
         false => weavon::read_regular_nofollow_file(Path::new(path), Some(MAX_KEY))
-            .map_err(|e| weavon::error::io_error(path, "readFile", &e))?,
+            .map_err(|e| crate::io_error(path, "readFile", &e))?,
     };
     let key = data.as_slice().try_into().ok().or_else(|| {
         let hex = std::str::from_utf8(&data).ok()?.trim_end();
@@ -164,8 +165,7 @@ pub(super) fn write(
         &signature,
     )
     .ok_or_else(|| crate::io_err("Cannot create the evidence bundle."))?;
-    publish(Path::new(path), &bytes)
-        .map_err(|e| weavon::error::io_error(path, "write evidence", &e))
+    publish(Path::new(path), &bytes).map_err(|e| crate::io_error(path, "write evidence", &e))
 }
 
 fn member<'a>(bytes: &mut &'a [u8], max: usize) -> Option<(&'a str, &'a [u8])> {
@@ -238,7 +238,7 @@ pub(super) fn verify(path: &str, pin: Option<&str>, format: DiagnosticFormat) ->
                     "{path} is a symbolic link. Give the path of the evidence bundle itself."
                 ))
             } else {
-                weavon::error::io_error(path, "readFile", &e)
+                crate::io_error(path, "readFile", &e)
             }
         })?;
     let (severity, message) = match (verify_bytes(&bytes), pin) {

@@ -18,6 +18,7 @@
 //! `context.media` has its bytes or when it is a `data:` URI, so that no
 //! writer fetches or reads an image that the checks did not see.
 
+use crate::Result;
 use weavon::ast::slicing::EditExt as _;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
@@ -31,7 +32,7 @@ use weavon::ast::{Block, Inline, MetaValue, Pandoc, Text, walk};
 use weavon::formats;
 use weavon::{
     AddressPolicy, Context, Error, FetchRequest, FetchResponse, FormatId, LogMessage, MediaItem,
-    ReaderOptions, Result, Source, Sources, follow_redirects,
+    ReaderOptions, Source, Sources, follow_redirects,
 };
 
 use super::input::decode_input;
@@ -75,7 +76,8 @@ pub(crate) fn fetch_page(url: &str, context: &mut Context) -> Result<ClippedPage
         return Err(Error::Http {
             url: url.into_text(),
             message: "URL contains whitespace or control characters".into_text(),
-        });
+        }
+        .into());
     }
     let headers = context.state.request_headers.clone();
     let max_bytes = context
@@ -90,7 +92,7 @@ pub(crate) fn fetch_page(url: &str, context: &mut Context) -> Result<ClippedPage
     if let Some(deadline) = context.deadline() {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return Err(Error::Timeout);
+            return Err(Error::Timeout.into());
         }
         request.timeout = Some(remaining);
     }
@@ -106,7 +108,8 @@ pub(crate) fn fetch_page(url: &str, context: &mut Context) -> Result<ClippedPage
         return Err(Error::Http {
             url: url.into_text(),
             message: weavon::ast::join_text!("HTTP error ", response.status).into_text(),
-        });
+        }
+        .into());
     }
     let final_url = if response.final_url.is_empty() {
         url.to_owned()
@@ -223,9 +226,10 @@ fn guarded_fetch(
         return Err(Error::Http {
             url: request.url.into_text(),
             message: "the host cannot enforce single-hop redirect and address checks".into_text(),
-        });
+        }
+        .into());
     }
-    follow_redirects(
+    Ok(follow_redirects(
         request,
         |hop| {
             let addresses = address_policy(hop.url, page_url);
@@ -264,7 +268,7 @@ fn guarded_fetch(
                 message: reason.into_text(),
             })
         },
-    )
+    )?)
 }
 
 /// Returns the addresses that a fetch of `url` for the page at `page_url`
@@ -430,7 +434,7 @@ fn fetch_image(
         Some(&mut budget.bytes_left),
         context,
     )
-    .map_err(|error| match error {
+    .map_err(|error| match Error::from(error) {
         Error::Http { message, .. } => message.into_string(),
         other => other.to_string(),
     })?;
@@ -811,7 +815,7 @@ mod tests {
             true
         }
 
-        fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<FetchResponse> {
+        fn fetch(&mut self, request: &FetchRequest<'_>) -> weavon::Result<FetchResponse> {
             assert_eq!(request.max_redirects, 0, "the clipper follows redirects");
             if let Ok(mut seen) = self.seen.lock() {
                 seen.push(Seen {
@@ -1237,7 +1241,7 @@ mod tests {
             fn supports_single_hop_fetch(&self) -> bool {
                 true
             }
-            fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<FetchResponse> {
+            fn fetch(&mut self, request: &FetchRequest<'_>) -> weavon::Result<FetchResponse> {
                 if let Ok(mut calls) = self.calls.lock() {
                     *calls += 1;
                 }

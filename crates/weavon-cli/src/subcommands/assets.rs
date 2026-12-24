@@ -15,6 +15,7 @@
 //! Strict image-dimension (`MAX_IMAGE_DIM`, `MAX_IMAGE_PIXELS`) and byte-size
 //! (`MAX_ASSET_INPUT_BYTES`) budgets protect against image bombs and OOMs.
 
+use crate::Result;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::{IntoText, text_from};
 mod image;
@@ -32,7 +33,7 @@ use weavon::ast::{Inline, Pandoc, Text};
 use weavon::shared::is_non_local_url;
 use weavon::shared::png::unfilter;
 use weavon::shared::sha256_hex;
-use weavon::{Context, Error, MediaItem, Result};
+use weavon::{Context, Error, MediaItem};
 use weavon_archive::image::{ImageType, image_type};
 use weavon_archive::media::image_size_and_mime;
 use weavon_vector::png::read_chunk as read_png_chunk;
@@ -196,12 +197,12 @@ impl AssetOptimizer {
                     target.url = Text::from(rewritten_url);
                 }
                 Ok(None) => {}
-                Err(err) => first_error = Some(err),
+                Err(err) => first_error = Some(err.into()),
             }
         });
 
         match first_error {
-            Some(err) => Err(err),
+            Some(err) => Err(err.into()),
             None => Ok(()),
         }
     }
@@ -312,7 +313,7 @@ impl AssetOptimizer {
 
         let canonical_root =
             super::batch::resolve_real_path(&self.approved_output_root).map_err(|error| {
-                weavon::error::io_error(
+                crate::io_error(
                     &self.approved_output_root.to_string_lossy(),
                     "canonicalize",
                     &error,
@@ -366,7 +367,7 @@ impl AssetOptimizer {
         }
 
         std::fs::create_dir_all(&resolved_assets).map_err(|error| {
-            weavon::error::io_error(
+            crate::io_error(
                 &resolved_assets.to_string_lossy(),
                 "createDirectory",
                 &error,
@@ -374,10 +375,10 @@ impl AssetOptimizer {
         })?;
 
         let canon_root_after = std::fs::canonicalize(&canonical_root).map_err(|error| {
-            weavon::error::io_error(&canonical_root.to_string_lossy(), "canonicalize", &error)
+            crate::io_error(&canonical_root.to_string_lossy(), "canonicalize", &error)
         })?;
         let canon_assets = std::fs::canonicalize(&resolved_assets).map_err(|error| {
-            weavon::error::io_error(&resolved_assets.to_string_lossy(), "canonicalize", &error)
+            crate::io_error(&resolved_assets.to_string_lossy(), "canonicalize", &error)
         })?;
         if !canon_assets.starts_with(&canon_root_after) {
             return Err(crate::opt_err_fmt(format_args!(
@@ -437,9 +438,8 @@ impl AssetOptimizer {
         if !meta.is_file() || meta.len() > MAX_ASSET_INPUT_BYTES as u64 {
             return Ok(None);
         }
-        let bytes = std::fs::read(&canonical).map_err(|err| {
-            weavon::error::io_error(&canonical.to_string_lossy(), "withBinaryFile", &err)
-        })?;
+        let bytes = std::fs::read(&canonical)
+            .map_err(|err| crate::io_error(&canonical.to_string_lossy(), "withBinaryFile", &err))?;
         Ok(Some(bytes))
     }
 }
@@ -601,7 +601,7 @@ mod tests {
                             starts.fetch_add(1, Ordering::Relaxed);
                             let asset = resize(&bytes);
                             if fail {
-                                return Err(Error::Io("write failed".into()));
+                                return Err(Error::Io("write failed".into()).into());
                             }
                             Ok(asset)
                         })
@@ -617,7 +617,7 @@ mod tests {
             assert_eq!(stats.references, 8);
             if fail {
                 for result in results {
-                    assert_eq!(result.unwrap_err(), Error::Io("write failed".into()));
+                    assert_eq!(*result.unwrap_err(), Error::Io("write failed".into()));
                 }
                 assert_eq!(stats.unique, 0);
                 assert!(optimizer.emitted_root_urls().is_empty());

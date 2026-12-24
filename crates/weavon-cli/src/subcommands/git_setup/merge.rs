@@ -1,6 +1,7 @@
 //! `weavon git-setup --merge`, the command that Git runs to merge a Word file
 //! that both branches changed.
 
+use crate::Result;
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Display;
 
@@ -9,7 +10,7 @@ use weavon::ast::walk::{VisitorMut, query_blocks, walk_mut};
 use weavon::ast::{Attr, Block, Inline, ListAttributes, MetaValue, Pandoc, Row, Text};
 use weavon::shared::{archive_timestamp, stringify_blocks, stringify_meta};
 use weavon::{
-    CompatMode, Error, Extension, Extensions, MediaBag, OfficeShadow, Result, WriterOptions,
+    CompatMode, Error, Extension, Extensions, MediaBag, OfficeShadow, WriterOptions,
     default_extensions, formats,
 };
 use weavon_align::merge3::{Conflict, ConflictKind, MergeOptions, merge};

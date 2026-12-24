@@ -1,7 +1,7 @@
 //! The plan of each row of the dataset and the summary of the results.
 
 use super::*;
-use crate::CliResult;
+use crate::Result;
 use weavon::ast::slicing::SliceExt as _;
 
 /// Pre-validated execution plan for one dataset row.
@@ -63,7 +63,7 @@ pub(super) fn dry_run_results(
     defaults: Option<&MergeRow>,
     compiled_doc: &CompiledTemplate,
     cli: &MergeCli,
-) -> CliResult<Vec<RowResult>> {
+) -> Result<Vec<RowResult>> {
     let mut dry_results = Vec::with_capacity(planned_rows.len());
     for planned in planned_rows {
         match planned {
@@ -100,7 +100,7 @@ pub(super) fn handle_missing_placeholders(
     row_index: usize,
     missing: &[String],
     strict: bool,
-) -> CliResult<()> {
+) -> Result<()> {
     if missing.is_empty() {
         return Ok(());
     }
@@ -109,8 +109,7 @@ pub(super) fn handle_missing_placeholders(
         return Err(crate::opt_err_fmt(format_args!(
             "weavon merge: row {}: undefined placeholder(s): {joined}.",
             row_index + 1
-        ))
-        .into());
+        )));
     }
     note(&format!(
         "[WARNING] weavon merge: row {}: undefined placeholder(s): {joined}",
@@ -138,7 +137,7 @@ pub(super) fn plan_rows(
     sandbox: bool,
     strict: bool,
     keep_going: bool,
-) -> CliResult<Vec<PlannedRow>> {
+) -> Result<Vec<PlannedRow>> {
     let mut plans = Vec::with_capacity(rows.len());
     let mut seen_real: HashMap<String, usize> = HashMap::with_capacity(rows.len());
     let mut seen_files: HashMap<String, usize> = HashMap::with_capacity(rows.len());
@@ -240,9 +239,9 @@ pub(super) fn plan_rows(
                 ),
                 format: explicit_to.unwrap_or("unknown").to_owned(),
                 bytes: 0,
-                error: Some(err),
+                error: Some(err.into()),
             })),
-            Err(err) => return Err(err.into()),
+            Err(err) => return Err(err),
         }
     }
 
@@ -256,7 +255,7 @@ pub(super) fn emit_summary(
     dry_run: bool,
     json: crate::JsonMode,
     started: Instant,
-) -> CliResult<i32> {
+) -> Result<i32> {
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let total = total_planned;
     let rendered = results.iter().filter(|r| r.error.is_none()).count();

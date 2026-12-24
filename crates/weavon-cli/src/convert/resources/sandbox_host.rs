@@ -310,7 +310,10 @@ impl weavon::Host for SandboxHost {
         }
     }
 
-    fn fetch(&mut self, request: &weavon::FetchRequest<'_>) -> Result<weavon::FetchResponse> {
+    fn fetch(
+        &mut self,
+        request: &weavon::FetchRequest<'_>,
+    ) -> weavon::Result<weavon::FetchResponse> {
         weavon::Host::fetch_with_idle(
             self,
             request,
@@ -322,7 +325,7 @@ impl weavon::Host for SandboxHost {
         &mut self,
         request: &weavon::FetchRequest<'_>,
         idle_timeout: Option<std::time::Duration>,
-    ) -> Result<weavon::FetchResponse> {
+    ) -> weavon::Result<weavon::FetchResponse> {
         if self.permitted_urls.contains(request.url) {
             weavon::Host::fetch_with_idle(&mut self.inner, request, idle_timeout)
         } else {

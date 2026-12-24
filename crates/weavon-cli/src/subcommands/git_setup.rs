@@ -5,14 +5,15 @@
 
 mod merge;
 
-use crate::CliResult;
+use crate::BoxError;
+use crate::Result;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use weavon::shared::IntoText;
 
-use weavon::{Error, Result};
+use weavon::Error;
 
 use super::args::{Arg, Args};
 
@@ -165,11 +166,11 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     Ok(0)
 }
 
-fn report(text: &str) -> CliResult<()> {
+fn report(text: &str) -> Result<()> {
     crate::write_stdout(text.as_bytes()).map_err(Into::into)
 }
 
-fn git_text(dir: &Path, args: &[&str], optional: bool) -> CliResult<Option<String>> {
+fn git_text(dir: &Path, args: &[&str], optional: bool) -> Result<Option<String>> {
     let Output {
         status,
         stdout,
@@ -178,13 +179,11 @@ fn git_text(dir: &Path, args: &[&str], optional: bool) -> CliResult<Option<Strin
         .current_dir(dir)
         .args(args)
         .output()
-        .map_err(|err| weavon::error::io_error("git", "runProcess", &err))?;
+        .map_err(|err| crate::io_error("git", "runProcess", &err))?;
     if status.success() {
         return String::from_utf8(stdout)
             .map(|text| Some(text.trim_end_matches(['\r', '\n']).to_owned()))
-            .map_err(|_| {
-                crate::app_err("Git returned a path or setting that is not UTF-8.").into()
-            });
+            .map_err(|_| crate::app_err("Git returned a path or setting that is not UTF-8."));
     }
     if optional && status.code() == Some(1) {
         return Ok(None);
@@ -192,7 +191,7 @@ fn git_text(dir: &Path, args: &[&str], optional: bool) -> CliResult<Option<Strin
     Err(Error::App(String::from_utf8_lossy(&stderr).trim_end().into_text()).into())
 }
 
-fn global_attributes(dir: &Path) -> CliResult<PathBuf> {
+fn global_attributes(dir: &Path) -> Result<PathBuf> {
     if let Some(path) = git_text(
         dir,
         &[
@@ -216,18 +215,18 @@ fn global_attributes(dir: &Path) -> CliResult<PathBuf> {
         });
     config
         .map(|p| p.join("git/attributes"))
-        .ok_or_else(|| crate::app_err("Git's global attributes directory is unavailable.").into())
+        .ok_or_else(|| crate::app_err("Git's global attributes directory is unavailable."))
 }
 
-fn read_existing(path: &Path) -> CliResult<String> {
+fn read_existing(path: &Path) -> Result<String> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(text),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(String::new()),
-        Err(err) => Err(path_error(path, &err).into()),
+        Err(err) => Err(path_error(path, &err)),
     }
 }
 
-fn attributes_file(path: &Path, dry: bool) -> CliResult<bool> {
+fn attributes_file(path: &Path, dry: bool) -> Result<bool> {
     let text = read_existing(path)?;
     let missing = RULES
         .iter()
@@ -270,7 +269,7 @@ fn sets(line: &str, pattern: &str, name: &str) -> bool {
         })
 }
 
-fn pre_commit(path: &Path, dry: bool) -> CliResult<()> {
+fn pre_commit(path: &Path, dry: bool) -> Result<()> {
     if dry {
         return install_hook(path, true);
     }
@@ -286,18 +285,18 @@ fn pre_commit(path: &Path, dry: bool) -> CliResult<()> {
     let result = install_hook(path, false);
     drop(lock);
     let unlock = fs::remove_file(&lock_path).map_err(|err| path_error(&lock_path, &err));
-    result.and(unlock.map_err(Into::into))
+    result.and(unlock)
 }
 
-fn hook_metadata(path: &Path) -> CliResult<Option<fs::Metadata>> {
+fn hook_metadata(path: &Path) -> Result<Option<fs::Metadata>> {
     match fs::symlink_metadata(path) {
         Ok(meta) => Ok(Some(meta)),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(path_error(path, &err).into()),
+        Err(err) => Err(path_error(path, &err)),
     }
 }
 
-fn install_hook(path: &Path, dry: bool) -> CliResult<()> {
+fn install_hook(path: &Path, dry: bool) -> Result<()> {
     let original = hook_metadata(path)?;
     let script = check_script();
     let mut updated = String::from("#!/bin/sh\n");
@@ -324,8 +323,7 @@ fn install_hook(path: &Path, dry: bool) -> CliResult<()> {
             return Err(crate::app_err_fmt(format_args!(
                 "The hook at {} must be a file or a symbolic link.",
                 path.display()
-            ))
-            .into());
+            )));
         }
     }
     if let Some(backup) = &backup {
@@ -333,8 +331,7 @@ fn install_hook(path: &Path, dry: bool) -> CliResult<()> {
             return Err(crate::app_err_fmt(format_args!(
                 "Cannot preserve the hook because {} already exists.",
                 backup.display()
-            ))
-            .into());
+            )));
         }
         updated.push_str("exec \"$(dirname -- \"$0\")/pre-commit.weavon-original\" \"$@\"\n");
         if dry {
@@ -374,7 +371,7 @@ fn install_hook(path: &Path, dry: bool) -> CliResult<()> {
     Ok(())
 }
 
-fn replace(path: &Path, text: &str, permissions: Option<fs::Permissions>) -> CliResult<()> {
+fn replace(path: &Path, text: &str, permissions: Option<fs::Permissions>) -> Result<()> {
     if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(dir).map_err(|err| path_error(dir, &err))?;
     }
@@ -400,9 +397,9 @@ fn replace(path: &Path, text: &str, permissions: Option<fs::Permissions>) -> Cli
     if result.is_err() {
         let _ = fs::remove_file(tmp);
     }
-    result.map_err(Into::into)
+    result
 }
 
-fn path_error(path: &Path, error: &io::Error) -> Error {
-    weavon::error::io_error(&path.to_string_lossy(), "withFile", error)
+fn path_error(path: &Path, error: &io::Error) -> BoxError {
+    crate::io_error(&path.to_string_lossy(), "withFile", error)
 }

@@ -11,9 +11,10 @@ pub mod config;
 pub mod hints;
 pub mod trust;
 
+use crate::Result;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::citations_lock::ResolveCitationsMode;
-use weavon::{CompatMode, DiagnosticFormat, Result};
+use weavon::{CompatMode, DiagnosticFormat};
 
 use crate::opts::{NativeAction, NativeDef, SECRET};
 
@@ -254,12 +255,12 @@ pub(crate) fn password_env(name: &str) -> Result<String> {
 /// # Errors
 ///
 /// A value other than `1.22` and `1.23` gives [`weavon::Error::Option`].
-pub fn parse_filter_api(value: &str) -> Result<FilterApiVersion> {
-    FilterApiVersion::parse(value).ok_or_else(|| {
+pub fn parse_filter_api(value: &str) -> weavon::Result<FilterApiVersion> {
+    Ok(FilterApiVersion::parse(value).ok_or_else(|| {
         crate::opt_err_fmt(format_args!(
             "Unknown --filter-api value '{value}'. The values are 1.22 and 1.23."
         ))
-    })
+    })?)
 }
 
 /// Runs `step`, with no start guard when `guarded` is `false`.
@@ -325,7 +326,7 @@ pub fn resolve_mode_with_origin(
     args: &[String],
     env_value: Option<&str>,
     program: &str,
-) -> Result<(CompatMode, Vec<String>, bool)> {
+) -> weavon::Result<(CompatMode, Vec<String>, bool)> {
     let mut rest = args.to_vec();
     let mut explicit = None;
     crate::opts::take_options(&mut rest, &["--compat"], |arg, words| {
@@ -348,7 +349,7 @@ pub fn resolve_mode_with_origin(
             .take_while(|arg| *arg != "--")
             .any(|arg| arg == "--evidence" || arg.starts_with("--evidence="))
     {
-        return Err(crate::opt_err("Cannot combine --evidence with --compat."));
+        return Err(crate::opt_err("Cannot combine --evidence with --compat.").into());
     }
     let env_non_empty = env_value.filter(|value| !value.is_empty());
     let from_explicit = explicit.is_some() || env_non_empty.is_some();
@@ -366,7 +367,7 @@ pub fn resolve_mode(
     args: &[String],
     env_value: Option<&str>,
     program: &str,
-) -> Result<(CompatMode, Vec<String>)> {
+) -> weavon::Result<(CompatMode, Vec<String>)> {
     let (mode, rest, _) = resolve_mode_with_origin(args, env_value, program)?;
     Ok((mode, rest))
 }
@@ -411,7 +412,7 @@ pub fn machine_diagnostics(args: &[String]) -> Option<DiagnosticFormat> {
 /// # Errors
 ///
 /// A value of the wrong form gives [`weavon::Error::Option`].
-pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
+pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> weavon::Result<()> {
     let value = action.value.clone().unwrap_or_default();
     weavon::ast::match_name! { action.name,
         "help-all" => native.help_all = true,
@@ -455,7 +456,7 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
             {
                 return Err(crate::opt_err(
                     "--depfile needs a file name, not a folder or standard output.",
-                ));
+                ).into());
             }
             native.depfile = Some(crate::convert::Depfile::new(value));
         },
@@ -469,7 +470,7 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
             {
                 return Err(crate::opt_err(
                     "Use --password or --password-env, not both.",
-                ));
+                ).into());
             }
             let password = if action.name == "password" {
                 value
@@ -520,13 +521,13 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
         "max-image-width" => native.max_image_width = Some(parse_max_image_width(&value)?),
         "pdf-prepend" => {
             if value.trim().is_empty() {
-                return Err(crate::opt_err("--pdf-prepend requires a file path."));
+                return Err(crate::opt_err("--pdf-prepend requires a file path.").into());
             }
             native.pdf_prepend.push(value);
         },
         "pdf-append" => {
             if value.trim().is_empty() {
-                return Err(crate::opt_err("--pdf-append requires a file path."));
+                return Err(crate::opt_err("--pdf-append requires a file path.").into());
             }
             native.pdf_append.push(value);
         },
@@ -535,7 +536,7 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
             if trimmed.is_empty() {
                 return Err(crate::opt_err(
                     "--pdf-watermark requires non-empty watermark text.",
-                ));
+                ).into());
             }
             native.pdf_watermark = Some(trimmed.to_owned());
         },
@@ -543,7 +544,7 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> Result<()> {
             if weavon_pdf::BatesSpec::parse(&value).is_none() {
                 return Err(crate::opt_err_fmt(format_args!(
                     "Invalid --pdf-bates value '{value}'. Expected a trailing integer such as CASE-000001."
-                )));
+                )).into());
             }
             native.pdf_bates = Some(value.trim().to_owned());
         },

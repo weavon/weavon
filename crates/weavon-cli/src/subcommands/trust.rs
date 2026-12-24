@@ -1,4 +1,5 @@
-use weavon::{Host, Result};
+use crate::Result;
+use weavon::Host;
 
 use super::args::{Arg, Args};
 use crate::native::trust::{PathStyle, RecordState, Store, config_identity, trust_file};

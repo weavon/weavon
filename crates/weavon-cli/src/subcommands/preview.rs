@@ -1,7 +1,7 @@
 //! `weavon preview`: the live preview server.
 
-use weavon::Result;
 #[cfg(feature = "server")]
+use crate::Result;
 use weavon::ast::slicing::SliceExt as _;
 
 /// The `--format` value of `preview` and `lsp`.
@@ -73,7 +73,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     };
     let input_path = PathBuf::from(&input);
     if !input_path.is_file() {
-        return Err(weavon::error::io_error(
+        return Err(crate::io_error(
             &input,
             "withBinaryFile",
             &std::io::Error::from(std::io::ErrorKind::NotFound),
@@ -83,13 +83,11 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| std::path::Path::new("."));
-    let canonical_doc_dir = std::fs::canonicalize(doc_dir).map_err(|error| {
-        weavon::error::io_error(&doc_dir.to_string_lossy(), "canonicalize", &error)
-    })?;
+    let canonical_doc_dir = std::fs::canonicalize(doc_dir)
+        .map_err(|error| crate::io_error(&doc_dir.to_string_lossy(), "canonicalize", &error))?;
     #[cfg(unix)]
-    let doc_dir_fd = open_doc_dir_fd(&canonical_doc_dir).map_err(|error| {
-        weavon::error::io_error(&canonical_doc_dir.to_string_lossy(), "open", &error)
-    })?;
+    let doc_dir_fd = open_doc_dir_fd(&canonical_doc_dir)
+        .map_err(|error| crate::io_error(&canonical_doc_dir.to_string_lossy(), "open", &error))?;
 
     // Start the underlying preview watcher/renderer on an internal loopback port,
     // then expose the user-facing loopback listener that serves confined local

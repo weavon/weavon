@@ -1,10 +1,11 @@
 //! `weavon check --pdfx` and `weavon check --facturx`.
 
+use crate::Result;
 use std::fmt::Display;
 
 use weavon::ast::json::JsonWriter;
 use weavon::byte_source::SliceSource;
-use weavon::{Diagnostic, Result, Severity};
+use weavon::{Diagnostic, Severity};
 use weavon_cos::{
     CheckFinding, CheckSeverity, CosDoc, ObjRef, PdfXProfile, PdfXRuleId, check_facturx,
     check_pdfx_source,

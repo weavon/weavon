@@ -2,6 +2,7 @@
 //! cross-references, citation lockfiles, the clean tree for a language
 //! model and the structured diagnostics. Compat mode does not call them.
 
+use crate::Result;
 use std::collections::HashSet;
 use std::path::{Path, is_separator};
 use std::sync::{Mutex, PoisonError};
@@ -19,8 +20,7 @@ use weavon::include::{IncludeOptions, expand_includes};
 use weavon::rag::{clean_ast_for_llm, resolve_relative_urls};
 use weavon::{
     Context, Diagnostic, DiagnosticFormat, Error, Extension, FormatId, LogMessage, ReaderOptions,
-    Result, Severity, SourceMap, Verbosity, WEAVON_VERSION, render_json, render_sarif,
-    render_terminal,
+    Severity, SourceMap, Verbosity, WEAVON_VERSION, render_json, render_sarif, render_terminal,
 };
 
 use crate::envelope::{Facts, scan_reads};
@@ -97,7 +97,8 @@ pub(super) fn expand(
             ..ChartOptions::default()
         };
         scan_reads(facts, context, &mut |context| {
-            expand_charts(doc, &charts, context).map(drop)
+            expand_charts(doc, &charts, context)?;
+            Ok(())
         })?;
     }
     if extensions.contains(Extension::XCrossref) {

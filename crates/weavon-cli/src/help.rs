@@ -1,12 +1,14 @@
 //! `weavon help [COMMAND | --all]` in native mode.
 
+use crate::BoxError;
+use crate::Result;
 use std::borrow::Cow;
 use std::fmt::Write as _;
+use weavon::Error;
 use weavon::ast::json::JsonWriter;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::error::pandoc_exit_codes;
 use weavon::shared::IntoText;
-use weavon::{Error, Result};
 
 use crate::cold_text::{LOCAL_CONVERT_HELP, local};
 #[cfg(feature = "server")]
@@ -74,11 +76,12 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
     Err(unknown(topic))
 }
 
-fn unknown(topic: &str) -> Error {
+fn unknown(topic: &str) -> BoxError {
     let hint = native::hints::subcommand_hint(topic)
         .map(|near| weavon_data::concat3("\nhint: did you mean 'weavon help ", near, "'?"))
         .unwrap_or_else(|| "\nhint: run 'weavon --help' to list available commands".to_owned());
     Error::Option(weavon_data::concat4("error: unknown command '", topic, "'", &hint).into_text())
+        .into()
 }
 
 const EXIT_CODES: &[(&str, i32)] = &[

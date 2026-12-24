@@ -1,4 +1,5 @@
-use weavon::{Result, byte_source::SliceSource};
+use crate::Result;
+use weavon::byte_source::SliceSource;
 use weavon_cos::{CosDoc, Indirect, Object, Page, PageRange, Rect, StreamRef};
 
 use super::edit::{Edit, failed, invalid};

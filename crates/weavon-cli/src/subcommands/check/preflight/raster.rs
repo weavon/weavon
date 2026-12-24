@@ -1,4 +1,4 @@
-use crate::CliResult as Result;
+use crate::Result;
 use weavon::ast::slicing::{CopyExt as _, SliceExt as _};
 use weavon_font::{Face, FontLimits};
 use weavon_pages::{Color, Page, PageItem, PathOp, VectorPath};

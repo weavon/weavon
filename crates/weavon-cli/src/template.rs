@@ -2,10 +2,11 @@
 //! from the command line and the environment. The writer adds the variables
 //! that depend on the document and renders the template.
 
+use crate::Result;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::ast::{Block, Inline, MetaValue, Pandoc};
 use weavon::shared::IntoText;
-use weavon::{Context, Error, FormatId, LogMessage, Result};
+use weavon::{Context, Error, FormatId, LogMessage};
 use weavon_templates::{CompileError, Context as Variables, Template, Val};
 
 use std::collections::VecDeque;
@@ -114,7 +115,7 @@ pub fn default_template(
     format: &str,
     files: &TemplateFiles,
     context: &mut Context,
-) -> Result<TemplateText> {
+) -> weavon::Result<TemplateText> {
     let template_format = default_template_format(format);
     let name = crate::info::template_name(template_format);
     // Pandoc names the template by the output format for partial paths and
@@ -262,8 +263,8 @@ pub fn compile(
     template: &TemplateText,
     files: &TemplateFiles,
     context: &mut Context,
-) -> Result<Template> {
-    compile_with_refs(template, files, context).map(|(compiled, _)| compiled)
+) -> weavon::Result<Template> {
+    Ok(compile_with_refs(template, files, context).map(|(compiled, _)| compiled)?)
 }
 
 /// Compiles a template and collects static `lang` / `pagetitle` references
@@ -321,7 +322,7 @@ pub(crate) fn compile_with_refs(
             CompileError::Syntax(text) => {
                 Error::Template(weavon_data::concat3("'", &text, "'").into_text())
             }
-            CompileError::Partial(error) => error,
+            CompileError::Partial(error) => error.into(),
             CompileError::TooDeep => Error::Template(
                 weavon_data::concat3(
                     "'",
@@ -338,9 +339,13 @@ pub(crate) fn compile_with_refs(
 /// file that exists and cannot be read (a folder) is an error. For a
 /// relative name, a file of the resource path that cannot be read sends the
 /// search on, also when the folder of the resource path is absolute.
-pub fn unreadable_absolute_path(name: &str, path: &str, error: &std::io::Error) -> Result<()> {
+pub fn unreadable_absolute_path(
+    name: &str,
+    path: &str,
+    error: &std::io::Error,
+) -> weavon::Result<()> {
     if std::path::Path::new(name).has_root() && error.kind() != std::io::ErrorKind::NotFound {
-        return Err(weavon::error::io_error(path, "withBinaryFile", error));
+        return Err(crate::io_error(path, "withBinaryFile", error).into());
     }
     Ok(())
 }
@@ -370,7 +375,7 @@ pub fn variables(
     includes: &Includes,
     curdir: &str,
     max_depth: usize,
-) -> Result<Variables> {
+) -> weavon::Result<Variables> {
     let mut vars = Variables::new();
     for (name, value) in &settings.variables {
         match value {
@@ -718,11 +723,7 @@ pub(crate) fn find_template(
             let attempt = match files.read(&candidate.path, context) {
                 Ok(bytes) => compile_template_file(candidate, bytes, files, context),
                 Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
-                    return Err(weavon::error::io_error(
-                        &candidate.path,
-                        "withBinaryFile",
-                        &error,
-                    ));
+                    return Err(crate::io_error(&candidate.path, "withBinaryFile", &error));
                 }
                 Err(_) if candidate.in_data_dir => continue,
                 Err(error) => match crate::template::unreadable_absolute_path(
@@ -731,7 +732,7 @@ pub(crate) fn find_template(
                     &error,
                 ) {
                     Ok(()) => continue,
-                    Err(error) => Err(error),
+                    Err(error) => Err(error.into()),
                 },
             };
             match attempt {
@@ -744,7 +745,8 @@ pub(crate) fn find_template(
     let last = candidates.last().map_or(name, |c| c.name.as_str());
     Err(Error::CouldNotFindDataFile(
         weavon_data::concat2("templates/", file_name(last)).into_text(),
-    ))
+    )
+    .into())
 }
 
 /// Decodes and compiles the template file that the search found. Error
@@ -858,7 +860,7 @@ mod tests {
 
     impl crate::cli::Environment for NoDefaults {
         fn warn(&mut self, _: &str) {}
-        fn apply_defaults(&mut self, _: &mut Settings, _: &str) -> Result<()> {
+        fn apply_defaults(&mut self, _: &mut Settings, _: &str) -> weavon::Result<()> {
             Ok(())
         }
     }

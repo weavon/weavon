@@ -1,7 +1,8 @@
+use crate::Result;
 use std::path::Path;
 
 use weavon::ast::json::{JsonKind, JsonWriter, parse_value};
-use weavon::{DiagnosticFormat, Error, Result, byte_source::SliceSource};
+use weavon::{DiagnosticFormat, Error, byte_source::SliceSource};
 use weavon_cos::{CosDoc, FieldKind, FieldValue, FillValue, FormField, list_form_fields};
 
 use super::MAX_BYTES;
@@ -216,9 +217,7 @@ fn data(file: &str) -> Result<Vec<Setting>> {
         .map_err(|e| refuse(&weavon::ast::join_text!("is not valid JSON. ", e)))?;
     let root = tape.root();
     if !matches!(root.kind(), JsonKind::Object) {
-        return Err(refuse(
-            "does not hold a JSON object of field names and values.",
-        ));
+        return Err(refuse("does not hold a JSON object of field names and values.").into());
     }
     let mut settings = Vec::new();
     for (name, value) in root.entries() {
@@ -242,7 +241,8 @@ fn data(file: &str) -> Result<Vec<Setting>> {
                     "gives field ",
                     name,
                     " a value that is not text, a number, true, false or a list."
-                )));
+                ))
+                .into());
             }
         };
         settings.push(Setting {

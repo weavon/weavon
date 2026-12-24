@@ -1,6 +1,6 @@
 //! `weavon mcp`: the Model Context Protocol server.
 
-use weavon::Result;
+use crate::Result;
 
 #[cfg(not(feature = "server"))]
 #[inline(never)]

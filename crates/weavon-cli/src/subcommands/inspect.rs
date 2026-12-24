@@ -1,6 +1,7 @@
 //! `weavon inspect`: the format, the extensions and the tree of a document
 //! (ADR 34 item 5).
 
+use crate::Result;
 use std::fmt::Write as _;
 
 use weavon::ast::json::JsonWriter;
@@ -8,9 +9,7 @@ use weavon::ast::walk::{Visitor, query};
 use weavon::ast::{Block, Inline, Pandoc};
 use weavon::locator::{BlockNo, Locator, Part};
 use weavon::parts::Pieces;
-use weavon::{
-    CompatMode, FormatId, Host as _, NativeHost, Result, SniffConfidence, shared::stringify,
-};
+use weavon::{CompatMode, FormatId, Host as _, NativeHost, SniffConfidence, shared::stringify};
 
 use super::args::{Arg, Args};
 use super::document::{LoadOptions, Loaded, load, native_context};
@@ -120,10 +119,9 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             }
             _ => {
                 let nearest = addressable.then(|| block_address(path, count)).flatten();
-                return Err(weavon::Error::address(
-                    &locator.to_string(),
-                    nearest.as_deref(),
-                ));
+                return Err(
+                    weavon::Error::address(&locator.to_string(), nearest.as_deref()).into(),
+                );
             }
         }
     }

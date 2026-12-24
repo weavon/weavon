@@ -1,9 +1,10 @@
+use crate::Result;
 use std::path::Path;
 
-use crate::{CliResult, opt_err};
+use crate::opt_err;
 use weavon::ast::json::JsonWriter;
 use weavon::ast::slicing::SliceExt as _;
-use weavon::{Diagnostic, DiagnosticFormat, Error, FormatId, Result};
+use weavon::{Diagnostic, DiagnosticFormat, Error, FormatId};
 use weavon_pages::{Page, PixelRect, Rect, rect_to_pixels};
 
 use super::super::document::{StagedOutputs, check_output_file};
@@ -27,7 +28,7 @@ struct Finding {
 }
 
 impl Finding {
-    fn new(page: &Page, rect: Rect, address: String, diagnostic: Diagnostic) -> CliResult<Self> {
+    fn new(page: &Page, rect: Rect, address: String, diagnostic: Diagnostic) -> Result<Self> {
         let size = page.boxes.display_size();
         let mut pixels = rect_to_pixels(rect, size, DPI).map_err(|_| limit())?;
         if pixels.width == 0 || pixels.height == 0 {
@@ -98,7 +99,7 @@ fn json(findings: &[Finding]) -> String {
 }
 
 fn limit() -> weavon::error::BoxError {
-    opt_err("The page or the preflight output exceeds the size limit.").into()
+    opt_err("The page or the preflight output exceeds the size limit.")
 }
 
 fn is_png(path: &str) -> bool {
@@ -199,7 +200,7 @@ fn run(
     snapshot: Option<Vec<u8>>,
     output: Option<String>,
     check: bool,
-) -> CliResult<Vec<Finding>> {
+) -> Result<Vec<Finding>> {
     let mut context = native_context();
     let pdf = settings.from.as_deref().map_or_else(
         || {
@@ -248,8 +249,7 @@ fn run(
                 if check && Path::new(file).symlink_metadata().is_ok() {
                     return Err(crate::opt_err_fmt(format_args!(
                         "{file} exists. Give --overlay a new name."
-                    ))
-                    .into());
+                    )));
                 }
                 check_output_file(file, needs)?;
             }
@@ -343,7 +343,7 @@ fn save(
     image: &weavon_vector::Rgba8,
     findings: Option<&[Finding]>,
     needs: &str,
-) -> CliResult<()> {
+) -> Result<()> {
     let bytes = weavon_vector::encode_png(image).map_err(|_| limit())?;
     outputs.stage(&png, &bytes, needs)?;
     if let Some(items) = findings {

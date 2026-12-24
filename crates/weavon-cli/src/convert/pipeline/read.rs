@@ -209,7 +209,8 @@ pub(super) fn read_document(
                     bytes.push(b'\n');
                 }
                 if can_stream_json {
-                    write_output(output, &bytes).map_err(|error| error.uncaught_io(mode))?;
+                    write_output(output, &bytes)
+                        .map_err(|error| Error::from(error).uncaught_io(mode))?;
                     if mode.is_native() {
                         native_steps::print_diagnostics(&settings.native, context, None);
                     }

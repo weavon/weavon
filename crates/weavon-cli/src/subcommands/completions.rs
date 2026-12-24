@@ -5,10 +5,9 @@
 //! here. Weavon writes its own scripts. The scripts of Pandoc are GPL text.
 //! `--bash-completion` keeps its compat-mode script.
 
+use crate::Result;
 use std::fmt::Write as _;
 use weavon::ast::SortCold as _;
-
-use weavon::Result;
 
 use super::Subcommand;
 use super::args::{Arg, Args};

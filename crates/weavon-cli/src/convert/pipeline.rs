@@ -426,7 +426,7 @@ fn resolve_formats<'a>(
         return Err(Error::Option(
             "--pdf-check requires either PDF output (-o FILE.pdf or -t pdf) or a single .pdf input file."
                 .into_text(),
-        ));
+        ).into());
     }
     let default_embedded_pdf = pdf_output
         && mode.is_native()
@@ -453,7 +453,9 @@ fn resolve_formats<'a>(
             bytes,
             content_type: None,
         }),
-        (Some(_), _) => return Err(Error::ShouldNeverHappen("Expected one input file.".into())),
+        (Some(_), _) => {
+            return Err(Error::ShouldNeverHappen("Expected one input file.".into()).into());
+        }
     };
     let mut plugin = None;
     let mut named = settings.from.clone().or_else(|| join::run_format(settings));
@@ -568,7 +570,8 @@ fn resolve_formats<'a>(
                     &base,
                 )
                 .into_text(),
-            ));
+            )
+            .into());
         }
         (format_spec("latex")?, None)
     } else if pdf_output {
@@ -693,7 +696,7 @@ fn prepare_writer(
         // A custom writer gives its template in the global `Template`.
         (None, OutputWriter::Script(..)) if standalone => {
             let Some(text) = script_template else {
-                return Err(Error::NoTemplate(to_spec.name.clone()));
+                return Err(Error::NoTemplate(to_spec.name.clone()).into());
             };
             let text = TemplateText {
                 path: to_spec.name.to_string(),
@@ -745,7 +748,7 @@ fn prepare_writer(
         && !writer.renders_template()
         && weavon_data::default_template(&to_spec.name).is_some()
     {
-        return Err(subsystem::missing(Subsystem::Templates));
+        return Err(subsystem::missing(Subsystem::Templates).into());
     }
     // Pandoc reads the before-body files, then the after-body files, then the header files.
     let mut includes = Includes::default();
@@ -937,7 +940,7 @@ fn write_document(
     if stream_json {
         finalize_log_and_warnings(settings, context)?;
         stream_json_output(&doc, output, standalone, settings.eol)
-            .map_err(|error| error.uncaught_io(mode))?;
+            .map_err(|error| Error::from(error).uncaught_io(mode))?;
         if mode.is_native() {
             native_steps::print_diagnostics(&settings.native, context, None);
         }

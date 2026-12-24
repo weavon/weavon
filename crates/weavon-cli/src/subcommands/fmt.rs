@@ -3,8 +3,9 @@
 //! The formatter always compares the tree of its output with the tree of
 //! the input, and it refuses to give output that changes the document.
 
+use crate::Result;
+use weavon::WrapOption;
 use weavon::fmt::{FmtOptions, format_markdown};
-use weavon::{Result, WrapOption};
 
 use super::args::{Arg, Args};
 use super::document::{

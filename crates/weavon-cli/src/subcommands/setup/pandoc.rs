@@ -1,11 +1,11 @@
 //! `weavon setup pandoc`: the `pandoc` link to Weavon.
 
+use crate::BoxError;
+use crate::Result;
 use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use weavon::ast::slicing::SliceExt as _;
-
-use weavon::Result;
 
 use super::super::doctor::{
     Pandoc, find_program, folder_of, is_this_file, is_this_program, path_dirs,
@@ -97,7 +97,7 @@ pub(super) fn weavon_program(path_var: &OsStr) -> Result<PathBuf> {
     }
     std::env::current_exe()
         .map(|path| absolute(&path))
-        .map_err(|error| weavon::error::io_error("weavon", "getExecutablePath", &error))
+        .map_err(|error| crate::io_error("weavon", "getExecutablePath", &error))
 }
 
 /// Returns the file of a program that the PATH search found. On Windows
@@ -154,9 +154,8 @@ fn known_own_dir(program: &Path) -> Result<PathBuf> {
 }
 
 fn made(dir: PathBuf) -> Result<PathBuf> {
-    std::fs::create_dir_all(&dir).map_err(|error| {
-        weavon::error::io_error(&dir.to_string_lossy(), "createDirectory", &error)
-    })?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| crate::io_error(&dir.to_string_lossy(), "createDirectory", &error))?;
     Ok(dir)
 }
 
@@ -437,7 +436,7 @@ fn link(
     let link = dir.join(PANDOC_FILE);
     let saved = dir.join(SAVED_FILE);
     let io = |path: &Path, operation: &str, error: std::io::Error| {
-        weavon::error::io_error(&path.to_string_lossy(), operation, &error)
+        crate::io_error(&path.to_string_lossy(), operation, &error)
     };
     if std::fs::symlink_metadata(&link).is_ok_and(|meta| meta.is_dir()) {
         return Err(crate::app_err_fmt(format_args!(
@@ -512,7 +511,7 @@ fn link(
 
 /// Returns the error of `weavon setup --as-pandoc` without `--force` when
 /// another program has the name of the link.
-fn old_refusal(link: &Path, dir: &Path, path_var: &OsStr) -> weavon::Error {
+fn old_refusal(link: &Path, dir: &Path, path_var: &OsStr) -> BoxError {
     let mut text = format!(
         "weavon setup: {} is another program, so weavon setup left it in place.\n\
          Run 'weavon setup pandoc --dir {}' to move it to {} and make the link.",
@@ -628,7 +627,7 @@ fn undo_each(dirs: &[PathBuf]) -> Result<String> {
 
 /// Returns the error of `--undo` in a folder where another program has the
 /// name of the link and a saved program also exists.
-fn undo_refusal(dir: &Path) -> weavon::Error {
+fn undo_refusal(dir: &Path) -> BoxError {
     let link = dir.join(PANDOC_FILE);
     let saved = dir.join(SAVED_FILE);
     crate::app_err_fmt(format_args!(
@@ -648,7 +647,7 @@ fn undo_in(dir: &Path, spelling: Spelling) -> Result<String> {
     let link = dir.join(PANDOC_FILE);
     let saved = dir.join(SAVED_FILE);
     let io = |path: &Path, operation: &str, error: std::io::Error| {
-        weavon::error::io_error(&path.to_string_lossy(), operation, &error)
+        crate::io_error(&path.to_string_lossy(), operation, &error)
     };
     remove_aside_links(dir);
     match (classify(&link), exists(&saved)) {
@@ -868,14 +867,14 @@ mod tests {
         write_program(&saved, b"old pandoc");
 
         let err = link_here(&dir.0).unwrap_err();
-        assert!(matches!(err, Error::App(_)), "{err}");
+        assert!(matches!(*err, Error::App(_)), "{err}");
         assert!(
             err.to_string()
                 .contains("then run 'weavon setup pandoc' again"),
             "{err}"
         );
         let err = undo_in(&dir.0, Spelling::New).unwrap_err();
-        assert!(matches!(err, Error::App(_)), "{err}");
+        assert!(matches!(*err, Error::App(_)), "{err}");
         assert!(
             err.to_string()
                 .contains("run 'weavon setup pandoc --undo' again"),
@@ -1213,7 +1212,7 @@ mod tests {
         assert!(!exists(&saved));
 
         let unlink = undo_in(&dir.0, Spelling::Old { force: false }).unwrap_err();
-        assert!(matches!(unlink, Error::App(_)), "{unlink}");
+        assert!(matches!(*unlink, Error::App(_)), "{unlink}");
         assert_eq!(std::fs::read(&pandoc).unwrap(), b"old pandoc");
     }
 
@@ -1232,7 +1231,7 @@ mod tests {
                 spelling,
             )
             .unwrap_err();
-            assert!(matches!(err, Error::App(_)), "{err}");
+            assert!(matches!(*err, Error::App(_)), "{err}");
             assert_eq!(std::fs::read(pandoc.join("keep.txt")).unwrap(), b"data");
             assert!(!exists(&dir.0.join(SAVED_FILE)));
         }

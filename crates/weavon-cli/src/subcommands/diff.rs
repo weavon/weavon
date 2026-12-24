@@ -2,6 +2,7 @@
 
 mod matrix;
 
+use crate::Result;
 use std::collections::HashMap;
 use std::io::IsTerminal;
 use weavon::shared::IntoText;
@@ -11,7 +12,7 @@ use weavon::ast::diff::{DiffOptions, DiffStats, diff_documents, render_criticmar
 use weavon::ast::walk::{VisitorMut, walk_mut};
 use weavon::ast::{Inline, Pandoc};
 use weavon::{
-    CompatMode, Context, Error, Extension, FormatId, MediaBag, Output, Result, WriterOptions,
+    CompatMode, Context, Error, Extension, FormatId, MediaBag, Output, WriterOptions,
     default_extensions, formats,
 };
 use weavon_archive::media::{hashed_media_path, sha1_hex};
@@ -322,7 +323,11 @@ fn render(
         DiffFormat::Pdf => {
             let mut options = WriterOptions::default();
             options.native_features = true;
-            return weavon_pdf::write_embedded_pdf_from_writer_options(doc, &options, &mut context);
+            return Ok(weavon_pdf::write_embedded_pdf_from_writer_options(
+                doc,
+                &options,
+                &mut context,
+            )?);
         }
     };
     let mut options = WriterOptions::default();
@@ -353,9 +358,9 @@ fn write(
     options: &WriterOptions,
     context: &mut Context,
 ) -> Result<Output> {
-    formats::writer_with_mode(name, CompatMode::Native)
+    Ok(formats::writer_with_mode(name, CompatMode::Native)
         .ok_or_else(|| Error::UnknownWriter(name.into_text()))?
-        .write(doc, options, context)
+        .write(doc, options, context)?)
 }
 
 /// Returns a complete HTML page around a diff fragment.

@@ -1,7 +1,7 @@
 //! `weavon lsp`: the Language Server Protocol server.
 
-use weavon::Result;
 #[cfg(feature = "server")]
+use crate::Result;
 use weavon::ast::slicing::{CopyExt as _, SliceExt as _};
 
 #[cfg(not(feature = "server"))]

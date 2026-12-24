@@ -15,7 +15,7 @@
 //!   standalone block-tag line stripping so Markdown tables and lists stay
 //!   intact inside loops and conditionals.
 
-use crate::CliResult;
+use crate::Result;
 use weavon::ast::slicing::SliceExt as _;
 mod lexer;
 
@@ -197,7 +197,7 @@ impl CompiledTemplate {
     ///
     /// Returns [`Error::Parse`] on unclosed tags, mismatched closing blocks,
     /// invalid expressions/filters, or excessive nesting depth.
-    pub(super) fn compile(source: &str, name: &str) -> CliResult<Self> {
+    pub(super) fn compile(source: &str, name: &str) -> Result<Self> {
         let tokens = tokenize(source, name)?;
         let mut cursor = 0usize;
         let nodes = parse_nodes(&tokens, &mut cursor, None, 0, name)?;
@@ -205,8 +205,7 @@ impl CompiledTemplate {
             return Err(crate::parse_err_fmt(format_args!(
                 "weavon merge: template '{name}' line {}: unexpected tag '{}'.",
                 extra.line, extra.raw
-            ))
-            .into());
+            )));
         }
         Ok(Self {
             nodes,
@@ -223,7 +222,7 @@ impl CompiledTemplate {
     /// Renders this template against one dataset row within `max_bytes` and
     /// `MAX_RENDER_STEPS`.
     #[cfg(test)]
-    pub(super) fn render(&self, ctx: RowContext<'_>, max_bytes: usize) -> CliResult<String> {
+    pub(super) fn render(&self, ctx: RowContext<'_>, max_bytes: usize) -> Result<String> {
         let (out, _) = self.render_tracking(ctx, max_bytes)?;
         Ok(out)
     }
@@ -235,7 +234,7 @@ impl CompiledTemplate {
         &self,
         ctx: RowContext<'_>,
         max_bytes: usize,
-    ) -> CliResult<(String, Vec<String>)> {
+    ) -> Result<(String, Vec<String>)> {
         let mut frames = vec![Frame {
             value: FrameValue::Root {
                 row: ctx.row,
@@ -283,11 +282,11 @@ fn parse_nodes(
     stop_block: Option<BlockKind>,
     depth: usize,
     name: &str,
-) -> CliResult<Vec<Node>> {
+) -> Result<Vec<Node>> {
     if depth > MAX_TEMPLATE_DEPTH {
         return Err(crate::parse_err_fmt(format_args!(
             "weavon merge: template '{name}' exceeds maximum block nesting depth of {MAX_TEMPLATE_DEPTH}."
-        )).into());
+        )));
     }
     let mut nodes = Vec::new();
     while let Some(token) = tokens.get(*cursor) {
@@ -352,8 +351,7 @@ fn parse_nodes(
                 return Err(crate::parse_err_fmt(format_args!(
                     "weavon merge: template '{name}' line {}: unexpected '{}'.",
                     token.line, token.raw
-                ))
-                .into());
+                )));
             }
             TokenKind::Comment => {
                 *cursor += 1;
@@ -370,7 +368,7 @@ fn parse_block_body(
     open_line: usize,
     depth: usize,
     name: &str,
-) -> CliResult<(Vec<Node>, Vec<Node>)> {
+) -> Result<(Vec<Node>, Vec<Node>)> {
     let primary = parse_nodes(tokens, cursor, Some(kind), depth, name)?;
     let else_branch = if matches!(tokens.get(*cursor).map(|t| &t.kind), Some(TokenKind::Else)) {
         *cursor += 1;
@@ -391,22 +389,21 @@ fn parse_block_body(
         Some(Token { line, raw, .. }) => Err(crate::parse_err_fmt(format_args!(
             "weavon merge: template '{name}' line {line}: expected '{{{{/{}}}}}' to close block opened on line {open_line}, found '{raw}'.",
             kind.tag_name()
-        )).into()),
+        ))),
         None => Err(crate::parse_err_fmt(format_args!(
             "weavon merge: template '{name}' line {open_line}: unclosed '{{{{#{}}}}}' block.",
             kind.tag_name()
-        )).into()),
+        ))),
     }
 }
 
-fn parse_expr(raw: &str, line: usize, name: &str) -> CliResult<Expr> {
+fn parse_expr(raw: &str, line: usize, name: &str) -> Result<Expr> {
     let mut parts = raw.split('|');
     let head = parts.next().unwrap_or_default().trim();
     if head.is_empty() {
         return Err(crate::parse_err_fmt(format_args!(
             "weavon merge: template '{name}' line {line}: empty expression."
-        ))
-        .into());
+        )));
     }
 
     let mut filters = Vec::new();
@@ -422,8 +419,7 @@ fn parse_expr(raw: &str, line: usize, name: &str) -> CliResult<Expr> {
             } else {
                 return Err(crate::parse_err_fmt(format_args!(
                     "weavon merge: template '{name}' line {line}: invalid expression '{raw}'."
-                ))
-                .into());
+                )));
             }
         }
         None => head,
@@ -454,8 +450,7 @@ fn parse_expr(raw: &str, line: usize, name: &str) -> CliResult<Expr> {
         if segs.iter().any(String::is_empty) {
             return Err(crate::parse_err_fmt(format_args!(
                 "weavon merge: template '{name}' line {line}: invalid field path '{path_str}'."
-            ))
-            .into());
+            )));
         }
         segs
     };
@@ -518,7 +513,7 @@ impl Resolved<'_> {
     }
 }
 
-fn consume_step(remaining_steps: &mut usize) -> CliResult<()> {
+fn consume_step(remaining_steps: &mut usize) -> Result<()> {
     *remaining_steps = remaining_steps.checked_sub(1).ok_or_else(|| {
         crate::app_err_fmt(format_args!(
                 "weavon merge: template rendering exceeded the maximum step budget of {MAX_RENDER_STEPS} operations."
@@ -555,7 +550,7 @@ fn render_nodes<'a>(
     frames: &mut Vec<Frame<'a>>,
     row_ctx: RowContext<'a>,
     state: &mut RenderState<'_>,
-) -> CliResult<()> {
+) -> Result<()> {
     for node in nodes {
         consume_step(state.remaining_steps)?;
         match node {
@@ -682,7 +677,7 @@ fn render_nodes<'a>(
     Ok(())
 }
 
-fn push_bounded(out: &mut String, piece: &str, max_bytes: usize) -> CliResult<()> {
+fn push_bounded(out: &mut String, piece: &str, max_bytes: usize) -> Result<()> {
     if out
         .len()
         .checked_add(piece.len())
@@ -690,8 +685,7 @@ fn push_bounded(out: &mut String, piece: &str, max_bytes: usize) -> CliResult<()
     {
         return Err(crate::app_err_fmt(format_args!(
             "weavon merge: rendered document exceeds size budget of {max_bytes} bytes."
-        ))
-        .into());
+        )));
     }
     out.push_str(piece);
     Ok(())

@@ -1,4 +1,6 @@
-use weavon::{Error, Result};
+use crate::BoxError;
+use crate::Result;
+use weavon::Error;
 
 use super::USAGE;
 
@@ -11,12 +13,12 @@ pub(super) struct Flags<'a> {
     given: Vec<(&'static str, Option<&'a str>)>,
 }
 
-pub(super) fn usage() -> Error {
-    Error::Option(USAGE.into())
+pub(super) fn usage() -> BoxError {
+    Error::Option(USAGE.into()).into()
 }
 
-pub(super) fn bad(message: std::fmt::Arguments<'_>) -> Error {
-    Error::Option(message.to_string().into())
+pub(super) fn bad(message: std::fmt::Arguments<'_>) -> BoxError {
+    Error::Option(message.to_string().into()).into()
 }
 
 impl<'a> Flags<'a> {

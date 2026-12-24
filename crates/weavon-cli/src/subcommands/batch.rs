@@ -14,7 +14,7 @@
 //! cannot stop it. Two inputs with one output path stop the batch before
 //! any conversion starts.
 
-use crate::CliResult;
+use crate::Result;
 use weavon::ast::slicing::SliceExt as _;
 mod assemble;
 mod book_args;
@@ -54,8 +54,8 @@ use weavon::include::{IncludeOptions, expand_includes};
 use weavon::rag::{LlmsEntry, clean_ast_for_llm, render_llms_txt};
 use weavon::{
     CompatMode, Context, DiagnosticFormat, Error, Extension, Extensions, FormatId, FormatSpec,
-    Output, Reader, ReaderOptions, Result, ScopedNativeHost, Source, Sources, Verbosity,
-    WriterOptions, default_extensions, formats,
+    Output, Reader, ReaderOptions, ScopedNativeHost, Source, Sources, Verbosity, WriterOptions,
+    default_extensions, formats,
     shared::{stringify, stringify_blocks, stringify_meta},
 };
 use weavon_yaml::Entrance;
@@ -208,7 +208,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                 "weavon build: option {unsupported} cannot be used with --target.\nTry omitting --target for batch conversion, or set the option in weavon.yaml."
             )));
         }
-        return run_project_build(&cli, loaded).map_err(Into::into);
+        return run_project_build(&cli, loaded);
     }
     if cli.positionals.is_empty()
         && !cli.has_legacy_flags
@@ -216,7 +216,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
             .as_ref()
             .is_some_and(|loaded| loaded.config.base.is_multi_target())
     {
-        return run_project_build(&cli, loaded).map_err(Into::into);
+        return run_project_build(&cli, loaded);
     }
     if let Some(loaded) = &loaded
         && !loaded.trust.is_trusted()
@@ -269,7 +269,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
             }
             let output_dir = settings.native.output_dir.as_deref().unwrap_or("dist");
             let canonical_project_root = resolve_real_path(Path::new(&project_dir))
-                .map_err(|error| weavon::error::io_error(&project_dir, "canonicalize", &error))?;
+                .map_err(|error| crate::io_error(&project_dir, "canonicalize", &error))?;
             if cli.output_dir.is_none() {
                 ensure_within_root(
                     &canonical_project_root,
@@ -290,15 +290,11 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                 cli.force,
                 has_config.then_some(canonical_project_root),
             )
-            .map_err(Into::into)
         }
     }
 }
 
-fn run_project_build(
-    cli: &BookCli,
-    loaded: Option<crate::native::config::Loaded>,
-) -> CliResult<i32> {
+fn run_project_build(cli: &BookCli, loaded: Option<crate::native::config::Loaded>) -> Result<i32> {
     let (mut config, trusted, scripts) = match loaded {
         Some(loaded) => {
             let trusted = loaded.trust.is_trusted();
@@ -312,8 +308,7 @@ fn run_project_build(
             if let Some(profile) = &cli.profile {
                 return Err(crate::opt_err_fmt(format_args!(
                     "--profile {profile} needs a weavon.yaml file."
-                ))
-                .into());
+                )));
             }
             (ResolvedConfig::default(), true, None)
         }
@@ -386,7 +381,7 @@ fn run_multi_target_book(
     config: ResolvedConfig,
     trusted: bool,
     scripts: Option<Arc<crate::native::trust::TrustedScripts>>,
-) -> CliResult<i32> {
+) -> Result<i32> {
     let started = Instant::now();
     let project_dir = config
         .config_path
@@ -394,7 +389,7 @@ fn run_multi_target_book(
         .map(crate::native::config::parent_folder)
         .unwrap_or_else(|| ".".to_owned());
     let canonical_project_root = resolve_real_path(Path::new(&project_dir))
-        .map_err(|error| weavon::error::io_error(&project_dir, "canonicalize", &error))?;
+        .map_err(|error| crate::io_error(&project_dir, "canonicalize", &error))?;
 
     let chapters = book_chapters(cli, &config)?;
     let targets = resolve_targets(cli, &config)?;
@@ -460,7 +455,7 @@ fn run_multi_target_book(
     )?;
 
     std::fs::create_dir_all(&approved_output_root).map_err(|error| {
-        weavon::error::io_error(
+        crate::io_error(
             &approved_output_root.to_string_lossy(),
             "createDirectory",
             &error,
@@ -491,8 +486,7 @@ fn run_multi_target_book(
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
     let keep_going = cli.json.enabled() || cli.keep_going || config.keep_going.unwrap_or(false);
-    let results: Vec<Mutex<Option<CliResult<()>>>> =
-        plans.iter().map(|_| Mutex::new(None)).collect();
+    let results: Vec<Mutex<Option<Result<()>>>> = plans.iter().map(|_| Mutex::new(None)).collect();
     let progress = book_progress_status(cli, plans.len())
         .and_then(|status| crate::terminal::Progress::start(crate::terminal::Kind::Steps, status));
 
@@ -580,22 +574,21 @@ fn run_multi_target_book(
 }
 
 /// The chapters of `weavon.yaml`, or else the input files of the command line.
-fn book_chapters(cli: &BookCli, config: &ResolvedConfig) -> CliResult<Vec<String>> {
+fn book_chapters(cli: &BookCli, config: &ResolvedConfig) -> Result<Vec<String>> {
     if !config.chapters.is_empty() {
         if !cli.positionals.is_empty() {
             return Err(crate::opt_err_fmt(format_args!(
                 "weavon build: unexpected input '{}' when 'chapters' is already set in weavon.yaml.\nhint: edit 'chapters' in weavon.yaml, or pass --no-config to build explicit files.",
                 cli.positionals[0]
-            )).into());
+            )));
         }
         Ok(config.chapters.clone())
     } else if !cli.positionals.is_empty() {
         Ok(cli.positionals.clone())
     } else {
-        Err(
-            crate::opt_err("weavon build: no chapters or input files declared in weavon.yaml.")
-                .into(),
-        )
+        Err(crate::opt_err(
+            "weavon build: no chapters or input files declared in weavon.yaml.",
+        ))
     }
 }
 
@@ -607,11 +600,11 @@ fn book_output_root(
     config: &ResolvedConfig,
     project_dir: &str,
     canonical_project_root: &Path,
-) -> CliResult<(String, PathBuf)> {
+) -> Result<(String, PathBuf)> {
     Ok(match &cli.output_dir {
         Some(dir) => {
             let root = resolve_real_path(Path::new(dir))
-                .map_err(|error| weavon::error::io_error(dir, "canonicalize", &error))?;
+                .map_err(|error| crate::io_error(dir, "canonicalize", &error))?;
             (dir.clone(), root)
         }
         None => {
@@ -649,7 +642,7 @@ fn optimize_book_assets(
     approved_output_root: &Path,
     assembled: &mut Pandoc,
     context: &mut Context,
-) -> CliResult<(HashSet<String>, Option<String>)> {
+) -> Result<(HashSet<String>, Option<String>)> {
     let max_w = cli
         .max_image_width
         .or(config.max_image_width)
@@ -679,7 +672,7 @@ fn optimize_book_assets(
 
 fn tally_book_targets(
     plans: &[TargetPlan],
-    results: Vec<Mutex<Option<CliResult<()>>>>,
+    results: Vec<Mutex<Option<Result<()>>>>,
     json: crate::JsonMode,
     errors: &mut Vec<String>,
 ) -> (usize, usize) {
@@ -734,7 +727,7 @@ fn report_cache_and_summary(
     elapsed_ms: u128,
     output_dir: &str,
     persistent_cache: Option<&PersistentCache>,
-) -> CliResult<()> {
+) -> Result<()> {
     if verbose && let Some(pc) = persistent_cache {
         note(&pc.stats().summary_line());
     }
@@ -814,7 +807,7 @@ fn emit_book_target(
     book_media: &weavon::MediaBag,
     emitted_asset_urls: &HashSet<String>,
     persistent_cache: Option<&PersistentCache>,
-) -> CliResult<BookHashes> {
+) -> Result<BookHashes> {
     let target = &plan.target;
     let out_path = &plan.output_path;
     let mut ctx = book_context(project_dir, canonical_project_root, sandboxed, offline);
@@ -847,7 +840,7 @@ fn emit_book_target(
         && !parent.as_os_str().is_empty()
     {
         std::fs::create_dir_all(parent).map_err(|error| {
-            weavon::error::io_error(&parent.to_string_lossy(), "createDirectory", &error)
+            crate::io_error(&parent.to_string_lossy(), "createDirectory", &error)
         })?;
     }
 
@@ -919,8 +912,7 @@ fn emit_book_target(
             {
                 return Err(crate::opt_err_fmt(format_args!(
                     "The {format} target needs a .css file in css, and '{css}' is not one."
-                ))
-                .into());
+                )));
             }
             let epub2 = format == FormatId::Epub2;
             let epub_fmt = if epub2 { "epub2" } else { "epub3" };

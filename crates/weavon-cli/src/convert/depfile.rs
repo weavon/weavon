@@ -1,3 +1,4 @@
+use crate::BoxError;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashSet};
 use std::io;
@@ -344,11 +345,11 @@ fn escape(path: &str, target: bool, windows: bool, out: &mut String) -> Result<(
 
 #[cold]
 #[inline(never)]
-fn unwritable(path: &str) -> Error {
+fn unwritable(path: &str) -> BoxError {
     Error::Option(
         format!("weavon: --depfile cannot write the path {path:?}, because GNU Make reads this name in another way.")
             .into_text(),
-    )
+    ).into()
 }
 
 pub(crate) struct RecordingHost<H> {
@@ -422,9 +423,9 @@ impl<H: Host> Host for RecordingHost<H> {
         fn file_exists(&mut self, path: &str) -> bool;
         fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()>;
         fn write_media_file(&mut self, root_dir: &str, rel_path: &str, contents: &[u8]) -> io::Result<()>;
-        fn fetch_url(&mut self, url: &str, headers: &[(Text, Text)]) -> Result<(Vec<u8>, Option<Text>)>;
-        fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<FetchResponse>;
-        fn fetch_with_idle(&mut self, request: &FetchRequest<'_>, idle_timeout: Option<std::time::Duration>) -> Result<FetchResponse>;
+        fn fetch_url(&mut self, url: &str, headers: &[(Text, Text)]) -> weavon::Result<(Vec<u8>, Option<Text>)>;
+        fn fetch(&mut self, request: &FetchRequest<'_>) -> weavon::Result<FetchResponse>;
+        fn fetch_with_idle(&mut self, request: &FetchRequest<'_>, idle_timeout: Option<std::time::Duration>) -> weavon::Result<FetchResponse>;
         fn current_time(&mut self) -> Timestamp;
         fn random_bytes(&mut self, count: usize) -> Vec<u8>;
         fn environment_variable(&mut self, name: &str) -> Option<Text>;
@@ -541,7 +542,7 @@ mod tests {
         }
         assert!(matches!(
             escaped("a\tb.html", true, false),
-            Err(Error::Option(_))
+            Err(error) if matches!(*error, Error::Option(_))
         ));
     }
 
@@ -591,7 +592,7 @@ mod tests {
                     "b.o)",
                 ] {
                     assert!(
-                        matches!(escaped(bad, target, windows), Err(Error::Option(_))),
+                        matches!(escaped(bad, target, windows), Err(error) if matches!(*error, Error::Option(_))),
                         "{bad:?}"
                     );
                 }
@@ -709,17 +710,17 @@ mod tests {
         for (output, outputs) in [(None, &[][..]), (Some("-"), &[]), (None, &["-", "-"])] {
             assert!(matches!(
                 head(&settings(output, outputs), false),
-                Err(Error::Option(_))
+                Err(error) if matches!(*error, Error::Option(_))
             ));
         }
         assert!(matches!(
             head(&settings(Some("out.html"), &[]), true),
-            Err(Error::Option(_))
+            Err(error) if matches!(*error, Error::Option(_))
         ));
         for target in ["a;b.html", "a=b.html", "out.d", ""] {
             assert!(matches!(
                 head(&settings(Some(target), &[]), false),
-                Err(Error::Option(_))
+                Err(error) if matches!(*error, Error::Option(_))
             ));
         }
         for outputs in [
@@ -730,7 +731,7 @@ mod tests {
         ] {
             assert!(matches!(
                 head(&settings(None, outputs), false),
-                Err(Error::Option(_))
+                Err(error) if matches!(*error, Error::Option(_))
             ));
         }
     }

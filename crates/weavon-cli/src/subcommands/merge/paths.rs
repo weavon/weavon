@@ -1,7 +1,7 @@
 //! The output paths of a merge and the checks that keep each path in the output folder.
 
 use super::*;
-use crate::CliResult;
+use crate::Result;
 use weavon::ast::slicing::SliceExt as _;
 
 /// Maximum byte length of a rendered `--filename` relative path.
@@ -9,18 +9,16 @@ pub(super) const MAX_FILENAME_BYTES: usize = 4_096;
 
 /// The real path of `--output-dir`, checked before any folder is made or
 /// any file is written.
-pub(super) fn approved_output_root(output_dir: &str) -> CliResult<PathBuf> {
+pub(super) fn approved_output_root(output_dir: &str) -> Result<PathBuf> {
     let out_path_raw = Path::new(output_dir);
     if let Ok(meta) = std::fs::metadata(out_path_raw)
         && !meta.is_dir()
     {
         return Err(crate::opt_err_fmt(format_args!(
             "weavon merge: --output-dir '{output_dir}' exists and is not a directory."
-        ))
-        .into());
+        )));
     }
-    resolve_real_path(out_path_raw)
-        .map_err(|err| weavon::error::io_error(output_dir, "canonicalize", &err).into())
+    resolve_real_path(out_path_raw).map_err(|err| crate::io_error(output_dir, "canonicalize", &err))
 }
 
 /// The real paths of the local inputs, so that no output path replaces one.
@@ -73,7 +71,7 @@ pub(super) fn check_path_conflicts(
     seen_files: &HashMap<String, usize>,
     seen_dirs: &HashMap<String, usize>,
     case_insensitive: bool,
-) -> CliResult<()> {
+) -> Result<()> {
     let suffix = if case_insensitive {
         " on case-insensitive filesystem"
     } else {
@@ -84,14 +82,14 @@ pub(super) fn check_path_conflicts(
             "weavon merge: colliding output filename '{rel_display}' for rows {} and {}{suffix}; include a unique field or {{{{@index}}}} in --filename.",
             prev_idx + 1,
             index + 1
-        )).into());
+        )));
     }
     if let Some(&prev_idx) = seen_dirs.get(key) {
         return Err(crate::opt_err_fmt(format_args!(
             "weavon merge: output filename '{rel_display}' for row {} conflicts with directory prefix of row {}{suffix}.",
             index + 1,
             prev_idx + 1
-        )).into());
+        )));
     }
     for (slash_pos, _) in key.match_indices('/') {
         let dir_prefix = key.at(..slash_pos);
@@ -100,7 +98,7 @@ pub(super) fn check_path_conflicts(
                 "weavon merge: output filename '{rel_display}' for row {} conflicts with file path '{dir_prefix}' of row {}{suffix}.",
                 index + 1,
                 prev_idx + 1
-            )).into());
+            )));
         }
     }
     Ok(())
@@ -189,7 +187,7 @@ pub(in crate::subcommands) fn validate_relative_filename(
 }
 
 /// Checks every path component under `root` for symlinks or directory conflicts.
-fn reject_symlink_escape(root: &Path, relative: &str, row_index: usize) -> CliResult<()> {
+fn reject_symlink_escape(root: &Path, relative: &str, row_index: usize) -> Result<()> {
     let mut cursor = root.to_path_buf();
     let parts: Vec<&str> = relative.split('/').collect();
     for (idx, part) in parts.iter().enumerate() {
@@ -202,20 +200,20 @@ fn reject_symlink_escape(root: &Path, relative: &str, row_index: usize) -> CliRe
                         "weavon merge: row {}: output path '{relative}' traverses or targets symbolic link '{}'.",
                         row_index + 1,
                         cursor.display()
-                    )).into());
+                    )));
                 }
                 if is_last && meta.is_dir() {
                     return Err(crate::opt_err_fmt(format_args!(
                         "weavon merge: row {}: output path '{relative}' targets an existing directory.",
                         row_index + 1
-                    )).into());
+                    )));
                 }
                 if !is_last && !meta.is_dir() {
                     return Err(crate::opt_err_fmt(format_args!(
                         "weavon merge: row {}: output path '{relative}' has non-directory ancestor '{}'.",
                         row_index + 1,
                         cursor.display()
-                    )).into());
+                    )));
                 }
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => break,
@@ -232,11 +230,11 @@ pub(super) fn verify_output_confinement(
     approved_output_root: &Path,
     relative: &str,
     row_index: usize,
-) -> CliResult<PathBuf> {
+) -> Result<PathBuf> {
     reject_symlink_escape(approved_output_root, relative, row_index)?;
     let candidate = approved_output_root.join(relative);
     let real = resolve_real_path(&candidate)
-        .map_err(|err| weavon::error::io_error(relative, "canonicalize", &err))?;
+        .map_err(|err| crate::io_error(relative, "canonicalize", &err))?;
     if !real.starts_with(approved_output_root)
         || real == approved_output_root
         || real
@@ -247,8 +245,7 @@ pub(super) fn verify_output_confinement(
             "weavon merge: row {}: rendered filename '{relative}' escapes output directory '{}'.",
             row_index + 1,
             approved_output_root.display()
-        ))
-        .into());
+        )));
     }
     Ok(real)
 }

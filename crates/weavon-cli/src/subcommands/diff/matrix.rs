@@ -1,6 +1,7 @@
 //! `weavon diff --matrix`, the clauses of many documents side by side.
 
-use weavon::Result;
+use crate::BoxError;
+use crate::Result;
 use weavon::ast::json::JsonWriter;
 use weavon::ast::{Block, Pandoc};
 use weavon::shared::words_to_inlines;
@@ -52,7 +53,8 @@ pub(super) fn run(request: Request<'_>) -> Result<bool> {
         if !bytes.starts_with(b"%PDF-") {
             continue;
         }
-        let pages = weavon_pdf::extract_pdf_pages(&bytes, &context)?.collect::<Result<Vec<_>>>()?;
+        let pages =
+            weavon_pdf::extract_pdf_pages(&bytes, &context)?.collect::<weavon::Result<Vec<_>>>()?;
         match &first_pdf {
             None => first_pdf = Some((input, pages)),
             Some((old, old_pages)) => changes.push(PageChanges {
@@ -94,7 +96,7 @@ pub(super) fn run(request: Request<'_>) -> Result<bool> {
     Ok(!is_same)
 }
 
-fn failed(error: impl std::fmt::Display) -> weavon::Error {
+fn failed(error: impl std::fmt::Display) -> BoxError {
     crate::opt_err_fmt(format_args!("weavon diff: {error}"))
 }
 

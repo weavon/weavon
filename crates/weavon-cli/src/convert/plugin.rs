@@ -1,6 +1,7 @@
+use crate::Result;
 use weavon::ast::Pandoc;
 use weavon::shared::IntoText;
-use weavon::{CompatMode, Context, FormatSpec, LogMessage, Result, formats};
+use weavon::{CompatMode, Context, FormatSpec, LogMessage, formats};
 
 use super::input::{append, extension_of};
 use crate::pack_loader::{Plugin, Wanted};

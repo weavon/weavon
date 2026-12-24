@@ -1,9 +1,10 @@
 //! Key files and certificate files.
 
+use crate::BoxError;
+use crate::Result;
 use std::error::Error;
 use std::path::Path;
 
-use weavon::Result;
 use weavon::pack::SigningKey;
 use weavon_trust::{HashAlgorithm, KeyBackend, PublicKey, SignatureAlgorithm};
 
@@ -151,7 +152,7 @@ impl Signer {
     }
 }
 
-fn no_key(path: &str) -> weavon::Error {
+fn no_key(path: &str) -> BoxError {
     failed(format_args!(
         "the file {path} has no private key that Weavon can use. Give a P-384, P-256 or Ed25519 key as a PEM or DER file"
     ))

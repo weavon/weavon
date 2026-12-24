@@ -1,9 +1,11 @@
+use crate::BoxError;
+use crate::Result;
 use std::cell::Cell;
 use std::io::{BufWriter, ErrorKind, Write};
 use std::path::Path;
 
 use weavon::ast::json::JsonWriter;
-use weavon::{Context, Error, FormatId, Password, Result};
+use weavon::{Context, Error, FormatId, Password};
 use weavon_cos::PageRange;
 use weavon_pages::PageNumber;
 use weavon_understand::{NdjsonWriter, UnderstandOptions, understand_page};
@@ -118,7 +120,7 @@ impl<'a> Request<'a> {
             .map_err(|error| crate::native::hints::native_io_error(input, &error))?;
         let mut reader = weavon_pdf::stream_pdf_pages(&file, password, context)?;
         if reader.page_count() == 0 {
-            return Err(Error::Parse("The PDF has no pages.".into()));
+            return Err(Error::Parse("The PDF has no pages.".into()).into());
         }
         let numbers: Vec<PageNumber> = range
             .resolve(reader.page_count())
@@ -170,7 +172,7 @@ impl<'a> Request<'a> {
             records
                 .into_inner()
                 .flush()
-                .map_err(|error| weavon::error::io_error(name, "withFile", &error))?;
+                .map_err(|error| crate::io_error(name, "withFile", &error))?;
         }
         if !self.json.enabled() && !reader.diagnostics().is_empty() {
             let text = weavon::render_human(reader.diagnostics(), context.source_map(), false);
@@ -215,7 +217,7 @@ fn names(format: Option<&str>, id: FormatId) -> bool {
     format.and_then(FormatId::from_name) == Some(id)
 }
 
-fn page_list(list: &str, error: &weavon_cos::PageRangeError) -> Error {
+fn page_list(list: &str, error: &weavon_cos::PageRangeError) -> BoxError {
     crate::opt_err_fmt(format_args!(
         "weavon extract: --pages '{list}' is not valid because {error}."
     ))

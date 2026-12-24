@@ -1,3 +1,5 @@
+use crate::BoxError;
+use crate::Result;
 use std::io::Read;
 use weavon::shared::IntoText;
 
@@ -6,7 +8,7 @@ use weavon::ast::{Attr, Block, Inline, Pandoc};
 use weavon::byte_source::SliceSource;
 use weavon::{
     Context, DecodeTextError, Diagnostic, Error, Extension, FormatId, FormatSpec, LogMessage,
-    Reader, ReaderOptions, Result, Source, Sources, Text, formats,
+    Reader, ReaderOptions, Source, Sources, Text, formats,
 };
 
 use super::format_from_extension;
@@ -116,7 +118,8 @@ pub(super) fn format_spec(spec: &str) -> Result<FormatSpec> {
                 unexpected
             )
             .into_text(),
-        ));
+        )
+        .into());
     }
     Ok(FormatSpec::parse(spec))
 }
@@ -191,8 +194,8 @@ fn expand_tab_stops(text: &str, tab_stop: usize, max_len: usize) -> Option<Strin
 /// Decodes the bytes of a text input. Compat mode reads UTF-8, else rejects
 /// binary data with [`Error::InputNotText`] or falls back to Latin-1. Native
 /// mode detects the encoding with [`weavon::decode_text`].
-pub fn decode(name: &str, bytes: &[u8], context: &mut Context) -> Result<String> {
-    decode_owned(name, bytes.to_vec(), context)
+pub fn decode(name: &str, bytes: &[u8], context: &mut Context) -> weavon::Result<String> {
+    Ok(decode_owned(name, bytes.to_vec(), context)?)
 }
 
 /// Decodes a text input as [`decode`] does. Valid UTF-8 needs no copy.
@@ -221,7 +224,7 @@ pub(crate) fn decode_owned(name: &str, bytes: Vec<u8>, context: &mut Context) ->
             }
             Err(error) => {
                 if weavon::is_binary_input(error.as_bytes()) {
-                    return Err(weavon::input_not_text_error(name));
+                    return Err(weavon::input_not_text_error(name).into());
                 }
                 context.report(LogMessage::NotUtf8Encoded(source.into_text()));
                 error.as_bytes().iter().map(|&b| char::from(b)).collect()
@@ -328,7 +331,8 @@ pub(crate) fn decode_input(
     } else {
         return Err(Error::UnsupportedCharset(
             weavon::ast::join_text!("'", charset.to_ascii_uppercase(), "'").into_text(),
-        ));
+        )
+        .into());
     };
     if has_byte(&text, b'\r') {
         text.retain(|c| c != '\r');
@@ -347,7 +351,8 @@ pub(super) fn fetch_input_url(
         return Err(Error::Http {
             url: url.into_text(),
             message: "URL contains whitespace or control characters".into_text(),
-        });
+        }
+        .into());
     }
     context.report(LogMessage::Fetching(url.into_text()));
     let wire_url = url.split('#').next().unwrap_or(url);
@@ -374,7 +379,7 @@ pub(super) fn fetch_input_url(
     if let Some(deadline) = context.deadline() {
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         if remaining.is_zero() {
-            return Err(Error::Timeout);
+            return Err(Error::Timeout.into());
         }
         request.timeout = Some(remaining);
     }
@@ -392,7 +397,8 @@ pub(super) fn fetch_input_url(
         return Err(Error::Http {
             url: url.into_text(),
             message: weavon::ast::join_text!("HTTP status ", response.status).into_text(),
-        });
+        }
+        .into());
     }
     Ok((response.body, response.content_type.map(Text::into_string)))
 }
@@ -500,13 +506,18 @@ pub(crate) fn check_utf8(name: &str, bytes: &[u8]) -> Result<()> {
     Err(utf8_decoding_error(name, bytes, error))
 }
 
-pub(crate) fn utf8_decoding_error(name: &str, bytes: &[u8], error: std::str::Utf8Error) -> Error {
+pub(crate) fn utf8_decoding_error(
+    name: &str,
+    bytes: &[u8],
+    error: std::str::Utf8Error,
+) -> BoxError {
     let offset = utf8_error_offset(bytes, error.valid_up_to());
     Error::Utf8Decoding {
         source: weavon::ast::join_text!("'", name, "'").into_text(),
         offset: offset as u64,
         byte: bytes.get(offset).copied().unwrap_or(0),
     }
+    .into()
 }
 
 /// Returns the offset that Pandoc names in a UTF-8 error: the first byte that
@@ -668,7 +679,7 @@ impl ReaderSource<dyn weavon::TextReader> {
         context: &mut Context,
     ) -> Result<Pandoc> {
         match self {
-            Self::Builtin(reader) => reader.read(sources, options, context),
+            Self::Builtin(reader) => Ok(reader.read(sources, options, context)?),
             Self::Script(script, names) => script.read_text(sources, options, names, context),
         }
     }
@@ -858,7 +869,7 @@ impl InputReader {
                             reader.read(&input.bytes, options, context)
                         }
                         ReaderSource::Script(script, names) => {
-                            script.read_binary(&input.bytes, options, names, context)
+                            Ok(script.read_binary(&input.bytes, options, names, context)?)
                         }
                     }?;
                     append(&mut combined, part);

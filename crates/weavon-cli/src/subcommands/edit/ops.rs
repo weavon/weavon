@@ -1,3 +1,4 @@
+use crate::Result;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZeroU32;
@@ -7,7 +8,7 @@ use weavon::ast::json::{DEFAULT_MAX_DEPTH, JsonKind, JsonValue, parse_value};
 use weavon::formats::format_from_extension;
 use weavon::locator::{BlockNo, Locator, PageNo, Part, RowNo};
 use weavon::shared::archive_timestamp;
-use weavon::{Context, Error, FormatId, Limits, Result};
+use weavon::{Context, Error, FormatId, Limits};
 use weavon_archive::zip::ArchiveLimits;
 use weavon_docx::edit::{
     Attribution, CommentAnchor, DocxComment, DocxEditError, DocxEditOutput, DocxInsert, EditScope,
@@ -37,9 +38,9 @@ impl Format {
             Some(FormatId::Docx) => Ok(Format::Docx),
             Some(FormatId::Xlsx) => Ok(Format::Xlsx),
             Some(FormatId::Pptx) => Ok(Format::Pptx),
-            _ => Err(Error::Option(
-                format!("{file} is not a .docx, .xlsx or .pptx file.").into(),
-            )),
+            _ => Err(
+                Error::Option(format!("{file} is not a .docx, .xlsx or .pptx file.").into()).into(),
+            ),
         }
     }
 }

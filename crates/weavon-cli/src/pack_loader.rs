@@ -2,6 +2,7 @@
 
 pub(crate) mod ocr;
 
+use crate::BoxError;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -56,19 +57,19 @@ pub(crate) fn has_root_key() -> bool {
 
 pub(crate) fn trusted_roots() -> Result<RootKeyRing> {
     if let Some(value) = std::env::var_os(ROOT_KEY_VARIABLE) {
-        return parse_root_keys(&value.to_string_lossy())
-            .map_err(|error| failed(&ROOT_KEY_VARIABLE, &error));
+        return Ok(parse_root_keys(&value.to_string_lossy())
+            .map_err(|error| failed(&ROOT_KEY_VARIABLE, &error))?);
     }
     if OFFICIAL_ROOT_KEYS.is_empty() {
         return Err(crate::app_err_fmt(format_args!(
             "This build trusts no root key for signed packs. Set {ROOT_KEY_VARIABLE} to the root public key of the pack index."
-        )));
+        )).into());
     }
-    parse_root_keys(&OFFICIAL_ROOT_KEYS.join(" "))
-        .map_err(|error| failed(&"the official root keys", &error))
+    Ok(parse_root_keys(&OFFICIAL_ROOT_KEYS.join(" "))
+        .map_err(|error| failed(&"the official root keys", &error))?)
 }
 
-fn failed(place: &dyn std::fmt::Display, error: &dyn std::fmt::Display) -> Error {
+fn failed(place: &dyn std::fmt::Display, error: &dyn std::fmt::Display) -> BoxError {
     crate::app_err_fmt(format_args!("{place}: {error}"))
 }
 
@@ -93,7 +94,7 @@ impl Installed {
     fn open(dir: &Path, keep: fn(&PackName) -> bool) -> Result<Option<Installed>, Refusal> {
         let store = FsPackStore::new(dir);
         let mut names = store.installed_names().map_err(|error| Refusal {
-            error: failed(&dir.display(), &error),
+            error: failed(&dir.display(), &error).into(),
             claims: Vec::new(),
         })?;
         names.retain(keep);
@@ -154,7 +155,7 @@ impl Installed {
         }))
     }
 
-    fn refused(&self, name: &PackName, error: &PackError) -> Error {
+    fn refused(&self, name: &PackName, error: &PackError) -> BoxError {
         crate::app_err_fmt(format_args!(
             "Weavon refuses the installed pack {}. {error}\nRemove it with weavon setup {} --undo, or install it again.",
             self.store.pack_path(name).display(),
@@ -168,7 +169,7 @@ impl Installed {
 }
 
 fn kept_index(dir: &Path, store: &FsPackStore, limits: &PackLimits) -> Result<PackIndex> {
-    store
+    Ok(store
         .kept_index(&trusted_roots()?, limits)
         .map_err(|error| failed(&dir.display(), &error))?
         .ok_or_else(|| {
@@ -176,7 +177,7 @@ fn kept_index(dir: &Path, store: &FsPackStore, limits: &PackLimits) -> Result<Pa
                 &dir.display(),
                 &"the folder has packs and no signed index. Install them with weavon setup",
             )
-        })
+        })?)
 }
 
 impl UnverifiedClaim {
@@ -224,7 +225,7 @@ fn installed_plugins(dir: &Path) -> (Vec<InstalledPlugin>, Vec<Refusal>) {
                 match installed.load_plugin(name) {
                     Ok(plugin) => plugins.extend(plugin),
                     Err(error) => refusals.push(Refusal {
-                        error: installed.refused(name, &error),
+                        error: installed.refused(name, &error).into(),
                         claims: vec![UnverifiedClaim::of(
                             &installed.store,
                             name,
@@ -377,7 +378,7 @@ impl Plugin {
             run_plugin_with_context(&self.module, source, &limits, context).map_err(|error| {
                 match error {
                     PluginError::Interrupted(error) => error,
-                    error => failed(&format_args!("The plugin {}", self.name), &error),
+                    error => failed(&format_args!("The plugin {}", self.name), &error).into(),
                 }
             })?;
         let json = String::from_utf8(json).map_err(|_| {

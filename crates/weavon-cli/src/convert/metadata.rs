@@ -1,3 +1,4 @@
+use crate::Result;
 use std::collections::{BTreeMap, VecDeque};
 use std::io::ErrorKind;
 use std::path::{Component, Path};
@@ -8,8 +9,8 @@ use weavon::shared::{IntoText, text_from};
 
 use weavon::ast::{Inline, Meta, MetaValue, Pandoc};
 use weavon::{
-    Context, Error, Extension, FormatId, LogMessage, ReaderOptions, Result, Sources, Text,
-    Verbosity, formats,
+    Context, Error, Extension, FormatId, LogMessage, ReaderOptions, Sources, Text, Verbosity,
+    formats,
 };
 use weavon_yaml::{Entrance, Kind, Limits, Node, ResolveOptions, Value};
 
@@ -525,7 +526,9 @@ fn process_citations(
     context: &mut Context,
 ) -> Result<()> {
     if context.state.verbosity != Verbosity::Info {
-        return weavon_citeproc::filter::process_citations(context, doc, hooks);
+        return Ok(weavon_citeproc::filter::process_citations(
+            context, doc, hooks,
+        )?);
     }
 
     context.report(LogMessage::RunningFilter("citeproc".into_text()));
@@ -668,7 +671,11 @@ pub(crate) fn citation_keys(
         None,
         None,
         context,
-        |context, mut hooks| weavon_citeproc::filter::collect_references(context, &doc, &mut hooks),
+        |context, mut hooks| {
+            Ok(weavon_citeproc::filter::collect_references(
+                context, &doc, &mut hooks,
+            )?)
+        },
     )?;
     let mut keys = std::collections::BTreeSet::new();
     for reference in references {
@@ -699,7 +706,11 @@ pub(crate) fn run_lua_citeproc(
         abbrev_name.as_deref(),
         context,
         |context, hooks| {
-            weavon_citeproc::filter::process_citations(context, abbrev_guard.doc, hooks)
+            Ok(weavon_citeproc::filter::process_citations(
+                context,
+                abbrev_guard.doc,
+                hooks,
+            )?)
         },
     )
 }
@@ -798,7 +809,7 @@ fn resource_lookup<'a>(
 
 fn yaml_lookup(
     options: &ReaderOptions,
-) -> impl FnMut(&mut Context, &str, &str) -> Result<Vec<MetaValue>> + '_ {
+) -> impl FnMut(&mut Context, &str, &str) -> weavon::Result<Vec<MetaValue>> + '_ {
     move |context: &mut Context, text: &str, path: &str| {
         yaml_references(text, path, options, context)
     }
@@ -827,7 +838,7 @@ pub(crate) fn yaml_references(
     path: &str,
     options: &ReaderOptions,
     context: &mut Context,
-) -> Result<Vec<MetaValue>> {
+) -> weavon::Result<Vec<MetaValue>> {
     let limits = Limits {
         max_depth: context.limits.max_nesting_depth,
         ..Limits::default()

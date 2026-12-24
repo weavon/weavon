@@ -4,13 +4,14 @@
 mod fonts;
 mod packs;
 
+use crate::BoxError;
+use crate::Result;
 use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use weavon::{
-    AddressPolicy, ConfiguredNativeHost, Error, FetchRequest, Host, NetworkPolicy, Result,
-    WEAVON_VERSION,
+    AddressPolicy, ConfiguredNativeHost, Error, FetchRequest, Host, NetworkPolicy, WEAVON_VERSION,
 };
 use weavon_data::fonts::{FONT_PACK_GROUPS, FONT_PACKS, FontPackSpec, OFFICE_FONTS, OFFICE_GROUP};
 
@@ -185,7 +186,7 @@ fn network_host() -> ConfiguredNativeHost {
     })
 }
 
-fn usage_error(message: &str) -> Error {
+fn usage_error(message: &str) -> BoxError {
     crate::opt_err_fmt(format_args!(
         "weavon setup: {message}.\nTry weavon setup --help for more information."
     ))
@@ -428,7 +429,10 @@ mod tests {
             fn supports_single_hop_fetch(&self) -> bool {
                 true
             }
-            fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<weavon::FetchResponse> {
+            fn fetch(
+                &mut self,
+                request: &FetchRequest<'_>,
+            ) -> weavon::Result<weavon::FetchResponse> {
                 Ok(weavon::FetchResponse {
                     status: 200,
                     final_url: request.url.into(),
@@ -515,7 +519,7 @@ mod tests {
         fn supports_single_hop_fetch(&self) -> bool {
             true
         }
-        fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<weavon::FetchResponse> {
+        fn fetch(&mut self, request: &FetchRequest<'_>) -> weavon::Result<weavon::FetchResponse> {
             assert_eq!(request.max_redirects, 0);
             self.seen.push(request.url.to_owned());
             let first = self.seen.len() == 1;
@@ -667,7 +671,7 @@ mod tests {
         fn supports_single_hop_fetch(&self) -> bool {
             true
         }
-        fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<weavon::FetchResponse> {
+        fn fetch(&mut self, request: &FetchRequest<'_>) -> weavon::Result<weavon::FetchResponse> {
             self.seen.push((
                 request.url.to_owned(),
                 request.addresses,

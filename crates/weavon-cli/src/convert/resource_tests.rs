@@ -959,7 +959,7 @@ fn syntax_definitions_check_count_and_cumulative_bytes_before_buffering() {
     };
     let mut ctx = Context::new(Box::new(NeverReadHost));
     let err = read_syntax_definitions(&settings, &mut ctx).unwrap_err();
-    assert!(matches!(err, Error::SyntaxMap(_)), "got {err:?}");
+    assert!(matches!(*err, Error::SyntaxMap(_)), "got {err:?}");
 
     // Cumulative byte budget stops buffering across multiple files.
     struct ChunkHost(usize);
@@ -982,7 +982,7 @@ fn syntax_definitions_check_count_and_cumulative_bytes_before_buffering() {
     let mut ctx = Context::new(Box::new(ChunkHost(14 * 1024 * 1024)));
     let err = read_syntax_definitions(&settings, &mut ctx).unwrap_err();
     assert!(
-        matches!(err, Error::SyntaxMap(ref msg) if msg.contains("exceed")),
+        matches!(*err, Error::SyntaxMap(ref msg) if msg.contains("exceed")),
         "got {err:?}"
     );
 }

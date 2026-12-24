@@ -1,11 +1,12 @@
 //! `weavon init`: a starter `weavon.yaml` or project template.
 
+use crate::Result;
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use weavon::shared::IntoText;
 
-use weavon::{Error, Result, did_you_mean};
+use weavon::{Error, did_you_mean};
 
 use super::args::{Arg, Args};
 
@@ -54,7 +55,7 @@ fn template_files(name: &str) -> Result<(&'static str, Vec<TemplateFile>)> {
             if let Some(near) = did_you_mean(&lower, TEMPLATE_NAMES.iter().copied()) {
                 weavon_data::push3(&mut msg, "\nDid you mean '", near, "'?");
             }
-            return Err(Error::Option(msg.into_text()));
+            return Err(Error::Option(msg.into_text()).into());
         }
     };
     let files = ct::local(chunk)
@@ -111,9 +112,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     };
     preflight_descendant(&base, Path::new(FILE_NAME), force)?;
     if base != Path::new(".") {
-        std::fs::create_dir_all(&base).map_err(|error| {
-            weavon::error::io_error(&base.to_string_lossy(), "createDirectory", &error)
-        })?;
+        std::fs::create_dir_all(&base)
+            .map_err(|error| crate::io_error(&base.to_string_lossy(), "createDirectory", &error))?;
     }
     write_starter(&path, force)?;
     let shown = path.display();
@@ -184,7 +184,7 @@ fn preflight_descendant(base: &Path, rel: &Path, force: bool) -> Result<()> {
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
             Err(error) => {
-                return Err(weavon::error::io_error(
+                return Err(crate::io_error(
                     &cur.to_string_lossy(),
                     "symlinkMetadata",
                     &error,
@@ -217,7 +217,7 @@ fn create_dirs_tracked(
                     }
                 }
                 Err(error) => {
-                    return Err(weavon::error::io_error(
+                    return Err(crate::io_error(
                         &probe.to_string_lossy(),
                         "createDirectory",
                         &error,
@@ -226,9 +226,8 @@ fn create_dirs_tracked(
             }
         }
         for dir in missing.into_iter().rev() {
-            std::fs::create_dir(&dir).map_err(|err| {
-                weavon::error::io_error(&dir.to_string_lossy(), "createDirectory", &err)
-            })?;
+            std::fs::create_dir(&dir)
+                .map_err(|err| crate::io_error(&dir.to_string_lossy(), "createDirectory", &err))?;
             created_dirs.push(dir);
         }
     }
@@ -248,12 +247,12 @@ fn create_dirs_tracked(
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 std::fs::create_dir(&cur).map_err(|err| {
-                    weavon::error::io_error(&cur.to_string_lossy(), "createDirectory", &err)
+                    crate::io_error(&cur.to_string_lossy(), "createDirectory", &err)
                 })?;
                 created_dirs.push(cur.clone());
             }
             Err(error) => {
-                return Err(weavon::error::io_error(
+                return Err(crate::io_error(
                     &cur.to_string_lossy(),
                     "createDirectory",
                     &error,
@@ -331,13 +330,13 @@ fn write_file_checked(path: &Path, contents: &[u8], force: bool) -> Result<()> {
                              Use --force to replace it."
                     ))
                 } else {
-                    weavon::error::io_error(&shown, "withFile", &error)
+                    crate::io_error(&shown, "withFile", &error)
                 }
             })?;
         if let Err(error) = file.write_all(contents).and_then(|()| file.flush()) {
             drop(file);
             let _ = std::fs::remove_file(path);
-            return Err(weavon::error::io_error(&shown, "withFile", &error));
+            return Err(crate::io_error(&shown, "withFile", &error));
         }
         return Ok(());
     }
@@ -360,11 +359,11 @@ fn write_file_checked(path: &Path, contents: &[u8], force: bool) -> Result<()> {
         .write(true)
         .create_new(true)
         .open(&tmp)
-        .map_err(|error| weavon::error::io_error(&tmp.to_string_lossy(), "withFile", &error))?;
+        .map_err(|error| crate::io_error(&tmp.to_string_lossy(), "withFile", &error))?;
     if let Err(error) = file.write_all(contents).and_then(|()| file.flush()) {
         drop(file);
         let _ = std::fs::remove_file(&tmp);
-        return Err(weavon::error::io_error(&shown, "withFile", &error));
+        return Err(crate::io_error(&shown, "withFile", &error));
     }
     drop(file);
     if let Err(error) = std::fs::rename(&tmp, path) {
@@ -378,7 +377,7 @@ fn write_file_checked(path: &Path, contents: &[u8], force: bool) -> Result<()> {
             }
         }
         let _ = std::fs::remove_file(&tmp);
-        return Err(weavon::error::io_error(&shown, "renameFile", &error));
+        return Err(crate::io_error(&shown, "renameFile", &error));
     }
     Ok(())
 }
@@ -442,7 +441,10 @@ mod tests {
         let replaced = write_starter(&path, true);
         let after = std::fs::read_to_string(&path).unwrap_or_default();
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(matches!(refused, Err(Error::App(_))), "{refused:?}");
+        assert!(
+            matches!(&refused, Err(error) if matches!(**error, Error::App(_))),
+            "{refused:?}"
+        );
         assert_eq!(kept, "to: docx\n");
         assert!(replaced.is_ok());
         assert_eq!(after, starter());

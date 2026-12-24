@@ -1,3 +1,4 @@
+use crate::BoxError;
 use std::io::{self, Read};
 
 use super::fonts::{download, is_list, open_download};
@@ -137,7 +138,7 @@ impl PackReader<'_, '_> {
             PackSource::Network(_, host) => {
                 let name = entry.name.as_str();
                 open_download(&entry.url, name, entry.size, &mut **host)
-                    .map_err(io::Error::other)?
+                    .map_err(|error| io::Error::other(weavon::Error::from(error)))?
             }
         })
     }
@@ -451,7 +452,7 @@ fn read(path: &Path, max_bytes: usize) -> Result<Vec<u8>> {
     })
 }
 
-fn failed(place: &dyn std::fmt::Display, error: &dyn std::fmt::Display) -> Error {
+fn failed(place: &dyn std::fmt::Display, error: &dyn std::fmt::Display) -> BoxError {
     crate::app_err_fmt(format_args!("weavon setup: {place}: {error}"))
 }
 
@@ -477,7 +478,7 @@ mod tests {
             true
         }
 
-        fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<weavon::FetchResponse> {
+        fn fetch(&mut self, request: &FetchRequest<'_>) -> weavon::Result<weavon::FetchResponse> {
             self.seen.push(request.url.to_owned());
             let body = self.files.get(request.url);
             Ok(weavon::FetchResponse {
@@ -514,7 +515,7 @@ mod tests {
         fn fetch_stream(
             &mut self,
             request: &FetchRequest<'_>,
-        ) -> Result<(weavon::FetchResponse, Box<dyn Read>)> {
+        ) -> weavon::Result<(weavon::FetchResponse, Box<dyn Read>)> {
             if request.url != PACK_URL {
                 return self.index.fetch_stream(request);
             }

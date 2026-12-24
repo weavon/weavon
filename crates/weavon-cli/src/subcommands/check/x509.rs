@@ -1,9 +1,9 @@
 //! The files and the names of X.509 certificates.
 
+use crate::Result;
 use std::hint::black_box;
 use std::path::Path;
 
-use weavon::Result;
 use weavon_archive::media::base64_decode;
 use weavon_trust::Certificate;
 

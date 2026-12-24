@@ -2,7 +2,7 @@
 //! printing of the default files.
 
 use weavon::ast::SortCold as _;
-use weavon::{CompatMode, FormatId, Result, format_extensions};
+use weavon::{CompatMode, FormatId, format_extensions};
 
 use crate::cli::{HIGHLIGHT_STYLES, InfoCommand, Shell};
 use crate::subsystem;
@@ -193,7 +193,7 @@ pub fn sort_extensions(names: &mut [&str]) {
 }
 
 /// Returns the output of `--list-extensions` for a format.
-pub fn list_extensions(format: &str) -> Result<String> {
+pub fn list_extensions(format: &str) -> weavon::Result<String> {
     // PDF output goes through another writer, so Pandoc has no extensions for `pdf`.
     let (default, supported) = (format != FormatId::Pdf)
         .then(|| format_extensions(format))
@@ -414,7 +414,7 @@ pub fn run(
     program: &str,
     user_data_dir: &str,
     mode: CompatMode,
-) -> Result<Vec<u8>> {
+) -> weavon::Result<Vec<u8>> {
     let native = mode.is_native();
     let text = match command {
         InfoCommand::Help if native => native_help(),

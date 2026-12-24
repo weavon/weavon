@@ -13,8 +13,11 @@
 
 use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
-pub mod cli;
+#[macro_use]
 mod cold_text;
+#[macro_use]
+mod errors;
+pub mod cli;
 pub mod convert;
 mod data_files;
 pub mod defaults;
@@ -42,12 +45,12 @@ mod terminal;
 
 use std::io::{IsTerminal, Write};
 
-use weavon::{CompatMode, Error, FormatId, Result, search_path::Platform};
+use weavon::{CompatMode, Error, FormatId, search_path::Platform};
 
 use crate::cli::{Environment, Step};
 use crate::settings::Settings;
 
-type CliResult<T> = std::result::Result<T, weavon::error::BoxError>;
+pub(crate) use errors::*;
 
 /// The stack size of the conversion thread. Deep documents need a large stack.
 /// The system gives memory to the stack only when the program uses it.
@@ -56,62 +59,6 @@ pub(crate) const CONVERSION_STACK_BYTES: usize = 1 << 30;
 /// The nesting limit for the conversion thread. A debug build uses less than
 /// 32 KB of stack for one level, so this depth fits in the stack.
 pub const CLI_MAX_NESTING_DEPTH: usize = 16_384;
-
-#[cold]
-#[inline(never)]
-pub(crate) fn opt_err(msg: &str) -> Error {
-    Error::Option(msg.into_text())
-}
-
-#[cold]
-#[inline(never)]
-pub(crate) fn opt_err_fmt(args: std::fmt::Arguments<'_>) -> Error {
-    Error::Option(std::fmt::format(args).into_text())
-}
-
-pub(crate) use weavon::error::{app_err, app_err_fmt};
-
-#[cold]
-#[inline(never)]
-pub(crate) fn parse_err_fmt(args: std::fmt::Arguments<'_>) -> Error {
-    Error::Parse(std::fmt::format(args).into_text())
-}
-
-#[cold]
-#[inline(never)]
-pub(crate) fn io_err(msg: &str) -> Error {
-    Error::Io(msg.into_text())
-}
-
-#[cold]
-#[inline(never)]
-pub(crate) fn io_err_fmt(args: std::fmt::Arguments<'_>) -> Error {
-    Error::Io(std::fmt::format(args).into_text())
-}
-
-#[cold]
-#[inline(never)]
-pub(crate) fn pdf_err_fmt(args: std::fmt::Arguments<'_>) -> Error {
-    Error::Pdf(std::fmt::format(args).into_text())
-}
-
-#[cold]
-#[inline(never)]
-pub(crate) fn unknown_writer_err(name: &str) -> Error {
-    Error::UnknownWriter(name.into_text())
-}
-
-#[cold]
-#[inline(never)]
-pub(crate) fn unknown_reader_err(name: &str) -> Error {
-    Error::UnknownReader(name.into_text())
-}
-
-#[cold]
-#[inline(never)]
-pub(crate) fn data_file_err(name: &str) -> Error {
-    Error::CouldNotFindDataFile(name.into_text())
-}
 
 /// Fast path for `weavon --version` / `weavon -v` (and `pandoc --version` /
 /// `pandoc -v`) invoked directly from `main` before panic-hook setup or
@@ -215,7 +162,7 @@ pub fn main_with_args(mut args: Vec<String>) -> i32 {
                 } else {
                     memory::child_isolation().and_then(|isolation| {
                         weavon_server::run_cgi_with_isolation(&isolation)
-                            .map_err(|error| Error::App(error.to_string().into_text()))
+                            .map_err(|error| app_err(&error.to_string()))
                     })
                 };
                 return server_result(result);
@@ -223,7 +170,7 @@ pub fn main_with_args(mut args: Vec<String>) -> i32 {
             Some(ServerDispatch::Http(mode, arguments)) => {
                 return run_server(&program, mode, arguments);
             }
-            Some(ServerDispatch::Invalid(error)) => return exit_code(Err(error), None),
+            Some(ServerDispatch::Invalid(error)) => return exit_code(Err(error.into()), None),
             None => {}
         }
     }
@@ -315,12 +262,12 @@ fn server_program(program: &str) -> &str {
 fn write_native_server_help(program: &str) -> Result<()> {
     let text = cold_text::get(cold_text::LIB_NATIVE_SERVER_HELP);
     if program == "weavon-server" {
-        write_stdout(
+        Ok(write_stdout(
             text.replacen("weavon server", "weavon-server", 1)
                 .as_bytes(),
-        )
+        )?)
     } else {
-        write_stdout(text.as_bytes())
+        Ok(write_stdout(text.as_bytes())?)
     }
 }
 
@@ -339,10 +286,10 @@ fn run_server(program: &str, mode: CompatMode, mut arguments: Vec<String>) -> i3
     };
     let result = match parsed {
         Ok(ServerCliAction::Run(config)) => memory::child_isolation().and_then(|isolation| {
-            weavon_server::run_server(&weavon_server::ServerConfig {
+            Ok(weavon_server::run_server(&weavon_server::ServerConfig {
                 isolation,
                 ..config.with_compat(mode)
-            })
+            })?)
         }),
         Ok(ServerCliAction::Help(_)) if json => help::json(Some("server")).map(drop),
         Ok(ServerCliAction::Help(_)) if mode.is_native() => write_native_server_help(program),
@@ -352,7 +299,7 @@ fn run_server(program: &str, mode: CompatMode, mut arguments: Vec<String>) -> i3
             server_program(program),
             &default_user_data_dir(),
         )),
-        Err(error) if json => Err(Error::Option(error.to_string().into())),
+        Err(error) if json => Err(opt_err(&error.to_string())),
         Err(error) => {
             let _ = stderr::text(&error.to_string());
             return error.exit_code();
@@ -394,7 +341,7 @@ fn run(args: &[String]) -> i32 {
             Err(error) if program != "pandoc" && JsonMode::requested(rest) => {
                 return report::exit(&error);
             }
-            Err(error) => return exit_code(Err(error), None),
+            Err(error) => return exit_code(Err(error.into()), None),
         };
     if mode.is_native()
         && let Some(code) = JsonMode::dispatch(program, compat_explicit, &mut rest)
@@ -418,7 +365,7 @@ fn exit_code(result: Result<i32>, native_args: Option<&[String]>) -> i32 {
         return error.exit_code();
     }
     // A failure to write the message must not change the exit code.
-    let hint = match &error {
+    let hint = match &*error {
         Error::UnknownWriter(format) if format == FormatId::Pdf => {
             "To create a pdf using pandoc, use -t latex|beamer|context|ms|html5|typst\n\
              and specify an output file with .pdf extension (-o filename.pdf)."
@@ -541,7 +488,7 @@ impl Environment for NativeEnvironment {
         let _ = stderr::text(text);
     }
 
-    fn apply_defaults(&mut self, settings: &mut Settings, name: &str) -> Result<()> {
+    fn apply_defaults(&mut self, settings: &mut Settings, name: &str) -> weavon::Result<()> {
         let mut stack = std::mem::take(&mut self.defaults_stack);
         let result = defaults::apply(settings, name, self, &mut stack);
         self.defaults_stack = stack;
@@ -605,7 +552,7 @@ impl defaults::Loader for NativeEnvironment {
 pub fn settings_from_args(
     args: &[String],
     env: &mut dyn Environment,
-) -> Result<(Settings, Vec<String>, Option<cli::InfoCommand>)> {
+) -> weavon::Result<(Settings, Vec<String>, Option<cli::InfoCommand>)> {
     let parsed = opts::parse(args);
     check_parsed(&parsed, CompatMode::Pandoc3_14)?;
     let (settings, command) = apply_actions(&parsed, Settings::default(), env)?;
@@ -634,9 +581,7 @@ fn check_parsed(parsed: &opts::Parsed, mode: CompatMode) -> Result<()> {
     } else {
         "Try pandoc --help for more information."
     };
-    Err(Error::Option(
-        weavon_data::concat2(&message, help_hint).into_text(),
-    ))
+    Err(Error::Option(weavon_data::concat2(&message, help_hint).into_text()).into())
 }
 
 /// Applies the options to the settings, up to an information command.
@@ -674,7 +619,8 @@ fn check_mistyped_subcommand(positional: &[String]) -> Result<()> {
                 "'?",
             )
             .into_text(),
-        ));
+        )
+        .into());
     }
     Ok(())
 }
@@ -771,12 +717,12 @@ fn run_info(command: &cli::InfoCommand, program: &str, settings: &Settings) -> R
     } else {
         bytes
     };
-    write_stdout(&bytes)
+    Ok(write_stdout(&bytes)?)
 }
 
 fn write_stdout_text(text: &str) -> Result<()> {
     let bytes = info::apply_native_eol(text.as_bytes().to_vec(), cfg!(windows));
-    write_stdout(&bytes)
+    Ok(write_stdout(&bytes)?)
 }
 
 /// Runs a conversion in native mode: the native options, `weavon.yaml`,
@@ -805,7 +751,9 @@ fn run_native_with_origin(
                 check_mistyped_subcommand(&positional)?;
             }
             if settings.native.output_dir.is_some() {
-                return subcommands::batch::run_conversion_batch(*settings, positional);
+                return Ok(subcommands::batch::run_conversion_batch(
+                    *settings, positional,
+                )?);
             }
             convert::run_native(settings, positional)
         }
@@ -978,10 +926,12 @@ fn lua_interpreter(program: &str, arguments: &[String]) -> Result<()> {
 
 /// Writes bytes to standard output. A closed downstream pipe (`BrokenPipe`)
 /// exits cleanly like standard Unix CLI tools.
-pub fn write_stdout(bytes: &[u8]) -> Result<()> {
+pub fn write_stdout(bytes: &[u8]) -> weavon::Result<()> {
     memory::end_watch_before_output();
     let mut stdout = std::io::stdout().lock();
-    stdout_result(stdout.write_all(bytes).and_then(|()| stdout.flush()))
+    Ok(stdout_result(
+        stdout.write_all(bytes).and_then(|()| stdout.flush()),
+    )?)
 }
 
 /// A closed pipe is not an error. `EBADF` is not an error either, because `Stdout`
@@ -992,9 +942,9 @@ fn stdout_result(written: std::io::Result<()>) -> Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
         #[cfg(unix)]
         Err(error) if error.raw_os_error() == Some(nix::errno::Errno::EBADF as i32) => Ok(()),
-        Err(error) => Err(Error::Io(
-            weavon::ast::join_text!("<stdout>: ", error).into_text(),
-        )),
+        Err(error) => {
+            Err(Error::Io(weavon::ast::join_text!("<stdout>: ", error).into_text()).into())
+        }
     }
 }
 
@@ -1006,7 +956,7 @@ mod tests {
 
     impl Environment for NoEnvironment {
         fn warn(&mut self, _: &str) {}
-        fn apply_defaults(&mut self, _: &mut Settings, name: &str) -> Result<()> {
+        fn apply_defaults(&mut self, _: &mut Settings, name: &str) -> weavon::Result<()> {
             Err(Error::Io(name.into()))
         }
     }

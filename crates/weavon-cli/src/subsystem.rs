@@ -3,7 +3,7 @@
 //! Each feature that needs a missing subsystem returns the error of
 //! [`missing`]. A later workstream connects the subsystem here.
 
-use weavon::{Error, Result};
+use weavon::Error;
 
 use crate::data_files;
 
@@ -28,14 +28,14 @@ pub fn missing(subsystem: Subsystem) -> Error {
         Subsystem::Citeproc => "citation processing".to_owned(),
         Subsystem::ExtractMedia => "--extract-media".to_owned(),
     };
-    crate::app_err_fmt(format_args!("Weavon does not support {feature} yet."))
+    crate::app_err_fmt(format_args!("Weavon does not support {feature} yet.")).into()
 }
 
 /// Returns a default data file of Pandoc.
 ///
 /// A file that Pandoc has and Weavon does not embed gives a "does not support" error. A name that
 /// Pandoc does not know gives the error of Pandoc.
-pub fn default_data_file(name: &str) -> Result<Vec<u8>> {
+pub fn default_data_file(name: &str) -> weavon::Result<Vec<u8>> {
     let normal = crate::defaults::normalize(name);
     if normal == weavon_citeproc::DEFAULT_STYLE_FILE {
         return Ok(weavon_data::csl::default_style().as_bytes().to_vec());
@@ -46,7 +46,7 @@ pub fn default_data_file(name: &str) -> Result<Vec<u8>> {
     if data_files::contains(&normal) {
         Err(missing(Subsystem::DataFiles(name.to_owned())))
     } else {
-        Err(crate::data_file_err(name))
+        Err(crate::data_file_err(name).into())
     }
 }
 

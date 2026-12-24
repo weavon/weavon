@@ -1,3 +1,4 @@
+use crate::Result;
 use weavon::shared::IntoText;
 mod sandbox_host;
 
@@ -7,7 +8,7 @@ use std::path::{Component, Path, is_separator};
 use weavon::ast::{Inline, MetaValue, Pandoc};
 use weavon::error::io_error;
 use weavon::options::Abbreviations;
-use weavon::{Context, Error, LogMessage, Result};
+use weavon::{Context, Error, LogMessage};
 
 use super::input::{decode_owned, utf8_decoding_error};
 use super::metadata::{data_abbreviations, data_metadata_file, stays_in_metadata_directory};
@@ -45,8 +46,9 @@ pub(super) fn load_highlight_theme(
 pub fn check_highlight_style(
     style: &str,
     read: impl FnOnce(&str) -> std::io::Result<Vec<u8>>,
-) -> Result<()> {
-    load_highlight_theme(style, read).map(|_| ())
+) -> weavon::Result<()> {
+    load_highlight_theme(style, read)?;
+    Ok(())
 }
 
 /// Reads and parses a theme file with the theme reader of the writers, so
@@ -576,7 +578,8 @@ fn read_syntax_definition_files(
                 " syntax definitions",
             )
             .into_text(),
-        ));
+        )
+        .into());
     }
     let mode = context.compat_mode();
     let mut files = Vec::with_capacity(paths.len());
@@ -619,9 +622,9 @@ fn read_syntax_definition_files(
         if let Err(error) = std::str::from_utf8(&bytes) {
             let message = weavon_highlight::utf8_message(&bytes, &error);
             return Err(if mode.is_compat() {
-                Error::uncaught(&message, weavon::Uncaught::TextDecode)
+                Error::uncaught(&message, weavon::Uncaught::TextDecode).into()
             } else {
-                Error::Io(message.into_text())
+                Error::Io(message.into_text()).into()
             });
         }
         files.push(weavon::LoadedFile {
@@ -642,14 +645,12 @@ fn read_syntax_definition_files(
 pub fn print_highlight_style(
     style: &str,
     read: impl FnOnce(&str) -> std::io::Result<Vec<u8>>,
-) -> Result<Vec<u8>> {
+) -> weavon::Result<Vec<u8>> {
     if let Some(builtin) = weavon_highlight::Style::builtin(style) {
         return Ok(builtin.to_json().into_bytes());
     }
     if !style.ends_with(".theme") {
-        return Err(crate::opt_err_fmt(format_args!(
-            "Unknown highlight-style {style}"
-        )));
+        return Err(crate::opt_err_fmt(format_args!("Unknown highlight-style {style}")).into());
     }
     let (_, theme) = read_theme(style, read)?;
     Ok(theme.to_json().into_bytes())

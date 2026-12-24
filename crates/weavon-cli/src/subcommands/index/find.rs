@@ -1,6 +1,6 @@
+use crate::Result;
 use std::path::Path;
 
-use weavon::Result;
 use weavon::ast::json::JsonWriter;
 use weavon::locator::{Locator, Part};
 use weavon_index::{

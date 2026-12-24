@@ -4,6 +4,7 @@
 //! citation that the bibliography does not have. With `--source`, the quotes
 //! of the document must have the text of their source.
 
+use crate::Result;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -13,7 +14,7 @@ use weavon::crossref::CrossrefKind;
 use weavon::locator::Part;
 use weavon::parts::{block_text, pdf_blocks};
 use weavon::shared::stringify_meta;
-use weavon::{Context, Diagnostic, Host as _, Result, Severity};
+use weavon::{Context, Diagnostic, Host as _, Severity};
 use weavon_align::citations::{
     Quote, QuoteCheck, QuoteOptions, Source, Verdict, quotes_of, to_json, verify,
 };

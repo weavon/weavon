@@ -2,7 +2,7 @@
 
 use super::rows::{PlannedRow, RowPlan, RowResult, handle_missing_placeholders};
 use super::*;
-use crate::CliResult;
+use crate::Result;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 
@@ -34,7 +34,7 @@ const SANDBOX_BLOCKED_ROW_KEYS: &str = "bibliography cjkmainfont csl css header-
 pub(super) fn compile_layout_template(
     path: &str,
     load_ctx: &mut Context,
-) -> CliResult<weavon_templates::Template> {
+) -> Result<weavon_templates::Template> {
     let bytes = read_local_file(
         path,
         usize::try_from(load_ctx.limits.max_input_size).unwrap_or(usize::MAX),
@@ -54,7 +54,6 @@ pub(super) fn compile_layout_template(
             weavon_templates::CompileError::Partial(inner) => inner,
             other => crate::parse_err_fmt(format_args!("weavon merge: template '{path}': {other}")),
         })
-        .map_err(Into::into)
 }
 
 /// Renders and writes the rows on `--jobs` worker threads. Without
@@ -150,7 +149,7 @@ fn render_and_write_row(
     row: &MergeRow,
     total: usize,
     shared: &RenderShared<'_>,
-) -> CliResult<usize> {
+) -> Result<usize> {
     let (rendered_source, missing) = shared.compiled_doc.render_tracking(
         RowContext {
             row,
@@ -241,9 +240,8 @@ fn render_and_write_row(
     if let Some(parent) = target_path.parent()
         && !parent.as_os_str().is_empty()
     {
-        std::fs::create_dir_all(parent).map_err(|err| {
-            weavon::error::io_error(&parent.to_string_lossy(), "createDirectory", &err)
-        })?;
+        std::fs::create_dir_all(parent)
+            .map_err(|err| crate::io_error(&parent.to_string_lossy(), "createDirectory", &err))?;
     }
     let target_path =
         verify_output_confinement(shared.approved_output_root, &plan.relative, plan.index)?;
@@ -252,8 +250,7 @@ fn render_and_write_row(
             "weavon merge: row {}: output path '{}' changed during execution.",
             plan.index + 1,
             plan.relative
-        ))
-        .into());
+        )));
     }
     write_bytes_atomic(&target_path, &bytes)?;
     Ok(bytes.len())
@@ -338,7 +335,7 @@ fn write_target_document(
     row_vars: weavon_templates::Context,
     shared: &RenderShared<'_>,
     ctx: &mut Context,
-) -> CliResult<Vec<u8>> {
+) -> Result<Vec<u8>> {
     let mut row_vars = row_vars;
     // The default templates write `<meta name="generator" content="pandoc
     // $pandoc-version$">`, as a conversion of the command line does.
@@ -401,7 +398,7 @@ fn write_pdf_document(
     mut row_vars: weavon_templates::Context,
     shared: &RenderShared<'_>,
     ctx: &mut Context,
-) -> CliResult<Vec<u8>> {
+) -> Result<Vec<u8>> {
     if let Some(preset) = shared.pdf_preset {
         row_vars.insert("pdf-preset", Val::text(preset));
     }
@@ -478,7 +475,7 @@ fn load_cached_default_template(
     format: &str,
     cache: &Arc<BatchCache>,
     max_depth: usize,
-) -> CliResult<weavon_templates::Template> {
+) -> Result<weavon_templates::Template> {
     let data_key = crate::info::template_name(format);
     let mut source = crate::template::bundled_template(&data_key, format, true)
         .ok_or_else(|| crate::data_file_err(&data_key))?;
@@ -499,12 +496,12 @@ fn load_cached_default_template(
     } else {
         data_key
     };
-    let mut load_partial = |name: &str| -> Result<String> {
+    let mut load_partial = |name: &str| -> weavon::Result<String> {
         let partial_key =
             weavon_data::concat2("templates/", name.rsplit('/').next().unwrap_or(name));
         weavon_data::data_file(&partial_key)
             .map(|b| String::from_utf8_lossy(b).into_owned())
-            .ok_or_else(|| crate::data_file_err(&partial_key))
+            .ok_or_else(|| crate::data_file_err(&partial_key).into())
     };
     let compiled =
         cache.get_or_compile_template_source(&cache_key, &source, max_depth, &mut load_partial)?;

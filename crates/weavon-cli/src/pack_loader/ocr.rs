@@ -111,7 +111,7 @@ pub(crate) fn installed_command() -> (Option<Vec<Text>>, Vec<Error>) {
         });
         match folder {
             Ok(folder) => return (Some(command(&folder)), refused),
-            Err(error) => refused.push(installed.refused(name, &error)),
+            Err(error) => refused.push(installed.refused(name, &error).into()),
         }
     }
     (None, refused)

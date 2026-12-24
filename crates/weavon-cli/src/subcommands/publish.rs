@@ -1,3 +1,5 @@
+use crate::BoxError;
+use crate::Result;
 use std::borrow::Cow;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
@@ -5,7 +7,6 @@ use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use weavon::ast::join_text;
-use weavon::{Error, Result};
 
 use super::document::temp_path;
 use crate::native::hints::{native_io_error, native_write_error};
@@ -16,7 +17,7 @@ pub(super) enum Destination<'a> {
 }
 
 pub(super) struct Wording {
-    pub(super) error: fn(String) -> Error,
+    pub(super) error: fn(String) -> BoxError,
     pub(super) not_saved: &'static str,
     pub(super) undo_not_saved: &'static str,
     pub(super) input_changed: &'static str,
@@ -25,8 +26,8 @@ pub(super) struct Wording {
 }
 
 pub(super) fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
-    weavon::read_regular_nofollow_file(path, Some(limit))
-        .map_err(|error| native_io_error(&path.to_string_lossy(), &error))
+    Ok(weavon::read_regular_nofollow_file(path, Some(limit))
+        .map_err(|error| native_io_error(&path.to_string_lossy(), &error))?)
 }
 
 fn at<T>(path: &Path, result: io::Result<T>) -> Result<T> {
@@ -99,7 +100,7 @@ impl Wording {
         Ok(undo)
     }
 
-    fn fail(&self, text: &str) -> Error {
+    fn fail(&self, text: &str) -> BoxError {
         (self.error)(text.to_owned())
     }
 

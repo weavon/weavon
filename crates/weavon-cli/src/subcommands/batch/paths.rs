@@ -1,7 +1,7 @@
 //! Path checks and the atomic file write of the batch.
 
 use super::*;
-use crate::CliResult;
+use crate::Result;
 use weavon::config::{is_inline_css, names_css_file};
 use weavon::shared::IntoText as _;
 
@@ -120,7 +120,7 @@ pub(in crate::subcommands) fn ensure_within_root(
         )));
     }
     let resolved = resolve_real_path(candidate)
-        .map_err(|error| weavon::error::io_error(display, "canonicalize", &error))?;
+        .map_err(|error| crate::io_error(display, "canonicalize", &error))?;
     if !resolved.starts_with(canonical_root) {
         return Err(crate::opt_err_fmt(format_args!(
             "weavon build: {label} '{display}' resolves outside allowed root '{}'",
@@ -144,7 +144,7 @@ pub(super) fn validate_book_input_paths(
     config: &ResolvedConfig,
     chapters: &[String],
     targets: &[TargetConfig],
-) -> CliResult<Vec<PathBuf>> {
+) -> Result<Vec<PathBuf>> {
     let mut canonical_inputs = Vec::new();
     if let Some(cfg_path) = &config.config_path
         && let Ok(real) = resolve_real_path(Path::new(cfg_path))
@@ -304,9 +304,8 @@ pub(in crate::subcommands) fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> R
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent).map_err(|error| {
-        weavon::error::io_error(&parent.to_string_lossy(), "createDirectory", &error)
-    })?;
+    std::fs::create_dir_all(parent)
+        .map_err(|error| crate::io_error(&parent.to_string_lossy(), "createDirectory", &error))?;
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -317,15 +316,11 @@ pub(in crate::subcommands) fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> R
         .write(true)
         .create_new(true)
         .open(&tmp)
-        .map_err(|error| weavon::error::io_error(&tmp.to_string_lossy(), "withFile", &error))?;
+        .map_err(|error| crate::io_error(&tmp.to_string_lossy(), "withFile", &error))?;
     if let Err(error) = file.write_all(bytes).and_then(|()| file.flush()) {
         drop(file);
         let _ = std::fs::remove_file(&tmp);
-        return Err(weavon::error::io_error(
-            &path.to_string_lossy(),
-            "withFile",
-            &error,
-        ));
+        return Err(crate::io_error(&path.to_string_lossy(), "withFile", &error));
     }
     drop(file);
     if let Err(error) = std::fs::rename(&tmp, path) {
@@ -339,7 +334,7 @@ pub(in crate::subcommands) fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> R
             }
         }
         let _ = std::fs::remove_file(&tmp);
-        return Err(weavon::error::io_error(
+        return Err(crate::io_error(
             &path.to_string_lossy(),
             "renameFile",
             &error,

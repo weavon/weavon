@@ -1,9 +1,9 @@
 //! The font packs of `weavon setup --fonts`.
 
+use crate::Result;
 use std::io::Read;
 
 use super::*;
-use crate::CliResult;
 use weavon::shared::IntoText;
 pub(super) use weavon::shared::sha256_hex;
 
@@ -25,7 +25,7 @@ fn font_pack_choices() -> String {
 /// Returns the packs that `spec` names: pack names, group names such as
 /// `cjk`, `office`, or `all`, separated by commas. Each pack comes once, in
 /// the order of [`FONT_PACKS`], then the files of [`OFFICE_FONTS`].
-pub(super) fn select_font_packs(spec: &str) -> CliResult<Vec<&'static FontPackSpec>> {
+pub(super) fn select_font_packs(spec: &str) -> Result<Vec<&'static FontPackSpec>> {
     let mut wanted: Vec<&str> = Vec::new();
     let mut office = false;
     for raw in spec.split(',') {
@@ -46,8 +46,7 @@ pub(super) fn select_font_packs(spec: &str) -> CliResult<Vec<&'static FontPackSp
             return Err(usage_error(&format!(
                 "unknown font pack '{id}' (choose {})",
                 font_pack_choices()
-            ))
-            .into());
+            )));
         }
     }
     let mut selected: Vec<&'static FontPackSpec> = FONT_PACKS
@@ -62,8 +61,7 @@ pub(super) fn select_font_packs(spec: &str) -> CliResult<Vec<&'static FontPackSp
             "expected a font pack name (",
             font_pack_choices(),
             ")"
-        ))
-        .into());
+        )));
     }
     Ok(selected)
 }
@@ -82,7 +80,7 @@ pub(super) fn install_font_packs(
     fonts_dir: &Path,
     force: bool,
     source: FontSource<'_>,
-) -> CliResult<String> {
+) -> Result<String> {
     if is_list(spec) {
         return Ok(list_font_packs(fonts_dir));
     }
@@ -152,9 +150,9 @@ pub(super) fn install_packs(
     fonts_dir: &Path,
     force: bool,
     mut source: FontSource<'_>,
-) -> CliResult<String> {
+) -> Result<String> {
     std::fs::create_dir_all(fonts_dir).map_err(|error| {
-        weavon::error::io_error(&fonts_dir.to_string_lossy(), "createDirectory", &error)
+        crate::io_error(&fonts_dir.to_string_lossy(), "createDirectory", &error)
     })?;
     let mut out = String::new();
     let mut archives: Vec<(&str, Vec<u8>)> = Vec::new();
@@ -176,15 +174,13 @@ pub(super) fn install_packs(
             return Err(crate::app_err_fmt(format_args!(
                 "weavon setup --fonts {}: SHA-256 mismatch (expected {}, got {})",
                 pack.id, pack.sha256, actual
-            ))
-            .into());
+            )));
         }
-        let tmp = write_private_temp(fonts_dir, pack.filename, &body).map_err(|error| {
-            weavon::error::io_error(&fonts_dir.to_string_lossy(), "writeFile", &error)
-        })?;
+        let tmp = write_private_temp(fonts_dir, pack.filename, &body)
+            .map_err(|error| crate::io_error(&fonts_dir.to_string_lossy(), "writeFile", &error))?;
         std::fs::rename(&tmp, &dest).map_err(|error| {
             let _ = std::fs::remove_file(&tmp);
-            weavon::error::io_error(&dest.to_string_lossy(), "renameFile", &error)
+            crate::io_error(&dest.to_string_lossy(), "renameFile", &error)
         })?;
         let _ = writeln!(
             out,
@@ -205,7 +201,7 @@ fn archive_member<'a>(
     member: &str,
     host: &mut dyn Host,
     archives: &mut Vec<(&'a str, Vec<u8>)>,
-) -> CliResult<Vec<u8>> {
+) -> Result<Vec<u8>> {
     let index = match archives.iter().position(|(url, _)| *url == pack.url) {
         Some(index) => index,
         None => {
@@ -213,14 +209,14 @@ fn archive_member<'a>(
             archives.len() - 1
         }
     };
-    font_archive::extract(&archives[index].1, pack.url, member, MAX_FONT_PACK_BYTES)
-        .map_err(|reason| {
+    font_archive::extract(&archives[index].1, pack.url, member, MAX_FONT_PACK_BYTES).map_err(
+        |reason| {
             crate::app_err_fmt(format_args!(
                 "weavon setup --fonts {}: {member} in {}: {reason}",
                 pack.id, pack.url
             ))
-        })
-        .map_err(Into::into)
+        },
+    )
 }
 
 /// Returns `true` for the download host of a release file on GitHub. A
@@ -262,7 +258,8 @@ pub(super) fn download(
             "the response exceeds ",
             max_bytes,
             " bytes"
-        )));
+        ))
+        .into());
     }
     Ok(bytes)
 }
@@ -289,14 +286,16 @@ pub(super) fn open_download(
             "WEAVON_OFFLINE is set, so weavon setup cannot download ",
             what,
             ". Unset WEAVON_OFFLINE, or give --from DIR with a folder of the downloaded files"
-        )));
+        ))
+        .into());
     }
     if !host.supports_single_hop_fetch() {
         return Err(http_error(weavon::ast::join_text!(
             "cannot download ",
             what,
             " without following redirects"
-        )));
+        ))
+        .into());
     }
     let fetch = |host: &mut dyn Host, url: &str| {
         let request = FetchRequest {
@@ -322,7 +321,8 @@ pub(super) fn open_download(
             "Refused HTTP {} redirect for {what} to {}",
             response.status,
             response.location.as_deref().unwrap_or("an unknown URL")
-        )));
+        ))
+        .into());
     }
     if !response.is_success() {
         return Err(http_error(weavon::ast::join_text!(
@@ -330,7 +330,8 @@ pub(super) fn open_download(
             response.status,
             " while downloading ",
             what
-        )));
+        ))
+        .into());
     }
     Ok(body)
 }
@@ -342,7 +343,7 @@ fn download_pack(pack: &FontPackSpec, host: &mut dyn Host) -> Result<Vec<u8>> {
 
 /// Reads the file of `pack` from `folder` (`--from DIR`), at most
 /// [`MAX_FONT_PACK_BYTES`] bytes.
-fn read_local_pack(pack: &FontPackSpec, folder: &Path) -> CliResult<Vec<u8>> {
+fn read_local_pack(pack: &FontPackSpec, folder: &Path) -> Result<Vec<u8>> {
     let path = folder.join(pack.filename);
     weavon::read_regular_nofollow_file(&path, Some(MAX_FONT_PACK_BYTES as usize))
         .map_err(|error| {

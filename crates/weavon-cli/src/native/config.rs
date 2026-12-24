@@ -10,6 +10,7 @@
 //! ([`weavon::config::DataConfig`]). `--config PATH` trusts a named file
 //! for one run.
 
+use crate::Result;
 use std::sync::Arc;
 use weavon::ast::slicing::SliceExt as _;
 
@@ -17,7 +18,7 @@ use weavon::config::{
     ConfigOrigin, ExtendedConfig, PdfFallback, ProjectFile, ResolvedConfig, discover_config,
     format_extended_config,
 };
-use weavon::{DiagnosticFormat, FormatId, Host, Result, WrapOption};
+use weavon::{DiagnosticFormat, FormatId, Host, WrapOption};
 
 use crate::cli::metadata_value;
 use crate::opts::{Opt, Parsed};
@@ -229,7 +230,7 @@ pub fn load(
     inputs: &[String],
     data_dir: Option<&str>,
     host: &mut dyn Host,
-) -> Result<Option<Loaded>> {
+) -> weavon::Result<Option<Loaded>> {
     if native.no_config || sandbox {
         return Ok(None);
     }
@@ -263,7 +264,7 @@ pub fn load(
         if let Some(profile) = &native.profile {
             return Err(crate::opt_err_fmt(format_args!(
                 "--profile {profile} needs a weavon.yaml file, and none was found from '{start}' up to the folder with .git."
-            )));
+            )).into());
         }
         return Ok(None);
     };

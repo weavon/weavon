@@ -1,10 +1,11 @@
 //! `weavon check --signatures`.
 
+use crate::Result;
 use std::fmt::Write as _;
 
 use weavon::ast::json::JsonWriter;
 use weavon::shared::{civil_date, sha256_hex};
-use weavon::{Diagnostic, Result, Severity};
+use weavon::{Diagnostic, Severity};
 use weavon_trust::{
     AttackClass, BrokenReason, ChangeKind, CheckLimits, CheckOptions, Curve, Finding,
     HashAlgorithm, Integrity, PublicKey, SignatureAlgorithm, SignatureKind, SignatureReport, Trust,

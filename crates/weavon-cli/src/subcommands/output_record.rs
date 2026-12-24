@@ -15,7 +15,8 @@
 //! line (the build stopped between the write and the line) is refused with
 //! its own reason until the user removes or replaces it.
 
-use crate::CliResult;
+use crate::BoxError;
+use crate::Result;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -137,16 +138,14 @@ impl OutputRecord {
     }
 
     /// Returns the state of `path`, which must be in the output folder.
-    pub(super) fn state_of(&self, path: &Path) -> CliResult<Existing> {
+    pub(super) fn state_of(&self, path: &Path) -> Result<Existing> {
         let meta = match std::fs::symlink_metadata(path) {
             Ok(meta) => meta,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Existing::Missing);
             }
             Err(error) => {
-                return Err(
-                    weavon::error::io_error(&path.to_string_lossy(), "metadata", &error).into(),
-                );
+                return Err(crate::io_error(&path.to_string_lossy(), "metadata", &error));
             }
         };
         if meta.file_type().is_symlink() {
@@ -179,7 +178,7 @@ impl OutputRecord {
         planned: &[PathBuf],
         protected_inputs: &[PathBuf],
         force: bool,
-    ) -> CliResult<()> {
+    ) -> Result<()> {
         let holds_source = protected_inputs.iter().any(|input| {
             resolve_real_path(input)
                 .unwrap_or_else(|_| input.clone())
@@ -195,8 +194,7 @@ impl OutputRecord {
                     return Err(crate::opt_err_fmt(format_args!(
                         "weavon build: cannot overwrite directory '{}'",
                         path.display()
-                    ))
-                    .into());
+                    )));
                 }
                 Existing::Untracked | Existing::Changed | Existing::Interrupted if force => {}
                 Existing::Untracked if can_adopt_legacy => adopted = true,
@@ -204,7 +202,7 @@ impl OutputRecord {
             }
         }
         if !refused.is_empty() {
-            return Err(self.refusal(&refused).into());
+            return Err(self.refusal(&refused));
         }
         if self.damaged_lines > 0 {
             note(&weavon::ast::join_text!(
@@ -224,7 +222,7 @@ impl OutputRecord {
         Ok(())
     }
 
-    fn refusal(&self, refused: &[(&Path, Existing)]) -> weavon::Error {
+    fn refusal(&self, refused: &[(&Path, Existing)]) -> BoxError {
         let mut text = String::from("weavon build: refusing to overwrite ");
         if let [(path, state)] = refused {
             let _ = write!(text, "'{}': {}.", path.display(), reason(*state));
@@ -270,7 +268,7 @@ impl OutputRecord {
     /// that `rule` selects. A file that changed after Weavon wrote it stays,
     /// and the record stops listing it. A folder that the removal empties is
     /// removed.
-    pub(super) fn prune(&mut self, planned: &[PathBuf], rule: Prune) -> CliResult<()> {
+    pub(super) fn prune(&mut self, planned: &[PathBuf], rule: Prune) -> Result<()> {
         let planned: HashSet<String> = planned
             .iter()
             .filter_map(|path| self.relative(path))
@@ -300,7 +298,7 @@ impl OutputRecord {
             if inside && is_file {
                 if hash_output(&path).as_deref() == Some(entry.hash.as_str()) {
                     std::fs::remove_file(&path).map_err(|error| {
-                        weavon::error::io_error(&path.to_string_lossy(), "removeFile", &error)
+                        crate::io_error(&path.to_string_lossy(), "removeFile", &error)
                     })?;
                     self.remove_empty_parents(&path);
                     removed.push(entry.path.clone());
@@ -338,7 +336,7 @@ impl OutputRecord {
 
     /// Lists the planned outputs in the pending file before the first write,
     /// and opens the file for the hash lines of the writes.
-    pub(super) fn begin(&self, planned: &[PathBuf]) -> CliResult<Journal> {
+    pub(super) fn begin(&self, planned: &[PathBuf]) -> Result<Journal> {
         let mut body = String::new();
         for path in planned {
             if let Some(rel) = self.relative(path) {
@@ -351,9 +349,7 @@ impl OutputRecord {
         let file = std::fs::OpenOptions::new()
             .append(true)
             .open(&pending)
-            .map_err(|error| {
-                weavon::error::io_error(&pending.to_string_lossy(), "withFile", &error)
-            })?;
+            .map_err(|error| crate::io_error(&pending.to_string_lossy(), "withFile", &error))?;
         Ok(Journal {
             root: self.root.clone(),
             writes: Mutex::new((file, Vec::new())),
@@ -389,10 +385,10 @@ impl OutputRecord {
         let _ = write_bytes_atomic(&pending, body.as_bytes());
     }
 
-    fn save(&self) -> CliResult<()> {
+    fn save(&self) -> Result<()> {
         let record = self.root.join(RECORD_FILE);
         if std::fs::symlink_metadata(&record).is_ok_and(|meta| meta.file_type().is_symlink()) {
-            return Err(crate::opt_err("the record is a symbolic link").into());
+            return Err(crate::opt_err("the record is a symbolic link"));
         }
         let mut entries: Vec<&Entry> = self.entries.values().collect();
         entries.sort_cold_by(|a, b| a.path.cmp(&b.path));
@@ -406,7 +402,7 @@ impl OutputRecord {
                 entry.source.as_deref().map(escape).unwrap_or_default()
             );
         }
-        write_bytes_atomic(&record, body.as_bytes()).map_err(Into::into)
+        write_bytes_atomic(&record, body.as_bytes())
     }
 
     fn source_is_gone(&self, entry: &Entry) -> bool {
@@ -477,12 +473,13 @@ impl Journal {
             hash,
             source,
         });
-        file.write_all(line.as_bytes())
+        Ok(file
+            .write_all(line.as_bytes())
             .and_then(|()| sync(file))
             .map_err(|error| {
                 let pending = self.root.join(PENDING_FILE);
-                weavon::error::io_error(&pending.to_string_lossy(), "withFile", &error)
-            })
+                crate::io_error(&pending.to_string_lossy(), "withFile", &error)
+            })?)
     }
 
     pub(super) fn finish(self, record: &mut OutputRecord) {

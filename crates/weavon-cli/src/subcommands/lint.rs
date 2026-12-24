@@ -1,5 +1,6 @@
 //! `weavon lint`: document checks (ADR 34 item 9).
 
+use crate::Result;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use weavon::ast::SortCold as _;
@@ -12,8 +13,8 @@ use weavon::lint::{
     parse_error_line_col,
 };
 use weavon::{
-    ByteSpan, CompatMode, Context, Diagnostic, DiagnosticFormat, FileId, Host as _, Result,
-    Severity, SourceMap,
+    ByteSpan, CompatMode, Context, Diagnostic, DiagnosticFormat, FileId, Host as _, Severity,
+    SourceMap,
 };
 
 use super::args::{Arg, Args};
@@ -227,7 +228,7 @@ pub(super) fn findings(
                     ids,
                 });
             }
-            Err(err @ weavon::Error::Parse(_)) => {
+            Err(err) if matches!(*err, weavon::Error::Parse(_)) => {
                 let text = String::from_utf8_lossy(bytes).into_owned();
                 prepared.push(PreparedInput::ParseError {
                     input: input.clone(),

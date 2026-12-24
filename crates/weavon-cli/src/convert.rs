@@ -1,6 +1,8 @@
 //! The conversion: read the inputs, call the reader, change the document,
 //! call the writer and write the output.
 
+use crate::BoxError;
+use crate::Result;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 mod ast_cache;
@@ -59,7 +61,7 @@ use weavon::ast::{Block, Inline, MetaValue, Pandoc};
 use weavon::error::io_error;
 use weavon::{
     Context, Error, Extension, FormatId, HighlightMethod, LogMessage, Output, ProgressEvent,
-    ReaderOptions, Result, Stage, Verbosity, WrapOption, WriterOptions, formats,
+    ReaderOptions, Stage, Verbosity, WrapOption, WriterOptions, formats,
 };
 
 use crate::lua::ScriptKind;
@@ -95,7 +97,7 @@ const KEPT_LAYOUT_BYTES: usize = 1 << 20;
 /// Returns the error of Pandoc for a failed write of a file. The system
 /// refuses to open a folder for a write, so GHC gives the system text
 /// `Is a directory`; for a read, GHC gives its own text `is a directory`.
-fn write_error(path: &str, operation: &str, error: &std::io::Error) -> Error {
+fn write_error(path: &str, operation: &str, error: &std::io::Error) -> BoxError {
     if error.kind() == std::io::ErrorKind::IsADirectory
         || (cfg!(windows) && Path::new(path).is_dir())
     {
@@ -111,8 +113,9 @@ fn write_error(path: &str, operation: &str, error: &std::io::Error) -> Error {
             )
             .into_text(),
         )
+        .into()
     } else {
-        io_error(path, operation, error)
+        io_error(path, operation, error).into()
     }
 }
 
@@ -327,7 +330,7 @@ fn is_binary_format(name: &str) -> bool {
 
 #[cold]
 #[inline(never)]
-fn terminal_output_error(format: &str) -> Error {
+fn terminal_output_error(format: &str) -> BoxError {
     Error::App(
         weavon_data::concat3(
             "Cannot write ",
@@ -337,12 +340,13 @@ fn terminal_output_error(format: &str) -> Error {
         )
         .into_text(),
     )
+    .into()
 }
 
 /// Runs the conversion with the settings and the input files of the command
 /// line. The conversion runs on its own thread with the stack that the
 /// nesting limit of the program needs, so the stack of the caller is safe.
-pub fn run(settings: Settings, positional: Vec<String>) -> Result<()> {
+pub fn run(settings: Settings, positional: Vec<String>) -> weavon::Result<()> {
     std::thread::Builder::new()
         .stack_size(crate::CONVERSION_STACK_BYTES)
         .spawn(move || run_with(settings, positional, RunHooks::default()))
@@ -353,10 +357,9 @@ pub fn run(settings: Settings, positional: Vec<String>) -> Result<()> {
         })?
         .join()
         .unwrap_or_else(|_| {
-            Err(Error::ShouldNeverHappen(
-                "The conversion thread stopped.".into(),
-            ))
-        })
+            Err(Error::ShouldNeverHappen("The conversion thread stopped.".into()).into())
+        })?;
+    Ok(())
 }
 
 /// Runs the one native conversion of a `weavon` process under its memory
@@ -568,7 +571,7 @@ pub(crate) fn run_with(
             .iter()
             .any(|d| d.code == weavon_pdf::SCANNED_PAGE_DIAGNOSTIC_CODE)
     {
-        return Err(weavon::Error::ocr_pack_missing());
+        return Err(weavon::Error::ocr_pack_missing().into());
     }
     if result.is_ok()
         && let Some(format) = loss_format
@@ -595,7 +598,7 @@ pub(crate) fn run_with(
                 native_steps::print_diagnostics(
                     &settings.native,
                     &context,
-                    finalized.as_ref().err(),
+                    finalized.as_ref().err().map(|error| &**error),
                 );
             } else if settings.native.mode.is_compat()
                 && context.state.verbosity >= Verbosity::Warning
@@ -644,7 +647,7 @@ pub(crate) fn run_with(
                 }
                 (_, Converted::Streamed) => Ok(()),
             }
-            .map_err(|error| error.uncaught_io(settings.native.mode))
+            .map_err(|error| Error::from(error).uncaught_io(settings.native.mode).into())
         }
         Err(error) => {
             if settings.native.mode.is_native() && !settings.native.json.enabled() {
@@ -723,7 +726,7 @@ fn dump_args(output_file: Option<&str>, positional: Vec<String>) -> Result<()> {
         text.push_str(&input);
         text.push('\n');
     }
-    crate::write_stdout(text.as_bytes())
+    Ok(crate::write_stdout(text.as_bytes())?)
 }
 
 /// Makes the loss report of a conversion: the events of the reader and the
@@ -786,7 +789,7 @@ fn check_written_file(
 
 #[cold]
 #[inline(never)]
-fn overwrite_error(flag: &str, file: &str, role: &str) -> Error {
+fn overwrite_error(flag: &str, file: &str, role: &str) -> BoxError {
     let what = if flag == "--depfile" {
         "the dependency file"
     } else {
@@ -800,7 +803,7 @@ fn overwrite_error(flag: &str, file: &str, role: &str) -> Error {
         what,
         " another file name.",
     ));
-    Error::Option(message.into_text())
+    Error::Option(message.into_text()).into()
 }
 
 /// Returns `true` when two paths name the same file.

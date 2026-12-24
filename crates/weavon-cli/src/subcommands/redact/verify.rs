@@ -53,7 +53,7 @@ pub fn verify_redacted_output(
     options: &RedactOptions,
     redacted_tokens: &[String],
     removed_metadata: &[String],
-) -> Result<VerificationReport> {
+) -> weavon::Result<VerificationReport> {
     let mut verifier = RedactionVerifier::new(options, redacted_tokens, removed_metadata)?;
     let mut leaks = Vec::new();
     let mut checks = Vec::new();

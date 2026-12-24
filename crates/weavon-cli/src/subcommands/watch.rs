@@ -12,12 +12,14 @@
 //! A run with `--sandbox` tracks the input files and `weavon.yaml` only,
 //! because the sandbox host reads the other files.
 
+use crate::BoxError;
+use crate::Result;
 use std::hash::{DefaultHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use weavon::ast::SortCold as _;
-use weavon::{Error, GuardedNativeHost, RecordingHost, Result};
+use weavon::{GuardedNativeHost, RecordingHost};
 
 use super::document::note;
 use crate::NativeRun;
@@ -106,7 +108,7 @@ fn parse(arguments: &[String]) -> Result<WatchOptions> {
     Ok(options)
 }
 
-fn option_error(message: &str) -> Error {
+fn option_error(message: &str) -> BoxError {
     crate::opt_err_fmt(format_args!(
         "weavon watch: {message}\nTry weavon watch --help for more information."
     ))
@@ -228,7 +230,7 @@ struct Pass {
     /// end of the conversion, before the output write.
     snapshot: Snapshot,
     /// The error of the pass.
-    error: Option<Error>,
+    error: Option<BoxError>,
 }
 
 /// The result of [`build`].
@@ -303,7 +305,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
 }
 
-fn report(output: &str, first: bool, started: Instant, tracked: usize, error: Option<&Error>) {
+fn report(output: &str, first: bool, started: Instant, tracked: usize, error: Option<&BoxError>) {
     match error {
         None => note(&format!(
             "{} {output} in {} ms ({tracked} tracked {})",

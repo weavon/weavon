@@ -1,8 +1,10 @@
 //! The checks of a PDF file, `--signatures`, `--pdfx` and `--facturx`.
 
+use crate::BoxError;
+use crate::Result;
 use std::fmt::Display;
 
-use weavon::{Diagnostic, Error, Result};
+use weavon::Diagnostic;
 use weavon_cos::{CosLimits, Version};
 
 use super::standards::{self, Profile};
@@ -92,7 +94,7 @@ pub(super) fn limits() -> CosLimits {
     }
 }
 
-pub(super) fn failed(error: impl Display) -> Error {
+pub(super) fn failed(error: impl Display) -> BoxError {
     crate::pdf_err_fmt(format_args!(
         "Weavon cannot check the PDF file because {error}."
     ))

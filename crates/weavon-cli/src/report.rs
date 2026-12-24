@@ -1,4 +1,5 @@
-use weavon::{DiagnosticFormat, Error, Result};
+use crate::Result;
+use weavon::{DiagnosticFormat, Error};
 
 use crate::{help, stderr};
 
@@ -50,7 +51,7 @@ impl JsonMode {
                 if DiagnosticFormat::parse(format) == Some(DiagnosticFormat::Json) {
                     mode = mode.max(Self::Errors);
                 } else if format != "text" {
-                    return Err(crate::opt_err("Use text or json with --error-format."));
+                    return Err(crate::opt_err("Use text or json with --error-format.").into());
                 }
             }
             Ok(format.is_some())

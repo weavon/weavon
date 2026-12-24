@@ -1,5 +1,7 @@
 //! Defaults files: YAML or JSON files with the settings of a run.
 
+use crate::BoxError;
+use crate::Result;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 mod keys;
@@ -8,7 +10,7 @@ mod value_type;
 use weavon::ast::MetaValue;
 use weavon::{
     CaptionPosition, CiteMethod, Error, HtmlMathMethod, ObfuscationMethod, ReferenceLocation,
-    Result, TopLevelDivision, TrackChanges, Verbosity, WrapOption,
+    TopLevelDivision, TrackChanges, Verbosity, WrapOption,
 };
 
 use crate::cli::{filter_for, math_method};
@@ -65,9 +67,15 @@ pub fn apply(
     name: &str,
     loader: &mut dyn Loader,
     stack: &mut Vec<String>,
-) -> Result<()> {
+) -> weavon::Result<()> {
     let data_dir = settings.data_dir.clone();
-    apply_file(settings, name, data_dir.as_deref(), loader, stack)
+    Ok(apply_file(
+        settings,
+        name,
+        data_dir.as_deref(),
+        loader,
+        stack,
+    )?)
 }
 
 /// Applies the defaults file `name`, searched in the `defaults` folder of
@@ -113,12 +121,12 @@ fn apply_file(
                 error_of_name.get_or_insert(error);
             }
             // Pandoc stops at a candidate that exists but cannot be read.
-            Err(error) => return Err(weavon::error::io_error(name, "withBinaryFile", &error)),
+            Err(error) => return Err(crate::io_error(name, "withBinaryFile", &error)),
         }
     }
     let Some((path, bytes)) = found else {
         let error = error_of_name.unwrap_or_else(|| std::io::ErrorKind::NotFound.into());
-        return Err(weavon::error::io_error(name, "withBinaryFile", &error));
+        return Err(crate::io_error(name, "withBinaryFile", &error));
     };
     let file = data_dirs
         .iter()
@@ -139,7 +147,8 @@ fn apply_file(
                 "'",
             )
             .into_text(),
-        ));
+        )
+        .into());
     }
     // Pandoc picks JSON vs YAML on the raw bytes before stripping any UTF-8
     // BOM, so a BOM followed by `{` parses as YAML (I-CLI-39).
@@ -242,7 +251,7 @@ fn apply_file(
                     context.loader.max_depth() as u64,
                 );
                 weavon_data::push3(&mut msg, " levels in '", &file, "'");
-                return Err(Error::Some(msg.into_text()));
+                return Err(Error::Some(msg.into_text()).into());
             }
             for nested in names {
                 apply_file(
@@ -392,7 +401,7 @@ struct Source<'a> {
 impl Source<'_> {
     /// Returns the error of Pandoc for a key. A message that starts with an
     /// index, for example `[1]: ...`, belongs to an item of the value.
-    fn error(&self, key: &str, message: &str, mark: Mark) -> Error {
+    fn error(&self, key: &str, message: &str, mark: Mark) -> BoxError {
         let (item, message) = match message.split_once("]: ") {
             Some((index, rest)) if index.starts_with('[') => {
                 (weavon_data::concat2(index, "]"), rest)
@@ -422,6 +431,7 @@ impl Source<'_> {
                 .report(Entrance::DefaultsFile { name: file })
                 .into_text(),
         )
+        .into()
     }
 }
 
@@ -629,7 +639,7 @@ mod tests {
         }
     }
 
-    fn load(files: &[(&str, &str)], name: &str) -> (Result<Settings>, Vec<String>) {
+    fn load(files: &[(&str, &str)], name: &str) -> (weavon::Result<Settings>, Vec<String>) {
         let mut loader = TestLoader {
             files: files
                 .iter()

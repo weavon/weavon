@@ -1,11 +1,12 @@
 //! `weavon doctor`: the environment checks (ADR 34 item 5).
 
+use crate::Result;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use weavon::ast::SortCold as _;
 use weavon::ast::json::JsonWriter;
-use weavon::{Host as _, NativeHost, Result, WEAVON_VERSION};
+use weavon::{Host as _, NativeHost, WEAVON_VERSION};
 
 use super::args::{Arg, Args};
 use crate::info::COMMAND_FEATURES;

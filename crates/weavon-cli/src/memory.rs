@@ -155,8 +155,8 @@ pub(crate) fn limit_conversion(
         report = weavon::error::ErrorRecord::new("E_LIMIT", &report, None).json();
     }
     report.push('\n');
-    child::limit(limit, report)
-        .map_err(|error| crate::app_err_fmt(format_args!("--max-memory: {error}")))
+    Ok(child::limit(limit, report)
+        .map_err(|error| crate::app_err_fmt(format_args!("--max-memory: {error}")))?)
 }
 
 pub(crate) fn start_watch(limit: MemoryLimit, on_stop: OnStop) -> io::Result<()> {
@@ -191,7 +191,7 @@ pub(crate) fn this_program() -> io::Result<std::path::PathBuf> {
 }
 
 #[cfg(feature = "server")]
-pub(crate) fn child_isolation() -> weavon::Result<weavon_server::worker::Isolation> {
+pub(crate) fn child_isolation() -> crate::Result<weavon_server::worker::Isolation> {
     this_program()
         .map(weavon_server::worker::Isolation::Children)
         .map_err(|error| {

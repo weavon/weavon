@@ -2,6 +2,7 @@
 //! external engine and the `--pdf-check` compliance gate.
 
 use super::*;
+use crate::BoxError;
 use weavon::Diagnostic;
 use weavon::shared::IntoText;
 
@@ -14,7 +15,7 @@ pub(super) fn has_pdf_assembly_options(native: &crate::native::NativeSettings) -
 
 #[cold]
 #[inline(never)]
-pub(super) fn pdf_assembly_requires_embedded_err(mention_pdf_output: bool) -> Error {
+pub(super) fn pdf_assembly_requires_embedded_err(mention_pdf_output: bool) -> BoxError {
     crate::opt_err(if mention_pdf_output {
         "--pdf-prepend, --pdf-append, --pdf-watermark, and --pdf-bates require PDF output with --pdf-engine=embedded."
     } else {
@@ -245,7 +246,7 @@ pub(super) fn write_external_pdf_output(
                 for message in template_messages.drain(..) {
                     context.report(message);
                 }
-                output
+                Ok(output?)
             },
         )
     });
@@ -277,7 +278,7 @@ fn effective_pdf_check_standard(
 fn emit_pdf_check_failure(
     report: &crate::native::CliComplianceReport,
     context: &mut Context,
-) -> Error {
+) -> BoxError {
     for check in report.checks.iter().filter(|c| !c.passed) {
         let code = weavon_data::concat2(
             "E_PDF_CHECK_",
@@ -290,6 +291,7 @@ fn emit_pdf_check_failure(
         weavon_data::concat3("PDF compliance check (", report.standard_label, ") failed.")
             .into_text(),
     )
+    .into()
 }
 
 #[cold]
