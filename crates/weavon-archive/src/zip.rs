@@ -488,7 +488,7 @@ mod tests {
 
     #[test]
     fn a_stream_cannot_copy_bytes_of_an_entry_read_before_it() {
-        // A block with fixed codes that only copies 3 bytes from distance 1.
+        // A block with fixed codes that only copies from distance 1.
         let copy = [0x03, 0x02, 0x00];
         let mut bytes = make_zip(&[("a", b"secret secret", false), ("b", &copy, true)]);
         let central = central_start(&bytes);
