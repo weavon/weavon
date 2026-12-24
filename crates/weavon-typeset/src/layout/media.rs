@@ -1,6 +1,7 @@
 use super::story::{Column, float_x};
 use super::*;
 use crate::display::Saved;
+use crate::font::is_format;
 use crate::graphics::uncropped;
 use weavon_scene::{HPos, RelativeRect};
 
@@ -11,16 +12,94 @@ pub(super) fn image_alt(attr: &Attr, alt: &[Inline], title: &str) -> String {
     [&stringify(alt), attr.get("alt").unwrap_or_default(), title]
         .into_iter()
         .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
-        .find(|text| !text.is_empty())
+        .find(|text| has_visible_text(text))
         .unwrap_or_default()
 }
 
+fn has_visible_text(text: &str) -> bool {
+    text.chars().any(|c| !c.is_whitespace() && !is_format(c))
+}
+
+/// The start of a text, with one space for each part that is white space.
+#[derive(Default)]
+struct TextStart {
+    text: String,
+    chars: usize,
+}
+
+impl TextStart {
+    fn is_full(&self) -> bool {
+        self.chars == MAX_CAPTION_ALT
+    }
+
+    fn push(&mut self, text: &str) {
+        for c in text.chars() {
+            if self.is_full() {
+                return;
+            }
+            let c = if c.is_whitespace() { ' ' } else { c };
+            if c != ' ' || !(self.text.is_empty() || self.text.ends_with(' ')) {
+                self.text.push(c);
+                self.chars += 1;
+            }
+        }
+    }
+
+    /// Adds the text that `stringify` gives, and stops at the limit.
+    fn push_inlines(&mut self, inlines: &[Inline]) {
+        let mut open = vec![(inlines.iter(), "")];
+        while !self.is_full()
+            && let Some((rest, end)) = open.last_mut()
+        {
+            let Some(inline) = rest.next() else {
+                self.push(end);
+                open.pop();
+                continue;
+            };
+            let (start, content, end) = match inline {
+                Inline::Emph(v)
+                | Inline::Underline(v)
+                | Inline::Strong(v)
+                | Inline::Strikeout(v)
+                | Inline::Superscript(v)
+                | Inline::Subscript(v)
+                | Inline::SmallCaps(v) => ("", v, ""),
+                Inline::Quoted(QuoteType::SingleQuote, v) => ("\u{2018}", v, "\u{2019}"),
+                Inline::Quoted(QuoteType::DoubleQuote, v) => ("\u{201c}", v, "\u{201d}"),
+                Inline::Span(b) => ("", &b.1, ""),
+                Inline::Cite(b) => ("", &b.1, ""),
+                Inline::Link(b) | Inline::Image(b) => ("", &b.1, ""),
+                Inline::Str(text) => {
+                    self.push(text);
+                    continue;
+                }
+                leaf => {
+                    self.push(&stringify(slice::from_ref(leaf)));
+                    continue;
+                }
+            };
+            self.push(start);
+            open.push((content.iter(), end));
+        }
+    }
+}
+
 pub(super) fn caption_alt(caption: &[Block]) -> String {
-    let blocks = caption.iter().map(std::slice::from_ref);
-    let text = blocks.map(stringify_blocks).collect::<Vec<_>>().join(" ");
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let start: String = text.chars().take(MAX_CAPTION_ALT).collect();
-    start.trim_end().to_owned()
+    let mut start = TextStart::default();
+    for block in caption {
+        if start.is_full() {
+            break;
+        }
+        match block {
+            Block::Plain(inlines) | Block::Para(inlines) => start.push_inlines(inlines),
+            other => start.push(&stringify_blocks(slice::from_ref(other))),
+        }
+        start.push(" ");
+    }
+    if !has_visible_text(&start.text) {
+        return String::new();
+    }
+    start.text.trim_end().to_owned()
 }
 
 /// Returns the image of a paragraph that holds one image and nothing else

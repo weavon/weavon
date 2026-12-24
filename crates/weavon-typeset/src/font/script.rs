@@ -1,7 +1,7 @@
 use super::*;
 
 /// Returns `true` for an invisible formatting character.
-pub(super) fn is_format(c: char) -> bool {
+pub(crate) fn is_format(c: char) -> bool {
     matches!(u32::from(c), 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0xFEFF | 0xAD)
 }
 
