@@ -28,9 +28,10 @@
 //! - An edit after a LaTeX definition that has a condition, that is in a
 //!   different command, or that copies a command. An edit of plain text there
 //!   can still render only the blocks near it.
-//! - An edit after a LaTeX definition, when an earlier group has an empty line or
-//!   when the server cannot find the end of an earlier group. The exception for
-//!   plain text also applies here.
+//! - An edit after a LaTeX definition that is or can be in a group. An
+//!   environment is also a group. An earlier group can hold the definition when
+//!   that group has an empty line, or when the server cannot find its end. The
+//!   exception for plain text also applies here.
 //! - An edit after a Typst function that has a rule for later text.
 //! - An edit of a Markdown document that has the start of a tag or a comment with
 //!   no end. Exceptions are a tag in code or in an equation, and a comment in a

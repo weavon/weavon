@@ -17,8 +17,9 @@
 //! - A Typst `*` or `_` can be open before the edit or in its new text. The edit
 //!   must then keep each word that has one of these marks.
 //! - An earlier LaTeX definition can have a condition, copy a command, or be in a
-//!   group. A group that has an empty line can hold each later definition. The
-//!   texts must then have no backslash and the same symbols.
+//!   group. A group can hold each later definition when that group has an empty
+//!   line, or when the search cannot find its end. The texts must then have no
+//!   backslash and the same words with symbols.
 //! - An earlier Typst function can have a rule. The edit then gets a full render.
 //! - The HTML must not contain the names of the line attributes. The client
 //!   changes these attributes in the later parts.
@@ -520,9 +521,9 @@ fn has_open_mark(text: &str) -> bool {
     })
 }
 
-/// Returns whether later text can end a tag or a comment of this text. Each tag
-/// that has no end here and is not in the code of the page can be open. The page
-/// does not show such a tag when it is in a note or in the text of an image.
+/// Returns whether later text can end a tag or a comment of this text. A tag can
+/// be open when it has no end here and the page does not show it in code or in an
+/// equation. The HTML does not show a tag in a note or in the text of an image.
 fn has_open_tag(text: &str, html: &str) -> bool {
     let open = open_tags(text);
     if open.is_empty() {
@@ -532,8 +533,8 @@ fn has_open_tag(text: &str, html: &str) -> bool {
     for (_, name) in tag_starts(text, "<") {
         *outside_code.entry(name).or_default() += 1;
     }
-    // After a mark of code that has no end, the reader can find a comment in inline
-    // code. It also finds a comment in an equation.
+    // The reader can find a comment in inline code when earlier backticks have no
+    // end. The reader also finds a comment in an equation.
     let is_comment = |name: &str| name.starts_with(['!', '?']);
     let code = text_in(html, &["annotation", "code", "pre"]);
     let blocks = text_in(html, &["pre"]);
