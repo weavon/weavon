@@ -200,7 +200,6 @@ fn read_changes(content: &str) -> (Vec<Block>, Duration) {
     (doc.blocks, start.elapsed())
 }
 
-/// Runs `test` with a stack for the deep recursion of an unoptimised build.
 fn on_deep_stack(test: impl FnOnce() + Send + 'static) {
     let thread = std::thread::Builder::new().stack_size(1 << 30);
     thread.spawn(test).unwrap().join().unwrap();

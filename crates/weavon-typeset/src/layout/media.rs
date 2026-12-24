@@ -20,7 +20,6 @@ fn has_visible_text(text: &str) -> bool {
     text.chars().any(|c| !c.is_whitespace() && !is_format(c))
 }
 
-/// The start of a text, with one space for each part that is white space.
 #[derive(Default)]
 struct TextStart {
     text: String,
@@ -32,7 +31,7 @@ impl TextStart {
         self.chars == MAX_CAPTION_ALT
     }
 
-    fn push(&mut self, text: &str) {
+    fn push_collapsed(&mut self, text: &str) {
         for c in text.chars() {
             if self.is_full() {
                 return;
@@ -45,14 +44,13 @@ impl TextStart {
         }
     }
 
-    /// Adds the text that `stringify` gives, and stops at the limit.
     fn push_inlines(&mut self, inlines: &[Inline]) {
         let mut open = vec![(inlines.iter(), "")];
         while !self.is_full()
             && let Some((rest, end)) = open.last_mut()
         {
             let Some(inline) = rest.next() else {
-                self.push(end);
+                self.push_collapsed(end);
                 open.pop();
                 continue;
             };
@@ -70,15 +68,15 @@ impl TextStart {
                 Inline::Cite(b) => ("", &b.1, ""),
                 Inline::Link(b) | Inline::Image(b) => ("", &b.1, ""),
                 Inline::Str(text) => {
-                    self.push(text);
+                    self.push_collapsed(text);
                     continue;
                 }
                 leaf => {
-                    self.push(&stringify(slice::from_ref(leaf)));
+                    self.push_collapsed(&stringify(slice::from_ref(leaf)));
                     continue;
                 }
             };
-            self.push(start);
+            self.push_collapsed(start);
             open.push((content.iter(), end));
         }
     }
@@ -92,9 +90,9 @@ pub(super) fn caption_alt(caption: &[Block]) -> String {
         }
         match block {
             Block::Plain(inlines) | Block::Para(inlines) => start.push_inlines(inlines),
-            other => start.push(&stringify_blocks(slice::from_ref(other))),
+            other => start.push_collapsed(&stringify_blocks(slice::from_ref(other))),
         }
-        start.push(" ");
+        start.push_collapsed(" ");
     }
     if !has_visible_text(&start.text) {
         return String::new();

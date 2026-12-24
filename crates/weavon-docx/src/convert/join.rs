@@ -4,9 +4,7 @@ use weavon_ast::{Attr, Inline};
 use super::document::is_change;
 use super::formatting::{is_space, push_merging_space};
 
-/// The most wrappers that one join opens. A join compares and closes each open
-/// wrapper, so this limit keeps the work for each run constant.
-const MAX_OPEN: usize = 32;
+const MAX_CHAIN_WRAPPERS: usize = 32;
 
 #[derive(Clone, Copy)]
 pub(super) struct Joiner {
@@ -104,7 +102,7 @@ impl Joiner {
             };
             let content = std::mem::take(children);
             wrappers.push(inline);
-            if wrappers.len() == MAX_OPEN {
+            if wrappers.len() == MAX_CHAIN_WRAPPERS {
                 return Chain { wrappers, content };
             }
             match <[Inline; 1]>::try_from(content) {
@@ -164,11 +162,9 @@ impl Joiner {
         !self.native
             && prev.content.is_empty()
             && next.content.is_empty()
-            && prev.wrappers.len() + next.wrappers.len() <= self.max_depth.min(MAX_OPEN)
+            && prev.wrappers.len() + next.wrappers.len() <= self.max_depth.min(MAX_CHAIN_WRAPPERS)
     }
 
-    /// Puts each part with no content in the part before it that also has no
-    /// content. `join` leaves such parts next to each other at `MAX_OPEN`.
     pub(super) fn nest_empty_parts(self, inlines: &mut Vec<Inline>) {
         if self.native {
             return;
@@ -200,7 +196,7 @@ impl Joiner {
     }
 
     fn is_empty_part(self, mut inline: &mut Inline) -> bool {
-        for _ in 0..MAX_OPEN {
+        for _ in 0..MAX_CHAIN_WRAPPERS {
             match self.wrapper_children(inline).map(Vec::as_mut_slice) {
                 Some([]) => return true,
                 Some([only]) => inline = only,
