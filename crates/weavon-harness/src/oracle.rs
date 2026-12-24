@@ -219,8 +219,8 @@ enum RecordUpdate {
     MissingTree,
 }
 
-/// A ZIP entry stores its time in steps of 2 s. Two runs that are so close
-/// do not show a value that changes only from day to day.
+/// A ZIP entry stores its time in steps of 2 s, so two runs that are closer
+/// can hide a time in the output.
 const CLOCK_STEP: Duration = Duration::from_secs(2);
 
 fn stable_outcome(
@@ -230,21 +230,19 @@ fn stable_outcome(
     unit: &Unit,
     stdin: &[u8],
 ) -> Result<Outcome, String> {
-    let first_dir = session.work_dir(worker);
-    let second_dir = session.scratch.path().join(format!("again{worker}"));
-    let run_twice = |fix_random| -> Result<_, String> {
-        let run = |dir| oracle.run_unit(unit, stdin, dir, &session.config.root, fix_random);
-        let first = run(&first_dir)?;
-        if unit.reads_the_clock() {
-            std::thread::sleep(CLOCK_STEP);
-        }
-        Ok((first, run(&second_dir)?))
-    };
-    let (first, second) = run_twice(false)?;
-    if first.same_result(&second) {
-        return Ok(first);
+    let run = |dir: &Path| oracle.run_unit_both_ways(unit, stdin, dir, &session.config.root, true);
+    let first = run(&session.work_dir(worker))?;
+    if unit.reads_the_clock() {
+        std::thread::sleep(CLOCK_STEP);
     }
-    let (mut first, second) = run_twice(true)?;
+    let second = run(&session.scratch.path().join(format!("again{worker}")))?;
+    if first.raw.same_result(&second.raw) {
+        return Ok(first.raw);
+    }
+    let (mut first, second) = match (first.fixed, second.fixed) {
+        (Some(first), Some(second)) => (first, second),
+        _ => (first.raw, second.raw),
+    };
     if !first.same_result(&second) {
         return Err(format!(
             "two runs of the oracle give a different {}, so the unit has no stable result",

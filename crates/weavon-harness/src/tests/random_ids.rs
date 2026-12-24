@@ -23,8 +23,7 @@ fn two_cells(first_id: &str, second_id: &str) -> String {
     ))
 }
 
-/// A program that writes an archive to stdout. Each `%U` in an entry becomes
-/// one random UUID, which is new for each run. Only `mimetype` is stored.
+/// Each `%U` in an entry becomes one random UUID, which is new for each run.
 fn archive(entries: &[(&str, &str)]) -> String {
     format!(
         "{VERSION}python3 -I -c '
@@ -103,6 +102,17 @@ fn a_random_cell_id_never_becomes_an_id_of_the_input() {
     assert_eq!(status(&fixture, &oracle, &oracle), "pass");
     let same_id = fixture.program("same-id", &two_cells(FIRST, FIRST));
     assert_eq!(status(&fixture, &oracle, &same_id), "fail");
+}
+
+#[test]
+fn a_cell_id_of_an_environment_variable_is_not_random() {
+    let fixture = Fixture::new();
+    one_command(&fixture, &format!("env = {{ CELL = \"{CONSTANT}\" }}\n"));
+    let oracle = fixture.program("oracle", &two_cells("$CELL", RANDOM_ID));
+    assert!(records(&fixture, &oracle));
+    assert_eq!(stored_cell_ids(&fixture), [CONSTANT, FIRST]);
+    let weavon = fixture.program("weavon", &two_cells(OTHER_RANDOM_ID, RANDOM_ID));
+    assert_eq!(status(&fixture, &oracle, &weavon), "fail");
 }
 
 #[test]
@@ -344,4 +354,47 @@ fn an_identifier_in_a_compressed_entry_of_a_fixture_is_not_random() {
     assert_eq!(stored_cell_ids(&fixture), [CONSTANT, FIRST]);
     let weavon = fixture.program("weavon", &two_cells(OTHER_RANDOM_ID, RANDOM_ID));
     assert_eq!(status(&fixture, &oracle, &weavon), "fail");
+}
+
+#[test]
+fn a_book_whose_archive_metadata_changes_is_never_recorded() {
+    let programs = [
+        ("archive comment", "archive.comment = changing"),
+        ("package comment", "package.comment = changing"),
+        (
+            "package extra field",
+            "package.extra = b\"\\xfe\\xca\" + struct.pack(\"<H\", len(changing)) + changing",
+        ),
+        (
+            "package time",
+            "package.date_time = (1980 + int(random[:2], 16) % 100, 1, 1, 0, 0, 0)",
+        ),
+        (
+            "package attributes",
+            "package.external_attr = int(random[:4], 16) << 16",
+        ),
+        ("mimetype comment", "mimetype.comment = changing"),
+        (
+            "mimetype extra field",
+            "mimetype.extra = b\"\\xfe\\xca\" + struct.pack(\"<H\", len(changing)) + changing",
+        ),
+    ]
+    .map(|(name, change)| {
+        let body = format!(
+            "{VERSION}python3 -I -c '
+import io, struct, sys, uuid, zipfile
+data = io.BytesIO()
+random = str(uuid.uuid4())
+changing = str(uuid.uuid4()).encode()
+with zipfile.ZipFile(data, \"w\") as archive:
+    mimetype, package = zipfile.ZipInfo(\"mimetype\"), zipfile.ZipInfo(\"a.opf\")
+    {change}
+    archive.writestr(mimetype, \"application/epub+zip\")
+    archive.writestr(package, \"<dc:identifier>urn:uuid:%s</dc:identifier>\" % random)
+sys.stdout.buffer.write(data.getvalue())
+'"
+        );
+        (name, body)
+    });
+    never_recorded(&programs);
 }

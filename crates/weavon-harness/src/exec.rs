@@ -294,6 +294,13 @@ struct Setup<'a> {
     fix_random: bool,
 }
 
+pub(crate) struct UnitRun {
+    pub(crate) raw: Outcome,
+    /// The outcome with fixed text in the place of each random identifier, or
+    /// `None` when the harness replaced nothing.
+    pub(crate) fixed: Option<Outcome>,
+}
+
 /// Gets the time since the start of the program, and returns true at the limit.
 type Limit<'a> = &'a dyn Fn(Duration) -> bool;
 
@@ -337,6 +344,7 @@ impl Program {
             fix_random: false,
         };
         self.run_captured(args, stdin, work_dir, setup, limit)
+            .map(|run| run.raw)
     }
 
     pub(crate) fn run_unit(
@@ -347,6 +355,18 @@ impl Program {
         repo_root: &Path,
         fix_random: bool,
     ) -> Result<Outcome, String> {
+        self.run_unit_both_ways(unit, stdin, work_dir, repo_root, fix_random)
+            .map(|run| run.fixed.unwrap_or(run.raw))
+    }
+
+    pub(crate) fn run_unit_both_ways(
+        &self,
+        unit: &Unit,
+        stdin: &[u8],
+        work_dir: &Path,
+        repo_root: &Path,
+        fix_random: bool,
+    ) -> Result<UnitRun, String> {
         // The stored conformance outputs were recorded by the Unix Pandoc
         // oracle (where `--eol=native` is LF). On Windows, ask Weavon for LF
         // when the unit does not test `--eol` itself so both stdout and `-o`
@@ -388,7 +408,7 @@ impl Program {
         work_dir: &Path,
         setup: Setup<'_>,
         limit: Limit<'_>,
-    ) -> Result<Outcome, String> {
+    ) -> Result<UnitRun, String> {
         let Setup {
             files,
             fixtures,
@@ -543,30 +563,36 @@ impl Program {
                 "the oracle reached its heap limit (GHCRTS={options})"
             ));
         }
-        let stdout = if fix_random {
-            let is_input = |value: &str| {
-                random::contains(stdin, value)
-                    || args.iter().any(|arg| arg.contains(value))
-                    || files
-                        .values()
-                        .chain(fixtures.values())
-                        .any(|bytes| random::contains(bytes, value))
-            };
-            let is_output = |path: &Path| {
-                !path.starts_with(crate::cases::FIXTURE_PREFIX)
-                    && !path.to_str().is_some_and(|name| files.contains_key(name))
-            };
-            random::fix_files(work_dir, &is_output, &is_input)?;
-            random::fixed(&stdout, &is_input).unwrap_or(stdout)
-        } else {
-            stdout
+        let outcome = |stdout, stderr| -> Result<Outcome, String> {
+            let mut outcome = Outcome::new(exit, stdout, stderr);
+            if let Some((capture, before)) = capture.zip(before.as_ref()) {
+                outcome.file_changes =
+                    Some(before.changes(Snapshot::read(work_dir, Some(&capture.zip))?));
+            }
+            Ok(outcome)
         };
-        let mut outcome = Outcome::new(exit, stdout, stderr);
-        if let Some((capture, before)) = capture.zip(before) {
-            outcome.file_changes =
-                Some(before.changes(Snapshot::read(work_dir, Some(&capture.zip))?));
+        if !fix_random {
+            let raw = outcome(stdout, stderr)?;
+            return Ok(UnitRun { raw, fixed: None });
         }
-        Ok(outcome)
+        let raw = outcome(stdout.clone(), stderr.clone())?;
+        let input = random::Input::new(
+            std::iter::once(stdin)
+                .chain(args.iter().chain(env.values()).map(String::as_bytes))
+                .chain(files.values().chain(fixtures.values()).map(Vec::as_slice))
+                .collect(),
+        );
+        let is_output = |path: &Path| {
+            !path.starts_with(crate::cases::FIXTURE_PREFIX)
+                // Windows paths compare equal with both separators, and texts do not.
+                && !files.keys().any(|name| Path::new(name) == path)
+        };
+        let files_changed = capture.is_some() && random::fix_files(work_dir, &is_output, &input)?;
+        let fixed_stdout = random::fixed(&stdout, &input);
+        let fixed = (files_changed || fixed_stdout.is_some())
+            .then(|| outcome(fixed_stdout.unwrap_or(stdout), stderr))
+            .transpose()?;
+        Ok(UnitRun { raw, fixed })
     }
 }
 
