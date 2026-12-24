@@ -2,8 +2,10 @@
 //! corpus in a browser with no server and no network.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
 
 use weavon_ast::json::JsonWriter;
+use weavon_core::inflate_text;
 
 use crate::analyze::{CharClass, char_class};
 use crate::document::{BlockKind, DocumentText};
@@ -12,21 +14,14 @@ use crate::fold::fold;
 use crate::index::CorpusIndex;
 use crate::limits::Interrupt;
 
-const SCRIPT: &str = include_str!("vault.js");
-const STYLE: &str = "body{font:16px/1.5 system-ui,sans-serif;margin:0;color:#1d1d1f;background:#fff}\
-main{max-width:46rem;margin:0 auto;padding:2rem 1rem}\
-h1{font-size:1.5rem;margin:0 0 1rem}\
-form{display:flex;gap:.5rem}\
-input{flex:1;font:inherit;padding:.5rem .75rem;border:1px solid #8a8a8e;border-radius:.375rem}\
-button{font:inherit;padding:.5rem 1rem;border:0;border-radius:.375rem;background:#1d1d1f;color:#fff}\
-.hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}\
-ol{padding:0;list-style:none}li{margin:0 0 1.25rem}\
-a{color:#0b57d0}.path{color:#5f6368;font-size:.875rem;margin:0}\
-p{white-space:pre-wrap;overflow-wrap:anywhere}\
-section{padding:.25rem .5rem;border-radius:.375rem}section:target{background:#fff3b0}\
-@media (prefers-color-scheme:dark){body{background:#151516;color:#f2f2f7}a{color:#8ab4f8}\
-input{background:#1f1f21;color:inherit}button{background:#f2f2f7;color:#151516}\
-.path{color:#a1a1a6}section:target{background:#4a3f00}}";
+/// The files that `build.rs` compresses, with a zero byte between them.
+static ASSETS: LazyLock<String> = LazyLock::new(|| {
+    inflate_text(
+        include_bytes!(concat!(env!("OUT_DIR"), "/vault.zlib")),
+        ASSET_BYTES,
+    )
+});
+const ASSET_BYTES: usize = 8 << 10;
 const PAGE_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'";
 const SEARCH_POLICY: &str =
     "default-src 'none'; script-src 'self' file:; style-src 'unsafe-inline'";
@@ -168,7 +163,7 @@ impl Vault {
             },
             VaultFile {
                 path: "vault.js".to_owned(),
-                bytes: SCRIPT.as_bytes().to_vec(),
+                bytes: asset(Asset::Script).as_bytes().to_vec(),
             },
             VaultFile {
                 path: "data/meta.js".to_owned(),
@@ -275,31 +270,25 @@ fn harden(json: &str) -> String {
         .replace('\u{2029}', "\\u2029")
 }
 
+/// The assets, in the order in which `build.rs` joins them.
+enum Asset {
+    Script,
+    Head,
+    Search,
+}
+
+fn asset(asset: Asset) -> &'static str {
+    ASSETS.split('\0').nth(asset as usize).unwrap_or_default()
+}
+
 fn head(title: &str, policy: &str) -> String {
-    format!(
-        "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n\
-         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-         <meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\">\n\
-         <meta name=\"referrer\" content=\"no-referrer\">\n\
-         <title>{}</title>\n<style>{STYLE}</style>\n</head>\n",
-        html(title)
-    )
+    asset(Asset::Head)
+        .replace("{policy}", policy)
+        .replace("{title}", &html(title))
 }
 
 fn search_page(title: &str) -> String {
-    let mut out = head(title, SEARCH_POLICY);
-    out.push_str(&format!(
-        "<body>\n<main>\n<h1>{}</h1>\n\
-         <form id=\"search\" role=\"search\" action=\"index.html\">\
-         <label class=\"hidden\" for=\"q\">Search</label>\
-         <input id=\"q\" name=\"q\" type=\"search\" autocomplete=\"off\" autofocus>\
-         <button>Search</button></form>\n\
-         <p id=\"status\" aria-live=\"polite\"></p>\n<ol id=\"results\"></ol>\n</main>\n\
-         <script src=\"data/meta.js\"></script>\n<script src=\"vault.js\"></script>\n\
-         </body>\n</html>\n",
-        html(title)
-    ));
-    out
+    head(title, SEARCH_POLICY) + &asset(Asset::Search).replace("{title}", &html(title))
 }
 
 fn page(vault_title: &str, path: &str, text: &DocumentText) -> String {
