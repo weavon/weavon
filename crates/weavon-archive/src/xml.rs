@@ -1532,6 +1532,36 @@ mod tests {
     }
 
     #[test]
+    fn a_forbidden_character_is_found_and_stripped_at_each_position() {
+        let characters = ('\0'..=' ').chain([
+            '\u{7f}',
+            '\u{ef}',
+            '\u{efff}',
+            '\u{f000}',
+            '\u{ffbe}',
+            '\u{ffef}',
+            '\u{fffd}',
+            '\u{fffe}',
+            '\u{ffff}',
+            '\u{1fffe}',
+        ]);
+        for ch in characters {
+            let forbidden = is_illegal_xml_1_0_char(ch);
+            for at in 0..70 {
+                let (before, after) = ("a".repeat(at), "é&\n".repeat(20));
+                let text = format!("{before}{ch}{after}");
+                let expected = forbidden.then_some((at, ch));
+                assert_eq!(first_invalid_xml_char(&text), expected, "{ch:?} at {at}");
+                let mut escaped = String::new();
+                escape_xml_text(&text, &mut escaped);
+                let kept = if forbidden { String::new() } else { ch.into() };
+                let after = after.replace('&', "&amp;");
+                assert_eq!(escaped, format!("{before}{kept}{after}"));
+            }
+        }
+    }
+
+    #[test]
     fn enforces_reserved_xml_and_xmlns_rules_in_fragment_mode() {
         let limits = XmlLimits::default();
         let options = XmlOptions::default();
