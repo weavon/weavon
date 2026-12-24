@@ -1,46 +1,53 @@
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
-use weavon_ast::slicing::SliceExt as _;
+use weavon_ast::{SortCold as _, slicing::SliceExt as _};
 
 use crate::CrateResult as Result;
 use weavon_core::{Context, Error, Limits};
 
 use crate::{EndOfInput, Locations, charge, depth_error, diagnostic};
 
+/// The number of keys that a linear search can read without an index.
+const SEARCH_LIMIT: usize = 32;
+
 #[derive(Clone, Default)]
-pub(crate) struct Values(Vec<(String, Arc<str>)>);
+pub(crate) struct Values {
+    items: Vec<(String, Arc<str>)>,
+    /// The place of each key, when there are more than [`SEARCH_LIMIT`] keys.
+    places: HashMap<String, usize>,
+}
 
 impl Values {
-    fn new() -> Self {
-        Self(Vec::new())
-    }
-
-    pub(crate) fn get(&self, key: &str) -> Option<&Arc<str>> {
-        self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v)
-    }
-
-    fn insert(&mut self, key: String, value: Arc<str>) {
-        if let Some((_, existing)) = self.0.iter_mut().find(|(k, _)| k == &key) {
-            *existing = value;
+    fn place(&self, key: &str) -> Option<usize> {
+        if self.places.is_empty() {
+            self.items.iter().position(|(k, _)| k == key)
         } else {
-            self.0.push((key, value));
+            self.places.get(key).copied()
         }
     }
 
-    fn insert_if_absent(&mut self, key: &str, value: Arc<str>) {
-        if !self.0.iter().any(|(k, _)| k == key) {
-            self.0.push((key.into(), value));
+    pub(crate) fn get(&self, key: &str) -> Option<&Arc<str>> {
+        Some(&self.items.get(self.place(key)?)?.1)
+    }
+
+    fn insert(&mut self, key: String, value: Arc<str>) {
+        let place = self.place(&key);
+        if let Some((_, existing)) = place.and_then(|place| self.items.get_mut(place)) {
+            *existing = value;
+            return;
+        }
+        self.items.push((key, value));
+        if self.items.len() > SEARCH_LIMIT {
+            let indexed = self.places.len();
+            for (place, (key, _)) in self.items.iter().enumerate().skip(indexed) {
+                self.places.insert(key.clone(), place);
+            }
         }
     }
 
     pub(crate) fn values(&self) -> impl Iterator<Item = &Arc<str>> {
-        self.0.iter().map(|(_, v)| v)
-    }
-
-    fn extend_from(&mut self, other: Self) {
-        for (k, v) in other.0 {
-            self.insert(k, v);
-        }
+        self.items.iter().map(|(_, v)| v)
     }
 }
 
@@ -51,7 +58,7 @@ impl<'a> IntoIterator for &'a Values {
         fn(&'a (String, Arc<str>)) -> (&'a String, &'a Arc<str>),
     >;
     fn into_iter(self) -> Self::IntoIter {
-        self.0.iter().map(|(k, v)| (k, v))
+        self.items.iter().map(|(k, v)| (k, v))
     }
 }
 
@@ -85,28 +92,28 @@ pub(crate) fn parse(
     let mut parser = Parser {
         text,
         offset: text.len() - text.trim_start_matches('\u{feff}').len(),
-        bindings: Values::new(),
+        bindings: Values::default(),
         budget,
         max_depth: limits.max_nesting_depth,
         locations,
     };
     let mut entries = Vec::new();
-    while let Some(c) = parser.pop() {
-        match c {
-            '%' => parser.comment(),
-            '@' => {
-                crate::check_deadline(context)?;
-                let start = parser.offset - 1;
-                if let Some((kind, id, fields)) = parser.entry()? {
-                    entries.push(Entry {
-                        kind,
-                        id,
-                        fields,
-                        place: start..parser.offset,
-                    });
-                }
-            }
-            _ => {}
+    while let Some(at) = parser.rest().find(['%', '@']) {
+        parser.offset += at;
+        if parser.eat('%') {
+            parser.comment();
+            continue;
+        }
+        crate::check_deadline(context)?;
+        let start = parser.offset;
+        parser.pop();
+        if let Some((kind, id, fields)) = parser.entry()? {
+            entries.push(Entry {
+                kind,
+                id,
+                fields,
+                place: start..parser.offset,
+            });
         }
     }
     inherit(
@@ -118,11 +125,16 @@ pub(crate) fn parse(
     Ok((entries, parser.budget))
 }
 
-impl Parser<'_> {
-    fn peek(&self) -> Option<char> {
+impl<'a> Parser<'a> {
+    fn rest(&self) -> &'a str {
         weavon_core::shared::str_from(self.text, self.offset)
-            .chars()
-            .next()
+    }
+
+    fn peek(&self) -> Option<char> {
+        match self.text.as_bytes().get(self.offset) {
+            Some(&byte) if byte.is_ascii() => Some(char::from(byte)),
+            _ => self.rest().chars().next(),
+        }
     }
 
     fn pop(&mut self) -> Option<char> {
@@ -132,7 +144,7 @@ impl Parser<'_> {
     }
 
     fn comment(&mut self) {
-        let rest = weavon_core::shared::str_from(self.text, self.offset);
+        let rest = self.rest();
         self.offset += rest.find('\n').unwrap_or(rest.len());
     }
 
@@ -177,10 +189,9 @@ impl Parser<'_> {
 
     fn token(&mut self, excluded: &str) -> Result<&str> {
         let start = self.offset;
-        while self
-            .peek()
-            .is_some_and(|c| !c.is_whitespace() && !excluded.contains(c))
-        {
+        while self.peek().is_some_and(|c| {
+            c.is_ascii_alphanumeric() || !c.is_whitespace() && !excluded.contains(c)
+        }) {
             self.pop();
         }
         if self.offset == start {
@@ -203,7 +214,7 @@ impl Parser<'_> {
         self.space();
         self.require('{')?;
         if kind == "comment" {
-            self.group('}', false)?;
+            self.group('}', false, &mut String::new())?;
             return Ok(None);
         }
         self.space();
@@ -227,7 +238,7 @@ impl Parser<'_> {
         let id = self.token("{},\"#%")?.to_owned();
         self.space();
         self.require(',')?;
-        let mut fields = Values::new();
+        let mut fields = Values::default();
         loop {
             self.space();
             if self.eat('}') {
@@ -268,7 +279,7 @@ impl Parser<'_> {
             match self.peek() {
                 Some(c @ ('{' | '"')) => {
                     self.pop();
-                    out.push_str(&self.group(if c == '{' { '}' } else { '"' }, literal)?);
+                    self.group(if c == '{' { '}' } else { '"' }, literal, &mut out)?;
                 }
                 _ => {
                     let token = self.identifier()?.to_lowercase();
@@ -287,16 +298,21 @@ impl Parser<'_> {
         }
     }
 
-    fn group(&mut self, end: char, literal: bool) -> Result<String> {
+    fn group(&mut self, end: char, literal: bool, out: &mut String) -> Result<()> {
         let mut depth = 0;
-        let mut out = String::new();
         loop {
+            let rest = self.rest();
+            let special = |byte: u8| matches!(byte, b'%' | b'{' | b'}' | b'\\' | b'"');
+            let plain = rest.bytes().position(special).unwrap_or(rest.len());
+            charge(&mut self.budget, plain)?;
+            out.push_str(rest.at(..plain));
+            self.offset += plain;
             let Some(c) = self.peek() else {
                 return Err(self.error(None));
             };
             if c == end && depth == 0 {
                 self.pop();
-                return Ok(out);
+                return Ok(());
             }
             self.pop();
             match c {
@@ -338,19 +354,38 @@ struct Frame {
     fields: Values,
 }
 
+/// An entry that has the fields of its parents.
+struct Complete {
+    height: usize,
+    /// The fields of an entry that names a parent.
+    fields: Option<Values>,
+}
+
+const PARENT_KEYS: [&str; 2] = ["crossref", "xdata"];
+
 fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u64) -> Result<()> {
-    let mut by_id: Vec<(&str, usize)> = Vec::with_capacity(entries.len());
-    for (index, entry) in entries.iter().enumerate() {
-        let key = entry.id.as_str();
-        match by_id.binary_search_by_key(&key, |&(k, _)| k) {
-            Ok(slot) => by_id[slot].1 = index,
-            Err(slot) => by_id.insert(slot, (key, index)),
-        }
+    let mut completed: Vec<Option<Complete>> = entries
+        .iter()
+        .map(|entry| {
+            let alone = (PARENT_KEYS.iter()).all(|key| entry.fields.get(key).is_none());
+            alone.then_some(Complete {
+                height: 1,
+                fields: None,
+            })
+        })
+        .collect();
+    if completed.iter().all(Option::is_some) {
+        return Ok(());
     }
+    // The last of the entries with the same identifier is the parent.
+    let ids = entries.iter().map(|entry| entry.id.as_str());
+    let mut by_id: Vec<(&str, usize)> = ids.zip(0..).collect();
+    by_id.sort_cold_by(|a, b| a.0.cmp(b.0).then(b.1.cmp(&a.1)));
+    by_id.dedup_by_key(|entry| entry.0);
     let frame = |index: usize, budget: &mut u64| -> Result<Frame> {
         let fields = &entries[index].fields;
         let mut parents = Vec::new();
-        for &key in &["crossref", "xdata"] {
+        for key in PARENT_KEYS {
             if let Some(ids) = fields.get(key) {
                 for id in ids.split(',') {
                     charge(budget, id.len().saturating_add(1))?;
@@ -365,10 +400,9 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
             index,
             parents: parents.into_iter(),
             height: 1,
-            fields: Values::new(),
+            fields: Values::default(),
         })
     };
-    let mut completed: Vec<Option<(Values, usize)>> = (0..entries.len()).map(|_| None).collect();
     let mut active = vec![false; entries.len()];
     for index in 0..entries.len() {
         if completed.at(index).is_some() {
@@ -378,8 +412,10 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
         let mut path = vec![frame(index, budget)?];
         while let Some(current) = path.last_mut() {
             if let Some(&(parent, crossref)) = current.parents.as_slice().first() {
-                if let Some((fields, height)) = completed.at(parent) {
-                    current.height = current.height.max(height + 1);
+                if let Some(complete) = completed.at(parent) {
+                    let own = &entries.at(parent).fields;
+                    let fields = complete.fields.as_ref().unwrap_or(own);
+                    current.height = current.height.max(complete.height + 1);
                     if current.height > max_depth {
                         return Err(depth_error());
                     }
@@ -407,9 +443,10 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
                             )
                         {
                             charge(budget, "bookauthor".len().saturating_add(value.len()))?;
-                            current
-                                .fields
-                                .insert_if_absent("bookauthor", Arc::clone(value));
+                            if current.fields.get("bookauthor").is_none() {
+                                let author = Arc::clone(value);
+                                current.fields.insert("bookauthor".into(), author);
+                            }
                         }
                         let key = if latex && crossref {
                             inherited_key(&entries[current.index].kind, &entries[parent].kind, key)
@@ -434,19 +471,21 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
                     path.push(frame(parent, budget)?);
                 }
             } else if let Some(mut finished) = path.pop() {
-                finished
-                    .fields
-                    .extend_from(entries.at(finished.index).fields.clone());
+                for (key, value) in &entries.at(finished.index).fields {
+                    finished.fields.insert(key.clone(), Arc::clone(value));
+                }
                 *active.at_mut(finished.index) = false;
-                *completed.at_mut(finished.index) = Some((finished.fields, finished.height));
+                *completed.at_mut(finished.index) = Some(Complete {
+                    height: finished.height,
+                    fields: Some(finished.fields),
+                });
             }
         }
     }
-    for (entry, fields) in entries
-        .iter_mut()
-        .zip(completed.into_iter().flatten().map(|(fields, _)| fields))
-    {
-        entry.fields = fields;
+    for (entry, complete) in entries.iter_mut().zip(completed) {
+        if let Some(fields) = complete.and_then(|complete| complete.fields) {
+            entry.fields = fields;
+        }
     }
     Ok(())
 }

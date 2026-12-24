@@ -8,7 +8,9 @@ use weavon_core::shared::PushCold as _;
 use weavon_core::{Context, Limits};
 use weavon_latex_reader::FieldOptions;
 
-use crate::{Fields, Located, Locations, charge, depth_error, names, parse_field, string, syntax};
+use crate::{
+    Fields, Located, Locations, charge, depth_error, names, parse_field, string, syntax, words,
+};
 
 pub(crate) fn read(
     text: &str,
@@ -73,7 +75,11 @@ impl<'a> Record<'a> {
     }
 
     fn parsed_field(&self, text: &str) -> Result<Option<Vec<Inline>>> {
-        let text = field_tex(&names::normalized(text));
+        let text = names::normalized(text);
+        if text.split(' ').all(crate::plain_word) {
+            return Ok(Some(words(&text)));
+        }
+        let text = field_tex(text);
         let Some(mut parts) = parse_field(
             &text,
             FieldOptions {
@@ -665,7 +671,10 @@ fn year_month_day(record: &Record<'_>) -> Option<Text> {
     }
 }
 
-fn field_tex(text: &str) -> String {
+fn field_tex(text: String) -> String {
+    if text.is_ascii() && !text.contains('\\') {
+        return text;
+    }
     let text = text
         .replace("\\hyphen ", "-")
         .replace("\\hyphen{}", "-")

@@ -18,7 +18,6 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::source::{NodeKind, NodePath, SourceSpan};
 use weavon_ast::{Citation, CitationMode, Inline, Meta, MetaValue, Pandoc, Text};
 use weavon_citeproc::filter::BibFormat;
-use weavon_core::shared::ascii_words_to_inlines as words;
 use weavon_core::{
     Context, Error, FormatId, Limits, Reader, ReaderOptions, Sources, TemplateWriter, Writer,
     WriterOptions,
@@ -168,6 +167,32 @@ fn charge(remaining: &mut u64, amount: usize) -> CrateResult<()> {
 
 fn depth_error() -> BoxError {
     crate::app_err("the bibliography is nested too deeply").into()
+}
+
+/// Makes the inlines of the words between ASCII white space.
+fn words(text: &str) -> Vec<Inline> {
+    let spaces = text.bytes().filter(|&byte| byte == b' ').count();
+    let mut out = Vec::with_capacity(2 * spaces + 1);
+    for word in text.split_ascii_whitespace() {
+        if !out.is_empty() {
+            out.push(Inline::Space);
+        }
+        out.push(Inline::Str(weavon_core::shared::text_from(word)));
+    }
+    out
+}
+
+/// Returns `true` for a word that LaTeX reads and writes as it is.
+fn plain_word(word: &str) -> bool {
+    let mut previous = 0;
+    let mut plain = |byte: u8| {
+        let hyphen = byte == b'-' && previous != b'-';
+        previous = byte;
+        hyphen
+            || byte.is_ascii_alphanumeric()
+            || matches!(byte, b',' | b'.' | b';' | b':' | b'(' | b')' | b'/')
+    };
+    !word.is_empty() && word.bytes().all(&mut plain)
 }
 
 fn parse_field(
@@ -795,5 +820,58 @@ mod tests {
         ));
         context.limits.max_input_size = 4096;
         assert!(writer.write(&doc, &options, &mut context).is_ok());
+    }
+
+    #[test]
+    fn latex_reads_and_writes_plain_words_as_they_are() {
+        const LETTERS: &str = "aB1,.;:()/- ";
+        let mut limits = Limits::default();
+        let options = FieldOptions {
+            keep_brace_spans: true,
+        };
+        let mut texts = vec![String::new()];
+        let mut plain = 0;
+        for length in 1..=4 {
+            limits.max_nesting_depth = length;
+            texts = (texts.iter())
+                .flat_map(|text| LETTERS.chars().map(move |letter| format!("{text}{letter}")))
+                .collect();
+            for text in &texts {
+                if !text.split(' ').all(plain_word) {
+                    continue;
+                }
+                plain += 1;
+                let inlines = words(text);
+                let read = parse_field(text, options, &limits).map_err(Error::from);
+                assert_eq!(read.unwrap().as_ref(), Some(&inlines), "{text}");
+                let doc = weavon_latex::inlines_to_doc(
+                    &inlines,
+                    &WriterOptions::default(),
+                    &mut Context::pure(),
+                );
+                assert_eq!(doc.unwrap().render(None), *text);
+            }
+        }
+        assert!(plain > 10_000, "{plain}");
+    }
+
+    #[test]
+    fn many_fields_and_strings_keep_the_last_value() {
+        let mut input = String::new();
+        for number in 0..100 {
+            input.push_str(&format!("@string{{s{number} = {{old}}}}\n"));
+            input.push_str(&format!("@string{{s{number} = {{v{number}}}}}\n"));
+        }
+        input.push_str("@book{parent, x40 = {parent}, note = {parent},\n");
+        for number in 0..100 {
+            input.push_str(&format!("x{number} = {{{number}}},\n"));
+        }
+        input.push_str("publisher = s99, note = s77}\n@book{child, xdata = {parent}, year = 2001}");
+        let items = bib(&input, BibFormat::BibLaTeX).unwrap();
+        for item in &items {
+            assert_eq!(map(item)["publisher"], MetaValue::MetaInlines(words("v99")));
+            assert_eq!(map(item)["note"], MetaValue::MetaInlines(words("v77")));
+        }
+        assert_eq!(items.len(), 2);
     }
 }

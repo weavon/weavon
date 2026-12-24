@@ -31,8 +31,10 @@ pub(crate) fn read(
             EndOfInput::Actual,
         ));
     }
-    for line in body.split_inclusive('\n') {
-        crate::check_deadline(context)?;
+    for (number, line) in body.split_inclusive('\n').enumerate() {
+        if number.is_multiple_of(256) {
+            crate::check_deadline(context)?;
+        }
         if !(fields.is_empty() && line.trim().is_empty()) {
             if fields.is_empty() {
                 start = offset;
@@ -99,17 +101,57 @@ fn tag_value<'a>(
     Ok((tag, value.trim()))
 }
 
+/// The names of the fields that take the first value of their tags, in the
+/// order of [`field_place`]. The other places are the constants after them.
+const FIELDS: [&str; 12] = [
+    "title",
+    "container-title",
+    "volume",
+    "issue",
+    "publisher",
+    "publisher-place",
+    "DOI",
+    "ISSN",
+    "url",
+    "abstract",
+    "edition",
+    "language",
+];
+const DATE: usize = 12;
+const ID: usize = 13;
+const TYPE: usize = 14;
+const START_PAGE: usize = 15;
+const END_PAGE: usize = 16;
+
+fn field_place(tag: &str) -> Option<usize> {
+    Some(match tag {
+        "TI" | "T1" => 0,
+        "BT" | "T2" | "JO" | "JF" => 1,
+        "VL" => 2,
+        "IS" => 3,
+        "PB" => 4,
+        "PP" => 5,
+        "DO" => 6,
+        "SN" => 7,
+        "UR" => 8,
+        "AB" => 9,
+        "ET" => 10,
+        "LA" => 11,
+        "PY" | "Y1" => DATE,
+        "ID" => ID,
+        "TY" => TYPE,
+        "SP" => START_PAGE,
+        "EP" => END_PAGE,
+        _ => return None,
+    })
+}
+
 fn reference(
     fields: &[(&str, &str)],
     used: &mut HashSet<String>,
     counters: &mut HashMap<String, usize>,
 ) -> MetaValue {
-    let first = |tags: &[&str]| {
-        fields
-            .iter()
-            .find(|(tag, _)| tags.contains(tag))
-            .map(|(_, value)| *value)
-    };
+    let mut first = [None; END_PAGE + 1];
     let mut authors = Vec::new();
     let mut editors = Vec::new();
     for &(tag, value) in fields {
@@ -117,11 +159,13 @@ fn reference(
             authors.push(value);
         } else if matches!(tag, "A2" | "ED") {
             editors.push(names::ris(value));
+        } else if let Some(place) = field_place(tag).and_then(|place| first.get_mut(place)) {
+            place.get_or_insert(value);
         }
     }
     let mut map = Fields::new();
-    let date = first(&["PY", "Y1"]);
-    let base = first(&["ID"]).map(str::to_owned).unwrap_or_else(|| {
+    let date = first[DATE];
+    let base = first[ID].map(str::to_owned).unwrap_or_else(|| {
         let mut id = String::new();
         for author in &authors {
             if let Some(part) = author.split([',', ' ']).next() {
@@ -149,7 +193,7 @@ fn reference(
         }
     }
     string(&mut map, "id", &id);
-    string(&mut map, "type", first(&["TY"]).map_or("", kind));
+    string(&mut map, "type", first[TYPE].map_or("", kind));
     if let Some(date) = date {
         string(&mut map, "issued", date);
     }
@@ -165,30 +209,16 @@ fn reference(
             );
         }
     }
-    const FIELDS: &[(&[&str], &str)] = &[
-        (&["TI", "T1"], "title"),
-        (&["BT", "T2", "JO", "JF"], "container-title"),
-        (&["VL"], "volume"),
-        (&["IS"], "issue"),
-        (&["PB"], "publisher"),
-        (&["PP"], "publisher-place"),
-        (&["DO"], "DOI"),
-        (&["SN"], "ISSN"),
-        (&["UR"], "url"),
-        (&["AB"], "abstract"),
-        (&["ET"], "edition"),
-        (&["LA"], "language"),
-    ];
-    for (tags, key) in FIELDS {
-        if let Some(value) = first(tags) {
+    for (key, value) in FIELDS.iter().zip(first) {
+        if let Some(value) = value {
             map.insert(
                 weavon_core::shared::text_from(key),
                 MetaValue::MetaInlines(words(value)),
             );
         }
     }
-    let start = first(&["SP"]);
-    let end = first(&["EP"]);
+    let start = first[START_PAGE];
+    let end = first[END_PAGE];
     if start.is_some() || end.is_some() {
         let start = start.unwrap_or("");
         let pages = end.map_or_else(
