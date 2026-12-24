@@ -724,18 +724,17 @@ impl<'a> NodeRef<'a> {
                 Block::DefinitionList(items) => items.iter().map(NodeRef::DefItem).collect(),
                 Block::Table(table) => {
                     let mut out = vec![NodeRef::Caption(&table.caption)];
-                    let rows = table
-                        .head
-                        .rows
-                        .iter()
-                        .chain(
-                            table
-                                .bodies
-                                .iter()
-                                .flat_map(|body| body.head.iter().chain(body.body.iter())),
-                        )
-                        .chain(table.foot.rows.iter());
-                    out.extend(rows.flat_map(|row| row.cells.iter().map(NodeRef::Cell)));
+                    let mut cells = |rows: &'a [crate::Row]| {
+                        for row in rows {
+                            out.extend(row.cells.iter().map(NodeRef::Cell));
+                        }
+                    };
+                    cells(&table.head.rows);
+                    for body in &table.bodies {
+                        cells(&body.head);
+                        cells(&body.body);
+                    }
+                    cells(&table.foot.rows);
                     out
                 }
                 Block::Figure(b) => {
@@ -803,6 +802,34 @@ pub fn resolve<'a>(blocks: &'a [Block], path: &NodePath) -> Option<NodeRef<'a>> 
         node = *node.children().get(*index as usize)?;
     }
     Some(node)
+}
+
+struct OrderedResolver<'a> {
+    parent: Vec<u32>,
+    levels: Vec<Vec<NodeRef<'a>>>,
+}
+
+impl<'a> OrderedResolver<'a> {
+    fn new(blocks: &'a [Block]) -> Self {
+        OrderedResolver {
+            parent: Vec::new(),
+            levels: vec![blocks.iter().map(NodeRef::Block).collect()],
+        }
+    }
+
+    fn resolve(&mut self, path: &NodePath) -> Option<NodeRef<'a>> {
+        let (last, parent) = path.indices().split_last()?;
+        let pairs = self.parent.iter().zip(parent);
+        let shared = pairs.take_while(|(a, b)| a == b).count();
+        self.parent.truncate(shared);
+        self.levels.truncate(shared + 1);
+        for &step in parent.iter().skip(shared) {
+            let children = self.levels.last()?.get(step as usize)?.children();
+            self.parent.push(step);
+            self.levels.push(children);
+        }
+        self.levels.last()?.get(*last as usize).copied()
+    }
 }
 
 /// Calls `visit` for each node of the blocks in document order, with its
@@ -919,11 +946,24 @@ impl SourceMap {
     /// keeps an entry when a node of the same kind moved to its path. After a
     /// step that changes the tree, call [`SourceMap::follow`].
     pub fn retain_valid(&mut self, blocks: &[Block]) -> usize {
-        let before = self.entries.len();
-        self.entries.retain(|path, entry| {
-            resolve(blocks, path).is_some_and(|node| entry.kind.matches(node.kind()))
-        });
-        before - self.entries.len()
+        let mut resolver = OrderedResolver::new(blocks);
+        let valid: Vec<bool> = (self.entries.iter())
+            .map(|(path, entry)| {
+                resolver
+                    .resolve(path)
+                    .is_some_and(|node| entry.kind.matches(node.kind()))
+            })
+            .collect();
+        let removed = valid.iter().filter(|valid| !**valid).count();
+        if removed > 0 {
+            // A second map needs less code than the removal of single entries.
+            for ((path, entry), valid) in std::mem::take(&mut self.entries).into_iter().zip(valid) {
+                if valid {
+                    self.entries.insert(path, entry);
+                }
+            }
+        }
+        removed
     }
 
     /// Returns the entries whose span is outside `text` or splits a UTF-8
