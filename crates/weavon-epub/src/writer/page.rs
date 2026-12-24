@@ -42,6 +42,13 @@ pub(super) fn attribute(out: &mut String, key: &str, value: &str) {
 /// Returns the identifier in a form that EPUB permits. EPUB 2 needs an XML
 /// name without a colon. EPUB 3 needs text that a URL can hold.
 pub(super) fn identifier(id: &str, modern: bool) -> String {
+    if id.starts_with(|c: char| c.is_ascii_alphabetic())
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+    {
+        return id.to_owned();
+    }
     let mut out = String::with_capacity(id.len());
     if !modern && id.starts_with(|c: char| !c.is_alphabetic() && c != '_') {
         out.push_str("id_");

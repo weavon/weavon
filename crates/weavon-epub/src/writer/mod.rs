@@ -744,7 +744,9 @@ fn fill(out: &mut String, template: &str, values: &[&str]) {
 }
 
 fn escape_package(text: &str) -> String {
-    path::escape(text).replace('\'', "&#39;")
+    let mut out = String::with_capacity(text.len());
+    weavon_archive::xml::escape_xml_text_apos(text, &mut out);
+    out
 }
 
 struct PackageDocument<'a> {
