@@ -39,10 +39,16 @@ pub(crate) struct Composite {
     pub(crate) end: usize,
 }
 
+#[derive(Clone, Copy)]
+struct Point {
+    at: [i32; 2],
+    flag: u8,
+}
+
 /// A parsed simple glyph.
 pub(crate) struct Simple {
     end_pts: Vec<u16>,
-    points: Vec<(i32, i32, bool)>,
+    points: Vec<Point>,
     /// The byte range of the instructions.
     pub(crate) instructions: (usize, usize),
     /// The byte offset after the coordinates.
@@ -101,41 +107,41 @@ fn read_simple(data: &[u8]) -> Option<Result<Simple, &'static str>> {
         return None;
     }
     let mut pos = iend;
-    let mut flags = Vec::with_capacity(n_points);
-    while flags.len() < n_points {
+    let mut points = Vec::with_capacity(n_points);
+    while points.len() < n_points {
         let flag = u8_at(data, pos)?;
         pos += 1;
-        let mut count = 1;
+        let mut end = points.len() + 1;
         if flag & 0x08 != 0 {
-            count += usize::from(u8_at(data, pos)?);
+            end += usize::from(u8_at(data, pos)?);
             pos += 1;
         }
-        flags.resize(n_points.min(flags.len() + count), flag);
+        while points.len() < end.min(n_points) {
+            points.push(Point { at: [0; 2], flag });
+        }
     }
-    let mut axis = |short: u8, same: u8| {
+    for axis in 0..2 {
+        let (short, same) = (0x02 << axis, 0x10 << axis);
         let mut value = 0i32;
-        let mut values = Vec::with_capacity(n_points);
-        for flag in &flags {
-            if flag & short != 0 {
+        for point in &mut points {
+            if point.flag & short != 0 {
                 let delta = i32::from(u8_at(data, pos)?);
                 pos += 1;
-                value += if flag & same != 0 { delta } else { -delta };
-            } else if flag & same == 0 {
+                value += if point.flag & same != 0 {
+                    delta
+                } else {
+                    -delta
+                };
+            } else if point.flag & same == 0 {
                 value += i32::from(i16_at(data, pos)?);
                 pos += 2;
             }
-            values.push(value);
+            point.at[axis] = value;
         }
-        Some(values)
-    };
-    let (xs, ys) = (axis(0x02, 0x10)?, axis(0x04, 0x20)?);
-    let places = xs.into_iter().zip(ys);
-    let points = places
-        .zip(&flags)
-        .map(|((x, y), flag)| (x, y, flag & 0x01 != 0));
+    }
     Some(Ok(Simple {
         end_pts,
-        points: points.collect(),
+        points,
         instructions: (istart, iend),
         end: pos,
     }))
@@ -386,10 +392,11 @@ impl<'a> Face<'a> {
                 for &end in &simple.end_pts {
                     let end = usize::from(end) + 1;
                     contour.clear();
-                    for &(x, y, on) in simple.points.get(start..end).unwrap_or_default() {
+                    for point in simple.points.get(start..end).unwrap_or_default() {
                         // Glyph coordinates are small, so f32 holds them exactly.
-                        let (px, py) = apply(t, x as f32, y as f32);
-                        contour.push((px, py, on));
+                        let [x, y] = point.at.map(|value| value as f32);
+                        let (px, py) = apply(t, x, y);
+                        contour.push((px, py, point.flag & 0x01 != 0));
                     }
                     emit_contour(&contour, sink);
                     start = end;
