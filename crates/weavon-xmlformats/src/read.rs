@@ -299,6 +299,7 @@ fn append_dyn(items: &mut Vec<Inline>, part: &mut dyn Iterator<Item = Inline>) {
 }
 
 fn text(items: &mut Vec<Inline>, value: &str) {
+    items.reserve(2 * value.bytes().filter(|&byte| byte == b' ').count());
     let mut start = 0;
     while let Some(&first) = value.as_bytes().get(start) {
         let whitespace = space(char::from(first));
