@@ -185,7 +185,7 @@ fn write(
         cover_source.as_deref(),
     )?;
     let nav = nav_page(
-        &pages, nav_body, &metadata, &doc.meta, options, context, version,
+        &pages, &nav_body, &metadata, &doc.meta, options, context, version,
     )?;
     let mut nav = Page::new("nav.xhtml", nav);
     let mut content = None;
@@ -386,13 +386,12 @@ fn render_chapters(
         };
         chapter_fields.insert("pagetitle", Val::text(page_title));
         chapter_fields.insert("body-type", Val::text(chapter.matter));
-        chapter_fields.insert("body", Val::text(html.body.as_str()));
         let saved_css = html.highlighting_css.as_ref().map(|css| {
             chapter_fields
                 .0
                 .insert("highlighting-css".into(), Val::text(css.as_str()))
         });
-        let output = pages.render(&chapter_fields, context)?;
+        let output = pages.render_body(&mut chapter_fields, &html.body, context)?;
         if let Some(saved_css) = saved_css {
             if let Some(css) = saved_css {
                 chapter_fields.insert("highlighting-css", css);
@@ -411,7 +410,7 @@ fn render_chapters(
 
 fn nav_page(
     pages: &Pages<'_>,
-    nav_body: String,
+    nav_body: &str,
     metadata: &Metadata,
     meta: &Meta,
     options: &WriterOptions,
@@ -436,8 +435,7 @@ fn nav_page(
         let title = Values::new(options, version).render(value, context)?;
         nav_fields.insert("title", title);
     }
-    nav_fields.insert("body", Val::text(nav_body));
-    pages.render(&nav_fields, context)
+    pages.render_body(&mut nav_fields, nav_body, context)
 }
 
 /// Returns the name of the source file without its folder and its extension,
@@ -634,7 +632,7 @@ impl Pages<'_> {
         let page = context.render_template_limited(&self.template, fields, None, limit, limit)?;
         (page
             .map(|mut page| {
-                weavon_archive::xml::strip_illegal_xml_1_0_chars(&mut page);
+                strip_illegal_chars(&mut page);
                 if !self.custom_template && !page.ends_with('\n') {
                     page.push('\n');
                 }
@@ -642,6 +640,50 @@ impl Pages<'_> {
             })
             .ok_or_else(|| crate::app_err("The EPUB page exceeds the size limit.")))
         .map_err(Into::into)
+    }
+
+    /// Renders a page with a body. The default template writes the body once
+    /// and as it is, so it renders a mark, and the body then replaces the
+    /// mark without a layout.
+    fn render_body(
+        &self,
+        fields: &mut TemplateContext,
+        body: &str,
+        context: &Context,
+    ) -> Result<String> {
+        const MARK: &str = "\u{F8FF}body\u{F8FF}";
+        // The limit also counts the work of a layout.
+        let fits = body.len() <= self.page_limit / 1024;
+        // The template drops one final newline of a value.
+        let text = body.strip_suffix('\n').unwrap_or(body);
+        if fits && !self.custom_template && text.starts_with('<') && text.ends_with('>') {
+            fields.insert("body", Val::text(MARK));
+            let page = self.render(fields, context)?;
+            if let Some((before, after)) = page.split_once(MARK)
+                && !after.contains(MARK)
+                && page.len() + text.len() <= self.page_limit
+            {
+                let mut page = weavon_data::concat3(before, text, after);
+                strip_illegal_chars(&mut page);
+                return Ok(page);
+            }
+        }
+        fields.insert("body", Val::text(body));
+        self.render(fields, context)
+    }
+}
+
+/// Removes the characters that XML 1.0 forbids. Most pages have none, and a
+/// test of whole parts of the text finds that faster than a test of each
+/// character. The byte 0xEF starts U+FFFE and U+FFFF.
+fn strip_illegal_chars(text: &mut String) {
+    let suspicious =
+        |byte: u8| (byte < b' ' && !matches!(byte, b'\t' | b'\n' | b'\r')) || byte == 0xEF;
+    if text.as_bytes().chunks(256).any(|part| {
+        part.iter()
+            .fold(false, |found, &byte| found | suspicious(byte))
+    }) {
+        weavon_archive::xml::strip_illegal_xml_1_0_chars(text);
     }
 }
 
