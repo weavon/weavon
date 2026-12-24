@@ -222,6 +222,10 @@ fn parse_error_str(message: &str) -> BoxError {
     )))
 }
 
+fn token_limit() -> BoxError {
+    parse_error_str("the data has more tokens than the limit")
+}
+
 fn kernel_error(error: &CosError) -> BoxError {
     match error {
         CosError::Malformed {
@@ -289,7 +293,7 @@ impl<'a> Lexer<'a> {
     /// Returns the next token, or `None` at the end of the data.
     pub(crate) fn next(&mut self) -> Result<Option<Token<'a>>> {
         if self.at_token_limit() {
-            return Err(parse_error("the data has more tokens than the limit"));
+            return Err(token_limit());
         }
         let mut lexer = self.kernel();
         let token = lexer.next_token();
@@ -340,7 +344,7 @@ impl<'a> Parser<'a> {
     /// Parses an object that starts with `token`.
     pub(crate) fn object_from(&mut self, token: Token<'a>, depth: usize) -> Result<Object> {
         Ok(match token {
-            Token::Int(value) => self.maybe_reference(value),
+            Token::Int(value) => self.maybe_reference(value)?,
             Token::Real(value) => Object::Real(value),
             Token::Name(name) => Object::Name(name.into()),
             Token::Str(bytes) => Object::Str(bytes.into()),
@@ -427,17 +431,25 @@ impl<'a> Parser<'a> {
 
     /// Reads `n g R` as a reference. Any other input after the first
     /// integer stays unread.
-    fn maybe_reference(&mut self, value: i64) -> Object {
+    fn maybe_reference(&mut self, value: i64) -> Result<Object> {
         let save = self.lexer.pos;
         if let Ok(id) = u32::try_from(value)
-            && let Ok(Some(Token::Int(generation))) = self.lexer.next()
+            && let Some(Token::Int(generation)) = self.lookahead()?
             && let Ok(generation) = u16::try_from(generation)
-            && let Ok(Some(Token::Keyword(b"R"))) = self.lexer.next()
+            && let Some(Token::Keyword(b"R")) = self.lookahead()?
         {
-            return Object::Ref(id, generation);
+            return Ok(Object::Ref(id, generation));
         }
         self.lexer.pos = save;
-        Object::Int(value)
+        Ok(Object::Int(value))
+    }
+
+    /// Returns `None` for bytes that are no token. The token limit is an error.
+    fn lookahead(&mut self) -> Result<Option<Token<'a>>> {
+        if self.lexer.at_token_limit() {
+            return Err(token_limit());
+        }
+        Ok(self.lexer.next().unwrap_or(None))
     }
 }
 
