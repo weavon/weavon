@@ -17,19 +17,17 @@ impl PageUnderstanding {
     pub fn overlay_boxes(&self, source: &str) -> Result<Vec<OverlayBox>> {
         locator(source, self.page, None)?;
         let locators = block_locators(source, self)?;
-        (1u32..)
-            .zip(&self.blocks)
-            .zip(locators)
-            .map(|((order, block), locator)| {
-                let kind = block.source.kind;
-                let mut overlay = OverlayBox::new(locator, overlay_kind(kind), block.source.bbox);
-                overlay.reading_order = Some(order);
-                if matches!(kind, BlockKind::BulletList | BlockKind::OrderedList) {
-                    overlay.label = Some("list".to_owned());
-                }
-                Ok(overlay)
-            })
-            .collect()
+        let mut boxes = Vec::with_capacity(self.blocks.len());
+        for ((order, block), locator) in (1u32..).zip(&self.blocks).zip(locators) {
+            let kind = block.source.kind;
+            let mut overlay = OverlayBox::new(locator, overlay_kind(kind), block.source.bbox);
+            overlay.reading_order = Some(order);
+            if matches!(kind, BlockKind::BulletList | BlockKind::OrderedList) {
+                overlay.label = Some("list".to_owned());
+            }
+            boxes.push(overlay);
+        }
+        Ok(boxes)
     }
 }
 

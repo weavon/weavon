@@ -1,9 +1,15 @@
 //! A search vault: static HTML, JavaScript and JSON files that search a
 //! corpus in a browser with no server and no network.
 
-use std::collections::{BTreeMap, BTreeSet};
+#[cfg(test)]
+mod pages;
 
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+use weavon_ast::SortCold as _;
 use weavon_ast::json::JsonWriter;
+use weavon_core::inflate_text;
 
 use crate::analyze::{CharClass, char_class};
 use crate::document::{BlockKind, DocumentText};
@@ -12,21 +18,13 @@ use crate::fold::fold;
 use crate::index::CorpusIndex;
 use crate::limits::Interrupt;
 
-const SCRIPT: &str = include_str!("vault.js");
-const STYLE: &str = "body{font:16px/1.5 system-ui,sans-serif;margin:0;color:#1d1d1f;background:#fff}\
-main{max-width:46rem;margin:0 auto;padding:2rem 1rem}\
-h1{font-size:1.5rem;margin:0 0 1rem}\
-form{display:flex;gap:.5rem}\
-input{flex:1;font:inherit;padding:.5rem .75rem;border:1px solid #8a8a8e;border-radius:.375rem}\
-button{font:inherit;padding:.5rem 1rem;border:0;border-radius:.375rem;background:#1d1d1f;color:#fff}\
-.hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}\
-ol{padding:0;list-style:none}li{margin:0 0 1.25rem}\
-a{color:#0b57d0}.path{color:#5f6368;font-size:.875rem;margin:0}\
-p{white-space:pre-wrap;overflow-wrap:anywhere}\
-section{padding:.25rem .5rem;border-radius:.375rem}section:target{background:#fff3b0}\
-@media (prefers-color-scheme:dark){body{background:#151516;color:#f2f2f7}a{color:#8ab4f8}\
-input{background:#1f1f21;color:inherit}button{background:#f2f2f7;color:#151516}\
-.path{color:#a1a1a6}section:target{background:#4a3f00}}";
+static ASSETS: LazyLock<String> = LazyLock::new(|| {
+    inflate_text(
+        include_bytes!(concat!(env!("OUT_DIR"), "/vault.zlib")),
+        ASSET_BYTES,
+    )
+});
+const ASSET_BYTES: usize = 8 << 10;
 const PAGE_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'";
 const SEARCH_POLICY: &str =
     "default-src 'none'; script-src 'self' file:; style-src 'unsafe-inline'";
@@ -99,8 +97,37 @@ pub struct Vault {
 }
 
 struct Posting {
+    document: u32,
     count: u32,
     blocks: Vec<u32>,
+}
+
+struct NonAsciiSet(Vec<u64>);
+
+impl NonAsciiSet {
+    fn new() -> Self {
+        NonAsciiSet(vec![0; char::MAX as usize / 64 + 1])
+    }
+
+    fn add(&mut self, text: &str) {
+        for c in text.chars() {
+            if !c.is_ascii() {
+                self.0[c as usize / 64] |= 1 << (c as u32 % 64);
+            }
+        }
+    }
+
+    fn each(&self, visit: &mut dyn FnMut(char)) {
+        for (base, &word) in (0u32..).step_by(64).zip(&self.0) {
+            let mut left = word;
+            while left != 0 {
+                if let Some(c) = char::from_u32(base + left.trailing_zeros()) {
+                    visit(c);
+                }
+                left &= left - 1;
+            }
+        }
+    }
 }
 
 impl Vault {
@@ -114,30 +141,38 @@ impl Vault {
         options: &VaultOptions,
         interrupt: &Interrupt,
     ) -> Result<Self, IndexError> {
-        let mut postings: BTreeMap<String, BTreeMap<u32, Posting>> = BTreeMap::new();
-        let mut raw_chars = BTreeSet::new();
-        let mut folded_chars = BTreeSet::new();
+        let mut postings: Vec<(String, Vec<Posting>)> = Vec::new();
+        let mut places: HashMap<String, usize> = HashMap::new();
+        let [mut raw_chars, mut folded_chars] = [NonAsciiSet::new(), NonAsciiSet::new()];
         let mut files = Vec::new();
         let mut documents = Vec::new();
         for (number, info) in (0u32..).zip(index.documents()) {
             interrupt.poll()?;
             let text = info.text();
-            let parts = std::iter::once(text.title.as_str())
-                .chain(text.blocks.iter().map(|block| block.text.as_str()));
-            for (block, part) in (0u32..).zip(parts) {
-                raw_chars.extend(part.chars().filter(|c| !c.is_ascii()));
+            let mut add = |block: u32, part: &str| {
+                raw_chars.add(part);
                 let folded = fold(part);
-                folded_chars.extend(folded.chars().filter(|c| !c.is_ascii()));
+                folded_chars.add(&folded);
                 for term in terms(&folded) {
-                    let posting =
-                        postings
-                            .entry(term)
-                            .or_default()
-                            .entry(number)
-                            .or_insert(Posting {
-                                count: 0,
-                                blocks: Vec::new(),
-                            });
+                    let place = match places.get(&term) {
+                        Some(&place) => place,
+                        None => {
+                            places.insert(term.clone(), postings.len());
+                            postings.push((term, Vec::new()));
+                            postings.len() - 1
+                        }
+                    };
+                    let documents = &mut postings[place].1;
+                    if documents.last().is_none_or(|last| last.document != number) {
+                        documents.push(Posting {
+                            document: number,
+                            count: 0,
+                            blocks: Vec::new(),
+                        });
+                    }
+                    let Some(posting) = documents.last_mut() else {
+                        continue;
+                    };
                     posting.count = posting.count.saturating_add(1);
                     if posting.blocks.last() != Some(&block)
                         && posting.blocks.len() < MAX_BLOCKS_PER_POSTING
@@ -145,6 +180,10 @@ impl Vault {
                         posting.blocks.push(block);
                     }
                 }
+            };
+            add(0, &text.title);
+            for (block, part) in (1u32..).zip(&text.blocks) {
+                add(block, &part.text);
             }
             files.push(VaultFile {
                 path: page_path(number),
@@ -156,10 +195,10 @@ impl Vault {
             .len()
             .div_ceil(options.terms_per_shard.max(1))
             .max(1);
-        let mut shards: Vec<Vec<(&String, &BTreeMap<u32, Posting>)>> =
-            vec![Vec::new(); shard_count];
-        for (term, documents) in &postings {
-            shards[shard_of(term, shard_count)].push((term, documents));
+        postings.sort_cold_by(|a, b| a.0.cmp(&b.0));
+        let mut shards: Vec<Vec<&(String, Vec<Posting>)>> = vec![Vec::new(); shard_count];
+        for entry in &postings {
+            shards[shard_of(&entry.0, shard_count)].push(entry);
         }
         let mut out = vec![
             VaultFile {
@@ -168,7 +207,7 @@ impl Vault {
             },
             VaultFile {
                 path: "vault.js".to_owned(),
-                bytes: SCRIPT.as_bytes().to_vec(),
+                bytes: asset(Asset::Script).as_bytes().to_vec(),
             },
             VaultFile {
                 path: "data/meta.js".to_owned(),
@@ -275,31 +314,24 @@ fn harden(json: &str) -> String {
         .replace('\u{2029}', "\\u2029")
 }
 
+enum Asset {
+    Script,
+    Head,
+    Search,
+}
+
+fn asset(asset: Asset) -> &'static str {
+    ASSETS.split('\0').nth(asset as usize).unwrap_or_default()
+}
+
 fn head(title: &str, policy: &str) -> String {
-    format!(
-        "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n\
-         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-         <meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\">\n\
-         <meta name=\"referrer\" content=\"no-referrer\">\n\
-         <title>{}</title>\n<style>{STYLE}</style>\n</head>\n",
-        html(title)
-    )
+    asset(Asset::Head)
+        .replace("{policy}", policy)
+        .replace("{title}", &html(title))
 }
 
 fn search_page(title: &str) -> String {
-    let mut out = head(title, SEARCH_POLICY);
-    out.push_str(&format!(
-        "<body>\n<main>\n<h1>{}</h1>\n\
-         <form id=\"search\" role=\"search\" action=\"index.html\">\
-         <label class=\"hidden\" for=\"q\">Search</label>\
-         <input id=\"q\" name=\"q\" type=\"search\" autocomplete=\"off\" autofocus>\
-         <button>Search</button></form>\n\
-         <p id=\"status\" aria-live=\"polite\"></p>\n<ol id=\"results\"></ol>\n</main>\n\
-         <script src=\"data/meta.js\"></script>\n<script src=\"vault.js\"></script>\n\
-         </body>\n</html>\n",
-        html(title)
-    ));
-    out
+    head(title, SEARCH_POLICY) + &asset(Asset::Search).replace("{title}", &html(title))
 }
 
 fn page(vault_title: &str, path: &str, text: &DocumentText) -> String {
@@ -334,8 +366,8 @@ fn page(vault_title: &str, path: &str, text: &DocumentText) -> String {
 fn meta(
     shard_count: usize,
     documents: &[(String, String, String)],
-    raw_chars: &BTreeSet<char>,
-    folded_chars: &BTreeSet<char>,
+    raw_chars: &NonAsciiSet,
+    folded_chars: &NonAsciiSet,
 ) -> String {
     let mut out = JsonWriter::new();
     out.object(|out| {
@@ -344,15 +376,15 @@ fn meta(
         out.field_usize("maxTokenBytes", MAX_TOKEN_BYTES);
         out.field("fold", |out| {
             out.object(|out| {
-                for &c in raw_chars {
+                raw_chars.each(&mut |c| {
                     let key = c.to_string();
                     out.field_str(&key, &fold(&key));
-                }
+                });
             });
         });
         out.field("classes", |out| {
             out.object(|out| {
-                for &c in folded_chars {
+                folded_chars.each(&mut |c| {
                     let class = match char_class(c) {
                         CharClass::Word => "w",
                         CharClass::Mark => "m",
@@ -360,7 +392,7 @@ fn meta(
                         CharClass::Gap => "g",
                     };
                     out.field_str(&c.to_string(), class);
-                }
+                });
             });
         });
         out.field("docs", |out| {
@@ -381,29 +413,18 @@ fn meta(
     format!("window.WEAVON_VAULT_META = {};\n", harden(out.as_str()))
 }
 
-fn shard(number: usize, terms: &[(&String, &BTreeMap<u32, Posting>)]) -> String {
+fn shard(number: usize, terms: &[&(String, Vec<Posting>)]) -> String {
     let mut out = JsonWriter::new();
     out.object(|out| {
         for (term, documents) in terms {
             out.field(term, |out| {
                 out.array(|out| {
-                    for (document, posting) in *documents {
+                    for posting in documents {
                         out.item(|out| {
                             out.array(|out| {
+                                numbers(out, &[posting.document, posting.count]);
                                 out.item(|out| {
-                                    out.u64(u64::from(*document));
-                                });
-                                out.item(|out| {
-                                    out.u64(u64::from(posting.count));
-                                });
-                                out.item(|out| {
-                                    out.array(|out| {
-                                        for block in &posting.blocks {
-                                            out.item(|out| {
-                                                out.u64(u64::from(*block));
-                                            });
-                                        }
-                                    });
+                                    out.array(|out| numbers(out, &posting.blocks));
                                 });
                             });
                         });
@@ -415,9 +436,22 @@ fn shard(number: usize, terms: &[(&String, &BTreeMap<u32, Posting>)]) -> String 
     format!("WEAVON_VAULT_SHARD({number}, {});\n", harden(out.as_str()))
 }
 
+fn numbers(out: &mut JsonWriter, values: &[u32]) {
+    for &value in values {
+        out.item_u64(value.into());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_asset_is_its_source_file() {
+        assert_eq!(asset(Asset::Script), include_str!("vault.js"));
+        assert_eq!(asset(Asset::Head), pages::HEAD);
+        assert_eq!(asset(Asset::Search), pages::SEARCH);
+    }
 
     #[test]
     fn terms_split_words_and_cjk_runs() {

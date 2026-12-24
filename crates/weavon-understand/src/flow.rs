@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use crate::Result;
 use weavon_ast::{Attr, Block, SortCold as _};
 use weavon_core::Context;
@@ -50,10 +52,12 @@ impl Draft {
         }
     }
 
-    pub(crate) fn map_boxes(&mut self, map: impl Fn(Rect) -> Result<Rect>) -> Result<()> {
+    pub(crate) fn map_boxes(&mut self, map: &dyn Fn(Rect) -> Result<Rect>) -> Result<()> {
         self.bbox = map(self.bbox)?;
-        for column in self.table.iter_mut().flat_map(|table| &mut table.columns) {
-            *column = map(*column)?;
+        if let Some(table) = &mut self.table {
+            for column in &mut table.columns {
+                *column = map(*column)?;
+            }
         }
         Ok(())
     }
@@ -104,34 +108,37 @@ pub(crate) fn blocks(flow: Vec<Element<'_>>, facts: &PageFacts<'_>) -> Result<Ve
             other => others.push(other),
         }
     }
-    let mut items = cluster_lines(segments, |segment| segment.bbox)
-        .into_iter()
-        .filter_map(|line| TextLine::join(line).transpose())
-        .map(|line| line.map(Element::Text))
-        .collect::<Result<Vec<_>>>()?;
+    let mut items = Vec::new();
+    for line in cluster_lines(segments, |segment| segment.bbox) {
+        if let Some(line) = TextLine::join(line)? {
+            items.push(Element::Text(line));
+        }
+    }
     items.extend(others);
     items.sort_cold_by(|a, b| a.bbox().y0().total_cmp(&b.bbox().y0()));
     let mut drafts = Vec::new();
     let mut run = Vec::new();
     for item in items {
-        match item {
-            Element::Text(line) => run.push(line),
-            Element::Image { image, bbox } => {
-                drafts.extend(text_blocks(std::mem::take(&mut run), facts)?);
-                drafts.push(Draft::new(figure_block(image), BlockKind::Figure, bbox));
+        let element = match item {
+            Element::Text(line) => {
+                run.push(line);
+                continue;
             }
-            Element::Table(table) => {
-                drafts.extend(text_blocks(std::mem::take(&mut run), facts)?);
-                let bbox = table.bbox;
-                let (block, report) = table.into_block(facts.lexicon, facts.check_table_sums)?;
-                drafts.push(Draft {
-                    table: Some(report),
-                    ..Draft::new(block, BlockKind::Table, bbox)
-                });
-            }
+            element => element,
+        };
+        text_blocks(std::mem::take(&mut run), facts, &mut drafts)?;
+        let bbox = element.bbox();
+        if let Element::Image { image, .. } = element {
+            drafts.push(Draft::new(figure_block(image), BlockKind::Figure, bbox));
+        } else if let Element::Table(table) = element {
+            let (block, report) = table.into_block(facts.lexicon, facts.check_table_sums)?;
+            drafts.push(Draft {
+                table: Some(report),
+                ..Draft::new(block, BlockKind::Table, bbox)
+            });
         }
     }
-    drafts.extend(text_blocks(run, facts)?);
+    text_blocks(run, facts, &mut drafts)?;
     Ok(drafts)
 }
 
@@ -143,10 +150,12 @@ struct Geometry {
 
 impl Geometry {
     fn new(lines: &[TextLine<'_>]) -> Self {
-        let mut starts: Vec<i64> = lines
-            .iter()
-            .map(|line| line.bbox.x0().round() as i64)
-            .collect();
+        let mut starts: Vec<i64> = Vec::with_capacity(lines.len());
+        let mut right = f32::NEG_INFINITY;
+        for line in lines {
+            starts.push(line.bbox.x0().round() as i64);
+            right = right.max(line.bbox.x1());
+        }
         starts.sort_cold();
         let mut left = starts.first().copied().unwrap_or(0);
         let mut best = 0;
@@ -156,17 +165,14 @@ impl Geometry {
                 left = chunk[0];
             }
         }
-        let mut gaps: Vec<f32> = lines
-            .windows(2)
-            .map(|pair| (pair[1].bbox.y0() - pair[0].bbox.y1()).max(0.0))
-            .collect();
+        let mut gaps: Vec<f32> = Vec::with_capacity(lines.len());
+        for pair in lines.windows(2) {
+            gaps.push((pair[1].bbox.y0() - pair[0].bbox.y1()).max(0.0));
+        }
         gaps.sort_cold_by(f32::total_cmp);
         Self {
             left: left as f32,
-            right: lines
-                .iter()
-                .map(|line| line.bbox.x1())
-                .fold(f32::NEG_INFINITY, f32::max),
+            right,
             line_gap: gaps.get(gaps.len() / 4).copied().unwrap_or(0.0),
         }
     }
@@ -214,14 +220,24 @@ struct Previous {
     lead_in: bool,
 }
 
-fn text_blocks(lines: Vec<TextLine<'_>>, facts: &PageFacts<'_>) -> Result<Vec<Draft>> {
+fn text_blocks(
+    lines: Vec<TextLine<'_>>,
+    facts: &PageFacts<'_>,
+    drafts: &mut Vec<Draft>,
+) -> Result<()> {
     if lines.is_empty() {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let geometry = Geometry::new(&lines);
-    let texts: Vec<String> = lines.iter().map(TextLine::text).collect();
-    let markers: Vec<Option<Marker>> = texts.iter().map(|text| parse_marker(text)).collect();
-    let starts: Vec<f32> = lines.iter().map(|line| line.bbox.x0()).collect();
+    let mut markers: Vec<Option<Marker>> = Vec::with_capacity(lines.len());
+    let mut starts: Vec<f32> = Vec::with_capacity(lines.len());
+    let mut lead_ins: Vec<bool> = Vec::with_capacity(lines.len());
+    for line in &lines {
+        let text = line.text();
+        markers.push(parse_marker(&text));
+        starts.push(line.bbox.x0());
+        lead_ins.push(text.trim_end().ends_with(':'));
+    }
     let mut groups: Vec<Group<'_>> = Vec::new();
     let mut previous: Option<Previous> = None;
     for (index, line) in lines.into_iter().enumerate() {
@@ -242,7 +258,7 @@ fn text_blocks(lines: Vec<TextLine<'_>>, facts: &PageFacts<'_>) -> Result<Vec<Dr
             bbox: line.bbox,
             size,
             bold: line.style.bold,
-            lead_in: texts[index].trim_end().ends_with(':'),
+            lead_in: lead_ins[index],
         };
         let last = groups.last_mut();
         if line.style.mono {
@@ -323,7 +339,7 @@ fn text_blocks(lines: Vec<TextLine<'_>>, facts: &PageFacts<'_>) -> Result<Vec<Dr
         }
         previous = Some(next);
     }
-    emit(groups, facts)
+    emit(groups, facts, drafts)
 }
 
 fn continues_item(group: &Group<'_>, x0: f32, size: f32) -> bool {
@@ -346,13 +362,19 @@ fn has_later_item(
     else {
         return false;
     };
-    markers
-        .iter()
-        .zip(starts)
-        .skip(index + 1)
-        .take(MAX_LOOKAHEAD)
-        .find(|&(marker, &start)| marker.is_some() || start < text_x - MARGIN_EM * size)
-        .is_some_and(|(marker, &start)| marker.is_some() && start >= marker_x - MARGIN_EM * size)
+    for next in lines_after(index, markers.len()) {
+        if markers[next].is_some() {
+            return starts[next] >= marker_x - MARGIN_EM * size;
+        }
+        if starts[next] < text_x - MARGIN_EM * size {
+            return false;
+        }
+    }
+    false
+}
+
+fn lines_after(index: usize, lines: usize) -> Range<usize> {
+    index + 1..lines.min(index + 1 + MAX_LOOKAHEAD)
 }
 
 fn continues_list(groups: &[Group<'_>], marker: &Marker, x0: f32, size: f32) -> bool {
@@ -376,16 +398,12 @@ fn has_successor(markers: &[Option<Marker>], starts: &[f32], index: usize, size:
     let (Some(Some(marker)), Some(&x0)) = (markers.get(index), starts.get(index)) else {
         return false;
     };
-    for (next, &start) in markers
-        .iter()
-        .zip(starts)
-        .skip(index + 1)
-        .take(MAX_LOOKAHEAD)
-    {
+    for next in lines_after(index, markers.len()) {
+        let start = starts[next];
         if start < x0 - MARGIN_EM * size {
             return false;
         }
-        if let Some(next) = next
+        if let Some(next) = &markers[next]
             && (start - x0).abs() <= MARGIN_EM * size
         {
             return marker.precedes(next);
@@ -394,31 +412,32 @@ fn has_successor(markers: &[Option<Marker>], starts: &[f32], index: usize, size:
     false
 }
 
-fn line_text(lines: &[TextLine<'_>]) -> String {
-    lines
-        .iter()
-        .map(TextLine::text)
-        .collect::<Vec<_>>()
-        .join(" ")
+pub(crate) fn line_text(lines: &[TextLine<'_>]) -> String {
+    let mut text = String::new();
+    for (index, line) in lines.iter().enumerate() {
+        if index > 0 {
+            text.push(' ');
+        }
+        text.push_str(&line.text());
+    }
+    text
 }
 
-fn bbox_of<'a, 'p: 'a>(lines: impl IntoIterator<Item = &'a TextLine<'p>>) -> Result<Option<Rect>> {
-    union_all(lines.into_iter().map(|line| line.bbox))
-}
-
-fn emit(groups: Vec<Group<'_>>, facts: &PageFacts<'_>) -> Result<Vec<Draft>> {
-    let mut drafts = Vec::new();
+fn emit(groups: Vec<Group<'_>>, facts: &PageFacts<'_>, drafts: &mut Vec<Draft>) -> Result<()> {
     let mut items = Vec::new();
     for group in groups {
         let GroupKind::Item {
             marker, marker_x, ..
         } = group.kind
         else {
-            flush_items(&mut items, &mut drafts, facts)?;
-            drafts.extend(group_draft(group, facts)?);
+            flush_items(&mut items, drafts, facts)?;
+            if let Some(draft) = group_draft(group, facts)? {
+                drafts.push(draft);
+            }
             continue;
         };
-        let Some(bbox) = bbox_of(group.paragraphs.iter().flatten())? else {
+        let mut boxes = group.paragraphs.iter().flatten().map(|line| line.bbox);
+        let Some(bbox) = union_all(&mut boxes)? else {
             continue;
         };
         let mut paragraphs = group.paragraphs;
@@ -426,17 +445,15 @@ fn emit(groups: Vec<Group<'_>>, facts: &PageFacts<'_>) -> Result<Vec<Draft>> {
             *first = first.after(marker.content_start);
         }
         let single = paragraphs.len() == 1;
-        let blocks = paragraphs
-            .iter()
-            .map(|lines| {
-                let inlines = paragraph_inlines(lines, facts.lexicon, Bold::Keep);
-                if single {
-                    Block::Plain(inlines)
-                } else {
-                    Block::Para(inlines)
-                }
-            })
-            .collect();
+        let mut blocks = Vec::with_capacity(paragraphs.len());
+        for lines in &paragraphs {
+            let inlines = paragraph_inlines(lines, facts.lexicon, Bold::Keep);
+            blocks.push(if single {
+                Block::Plain(inlines)
+            } else {
+                Block::Para(inlines)
+            });
+        }
         items.push(ItemDraft {
             marker,
             marker_x,
@@ -444,8 +461,7 @@ fn emit(groups: Vec<Group<'_>>, facts: &PageFacts<'_>) -> Result<Vec<Draft>> {
             bbox,
         });
     }
-    flush_items(&mut items, &mut drafts, facts)?;
-    Ok(drafts)
+    flush_items(&mut items, drafts, facts)
 }
 
 fn flush_items(
@@ -468,8 +484,11 @@ fn flush_items(
 }
 
 fn group_draft(group: Group<'_>, facts: &PageFacts<'_>) -> Result<Option<Draft>> {
-    let lines: Vec<TextLine<'_>> = group.paragraphs.into_iter().flatten().collect();
-    let Some(bbox) = bbox_of(&lines)? else {
+    let mut lines = Vec::new();
+    for mut paragraph in group.paragraphs {
+        lines.append(&mut paragraph);
+    }
+    let Some(bbox) = union_all(&mut lines.iter().map(|line| line.bbox))? else {
         return Ok(None);
     };
     if matches!(group.kind, GroupKind::Code) {
@@ -523,30 +542,29 @@ fn group_draft(group: Group<'_>, facts: &PageFacts<'_>) -> Result<Option<Draft>>
 }
 
 fn code_text(lines: &[TextLine<'_>]) -> String {
-    let mut widths: Vec<f32> = lines
-        .iter()
-        .flat_map(|line| &line.runs)
-        .filter_map(|run| {
+    let mut widths: Vec<f32> = Vec::new();
+    let mut left = f32::INFINITY;
+    for line in lines {
+        left = left.min(line.bbox.x0());
+        for run in &line.runs {
             let count = run.text.chars().count();
-            (count > 0).then(|| run.bbox.width() / count as f32)
-        })
-        .filter(|width| *width > 0.0)
-        .collect();
+            let width = run.bbox.width() / count as f32;
+            if count > 0 && width > 0.0 {
+                widths.push(width);
+            }
+        }
+    }
     widths.sort_cold_by(f32::total_cmp);
     let Some(&advance) = widths.get(widths.len() / 2) else {
         return line_text(lines);
     };
-    let mut pitches: Vec<f32> = lines
-        .windows(2)
-        .map(|pair| pair[1].bbox.y0() - pair[0].bbox.y0())
-        .filter(|pitch| *pitch > 0.0)
-        .collect();
-    pitches.sort_cold_by(f32::total_cmp);
-    let pitch = pitches.first().copied();
-    let left = lines
-        .iter()
-        .map(|line| line.bbox.x0())
-        .fold(f32::INFINITY, f32::min);
+    let mut pitch: Option<f32> = None;
+    for pair in lines.windows(2) {
+        let distance = pair[1].bbox.y0() - pair[0].bbox.y0();
+        if distance > 0.0 {
+            pitch = Some(pitch.map_or(distance, |pitch| pitch.min(distance)));
+        }
+    }
     let steps = |distance: f32, unit: f32, limit: usize| {
         ((distance / unit).round().max(0.0) as usize).min(limit)
     };

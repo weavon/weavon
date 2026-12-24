@@ -1,7 +1,6 @@
 mod decode;
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -299,39 +298,40 @@ impl CorpusIndex {
         &self.tables.blocks[range.start as usize..range.end as usize]
     }
 
-    fn analyzed_docs(&self) -> BTreeMap<DocPath, AnalyzedDoc> {
+    fn analyzed_docs(&self) -> Vec<(DocPath, AnalyzedDoc)> {
         let tables = &self.tables;
-        let mut docs: Vec<AnalyzedDoc> = tables
-            .docs
-            .iter()
-            .map(|row| AnalyzedDoc {
+        let mut docs: Vec<(DocPath, AnalyzedDoc)> = Vec::with_capacity(tables.docs.len());
+        for row in &tables.docs {
+            let mut blocks = Vec::with_capacity(row.blocks.len());
+            for block in &tables.blocks[row.blocks.start as usize..row.blocks.end as usize] {
+                blocks.push(StoredBlock {
+                    kind: block.kind,
+                    locator: block.locator.get(&tables.strings).to_owned(),
+                    text: block.text.get(&tables.text).to_owned(),
+                    source_span: block.source_span.clone(),
+                });
+            }
+            let doc = AnalyzedDoc {
                 stamp: row.stamp,
                 content_hash: row.content_hash,
                 format: row.format.get(&tables.strings).to_owned(),
                 title: row.title.get(&tables.strings).to_owned(),
                 ids: row.ids.get(&tables.strings).to_owned(),
-                blocks: tables.blocks[row.blocks.start as usize..row.blocks.end as usize]
-                    .iter()
-                    .map(|block| StoredBlock {
-                        kind: block.kind,
-                        locator: block.locator.get(&tables.strings).to_owned(),
-                        text: block.text.get(&tables.text).to_owned(),
-                        source_span: block.source_span.clone(),
-                    })
-                    .collect(),
+                blocks,
                 terms: Vec::new(),
                 tokens: row.tokens,
                 entities: Vec::new(),
-            })
-            .collect();
+            };
+            docs.push((row.path.clone(), doc));
+        }
         for term in &tables.terms {
             let text: Arc<str> = term.text.get(&tables.term_text).into();
             for (doc, tf) in self.postings(term) {
-                docs[doc as usize].terms.push((Arc::clone(&text), tf));
+                docs[doc as usize].1.terms.push((Arc::clone(&text), tf));
             }
         }
         for row in &tables.entities {
-            docs[row.doc as usize].entities.push(StoredEntity {
+            docs[row.doc as usize].1.entities.push(StoredEntity {
                 block: row.block,
                 entity: Entity {
                     kind: row.kind,
@@ -341,15 +341,7 @@ impl CorpusIndex {
                 },
             });
         }
-        let mut analyzed = BTreeMap::new();
-        analyzed.extend(
-            tables
-                .docs
-                .iter()
-                .zip(docs)
-                .map(|(row, doc)| (row.path.clone(), doc)),
-        );
-        analyzed
+        docs
     }
 }
 

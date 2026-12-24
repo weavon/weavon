@@ -74,6 +74,11 @@ impl<'a> ByteReader<'a> {
     }
 
     #[inline(always)]
+    pub(crate) fn record<const N: usize>(&mut self) -> Result<Self> {
+        Ok(ByteReader::new(self.take(N)?, self.section))
+    }
+
+    #[inline(always)]
     pub(crate) fn u8(&mut self) -> Result<u8> {
         Ok(self.array::<1>()?[0])
     }

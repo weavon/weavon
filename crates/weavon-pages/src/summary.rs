@@ -1,8 +1,9 @@
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use crate::geometry::Rect;
 use crate::page::{Page, PageItem, WritingDirection};
+use crate::sort::{sort_by_keys, total_cmp_key};
 
 /// How much of the document an analysis knew when it read a page.
 #[non_exhaustive]
@@ -72,7 +73,7 @@ pub struct RepeatedBand {
 #[derive(Clone, Debug)]
 struct SpaceSaving<K> {
     cap: usize,
-    entries: BTreeMap<K, Tally>,
+    entries: Vec<(K, Tally)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -85,7 +86,7 @@ impl<K: Ord + Clone> SpaceSaving<K> {
     fn new(cap: usize) -> Self {
         Self {
             cap,
-            entries: BTreeMap::new(),
+            entries: Vec::new(),
         }
     }
 
@@ -93,19 +94,20 @@ impl<K: Ord + Clone> SpaceSaving<K> {
         if weight == 0 || self.cap == 0 {
             return;
         }
-        if let Some(tally) = self.entries.get_mut(&key) {
-            tally.count = tally.count.saturating_add(weight);
-            return;
-        }
+        let mut place = match self.entries.binary_search_by(|(known, _)| known.cmp(&key)) {
+            Ok(place) => {
+                let count = &mut self.entries[place].1.count;
+                *count = count.saturating_add(weight);
+                return;
+            }
+            Err(place) => place,
+        };
         let mut floor = 0;
         if self.entries.len() >= self.cap {
-            let smallest = self
-                .entries
-                .iter()
-                .min_by_key(|(_, tally)| tally.count)
-                .map(|(key, tally)| (key.clone(), tally.count));
-            if let Some((victim, count)) = smallest {
-                self.entries.remove(&victim);
+            let counts = self.entries.iter().map(|(_, tally)| tally.count);
+            if let Some((victim, count)) = counts.enumerate().min_by_key(|&(_, count)| count) {
+                self.entries.remove(victim);
+                place -= usize::from(victim < place);
                 floor = count;
             }
         }
@@ -113,7 +115,7 @@ impl<K: Ord + Clone> SpaceSaving<K> {
             count: floor.saturating_add(weight),
             inherited: floor,
         };
-        self.entries.insert(key, tally);
+        self.entries.insert(place, (key, tally));
     }
 
     fn lower_bounds(&self) -> impl Iterator<Item = (&K, u64)> {
@@ -314,17 +316,19 @@ impl DocumentSummaryBuilder {
 
     fn summarize(&self, mode: AnalysisMode) -> DocumentSummary {
         let repeated = |band: &SpaceSaving<String>| {
-            band.lower_bounds()
-                .filter(|&(_, pages)| {
-                    self.page_count >= 3
-                        && pages >= 3
-                        && pages.saturating_mul(2) >= u64::from(self.page_count)
-                })
-                .map(|(text, pages)| RepeatedBand {
-                    text: text.clone(),
-                    pages: u32::try_from(pages).unwrap_or(u32::MAX),
-                })
-                .collect()
+            let mut found = Vec::new();
+            for (text, pages) in band.lower_bounds() {
+                if self.page_count >= 3
+                    && pages >= 3
+                    && pages.saturating_mul(2) >= u64::from(self.page_count)
+                {
+                    found.push(RepeatedBand {
+                        text: text.clone(),
+                        pages: u32::try_from(pages).unwrap_or(u32::MAX),
+                    });
+                }
+            }
+            found
         };
         let directions = [
             WritingDirection::HorizontalLtr,
@@ -619,21 +623,21 @@ struct BandRun<'p> {
 fn count_band(runs: Vec<BandRun<'_>>, max_bytes: usize, counts: [&mut SpaceSaving<String>; 2]) {
     let lines = band_lines(runs);
     for (keep_digits, count) in [false, true].into_iter().zip(counts) {
-        let mut texts: Vec<String> = lines
-            .iter()
-            .map(|line| line_text(line, max_bytes, keep_digits))
-            .filter(|text| !text.is_empty())
-            .collect();
-        texts.sort();
-        texts.dedup();
+        let mut texts = BTreeSet::new();
+        for line in &lines {
+            texts.insert(line_text(line, max_bytes, keep_digits));
+        }
         for text in texts {
-            count.add(text, 1);
+            if !text.is_empty() {
+                count.add(text, 1);
+            }
         }
     }
 }
 
 fn band_lines(mut runs: Vec<BandRun<'_>>) -> Vec<Vec<BandRun<'_>>> {
-    sort_runs(&mut runs, Rect::y0);
+    let left = |run: &BandRun<'_>| total_cmp_key(run.bbox.x0());
+    sort_by_keys(&mut runs, &[&|run| total_cmp_key(run.bbox.y0()), &left]);
     let mut lines: Vec<(f32, Vec<BandRun<'_>>)> = Vec::new();
     for run in runs {
         match lines.last_mut() {
@@ -647,18 +651,10 @@ fn band_lines(mut runs: Vec<BandRun<'_>>) -> Vec<Vec<BandRun<'_>>> {
     lines
         .into_iter()
         .map(|(_, mut line)| {
-            sort_runs(&mut line, |_| 0.0);
+            sort_by_keys(&mut line, &[&left]);
             line
         })
         .collect()
-}
-
-fn sort_runs(runs: &mut [BandRun<'_>], row: fn(Rect) -> f32) {
-    runs.sort_by(|a, b| {
-        row(a.bbox)
-            .total_cmp(&row(b.bbox))
-            .then(a.bbox.x0().total_cmp(&b.bbox.x0()))
-    });
 }
 
 fn line_text(line: &[BandRun<'_>], max_bytes: usize, keep_digits: bool) -> String {

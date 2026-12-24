@@ -44,7 +44,6 @@ impl Class {
     }
 }
 
-#[derive(Debug, Clone)]
 enum Node {
     Char(char),
     Any,
@@ -76,10 +75,9 @@ impl Pattern {
         if parser.at != chars.len() {
             return Err("the pattern has an unmatched `)`");
         }
-        let unanchored = strip_anchors(node.clone());
         Ok(Pattern {
-            program: compile(&node)?,
-            unanchored: compile(&unanchored)?,
+            program: compile(std::slice::from_ref(&node))?,
+            unanchored: compile(strip_anchors(&node))?,
         })
     }
 
@@ -116,20 +114,18 @@ impl Pattern {
     }
 }
 
-fn strip_anchors(node: Node) -> Node {
-    match node {
-        Node::Concat(mut nodes) => {
-            if matches!(nodes.first(), Some(Node::Start)) {
-                nodes.remove(0);
-            }
-            if matches!(nodes.last(), Some(Node::End)) {
-                nodes.pop();
-            }
-            Node::Concat(nodes)
-        }
-        Node::Start | Node::End => Node::Concat(Vec::new()),
-        other => other,
+fn strip_anchors(node: &Node) -> &[Node] {
+    let mut nodes = match node {
+        Node::Concat(nodes) => nodes,
+        other => std::slice::from_ref(other),
+    };
+    if let [Node::Start, rest @ ..] = nodes {
+        nodes = rest;
     }
+    if let [rest @ .., Node::End] = nodes {
+        nodes = rest;
+    }
+    nodes
 }
 
 struct Parser<'a> {
@@ -361,9 +357,11 @@ impl Parser<'_> {
     }
 }
 
-fn compile(node: &Node) -> Result<Vec<Inst>, &'static str> {
+fn compile(nodes: &[Node]) -> Result<Vec<Inst>, &'static str> {
     let mut program = Vec::new();
-    emit(node, &mut program)?;
+    for node in nodes {
+        emit(node, &mut program)?;
+    }
     program.push(Inst::Match);
     Ok(program)
 }

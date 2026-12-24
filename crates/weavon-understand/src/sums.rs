@@ -200,14 +200,13 @@ impl SumCheck {
 }
 
 pub(crate) fn sum_checks(rows: &[Vec<String>], header_rows: usize) -> Vec<SumCheck> {
-    let total_rows: Vec<usize> = (header_rows..rows.len())
-        .filter(|&row| {
-            rows[row]
-                .iter()
-                .find(|text| !text.is_empty())
-                .is_some_and(|text| is_total(text))
-        })
-        .collect();
+    let mut total_rows = Vec::new();
+    for (row, cells) in rows.iter().enumerate().skip(header_rows) {
+        let first = cells.iter().find(|text| !text.is_empty());
+        if first.is_some_and(|text| is_total(text)) {
+            total_rows.push(row);
+        }
+    }
     let mut checks = Vec::new();
     for (index, &row) in total_rows.iter().enumerate() {
         let section_start = index
@@ -218,23 +217,30 @@ pub(crate) fn sum_checks(rows: &[Vec<String>], header_rows: usize) -> Vec<SumChe
                 continue;
             };
             let column_sum = |from: usize| {
-                sum((from..row)
-                    .filter(|other| !total_rows.contains(other))
-                    .map(|other| rows[other][column].as_str()))
+                let mut texts = Vec::with_capacity(row - from);
+                for (other, cells) in rows.iter().enumerate().take(row).skip(from) {
+                    if !total_rows.contains(&other) {
+                        texts.push(&cells[column]);
+                    }
+                }
+                sum(&texts)
             };
-            let candidates = [column_sum(section_start), column_sum(header_rows)];
-            let computed = candidates
-                .iter()
-                .flatten()
-                .find(|&&candidate| candidate == stated)
-                .or(candidates.iter().flatten().next());
-            checks.extend(computed.map(|&computed| SumCheck {
-                axis: SumAxis::Column,
-                row,
-                column,
-                stated,
-                computed,
-            }));
+            let section = column_sum(section_start);
+            let whole = column_sum(header_rows);
+            let computed = if section != Some(stated) && whole == Some(stated) {
+                whole
+            } else {
+                section.or(whole)
+            };
+            if let Some(computed) = computed {
+                checks.push(SumCheck {
+                    axis: SumAxis::Column,
+                    row,
+                    column,
+                    stated,
+                    computed,
+                });
+            }
         }
     }
     let total_column = header_rows
@@ -244,7 +250,8 @@ pub(crate) fn sum_checks(rows: &[Vec<String>], header_rows: usize) -> Vec<SumChe
     if let Some(column) = total_column {
         for (row, cells) in rows.iter().enumerate().skip(header_rows) {
             let stated = Amount::parse(&cells[column]);
-            let computed = sum(cells[1..column].iter().map(String::as_str));
+            let parts: Vec<&String> = cells[1..column].iter().collect();
+            let computed = sum(&parts);
             if let (Some(stated), Some(computed)) = (stated, computed) {
                 checks.push(SumCheck {
                     axis: SumAxis::Row,
@@ -259,9 +266,12 @@ pub(crate) fn sum_checks(rows: &[Vec<String>], header_rows: usize) -> Vec<SumChe
     checks
 }
 
-fn sum<'a>(cells: impl Iterator<Item = &'a str>) -> Option<Amount> {
+fn sum(cells: &[&String]) -> Option<Amount> {
     let mut total: Option<Amount> = None;
-    for text in cells.filter(|text| text.chars().any(|c| c.is_ascii_digit())) {
+    for text in cells {
+        if !text.bytes().any(|byte| byte.is_ascii_digit()) {
+            continue;
+        }
         let amount = Amount::parse(text)?;
         total = Some(match total {
             Some(total) => total.checked_add(amount)?,

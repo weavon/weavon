@@ -154,11 +154,14 @@ pub fn read_within(
     }
     let tokens_of = |units: &[Unit]| counter.count(&render(path, units).0);
     if tokens_of(&units) > max_tokens {
-        let order: Vec<usize> = (0..units.len())
-            .rev()
-            .filter(|&at| !units[at].heading)
-            .chain((0..units.len()).rev().filter(|&at| units[at].heading))
-            .collect();
+        let mut order = Vec::with_capacity(units.len());
+        for heading in [false, true] {
+            for (at, unit) in units.iter().enumerate().rev() {
+                if unit.heading == heading {
+                    order.push(at);
+                }
+            }
+        }
         let omit = |units: &mut [Unit], count: usize| {
             for unit in units.iter_mut() {
                 unit.level = if unit.short.is_some() {
@@ -373,10 +376,8 @@ fn first_sentence_end(text: &str) -> Option<usize> {
 }
 
 fn is_abbreviation(head: &str) -> bool {
-    let word = head
-        .rsplit(|c: char| !(c.is_alphanumeric() || c == '.'))
-        .next()
-        .unwrap_or_default();
+    let before = head.trim_end_matches(|c: char| c.is_alphanumeric() || c == '.');
+    let word = head.at(before.len()..);
     let mut letters = word.chars();
     letters.next().is_some_and(char::is_alphabetic) && letters.next().is_none()
         || ABBREVIATIONS

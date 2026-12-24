@@ -81,6 +81,7 @@ mod overlay;
 mod page;
 pub mod page_diff;
 mod reading;
+mod sort;
 mod summary;
 mod svg;
 mod validate;

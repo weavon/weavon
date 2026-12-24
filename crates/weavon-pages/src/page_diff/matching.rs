@@ -6,6 +6,7 @@ use std::ops::Range;
 use super::boxes::PageBox;
 use super::{BoxDiff, BoxEdit, Prepared};
 use crate::geometry::Rect;
+use crate::sort::{sort_by_keys, total_cmp_key};
 
 const MAX_PAGE_CELLS: usize = 1_000_000;
 const PAGE_PERCENT: u32 = 30;
@@ -39,7 +40,10 @@ pub(super) fn pair_pages(old: &[Prepared], new: &[Prepared]) -> Vec<PagePairInde
     let words = |pages: &[Prepared], range: &Range<usize>| -> Vec<Vec<u64>> {
         let pages = pages.get(range.clone()).unwrap_or(&[]);
         let words = |page: &Prepared| {
-            let mut words: Vec<u64> = page.boxes.iter().flat_map(|b| b.words.clone()).collect();
+            let mut words: Vec<u64> = Vec::new();
+            for item in &page.boxes {
+                words.extend_from_slice(&item.words);
+            }
             words.sort_unstable();
             words.truncate(PAGE_WORDS);
             words
@@ -197,19 +201,29 @@ impl Effort {
     }
 }
 
+fn free<'b>(boxes: &'b [PageBox], partners: &[Option<usize>]) -> Vec<(usize, &'b PageBox)> {
+    let mut found = Vec::new();
+    for (at, (item, partner)) in boxes.iter().zip(partners).enumerate() {
+        if partner.is_none() {
+            found.push((at, item));
+        }
+    }
+    found
+}
+
 struct Matcher<'b> {
     old: &'b [PageBox],
     new: &'b [PageBox],
     of_old: Vec<Option<usize>>,
-    used_new: Vec<bool>,
+    of_new: Vec<Option<usize>>,
 }
 
 impl Matcher<'_> {
     fn link(&mut self, old: usize, new: usize) -> bool {
-        match (self.of_old.get_mut(old), self.used_new.get_mut(new)) {
-            (Some(slot @ None), Some(used @ false)) => {
-                *slot = Some(new);
-                *used = true;
+        match (self.of_old.get_mut(old), self.of_new.get_mut(new)) {
+            (Some(of_old @ None), Some(of_new @ None)) => {
+                *of_old = Some(new);
+                *of_new = Some(old);
                 true
             }
             _ => false,
@@ -217,17 +231,11 @@ impl Matcher<'_> {
     }
 
     fn free_old(&self) -> Vec<(usize, &PageBox)> {
-        let boxes = self.old.iter().enumerate();
-        boxes
-            .filter(|(at, _)| self.of_old.get(*at) == Some(&None))
-            .collect()
+        free(self.old, &self.of_old)
     }
 
     fn free_new(&self) -> Vec<(usize, &PageBox)> {
-        let boxes = self.new.iter().enumerate();
-        boxes
-            .filter(|(at, _)| self.used_new.get(*at) == Some(&false))
-            .collect()
+        free(self.new, &self.of_new)
     }
 
     fn link_unmoved(&mut self, tolerance: f32) {
@@ -243,8 +251,8 @@ impl Matcher<'_> {
         }
         for (at, item) in self.old.iter().enumerate() {
             let (x, y) = cell(item.bbox);
-            let around = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (dx, dy)));
-            for (dx, dy) in around {
+            for around in 0..9 {
+                let (dx, dy) = (around / 3 - 1, around % 3 - 1);
                 let key = (item.content, x.saturating_add(dx), y.saturating_add(dy));
                 let Some(places) = by_place.get_mut(&key) else {
                     continue;
@@ -284,17 +292,16 @@ impl Matcher<'_> {
                 continue;
             }
             let order = |boxes: &[PageBox], list: &mut Vec<usize>| {
-                let place = |at: &usize| boxes.get(*at).map(|b| (b.bbox.y0(), b.bbox.x0()));
-                list.sort_by(|a, b| {
-                    let (a, b) = (place(a).unwrap_or_default(), place(b).unwrap_or_default());
-                    a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
-                });
+                let edge = |at: usize, edge: usize| {
+                    total_cmp_key(boxes.get(at).map_or(0.0, |item| item.bbox.edges()[edge]))
+                };
+                sort_by_keys(list, &[&|&at| edge(at, 1), &|&at| edge(at, 0)]);
             };
             order(self.old, &mut old);
             order(self.new, &mut new);
             pairs.extend(old.into_iter().zip(new).map(|(a, b)| (0.0, a, b)));
         }
-        pairs.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+        sort_by_keys(&mut pairs, &[&|pair| total_cmp_key(pair.0)]);
         for (_, a, b) in pairs {
             self.link(a, b);
         }
@@ -321,10 +328,10 @@ impl Matcher<'_> {
                 }
             }
         }
-        pairs.sort_by(|a, b| {
-            let order = b.0.cmp(&a.0).then(a.1.total_cmp(&b.1));
-            order.then((a.2, a.3).cmp(&(b.2, b.3)))
-        });
+        sort_by_keys(
+            &mut pairs,
+            &[&|pair| !pair.0, &|pair| total_cmp_key(pair.1)],
+        );
         for (.., a, b) in pairs {
             self.link(a, b);
         }
@@ -352,7 +359,7 @@ pub(super) fn pair_boxes(
         old,
         new,
         of_old: vec![None; old.len()],
-        used_new: vec![false; new.len()],
+        of_new: vec![None; new.len()],
     };
     matcher.link_unmoved(tolerance);
     matcher.link_moved();
@@ -378,15 +385,16 @@ pub(super) fn pair_boxes(
     }
     // A box that is gone comes before a new box at the same place.
     out.extend(added);
-    let place = |diff: &BoxDiff| {
+    let edge = |diff: &BoxDiff, edge: usize| {
         let side = diff.new.as_ref().or(diff.old.as_ref());
-        side.map_or([0.0; 4], |side| side.bbox.edges())
+        total_cmp_key(side.map_or(0.0, |side| side.bbox.edges()[edge]))
     };
-    out.sort_by(|a, b| {
-        let (x, y) = (place(a), place(b));
-        let order = x[1].total_cmp(&y[1]).then(x[0].total_cmp(&y[0]));
-        order.then(a.kind.cmp(&b.kind))
-    });
+    sort_by_keys(
+        &mut out,
+        &[&|diff| edge(diff, 1), &|diff| edge(diff, 0), &|diff| {
+            diff.kind as u32
+        }],
+    );
     out
 }
 

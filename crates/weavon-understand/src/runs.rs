@@ -1,5 +1,4 @@
 use crate::Result;
-use std::collections::BTreeMap;
 
 use weavon_core::Error;
 use weavon_core::error::BoxError;
@@ -72,6 +71,10 @@ pub(crate) struct TextRun<'p> {
 }
 
 impl TextRun<'_> {
+    pub(crate) fn bbox(&self) -> Rect {
+        self.bbox
+    }
+
     pub(crate) fn chars(&self) -> usize {
         self.text.chars().filter(|c| !c.is_whitespace()).count()
     }
@@ -121,22 +124,22 @@ pub(crate) fn too_large() -> BoxError {
 }
 
 pub(crate) fn text_runs<'p>(page: &'p Page, frame: &ReadingFrame) -> Vec<TextRun<'p>> {
-    let artifacts = artifact_items(page);
-    page.items
-        .iter()
-        .zip(artifacts)
-        .filter_map(|(item, artifact)| match item {
-            PageItem::GlyphRun(run) => text_run(run, frame, artifact),
-            _ => None,
-        })
-        .collect()
+    let mut runs = Vec::new();
+    let mut open = 0;
+    for (item, change) in page.items.iter().zip(artifact_changes(page)) {
+        open += change;
+        if let PageItem::GlyphRun(run) = item
+            && let Some(run) = text_run(run, frame, open > 0)
+        {
+            runs.push(run);
+        }
+    }
+    runs
 }
 
-/// Whether each item of the page is in an `/Artifact` sequence. The time
-/// grows with the items and the sequences, not with their product.
-fn artifact_items(page: &Page) -> Vec<bool> {
+fn artifact_changes(page: &Page) -> Vec<i64> {
     let count = page.items.len();
-    let mut depth = vec![0_i64; count + 1];
+    let mut changes = vec![0_i64; count + 1];
     let index = |end: u32| usize::try_from(end).map_or(count, |end| end.min(count));
     for span in page
         .marked_content
@@ -145,18 +148,11 @@ fn artifact_items(page: &Page) -> Vec<bool> {
     {
         let (start, end) = (index(span.item_range.start), index(span.item_range.end));
         if start < end {
-            depth[start] += 1;
-            depth[end] -= 1;
+            changes[start] += 1;
+            changes[end] -= 1;
         }
     }
-    depth
-        .iter()
-        .take(count)
-        .scan(0, |open, change| {
-            *open += change;
-            Some(*open > 0)
-        })
-        .collect()
+    changes
 }
 
 fn text_run<'p>(run: &'p GlyphRun, frame: &ReadingFrame, artifact: bool) -> Option<TextRun<'p>> {
@@ -182,33 +178,38 @@ fn text_run<'p>(run: &'p GlyphRun, frame: &ReadingFrame, artifact: bool) -> Opti
     })
 }
 
-pub(crate) fn modal_size<'a, 'p: 'a>(
-    runs: impl IntoIterator<Item = &'a TextRun<'p>>,
-) -> Option<f32> {
-    let mut weights = BTreeMap::<u32, usize>::new();
+pub(crate) fn modal_size(runs: &[TextRun<'_>]) -> Option<f32> {
+    let mut weights: Vec<u64> = Vec::with_capacity(runs.len());
     for run in runs {
         let quarters = (run.size * 4.0).round();
         if quarters >= 1.0 && quarters < u32::MAX as f32 {
-            *weights.entry(quarters as u32).or_default() += run.chars();
+            let chars = u32::try_from(run.chars()).unwrap_or(u32::MAX);
+            weights.push(u64::from(quarters as u32) << 32 | u64::from(chars));
         }
     }
-    weights
-        .into_iter()
-        .filter(|&(_, weight)| weight > 0)
-        .max_by(|(size_a, weight_a), (size_b, weight_b)| {
-            weight_a.cmp(weight_b).then(size_b.cmp(size_a))
-        })
-        .map(|(quarters, _)| quarters as f32 / 4.0)
+    weights.sort_unstable();
+    let (mut best, mut most) = (None, 0);
+    for same_size in weights.chunk_by(|a, b| a >> 32 == b >> 32) {
+        let weight: u64 = same_size.iter().map(|entry| entry & 0xFFFF_FFFF).sum();
+        if weight > most {
+            most = weight;
+            best = Some((same_size[0] >> 32) as f32 / 4.0);
+        }
+    }
+    best
 }
 
 pub(crate) fn union(a: Rect, b: Rect) -> Result<Rect> {
     a.union(b).ok_or_else(too_large)
 }
 
-pub(crate) fn union_all(rects: impl IntoIterator<Item = Rect>) -> Result<Option<Rect>> {
-    let mut rects = rects.into_iter();
-    rects
-        .next()
-        .map(|first| rects.try_fold(first, union))
-        .transpose()
+pub(crate) fn union_all(rects: &mut dyn Iterator<Item = Rect>) -> Result<Option<Rect>> {
+    let mut all = None;
+    for rect in rects {
+        all = Some(match all {
+            Some(all) => union(all, rect)?,
+            None => rect,
+        });
+    }
+    Ok(all)
 }

@@ -143,7 +143,8 @@ pub(crate) fn unframe<'a>(file: &'a [u8], limits: &IndexLimits) -> Result<[&'a [
     let mut parts = [&file[..0]; SECTIONS];
     let mut expected = BODY_AT as u64;
     for (section, part) in Section::ALL.iter().zip(parts.iter_mut()) {
-        let (kind, zero, offset, len) = (table.u32()?, table.u32()?, table.u64()?, table.u64()?);
+        let mut row = table.record::<ENTRY_LEN>()?;
+        let (kind, zero, offset, len) = (row.u32()?, row.u32()?, row.u64()?, row.u64()?);
         let end = offset.checked_add(len).filter(|&end| end <= length);
         let Some(end) = end.filter(|_| kind == section.kind() && zero == 0 && offset == expected)
         else {
