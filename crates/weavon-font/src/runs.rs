@@ -12,22 +12,17 @@ impl BitReader {
         Self { bytes, at: 0 }
     }
 
-    fn bit(&mut self) -> u32 {
-        const AFTER_THE_END: u8 = 0xFF;
-        let byte = self.bytes.get(self.at / 8);
-        let byte = byte.copied().unwrap_or(AFTER_THE_END);
-        let bit = byte << (self.at % 8) >> 7;
-        self.at += 1;
-        u32::from(bit)
-    }
-
     pub(crate) fn exp_golomb(&mut self, low: u32) -> u32 {
-        let mut width = low;
-        while self.bit() == 0 {
-            width += 1;
+        const AFTER_THE_END: u8 = 0xFF;
+        let mut bytes = [AFTER_THE_END; 8];
+        for (byte, &known) in bytes.iter_mut().zip(self.bytes.iter().skip(self.at / 8)) {
+            *byte = known;
         }
-        let value = (0..width).fold(1, |value, _| value << 1 | self.bit());
-        value - (1 << low)
+        let bits = u64::from_be_bytes(bytes) << (self.at % 8);
+        let zeros = bits.leading_zeros();
+        let width = zeros + low + 1;
+        self.at += (zeros + width) as usize;
+        (bits << zeros >> (u64::BITS - width)) as u32 - (1 << low)
     }
 
     pub(crate) fn zigzag(&mut self, low: u32) -> i32 {
