@@ -16,7 +16,6 @@ const EMPTY: Line = Line {
 pub(crate) struct Escapes {
     char_and_form_lines: &'static str,
     first_bytes: [u64; 4],
-    max_growth: usize,
     lines_by_last_byte: [Line; SLOTS],
 }
 
@@ -25,7 +24,7 @@ impl Escapes {
         let bytes = char_and_form_lines.as_bytes();
         assert!(bytes.len() < 256);
         let (mut first_bytes, mut lines) = ([0; 4], [EMPTY; SLOTS]);
-        let (mut start, mut count, mut max_growth) = (0, 0, 1);
+        let (mut start, mut count) = (0, 0);
         while start < bytes.len() {
             let first = bytes[start];
             first_bytes[(first >> 6) as usize] |= bit(first);
@@ -44,17 +43,12 @@ impl Escapes {
                 end: end as u8,
             };
             count += 1;
-            let growth = (end - form).div_ceil(form - start);
-            if growth > max_growth {
-                max_growth = growth;
-            }
             assert!(count < SLOTS);
             start = end + 1;
         }
         Self {
             char_and_form_lines,
             first_bytes,
-            max_growth,
             lines_by_last_byte: lines,
         }
     }
@@ -102,7 +96,14 @@ impl Escapes {
     }
 
     pub(crate) fn apply(&self, text: &str) -> String {
-        let mut out = String::with_capacity(text.len());
+        self.apply_within(text, usize::MAX).unwrap_or_default()
+    }
+
+    pub(crate) fn apply_within(&self, text: &str, limit: usize) -> Option<String> {
+        if self.find(text, 0, limit.saturating_add(1)).is_none() {
+            return (text.len() <= limit).then(|| text.to_owned());
+        }
+        let mut out = String::with_capacity(self.applied_len_within(text, limit)?);
         let mut from = 0;
         while let Some((at, next, form)) = self.find(text, from, usize::MAX) {
             if from < at {
@@ -112,14 +113,7 @@ impl Escapes {
             from = next;
         }
         out.push_str(text.get(from..).unwrap_or_default());
-        out
-    }
-
-    pub(crate) fn apply_within(&self, text: &str, limit: usize) -> Option<String> {
-        if text.len().saturating_mul(self.max_growth) > limit {
-            self.applied_len_within(text, limit)?;
-        }
-        Some(self.apply(text))
+        Some(out)
     }
 
     fn applied_len_within(&self, text: &str, limit: usize) -> Option<usize> {
@@ -154,11 +148,18 @@ mod tests {
     static SAMPLE: Escapes = Escapes::new("’'\n{\\{\n\u{1}\n\u{ffff}\n…\\ldots{}");
 
     fn check(text: &str, expected: &str) {
-        assert_eq!(SAMPLE.apply(text), expected);
         let len = expected.len();
+        let applied = SAMPLE.apply(text);
+        assert_eq!((applied.as_str(), applied.capacity()), (expected, len));
         assert_eq!(SAMPLE.applied_len_within(text, usize::MAX), Some(len));
         assert_eq!(SAMPLE.applied_len_within(text, len), Some(len));
-        assert_eq!(SAMPLE.apply_within(text, len).as_deref(), Some(expected));
+        for limit in [len, usize::MAX] {
+            let applied = SAMPLE.apply_within(text, limit);
+            let applied = applied
+                .as_ref()
+                .map(|text| (text.as_str(), text.capacity()));
+            assert_eq!(applied, Some((expected, len)), "{limit}");
+        }
         for limit in 0..len {
             assert_eq!(SAMPLE.applied_len_within(text, limit), None, "{limit}");
             assert_eq!(SAMPLE.apply_within(text, limit), None, "{limit}");
@@ -171,6 +172,7 @@ mod tests {
         check("plain text\n", "plain text\n");
         check("{it’s…}", "\\{it's\\ldots{}}");
         check("\u{1}a\u{ffff}\u{1}", "a");
+        check(&"’".repeat(100), &"'".repeat(100));
     }
 
     #[test]

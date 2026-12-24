@@ -12,7 +12,7 @@ use weavon_layout::{
     Doc, Parts as _, chomp, cr, empty, hcat, literal, literal_static, pattern, space, vcat,
 };
 
-use super::{Budget, check_output, fill, output_limit_error};
+use super::{Budget, check_output, fill, output_limit, output_limit_error};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Dialect {
@@ -94,10 +94,12 @@ pub(super) fn write(
     context: &Context,
 ) -> Result<String> {
     let limit = context.limits.max_input_size;
+    let text_limit = output_limit(context);
     let mut renderer = Renderer {
         dialect,
         notes: Vec::new(),
         limit,
+        text_limit,
         over_limit: false,
         note_budget: Budget::new(limit),
     };
@@ -137,7 +139,7 @@ pub(super) fn write(
             [],
         )?
     };
-    check_output(output.len(), limit)?;
+    check_output(output.len(), text_limit)?;
     Ok(output)
 }
 
@@ -151,9 +153,8 @@ fn pair(open: &str, close: &str, content: Doc) -> Doc {
         + literal(weavon_data::concat3("[/", close, "]"))
 }
 
-fn has_line_break(items: &[Inline]) -> bool {
-    items.iter().any(|item| match item {
-        Inline::LineBreak => true,
+fn content(item: &Inline) -> &[Inline] {
+    match item {
         Inline::Emph(xs)
         | Inline::Underline(xs)
         | Inline::Strong(xs)
@@ -161,12 +162,28 @@ fn has_line_break(items: &[Inline]) -> bool {
         | Inline::Superscript(xs)
         | Inline::Subscript(xs)
         | Inline::SmallCaps(xs)
-        | Inline::Quoted(_, xs) => has_line_break(xs),
-        Inline::Cite(b) => has_line_break(&b.1),
-        Inline::Link(b) | Inline::Image(b) => has_line_break(&b.1),
-        Inline::Span(b) => has_line_break(&b.1),
-        _ => false,
-    })
+        | Inline::Quoted(_, xs) => xs,
+        Inline::Cite(b) => &b.1,
+        Inline::Link(b) | Inline::Image(b) => &b.1,
+        Inline::Span(b) => &b.1,
+        _ => &[],
+    }
+}
+
+fn has_line_break(items: &[Inline]) -> bool {
+    items
+        .iter()
+        .any(|item| matches!(item, Inline::LineBreak) || has_line_break(content(item)))
+}
+
+fn min_stringify_len(items: &[Inline]) -> usize {
+    let lens = items.iter().map(|item| match item {
+        Inline::Str(text) | Inline::Math(_, text) => text.len(),
+        Inline::Code(b) => b.1.len(),
+        Inline::Space | Inline::SoftBreak | Inline::LineBreak => 1,
+        _ => min_stringify_len(content(item)),
+    });
+    lens.sum()
 }
 
 fn is_simple_cell(blocks: &[Block]) -> bool {
@@ -181,6 +198,7 @@ struct Renderer {
     dialect: Dialect,
     notes: Vec<Doc>,
     limit: u64,
+    text_limit: u64,
     over_limit: bool,
     note_budget: Budget,
 }
@@ -199,16 +217,17 @@ impl Renderer {
     }
 
     fn fits(&mut self, bytes: usize) -> bool {
-        self.over_limit |= bytes as u64 > self.limit;
+        self.over_limit |= bytes as u64 > self.text_limit;
         !self.over_limit
     }
 
     fn min_layout_size_fits(&mut self, parts: &[Doc]) -> bool {
-        self.fits(std::mem::size_of_val(parts))
+        self.over_limit |= std::mem::size_of_val(parts) as u64 > self.limit;
+        !self.over_limit
     }
 
     fn unsmart(&mut self, text: &str) -> String {
-        let limit = usize::try_from(self.limit).unwrap_or(usize::MAX);
+        let limit = usize::try_from(self.text_limit).unwrap_or(usize::MAX);
         PLAIN.apply_within(text, limit).unwrap_or_else(|| {
             self.over_limit = true;
             String::new()
@@ -485,7 +504,13 @@ impl Renderer {
         if !self.fits(target.url.len()) {
             return empty();
         }
-        let alt = self.unsmart(&stringify(items));
+        let alt = if self.dialect == Dialect::Phpbb
+            || !self.fits(min_stringify_len(items) / PLAIN_MAX_SHRINK)
+        {
+            String::new()
+        } else {
+            self.unsmart(&stringify(items))
+        };
         let mut open = String::from("img");
         match self.dialect {
             Dialect::Phpbb => {}
@@ -529,5 +554,7 @@ fn percent_width(attr: &Attr) -> Option<&str> {
     (!digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
         .then_some(width.as_str())
 }
+
+const PLAIN_MAX_SHRINK: usize = "’".len() / "'".len();
 
 static PLAIN: Escapes = Escapes::new("‘'\n’'\n“\"\n”\"\n…...\n–--\n—---");
