@@ -19,6 +19,9 @@ const UNITS_PER_COMPARED_BYTE: u64 = 40;
 /// The measured fuel to decode one byte of a path that is not UTF-8.
 const UNITS_PER_WRONG_BYTE: u64 = 300;
 
+const WRONG_NUMBER: &str = "A number in the pax records of the entry is wrong.";
+const TWO_SIZES: &str = "The entry has two different sizes.";
+
 pub(crate) fn is_tar(head: &[u8]) -> bool {
     let header = head.first_chunk::<512>();
     header.is_some_and(|header| header[257..262] == *b"ustar" && has_checksum(header))
@@ -42,7 +45,17 @@ fn number(field: &[u8]) -> Option<u64> {
             });
     }
     let text = std::str::from_utf8(field).ok()?;
-    u64::from_str_radix(text.trim_matches([' ', '\0']), 8).ok()
+    let digits = text.trim_matches([' ', '\0']);
+    let digits = Some(digits).filter(|digits| !digits.starts_with('+'))?;
+    u64::from_str_radix(digits, 8).ok()
+}
+
+/// Tells whether `size`, from a pax record, agrees with the size in the header. The
+/// header has eleven octal digits. For a larger `size`, it can have a zero or the
+/// largest number.
+fn is_same_size(size: u64, header: u64) -> bool {
+    const MAX: u64 = 0o77_777_777_777;
+    size == header || (size > MAX && matches!(header, 0 | MAX))
 }
 
 fn field(bytes: &[u8]) -> &[u8] {
@@ -62,12 +75,13 @@ fn text(path: &[u8], work: &Work) -> Result<String, Failure> {
 fn pax(mut data: &[u8], next: &mut Next) -> Option<()> {
     while !data.is_empty() {
         let space = data.iter().position(|&byte| byte == b' ')?;
-        let len = std::str::from_utf8(data.get(..space)?).ok()?.parse().ok()?;
+        let len = usize::try_from(next.number(data.get(..space)?)?).ok()?;
         let record = data.get(space + 1..len)?.strip_suffix(b"\n")?;
         if let Some(path) = record.strip_prefix(b"path=") {
             next.set_path(path)?;
         } else if let Some(size) = record.strip_prefix(b"size=") {
-            next.size = Some(std::str::from_utf8(size).ok()?.parse().ok()?);
+            let size = next.number(size)?;
+            next.size.replace(size).is_none().then_some(())?;
         } else if record.starts_with(b"GNU.sparse.") {
             next.is_sparse = true;
         }
@@ -82,11 +96,21 @@ struct Next {
     size: Option<u64>,
     /// GNU tar takes the path of a sparse file from its own records.
     is_sparse: bool,
+    problem: Option<&'static str>,
 }
 
 impl Next {
     fn set_path(&mut self, path: &[u8]) -> Option<()> {
         self.path.replace(path.to_vec()).is_none().then_some(())
+    }
+
+    /// Some programs accept a plus sign before a number, and other programs then
+    /// read a different entry.
+    fn number(&mut self, text: &[u8]) -> Option<u64> {
+        if text.starts_with(b"+") {
+            self.problem = Some(WRONG_NUMBER);
+        }
+        std::str::from_utf8(text).ok()?.parse().ok()
     }
 }
 
@@ -144,7 +168,8 @@ pub(super) fn items(bytes: &Bytes<'_>, work: &Work) -> Result<Vec<Item>, Failure
                 // size cannot be correct for all entries.
                 let mut all = Next::default();
                 pax(&meta()?, &mut all).ok_or(Failure::Malformed)?;
-                if all.path.is_some() || all.size.is_some() || all.is_sparse {
+                let has_problem = all.is_sparse || all.problem.is_some();
+                if all.path.is_some() || all.size.is_some() || has_problem {
                     return Err(Failure::Malformed);
                 }
             }
@@ -154,8 +179,14 @@ pub(super) fn items(bytes: &Bytes<'_>, work: &Work) -> Result<Vec<Item>, Failure
                     path,
                     size: pax_size,
                     is_sparse,
+                    mut problem,
                 } = std::mem::take(&mut next);
-                size = pax_size.unwrap_or(size);
+                if let Some(pax_size) = pax_size {
+                    if !is_same_size(pax_size, size) {
+                        problem = problem.or(Some(TWO_SIZES));
+                    }
+                    size = pax_size;
+                }
                 if items.len() == MAX_ITEMS {
                     return Err(Failure::Limit);
                 }
@@ -183,7 +214,7 @@ pub(super) fn items(bytes: &Bytes<'_>, work: &Work) -> Result<Vec<Item>, Failure
                     },
                     len: size,
                     at: offset,
-                    name_problem: (!is_utf8).then_some(NOT_UTF8),
+                    name_problem: (!is_utf8).then_some(NOT_UTF8).or(problem),
                     other_names: prefixed.map(OtherName::Different).into_iter().collect(),
                     header_path: header_path.map(other).transpose()?,
                 });
