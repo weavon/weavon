@@ -74,6 +74,8 @@ impl RoleMap {
         }
     }
 
+    /// veraPDF 1.30.4 permits a role for a standard type when the role ends at a
+    /// different standard type.
     fn leads_to_standard_type(&mut self, tag: &str) -> bool {
         let Some(role) = self.role(tag) else {
             return false;
@@ -363,6 +365,7 @@ struct Scope {
     rules: Rules,
     font: Option<FontId>,
     level: usize,
+    is_repeat: bool,
 }
 
 impl Scope {
@@ -371,9 +374,13 @@ impl Scope {
             rules: Rules::Languages,
             font: None,
             level,
+            is_repeat: false,
         }
     }
 }
+
+const MAX_REPEATED_FORM_BYTES: usize = 1 << 20;
+const BYTES_FOR_EACH_REPEAT: usize = 256;
 
 #[derive(Default)]
 struct MarkedContent {
@@ -381,6 +388,8 @@ struct MarkedContent {
     fonts: PrivateUseFonts,
     issues: Vec<String>,
     visited: HashSet<(u32, Rules, Option<FontId>)>,
+    form_uses_inherited_font: HashMap<(u32, Rules), bool>,
+    repeated_form_bytes: usize,
     /// A stream uses them when it and its font have none (ISO 32000-1, 7.8.3 and 9.6.5).
     page_resources: Rc<Dict>,
 }
@@ -394,15 +403,17 @@ impl MarkedContent {
         content: &[u8],
         resources: &Rc<Dict>,
         place: &str,
-        Scope { rules, font, level }: Scope,
-    ) {
+        Scope {
+            rules, font, level, ..
+        }: Scope,
+    ) -> bool {
         if level > MAX_XOBJECT_DEPTH {
             doc.limited = true;
             self.issues.push(weavon_ast::join_text!(
                 place,
                 ": form XObject nesting exceeded limit"
             ));
-            return;
+            return false;
         }
         let mut depth: isize = 0;
         let mut untagged_op: Option<String> = None;
@@ -471,16 +482,16 @@ impl MarkedContent {
                             in_inline_dict = true;
                         }
                         b"Do" => match form_of(doc, resources, &name) {
-                            Some((id, stream)) if self.visited.insert((id, inner, text.font)) => {
-                                let place = weavon_ast::join_text!(place, " form /", name);
+                            Some((id, stream)) => {
                                 let scope = Scope {
                                     rules: inner,
-                                    font: text.font,
-                                    level: level + 1,
+                                    font: text.font(),
+                                    ..Scope::languages(level + 1)
                                 };
-                                self.scan_stream(doc, &stream, None, &place, scope);
+                                let inherits =
+                                    self.scan_form(doc, id, &stream, place, &name, scope);
+                                text.uses_inherited_font |= inherits && text.selected.is_none();
                             }
-                            Some(_) => {}
                             None if is_untagged => {
                                 untagged_op = untagged_op.or_else(|| Some("Do".to_owned()));
                             }
@@ -506,7 +517,7 @@ impl MarkedContent {
                                         is_checked.then(|| self.fonts.select(doc, &font)).flatten(),
                                     )
                                 });
-                            text.font = selection.unwrap_or(text.font);
+                            text.selected = selection.or(text.selected);
                         }
                         b"Tj" | b"TJ" | b"'" | b"\"" | b"S" | b"s" | b"f" | b"F" | b"f*" | b"B"
                         | b"B*" | b"b" | b"b*" | b"sh"
@@ -564,6 +575,34 @@ impl MarkedContent {
                 "{place}: untagged content operator '{op}' outside BDC/BMC or /Artifact sequence"
             ));
         }
+        text.uses_inherited_font
+    }
+
+    fn scan_form(
+        &mut self,
+        doc: &mut Document<'_>,
+        id: u32,
+        stream: &Stream,
+        place: &str,
+        name: &str,
+        mut scope: Scope,
+    ) -> bool {
+        let form = (id, scope.rules);
+        let is_new = self.visited.insert((id, scope.rules, scope.font));
+        scope.is_repeat = match self.form_uses_inherited_font.get(&form) {
+            None => false,
+            Some(false) => return false,
+            Some(true) if !is_new || self.repeated_form_bytes > MAX_REPEATED_FORM_BYTES => {
+                return true;
+            }
+            Some(true) => true,
+        };
+        self.form_uses_inherited_font.insert(form, true);
+        let place = weavon_ast::join_text!(place, " form /", name);
+        let uses_inherited_font = self.scan_stream(doc, stream, None, &place, scope);
+        self.form_uses_inherited_font
+            .insert(form, uses_inherited_font);
+        uses_inherited_font
     }
 
     fn scan_stream(
@@ -573,13 +612,20 @@ impl MarkedContent {
         font_resources: Option<&Rc<Dict>>,
         place: &str,
         scope: Scope,
-    ) {
+    ) -> bool {
         match doc.decode_stream(stream) {
             Ok(Ok(content)) => {
+                if scope.is_repeat {
+                    self.repeated_form_bytes += content.len() + BYTES_FOR_EACH_REPEAT;
+                    if self.repeated_form_bytes > MAX_REPEATED_FORM_BYTES {
+                        doc.limited = true;
+                        return true;
+                    }
+                }
                 let own = own_resources(doc, &stream.dict);
                 let page = Rc::clone(&self.page_resources);
                 let resources = own.as_ref().or(font_resources).unwrap_or(&page);
-                self.scan(doc, &content, resources, place, scope);
+                return self.scan(doc, &content, resources, place, scope);
             }
             Ok(Err(reason)) => self.issues.push(weavon_ast::join_text!(
                 place,
@@ -592,6 +638,7 @@ impl MarkedContent {
                 error
             )),
         }
+        false
     }
 
     fn scan_each(
@@ -733,7 +780,9 @@ impl MarkedContent {
                 ..Scope::languages(0)
             };
             match page_content_bytes(doc, page) {
-                Ok(content) => marked.scan(doc, &content, &page.resources, &place, scope),
+                Ok(content) => {
+                    marked.scan(doc, &content, &page.resources, &place, scope);
+                }
                 Err(reason) => marked
                     .issues
                     .push(weavon_ast::join_text!(place, ": ", reason)),

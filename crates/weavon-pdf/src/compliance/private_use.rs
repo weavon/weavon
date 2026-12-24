@@ -52,19 +52,25 @@ impl PrivateUseFonts {
 
 #[derive(Default)]
 pub(super) struct TextState {
-    pub(super) font: Option<FontId>,
-    saved: Vec<Option<FontId>>,
+    inherited: Option<FontId>,
+    pub(super) selected: Option<Option<FontId>>,
+    saved: Vec<Option<Option<FontId>>>,
     has_actual_text: Vec<bool>,
     shows_private_use: bool,
     pub(super) has_unreplaced_private_use: bool,
+    pub(super) uses_inherited_font: bool,
 }
 
 impl TextState {
-    pub(super) fn new(font: Option<FontId>) -> Self {
+    pub(super) fn new(inherited: Option<FontId>) -> Self {
         Self {
-            font,
+            inherited,
             ..Self::default()
         }
+    }
+
+    pub(super) fn font(&self) -> Option<FontId> {
+        self.selected.unwrap_or(self.inherited)
     }
 
     pub(super) fn begin(&mut self, has_actual_text: bool) {
@@ -77,7 +83,8 @@ impl TextState {
     }
 
     pub(super) fn string(&mut self, fonts: &PrivateUseFonts, bytes: &[u8]) {
-        let font = self.font.and_then(|id| fonts.fonts.get(id.0));
+        self.uses_inherited_font |= self.selected.is_none();
+        let font = self.font().and_then(|id| fonts.fonts.get(id.0));
         if let Some(font) = font.filter(|_| !self.shows_private_use) {
             font.glyphs(bytes, |glyph| {
                 self.shows_private_use = is_private_use(glyph.text);
@@ -89,8 +96,8 @@ impl TextState {
     pub(super) fn operator(&mut self, word: &[u8]) {
         let shows_private_use = std::mem::take(&mut self.shows_private_use);
         match word {
-            b"q" => self.saved.push(self.font),
-            b"Q" => self.font = self.saved.pop().unwrap_or(self.font),
+            b"q" => self.saved.push(self.selected),
+            b"Q" => self.selected = self.saved.pop().unwrap_or(self.selected),
             b"Tj" | b"TJ" | b"'" | b"\"" => {
                 let is_replaced = self.has_actual_text.last() == Some(&true);
                 self.has_unreplaced_private_use |= shows_private_use && !is_replaced;
