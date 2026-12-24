@@ -9,7 +9,9 @@ mod tests {
     use std::fmt::Write as _;
     use std::time::{Duration, Instant};
 
-    use weavon_core::{CancelToken, Context, Error, FormatSpec, Reader, ReaderOptions, Sources};
+    use weavon_core::{
+        CancelToken, CompatMode, Context, Error, FormatSpec, Reader, ReaderOptions, Sources,
+    };
 
     use crate::asserts::{assert_err, assert_ok};
     use crate::support::eval;
@@ -381,11 +383,19 @@ mod tests {
     }
 
     fn read_with(input: &str, stop: impl FnOnce(&mut Context)) -> Result<usize, Error> {
+        read_format("latex", input, stop)
+    }
+
+    fn read_format(
+        format: &str,
+        input: &str,
+        stop: impl FnOnce(&mut Context),
+    ) -> Result<usize, Error> {
         let Some(Reader::Text(reader)) = weavon_latex_reader::reader("latex") else {
             unreachable!("the reader exists");
         };
         let mut options = ReaderOptions::default();
-        options.extensions = FormatSpec::parse("latex")
+        options.extensions = FormatSpec::parse(format)
             .extensions()
             .expect("the extensions of the format");
         let mut context = Context::pure();
@@ -531,6 +541,103 @@ mod tests {
             &shapes,
         );
         assert!(late.is_empty(), "{late:#?}");
+    }
+
+    fn first_late_sixteenth(format: &str, text: &str) -> Option<u32> {
+        let time = |deadline: Option<Duration>| {
+            let begin = Instant::now();
+            let result = read_format(format, text, |context| {
+                context.set_compat_mode(CompatMode::Pandoc3_14);
+                context.set_deadline(deadline.and_then(|limit| begin.checked_add(limit)));
+            });
+            (begin.elapsed(), result)
+        };
+        let full = (0..3).map(|_| time(None).0).min().unwrap_or_default();
+        let margin = (full / 16).max(Duration::from_millis(5));
+        let stops_in_time = |limit| {
+            (0..15).any(|_| {
+                let (elapsed, result) = time(Some(limit));
+                let in_time =
+                    elapsed < limit || elapsed < limit + margin && result == Err(Error::Timeout);
+                if !in_time {
+                    // The next try comes later, because other programs can
+                    // hold the processor for some time.
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                in_time
+            })
+        };
+        (1..16).find(|&part| !stops_in_time(full * part / 16))
+    }
+
+    #[test]
+    fn a_stop_ends_each_long_scan_soon() {
+        let spaces = " ".repeat(16_380) + "\n";
+        let tabs = "\t".repeat(16_380) + "\n";
+        let raw = "latex+raw_tex-latex_macros";
+        let shapes = [
+            ("latex", 32, "\n", spaces.as_str(), ""),
+            ("latex", 32, "\n", tabs.as_str(), ""),
+            ("latex", 4, "\\foo", "%\n", "[a]"),
+            (
+                "latex",
+                8,
+                "\\begin{tabular}{l}\n\\cmidrule(",
+                "a ",
+                ")\\\\\n\\end{tabular}",
+            ),
+            (
+                "latex",
+                8,
+                "\\begin{itemize}\n\\begin{document}\n",
+                "a ",
+                "\\end{itemize}",
+            ),
+            (raw, 8, "\\def\\x ", "a ", "{}"),
+        ];
+        let mut late = Vec::new();
+        for (format, megabytes, start, unit, end) in shapes {
+            let text = format!(
+                "{start}{}{end}",
+                unit.repeat((megabytes << 20) / unit.len())
+            );
+            if let Some(part) = first_late_sixteenth(format, &text) {
+                late.push((start, &unit[..unit.len().min(4)], part));
+            }
+        }
+        assert!(late.is_empty(), "{late:#?}");
+    }
+
+    #[test]
+    fn a_stop_ends_an_option_with_open_conditionals_soon() {
+        let text = format!("\\foo[{}]\\fi", "\\iftrue ".repeat(1 << 20));
+        let late = late_stops(
+            text.len(),
+            Duration::from_millis(5),
+            &[10, 15, 20, 25, 30, 35, 40, 50, 60],
+            &[("", &text, "")],
+        );
+        assert!(late.is_empty(), "{} deadlines", late.len());
+    }
+
+    #[test]
+    fn an_option_of_conditionals_reads_in_linear_time() {
+        let time = |reads: usize| {
+            let count = 80_000 / reads;
+            let text = format!("\\foo[{}]\n", "\\iftrue a\\fi ".repeat(count));
+            let start = Instant::now();
+            for _ in 0..reads {
+                assert_eq!(read_with(&text, |_| {}), Ok(0));
+            }
+            start.elapsed()
+        };
+        let mut times = Vec::new();
+        let linear = (0..5).any(|_| {
+            let (short, long) = (time(80), time(1));
+            times.push((short, long));
+            long < short * 4
+        });
+        assert!(linear, "{times:?}");
     }
 
     #[test]
