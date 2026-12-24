@@ -81,7 +81,10 @@ pub struct ShapedGlyph {
 /// parentheses, guillemets, and directional math relations in RTL runs
 /// (UAX #9 rule L4).
 pub fn mirror_bidi_char(c: char) -> Option<char> {
-    let &[a, b] = MIRRORED.iter().find(|pair| pair.contains(&c))?;
+    if matches!(c, '\0'..'(' | '\u{BC}'..'\u{2039}') {
+        return None;
+    }
+    let &[a, b] = MIRRORED.iter().find(|&&[a, b]| c == a || c == b)?;
     Some(if a == c { b } else { a })
 }
 
@@ -346,24 +349,27 @@ struct ArabicLookups {
 }
 
 impl ArabicLookups {
-    fn new(face: &Face<'_>) -> Self {
+    /// Returns `None` when the font has no joined form in its `GSUB` table.
+    fn new(face: &Face<'_>) -> Option<Self> {
         let gsub = face.opt_table(face.idx.gsub);
         let lookups = |feature: &[u8; 4]| otl::feature_lookups(gsub, *feature);
-        ArabicLookups {
-            forms: [b"isol", b"fina", b"init", b"medi"].map(lookups),
-            ligatures: [b"rlig", b"liga"].map(lookups),
-        }
-    }
-
-    fn uses_gsub(&self) -> bool {
-        let [_, joined @ ..] = &self.forms;
-        joined.iter().any(|lookups| !lookups.is_empty())
+        let forms = [b"isol", b"fina", b"init", b"medi"].map(lookups);
+        let [_, joined @ ..] = &forms;
+        joined
+            .iter()
+            .any(|lookups| !lookups.is_empty())
+            .then(|| Self {
+                ligatures: [b"rlig", b"liga"].map(lookups),
+                forms,
+            })
     }
 
     fn form(&self, form: Form) -> &[u16] {
         self.forms.at(form as usize)
     }
 }
+
+const LIGATURE_WINDOW: usize = 8;
 
 /// Returns the ligature that starts at the first item of `window`, and the
 /// number of items that it replaces. `gsub` is `None` for a face that uses
@@ -379,15 +385,19 @@ fn ligature_at(
     let window = &window[..end];
     match gsub {
         Some(lookups) => {
-            let seq: Vec<u16> = window
+            let joined = window
                 .iter()
-                .take_while(|x| x.face == first.face && x.form.is_some())
-                .map(|x| x.glyph.0)
-                .collect();
+                .take_while(|x| x.face == first.face && x.form.is_some());
+            let mut seq = [0; LIGATURE_WINDOW];
+            let mut len = 0;
+            for (glyph, item) in seq.iter_mut().zip(joined) {
+                *glyph = item.glyph.0;
+                len += 1;
+            }
             let table = face.opt_table(face.idx.gsub);
             let mut ligatures = lookups.ligatures.iter();
             ligatures
-                .find_map(|lookups| otl::ligature_subst(table, lookups, &seq))
+                .find_map(|lookups| otl::ligature_subst(table, lookups, &seq[..len]))
                 .map(|(g, n)| (GlyphId(g), n))
         }
         None => {
@@ -426,7 +436,7 @@ pub fn shape(run: &str, stack: &FontStack, dir: Direction) -> ShapedRun {
 
     // The `GSUB` lookups of each face, read once for the run. A font uses
     // `GSUB` for Arabic only when it has the positional features.
-    let arabic: Vec<ArabicLookups> = if has_joining {
+    let arabic: Vec<Option<ArabicLookups>> = if has_joining {
         faces.iter().map(ArabicLookups::new).collect()
     } else {
         Vec::new()
@@ -616,16 +626,15 @@ fn itemize(
     }
 }
 
-#[inline]
-fn arabic_gsub(arabic: &[ArabicLookups], face: usize) -> Option<&ArabicLookups> {
-    arabic.get(face).filter(|lookups| lookups.uses_gsub())
+fn arabic_gsub(arabic: &[Option<ArabicLookups>], face: usize) -> Option<&ArabicLookups> {
+    arabic.get(face)?.as_ref()
 }
 
 fn apply_arabic_joining(
     chars: &[(Range<usize>, char)],
     char_to_item: &[Option<usize>],
     faces: &[Face<'_>],
-    arabic: &[ArabicLookups],
+    arabic: &[Option<ArabicLookups>],
     items: &mut [Item],
 ) {
     let types: Vec<Joining> = chars
@@ -680,13 +689,13 @@ fn apply_arabic_joining(
 fn merge_arabic_ligatures(
     items: Vec<Item>,
     faces: &[Face<'_>],
-    arabic: &[ArabicLookups],
+    arabic: &[Option<ArabicLookups>],
 ) -> Vec<Item> {
     let mut merged: Vec<Item> = Vec::with_capacity(items.len());
     let mut rest = items.into_iter();
-    let mut window: Vec<Item> = Vec::with_capacity(8);
+    let mut window: Vec<Item> = Vec::with_capacity(LIGATURE_WINDOW);
     loop {
-        while window.len() < 8
+        while window.len() < LIGATURE_WINDOW
             && let Some(next) = rest.next()
         {
             window.push(next);
