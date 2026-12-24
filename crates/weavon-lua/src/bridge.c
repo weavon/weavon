@@ -3,7 +3,6 @@
  *   caller frames across tail calls and throw arbitrary Lua error values
  *   (strings or `PandocError` userdata) directly via `lua_error`
  * - `weavon_make_msgh` with exact Pandoc/HsLua traceback filtering
- * - `weavon_make_getmetatable` preserving Lua argument-error locations on tail calls
  * - `weavon_make_getenv` preserving Lua `os.getenv` error names inside `with_environment`
  *
  * Licensed under MIT OR Apache-2.0 (original Weavon code).
@@ -169,7 +168,7 @@ int weavon_seal_types(lua_State *L) {
   while (lua_next(L, 1) != 0) {
     lua_pushcfunction(L, weavon_value_gc);
     lua_setfield(L, 3, "__gc");
-    lua_pushboolean(L, 0);
+    lua_pushboolean(L, 1);
     lua_setfield(L, 3, "__metatable");
     lua_pushvalue(L, 2);
     lua_setfield(L, 3, "__name");
@@ -570,38 +569,6 @@ int weavon_make_msgh(lua_State *L) {
   luaL_checktype(L, 1, LUA_TFUNCTION);
   lua_pushvalue(L, 1);
   lua_pushcclosure(L, weavon_msgh, 1);
-  return 1;
-}
-
-static int weavon_getmetatable_impl(lua_State *L) {
-  luaL_checkany(L, 1);
-  if (!lua_getmetatable(L, 1)) {
-    lua_pushnil(L);
-    return 1;
-  }
-  if (lua_type(L, 1) == LUA_TUSERDATA) {
-    lua_pushliteral(L, "__name");
-    if (lua_rawget(L, -2) == LUA_TSTRING) {
-      lua_rawget(L, lua_upvalueindex(1));
-      if (lua_toboolean(L, -1)) {
-        lua_pushboolean(L, 1);
-        return 1;
-      }
-      lua_pop(L, 1);
-    } else {
-      lua_pop(L, 1);
-    }
-  }
-  if (luaL_getmetafield(L, 1, "__metatable") != LUA_TNIL) {
-    return 1;
-  }
-  return 1;
-}
-
-int weavon_make_getmetatable(lua_State *L) {
-  luaL_checktype(L, 1, LUA_TTABLE);
-  lua_pushvalue(L, 1);
-  lua_pushcclosure(L, weavon_getmetatable_impl, 1);
   return 1;
 }
 

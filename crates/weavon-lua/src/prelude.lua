@@ -24,12 +24,10 @@ end
 local typename = operation('typename')
 local userdata_name = operation('userdata_name')
 
-local protected_names = {}
-
 local function typed_name(value)
   if type(value) == 'userdata' then
     local name = userdata_name(value)
-    if protected_names[name] then return name end
+    if native.typed[name] then return name end
   end
 end
 
@@ -117,11 +115,8 @@ Caption|short long|||clone
   for _, name in ipairs(spec.method_names) do
     spec.methods[name] = c_wrap(call, 'method', type_name, name)
   end
-  protected_names[type_name] = true
   TYPES[type_name] = spec
 end
-protected_names.AttributeList = true
-protected_names.Version = true
 
 local attributes = operation('attributes')
 local version = operation('version')
@@ -640,7 +635,6 @@ local function typed(name, spec)
   end
   for _, key in ipairs(spec.ops or {}) do mt[key] = op(module, key) end
   native.typed[name] = mt
-  protected_names[name] = true
 end
 
 local options_keys = pure_op('options', 'keys')
@@ -1173,8 +1167,6 @@ end
 
 local globals = _G
 globals.pandoc = pandoc
--- Pandoc protects the metatable of each object with `__metatable = true`.
-globals.getmetatable = native.make_getmetatable(protected_names)
 globals.PANDOC_READER_OPTIONS = missing_module('PANDOC_READER_OPTIONS')
 globals.PANDOC_WRITER_OPTIONS = missing_module('PANDOC_WRITER_OPTIONS')
 

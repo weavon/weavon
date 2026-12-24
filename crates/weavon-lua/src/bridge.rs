@@ -5,8 +5,8 @@
 //!   preserve Lua caller frames in tracebacks (I-LUA-01, I-LUA-22);
 //! - errors raised from Rust can be either plain Lua strings or `PandocError`
 //!   userdata without `mlua` wrapping them in `WrappedFailure` (I-LUA-10, I-LUA-20);
-//! - `getmetatable` and replaced `os.getenv` are C functions that preserve exact
-//!   Lua argument-error formatting on tail calls (I-LUA-02, I-LUA-26).
+//! - the replaced `os.getenv` is a C function that preserves the exact
+//!   Lua argument-error formatting on tail calls (I-LUA-26).
 
 use std::ffi::{c_char, c_void};
 use std::rc::Rc;
@@ -35,7 +35,6 @@ mod ffi {
         pub(super) fn weavon_seal_types(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_make_changed_objects(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_make_msgh(state: *mut lua_State) -> std::ffi::c_int;
-        pub(super) fn weavon_make_getmetatable(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_make_getenv(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_install_ctrl(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_refuse_finalizers(state: *mut lua_State) -> std::ffi::c_int;
@@ -414,12 +413,11 @@ fn boxed_function(lua: &Lua, function: Box<NativeFunction>) -> Peek<Value> {
 
 /// Installs the C bridge helpers onto `native`.
 pub(crate) fn install(lua: &Lua, native: &Table) -> Peek<()> {
-    let functions: [(&str, mlua::ffi::lua_CFunction); 6] = [
+    let functions: [(&str, mlua::ffi::lua_CFunction); 5] = [
         ("c_wrap", ffi::weavon_c_wrap),
         ("c_slot_wrap", ffi::weavon_c_slot_wrap),
         ("set_list_functions", ffi::weavon_set_list_functions),
         ("make_object_access", ffi::weavon_make_object_access),
-        ("make_getmetatable", ffi::weavon_make_getmetatable),
         ("make_getenv", ffi::weavon_make_getenv),
     ];
     for (name, function) in functions {
