@@ -40,6 +40,8 @@ const USUAL_TEXT_BYTES: usize = 2_048;
 /// The price of one value or character that an alias adds, in the budget to read.
 /// A value with no text has the price of one character.
 const UNITS_PER_ADDED: u64 = 420;
+/// The start of the full name of a tag such as `!!str`.
+const CORE_TAGS: &str = "tag:yaml.org,2002:";
 /// The measured fuel to compare the text after a `*` with the names of anchors.
 const UNITS_PER_STAR: u64 = 900;
 /// The measured fuel of one value of a quiz with aliases, and of one byte of its
@@ -174,10 +176,15 @@ pub(super) fn alias_budget(text: &str, work: &Work) -> Result<usize, Failure> {
     let lines = text.split(['\n', '\r']).skip(1);
     let next_documents = lines.filter(|line| line.starts_with("---") || line.starts_with("..."));
     let budget = work.left() / UNITS_PER_ADDED / (1 + next_documents.count() as u64);
-    // A `%TAG` line lets a short tag have a name that is as long as the text.
     let tags = text.split('!').skip(1);
     let tags = tags.filter(|rest| rest.starts_with(|c: char| !c.is_whitespace() && c != '"'));
-    let names = text.len().saturating_mul(tags.count());
+    // A `%TAG` line lets a short tag have a name that is as long as the text.
+    let name = if text.contains("%TAG") {
+        text.len()
+    } else {
+        CORE_TAGS.len()
+    };
+    let names = name.saturating_mul(tags.count());
     // A colon and a question mark can each add a value with no text.
     let marks = text.bytes().filter(|byte| matches!(byte, b':' | b'?'));
     let size = (text.len() + marks.count()).saturating_add(names);
