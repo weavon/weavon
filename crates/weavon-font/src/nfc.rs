@@ -197,20 +197,14 @@ fn flush_composed_spans(cluster: &mut [(Range<usize>, char)], pending: &mut Vec<
         pending.clear();
         return;
     }
-    if pending.len() > 1 {
-        pending.sort_cold_by_key(|r| (r.start, r.end));
-        let mut write = 0;
-        for read in 1..pending.len() {
-            if pending[read].start <= pending[write].end {
-                let end = pending[read].end;
-                pending[write].end = pending[write].end.max(end);
-            } else {
-                write += 1;
-                *pending.at_mut(write) = pending.at(read).clone();
-            }
+    pending.sort_cold_by_key(|r| (r.start, r.end));
+    pending.dedup_by(|next, last| {
+        let touches = next.start <= last.end;
+        if touches {
+            last.end = last.end.max(next.end);
         }
-        pending.truncate(write + 1);
-    }
+        touches
+    });
     for span in pending.drain(..) {
         if cluster
             .iter()
@@ -218,13 +212,10 @@ fn flush_composed_spans(cluster: &mut [(Range<usize>, char)], pending: &mut Vec<
         {
             continue;
         }
-        if let Some((target, _)) = cluster
-            .iter_mut()
-            .find(|(r, _)| r.start <= span.end && span.start <= r.end)
-        {
-            target.start = target.start.min(span.start);
-            target.end = target.end.max(span.end);
-        } else if let Some((target, _)) = cluster.first_mut() {
+        let touched = cluster
+            .iter()
+            .position(|(r, _)| r.start <= span.end && span.start <= r.end);
+        if let Some((target, _)) = cluster.get_mut(touched.unwrap_or(0)) {
             target.start = target.start.min(span.start);
             target.end = target.end.max(span.end);
         }
@@ -233,16 +224,13 @@ fn flush_composed_spans(cluster: &mut [(Range<usize>, char)], pending: &mut Vec<
 
 /// Returns NFC-composed characters together with their byte ranges in `text`.
 pub(crate) fn nfc_clusters(text: &str) -> Vec<(Range<usize>, char)> {
-    if !needs_nfc_pass(text) {
-        return text
-            .char_indices()
-            .map(|(i, c)| (i..i + c.len_utf8(), c))
-            .collect();
-    }
     let raw: Vec<(Range<usize>, char)> = text
         .char_indices()
         .map(|(i, c)| (i..i + c.len_utf8(), c))
         .collect();
+    if !needs_nfc_pass(text) {
+        return raw;
+    }
     let mut expanded: Vec<(Range<usize>, char, u8)> = Vec::with_capacity(raw.len());
     for (idx, (span, ch)) in raw.iter().enumerate() {
         let ccc = canonical_combining_class(*ch);
@@ -256,17 +244,7 @@ pub(crate) fn nfc_clusters(text: &str) -> Vec<(Range<usize>, char)> {
         }
     }
     // Canonical ordering of combining mark runs (stable sort by CCC).
-    let mut pos = 0;
-    while pos < expanded.len() {
-        if expanded.at(pos).2 == 0 {
-            pos += 1;
-            continue;
-        }
-        let start = pos;
-        while pos < expanded.len() && expanded.at(pos).2 > 0 {
-            pos += 1;
-        }
-        let marks = expanded.at_mut(start..pos);
+    for marks in expanded.chunk_by_mut(|a, b| a.2 > 0 && b.2 > 0) {
         if !marks.is_sorted_by_key(|m| m.2) {
             marks.sort_cold_by_key(|m| m.2);
         }
