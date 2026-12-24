@@ -1,13 +1,13 @@
 use std::sync::Arc;
 use weavon_ast::slicing::EditExt as _;
 
-use crate::VecResult;
 use crate::scene::{ClipPath, Item, TextAnchor, TextChunk, TextItem, TextSpan, Transform};
+use crate::{VecResult, limit_err};
 
+use super::SvgParser;
 use super::css::Prop;
 use super::dom::{Child, Node, Tag};
 use super::style::{BaselineAlign, StyleState, apply_properties, parse_first_length};
-use super::{SvgParser, limit_err};
 
 struct RawTextSpan {
     span: TextSpan,

@@ -4,9 +4,8 @@ use weavon_tagsoup::{BorrowedAttr, BorrowedTokenKind, BorrowedTokens};
 
 use crate::scene::Transform;
 use crate::svg_path::parse_transform;
-use crate::{SvgLimits, VecResult};
+use crate::{SvgLimits, VecResult, limit_err};
 
-use super::limit_err;
 use super::style::parse_view_box;
 
 /// Declares an enum whose values have fixed names in lower case.

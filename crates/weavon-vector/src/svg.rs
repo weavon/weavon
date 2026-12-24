@@ -22,7 +22,7 @@ const MAX_SCENE_TEXT_BYTES: usize = 4 * 1024 * 1024;
 
 use crate::scene::{ClipPath, FillRule, Item, Paint, PathSeg, Scene, Transform, fit_view_box};
 use crate::svg_path::path_bounds;
-use crate::{BoxVecErr, SvgLimits, UnsupportedFeature, VecResult, VectorError};
+use crate::{SvgLimits, UnsupportedFeature, VecResult, VectorError, limit_err};
 
 mod css;
 mod dom;
@@ -37,12 +37,6 @@ use css::{Prop, Props, Stylesheet, strip_css_comments, style_decls};
 use dom::{Child, Node, Tag, build_dom};
 use shape::path_endpoint_tangent;
 use style::{ROOT_FONT_SIZE, StyleState, apply_properties, extract_url_id, parse_length};
-
-#[cold]
-#[inline(never)]
-fn limit_err(limit: &'static str) -> BoxVecErr {
-    BoxVecErr(Box::new(VectorError::LimitExceeded(limit)))
-}
 
 /// Parses an SVG byte slice into a [`Scene`] and a list of non-fatal
 /// [`UnsupportedFeature`] notices, enforcing all limits in `limits`.

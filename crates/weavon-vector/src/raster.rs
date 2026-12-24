@@ -12,7 +12,7 @@ use crate::scene::{
 };
 use crate::stroke_font::{fallback_text_advance, fallback_text_paths};
 use crate::svg_path::path_bounds;
-use crate::{SvgLimits, VectorError};
+use crate::{SvgLimits, VecResult, VectorError, limit_err};
 
 mod dash;
 mod fill;
@@ -73,26 +73,26 @@ impl<'a> FlattenBudget<'a> {
         }
     }
 
-    pub(crate) fn check_deadline(&self) -> Result<(), VectorError> {
+    pub(crate) fn check_deadline(&self) -> VecResult<()> {
         if (self.keep_going)() {
             Ok(())
         } else {
-            Err(VectorError::LimitExceeded("deadline"))
+            Err(limit_err("deadline"))
         }
     }
 
-    fn charge_work(&mut self, bytes: usize) -> Result<(), VectorError> {
+    fn charge_work(&mut self, bytes: usize) -> VecResult<()> {
         self.work_bytes = self.work_bytes.saturating_add(bytes);
         if self.work_bytes > MAX_CLIP_MASK_BYTES {
-            return Err(VectorError::LimitExceeded("max_clip_mask_bytes"));
+            return Err(limit_err("max_clip_mask_bytes"));
         }
         Ok(())
     }
 
     #[inline]
-    fn try_take(&mut self, n: usize) -> Result<(), VectorError> {
+    fn try_take(&mut self, n: usize) -> VecResult<()> {
         if n > self.remaining {
-            return Err(VectorError::LimitExceeded("max_flattened_points"));
+            return Err(limit_err("max_flattened_points"));
         }
         self.remaining -= n;
         Ok(())
@@ -128,7 +128,7 @@ impl RasterScratch {
         width: u32,
         height: u32,
         budget: &mut FlattenBudget<'_>,
-    ) -> Result<bool, VectorError> {
+    ) -> VecResult<bool> {
         let Some(clips) = clips.filter(|c| !c.is_empty()) else {
             return Ok(false);
         };
@@ -139,7 +139,7 @@ impl RasterScratch {
 
         let mask_len = (width as usize)
             .checked_mul(height as usize)
-            .ok_or(VectorError::LimitExceeded("max_clip_mask_bytes"))?;
+            .ok_or_else(|| limit_err("max_clip_mask_bytes"))?;
         let total_paths: usize = clips
             .iter()
             .map(|c| c.paths.len().max(1))
@@ -306,7 +306,7 @@ fn draw_items(
     outliner: Option<&dyn GlyphOutliner>,
     budget: &mut FlattenBudget<'_>,
     image: &mut Rgba8,
-) -> Result<(), VectorError> {
+) -> VecResult<()> {
     let mut canvas = Canvas {
         root_xform,
         outliner,
@@ -376,7 +376,7 @@ impl Canvas<'_, '_> {
         transform: Transform,
         clip: Option<&[ClipPath]>,
         opacity: f64,
-    ) -> Result<(), VectorError> {
+    ) -> VecResult<()> {
         if opacity <= 0.0 || segs.is_empty() {
             return Ok(());
         }
@@ -391,8 +391,8 @@ impl Canvas<'_, '_> {
             && f.opacity * opacity > 0.0
         {
             let edges = flatten_to_edges(segs, xform, true, Some(f64::from(height)), self.budget)?;
-            let sampler = paint_sampler(&f.paint, xform, bounds, self.outliner, self.budget)?;
-            self.fill_edges(&edges, f.rule, &sampler, f.opacity * opacity, has_clip);
+            let place = (xform, bounds, has_clip);
+            self.fill_edges(&edges, f.rule, &f.paint, f.opacity * opacity, place)?;
         }
         if let Some(s) = stroke
             && s.width > 0.0
@@ -401,9 +401,9 @@ impl Canvas<'_, '_> {
             let tol = estimate_user_tolerance(xform);
             let stroked = stroke_to_polygons(segs, s, tol, xform, width, height, self.budget)?;
             let edges = polygons_to_edges(&stroked, xform);
-            let sampler = paint_sampler(&s.paint, xform, bounds, self.outliner, self.budget)?;
+            let place = (xform, bounds, has_clip);
             let opacity = s.opacity * opacity;
-            self.fill_edges(&edges, FillRule::NonZero, &sampler, opacity, has_clip);
+            self.fill_edges(&edges, FillRule::NonZero, &s.paint, opacity, place)?;
         }
         Ok(())
     }
@@ -412,22 +412,24 @@ impl Canvas<'_, '_> {
         &mut self,
         edges: &[Edge],
         rule: FillRule,
-        sampler: &PaintSampler<'_>,
+        paint: &Paint,
         opacity: f64,
-        has_clip: bool,
-    ) {
+        (xform, bounds, has_clip): (Transform, Option<Bounds>, bool),
+    ) -> VecResult<()> {
+        let sampler = paint_sampler(paint, xform, bounds, self.outliner, self.budget)?;
         rasterize_fill(
             edges,
             rule,
-            sampler,
+            &sampler,
             opacity as f32,
             has_clip.then_some(&self.scratch.clip_mask),
             &mut self.scratch.deltas,
             self.image,
         );
+        Ok(())
     }
 
-    fn draw_text_chunk(&mut self, chunk: &TextChunk) -> Result<(), VectorError> {
+    fn draw_text_chunk(&mut self, chunk: &TextChunk) -> VecResult<()> {
         let mut total_adv = 0.0;
         let mut runs = Vec::with_capacity(chunk.spans.len());
         for span in &chunk.spans {
@@ -462,7 +464,7 @@ impl Canvas<'_, '_> {
         Ok(())
     }
 
-    fn draw_text(&mut self, item: &TextItem) -> Result<(), VectorError> {
+    fn draw_text(&mut self, item: &TextItem) -> VecResult<()> {
         if item.text.is_empty() {
             return Ok(());
         }
@@ -502,7 +504,7 @@ fn paint_sampler<'p>(
     bounds: Option<[f64; 4]>,
     outliner: Option<&dyn GlyphOutliner>,
     budget: &mut FlattenBudget<'_>,
-) -> Result<PaintSampler<'p>, VectorError> {
+) -> VecResult<PaintSampler<'p>> {
     let Paint::Pattern(pattern) = paint else {
         return Ok(PaintSampler::new(paint, pixel_from_local, bounds));
     };

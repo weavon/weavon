@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
-use crate::VecResult;
 use crate::scene::{
     ClipPath, Color, Fill, FillRule, GradientStop, GradientUnits, LinearGradient, Paint, PathSeg,
     Pattern, RadialGradient, SpreadMethod, Stroke, Transform,
 };
 use crate::svg_path::{obb_transform, parse_transform, transform_seg};
+use crate::{VecResult, limit_err};
 
 use super::css::Prop;
 use super::dom::{Node, Tag};
@@ -14,7 +14,7 @@ use super::style::{
 };
 use super::{
     CachedClip, MAX_GRADIENT_STOPS, MAX_PATTERN_ITEMS, MAX_PATTERN_NESTING, SvgParser,
-    ViewportCacheKey, limit_err,
+    ViewportCacheKey,
 };
 
 impl<'a> SvgParser<'a> {

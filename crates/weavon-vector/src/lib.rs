@@ -115,6 +115,12 @@ pub(crate) struct BoxVecErr(pub(crate) Box<VectorError>);
 
 pub(crate) type VecResult<T> = Result<T, BoxVecErr>;
 
+#[cold]
+#[inline(never)]
+pub(crate) fn limit_err(limit: &'static str) -> BoxVecErr {
+    BoxVecErr(Box::new(VectorError::LimitExceeded(limit)))
+}
+
 impl From<VectorError> for BoxVecErr {
     #[cold]
     #[inline(never)]

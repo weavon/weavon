@@ -1,10 +1,10 @@
 use super::fill::blit_image;
 use super::plan::{Drawn, Plan, layers_work, levels};
 use super::{Canvas, FlattenBudget, GlyphOutliner, RasterScratch, Rgba8, draw_items, filter};
-use crate::VectorError;
 use crate::scene::{
     Bounds, ClipPath, Extent, Filter, Group, Item, Mask, MaskKind, Transform, clipped, items_bounds,
 };
+use crate::{VecResult, limit_err};
 
 const MAX_LIVE_LAYER_BYTES: f64 = 64.0 * 1024.0 * 1024.0;
 const MAX_TOTAL_LAYER_BYTES: f64 = 512.0 * 1024.0 * 1024.0;
@@ -87,7 +87,7 @@ pub(crate) struct Layer {
 }
 
 impl Canvas<'_, '_> {
-    pub(super) fn draw_group(&mut self, group: &Group) -> Result<(), VectorError> {
+    pub(super) fn draw_group(&mut self, group: &Group) -> VecResult<()> {
         if group.opacity <= 0.0 {
             return Ok(());
         }
@@ -125,7 +125,7 @@ pub(crate) fn rasterize_layer(
     visible: Bounds,
     outliner: Option<&dyn GlyphOutliner>,
     budget: &mut FlattenBudget<'_>,
-) -> Result<Option<Layer>, VectorError> {
+) -> VecResult<Option<Layer>> {
     let ink = items_bounds(source.items, root_xform, Extent::Ink);
     let Some(visible) = clipped(visible, source.clip, root_xform) else {
         return Ok(None);
@@ -164,7 +164,7 @@ pub(crate) fn rasterize_layer(
         }
         scale *= ROUNDING_MARGIN * fit.sqrt();
     }
-    Err(VectorError::LimitExceeded("max_layer_bytes"))
+    Err(limit_err("max_layer_bytes"))
 }
 
 fn draw_layer(
@@ -173,7 +173,7 @@ fn draw_layer(
     xform: Transform,
     outliner: Option<&dyn GlyphOutliner>,
     budget: &mut FlattenBudget<'_>,
-) -> Result<Rgba8, VectorError> {
+) -> VecResult<Rgba8> {
     let from = |area: Bounds| Transform::translate(-area[0], -area[1]).multiply(xform);
     let mut image = Rgba8::clear(plan.areas.source);
     if let Some(area) = plan.areas.source {
@@ -217,7 +217,7 @@ fn mask_value([r, g, b, a]: [u8; 4], kind: MaskKind) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{SvgLimits, parse_svg_with_effects};
+    use crate::{SvgLimits, VectorError, parse_svg_with_effects};
 
     const CANVAS: Bounds = [0.0, 0.0, 64.0, 64.0];
 

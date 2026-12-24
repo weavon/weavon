@@ -1,7 +1,7 @@
-use crate::VectorError;
+use crate::VecResult;
 use crate::scene::{
-    ClipPath, Color, FillRule, LinearGradient, Paint, PathSeg, RadialGradient, Transform,
-    sample_gradient_stops,
+    ClipPath, Color, FillRule, GradientStop, Paint, PathSeg, RadialGradient, SpreadMethod,
+    Transform, sample_gradient_stops,
 };
 use crate::svg_path::{obb_transform, path_bounds};
 
@@ -16,17 +16,21 @@ pub(super) enum PaintSampler<'a> {
         tile: Rgba8,
         inv: Transform,
     },
-    Linear {
-        grad: &'a LinearGradient,
+    Gradient {
+        stops: &'a [GradientStop],
+        spread: SpreadMethod,
         inv: Option<Transform>,
-        dx: f64,
-        dy: f64,
+        shape: GradientShape<'a>,
+    },
+}
+
+pub(super) enum GradientShape<'a> {
+    Linear {
+        start: (f64, f64),
+        axis: (f64, f64),
         len_sq: f64,
     },
-    Radial {
-        grad: &'a RadialGradient,
-        inv: Option<Transform>,
-    },
+    Radial(&'a RadialGradient),
 }
 
 impl<'a> PaintSampler<'a> {
@@ -35,33 +39,30 @@ impl<'a> PaintSampler<'a> {
         pixel_from_local: Transform,
         local_bounds: Option<[f64; 4]>,
     ) -> Self {
-        match paint {
-            Paint::Solid(c) => Self::Solid(*c),
+        let (units, transform, stops, spread, shape) = match paint {
             Paint::LinearGradient(g) => {
-                let obb = obb_transform(g.units, local_bounds);
-                let inv = pixel_from_local
-                    .multiply(obb)
-                    .multiply(g.transform)
-                    .inverse();
-                let dx = g.x2 - g.x1;
-                let dy = g.y2 - g.y1;
-                Self::Linear {
-                    grad: g,
-                    inv,
-                    dx,
-                    dy,
+                let (dx, dy) = (g.x2 - g.x1, g.y2 - g.y1);
+                let shape = GradientShape::Linear {
+                    start: (g.x1, g.y1),
+                    axis: (dx, dy),
                     len_sq: dx * dx + dy * dy,
-                }
+                };
+                (g.units, g.transform, &g.stops, g.spread, shape)
             }
             Paint::RadialGradient(g) => {
-                let obb = obb_transform(g.units, local_bounds);
-                let inv = pixel_from_local
-                    .multiply(obb)
-                    .multiply(g.transform)
-                    .inverse();
-                Self::Radial { grad: g, inv }
+                let shape = GradientShape::Radial(g);
+                (g.units, g.transform, &g.stops, g.spread, shape)
             }
-            Paint::Pattern(_) => Self::Solid(paint.representative_color()),
+            Paint::Solid(_) | Paint::Pattern(_) => {
+                return Self::Solid(paint.representative_color());
+            }
+        };
+        let obb = obb_transform(units, local_bounds);
+        Self::Gradient {
+            stops,
+            spread,
+            inv: pixel_from_local.multiply(obb).multiply(transform).inverse(),
+            shape,
         }
     }
 
@@ -74,33 +75,26 @@ impl<'a> PaintSampler<'a> {
                 tile.pixel(wrap(u, tile.width), wrap(v, tile.height))
                     .map_or(Color::TRANSPARENT, |[r, g, b, a]| Color::rgba(r, g, b, a))
             }
-            Self::Linear {
-                grad,
+            Self::Gradient {
+                stops,
+                spread,
                 inv,
-                dx,
-                dy,
-                len_sq,
+                shape,
             } => {
-                let Some(inv) = inv else {
-                    return sample_gradient_stops(&grad.stops, 0.0, grad.spread);
-                };
-                if *len_sq <= 1e-18 {
-                    return sample_gradient_stops(&grad.stops, 0.0, grad.spread);
-                }
-                let (gx, gy) = inv.apply(px, py);
-                let t = ((gx - grad.x1) * dx + (gy - grad.y1) * dy) / len_sq;
-                sample_gradient_stops(&grad.stops, t, grad.spread)
-            }
-            Self::Radial { grad, inv } => {
-                let Some(inv) = inv else {
-                    return sample_gradient_stops(&grad.stops, 0.0, grad.spread);
-                };
-                if grad.r <= 1e-12 {
-                    return sample_gradient_stops(&grad.stops, 1.0, grad.spread);
-                }
-                let (gx, gy) = inv.apply(px, py);
-                let t = radial_t(gx, gy, grad.cx, grad.cy, grad.r, grad.fx, grad.fy);
-                sample_gradient_stops(&grad.stops, t, grad.spread)
+                let t = inv.map_or(0.0, |inv| {
+                    let (gx, gy) = inv.apply(px, py);
+                    match shape {
+                        GradientShape::Linear { len_sq, .. } if *len_sq <= 1e-18 => 0.0,
+                        GradientShape::Linear {
+                            start: (x1, y1),
+                            axis: (dx, dy),
+                            len_sq,
+                        } => ((gx - x1) * dx + (gy - y1) * dy) / len_sq,
+                        GradientShape::Radial(g) if g.r <= 1e-12 => 1.0,
+                        GradientShape::Radial(g) => radial_t(gx, gy, g.cx, g.cy, g.r, g.fx, g.fy),
+                    }
+                });
+                sample_gradient_stops(stops, t, *spread)
             }
         }
     }
@@ -151,7 +145,7 @@ pub(super) fn rasterize_single_clip(
     deltas: &mut [f64],
     mask: &mut [u8],
     budget: &mut FlattenBudget<'_>,
-) -> Result<(), VectorError> {
+) -> VecResult<()> {
     let clip_xform = root_xform.multiply(clip.transform);
     for (cpath, rule) in clip.paths.iter() {
         let edges = flatten_to_edges(cpath, clip_xform, true, Some(h as f64), budget)?;
@@ -160,8 +154,31 @@ pub(super) fn rasterize_single_clip(
     Ok(())
 }
 
-/// Analytic scanline signed-area coverage accumulator (processes in 64-row strips
-/// using caller-provided `deltas` to bound temporary memory even at 4096×4096).
+/// Calls `row` for each pixel row that `edges` can cover, with the change of
+/// the winding number at each pixel. The rows are made in strips, so the
+/// caller-provided `deltas` stays small for an image of any height.
+fn for_each_row(
+    edges: &[Edge],
+    w: usize,
+    h: usize,
+    deltas: &mut [f64],
+    row: &mut dyn FnMut(usize, &[f64]),
+) {
+    let stride = w + 1;
+    let (y_min, y_max) = edge_y_bounds(edges, h);
+    for top in (y_min..y_max).step_by(STRIP_HEIGHT) {
+        let bottom = (top + STRIP_HEIGHT).min(y_max);
+        let used = deltas.get_mut(..stride * (bottom - top));
+        let used = used.unwrap_or_default();
+        used.fill(0.0);
+        accumulate_strip(edges, top, bottom, w, used);
+        for (y, line) in (top..bottom).zip(used.chunks_exact(stride)) {
+            row(y, line.split_last().map_or(line, |(_, line)| line));
+        }
+    }
+}
+
+/// Draws the area inside `edges` with the colors of `sampler`.
 pub(super) fn rasterize_fill(
     edges: &[Edge],
     rule: FillRule,
@@ -171,66 +188,36 @@ pub(super) fn rasterize_fill(
     deltas: &mut [f64],
     image: &mut Rgba8,
 ) {
-    if edges.is_empty() || opacity <= 0.0 {
+    if opacity <= 0.0 {
         return;
     }
-    let w = image.width as usize;
-    let h = image.height as usize;
-    let (y_min, y_max) = edge_y_bounds(edges, h);
-    if y_min >= y_max {
-        return;
-    }
-
-    let stride = w + 1;
-
-    let mut sy0 = y_min;
-    while sy0 < y_max {
-        let sy1 = (sy0 + STRIP_HEIGHT).min(y_max);
-        let rows = sy1 - sy0;
-        if let Some(used) = deltas.get_mut(..stride * rows) {
-            used.fill(0.0);
-        }
-
-        accumulate_strip(edges, sy0, sy1, w, deltas);
-
-        for local_y in 0..rows {
-            let py = sy0 + local_y;
-            let Some(row_d) = deltas.get(local_y * stride..(local_y + 1) * stride) else {
+    let (w, h) = (image.width as usize, image.height as usize);
+    let (pixels, _) = image.data.as_chunks_mut::<4>();
+    for_each_row(edges, w, h, deltas, &mut |y, line| {
+        let start = y * w;
+        let pixels = pixels.get_mut(start..start + w).unwrap_or_default();
+        let mut acc = 0.0_f64;
+        for ((x, &d), dst) in line.iter().enumerate().zip(pixels) {
+            acc += d;
+            let cov = coverage_from_winding(acc, rule);
+            if cov <= 1e-4 {
                 continue;
-            };
-            let mut acc = 0.0_f64;
-            let row_px = py * w;
-            for (px, &d) in row_d.iter().take(w).enumerate() {
-                acc += d;
-                let cov = coverage_from_winding(acc, rule);
-                if cov <= 1e-4 {
+            }
+            let mut alpha = cov as f32 * opacity;
+            if let Some(mask) = clip_mask {
+                let m = mask.get(start + x).copied().unwrap_or(0);
+                if m == 0 {
                     continue;
                 }
-                let mut alpha = cov as f32 * opacity;
-                if let Some(mask) = clip_mask {
-                    let m = mask.get(row_px + px).copied().unwrap_or(0);
-                    if m == 0 {
-                        continue;
-                    }
-                    alpha *= f32::from(m) / 255.0;
-                }
-                let color = sampler.sample(px as f64 + 0.5, py as f64 + 0.5);
-                let sa = (f32::from(color.a) / 255.0) * alpha;
-                if sa <= 1e-4 {
-                    continue;
-                }
-                let dst_idx = (row_px + px) * 4;
-                if let Some(dst) = image
-                    .data
-                    .get_mut(dst_idx..dst_idx + 4)
-                    .and_then(|s| <&mut [u8; 4]>::try_from(s).ok())
-                {
-                    blend_source_over(dst, color, sa);
-                }
+                alpha *= f32::from(m) / 255.0;
+            }
+            let color = sampler.sample(x as f64 + 0.5, y as f64 + 0.5);
+            let sa = (f32::from(color.a) / 255.0) * alpha;
+            if sa > 1e-4 {
+                blend_source_over(dst, color, sa);
             }
         }
-        sy0 = sy1;
-    }
+    });
 }
 
 fn accumulate_mask(
@@ -241,45 +228,18 @@ fn accumulate_mask(
     deltas: &mut [f64],
     mask: &mut [u8],
 ) {
-    if edges.is_empty() {
-        return;
-    }
-    let (y_min, y_max) = edge_y_bounds(edges, h);
-    if y_min >= y_max {
-        return;
-    }
-    let stride = w + 1;
-
-    let mut sy0 = y_min;
-    while sy0 < y_max {
-        let sy1 = (sy0 + STRIP_HEIGHT).min(y_max);
-        let rows = sy1 - sy0;
-        if let Some(used) = deltas.get_mut(..stride * rows) {
-            used.fill(0.0);
-        }
-
-        accumulate_strip(edges, sy0, sy1, w, deltas);
-
-        for local_y in 0..rows {
-            let py = sy0 + local_y;
-            let Some(row_d) = deltas.get(local_y * stride..(local_y + 1) * stride) else {
-                continue;
-            };
-            let mut acc = 0.0_f64;
-            let row_px = py * w;
-            for (px, &d) in row_d.iter().take(w).enumerate() {
-                acc += d;
-                let cov = coverage_from_winding(acc, rule);
-                if cov > 0.0 {
-                    let val = (cov * 255.0).round().clamp(0.0, 255.0) as u8;
-                    if let Some(slot) = mask.get_mut(row_px + px) {
-                        *slot = (*slot).max(val);
-                    }
-                }
+    for_each_row(edges, w, h, deltas, &mut |y, line| {
+        let slots = mask.get_mut(y * w..(y + 1) * w).unwrap_or_default();
+        let mut acc = 0.0_f64;
+        for (&d, slot) in line.iter().zip(slots) {
+            acc += d;
+            let cov = coverage_from_winding(acc, rule);
+            if cov > 0.0 {
+                let val = (cov * 255.0).round().clamp(0.0, 255.0) as u8;
+                *slot = (*slot).max(val);
             }
         }
-        sy0 = sy1;
-    }
+    });
 }
 
 fn edge_y_bounds(edges: &[Edge], h: usize) -> (usize, usize) {
@@ -491,12 +451,8 @@ pub(super) fn blit_image(
             }
             let sa = alpha / (255 * samples * samples) as f32 * opacity;
             if sa > 1e-4 {
-                let didx = ((py as usize) * w + (px as usize)) * 4;
-                if let Some(dst) = image
-                    .data
-                    .get_mut(didx..didx + 4)
-                    .and_then(|s| <&mut [u8; 4]>::try_from(s).ok())
-                {
+                let (pixels, _) = image.data.as_chunks_mut::<4>();
+                if let Some(dst) = pixels.get_mut(py as usize * w + px as usize) {
                     let [r, g, b] = color.map(|sum| (sum / alpha).round() as u8);
                     blend_source_over(dst, Color::rgba(r, g, b, 255), sa);
                 }
