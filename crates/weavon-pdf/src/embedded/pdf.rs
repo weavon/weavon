@@ -248,8 +248,11 @@ impl PdfFile {
         stream: &Flate,
     ) -> Result<()> {
         self.plain_bytes += stream.plain_bytes;
-        let entries = format_args!(" /Filter /FlateDecode{entries}");
-        self.stream_fmt(id, entries, &stream.data)
+        self.stream_fmt(
+            id,
+            format_args!(" /Filter /FlateDecode{entries}"),
+            &stream.data,
+        )
     }
 
     fn finish(mut self, root: u32, info: u32, salt: &[u8], threads: usize) -> Result<Vec<u8>> {
