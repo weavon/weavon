@@ -469,7 +469,14 @@ mod tests {
                     let begin = Instant::now();
                     let result = read_until(&text, millis);
                     let time = begin.elapsed();
-                    time < limit || time < limit + margin && result == Err(Error::Timeout)
+                    let in_time =
+                        time < limit || time < limit + margin && result == Err(Error::Timeout);
+                    if !in_time {
+                        // The next try comes later, because other programs can
+                        // hold the processor for some time.
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    in_time
                 });
                 if !stops_in_time {
                     late.push((start, part, end, millis));
@@ -513,6 +520,9 @@ mod tests {
             ("\\foo[", "{", ""),
             ("\\section[", "a.", "]{a}"),
             ("\\newcommand{\\x}{", "a.", "}"),
+            ("\\foo{", "a.", "}"),
+            ("\\foo", "{a}", ""),
+            ("b \\foo{", "a.", "}"),
         ];
         let late = late_stops(
             4 << 20,
