@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::fmt::Write;
 use std::ops::Range;
 use std::sync::Arc;
 use weavon_ast::SortCold as _;
@@ -326,7 +325,10 @@ fn append_children(original: &[u8], root: &XmlElement, children: &str) -> Result
         .ok_or_else(size_error)?;
     let end = start + opening_end(xml.at(start..)).ok_or_else(size_error)?;
     let empty = xml.at(..end).strip_suffix('/').ok_or_else(size_error)?;
-    Ok(format!("{empty}>{children}</{name}>{}", &xml[end + 1..]).into_bytes())
+    Ok(
+        weavon_data::concat_slices(&[empty, ">", children, "</", &name, ">", &xml[end + 1..]])
+            .into_bytes(),
+    )
 }
 
 fn merge_namespaces(target: &mut String, tag: &str, source: &XmlElement) {
@@ -346,7 +348,7 @@ fn merge_namespaces(target: &mut String, tag: &str, source: &XmlElement) {
             .at(start..end)
             .contains(&weavon_data::concat2(&name, "="))
         {
-            let _ = write!(extra, " {name}=\"");
+            weavon_data::push3(&mut extra, " ", &name, "=\"");
             escape_xml_attr(uri, &mut extra);
             extra.push('"');
         }
@@ -360,7 +362,7 @@ fn merge_namespaces(target: &mut String, tag: &str, source: &XmlElement) {
             .at(start..end)
             .contains(&weavon_data::concat2(&name, "="))
         {
-            let _ = write!(extra, " {name}=\"");
+            weavon_data::push3(&mut extra, " ", &name, "=\"");
             escape_xml_attr(value, &mut extra);
             extra.push('"');
         }

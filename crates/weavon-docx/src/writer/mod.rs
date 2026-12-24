@@ -20,12 +20,6 @@ pub(crate) fn parse_err(msg: &str) -> weavon_core::Error {
     weavon_core::Error::Parse(msg.into_text())
 }
 
-#[cold]
-#[inline(never)]
-pub(crate) fn parse_err_fmt(args: std::fmt::Arguments<'_>) -> weavon_core::Error {
-    weavon_core::Error::Parse(args.to_string().into_text())
-}
-
 #[cfg(test)]
 mod default_styles_tests;
 #[cfg(test)]
@@ -39,7 +33,6 @@ mod tests;
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::fmt::Write;
 use std::sync::Arc;
 
 use crate::Result;
@@ -53,7 +46,7 @@ use weavon_core::{
 };
 use weavon_highlight::Registry;
 
-use self::xml::{Budget, Xml};
+use self::xml::{Arg, Budget, Xml};
 
 pub(crate) const CORE_PROPERTY_SEPARATORS: &[(&str, &str)] = &[
     ("title", ""),
@@ -381,8 +374,8 @@ fn cross_refs(blocks: &[Block], options: &WriterOptions) -> Vec<(String, CrossRe
                                 .get(index)
                                 .copied()
                                 .unwrap_or_default();
-                            let _ = write!(number, "{}", value.saturating_add(offset));
-                            let _ = write!(raw, "{value}");
+                            weavon_data::push_i64(&mut number, value.saturating_add(offset));
+                            weavon_data::push_i64(&mut raw, *value);
                         }
                         let raw_number = (raw != number).then_some(raw);
                         (Some(number), raw_number)
@@ -591,9 +584,10 @@ impl Renderer<'_> {
             return None;
         }
         let id = self.word_id();
-        let _ = write!(out, "<w:bookmarkStart w:id=\"{id}\" w:name=\"");
-        out.escaped(&self.bookmark_target(name));
-        out.raw("\" />");
+        out.fill(
+            "<w:bookmarkStart w:id=\"\0\" w:name=\"\0\" />",
+            &[Arg::U64(id), Arg::Esc(&self.bookmark_target(name))],
+        );
         Some(id)
     }
 }
@@ -649,7 +643,7 @@ impl IdAllocator {
                     .find(|&&((k, old), _)| k == kind && old == id)
             }) {
                 updated.push_str(xml.at(end..value.start));
-                let _ = write!(updated, "{new}");
+                weavon_data::push_u64(&mut updated, *new);
                 end = value.end;
             }
         });

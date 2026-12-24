@@ -1,4 +1,3 @@
-use std::fmt::Write;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::Result;
@@ -8,7 +7,7 @@ use weavon_core::Extension;
 use super::inlines::Run;
 use super::numbering::Marker;
 use super::styles::Kind;
-use super::xml::{Xml, block_bookmark_end, bookmark_end};
+use super::xml::{Arg, Xml, block_bookmark_end, bookmark_end};
 use super::{LinkPart, Renderer};
 
 /// In compat mode, Pandoc adds the alignment of the outer table or figure cell
@@ -27,14 +26,6 @@ impl Justifications {
 
     pub(super) fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
-    }
-
-    fn values(self) -> impl Iterator<Item = &'static str> {
-        JUSTIFICATIONS
-            .into_iter()
-            .enumerate()
-            .filter(move |(bit, _)| self.0 & (1 << bit) != 0)
-            .map(|(_, value)| value)
     }
 }
 
@@ -354,7 +345,7 @@ impl Renderer<'_> {
                     .get(index)
                     .copied()
                     .unwrap_or_default();
-                let _ = write!(number, "{}", value.saturating_add(offset));
+                weavon_data::push_i64(&mut number, value.saturating_add(offset));
             }
             let style = self.styles.id(Kind::Character, "SectionNumber").to_owned();
             let run = flow.run;
@@ -456,10 +447,10 @@ impl Renderer<'_> {
         out.raw("\" />");
         let list = flow.list.take();
         if let Some(list) = list {
-            let level = flow.level.saturating_sub(1);
-            let _ = write!(
-                out,
-                "<w:numPr><w:ilvl w:val=\"{level}\" /><w:numId w:val=\"{list}\" /></w:numPr>"
+            let level = flow.level.saturating_sub(1) as u64;
+            out.fill(
+                "<w:numPr><w:ilvl w:val=\"\0\" /><w:numId w:val=\"\0\" /></w:numPr>",
+                &[Arg::U64(level), Arg::I64(list)],
             );
         }
         if flow.bidi {
@@ -474,11 +465,15 @@ impl Renderer<'_> {
         {
             out.raw(r#"<w:ind w:left="720" w:hanging="720" />"#);
         } else if flow.level > 0 && list.is_none() {
-            let indent = 720 * flow.level;
-            let _ = write!(out, "<w:ind w:left=\"{indent}\" w:firstLine=\"0\" />");
+            out.fill(
+                "<w:ind w:left=\"\0\" w:firstLine=\"0\" />",
+                &[Arg::U64((720 * flow.level) as u64)],
+            );
         }
-        for align in flow.alignment.values() {
-            let _ = write!(out, "<w:jc w:val=\"{align}\" />");
+        for (bit, align) in JUSTIFICATIONS.iter().enumerate() {
+            if flow.alignment.0 & (1 << bit) != 0 {
+                out.fill("<w:jc w:val=\"\0\" />", &[Arg::Raw(align)]);
+            }
         }
         self.paragraph_mark_change(out);
         out.raw("</w:pPr>");
@@ -606,10 +601,10 @@ fn bibliography_spacing(out: &mut Xml, attr: &Attr) {
     if line.is_some() || after.is_some() {
         out.raw("<w:spacing");
         if let Some(line) = line {
-            let _ = write!(out, " w:line=\"{line}\" w:lineRule=\"auto\"");
+            out.fill(" w:line=\"\0\" w:lineRule=\"auto\"", &[Arg::I64(line)]);
         }
         if let Some(after) = after {
-            let _ = write!(out, " w:after=\"{after}\"");
+            out.fill(" w:after=\"\0\"", &[Arg::I64(after)]);
         }
         out.raw(" />");
     }

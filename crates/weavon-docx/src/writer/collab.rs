@@ -12,7 +12,6 @@
 //! `mark` span as the comment range). Callout boxes need native mode.
 
 use std::collections::HashSet;
-use std::fmt::Write;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 
@@ -25,7 +24,7 @@ use weavon_core::Diagnostic;
 use super::Renderer;
 use super::blocks::Flow;
 use super::inlines::Run;
-use super::xml::{Xml, bookmark_end};
+use super::xml::{Arg, Xml, bookmark_end};
 
 /// The author of a tracked change with no `author` pair, as in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
 const DEFAULT_AUTHOR: &str = "unknown";
@@ -113,9 +112,11 @@ impl Renderer<'_> {
             self.context.emit_diagnostic(
                 Diagnostic::warning(
                     "W_DOCX_INVALID_DATE",
-                    format!(
-                        "The date \"{date}\" is not an ISO 8601 date or date and time. \
-                         The DOCX output has no date for this change or comment."
+                    weavon_data::concat3(
+                        "The date \"",
+                        date,
+                        "\" is not an ISO 8601 date or date and time. \
+                         The DOCX output has no date for this change or comment.",
                     ),
                 )
                 .with_help("Use a value such as 2026-11-30 or 2026-11-30T12:00:00Z."),
@@ -179,7 +180,7 @@ impl Renderer<'_> {
         if self.collab.last_close == Some((place.0, out.len(), place.1)) && out.ends_with(close) {
             out.truncate_suffix(close);
         } else {
-            let _ = write!(out, "<{tag}");
+            out.fill("<\0", &[Arg::Raw(tag)]);
             self.change_attributes(out, &change.author, change.date.as_deref());
             out.raw(">");
         }
@@ -209,7 +210,7 @@ impl Renderer<'_> {
         let Some(change) = self.collab.change.take() else {
             return;
         };
-        let _ = write!(out, "<w:rPr><{}", change.kind.tag());
+        out.fill("<w:rPr><\0", &[Arg::Raw(change.kind.tag())]);
         self.change_attributes(out, &change.author, change.date.as_deref());
         out.raw(" /></w:rPr>");
         self.collab.change = Some(change);
@@ -255,7 +256,7 @@ impl Renderer<'_> {
         let date = self.date_of(attr);
         let bookmark = self.bookmark(out, &attr.id);
         let tag = kind.tag();
-        let _ = write!(out, "<{tag}");
+        out.fill("<\0", &[Arg::Raw(tag)]);
         write_change_attributes(
             out,
             id,
@@ -344,9 +345,9 @@ impl Renderer<'_> {
         }
         let id = self.word_id();
         self.comment_text(id, attr, children, depth)?;
-        let _ = write!(
-            out,
-            "<w:commentRangeStart w:id=\"{id}\" /><w:commentRangeEnd w:id=\"{id}\" />"
+        out.fill(
+            "<w:commentRangeStart w:id=\"\0\" /><w:commentRangeEnd w:id=\"\0\" />",
+            &[Arg::U64(id), Arg::U64(id)],
         );
         self.comment_reference(out, id, run);
         Ok(true)
@@ -370,9 +371,9 @@ impl Renderer<'_> {
         }
         let id = self.word_id();
         self.comment_text(id, &note.0, &note.1, depth)?;
-        let _ = write!(out, "<w:commentRangeStart w:id=\"{id}\" />");
+        out.fill("<w:commentRangeStart w:id=\"\0\" />", &[Arg::U64(id)]);
         self.span(out, &mark.0, &mark.1, run, depth)?;
-        let _ = write!(out, "<w:commentRangeEnd w:id=\"{id}\" />");
+        out.fill("<w:commentRangeEnd w:id=\"\0\" />", &[Arg::U64(id)]);
         self.comment_reference(out, id, run);
         Ok(true)
     }
@@ -398,21 +399,19 @@ impl Renderer<'_> {
         let bookmark = self.block_bookmark(out, &attr.id);
         let mut table = out.fragment();
         table.element();
-        let _ = write!(
-            table,
+        table.fill(
             concat!(
                 r#"<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct" />"#,
-                r#"<w:tblBorders><w:left w:val="single" w:sz="18" w:space="0" w:color="{accent}" /></w:tblBorders>"#,
-                r#"<w:shd w:val="clear" w:color="auto" w:fill="{fill}" />"#,
+                "<w:tblBorders><w:left w:val=\"single\" w:sz=\"18\" w:space=\"0\" w:color=\"\0\" /></w:tblBorders>",
+                "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"\0\" />",
                 r#"<w:tblCellMar><w:top w:w="80" w:type="dxa" /><w:left w:w="160" w:type="dxa" />"#,
                 r#"<w:bottom w:w="80" w:type="dxa" /><w:right w:w="160" w:type="dxa" /></w:tblCellMar>"#,
                 r#"<w:tblLook w:firstRow="0" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" w:noHBand="1" w:noVBand="1" w:val="0000" />"#,
                 r#"</w:tblPr><w:tblGrid><w:gridCol w:w="7920" /></w:tblGrid><w:tr><w:tc><w:tcPr>"#,
-                r#"<w:tcW w:w="5000" w:type="pct" /><w:shd w:val="clear" w:color="auto" w:fill="{fill}" />"#,
+                "<w:tcW w:w=\"5000\" w:type=\"pct\" /><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"\0\" />",
                 r#"</w:tcPr>"#,
             ),
-            accent = accent,
-            fill = fill,
+            &[Arg::Raw(accent), Arg::Raw(fill), Arg::Raw(fill)],
         );
         let mut cell = table.fragment();
         let mut title_flow = Flow {
@@ -521,13 +520,12 @@ impl Collab {
 /// Writes the attributes of a change element: `w:id`, `w:author` and the
 /// optional `w:date`.
 fn write_change_attributes(out: &mut Xml, id: u64, author: &str, date: Option<&str>) {
-    let _ = write!(out, " w:id=\"{id}\" w:author=\"");
-    out.escaped(author);
-    out.raw("\"");
+    out.fill(
+        " w:id=\"\0\" w:author=\"\0\"",
+        &[Arg::U64(id), Arg::Esc(author)],
+    );
     if let Some(date) = date {
-        out.raw(" w:date=\"");
-        out.escaped(date);
-        out.raw("\"");
+        out.fill(" w:date=\"\0\"", &[Arg::Esc(date)]);
     }
 }
 

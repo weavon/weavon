@@ -1,12 +1,10 @@
-use std::fmt::Write;
-
 use crate::Result;
 use weavon_ast::{Attr, Block, Inline};
 
 use super::blocks::Flow;
 use super::inlines::Run;
 use super::styles::Kind;
-use super::xml::{WORD_NAMESPACES, Xml};
+use super::xml::{Arg, WORD_NAMESPACES, Xml};
 use super::{LinkPart, Renderer};
 
 pub(super) const SEPARATORS: &str = concat!(
@@ -18,9 +16,9 @@ impl Renderer<'_> {
     pub(super) fn note(&mut self, out: &mut Xml, blocks: &[Block], depth: usize) -> Result<()> {
         let id = self.word_id();
         let mut note = self.budget.xml();
-        let _ = write!(note, "<w:footnote w:id=\"{id}\"");
+        note.fill("<w:footnote w:id=\"\0\"", &[Arg::U64(id)]);
         if self.part_links.is_some() {
-            let _ = write!(note, " {WORD_NAMESPACES}");
+            note.fill(" \0", &[Arg::Raw(WORD_NAMESPACES)]);
         }
         note.raw(">");
         let mut flow = Flow {
@@ -113,7 +111,7 @@ impl Renderer<'_> {
                 }
                 self.comment_text(id, attr, content, depth)?;
             }
-            let _ = write!(out, "<w:commentRangeStart w:id=\"{id}\" />");
+            out.fill("<w:commentRangeStart w:id=\"\0\" />", &[Arg::U64(id)]);
         } else {
             let existing = self
                 .comment_ids
@@ -121,7 +119,7 @@ impl Renderer<'_> {
                 .position(|(k, _)| k == key)
                 .map(|idx| self.comment_ids.swap_remove(idx).1);
             if let Some(id) = existing.or(original) {
-                let _ = write!(out, "<w:commentRangeEnd w:id=\"{id}\" />");
+                out.fill("<w:commentRangeEnd w:id=\"\0\" />", &[Arg::U64(id)]);
                 self.comment_reference(out, id, run);
             }
             self.inlines(out, content, run, depth)?;
@@ -139,19 +137,15 @@ impl Renderer<'_> {
         depth: usize,
     ) -> Result<()> {
         let mut comment = self.budget.xml();
-        let _ = write!(comment, "<w:comment w:id=\"{id}\"");
+        comment.fill("<w:comment w:id=\"\0\"", &[Arg::U64(id)]);
         if let Some(author) = self.comment_author(attr) {
-            comment.raw(" w:author=\"");
-            comment.escaped(author);
-            comment.raw("\"");
+            comment.fill(" w:author=\"\0\"", &[Arg::Esc(author)]);
         }
         if let Some(date) = self.date_of(attr) {
-            comment.raw(" w:date=\"");
-            comment.escaped(&date);
-            comment.raw("\"");
+            comment.fill(" w:date=\"\0\"", &[Arg::Esc(&date)]);
         }
         if self.part_links.is_some() {
-            let _ = write!(comment, " {WORD_NAMESPACES}");
+            comment.fill(" \0", &[Arg::Raw(WORD_NAMESPACES)]);
         }
         comment.raw(">");
         let first = self.first;

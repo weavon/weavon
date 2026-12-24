@@ -3,8 +3,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 mod source;
 
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::fmt::Write;
+use std::collections::{HashMap, HashSet};
 use weavon_ast::SortCold as _;
 
 use crate::Result;
@@ -20,7 +19,7 @@ pub(super) use source::{IdKind, for_each_word_id, write_source};
 use super::Renderer;
 use super::media::{fetch_url, is_file, is_web_url, resource_path};
 use super::xml::{
-    A, Budget, DECL, R, W, WORD_NAMESPACES, Xml, size_error, write_elements, write_pretty,
+    A, Arg, Budget, DECL, R, W, WORD_NAMESPACES, Xml, size_error, write_elements, write_pretty,
 };
 
 const DOC: &str = "word/document.xml";
@@ -300,15 +299,18 @@ impl Reference {
                 );
             }
         }
-        let mut queue = VecDeque::new();
+        let mut queue = Vec::new();
         for rel in &self.relations {
             if !rel.external {
-                queue.push_back(checked_target(DOC, &rel.target)?);
+                queue.push(checked_target(DOC, &rel.target)?);
             }
         }
         queue.extend(media);
         let mut seen = HashSet::new();
-        while let Some(path) = queue.pop_front() {
+        let mut head = 0usize;
+        while head < queue.len() {
+            let path = std::mem::take(&mut queue[head]);
+            head += 1;
             if self.parts.iter().any(|(k, _)| k == &path)
                 || is_generated(&path)
                 || !seen.insert(path.clone())
@@ -323,7 +325,7 @@ impl Reference {
                 let doc = parse_part_with(&rels, &rels_path, &budget)?;
                 for rel in parse_relationships(&doc) {
                     if !rel.external {
-                        queue.push_back(checked_target(&path, &rel.target)?);
+                        queue.push(checked_target(&path, &rel.target)?);
                     }
                 }
                 if !is_generated(&rels_path) && !self.parts.iter().any(|(k, _)| k == &rels_path) {
@@ -534,8 +536,11 @@ fn checked_target(owner: &str, target: &str) -> Result<String> {
     resolve_target(owner, target)
         .filter(|path| is_safe_media_path(path))
         .ok_or_else(|| {
-            crate::writer::parse_err_fmt(format_args!("Invalid DOCX relationship target: {target}"))
-                .into()
+            crate::writer::parse_err(&weavon_data::concat2(
+                "Invalid DOCX relationship target: ",
+                target,
+            ))
+            .into()
         })
 }
 
@@ -582,7 +587,10 @@ fn parse_part_with(bytes: &[u8], name: &str, budget: &XmlBudget) -> Result<XmlDo
 }
 
 fn zip_error(error: ArchiveError) -> Error {
-    crate::writer::parse_err_fmt(format_args!("Could not process DOCX archive: {error}"))
+    crate::writer::parse_err(&weavon_data::concat2(
+        "Could not process DOCX archive: ",
+        &error.to_string(),
+    ))
 }
 
 fn is_kind(relation: &Relationship, kind: &str) -> bool {
@@ -622,7 +630,7 @@ fn relationships_dyn<'a>(
 ) -> Result<String> {
     let mut out = budget.xml();
     out.raw(DECL);
-    let _ = write!(out, "<Relationships xmlns=\"{RELS_NS}\"");
+    out.fill("<Relationships xmlns=\"\0\"", &[Arg::Raw(RELS_NS)]);
     let Some(first_rel) = relations.next() else {
         out.raw(" />");
         return out.into_string();
@@ -654,14 +662,14 @@ fn relationships_dyn<'a>(
 fn wrapped(budget: &Budget, tag: &str, prefix: &str, inner: Xml) -> Result<String> {
     let mut out = budget.xml();
     out.raw(DECL);
-    let _ = write!(out, "<w:{tag} {WORD_NAMESPACES}");
+    out.fill("<w:\0 \0", &[Arg::Raw(tag), Arg::Raw(WORD_NAMESPACES)]);
     if prefix.is_empty() && inner.is_empty() {
         out.raw(" />");
     } else {
         out.raw(">");
         out.raw(prefix);
         out.append(inner);
-        let _ = write!(out, "</w:{tag}>");
+        out.fill("</w:\0>", &[Arg::Raw(tag)]);
     }
     out.into_string()
 }
@@ -863,11 +871,11 @@ fn settings_part(budget: &Budget, reference: &XmlDoc) -> Result<String> {
     out.raw(SETTINGS_NAMESPACES);
     out.raw(">");
     for name in weavon_data::cold::get(weavon_data::cold::DOCX_SETTINGS_CHILDREN).split(' ') {
-        let children: Vec<_> = reference.root.children_ns(W, name).collect();
-        if name == "rsids" && children.is_empty() {
+        let mut children = reference.root.children_ns(W, name).peekable();
+        if name == "rsids" && children.peek().is_none() {
             out.raw("<w:rsids>\n  </w:rsids>");
         }
-        write_elements(&mut out, children);
+        write_elements(&mut out, &mut children);
     }
     out.raw("</w:settings>");
     out.into_string()
@@ -929,30 +937,43 @@ fn content_type(out: &mut Xml, name: &str, mime: &str) {
 /// Word opens a file with no `compatibilityMode` in compatibility mode and
 /// lays it out with the rules of Word 2007.
 fn native_settings() -> String {
-    format!(
-        r#"{DECL}<w:settings xmlns:w="{W}"><w:footnotePr><w:footnote w:id="-1" /><w:footnote w:id="0" /></w:footnotePr><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15" /></w:compat></w:settings>"#
+    weavon_data::concat4(
+        DECL,
+        "<w:settings xmlns:w=\"",
+        W,
+        "\"><w:footnotePr><w:footnote w:id=\"-1\" /><w:footnote w:id=\"0\" /></w:footnotePr><w:compat><w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"15\" /></w:compat></w:settings>",
     )
 }
 
 fn fallback(name: &str) -> String {
     weavon_ast::match_name! { name,
-        "word/settings.xml" => format!(
-            r#"{DECL}<w:settings xmlns:w="{W}"><w:footnotePr><w:footnote w:id="-1" /><w:footnote w:id="0" /></w:footnotePr></w:settings>"#
+        "word/settings.xml" => weavon_data::concat4(
+            DECL,
+            "<w:settings xmlns:w=\"",
+            W,
+            "\"><w:footnotePr><w:footnote w:id=\"-1\" /><w:footnote w:id=\"0\" /></w:footnotePr></w:settings>",
         ),
-        "docProps/app.xml" => format!(
-            r#"{DECL}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" />"#
+        "docProps/app.xml" => weavon_data::concat2(
+            DECL,
+            r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" />"#,
         ),
         "word/theme/theme1.xml" => theme(),
-        "word/fontTable.xml" => format!(
-            r#"{DECL}<w:fonts xmlns:w="{W}"><w:font w:name="Courier New" /><w:font w:name="Symbol" /></w:fonts>"#
+        "word/fontTable.xml" => weavon_data::concat4(
+            DECL,
+            "<w:fonts xmlns:w=\"",
+            W,
+            "\"><w:font w:name=\"Courier New\" /><w:font w:name=\"Symbol\" /></w:fonts>",
         ),
-        _ => format!(r#"{DECL}<w:webSettings xmlns:w="{W}" />"#),
+        _ => weavon_data::concat4(DECL, "<w:webSettings xmlns:w=\"", W, "\" />"),
     }
 }
 
 fn theme() -> String {
-    let mut out = format!(
-        r#"{DECL}<a:theme xmlns:a="{A}" name="Default"><a:themeElements><a:clrScheme name="Default">"#
+    let mut out = weavon_data::concat4(
+        DECL,
+        "<a:theme xmlns:a=\"",
+        A,
+        "\" name=\"Default\"><a:themeElements><a:clrScheme name=\"Default\">",
     );
     for (name, color) in [
         ("dk1", "000000"),
@@ -968,13 +989,32 @@ fn theme() -> String {
         ("hlink", "0563C1"),
         ("folHlink", "7030A0"),
     ] {
-        let _ = write!(out, "<a:{name}><a:srgbClr val=\"{color}\" /></a:{name}>");
+        weavon_data::push_slices(
+            &mut out,
+            &[
+                "<a:",
+                name,
+                "><a:srgbClr val=\"",
+                color,
+                "\" /></a:",
+                name,
+                ">",
+            ],
+        );
     }
     out.push_str("</a:clrScheme><a:fontScheme name=\"Default\">");
     for (tag, font) in [("majorFont", "Arial"), ("minorFont", "Arial")] {
-        let _ = write!(
-            out,
-            "<a:{tag}><a:latin typeface=\"{font}\" /><a:ea typeface=\"\" /><a:cs typeface=\"\" /></a:{tag}>"
+        weavon_data::push_slices(
+            &mut out,
+            &[
+                "<a:",
+                tag,
+                "><a:latin typeface=\"",
+                font,
+                "\" /><a:ea typeface=\"\" /><a:cs typeface=\"\" /></a:",
+                tag,
+                ">",
+            ],
         );
     }
     out.push_str("</a:fontScheme><a:fmtScheme name=\"Default\">");
@@ -984,7 +1024,7 @@ fn theme() -> String {
         "effectStyleLst",
         "bgFillStyleLst",
     ] {
-        let _ = write!(out, "<a:{tag}>");
+        weavon_data::push3(&mut out, "<a:", tag, ">");
         for _ in 0..3 {
             match tag {
                 "lnStyleLst" => out.push_str(r#"<a:ln w="9525"><a:solidFill><a:schemeClr val="phClr" /></a:solidFill></a:ln>"#),
@@ -992,7 +1032,7 @@ fn theme() -> String {
                 _ => out.push_str(r#"<a:solidFill><a:schemeClr val="phClr" /></a:solidFill>"#),
             }
         }
-        let _ = write!(out, "</a:{tag}>");
+        weavon_data::push3(&mut out, "</a:", tag, ">");
     }
     out.push_str("</a:fmtScheme></a:themeElements></a:theme>");
     out

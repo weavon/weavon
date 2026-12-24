@@ -1,5 +1,4 @@
 use std::cell::Cell;
-use std::fmt::{self, Write};
 use std::rc::Rc;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
@@ -67,6 +66,13 @@ impl Budget {
     }
 }
 
+pub(super) enum Arg<'a> {
+    Raw(&'a str),
+    Esc(&'a str),
+    U64(u64),
+    I64(i64),
+}
+
 pub(super) struct Xml {
     content: String,
     budget: Budget,
@@ -74,15 +80,54 @@ pub(super) struct Xml {
 }
 
 impl Xml {
+    #[inline(never)]
     pub(super) fn raw(&mut self, value: &str) {
-        let _ = self.write_str(value);
+        if self.budget.charge(value.len()).is_ok() {
+            self.content.push_str(value);
+        }
     }
 
+    #[inline(never)]
     pub(super) fn escaped(&mut self, value: &str) {
         let start = self.content.len();
         escape_xml_text_apos(value, &mut self.content);
         if self.budget.charge(self.content.len() - start).is_err() {
             self.content.truncate_at(start);
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn u64(&mut self, value: u64) {
+        let start = self.content.len();
+        weavon_data::push_u64(&mut self.content, value);
+        if self.budget.charge(self.content.len() - start).is_err() {
+            self.content.truncate_at(start);
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn i64(&mut self, value: i64) {
+        let start = self.content.len();
+        weavon_data::push_i64(&mut self.content, value);
+        if self.budget.charge(self.content.len() - start).is_err() {
+            self.content.truncate_at(start);
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn fill(&mut self, template: &str, args: &[Arg<'_>]) {
+        let mut parts = template.split('\0');
+        if let Some(first) = parts.next() {
+            self.raw(first);
+        }
+        for (arg, tail) in args.iter().zip(parts) {
+            match *arg {
+                Arg::Raw(s) => self.raw(s),
+                Arg::Esc(s) => self.escaped(s),
+                Arg::U64(n) => self.u64(n),
+                Arg::I64(n) => self.i64(n),
+            }
+            self.raw(tail);
         }
     }
 
@@ -102,7 +147,8 @@ impl Xml {
             self.budget.charge(2)?;
             self.content.insert_str(content_start - 1, " /");
         } else {
-            write!(self, "</{name}>").map_err(|_| size_error())?;
+            self.fill("</\0>", &[Arg::Raw(name)]);
+            self.budget.check()?;
         }
         Ok(())
     }
@@ -181,17 +227,9 @@ impl Xml {
     }
 }
 
-impl Write for Xml {
-    fn write_str(&mut self, value: &str) -> fmt::Result {
-        self.budget.charge(value.len()).map_err(|_| fmt::Error)?;
-        self.content.push_str(value);
-        Ok(())
-    }
-}
-
 pub(super) fn bookmark_end(out: &mut Xml, id: Option<u64>) {
     if let Some(id) = id {
-        let _ = write!(out, "<w:bookmarkEnd w:id=\"{id}\" />");
+        out.fill("<w:bookmarkEnd w:id=\"\0\" />", &[Arg::U64(id)]);
     }
 }
 
@@ -249,16 +287,18 @@ impl<'a> From<&'a XmlNode> for Step<'a> {
 }
 
 /// Writes nodes of a reference document on one line, text included.
-pub(super) fn write_nodes<'a>(out: &mut Xml, nodes: impl IntoIterator<Item = &'a XmlNode>) {
-    write_steps(out, nodes.into_iter().map(Step::from).collect());
+#[inline(never)]
+pub(super) fn write_nodes(out: &mut Xml, nodes: &[XmlNode]) {
+    write_steps(out, nodes.iter().map(Step::from).collect());
 }
 
 /// Writes elements of a reference document on one line.
+#[inline(never)]
 pub(super) fn write_elements<'a>(
     out: &mut Xml,
-    elements: impl IntoIterator<Item = &'a XmlElement>,
+    elements: &mut dyn Iterator<Item = &'a XmlElement>,
 ) {
-    write_steps(out, elements.into_iter().map(Step::Element).collect());
+    write_steps(out, elements.map(Step::Element).collect());
 }
 
 fn write_steps(out: &mut Xml, mut stack: Vec<Step<'_>>) {

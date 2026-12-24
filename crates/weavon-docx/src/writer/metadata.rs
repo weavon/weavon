@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::fmt::Write;
 use weavon_ast::slicing::CellExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
@@ -17,7 +16,7 @@ use super::Renderer;
 use super::blocks::Flow;
 use super::inlines::Run;
 use super::styles::Kind;
-use super::xml::{Budget, DECL, size_error};
+use super::xml::{Arg, Budget, DECL, size_error};
 
 impl Renderer<'_> {
     pub(super) fn document(&mut self, doc: &Pandoc, section: &str) -> Result<String> {
@@ -186,7 +185,8 @@ impl Renderer<'_> {
                 },
                 _ => &default_title[..],
             };
-            let instruction = format!(r#"TOC \o "1-{}" \h \z \u"#, self.options.toc_depth);
+            let instruction =
+                weavon_data::wrap_i64(r#"TOC \o "1-"#, self.options.toc_depth, r#"" \h \z \u"#);
             fields.insert(
                 "toc",
                 Val::text(self.contents(title, gallery, &instruction, flow)?),
@@ -220,7 +220,7 @@ impl Renderer<'_> {
                     .and_then(|translations| translations.get(term))
                     .cloned()
                     .unwrap_or_else(|| text_from(gallery));
-                let instruction = format!(r#"TOC \h \z \t "{style}" \c"#);
+                let instruction = weavon_data::concat3(r#"TOC \h \z \t ""#, style, r#"" \c"#);
                 fields.insert(
                     field,
                     Val::text(self.contents(&[Inline::Str(title)], gallery, &instruction, flow)?),
@@ -320,17 +320,17 @@ pub(super) fn core(budget: &Budget, meta: &Meta, timestamp: i64) -> Result<Strin
         if value.is_none() && optional {
             continue;
         }
-        let _ = write!(out, "<{tag}>");
+        out.fill("<\0>", &[Arg::Raw(tag)]);
         if let Some(value) = value {
             out.escaped(&core_value(value, separator));
         }
-        let _ = write!(out, "</{tag}>");
+        out.fill("</\0>", &[Arg::Raw(tag)]);
     }
     let iso = iso_time(timestamp);
     for tag in ["created", "modified"] {
-        let _ = write!(
-            out,
-            "<dcterms:{tag} xsi:type=\"dcterms:W3CDTF\">{iso}</dcterms:{tag}>"
+        out.fill(
+            "<dcterms:\0 xsi:type=\"dcterms:W3CDTF\">\0</dcterms:\0>",
+            &[Arg::Raw(tag), Arg::Raw(&iso), Arg::Raw(tag)],
         );
     }
     out.raw("</cp:coreProperties>");
@@ -357,15 +357,14 @@ pub(super) fn custom(budget: &Budget, meta: &Meta) -> Result<String> {
     }
     out.raw(">");
     for (index, (name, value)) in fields.enumerate() {
-        let _ = write!(
-            out,
-            r#"<property fmtid="{{D5CDD505-2E9C-101B-9397-08002B2CF9AE}}" pid="{}" name=""#,
-            index + 2
+        out.fill(
+            "<property fmtid=\"{D5CDD505-2E9C-101B-9397-08002B2CF9AE}\" pid=\"\0\" name=\"\0\"><vt:lpwstr>\0</vt:lpwstr></property>",
+            &[
+                Arg::U64((index + 2) as u64),
+                Arg::Esc(name),
+                Arg::Esc(&property(value)),
+            ],
         );
-        out.escaped(name);
-        out.raw(r#""><vt:lpwstr>"#);
-        out.escaped(&property(value));
-        out.raw("</vt:lpwstr></property>");
         budget.check()?;
     }
     out.raw("</Properties>");
@@ -383,12 +382,11 @@ fn property(value: &MetaValue) -> String {
 
 pub(super) fn iso_time(seconds: i64) -> String {
     let (year, month, day) = civil_date(seconds.div_euclid(86_400));
-    let seconds = seconds.rem_euclid(86_400);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        seconds / 3600,
-        seconds / 60 % 60,
-        seconds % 60
+    weavon_data::iso_datetime(
+        year,
+        month as u8,
+        day as u8,
+        seconds.rem_euclid(86_400) as u64,
     )
 }
 
@@ -425,7 +423,7 @@ fn inject_bidi_on_title_block(
     let (head, tail) = rendered.split_at(split_at);
     let mut updated = head.to_owned();
     for style_id in title_style_ids {
-        let needle = format!(r#"<w:pStyle w:val="{style_id}" />"#);
+        let needle = weavon_data::concat3("<w:pStyle w:val=\"", style_id, "\" />");
         let mut search_from = 0;
         while let Some(rel) = updated.at(search_from..).find(&needle) {
             let tag_end = search_from + rel + needle.len();
@@ -442,9 +440,15 @@ fn inject_bidi_on_title_block(
         }
     }
     if let Some(abstract_title) = abstract_title {
-        let run_needle = format!(r#"<w:r><w:t xml:space="preserve">{abstract_title}</w:t></w:r>"#);
-        let run_rtl = format!(
-            r#"<w:r><w:rPr><w:rtl /></w:rPr><w:t xml:space="preserve">{abstract_title}</w:t></w:r>"#
+        let run_needle = weavon_data::concat3(
+            r#"<w:r><w:t xml:space="preserve">"#,
+            abstract_title,
+            "</w:t></w:r>",
+        );
+        let run_rtl = weavon_data::concat3(
+            r#"<w:r><w:rPr><w:rtl /></w:rPr><w:t xml:space="preserve">"#,
+            abstract_title,
+            "</w:t></w:r>",
         );
         updated = updated.replacen(&run_needle, &run_rtl, 1);
     }
