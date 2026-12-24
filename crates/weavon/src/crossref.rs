@@ -271,65 +271,50 @@ pub fn resolve_crossrefs_with_cache(
         _ => None,
     };
     let words = Words::from_meta(&doc.meta);
-    let (labels, mut stats) = if let Some(index) = cached_index {
-        let mut applier = Numbering {
-            options: *options,
-            words: &words,
-            labels: BTreeMap::new(),
-            cached: Some(&index.labels),
-            counters: [0; 5],
-            sections: Vec::new(),
-            chapter: 0,
-            stats: CrossrefStats {
+    let mut numbering = Numbering {
+        options: *options,
+        words: &words,
+        labels: BTreeMap::new(),
+        cached: cached_index.as_ref().map(|index| &index.labels),
+        counters: [0; 5],
+        sections: Vec::new(),
+        chapter: 0,
+        stats: match &cached_index {
+            Some(index) => CrossrefStats {
                 figures: index.figures,
                 tables: index.tables,
                 equations: index.equations,
                 listings: index.listings,
                 sections: index.sections,
-                resolved: 0,
-                unresolved: 0,
+                ..CrossrefStats::default()
             },
-            has_duplicate_label: false,
-        };
-        applier.blocks(&mut doc.blocks);
-        context.check_deadline()?;
-        let stats = applier.stats;
-        (index.labels, stats)
-    } else {
-        let mut numbering = Numbering {
-            options: *options,
-            words: &words,
-            labels: BTreeMap::new(),
-            cached: None,
-            counters: [0; 5],
-            sections: Vec::new(),
-            chapter: 0,
-            stats: CrossrefStats::default(),
-            has_duplicate_label: false,
-        };
-        numbering.blocks(&mut doc.blocks);
-        context.check_deadline()?;
-        let stats = numbering.stats;
-        let labels = numbering.labels;
-        let has_duplicate_label = numbering.has_duplicate_label;
-        let labels = if !has_duplicate_label
-            && let (Some(pc), Some(key)) = (persistent, cache_key.as_deref())
-        {
-            let index = CrossrefIndex {
-                labels,
-                figures: stats.figures,
-                tables: stats.tables,
-                equations: stats.equations,
-                listings: stats.listings,
-                sections: stats.sections,
-            };
-            let _ = pc.put_crossref(key, &index, deps);
-            index.labels
-        } else {
-            labels
-        };
-        (labels, stats)
+            None => CrossrefStats::default(),
+        },
+        has_duplicate_label: false,
     };
+    numbering.blocks(&mut doc.blocks);
+    context.check_deadline()?;
+    let Numbering {
+        mut labels,
+        mut stats,
+        has_duplicate_label,
+        ..
+    } = numbering;
+    if let Some(index) = cached_index {
+        labels = index.labels;
+    } else if !has_duplicate_label && let (Some(pc), Some(key)) = (persistent, cache_key.as_deref())
+    {
+        let index = CrossrefIndex {
+            labels,
+            figures: stats.figures,
+            tables: stats.tables,
+            equations: stats.equations,
+            listings: stats.listings,
+            sections: stats.sections,
+        };
+        let _ = pc.put_crossref(key, &index, deps);
+        labels = index.labels;
+    }
     let mut resolver = Resolver {
         options: *options,
         words: &words,
@@ -392,6 +377,14 @@ impl Numbering<'_> {
         }
     }
 
+    fn caption_label(&mut self, kind: Kind, id: &str, space: &str) -> String {
+        let number = self.next_for(kind, id);
+        let title = self.words.titles[kind.index()].as_str();
+        let label = [title, space, &number, ":"].concat();
+        self.add(id, kind, number, String::new());
+        label
+    }
+
     fn add(&mut self, id: &str, kind: Kind, number: String, title: String) {
         if self.cached.is_some() {
             return;
@@ -434,10 +427,7 @@ impl Numbering<'_> {
                 let (attr, caption, body) = &mut **b;
                 let id = figure_id(attr, body);
                 if let Some(id) = id {
-                    let number = self.next_for(Kind::Figure, &id);
-                    let title = self.words.titles[Kind::Figure.index()].clone();
-                    prepend_caption(caption, &weavon_ast::join_text!(title, " ", number, ":"));
-                    self.add(&id, Kind::Figure, number, String::new());
+                    prepend_caption(caption, &self.caption_label(Kind::Figure, &id, " "));
                 }
             }
             Block::Para(inlines) => {
@@ -445,11 +435,7 @@ impl Numbering<'_> {
                     && b.0.id.starts_with("fig:")
                 {
                     let (attr, alt, _) = &mut **b;
-                    let id = attr.id.clone();
-                    let number = self.next_for(Kind::Figure, &id);
-                    let title = self.words.titles[Kind::Figure.index()].clone();
-                    prepend_inlines(alt, &weavon_ast::join_text!(title, " ", number, ":"));
-                    self.add(&id, Kind::Figure, number, String::new());
+                    prepend_inlines(alt, &self.caption_label(Kind::Figure, &attr.id, " "));
                 } else {
                     self.equations(inlines);
                 }
@@ -458,14 +444,8 @@ impl Numbering<'_> {
             Block::Table(table) => {
                 take_caption_label(&mut table.caption, "tbl:", &mut table.attr);
                 if table.attr.id.starts_with("tbl:") {
-                    let id = table.attr.id.clone();
-                    let number = self.next_for(Kind::Table, &id);
-                    let title = self.words.titles[Kind::Table.index()].clone();
-                    prepend_caption(
-                        &mut table.caption,
-                        &weavon_ast::join_text!(title, " ", number, ":"),
-                    );
-                    self.add(&id, Kind::Table, number, String::new());
+                    let label = self.caption_label(Kind::Table, &table.attr.id, " ");
+                    prepend_caption(&mut table.caption, &label);
                 }
             }
             Block::Div(b) if b.0.id.starts_with("tbl:") => {
@@ -474,40 +454,31 @@ impl Numbering<'_> {
                     .iter_mut()
                     .find(|child| matches!(child, Block::Table(_)))
                 {
-                    let id = attr.id.clone();
-                    let number = self.next_for(Kind::Table, &id);
-                    let title = self.words.titles[Kind::Table.index()].clone();
-                    prepend_caption(
-                        &mut table.caption,
-                        &weavon_ast::join_text!(title, " ", number, ":"),
-                    );
-                    self.add(&id, Kind::Table, number, String::new());
+                    let label = self.caption_label(Kind::Table, &attr.id, " ");
+                    prepend_caption(&mut table.caption, &label);
                     return None;
                 }
             }
             Block::Div(b) if b.0.id.starts_with("eq:") => {
                 let (attr, children) = &mut **b;
-                let id = attr.id.clone();
-                if let Some(number) = self.label_first_math(children, &id) {
-                    self.add(&id, Kind::Equation, number, String::new());
+                for block in children {
+                    if let Block::Para(inlines) | Block::Plain(inlines) = block
+                        && self.label_math(inlines, &attr.id)
+                    {
+                        break;
+                    }
                 }
                 return None;
             }
             Block::CodeBlock(b) if b.0.id.starts_with("lst:") => {
                 let (attr, _) = &**b;
-                let id = attr.id.clone();
-                let number = self.next_for(Kind::Listing, &id);
-                let caption = attr.get("caption").map(weavon_ast::Text::new);
-                self.add(&id, Kind::Listing, number.clone(), String::new());
-                if let Some(caption) = caption {
-                    let title = &self.words.titles[Kind::Listing.index()];
-                    let mut inlines =
-                        vec![Inline::Str(format!("{title}\u{a0}{number}:").into_text())];
-                    inlines.push(Inline::Space);
-                    inlines.push(Inline::Str(caption));
-                    return Some(Block::Para(inlines));
-                }
-                return None;
+                let label = self.caption_label(Kind::Listing, &attr.id, "\u{a0}");
+                let caption = attr.get("caption")?;
+                return Some(Block::Para(vec![
+                    Inline::Str(label.into_text()),
+                    Inline::Space,
+                    Inline::Str(weavon_ast::Text::new(caption)),
+                ]));
             }
             _ => {}
         }
@@ -561,24 +532,18 @@ impl Numbering<'_> {
             match inline {
                 Inline::Span(b) if b.0.id.starts_with("eq:") => {
                     let (attr, children) = &mut **b;
-                    let id = attr.id.clone();
-                    if let Some(number) = self.label_math(children, &id) {
-                        self.add(&id, Kind::Equation, number, String::new());
-                    }
+                    self.label_math(children, &attr.id);
                 }
                 Inline::Math(MathType::DisplayMath, _) => {
                     if let Some((id, end)) = equation_label(inlines, index + 1) {
                         inlines.drain(index + 1..end);
                         let math = inlines.remove_at(index);
                         let mut children = vec![math];
-                        let number = self.label_math(&mut children, &id);
+                        self.label_math(&mut children, &id);
                         inlines.insert_at(
                             index,
-                            Inline::span(Attr::new(id.clone(), vec![], vec![]), children),
+                            Inline::span(Attr::new(id, vec![], vec![]), children),
                         );
-                        if let Some(number) = number {
-                            self.add(&id, Kind::Equation, number, String::new());
-                        }
                     }
                 }
                 _ => {}
@@ -588,27 +553,17 @@ impl Numbering<'_> {
     }
 
     /// Numbers the first display equation in `inlines` and adds its tag.
-    fn label_math(&mut self, inlines: &mut [Inline], id: &str) -> Option<String> {
-        let math = inlines.iter_mut().find_map(|inline| match inline {
-            Inline::Math(MathType::DisplayMath, tex) => Some(tex),
-            _ => None,
-        })?;
-        let number = self.next_for(Kind::Equation, id);
-        let tag = self.words.eq_template.replace("$$i$$", &number);
-        math.push_str("\\qquad");
-        math.push_str(&tag);
-        Some(number)
-    }
-
-    fn label_first_math(&mut self, blocks: &mut [Block], id: &str) -> Option<String> {
-        for block in blocks {
-            if let Block::Para(inlines) | Block::Plain(inlines) = block
-                && let Some(number) = self.label_math(inlines, id)
-            {
-                return Some(number);
+    fn label_math(&mut self, inlines: &mut [Inline], id: &str) -> bool {
+        for inline in inlines {
+            if let Inline::Math(MathType::DisplayMath, tex) = inline {
+                let number = self.next_for(Kind::Equation, id);
+                tex.push_str("\\qquad");
+                tex.push_str(&self.words.eq_template.replace("$$i$$", &number));
+                self.add(id, Kind::Equation, number, String::new());
+                return true;
             }
         }
-        None
+        false
     }
 }
 

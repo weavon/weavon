@@ -260,7 +260,7 @@ impl Flow<'_> {
 
     fn mapping(&mut self, depth: usize) -> Option<Value> {
         let mut entries: Vec<(String, Value)> = Vec::new();
-        self.items('}', |flow| {
+        self.items('}', &mut |flow| {
             let key = match flow.peek()? {
                 '\'' | '"' => flow.quoted()?,
                 _ => {
@@ -287,11 +287,11 @@ impl Flow<'_> {
     }
 
     fn sequence(&mut self, depth: usize) -> Option<Value> {
-        self.items(']', |flow| flow.value(depth + 1).map(drop))?;
+        self.items(']', &mut |flow| flow.value(depth + 1).map(drop))?;
         Some(Value::Sequence)
     }
 
-    fn items(&mut self, close: char, mut item: impl FnMut(&mut Self) -> Option<()>) -> Option<()> {
+    fn items(&mut self, close: char, item: &mut dyn FnMut(&mut Self) -> Option<()>) -> Option<()> {
         self.bump();
         loop {
             self.skip_space();

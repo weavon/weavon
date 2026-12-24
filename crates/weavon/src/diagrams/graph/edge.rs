@@ -35,16 +35,20 @@ fn self_loop(center: Point, (width, height): Point, shape: Shape, number: usize)
 }
 
 /// The distance that the largest of `labels` adds between two ranks.
-pub(crate) fn label_room<'a>(labels: impl Iterator<Item = &'a str>) -> f64 {
+pub(crate) fn label_room(labels: &[Option<&str>]) -> f64 {
     const MAX_LINES: usize = 5;
-    match labels.map(|label| label_lines(label).len()).max() {
+    let lines = labels
+        .iter()
+        .flatten()
+        .map(|label| label_lines(label).len());
+    match lines.max() {
         Some(lines) => lines.min(MAX_LINES) as f64 * LINE_HEIGHT + 6.0,
         None => 0.0,
     }
 }
 
 /// Draws an edge label centered at `(x, y)`.
-pub(crate) fn draw_edge_label(svg: &mut Svg, x: f64, y: f64, label: &str) {
+fn draw_edge_label(svg: &mut Svg, x: f64, y: f64, label: &str) {
     let theme = svg.theme();
     let lines = label_lines(label);
     let (width, height) = label_size(&lines);
@@ -232,14 +236,12 @@ fn detour(port: Point, next: Point, own: &End, nodes: &[Rect], horizontal: bool)
 }
 
 /// The points of each edge, or an empty list for an edge with no place.
-/// `end` gives the outline at an end of an edge, and `label` gives the label
-/// of an edge.
-pub(crate) fn route<'a>(
+pub(crate) fn route(
     direction: Direction,
     pairs: &[(Endpoint, Endpoint)],
     middles: &[Vec<Point>],
-    end: impl Fn(Endpoint) -> Option<End>,
-    label: impl Fn(usize) -> Option<&'a str>,
+    end: &dyn Fn(Endpoint) -> Option<End>,
+    labels: &[Option<&str>],
     nodes: &[Rect],
     budget: &Budget,
 ) -> crate::StrResult<Vec<Vec<Point>>> {
@@ -250,7 +252,7 @@ pub(crate) fn route<'a>(
         if middle.is_empty() {
             let group = parallel.entry(key(from, to)).or_default();
             group.total += 1;
-            if let Some(label) = label(index) {
+            if let Some(&Some(label)) = labels.get(index) {
                 let across = turn(label_size(&label_lines(label)), horizontal).0;
                 group.label = group.label.max(across + 16.0);
             }
@@ -337,12 +339,27 @@ const LABEL_FRACTIONS: [f64; 7] = [0.5, 0.38, 0.62, 0.26, 0.74, 0.16, 0.84];
 /// The number of steps across an edge that a label tries.
 const LABEL_ACROSS_STEPS: i32 = 8;
 
+/// The labels go last, so a line does not cross them.
+pub(crate) fn draw_edge_labels(
+    svg: &mut Svg,
+    labels: Vec<EdgeLabel>,
+    obstacles: &[Rect],
+    budget: &Budget,
+) -> crate::StrResult<()> {
+    let placed = place_edge_labels(labels, obstacles, budget);
+    budget.check()?;
+    for ((x, y), label) in placed {
+        draw_edge_label(svg, x, y, &label);
+    }
+    Ok(())
+}
+
 /// Places each edge label near the middle of its edge so that no two label
 /// boxes overlap and no label box covers a box in `obstacles` (the nodes).
 ///
 /// A label first slides along its edge, then moves across it, so it stays as
 /// close to the middle of the edge as the other boxes allow.
-pub(crate) fn place_edge_labels(
+fn place_edge_labels(
     labels: Vec<EdgeLabel>,
     obstacles: &[Rect],
     budget: &Budget,

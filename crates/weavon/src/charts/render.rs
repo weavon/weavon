@@ -5,7 +5,7 @@
 //! gridlines, and negative-value baselines that render identically in HTML and
 //! in embedded PDF via `weavon-vector`.
 
-use super::{ChartKind, ResolvedChart};
+use super::{ChartKind, ResolvedChart, Series};
 use crate::diagrams::svg::{
     FONT_SIZE, push_attr_num, push_attr_str, push_esc, push_num, push_svg_header, text_width,
 };
@@ -18,6 +18,8 @@ const TICK_FONT: f64 = 11.5;
 const AXIS_TITLE_FONT: f64 = 12.5;
 const LEGEND_FONT: f64 = 12.0;
 const TITLE_FONT: f64 = 16.0;
+
+const RANGE_ERROR: &str = "the chart data range exceeds finite numeric bounds";
 
 struct AxisScale {
     min: f64,
@@ -34,7 +36,7 @@ fn compute_nice_scale(
     anchor_zero: bool,
 ) -> crate::StrResult<AxisScale> {
     if !raw_min.is_finite() || !raw_max.is_finite() {
-        return Err("the chart has non-finite numeric values".to_owned().into());
+        return Err("the chart has non-finite numeric values".into());
     }
     let mut lo = raw_min;
     let mut hi = raw_max;
@@ -44,9 +46,7 @@ fn compute_nice_scale(
     }
     let initial_span = hi - lo;
     if !initial_span.is_finite() {
-        return Err("the chart data range exceeds finite numeric bounds"
-            .to_owned()
-            .into());
+        return Err(RANGE_ERROR.into());
     }
     let equal_tol = 1e-12 * lo.abs().max(hi.abs());
     if initial_span <= equal_tol {
@@ -77,24 +77,18 @@ fn compute_nice_scale(
 
     let range = hi - lo;
     if !lo.is_finite() || !hi.is_finite() || !range.is_finite() || range <= 0.0 {
-        return Err("the chart data range exceeds finite numeric bounds"
-            .to_owned()
-            .into());
+        return Err(RANGE_ERROR.into());
     }
     let step = nice_step(range / target_ticks.max(2) as f64);
     if !step.is_finite() || step <= 0.0 {
-        return Err("the chart data range exceeds finite numeric bounds"
-            .to_owned()
-            .into());
+        return Err(RANGE_ERROR.into());
     }
     let tick_min = (lo / step).floor() * step;
     let tick_max = (hi / step).ceil() * step;
     let tick_span = tick_max - tick_min;
     if !tick_min.is_finite() || !tick_max.is_finite() || !tick_span.is_finite() || tick_span <= 0.0
     {
-        return Err("the chart data range exceeds finite numeric bounds"
-            .to_owned()
-            .into());
+        return Err(RANGE_ERROR.into());
     }
 
     let mut ticks = Vec::new();
@@ -278,6 +272,10 @@ struct ChartFrame {
 }
 
 impl ChartFrame {
+    fn map_x(&self, scale: &AxisScale, v: f64) -> f64 {
+        self.plot_x + ((v - scale.min) / (scale.max - scale.min)) * self.plot_w
+    }
+
     fn map_y(&self, v: f64) -> f64 {
         let y_span = self.y_scale.max - self.y_scale.min;
         self.plot_y + self.plot_h - ((v - self.y_scale.min) / y_span) * self.plot_h
@@ -300,7 +298,7 @@ fn measure_chart(chart: &ResolvedChart) -> crate::StrResult<ChartFrame> {
         }
     }
     if !y_min.is_finite() || !y_max.is_finite() {
-        return Err("the chart has no finite numeric values".to_owned().into());
+        return Err("the chart has no finite numeric values".into());
     }
 
     let anchor_zero = matches!(chart.kind, ChartKind::Bar | ChartKind::Area);
@@ -539,43 +537,16 @@ fn draw_x_grid(out: &mut String, chart: &ResolvedChart, frame: &ChartFrame) {
         ..
     } = frame;
     if let Some(xs) = &frame.x_scale {
-        let x_span = xs.max - xs.min;
-        let map_x = |v: f64| plot_x + ((v - xs.min) / x_span) * plot_w;
         for &tick_val in &xs.ticks {
-            let px = map_x(tick_val);
+            let px = frame.map_x(xs, tick_val);
             if chart.show_grid {
                 svg_line(out, px, plot_y, px, plot_y + plot_h, "#e2e8f0", "1");
             }
-            svg_line(
-                out,
-                px,
-                plot_y + plot_h,
-                px,
-                plot_y + plot_h + 4.0,
-                "#64748b",
-                "1",
-            );
             let lbl = format_tick(tick_val, xs.step);
-            svg_text(
-                out,
-                px,
-                plot_y + plot_h + 14.0,
-                "middle",
-                TICK_FONT,
-                false,
-                "#475569",
-                &lbl,
-            );
+            draw_x_tick(out, px, plot_y + plot_h, &lbl);
         }
     } else {
-        let cat_count = chart.labels.len().max(
-            chart
-                .series
-                .iter()
-                .map(|s| s.points.len())
-                .max()
-                .unwrap_or(1),
-        );
+        let cat_count = category_count(chart);
         let max_lbl_w = chart
             .labels
             .iter()
@@ -585,32 +556,42 @@ fn draw_x_grid(out: &mut String, chart: &ResolvedChart, frame: &ChartFrame) {
         let stride = cat_count.div_ceil(max_fit).max(1);
         for i in (0..cat_count).step_by(stride) {
             let px = cat_x(chart.kind, i, cat_count, plot_x, plot_w);
-            svg_line(
-                out,
-                px,
-                plot_y + plot_h,
-                px,
-                plot_y + plot_h + 4.0,
-                "#64748b",
-                "1",
-            );
             let lbl = chart
                 .labels
                 .get(i)
                 .cloned()
                 .unwrap_or_else(|| (i + 1).to_string());
-            svg_text(
-                out,
-                px,
-                plot_y + plot_h + 14.0,
-                "middle",
-                TICK_FONT,
-                false,
-                "#475569",
-                &lbl,
-            );
+            draw_x_tick(out, px, plot_y + plot_h, &lbl);
         }
     }
+}
+
+fn draw_x_tick(out: &mut String, px: f64, axis_y: f64, label: &str) {
+    svg_line(out, px, axis_y, px, axis_y + 4.0, "#64748b", "1");
+    svg_text(
+        out,
+        px,
+        axis_y + 14.0,
+        "middle",
+        TICK_FONT,
+        false,
+        "#475569",
+        label,
+    );
+}
+
+fn category_count(chart: &ResolvedChart) -> usize {
+    let points = chart.series.iter().map(|s| s.points.len()).max();
+    chart.labels.len().max(points.unwrap_or(1)).max(1)
+}
+
+fn has_slot_numbers(series: &Series, cat_count: usize) -> bool {
+    series.points.iter().all(|&(x, _)| {
+        x.is_finite()
+            && x >= -1e-6
+            && (x - x.round()).abs() < 1e-6
+            && (x.round() as usize) < cat_count
+    })
 }
 
 fn draw_bar_series(out: &mut String, chart: &ResolvedChart, frame: &ChartFrame) {
@@ -620,18 +601,7 @@ fn draw_bar_series(out: &mut String, chart: &ResolvedChart, frame: &ChartFrame) 
         zero_y,
         ..
     } = frame;
-    let cat_count = chart
-        .labels
-        .len()
-        .max(
-            chart
-                .series
-                .iter()
-                .map(|s| s.points.len())
-                .max()
-                .unwrap_or(1),
-        )
-        .max(1);
+    let cat_count = category_count(chart);
     let s_count = chart.series.len().max(1);
     let slot_w = plot_w / cat_count as f64;
     let group_w = slot_w * 0.72;
@@ -643,12 +613,7 @@ fn draw_bar_series(out: &mut String, chart: &ResolvedChart, frame: &ChartFrame) 
     let bar_w = ((group_w - gap * (s_count - 1) as f64) / s_count as f64).max(2.0);
     for (s_idx, s) in chart.series.iter().enumerate() {
         let color = series_color(s_idx, s.color.as_deref());
-        let use_slot_x = s.points.iter().all(|&(cat_f, _)| {
-            cat_f.is_finite()
-                && cat_f >= -1e-6
-                && (cat_f - cat_f.round()).abs() < 1e-6
-                && (cat_f.round() as usize) < cat_count
-        });
+        let use_slot_x = has_slot_numbers(s, cat_count);
         for (pt_idx, &(cat_f, y_val)) in s.points.iter().enumerate() {
             if !y_val.is_finite() {
                 continue;
@@ -688,26 +653,10 @@ fn draw_line_series(out: &mut String, chart: &ResolvedChart, frame: &ChartFrame)
         zero_y,
         ..
     } = frame;
-    let cat_count = chart
-        .labels
-        .len()
-        .max(
-            chart
-                .series
-                .iter()
-                .map(|s| s.points.len())
-                .max()
-                .unwrap_or(1),
-        )
-        .max(1);
+    let cat_count = category_count(chart);
     for (s_idx, s) in chart.series.iter().enumerate() {
         let color = series_color(s_idx, s.color.as_deref());
-        let use_slot_x = s.points.iter().all(|&(cat_f, _)| {
-            cat_f.is_finite()
-                && cat_f >= -1e-6
-                && (cat_f - cat_f.round()).abs() < 1e-6
-                && (cat_f.round() as usize) < cat_count
-        });
+        let use_slot_x = has_slot_numbers(s, cat_count);
         let pts: Vec<(f64, f64)> = s
             .points
             .iter()
@@ -717,8 +666,7 @@ fn draw_line_series(out: &mut String, chart: &ResolvedChart, frame: &ChartFrame)
                     return None;
                 }
                 let px = if let Some(xs) = &frame.x_scale {
-                    let x_span = xs.max - xs.min;
-                    plot_x + ((x - xs.min) / x_span) * plot_w
+                    frame.map_x(xs, x)
                 } else {
                     let cat_i = if use_slot_x {
                         x.round() as usize
@@ -799,18 +747,16 @@ fn draw_scatter_series(
     chart: &ResolvedChart,
     frame: &ChartFrame,
 ) -> crate::StrResult<()> {
-    let &ChartFrame { plot_x, plot_w, .. } = frame;
     let Some(xs) = &frame.x_scale else {
-        return Err("scatter chart requires numeric x axis".to_owned().into());
+        return Err("scatter chart requires numeric x axis".into());
     };
-    let x_span = xs.max - xs.min;
     for (s_idx, s) in chart.series.iter().enumerate() {
         let color = series_color(s_idx, s.color.as_deref());
         for &(x, y) in &s.points {
             if !x.is_finite() || !y.is_finite() {
                 continue;
             }
-            let px = plot_x + ((x - xs.min) / x_span) * plot_w;
+            let px = frame.map_x(xs, x);
             let py = frame.map_y(y);
             svg_circle(
                 out,

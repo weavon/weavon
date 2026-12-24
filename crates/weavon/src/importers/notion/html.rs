@@ -302,21 +302,9 @@ fn peek_element_text(
     start: usize,
     tag_lower: &str,
 ) -> String {
-    let mut out = String::new();
-    let mut depth = 1usize;
-    let mut i = start + 1;
-    while depth > 0
-        && let Some(tok) = tokens.tokens.get(i)
-    {
-        match &tok.kind {
-            BorrowedTokenKind::Open(n, _) if n.eq_ignore_ascii_case(tag_lower) => depth += 1,
-            BorrowedTokenKind::Close(n) if n.eq_ignore_ascii_case(tag_lower) => depth -= 1,
-            BorrowedTokenKind::Text(t) => out.push_str(t),
-            _ => {}
-        }
-        i += 1;
-    }
-    out.trim().to_owned()
+    super::super::element_text(tokens, start, tag_lower)
+        .trim()
+        .to_owned()
 }
 
 fn peek_callout_kind(

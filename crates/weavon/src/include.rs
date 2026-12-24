@@ -50,7 +50,6 @@ use weavon_core::{
 use crate::BoxError;
 use crate::util::{child_block_lists_mut, is_absolute_path, join_path, parent_dir, stringify};
 
-use self::data::TableSpec;
 use expand::State;
 
 /// The class of a fenced div include directive.
@@ -182,72 +181,92 @@ pub fn expand_includes(
     Ok(state.included)
 }
 
+#[derive(Clone, Copy)]
+enum Key {
+    Lines,
+    Start,
+    End,
+    Code,
+    ShiftHeadings,
+    Dedent,
+    Format,
+    Header,
+    Limit,
+    Columns,
+    Caption,
+    Sheet,
+    Range,
+    Pointer,
+}
+
+const KEYS: [&str; 14] = [
+    "lines",
+    "start",
+    "end",
+    "code",
+    "shift-headings",
+    "dedent",
+    "format",
+    "header",
+    "limit",
+    "columns",
+    "caption",
+    "sheet",
+    "range",
+    "pointer",
+];
+
 /// One include directive.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Directive {
     id: String,
     file: String,
-    lines: Option<String>,
-    start: Option<String>,
-    end: Option<String>,
-    code: Option<String>,
-    shift_headings: Option<String>,
-    dedent: bool,
-    format: Option<String>,
-    header: Option<String>,
-    limit: Option<String>,
-    columns: Option<String>,
-    caption: Option<String>,
-    sheet: Option<String>,
-    range: Option<String>,
-    pointer: Option<String>,
+    values: [Option<String>; KEYS.len()],
 }
 
 impl Directive {
-    fn from_pairs<'a>(
-        id: String,
-        file: String,
-        pairs: impl IntoIterator<Item = (&'a str, &'a str)>,
-    ) -> Directive {
+    fn from_pairs(id: String, file: String, pairs: &[(&str, &str)]) -> Directive {
         let mut directive = Directive {
             id,
             file,
             ..Directive::default()
         };
-        for (key, value) in pairs {
-            let value = Some(value.to_owned());
-            weavon_ast::match_name! { key,
-                "lines" => directive.lines = value,
-                "start" => directive.start = value,
-                "end" => directive.end = value,
-                "code" => directive.code = value,
-                "shift-headings" => directive.shift_headings = value,
-                "dedent" => directive.dedent = value.as_deref() != Some("false"),
-                "format" => directive.format = value,
-                "header" => directive.header = value,
-                "limit" => directive.limit = value,
-                "columns" => directive.columns = value,
-                "caption" => directive.caption = value,
-                "sheet" => directive.sheet = value,
-                "range" => directive.range = value,
-                "pointer" => directive.pointer = value,
-                _ => {}
+        for &(key, value) in pairs {
+            if let Some(index) = KEYS.iter().position(|known| *known == key) {
+                directive.values[index] = Some(value.to_owned());
             }
         }
+        let dedent = &mut directive.values[Key::Dedent as usize];
+        *dedent = dedent
+            .take()
+            .filter(|value| value != "false")
+            .map(|_| String::new());
         directive
     }
 
-    fn table_spec(&self) -> TableSpec<'_> {
-        TableSpec {
-            id: &self.id,
-            header: self.header.as_deref(),
-            limit: self.limit.as_deref(),
-            columns: self.columns.as_deref(),
-            caption: self.caption.as_deref(),
-            sheet: self.sheet.as_deref(),
-            range: self.range.as_deref(),
-            pointer: self.pointer.as_deref(),
-        }
+    #[inline(never)]
+    fn get(&self, key: Key) -> Option<&str> {
+        self.values[key as usize].as_deref()
+    }
+
+    fn has_table_attrs(&self) -> bool {
+        [
+            Key::Header,
+            Key::Limit,
+            Key::Columns,
+            Key::Caption,
+            Key::Sheet,
+            Key::Range,
+            Key::Pointer,
+        ]
+        .iter()
+        .any(|&key| self.get(key).is_some())
+    }
+
+    fn selects_text(&self) -> bool {
+        [Key::Lines, Key::Start, Key::End, Key::Dedent]
+            .iter()
+            .any(|&key| self.get(key).is_some())
     }
 
     /// Reads a fenced div directive.
@@ -256,11 +275,12 @@ impl Directive {
             return None;
         }
         let file = attr.get("file")?.trim().to_owned();
-        let pairs = attr
+        let pairs: Vec<(&str, &str)> = attr
             .attributes
             .iter()
-            .map(|(key, value)| (key.as_str(), value.as_str()));
-        Some(Directive::from_pairs(attr.id.to_string(), file, pairs))
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
+        Some(Directive::from_pairs(attr.id.to_string(), file, &pairs))
     }
 
     /// Reads a paragraph directive: `!include PATH KEY=VALUE...` or
@@ -288,7 +308,7 @@ impl Directive {
                 Some((key, strip_quotes(value)))
             })
             .collect();
-        Some(Directive::from_pairs(String::new(), file, pairs))
+        Some(Directive::from_pairs(String::new(), file, &pairs))
     }
 
     fn from_block(block: &Block) -> Option<Directive> {
@@ -446,6 +466,13 @@ fn fail(context: &mut Context, code: &str, message: String, help: &str) -> BoxEr
     BoxError(Box::new(Error::App(message.into_text())))
 }
 
+#[cold]
+#[inline(never)]
+fn bad_directive(context: &mut Context, path: &str, problem: &str, help: &str) -> BoxError {
+    let message = weavon_ast::join_text!(path, ": ", problem);
+    fail(context, "E_INCLUDE_DIRECTIVE", message, help)
+}
+
 fn decode_file(bytes: Vec<u8>, path: &str, context: &mut Context) -> Result<String, BoxError> {
     let decoded = weavon_core::decode_text(bytes).map_err(|error| match error {
         DecodeTextError::Binary => weavon_core::input_not_text_error(path).into(),
@@ -484,32 +511,32 @@ fn format_for_path(path: &str) -> &'static str {
 /// Applies `lines`, then `start` and `end`, then `dedent`.
 fn select_text(text: &str, directive: &Directive) -> std::result::Result<String, String> {
     let mut lines: Vec<&str> = text.lines().collect();
-    if let Some(range) = &directive.lines {
+    if let Some(range) = directive.get(Key::Lines) {
         let (first, last) = parse_line_range(range, lines.len())?;
         lines = lines
             .get(first..last)
             .map(<[&str]>::to_vec)
             .unwrap_or_default();
     }
-    if let Some(start) = &directive.start {
+    if let Some(start) = directive.get(Key::Start) {
         let at = lines
             .iter()
-            .position(|line| line.contains(start.as_str()))
+            .position(|line| line.contains(start))
             .ok_or_else(|| {
                 weavon_ast::join_text!("the start marker `", start, "` is not in the file")
             })?;
         lines.drain(..=at);
     }
-    if let Some(end) = &directive.end {
+    if let Some(end) = directive.get(Key::End) {
         let at = lines
             .iter()
-            .position(|line| line.contains(end.as_str()))
+            .position(|line| line.contains(end))
             .ok_or_else(|| {
                 weavon_ast::join_text!("the end marker `", end, "` is not in the file")
             })?;
         lines.truncate(at);
     }
-    let lines = if directive.dedent {
+    let lines = if directive.get(Key::Dedent).is_some() {
         dedent(&lines)
     } else {
         lines.iter().map(|line| (*line).to_owned()).collect()

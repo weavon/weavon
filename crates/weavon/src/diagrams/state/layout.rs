@@ -27,6 +27,11 @@ pub(super) struct ScopeLayout {
     dividers: Vec<Divider>,
 }
 
+fn label_texts(scope: &StateScope) -> Vec<Option<&str>> {
+    let labels = scope.edges.iter().map(|edge| edge.label.as_deref());
+    labels.collect()
+}
+
 pub(super) fn compute_scope_layout(
     diagram: &StateDiagram,
     scope_idx: usize,
@@ -41,7 +46,7 @@ pub(super) fn compute_scope_layout(
         .iter()
         .map(|node| measure_node(node, children))
         .collect();
-    let label_room = label_room(scope.edges.iter().filter_map(|e| e.label.as_deref()));
+    let label_room = label_room(&label_texts(scope));
     let mut layout = BoxLayout {
         node_center: vec![(0.0, 0.0); sizes.len()],
         edge_middle: vec![Vec::new(); scope.edges.len()],
@@ -352,8 +357,8 @@ pub(super) fn draw_scope(
         scope.direction,
         &pairs,
         &sl.layout.edge_middle,
-        |end| state_end(scope, sl, end.node()?),
-        |index| scope.edges.get(index)?.label.as_deref(),
+        &|end| state_end(scope, sl, end.node()?),
+        &label_texts(scope),
         &boxes,
         budget,
     )?;
