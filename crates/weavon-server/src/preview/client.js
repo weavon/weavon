@@ -4,7 +4,7 @@
   const toggle = document.getElementById('wv-sync-toggle');
   const status = document.getElementById('wv-line-status');
   const LINES = ['data-source-line', 'data-source-line-end', 'data-wv-line'];
-  let syncOn = true, suppressUntil = 0, scrollTimer = null, lastSent = '';
+  let syncOn = true, suppressUntil = 0, lastSent = '';
   let view = null;
 
   if (toggle) toggle.addEventListener('click', () => {
@@ -63,8 +63,11 @@
 
   const watch = (doc, win) => {
     const visible = new Set();
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    let scrollTimer = null;
     const report = () => {
-      if (!view || Date.now() < suppressUntil) return;
+      if (signal.aborted || Date.now() < suppressUntil) return;
       let first = Infinity, last = 0;
       for (const el of visible.size ? visible : doc.querySelectorAll('[data-source-line]')) {
         const rect = el.getBoundingClientRect();
@@ -94,10 +97,10 @@
       if (observer) observer.unobserve(el);
     });
     win.addEventListener('scroll', () => {
-      if (!view || Date.now() < suppressUntil) return;
+      if (Date.now() < suppressUntil) return;
       clearTimeout(scrollTimer);
       scrollTimer = setTimeout(report, 80);
-    }, { passive: true });
+    }, { passive: true, signal });
     doc.addEventListener('click', event => {
       if (!event.altKey && !event.metaKey) return;
       const el = event.target && event.target.closest ? event.target.closest('[data-source-line]') : null;
@@ -105,9 +108,10 @@
       event.preventDefault();
       const [start, end] = linesOf(el);
       if (start >= 1) sendCursor(start, Math.max(start, end), true);
-    });
+    }, { signal });
     add(doc.body.children);
     const stop = () => {
+      listeners.abort();
       clearTimeout(scrollTimer);
       if (observer) observer.disconnect();
     };
@@ -121,7 +125,8 @@
     const start = at(change.from), end = change.until ? at(change.until) : null;
     if (!start || (change.until && !end)) return false;
     const parsed = new DOMParser().parseFromString(change.html, 'text/html');
-    if (parsed.head.childNodes.length) return false;
+    // A style changes the full page, also when it is not in the head.
+    if (parsed.head.childNodes.length || /<style/i.test(change.html)) return false;
     const old = [];
     for (let node = start; node !== end; node = node.nextSibling) {
       if (!node) return false;
@@ -148,11 +153,14 @@
   };
 
   let shown = -1, newest = __VERSION__, loading = true, waiting = [];
+  const leave = () => {
+    if (view) view.stop();
+    view = null;
+  };
   const load = () => {
     loading = true;
     waiting = [];
-    if (view) view.stop();
-    view = null;
+    leave();
     frame.src = url + '?v=' + newest;
   };
   const show = change => {
@@ -175,6 +183,7 @@
   };
   const loaded = () => {
     loading = false;
+    leave();
     shown = loadedVersion();
     if (F !== 'pdf') try { view = watch(frame.contentDocument, frame.contentWindow); } catch (_) {}
     const changes = waiting;
@@ -214,17 +223,20 @@
     // The browser connects again, but not after the server refuses the stream.
     events.onerror = () => { if (events.readyState === 2) setTimeout(connect, 500); };
   };
-  let opened = false;
+  let retries = 0;
   const connect = () => {
     let socket;
     try {
-      socket = new WebSocket('ws://' + location.host + '/ws?patch');
+      const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      socket = new WebSocket(scheme + '//' + location.host + '/ws?patch');
     } catch (_) {
       return listen();
     }
-    socket.onopen = () => { opened = true; };
-    socket.onmessage = receive;
-    socket.onclose = () => opened ? setTimeout(connect, 500) : listen();
+    socket.onmessage = event => {
+      retries = 3;
+      receive(event);
+    };
+    socket.onclose = () => retries-- > 0 ? setTimeout(connect, 500) : listen();
   };
   connect();
 })();
