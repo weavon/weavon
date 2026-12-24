@@ -42,7 +42,7 @@ impl SourceMap {
         check: &mut dyn FnMut() -> bool,
     ) -> bool {
         let mut mover = Mover {
-            old: std::mem::take(&mut self.entries),
+            old: std::mem::take(&mut self.entries).into_iter().collect(),
             new: BTreeMap::new(),
             poll: Poll::new(TOTAL_WORK, check),
         };
@@ -59,12 +59,19 @@ impl SourceMap {
 }
 
 struct Mover<'c> {
-    old: BTreeMap<NodePath, SpanEntry>,
+    /// The entries in document order.
+    old: Vec<(NodePath, SpanEntry)>,
     new: BTreeMap<NodePath, SpanEntry>,
     poll: Poll<'c>,
 }
 
 impl Mover<'_> {
+    /// Returns the old entries of `path` and of each later node.
+    fn old_from(&self, path: &NodePath) -> &[(NodePath, SpanEntry)] {
+        let at = self.old.partition_point(|(old, _)| old < path);
+        self.old.at(at..)
+    }
+
     /// Moves the entries under the children `old` of `old_parent` to the
     /// children `new` of `new_parent`.
     fn children(
@@ -74,7 +81,7 @@ impl Mover<'_> {
         new_parent: &NodePath,
         new: &[NodeRef<'_>],
     ) {
-        let below = self.old.range(old_parent.child(0)..).next();
+        let below = self.old_from(&old_parent.child(0)).first();
         if !below.is_some_and(|(path, _)| old_parent.is_prefix_of(path)) {
             return;
         }
@@ -119,7 +126,9 @@ impl Mover<'_> {
                 }
                 let (old_path, new_path) =
                     (old_parent.child(index(oi)), new_parent.child(index(nj)));
-                if let Some(entry) = self.old.get(&old_path) {
+                if let Some((path, entry)) = self.old_from(&old_path).first()
+                    && *path == old_path
+                {
                     self.new.insert(new_path.clone(), *entry);
                 }
                 self.children(
@@ -136,12 +145,9 @@ impl Mover<'_> {
     /// the node at `to`.
     fn subtree(&mut self, from: &NodePath, to: &NodePath) {
         let depth = from.depth();
-        let entries = self
-            .old
-            .range(from.clone()..)
-            .take_while(|(path, _)| from.is_prefix_of(path));
-        for (path, entry) in entries {
-            if !self.poll.keep_going() {
+        let first = self.old.partition_point(|(old, _)| old < from);
+        for (path, entry) in self.old.at(first..) {
+            if !from.is_prefix_of(path) || !self.poll.keep_going() {
                 return;
             }
             let tail = path.indices().at(depth..);
