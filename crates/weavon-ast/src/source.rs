@@ -805,6 +805,39 @@ pub fn resolve<'a>(blocks: &'a [Block], path: &NodePath) -> Option<NodeRef<'a>> 
     Some(node)
 }
 
+/// Resolves paths in document order. It keeps the children of each node on
+/// the way to the last path, so it lists the children of a node one time.
+struct Trail<'a> {
+    /// The path of the node whose children are the last level.
+    parent: Vec<u32>,
+    /// The top-level blocks, then the children of each node of `parent`.
+    levels: Vec<Vec<NodeRef<'a>>>,
+}
+
+impl<'a> Trail<'a> {
+    fn new(blocks: &'a [Block]) -> Self {
+        Trail {
+            parent: Vec::new(),
+            levels: vec![blocks.iter().map(NodeRef::Block).collect()],
+        }
+    }
+
+    /// Returns the same node as [`resolve`].
+    fn node(&mut self, path: &NodePath) -> Option<NodeRef<'a>> {
+        let (last, parent) = path.indices().split_last()?;
+        let pairs = self.parent.iter().zip(parent);
+        let shared = pairs.take_while(|(a, b)| a == b).count();
+        self.parent.truncate(shared);
+        self.levels.truncate(shared + 1);
+        for &step in parent.iter().skip(shared) {
+            let children = self.levels.last()?.get(step as usize)?.children();
+            self.parent.push(step);
+            self.levels.push(children);
+        }
+        self.levels.last()?.get(*last as usize).copied()
+    }
+}
+
 /// Calls `visit` for each node of the blocks in document order, with its
 /// path. `visit` returns `false` to skip the children of a node.
 pub fn for_each_node<'a>(
@@ -920,8 +953,11 @@ impl SourceMap {
     /// step that changes the tree, call [`SourceMap::follow`].
     pub fn retain_valid(&mut self, blocks: &[Block]) -> usize {
         let before = self.entries.len();
+        let mut trail = Trail::new(blocks);
         self.entries.retain(|path, entry| {
-            resolve(blocks, path).is_some_and(|node| entry.kind.matches(node.kind()))
+            trail
+                .node(path)
+                .is_some_and(|node| entry.kind.matches(node.kind()))
         });
         before - self.entries.len()
     }
