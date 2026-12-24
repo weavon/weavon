@@ -1,18 +1,18 @@
 use std::borrow::Cow;
-use std::slice;
+use std::str::Chars;
 use std::sync::LazyLock;
 
-use weavon_core::lzma_decompress_prefix;
+use weavon_core::inflate_text;
 use weavon_core::shared::{canonical_decomposition, nfc, nfc_with_spans};
 
 use crate::fold_table;
 
 static TABLES: LazyLock<Tables> = LazyLock::new(|| {
-    let packed = lzma_decompress_prefix(&fold_table::TABLES, usize::MAX).unwrap_or_default();
-    let bytes = &mut packed.iter();
+    let packed = inflate_text(&fold_table::TABLES, fold_table::TEXT_BYTES);
+    let rest = &mut packed.as_str();
     Tables {
-        mapping: RangeTable::unpack(bytes),
-        composing: RangeTable::unpack(bytes),
+        mapping: RangeTable::unpack(rest),
+        composing: RangeTable::unpack(rest),
     }
 });
 
@@ -90,9 +90,6 @@ fn composes(c: char) -> bool {
     code >= 0x300 && !is_unmapped(code) && TABLES.composing.range(code).is_some()
 }
 
-/// The bit of a length that puts the characters of a target in plane 1.
-const SUPPLEMENTARY: u32 = 0x40;
-
 struct FoldRange {
     first: u32,
     last: u32,
@@ -110,51 +107,51 @@ struct RangeTable {
 
 impl RangeTable {
     /// Unpacks the columns that `pack` in `tools/nfkc_casefold.py` writes.
-    fn unpack(packed: &mut slice::Iter<'_, u8>) -> Self {
+    fn unpack(packed: &mut &str) -> Self {
+        let mut head = packed.chars();
+        let sizes = [(); 5].map(|()| number(&mut head) as usize);
+        *packed = head.as_str();
+        let [mut gaps, mut spans, mut lengths, mut steps, mut others] = sizes.map(|size| {
+            let (column, rest) = packed.split_at_checked(size).unwrap_or_default();
+            *packed = rest;
+            column.chars()
+        });
         let mut table = RangeTable {
-            ranges: Vec::new(),
+            ranges: Vec::with_capacity(sizes[0]),
             blocks: Vec::new(),
             targets: String::new(),
         };
-        let (ranges, chars) = (varint(packed), varint(packed) as usize);
-        let mut column = || -> Vec<u32> { (0..ranges).map(|_| varint(packed)).collect() };
-        let (gaps, spans, lengths) = (column(), column(), column());
-        let (high, rest) = packed.as_slice().split_at(chars);
-        let (low, rest) = rest.split_at(chars);
-        *packed = rest.iter();
-        let mut codes = high.iter().zip(low);
-        let (mut last, mut lead) = (0, 0u8);
-        for ((gap, span), length) in gaps.into_iter().zip(spans).zip(lengths) {
-            let first = last + gap + 1;
-            last = first + span;
+        let (mut end, mut distance) = (0, 0u32);
+        while !gaps.as_str().is_empty() {
+            let first = end + number(&mut gaps);
+            end = first + number(&mut spans) + 1;
+            let step = number(&mut steps);
+            distance = distance.wrapping_add(step >> 1 ^ (step & 1).wrapping_neg());
             let target_start = table.targets.len() as u16;
-            let plane = (length / SUPPLEMENTARY) << 16;
-            let target = codes.by_ref().take((length % SUPPLEMENTARY) as usize);
-            for (at, (&high, &low)) in target.enumerate() {
-                let low = if at == 0 {
-                    lead = lead.wrapping_add(low);
-                    lead
-                } else {
-                    low
-                };
-                let code = plane | u32::from(u16::from_be_bytes([high, low]));
-                table.targets.extend(char::from_u32(code));
+            let length = number(&mut lengths);
+            if length > 0 {
+                let lead = char::from_u32(first.wrapping_add(distance));
+                table.targets.push(lead.unwrap_or_default());
+            }
+            for _ in 1..length {
+                table.targets.push(others.next().unwrap_or_default());
             }
             table.start_blocks(first >> 8);
             table.ranges.push(FoldRange {
                 first,
-                last,
+                last: end - 1,
                 target_start,
                 target_end: table.targets.len() as u16,
             });
         }
-        table.start_blocks((last >> 8) + 1);
+        table.start_blocks((end >> 8) + 1);
         table
     }
 
     fn start_blocks(&mut self, through: u32) {
-        self.blocks
-            .resize(through as usize + 1, self.ranges.len() as u16);
+        while self.blocks.len() <= through as usize {
+            self.blocks.push(self.ranges.len() as u16);
+        }
     }
 
     fn range(&self, code: u32) -> Option<&FoldRange> {
@@ -175,15 +172,10 @@ impl RangeTable {
     }
 }
 
-fn varint(bytes: &mut slice::Iter<'_, u8>) -> u32 {
-    let mut value = 0;
-    for (byte, shift) in bytes.zip((0..u32::BITS).step_by(7)) {
-        value |= u32::from(byte & 0x7F) << shift;
-        if *byte < 0x80 {
-            break;
-        }
-    }
-    value
+/// Reads a number that `number` in `tools/nfkc_casefold.py` writes as a character.
+fn number(chars: &mut Chars<'_>) -> u32 {
+    let code = chars.next().map_or(0, u32::from);
+    if code < 0xE000 { code } else { code - 0x800 }
 }
 
 pub(crate) struct FoldedText {
