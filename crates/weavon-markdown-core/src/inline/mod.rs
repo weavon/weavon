@@ -693,6 +693,10 @@ impl<'s> Inl<'_, 's> {
             out.push(Inline::Str(t));
             return;
         }
+        if self.p.stop_if_too_deep(self.depth) {
+            self.i = self.s.len();
+            return;
+        }
         self.depth += 1;
         let (start, before) = (self.i, out.len());
         if matches!(c, '*' | '_') {

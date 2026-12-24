@@ -318,8 +318,14 @@ pub struct Parser {
     later: Option<Vec<(usize, Text, u32, Definition)>>,
     /// See [`Parser::doubt`].
     doubtful: bool,
-    /// Some raw TeX can define a macro.
-    defines_macros: bool,
+    /// See [`Parser::leave_open`].
+    open: bool,
+    /// The levels of nesting that fit on the stack of a thread.
+    thread_depth: usize,
+    /// Some text has more levels than `thread_depth`.
+    deep: bool,
+    /// See [`Parser::note_ordered_tex`].
+    ordered_tex: bool,
     /// Some citation took its note number from `note_number`.
     pub numbers_cites: bool,
     /// The number of headings with an identifier.
@@ -445,7 +451,10 @@ impl Parser {
             pending_base: 0,
             later: None,
             doubtful: false,
-            defines_macros: false,
+            open: false,
+            thread_depth: sections::THREAD_DEPTH,
+            deep: false,
+            ordered_tex: false,
             numbers_cites: false,
             finished_headers: 0,
             ready: Vec::new(),
@@ -535,15 +544,25 @@ impl Parser {
     /// Parses a whole document. More than one thread can read a long text,
     /// each with parsers from `fork`.
     pub fn parse_document(&mut self, text: &str, fork: &Fork<'_>) -> Result<Pandoc> {
+        self.check_now()?;
         if let Some(threads) = Threads::new(self, text.len(), fork)
             && let Some((parser, doc)) = threads.read(text)
         {
             *self = parser;
-            return Ok(doc);
+            return doc;
         }
         self.start_document(text.len());
         let blocks = self.read_lines(text, 1, true)?;
         self.finish_document(blocks, None)
+    }
+
+    fn check_now(&mut self) -> Result<()> {
+        if !self.can_read_now()
+            && let Some(error) = self.read_error.take()
+        {
+            return Err(error);
+        }
+        Ok(())
     }
 
     fn start_document(&mut self, len: usize) {
@@ -555,6 +574,7 @@ impl Parser {
     /// Reads the top-level blocks of `text`, which starts on line `first`
     /// of the document and ends with it when `to_end` is set.
     fn read_lines(&mut self, text: &str, first: u32, to_end: bool) -> Result<Vec<Block>> {
+        self.check_now()?;
         let tab_stop = self.tab_stop;
         let body = text.strip_suffix('\n').unwrap_or(text);
         let mut lines: Vec<Ln> = Vec::with_capacity(body.len() / 24 + 16);
@@ -635,11 +655,7 @@ impl Parser {
         if self.has_spans {
             (self.cold.span_blocks_done)(self);
         }
-        if !self.can_read_now()
-            && let Some(error) = self.read_error.take()
-        {
-            return Err(error);
-        }
+        self.check_now()?;
         // The metadata text is read after all references are known, but
         // before the text of the body: its headings, notes and citations
         // count first.
@@ -654,11 +670,7 @@ impl Parser {
         }
         let top_resolve = std::mem::take(&mut self.top_resolve_blocks);
         self.resolve_document(&mut blocks, &top_resolve, threads);
-        if !self.can_read_now()
-            && let Some(error) = self.read_error.take()
-        {
-            return Err(error);
-        }
+        self.check_now()?;
         let mut doc = Pandoc { meta, blocks };
         if self.kept_html {
             let html = || Format::new("html");
@@ -750,6 +762,10 @@ impl Parser {
             return Ok(vec![Block::Para(vec![Inline::Str(text_from(
                 text.trim_matches(SPACE),
             ))])]);
+        }
+        let open = self.depth > 0 && lines.last().is_some_and(Ln::is_past);
+        if self.stop_if_too_deep(self.depth) || (open && self.leave_open()) {
+            return Ok(Vec::new());
         }
         self.depth += 1;
         let result = self.blocks_inner(lines, gobble);

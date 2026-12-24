@@ -7,7 +7,7 @@ use weavon_core::{
     CancelToken, Context, Error, Extension, LogMessage, ReaderOptions, Result, Source, Sources,
     default_extensions,
 };
-use weavon_markdown_core::block::sections::{counts, force_threads};
+use weavon_markdown_core::block::sections::{counts, force_depth, force_threads};
 
 /// The number of threads and the fewest bytes of a section.
 const THREADS: [(usize, usize); 6] = [(2, 1), (8, 1), (4, 32), (3, 40), (8, 200), (4, 2000)];
@@ -88,6 +88,7 @@ const BLOCKS: &[&str] = &[
     "***",
     "\ttab\n\n\ttab",
     "text\n# Same\ntext",
+    "text\n\u{c}\n# Same\n\u{c}\ntext",
 ];
 
 struct Case {
@@ -311,7 +312,6 @@ fn an_open_element_keeps_the_sections_before_it() {
     assert!(sections > THREADS.len() * 2, "{sections}");
 }
 
-/// The search for the end of an environment reads no line after the section.
 #[test]
 fn threads_read_the_sections_with_raw_tex() {
     let text = "# T\n\n\\begin{a}\nx {y}\n\\end{a}\n\nText.\n\n".repeat(100);
@@ -393,6 +393,63 @@ fn a_text_with_no_work_for_a_second_thread_has_one_thread() {
 }
 
 #[test]
+fn text_that_is_too_deep_for_a_thread_has_the_result_of_one_thread() {
+    for depth in 1..6 {
+        force_depth(depth);
+        for seed in 0..120 {
+            assert_same(&document(seed, 20), &PLAIN);
+        }
+    }
+    force_depth(128);
+}
+
+#[test]
+fn deep_text_is_safe_on_the_stack_of_a_thread() {
+    let case = Case {
+        configure: |context, options| {
+            context.limits.max_nesting_depth = 16_384;
+            options.extensions.enable(Extension::LatexMacros);
+        },
+        ..PLAIN
+    };
+    let nest = |open: &str, close: &str, levels: usize| {
+        format!("{}x{}", open.repeat(levels), close.repeat(levels))
+    };
+    let indented = |unit: &str, line: &str| -> String {
+        (0..300)
+            .map(|k| format!("{}{line}\n", unit.repeat(k)))
+            .collect()
+    };
+    let deep = [
+        nest("> ", "", 8000),
+        nest("- > ", "", 4000),
+        indented("  ", "- a"),
+        nest("<div>\n\n", "\n\n</div>", 8000),
+        nest("::: a\n\n", "\n\n:::", 2000),
+        nest("*a **b ", "** *", 150),
+        nest("[", "]{.mark}", 150),
+        nest("[", "]{.smallcaps .mark .ul}", 150),
+        nest("<span>", "</span>", 150),
+        nest("^[", "]", 150),
+        nest("\"'", "'\"", 150),
+        nest("![", "](u)", 150),
+        format!("```{{=tex}}\n{}\n```", nest("\\inteval{", "}", 8000)),
+        format!("```{{=tex}}\n{}\n```", nest("\\UseName{", "}", 150)),
+        format!("---\n{}...", indented(" ", "a:")),
+        format!("---\na: {}\n...", nest("[", "]", 8000)),
+    ];
+    let test = move || {
+        for deep in deep {
+            let text = format!("{}{deep}\n\n", chapters(20)).repeat(4);
+            assert_same_with(&text, &case, &[(8, 200)]);
+        }
+    };
+    let thread = std::thread::Builder::new().stack_size(512 << 20);
+    let thread = thread.spawn(test).expect("the system starts a thread");
+    thread.join().expect("each result is equal");
+}
+
+#[test]
 fn a_cancel_and_a_deadline_stop_the_threads() {
     let text = chapters(2000);
     let stopped = |configure: fn(&mut Context, &mut ReaderOptions)| {
@@ -409,6 +466,12 @@ fn a_cancel_and_a_deadline_stop_the_threads() {
         context.set_deadline(Some(Instant::now() - Duration::from_millis(1)));
     });
     assert!(matches!(late, Err(Error::Timeout)), "{late:?}");
+    let near = thread_reads(|| {
+        let _ = stopped(|context, _| {
+            context.set_deadline(Some(Instant::now() + Duration::from_millis(1)));
+        });
+    });
+    assert_eq!(near, (0, 0));
     let soon = stopped(|context, _| {
         context.set_deadline(Some(Instant::now() + Duration::from_secs(600)));
     });

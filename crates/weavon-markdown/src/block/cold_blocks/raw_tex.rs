@@ -603,8 +603,10 @@ impl Cold<'_> {
             && DEFINITIONS.iter().any(|d| raw.contains(d))
         {
             crate::step(raw.len());
-            self.may_define(raw);
-            self.cold_state_mut().macros.define(raw);
+            self.note_ordered_tex(raw);
+            if !self.is_part() {
+                self.cold_state_mut().macros.define(raw);
+            }
         }
     }
 
@@ -619,7 +621,7 @@ impl Cold<'_> {
     /// Expands the macros in one raw TeX command.
     pub(crate) fn expand_raw_inline(&mut self, text: &str) -> Text {
         if self.ext(Extension::LatexMacros) {
-            self.may_define(text);
+            self.note_ordered_tex(text);
             self.cold_state_mut().macros.expand_inline(text)
         } else {
             text.into_text()

@@ -534,6 +534,9 @@ impl<'s> Inl<'_, 's> {
         let keep_span = attr != Attr::default();
         let extra_depth = (wrappers.len() + usize::from(keep_span)).saturating_sub(1);
         self.depth += extra_depth;
+        if self.p.stop_if_too_deep(self.depth) {
+            wrappers.clear();
+        }
         let inner = self.sub_window(range, false, Window::Content);
         self.depth -= extra_depth;
         let Some(first) = wrappers.first().copied() else {

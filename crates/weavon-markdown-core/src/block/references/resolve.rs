@@ -8,11 +8,14 @@ impl Parser {
         top_resolve: &[usize],
         threads: Option<&Threads<'_>>,
     ) {
-        if let Some(threads) = threads
-            && self.inlines_have_no_order()
-        {
-            threads.resolve(self, blocks, top_resolve);
-        } else if self.strip_comments || self.deadline.is_some() || self.cancel.is_some() {
+        if !threads.is_some_and(|threads| threads.resolve(self, blocks, top_resolve)) {
+            self.resolve_in_order(blocks, top_resolve);
+        }
+        self.sort_log();
+    }
+
+    fn resolve_in_order(&mut self, blocks: &mut Vec<Block>, top_resolve: &[usize]) {
+        if self.strip_comments || self.deadline.is_some() || self.cancel.is_some() {
             self.resolve_blocks_in_place(blocks);
         } else if self.depth < self.max_depth {
             self.depth += 1;
@@ -27,6 +30,11 @@ impl Parser {
             }
             self.depth -= 1;
         }
+    }
+
+    /// Adds the messages for unused notes, and puts the messages about notes
+    /// last.
+    fn sort_log(&mut self) {
         if self.note_pos.is_empty() && self.log.is_empty() {
             return;
         }
@@ -72,6 +80,9 @@ impl Parser {
             // The blocks keep their placeholders, whose indexes name the section.
             let sections = self.pending_base > 0 || self.known().has_sections;
             self.doubtful |= sections && !blocks.is_empty();
+            return;
+        }
+        if self.stop_if_too_deep(self.depth) {
             return;
         }
         self.depth += 1;
