@@ -554,7 +554,8 @@ impl State<'_> {
         let value = parts.join("\n");
         self.join(&value, &parts);
         let (style, value) = value
-            .split_once(": ")
+            .split_once(':')
+            .and_then(|(style, text)| Some((style, text.strip_prefix(' ')?)))
             .filter(|(style, _)| admonition(style).is_some())
             .unwrap_or(("", &value));
         let inline = self.paragraph(

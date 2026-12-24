@@ -466,11 +466,12 @@ pub(super) fn definition(line: &str) -> Option<(&str, usize, &str)> {
     #[cfg(test)]
     super::super::DEFINITION_CHECKS.with(|checks| checks.set(checks.get() + 1));
     let line = line.trim();
-    let (term, rest) = line.split_once("::")?;
+    let (term, rest) = line.split_once(':')?;
+    let rest = rest.strip_prefix(':')?;
     let content = rest.trim_start_matches(':');
     let count = 2 + rest.len() - content.len();
     (!term.is_empty()
-        && !term.contains([':', '[', ']'])
+        && !term.contains(['[', ']'])
         && (content.is_empty() || content.starts_with([' ', '\t'])))
     .then(|| (term, count, content.trim()))
 }
