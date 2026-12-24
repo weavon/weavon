@@ -42,6 +42,7 @@ pub(crate) struct Fetcher<'a> {
     cache: BTreeMap<Text, HashMap<Text, Fetched>>,
     remaining: u64,
     cache_remaining: u64,
+    discarded_remaining: u64,
     css_bytes_remaining: u64,
     css_expansions_remaining: usize,
 }
@@ -51,6 +52,7 @@ impl<'a> Fetcher<'a> {
         Self {
             remaining: context.limits.max_embedded_size,
             cache_remaining: context.limits.max_embedded_size,
+            discarded_remaining: context.limits.max_embedded_size,
             css_bytes_remaining: context.limits.max_embedded_size,
             css_expansions_remaining: MAX_CSS_EXPANSIONS,
             context,
@@ -77,7 +79,7 @@ impl<'a> Fetcher<'a> {
         }
         let result = self.load(url, (!hint.is_empty()).then_some(hint))?;
         if let Fetched::Item(item) = &result {
-            take(&mut self.cache_remaining, item.bytes.len())?;
+            take(&mut self.cache_remaining, item.bytes.len() as u64)?;
         }
         self.cache
             .entry(text_from(hint))
@@ -118,7 +120,7 @@ impl<'a> Fetcher<'a> {
     }
 
     pub(crate) fn charge_css_bytes(&mut self, bytes: usize) -> Result<()> {
-        take(&mut self.css_bytes_remaining, bytes)
+        take(&mut self.css_bytes_remaining, bytes as u64)
     }
 
     pub(crate) fn check_budget(&self, bytes: usize) -> Result<()> {
@@ -129,7 +131,7 @@ impl<'a> Fetcher<'a> {
     }
 
     pub(crate) fn charge(&mut self, bytes: usize) -> Result<()> {
-        take(&mut self.remaining, bytes)
+        take(&mut self.remaining, bytes as u64)
     }
 
     pub(crate) fn embedded_bytes(&self) -> usize {
@@ -429,7 +431,8 @@ impl<'a> Fetcher<'a> {
             })));
         };
         self.warning(url, detail);
-        take(&mut self.cache_remaining, bytes.len())?;
+        let limit = self.context.limits.max_resource_size;
+        take(&mut self.discarded_remaining, limit.min(bytes.len() as u64))?;
         Ok(Fetched::Failed)
     }
 
@@ -452,10 +455,8 @@ impl<'a> Fetcher<'a> {
     }
 }
 
-fn take(remaining: &mut u64, bytes: usize) -> Result<()> {
-    *remaining = remaining
-        .checked_sub(bytes as u64)
-        .ok_or_else(embed_size_error)?;
+fn take(remaining: &mut u64, bytes: u64) -> Result<()> {
+    *remaining = remaining.checked_sub(bytes).ok_or_else(embed_size_error)?;
     Ok(())
 }
 
