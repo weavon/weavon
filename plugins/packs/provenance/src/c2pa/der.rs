@@ -116,7 +116,6 @@ fn each_part_of_name<'b>(
     })
 }
 
-/// Checks a name and gives its content.
 fn name<'b>(names: &mut Elements<'b>) -> Result<&'b [u8], Failure> {
     let name = names.take(SEQUENCE)?;
     check(name.len() <= MAX_VALUE)?;

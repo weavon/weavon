@@ -49,8 +49,6 @@ impl Element<'_> {
         Some(text)
     }
 
-    /// Reads a text with no control character. A byte of a type with one byte for
-    /// each character is a character of ISO 8859-1.
     fn each_letter(self, mut visit: impl FnMut(char)) -> Option<()> {
         let mut visit = |letter: char| (!letter.is_control()).then(|| visit(letter));
         let content = self.content;
@@ -59,6 +57,7 @@ impl Element<'_> {
                 .ok()?
                 .chars()
                 .try_for_each(visit),
+            // Some programs write ISO 8859-1 as a `TeletexString` (RFC 5280, section 8).
             NUMERIC_STRING | PRINTABLE_STRING | VISIBLE_STRING | IA5_STRING | TELETEX_STRING
             | GENERAL_STRING => content.iter().try_for_each(|&byte| visit(byte.into())),
             BMP_STRING => {
@@ -98,8 +97,7 @@ impl Element<'_> {
         time.filter(|_| self.tag == GENERALIZED_TIME)
     }
 
-    /// Tells whether the content is correct for a tag with no values in it. The
-    /// type of a value with a context tag is not known.
+    /// The type of a value with a context tag is not known.
     fn is_valid(self) -> bool {
         const CONTEXT: std::ops::RangeInclusive<u8> = 0x80..=0x9E;
         let content = self.content;
@@ -152,7 +150,6 @@ fn is_printable(byte: u8) -> bool {
         )
 }
 
-/// The characters of `content`, which has `N` bytes for each character.
 fn characters<const N: usize>(content: &[u8]) -> Option<&[[u8; N]]> {
     let (characters, rest) = content.as_chunks();
     rest.is_empty().then_some(characters)

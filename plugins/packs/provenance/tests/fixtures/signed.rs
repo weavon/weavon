@@ -133,9 +133,6 @@ pub(crate) fn wrong_headers() -> Vec<(&'static str, Value)> {
     ]
 }
 
-/// Values with a correct length and a wrong structure in the parts of a time
-/// stamp and of a certificate check that are optional or that the output does not
-/// show.
 pub(crate) fn wrong_structures() -> Vec<(&'static str, Value)> {
     let long = FORGED.repeat(1_400).into_bytes();
     let answer = |answer| Value::map([("rVals", revocation(answer))]);
@@ -375,7 +372,6 @@ pub(crate) fn certificate_with_names() -> Vec<u8> {
     })))
 }
 
-/// A signed image whose signer has the common name `text`, which has the type `tag`.
 pub(crate) fn with_signer_name(tag: u8, text: &[u8]) -> Vec<u8> {
     let certificate = certificate_from(&CertificateParts {
         name: &common_name(tag, text),

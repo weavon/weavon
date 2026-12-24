@@ -28,8 +28,6 @@ pub(crate) fn bag_zip(change: impl Fn(&mut RawFile)) -> Vec<u8> {
     raw_zip(&files.collect::<Vec<_>>())
 }
 
-/// A bag of `paths`, which has `entries` for its payload files. Each file has the
-/// content `note`.
 pub(crate) fn bag_of(paths: &[&str], entries: impl Fn(&str) -> Vec<Vec<u8>>) -> Vec<u8> {
     let digest = Algorithm::Sha256.digest(b"note");
     let lines = paths.iter().map(|path| format!("{digest}  {path}\n"));
@@ -252,11 +250,8 @@ fn header_paths() -> Vec<Tampered> {
     ]
 }
 
-/// Bags whose files all have a correct digest, and a short form of a path as a header
-/// path that clashes with a different header or that a bag cannot have.
 fn short_header_paths() -> Vec<Tampered> {
     const FOLDER_OF_FILES: &str = "bag/data/";
-    /// The payload files, each with its header path.
     type Files<'f> = &'f [[&'f str; 2]];
     let entry = |path: &str, header: &str| {
         let path = format!("bag/{path}");
