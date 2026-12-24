@@ -19,7 +19,7 @@ use weavon_cos::{CosDoc, Dict, ObjRef, Object, Page, Rect};
 
 use self::overlay::Overlay;
 use self::thin::PlacedLine;
-use crate::budget::Budget;
+use crate::budget::{Budget, Step};
 use crate::check::CheckLimits;
 use crate::error::Result;
 use crate::form::{Field, Rules, catalog, fields};
@@ -68,9 +68,10 @@ pub(crate) fn diff(
         findings: Vec::new(),
         changes: Vec::new(),
     };
-    match diff.document() {
-        Err(error) if error.is_damage() => diff.finding(FindingKind::Unreadable, None, None),
-        result => result?,
+    let compared = diff.document();
+    let compared = diff.budget.unless_damaged(compared);
+    if diff.budget.explain(compared)?.is_none() {
+        diff.finding(FindingKind::Unreadable, None, None);
     }
     diff.permissions();
     Ok((sorted(diff.findings), sorted(diff.changes)))
@@ -124,8 +125,9 @@ impl Diff<'_> {
         self.changes.push(Change { kind, object, page });
     }
 
-    fn document(&mut self) -> Result<()> {
-        let (before, after) = (self.before.pages()?, self.after.pages()?);
+    fn document(&mut self) -> Step<()> {
+        let before = self.budget.keep(self.before.pages())?;
+        let after = self.budget.keep(self.after.pages())?;
         let fields_before = fields(self.before, &mut self.budget)?;
         let fields_after = fields(self.after, &mut self.budget)?;
         let catalog = catalog(self.before, &mut self.budget)?;
@@ -160,7 +162,7 @@ impl Diff<'_> {
         self.covered_content(&before)
     }
 
-    fn catalog(&mut self) -> Result<()> {
+    fn catalog(&mut self) -> Step<()> {
         if self.before.root() != self.after.root() {
             self.finding(FindingKind::CatalogReplaced, self.after.root(), None);
         }
@@ -189,10 +191,9 @@ impl Diff<'_> {
 
     /// A tool that adds validation data or a time stamp also names the
     /// extension of ETSI EN 319 142-1 that permits them.
-    fn version_change(&mut self, key: &[u8], before: &Dict, after: &Dict) -> Result<ChangeKind> {
-        let old = self.budget.dict(self.before, before.get(key))?;
-        let new = self.budget.dict(self.after, after.get(key))?;
-        let (old, new) = (old.unwrap_or_default(), new.unwrap_or_default());
+    fn version_change(&mut self, key: &[u8], before: &Dict, after: &Dict) -> Step<ChangeKind> {
+        let old = self.budget.entries(self.before, before.get(key))?;
+        let new = self.budget.entries(self.after, after.get(key))?;
         let names_etsi = new.get(ETSI_EXTENSION).is_some();
         let is_same = self.changed_keys(&old, &new, &[ETSI_EXTENSION])?.is_empty();
         Ok(match names_etsi && is_same {
@@ -224,7 +225,7 @@ impl Diff<'_> {
         }
     }
 
-    fn page(&mut self, index: usize, before: &Page, after: &Page) -> Result<()> {
+    fn page(&mut self, index: usize, before: &Page, after: &Page) -> Step<()> {
         let ignored: [&[u8]; 2] = [b"Annots", b"Parent"];
         let keys = self.changed_keys(&before.materialized(), &after.materialized(), &ignored)?;
         for key in keys {
@@ -246,7 +247,7 @@ impl Diff<'_> {
         Ok(())
     }
 
-    fn rect(&mut self, doc: &CosDoc<'_>, annotation: &Dict) -> Result<Option<Rect>> {
+    fn rect(&mut self, doc: &CosDoc<'_>, annotation: &Dict) -> Step<Option<Rect>> {
         let numbers = self.budget.numbers(doc, annotation.get(b"Rect"))?;
         Ok(match numbers[..] {
             [x0, y0, x1, y1] => Rect::new(x0, y0, x1, y1),

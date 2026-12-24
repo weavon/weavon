@@ -5,7 +5,7 @@ use weavon_cos::{Dict, Name, ObjRef, Object, Page};
 use super::paint::{LOOKS, appearances, paint};
 use super::text::Line;
 use super::{Diff, FieldList};
-use crate::error::Result;
+use crate::budget::Step;
 use crate::form::{Field, Lock, catalog, form};
 use crate::report::{ChangeKind, FindingKind};
 
@@ -27,7 +27,7 @@ impl Diff<'_> {
         pages: &[Page],
         before: &FieldList<'_>,
         after: &FieldList<'_>,
-    ) -> Result<()> {
+    ) -> Step<()> {
         self.form_entries()?;
         let mut page_of: HashMap<ObjRef, usize> = HashMap::new();
         for (index, page) in pages.iter().enumerate() {
@@ -55,7 +55,7 @@ impl Diff<'_> {
         Ok(())
     }
 
-    fn form_entries(&mut self) -> Result<()> {
+    fn form_entries(&mut self) -> Step<()> {
         let after = form(self.after, &mut self.budget)?.unwrap_or_default();
         let r = catalog(self.after, &mut self.budget)?.get_ref(b"AcroForm");
         let needs_looks =
@@ -78,15 +78,9 @@ impl Diff<'_> {
         Ok(())
     }
 
-    fn keeps_resources(&mut self, before: &Dict, after: &Dict) -> Result<bool> {
-        let old = self
-            .budget
-            .dict(self.before, before.get(b"DR"))?
-            .unwrap_or_default();
-        let new = self
-            .budget
-            .dict(self.after, after.get(b"DR"))?
-            .unwrap_or_default();
+    fn keeps_resources(&mut self, before: &Dict, after: &Dict) -> Step<bool> {
+        let old = self.budget.entries(self.before, before.get(b"DR"))?;
+        let new = self.budget.entries(self.after, after.get(b"DR"))?;
         for (category, _) in old.iter() {
             let category = category.as_bytes();
             let Some(old) = self.budget.dict(self.before, old.get(category))? else {
@@ -95,10 +89,7 @@ impl Diff<'_> {
                 }
                 continue;
             };
-            let new = self
-                .budget
-                .dict(self.after, new.get(category))?
-                .unwrap_or_default();
+            let new = self.budget.entries(self.after, new.get(category))?;
             for (name, value) in old.iter() {
                 if !self.same(Some(value), new.get(name.as_bytes()))? {
                     return Ok(false);
@@ -108,18 +99,15 @@ impl Diff<'_> {
         Ok(true)
     }
 
-    fn signature_kind(&mut self, field: &Field) -> Result<ChangeKind> {
-        let value = self
-            .budget
-            .dict(self.after, field.value.as_deref())?
-            .unwrap_or_default();
+    fn signature_kind(&mut self, field: &Field) -> Step<ChangeKind> {
+        let value = self.budget.entries(self.after, field.value.as_deref())?;
         Ok(match value.has_name(b"Type", b"DocTimeStamp") {
             true => ChangeKind::Timestamp,
             false => ChangeKind::Signature,
         })
     }
 
-    fn field(&mut self, old: &Field, new: &Field, page: Option<usize>) -> Result<()> {
+    fn field(&mut self, old: &Field, new: &Field, page: Option<usize>) -> Step<()> {
         let r = Some(old.r);
         let changed = self.changed_keys(&old.dict, &new.dict, &LINKS)?;
         let is_new_signature = old.is(b"Sig")
@@ -180,7 +168,7 @@ impl Diff<'_> {
         }
     }
 
-    fn shows_its_value(&mut self, old: &Field, new: &Field) -> Result<bool> {
+    fn shows_its_value(&mut self, old: &Field, new: &Field) -> Step<bool> {
         if new.is(b"Btn") {
             return self.shows_its_state(old, new);
         }
@@ -229,7 +217,7 @@ impl Diff<'_> {
         Ok(true)
     }
 
-    fn values(&mut self, old: &Field, new: &Field) -> Result<Vec<Spellings>> {
+    fn values(&mut self, old: &Field, new: &Field) -> Step<Vec<Spellings>> {
         let value = new.value.as_deref();
         let mut items = self.budget.array(self.after, value)?;
         if items.is_empty() {
@@ -248,7 +236,7 @@ impl Diff<'_> {
         Ok(values)
     }
 
-    fn lists(&mut self, field: &Field, values: &[Spellings], lines: &[Line]) -> Result<bool> {
+    fn lists(&mut self, field: &Field, values: &[Spellings], lines: &[Line]) -> Step<bool> {
         let mut options: HashSet<String> = HashSet::new();
         for option in self.budget.array(self.before, field.dict.get(b"Opt"))? {
             let parts = self.budget.array(self.before, Some(&option))?;
@@ -272,7 +260,7 @@ impl Diff<'_> {
         Ok(values.is_empty() || shows_a_value && is_clear)
     }
 
-    fn label(&mut self, field: &Field, value: &str) -> Result<Option<String>> {
+    fn label(&mut self, field: &Field, value: &str) -> Step<Option<String>> {
         for option in self.budget.array(self.before, field.dict.get(b"Opt"))? {
             let [export, label] = &self.budget.array(self.before, Some(&option))?[..] else {
                 continue;
@@ -290,21 +278,15 @@ impl Diff<'_> {
         Ok(None)
     }
 
-    fn shows_its_state(&mut self, old: &Field, new: &Field) -> Result<bool> {
+    fn shows_its_state(&mut self, old: &Field, new: &Field) -> Step<bool> {
         if !self.same(old.dict.get(b"AP"), new.dict.get(b"AP"))? {
             return Ok(false);
         }
         let Some(state) = new.dict.get_name(b"AS") else {
             return Ok(new.dict.get(b"AP").is_none());
         };
-        let looks = self
-            .budget
-            .dict(self.after, new.dict.get(b"AP"))?
-            .unwrap_or_default();
-        let looks = self
-            .budget
-            .dict(self.after, looks.get(b"N"))?
-            .unwrap_or_default();
+        let looks = self.budget.entries(self.after, new.dict.get(b"AP"))?;
+        let looks = self.budget.entries(self.after, looks.get(b"N"))?;
         let value = new.value.as_deref().and_then(Object::as_name);
         let off = Name::from("Off");
         let on = value.filter(|value| looks.get(value.as_bytes()).is_some());

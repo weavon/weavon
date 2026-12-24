@@ -3,8 +3,7 @@ use std::rc::Rc;
 
 use weavon_cos::{CosDoc, Dict, Name, ObjRef, Object};
 
-use crate::budget::Budget;
-use crate::error::Result;
+use crate::budget::{Budget, Step};
 use crate::report::Permission;
 
 const MAX_DEPTH: usize = 64;
@@ -30,17 +29,17 @@ impl Field {
     }
 }
 
-pub(crate) fn catalog(doc: &CosDoc<'_>, budget: &mut Budget) -> Result<Dict> {
+pub(crate) fn catalog(doc: &CosDoc<'_>, budget: &mut Budget) -> Step<Dict> {
     let root = doc.root().map(Object::Ref);
-    Ok(budget.dict(doc, root.as_ref())?.unwrap_or_default())
+    budget.entries(doc, root.as_ref())
 }
 
-pub(crate) fn form(doc: &CosDoc<'_>, budget: &mut Budget) -> Result<Option<Dict>> {
+pub(crate) fn form(doc: &CosDoc<'_>, budget: &mut Budget) -> Step<Option<Dict>> {
     let catalog = catalog(doc, budget)?;
     budget.dict(doc, catalog.get(b"AcroForm"))
 }
 
-pub(crate) fn fields(doc: &CosDoc<'_>, budget: &mut Budget) -> Result<Vec<Field>> {
+pub(crate) fn fields(doc: &CosDoc<'_>, budget: &mut Budget) -> Step<Vec<Field>> {
     let Some(form) = form(doc, budget)? else {
         return Ok(Vec::new());
     };
@@ -100,7 +99,7 @@ pub(crate) enum Lock {
 }
 
 impl Lock {
-    fn read(doc: &CosDoc<'_>, dict: &Dict, budget: &mut Budget) -> Result<Option<Self>> {
+    fn read(doc: &CosDoc<'_>, dict: &Dict, budget: &mut Budget) -> Step<Option<Self>> {
         let mut names = Vec::new();
         for name in budget.array(doc, dict.get(b"Fields"))? {
             names.extend(budget.text(doc, Some(&name))?.map(|name| name.to_text()));
@@ -148,15 +147,13 @@ pub(crate) fn certification(
     doc: &CosDoc<'_>,
     signature: &Dict,
     budget: &mut Budget,
-) -> Result<Option<Permission>> {
+) -> Step<Option<Permission>> {
     for reference in budget.array(doc, signature.get(b"Reference"))? {
         let Some(reference) = budget.dict(doc, Some(&reference))? else {
             continue;
         };
         if reference.has_name(b"TransformMethod", b"DocMDP") {
-            let parameters = budget
-                .dict(doc, reference.get(b"TransformParams"))?
-                .unwrap_or_default();
+            let parameters = budget.entries(doc, reference.get(b"TransformParams"))?;
             return Ok(Some(Permission::from_number(parameters.get_int(b"P"))));
         }
     }
@@ -168,10 +165,10 @@ pub(crate) fn rules(
     fields: &[Field],
     field: ObjRef,
     budget: &mut Budget,
-) -> Result<Rules> {
+) -> Step<Rules> {
     let mut rules = Rules::default();
     let catalog = catalog(doc, budget)?;
-    let permissions = budget.dict(doc, catalog.get(b"Perms"))?.unwrap_or_default();
+    let permissions = budget.entries(doc, catalog.get(b"Perms"))?;
     if let Some(signature) = budget.dict(doc, permissions.get(b"DocMDP"))? {
         rules.permission =
             Some(certification(doc, &signature, budget)?.unwrap_or(Permission::FillForms));

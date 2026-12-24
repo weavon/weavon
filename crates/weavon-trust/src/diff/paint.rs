@@ -9,8 +9,7 @@ use super::ink::{Blend, Color, Ink, Light, is_dark, most};
 use super::path::Path;
 use super::text::{Run, Text};
 use super::thin::{ThinLine, WIDE_LINE};
-use crate::budget::Budget;
-use crate::error::{Result, TrustError};
+use crate::budget::{Budget, Step};
 use crate::lexer::{Lexer, Token, is_whitespace, string_bytes};
 
 /// The looks of `/AP`. A reader draws the last two while the pointer is on
@@ -166,7 +165,7 @@ pub(super) fn appearances(
     annotation: &Dict,
     look: &[u8],
     budget: &mut Budget,
-) -> Result<Vec<StreamRef>> {
+) -> Step<Vec<StreamRef>> {
     let doc = source.doc;
     let looks = budget.dict(doc, annotation.get(b"AP"))?;
     let Some(look) = looks.as_ref().and_then(|looks| looks.get(look)) else {
@@ -192,7 +191,7 @@ pub(super) fn paint(
     look: &[u8],
     rect: Rect,
     budget: &mut Budget,
-) -> Result<Paint> {
+) -> Step<Paint> {
     let [x0, y0, x1, y1] = rect.coords();
     let streams = appearances(source, annotation, look, budget)?;
     let mut painter = Painter::new(source, budget, Target::Look(rect));
@@ -224,7 +223,7 @@ pub(super) fn paint_lines(
     width: f64,
     ink: Ink,
     budget: &mut Budget,
-) -> Result<Paint> {
+) -> Step<Paint> {
     let mut painter = Painter::new(source, budget, Target::Look(area));
     let state = State {
         line_width: width,
@@ -240,7 +239,7 @@ pub(super) fn has_drawings(
     page: &Page,
     areas: &[Rect],
     budget: &mut Budget,
-) -> Result<Vec<bool>> {
+) -> Step<Vec<bool>> {
     let doc = source.doc;
     let contents = page.get(b"Contents");
     let mut parts = budget.array(doc, contents)?;
@@ -255,8 +254,7 @@ pub(super) fn has_drawings(
             content.push(b'\n');
         }
     }
-    let resources = painter.budget.dict(doc, page.get(b"Resources"))?;
-    let resources = resources.unwrap_or_default();
+    let resources = painter.budget.entries(doc, page.get(b"Resources"))?;
     painter.content(&content, &resources, State::new(IDENTITY, None), 0)?;
     Ok(painter.has_drawing)
 }
@@ -305,12 +303,12 @@ impl<'d, 's> Painter<'d, 's> {
         }
     }
 
-    fn matrix_of(&mut self, form: &Dict) -> Result<Matrix> {
+    fn matrix_of(&mut self, form: &Dict) -> Step<Matrix> {
         let numbers = self.budget.numbers(self.source.doc, form.get(b"Matrix"))?;
         Ok(numbers.try_into().unwrap_or(IDENTITY))
     }
 
-    fn box_of(&mut self, form: &Dict) -> Result<Option<[f64; 4]>> {
+    fn box_of(&mut self, form: &Dict) -> Step<Option<[f64; 4]>> {
         let numbers = self.budget.numbers(self.source.doc, form.get(b"BBox"))?;
         Ok(numbers.try_into().ok())
     }
@@ -330,29 +328,14 @@ impl<'d, 's> Painter<'d, 's> {
         last
     }
 
-    fn decode(&mut self, stream: &StreamRef) -> Result<Option<Vec<u8>>> {
-        match self
-            .source
-            .doc
-            .decode_stream(stream)
-            .map_err(TrustError::from)
-        {
-            Err(error) if error.is_damage() => Ok(None),
-            content => {
-                let content = content?;
-                self.budget.take(content.len())?;
-                Ok(Some(content))
-            }
-        }
+    fn decode(&mut self, stream: &StreamRef) -> Step<Option<Vec<u8>>> {
+        let content = self.budget.keep(self.source.doc.decode_stream(stream));
+        let content = self.budget.unless_damaged(content)?;
+        self.budget.take(content.as_ref().map_or(0, Vec::len))?;
+        Ok(content)
     }
 
-    fn stream(
-        &mut self,
-        stream: &StreamRef,
-        outer: &Dict,
-        state: State,
-        depth: usize,
-    ) -> Result<()> {
+    fn stream(&mut self, stream: &StreamRef, outer: &Dict, state: State, depth: usize) -> Step<()> {
         let Some(content) = self.decode(stream)? else {
             self.give_up();
             return Ok(());
@@ -369,7 +352,7 @@ impl<'d, 's> Painter<'d, 's> {
         resources: &Dict,
         mut state: State,
         depth: usize,
-    ) -> Result<()> {
+    ) -> Step<()> {
         let mut saved: Vec<State> = Vec::new();
         let mut operands: Vec<f64> = Vec::new();
         let mut names: Vec<Vec<u8>> = Vec::new();
@@ -425,8 +408,10 @@ impl<'d, 's> Painter<'d, 's> {
                 }
                 b"w" => state.line_width = operands.last().map_or(1.0, |width| width.abs()),
                 b"gs" => {
-                    let entry = self.resource(resources, b"ExtGState", name)?;
-                    self.graphics_state(&entry.unwrap_or_default(), &mut state)?;
+                    let states = resources.get(b"ExtGState");
+                    let states = self.budget.entries(self.source.doc, states)?;
+                    let entry = self.budget.entries(self.source.doc, states.get(name))?;
+                    self.graphics_state(&entry, &mut state)?;
                 }
                 b"m" | b"l" | b"c" | b"v" | b"y" | b"h" | b"re" => {
                     self.budget.take(VALUES_PER_SIDE)?;
@@ -546,7 +531,7 @@ impl<'d, 's> Painter<'d, 's> {
         }
     }
 
-    fn value(&mut self, object: Option<&Object>) -> Result<Option<Object>> {
+    fn value(&mut self, object: Option<&Object>) -> Step<Option<Object>> {
         let Some(object) = object else {
             return Ok(None);
         };
@@ -555,7 +540,7 @@ impl<'d, 's> Painter<'d, 's> {
         Ok(value.cloned())
     }
 
-    fn resource(&mut self, resources: &Dict, category: &[u8], name: &[u8]) -> Result<Option<Dict>> {
+    fn resource(&mut self, resources: &Dict, category: &[u8], name: &[u8]) -> Step<Option<Dict>> {
         let doc = self.source.doc;
         let entries = self.budget.dict(doc, resources.get(category))?;
         let entry = entries.as_ref().and_then(|entries| entries.get(name));
@@ -568,7 +553,7 @@ impl<'d, 's> Painter<'d, 's> {
         name: &[u8],
         mut state: State,
         depth: usize,
-    ) -> Result<()> {
+    ) -> Step<()> {
         let doc = self.source.doc;
         let objects = self.budget.dict(doc, resources.get(b"XObject"))?;
         let object = objects.as_ref().and_then(|objects| objects.get(name));
@@ -596,7 +581,7 @@ impl<'d, 's> Painter<'d, 's> {
         }
     }
 
-    fn graphics_state(&mut self, entry: &Dict, state: &mut State) -> Result<()> {
+    fn graphics_state(&mut self, entry: &Dict, state: &mut State) -> Step<()> {
         if let Some(blend) = entry.get(b"BM") {
             let modes = self.budget.array(self.source.doc, Some(blend))?;
             let first = self.value(Some(modes.first().unwrap_or(blend)))?;
@@ -629,7 +614,7 @@ impl<'d, 's> Painter<'d, 's> {
         Ok(())
     }
 
-    fn mark_drawings(&mut self, path: &Path, ink: Ink, state: &State) -> Result<()> {
+    fn mark_drawings(&mut self, path: &Path, ink: Ink, state: &State) -> Step<()> {
         let (Target::Page(areas), Some(extent)) = (self.target, path.extent()) else {
             return Ok(());
         };
@@ -651,7 +636,7 @@ impl<'d, 's> Painter<'d, 's> {
         Ok(())
     }
 
-    fn fill(&mut self, path: &Path, is_even_odd: bool, state: &State) -> Result<()> {
+    fn fill(&mut self, path: &Path, is_even_odd: bool, state: &State) -> Step<()> {
         self.mark_drawings(path, state.fill, state)?;
         let (Target::Look(rect), Some(extent)) = (self.target, path.extent()) else {
             return Ok(());
@@ -691,7 +676,7 @@ impl<'d, 's> Painter<'d, 's> {
         Ok(())
     }
 
-    fn stroke(&mut self, path: &Path, state: &State) -> Result<()> {
+    fn stroke(&mut self, path: &Path, state: &State) -> Step<()> {
         self.mark_drawings(path, state.stroke, state)?;
         let (Target::Look(_), Some(extent)) = (self.target, path.extent()) else {
             return Ok(());
@@ -723,7 +708,7 @@ impl<'d, 's> Painter<'d, 's> {
         }
     }
 
-    fn thin(&mut self, lines: &[Side], width: f64, ink: Ink, state: &State) -> Result<()> {
+    fn thin(&mut self, lines: &[Side], width: f64, ink: Ink, state: &State) -> Step<()> {
         let strength = 1.0 - most(ink.light(state.blend));
         if strength <= 0.0 {
             return Ok(());
@@ -741,7 +726,7 @@ impl<'d, 's> Painter<'d, 's> {
         Ok(())
     }
 
-    fn image(&mut self, state: &State) -> Result<()> {
+    fn image(&mut self, state: &State) -> Step<()> {
         if let Target::Look(rect) = self.target {
             let ink = Ink::new(None, state.fill.opacity);
             let light = ink.light(state.blend);
@@ -766,7 +751,7 @@ impl<'d, 's> Painter<'d, 's> {
         strings: &Strings,
         operands: &[f64],
         state: &mut State,
-    ) -> Result<()> {
+    ) -> Step<()> {
         if strings.are_in_array != (operator == b"TJ") {
             self.give_up();
             return Ok(());
@@ -798,7 +783,7 @@ impl<'d, 's> Painter<'d, 's> {
         Ok(())
     }
 
-    fn string(&mut self, bytes: &[u8], state: &mut State) -> Result<()> {
+    fn string(&mut self, bytes: &[u8], state: &mut State) -> Step<()> {
         let Target::Look(rect) = self.target else {
             return Ok(());
         };
@@ -831,7 +816,7 @@ impl<'d, 's> Painter<'d, 's> {
         character: Matrix,
         gaps: f64,
         state: &State,
-    ) -> Result<()> {
+    ) -> Step<()> {
         self.budget.take(VALUES_PER_PART)?;
         let ink = match state.text.mode {
             0.0 | 2.0 => state.fill,
@@ -888,7 +873,7 @@ impl<'d, 's> Painter<'d, 's> {
         Ok(())
     }
 
-    fn ground(&mut self, point: Point) -> Result<Option<(Color, bool)>> {
+    fn ground(&mut self, point: Point) -> Step<Option<(Color, bool)>> {
         let Target::Look(rect) = self.target else {
             return Ok(None);
         };

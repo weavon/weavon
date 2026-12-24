@@ -3,8 +3,7 @@ use std::collections::BTreeMap;
 use weavon_cos::ObjRef;
 
 use super::geometry::{Extent, Point, Side, length};
-use crate::budget::Budget;
-use crate::error::Result;
+use crate::budget::{Budget, Step};
 
 pub(super) const WIDE_LINE: f64 = 4.0;
 /// A reader draws each line with one dot of the screen or more.
@@ -75,7 +74,7 @@ impl ThinLine {
 pub(super) fn hidden_areas(
     lines: &[PlacedLine],
     budget: &mut Budget,
-) -> Result<Vec<(Option<ObjRef>, Extent)>> {
+) -> Step<Vec<(Option<ObjRef>, Extent)>> {
     let mut grid = Grid::default();
     for PlacedLine { line, .. } in lines {
         let [along, across] = line.steps();
@@ -171,7 +170,7 @@ fn block_and_cell(point: Point) -> (Place, usize) {
 }
 
 impl Grid {
-    fn paint(&mut self, point: Point, area: f64, budget: &mut Budget) -> Result<()> {
+    fn paint(&mut self, point: Point, area: f64, budget: &mut Budget) -> Step<()> {
         let (place, cell) = block_and_cell(point);
         let slot = self.slots.of(None, place);
         if slot == self.blocks.len() {
@@ -192,7 +191,7 @@ impl Grid {
         slot.is_some_and(|slot| self.blocks[slot].is_hidden[cell])
     }
 
-    fn find_hidden(&mut self, budget: &mut Budget) -> Result<()> {
+    fn find_hidden(&mut self, budget: &mut Budget) -> Step<()> {
         let mut first_blocks_of_parts = Slots::default();
         for [x, y] in self.slots.places() {
             for place in [[x, y], [x - 1, y], [x, y - 1], [x - 1, y - 1]] {

@@ -8,11 +8,11 @@ use super::Diff;
 use super::geometry::{inner, overlap};
 use super::overlay::{Overlay, is_hidden};
 use super::paint::{LOOKS, appearances, has_drawings, paint};
-use crate::error::{Result, TrustError};
+use crate::budget::Step;
 use crate::report::FindingKind;
 
 impl Diff<'_> {
-    pub(super) fn covered_content(&mut self, pages: &[Page]) -> Result<()> {
+    pub(super) fn covered_content(&mut self, pages: &[Page]) -> Step<()> {
         let mut overlays = self.opaque_overlays()?;
         if overlays.is_empty() {
             return Ok(());
@@ -46,11 +46,10 @@ impl Diff<'_> {
         Ok(())
     }
 
-    fn visible_annotations(&mut self, page: &Page) -> Result<Vec<(Option<ObjRef>, Rect)>> {
+    fn visible_annotations(&mut self, page: &Page) -> Step<Vec<(Option<ObjRef>, Rect)>> {
         let mut annotations = Vec::new();
         for annotation in self.budget.array(self.before, page.get(b"Annots"))? {
-            let dict = self.budget.dict(self.before, Some(&annotation))?;
-            let dict = dict.unwrap_or_default();
+            let dict = self.budget.entries(self.before, Some(&annotation))?;
             if let Some(rect) = self.rect(self.before, &dict)?
                 && self.is_visible(&dict, rect)?
             {
@@ -60,7 +59,7 @@ impl Diff<'_> {
         Ok(annotations)
     }
 
-    fn is_visible(&mut self, annotation: &Dict, rect: Rect) -> Result<bool> {
+    fn is_visible(&mut self, annotation: &Dict, rect: Rect) -> Step<bool> {
         let has_type = |name: &[u8]| annotation.has_name(b"Subtype", name);
         if is_hidden(annotation) || has_type(b"Popup") || has_type(b"Link") {
             return Ok(false);
@@ -78,15 +77,15 @@ impl Diff<'_> {
         overlays: &[Overlay],
         pages: &[Page],
         touched: impl Iterator<Item = usize>,
-    ) -> Result<Vec<bool>> {
-        let mut writer = IncrementalWriter::new(self.before)?;
+    ) -> Step<Vec<bool>> {
+        let mut writer = self.budget.keep(IncrementalWriter::new(self.before))?;
         for page in touched.filter_map(|index| pages.get(index)) {
             let mut dict = page.dict.clone();
             dict.insert("Annots", Object::Array(Vec::new()));
             writer.set_object(page.r, Object::Dict(dict));
         }
         let mut copy = Vec::new();
-        writer.write_to(&mut copy)?;
+        self.budget.keep(writer.write_to(&mut copy))?;
         let targets: Vec<RedactTarget> = overlays
             .iter()
             .map(|overlay| RedactTarget::Region {
@@ -95,16 +94,14 @@ impl Diff<'_> {
             })
             .collect();
         let report = verify_redaction(&SliceSource(copy), &targets, self.limits.cos.clone());
-        match report.map_err(TrustError::from) {
-            Ok(report) => {
-                let mut covered = vec![!report.unchecked.is_empty(); overlays.len()];
-                for leak in report.leaks {
-                    covered[leak.target] |= matches!(leak.place, LeakPlace::Area { .. });
-                }
-                Ok(covered)
-            }
-            Err(error) if error.is_damage() => Ok(vec![true; overlays.len()]),
-            Err(error) => Err(error),
+        let report = self.budget.keep(report);
+        let Some(report) = self.budget.unless_damaged(report)? else {
+            return Ok(vec![true; overlays.len()]);
+        };
+        let mut covered = vec![!report.unchecked.is_empty(); overlays.len()];
+        for leak in report.leaks {
+            covered[leak.target] |= matches!(leak.place, LeakPlace::Area { .. });
         }
+        Ok(covered)
     }
 }

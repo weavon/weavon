@@ -2,7 +2,7 @@ use weavon_core::byte_source::SliceSource;
 use weavon_cos::{CosDoc, CosLimits, Dict, IncrementalWriter, Name, ObjRef, Object, PdfString};
 
 use crate::asn1::{oid, write_pdf_time};
-use crate::budget::Budget;
+use crate::budget::{Budget, Step};
 use crate::byte_range::{ContentsSpan, ValidByteRange};
 use crate::check::CheckLimits;
 use crate::cms::{CmsError, SignedData, signed_data};
@@ -73,28 +73,34 @@ impl SignatureDraft {
         let source = SliceSource(file);
         let doc = CosDoc::open(&source, strict(limits))?;
         let mut budget = Budget::new(CheckLimits::default().max_values);
-        let all = fields(&doc, &mut budget)?;
+        let update = self.update(&doc, &mut budget);
+        let (updated, signature) = budget.explain(update)?;
+        PreparedSignature::new(updated, signature, limits)
+    }
+
+    /// Returns the file with the update, and the reference of the signature.
+    fn update(&self, doc: &CosDoc<'_>, budget: &mut Budget) -> Step<(Vec<u8>, ObjRef)> {
+        let all = fields(doc, budget)?;
         let is_signed = |field: &Field| field.is(b"Sig") && field.value.is_some();
         let certifies = matches!(self.kind, SignatureKind::Certification(_));
         if certifies && all.iter().any(is_signed) {
-            return Err(TrustError::Refused(
+            return Err(budget.fail(TrustError::Refused(
                 "a certification signature must be the first signature",
-            ));
+            )));
         }
-        let mut writer = IncrementalWriter::new(&doc)?;
+        let mut writer = budget.keep(IncrementalWriter::new(doc))?;
         let signature = writer.add_object(Object::Null);
-        writer.set_object(signature, Object::Dict(self.dictionary(&doc)));
-        let mut catalog = catalog(&doc, &mut budget)?;
+        writer.set_object(signature, Object::Dict(self.dictionary(doc)));
+        let mut catalog = catalog(doc, budget)?;
         let form_ref = catalog.get_ref(b"AcroForm");
-        let mut form = budget
-            .dict(&doc, catalog.get(b"AcroForm"))?
-            .unwrap_or_default();
+        let mut form = budget.entries(doc, catalog.get(b"AcroForm"))?;
         match all.iter().find(|field| *field.name == *self.field) {
             Some(field) if is_signed(field) => {
-                return Err(TrustError::Refused("the field has a signature"));
+                return Err(budget.fail(TrustError::Refused("the field has a signature")));
             }
             Some(field) if !field.is(b"Sig") => {
-                return Err(TrustError::Refused("the field is not a signature field"));
+                let reason = "the field is not a signature field";
+                return Err(budget.fail(TrustError::Refused(reason)));
             }
             Some(field) => {
                 let mut dict = field.dict.clone();
@@ -102,8 +108,8 @@ impl SignatureDraft {
                 writer.set_object(field.r, Object::Dict(dict));
             }
             None => {
-                let field = self.new_field(&doc, &mut writer, signature, &mut budget)?;
-                let mut kids = budget.array(&doc, form.get(b"Fields"))?;
+                let field = self.new_field(doc, &mut writer, signature, budget)?;
+                let mut kids = budget.array(doc, form.get(b"Fields"))?;
                 kids.push(Object::Ref(field));
                 form.insert("Fields", Object::Array(kids));
             }
@@ -116,9 +122,7 @@ impl SignatureDraft {
             }
         }
         if certifies {
-            let mut permissions = budget
-                .dict(&doc, catalog.get(b"Perms"))?
-                .unwrap_or_default();
+            let mut permissions = budget.entries(doc, catalog.get(b"Perms"))?;
             permissions.insert("DocMDP", Object::Ref(signature));
             catalog.insert("Perms", Object::Dict(permissions));
         }
@@ -126,8 +130,8 @@ impl SignatureDraft {
             writer.set_object(root, Object::Dict(catalog));
         }
         let mut updated = Vec::new();
-        writer.write_to(&mut updated)?;
-        PreparedSignature::new(updated, signature, limits)
+        budget.keep(writer.write_to(&mut updated))?;
+        Ok((updated, signature))
     }
 
     fn dictionary(&self, doc: &CosDoc<'_>) -> Dict {
@@ -179,16 +183,16 @@ impl SignatureDraft {
         writer: &mut IncrementalWriter<'_, '_>,
         signature: ObjRef,
         budget: &mut Budget,
-    ) -> Result<ObjRef> {
+    ) -> Step<ObjRef> {
         if self.field.is_empty() || self.field.contains('.') {
-            return Err(TrustError::Refused(
+            return Err(budget.fail(TrustError::Refused(
                 "the name of a new field is empty or has a period in it",
-            ));
+            )));
         }
-        let pages = doc.pages()?;
-        let page = pages
-            .first()
-            .ok_or(TrustError::Refused("the file has no page"))?;
+        let pages = budget.keep(doc.pages())?;
+        let Some(page) = pages.first() else {
+            return Err(budget.fail(TrustError::Refused("the file has no page")));
+        };
         let mut field = Dict::new();
         field.insert("Type", Object::Name(Name::from("Annot")));
         field.insert("Subtype", Object::Name(Name::from("Widget")));

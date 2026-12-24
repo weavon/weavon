@@ -1,12 +1,12 @@
 use weavon_cos::{CosDoc, CosError, CosLimits, Dict, Name, ObjRef, Object, XrefEntry};
 
 use crate::asn1::{definite, oid};
-use crate::budget::Budget;
+use crate::budget::{Budget, Step};
 use crate::byte_range::{ByteRangeError, ContentsSpan, ValidByteRange};
 use crate::cms::{CmsError, SignedData, TimeStamp};
 use crate::crypto::{BuiltinVerifier, SignatureVerifier, VerifyError};
 use crate::diff::diff;
-use crate::error::Result;
+use crate::error::{Result, TrustError};
 use crate::form::{Field, certification, fields, rules};
 use crate::lexer::{is_whitespace, only_value, string_bytes};
 use crate::report::{
@@ -104,18 +104,19 @@ pub fn check_signatures(file: &[u8], options: &CheckOptions<'_>) -> Result<Vec<S
         let Ok(doc) = CosDoc::open(&source, revision::strict(&limits.cos)) else {
             continue;
         };
-        match collect(&doc, limits, &mut budget, &mut found) {
-            Err(error) if !error.is_damage() => return Err(error),
-            _ => {}
-        }
+        let collected = collect(&doc, limits, &mut budget, &mut found);
+        let collected = budget.unless_damaged(collected);
+        budget.explain(collected)?;
     }
     let source = revision::prefix(file, file.len());
     let newest = match CosDoc::open(&source, revision::strict(&limits.cos)) {
-        Ok(doc) => match collect(&doc, limits, &mut budget, &mut found) {
-            Ok(()) => Some(doc),
-            Err(error) if error.is_damage() && !found.is_empty() => None,
-            Err(error) => return Err(error),
-        },
+        Ok(doc) => {
+            let mut collected = collect(&doc, limits, &mut budget, &mut found).map(Some);
+            if !found.is_empty() {
+                collected = budget.unless_damaged(collected).map(Option::flatten);
+            }
+            budget.explain(collected)?.map(|()| doc)
+        }
         Err(CosError::Malformed { .. }) if !found.is_empty() => None,
         Err(error) => return Err(error.into()),
     };
@@ -154,7 +155,7 @@ fn collect(
     limits: &CheckLimits,
     budget: &mut Budget,
     found: &mut Vec<Found>,
-) -> Result<()> {
+) -> Step<()> {
     for field in fields(doc, budget)? {
         let own_value = field.dict.get(b"V");
         if !field.is(b"Sig") || own_value.is_none() {
@@ -171,7 +172,7 @@ fn collect(
         let is_known = |other: &Found| (other.offset, other.field_object) == (offset, field.r);
         if !found.iter().any(is_known) {
             if found.len() == limits.max_signatures {
-                return Err(crate::TrustError::Limit("max_signatures"));
+                return Err(budget.fail(TrustError::Limit("max_signatures")));
             }
             found.push(Found {
                 field: field.name.to_string(),
@@ -225,9 +226,11 @@ fn report(
             .path(signer, &certificates, time, options.verifier);
         report.trust = Some(path.map(|_| ()));
     }
-    match later_changes(file, updates, signature, options, &mut report) {
-        Err(error) if error.is_damage() => report.add(FindingKind::Unreadable),
-        result => result?,
+    let mut budget = Budget::new(options.limits.max_values);
+    let compared = later_changes(file, updates, signature, options, &mut report, &mut budget);
+    let compared = budget.unless_damaged(compared);
+    if budget.explain(compared)?.is_none() {
+        report.add(FindingKind::Unreadable);
     }
     Ok(report)
 }
@@ -338,13 +341,13 @@ fn later_changes(
     signature: &Found,
     options: &CheckOptions<'_>,
     report: &mut SignatureReport,
-) -> Result<()> {
+    budget: &mut Budget,
+) -> Step<()> {
     let limits = &options.limits;
     let signed_end = report.range.map_or(0, |range| range.signed_end() as usize);
     let source = revision::prefix(file, signed_end);
-    let signed = CosDoc::open(&source, revision::strict(&limits.cos))?;
-    let mut budget = Budget::new(limits.max_values);
-    let signed_fields = fields(&signed, &mut budget)?;
+    let signed = budget.keep(CosDoc::open(&source, revision::strict(&limits.cos)))?;
+    let signed_fields = fields(&signed, budget)?;
     let is_signed_field = |field: &Field| {
         field.r == signature.field_object
             && field.value.as_deref().and_then(Object::as_reference) == signature.object
@@ -354,7 +357,7 @@ fn later_changes(
         return Ok(());
     }
     if report.kind == SignatureKind::Approval
-        && let Some(permission) = certification(&signed, &signature.dict, &mut budget)?
+        && let Some(permission) = certification(&signed, &signature.dict, budget)?
     {
         report.kind = SignatureKind::Certification(permission);
     }
@@ -374,11 +377,11 @@ fn later_changes(
     } else if revision::has_hybrid_update(&signed, newest) {
         report.add(FindingKind::HybridUpdate);
     }
-    let mut rules = rules(&signed, &signed_fields, signature.field_object, &mut budget)?;
+    let mut rules = rules(&signed, &signed_fields, signature.field_object, budget)?;
     if let SignatureKind::Certification(own) = report.kind {
         rules.permission = Some(rules.permission.map_or(own, |other| other.min(own)));
     }
-    let (findings, changes) = diff(file, &signed, newest, rules, limits)?;
+    let (findings, changes) = budget.keep(diff(file, &signed, newest, rules, limits))?;
     report.findings.extend(findings);
     report.changes = changes;
     Ok(())

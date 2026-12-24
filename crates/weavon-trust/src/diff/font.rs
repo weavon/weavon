@@ -3,8 +3,7 @@ use std::cmp::Ordering;
 use weavon_cos::{Dict, Indirect, Name, Object};
 
 use super::Source;
-use crate::budget::Budget;
-use crate::error::Result;
+use crate::budget::{Budget, Step};
 
 const TEXT_FONTS: [&[u8]; 4] = [b"Helvetica", b"Times", b"Courier", b"Arial"];
 const SYMBOL_FONTS: [&[u8]; 4] = [b"Symbol", b"Dingbats", b"Wingdings", b"Webdings"];
@@ -57,7 +56,7 @@ impl Font {
 
     /// Reads a font. The shapes of a font program that came after the
     /// signature can show each character, so its codes tell nothing.
-    pub(super) fn read(source: Source<'_, '_>, font: &Dict, budget: &mut Budget) -> Result<Font> {
+    pub(super) fn read(source: Source<'_, '_>, font: &Dict, budget: &mut Budget) -> Step<Font> {
         let doc = source.doc;
         let has_type = |name: &&[u8]| font.has_name(b"Subtype", name);
         let types: [&[u8]; 3] = [b"Type1", b"TrueType", b"MMType1"];

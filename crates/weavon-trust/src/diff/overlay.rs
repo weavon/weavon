@@ -7,7 +7,7 @@ use super::ink::{Blend, Color, Ink, Light, NO_LIGHT, is_dark, through};
 use super::paint::{LOOKS, Paint, Veil, appearances, paint, paint_lines};
 use super::path::Path;
 use super::thin::{PlacedLine, hidden_areas};
-use crate::error::Result;
+use crate::budget::Step;
 
 /// The bit of `/F` that hides an annotation on the screen and on paper.
 const HIDDEN: i64 = 1 << 1;
@@ -31,7 +31,7 @@ impl Diff<'_> {
         page: usize,
         object: Option<ObjRef>,
         annotation: &Dict,
-    ) -> Result<()> {
+    ) -> Step<()> {
         if is_hidden(annotation) {
             return Ok(());
         }
@@ -88,7 +88,7 @@ impl Diff<'_> {
         object: Option<ObjRef>,
         old: &Dict,
         new: &Dict,
-    ) -> Result<()> {
+    ) -> Step<()> {
         let Some(rect) = self.rect(self.after, new)?.filter(|_| !is_hidden(new)) else {
             return Ok(());
         };
@@ -110,7 +110,7 @@ impl Diff<'_> {
         &mut self,
         annotation: &Dict,
         rect: Option<Rect>,
-    ) -> Result<Option<(Rect, Paint)>> {
+    ) -> Step<Option<(Rect, Paint)>> {
         let subtype = annotation.get_name(b"Subtype").map(Name::as_bytes);
         let subtype = subtype.unwrap_or_default();
         let marks = match subtype {
@@ -158,7 +158,7 @@ impl Diff<'_> {
         annotation: &Dict,
         area: Rect,
         lines: &[Vec<Point>],
-    ) -> Result<Paint> {
+    ) -> Step<Paint> {
         let looks = self.budget.dict(self.after, annotation.get(b"MK"))?;
         let background = looks.as_ref().and_then(|looks| looks.get(b"BG"));
         for color in [annotation.get(b"IC"), background] {
@@ -188,7 +188,7 @@ impl Diff<'_> {
         paint_lines(self.updated(), area, &path, width, ink, &mut self.budget)
     }
 
-    fn ink(&mut self, annotation: &Dict) -> Result<Ink> {
+    fn ink(&mut self, annotation: &Dict) -> Step<Ink> {
         let color = self.budget.numbers(self.after, annotation.get(b"C"))?;
         let color = match color.is_empty() {
             true => Some(Color::BLACK),
@@ -203,7 +203,7 @@ impl Diff<'_> {
         Ok(Ink::new(color, opacity.unwrap_or(1.0).clamp(0.0, 1.0)))
     }
 
-    fn border_width(&mut self, annotation: &Dict) -> Result<f64> {
+    fn border_width(&mut self, annotation: &Dict) -> Step<f64> {
         let style = self.budget.dict(self.after, annotation.get(b"BS"))?;
         let width = style.as_ref().and_then(|style| style.get(b"W"));
         if let Some(width) = width {
@@ -217,7 +217,7 @@ impl Diff<'_> {
         Ok(border.get(2).copied().unwrap_or(DEFAULT_BORDER))
     }
 
-    fn points(&mut self, annotation: &Dict) -> Result<Vec<Vec<Point>>> {
+    fn points(&mut self, annotation: &Dict) -> Step<Vec<Vec<Point>>> {
         let mut lines = Vec::new();
         for key in POINTS {
             let mut numbers: Vec<f64> = Vec::new();
@@ -236,7 +236,7 @@ impl Diff<'_> {
         Ok(lines)
     }
 
-    pub(super) fn opaque_overlays(&mut self) -> Result<Vec<Overlay>> {
+    pub(super) fn opaque_overlays(&mut self) -> Step<Vec<Overlay>> {
         self.thin_lines.sort_cold_by_key(|line| line.page);
         for lines in self.thin_lines.chunk_by(|a, b| a.page == b.page) {
             let page = lines[0].page;
