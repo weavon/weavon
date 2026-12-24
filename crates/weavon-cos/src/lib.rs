@@ -86,6 +86,8 @@ mod stream;
 #[cfg(feature = "document")]
 mod syntax;
 #[cfg(feature = "document")]
+mod tables;
+#[cfg(feature = "document")]
 mod text;
 #[cfg(feature = "document")]
 mod xref;

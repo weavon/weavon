@@ -6,123 +6,7 @@ use crate::map::CosMap;
 use super::value::{Item, Value};
 use crate::pdfx::xml::QName;
 use crate::syntax::is_one_of;
-
-/// One line for each schema that a packet can use, with the usual prefix, the
-/// namespace and the names. A type with `=` counts for its name and for each
-/// name after it. A name with no type is no predefined property.
-///
-/// `B`, `S` and `A` are an unordered, an ordered and an alternative array of
-/// the next type. `L` is an alternative array with a language. `t` is free
-/// text, `o` text that a redaction must not change in part, `i` an integer, `r` a real number, `b`
-/// a Boolean, `d` a date, `m` a MIME type, `x` a path, `g` a coordinate and
-/// `l` a conformance level. A digit, `C` or `D` is a structure of [`STRUCTURES`], and `!`
-/// has no value.
-const SCHEMAS: &str = "\
-    x adobe:ns:meta/ xmpmeta xapmeta xmptk\n\
-    xml http://www.w3.org/XML/1998/namespace lang space\n\
-    rdf http://www.w3.org/1999/02/22-rdf-syntax-ns# RDF Description Alt Seq Bag \
-        li about parseType resource\n\
-    pdfaExtension http://www.aiim.org/pdfa/ns/extension/ schemas\n\
-    pdfaSchema http://www.aiim.org/pdfa/ns/schema# schema namespaceURI prefix \
-        property valueType\n\
-    pdfaProperty http://www.aiim.org/pdfa/ns/property# name valueType category \
-        description\n\
-    pdfaType http://www.aiim.org/pdfa/ns/type# type namespaceURI prefix \
-        description field\n\
-    pdfaField http://www.aiim.org/pdfa/ns/field# name valueType description\n\
-    pdfuaid http://www.aiim.org/pdfua/ns/id/ part\n\
-    pdfaid http://www.aiim.org/pdfa/ns/id/ i=part l=conformance o=amd corr\n\
-    dc http://purl.org/dc/elements/1.1/ Bt=contributor publisher relation \
-        subject type Bo=language St=creator Sd=date L=description rights title \
-        m=format t=coverage identifier source\n\
-    pdf http://ns.adobe.com/pdf/1.3/ t=Keywords Producer o=PDFVersion\n\
-    xmp http://ns.adobe.com/xap/1.0/ Bo=Advisory Bt=Identifier o=BaseURL \
-        t=CreatorTool Label Nickname d=CreateDate MetadataDate ModifyDate \
-        r=Rating A7=Thumbnails\n\
-    xmpRights http://ns.adobe.com/xap/1.0/rights/ o=Certificate WebStatement \
-        b=Marked Bt=Owner L=UsageTerms\n\
-    xmpMM http://ns.adobe.com/xap/1.0/mm/ 4=DerivedFrom ManagedFrom RenditionOf \
-        o=DocumentID InstanceID LastURL ManageTo ManageUI Manager ManagerVariant \
-        RenditionClass RenditionParams VersionID i=SaveID S6=History S5=Versions\n\
-    xmpBJ http://ns.adobe.com/xap/1.0/bj/ B1=JobRef\n\
-    xmpTPg http://ns.adobe.com/xap/1.0/t/pg/ 2=MaxPageSize i=NPages B3=Fonts \
-        S0=Colorants St=PlateNames\n\
-    xmpDM http://ns.adobe.com/xmp/1.0/DynamicMedia/ t=absPeakAudioFilePath album \
-        altTapeName artist composer copyright engineer genre instrument \
-        logComment relativePeakAudioFilePath scene shotLocation shotName \
-        tapeName o=audioChannelType audioCompressor audioSampleType fileDataRate \
-        key pullDown scaleType speakerPlacement stretchMode timeSignature \
-        videoAlphaMode videoColorSpace videoCompressor videoFieldOrder \
-        videoFrameRate videoPixelAspectRatio videoPixelDepth d=audioModDate \
-        metadataModDate releaseDate shotDate videoModDate i=audioSampleRate \
-        trackNumber r=numberOfBeats tempo b=loop videoAlphaUnityIsTransparent \
-        B!=contributedMedia S!=markers\n\
-    photoshop http://ns.adobe.com/photoshop/1.0/ t=AuthorsPosition CaptionWriter \
-        Category City Country Credit Headline Instructions Source State \
-        TransmissionReference Bt=SupplementalCategories d=DateCreated i=Urgency\n\
-    crs http://ns.adobe.com/camera-raw-settings/1.0/ t=CameraProfile RawFileName \
-        ToneCurveName o=Version WhiteBalance So=ToneCurve r=CropTop CropLeft \
-        CropBottom CropRight CropAngle CropWidth CropHeight Exposure i=BlueHue \
-        BlueSaturation Brightness ChromaticAberrationB ChromaticAberrationR \
-        ColorNoiseReduction Contrast CropUnits GreenHue GreenSaturation \
-        LuminanceSmoothing RedHue RedSaturation Saturation Shadows ShadowTint \
-        Sharpness Temperature Tint VignetteAmount VignetteMidpoint \
-        b=AutoBrightness AutoContrast AutoExposure AutoShadows HasCrop \
-        HasSettings\n\
-    tiff http://ns.adobe.com/tiff/1.0/ t=Make Model Software Artist L=Copyright \
-        ImageDescription d=DateTime o=XResolution YResolution i=ImageWidth \
-        ImageLength Compression PhotometricInterpretation Orientation \
-        SamplesPerPixel PlanarConfiguration YCbCrPositioning ResolutionUnit \
-        Si=BitsPerSample YCbCrSubSampling TransferFunction So=WhitePoint \
-        PrimaryChromaticities YCbCrCoefficients ReferenceBlackWhite\n\
-    exif http://ns.adobe.com/exif/1.0/ L=UserComment t=RelatedSoundFile \
-        SpectralSensitivity GPSSatellites GPSProcessingMethod GPSAreaInformation \
-        o=ExifVersion FlashpixVersion CompressedBitsPerPixel ExposureTime FNumber \
-        ShutterSpeedValue ApertureValue BrightnessValue ExposureBiasValue \
-        MaxApertureValue SubjectDistance FocalLength FlashEnergy \
-        FocalPlaneXResolution FocalPlaneYResolution ExposureIndex \
-        DigitalZoomRatio ImageUniqueID GPSVersionID GPSAltitude GPSStatus \
-        GPSMeasureMode GPSDOP GPSSpeedRef GPSSpeed GPSTrackRef GPSTrack \
-        GPSImgDirectionRef GPSImgDirection GPSMapDatum GPSDestBearingRef \
-        GPSDestBearing GPSDestDistanceRef GPSDestDistance d=DateTimeOriginal \
-        DateTimeDigitized GPSTimeStamp g=GPSLatitude GPSLongitude \
-        GPSDestLatitude GPSDestLongitude i=ColorSpace PixelXDimension \
-        PixelYDimension ExposureProgram MeteringMode LightSource \
-        FocalPlaneResolutionUnit SensingMethod FileSource SceneType \
-        CustomRendered ExposureMode WhiteBalance FocalLengthIn35mmFilm \
-        SceneCaptureType GainControl Contrast Saturation Sharpness \
-        SubjectDistanceRange GPSAltitudeRef GPSDifferential \
-        Si=ComponentsConfiguration ISOSpeedRatings SubjectArea SubjectLocation \
-        8=OECF SpatialFrequencyResponse 9=Flash C=CFAPattern \
-        D=DeviceSettingDescription\n\
-    aux http://ns.adobe.com/exif/1.0/aux/ t=Lens o=SerialNumber";
-
-/// One line for each structure, with its type, the namespace and the types
-/// of its fields as in [`SCHEMAS`].
-const STRUCTURES: &str = "\
-    0 http://ns.adobe.com/xap/1.0/g/ t=swatchName mode type r=cyan magenta yellow \
-        black L i=red green blue A B\n\
-    1 http://ns.adobe.com/xap/1.0/sType/Job# t=name id url\n\
-    2 http://ns.adobe.com/xap/1.0/sType/Dimensions# r=w h t=unit\n\
-    3 http://ns.adobe.com/xap/1.0/sType/Font# t=fontName fontFamily fontFace \
-        fontType versionString fontFileName b=composite St=childFontFiles\n\
-    4 http://ns.adobe.com/xap/1.0/sType/ResourceRef# t=instanceID documentID \
-        versionID renditionClass renditionParams manager managerVariant manageTo \
-        manageUI\n\
-    5 http://ns.adobe.com/xap/1.0/sType/Version# t=comments modifier version \
-        d=modifyDate\n\
-    6 http://ns.adobe.com/xap/1.0/sType/ResourceEvent# t=action instanceID \
-        parameters softwareAgent d=when\n\
-    7 http://ns.adobe.com/xap/1.0/g/img/ i=height width t=format image\n\
-    8 http://ns.adobe.com/exif/1.0/ i=Columns Rows St=Names Values\n\
-    9 http://ns.adobe.com/exif/1.0/ b=Fired Function RedEyeMode t=Return Mode\n\
-    C http://ns.adobe.com/exif/1.0/ i=Columns Rows Si=Values\n\
-    D http://ns.adobe.com/exif/1.0/ i=Columns Rows St=Settings";
-
-/// The types of an extension schema (the XMP specification of September
-/// 2005, 4.1.1), as in [`SCHEMAS`].
-const VALUE_TYPES: &str = "t=text uri url rational propername agentname renditionclass locale \
-    i=integer r=real b=boolean d=date m=mimetype x=xpath 4=resourceref";
+use crate::tables;
 
 fn lines(table: &'static str) -> impl Iterator<Item = [&'static str; 3]> {
     table.lines().filter_map(|line| {
@@ -146,13 +30,14 @@ fn type_in(names: &'static str, name: &str) -> Option<&'static str> {
 }
 
 pub(super) fn is_usual_binding(prefix: &str, namespace: &str) -> bool {
-    lines(SCHEMAS).any(|schema| schema[..2] == [prefix, namespace])
+    lines(tables::get(tables::XMP_SCHEMAS)).any(|schema| schema[..2] == [prefix, namespace])
 }
 
 /// The prefix that ISO 19005-2, 6.6.2.3.3 and 6.6.4 require.
 pub(super) fn required_prefix(namespace: &str) -> Option<&'static str> {
     let own = "http://www.aiim.org/pdfa/ns/";
-    let mut schemas = lines(SCHEMAS).filter(|_| namespace.starts_with(own));
+    let mut schemas =
+        lines(tables::get(tables::XMP_SCHEMAS)).filter(|_| namespace.starts_with(own));
     schemas
         .find(|schema| schema[1] == namespace)
         .map(|schema| schema[0])
@@ -161,7 +46,8 @@ pub(super) fn required_prefix(namespace: &str) -> Option<&'static str> {
 /// The predefined type of a name, or `None` for a name in no schema. The type is
 /// empty for a name that is no property, such as `rdf:Seq`.
 pub(super) fn type_of(name: &QName) -> Option<&'static str> {
-    let schema = lines(SCHEMAS).find(|schema| schema[1] == &*name.namespace)?;
+    let schema =
+        lines(tables::get(tables::XMP_SCHEMAS)).find(|schema| schema[1] == &*name.namespace)?;
     type_in(schema[2], &name.local)
 }
 
@@ -197,7 +83,7 @@ pub(super) fn parse(text: &str, own: &Structures) -> Option<String> {
         Some(rest) => rest.strip_prefix(" of ").unwrap_or(&lower),
         None => &lower,
     };
-    let known = type_in(VALUE_TYPES, name).map(str::to_owned);
+    let known = type_in(tables::get(tables::XMP_VALUE_TYPES), name).map(str::to_owned);
     known.or_else(|| own.contains_key(text).then(|| ["*", text].concat()))
 }
 
@@ -222,7 +108,7 @@ pub(super) fn fits(value: &Value, code: &str, own: &Structures) -> bool {
                 })
         }),
         Value::Structure(fields) => {
-            let structure = lines(STRUCTURES).find(|line| line[0] == kind);
+            let structure = lines(tables::get(tables::XMP_STRUCTURES)).find(|line| line[0] == kind);
             structure.is_some_and(|[_, namespace, names]| {
                 fields.iter().all(|(name, value)| {
                     *name.namespace == *namespace

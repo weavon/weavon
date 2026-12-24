@@ -1,17 +1,6 @@
 use crate::redact::pattern::{self, Pattern};
 use crate::syntax::{hex_digit, is_number_start, is_one_of, is_regular, is_whitespace};
-
-/// The words of a CMap file (Adobe Technical Note #5014 and ISO 32000-1,
-/// 9.7.5.4 and 9.10.3). A redaction that takes a word of this list for text
-/// breaks the font that uses the CMap.
-const SYNTAX: &str = "\
-    Adobe Adobe-Identity-UCS CIDInit CIDSystemInfo CMap CMapName CMapType \
-    CMapVersion Identity Identity-H Identity-V Ordering ProcSet Registry \
-    Supplement UCS UIDOffset WMode XUID begin beginbfchar beginbfrange \
-    begincidchar begincidrange begincmap begincodespacerange beginnotdefchar \
-    beginnotdefrange currentdict def defineresource dict dup end endbfchar \
-    endbfrange endcidchar endcidrange endcmap endcodespacerange endnotdefchar \
-    endnotdefrange exch findresource pop put usecmap";
+use crate::tables;
 
 /// A longer number can be an account number and not a count or a version.
 const MAX_NUMBER_LEN: usize = 4;
@@ -124,7 +113,7 @@ fn parts(data: &[u8]) -> impl Iterator<Item = (Part<'_>, &[u8])> {
 fn word<'d>(raw: &'d [u8], other: fn(&'d [u8]) -> Part<'d>) -> Part<'d> {
     let name = raw.strip_prefix(b"/").unwrap_or(raw);
     let number = raw.len() <= MAX_NUMBER_LEN && raw.iter().all(|&byte| is_number_start(byte));
-    match number || is_one_of(name, SYNTAX) {
+    match number || is_one_of(name, tables::get(tables::CMAP_SYNTAX)) {
         true => Part::Syntax,
         false => other(raw),
     }
