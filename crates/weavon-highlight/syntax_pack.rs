@@ -312,15 +312,17 @@ impl<'a> Packer<'a> {
     fn number(&mut self) -> io::Result<u64> {
         let mut value = 0;
         let mut shift = 0;
-        while shift < u64::BITS {
+        loop {
             let byte = self.byte()?;
+            if shift == 63 && byte > 1 {
+                return Err(io::Error::other("an encoded number is too long"));
+            }
             value |= u64::from(byte & 0x7f) << shift;
             if byte & 0x80 == 0 {
                 return Ok(value);
             }
             shift += 7;
         }
-        Err(io::Error::other("an encoded number is too long"))
     }
 
     fn str(&mut self) -> io::Result<&'a str> {
