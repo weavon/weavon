@@ -31,5 +31,5 @@ Preconditions:
 ## Gotchas
 
 - In `--format pdf` mode, `weavon preview` serves the PDF at `GET /document.pdf`. `GET /content` returns HTTP 200 with an empty `text/html` body in PDF mode, so checking `/content` gives a false blank result.
-- `weavon preview` polls file modification times every 100 ms. Wait briefly after writing the seed file before modifying it so mtime and size changes register reliably on filesystems with coarse timestamps.
+- `weavon preview` checks file modification times at a short interval. Wait briefly after writing the seed file before modifying it so mtime and size changes register reliably on filesystems with coarse timestamps.
 - Always stop server and preview instances using the recorded PID via `cleanup`. Never run `pkill weavon`, which can kill another session's server.

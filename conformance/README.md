@@ -31,6 +31,7 @@ Fields of a case:
 | `cmd` | A full argument list. The case then has one unit and uses no `from` or `to`. |
 | `files` | More files for the working directory: a table from file name to text. |
 | `env` | More environment variables: a table from name to value, for example `{ XDG_DATA_HOME = "xdg" }`. |
+| `unset_env` | Variables of the fixed environment that the programs of the case do not get: `SOURCE_DATE_EPOCH`, `TZ`, `LANG` or `LC_ALL`, for example `["SOURCE_DATE_EPOCH"]`. |
 | `capture_files` | Capture work-folder changes. Use `{}` for byte comparison or `{ zip = ["result.docx"] }` to compare the entries of named ZIP outputs. A file can set this field as a default for its cases. |
 | `covers` | More capability tags, for example `["ext:smart", "opt:toc"]`. |
 | `reader_error` | `true` when the reader rejects the input. The case then has no write units, because the oracle gives no document tree. A file can set this field as a default for its cases. |
@@ -137,7 +138,8 @@ files/media/` to run those cases and inspect their reports.
   make one of them fail. After a merge, a maintainer updates the baseline with
   `scripts/gate.sh --update-spec`.
 - The harness runs each program with a fixed environment and a fixed clock
-  (`SOURCE_DATE_EPOCH=1700000000`), under the program name `pandoc`.
+  (`SOURCE_DATE_EPOCH=1700000000`), under the program name `pandoc`. A case
+  can remove a variable with `unset_env`.
 - A stored result belongs to one command line, one standard input, one set
   of files, one set of environment variables and the contents of each `conformance/fixtures/` file that the
   arguments name. When you change a case or one of its fixtures, its stored
@@ -145,8 +147,18 @@ files/media/` to run those cases and inspect their reports.
   is a failure. Run `record` again.
 - A run that the harness stops (time limit) or cannot start is never a result.
   `record` refuses it, and `run` reports the unit as "no result".
+- `record` runs the oracle two times for each unit, in two folders, and
+  stores the result only when both runs agree. Pandoc makes the identifier of
+  an EPUB book and the `id` of a notebook cell at random. If the runs differ
+  only in these values, the stored result has the field `random_fixed`, and
+  `run` compares such a unit with a fixed text in place of these values. If
+  the runs differ in another way, `record` reports an oracle error and exits
+  with 1.
 - `run` prints the number of units, and how many pass, fail and are
   skipped. The three numbers add up to the number of units.
+- `record`, `run` and `verify-oracle` print the number of skipped write units
+  as `writer_skipped`. `run` and `verify-oracle` exit with 1 when it is
+  above `--allow-writer-skips N`. The default of `N` is 0.
 - `run` without `--baseline` exits with 0 also when units fail. Use
   `--baseline spec/baseline.json` to get a failure exit code for a regression
   or for a skipped unit.
@@ -180,4 +192,4 @@ files/media/` to run those cases and inspect their reports.
   stored result. `verify-oracle --all` runs the oracle for each unit.
 - Each command of the harness uses one scratch folder for each worker thread
   under `$TMPDIR` and removes the scratch folder at its end, also after an
-  error.
+  error or a signal.

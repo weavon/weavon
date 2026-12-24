@@ -381,8 +381,10 @@ as a single conversion.
 `crates/weavon-c/include/weavon.h` declares these functions.
 
 - Conversion: `weavon_convert`, `weavon_convert_with_options`,
-  `weavon_convert_ex`, `weavon_convert_with_reference_doc`, and
-  `weavon_convert_options_default`.
+  `weavon_convert_ex`, `weavon_convert_with_reference_doc`,
+  `weavon_convert_with_diagnostics`, and `weavon_convert_options_default`.
+- Diagnostics: `weavon_diagnostics_count`, `weavon_diagnostics_get`, and
+  `weavon_diagnostics_free`.
 - Other operations: `weavon_diff`, `weavon_diff_ex`, `weavon_chunk`,
   `weavon_chunk_ex`, `weavon_lint`, `weavon_inspect`, `weavon_extract`,
   `weavon_check`, and `weavon_document_options_default`.
