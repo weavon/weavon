@@ -524,7 +524,7 @@ impl Parser {
             self.expansion_left = left;
             return true;
         }
-        self.read_error = Some(Error::App(
+        self.fail(Error::App(
             "Markdown references exceed the expansion limit.".into_text(),
         ));
         false
@@ -672,6 +672,7 @@ impl Parser {
         for value in meta.0.values_mut() {
             self.resolve_meta_in_place(value);
         }
+        self.check_now()?;
         let top_resolve = std::mem::take(&mut self.top_resolve_blocks);
         self.resolve_document(&mut blocks, &top_resolve, threads);
         self.check_now()?;

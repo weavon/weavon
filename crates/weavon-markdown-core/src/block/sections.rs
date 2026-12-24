@@ -307,7 +307,7 @@ pub(super) struct Section {
     span: Span,
     blocks: Vec<Block>,
     part: Part,
-    /// The limit that the text of the section exceeds.
+    /// The error that stops the read of the section.
     error: Option<Error>,
 }
 
@@ -598,7 +598,7 @@ impl Parser {
     /// because the threads exceeded the limit in them.
     fn reach_limit(&mut self, parts: impl Iterator<Item = Part>) {
         for part in parts {
-            // A part that is not complete has no budget left.
+            // A part that used all of the limit can be incomplete.
             if part.used[3] < self.expansion_left {
                 self.absorb(part, 0);
                 continue;
