@@ -294,10 +294,10 @@ fn table_fields(w: &mut JsonWriter, table: &TableReport, continues: Option<&str>
 
 fn write_box(w: &mut JsonWriter, bbox: Rect) {
     w.object(|w| {
-        w.field_raw("l", &coordinate(bbox.x0()))
-            .field_raw("t", &coordinate(bbox.y0()))
-            .field_raw("r", &coordinate(bbox.x1()))
-            .field_raw("b", &coordinate(bbox.y1()));
+        let sides = [bbox.x0(), bbox.y0(), bbox.x1(), bbox.y1()];
+        for (name, side) in ["l", "t", "r", "b"].into_iter().zip(sides) {
+            w.field_raw(name, &coordinate(side));
+        }
     });
 }
 

@@ -660,13 +660,13 @@ impl Reader<'_> {
                 }
             }
             for cite in parse::author_years(&block.text) {
-                let named: Vec<usize> = (0..entries.len())
-                    .filter(|&entry| {
-                        let entry = &entries[entry];
-                        let text = &blocks[entry.block].text[entry.span.clone()];
-                        parse::entry_matches(text, &cite.surname, &cite.year)
-                    })
-                    .collect();
+                let mut named = Vec::new();
+                for (index, entry) in entries.iter().enumerate() {
+                    let text = &blocks[entry.block].text[entry.span.clone()];
+                    if parse::entry_matches(text, &cite.surname, &cite.year) {
+                        named.push(index);
+                    }
+                }
                 match named.as_slice() {
                     [entry] => mentions[*entry].push(self.place(index, cite.span)),
                     _ => out.unresolved.push(self.unresolved(
@@ -804,11 +804,12 @@ impl Reader<'_> {
 }
 
 fn heading_keys(heading: &str) -> Vec<String> {
-    let mut keys: Vec<String> = extract_entities(heading)
-        .into_iter()
-        .filter(|entity| entity.kind == EntityKind::CrossReference && entity.span.start == 0)
-        .map(|entity| entity.key)
-        .collect();
+    let mut keys = Vec::new();
+    for entity in extract_entities(heading) {
+        if entity.kind == EntityKind::CrossReference && entity.span.start == 0 {
+            keys.push(entity.key);
+        }
+    }
     let number_end = heading
         .find(|c: char| !(c.is_ascii_digit() || c == '.'))
         .unwrap_or(heading.len());

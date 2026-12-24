@@ -112,10 +112,8 @@ impl Tokens {
             SOFT_HYPHEN => true,
             _ if HYPHENS.contains(&end) && letters => {
                 let left = &last[..last.len() - end.len_utf8()];
-                let left_word = left
-                    .rsplit(|c: char| !(c.is_alphanumeric() || c == '-'))
-                    .next()
-                    .unwrap_or(left);
+                let before = left.trim_end_matches(|c: char| c.is_alphanumeric() || c == '-');
+                let left_word = &left[before.len()..];
                 let right_word: String = next.chars().take_while(|c| c.is_alphanumeric()).collect();
                 let compound = weavon_ast::join_text!(left_word, "-", right_word).to_lowercase();
                 let keep = next_char.is_some_and(char::is_uppercase)

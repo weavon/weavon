@@ -218,23 +218,30 @@ pub(crate) fn sum_checks(rows: &[Vec<String>], header_rows: usize) -> Vec<SumChe
                 continue;
             };
             let column_sum = |from: usize| {
-                sum((from..row)
-                    .filter(|other| !total_rows.contains(other))
-                    .map(|other| rows[other][column].as_str()))
+                let mut texts = Vec::with_capacity(row - from);
+                for (other, cells) in rows.iter().enumerate().take(row).skip(from) {
+                    if !total_rows.contains(&other) {
+                        texts.push(&cells[column]);
+                    }
+                }
+                sum(&mut texts.into_iter())
             };
-            let candidates = [column_sum(section_start), column_sum(header_rows)];
-            let computed = candidates
-                .iter()
-                .flatten()
-                .find(|&&candidate| candidate == stated)
-                .or(candidates.iter().flatten().next());
-            checks.extend(computed.map(|&computed| SumCheck {
-                axis: SumAxis::Column,
-                row,
-                column,
-                stated,
-                computed,
-            }));
+            let section = column_sum(section_start);
+            let whole = column_sum(header_rows);
+            let computed = if section != Some(stated) && whole == Some(stated) {
+                whole
+            } else {
+                section.or(whole)
+            };
+            if let Some(computed) = computed {
+                checks.push(SumCheck {
+                    axis: SumAxis::Column,
+                    row,
+                    column,
+                    stated,
+                    computed,
+                });
+            }
         }
     }
     let total_column = header_rows
@@ -244,7 +251,7 @@ pub(crate) fn sum_checks(rows: &[Vec<String>], header_rows: usize) -> Vec<SumChe
     if let Some(column) = total_column {
         for (row, cells) in rows.iter().enumerate().skip(header_rows) {
             let stated = Amount::parse(&cells[column]);
-            let computed = sum(cells[1..column].iter().map(String::as_str));
+            let computed = sum(&mut cells[1..column].iter());
             if let (Some(stated), Some(computed)) = (stated, computed) {
                 checks.push(SumCheck {
                     axis: SumAxis::Row,
@@ -259,7 +266,7 @@ pub(crate) fn sum_checks(rows: &[Vec<String>], header_rows: usize) -> Vec<SumChe
     checks
 }
 
-fn sum<'a>(cells: impl Iterator<Item = &'a str>) -> Option<Amount> {
+fn sum(cells: &mut dyn Iterator<Item = &String>) -> Option<Amount> {
     let mut total: Option<Amount> = None;
     for text in cells.filter(|text| text.chars().any(|c| c.is_ascii_digit())) {
         let amount = Amount::parse(text)?;

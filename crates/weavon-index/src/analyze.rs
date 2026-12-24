@@ -137,11 +137,11 @@ fn pairs_or_chars(
     max: usize,
     token: &mut dyn FnMut(&str, Range<usize>),
 ) {
-    let bounds: Vec<usize> = folded[span.clone()]
-        .char_indices()
-        .map(|(offset, _)| span.start + offset)
-        .chain([span.end])
-        .collect();
+    let mut bounds = Vec::new();
+    for (offset, _) in folded[span.clone()].char_indices() {
+        bounds.push(span.start + offset);
+    }
+    bounds.push(span.end);
     let width = if bounds.windows(3).all(|pair| pair[2] - pair[0] <= max) {
         2
     } else {

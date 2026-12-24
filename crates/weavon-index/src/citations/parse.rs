@@ -44,11 +44,13 @@ pub(super) fn words(text: &str) -> Vec<Word> {
 }
 
 pub(super) fn is_reference_heading(text: &str) -> bool {
-    let key: String = words(text)
-        .into_iter()
-        .map(|word| word.folded)
-        .skip_while(|word| word.bytes().all(|b| b.is_ascii_digit()))
-        .collect();
+    let mut key = String::new();
+    for word in words(text) {
+        let is_leading_number = key.is_empty() && word.folded.bytes().all(|b| b.is_ascii_digit());
+        if !is_leading_number {
+            key.push_str(&word.folded);
+        }
+    }
     REFERENCE_HEADINGS.contains(&key.as_str())
 }
 
@@ -200,14 +202,10 @@ pub(super) fn markers(text: &str) -> Vec<(Range<usize>, Vec<u32>)> {
         }
         let mut numbers = Vec::new();
         for part in inside.split(',') {
-            let bounds: Vec<Option<u32>> = part
-                .split(['-', '\u{2013}'])
-                .map(|n| n.trim().parse().ok())
-                .collect();
-            match bounds.as_slice() {
-                [Some(one)] => numbers.push(*one),
-                [Some(low), Some(high)] if low <= high && high - low < MAX_MARKER_NUMBERS => {
-                    numbers.extend(*low..=*high)
+            let (low, high) = part.split_once(['-', '\u{2013}']).unwrap_or((part, part));
+            match (low.trim().parse::<u32>(), high.trim().parse::<u32>()) {
+                (Ok(low), Ok(high)) if low <= high && high - low < MAX_MARKER_NUMBERS => {
+                    numbers.extend(low..=high)
                 }
                 _ => {
                     numbers.clear();
