@@ -34,12 +34,34 @@ fn aliases() -> Vec<Case> {
     let long = |quiz: String| format!("{quiz}y: {}\nquestions: []\n", "a".repeat(45_000));
     let tag = |handle: &str| format!("%TAG {handle} tag:{}\n---\n", "a".repeat(2_000));
     let long_tags = |handle: &str| {
-        let tags = format!("t: [{}]\n", format!("{handle}x a, ").repeat(100));
-        format!("{}{tags}{}", tag(handle), lists(1_900))
+        let tags = format!("t: [{}]\n", format!("{handle}x a, ").repeat(40));
+        format!("{}{tags}{}", tag(handle), lists(400))
     };
     let after = |start: &str| format!("{start}{}", long_tags("!e!")).into_bytes();
     let survey_after = |start: &str| [start.as_bytes(), &survey(150)].concat();
+    let quiz = "choices: 4\nquestions: [{question: a}]\n";
+    let many_lines: String = (0..1_000).map(|at| format!("%TAG !{at}! a:\n")).collect();
     vec![
+        (
+            "a quiz with a short name for the start of a tag",
+            format!("%TAG !e! tag:yaml.org,2002:\n---\n{quiz}title: !e!str A test\n").into_bytes(),
+            SUCCESS,
+        ),
+        (
+            "long names of tags with no alias",
+            format!(
+                "%TAG !e! tag:{}\n---\n{quiz}student: [{}]\n",
+                "a".repeat(8_000),
+                "!e!x a, ".repeat(60)
+            )
+            .into_bytes(),
+            LIMIT,
+        ),
+        (
+            "too many lines that name the start of a tag",
+            format!("{many_lines}---\n{quiz}").into_bytes(),
+            LIMIT,
+        ),
         (
             "150 questions with the choices of an alias",
             survey(150),
