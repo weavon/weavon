@@ -1,5 +1,5 @@
 use super::tables::{is_label_span, remove_label_spans};
-use super::{Cold, End, R, TheoremDefinition as Definition, TheoremStyle as Style};
+use super::{Cold, End, R, Series, TheoremDefinition as Definition, TheoremStyle as Style};
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::walk::walk_blocks_mut;
 use weavon_ast::{Attr, Block, Inline, Text};
@@ -19,10 +19,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return Ok(());
         }
         let shared = self
-            .bracket_tokens()
+            .bracket_tokens()?
             .map(|tokens| self.tokens_text(&tokens));
         let title = self.argument_tokens().unwrap_or_default().into();
-        self.bracket_tokens();
+        self.bracket_tokens()?;
         let counter = shared.unwrap_or_else(|| name.clone());
         let style = self.theorems.style;
         self.theorems.definitions.insert(
@@ -49,13 +49,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         let chapter = self.sections.chapter();
         let count = if self.theorems.definitions.contains_key(&definition.counter) {
-            let count = self
-                .theorems
-                .counters
-                .entry((chapter, definition.counter))
-                .or_default();
-            *count += 1;
-            *count
+            self.series
+                .add(chapter, Series::Theorem(definition.counter), 1)
         } else {
             1
         };

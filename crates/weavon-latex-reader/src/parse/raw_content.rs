@@ -26,14 +26,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// star, and each option and argument group. Returns the source text.
     pub(super) fn unknown_command_raw(&mut self) -> R<Text> {
         self.start_record();
-        self.unknown_command_tokens(&mut Vec::new());
+        self.unknown_command_tokens(&mut Vec::new())?;
         Ok(self.stop_record())
     }
 
     /// Consumes an unknown command and keeps its tokens in `consumed`. As in
     /// Pandoc, a star comes first. Then overlays such as `<2>` and options
     /// in brackets come in any order, then a dimension, then groups.
-    pub(super) fn unknown_command_tokens(&mut self, consumed: &mut Vec<Tok>) {
+    pub(super) fn unknown_command_tokens(&mut self, consumed: &mut Vec<Tok>) -> R<()> {
         self.take_raw(consumed);
         let (space, holds_spaces) = consumed.last().map_or((false, false), |tok| {
             let text = self.tok_text_cow(tok);
@@ -49,10 +49,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if !holds_spaces {
             self.take_raw_while(consumed, |tok| tok.tag() == KindTag::Space);
         }
-        if self
-            .peek_raw()
-            .is_some_and(|tok| tok.kind() == Kind::Other('*'))
-        {
+        if self.peek_raw().is_some_and(|tok| tok.is_other('*')) {
             self.take_raw_star(consumed);
         }
         loop {
@@ -71,30 +68,31 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             for _ in 0..gap {
                 self.take_raw(consumed);
             }
-            self.take_option(&mut |tok| consumed.push(tok));
+            self.take_option(&mut |tok| consumed.push(tok))?;
             self.take_raw_while(consumed, |tok| is_option_space(tok.tag()));
         }
         self.consume_raw_dimension(Some(consumed));
-        while matches!(
-            self.peek_raw().map(|tok| tok.literal_kind()),
-            Some(Kind::Open)
-        ) {
+        while self
+            .peek_raw()
+            .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
+        {
             let mut nesting = 0usize;
             while let Some(tok) = self.peek_raw() {
-                let kind = tok.literal_kind();
+                let tag = tok.literal_tag();
                 if let Some(tok) = self.bump() {
                     consumed.push(tok);
                 }
-                match kind {
-                    Kind::Open => nesting += 1,
-                    Kind::Close => nesting = nesting.saturating_sub(1),
+                match tag {
+                    KindTag::Open => nesting += 1,
+                    KindTag::Close => nesting = nesting.saturating_sub(1),
                     _ => {}
                 }
-                if kind == Kind::Close && nesting == 0 {
+                if tag == KindTag::Close && nesting == 0 {
                     break;
                 }
             }
         }
+        Ok(())
     }
 
     pub(super) fn take_raw_flag(&mut self, consumed: &mut Vec<Tok>) -> Option<Text> {
@@ -107,7 +105,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     /// A macro definition as raw TeX, when `latex_macros` is off.
-    pub(super) fn definition_raw(&mut self) -> Text {
+    pub(super) fn definition_raw(&mut self) -> R<Text> {
         self.start_record();
         let is_def = self
             .peek_raw()
@@ -124,9 +122,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.bump();
             self.tokens_until_close();
         } else {
-            self.unknown_command_tokens(&mut Vec::new());
+            self.unknown_command_tokens(&mut Vec::new())?;
         }
-        self.stop_record()
+        Ok(self.stop_record())
     }
 
     pub(super) fn expanded_verb(&mut self, out: &mut Inlines) -> R<bool> {
@@ -161,7 +159,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.bump();
         }
         let lhs = self.extensions.contains(Extension::LiterateHaskell);
-        let rest = tokenize_into_arena(&after, &mut self.pool, lhs)?;
+        let rest = self.tokenize(&after, lhs)?;
         if !rest.is_empty() {
             let pending_len = self.pending.len();
             self.pending_origins
@@ -194,7 +192,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             if !closed {
                 break;
             }
-            self.skip_bracket_tokens();
+            self.skip_bracket_tokens()?;
             self.skip_spaces();
         }
         self.consume_raw_dimension(None);
@@ -255,7 +253,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             if raw_tex || report {
                 self.start_record();
             }
-            self.unknown_command_tokens(&mut consumed);
+            self.unknown_command_tokens(&mut consumed)?;
             if raw_tex {
                 let raw = self.stop_record();
                 let command = consumed.at(first..);

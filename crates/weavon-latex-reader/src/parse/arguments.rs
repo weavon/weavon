@@ -139,10 +139,7 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
                     .is_some()
                 {}
             }
-            if after_star
-                .next_if(|tok| tok.kind() == Kind::Other('*'))
-                .is_some()
-            {
+            if after_star.next_if(|tok| tok.is_other('*')).is_some() {
                 tokens = after_star;
             }
         }
@@ -154,9 +151,7 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
             while tokens.next_if(blank).is_some() {}
         }
         if grammar.options == ArgumentOptions::MultiCitation
-            && tokens
-                .peek()
-                .is_some_and(|tok| tok.kind() == Kind::Other('('))
+            && tokens.peek().is_some_and(|tok| tok.is_other('('))
         {
             // The rule of the command checks the arguments after its notes.
             return Ok(());
@@ -165,9 +160,7 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
         let mut after_line_end = false;
         if grammar.options != ArgumentOptions::None {
             if grammar.options == ArgumentOptions::Hyperref
-                && tokens
-                    .peek()
-                    .is_some_and(|tok| tok.kind() == Kind::Other('['))
+                && tokens.peek().is_some_and(|tok| tok.is_other('['))
             {
                 tokens.next();
                 return if self.option_end_of(&tokens).is_some() {
@@ -177,7 +170,7 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
                 };
             }
             let start = tokens.clone();
-            while let Some(open) = tokens.next_if(|tok| tok.kind() == Kind::Other('[')) {
+            while let Some(open) = tokens.next_if(|tok| tok.is_other('[')) {
                 options += 1;
                 if grammar.options == ArgumentOptions::Graphics && options > 1 {
                     if let Some((call, origin, with_note)) = &self.expansion_call {
@@ -599,10 +592,7 @@ fn graphics_option_misfit<'t>(
         }
         while tokens.next_if(is_key).is_some() {}
         while tokens.next_if(blank).is_some() {}
-        if tokens
-            .next_if(|tok| tok.kind() == Kind::Other('='))
-            .is_some()
-        {
+        if tokens.next_if(|tok| tok.is_other('=')).is_some() {
             while tokens.next_if(blank).is_some() {}
             let braced = tokens.peek().is_some_and(|tok| tok.tag() == KindTag::Open);
             let mut empty = true;
@@ -646,10 +636,7 @@ fn graphics_option_misfit<'t>(
             }
         }
         key_needed = false;
-        if tokens
-            .next_if(|tok| tok.kind() == Kind::Other(','))
-            .is_some()
-        {
+        if tokens.next_if(|tok| tok.is_other(',')).is_some() {
             while tokens.next_if(blank).is_some() {}
         }
     }

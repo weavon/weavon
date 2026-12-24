@@ -1,6 +1,15 @@
 use super::*;
 use weavon_core::shared::text_from;
 
+/// The `\end{NAME}` that ends an environment that failed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RawEnd {
+    /// The first one outside a macro, as in Pandoc.
+    First,
+    /// The one that matches the `\begin{NAME}`, with macros expanded.
+    Own,
+}
+
 impl<'a, 'c> Parser<'a, 'c> {
     pub(super) fn fast_list(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<bool> {
         self.bump();
@@ -24,7 +33,13 @@ impl<'a, 'c> Parser<'a, 'c> {
         }) {
             return Ok(false);
         }
-        match self.fast_list_body(name, opened) {
+        let has_div_rule = !self.in_list && !self.native_features;
+        let in_list = std::mem::replace(&mut self.in_list, true);
+        let outer = self.body.take();
+        let list = self.fast_list_body(name, opened);
+        self.body = outer;
+        self.in_list = in_list;
+        match list {
             Ok(block) => {
                 if self.peek_raw().is_none() {
                     self.ends_inside(&format!(
@@ -35,6 +50,9 @@ impl<'a, 'c> Parser<'a, 'c> {
                     return Err(Stop::Unexpected(
                         format!("expecting \\end{{{name}}}").into(),
                     ));
+                }
+                if matches!(block, Block::Div(_)) && has_div_rule {
+                    return Err(Stop::Unexpected(NO_LIST.into()));
                 }
                 blocks.push(block);
                 self.end_environment();
@@ -71,10 +89,10 @@ impl<'a, 'c> Parser<'a, 'c> {
                 LoopStep::Break => break,
                 LoopStep::Fallback => {}
             }
-            let Some(kind) = self.peek_kind()? else {
+            let Some(tag) = self.peek_tag()? else {
                 break;
             };
-            let next_word = if kind == Kind::Word {
+            let next_word = if tag == KindTag::Word {
                 self.peek_raw().and_then(|tok| self.tok_word(tok))
             } else {
                 None
@@ -156,27 +174,34 @@ impl<'a, 'c> Parser<'a, 'c> {
         false
     }
 
-    pub(super) fn skip_raw_environment(&mut self, name: &str) -> R<()> {
+    pub fn skip_raw_environment(&mut self, name: &str, end: RawEnd) -> R<()> {
         self.bump();
         self.skip_argument_tokens();
         let mut nesting = 0usize;
         let mut rounds = Rounds::default();
-        while let Some(kind) = self.peek_kind()? {
+        loop {
             self.round(&mut rounds)?;
-            if kind == Kind::Word
-                && let Some(word) = self.peek_raw().and_then(|tok| self.tok_word(tok))
-                && (word == "begin" || word == "end")
+            if end == RawEnd::First {
+                self.pass_to_end(name);
+            } else {
+                self.expand()?;
+            }
+            let Some(tok) = self.peek_raw() else {
+                break;
+            };
+            let ends = self.is_word(tok, "end");
+            if (ends || self.is_word(tok, "begin"))
                 && self.environment_name_ahead_cow().as_deref() == Some(name)
             {
-                if word == "end" && nesting == 0 {
+                if ends && (nesting == 0 || end == RawEnd::First) {
                     self.bump();
                     self.skip_argument_tokens();
                     return Ok(());
                 }
-                if word == "begin" {
-                    nesting += 1;
-                } else {
+                if ends {
                     nesting -= 1;
+                } else {
+                    nesting += 1;
                 }
             }
             self.bump();
@@ -184,6 +209,17 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.ends_inside(&format!(
             "unexpected end of input\nexpecting \\end{{{name}}}"
         ))
+    }
+
+    /// Moves to the next literal `\end{NAME}`, or to the end of the input. It
+    /// stops at the next jump, and it does nothing in a macro or in a record.
+    fn pass_to_end(&mut self, name: &str) {
+        if self.finished || !self.pending.is_empty() || !self.recorders.is_empty() {
+            return;
+        }
+        let next = self.environment_marks().next_end(name, self.position);
+        let end = next.unwrap_or(self.tokens.len());
+        self.position = end.min(self.skips.next_from(self.position));
     }
 
     fn fast_list_step(&mut self, name: &str, items: &mut Vec<Vec<Block>>) -> R<LoopStep> {
@@ -241,7 +277,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         {
             return Ok(LoopStep::Fallback);
         }
-        while self.tokens.get(look).is_some_and(|t| {
+        let tokens = self.scan_window();
+        while tokens.get(look).is_some_and(|t| {
             matches!(
                 t.tag(),
                 KindTag::Space | KindTag::Newline | KindTag::Comment
@@ -332,7 +369,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             let mut idx = body_start;
             let mut nesting = 0usize;
             let mut close_pos = None;
-            while let Some(&t) = self.tokens.get(idx) {
+            let tokens = self.scan_window();
+            while let Some(&t) = tokens.get(idx) {
                 match t.tag() {
                     KindTag::TextRun => break,
                     KindTag::Open => nesting += 1,
@@ -460,7 +498,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         if !self.finished && self.pending.is_empty() && self.skips.is_empty() {
             let mut at = self.position + 1;
             let mut nesting = 1usize;
-            while let Some(&tok) = self.tokens.get(at) {
+            let tokens = self.scan_window();
+            while let Some(&tok) = tokens.get(at) {
                 at += 1;
                 match tok.literal_tag() {
                     KindTag::Open => nesting += 1,

@@ -45,22 +45,26 @@ pub fn reader(format: &str) -> Option<Reader> {
 fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
     let input = sources.as_cow();
     let native = options.native_features || context.compat_mode().is_native();
-    let mut parser = new_parser(&input, options.extensions, context).map_err(parse_error)?;
+    let mut parser = match new_parser(&input, options.extensions, context) {
+        Ok(parser) => parser,
+        Err(stop) => return Err(parse_error(stop, context)),
+    };
     parser.native_features = native;
     if let [source] = sources.0.as_slice() {
         parser.source_name.clone_from(&source.name);
     }
-    let blocks = Cold(&mut parser).document();
-    parser.context.check_deadline()?;
-    let blocks = blocks.map_err(|stop| {
+    let blocks = Cold(&mut parser).document().map_err(|stop| {
         if matches!(stop, Stop::Loop(_)) && parser.budget_spent.get() {
             report_macro_limit(parser.context);
         }
-        parse_error(stop)
+        parse_error(stop, parser.context)
     })?;
     let spans = parser.spans.take();
     let meta = std::mem::take(&mut parser.meta);
     drop(parser);
+    // A loop can stop at the deadline after the last round. The blocks then
+    // have no meaning.
+    context.check_deadline()?;
     context.store_spans(spans, &blocks);
     Ok(Pandoc { meta, blocks })
 }
@@ -84,7 +88,7 @@ pub fn parse_field_inlines(
     let extensions = Extensions::from_list(&[Extension::Smart, Extension::RawTex]);
     new_parser(text, extensions, &mut context)
         .and_then(|mut parser| Cold(&mut parser).field_inlines(options))
-        .map_err(parse_error)
+        .map_err(|stop| parse_error(stop, &context))
 }
 
 /// Adds the diagnostic of a document whose macro expansions used their
@@ -109,7 +113,10 @@ fn report_macro_limit(context: &mut Context) {
     );
 }
 
-fn parse_error(stop: Stop) -> Error {
+fn parse_error(stop: Stop, context: &Context) -> Error {
+    if let Err(late) = context.check_deadline() {
+        return late;
+    }
     match stop {
         Stop::NestedDocument => Error::Parse(text_from("unexpected nested document")),
         Stop::TableLimit => Error::Parse(text_from("the table has too many cells")),
@@ -1147,28 +1154,37 @@ mod tests {
         ] {
             let start = input.get(..20).unwrap_or(&input);
             let options = options("latex");
-            let steps = |context: &mut Context| {
-                let mut parser = new_parser(&input, options.extensions, context)
+            // The tokenizer also stops, so the stop comes after it here.
+            let steps = |stop: &dyn Fn(&mut Context)| {
+                let mut context = Context::pure();
+                let mut parser = new_parser(&input, options.extensions, &mut context)
                     .expect("the input has no limit error");
+                stop(parser.context);
                 let _ = Cold(&mut parser).document();
                 Cold(&mut parser).steps()
             };
-            let all = steps(&mut Context::pure());
+            let all = steps(&|_| ());
 
+            let set_late = |context: &mut Context| {
+                context.set_deadline(Some(std::time::Instant::now()));
+            };
             let mut late = Context::pure();
-            late.set_deadline(Some(std::time::Instant::now()));
+            set_late(&mut late);
             let result = read(&Sources::from_text(&*input), &options, &mut late);
             assert!(matches!(result, Err(Error::Timeout)), "{start}");
-            let done = steps(&mut late);
+            let done = steps(&set_late);
             assert!(done < all / 4, "{start}: {done} of {all} steps");
 
+            let cancel = |context: &mut Context| {
+                let token = weavon_core::CancelToken::new();
+                token.cancel();
+                context.set_cancel_token(Some(token));
+            };
             let mut cancelled = Context::pure();
-            let token = weavon_core::CancelToken::new();
-            token.cancel();
-            cancelled.set_cancel_token(Some(token));
+            cancel(&mut cancelled);
             let result = read(&Sources::from_text(&*input), &options, &mut cancelled);
             assert!(matches!(result, Err(Error::Cancelled)), "{start}");
-            let done = steps(&mut cancelled);
+            let done = steps(&cancel);
             assert!(done < all / 4, "{start}: {done} of {all} steps");
         }
     }

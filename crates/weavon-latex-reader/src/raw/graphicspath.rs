@@ -148,7 +148,7 @@ fn read_block_commands(parser: &mut Parser) -> R<()> {
             DroppedCommand::Unknown => raw_arguments(parser, usize::MAX)?,
             DroppedCommand::Block if word == "begin" => {
                 let name = parser.environment_name_ahead_cow().unwrap_or_default();
-                if in_run || (COLD_HOOKS.begin_environment)(parser, &name, &mut blocks, false)? {
+                if in_run || (COLD_HOOKS.begin_environment)(parser, &name, &mut blocks)? {
                     return Ok(());
                 }
             }
@@ -176,7 +176,7 @@ fn raw_arguments(parser: &mut Parser, groups: usize) -> R<()> {
     if groups == usize::MAX {
         return (COLD_HOOKS.raw_inline_suffix)(parser);
     }
-    while parser.skip_bracket_tokens() {
+    while parser.skip_bracket_tokens()? {
         parser.skip_spaces();
     }
     for _ in 0..groups {

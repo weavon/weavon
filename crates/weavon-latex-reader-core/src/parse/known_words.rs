@@ -345,11 +345,14 @@ const KNOWN_WORDS: &[&str] = &[
     "pageref",
 ];
 
+/// The hash reads only the start of a word, because a word in the input has no
+/// length limit.
 #[inline(always)]
 const fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let len = if bytes.len() < 64 { bytes.len() } else { 64 };
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     let mut i = 0;
-    while i < bytes.len() {
+    while i < len {
         h ^= bytes[i] as u64;
         h = h.wrapping_mul(0x0100_0000_01b3);
         i += 1;

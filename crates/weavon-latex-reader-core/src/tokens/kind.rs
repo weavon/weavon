@@ -120,7 +120,8 @@ pub struct Tok {
     /// The number of macro expansions that made this token. Source tokens have 0.
     pub depth: u8,
     pub(super) tag: KindTag,
-    /// A control sequence copied by `\let` before it had a macro definition.
+    /// A control sequence that `\let` copied when it had no macro definition. A
+    /// later definition does not apply to it.
     pub frozen: bool,
     pub follows_branch: bool,
 }
@@ -157,6 +158,18 @@ impl Tok {
     #[inline(always)]
     pub fn raw_payload(&self) -> u32 {
         self.payload
+    }
+
+    /// True for one character `ch` with no special meaning.
+    #[inline]
+    pub fn is_other(&self, ch: char) -> bool {
+        self.tag == KindTag::Other && self.payload == u32::from(ch)
+    }
+
+    /// True for the control symbol of `ch`.
+    #[inline]
+    pub fn is_symbol(&self, ch: char) -> bool {
+        self.tag == KindTag::Symbol && self.payload == u32::from(ch)
     }
 
     #[inline]

@@ -85,6 +85,14 @@ impl Nesting {
 }
 
 #[derive(Default)]
+pub struct FiProfile {
+    /// For each token of `pending`, the nesting of the conditional words below it.
+    pub sums: Vec<Nesting>,
+    /// The number of changed words that `sums` includes.
+    pub changes_read: usize,
+}
+
+#[derive(Default)]
 struct Tree {
     ranges: Vec<Nesting>,
     leaves: usize,
@@ -115,15 +123,25 @@ impl Tree {
         }
     }
 
-    fn set(&mut self, word: usize, role: Role) {
-        let mut node = word + self.leaves;
-        if let Some(range) = self.ranges.get_mut(node) {
-            *range = Nesting::of(role);
+    fn set(&mut self, words: &[usize], roles: &[Role]) {
+        let mut nodes = Vec::with_capacity(words.len());
+        for &word in words {
+            let node = word + self.leaves;
+            if let (Some(range), Some(&role)) = (self.ranges.get_mut(node), roles.get(word)) {
+                *range = Nesting::of(role);
+                nodes.push(node);
+            }
         }
-        while node > 1 {
-            node /= 2;
-            self.join(node);
+        while nodes.first().is_some_and(|&node| node > 1) {
+            nodes.iter_mut().for_each(|node| *node /= 2);
+            nodes.dedup();
+            nodes.iter().for_each(|&node| self.join(node));
         }
+    }
+
+    fn open_before(&self, to: usize) -> i32 {
+        let before = self.between(0..to);
+        before.sum - before.least.min(0)
     }
 
     fn between(&self, words: Range<usize>) -> Nesting {
@@ -286,27 +304,32 @@ impl ConditionalMarks {
             .map_or(0, |uses| uses.places.len())
     }
 
+    /// Gives each use of `word` its new role. Returns the index of the last
+    /// token that the change affects, `usize::MAX` for the rest of the input,
+    /// or `None` when no use changes.
     pub fn set_word(&mut self, word: &str, starts: bool, position: usize) -> Option<usize> {
         let uses = self.uses.get_mut(word)?;
         uses.starts = starts;
-        let mut last = None;
+        let mut changed = Vec::with_capacity(uses.places.len());
         for &Use { word, newif_before } in &uses.places {
             let word = word as usize;
             let starts = starts && newif_before.is_none_or(|newif| newif as usize >= position);
             let role = if starts { Role::Starts } else { Role::None };
-            let Some(old) = self.roles.get_mut(word).filter(|old| **old != role) else {
-                continue;
-            };
-            *old = role;
-            let before = self.tree.between(0..word).then(Nesting::of(Role::Starts));
-            // After this word, no conditional from before the change is open.
-            let closed = before.least.min(0) - before.sum;
-            let end = self.tree.first(word + 1, closed, |range| range.least);
-            let end = end.map_or(usize::MAX, |end| self.words.get(end).map_or(0, |w| w.index));
-            last = last.max(Some(end));
-            self.tree.set(word, role);
+            if let Some(old) = self.roles.get_mut(word).filter(|old| **old != role) {
+                *old = role;
+                changed.push(word);
+            }
         }
-        last
+        let after = changed.last()? + 1;
+        let open = self.tree.open_before(after);
+        self.tree.set(&changed, &self.roles);
+        let open = open.max(self.tree.open_before(after));
+        let end = match open {
+            0 => Some(after - 1),
+            _ => self.tree.first(after, -open, |range| range.least),
+        };
+        let index = |end: usize| self.words.get(end).map_or(0, |mark| mark.index);
+        Some(end.map_or(usize::MAX, index))
     }
 
     fn word_at(&self, index: usize) -> Option<usize> {

@@ -1,7 +1,9 @@
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use weavon_ast::Text;
-use weavon_core::shared::PushCold as _;
+use super::Parser;
+use weavon_ast::{Text, join_text};
+use weavon_core::shared::{PushCold as _, text_from};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SectionUnit {
@@ -98,16 +100,134 @@ impl SectionCounter {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum FloatKind {
+/// The figures, the tables or the theorems that count together.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub enum Series {
     Figure,
     Table,
+    Theorem(Text),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct FloatKey {
-    pub chapter: u64,
-    pub kind: FloatKind,
+/// The counts of each series in each chapter.
+#[derive(Default)]
+pub struct SeriesCounts {
+    counts: HashMap<(u64, Series), u64>,
+    added: Vec<((u64, Series), u64)>,
+}
+
+impl SeriesCounts {
+    pub fn add(&mut self, chapter: u64, series: Series, number: u64) -> u64 {
+        let key = (chapter, series);
+        self.added.push((key.clone(), number));
+        let count = self.counts.entry(key).or_default();
+        *count += number;
+        *count
+    }
+
+    fn truncate(&mut self, len: usize) {
+        while self.added.len() > len
+            && let Some((key, number)) = self.added.pop()
+        {
+            if let Some(count) = self.counts.get_mut(&key) {
+                *count -= number;
+            }
+        }
+    }
+}
+
+/// The identifiers in use, with the rules of
+/// [`weavon_core::shared::IdentifierSet`]. A failed attempt gives its
+/// identifiers back, which that set does not permit.
+#[derive(Default)]
+pub struct Identifiers {
+    /// The next suffix of each identifier in use.
+    next_suffix: HashMap<Text, usize>,
+    added: Vec<Added>,
+}
+
+struct Added {
+    id: Text,
+    /// The base of `id` and the next suffix of that base before the use.
+    suffix_before: Option<(Text, usize)>,
+}
+
+impl Identifiers {
+    pub fn register(&mut self, id: &str) {
+        if !self.next_suffix.contains_key(id) {
+            self.add(text_from(id), None);
+        }
+    }
+
+    pub fn unique(&mut self, base: &str) -> Text {
+        let base = text_from(if base.is_empty() { "section" } else { base });
+        let Some(&before) = self.next_suffix.get(&base) else {
+            return self.add(base, None);
+        };
+        let mut next = before;
+        let id = loop {
+            let id = text_from(&join_text!(base, "-", next));
+            next += 1;
+            if !self.next_suffix.contains_key(&id) {
+                break id;
+            }
+        };
+        self.next_suffix.insert(base.clone(), next);
+        self.add(id, Some((base, before)))
+    }
+
+    fn add(&mut self, id: Text, suffix_before: Option<(Text, usize)>) -> Text {
+        self.next_suffix.insert(id.clone(), 1);
+        self.added.push(Added {
+            id: id.clone(),
+            suffix_before,
+        });
+        id
+    }
+
+    fn truncate(&mut self, len: usize) {
+        while self.added.len() > len
+            && let Some(last) = self.added.pop()
+        {
+            self.next_suffix.remove(&last.id);
+            self.next_suffix.extend(last.suffix_before);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct NumberMark {
+    sections: SectionCounter,
+    notes: u64,
+    counted: usize,
+    labels: usize,
+    identifiers: usize,
+}
+
+impl Parser<'_, '_> {
+    pub fn number_mark(&self) -> NumberMark {
+        NumberMark {
+            sections: self.sections,
+            notes: self.note_count,
+            counted: self.series.added.len(),
+            labels: self.section_numbers.len(),
+            identifiers: self.identifiers.added.len(),
+        }
+    }
+
+    /// Takes back the numbers and the identifiers of a failed attempt, as in
+    /// Pandoc. Pandoc reads a cell two times and counts each time, and it also
+    /// counts in an environment whose source text `raw_tex` keeps. In place of
+    /// these reads, the attempt keeps all counts but the section numbers.
+    pub fn restore_numbers(&mut self, mark: NumberMark) {
+        self.sections = mark.sections;
+        if self.cell_copies > 0 || self.raw_tex() {
+            return;
+        }
+        self.note_count = mark.notes;
+        self.section_numbers.truncate(mark.labels);
+        self.identifiers.truncate(mark.identifiers);
+        self.series.truncate(mark.counted);
+    }
 }
 
 #[cfg(test)]
@@ -128,6 +248,24 @@ mod tests {
                 number.as_deref().unwrap_or_default().to_owned()
             })
             .collect()
+    }
+
+    #[test]
+    fn identifiers_have_the_rules_of_the_shared_set_and_can_be_taken_back() {
+        let mut shared = weavon_core::shared::IdentifierSet::new();
+        let mut identifiers = Identifiers::default();
+        identifiers.register("a-2");
+        shared.register("a-2");
+        for (attempt, base) in ["a", "a", "a-1", "", "a", "é", "é", ""].iter().enumerate() {
+            let before = identifiers.added.len();
+            let first = [identifiers.unique(base), identifiers.unique("a")];
+            identifiers.register("b");
+            identifiers.truncate(before);
+            assert_eq!([identifiers.unique(base), identifiers.unique("a")], first);
+            identifiers.truncate(before);
+            assert_eq!(identifiers.unique(base), shared.unique(base), "{attempt}");
+        }
+        assert_eq!(identifiers.unique("b"), "b");
     }
 
     #[test]

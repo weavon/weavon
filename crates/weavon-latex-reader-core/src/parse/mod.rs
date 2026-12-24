@@ -2,29 +2,38 @@
 
 pub mod arguments;
 mod conditional_marks;
+mod groups;
 pub mod inline_content;
 pub mod known_words;
 mod macros;
 pub mod options;
 pub mod places;
 pub mod raw_fast;
+mod recorders;
 pub mod sections;
 pub mod stream;
 
 pub use arguments::{
     name_in, name_in_cow, parameter_count, skip_option_gap, tokens_text_in, without_comments,
 };
-pub use conditional_marks::{BranchEnd, CondMark, ConditionalMarks, Nesting, Role};
+pub use conditional_marks::{BranchEnd, CondMark, ConditionalMarks, FiProfile, Nesting, Role};
+pub use groups::{GroupDepths, GroupEnds};
 pub use inline_content::{
-    URL_ESCAPES, is_declaration, letter_symbol, push_extracting_spaces_from, unescape,
+    RawEnd, URL_ESCAPES, is_declaration, letter_symbol, plain_cell_inlines,
+    push_extracting_spaces_from, unescape,
 };
 pub use known_words::is_maybe_known_word;
 pub use macros::{BodyFacts, Macro};
 pub use options::{flag_word, is_tex_conditional};
-pub use places::{Ahead, ByIndex, Closes, ClosesTables, ConditionalState, Conditionals, Skips};
+pub use places::{
+    Ahead, ByIndex, Closes, ClosesTables, ConditionalState, Conditionals, DivRule, NO_LIST, Skips,
+};
 pub use raw_fast::{code_inlines_into, is_option_space};
-pub use sections::{FloatKey, FloatKind, SectionCounter, SectionUnit, Sectioning};
-pub use stream::{GroupDepths, Rounds, after_document, match_environments, match_groups};
+pub use recorders::{RecordMark, Recorders};
+pub use sections::{
+    Identifiers, NumberMark, SectionCounter, SectionUnit, Sectioning, Series, SeriesCounts,
+};
+pub use stream::{EnvironmentMarks, Rounds, after_document};
 use weavon_ast::slicing::SliceExt as _;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -32,18 +41,21 @@ use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use weavon_ast::{Attr, Block, Format, Inline, MathType, Meta, QuoteType, Text};
-use weavon_core::shared::{IdentifierSet, nfc};
+use weavon_core::shared::nfc;
 use weavon_core::{Context, Extension, Extensions, LogMessage, SourcePos};
 
 use crate::FieldOptions;
 use crate::inlines::Inlines;
 use crate::scope::Scoped;
-use crate::tokens::{Kind, KindTag, MAX_SPAN_BYTES, SpanLimit, TextPool, Tok, tokenize};
+use crate::tokens::{
+    Kind, KindTag, MAX_SPAN_BYTES, SpanLimit, TextPool, Tok, tokenize, tokenize_into_arena,
+};
 
 /// The expansion depth at which Weavon stops a macro as a loop.
 /// The deepest macro expansion chain Pandoc 3.14 permits before reporting a loop.
 pub const MAX_EXPANSION_DEPTH: u32 = 20;
 pub const MAX_OPTION_TOKENS: usize = 256;
+const MAX_FAST_SCAN_TOKENS: usize = 1024;
 /// Macro expansion token budget per input token.
 pub const EXPANDED_PER_INPUT_TOKEN: usize = 20;
 /// Step budget per token.
@@ -51,6 +63,8 @@ pub const ROUNDS_PER_TOKEN: usize = 64;
 /// Base step budget.
 pub const BASE_ROUNDS: usize = 100_000;
 pub const DEADLINE_ROUNDS: usize = 256;
+/// The steps of a loop without rounds between two checks of the deadline.
+pub const DEADLINE_STEPS: usize = 4096;
 /// Budget per input token for the lookaheads that expand macros to find the end
 /// of math.
 pub const SPECULATIVE_ROUNDS_PER_TOKEN: usize = 16;
@@ -147,110 +161,6 @@ pub enum Until {
     Quote(QuoteType),
     /// At the character that closes an optional argument.
     Delimiter(char),
-}
-
-/// The text of the tokens read since each open recording started. The
-/// recordings share one log, so a token is copied once however many are open.
-#[derive(Debug, Default)]
-pub struct Recorders {
-    log: Text,
-    /// The start in `log` and the prefix of each open recording.
-    open: Vec<(usize, Text)>,
-}
-
-/// True when `text` ends with a control word such as `\alpha`. As Pandoc
-/// joins tokens, a space comes between such a word and a letter after it.
-fn ends_with_control_word(text: &str) -> bool {
-    if !text.ends_with(char::is_alphabetic) {
-        return false;
-    }
-    let before = text.trim_end_matches(|ch: char| ch.is_alphabetic() || ch == '@');
-    (before.len() - before.trim_end_matches('\\').len()) % 2 == 1
-}
-
-/// The state of [`Recorders`] that [`Recorders::truncate`] goes back to.
-#[derive(Clone, Copy, Debug)]
-pub struct RecordMark {
-    open: usize,
-    len: usize,
-}
-
-impl Recorders {
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.open.is_empty()
-    }
-
-    /// Adds `text` to every open recording.
-    #[inline]
-    pub fn push_str(&mut self, text: &str) {
-        if !self.open.is_empty() {
-            self.log.push_str(text);
-        }
-    }
-
-    /// Adds the text of one token to every open recording. As Pandoc joins
-    /// tokens, a space comes between a control word and a letter after it.
-    /// A recording that holds no token yet ends with its prefix, so it gets
-    /// the space from its prefix and not from the log.
-    pub fn push_token(&mut self, text: &str) {
-        if self.open.is_empty() {
-            return;
-        }
-        if text.starts_with(char::is_alphabetic) {
-            let len = self.log.len();
-            let spaced = ends_with_control_word(&self.log);
-            if spaced {
-                self.log.push(' ');
-            }
-            let empty = self.open.iter_mut().rev();
-            for (start, prefix) in empty.take_while(|(start, _)| *start == len) {
-                match (spaced, ends_with_control_word(prefix)) {
-                    (true, false) => *start += 1,
-                    (false, true) => prefix.push(' '),
-                    _ => {}
-                }
-            }
-        }
-        self.log.push_str(text);
-    }
-
-    pub fn mark(&self) -> RecordMark {
-        RecordMark {
-            open: self.open.len(),
-            len: self.log.len(),
-        }
-    }
-
-    /// Drops the recordings and the text added since `mark`.
-    pub fn truncate(&mut self, mark: RecordMark) {
-        self.open.truncate(mark.open);
-        self.log.truncate(mark.len);
-    }
-
-    /// Drops the newest open recording without building its text.
-    pub fn discard(&mut self) {
-        self.open.pop();
-        if self.open.is_empty() {
-            self.log.clear();
-        }
-    }
-
-    fn start(&mut self, prefix: &str) {
-        self.open
-            .push((self.log.len(), weavon_core::shared::text_from(prefix)));
-    }
-
-    fn stop(&mut self) -> Text {
-        let Some((start, mut text)) = self.open.pop() else {
-            return Text::default();
-        };
-        text.push_str(self.log.get(start..).unwrap_or_default());
-        if self.open.is_empty() {
-            self.log.clear();
-        }
-        text
-    }
 }
 
 /// The body of an environment, from the token after `\begin{NAME}`.
@@ -457,7 +367,6 @@ pub struct TheoremDefinition {
 pub struct Theorems {
     pub style: TheoremStyle,
     pub definitions: HashMap<Text, TheoremDefinition>,
-    pub counters: HashMap<(u64, Text), u64>,
 }
 
 impl Theorems {
@@ -486,14 +395,13 @@ pub struct ColdHooks {
     pub math_ends_in_expansion: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> R<bool>,
     pub evaluated_condition: for<'a, 'c> fn(&Parser<'a, 'c>, &str) -> Option<bool>,
     pub after_conditional_word: for<'a, 'c> fn(&Parser<'a, 'c>, usize) -> Option<usize>,
-    pub read_changed_words: for<'a, 'c> fn(&mut Parser<'a, 'c>),
+    pub read_changed_words: for<'a, 'c> fn(&Parser<'a, 'c>),
     pub read_conditional: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> bool,
     pub is_inline_environment: fn(&str) -> bool,
     pub is_latex_block_only: fn(&str) -> bool,
     pub block_command: for<'a, 'c> fn(&mut Parser<'a, 'c>, &str, &mut Vec<Block>) -> R<bool>,
     pub raw_block_command: for<'a, 'c> fn(&mut Parser<'a, 'c>, &mut Vec<Block>) -> R<bool>,
-    pub begin_environment:
-        for<'a, 'c> fn(&mut Parser<'a, 'c>, &str, &mut Vec<Block>, bool) -> R<bool>,
+    pub begin_environment: for<'a, 'c> fn(&mut Parser<'a, 'c>, &str, &mut Vec<Block>) -> R<bool>,
 }
 
 /// Returns `true` if a control word starting with `(b0, b1)` (with length >= 5)
@@ -544,7 +452,7 @@ pub struct Parser<'a, 'c> {
     /// as a group, the messages of the word itself. A message hold of the
     /// context collects the messages after it.
     pub group_trials: Vec<Vec<LogMessage>>,
-    pub fi_profile: Vec<Nesting>,
+    pub fi_profile: FiProfile,
     pub macros: Scoped<Macro>,
     pub environments: Scoped<EnvironmentMacro>,
     pub group_level: u32,
@@ -561,12 +469,12 @@ pub struct Parser<'a, 'c> {
     pub recorders: Recorders,
     pub floats: Vec<Float>,
     pub level_offset: i64,
-    pub identifiers: IdentifierSet,
+    pub identifiers: Identifiers,
     pub sections: SectionCounter,
     pub section_numbers: Vec<(Text, Text)>,
     pub has_section_refs: bool,
     pub theorems: Theorems,
-    pub float_counts: HashMap<FloatKey, u64>,
+    pub series: SeriesCounts,
     pub note_count: u64,
     pub active_note: Option<u64>,
     pub footnote_marks: HashMap<Text, usize>,
@@ -588,6 +496,9 @@ pub struct Parser<'a, 'c> {
     pub bumps: usize,
     pub unread: usize,
     pub rounds: usize,
+    /// True after a check found a cancel or the deadline. The next
+    /// [`Parser::round`] stops the parser.
+    pub late: std::cell::Cell<bool>,
     /// The work of the lookaheads that expand macros to find the end of math.
     pub speculative_rounds: usize,
     pub input_tokens: usize,
@@ -596,9 +507,9 @@ pub struct Parser<'a, 'c> {
     pub source_name: Text,
     pub copies: usize,
     pub copied: usize,
-    pub failed_tables: HashSet<(u32, u32)>,
-    pub closed_begins: std::cell::OnceCell<HashSet<usize>>,
-    pub group_ends: std::cell::OnceCell<HashMap<usize, usize>>,
+    pub div_rule: DivRule,
+    pub environment_marks: std::cell::OnceCell<EnvironmentMarks>,
+    pub group_ends: std::cell::OnceCell<GroupEnds>,
     /// The [`GroupDepths`] of the input tokens.
     pub group_depths: std::cell::OnceCell<GroupDepths>,
     pub closes: ClosesTables,
@@ -609,6 +520,7 @@ pub struct Parser<'a, 'c> {
     pub failed_delimiters: HashMap<usize, RangeInclusive<usize>>,
     pub next_delimiter_id: usize,
     pub restricted_inlines: bool,
+    pub in_list: bool,
     /// The value of `copies` in a `(...)` note of `\cites`.
     pub note_copies: Option<usize>,
     pub field: Option<FieldOptions>,
@@ -623,10 +535,10 @@ pub struct Parser<'a, 'c> {
     pub macros_open: bool,
     pub flags: Scoped<bool>,
     pub changed_words: Vec<Text>,
-    pub flag_work: usize,
+    pub flag_work: std::cell::Cell<usize>,
     pub flag_changes: usize,
     pub toggles: Scoped<bool>,
-    pub conditionals: std::cell::OnceCell<ConditionalMarks>,
+    pub conditionals: std::cell::OnceCell<std::cell::RefCell<ConditionalMarks>>,
     pub skips: Skips,
     /// The chosen branches of the conditionals of the input, by the index of
     /// their first token. See [`Parser::next_depth`].
@@ -666,6 +578,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             input,
             &mut pool,
             extensions.contains(Extension::LiterateHaskell),
+            context,
         )?;
         let level_offset = if tokenized.has_part {
             2
@@ -697,7 +610,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             overlay_end: usize::MAX,
             overlay_spaces: Text::default(),
             group_trials: Vec::new(),
-            fi_profile: Vec::new(),
+            fi_profile: FiProfile::default(),
             macros: Scoped::default(),
             environments: Scoped::default(),
             group_level: 0,
@@ -714,12 +627,12 @@ impl<'a, 'c> Parser<'a, 'c> {
             recorders: Recorders::default(),
             floats: Vec::new(),
             level_offset,
-            identifiers: IdentifierSet::new(),
+            identifiers: Identifiers::default(),
             sections: SectionCounter::default(),
             section_numbers: Vec::new(),
             has_section_refs: false,
             theorems: Theorems::default(),
-            float_counts: HashMap::new(),
+            series: SeriesCounts::default(),
             note_count: 0,
             active_note: None,
             footnote_marks: HashMap::new(),
@@ -739,12 +652,13 @@ impl<'a, 'c> Parser<'a, 'c> {
             bumps: 0,
             unread: 0,
             rounds: 0,
+            late: std::cell::Cell::new(false),
             speculative_rounds: 0,
             source_name: Text::default(),
             copies: 0,
             copied: 0,
-            failed_tables: HashSet::new(),
-            closed_begins: std::cell::OnceCell::new(),
+            div_rule: DivRule::default(),
+            environment_marks: std::cell::OnceCell::new(),
             group_ends: std::cell::OnceCell::new(),
             group_depths: std::cell::OnceCell::new(),
             closes: ClosesTables::default(),
@@ -753,6 +667,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             failed_delimiters: HashMap::new(),
             next_delimiter_id: 0,
             restricted_inlines: false,
+            in_list: false,
             note_copies: None,
             field: None,
             cell_copies: 0,
@@ -770,7 +685,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             translation_tables: TranslationTables::new(),
             flags: Scoped::default(),
             changed_words: Vec::new(),
-            flag_work: 0,
+            flag_work: std::cell::Cell::new(0),
             macros_open: false,
             flag_changes: 0,
             toggles: Scoped::default(),
@@ -779,6 +694,10 @@ impl<'a, 'c> Parser<'a, 'c> {
             body: None,
             conditionals: std::cell::OnceCell::new(),
         })
+    }
+
+    pub fn tokenize(&mut self, text: &str, literate_haskell: bool) -> R<Vec<Tok>> {
+        tokenize_into_arena(text, &mut self.pool, literate_haskell, self.context)
     }
 
     #[cfg(any(test, feature = "test-hooks"))]

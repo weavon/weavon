@@ -227,7 +227,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     fn environment_definition(&mut self, command: &str, level: u32, global: bool) -> R<()> {
         let name = self.defined_environment_name()?;
-        let (parameters, default) = self.parameter_specification();
+        let (parameters, default) = self.parameter_specification()?;
         let begin = self.definition_argument()?;
         let end = self.definition_argument()?;
         if self.field.is_some() {
@@ -259,18 +259,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         global: bool,
     ) -> R<()> {
         let name = self.defined_name()?;
-        let (parameters, default) = self.parameter_specification();
+        let (parameters, default) = self.parameter_specification()?;
         let mut body = self.definition_argument()?;
         if self.field.is_some() {
             return Ok(());
         }
         if command == "DeclareMathOperator" {
             let op = self.tokens_text(&body);
-            body = tokenize_into_arena(
-                &format!("\\mathop{{\\mathrm{{{op}}}}}"),
-                &mut self.pool,
-                false,
-            )?;
+            body = self.tokenize(&format!("\\mathop{{\\mathrm{{{op}}}}}"), false)?;
         }
         let exists = self.macros.contains_key(&name);
         if exists && command == "newcommand" {
@@ -358,15 +354,15 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     /// `[n][default]` of a definition.
-    fn parameter_specification(&mut self) -> (usize, Option<Vec<Tok>>) {
+    fn parameter_specification(&mut self) -> R<(usize, Option<Vec<Tok>>)> {
         self.skip_spaces();
         let count = self
-            .source_bracket_tokens()
+            .source_bracket_tokens()?
             .and_then(|tokens| parameter_count(self.tokens_text(&tokens).trim()))
             .unwrap_or(0);
         self.skip_spaces();
-        let default = self.source_bracket_tokens();
-        (count, default)
+        let default = self.source_bracket_tokens()?;
+        Ok((count, default))
     }
 
     pub(super) fn store_file_contents(&mut self) {

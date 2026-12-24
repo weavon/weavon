@@ -88,10 +88,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 }
                 match name {
                     "emph" | "textit" | "textsl" | "textbf" => {
-                        if parser
-                            .peek_raw()
-                            .is_some_and(|t| t.kind() == Kind::Other('*'))
-                        {
+                        if parser.peek_raw().is_some_and(|t| t.is_other('*')) {
                             parser.bump();
                             parser.skip_word_spaces();
                         }
@@ -107,10 +104,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                         Ok(())
                     }
                     "texttt" => {
-                        if parser
-                            .peek_raw()
-                            .is_some_and(|t| t.kind() == Kind::Other('*'))
-                        {
+                        if parser.peek_raw().is_some_and(|t| t.is_other('*')) {
                             parser.bump();
                             parser.skip_word_spaces();
                         }
@@ -157,10 +151,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                     }
                     "textless" | "textgreater" | "textbackslash" | "textasciitilde"
                     | "textquotesingle" | "textasciigrave" => {
-                        if parser
-                            .peek_raw()
-                            .is_some_and(|t| t.kind() == Kind::Other('*'))
-                        {
+                        if parser.peek_raw().is_some_and(|t| t.is_other('*')) {
                             parser.bump();
                             parser.skip_word_spaces();
                         }
