@@ -21,14 +21,103 @@ mod tests {
         assert_trees_in(CompatMode::Pandoc3_14, cases);
     }
 
-    fn assert_trees(cases: &[(&str, &str)]) {
-        assert_compat_trees(cases);
-        assert_trees_in(CompatMode::Native, cases);
+    fn assert_modes(cases: &[(&str, &str, &str)]) {
+        for &(input, compat, native) in cases {
+            assert_compat_trees(&[(input, compat)]);
+            assert_trees_in(CompatMode::Native, &[(input, native)]);
+        }
+    }
+
+    #[test]
+    fn the_default_mode_keeps_what_pandoc_leaves_out_of_a_description() {
+        assert_modes(&[
+            (
+                "\\begin{description}\n\\tightlist\n\\item[a] x\n\\item[b] y\n\\end{description}\n",
+                "[ Div\n    ( \"\" , [ \"description\" ] , [] )\n    [ Para [ Str \"x\" ] , Para [ Str \"y\" ] ]\n]\n",
+                "[ DefinitionList\n    [ ( [ Str \"a\" ] , [ [ Para [ Str \"x\" ] ] ] )\n    , ( [ Str \"b\" ] , [ [ Para [ Str \"y\" ] ] ] )\n    ]\n]\n",
+            ),
+            (
+                "\\begin{itemize}\n\\item x\n\\begin{description}\n\\tightlist\n\\item[a] y\n\\end{description}\n\\end{itemize}\n",
+                "[ BulletList [ [ Para [ Str \"x\" ] ] ] ]\n",
+                "[ BulletList\n    [ [ Para [ Str \"x\" ]\n      , DefinitionList\n          [ ( [ Str \"a\" ] , [ [ Para [ Str \"y\" ] ] ] ) ]\n      ]\n    ]\n]\n",
+            ),
+            (
+                "\\begin{itemize}\n\\item x\n\\begin{description}[style=nextline]\n\\item[a] y\n\\end{description}\n\\end{itemize}\n",
+                "[ BulletList [ [ Para [ Str \"x\" ] ] ] ]\n",
+                "[ BulletList\n    [ [ Para [ Str \"x\" ]\n      , DefinitionList\n          [ ( [ Str \"a\" ] , [ [ Para [ Str \"y\" ] ] ] ) ]\n      ]\n    ]\n]\n",
+            ),
+            (
+                "\\begin{itemize}\n\\item x\n\\begin{description}\n\\label{l}\n\\item[a] y\n\\end{description}\n\\end{itemize}\n",
+                "[ BulletList [ [ Para [ Str \"x\" ] ] ] ]\n",
+                "[ BulletList\n    [ [ Para [ Str \"x\" ]\n      , Para [ Span ( \"l\" , [] , [ ( \"label\" , \"l\" ) ] ) [] ]\n      , DefinitionList\n          [ ( [ Str \"a\" ] , [ [ Para [ Str \"y\" ] ] ] ) ]\n      ]\n    ]\n]\n",
+            ),
+            (
+                "\\begin{itemize}\n\\item x\n\\begin{description}\n\\setlength{\\itemsep}{0pt}\n\\item[a] y\n\\end{description}\n\\end{itemize}\n",
+                "[ BulletList [ [ Para [ Str \"x\" ] ] ] ]\n",
+                "[ BulletList\n    [ [ Para [ Str \"x\" ]\n      , DefinitionList\n          [ ( [ Str \"a\" ] , [ [ Para [ Str \"y\" ] ] ] ) ]\n      ]\n    ]\n]\n",
+            ),
+            (
+                "\\begin{itemize}\n\\item x\n\\begin{description}\n\\item y\n\\end{description}\n\\end{itemize}\n",
+                "[ BulletList [ [ Para [ Str \"x\" ] ] ] ]\n",
+                "[ BulletList\n    [ [ Para [ Str \"x\" ]\n      , Div ( \"\" , [ \"description\" ] , [] ) [ Para [ Str \"y\" ] ]\n      ]\n    ]\n]\n",
+            ),
+            (
+                "\\begin{itemize}\n\\item x\n\\begin{minipage}{1cm}\n\\begin{description}\n\\item y\n\\end{description}\n\\end{minipage}\n\\end{itemize}\n",
+                "[ BulletList\n    [ [ Para [ Str \"x\" ] , Div ( \"\" , [ \"minipage\" ] , [] ) [] ]\n    ]\n]\n",
+                "[ BulletList\n    [ [ Para [ Str \"x\" ]\n      , Div\n          ( \"\" , [ \"minipage\" ] , [] )\n          [ Div ( \"\" , [ \"description\" ] , [] ) [ Para [ Str \"y\" ] ] ]\n      ]\n    ]\n]\n",
+            ),
+            (
+                "\\begin{itemize}\n\\item x\n\\begin{tabular}{l}\n\\begin{itemize}\n\\item a\n\\begin{description}\n\\tightlist\n\\item[b] c\n\\end{description}\n\\end{itemize}\n\\end{tabular}\n\\end{itemize}\n",
+                "[ BulletList\n    [ [ Para [ Str \"x\" ]\n      , Table\n          ( \"\" , [] , [] )\n          (Caption Nothing [])\n          [ ( AlignLeft , ColWidthDefault ) ]\n          (TableHead ( \"\" , [] , [] ) [])\n          [ TableBody\n              ( \"\" , [] , [] )\n              (RowHeadColumns 0)\n              []\n              [ Row\n                  ( \"\" , [] , [] )\n                  [ Cell\n                      ( \"\" , [] , [] )\n                      AlignDefault\n                      (RowSpan 1)\n                      (ColSpan 1)\n                      [ BulletList [ [ Para [ Str \"a\" ] ] ] ]\n                  ]\n              ]\n          ]\n          (TableFoot ( \"\" , [] , [] ) [])\n      ]\n    ]\n]\n",
+                "[ BulletList\n    [ [ Para [ Str \"x\" ]\n      , Table\n          ( \"\" , [] , [] )\n          (Caption Nothing [])\n          [ ( AlignLeft , ColWidthDefault ) ]\n          (TableHead ( \"\" , [] , [] ) [])\n          [ TableBody\n              ( \"\" , [] , [] )\n              (RowHeadColumns 0)\n              []\n              [ Row\n                  ( \"\" , [] , [] )\n                  [ Cell\n                      ( \"\" , [] , [] )\n                      AlignDefault\n                      (RowSpan 1)\n                      (ColSpan 1)\n                      [ BulletList\n                          [ [ Para [ Str \"a\" ]\n                            , DefinitionList\n                                [ ( [ Str \"b\" ]\n                                  , [ [ Para [ Str \"c\" ] ] ]\n                                  )\n                                ]\n                            ]\n                          ]\n                      ]\n                  ]\n              ]\n          ]\n          (TableFoot ( \"\" , [] , [] ) [])\n      ]\n    ]\n]\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn the_default_mode_keeps_the_terms_and_the_text_around_the_items() {
+        assert_modes(&[
+            (
+                "\\begin{description}[style=nextline]\n\\item[a] y\n\\end{description}\n",
+                "[ Div ( \"\" , [ \"description\" ] , [] ) [ Para [ Str \"y\" ] ] ]\n",
+                "[ DefinitionList\n    [ ( [ Str \"a\" ] , [ [ Para [ Str \"y\" ] ] ] ) ]\n]\n",
+            ),
+            (
+                "\\begin{description}\n\\item[a] x\n\\item y\n\\end{description}\n",
+                "[ Div\n    ( \"\" , [ \"description\" ] , [] )\n    [ Para [ Str \"x\" ] , Para [ Str \"y\" ] ]\n]\n",
+                "[ DefinitionList\n    [ ( [ Str \"a\" ] , [ [ Para [ Str \"x\" ] ] ] )\n    , ( [] , [ [ Para [ Str \"y\" ] ] ] )\n    ]\n]\n",
+            ),
+            (
+                "\\begin{itemize}\n\\item z\n\\begin{description}\n\\item[a] x\n\\item y\n\\end{description}\n\\end{itemize}\n",
+                "[ BulletList [ [ Para [ Str \"z\" ] ] ] ]\n",
+                "[ BulletList\n    [ [ Para [ Str \"z\" ]\n      , DefinitionList\n          [ ( [ Str \"a\" ] , [ [ Para [ Str \"x\" ] ] ] )\n          , ( [] , [ [ Para [ Str \"y\" ] ] ] )\n          ]\n      ]\n    ]\n]\n",
+            ),
+            (
+                "\\begin{itemize}\n\\item x\n\\begin{description}\n\\item\n\ny\n\\end{description}\n\\end{itemize}\n",
+                "[ BulletList [ [ Para [ Str \"x\" ] ] ] ]\n",
+                "[ BulletList\n    [ [ Para [ Str \"x\" ]\n      , Div ( \"\" , [ \"description\" ] , [] ) [ Para [ Str \"y\" ] ]\n      ]\n    ]\n]\n",
+            ),
+            (
+                "\\begin{description}\n\\label{l}\n\\item[a] y\n\\end{description}\n",
+                "[ Div\n    ( \"\" , [ \"description\" ] , [] )\n    [ Para [ Span ( \"l\" , [] , [ ( \"label\" , \"l\" ) ] ) [] ]\n    , Para [ Str \"y\" ]\n    ]\n]\n",
+                "[ Para [ Span ( \"l\" , [] , [ ( \"label\" , \"l\" ) ] ) [] ]\n, DefinitionList\n    [ ( [ Str \"a\" ] , [ [ Para [ Str \"y\" ] ] ] ) ]\n]\n",
+            ),
+            (
+                "\\begin{description}\nt\n\\item[a] y\n\\end{description}\n",
+                "[ Div\n    ( \"\" , [ \"description\" ] , [] )\n    [ Para [ Str \"t\" ] , Para [ Str \"y\" ] ]\n]\n",
+                "[ Para [ Str \"t\" ]\n, DefinitionList\n    [ ( [ Str \"a\" ] , [ [ Para [ Str \"y\" ] ] ] ) ]\n]\n",
+            ),
+            (
+                "\\newcommand{\\b}{\\begin{description}}\n\\begin{description}\n\\item[t] a \\b\n\\item x\n\\end{description}\n\\end{description}\n",
+                "[ DefinitionList\n    [ ( [ Str \"t\" ] , [ [ Para [ Str \"a\" ] ] ] ) ]\n]\n",
+                "[ DefinitionList\n    [ ( [ Str \"t\" ]\n      , [ [ Para [ Str \"a\" ]\n          , Div ( \"\" , [ \"description\" ] , [] ) [ Para [ Str \"x\" ] ]\n          ]\n        ]\n      )\n    ]\n]\n",
+            ),
+        ]);
     }
 
     #[test]
     fn content_before_the_first_item_makes_a_div() {
-        assert_trees(&[
+        assert_compat_trees(&[
             (
                 "\\begin{description}\n\\tightlist\n\\item[a] x\n\\item[b] y\n\\end{description}\n",
                 "[ Div\n    ( \"\" , [ \"description\" ] , [] )\n    [ Para [ Str \"x\" ] , Para [ Str \"y\" ] ]\n]\n",
@@ -74,7 +163,7 @@ mod tests {
 
     #[test]
     fn a_description_that_is_no_list_is_not_in_the_item_of_a_list() {
-        assert_trees(&[
+        assert_compat_trees(&[
             (
                 "\\begin{itemize}\n\\tightlist\n\\item x\n\\begin{description}\n\\tightlist\n\\item[a] y\n\\end{description}\nz\n\\end{itemize}\n",
                 "[ BulletList [ [ Para [ Str \"x\" ] , Para [ Str \"z\" ] ] ] ]\n",
@@ -156,7 +245,7 @@ mod tests {
 
     #[test]
     fn a_list_keeps_the_text_of_a_nested_description_that_failed() {
-        assert_trees(&[
+        assert_compat_trees(&[
             (
                 "\\begin{itemize}\n\\begin{description}\n\\item[a] x\n\\item y\n\\end{description}\n\\end{itemize}\n",
                 "[ Div\n    ( \"\" , [ \"itemize\" ] , [] )\n    [ Div\n        ( \"\" , [ \"description\" ] , [] )\n        [ Para [ Str \"x\" ] , Para [ Str \"y\" ] ]\n    ]\n]\n",
@@ -174,7 +263,7 @@ mod tests {
 
     #[test]
     fn a_list_fails_with_a_failed_description_that_the_next_end_does_not_close() {
-        assert_trees(&[
+        assert_compat_trees(&[
             (
                 "\\begin{itemize}\n\\item a\n\\begin{description}\n\\item x\n\\begin{description}\n\\item y\n\\end{description}\n\\end{description}\n\\end{itemize}\nz\n",
                 "[ Div\n    ( \"\" , [ \"itemize\" ] , [] )\n    [ Para [ Str \"a\" ]\n    , Div\n        ( \"\" , [ \"description\" ] , [] )\n        [ Para [ Str \"x\" ]\n        , Div ( \"\" , [ \"description\" ] , [] ) [ Para [ Str \"y\" ] ]\n        ]\n    ]\n, Para [ Str \"z\" ]\n]\n",
@@ -200,7 +289,7 @@ mod tests {
 
     #[test]
     fn a_list_keeps_a_failed_description_that_starts_in_a_macro_and_has_the_next_end() {
-        assert_trees(&[(
+        assert_compat_trees(&[(
             "\\newcommand{\\b}{\\begin{description}}\n\\begin{description}\n\\item[t] a \\b\n\\item x\n\\end{description}\n\\end{description}\n",
             "[ DefinitionList\n    [ ( [ Str \"t\" ] , [ [ Para [ Str \"a\" ] ] ] ) ]\n]\n",
         )]);
@@ -225,7 +314,7 @@ mod tests {
 
     #[test]
     fn a_failed_description_without_an_end_is_skipped_with_the_list_around_it() {
-        assert_trees(&[(
+        assert_compat_trees(&[(
             "\\begin{enumerate}\n\\item z\n\\begin{description}\n\\item y\n\\begin{description}\n\\end{enumerate}\nb\n",
             "[ Para [ Str \"b\" ] ]\n",
         )]);
@@ -272,10 +361,13 @@ mod tests {
             "\\begin{description}\\item[a] ".repeat(depth),
             "\\item y\\end{description}".repeat(depth)
         );
-        for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+        for (mode, element) in [
+            (CompatMode::Pandoc3_14, "\"description\""),
+            (CompatMode::Native, "DefinitionList"),
+        ] {
             let (code, native, messages) = eval_in(mode, "latex", &input, false, false, &[]);
             assert_eq!((code, messages.as_str()), (0, ""));
-            assert_eq!(native.matches("description").count(), depth);
+            assert_eq!(native.matches(element).count(), depth);
         }
     }
 
