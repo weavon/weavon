@@ -44,13 +44,15 @@ pub(crate) struct Lexicon {
 
 impl Lexicon {
     pub(crate) fn new(runs: &[TextRun<'_>]) -> Self {
-        let compounds = runs
-            .iter()
-            .flat_map(|run| run.text.split_whitespace())
-            .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
-            .filter(|word| word.contains('-') && word.split('-').all(|part| !part.is_empty()))
-            .map(str::to_lowercase)
-            .collect();
+        let mut compounds = BTreeSet::new();
+        for run in runs {
+            for word in run.text.split_whitespace() {
+                let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+                if word.contains('-') && word.split('-').all(|part| !part.is_empty()) {
+                    compounds.insert(word.to_lowercase());
+                }
+            }
+        }
         Self { compounds }
     }
 }

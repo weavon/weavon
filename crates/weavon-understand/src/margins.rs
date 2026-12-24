@@ -187,13 +187,12 @@ fn band_lines(mut runs: Vec<TextRun<'_>>) -> Vec<Vec<TextRun<'_>>> {
             _ => lines.push((run.bbox.y1(), vec![run])),
         }
     }
-    lines
-        .into_iter()
-        .map(|(_, mut line)| {
-            line.sort_cold_by(|a, b| a.bbox.x0().total_cmp(&b.bbox.x0()));
-            line
-        })
-        .collect()
+    let mut sorted = Vec::with_capacity(lines.len());
+    for (_, mut line) in lines {
+        line.sort_cold_by(|a, b| a.bbox.x0().total_cmp(&b.bbox.x0()));
+        sorted.push(line);
+    }
+    sorted
 }
 
 pub(crate) fn is_page_number(text: &str) -> bool {

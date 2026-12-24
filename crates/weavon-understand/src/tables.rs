@@ -7,6 +7,7 @@ use weavon_core::Context;
 use weavon_pages::{Color, Page, PageItem, PathOp, Point, ReadingFrame, Rect, VectorPath};
 
 use crate::TableReport;
+use crate::flow::line_text;
 use crate::inlines::{Bold, Lexicon, paragraph_inlines};
 use crate::layout::{Element, Strip};
 use crate::lists::is_bare_marker;
@@ -30,6 +31,18 @@ pub(crate) struct TableCell<'p> {
     span: usize,
     lines: Vec<TextLine<'p>>,
     frame: Gap,
+}
+
+impl TableCell<'_> {
+    /// The left and the right edge of the text.
+    fn sides(&self) -> Option<Gap> {
+        let mut sides: Option<Gap> = None;
+        for line in &self.lines {
+            let (left, right) = sides.unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
+            sides = Some((left.min(line.bbox.x0()), right.max(line.bbox.x1())));
+        }
+        sides
+    }
 }
 
 pub(crate) struct TableModel<'p> {
@@ -78,32 +91,24 @@ impl TableModel<'_> {
         } else {
             Vec::new()
         };
+        let mut boxes = Vec::with_capacity(columns);
+        for &(x0, x1) in &self.frames {
+            let column = Rect::new(x0, self.bbox.y0(), x1, self.bbox.y1());
+            boxes.push(column.ok_or_else(too_large)?);
+        }
         let report = TableReport {
-            columns: self
-                .frames
-                .iter()
-                .map(|&(x0, x1)| {
-                    Rect::new(x0, self.bbox.y0(), x1, self.bbox.y1()).ok_or_else(too_large)
-                })
-                .collect::<Result<_>>()?,
+            columns: boxes,
             rows: self.rows.len(),
             header_rows: header,
             columns_in_order,
             sums,
         };
         let body_start = if header < self.rows.len() { header } else { 0 };
-        let col_specs = column_alignments(&self.rows[body_start..], columns)
-            .into_iter()
-            .map(|align| ColSpec {
-                align,
-                width: ColWidth::ColWidthDefault,
-            })
-            .collect();
-        let mut rows: Vec<Row> = self
-            .rows
-            .into_iter()
-            .map(|cells| table_row(cells, columns, lexicon))
-            .collect();
+        let col_specs = column_specs(&self.rows[body_start..], columns);
+        let mut rows: Vec<Row> = Vec::with_capacity(self.rows.len());
+        for cells in self.rows {
+            rows.push(table_row(cells, columns, lexicon));
+        }
         let body = rows.split_off(header);
         let block = Block::Table(Box::new(Table {
             col_specs,
@@ -122,37 +127,40 @@ impl TableModel<'_> {
 }
 
 fn columns_in_order(rows: &[Vec<TableCell<'_>>]) -> bool {
-    rows.iter().all(|row| {
-        row.iter()
-            .filter_map(|cell| {
-                cell.lines
-                    .iter()
-                    .map(|line| line.bbox.x0())
-                    .reduce(f32::min)
-            })
-            .is_sorted_by(|left, right| left < right)
-    })
+    for row in rows {
+        let mut before = None;
+        for cell in row {
+            let Some((left, _)) = cell.sides() else {
+                continue;
+            };
+            if before.is_some_and(|before| before >= left) {
+                return false;
+            }
+            before = Some(left);
+        }
+    }
+    true
 }
 
 fn text_grid(rows: &[Vec<TableCell<'_>>], columns: usize) -> Vec<Vec<String>> {
-    rows.iter()
-        .map(|row| {
-            let mut texts = vec![String::new(); columns];
-            for cell in row {
-                if let Some(slot) = texts.get_mut(cell.column) {
-                    *slot = cell_text(cell);
-                }
+    let mut grid = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut texts = vec![String::new(); columns];
+        for cell in row {
+            if let Some(slot) = texts.get_mut(cell.column) {
+                *slot = line_text(&cell.lines);
             }
-            texts
-        })
-        .collect()
+        }
+        grid.push(texts);
+    }
+    grid
 }
 
 fn table_row(cells: Vec<TableCell<'_>>, columns: usize, lexicon: &Lexicon) -> Row {
-    let mut out = Vec::new();
+    let mut out: Vec<Cell> = Vec::new();
     let mut next = 0;
     for cell in cells {
-        out.extend((next..cell.column).map(|_| Cell::default()));
+        add_empty(&mut out, next, cell.column);
         let content = if cell.lines.is_empty() {
             Vec::new()
         } else {
@@ -169,19 +177,15 @@ fn table_row(cells: Vec<TableCell<'_>>, columns: usize, lexicon: &Lexicon) -> Ro
         });
         next = cell.column + cell.span;
     }
-    out.extend((next..columns).map(|_| Cell::default()));
+    add_empty(&mut out, next, columns);
     Row {
         attr: Attr::default(),
         cells: out,
     }
 }
 
-fn cell_text(cell: &TableCell<'_>) -> String {
-    cell.lines
-        .iter()
-        .map(TextLine::text)
-        .collect::<Vec<_>>()
-        .join(" ")
+fn add_empty(cells: &mut Vec<Cell>, from: usize, to: usize) {
+    cells.resize_with(cells.len() + to.saturating_sub(from), Cell::default);
 }
 
 fn is_numeric(text: &str) -> bool {
@@ -209,11 +213,11 @@ fn header_rows(rows: &[Vec<TableCell<'_>>], columns: usize) -> usize {
     }
     let first_has_number = first
         .iter()
-        .any(|cell| !cell.lines.is_empty() && is_numeric(&cell_text(cell)));
+        .any(|cell| !cell.lines.is_empty() && is_numeric(&line_text(&cell.lines)));
     let mut numeric: Vec<Option<bool>> = vec![None; columns];
     for cell in body.iter().flatten().filter(|cell| !cell.lines.is_empty()) {
         if let Some(state) = numeric.get_mut(cell.column) {
-            *state = Some(state.unwrap_or(true) && is_numeric(&cell_text(cell)));
+            *state = Some(state.unwrap_or(true) && is_numeric(&line_text(&cell.lines)));
         }
     }
     let numeric_column = first
@@ -222,31 +226,34 @@ fn header_rows(rows: &[Vec<TableCell<'_>>], columns: usize) -> usize {
     usize::from(filled(first) && !first_has_number && numeric_column)
 }
 
-fn column_alignments(rows: &[Vec<TableCell<'_>>], columns: usize) -> Vec<Alignment> {
+fn column_specs(rows: &[Vec<TableCell<'_>>], columns: usize) -> Vec<ColSpec> {
     let mut sides: Vec<Vec<Gap>> = vec![Vec::new(); columns];
     for cell in rows.iter().flatten().filter(|cell| cell.span == 1) {
-        let text = cell
-            .lines
-            .iter()
-            .map(|line| (line.bbox.x0(), line.bbox.x1()))
-            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
-        if let (Some((x0, x1)), Some(column)) = (text, sides.get_mut(cell.column)) {
+        if let (Some((x0, x1)), Some(column)) = (cell.sides(), sides.get_mut(cell.column)) {
             column.push((x0 - cell.frame.0, cell.frame.1 - x1));
         }
     }
-    sides.iter().map(|sides| alignment(sides)).collect()
+    let mut specs = Vec::with_capacity(columns);
+    for sides in &sides {
+        specs.push(ColSpec {
+            align: alignment(sides),
+            width: ColWidth::ColWidthDefault,
+        });
+    }
+    specs
 }
 
 fn alignment(sides: &[Gap]) -> Alignment {
     if sides.len() < 2 {
         return Alignment::AlignDefault;
     }
-    let spread = |side: fn(&Gap) -> f32| {
-        let values = sides.iter().map(side);
-        values.clone().fold(f32::NEG_INFINITY, f32::max) - values.fold(f32::INFINITY, f32::min)
-    };
-    let left_fixed = spread(|gap| gap.0) <= EDGE_TOLERANCE;
-    let right_fixed = spread(|gap| gap.1) <= EDGE_TOLERANCE;
+    let (mut low, mut high) = (sides[0], sides[0]);
+    for side in sides {
+        low = (low.0.min(side.0), low.1.min(side.1));
+        high = (high.0.max(side.0), high.1.max(side.1));
+    }
+    let left_fixed = high.0 - low.0 <= EDGE_TOLERANCE;
+    let right_fixed = high.1 - low.1 <= EDGE_TOLERANCE;
     let centered = sides
         .iter()
         .all(|(left, right)| (left - right).abs() <= 2.0 * EDGE_TOLERANCE);
@@ -304,35 +311,37 @@ pub(crate) fn ruled<'p>(
     budget: &mut CellBudget,
     context: &Context,
 ) -> Result<(Vec<TableModel<'p>>, Vec<TextRun<'p>>)> {
-    let grids: Vec<(Grid, Rect)> = grids(page, frame, context)?
-        .into_iter()
-        .filter_map(|grid| grid.bbox().map(|bbox| (grid, bbox)))
-        .collect();
-    let mut placed: Vec<Vec<Placed<'p>>> = grids.iter().map(|_| Vec::new()).collect();
-    let mut rest = Vec::new();
-    for run in runs {
-        context.check_deadline()?;
-        let center = run.bbox.center();
-        let slot = grids.iter().enumerate().find_map(|(index, (grid, bbox))| {
-            bbox.contains_point(center)
-                .then(|| grid.cell_of(center))
-                .flatten()
-                .map(|cell| (index, cell))
-        });
-        match slot {
-            Some((index, (row, column))) => placed[index].push(Placed { row, column, run }),
-            None => rest.push(run),
+    let mut found: Vec<(Grid, Rect, Vec<Placed<'p>>)> = Vec::new();
+    for grid in grids(page, frame, context)? {
+        if let Some(bbox) = grid.bbox() {
+            found.push((grid, bbox, Vec::new()));
         }
     }
+    let mut rest = Vec::new();
+    'runs: for run in runs {
+        context.check_deadline()?;
+        let center = run.bbox.center();
+        for (grid, bbox, placed) in &mut found {
+            if bbox.contains_point(center)
+                && let Some((row, column)) = grid.cell_of(center)
+            {
+                placed.push(Placed { row, column, run });
+                continue 'runs;
+            }
+        }
+        rest.push(run);
+    }
     let mut tables = Vec::new();
-    for ((grid, bbox), runs) in grids.into_iter().zip(placed) {
-        if runs.is_empty() {
+    for (grid, bbox, placed) in found {
+        if placed.is_empty() {
             continue;
         }
         if budget.take(grid.ys.len() - 1, grid.xs.len() - 1) {
-            tables.push(grid_table(&grid, bbox, runs, context)?);
+            tables.push(grid_table(&grid, bbox, placed, context)?);
         } else {
-            rest.extend(runs.into_iter().map(|placed| placed.run));
+            for placed in placed {
+                rest.push(placed.run);
+            }
         }
     }
     Ok((tables, rest))
@@ -346,53 +355,50 @@ struct Placed<'p> {
 
 fn grid_table<'p>(
     grid: &Grid,
-    bbox: Rect,
+    mut bbox: Rect,
     runs: Vec<Placed<'p>>,
     context: &Context,
 ) -> Result<TableModel<'p>> {
-    let bbox = runs
-        .iter()
-        .try_fold(bbox, |bbox, placed| union(bbox, placed.run.bbox))?;
     let columns = grid.xs.len() - 1;
-    let mut cells = vec![vec![Vec::new(); columns]; grid.ys.len() - 1];
+    let mut cells: Vec<Vec<TextRun<'p>>> = Vec::new();
+    cells.resize_with((grid.ys.len() - 1) * columns, Vec::new);
     for Placed { row, column, run } in runs {
-        cells[row][column].push(run);
+        bbox = union(bbox, run.bbox)?;
+        cells[row * columns + column].push(run);
     }
-    let rows = cells
-        .into_iter()
-        .enumerate()
-        .map(|(row, mut runs)| {
-            context.check_deadline()?;
-            let mut out = Vec::new();
-            let mut column = 0;
-            while column < columns {
-                let mut span = 1;
-                while column + span < columns && !grid.has_boundary(row, column + span) {
-                    span += 1;
-                }
-                let cell_runs: Vec<TextRun<'p>> = runs[column..column + span]
-                    .iter_mut()
-                    .flat_map(std::mem::take)
-                    .collect();
-                out.push(TableCell {
-                    column,
-                    span,
-                    lines: cluster_lines(cell_runs, |run| run.bbox)
-                        .into_iter()
-                        .filter_map(|line| TextLine::new(line).transpose())
-                        .collect::<Result<_>>()?,
-                    frame: (grid.xs[column], grid.xs[column + span]),
-                });
-                column += span;
+    let mut rows = Vec::with_capacity(grid.ys.len() - 1);
+    for (row, cells) in cells.chunks_mut(columns).enumerate() {
+        context.check_deadline()?;
+        let mut out = Vec::new();
+        let mut column = 0;
+        while column < columns {
+            let mut runs = std::mem::take(&mut cells[column]);
+            let mut span = 1;
+            while column + span < columns && !grid.has_boundary(row, column + span) {
+                runs.append(&mut cells[column + span]);
+                span += 1;
             }
-            Ok(out)
-        })
-        .collect::<Result<_>>()?;
-    Ok(TableModel {
-        bbox,
-        frames: grid.xs.windows(2).map(|pair| (pair[0], pair[1])).collect(),
-        rows,
-    })
+            let mut lines = Vec::new();
+            for line in cluster_lines(runs, TextRun::bbox) {
+                if let Some(line) = TextLine::new(line)? {
+                    lines.push(line);
+                }
+            }
+            out.push(TableCell {
+                column,
+                span,
+                lines,
+                frame: (grid.xs[column], grid.xs[column + span]),
+            });
+            column += span;
+        }
+        rows.push(out);
+    }
+    let mut frames = Vec::with_capacity(columns);
+    for pair in grid.xs.windows(2) {
+        frames.push((pair[0], pair[1]));
+    }
+    Ok(TableModel { bbox, frames, rows })
 }
 
 pub(crate) fn grids(page: &Page, frame: &ReadingFrame, context: &Context) -> Result<Vec<Grid>> {
@@ -446,27 +452,27 @@ pub(crate) fn grids(page: &Page, frame: &ReadingFrame, context: &Context) -> Res
     for (index, rule) in vertical.into_iter().enumerate() {
         components[owners[offset + index]].1.push(rule);
     }
-    Ok(components
-        .into_iter()
-        .filter_map(|(across, down)| {
-            let xs = distinct(
-                down.iter()
-                    .map(|rule| rule.at)
-                    .chain(across.iter().flat_map(|rule| [rule.from, rule.to])),
-            );
-            let ys = distinct(
-                across
-                    .iter()
-                    .map(|rule| rule.at)
-                    .chain(down.iter().flat_map(|rule| [rule.from, rule.to])),
-            );
-            (xs.len() >= 3 && ys.len() >= 3).then_some(Grid {
+    let mut grids = Vec::new();
+    for (across, down) in components {
+        let (mut xs, mut ys) = (Vec::new(), Vec::new());
+        for rule in &down {
+            xs.push(rule.at);
+            ys.extend_from_slice(&[rule.from, rule.to]);
+        }
+        for rule in &across {
+            ys.push(rule.at);
+            xs.extend_from_slice(&[rule.from, rule.to]);
+        }
+        let (xs, ys) = (distinct(xs), distinct(ys));
+        if xs.len() >= 3 && ys.len() >= 3 {
+            grids.push(Grid {
                 xs,
                 ys,
                 verticals: down,
-            })
-        })
-        .collect())
+            });
+        }
+    }
+    Ok(grids)
 }
 
 fn find(parent: &mut [usize], mut index: usize) -> usize {
@@ -477,8 +483,7 @@ fn find(parent: &mut [usize], mut index: usize) -> usize {
     index
 }
 
-fn distinct(values: impl Iterator<Item = f32>) -> Vec<f32> {
-    let mut values: Vec<f32> = values.collect();
+fn distinct(mut values: Vec<f32>) -> Vec<f32> {
     values.sort_cold_by(f32::total_cmp);
     values.dedup_by(|later, earlier| *later - *earlier <= ALIGN);
     values
@@ -701,7 +706,7 @@ fn finish<'p>(
     pieces: &mut Vec<Piece<'p>>,
 ) -> Result<()> {
     let rows = std::mem::take(candidate);
-    let bbox = union_all(rows.iter().map(|row| row.bbox))?;
+    let bbox = union_all(&mut rows.iter().map(|row| row.bbox))?;
     let accepted = bands.filter(|bands| {
         rows.len() >= 2
             && bands.len() >= 2
@@ -767,28 +772,23 @@ fn two_columns_of_prose(rows: &[Strip<'_>], bands: &[Gap]) -> bool {
         })
 }
 
-fn borderless_table<'p>(rows: Vec<Strip<'p>>, bands: &[Gap], bbox: Rect) -> TableModel<'p> {
-    let rows = rows
-        .into_iter()
-        .map(|row| {
-            row.elements
-                .into_iter()
-                .filter_map(|element| match element {
-                    Element::Text(line) => Some(line),
-                    _ => None,
-                })
-                .map(|line| {
-                    let column = band_of(bands, &line);
-                    TableCell {
-                        column,
-                        span: 1,
-                        lines: vec![line],
-                        frame: bands[column],
-                    }
-                })
-                .collect()
-        })
-        .collect();
+fn borderless_table<'p>(strips: Vec<Strip<'p>>, bands: &[Gap], bbox: Rect) -> TableModel<'p> {
+    let mut rows = Vec::with_capacity(strips.len());
+    for strip in strips {
+        let mut row = Vec::with_capacity(strip.elements.len());
+        for element in strip.elements {
+            if let Element::Text(line) = element {
+                let column = band_of(bands, &line);
+                row.push(TableCell {
+                    column,
+                    span: 1,
+                    lines: vec![line],
+                    frame: bands[column],
+                });
+            }
+        }
+        rows.push(row);
+    }
     TableModel {
         bbox,
         frames: bands.to_vec(),

@@ -3,7 +3,7 @@ use weavon_ast::SortCold as _;
 
 use weavon_pages::Rect;
 
-use crate::runs::{FontStyle, TextRun, modal_size, union_all};
+use crate::runs::{FontStyle, TextRun, modal_size, union};
 
 const WORD_GAP_EM: f32 = 0.15;
 pub(crate) const SEGMENT_GAP_EM: f32 = 1.0;
@@ -21,15 +21,15 @@ pub(crate) struct TextLine<'p> {
 impl<'p> TextLine<'p> {
     pub(crate) fn new(mut runs: Vec<TextRun<'p>>) -> Result<Option<Self>> {
         reading_order(&mut runs);
-        let Some(bbox) = union_all(runs.iter().map(|run| run.bbox))? else {
+        let Some(first) = runs.first() else {
             return Ok(None);
         };
-        let size = modal_size(&runs).unwrap_or(runs[0].size);
-        let style = runs
-            .iter()
-            .map(|run| run.style)
-            .reduce(FontStyle::common)
-            .unwrap_or_default();
+        let (mut bbox, mut style) = (first.bbox, first.style);
+        for run in &runs[1..] {
+            bbox = union(bbox, run.bbox)?;
+            style = style.common(run.style);
+        }
+        let size = modal_size(&runs).unwrap_or(first.size);
         Ok(Some(Self {
             runs,
             bbox,
@@ -38,8 +38,12 @@ impl<'p> TextLine<'p> {
         }))
     }
 
-    pub(crate) fn join(lines: impl IntoIterator<Item = Self>) -> Result<Option<Self>> {
-        Self::new(lines.into_iter().flat_map(|line| line.runs).collect())
+    pub(crate) fn join(lines: Vec<Self>) -> Result<Option<Self>> {
+        let mut runs = Vec::new();
+        for mut line in lines {
+            runs.append(&mut line.runs);
+        }
+        Self::new(runs)
     }
 
     pub(crate) fn text(&self) -> String {
@@ -77,17 +81,16 @@ impl<'p> TextLine<'p> {
     }
 
     pub(crate) fn after(&self, offset: usize) -> Self {
-        let runs = self
-            .spans()
-            .filter(|(start, run)| offset < start + run.text.len())
-            .map(|(start, run)| TextRun {
-                text: run
-                    .text
-                    .get(offset.saturating_sub(start)..)
-                    .unwrap_or(run.text),
-                ..*run
-            })
-            .collect();
+        let mut runs = Vec::new();
+        for (start, run) in self.spans() {
+            if offset < start + run.text.len() {
+                let rest = run.text.get(offset.saturating_sub(start)..);
+                runs.push(TextRun {
+                    text: rest.unwrap_or(run.text),
+                    ..*run
+                });
+            }
+        }
         Self {
             runs,
             bbox: self.bbox,
@@ -97,25 +100,23 @@ impl<'p> TextLine<'p> {
     }
 
     pub(crate) fn words(&self) -> usize {
-        self.runs
-            .iter()
-            .flat_map(|run| run.text.split_whitespace())
-            .map(|word| {
-                word.chars()
-                    .filter(|&c| is_unspaced_script(c))
-                    .count()
-                    .max(1)
-            })
-            .sum()
+        let mut words = 0;
+        for run in &self.runs {
+            for word in run.text.split_whitespace() {
+                let letters = word.chars().filter(|&c| is_unspaced_script(c)).count();
+                words += letters.max(1);
+            }
+        }
+        words
     }
 
     pub(crate) fn baseline(&self) -> f32 {
-        let mut baselines: Vec<f32> = self
-            .runs
-            .iter()
-            .filter(|run| (run.size - self.size).abs() <= 0.5)
-            .map(|run| run.baseline)
-            .collect();
+        let mut baselines: Vec<f32> = Vec::with_capacity(self.runs.len());
+        for run in &self.runs {
+            if (run.size - self.size).abs() <= 0.5 {
+                baselines.push(run.baseline);
+            }
+        }
         baselines.sort_cold_by(f32::total_cmp);
         baselines
             .get(baselines.len() / 2)
@@ -126,13 +127,11 @@ impl<'p> TextLine<'p> {
 
 fn reading_order(runs: &mut [TextRun<'_>]) {
     runs.sort_cold_by(|a, b| a.bbox.x0().total_cmp(&b.bbox.x0()));
-    let weight = |rtl: bool| -> usize {
-        runs.iter()
-            .filter(|run| run.is_rtl() == rtl)
-            .map(TextRun::chars)
-            .sum()
-    };
-    let rtl_base = weight(true) > weight(false);
+    let mut weights = [0, 0];
+    for run in runs.iter() {
+        weights[usize::from(run.is_rtl())] += run.chars();
+    }
+    let rtl_base = weights[1] > weights[0];
     if rtl_base {
         runs.reverse();
     }
@@ -150,7 +149,7 @@ pub(crate) fn needs_space(left: &TextRun<'_>, right: &TextRun<'_>) -> bool {
         && !right.text.starts_with(char::is_whitespace)
 }
 
-pub(crate) fn cluster_lines<T>(mut items: Vec<T>, bbox: impl Fn(&T) -> Rect) -> Vec<Vec<T>> {
+pub(crate) fn cluster_lines<T>(mut items: Vec<T>, bbox: fn(&T) -> Rect) -> Vec<Vec<T>> {
     items.sort_cold_by(|a, b| {
         let (a, b) = (bbox(a), bbox(b));
         a.center()
@@ -199,11 +198,15 @@ pub(crate) fn split_at_gaps<'p>(mut runs: Vec<TextRun<'p>>) -> Vec<Vec<TextRun<'
 }
 
 pub(crate) fn segments(runs: Vec<TextRun<'_>>) -> Result<Vec<TextLine<'_>>> {
-    cluster_lines(runs, |run| run.bbox)
-        .into_iter()
-        .flat_map(split_at_gaps)
-        .filter_map(|piece| TextLine::new(piece).transpose())
-        .collect()
+    let mut segments = Vec::new();
+    for line in cluster_lines(runs, TextRun::bbox) {
+        for piece in split_at_gaps(line) {
+            if let Some(segment) = TextLine::new(piece)? {
+                segments.push(segment);
+            }
+        }
+    }
+    Ok(segments)
 }
 
 pub(crate) fn is_unspaced_script(c: char) -> bool {
