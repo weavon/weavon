@@ -17,6 +17,8 @@ use super::scratch::Scratch;
 use super::{Selection, parse_config, write_json};
 
 #[cfg(unix)]
+mod random_ids;
+#[cfg(unix)]
 mod stability;
 
 #[cfg(unix)]

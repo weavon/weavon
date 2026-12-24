@@ -138,6 +138,103 @@ fn nothing_stays_after_sigkill() {
     nothing_stays_after("KILL", 9);
 }
 
+/// `exec` keeps the process identifier of the shell, so the shell makes the
+/// folder with the name that the harness tries first.
+#[test]
+fn a_folder_that_the_harness_did_not_make_stays_after_sigkill() {
+    let folder = TestFolder::new("folder-of-another-owner");
+    folder.write("conformance/cases/s/f.toml", "");
+    // This `perl` gets one message, stops the harness with SIGKILL, and gives
+    // the message to the real cleanup process.
+    folder.write(
+        "bin/perl",
+        "#!/bin/sh
+exec \"$REAL_PERL\" -e '
+    my $message = \"\";
+    while (sysread STDIN, my $byte, 1) {
+        $message .= $byte;
+        last if $byte eq \"\\0\";
+    }
+    kill \"KILL\", getppid;
+    open my $cleanup, \"|-\", $ENV{REAL_PERL}, @ARGV or die $!;
+    print $cleanup $message;
+' -- \"$@\"
+",
+    );
+    let perl = folder.0.join("bin/perl");
+    fs::set_permissions(&perl, fs::Permissions::from_mode(0o755)).unwrap();
+    let program = folder.program("program", "cat");
+    let output = Command::new("sh")
+        .args([
+            "-c",
+            "REAL_PERL=$(command -v perl) && export REAL_PERL && mkdir \"tmp/weavon-harness-$$-0\" && echo text > \"tmp/weavon-harness-$$-0/kept\" && export WEAVON_HARNESS_PATH=\"$PWD/bin\" && exec \"$@\"",
+            "sh",
+            env!("CARGO_BIN_EXE_weavon-harness"),
+            "record",
+            "--root",
+            ".",
+            "--register-oracle",
+            "--oracle",
+        ])
+        .arg(&program)
+        .current_dir(&folder.0)
+        .env("TMPDIR", "tmp")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.signal(), Some(9), "{output:?}");
+    let folders: Vec<_> = fs::read_dir(folder.0.join("tmp"))
+        .unwrap()
+        .map(|entry| fs::read_to_string(entry.unwrap().path().join("kept")).ok())
+        .collect();
+    assert_eq!(folders, [Some("text\n".to_owned())]);
+}
+
+#[test]
+fn the_cleanup_process_closes_each_inherited_file() {
+    let folder = TestFolder::new("inherited-file");
+    let has_file = |log: &str| {
+        format!(
+            "if perl -MPOSIX -e 'exit !defined POSIX::dup(300)'; then echo open; else echo closed; fi >> '{}'",
+            folder.0.join(log).display()
+        )
+    };
+    let oracle = folder.program(
+        "oracle",
+        &format!("{}\nkill -KILL \"$HARNESS\"", has_file("program.log")),
+    );
+    folder.program(
+        "bin/rm",
+        &format!("{}\nPATH=${{PATH#*:}}\nexec rm \"$@\"", has_file("rm.log")),
+    );
+    folder.write(
+        "case",
+        "[[case]]\nid = \"a\"\ncmd = [\"x\"]\nenv = { HARNESS = \"PID\" }\n",
+    );
+    folder.write("conformance/cases/s/f.toml", "");
+    let output = Command::new("sh")
+        .args([
+            "-c",
+            "ulimit -n 1024 && sed \"s/PID/$$/\" case > conformance/cases/s/f.toml && PATH=\"$PWD/bin:$PATH\" && exec perl -MPOSIX -e 'POSIX::dup2(1, 300) or die $!; exec @ARGV' \"$@\"",
+            "sh",
+            env!("CARGO_BIN_EXE_weavon-harness"),
+            "record",
+            "--root",
+            ".",
+            "--register-oracle",
+            "--oracle",
+        ])
+        .arg(&oracle)
+        .current_dir(&folder.0)
+        .env("TMPDIR", "tmp")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.signal(), Some(9), "{output:?}");
+    assert_eq!(folder.temporary_folders(), 0);
+    let log = |name: &str| fs::read_to_string(folder.0.join(name)).unwrap();
+    assert_eq!(log("program.log"), "open\n");
+    assert_eq!(log("rm.log"), "closed\n");
+}
+
 #[test]
 fn a_run_counts_the_skipped_write_units_and_fails_above_the_limit() {
     let folder = TestFolder::new("writer-skipped");

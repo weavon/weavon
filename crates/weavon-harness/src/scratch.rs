@@ -146,6 +146,73 @@ for (1 .. 100) {
             .map_or(Ok(()), |pipe| pipe.write_all(&message))
             .map_err(|e| format!("the cleanup process ended: {e}"))
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::scratch::Scratch;
+
+        #[test]
+        fn a_group_that_the_harness_never_starts_gets_no_signal() {
+            let scratch = Scratch::new().unwrap();
+            let folder = scratch.path().join("folder");
+            std::fs::create_dir(&folder).unwrap();
+            let mut cleanup = start().unwrap();
+            let mut messages = cleanup.stdin.take().unwrap();
+            // For `kill`, the group 0 is the group of the cleanup process.
+            messages.write_all(b"+g0\0+gx\0+f").unwrap();
+            messages.write_all(folder.as_os_str().as_bytes()).unwrap();
+            messages.write_all(b"\0").unwrap();
+            drop(messages);
+            let status = cleanup.wait().unwrap();
+            assert!(status.success(), "{status}");
+            assert!(!folder.exists());
+        }
+
+        #[test]
+        fn a_group_with_no_process_gets_one_signal() {
+            let start_group = |program: &str, arg: &str| {
+                Command::new(program)
+                    .arg(arg)
+                    .process_group(0)
+                    .spawn()
+                    .unwrap()
+            };
+            let mut ended = start_group("true", "");
+            ended.wait().unwrap();
+            let mut running = start_group("sleep", "600");
+            let log_signals = r#"
+BEGIN {
+    *CORE::GLOBAL::kill = sub {
+        my ($signal, $group) = @_;
+        print "$group\n";
+        CORE::kill($signal, $group);
+    };
+}
+"#;
+            let mut cleanup = Command::new(crate::exec::Launcher::from_env().unwrap().perl)
+                .args(["-e", &format!("{log_signals}{SCRIPT}")])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let messages = format!("+g{}\0+g{}\0", ended.id(), running.id());
+            let mut stdin = cleanup.stdin.take().unwrap();
+            stdin.write_all(messages.as_bytes()).unwrap();
+            drop(stdin);
+            running.wait().unwrap();
+            let output = cleanup.wait_with_output().unwrap();
+            let signals = String::from_utf8(output.stdout).unwrap();
+            let count = |group: u32| {
+                signals
+                    .lines()
+                    .filter(|line| *line == format!("-{group}"))
+                    .count()
+            };
+            assert_eq!(count(ended.id()), 1, "{signals}");
+            assert!(count(running.id()) > 1, "{signals}");
+        }
+    }
 }
 
 #[cfg(test)]

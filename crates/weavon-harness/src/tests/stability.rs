@@ -6,7 +6,7 @@ use crate::cases::load_units;
 use crate::oracle::{record, verify_oracle};
 use crate::run::run;
 
-const VERSION: &str = "if [ \"$1\" = --version ]; then echo 'fake 1'; exit 0; fi\n";
+pub(super) const VERSION: &str = "if [ \"$1\" = --version ]; then echo 'fake 1'; exit 0; fi\n";
 
 fn notebook(first_id: &str, second_id: &str, text: &str) -> String {
     format!(
@@ -15,19 +15,19 @@ fn notebook(first_id: &str, second_id: &str, text: &str) -> String {
 }
 
 // Each run is a new process, so `$$` gives each run its own identifiers.
-const RANDOM_ID: &str = "$(printf %08x $$)-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-const OTHER_RANDOM_ID: &str = "$(printf %08x $$)-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+pub(super) const RANDOM_ID: &str = "$(printf %08x $$)-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+pub(super) const OTHER_RANDOM_ID: &str = "$(printf %08x $$)-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
-fn one_command(fixture: &Fixture, fields: &str) {
+pub(super) fn one_command(fixture: &Fixture, fields: &str) {
     fixture.cases(&format!("[[case]]\nid = \"a\"\ncmd = [\"x\"]\n{fields}"));
 }
 
-fn status(fixture: &Fixture, oracle: &Path, weavon: &Path) -> String {
+pub(super) fn status(fixture: &Fixture, oracle: &Path, weavon: &Path) -> String {
     run(fixture.open("run", &[], oracle, weavon)).unwrap();
     fixture.report_statuses().remove("s/f/a#cmd").unwrap()
 }
 
-fn has_a_stored_result(fixture: &Fixture) -> bool {
+pub(super) fn has_a_stored_result(fixture: &Fixture) -> bool {
     fixture.root.join("conformance/expected/s/f.json").exists()
 }
 
