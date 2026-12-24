@@ -38,7 +38,7 @@ pub(super) fn write(
         limit,
         cells: context.limits.max_table_cells,
         table_depth: 0,
-        output_limit: (context.limits.max_input_size.min(64 << 20)) as usize,
+        output_limit: crate::output_limit(context) as usize,
         out: Buffer::default(),
         outer: Vec::new(),
         held: Vec::new(),
@@ -73,9 +73,7 @@ pub(super) fn write(
         if options.table_of_contents {
             fields.insert("toc", Val::Bool(true));
         }
-        let limit = writer
-            .output_limit
-            .min(usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX));
+        let limit = writer.output_limit;
         let work_limit = limit.saturating_mul(4);
         let output = context.render_template_limited(template, fields, None, work_limit, limit)?;
         (output.map(Into::into).ok_or_else(output_error)).map_err(Into::into)

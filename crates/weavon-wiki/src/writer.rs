@@ -26,7 +26,7 @@ pub(crate) fn write(
     let mut writer = Writer {
         options,
         depth_limit: context.limits.max_nesting_depth,
-        output_limit: context.limits.max_input_size.min(64 << 20),
+        output_limit: crate::output_limit(context),
         cells_left: context.limits.max_table_cells,
         notes: Vec::new(),
         messages: Vec::new(),
@@ -99,6 +99,7 @@ pub(crate) fn write(
             body
         }
     };
+    writer.output_size(body.len())?;
     for message in writer.messages.drain(..) {
         context.report(message);
     }
