@@ -11,7 +11,7 @@ use weavon_core::shared::{IntoText, text_from};
 
 use crate::attrs;
 use crate::blocks::{
-    Align, CodeBlockData, Content, Kind, ListKind, Node, NumStyle, TableData, Tree,
+    Align, CodeBlockData, Content, Kind, Link, ListKind, Node, NumStyle, TableData, Tree,
 };
 use crate::inlines::{Env, LinkDef, parse_inlines};
 use crate::sourcepos::{CellPos, InlineSource};
@@ -38,7 +38,7 @@ struct Converter<'a> {
     heading_ids: FastHashMap<usize, String>,
     /// First-pass parsed heading inlines reused during conversion when proven identical.
     heading_inlines: FastHashMap<usize, Vec<Inline>>,
-    buffers: crate::inlines::Buffers,
+    tape: std::cell::RefCell<crate::inlines::Tape>,
     /// The source spans, for `Context::track_source_spans`.
     spans: Option<&'a Spans>,
     /// The end of the last item of the list that `block` made: the block
@@ -48,11 +48,6 @@ struct Converter<'a> {
 
 /// Converts the block tree of a document, draining node content as blocks are built.
 pub(crate) fn convert(tree: &mut Tree<'_>, config: &Config, spans: Option<&Spans>) -> Vec<Block> {
-    let root: Vec<usize> = tree
-        .nodes
-        .first_mut()
-        .map(|n| std::mem::take(&mut n.children))
-        .unwrap_or_default();
     let note_indices = std::mem::take(&mut tree.notes);
     let mut converter = Converter {
         config,
@@ -66,7 +61,7 @@ pub(crate) fn convert(tree: &mut Tree<'_>, config: &Config, spans: Option<&Spans
         current_note: None,
         heading_ids: FastHashMap::default(),
         heading_inlines: FastHashMap::default(),
-        buffers: crate::inlines::Buffers::default(),
+        tape: std::cell::RefCell::default(),
         spans,
         list_end: None,
     };
@@ -86,14 +81,9 @@ pub(crate) fn convert(tree: &mut Tree<'_>, config: &Config, spans: Option<&Spans
         }
         let mut notes = HashMap::new();
         for (label, index) in &labels {
-            let (children, depth) = converter
-                .nodes
-                .get_mut(*index)
-                .map_or((Vec::new(), 1), |n| {
-                    (std::mem::take(&mut n.children), n.depth)
-                });
+            let depth = converter.nodes.at(*index).depth;
             converter.current_note = Some(label.clone());
-            notes.insert(label.clone(), converter.blocks(&children, depth));
+            notes.insert(label.clone(), converter.blocks(*index, depth));
         }
         converter.notes = notes;
         converter.current_note = None;
@@ -102,9 +92,9 @@ pub(crate) fn convert(tree: &mut Tree<'_>, config: &Config, spans: Option<&Spans
         spans.recorder.write_ref().truncate(mark);
     }
     if config.auto_identifiers || config.implicit_refs {
-        converter.assign_heading_ids(&root);
+        converter.assign_heading_ids();
     }
-    let mut blocks = converter.blocks(&root, 1);
+    let mut blocks = converter.blocks(0, 1);
     if config.implicit_figures {
         weavon_ast::walk::walk_blocks_mut(&mut blocks, make_figure);
     }
@@ -137,19 +127,33 @@ fn make_tight(blocks: &mut Vec<Block>) {
 }
 
 /// The heading node indexes of the tree in document order.
-fn heading_order(nodes: &[Node], root: &[usize]) -> Vec<usize> {
+fn heading_order(nodes: &[Node]) -> Vec<usize> {
     let mut headings = Vec::new();
-    let mut stack: Vec<usize> = root.iter().copied().rev().collect();
+    let mut stack = vec![0];
     while let Some(index) = stack.pop() {
         if let Some(node) = nodes.get(index) {
+            stack.extend(node.next.map(Link::index));
             if matches!(node.kind, Kind::Heading { .. }) {
                 headings.push(index);
-            } else if !node.children.is_empty() {
-                stack.extend(node.children.iter().rev());
+            } else {
+                stack.extend(node.first_child.map(Link::index));
             }
         }
     }
     headings
+}
+
+struct Children {
+    next: Option<Link>,
+    count: usize,
+}
+
+impl Children {
+    fn next(&mut self, nodes: &[Node]) -> Option<usize> {
+        let index = self.next?.index();
+        self.next = nodes.get(index)?.next;
+        Some(index)
+    }
 }
 
 impl Converter<'_> {
@@ -157,8 +161,8 @@ impl Converter<'_> {
     /// first-pass inlines (without implicit heading references, matching
     /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> / I-SHARED-05), and then registers implicit heading
     /// references for the final inline conversion pass.
-    fn assign_heading_ids(&mut self, root: &[usize]) {
-        let headings = heading_order(self.nodes, root);
+    fn assign_heading_ids(&mut self) {
+        let headings = heading_order(self.nodes);
         if headings.is_empty() {
             return;
         }
@@ -315,19 +319,26 @@ impl Converter<'_> {
             current_note: self.current_note.as_deref(),
             depth_budget: self.config.max_depth.saturating_sub(depth),
             dir,
-            buffers: &self.buffers,
+            tape: &self.tape,
         };
         parse_inlines(text, &env, source)
     }
 
-    fn blocks(&mut self, children: &[usize], depth: usize) -> Vec<Block> {
-        let mut out = Vec::with_capacity(children.len());
-        for &index in children {
+    fn children(&self, parent: usize) -> Children {
+        let parent = self.nodes.at(parent);
+        Children {
+            next: parent.first_child,
+            count: parent.child_count as usize,
+        }
+    }
+
+    fn blocks(&mut self, parent: usize, depth: usize) -> Vec<Block> {
+        let mut children = self.children(parent);
+        let mut out = Vec::with_capacity(children.count);
+        while let Some(index) = children.next(self.nodes) {
             let before = out.len();
             self.block(index, depth, &mut out);
-            let Some(node) = self.nodes.get_mut(index) else {
-                continue;
-            };
+            let node = self.nodes.at(index);
             if let Some(spans) = self.spans
                 && out.len() == before + 1
                 && let Some(mut span) = node.source.as_deref().and_then(|s| spans.map.block_span(s))
@@ -343,6 +354,9 @@ impl Converter<'_> {
             let node = self.nodes.at_mut(index);
             let source = self.config.sourcepos.then(|| node.source.take()).flatten();
             let block_attrs = node.block_attrs.take();
+            if block_attrs.is_none() && !self.config.sourcepos {
+                continue;
+            }
             for block in out.iter_mut().skip(before) {
                 if let Some(source) = &source {
                     let rendered = source.render();
@@ -371,12 +385,8 @@ impl Converter<'_> {
     /// The blocks of a list item or a definition. The attributes of the item go to
     /// each of its blocks, as `renderChildren` of `Commonmark/Blocks.hs` adds them.
     fn item_blocks(&mut self, item: usize, depth: usize) -> Vec<Block> {
-        let Some(node) = self.nodes.get_mut(item) else {
-            return Vec::new();
-        };
-        let children = std::mem::take(&mut node.children);
-        let block_attrs = node.block_attrs.take();
-        let mut blocks = self.blocks(&children, depth);
+        let block_attrs = self.nodes.at_mut(item).block_attrs.take();
+        let mut blocks = self.blocks(item, depth);
         if let Some(pairs) = block_attrs.as_deref() {
             for block in &mut blocks {
                 add_block_attrs(pairs, block);
@@ -442,8 +452,7 @@ impl Converter<'_> {
                     .attr
                     .take()
                     .map_or_else(Attr::default, |b| *b);
-                let children = std::mem::take(&mut self.nodes[index].children);
-                out.push(Block::div(attr, self.blocks(&children, depth + 1)));
+                out.push(Block::div(attr, self.blocks(index, depth + 1)));
             }
             Dispatch::List(data) => out.push(self.list_block(index, depth, data)),
             Dispatch::Table(table) => out.extend(self.table_block(index, depth, table)),
@@ -452,17 +461,14 @@ impl Converter<'_> {
 
     #[inline]
     fn def_list_block(&mut self, index: usize, depth: usize) -> Block {
-        let list_children = std::mem::take(&mut self.nodes[index].children);
+        let mut children = self.children(index);
         let mut items = Vec::new();
-        for item in list_children {
-            if item >= self.nodes.len() {
-                continue;
-            }
+        while let Some(item) = children.next(self.nodes) {
             let tight = matches!(self.nodes[item].kind, Kind::DefItem { tight: true });
             let term = self.take_node_inlines(item, depth + 1);
-            let def_children = std::mem::take(&mut self.nodes[item].children);
+            let mut item_children = self.children(item);
             let mut definitions = Vec::new();
-            for definition in def_children {
+            while let Some(definition) = item_children.next(self.nodes) {
                 let mut blocks = self.item_blocks(definition, depth + 2);
                 if tight {
                     make_tight(&mut blocks);
@@ -511,24 +517,20 @@ impl Converter<'_> {
     #[inline]
     fn block_quote_block(&mut self, index: usize, depth: usize) -> Block {
         let marker = std::mem::take(&mut self.nodes[index].content);
-        let children = std::mem::take(&mut self.nodes[index].children);
         if self.config.alerts
-            && let Some(block) = self.alert(marker.as_str(self.source), &children, depth)
+            && let Some(block) = self.alert(marker.as_str(self.source), index, depth)
         {
             return block;
         }
-        Block::BlockQuote(self.blocks(&children, depth + 1))
+        Block::BlockQuote(self.blocks(index, depth + 1))
     }
 
     #[inline]
     fn list_block(&mut self, index: usize, depth: usize, data: crate::blocks::ListData) -> Block {
         self.list_end = None;
-        let children = std::mem::take(&mut self.nodes[index].children);
-        let mut items = Vec::with_capacity(children.len());
-        for item in children {
-            if item >= self.nodes.len() {
-                continue;
-            }
+        let mut children = self.children(index);
+        let mut items = Vec::with_capacity(children.count);
+        while let Some(item) = children.next(self.nodes) {
             let task = match &self.nodes[item].kind {
                 Kind::Item(item_data) => item_data.task,
                 _ => None,
@@ -704,13 +706,13 @@ impl Converter<'_> {
         Block::code_block(Attr::new("", classes, Vec::new()), text_from(text))
     }
 
-    fn alert(&mut self, marker: &str, children: &[usize], depth: usize) -> Option<Block> {
+    fn alert(&mut self, marker: &str, index: usize, depth: usize) -> Option<Block> {
         let title = crate::blocks::alert_title(marker)?;
         let mut blocks = vec![Block::div(
             Attr::new("", vec!["title".into()], Vec::new()),
             vec![Block::Para(vec![Inline::Str(title.into_text())])],
         )];
-        blocks.extend(self.blocks(children, depth + 1));
+        blocks.extend(self.blocks(index, depth + 1));
         Some(Block::div(
             Attr::new(
                 "",

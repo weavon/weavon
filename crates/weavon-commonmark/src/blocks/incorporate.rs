@@ -107,6 +107,55 @@ impl<'c> Parser<'c> {
         }
     }
 
+    pub(super) fn try_plain_line(&mut self, line: &'c str) -> bool {
+        if self.config.positions || self.skip_lines > 0 || self.skip_blank_line {
+            return false;
+        }
+        crate::steps::add(1 + line.len() as u64 / 64);
+        let first = line.as_bytes().first().copied();
+        let Some(tip) = self.nodes.get(self.tip) else {
+            return false;
+        };
+        let index = match (&tip.kind, first) {
+            _ if tip.parent != 0 => return false,
+            (Kind::Document, None) => {
+                self.line_number += 1;
+                return true;
+            }
+            (Kind::Paragraph, None) => {
+                self.line_number += 1;
+                self.finalize(self.tip);
+                return true;
+            }
+            (Kind::Document | Kind::Paragraph, Some(b)) => {
+                if is_space_or_tab(b) || self.config.block_special[usize::from(b)] {
+                    return false;
+                }
+                self.line_number += 1;
+                if self.tip == 0 {
+                    self.add_child(Kind::Paragraph)
+                } else {
+                    self.tip
+                }
+            }
+            (&Kind::CodeBlock(ci), _) => {
+                let code = self.code_blocks.at(ci);
+                let text = line.trim_start_matches([' ', '\t']).as_bytes().first();
+                if !code.fenced || code.fence_offset > 0 || text == Some(&code.fence_char) {
+                    return false;
+                }
+                self.line_number += 1;
+                self.tip
+            }
+            _ => return false,
+        };
+        if let Some(node) = self.nodes.get_mut(index) {
+            node.content
+                .push_line(self.full, self.line_start, line, 0, !self.is_last_line);
+        }
+        true
+    }
+
     pub(super) fn incorporate_line(&mut self, line: &'c str) {
         if self.begin_line(line) == LineStart::Skipped {
             return;
@@ -124,11 +173,6 @@ impl<'c> Parser<'c> {
             && !self.config.block_special[usize::from(self.byte(self.next_nonspace))]
         {
             self.advance_next_nonspace();
-            let line = self.line_number;
-            if let Some(node) = self.nodes.get_mut(container) {
-                node.last_line_blank = false;
-                node.blank_line = line;
-            }
             self.add_line();
             return;
         }
@@ -269,48 +313,19 @@ impl<'c> Parser<'c> {
             self.add_line();
         } else {
             self.close_unmatched_blocks();
-            let line = self.line_number;
-            if self.blank
-                && let Some(last) = self.last_child(container)
-                && let Some(node) = self.nodes.get_mut(last)
-            {
-                node.last_line_blank = true;
-                node.blank_line = line;
-            }
-            let (
-                container_accepts_lines,
-                is_table,
-                is_block_quote_or_code_or_div,
-                is_item,
-                html_block_type,
-            ) = match self.kind(container) {
-                Kind::Paragraph => (true, false, false, false, None),
-                Kind::CodeBlock(_) => (true, false, true, false, None),
-                Kind::HtmlBlock(t) => (true, false, false, false, Some(*t)),
-                Kind::Table(_) => (true, true, false, false, None),
-                Kind::BlockQuote | Kind::Div { .. } => (false, false, true, false, None),
-                Kind::Item(_) => (false, false, false, true, None),
-                _ => (false, false, false, false, None),
+            let (container_accepts_lines, is_table, html_block_type) = match self.kind(container) {
+                Kind::Paragraph | Kind::CodeBlock(_) => (true, false, None),
+                Kind::HtmlBlock(t) => (true, false, Some(*t)),
+                Kind::Table(_) => (true, true, None),
+                _ => (false, false, None),
             };
             // A block start on the line makes it no blank line (`maybeBlank` upstream).
             // Only `Item` and `List` containers ever inspect `blanks`.
             if self.blank
                 && container == self.last_matched_container
-                && (is_item || matches!(self.kind(container), Kind::List(_)))
-                && let Some(node) = self.nodes.get_mut(container)
+                && matches!(self.kind(container), Kind::Item(_) | Kind::List(_))
             {
-                node.push_blank(line);
-            }
-            let last_line_blank = self.blank
-                && !(is_block_quote_or_code_or_div
-                    || (is_item
-                        && self.nodes.get(container).is_some_and(|n| {
-                            n.children.is_empty() && n.start_line == self.line_number
-                        })));
-            let line = self.line_number;
-            if let Some(node) = self.nodes.get_mut(container) {
-                node.last_line_blank = last_line_blank;
-                node.blank_line = line;
+                self.push_blank(container, self.line_number);
             }
             if is_table {
                 self.add_table_row(container);

@@ -13,6 +13,7 @@ pub(crate) use weavon_commonmark_cold::lists::{NumStyle, alert_title};
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::num::NonZeroU32;
 
 use weavon_ast::{Attr, Text};
 
@@ -209,9 +210,13 @@ pub(crate) enum Kind {
 pub(crate) struct Node {
     pub(crate) kind: Kind,
     pub(crate) parent: usize,
-    pub(crate) children: Vec<usize>,
+    pub(crate) first_child: Option<Link>,
+    pub(crate) last_child: Option<Link>,
+    pub(crate) next: Option<Link>,
+    pub(crate) previous: Option<Link>,
+    pub(crate) child_count: u32,
+    pub(crate) newest_blank: Option<Link>,
     pub(crate) open: bool,
-    pub(crate) last_line_blank: bool,
     pub(crate) start_line: usize,
     pub(crate) source: Option<Box<BlockPos>>,
     /// Bytes of link definitions removed from the start of the inline text.
@@ -223,33 +228,29 @@ pub(crate) struct Node {
     pub(crate) block_attrs: Option<Box<attrs::Pairs>>,
     /// An empty paragraph that stays.
     pub(crate) keep: bool,
-    /// The line that set `last_line_blank`. A newer value of a child wins at finalization.
-    pub(crate) blank_line: usize,
-    /// The blank lines that this container got directly (`blockBlanks` in `Commonmark/Blocks.hs`).
-    #[allow(
-        clippy::box_collection,
-        reason = "the box keeps `Node` 16 bytes smaller for paragraphs and other leaves without blanks"
-    )]
-    pub(crate) blanks: Option<Box<Vec<usize>>>,
     /// For a list item: a blank line ends the item (`listItemBlanksAtEnd`).
     pub(crate) blank_end: bool,
     /// For a list item: a blank line is inside the item (`listItemBlanksInside`).
     pub(crate) blank_inside: bool,
     /// Paragraphs of only reference definitions that left the children. Upstream they stay
     /// children, so that an item with one continues after a blank line.
-    pub(crate) removed_children: usize,
+    pub(crate) removed_children: u32,
 }
 
-const _: () = assert!(std::mem::size_of::<Node>() <= 168);
+const _: () = assert!(std::mem::size_of::<Node>() <= 144);
 
 impl Node {
     pub(crate) fn new(kind: Kind, parent: usize, start_line: usize, depth: usize) -> Self {
         Self {
             kind,
             parent,
-            children: Vec::new(),
+            first_child: None,
+            last_child: None,
+            next: None,
+            previous: None,
+            child_count: 0,
+            newest_blank: None,
             open: true,
-            last_line_blank: false,
             start_line,
             source: None,
             content_origin: 0,
@@ -258,22 +259,10 @@ impl Node {
             attr: None,
             block_attrs: None,
             keep: false,
-            blank_line: 0,
-            blanks: None,
             blank_end: false,
             blank_inside: false,
             removed_children: 0,
         }
-    }
-
-    pub(crate) fn push_blank(&mut self, line: usize) {
-        self.blanks
-            .get_or_insert_with(|| Box::new(Vec::new()))
-            .push(line);
-    }
-
-    pub(crate) fn blanks_slice(&self) -> &[usize] {
-        self.blanks.as_deref().map_or(&[], Vec::as_slice)
     }
 
     pub(crate) fn set_attr(&mut self, attr: Attr) {
@@ -287,6 +276,30 @@ impl Node {
     pub(crate) fn id(&self) -> &str {
         self.attr.as_deref().map_or("", |a| a.id.as_str())
     }
+}
+
+/// The place of a node or of a blank line. The first place, 0, needs no link, because
+/// it holds the document or nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Link(NonZeroU32);
+
+impl Link {
+    fn to(index: usize) -> Option<Self> {
+        u32::try_from(index)
+            .ok()
+            .and_then(NonZeroU32::new)
+            .map(Self)
+    }
+
+    pub(crate) fn index(self) -> usize {
+        self.0.get() as usize
+    }
+}
+
+#[derive(Default)]
+struct BlankLine {
+    line: usize,
+    previous: Option<Link>,
 }
 
 /// The cells of a pipe table.
@@ -317,6 +330,7 @@ struct Parser<'c> {
     /// The input ended: the finalizations of the open blocks run.
     at_end: bool,
     nodes: Vec<Node>,
+    blank_lines: Vec<BlankLine>,
     tables: Vec<TableData>,
     code_blocks: Vec<CodeBlockData>,
     /// The open fenced divs, outermost first, with their fence lengths.
@@ -331,9 +345,7 @@ struct Parser<'c> {
     spaces: Option<(usize, usize)>,
     /// The last line has no line ending (a metadata value).
     open_last_line: bool,
-    /// The whole text and the byte offset of each line, for attribute groups that span lines.
     full: &'c str,
-    line_starts: Vec<usize>,
     /// Byte offset of `self.line` within `self.full`.
     line_start: usize,
     /// Lines that an attribute group of an earlier line holds.
@@ -392,30 +404,30 @@ enum Continue {
 /// final line ending has no line ending, as in a metadata value: block starts
 /// that need a line ending do not match on it.
 pub(crate) fn parse_with<'a>(text: &'a str, config: &Config, open_last_line: bool) -> Tree<'a> {
-    parse_with_flags(text, config, open_last_line, false, true)
+    parse_with_flags(text, config, open_last_line, false)
 }
 
 /// Parses blocks, optionally behaving as if one trailing `\n` were appended to
-/// `text` without copying the input buffer. When `may_have_nul` is false, the
-/// caller has already verified `text` contains no NUL bytes.
+/// `text` without copying the input buffer.
 pub(crate) fn parse_with_flags<'a>(
     text: &'a str,
     config: &Config,
     open_last_line: bool,
     extra_newline: bool,
-    may_have_nul: bool,
 ) -> Tree<'a> {
-    let source = if may_have_nul && weavon_core::shared::has_byte(text, 0) {
+    let source = if weavon_core::shared::has_byte(text, 0) {
         Cow::Owned(text.replace('\0', "\u{FFFD}"))
     } else {
         Cow::Borrowed(text)
     };
     let (nodes, refs, tables, code_blocks, notes) = {
         let full: &str = &source;
-        let mut nodes = Vec::with_capacity((full.len() / 128).clamp(16, 32_768));
+        // Room for the blocks of a dense text. The system backs only the used part with memory.
+        let mut nodes = Vec::with_capacity((full.len() / 48).clamp(16, 32_768));
         nodes.push(Node::new(Kind::Document, 0, 1, 0));
         let mut parser = Parser {
             config,
+            blank_lines: vec![BlankLine::default()],
             tables: Vec::new(),
             code_blocks: Vec::new(),
             open_divs: Vec::new(),
@@ -424,7 +436,6 @@ pub(crate) fn parse_with_flags<'a>(
             spaces: None,
             open_last_line: open_last_line && !extra_newline && !full.ends_with('\n'),
             full,
-            line_starts: Vec::new(),
             line_start: 0,
             skip_lines: 0,
             skip_blank_line: false,
@@ -453,33 +464,22 @@ pub(crate) fn parse_with_flags<'a>(
             pending_table_row: None,
             at_end: false,
         };
-        if config.attributes {
-            let mut start = 0;
-            for line in full.split('\n') {
-                parser.line_starts.push(start);
-                start += line.len() + 1;
-            }
-        }
         let body = if extra_newline {
             full
         } else {
             full.strip_suffix('\n').unwrap_or(full)
         };
-        let mut line_start = 0usize;
-        if parser.open_last_line {
-            let mut iter = body.split('\n').peekable();
-            while let Some(line) = iter.next() {
-                parser.is_last_line = iter.peek().is_none();
-                parser.line_start = line_start;
+        loop {
+            let end = line_end(body.as_bytes(), parser.line_start);
+            let line = body.get(parser.line_start..end).unwrap_or("");
+            parser.is_last_line = parser.open_last_line && end == body.len();
+            if !parser.try_plain_line(line) {
                 parser.incorporate_line(line);
-                line_start += line.len() + 1;
             }
-        } else {
-            for line in body.split('\n') {
-                parser.line_start = line_start;
-                parser.incorporate_line(line);
-                line_start += line.len() + 1;
+            if end == body.len() {
+                break;
             }
+            parser.line_start = end + 1;
         }
         parser.at_end = true;
         while parser.tip != 0 {
@@ -505,6 +505,22 @@ pub(crate) fn parse_with_flags<'a>(
     }
 }
 
+fn line_end(bytes: &[u8], mut pos: usize) -> usize {
+    const ONES: u128 = u128::from_le_bytes([1; 16]);
+    while let Some(chunk) = bytes.get(pos..).and_then(|rest| rest.first_chunk::<16>()) {
+        let zero_at_end = u128::from_le_bytes(*chunk) ^ (ONES * b'\n' as u128);
+        let found = zero_at_end.wrapping_sub(ONES) & !zero_at_end & (ONES << 7);
+        if found != 0 {
+            return pos + (found.trailing_zeros() >> 3) as usize;
+        }
+        pos += 16;
+    }
+    while bytes.get(pos).is_some_and(|&b| b != b'\n') {
+        pos += 1;
+    }
+    pos
+}
+
 impl<'c> Parser<'c> {
     fn byte(&self, pos: usize) -> u8 {
         self.line.as_bytes().get(pos).copied().unwrap_or(0)
@@ -515,24 +531,95 @@ impl<'c> Parser<'c> {
     }
 
     fn last_child(&self, index: usize) -> Option<usize> {
-        self.nodes
-            .get(index)
-            .and_then(|n| n.children.last().copied())
+        self.nodes.get(index)?.last_child.map(Link::index)
     }
 
     /// The last child that stays in the tree: an open footnote definition leaves
     /// the tree when it closes, so the child before it counts.
     fn last_block(&self, index: usize) -> Option<usize> {
-        let children = &self.nodes.get(index)?.children;
-        let last = children.last().copied()?;
+        let last = self.last_child(index)?;
         if matches!(self.kind(last), Kind::FootnoteDef(_)) {
-            children
-                .len()
-                .checked_sub(2)
-                .and_then(|i| children.get(i).copied())
+            self.nodes.get(last)?.previous.map(Link::index)
         } else {
             Some(last)
         }
+    }
+
+    fn link(&mut self, parent: usize, child: usize) {
+        let Some(node) = self.nodes.get_mut(parent) else {
+            return;
+        };
+        let previous = std::mem::replace(&mut node.last_child, Link::to(child));
+        node.child_count += 1;
+        self.set_next(parent, previous, Link::to(child));
+        if let Some(node) = self.nodes.get_mut(child) {
+            node.previous = previous;
+            node.next = None;
+        }
+    }
+
+    fn set_next(&mut self, parent: usize, node: Option<Link>, next: Option<Link>) {
+        match node {
+            Some(node) => self.nodes.at_mut(node.index()).next = next,
+            None => self.nodes.at_mut(parent).first_child = next,
+        }
+    }
+
+    fn set_previous(&mut self, parent: usize, node: Option<Link>, previous: Option<Link>) {
+        match node {
+            Some(node) => self.nodes.at_mut(node.index()).previous = previous,
+            None => self.nodes.at_mut(parent).last_child = previous,
+        }
+    }
+
+    fn unlink(&mut self, child: usize) {
+        let Some(&Node {
+            parent,
+            next,
+            previous,
+            ..
+        }) = self.nodes.get(child)
+        else {
+            return;
+        };
+        self.set_next(parent, previous, next);
+        self.set_previous(parent, next, previous);
+        self.nodes.at_mut(parent).child_count -= 1;
+    }
+
+    /// Puts a new node of the kind in the place of `old`, which has no parent then.
+    fn replace(&mut self, old: usize, kind: Kind) -> usize {
+        let index = self.nodes.len();
+        let &Node {
+            parent,
+            next,
+            previous,
+            depth,
+            ..
+        } = self.nodes.at(old);
+        let mut node = Node::new(kind, parent, self.line_number, depth);
+        (node.previous, node.next) = (previous, next);
+        self.nodes.push(node);
+        self.set_next(parent, previous, Link::to(index));
+        self.set_previous(parent, next, Link::to(index));
+        index
+    }
+
+    fn push_blank(&mut self, index: usize, line: usize) {
+        if let Some(node) = self.nodes.get_mut(index) {
+            let blank = Link::to(self.blank_lines.len());
+            let previous = std::mem::replace(&mut node.newest_blank, blank);
+            self.blank_lines.push(BlankLine { line, previous });
+        }
+    }
+
+    fn blanks_newest_first(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
+        let mut entry = self.nodes.get(index).and_then(|n| n.newest_blank);
+        std::iter::from_fn(move || {
+            let blank = self.blank_lines.get(entry?.index())?;
+            entry = blank.previous;
+            Some(blank.line)
+        })
     }
 
     fn is_open(&self, index: usize) -> bool {
@@ -612,9 +699,7 @@ impl<'c> Parser<'c> {
         let index = self.nodes.len();
         self.nodes
             .push(Node::new(kind, parent, self.line_number, depth));
-        if let Some(node) = self.nodes.get_mut(parent) {
-            node.children.push(index);
-        }
+        self.link(parent, index);
         if let Some(pairs) = self.pending_attrs.take()
             && let Some(node) = self.nodes.get_mut(index)
         {
