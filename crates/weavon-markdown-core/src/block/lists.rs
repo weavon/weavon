@@ -122,7 +122,7 @@ impl Parser {
             && t.starts_with("p.")
             && spaces == 1
             && rest_text.starts_with(|c: char| c.is_ascii_digit())
-            && self.abbreviations.contains("p.")
+            && self.abbreviation_ends.contains("p.")
         {
             return None;
         }

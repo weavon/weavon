@@ -11,7 +11,6 @@ use weavon_ast::{
 };
 use weavon_core::Extension;
 use weavon_core::FormatId;
-use weavon_core::options::Abbreviations;
 use weavon_core::shared::{IntoText, text_from};
 use weavon_latex_reader::{CommandClass, RawKind};
 use weavon_markdown_core::block::lists::example_label_len;

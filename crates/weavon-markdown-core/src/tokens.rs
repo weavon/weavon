@@ -2,8 +2,7 @@
 
 use std::cell::Cell;
 use std::cmp::Reverse;
-use std::collections::HashMap;
-use weavon_core::shared::text_from;
+use weavon_core::shared::{FastHashMap, text_from};
 
 use weavon_core::{Extension, Extensions};
 
@@ -115,11 +114,12 @@ pub struct TokenIndex {
     /// The positions of each mark that has a slot (see `slot`), in order.
     slots: [Vec<Stored>; SLOTS],
     /// The positions of the backtick runs, by run length.
-    ticks: HashMap<usize, Vec<Stored>>,
+    ticks: FastHashMap<usize, Vec<Stored>>,
     blanks: Vec<usize>,
-    /// The closing parenthesis of each opening parenthesis after `]`.
-    parens: HashMap<Stored, Stored>,
-    paren_stack: Vec<(Stored, bool)>,
+    /// Each opening parenthesis after `]`, in order, and its closing one.
+    parens: Vec<(Stored, Option<Stored>)>,
+    /// The open parentheses, with the index in `parens` when they have one.
+    paren_stack: Vec<Option<usize>>,
     /// The unescaped quotes with only white space after them up to the
     /// lines read so far: the first visible byte after them decides whether
     /// they end a link title.
@@ -127,8 +127,8 @@ pub struct TokenIndex {
     /// The `\end{name}` markers of TeX, by name: all of them, and the ones
     /// with no TeX comment sign before them on their line.
     tex_ends: Labels<(Vec<Stored>, Vec<Stored>)>,
-    /// The positions of the TeX comment signs of each line.
-    tex_signs: HashMap<usize, Vec<usize>>,
+    /// The line and the byte of each TeX comment sign, in order.
+    tex_signs: Vec<Position>,
     /// The start and the end of the last white space that `skip_space` passed.
     last_space: Cell<(Stored, Stored)>,
 }
@@ -292,7 +292,7 @@ impl TokenIndex {
                     }
                 }
                 b'%' if !escaped => {
-                    self.tex_signs.entry(j).or_default().push(i);
+                    self.tex_signs.push((j, i));
                     commented = true;
                 }
                 b'\\' => {
@@ -325,13 +325,17 @@ impl TokenIndex {
                 }
                 b'(' if !escaped => {
                     let after_bracket = i > 0 && bytes[i - 1] == b']';
-                    self.paren_stack.push((at(i), after_bracket));
+                    self.paren_stack
+                        .push(after_bracket.then_some(self.parens.len()));
+                    if after_bracket {
+                        self.parens.push((at(i), None));
+                    }
                 }
                 b')' if !escaped => {
-                    if let Some((open, after_bracket)) = self.paren_stack.pop()
-                        && after_bracket
+                    if let Some(Some(open)) = self.paren_stack.pop()
+                        && let Some((_, close)) = self.parens.get_mut(open)
                     {
-                        self.parens.insert(open, at(i));
+                        *close = Some(at(i));
                     }
                 }
                 _ => {}
@@ -426,14 +430,13 @@ impl TokenIndex {
             if let Some((all, plain)) = self.tex_ends.get(name) {
                 let sign = self
                     .tex_signs
-                    .get(&body.0)
-                    .and_then(|signs| signs.get(signs.partition_point(|&k| k < body.1)).copied());
+                    .get(self.tex_signs.partition_point(|sign| *sign < body));
                 let k = all.partition_point(|p| *p < view.stored(body));
                 let on_line = all
                     .get(k)
                     .filter(|p| p.0 == body.0)
                     .map(|&p| view.position(p))
-                    .filter(|p| sign.is_none_or(|sign| p.1 < sign));
+                    .filter(|p| sign.is_none_or(|sign| p < sign));
                 let found = on_line.or_else(|| {
                     let k = plain.partition_point(|p| p.0 <= body.0);
                     plain.get(k).map(|&p| view.position(p))

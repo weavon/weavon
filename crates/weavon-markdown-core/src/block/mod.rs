@@ -66,7 +66,6 @@ use weavon_ast::{
     Attr, Block, Caption, Format, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Meta,
     MetaValue, Pandoc, Target, Text,
 };
-use weavon_core::options::Abbreviations;
 use weavon_core::{
     Error, Extension, Extensions, FormatId, LogMessage, ReaderOptions, Result, SourcePos,
 };
@@ -157,8 +156,6 @@ pub struct Parser {
     /// Precomputed byte-class table for `seq_into_tracked`, specialized for
     /// `exts`.
     pub seq_table: [u8; 256],
-    pub abbreviations: Abbreviations,
-    /// The last characters of `abbreviations`.
     pub abbreviation_ends: Arc<crate::inline::AbbreviationEnds>,
     pub columns: usize,
     pub tab_stop: usize,
@@ -382,7 +379,6 @@ impl Parser {
             plain_table: crate::inline::build_plain_table(options.extensions),
             seq_table: crate::inline::build_seq_table(options.extensions),
             abbreviation_ends,
-            abbreviations: options.abbreviations.clone(),
             columns: usize::try_from(options.columns).unwrap_or(72),
             tab_stop: usize::try_from(options.tab_stop).unwrap_or(4).clamp(1, 256),
             indented_code_classes: options.indented_code_classes.clone(),

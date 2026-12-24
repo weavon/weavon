@@ -59,8 +59,7 @@ pub struct ColdHooks {
     pub inline_emoji: fn(&mut crate::inline::Inl<'_, '_>, &mut Vec<Inline>) -> bool,
     pub parse_attributes: fn(&str, &dyn Fn(u8) -> bool) -> Option<(Attr, usize)>,
     pub strip_comments: fn(Vec<Inline>) -> Vec<Inline>,
-    pub join_abbreviations:
-        fn(Vec<Inline>, &Abbreviations, &crate::inline::AbbreviationEnds) -> Vec<Inline>,
+    pub join_abbreviations: fn(Vec<Inline>, &crate::inline::AbbreviationEnds) -> Vec<Inline>,
     pub title_block: fn(&mut Parser, &[Ln]) -> usize,
     pub mmd_title_block: fn(&mut Parser, &[Ln]) -> usize,
     pub abbreviation: fn(&mut Parser, &[Ln]) -> Option<usize>,

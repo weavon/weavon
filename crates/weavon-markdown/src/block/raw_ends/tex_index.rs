@@ -41,9 +41,9 @@ pub(super) struct TexIndex {
     pub(super) by_name: HashMap<Text, Vec<usize>>,
     /// The lines of the `\end` markers of each name, in order.
     pub(super) end_lines: HashMap<Text, Vec<usize>>,
-    /// For each line with a comment sign: the positions of these signs in
-    /// the shared text of the line, in order.
-    comments: HashMap<usize, Vec<usize>>,
+    /// The line of each comment sign and its position in the shared text of
+    /// the line, in order.
+    comments: Vec<(usize, usize)>,
     /// For each line, and after the last one: the `group_delta` of the
     /// lines before it, in sum.
     pub(super) group_sums: Vec<i64>,
@@ -131,7 +131,7 @@ impl TexIndex {
         let mut marks = Vec::new();
         let mut by_name: HashMap<Text, Vec<usize>> = HashMap::new();
         let mut end_lines: HashMap<Text, Vec<usize>> = HashMap::new();
-        let mut comments: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut comments = Vec::new();
         let mut names = Vec::with_capacity(lines.len());
         let mut group_sums = vec![0];
         let mut byte_sums = vec![0];
@@ -144,7 +144,7 @@ impl TexIndex {
             names.push((Arc::clone(&line.src), line.end, off));
             for item in tex_items(t, 0) {
                 match item {
-                    TexItem::Comment(k) => comments.entry(j).or_default().push(off + k),
+                    TexItem::Comment(k) => comments.push((j, off + k)),
                     TexItem::Mark { at, begin, name } => {
                         let name = text_from(name);
                         by_name.entry(name.clone()).or_default().push(marks.len());
@@ -214,10 +214,11 @@ impl TexIndex {
     /// Returns the position of the first comment sign of line `line` at or
     /// after the position `from` of its shared text, or `usize::MAX`.
     pub(super) fn comment_after(&self, line: usize, from: usize) -> usize {
-        self.comments.get(&line).map_or(usize::MAX, |signs| {
-            let k = signs.partition_point(|&p| p < from);
-            signs.get(k).copied().unwrap_or(usize::MAX)
-        })
+        let k = self.comments.partition_point(|sign| *sign < (line, from));
+        self.comments
+            .get(k)
+            .filter(|sign| sign.0 == line)
+            .map_or(usize::MAX, |sign| sign.1)
     }
 
     /// Returns the index of the first marker at or after the position `at`

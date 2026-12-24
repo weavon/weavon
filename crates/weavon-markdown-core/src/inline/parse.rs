@@ -314,11 +314,7 @@ impl Parser {
         if self.ext(Extension::Smart)
             && (maybe_abbrev || needs_join || self.abbreviation_ends.has_empty())
         {
-            return (self.cold.join_abbreviations)(
-                out,
-                &self.abbreviations,
-                &self.abbreviation_ends,
-            );
+            return (self.cold.join_abbreviations)(out, &self.abbreviation_ends);
         }
         out
     }
