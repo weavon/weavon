@@ -8,40 +8,40 @@ use weavon_ast::slicing::SliceExt as _;
 
 use std::borrow::Cow;
 
-use weavon_ast::{Alignment, Block, ColSpec, ColWidth, Inline, Row, Table};
+use weavon_ast::{Alignment, Attr, Block, ColSpec, Inline, Row, Target, Text};
 use weavon_highlight::{HtmlVersion, Registry, SliceSession, Syntax, TokenType};
 use weavon_layout::{FastLine, Sink};
 
 mod blocks;
 mod code;
 mod escape;
+mod fill;
 mod inlines;
 mod tables;
 mod tags;
 
 pub use blocks::{
-    fmt_prefixed_usize, render_simple_header_fast, render_simple_note_content_fast,
-    render_simple_para_fast, try_render_plain_list_items_fast, try_render_simple_deflist_fast,
-    try_render_simple_list_fast, write_footnote_li_html5_fast, write_note_backlink_html5_fast,
-    write_note_ref_html5_fast,
+    fmt_prefixed_usize, render_simple_definitions, render_simple_header_fast,
+    render_simple_list_items, render_simple_note_content_fast, render_simple_para_fast,
+    write_footnote_li_html5_fast, write_note_backlink_html5_fast, write_note_ref_html5_fast,
 };
 use code::{CodeHtml, escape_html};
 pub use code::{write_highlighted_block_html5_fast, write_plain_code_block_fast};
 use escape::{
-    CODE_ESCAPE_MASK, TEXT_ONLY_MASK, TEXT_PRESENTATION_ARROWS, emit_plain_str,
-    is_plain_ascii_slice, is_plain_attr_val, write_plain_slice_checked,
+    CODE_ESCAPE_MASK, TEXT_ONLY_MASK, emit_plain_str, is_plain_ascii_slice, is_plain_attr_val,
+    write_plain_slice_checked,
 };
 pub use escape::{
     TEXT_FLAGS, escape_attribute_borrowed, escape_from, text_flags, with_text_presentation,
     write_text_fast, write_words,
 };
+pub use fill::{Batch, FillConfig, Tags};
+use fill::{Fill, render_batch};
 pub use inlines::{FastInlineConfig, fast_plain_inlines_loop};
 use inlines::{
-    append_single_line_inlines, fast_plain_inlines_loop_with_close, is_fast_renderable_slice,
+    fast_plain_inlines_loop_with_close, is_plain_code, is_plain_link, is_plain_text, plain_element,
 };
-pub use tables::{
-    try_render_plain_cell_fast, try_render_raw_row_fast, try_render_simple_table_fast,
-};
+pub use tables::{cell_open_tag, render_simple_rows};
 pub use tags::{
     write_attr_name, write_close, write_open_empty, write_tag_attrs_owned, write_tag_attrs_str,
 };
@@ -142,10 +142,10 @@ fn fmt_i64(buf: &mut [u8; 21], value: i64) -> &[u8] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use weavon_ast::{Attr, Cell, ColWidth};
+    use weavon_ast::{Cell, ColWidth};
 
     #[test]
-    fn fast_raw_row_renders_single_space_cell_without_wrapping() {
+    fn a_cell_of_one_space_keeps_the_space_without_wrapping() {
         let row = Row {
             attr: Attr::default(),
             cells: vec![Cell {
@@ -162,16 +162,20 @@ mod tests {
         }];
         let mut sink = Sink::new(None, usize::MAX);
         let mut buf = String::new();
-        assert!(try_render_raw_row_fast(
-            &mut sink,
-            &mut buf,
-            &row,
-            &col_specs,
-            0,
-            true,
-            false,
-            usize::MAX,
-        ));
+        let inline = FastInlineConfig {
+            wraps: false,
+            can_nest: true,
+            html5: true,
+            in_link: false,
+            in_cite: false,
+            plain_fragment_ok: true,
+        };
+        let cfg = FillConfig {
+            inline,
+            limit: usize::MAX,
+        };
+        let batch = render_simple_rows(&mut sink, &mut buf, ("", ""), &[row], &col_specs, 0, cfg);
+        assert_eq!(batch.done, 1);
         assert_eq!(
             sink.finish().as_deref(),
             Some("<tr>\n<td style=\"text-align: right;\"> </td>\n</tr>")

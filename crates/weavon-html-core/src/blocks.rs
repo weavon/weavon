@@ -1,200 +1,74 @@
 use super::*;
 use weavon_ast::slicing::CopyExt as _;
 
-/// Attempts to render an entire simple `<ul>` or `<ol>` (with optional 1-level
-/// nested `<ul>`) directly into `buf` in a single pass and emit it via one
-/// `Sink::text_ascii_multiline` call. Returns `true` if handled, or `false`
-/// leaving `out` untouched.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the sink, the buffer, the list tags and the wrap limits are separate inputs"
-)]
-pub fn try_render_simple_list_fast(
+/// Renders the first items of a list that hold only plain text and simple
+/// inlines. With `nested`, an item can also hold a bullet list of such
+/// items.
+pub fn render_simple_list_items(
     out: &mut Sink,
     buf: &mut String,
-    open_tag: &str,
-    close_tag: &str,
+    tags: Tags<'_>,
     items: &[Vec<Block>],
-    wraps: bool,
-    limit: usize,
-    allow_nested: bool,
-) -> bool {
-    if items.is_empty() || !open_tag.is_ascii() {
+    nested: bool,
+    cfg: FillConfig,
+) -> Batch {
+    render_batch(out, buf, tags, items, cfg, |fill, item| {
+        append_list_item(fill, item, nested)
+    })
+}
+
+fn append_list_item(fill: &mut Fill<'_>, item: &[Block], nested: bool) -> bool {
+    let (inlines, items) = match item {
+        [Block::Plain(inlines)] => (inlines, None),
+        [Block::Plain(inlines), Block::BulletList(items)] if nested && !items.is_empty() => {
+            (inlines, Some(items))
+        }
+        _ => return false,
+    };
+    fill.open("<li>");
+    if !fill.inlines(inlines) {
         return false;
     }
-    let wrap_open_tag = wraps && open_tag.contains(' ');
-    buf.clear();
-    if !wrap_open_tag {
-        buf.push_str(open_tag);
-        buf.push('\n');
-    }
-    for item in items {
-        match item.as_slice() {
-            [Block::Plain(inlines)] => {
-                let line_start = buf.len();
-                buf.push_str("<li>");
-                if !append_single_line_inlines(buf, inlines, line_start, wraps, limit, true) {
-                    return false;
-                }
-                buf.push_str("</li>");
-                if wraps && buf.len() - line_start > limit {
-                    return false;
-                }
-                buf.push('\n');
-            }
-            [Block::Plain(inlines), Block::BulletList(sub)] if allow_nested && !sub.is_empty() => {
-                let line_start = buf.len();
-                buf.push_str("<li>");
-                if !append_single_line_inlines(buf, inlines, line_start, wraps, limit, true) {
-                    return false;
-                }
-                buf.push_str("\n<ul>\n");
-                for s in sub {
-                    let [Block::Plain(si)] = s.as_slice() else {
-                        return false;
-                    };
-                    let sub_start = buf.len();
-                    buf.push_str("<li>");
-                    if !append_single_line_inlines(buf, si, sub_start, wraps, limit, true) {
-                        return false;
-                    }
-                    buf.push_str("</li>");
-                    if wraps && buf.len() - sub_start > limit {
-                        return false;
-                    }
-                    buf.push('\n');
-                }
-                buf.push_str("</ul></li>\n");
-            }
-            _ => return false,
+    if let Some(items) = items {
+        fill.close_inlines();
+        fill.line("<ul>");
+        if !items.iter().all(|item| append_list_item(fill, item, false)) {
+            return false;
         }
+        fill.open("</ul>");
     }
-    buf.push_str(close_tag);
-    if wrap_open_tag {
-        let mut parts = open_tag.split(' ');
-        if let Some(first) = parts.next() {
-            out.text_sized(first, first.len());
-            for part in parts {
-                out.space();
-                out.text_sized(part, part.len());
-            }
-        }
-        out.newline();
-    }
-    out.text_ascii_multiline(buf, close_tag.len());
+    fill.close("</li>");
     true
 }
 
-/// Attempts to render an entire simple `<dl>` (plain single-line `<dt>` and
-/// single-`Plain` `<dd>` items) in one pass into `buf` via `text_ascii_multiline`.
-pub fn try_render_simple_deflist_fast(
+/// Renders the first items of a definition list that hold only plain text
+/// and simple inlines.
+pub fn render_simple_definitions(
     out: &mut Sink,
     buf: &mut String,
+    tags: Tags<'_>,
     items: &[(Vec<Inline>, Vec<Vec<Block>>)],
-    wraps: bool,
-    limit: usize,
-) -> bool {
-    if items.is_empty() {
-        return false;
-    }
-    buf.clear();
-    buf.push_str("<dl>\n");
-    for (term, definitions) in items {
-        if definitions.is_empty() {
+    cfg: FillConfig,
+) -> Batch {
+    render_batch(out, buf, tags, items, cfg, |fill, (term, definitions)| {
+        fill.open("<dt>");
+        if definitions.is_empty() || !fill.inlines(term) {
             return false;
         }
-        let dt_start = buf.len();
-        buf.push_str("<dt>");
-        if !append_single_line_inlines(buf, term, dt_start, wraps, limit, false) {
-            return false;
-        }
-        buf.push_str("</dt>");
-        if wraps && buf.len() - dt_start > limit {
-            return false;
-        }
-        buf.push('\n');
-        for def in definitions {
-            let [Block::Plain(inlines)] = def.as_slice() else {
+        fill.close("</dt>");
+        definitions.iter().all(|definition| {
+            let [Block::Plain(inlines)] = definition.as_slice() else {
                 return false;
             };
-            buf.push_str("<dd>\n");
-            let dd_start = buf.len();
-            if !append_single_line_inlines(buf, inlines, dd_start, wraps, limit, false) {
+            fill.line("<dd>");
+            if !fill.inlines(inlines) {
                 return false;
             }
-            buf.push_str("\n</dd>\n");
-        }
-    }
-    buf.push_str("</dl>");
-    out.text_ascii_multiline(buf, 5);
-    true
-}
-
-/// Renders a contiguous prefix of plain list items (`<li>...</li>`),
-/// including 1-level nested plain `<ul>` lists when `allow_nested` is true,
-/// directly in `weavon-html-core` (`"s"`). Returns the index of the first
-/// item that requires the cold path.
-pub fn try_render_plain_list_items_fast(
-    out: &mut Sink,
-    items: &[Vec<Block>],
-    cfg: FastInlineConfig,
-    allow_nested: bool,
-) -> usize {
-    let mut idx = 0;
-    while idx < items.len() {
-        match items[idx].as_slice() {
-            [Block::Plain(inlines)] if is_fast_renderable_slice(inlines, cfg) => {
-                out.cr();
-                out.text_sized("<li>", 4);
-                let mut i = 0;
-                let (_, closed) =
-                    fast_plain_inlines_loop_with_close(out, inlines, &mut i, cfg, Some("</li>"));
-                if !closed {
-                    out.text_sized("</li>", 5);
-                }
-                idx += 1;
-            }
-            [Block::Plain(inlines), Block::BulletList(sub)]
-                if allow_nested
-                    && !sub.is_empty()
-                    && is_fast_renderable_slice(inlines, cfg)
-                    && sub.iter().all(|s| {
-                        matches!(s.as_slice(), [Block::Plain(si)] if is_fast_renderable_slice(si, cfg))
-                    }) =>
-            {
-                out.cr();
-                out.text_sized("<li>", 4);
-                let mut i = 0;
-                fast_plain_inlines_loop(out, inlines, &mut i, cfg);
-                out.cr();
-                out.text_sized("<ul>", 4);
-                out.newline();
-                for s in sub {
-                    if let [Block::Plain(si)] = s.as_slice() {
-                        out.cr();
-                        out.text_sized("<li>", 4);
-                        let mut j = 0;
-                        let (_, closed) = fast_plain_inlines_loop_with_close(
-                            out,
-                            si,
-                            &mut j,
-                            cfg,
-                            Some("</li>"),
-                        );
-                        if !closed {
-                            out.text_sized("</li>", 5);
-                        }
-                    }
-                }
-                out.cr();
-                out.text_sized("</ul>", 5);
-                out.text_sized("</li>", 5);
-                idx += 1;
-            }
-            _ => break,
-        }
-    }
-    idx
+            fill.close_inlines();
+            fill.line("</dd>");
+            true
+        })
+    })
 }
 
 /// Formats `prefix` followed by decimal `n` into a stack buffer.

@@ -210,7 +210,7 @@ impl Html<'_> {
         })
     }
 
-    fn block(&mut self, block: &Block, depth: usize) -> Result<()> {
+    pub(super) fn block(&mut self, block: &Block, depth: usize) -> Result<()> {
         self.block_with(block, depth, Attrs::new())
     }
 

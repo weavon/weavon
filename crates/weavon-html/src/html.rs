@@ -104,6 +104,7 @@ pub(crate) fn write_with_slides(
         None if options.template.is_some() => Sink::recorder(),
         None => output_sink(width, context),
     };
+    writer.may_be_indented = options.template.is_some() && writer.out.is_recorder();
     writer.document_body(&doc.blocks, min_level)?;
     let known_line_ends = writer.known_body_line_ends(&doc.blocks);
     let out = std::mem::replace(&mut writer.out, Sink::recorder());
@@ -126,6 +127,7 @@ pub(crate) fn write_with_slides(
             }
             let record = || -> Result<Tape> {
                 let (mut writer, _) = start(context)?;
+                writer.may_be_indented = true;
                 writer.document_body(&doc.blocks, min_level)?;
                 Ok(writer.out.into_tape())
             };
@@ -459,6 +461,7 @@ pub(crate) struct Html<'a> {
     in_cite: bool,
     /// `true` while text is written as character references for e-mail obfuscation.
     pub(crate) obfuscating: bool,
+    may_be_indented: bool,
     /// The smallest heading level of the document. Section numbers count from it.
     min_level: i64,
     /// The warnings of the conversion, in order.
@@ -546,6 +549,7 @@ impl<'a> Html<'a> {
             in_link: false,
             in_cite: false,
             obfuscating: false,
+            may_be_indented: false,
             min_level,
             warnings: RefCell::new(Vec::new()),
             leading_levels: RefCell::new(HashMap::new()),
@@ -1057,6 +1061,8 @@ fn tag_start_escaped(out: &mut Sink, name: &str, attrs: &[(String, String)]) {
     }
 }
 
+#[cfg(test)]
+mod fill_tests;
 #[cfg(test)]
 mod media_element_tests;
 #[cfg(test)]
