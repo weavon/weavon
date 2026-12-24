@@ -707,46 +707,30 @@ fn is_separator(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\r' | b'\n')
 }
 
-fn split_text<'a>(text: &'a str, native: bool, mut emit: impl FnMut(TextPart<'a>)) {
-    let mut word_start = 0;
-    let mut whitespace = None;
-    let mut previous_cr = false;
-    let pending = |part: &TextPart<'_>| !native || !matches!(part, TextPart::Break);
-    for (index, byte) in text.bytes().enumerate() {
-        let separator = match byte {
-            b'\r' | b'\n' => Some(TextPart::Break),
-            b' ' | b'\t' => Some(TextPart::Space),
-            _ => None,
-        };
-        if let Some(separator) = separator {
-            if whitespace.is_none() && word_start < index {
-                emit(TextPart::Word(weavon_core::shared::str_range(
-                    text, word_start, index,
-                )));
-            }
-            // Emit each authored line break, counting CRLF as one.
-            if !pending(&separator) && (byte != b'\n' || !previous_cr) {
-                emit(TextPart::Break);
-            }
-            if whitespace.is_none() || matches!(separator, TextPart::Break) {
-                whitespace = Some(separator);
-            }
-        } else if let Some(separator) = whitespace.take() {
-            if pending(&separator) {
-                emit(separator);
-            }
-            word_start = index;
+/// Splits `text` into words and the gaps between them. A gap with a line break
+/// gives one break, or one for each break in the text when `native` is set.
+fn split_text<'a>(mut text: &'a str, native: bool, mut emit: impl FnMut(TextPart<'a>)) {
+    let split = |text: &'a str, at: Option<usize>| text.split_at(at.unwrap_or(text.len()));
+    while !text.is_empty() {
+        let (word, rest) = split(text, text.bytes().position(is_separator));
+        let (gap, rest) = split(rest, rest.bytes().position(|byte| !is_separator(byte)));
+        text = rest;
+        if !word.is_empty() {
+            emit(TextPart::Word(word));
         }
-        previous_cr = byte == b'\r';
-    }
-    if let Some(separator) = whitespace {
-        if pending(&separator) {
-            emit(separator);
+        let mut breaks = 0;
+        let mut previous = b' ';
+        for byte in gap.bytes() {
+            // CR LF is one line break.
+            breaks += usize::from(byte == b'\r' || (byte == b'\n' && previous != b'\r'));
+            previous = byte;
         }
-    } else if word_start < text.len() {
-        emit(TextPart::Word(weavon_core::shared::str_from(
-            text, word_start,
-        )));
+        if breaks == 0 && !gap.is_empty() {
+            emit(TextPart::Space);
+        }
+        for _ in 0..if native { breaks } else { breaks.min(1) } {
+            emit(TextPart::Break);
+        }
     }
 }
 
