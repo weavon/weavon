@@ -27,8 +27,6 @@ pub struct YamlError {
     pub more: Vec<Located>,
 }
 
-/// The error inside the crate. It is one word, so that a result costs no copy
-/// of a complete error in each caller.
 pub(crate) type Fault = Box<YamlError>;
 pub(crate) type Result<T> = std::result::Result<T, Fault>;
 
@@ -196,7 +194,6 @@ pub(crate) fn is_printable(c: char) -> bool {
     std::str::from_utf8(&text[..end]).is_ok_and(|text| text.escape_debug().count() == 2)
 }
 
-/// Returns the text before the first line break.
 pub(crate) fn first_line(text: &str) -> &str {
     text.split('\n').next().unwrap_or("")
 }
@@ -221,7 +218,6 @@ impl<'a> LineIndex<'a> {
         }
     }
 
-    /// Returns the byte position of the start of a line, from 1.
     fn line_start(&self, line: usize) -> usize {
         let start = line.checked_sub(1).and_then(|i| self.starts.get(i));
         start.copied().unwrap_or(0)

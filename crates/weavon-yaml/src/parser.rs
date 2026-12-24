@@ -1,6 +1,3 @@
-//! The syntax layer: YAML text to an arena of raw nodes with unresolved
-//! aliases.
-//!
 //! The parser reads block mappings and sequences, plain, quoted and block
 //! scalars, flow collections, comments, anchors, aliases, tags and document
 //! markers. It gives the error texts of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
@@ -19,7 +16,6 @@ pub(crate) use properties::{full_tag_size, node_name};
 use crate::error::{Fault, LineIndex, Result, first_line, is_printable};
 use crate::{Limits, Style};
 
-/// The place of a node in the arena of its document.
 pub(crate) type NodeId = usize;
 
 /// A node before alias expansion. `pos` is a byte position in the text.
@@ -32,25 +28,19 @@ pub(crate) struct Raw {
 }
 
 pub(crate) enum RawKind {
-    Scalar {
-        text: String,
-        style: Style,
-    },
+    Scalar { text: String, style: Style },
     Sequence(Vec<NodeId>),
     Mapping(Vec<(NodeId, NodeId)>),
-    /// An alias, with the anchor number that its name refers to at its place.
     Alias(Option<usize>),
 }
 
 /// One document of the stream.
 pub(crate) struct RawDocument {
-    /// Each node of the document, and no other node.
     pub(crate) nodes: Vec<Raw>,
     pub(crate) root: NodeId,
     pub(crate) anchor_name_lengths: Vec<usize>,
 }
 
-/// Reads each document of the text. The text has no NUL character.
 pub(crate) fn parse(text: &str, lines: &LineIndex<'_>, limits: Limits) -> Result<Vec<RawDocument>> {
     let mut documents = Vec::new();
     let mut pos = 0;
@@ -108,7 +98,6 @@ pub(crate) fn parse(text: &str, lines: &LineIndex<'_>, limits: Limits) -> Result
     }
 }
 
-/// Returns the position after the line at `pos` and its line break.
 fn next_line(text: &str, pos: usize) -> usize {
     let len = first_line(text.get(pos..).unwrap_or("")).len();
     crate::steps::add(len + 1);
@@ -132,12 +121,10 @@ fn marker(line: &str) -> Option<Marker> {
     ends_token(byte_at(line, 3)).then_some(kind)
 }
 
-/// Returns the byte at a position, or `END` after the text.
 fn byte_at(text: &str, pos: usize) -> u8 {
     text.as_bytes().get(pos).copied().unwrap_or(END)
 }
 
-/// The byte after the end of the text. The text itself has no NUL character.
 const END: u8 = 0;
 
 /// Pandoc takes the other Unicode spaces as text.
@@ -145,7 +132,6 @@ fn is_blank(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n')
 }
 
-/// Returns `true` for a byte that ends an indicator: a blank or the end.
 fn ends_token(b: u8) -> bool {
     b == END || is_blank(b)
 }
@@ -154,23 +140,18 @@ fn is_flow_indicator(b: u8) -> bool {
     matches!(b, b',' | b'[' | b']' | b'{' | b'}')
 }
 
-/// Returns the number of spaces at the start of a text.
 fn indentation(text: &str) -> usize {
     text.len() - text.trim_start_matches(' ').len()
 }
 
-/// Removes the spaces and the tabs at the start of a text.
 fn skip_blanks(text: &str) -> &str {
     text.trim_start_matches([' ', '\t'])
 }
 
-/// The properties in front of a node.
 #[derive(Default)]
 struct Props {
     anchor: Option<usize>,
     tag: Option<String>,
-    /// The position after the last property, which is the position of an empty
-    /// node. It is 0 without a property.
     end: usize,
 }
 
@@ -294,8 +275,6 @@ impl<'a, 'b> Parser<'a, 'b> {
         id
     }
 
-    /// Goes back to the start of `node`, which is the last complete node, and
-    /// forgets the node and its anchors.
     fn rewind(&mut self, start: usize, node: NodeId) {
         while let Some(anchor) = self.anchor_definitions.pop_if(|anchor| anchor.pos > start) {
             match anchor.shadowed {
@@ -315,17 +294,14 @@ impl<'a, 'b> Parser<'a, 'b> {
         self.text.get(start..end).unwrap_or("")
     }
 
-    /// The rest of the line at the position.
     fn line(&self) -> &'a str {
         first_line(self.rest())
     }
 
-    /// The byte at the position, or `END`.
     fn peek(&self) -> u8 {
         byte_at(self.text, self.pos)
     }
 
-    /// The byte after a one-byte character at the position, or `END`.
     fn peek_second(&self) -> u8 {
         byte_at(self.text, self.pos + 1)
     }
@@ -334,7 +310,6 @@ impl<'a, 'b> Parser<'a, 'b> {
         self.rest().chars().next()
     }
 
-    /// Moves over one byte of an indicator.
     fn bump(&mut self) {
         crate::steps::add(1);
         self.pos += 1;
@@ -440,8 +415,6 @@ impl<'a, 'b> Parser<'a, 'b> {
         }
     }
 
-    /// Goes to the next line. When there is other text, the position stays at
-    /// that text and the result is an error.
     fn finish_line(&mut self) -> std::result::Result<(), ()> {
         self.skip_spaces();
         if self.peek() == b'#' && self.after_space() {

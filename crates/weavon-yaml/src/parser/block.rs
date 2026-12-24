@@ -12,7 +12,6 @@ fn colon_without_space(text: &str) -> Option<usize> {
     })
 }
 
-/// Returns `true` when a text starts with a `:` that ends a key.
 fn starts_with_separator(text: &str) -> bool {
     text.starts_with(':') && ends_token(byte_at(text, 1))
 }
@@ -159,8 +158,6 @@ impl Parser<'_, '_> {
         Ok(self.empty_scalar(start))
     }
 
-    /// Reads the node after an indicator, on the line of the indicator or on a
-    /// later line.
     fn node_after_indicator(
         &mut self,
         col: usize,
@@ -319,8 +316,6 @@ impl Parser<'_, '_> {
         }
     }
 
-    /// Reads a flow collection, a quoted scalar or an alias, which can be a
-    /// complete node or the first key of a mapping.
     fn first_node(&mut self, parent: isize, context: Context, depth: usize) -> Result<NodeId> {
         let start = self.pos;
         let indent = usize::try_from(parent.saturating_add(1)).unwrap_or(0);
@@ -353,8 +348,6 @@ impl Parser<'_, '_> {
         Ok(alias)
     }
 
-    /// Returns `true` when a `:` after the node from `start` makes that node
-    /// the first key of a mapping.
     fn is_first_key(&mut self, start: usize, own_line: bool) -> Result<bool> {
         let end = self.pos;
         self.skip_spaces();
@@ -414,8 +407,6 @@ impl Parser<'_, '_> {
         Ok(self.node(start, RawKind::Sequence(items)))
     }
 
-    /// Goes to the next line of a block collection at column `col`. Returns
-    /// `false` when the collection ends before that line.
     fn next_entry(&mut self, col: usize, list: bool) -> Result<bool> {
         self.skip_blank_lines();
         if self.eof() {
@@ -587,11 +578,9 @@ impl Parser<'_, '_> {
         self.error(if comment { end } else { self.pos }, NO_COLON)
     }
 
-    /// Reads an explicit key `? key`.
     fn explicit_key(&mut self, col: usize, depth: usize) -> Result<NodeId> {
         self.bump();
         self.skip_indicator_space()?;
-        // An empty key is at the end of its line.
         let end = if self.at_comment_or_eol() {
             self.pos
         } else {
@@ -608,8 +597,7 @@ impl Parser<'_, '_> {
         Ok(key)
     }
 
-    /// Goes over the `:` of the line after an explicit key. Without such a
-    /// line, the value is empty.
+    /// Without a `:` line after an explicit key, the value is empty.
     fn explicit_value(&mut self, col: usize) -> Result<bool> {
         let line_start = self.pos;
         self.skip_blank_lines();

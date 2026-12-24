@@ -4,7 +4,6 @@ use super::{
     is_flow_indicator, skip_blanks,
 };
 
-/// The continuation lines of a quoted scalar need `indent` spaces.
 struct QuoteState {
     indent: usize,
     start: usize,
@@ -15,9 +14,6 @@ struct QuoteState {
 const BAD_ESCAPE: &str = "invalid escape sequence, write \\\\ for a backslash or use single quotes";
 
 impl Parser<'_, '_> {
-    /// Finds where a plain scalar stops on the current line. Returns the end
-    /// of its last character that is not a space, and the reason. Only spaces
-    /// and tabs are between that end and the character that stops the scalar.
     pub(super) fn scan_plain(&self, flow: bool) -> (usize, Stop) {
         let bytes = self.rest().as_bytes();
         let mut end = 0;
@@ -253,8 +249,7 @@ impl Parser<'_, '_> {
         };
         self.bump();
         let mut out = String::new();
-        // The part of the text that the folding of a line cannot shorten.
-        let mut floor = 0;
+        let mut kept_length = 0;
         loop {
             let run = self
                 .rest()
@@ -271,7 +266,7 @@ impl Parser<'_, '_> {
             let stop = self.peek();
             self.bump();
             match stop {
-                b'\n' => self.fold_quoted_continuation(&mut out, floor, &mut state),
+                b'\n' => self.fold_quoted_continuation(&mut out, kept_length, &mut state),
                 b'\\' => match self.peek_char() {
                     None => return Err(self.unterminated_quote(&state)),
                     Some('\n') => {
@@ -291,7 +286,7 @@ impl Parser<'_, '_> {
                 }
                 _ => break,
             }
-            floor = out.len();
+            kept_length = out.len();
         }
         if let Some(error) = self.quote_error(state) {
             return Err(error);
@@ -350,15 +345,18 @@ impl Parser<'_, '_> {
         Err(self.error(at, message))
     }
 
-    fn fold_quoted_continuation(&mut self, out: &mut String, floor: usize, state: &mut QuoteState) {
-        while out.len() > floor && out.ends_with([' ', '\t']) {
+    fn fold_quoted_continuation(
+        &mut self,
+        out: &mut String,
+        kept_length: usize,
+        state: &mut QuoteState,
+    ) {
+        while out.len() > kept_length && out.ends_with([' ', '\t']) {
             out.pop();
         }
         fold(out, self.quoted_empty_lines(state));
     }
 
-    /// Goes to the text of the next line with text and returns the number of
-    /// empty lines before it.
     fn quoted_empty_lines(&mut self, state: &mut QuoteState) -> usize {
         let mut empty_lines = 0;
         loop {
@@ -417,9 +415,6 @@ impl Parser<'_, '_> {
     }
 }
 
-/// Returns `true` when a line opens a block collection at a column before a
-/// block scalar header: a list for each `- `, a mapping for each `? ` or `: `,
-/// and a mapping for a key.
 fn opens_collection(line: &str, col: usize, list: bool) -> bool {
     let mut at = indentation(line);
     loop {
@@ -451,8 +446,8 @@ fn push_breaks(out: &mut String, n: usize) {
     }
 }
 
-/// Joins the next line of a scalar. A line break becomes a space, or the empty
-/// lines after it when there are some.
+/// A line break becomes a space, or the empty lines after it when there are
+/// some.
 pub(super) fn fold(out: &mut String, empty_lines: usize) {
     if empty_lines == 0 {
         out.push(' ');
@@ -460,7 +455,6 @@ pub(super) fn fold(out: &mut String, empty_lines: usize) {
     push_breaks(out, empty_lines);
 }
 
-/// Joins the lines of a block scalar.
 fn block_text(lines: &[&str], style: Style, chomp: Chomp) -> String {
     let more_indented = |line: &str| line.starts_with([' ', '\t']);
     let mut text = String::new();

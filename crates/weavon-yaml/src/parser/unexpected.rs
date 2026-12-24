@@ -248,7 +248,6 @@ impl<'a> Parser<'a, '_> {
         before.ends_with('\n') && !ends_token(self.peek_second()) && !before.trim().is_empty()
     }
 
-    /// The error at a character that cannot start a plain scalar.
     pub(super) fn unexpected_token(&self) -> Fault {
         self.token_error().unwrap_or_else(|| self.unexpected_here())
     }

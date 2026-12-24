@@ -25,7 +25,6 @@ impl FlowKind {
         }
     }
 
-    /// The error text for a token that cannot follow a complete entry.
     fn next(self) -> &'static str {
         match self {
             FlowKind::Sequence => "expected ',' or ']'",
@@ -102,8 +101,6 @@ impl Parser<'_, '_> {
         } else {
             FlowKind::Sequence
         };
-        // The collection comes before its entries in the arena, so that
-        // `rewind` can remove all of them.
         let node = self.empty_scalar(start);
         self.flow.open.push((kind, start));
         let content = match kind {
@@ -237,8 +234,6 @@ impl Parser<'_, '_> {
         self.scalar(start, text, Style::Plain)
     }
 
-    /// Goes to the next entry of a flow collection. Returns `false` after the
-    /// end of the collection.
     fn flow_entry(&mut self, kind: FlowKind, start: usize) -> Result<bool> {
         self.skip_flow_space();
         match self.peek() {
@@ -256,7 +251,6 @@ impl Parser<'_, '_> {
         }
     }
 
-    /// Goes over a `?` that starts an explicit key in a flow collection.
     fn flow_explicit_key(&mut self) -> bool {
         let explicit = self.peek() == b'?' && !self.plain_indicator();
         if explicit {
@@ -266,7 +260,6 @@ impl Parser<'_, '_> {
         explicit
     }
 
-    /// Goes to the `,` or the end after an entry of a flow collection.
     fn end_flow_entry(&mut self, kind: FlowKind, start: usize) -> Result<()> {
         self.skip_flow_space();
         match self.peek() {
@@ -278,7 +271,6 @@ impl Parser<'_, '_> {
         Ok(())
     }
 
-    /// Reads the value after the `:` of a flow key, or gives an empty scalar.
     fn flow_value(&mut self, kind: FlowKind, colon: bool, depth: usize) -> Result<NodeId> {
         if colon {
             self.skip_flow_space();
@@ -388,8 +380,6 @@ impl Parser<'_, '_> {
     }
 }
 
-/// Returns `true` for a byte after the `:` of a flow key that separates the
-/// key from its value.
 fn ends_flow_key(b: u8) -> bool {
     ends_token(b) || matches!(b, b',' | b']' | b'}')
 }

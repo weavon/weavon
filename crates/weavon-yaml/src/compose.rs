@@ -2,10 +2,6 @@
 //!
 //! Pandoc reports these errors after the whole text is read, in document
 //! order. The duplicate keys of a mapping are checked after its entries.
-//!
-//! An alias is a second reference to the node of its anchor in the arena of
-//! the parser, so an anchor costs no copy. The last step builds the [`Node`]
-//! tree and copies a node at each alias; the alias budget bounds these copies.
 
 use std::collections::HashMap;
 
@@ -17,17 +13,14 @@ use crate::{Kind, Limits, Mark, Node, Style};
 /// The tags of the core schema for scalars.
 const SCALAR_TAGS: [&str; 5] = ["!!str", "!!int", "!!float", "!!bool", "!!null"];
 
-/// What the walk finds for a node of the arena.
 #[derive(Clone, Default)]
 struct Info {
     mark: Mark,
-    /// The node that an alias refers to.
     target: Option<NodeId>,
     identity: Option<usize>,
 }
 
-/// The size of a walked node in nodes and characters, and its height. The
-/// size of an anchor leaves out the anchor names of its own node.
+/// The size of an anchor leaves out the anchor names of its own node.
 #[derive(Clone, Copy)]
 struct Built {
     size: usize,
@@ -41,12 +34,9 @@ struct Composer<'a, 'b> {
     added: usize,
     document: &'b RawDocument,
     info: Vec<Info>,
-    /// The node, the size and the height of each complete anchor.
     anchors: Vec<Option<(NodeId, Built)>>,
     path: Path,
-    /// A number for each different value of a key, by its canonical text.
     identities: HashMap<String, usize>,
-    /// The last mapping with a key of each identity, and that key.
     seen: Vec<Option<(NodeId, NodeId)>>,
 }
 
@@ -164,7 +154,6 @@ fn local_tag(raw: &Raw) -> Option<&str> {
         .filter(|t| *t != "!" && !t.starts_with("!!"))
 }
 
-/// Writes the canonical text of a scalar. The first character tells its type.
 /// A negative zero float is not equal to a positive zero. Each NaN is equal to
 /// each other NaN, and to no other value.
 fn scalar_identity(text: &str, style: Style, tag: Option<&str>) -> String {
@@ -255,7 +244,6 @@ impl<'b> Composer<'_, 'b> {
         }
     }
 
-    /// The name of an alias, with its `*`.
     fn alias_name(&self, alias: NodeId) -> String {
         let name = self.lines.after(self.raw(alias).pos + 1);
         format!("*{}", node_name(name))
@@ -267,7 +255,6 @@ impl<'b> Composer<'_, 'b> {
         self.lines.error(self.raw(id).pos, message)
     }
 
-    /// Returns the node that a node or an alias refers to.
     fn target(&self, id: NodeId) -> NodeId {
         self.info[id].target.unwrap_or(id)
     }
@@ -357,7 +344,6 @@ impl<'b> Composer<'_, 'b> {
         Ok(built)
     }
 
-    /// Returns a number that two nodes share only when they are the same value.
     fn identity(&mut self, id: NodeId) -> usize {
         let id = self.target(id);
         if let Some(known) = self.info[id].identity {
@@ -472,8 +458,8 @@ impl<'b> Composer<'_, 'b> {
             .located(self.lines.position(mark), self.path_message(path, message))
     }
 
-    /// Builds the tree of a node. Each node in the copy of an alias has the
-    /// position of the outermost alias.
+    /// Each node in the copy of an alias has the position of the outermost
+    /// alias.
     fn build(&self, id: NodeId, alias: Option<Mark>, report: &mut Report) -> Node {
         let outer = report.path.shown;
         let target = self.target(id);

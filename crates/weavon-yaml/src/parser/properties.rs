@@ -277,8 +277,6 @@ impl<'a, 'b> Parser<'a, 'b> {
         }
     }
 
-    /// Returns `true` when a character of a name or of a plain scalar comes
-    /// after the one-byte character at the position.
     pub(super) fn text_follows(&self) -> bool {
         let next = self.peek_second();
         !ends_token(next) && !is_flow_indicator(next)
@@ -368,9 +366,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         name
     }
 
-    /// Gives the properties to a node. A node from a later line can already
-    /// have properties, and it keeps its own tag. An empty node is at the end
-    /// of its properties.
+    /// An empty node is at the end of its properties.
     pub(super) fn finish_node(&mut self, id: NodeId, props: Props) {
         let Some(node) = self.nodes.get_mut(id) else {
             return;
