@@ -1,12 +1,11 @@
 //! The merge of two orders of one base sequence. It reads only indices.
 
-use std::collections::{HashMap, HashSet, VecDeque};
-
 use weavon_ast::align::Budget;
 use weavon_ast::slicing::SliceExt as _;
 
 use super::ConflictKind;
 use crate::pairing::pair_sequences;
+use crate::positions::Positions;
 
 const MAX_MOVE_CELLS: usize = 250_000;
 const MOVE_PERCENT: u32 = 80;
@@ -75,18 +74,17 @@ impl Links {
         left.extend(next..base.len());
         left.retain(|&i| movable(i));
 
-        let mut by_key: HashMap<u64, VecDeque<usize>> = HashMap::new();
-        for j in (0..side.len()).filter(|&j| free.copy_at(j)) {
-            by_key.entry(side.copy_at(j)).or_default().push_back(j);
-        }
+        let mut targets: Vec<usize> = (0..side.len()).filter(|&j| free.copy_at(j)).collect();
+        let keys: Vec<u64> = targets.iter().map(|&j| side.copy_at(j)).collect();
+        let mut by_key = Positions::new(&keys);
         left.retain(|&i| {
-            let found = by_key.get_mut(base.at(i)).and_then(VecDeque::pop_front);
-            if let Some(j) = found {
-                link(i, j, true, &mut free);
+            let found = by_key.take(base.copy_at(i));
+            if let Some(at) = found {
+                link(i, targets.copy_at(at as usize), true, &mut free);
             }
             found.is_none()
         });
-        let targets: Vec<usize> = (0..side.len()).filter(|&j| free.copy_at(j)).collect();
+        targets.retain(|&j| free.copy_at(j));
         if left.len().saturating_mul(targets.len()) <= MAX_MOVE_CELLS {
             for i in left {
                 let mut best = (MOVE_PERCENT - 1, None);
@@ -160,11 +158,11 @@ struct Side<'l> {
     links: &'l Links,
     /// The new and the moved items before each base item, and at the end.
     runs: Vec<Vec<Lane>>,
-    /// The gap that has each moved item.
-    gaps: HashMap<u32, usize>,
+    /// The gap that has each moved item, by its base index.
+    gaps: Vec<Option<usize>>,
     /// The new items that took the place of a deleted base item that the
-    /// other side edited.
-    instead: HashMap<usize, Vec<u32>>,
+    /// other side edited, by the base index.
+    instead: Vec<Vec<u32>>,
 }
 
 impl<'l> Side<'l> {
@@ -176,19 +174,19 @@ impl<'l> Side<'l> {
             }
         }
         let mut runs = vec![Vec::new(); links.of.len() + 1];
-        let mut gaps = HashMap::new();
+        let mut gaps = vec![None; links.of.len()];
         let mut gap = 0;
         for (at, base) in of.into_iter().enumerate() {
             match base {
                 Some((base, false)) => gap = base as usize + 1,
                 Some((base, true)) => {
-                    gaps.insert(base, gap);
+                    *gaps.at_mut(base as usize) = Some(gap);
                     runs.at_mut(gap).push(Lane::Moved(base));
                 }
                 None => runs.at_mut(gap).push(Lane::New(at as u32)),
             }
         }
-        let mut instead = HashMap::new();
+        let mut instead = vec![Vec::new(); links.of.len()];
         for (gap, run) in runs.iter_mut().enumerate() {
             let Some(items) = new_items(run).filter(|items| !items.is_empty()) else {
                 continue;
@@ -200,7 +198,7 @@ impl<'l> Side<'l> {
                     links.deleted(base) && other.get(base).is_some_and(edited)
                 });
             if let Some(base) = replaced {
-                instead.insert(base, items);
+                *instead.at_mut(base) = items;
                 run.clear();
             }
         }
@@ -233,7 +231,7 @@ pub(super) fn merge_order(
     let mut merge = Order {
         ours: Side::new(ours, theirs),
         theirs: Side::new(theirs, ours),
-        placed: HashSet::new(),
+        placed: vec![false; ours.of.len()],
         out: Vec::new(),
     };
     for base in 0..=ours.of.len() {
@@ -246,7 +244,8 @@ pub(super) fn merge_order(
 struct Order<'l> {
     ours: Side<'l>,
     theirs: Side<'l>,
-    placed: HashSet<u32>,
+    /// The moved base items that have their place.
+    placed: Vec<bool>,
     out: Vec<Slot>,
 }
 
@@ -341,12 +340,13 @@ impl Order<'_> {
             }
             Lane::Moved(base) => base,
         };
-        if !self.placed.insert(base) {
+        if std::mem::replace(self.placed.at_mut(base as usize), true) {
             return;
         }
         let ours = self.ours.links.get(base as usize).map(|link| link.at);
         let theirs = self.theirs.links.get(base as usize).map(|link| link.at);
-        let gaps = (self.ours.gaps.get(&base), self.theirs.gaps.get(&base));
+        let gap = |side: &Side<'_>| side.gaps.copy_at(base as usize);
+        let gaps = (gap(&self.ours), gap(&self.theirs));
         let kind = match gaps {
             _ if ours.is_none() || theirs.is_none() => ConflictKind::MoveDelete,
             (Some(ours), Some(theirs)) if ours != theirs => ConflictKind::MoveMove,
@@ -375,11 +375,11 @@ impl Order<'_> {
                 }));
             }
             (None, Some(theirs)) if !theirs.moved && !theirs.equal => {
-                let ours = self.ours.instead.remove(&base).unwrap_or_default();
+                let ours = std::mem::take(self.ours.instead.at_mut(base));
                 self.clash(kind, vec![index], ours, vec![theirs.at]);
             }
             (Some(ours), None) if !ours.moved && !ours.equal => {
-                let theirs = self.theirs.instead.remove(&base).unwrap_or_default();
+                let theirs = std::mem::take(self.theirs.instead.at_mut(base));
                 self.clash(kind, vec![index], vec![ours.at], theirs);
             }
             _ => {}

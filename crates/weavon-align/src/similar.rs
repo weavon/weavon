@@ -1,12 +1,14 @@
 //! Rules 3 (gap scope), 4 and 5: the pairs of one gap.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::HashMap;
 use std::sync::OnceLock;
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::SortCold as _;
 use weavon_ast::align::{Budget, add_words};
 use weavon_scene::Role;
+
+use crate::positions::Positions;
 
 pub(crate) const THRESHOLD_PERCENT: u64 = 40;
 pub(crate) const SPLIT_IN_PERCENT: u64 = 80;
@@ -71,14 +73,12 @@ const FUNCTION_WORDS: &str = "a about above after again against all am an and an
     those through to too under until up very was we were what when where which while who whom why \
     will with would you your yours";
 
-fn function_words() -> &'static HashSet<u64> {
-    static WORDS: OnceLock<HashSet<u64>> = OnceLock::new();
+fn function_words() -> &'static Bag {
+    static WORDS: OnceLock<Bag> = OnceLock::new();
     WORDS.get_or_init(|| {
-        let mut out = HashSet::new();
-        add_words(FUNCTION_WORDS, |token| {
-            out.insert(token);
-        });
-        out
+        let mut out = Vec::new();
+        add_words(FUNCTION_WORDS, |token| out.push(token));
+        Bag::from_tokens(out)
     })
 }
 
@@ -101,15 +101,15 @@ impl Rarity {
     }
 
     pub(crate) fn weight(&self, token: u64) -> u64 {
-        if function_words().contains(&token) {
+        if function_words().contains(token) {
             return 0;
         }
         let df = u64::from(self.df.get(&token).copied().unwrap_or(0).max(1));
         (log2_q16(self.leaves + df) - log2_q16(df)).max(1)
     }
 
-    fn total(&self, bag: &Bag) -> u64 {
-        bag.tokens().iter().map(|&t| self.weight(t)).sum()
+    fn total(&self, tokens: &[u64]) -> u64 {
+        tokens.iter().map(|&t| self.weight(t)).sum()
     }
 
     /// The weighted Dice score of two bags in percent. Two bags with only
@@ -132,7 +132,7 @@ impl Rarity {
         }
         budget.spend(a.0.len() + b.0.len());
         let mut num = 2 * common().map(|&token| self.weight(token)).sum::<u64>();
-        let mut den = self.total(a) + self.total(b);
+        let mut den = self.total(&a.0) + self.total(&b.0);
         if den == 0 {
             num = 2 * common().count() as u64;
             den = (a.0.len() + b.0.len()) as u64;
@@ -189,29 +189,28 @@ pub(crate) fn pair_gap(
     if gap_src.is_empty() || gap_tree.is_empty() {
         return out;
     }
-    let mut by_key: HashMap<u64, VecDeque<u32>> = HashMap::new();
-    for &s in gap_src {
-        by_key
-            .entry(src.keys.copy_at(s as usize))
-            .or_default()
-            .push_back(s);
-    }
+    let keys: Vec<u64> = gap_src
+        .iter()
+        .map(|&s| src.keys.copy_at(s as usize))
+        .collect();
+    let mut by_key = Positions::new(&keys);
+    let mut used = vec![false; gap_src.len()];
     let mut left_tree = Vec::new();
     for &t in gap_tree {
-        match by_key
-            .get_mut(tree.keys.at(t as usize))
-            .and_then(VecDeque::pop_front)
-        {
-            Some(s) => out.push((s, t, How::Key)),
+        match by_key.take(tree.keys.copy_at(t as usize)) {
+            Some(at) => {
+                *used.at_mut(at as usize) = true;
+                out.push((gap_src.copy_at(at as usize), t, How::Key));
+            }
             None => left_tree.push(t),
         }
     }
     budget.spend(gap_src.len() + gap_tree.len());
-    let used: HashSet<u32> = out.iter().map(|&(s, _, _)| s).collect();
     let left_src: Vec<u32> = gap_src
         .iter()
-        .copied()
-        .filter(|s| !used.contains(s))
+        .zip(used)
+        .filter(|&(_, used)| !used)
+        .map(|(&s, _)| s)
         .collect();
     if left_tree.is_empty() || left_src.is_empty() {
         return out;
@@ -224,18 +223,24 @@ pub(crate) fn pair_gap(
         }
         return out;
     }
-    let src_bags: Vec<Bag> = left_src
-        .iter()
-        .map(|&s| bags(Side::Source, s, budget))
-        .collect();
-    let src_total: Vec<u64> = src_bags.iter().map(|bag| rarity.total(bag)).collect();
-    let mut postings: HashMap<u64, Vec<u32>> = HashMap::new();
-    for (i, bag) in src_bags.iter().enumerate() {
-        for &token in bag.tokens() {
-            postings.entry(token).or_default().push(i as u32);
-        }
-        budget.spend(bag.tokens().len());
+    // The tokens of all bags, and the bag of each token.
+    let (mut tokens, mut owners) = (Vec::new(), Vec::new());
+    let mut spans = Vec::with_capacity(left_src.len());
+    for (i, &s) in (0u32..).zip(&left_src) {
+        let start = tokens.len();
+        tokens.extend(bags(Side::Source, s, budget).0);
+        owners.resize(tokens.len(), i);
+        spans.push(start..tokens.len());
     }
+    let src_total: Vec<u64> = spans
+        .iter()
+        .map(|span| rarity.total(tokens.at(span.clone())))
+        .collect();
+    let postings = Positions::new(&tokens);
+    for span in &spans {
+        budget.spend(span.len());
+    }
+    let mut list: Vec<u32> = Vec::new();
     let mut inter = vec![0u64; left_src.len()];
     let mut own = vec![0u64; left_src.len()];
     let mut seen = vec![false; left_src.len()];
@@ -243,18 +248,17 @@ pub(crate) fn pair_gap(
     let mut scored: Vec<Scored> = Vec::with_capacity(left_tree.len());
     for &t in &left_tree {
         let bag = bags(Side::Tree, t, budget);
-        let total = rarity.total(&bag);
+        let total = rarity.total(bag.tokens());
         for &token in bag.tokens() {
-            let Some(list) = postings.get(&token) else {
-                budget.spend(1);
-                continue;
-            };
+            list.clear();
+            list.extend(postings.of(token).take(POSTING_CAP + 1));
             budget.spend(1 + list.len().min(POSTING_CAP));
-            if list.len() > POSTING_CAP {
+            if list.is_empty() || list.len() > POSTING_CAP {
                 continue;
             }
             let weight = rarity.weight(token);
-            for &i in list {
+            for &at in &list {
+                let i = owners.copy_at(at as usize);
                 if !seen.copy_at(i as usize) {
                     *seen.at_mut(i as usize) = true;
                     touched.push(i);
@@ -314,13 +318,17 @@ pub(crate) fn pair_gap(
         touched.clear();
         scored.push(item);
     }
-    let mut covered: Vec<HashSet<u64>> = vec![HashSet::new(); left_src.len()];
+    let mut covered = vec![false; tokens.len()];
     let mut cover = vec![0u64; left_src.len()];
     for item in &scored {
         let Some(i) = item.split else { continue };
         let ix = i as usize;
+        let span = spans.at(ix);
         for &token in item.bag.tokens() {
-            if src_bags.at(ix).contains(token) && covered.at_mut(ix).insert(token) {
+            let Ok(at) = tokens.at(span.clone()).binary_search(&token) else {
+                continue;
+            };
+            if !std::mem::replace(covered.at_mut(span.start + at), true) {
                 *cover.at_mut(ix) += rarity.weight(token);
             }
         }

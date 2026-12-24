@@ -160,6 +160,7 @@ pub mod matrix;
 pub mod merge3;
 mod outline;
 mod pairing;
+mod positions;
 mod seq;
 mod similar;
 #[cfg(test)]
