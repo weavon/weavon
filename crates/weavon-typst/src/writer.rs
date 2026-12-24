@@ -28,6 +28,7 @@ pub(super) fn write(
     context: &mut Context,
 ) -> Result<String> {
     let depth = context.limits.max_nesting_depth;
+    let limit = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
     let native = options.native_features || context.compat_mode().is_native();
     let writer = RefCell::new(Renderer {
         options,
@@ -41,9 +42,9 @@ pub(super) fn write(
         .then(|| usize::try_from(options.columns).ok())
         .flatten();
     let Some(template) = &options.template else {
-        let mut page = Page::new(width);
+        let mut page = Page::new(width, limit);
         let last = writer.write_ref().blocks(&mut page, &doc.blocks, depth)?;
-        let mut text = page.finish();
+        let mut text = page.finish().ok_or_else(too_long)?;
         if last.is_some_and(fragment_has_line) && !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
@@ -70,11 +71,15 @@ pub(super) fn write(
                 out.push('\n');
                 out.push_str(&text);
             }
-            return Ok(out);
+            text = out;
         }
-        return Ok(text);
+        return if text.len() <= limit {
+            Ok(text)
+        } else {
+            Err(too_long())
+        };
     };
-    let mut body = Page::recorder();
+    let mut body = Page::body(limit);
     writer.write_ref().blocks(&mut body, &doc.blocks, depth)?;
     let mut vars = meta_to_context(
         &doc.meta,
@@ -196,6 +201,10 @@ pub(super) fn write(
     (context.render_template_body(template, vars, body.into_tape(), width)).map_err(Into::into)
 }
 
+fn too_long() -> crate::BoxError {
+    weavon_core::error::app_err("The Typst document exceeds the output limit.").into()
+}
+
 struct Renderer<'a> {
     options: &'a WriterOptions,
     context: &'a mut Context,
@@ -258,12 +267,16 @@ impl Renderer<'_> {
             if let Some(prior) = previous {
                 out.lead(self.separator(prior, block));
             }
+            let room = out.open_part();
             match (id.take(), block) {
                 (Some(id), Block::Header(b)) => {
                     let id = label(b.1.get("typst-label").unwrap_or(id), true);
                     self.header(out, b, &id, depth - 1)?;
                 }
                 _ => self.block(out, block, depth - 1)?,
+            }
+            if !out.close_part(room) {
+                return Err(too_long());
             }
             let wrote = out.wrote_since(start);
             if wrote || matches!(block, Block::Para(_)) {

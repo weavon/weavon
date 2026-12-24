@@ -12,6 +12,9 @@ pub(super) enum Lead {
 pub(super) struct Page {
     sink: Sink,
     leads: Vec<Lead>,
+    /// The bytes of text that the body of a template still takes. Another page
+    /// has `None`.
+    room: Option<usize>,
     /// Each space is a normal space, so a line cannot end there.
     pub(super) nowrap: bool,
 }
@@ -23,8 +26,15 @@ pub(super) struct Position {
 }
 
 impl Page {
-    pub(super) fn new(width: Option<usize>) -> Page {
-        Page::from(Sink::new(width, usize::MAX))
+    pub(super) fn new(width: Option<usize>, limit: usize) -> Page {
+        Page::from(Sink::new(width, limit))
+    }
+
+    pub(super) fn body(limit: usize) -> Page {
+        Page {
+            room: Some(limit),
+            ..Page::recorder()
+        }
     }
 
     pub(super) fn recorder() -> Page {
@@ -35,8 +45,32 @@ impl Page {
         Page {
             sink,
             leads: Vec::new(),
+            room: None,
             nowrap: false,
         }
+    }
+
+    /// Records the next block apart from the body. The blocks in it get `None`.
+    pub(super) fn open_part(&mut self) -> Option<usize> {
+        let room = self.room.take();
+        if room.is_some() {
+            self.sink.begin();
+        }
+        room
+    }
+
+    /// Adds the block to the body. Gives `false` when the body has no room for
+    /// its text. The text of a tape includes its indents. The layout leaves out
+    /// an indent on the line of a marker, so half of the text counts.
+    pub(super) fn close_part(&mut self, room: Option<usize>) -> bool {
+        let Some(room) = room else {
+            return true;
+        };
+        let part = self.sink.end();
+        self.room = room.checked_sub(part.text_len() / 2);
+        self.sink.append(&part);
+        self.sink.recycle(part);
+        self.room.is_some()
     }
 
     fn sink(&mut self) -> &mut Sink {
@@ -120,8 +154,9 @@ impl Page {
         self.text(if wrote { close } else { close_empty });
     }
 
-    pub(super) fn finish(self) -> String {
-        self.sink.finish().unwrap_or_default()
+    /// Gives `None` when the text exceeds the limit of the page.
+    pub(super) fn finish(self) -> Option<String> {
+        self.sink.finish()
     }
 
     pub(super) fn into_tape(self) -> Tape {
