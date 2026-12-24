@@ -17,7 +17,7 @@ pub(super) const UTF8_STRING: u8 = 0x0C;
 const NUMERIC_STRING: u8 = 0x12;
 const PRINTABLE_STRING: u8 = 0x13;
 const TELETEX_STRING: u8 = 0x14;
-const IA5_STRING: u8 = 0x16;
+pub(super) const IA5_STRING: u8 = 0x16;
 pub(super) const UTC_TIME: u8 = 0x17;
 pub(super) const GENERALIZED_TIME: u8 = 0x18;
 const VISIBLE_STRING: u8 = 0x1A;
@@ -88,16 +88,17 @@ impl Element<'_> {
             BIT_STRING => is_bits(content),
             NULL => content.is_empty(),
             OBJECT_IDENTIFIER => is_object_identifier(content),
-            UTF8_STRING => std::str::from_utf8(content).is_ok(),
+            UTF8_STRING => std::str::from_utf8(content).is_ok() && has_no_control::<1>(content),
             NUMERIC_STRING => content.iter().all(|&byte| is_numeric(byte)),
             PRINTABLE_STRING => content.iter().all(|&byte| is_printable(byte)),
             VISIBLE_STRING => content.iter().all(|byte| matches!(byte, b' '..=b'~')),
-            IA5_STRING => content.is_ascii(),
+            IA5_STRING => content.is_ascii() && has_no_control::<1>(content),
             UTC_TIME => self.date().is_some(),
             GENERALIZED_TIME => self.time().is_some(),
-            UNIVERSAL_STRING => content.len().is_multiple_of(4),
-            BMP_STRING => content.len().is_multiple_of(2),
-            OCTET_STRING | TELETEX_STRING | GENERAL_STRING => true,
+            TELETEX_STRING | GENERAL_STRING => has_no_control::<1>(content),
+            BMP_STRING => has_no_control::<2>(content),
+            UNIVERSAL_STRING => has_no_control::<4>(content),
+            OCTET_STRING => true,
             tag => CONTEXT.contains(&tag),
         }
     }
@@ -107,7 +108,8 @@ impl Element<'_> {
         let units_per_byte = match self.tag {
             UTC_TIME | GENERALIZED_TIME => 60,
             OBJECT_IDENTIFIER => 35,
-            UTF8_STRING | NUMERIC_STRING | PRINTABLE_STRING | IA5_STRING | VISIBLE_STRING => 30,
+            UTF8_STRING | NUMERIC_STRING | PRINTABLE_STRING | IA5_STRING | VISIBLE_STRING
+            | TELETEX_STRING | GENERAL_STRING | BMP_STRING | UNIVERSAL_STRING => 30,
             _ => return UNITS_PER_VALUE,
         };
         UNITS_PER_VALUE + self.content.len() as u64 * units_per_byte
@@ -125,6 +127,19 @@ fn is_printable(byte: u8) -> bool {
             byte,
             b' ' | b'\'' | b'(' | b')' | b'+' | b',' | b'-' | b'.' | b'/' | b':' | b'=' | b'?'
         )
+}
+
+/// Tells whether `content` has characters of `N` bytes, and no ASCII control
+/// character.
+fn has_no_control<const N: usize>(content: &[u8]) -> bool {
+    let (characters, rest) = content.as_chunks::<N>();
+    let is_control = |character: &[u8; N]| {
+        let [high @ .., low] = character.as_slice() else {
+            return false;
+        };
+        low.is_ascii_control() && high.iter().all(|&byte| byte == 0)
+    };
+    rest.is_empty() && !characters.iter().any(is_control)
 }
 
 fn is_integer(content: &[u8]) -> bool {
@@ -252,7 +267,7 @@ impl<'b> Elements<'b> {
 
     /// Reads a value of the type `tag` that has the tag `context` in the place of
     /// its own tag.
-    fn plain_as(&mut self, context: u8, tag: u8) -> Result<&'b [u8], Failure> {
+    pub(super) fn plain_as(&mut self, context: u8, tag: u8) -> Result<&'b [u8], Failure> {
         let content = self.take(context)?;
         check(Element { tag, content }.is_valid())?;
         Ok(content)

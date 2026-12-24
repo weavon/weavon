@@ -6,8 +6,9 @@ use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
 use super::asn1::{
-    BIT_STRING, BOOLEAN, ENUMERATED, Element, Elements, GENERALIZED_TIME, INTEGER, MAX_VALUE, NULL,
-    OBJECT_IDENTIFIER, OCTET_STRING, SEQUENCE, SET, UTC_TIME, UTF8_STRING, check, whole,
+    BIT_STRING, BOOLEAN, ENUMERATED, Element, Elements, GENERALIZED_TIME, IA5_STRING, INTEGER,
+    MAX_VALUE, NULL, OBJECT_IDENTIFIER, OCTET_STRING, SEQUENCE, SET, UTC_TIME, UTF8_STRING, check,
+    whole,
 };
 use super::time::Time;
 
@@ -358,9 +359,10 @@ fn authority(names: &mut Elements<'_>) -> Result<(), Failure> {
         names.inside(DIRECTORY, name)?;
         return Ok(());
     }
-    let other = names.next()?;
-    let is_name = matches!(other.tag, EMAIL | HOST | URI) && other.content.len() <= MAX_VALUE;
-    check(is_name && other.content.is_ascii())
+    let mut tags = [EMAIL, HOST, URI].into_iter();
+    let tag = tags.find(|&tag| names.has(tag));
+    names.plain_as(tag.ok_or(Failure::Malformed)?, IA5_STRING)?;
+    Ok(())
 }
 
 /// Reads the one signer of a time stamp (RFC 5652, section 5.3).
