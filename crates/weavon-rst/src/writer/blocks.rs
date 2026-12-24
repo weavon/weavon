@@ -385,7 +385,6 @@ impl Writer<'_> {
     }
 }
 
-/// Writes the text of a directive after its head.
 fn body_text(out: &mut Page, text: &str) {
     out.blankline();
     let nest = out.open_nest(3);

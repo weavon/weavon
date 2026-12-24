@@ -334,7 +334,7 @@ impl Parser<'_> {
         }
         let mut at = start;
         loop {
-            at = scan.next_open(at, end);
+            at = scan.next_mark_or_open(at, end, b'\n');
             if at >= end || scan.text.as_bytes().get(at) == Some(&b'\n') {
                 break;
             }
@@ -365,7 +365,7 @@ impl Parser<'_> {
     pub(crate) fn logical_line(&self, scan: &Scan<'_>, start: usize, end: usize) -> usize {
         let mut at = start;
         loop {
-            at = scan.next_open(at, end);
+            at = scan.next_mark_or_open(at, end, b'\n');
             if at >= end || scan.text.as_bytes().get(at) == Some(&b'\n') {
                 return at;
             }

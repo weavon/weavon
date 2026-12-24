@@ -158,7 +158,7 @@ impl Delimiters {
         let mut runs = Vec::new();
         let mut at = start;
         loop {
-            at = scan.next_mark(at, end, b'\'');
+            at = scan.next_mark_or_open(at, end, b'\'');
             let Some(tail) = scan.text.get(at..end).filter(|tail| !tail.is_empty()) else {
                 break;
             };

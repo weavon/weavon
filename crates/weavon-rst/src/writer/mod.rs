@@ -131,7 +131,6 @@ impl Writer<'_> {
     }
 }
 
-/// Ends the item before the item at `index` of a list of definitions.
 fn list_break(out: &mut Page, start: Position, index: usize) {
     if index > 0 {
         out.cr();

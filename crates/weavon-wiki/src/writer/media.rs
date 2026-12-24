@@ -47,7 +47,7 @@ impl Writer<'_> {
         self.media(&mut page, blocks, 0)?;
         if self.media_notes {
             page.cr();
-            page.word("<references />");
+            page.ascii("<references />");
         }
         page.finish().ok_or_else(output_error)
     }
@@ -123,19 +123,19 @@ impl Writer<'_> {
             }
             Block::HorizontalRule => {
                 out.blankline();
-                out.word("-----");
+                out.ascii("-----");
                 out.blankline();
             }
             Block::CodeBlock(b) => code(out, &b.0, &b.1),
             Block::RawBlock(b) if is_raw(&b.0) => out.text(&b.1),
             Block::RawBlock(_) => {}
             Block::BlockQuote(blocks) => {
-                out.word("<blockquote>");
+                out.ascii("<blockquote>");
                 let start = out.mark();
                 self.media(out, blocks, depth + 1)?;
                 out.chomp(start);
                 out.cr();
-                out.word("</blockquote>");
+                out.ascii("</blockquote>");
             }
             Block::BulletList(items) => self.media_list(out, None, items, depth + 1)?,
             Block::OrderedList(b) => self.media_list(out, Some(&b.0), &b.1, depth + 1)?,
@@ -159,22 +159,22 @@ impl Writer<'_> {
         out.cr();
         self.media(out, blocks, depth)?;
         out.cr();
-        out.word("</div>");
+        out.ascii("</div>");
         out.blankline();
         Ok(())
     }
 
     fn media_paragraph(&self, out: &mut Page, markup: bool) {
         if self.media_html {
-            out.word("<p>");
+            out.ascii("<p>");
         } else if markup {
-            out.word("<nowiki></nowiki>");
+            out.ascii("<nowiki></nowiki>");
         }
     }
 
     fn media_paragraph_end(&self, out: &mut Page) {
         if self.media_html {
-            out.word("</p>");
+            out.ascii("</p>");
         } else if self.media_markers.is_empty() {
             out.blankline();
         }
@@ -211,7 +211,6 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// Writes `body` in `tag` elements of an HTML list.
     fn media_element(
         &mut self,
         out: &mut Page,
@@ -219,9 +218,9 @@ impl Writer<'_> {
         body: &[Block],
         depth: usize,
     ) -> Result<()> {
-        out.word(open);
+        out.ascii(open);
         self.media_item(out, body, depth)?;
-        out.word(close);
+        out.ascii(close);
         Ok(())
     }
 
@@ -287,7 +286,7 @@ impl Writer<'_> {
             || !self.media_checked && terms.iter().any(|(_, bodies)| needs_html(None, bodies));
         self.media_in_list(out, html, ";", &mut |writer, out| {
             if writer.media_html {
-                out.word("<dl>");
+                out.ascii("<dl>");
                 out.cr();
             }
             for (index, (term, bodies)) in terms.iter().enumerate() {
@@ -295,7 +294,7 @@ impl Writer<'_> {
                     out.cr();
                 }
                 let before = if writer.media_html {
-                    out.word("<dt>");
+                    out.ascii("<dt>");
                     None
                 } else {
                     writer.media_marker(out, ";")?;
@@ -311,7 +310,7 @@ impl Writer<'_> {
                 writer.media_in_term = false;
                 out.chomp(start);
                 match before {
-                    None => out.word("</dt>"),
+                    None => out.ascii("</dt>"),
                     Some(before) if out.mark() == start => out.chomp(before),
                     Some(_) => {}
                 }
@@ -326,7 +325,7 @@ impl Writer<'_> {
                 }
             }
             if writer.media_html {
-                out.word("</dl>");
+                out.ascii("</dl>");
             }
             Ok(())
         })
@@ -356,7 +355,7 @@ impl Writer<'_> {
         out.parts(&["{|", &html_attr("wikitable", &table.attr, &[])]);
         out.cr();
         if !table.caption.long.is_empty() {
-            out.word("|+ ");
+            out.ascii("|+ ");
             self.media_item(out, &table.caption.long, depth)?;
             out.cr();
         }
@@ -366,7 +365,7 @@ impl Writer<'_> {
             out.cr();
             self.media_row(out, table, (index, row, *heads), &mut occupancy, depth)?;
         }
-        out.word("|}");
+        out.ascii("|}");
         out.blankline();
         Ok(())
     }
@@ -437,7 +436,7 @@ impl Writer<'_> {
                     _ => false,
                 }
             {
-                out.word("<nowiki/>");
+                out.ascii("<nowiki/>");
             }
             bracket = matches!(item, Inline::Str(text) if text.ends_with('['));
             self.media_inline(out, item, depth)?;
@@ -449,7 +448,7 @@ impl Writer<'_> {
         let classes = text.bytes().fold(PLAIN, |all, byte| all | class(byte));
         if classes == PLAIN {
             if !text.is_empty() {
-                out.word(text);
+                out.ascii(text);
             }
             return;
         }
@@ -549,7 +548,7 @@ impl Writer<'_> {
     ) -> Result<()> {
         out.parts(&["<span", &html_attr("", attr, &[]), ">"]);
         self.media_inlines(out, items, depth)?;
-        out.word("</span>");
+        out.ascii("</span>");
         Ok(())
     }
 
@@ -645,7 +644,7 @@ fn is_raw(format: &weavon_ast::Format) -> bool {
 }
 
 fn line_break(out: &mut Page) {
-    out.word("<br />");
+    out.ascii("<br />");
     out.cr();
 }
 

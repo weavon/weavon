@@ -342,8 +342,7 @@ impl ScanState<'_> {
         self.cursor += len;
     }
 
-    /// Reads the ASCII letters and digits at the cursor, and an address that
-    /// starts there. No other markup can start at these characters.
+    /// No markup except an address can start at an ASCII letter or digit.
     #[inline(always)]
     fn letters(&mut self, rest: &str) {
         let bytes = rest.as_bytes();

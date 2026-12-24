@@ -133,7 +133,6 @@ struct IncludeFrame {
     pos: SourcePos,
 }
 
-/// The keys share one tree type, so each value type adds little code.
 struct NameMap<V> {
     index: HashMap<weavon_ast::Text, usize>,
     values: Vec<V>,

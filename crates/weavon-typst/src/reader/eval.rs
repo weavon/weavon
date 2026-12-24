@@ -373,9 +373,8 @@ struct Budget {
 }
 
 impl Budget {
-    /// Adds the budget for a new source. A step reads one byte at least, and
-    /// each template around a document can copy the document two times. The
-    /// budget depends on the source only, so an endless loop reaches it.
+    /// The budget grows only with the source. A long document stays within it,
+    /// also when some templates copy it, and an endless loop does not.
     fn add_source(&mut self, source: &str) {
         let per_byte = |count| source.len().saturating_mul(count);
         let copies = per_byte(64).min(per_byte(16).max(1 << 30));

@@ -500,7 +500,6 @@ fn share_width(widths: &mut [usize], natural: &[usize], columns: usize) {
     }
 }
 
-/// Adds a line that `write` makes, unless it is empty.
 fn push_line(out: &mut String, write: impl FnOnce(&mut String)) -> usize {
     let end = out.len();
     if end > 0 {

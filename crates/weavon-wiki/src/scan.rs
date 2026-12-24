@@ -177,15 +177,7 @@ impl<'a> Scan<'a> {
         scan
     }
 
-    /// Returns the first line end, or the first character that can open a
-    /// region or a tag, at or after `at`.
-    pub(crate) fn next_open(&self, at: usize, end: usize) -> usize {
-        self.next_mark(at, end, b'\n')
-    }
-
-    /// Returns the first `mark`, or the first character that can open a
-    /// region or a tag, at or after `at`.
-    pub(crate) fn next_mark(&self, at: usize, end: usize, mark: u8) -> usize {
+    pub(crate) fn next_mark_or_open(&self, at: usize, end: usize, mark: u8) -> usize {
         find_byte(self.text, at, end, |b| b == mark || opens_region(b))
     }
 
@@ -260,7 +252,7 @@ impl<'a> Scan<'a> {
         let mut at = start;
         let mark = separator.as_bytes().first().copied().unwrap_or_default();
         loop {
-            at = self.next_mark(at, end, mark);
+            at = self.next_mark_or_open(at, end, mark);
             if at >= end {
                 break;
             }
@@ -835,7 +827,6 @@ fn opens_region(byte: u8) -> bool {
     matches!(byte, b'<' | b'[' | b'{' | b'(')
 }
 
-/// Returns the position of the first byte that `found` accepts, or `end`.
 fn find_byte(text: &str, start: usize, end: usize, found: impl Fn(u8) -> bool) -> usize {
     text.as_bytes()
         .get(start..end)

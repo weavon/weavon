@@ -1,9 +1,8 @@
-//! The page that the layout engine writes at once.
-
 use weavon_layout::{Doc, Sink, Stop, Tape, doc_to_tape, real_length, tape_to_doc};
 
 use crate::CrateResult as Result;
 
+/// Content that the page has only when more content follows it.
 #[derive(Clone, Copy)]
 pub(super) enum Lead {
     Text(&'static str),
@@ -22,7 +21,6 @@ enum Item<'a> {
     Tape(&'a Tape),
 }
 
-/// A recorded part of a page.
 #[derive(Default)]
 pub(super) struct Part {
     pub(super) tape: Tape,
@@ -32,7 +30,6 @@ pub(super) struct Part {
     pub(super) word: usize,
 }
 
-/// The widths of the content of a [`Part`].
 #[derive(Default)]
 struct Measure {
     whole: Widths,
@@ -112,8 +109,6 @@ impl Measure {
     }
 }
 
-/// A [`Sink`] with leads. A lead is content that the page has only when more
-/// content follows it.
 pub(super) struct Page {
     sink: Sink,
     leads: Vec<Lead>,
@@ -124,7 +119,6 @@ pub(super) struct Page {
     pub(super) nowrap: bool,
 }
 
-/// A position in a [`Page`].
 #[derive(Clone, Copy)]
 pub(super) struct Position {
     events: usize,
@@ -217,14 +211,13 @@ impl Page {
         }
     }
 
-    /// Adds the joined parts, which are not all empty and do not start with a
-    /// newline.
     pub(super) fn parts(&mut self, parts: &[&str]) {
+        debug_assert!(!parts.concat().is_empty() && !parts.concat().starts_with('\n'));
         self.put(Item::Parts(parts));
     }
 
-    /// Adds text of printable ASCII characters.
     pub(super) fn ascii(&mut self, text: &str) {
+        debug_assert!(text.bytes().all(|byte| matches!(byte, b' '..=b'~')));
         self.put(Item::Ascii(text));
     }
 
@@ -282,7 +275,6 @@ impl Page {
         start
     }
 
-    /// Closes the container that opened at `start`.
     pub(super) fn close(&mut self, start: Position) {
         if self.wrote_since(start) {
             self.sink.close();
@@ -300,8 +292,8 @@ impl Page {
         })
     }
 
-    /// Ends the nestled body. The body is a line break when it has only line
-    /// breaks and the last one is not a blank line.
+    /// A line break stays when it is the last item, as in
+    /// [`weavon_layout::nestle`].
     pub(super) fn close_nestle(&mut self, start: Position, outer: Option<Nestle>) {
         if let Some(nestle) = self.nestle.take() {
             self.events = start.events;
@@ -312,7 +304,6 @@ impl Page {
         }
     }
 
-    /// Returns the content that `write` adds.
     pub(super) fn record(&mut self, write: impl FnOnce(&mut Self) -> Result<()>) -> Result<Part> {
         let leads = std::mem::take(&mut self.leads);
         let nestle = self.nestle.take();
@@ -338,7 +329,6 @@ impl Page {
         }
     }
 
-    /// Gives a tape back for reuse by a later [`Page::record`].
     pub(super) fn recycle(&mut self, tape: Tape) {
         self.sink.recycle(tape);
     }

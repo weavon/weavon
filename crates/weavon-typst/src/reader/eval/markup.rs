@@ -422,8 +422,6 @@ fn next_list<'a>(marks: &'a [Mark<'a>], index: usize) -> Option<ListMark<'a>> {
     }
 }
 
-/// Gives the dashes, the ellipses, the fixed spaces and the quotation marks
-/// that Typst makes from the characters of the source.
 fn typographic(text: &str, quotes: bool, follows_word: bool) -> Cow<'_, str> {
     if !quotes && !text.contains(['-', '~']) && !text.as_bytes().windows(3).any(|w| w == b"...") {
         return Cow::Borrowed(text);

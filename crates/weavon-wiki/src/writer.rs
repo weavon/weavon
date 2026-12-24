@@ -228,9 +228,10 @@ fn image_pixels(value: &str, dpi: i64) -> Option<String> {
 pub(crate) fn is_highlight_language(name: &str) -> bool {
     static NAMES: OnceLock<Vec<&str>> = OnceLock::new();
     let names = NAMES.get_or_init(|| {
-        // The names of the table are in order.
         let table = weavon_data::cold::get(weavon_data::cold::WIKI_HIGHLIGHT_LANGUAGES);
-        table.lines().collect()
+        let names: Vec<_> = table.lines().collect();
+        debug_assert!(names.is_sorted());
+        names
     });
     names.binary_search(&name).is_ok()
 }

@@ -13,9 +13,8 @@ const FREE_NEW_INLINES: usize = 8;
 
 pub(super) const EXTRA_TABLE_LEVELS: usize = 1;
 
-/// Tells whether [`flatten`] keeps `inlines` as they are. The answer is also
-/// `false` for some rare inlines that it keeps, and for inlines that do not
-/// nest within `depth`.
+/// `true` means that [`flatten`] changes nothing. `false` does not mean that
+/// it changes something.
 pub(super) fn is_flat(inlines: &[Inline], depth: usize) -> bool {
     let Some(depth) = depth.checked_sub(1) else {
         return false;
@@ -395,9 +394,50 @@ fn is_space(inline: &Inline) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use weavon_ast::{Citation, CitationMode, Target};
+    use weavon_ast::{Citation, CitationMode, MathType, Target};
 
     use super::*;
+
+    #[test]
+    fn flat_inlines_are_those_that_flatten_keeps() {
+        let string = |text: &str| Inline::Str(text.into());
+        let plain = [
+            string("a"),
+            string("."),
+            string(""),
+            Inline::Space,
+            Inline::SoftBreak,
+            Inline::LineBreak,
+            Inline::code(Attr::default(), "c".into()),
+            Inline::Math(MathType::DisplayMath, "m".into()),
+        ];
+        let wrap = |inner: Vec<Inline>| {
+            [
+                Inline::Emph(inner.clone()),
+                Inline::Strong(inner.clone()),
+                Inline::span(Attr::default(), inner.clone()),
+                Inline::Note(vec![Block::Para(inner.clone())]),
+                Inline::image(Attr::default(), inner.clone(), Target::new("i", "")),
+                Inline::link(Attr::default(), inner, Target::new("u", "")),
+            ]
+        };
+        let one = plain.iter().flat_map(|inline| wrap(vec![inline.clone()]));
+        let one = [wrap(vec![]).to_vec(), one.collect()].concat();
+        let two = one.iter().flat_map(|inline| wrap(vec![inline.clone()]));
+        let all = [plain.to_vec(), one.clone(), two.collect()].concat();
+        let mut flat = 0;
+        for first in &all {
+            for second in &all {
+                let text = [first.clone(), second.clone(), string("b")];
+                if is_flat(&text, 16) {
+                    flat += 1;
+                    let kept = flatten(&text, &Context::pure(), &mut usize::MAX.clone()).unwrap();
+                    assert_eq!(kept, text);
+                }
+            }
+        }
+        assert!(flat > 1000, "{flat}");
+    }
 
     #[test]
     fn a_divided_span_or_citation_keeps_one_copy_of_its_hidden_text() {

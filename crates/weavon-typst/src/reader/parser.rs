@@ -140,7 +140,6 @@ impl<'a> Parser<'a> {
         self.pos += len;
         weavon_core::shared::str_to(tail, len)
     }
-    /// Skips spaces and tabs.
     fn blanks(&mut self) {
         let bytes = self.source.as_bytes();
         while matches!(bytes.get(self.pos), Some(b' ' | b'\t')) {

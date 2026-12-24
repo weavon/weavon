@@ -1,7 +1,6 @@
-//! The page that the layout engine writes at once.
-
 use weavon_layout::{Doc, Mark, Sink, Tape, tape_to_doc};
 
+/// Content that the page has only when more content follows it.
 #[derive(Clone, Copy)]
 pub(super) enum Lead {
     Text(&'static str),
@@ -10,8 +9,6 @@ pub(super) enum Lead {
     Nest(usize),
 }
 
-/// A [`Sink`] with leads. A lead is content that the page has only when more
-/// content follows it.
 pub(super) struct Page {
     sink: Sink,
     leads: Vec<Lead>,
@@ -19,7 +16,6 @@ pub(super) struct Page {
     pub(super) nowrap: bool,
 }
 
-/// A position in a [`Page`].
 #[derive(Clone, Copy)]
 pub(super) struct Position {
     content: Mark,
@@ -63,13 +59,13 @@ impl Page {
         }
     }
 
-    /// Adds the joined parts, which are not all empty.
     pub(super) fn parts(&mut self, parts: &[&str]) {
+        debug_assert!(!parts.concat().is_empty());
         self.sink().text_parts(parts);
     }
 
-    /// Adds text of printable ASCII characters.
     pub(super) fn ascii(&mut self, text: &str) {
+        debug_assert!(text.bytes().all(|byte| matches!(byte, b' '..=b'~')));
         self.sink().text_sized(text, text.len());
     }
 
@@ -119,7 +115,6 @@ impl Page {
         wrote
     }
 
-    /// Writes the end of a body that starts at `start`.
     pub(super) fn end_body(&mut self, start: Position, close: &str, close_empty: &str) {
         let wrote = self.wrote_since(start);
         self.text(if wrote { close } else { close_empty });

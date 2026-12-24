@@ -402,7 +402,6 @@ fn code(out: &mut Page, attr: &Attr, text: &str) {
     }
 }
 
-/// Writes the options after the content that follows `start`.
 fn image_options(
     out: &mut Page,
     start: Position,

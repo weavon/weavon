@@ -40,7 +40,7 @@ impl Parser<'_> {
         let mut plain_start = start;
         let mut at = start;
         loop {
-            at = scan.next_mark(at, end, b'\'');
+            at = scan.next_mark_or_open(at, end, b'\'');
             let Some(tail) = scan.text.get(at..end).filter(|tail| !tail.is_empty()) else {
                 break;
             };
@@ -777,8 +777,7 @@ fn wide(ch: char) -> bool {
     matches!(ch, '\u{2e80}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}')
 }
 
-/// Returns the length of the ASCII letters and digits at the start of the
-/// text, with one comma after them. Only a URL can start there.
+/// No markup except a URL can start at an ASCII letter, a digit or a comma.
 fn letter_run(text: &str) -> usize {
     let bytes = text.as_bytes();
     let letters = bytes

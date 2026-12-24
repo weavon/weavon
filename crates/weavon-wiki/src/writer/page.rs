@@ -1,5 +1,3 @@
-//! The text of a page that the layout engine writes at once.
-
 use weavon_layout::{Sink, Tape};
 
 #[derive(Clone, Copy)]
@@ -10,15 +8,13 @@ enum Break {
     Blank,
 }
 
-/// A [`Sink`] that keeps the breaks after the last text, so that
-/// [`Page::chomp`] can remove them.
 pub(super) struct Page {
     sink: Sink,
+    /// The breaks after the last text, which [`Page::chomp`] can remove.
     breaks: Vec<Break>,
     texts: usize,
 }
 
-/// A position in a [`Page`].
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Mark {
     texts: usize,
@@ -76,13 +72,13 @@ impl Page {
             && !parts.iter().any(|part| part.contains('\n'))
     }
 
-    /// Adds text of printable ASCII characters.
-    pub(super) fn word(&mut self, text: &str) {
+    pub(super) fn ascii(&mut self, text: &str) {
+        debug_assert!(text.bytes().all(|byte| matches!(byte, b' '..=b'~')));
         self.sink().text_sized(text, text.len());
     }
 
-    /// Adds the joined parts. They end with a character other than a newline.
     pub(super) fn parts(&mut self, parts: &[&str]) {
+        debug_assert!(!parts.concat().is_empty() && !parts.concat().ends_with('\n'));
         if self.has_width(parts) {
             let len = parts.iter().map(|part| part.len()).sum();
             self.sink().text_parts_sized(parts, len, 1);
