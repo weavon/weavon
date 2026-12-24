@@ -8,9 +8,8 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_layout::{literal, space};
 
 use crate::categories::is_letter;
-use crate::parsec::{Msg, PErr, Pos};
+use crate::parsec::{Failure, PErr, Pos};
 use crate::render::Node;
-use weavon_ast::json::{show_char, show_string};
 
 mod grammar;
 
@@ -145,6 +144,7 @@ struct Parser<'a> {
     state: State,
     reply: Reply,
     load: &'a mut dyn FnMut(&str) -> Option<String>,
+    record_messages: bool,
     fatal: Option<Fatal>,
     depth: usize,
     max_depth: usize,
@@ -175,10 +175,39 @@ pub(crate) enum Error {
     TooDeep,
 }
 
+/// Only a syntax error needs the messages, so a second parse makes them. It
+/// replays the partial texts, because a call of `load` can have effects.
 pub(crate) fn compile(
     path: &str,
     source: &str,
     max_depth: usize,
+    load: &mut dyn FnMut(&str) -> Option<String>,
+) -> Result<Node, Error> {
+    let mut texts: Vec<String> = Vec::new();
+    let mut loads = Vec::new();
+    let result = parse(path, source, max_depth, false, &mut |path| {
+        let text = load(path)?;
+        let known = texts.iter().position(|known| *known == text);
+        loads.push(known.unwrap_or(texts.len()));
+        if known.is_none() {
+            texts.push(text.clone());
+        }
+        Some(text)
+    });
+    if !matches!(result, Err(Error::Syntax(_))) {
+        return result;
+    }
+    let mut loads = loads.into_iter();
+    parse(path, source, max_depth, true, &mut |_| {
+        texts.get(loads.next()?).cloned()
+    })
+}
+
+fn parse(
+    path: &str,
+    source: &str,
+    max_depth: usize,
+    record_messages: bool,
     load: &mut dyn FnMut(&str) -> Option<String>,
 ) -> Result<Node, Error> {
     let pos = Pos::initial(0);
@@ -196,6 +225,7 @@ pub(crate) fn compile(
         },
         reply: Reply::empty(pos),
         load,
+        record_messages,
         fatal: None,
         depth: 0,
         max_depth,
@@ -272,13 +302,14 @@ impl Parser<'_> {
         self.merge_after(before);
     }
 
-    #[cold]
     #[inline(never)]
-    fn fail(&mut self, msg: Msg, expected: &str) {
-        let mut err = PErr::new(self.state.pos, msg);
-        if !expected.is_empty() {
-            err = err.set_expect(expected);
-        }
+    fn fail(&mut self, next: Option<char>, failure: Failure) {
+        let pos = self.state.pos;
+        let err = if self.record_messages {
+            failure.explain(pos, next)
+        } else {
+            PErr::unknown(pos)
+        };
         self.add(false, err);
     }
 
@@ -325,15 +356,8 @@ impl Parser<'_> {
             self.accept(c);
             return Some(());
         }
-        self.unexpected(next, label);
+        self.fail(next, Failure::Satisfy(label));
         None
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn unexpected(&mut self, next: Option<char>, label: &str) {
-        let shown = next.map_or(String::new(), |c| show_string(&c.to_string()));
-        self.fail(Msg::SysUnExpect(shown), label);
     }
 
     fn char_(&mut self, c: char) -> Option<()> {
@@ -354,7 +378,7 @@ impl Parser<'_> {
             let next = self.peek();
             if next != Some(expected) {
                 self.state = start;
-                self.unexpected(next, &show_string(s));
+                self.fail(next, Failure::Literal(s));
                 return None;
             }
             self.accept(expected);
@@ -449,7 +473,7 @@ impl Parser<'_> {
         self.reply.consumed &= self.fatal.is_some();
         if followed {
             self.take_reply();
-            self.fail(Msg::UnExpect(next.map_or_else(String::new, show_char)), "");
+            self.fail(next, Failure::NotFollowedBy);
             self.state = start;
         }
         let done = !followed && self.recover(start);
@@ -459,11 +483,7 @@ impl Parser<'_> {
 
     fn eof(&mut self) -> Option<()> {
         let next = self.peek();
-        let msg = next.map_or_else(
-            || Msg::SysUnExpect(String::new()),
-            |c| Msg::UnExpect(show_char(c)),
-        );
-        self.fail(msg, "end of input");
+        self.fail(next, Failure::Eof);
         next.is_none().then_some(())
     }
 
