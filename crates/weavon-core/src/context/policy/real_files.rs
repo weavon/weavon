@@ -5,6 +5,10 @@ use std::path::{Path, PathBuf};
 
 use weavon_ast::Text;
 
+#[cfg(target_os = "linux")]
+use super::super::access::open_entry_access;
+#[cfg(not(target_os = "linux"))]
+use super::super::access::{open_volume, unmoved_entry_access};
 use super::super::files::{
     media_root, name_text, replace_media_file, temporary_folder_names, validate_relative_media_path,
 };
@@ -38,6 +42,28 @@ impl Place {
             Place::Root(folder) => Ok(folder),
             Place::In(folder, name) => folder.open_folder(&name),
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn access(&self, _path: &str) -> io::Result<EntryAccess> {
+        use std::os::fd::AsFd as _;
+        match self {
+            Place::Root(folder) => open_entry_access(folder.as_fd()),
+            Place::In(folder, name) => open_entry_access(folder.open_entry(name)?.as_fd()),
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn access(&self, path: &str) -> io::Result<EntryAccess> {
+        let entry = || self.entry()?.ok_or_else(|| not_found(path));
+        let volume = |before: Entry| match self {
+            Place::In(folder, name) if before.kind() == PathKind::Directory => {
+                let unchanged = folder.open_unchanged_folder(name, before)?;
+                open_volume(unchanged.ok_or_else(|| changed(path))?)
+            }
+            Place::Root(folder) | Place::In(folder, _) => open_volume(folder),
+        };
+        unmoved_entry_access(entry, volume)?.ok_or_else(|| changed(path))
     }
 }
 
@@ -194,16 +220,7 @@ impl RealFiles<'_> {
     pub(super) fn entry_access(&mut self, paths: &[&str]) -> io::Result<Vec<EntryAccess>> {
         let mut found = Vec::with_capacity(paths.len());
         for path in paths {
-            let before = existing(self.own_place(path, Access::Read))?;
-            let access = self.inner.entry_access(&[path])?;
-            let after = existing(self.own_place(path, Access::Read))?;
-            let is_same = |entry: Option<Entry>| {
-                entry.is_some_and(|entry| access.iter().all(|access| entry.has(access)))
-            };
-            if !is_same(before) || !is_same(after) {
-                return Err(changed(path));
-            }
-            found.extend(access);
+            found.push(self.own_place(path, Access::Read)?.access(path)?);
         }
         Ok(found)
     }
@@ -377,22 +394,6 @@ impl Entry {
             accessed: timestamp(stat.st_atime, stat.st_atime_nsec),
         }
     }
-
-    fn has(self, access: &EntryAccess) -> bool {
-        let stat = self.stat();
-        match access {
-            EntryAccess::Unix(entry) => {
-                entry.kind == self.kind()
-                    && (entry.uid, entry.gid) == (stat.st_uid, stat.st_gid)
-                    && entry.mode == permission_bits(stat.st_mode)
-            }
-            EntryAccess::Windows(_) => false,
-        }
-    }
-}
-
-fn permission_bits(mode: impl Into<u32>) -> u32 {
-    mode.into() & 0o7777
 }
 
 fn timestamp(seconds: impl Into<i64>, nanoseconds: impl TryInto<u32>) -> Timestamp {
