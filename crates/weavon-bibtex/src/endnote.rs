@@ -1,5 +1,5 @@
 use crate::CrateResult as Result;
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlError, XmlNode, XmlOptions};
 use weavon_ast::{Inline, MetaValue, Pandoc, Text};
 use weavon_core::shared::xml_scan::{Kind, Scanner, Token, split_name};
@@ -158,7 +158,10 @@ fn descendant<'a>(element: &'a XmlElement, name: &str) -> Option<&'a XmlElement>
     None
 }
 
-fn text(element: &XmlElement) -> String {
+fn text(element: &XmlElement) -> Cow<'_, str> {
+    if let [XmlNode::Text(text)] = element.children.as_slice() {
+        return Cow::Borrowed(text);
+    }
     let mut value = String::new();
     let mut pending = vec![element.children.iter()];
     while let Some(children) = pending.last_mut() {
@@ -170,7 +173,7 @@ fn text(element: &XmlElement) -> String {
             }
         }
     }
-    value
+    Cow::Owned(value)
 }
 
 fn reference(record: &XmlElement) -> MetaValue {
@@ -230,33 +233,19 @@ fn reference(record: &XmlElement) -> MetaValue {
 fn inline_fields(fields: &mut Fields, parent: &XmlElement, tag: &str, key: &str) {
     if let Some(element) = children(parent, tag).last() {
         let value = text(element);
-        let value = value.trim_matches([' ', '\t', '\n', '\r']);
+        let space = |c: char| matches!(c, ' ' | '\t' | '\n' | '\r');
+        let mut rest = value.trim_matches(space);
         let mut parts = Vec::new();
-        let mut start = 0;
-        let mut separator = None;
-        for (pos, ch) in value.char_indices() {
-            if matches!(ch, ' ' | '\t' | '\n' | '\r') {
-                if separator.is_none() && start < pos {
-                    parts.push(Inline::Str(weavon_core::shared::text_from(
-                        weavon_core::shared::str_range(value, start, pos),
-                    )));
-                }
-                if ch == '\n' || separator.is_none() {
-                    separator = Some(if ch == '\n' {
-                        Inline::SoftBreak
-                    } else {
-                        Inline::Space
-                    });
-                }
-                start = pos + 1;
-            } else if let Some(separator) = separator.take() {
-                parts.push(separator);
+        while !rest.is_empty() {
+            let (word, next) = rest.split_at(rest.find(space).unwrap_or(rest.len()));
+            parts.push(Inline::Str(weavon_core::shared::text_from(word)));
+            rest = next.trim_start_matches(space);
+            let gap = next.strip_suffix(rest).unwrap_or_default();
+            if gap.contains('\n') {
+                parts.push(Inline::SoftBreak);
+            } else if !gap.is_empty() {
+                parts.push(Inline::Space);
             }
-        }
-        if start < value.len() {
-            parts.push(Inline::Str(weavon_core::shared::text_from(
-                weavon_core::shared::str_from(value, start),
-            )));
         }
         fields.insert(
             weavon_core::shared::text_from(key),

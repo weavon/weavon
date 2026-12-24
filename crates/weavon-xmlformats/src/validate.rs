@@ -4,12 +4,14 @@ use weavon_core::shared::chunks::inspect_tree;
 
 use crate::{CrateResult as Result, limit_error, table::check_grid};
 
+/// Returns the number of headings and of raw blocks in the format `mark`.
 pub(crate) fn validate(
     doc: &Pandoc,
     max_depth: usize,
     max_input: usize,
     max_cells: usize,
-) -> Result<()> {
+    mark: &str,
+) -> Result<usize> {
     if inspect_tree(&doc.blocks, doc.meta.0.values(), max_depth, |_| {}).is_err() {
         return Err(limit_error("XML writer nesting depth", max_depth));
     }
@@ -17,6 +19,8 @@ pub(crate) fn validate(
         bytes: 0,
         max_cells,
         cells_left: max_cells,
+        mark,
+        headings: 0,
         tables: Ok(()),
     };
     for value in doc.meta.0.values() {
@@ -26,17 +30,19 @@ pub(crate) fn validate(
     if size.bytes > max_input {
         return Err(limit_error("XML writer input size", max_input));
     }
-    size.tables
+    size.tables.map(|()| size.headings)
 }
 
-struct Size {
+struct Size<'a> {
     bytes: usize,
     max_cells: usize,
     cells_left: usize,
+    mark: &'a str,
+    headings: usize,
     tables: Result<()>,
 }
 
-impl Visitor for Size {
+impl Visitor for Size<'_> {
     fn inline(&mut self, inline: &Inline) {
         self.bytes += 1;
         match inline {
@@ -60,9 +66,15 @@ impl Visitor for Size {
     fn block(&mut self, block: &Block) {
         self.bytes += 1;
         match block {
-            Block::RawBlock(b) => self.bytes += b.1.len(),
+            Block::RawBlock(b) => {
+                self.headings += usize::from(b.0.0 == self.mark);
+                self.bytes += b.1.len();
+            }
             Block::CodeBlock(b) => self.text(&b.0, &b.1),
-            Block::Header(b) => self.text(&b.1, ""),
+            Block::Header(b) => {
+                self.headings += 1;
+                self.text(&b.1, "");
+            }
             Block::Div(b) => self.text(&b.0, ""),
             Block::Figure(b) => self.text(&b.0, ""),
             Block::Table(table) if self.tables.is_ok() => self.tables = self.table(table),
@@ -71,7 +83,7 @@ impl Visitor for Size {
     }
 }
 
-impl Size {
+impl Size<'_> {
     fn value(&mut self, value: &MetaValue) {
         self.bytes += 1;
         match value {

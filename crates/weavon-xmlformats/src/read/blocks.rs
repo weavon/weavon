@@ -506,9 +506,35 @@ impl<'a> Read<'a, '_> {
     }
 
     fn is_section(&self, name: &str) -> bool {
-        weavon_data::cold::contains_line(weavon_data::cold::XMLF_SECTIONS, name)
-            || self.dialect.jats()
-                && weavon_ast::is_name!(name, "back" | "ack" | "app" | "app-group")
+        weavon_ast::is_name!(
+            name,
+            "chapter"
+                | "appendix"
+                | "part"
+                | "section"
+                | "sect1"
+                | "sect2"
+                | "sect3"
+                | "sect4"
+                | "sect5"
+                | "simplesect"
+                | "refsect1"
+                | "refsect2"
+                | "refsect3"
+                | "sec"
+                | "bibliography"
+                | "bibliodiv"
+                | "index-group"
+                | "index"
+                | "index-div"
+                | "toc-group"
+                | "toc"
+                | "toc-div"
+                | "toc-entry"
+                | "dedication"
+                | "foreword"
+                | "preface"
+        ) || self.dialect.jats() && weavon_ast::is_name!(name, "back" | "ack" | "app" | "app-group")
             || self.dialect.docbook() && name == "qandadiv"
     }
 
@@ -856,5 +882,46 @@ impl InlineContainer {
 }
 
 fn docbook_nested_block(el: &Element) -> bool {
-    weavon_data::cold::contains_line(weavon_data::cold::XMLF_DOCBOOK_NESTED, name(el))
+    weavon_ast::is_name!(
+        name(el),
+        "para"
+            | "simpara"
+            | "itemizedlist"
+            | "orderedlist"
+            | "variablelist"
+            | "blockquote"
+            | "table"
+            | "informaltable"
+            | "programlisting"
+            | "screen"
+            | "note"
+            | "tip"
+            | "caution"
+            | "warning"
+            | "important"
+            | "example"
+            | "informalexample"
+            | "figure"
+            | "informalfigure"
+            | "mediaobject"
+            | "literallayout"
+            | "bridgehead"
+            | "formalpara"
+            | "abstract"
+            | "glosslist"
+            | "epigraph"
+            | "calloutlist"
+            | "procedure"
+            | "substeps"
+            | "bibliography"
+            | "chapter"
+            | "part"
+            | "preface"
+            | "section"
+            | "sect1"
+            | "sect2"
+            | "sect3"
+            | "sect4"
+            | "sect5"
+    )
 }
