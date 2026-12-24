@@ -226,14 +226,5 @@ fn parse_error(
         .map_or((0, ""), |file| names.copy_at(file));
     let row = index + 1 - source.line_of(file_start);
     let text = source.lines.get(index).copied().unwrap_or("");
-    let name = if name.is_empty() {
-        String::new()
-    } else {
-        weavon_ast::join_text!(weavon_ast::json::show_string(name), " ")
-    };
-    crate::BoxError(Box::new(weavon_core::Error::Parse(
-        weavon_core::shared::text_owned(format!(
-            "Error at {name}(line {row}, column 1):\nunexpected {unexpected}\n{text}\n^"
-        )),
-    )))
+    super::metadata::parse_error(name, row, 1, unexpected, text)
 }

@@ -1,6 +1,5 @@
 //! Muse block helpers: white space, regions and anchor columns.
 
-use std::collections::{BTreeMap, BTreeSet};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText as _;
 
@@ -269,25 +268,17 @@ pub(super) fn region_line(line: &str) -> bool {
 pub(super) fn match_regions(lines: &[&str]) -> Vec<Option<usize>> {
     let raw = raw_lines(lines);
     let mut matched = vec![None; lines.len()];
-    let mut visible = BTreeSet::new();
-    let mut by_tag: BTreeMap<(BlockRegion, usize), BTreeSet<usize>> = BTreeMap::new();
+    let mut visible: Vec<(usize, BlockRegion, usize)> = Vec::new();
     for index in (0..lines.len()).rev().filter(|&index| !raw.copy_at(index)) {
-        if let Some(tag) = region_close(lines.copy_at(index)) {
-            visible.insert(index);
-            by_tag.entry(tag).or_default().insert(index);
+        if let Some((region, indent)) = region_close(lines.copy_at(index)) {
+            visible.push((index, region, indent));
         } else if let Some((region, _, indent)) = region_open(lines[index])
-            && let Some(&close) = by_tag.get(&(region, indent)).and_then(BTreeSet::first)
+            && let Some(pos) = visible
+                .iter()
+                .rposition(|&(_, r, i)| r == region && i == indent)
         {
-            *matched.at_mut(index) = Some(close);
-            let inside: Vec<usize> = visible.range(index..=close).copied().collect();
-            for line in inside {
-                visible.remove(&line);
-                if let Some(tag) = region_close(lines.copy_at(line))
-                    && let Some(set) = by_tag.get_mut(&tag)
-                {
-                    set.remove(&line);
-                }
-            }
+            *matched.at_mut(index) = Some(visible.copy_at(pos).0);
+            visible.truncate(pos);
         }
     }
     matched

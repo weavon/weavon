@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 
+use weavon_ast::SortCold as _;
 use weavon_ast::{Attr, Block, Inline, Target};
 use weavon_core::shared::{IdentifierSet, auto_identifier, text_from, words_to_inlines};
 use weavon_core::{Context, Extensions, Result};
@@ -232,7 +233,7 @@ impl Record {
         out.push(Block::header(1, attr, heading));
 
         self.fields.retain(|field| !field.value.is_empty());
-        self.fields.sort_by_key(|field| field.order);
+        self.fields.sort_cold_by_key(|field| field.order);
         let mut items: Vec<(Vec<Inline>, Vec<Vec<Block>>)> = Vec::new();
         let mut last: Option<(usize, String)> = None;
         for Field {
@@ -246,7 +247,7 @@ impl Record {
                 Some((_, definitions))
                     if last
                         .as_ref()
-                        .is_some_and(|last| *last == (order, label.clone())) =>
+                        .is_some_and(|last| last.0 == order && last.1 == label) =>
                 {
                     definitions.push(definition);
                 }

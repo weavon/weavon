@@ -2,13 +2,11 @@ use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Block, ColWidth, MetaValue, Pandoc, Table};
 use weavon_core::shared::stringify;
-use weavon_layout as layout;
-use weavon_layout::literal;
 use weavon_templates::Val;
 
 use super::State;
 use super::blocks::{indent_text, section_number};
-use super::tables::{display_width, pad, relative_width, wrap_cell};
+use super::tables::{display_width, pad, relative_width, wrap_cell, wrap_words};
 use crate::output_limit;
 
 impl<'a, 'd> State<'a, 'd> {
@@ -33,9 +31,9 @@ impl<'a, 'd> State<'a, 'd> {
             .saturating_add(2)
             .saturating_sub(label_width.saturating_add(display_width(&tag)));
         if gap == 0 && wrap {
-            let label =
-                layout::hsep(label.split_whitespace().map(literal)).render(Some(self.columns));
-            return format!("{:>width$}\n{label}", tag, width = self.columns + 2);
+            let label = wrap_words(label, self.columns);
+            let pad = (self.columns + 2).saturating_sub(tag.chars().count());
+            return weavon_data::concat4(&" ".repeat(pad), &tag, "\n", &label);
         }
         let gap = if label.is_empty() { gap } else { gap.max(1) };
         weavon_data::concat3(label, &(" ".repeat(gap)), &tag)
@@ -222,12 +220,12 @@ pub(super) fn vim_variables(
             ":ft=help:norl:et:",
         ])),
     );
+    let reminder = "Type |gO| to see the table of contents.";
     vars.insert(
         "toc-reminder",
-        Val::text(format!(
-            "{:>width$}",
-            "Type |gO| to see the table of contents.",
-            width = state.columns
+        Val::text(weavon_data::concat2(
+            &" ".repeat(state.columns.saturating_sub(reminder.len())),
+            reminder,
         )),
     );
     if state.options.table_of_contents {

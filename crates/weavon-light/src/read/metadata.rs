@@ -51,19 +51,43 @@ impl MetadataError {
             .skip(source_start)
             .filter(|&byte| byte == b'\n')
             .count();
-        let name = if name.is_empty() {
-            String::new()
-        } else {
-            weavon_ast::join_text!(weavon_ast::json::show_string(name), " ")
-        };
-        let message = format!(
-            "Error at {name}(line {row}, column {column}):\nunexpected {unexpected}\n{text}\n{:>column$}",
-            "^"
-        );
-        crate::BoxError(Box::new(weavon_core::Error::Parse(
-            weavon_core::shared::text_owned(message),
-        )))
+        parse_error(name, row, column, &unexpected, text)
     }
+}
+
+pub(super) fn parse_error(
+    name: &str,
+    row: usize,
+    column: usize,
+    unexpected: &str,
+    text: &str,
+) -> crate::BoxError {
+    let name = if name.is_empty() {
+        String::new()
+    } else {
+        weavon_ast::join_text!(weavon_ast::json::show_string(name), " ")
+    };
+    let row = weavon_data::usize_str(row);
+    let col = weavon_data::usize_str(column);
+    let caret_pad = " ".repeat(column.saturating_sub(1));
+    let message = weavon_data::concat_slices(&[
+        "Error at ",
+        &name,
+        "(line ",
+        &row,
+        ", column ",
+        &col,
+        "):\nunexpected ",
+        unexpected,
+        "\n",
+        text,
+        "\n",
+        &caret_pad,
+        "^",
+    ]);
+    crate::BoxError(Box::new(weavon_core::Error::Parse(
+        weavon_core::shared::text_owned(message),
+    )))
 }
 
 impl State<'_> {

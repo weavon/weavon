@@ -2,7 +2,7 @@ use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Block, Cell, ColWidth, Row, Table};
 use weavon_layout as layout;
-use weavon_layout::{Sink, Tape, literal, tape_to_doc};
+use weavon_layout::{Sink, Tape, tape_to_doc};
 
 use super::blocks::textile_native_code;
 use super::{Gap, State};
@@ -373,11 +373,21 @@ impl<'a, 'd> State<'a, 'd> {
     }
 }
 
+pub(super) fn wrap_words(text: &str, width: usize) -> String {
+    let mut sink = Sink::new(Some(width), usize::MAX);
+    for (index, word) in text.split_whitespace().enumerate() {
+        if index > 0 {
+            sink.space();
+        }
+        sink.text(word);
+    }
+    sink.finish().unwrap_or_default()
+}
+
 pub(super) fn wrap_cell(text: &str, width: usize) -> Vec<String> {
     let mut out = Vec::new();
     for line in text.split('\n') {
-        let doc = layout::hsep(line.split_whitespace().map(literal));
-        let line = doc.render(Some(width));
+        let line = wrap_words(line, width);
         out.extend(line.split('\n').map(str::to_owned));
     }
     out

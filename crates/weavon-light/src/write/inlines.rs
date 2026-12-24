@@ -80,9 +80,7 @@ impl<'a, 'd> State<'a, 'd> {
             }
             match x {
                 Inline::Math(kind, tex) => {
-                    // Math written as one emphasis joined the emphasis run
-                    // above. Other math reads like a word next to emphasis.
-                    let rendered = self.muse_math(*kind, tex)?;
+                    let rendered = self.take_muse_math(*kind, tex)?;
                     tag_next = rendered.ends_with(char::is_alphanumeric);
                     out.text(&rendered);
                     continue;
@@ -194,72 +192,26 @@ impl<'a, 'd> State<'a, 'd> {
                 Textile | Vimdoc => out.newline(),
                 _ => out.cr(),
             },
-            Inline::Emph(xs) => {
-                let mark = match f {
-                    Textile => "_",
-                    Muse => "*",
-                    T2t => "//",
-                    Haddock => "/",
-                    _ => "",
+            Inline::Emph(xs)
+            | Inline::Strong(xs)
+            | Inline::Underline(xs)
+            | Inline::Strikeout(xs)
+            | Inline::Superscript(xs)
+            | Inline::Subscript(xs)
+            | Inline::SmallCaps(xs)
+            | Inline::Quoted(_, xs) => {
+                let kind = match x {
+                    Inline::Emph(_) => 0,
+                    Inline::Strong(_) => 1,
+                    Inline::Underline(_) => 2,
+                    Inline::Strikeout(_) => 3,
+                    Inline::Superscript(_) => 4,
+                    Inline::Subscript(_) => 5,
+                    Inline::SmallCaps(_) => 6,
+                    Inline::Quoted(QuoteType::SingleQuote, _) => 7,
+                    _ => 8,
                 };
-                self.enclose(xs, mark, mark, out)?;
-            }
-            Inline::Strong(xs) => {
-                let mark = match f {
-                    Textile => "*",
-                    Muse | T2t => "**",
-                    Haddock => "__",
-                    _ => "",
-                };
-                self.enclose(xs, mark, mark, out)?;
-            }
-            Inline::Underline(xs) => {
-                let mark = match f {
-                    Textile => "+",
-                    T2t => "__",
-                    Muse => "_",
-                    Haddock => "/",
-                    _ => "",
-                };
-                self.enclose(xs, mark, mark, out)?;
-            }
-            Inline::Strikeout(xs) => {
-                let (open, close) = match f {
-                    Textile => ("-", "-"),
-                    Muse => ("<del>", "</del>"),
-                    T2t => ("--", "--"),
-                    Haddock => ("~~", "~~"),
-                    _ => ("", ""),
-                };
-                self.enclose(xs, open, close, out)?;
-            }
-            Inline::Superscript(xs) => {
-                let (open, close) = match f {
-                    Textile => ("[^", "^]"),
-                    Muse | T2t => ("<sup>", "</sup>"),
-                    _ => ("", ""),
-                };
-                self.enclose(xs, open, close, out)?;
-            }
-            Inline::Subscript(xs) => {
-                let (open, close) = match f {
-                    Textile => ("[~", "~]"),
-                    Muse | T2t => ("<sub>", "</sub>"),
-                    _ => ("", ""),
-                };
-                self.enclose(xs, open, close, out)?;
-            }
-            Inline::SmallCaps(xs) => {
-                let mark = if f == Muse { "*" } else { "" };
-                self.enclose(xs, mark, mark, out)?;
-            }
-            Inline::Quoted(kind, xs) => {
-                let (open, close) = match (f, kind) {
-                    (Muse | T2t | Haddock, QuoteType::SingleQuote) => ("‘", "’"),
-                    (Muse | T2t | Haddock, QuoteType::DoubleQuote) => ("“", "”"),
-                    (_, QuoteType::SingleQuote) => ("'", "'"),
-                    (_, QuoteType::DoubleQuote) => ("\"", "\""),
-                };
+                let (open, close) = ENCLOSE[kind][f as usize];
                 self.enclose(xs, open, close, out)?;
             }
             Inline::Code(b) => {
@@ -278,7 +230,7 @@ impl<'a, 'd> State<'a, 'd> {
             }
             Inline::Image(b) => {
                 let (attr, xs, target) = &**b;
-                out.text(&self.image(attr, xs, target)?);
+                self.image(attr, xs, target, out)?;
             }
             Inline::Note(blocks) => self.note(blocks, out)?,
             Inline::Span(b) if f == Textile && b.0.has_class("underline") => {
@@ -563,7 +515,13 @@ impl<'a, 'd> State<'a, 'd> {
         Ok(())
     }
 
-    fn image(&mut self, attr: &Attr, xs: &'d [Inline], target: &Target) -> Result<String> {
+    fn image(
+        &mut self,
+        attr: &Attr,
+        xs: &'d [Inline],
+        target: &Target,
+        out: &mut Sink,
+    ) -> Result<()> {
         let url = &target.url;
         let alt = if self.format == Format::Haddock {
             stringify(xs).into_string()
@@ -580,7 +538,7 @@ impl<'a, 'd> State<'a, 'd> {
             attr.get(name)
                 .and_then(weavon_html::shared::Dimension::parse)
         };
-        Ok(match self.format {
+        match self.format {
             Format::Textile => {
                 let (width, height) = (dimension("width"), dimension("height"));
                 let style = if width.is_none() && height.is_none() {
@@ -600,16 +558,16 @@ impl<'a, 'd> State<'a, 'd> {
                     weavon_data::concat5("{width:", &css(width), ";height:", &css(height), ";}")
                 };
                 if title.is_empty() {
-                    weavon_data::concat4("!", &style, url, "!")
+                    out.text_parts(&["!", &style, url, "!"]);
                 } else {
-                    weavon_data::concat_slices(&["!", &style, url, "(", title, ")!"])
+                    out.text_parts(&["!", &style, url, "(", title, ")!"]);
                 }
             }
             Format::Muse => {
                 if title.is_empty() {
-                    weavon_data::concat3("[[", url, "]]")
+                    out.text_parts(&["[[", url, "]]"]);
                 } else {
-                    weavon_data::concat5("[[", url, "][", title, "]]")
+                    out.text_parts(&["[[", url, "][", title, "]]"]);
                 }
             }
             Format::T2t => {
@@ -624,20 +582,21 @@ impl<'a, 'd> State<'a, 'd> {
                     (None, None) => String::new(),
                 };
                 if title.is_empty() {
-                    weavon_data::concat4("[", url, &size, "]")
+                    out.text_parts(&["[", url, &size, "]"]);
                 } else {
-                    weavon_data::concat_slices(&["[", url, &size, "|", title, "]"])
+                    out.text_parts(&["[", url, &size, "|", title, "]"]);
                 }
             }
             Format::Haddock => {
                 if title.is_empty() {
-                    weavon_data::concat3("<<", url, ">>")
+                    out.text_parts(&["<<", url, ">>"]);
                 } else {
-                    weavon_data::concat5("<<", url, " ", title, ">>")
+                    out.text_parts(&["<<", url, " ", title, ">>"]);
                 }
             }
-            _ => String::new(),
-        })
+            _ => {}
+        }
+        Ok(())
     }
 }
 
@@ -731,23 +690,106 @@ impl<'d> State<'_, 'd> {
         Ok((!parts.is_empty()).then_some((parts, end)))
     }
 
-    /// Returns the text inside `*…*` when math renders as one emphasis.
     fn muse_math_emphasis(&mut self, kind: MathType, tex: &'d Text) -> Result<Option<String>> {
         let rendered = self.muse_math(kind, tex)?;
-        Ok(muse_single_emphasis(&rendered).map(str::to_owned))
+        let inner = muse_single_emphasis(&rendered).map(str::to_owned);
+        if inner.is_some() {
+            let key = std::ptr::from_ref(tex) as usize;
+            if let Some(pos) = self.muse_maths.iter().rposition(|(k, _)| *k == key) {
+                self.muse_maths.remove(pos);
+            }
+        }
+        Ok(inner)
     }
 
-    /// Converts each math node once, so it reports each warning once.
     fn muse_math(&mut self, kind: MathType, tex: &'d Text) -> Result<String> {
-        let key = std::ptr::from_ref(tex);
-        if let Some(rendered) = self.muse_maths.get(&key) {
+        let key = std::ptr::from_ref(tex) as usize;
+        if let Some((_, rendered)) = self.muse_maths.iter().rev().find(|(k, _)| *k == key) {
             return Ok(rendered.clone());
         }
         let rendered = self.math(kind, tex)?;
-        self.muse_maths.insert(key, rendered.clone());
+        self.muse_maths.push((key, rendered.clone()));
         Ok(rendered)
     }
+
+    fn take_muse_math(&mut self, kind: MathType, tex: &'d Text) -> Result<String> {
+        let key = std::ptr::from_ref(tex) as usize;
+        if let Some(pos) = self.muse_maths.iter().rposition(|(k, _)| *k == key) {
+            return Ok(self.muse_maths.remove(pos).1);
+        }
+        self.math(kind, tex)
+    }
 }
+
+/// Delimiters indexed by inline kind and `Format as usize`
+/// (Textile, Muse, T2t, Haddock, Opml, Vimdoc).
+const ENCLOSE: [[(&str, &str); 6]; 9] = [
+    [
+        ("_", "_"),
+        ("*", "*"),
+        ("//", "//"),
+        ("/", "/"),
+        ("", ""),
+        ("", ""),
+    ],
+    [
+        ("*", "*"),
+        ("**", "**"),
+        ("**", "**"),
+        ("__", "__"),
+        ("", ""),
+        ("", ""),
+    ],
+    [
+        ("+", "+"),
+        ("_", "_"),
+        ("__", "__"),
+        ("/", "/"),
+        ("", ""),
+        ("", ""),
+    ],
+    [
+        ("-", "-"),
+        ("<del>", "</del>"),
+        ("--", "--"),
+        ("~~", "~~"),
+        ("", ""),
+        ("", ""),
+    ],
+    [
+        ("[^", "^]"),
+        ("<sup>", "</sup>"),
+        ("<sup>", "</sup>"),
+        ("", ""),
+        ("", ""),
+        ("", ""),
+    ],
+    [
+        ("[~", "~]"),
+        ("<sub>", "</sub>"),
+        ("<sub>", "</sub>"),
+        ("", ""),
+        ("", ""),
+        ("", ""),
+    ],
+    [("", ""), ("*", "*"), ("", ""), ("", ""), ("", ""), ("", "")],
+    [
+        ("'", "'"),
+        ("‘", "’"),
+        ("‘", "’"),
+        ("‘", "’"),
+        ("'", "'"),
+        ("'", "'"),
+    ],
+    [
+        ("\"", "\""),
+        ("“", "”"),
+        ("“", "”"),
+        ("“", "”"),
+        ("\"", "\""),
+        ("\"", "\""),
+    ],
+];
 
 /// Returns the text inside `*…*` when the rendered math is one emphasis.
 fn muse_single_emphasis(rendered: &str) -> Option<&str> {

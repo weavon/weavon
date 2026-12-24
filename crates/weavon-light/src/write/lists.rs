@@ -93,7 +93,8 @@ impl<'a, 'd> State<'a, 'd> {
                     let n = attr.start.saturating_add(index as i64);
                     let marker = list_marker(attr, n, self.format);
                     if self.format == Haddock {
-                        format!("{marker:4}")
+                        let gap = 4usize.saturating_sub(marker.chars().count());
+                        weavon_data::concat2(&marker, &" ".repeat(gap))
                     } else {
                         weavon_data::concat3(pad, &marker, " ")
                     }
@@ -107,7 +108,7 @@ impl<'a, 'd> State<'a, 'd> {
                 let indent = 2 * (self.list.len() - 1);
                 self.charge_generated(indent + 2)?;
                 let marker = if ordered.is_some() { "+ " } else { "- " };
-                format!("{:indent$}{marker}", "")
+                weavon_data::concat2(&" ".repeat(indent), marker)
             }
             Opml => "- ".into(),
         })
