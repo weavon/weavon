@@ -351,17 +351,12 @@ fn a_cancelled_read_starts_no_thread() {
 
 #[test]
 fn an_error_ends_the_read_of_the_threads() {
-    let table = "\n+---+---+\n| a | b |\n+---+---+\n| c | d |\n+---+---+\n\n";
-    let cells = Case {
-        configure: |context, _| context.limits.max_table_cells = 3,
-        ..PLAIN
-    };
     let output = Case {
         configure: |context, _| context.limits.max_output_size = 60,
         ..PLAIN
     };
     for (text, case) in [
-        (chapters(20) + table + &chapters(100), cells),
+        (chapters(20) + TABLE + &chapters(100), FEW_CELLS),
         (chapters(100), output),
     ] {
         let (doc, log, _) = read(&text, &case, (1, 0));
@@ -373,6 +368,117 @@ fn an_error_ends_the_read_of_the_threads() {
         });
         assert_eq!(reads, (1, 1), "{error}");
     }
+}
+
+/// A table that is larger than the limit of [`FEW_CELLS`].
+const TABLE: &str = "\n+---+---+\n| a | b |\n+---+---+\n| c | d |\n+---+---+\n\n";
+const FEW_CELLS: Case = Case {
+    configure: |context, _| context.limits.max_table_cells = 3,
+    ..PLAIN
+};
+
+/// Paragraphs that the reader does not divide into sections.
+fn one_section(n: usize) -> String {
+    "<p>*text*</p>\n\n".repeat(n)
+}
+
+#[test]
+fn an_error_in_the_first_section_is_the_result() {
+    let labels = "[r]: /a\n[r]: /b\n\n[^n]: A.\n\n[^n]: B.\n\n";
+    let text = one_section(1000) + labels + TABLE + &chapters(1000);
+    let steps = |threads| {
+        crate::STEPS.set(0);
+        let (doc, log, _) = read(&text, &FEW_CELLS, threads);
+        assert!(matches!(doc, Err(Error::App(_))), "{doc:?}");
+        assert_eq!(log.len(), 2, "{log:?}");
+        crate::STEPS.get()
+    };
+    let (one, more) = (steps((1, 0)), steps((8, 100)));
+    assert!(more <= one, "{more} steps, and {one} steps with one thread");
+    assert_same(&text, &FEW_CELLS);
+}
+
+#[test]
+fn an_error_in_a_later_section_is_the_result() {
+    let text = "# A\n\n".to_owned() + &one_section(1000) + TABLE + &chapters(100);
+    let text = chapters(3) + "\n" + &text;
+    let before = counts();
+    assert_same_with(&text, &FEW_CELLS, &[(8, 100)]);
+    let [tried, counted, sections, _] = std::array::from_fn(|k| counts()[k] - before[k]);
+    assert_eq!((tried, counted, sections), (1, 1, 2));
+}
+
+#[test]
+fn a_limit_error_in_the_text_of_a_raw_block_does_not_count() {
+    let blocks = format!("# H\n{TABLE}{}\n\n", "[r] ".repeat(200)).repeat(10);
+    for (open, close) in [
+        ("```", "```"),
+        ("~~~~", "~~~~"),
+        ("<!--", "-->"),
+        ("<script>", "</script>"),
+        ("<pre>", "</pre>"),
+        ("\\begin{equation}", "\\end{equation}"),
+    ] {
+        let start = format!("{}\n{open}\n\n{blocks}", chapters(5));
+        let closed = format!("{start}{close}\n\n{}", chapters(5));
+        OUTPUT.set(500);
+        for case in [FEW_CELLS, OUTPUT_LIMIT] {
+            assert!(read(&closed, &case, (8, 100)).0.is_ok(), "{open}");
+            assert_same(&closed, &case);
+            assert_same(&start, &case);
+        }
+    }
+}
+
+thread_local! {
+    static OUTPUT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Stops the read after `OUTPUT` bytes of expansions.
+const OUTPUT_LIMIT: Case = Case {
+    configure: |context, _| context.limits.max_output_size = OUTPUT.get(),
+    ..PLAIN
+};
+
+#[test]
+fn a_block_with_many_expansions_leaves_the_result_of_the_threads() {
+    let label = format!("[long]: /{}\n\n", "u".repeat(200));
+    let text = chapters(100) + "\n" + &label + &"[long] ".repeat(150) + "\n\n" + &chapters(100);
+    OUTPUT.set(4 * text.len() as u64);
+    let reads = thread_reads(|| {
+        assert_same_with(&text, &OUTPUT_LIMIT, &[(8, 100)]);
+        assert!(read(&text, &OUTPUT_LIMIT, (1, 0)).0.is_ok());
+    });
+    assert_eq!(reads, (1, 1));
+}
+
+/// The error has the messages for the notes that one thread did not use
+/// before the error, so each thread count must stop at the same place.
+#[test]
+fn the_expansion_limit_stops_at_the_place_of_one_thread() {
+    let part = |k: usize| {
+        format!(
+            "# Part {k}\n\n[r] and [^{k}] and [see [^{k}] [r], @a; [[r] @b]] and [t [^{k}]](u) \
+             and ^[in [r]].\n\n- [r]\n- [^{}]\n\nTerm [r]\n\n:   [^{k}]\n\n| [r]\n| [^{k}]\n\n",
+            (k * 7) % 40,
+        )
+    };
+    let notes = (0..45).map(|k| format!("[^{k}]: Note [r] with [^{k}] and\n\n    more [r].\n\n"));
+    let text: String = (0..40)
+        .map(part)
+        .chain(["[r]: /a-long-address-for-the-limit 'title'\n\n".to_owned()])
+        .chain(notes)
+        .collect();
+    let reads = thread_reads(|| {
+        for limit in (0..).step_by(97) {
+            OUTPUT.set(limit);
+            assert_same_with(&text, &OUTPUT_LIMIT, &[(2, 1), (8, 1), (4, 200)]);
+            if read(&text, &OUTPUT_LIMIT, (1, 0)).0.is_ok() {
+                break;
+            }
+        }
+    });
+    assert_eq!(reads.0, reads.1);
 }
 
 #[test]
