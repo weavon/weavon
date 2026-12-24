@@ -1,5 +1,7 @@
 //! Inline elements.
 
+use std::borrow::Cow;
+
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::{
@@ -301,7 +303,8 @@ impl LatexWriter<'_> {
                     self.out.text(math);
                     return Ok(());
                 }
-                let math = handle_math_comment(math);
+                // A comment hides the rest of its line, also the delimiter.
+                let end = if ends_in_comment(math) { "\n" } else { "" };
                 let (open, close) =
                     match (*kind == MathType::InlineMath || self.in_cell, self.in_soul) {
                         (true, true) => ("$", "$"),
@@ -309,7 +312,7 @@ impl LatexWriter<'_> {
                         (true, false) => ("\\(", "\\)"),
                         (false, false) => ("\\[", "\\]"),
                     };
-                self.out.text_parts(&[open, &math, close]);
+                self.out.text_parts(&[open, math, end, close]);
             }
             Inline::RawInline(b) => {
                 let (format, text) = &**b;
@@ -574,7 +577,7 @@ impl LatexWriter<'_> {
                 return Ok(());
             }
         }
-        let mut commands: Vec<String> = Vec::new();
+        let mut commands: Vec<Cow<'static, str>> = Vec::new();
         if attr.has_class("csl-no-emph") {
             commands.push("textup".into());
         }
@@ -594,7 +597,7 @@ impl LatexWriter<'_> {
             commands.push("hl".into());
         }
         if let Some(name) = attr.get("lang").and_then(crate::lang::babel_name) {
-            commands.push(format!("foreignlanguage{{{name}}}"));
+            commands.push(format!("foreignlanguage{{{name}}}").into());
         }
         self.write_anchor(&attr.id);
         if commands.is_empty() {
@@ -701,10 +704,10 @@ impl LatexWriter<'_> {
 /// `\\bcancel` or `\\xcancel` (not `\\cancelto`).
 fn uses_cancel(math: &str) -> bool {
     math.split('\\').skip(1).any(|rest| {
-        let name_end = rest
-            .find(|c: char| !c.is_ascii_alphabetic())
-            .unwrap_or(rest.len());
-        weavon_ast::is_name!(&rest[..name_end], "cancel" | "bcancel" | "xcancel")
+        rest.strip_prefix(['b', 'x'])
+            .unwrap_or(rest)
+            .strip_prefix("cancel")
+            .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphabetic()))
     })
 }
 
@@ -740,23 +743,13 @@ fn has_display_environment(math: &str) -> bool {
     )
 }
 
-/// Math that ends in a comment needs a newline before the closing delimiter.
-fn handle_math_comment(math: &str) -> String {
+fn ends_in_comment(math: &str) -> bool {
     let last_line = math.rsplit('\n').next().unwrap_or(math);
-    let mut previous = ' ';
-    let mut comment = false;
-    for c in last_line.chars() {
-        if c == '%' && previous != '\\' {
-            comment = true;
-            break;
-        }
-        previous = c;
-    }
-    if comment {
-        weavon_ast::join_text!(math, "\n")
-    } else {
-        math.to_owned()
-    }
+    last_line
+        .split('%')
+        .rev()
+        .skip(1)
+        .any(|before| !before.ends_with('\\'))
 }
 
 fn listings_inline(attr: &Attr, code: &str) -> String {
@@ -795,8 +788,9 @@ mod tests {
 
     #[test]
     fn math_comments_get_a_newline() {
-        assert_eq!(handle_math_comment("x % c"), "x % c\n");
-        assert_eq!(handle_math_comment("x \\% c"), "x \\% c");
-        assert_eq!(handle_math_comment("a % b\nc"), "a % b\nc");
+        assert!(ends_in_comment("x % c"));
+        assert!(ends_in_comment("x \\%% c"));
+        assert!(!ends_in_comment("x \\% c"));
+        assert!(!ends_in_comment("a % b\nc"));
     }
 }

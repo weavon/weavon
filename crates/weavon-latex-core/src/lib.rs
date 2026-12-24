@@ -11,11 +11,11 @@ pub mod sink;
 use std::ops::ControlFlow;
 use weavon_ast::slicing::SliceExt as _;
 
-use weavon_ast::{Block, Inline, MathType, Row, Text};
+use weavon_ast::{Block, Cell, Inline, MathType, Row, Text};
 use weavon_layout_core::{FastLine, Sink};
 
-/// Lookup table of ASCII bytes that [`escape::StringContext::Text`] and
-/// [`escape::escape_code_cow`] keep unchanged in every position.
+/// Lookup table of ASCII bytes that [`escape::StringContext::Text`] keeps
+/// unchanged in every position.
 const PLAIN_LATEX: [bool; 256] = {
     let mut table = [false; 256];
     let mut b = b'0';
@@ -229,6 +229,59 @@ pub struct FastLatexResult {
     pub saw_url: bool,
 }
 
+impl FastLatexResult {
+    fn merge(&mut self, other: Self) {
+        self.saw_non_empty |= other.saw_non_empty;
+        self.saw_code |= other.saw_code;
+        self.saw_url |= other.saw_url;
+    }
+}
+
+/// A simple element. When `inner` is set, `inner` and `}` follow `open`.
+struct PlainSpan<'a> {
+    open: [&'a str; 3],
+    inner: Option<&'a [Inline]>,
+    res: FastLatexResult,
+}
+
+#[inline(never)]
+fn plain_span(inline: &Inline, cfg: FastLatexConfig) -> Option<PlainSpan<'_>> {
+    let mut res = FastLatexResult::default();
+    let (open, inner) = match inline {
+        Inline::Emph(inner) if cfg.can_nest => (["\\emph{", "", ""], Some(inner.as_slice())),
+        Inline::Strong(inner) if cfg.can_nest => (["\\textbf{", "", ""], Some(inner.as_slice())),
+        Inline::Code(b)
+            if cfg.plain_code_ok && b.0.is_empty() && !b.1.is_empty() && is_plain_code(&b.1) =>
+        {
+            res.saw_code = true;
+            (["\\texttt{", b.1.as_str(), "}"], None)
+        }
+        Inline::Math(MathType::InlineMath, math)
+            if cfg.plain_math_ok && is_plain_inline_math(math) =>
+        {
+            res.saw_non_empty = true;
+            (["\\(", math.as_str(), "\\)"], None)
+        }
+        Inline::Link(b) if cfg.plain_link_ok && b.0.id.is_empty() && is_plain_url(&b.2.url) => {
+            let url = b.2.url.as_str();
+            if matches!(b.1.as_slice(), [Inline::Str(text)] if text.as_str() == url) {
+                res.saw_url = true;
+                (["\\url{", url, "}"], None)
+            } else {
+                (["\\href{", url, "}{"], Some(b.1.as_slice()))
+            }
+        }
+        _ => return None,
+    };
+    if let Some(inner) = inner {
+        if !is_plain_latex_slice(inner, cfg.wraps) {
+            return None;
+        }
+        res.saw_non_empty = inner.iter().any(|x| matches!(x, Inline::Str(_)));
+    }
+    Some(PlainSpan { open, inner, res })
+}
+
 /// Writes a pre-validated plain heading command (`\section*{...}\label{...}`)
 /// in a single layout pass without rescanning each word with [`is_plain_text`].
 /// Callers must exclude `WrapPreserve`, as `Inline::SoftBreak` is emitted as a
@@ -266,7 +319,7 @@ pub fn write_plain_heading_fast(
 }
 
 /// Hot inline loop for contiguous plain/escaped `Str`, `Space`, `SoftBreak`,
-/// and simple `Emph`/`Strong`/`Code`/`Math(InlineMath)` elements in a LaTeX
+/// and simple `Emph`/`Strong`/`Code`/`Math(InlineMath)`/`Link` elements in a LaTeX
 /// inline slice, avoiding repeated cross-crate calls per line wrap or span.
 pub fn fast_plain_latex_run<'a>(
     sink: &mut Sink,
@@ -282,6 +335,7 @@ pub fn fast_plain_latex_run<'a>(
         idx: *i,
         prev: *previous,
         after_brk: *after_break,
+        escaped: None,
         res: FastLatexResult::default(),
     };
     while cur.idx < len {
@@ -305,6 +359,8 @@ struct RunCursor<'a> {
     idx: usize,
     prev: Option<&'a Inline>,
     after_brk: bool,
+    /// The index of the word whose escaped form the scratch buffer holds.
+    escaped: Option<usize>,
     res: FastLatexResult,
 }
 
@@ -349,79 +405,24 @@ fn fast_line_run<'a>(
                 fast.push_space();
                 cur.step(inlines);
             }
-            Inline::Emph(inner) | Inline::Strong(inner)
-                if cfg.can_nest && is_plain_latex_slice(inner, wraps) =>
-            {
-                let open = if matches!(&inlines[cur.idx], Inline::Emph(_)) {
-                    "\\emph{"
-                } else {
-                    "\\textbf{"
+            inline => {
+                let Some(span) = plain_span(inline, cfg) else {
+                    break;
                 };
                 let cp = fast.checkpoint();
-                if !fast.write_word_no_space(open)
-                    || !write_plain_slice_on(fast, inner, wraps, wraps)
-                    || !fast.write_word_no_space("}")
+                let len = span.open.iter().map(|part| part.len()).sum();
+                if !fast.write_parts_no_space(&span.open, len)
+                    || span.inner.is_some_and(|inner| {
+                        !write_plain_slice_on(fast, inner, wraps, wraps)
+                            || !fast.write_word_no_space("}")
+                    })
                 {
                     fast.rollback(cp);
                     break;
                 }
-                if inner.iter().any(|x| matches!(x, Inline::Str(_))) {
-                    cur.res.saw_non_empty = true;
-                }
+                cur.res.merge(span.res);
                 cur.step(inlines);
             }
-            Inline::Code(b)
-                if cfg.plain_code_ok
-                    && b.0.is_empty()
-                    && !b.1.is_empty()
-                    && is_plain_code(&b.1) =>
-            {
-                let code = b.1.as_str();
-                if !fast.write_parts_no_space(&["\\texttt{", code, "}"], 9 + code.len()) {
-                    break;
-                }
-                cur.res.saw_code = true;
-                cur.step(inlines);
-            }
-            Inline::Math(MathType::InlineMath, math)
-                if cfg.plain_math_ok && is_plain_inline_math(math) =>
-            {
-                let m = math.as_str();
-                if !fast.write_parts_no_space(&["\\(", m, "\\)"], 4 + m.len()) {
-                    break;
-                }
-                cur.res.saw_non_empty = true;
-                cur.step(inlines);
-            }
-            Inline::Link(b)
-                if cfg.plain_link_ok
-                    && b.0.id.is_empty()
-                    && is_plain_url(&b.2.url)
-                    && (matches!(b.1.as_slice(), [Inline::Str(t)] if t.as_str() == b.2.url.as_str())
-                        || is_plain_latex_slice(&b.1, wraps)) =>
-            {
-                let url = b.2.url.as_str();
-                if matches!(b.1.as_slice(), [Inline::Str(t)] if t.as_str() == url) {
-                    if !fast.write_parts_no_space(&["\\url{", url, "}"], 6 + url.len()) {
-                        break;
-                    }
-                    cur.res.saw_url = true;
-                } else {
-                    let cp = fast.checkpoint();
-                    if !fast.write_parts_no_space(&["\\href{", url, "}{"], 8 + url.len())
-                        || !write_plain_slice_on(fast, &b.1, wraps, wraps)
-                        || !fast.write_word_no_space("}")
-                    {
-                        fast.rollback(cp);
-                        break;
-                    }
-                    if b.1.iter().any(|x| matches!(x, Inline::Str(_))) {
-                        cur.res.saw_non_empty = true;
-                    }
-                }
-                cur.step(inlines);
-            }
-            _ => break,
         }
     }
 }
@@ -454,6 +455,7 @@ fn fast_line_str<'a>(
             false,
             escape_buf,
         );
+        cur.escaped = Some(cur.idx);
         if escape_buf.is_empty() {
             cur.res.saw_non_empty = true;
             cur.step(inlines);
@@ -507,6 +509,10 @@ fn slow_inline_step<'a>(
                 return ControlFlow::Break(());
             }
             cur.res.saw_non_empty = true;
+            if text.is_empty() {
+                cur.step(inlines);
+                return ControlFlow::Continue(());
+            }
             if is_plain_text(text) {
                 if let Some(next @ (Inline::Space | Inline::SoftBreak)) = inlines.get(cur.idx + 1)
                     && (matches!(next, Inline::Space) || wraps)
@@ -517,14 +523,16 @@ fn slow_inline_step<'a>(
                 }
                 sink.text_sized(text, text.len());
             } else {
-                escape_buf.clear();
-                escape::escape_into(
-                    escape::StringContext::Text,
-                    text,
-                    cfg.smart,
-                    false,
-                    escape_buf,
-                );
+                if cur.escaped != Some(cur.idx) {
+                    escape_buf.clear();
+                    escape::escape_into(
+                        escape::StringContext::Text,
+                        text,
+                        cfg.smart,
+                        false,
+                        escape_buf,
+                    );
+                }
                 if !escape_buf.is_empty() {
                     if escape_buf.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
                         if let Some(next @ (Inline::Space | Inline::SoftBreak)) =
@@ -551,97 +559,36 @@ fn slow_inline_step<'a>(
             sink.space();
             cur.step(inlines);
         }
-        Inline::Emph(inner) | Inline::Strong(inner)
-            if cfg.can_nest && is_plain_latex_slice(inner, wraps) =>
-        {
-            let open = if matches!(&inlines[cur.idx], Inline::Emph(_)) {
-                "\\emph{"
-            } else {
-                "\\textbf{"
+        inline => {
+            let Some(span) = plain_span(inline, cfg) else {
+                return ControlFlow::Break(());
             };
-            sink.text_sized(open, open.len());
-            write_plain_slice_sink(sink, inner, wraps);
-            sink.text_sized("}", 1);
-            if inner.iter().any(|x| matches!(x, Inline::Str(_))) {
-                cur.res.saw_non_empty = true;
-            }
-            cur.step(inlines);
-        }
-        Inline::Code(b)
-            if cfg.plain_code_ok && b.0.is_empty() && !b.1.is_empty() && is_plain_code(&b.1) =>
-        {
-            let code = b.1.as_str();
-            sink.text_parts_sized(&["\\texttt{", code, "}"], 9 + code.len(), 9 + code.len());
-            cur.res.saw_code = true;
-            cur.step(inlines);
-        }
-        Inline::Math(MathType::InlineMath, math)
-            if cfg.plain_math_ok && is_plain_inline_math(math) =>
-        {
-            let m = math.as_str();
-            sink.text_parts_sized(&["\\(", m, "\\)"], 4 + m.len(), 4 + m.len());
-            cur.res.saw_non_empty = true;
-            cur.step(inlines);
-        }
-        Inline::Link(b)
-            if cfg.plain_link_ok
-                && b.0.id.is_empty()
-                && is_plain_url(&b.2.url)
-                && (matches!(b.1.as_slice(), [Inline::Str(t)] if t.as_str() == b.2.url.as_str())
-                    || is_plain_latex_slice(&b.1, wraps)) =>
-        {
-            let url = b.2.url.as_str();
-            if matches!(b.1.as_slice(), [Inline::Str(t)] if t.as_str() == url) {
-                sink.text_parts_sized(&["\\url{", url, "}"], 6 + url.len(), 6 + url.len());
-                cur.res.saw_url = true;
-            } else {
-                sink.text_parts_sized(&["\\href{", url, "}{"], 8 + url.len(), 8 + url.len());
-                write_plain_slice_sink(sink, &b.1, wraps);
+            let len = span.open.iter().map(|part| part.len()).sum();
+            sink.text_parts_sized(&span.open, len, len);
+            if let Some(inner) = span.inner {
+                write_plain_slice_sink(sink, inner, wraps);
                 sink.text_sized("}", 1);
-                if b.1.iter().any(|x| matches!(x, Inline::Str(_))) {
-                    cur.res.saw_non_empty = true;
-                }
             }
+            cur.res.merge(span.res);
             cur.step(inlines);
         }
-        _ => return ControlFlow::Break(()),
     }
     ControlFlow::Continue(())
 }
 
 /// Checks whether `inlines` can be fully rendered by [`fast_plain_latex_run`]
-/// without falling back to `weavon-latex` (and with no `LineBreak` or leading
-/// NBSP).
+/// without falling back to `weavon-latex`.
 fn is_fully_fast_latex_inlines(inlines: &[Inline], cfg: FastLatexConfig) -> bool {
-    for inline in inlines {
-        match inline {
-            Inline::Str(text) if !text.is_empty() => {}
-            Inline::Space => {}
-            Inline::SoftBreak if cfg.wraps => {}
-            Inline::Emph(inner) | Inline::Strong(inner)
-                if cfg.can_nest && is_plain_latex_slice(inner, cfg.wraps) => {}
-            Inline::Code(b)
-                if cfg.plain_code_ok
-                    && b.0.is_empty()
-                    && !b.1.is_empty()
-                    && is_plain_code(&b.1) => {}
-            Inline::Math(MathType::InlineMath, math)
-                if cfg.plain_math_ok && is_plain_inline_math(math) => {}
-            Inline::Link(b)
-                if cfg.plain_link_ok
-                    && b.0.id.is_empty()
-                    && is_plain_url(&b.2.url)
-                    && (matches!(b.1.as_slice(), [Inline::Str(t)] if t.as_str() == b.2.url.as_str())
-                        || is_plain_latex_slice(&b.1, cfg.wraps)) => {}
-            _ => return false,
-        }
-    }
-    true
+    inlines.iter().all(|inline| match inline {
+        Inline::Str(text) => !text.is_empty(),
+        Inline::Space => true,
+        Inline::SoftBreak => cfg.wraps,
+        _ => plain_span(inline, cfg).is_some(),
+    })
 }
 
-/// Attempts to write all `inlines` onto an active [`FastLine`]. Returns `true`
-/// if the entire slice was written, or `false` (leaving `fast` rolled back to
-/// `cp` by the caller) if a non-ASCII escape or limit was hit.
+/// Writes `inlines` on `fast`. Returns `false` when a part does not fit, and
+/// the caller then rolls `fast` back.
 #[inline]
 fn write_cell_inlines_on(
     fast: &mut FastLine<'_>,
@@ -650,129 +597,29 @@ fn write_cell_inlines_on(
     cfg: FastLatexConfig,
     res: &mut FastLatexResult,
 ) -> bool {
-    let len = inlines.len();
-    let wraps = cfg.wraps;
-    let smart = cfg.smart;
-    let mut idx = 0;
-    while idx < len {
-        match &inlines[idx] {
-            Inline::Str(text) => {
-                if text.is_empty() {
-                    res.saw_non_empty = true;
-                    idx += 1;
-                    continue;
-                }
-                let word: &str = if is_plain_text(text) {
-                    text.as_str()
-                } else {
-                    escape_buf.clear();
-                    escape::escape_into(
-                        escape::StringContext::Text,
-                        text,
-                        smart,
-                        false,
-                        escape_buf,
-                    );
-                    if escape_buf.is_empty() {
-                        res.saw_non_empty = true;
-                        idx += 1;
-                        continue;
-                    }
-                    if !escape_buf.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
-                        return false;
-                    }
-                    escape_buf.as_str()
-                };
-                if wraps {
-                    let followed = matches!(
-                        inlines.get(idx + 1),
-                        Some(Inline::Space | Inline::SoftBreak)
-                    );
-                    if followed {
-                        if !fast.write_word_space(word) {
-                            return false;
-                        }
-                        res.saw_non_empty = true;
-                        idx += 2;
-                        continue;
-                    }
-                }
-                if !fast.write_word_no_space(word) {
-                    return false;
-                }
-                res.saw_non_empty = true;
-                idx += 1;
-            }
-            Inline::Space => {
-                fast.push_space();
-                idx += 1;
-            }
-            Inline::SoftBreak if wraps => {
-                fast.push_space();
-                idx += 1;
-            }
-            Inline::Emph(inner) | Inline::Strong(inner) => {
-                let open = if matches!(&inlines[idx], Inline::Emph(_)) {
-                    "\\emph{"
-                } else {
-                    "\\textbf{"
-                };
-                if !fast.write_word_no_space(open)
-                    || !write_plain_slice_on(fast, inner, wraps, wraps)
-                    || !fast.write_word_no_space("}")
-                {
-                    return false;
-                }
-                if inner.iter().any(|x| matches!(x, Inline::Str(_))) {
-                    res.saw_non_empty = true;
-                }
-                idx += 1;
-            }
-            Inline::Code(b) => {
-                let code = b.1.as_str();
-                if !fast.write_parts_no_space(&["\\texttt{", code, "}"], 9 + code.len()) {
-                    return false;
-                }
-                res.saw_code = true;
-                idx += 1;
-            }
-            Inline::Math(MathType::InlineMath, math) => {
-                let m = math.as_str();
-                if !fast.write_parts_no_space(&["\\(", m, "\\)"], 4 + m.len()) {
-                    return false;
-                }
-                res.saw_non_empty = true;
-                idx += 1;
-            }
-            Inline::Link(b) => {
-                let url = b.2.url.as_str();
-                if matches!(b.1.as_slice(), [Inline::Str(t)] if t.as_str() == url) {
-                    if !fast.write_parts_no_space(&["\\url{", url, "}"], 6 + url.len()) {
-                        return false;
-                    }
-                    res.saw_url = true;
-                } else {
-                    if !fast.write_parts_no_space(&["\\href{", url, "}{"], 8 + url.len())
-                        || !write_plain_slice_on(fast, &b.1, wraps, wraps)
-                        || !fast.write_word_no_space("}")
-                    {
-                        return false;
-                    }
-                    if b.1.iter().any(|x| matches!(x, Inline::Str(_))) {
-                        res.saw_non_empty = true;
-                    }
-                }
-                idx += 1;
-            }
-            _ => return false,
-        }
-    }
-    true
+    let mut cur = RunCursor {
+        idx: 0,
+        prev: None,
+        after_brk: false,
+        escaped: None,
+        res: *res,
+    };
+    fast_line_run(fast, escape_buf, inlines, cfg, &mut cur);
+    *res = cur.res;
+    cur.idx >= inlines.len()
 }
 
-/// Attempts to render all `rows` of a simple-grid, unsized LaTeX table section
-/// directly in `weavon-latex-core` (`"s"`). Returns `Some(res)` if all rows
-/// were rendered, or `None` (emitting nothing) if any cell needs the cold path.
+/// The inlines of a cell that holds one plain block.
+fn cell_inlines(cell: Option<&Cell>) -> Option<&[Inline]> {
+    match cell?.content.as_slice() {
+        [Block::Plain(inlines)] | [Block::Para(inlines)] => Some(inlines),
+        _ => None,
+    }
+}
+
+/// Attempts to render all `rows` of a simple-grid, unsized LaTeX table section.
+/// Returns `None` and writes nothing if a cell needs the general path. In the
+/// result, `saw_non_empty` is the state of the last cell with a block.
 pub fn try_write_simple_table_rows_fast(
     out: &mut sink::LatexSink,
     escape_buf: &mut String,
@@ -799,17 +646,13 @@ pub fn try_write_simple_table_rows_fast(
     let sink = out.flush_and_sink_mut();
     let mut row_index = 0;
     while row_index < rows.len() {
-        let mut row_done = false;
         let mut wrote_part = false;
-        // If `FastLine` is not yet open (e.g. a pending `cr` before row 0),
-        // emit the first cell through `fast_plain_latex_run` to flush the run
-        // and open `FastLine` for the rest of the table.
         if let Some(mut fast) = sink.try_fast_line() {
             let mut fast_ok = true;
             while row_index < rows.len() {
                 let row = &rows[row_index];
                 let row_cp = fast.checkpoint();
-                let mut row_res = FastLatexResult::default();
+                let mut row_res = total;
                 if row_index > 0 && !fast.cr() {
                     fast.rollback(row_cp);
                     fast_ok = false;
@@ -828,11 +671,11 @@ pub fn try_write_simple_table_rows_fast(
                         }
                         wp = true;
                     }
-                    if let Some(cell) = row.cells.get(index)
-                        && let [Block::Plain(inlines)] | [Block::Para(inlines)] =
-                            cell.content.as_slice()
-                        && !inlines.is_empty()
-                    {
+                    if let Some(inlines) = cell_inlines(row.cells.get(index)) {
+                        row_res.saw_non_empty = false;
+                        if inlines.is_empty() {
+                            continue;
+                        }
                         if wp {
                             fast.push_space();
                         }
@@ -845,9 +688,7 @@ pub fn try_write_simple_table_rows_fast(
                     }
                 }
                 if ok && fast.write_word_no_space(" \\\\") {
-                    total.saw_non_empty |= row_res.saw_non_empty;
-                    total.saw_code |= row_res.saw_code;
-                    total.saw_url |= row_res.saw_url;
+                    total = row_res;
                     row_index += 1;
                 } else {
                     fast.rollback(row_cp);
@@ -859,7 +700,8 @@ pub fn try_write_simple_table_rows_fast(
                 return Some(total);
             }
         }
-        // Slow fallback for the current row (or cell 0 of row 0 when `cr` is pending).
+        // `FastLine` is closed in a recorder and after a pending `cr`, and it
+        // refuses a row that is not ASCII.
         let row = rows.at(row_index);
         if row_index > 0 {
             sink.cr();
@@ -872,10 +714,11 @@ pub fn try_write_simple_table_rows_fast(
                 sink.text_sized("&", 1);
                 wrote_part = true;
             }
-            if let Some(cell) = row.cells.get(index)
-                && let [Block::Plain(inlines)] | [Block::Para(inlines)] = cell.content.as_slice()
-                && !inlines.is_empty()
-            {
+            if let Some(inlines) = cell_inlines(row.cells.get(index)) {
+                total.saw_non_empty = false;
+                if inlines.is_empty() {
+                    continue;
+                }
                 if wrote_part {
                     sink.space();
                 }
@@ -891,60 +734,11 @@ pub fn try_write_simple_table_rows_fast(
                     &mut prev,
                     &mut after_break,
                 );
-                total.saw_non_empty |= r.saw_non_empty;
-                total.saw_code |= r.saw_code;
-                total.saw_url |= r.saw_url;
+                total.merge(r);
                 wrote_part = true;
-                // After cell 0 flushes any pending `cr`, try remaining cells & rows on `FastLine`!
-                if index == 0
-                    && col_count > 1
-                    && let Some(mut fast) = sink.try_fast_line()
-                {
-                    let tail_cp = fast.checkpoint();
-                    let mut tail_res = FastLatexResult::default();
-                    let mut wp = wrote_part;
-                    let mut ok = true;
-                    for rem in 1..col_count {
-                        if wp {
-                            fast.push_space();
-                        }
-                        if !fast.write_word_no_space("&") {
-                            ok = false;
-                            break;
-                        }
-                        wp = true;
-                        if let Some(cell) = row.cells.get(rem)
-                            && let [Block::Plain(inlines)] | [Block::Para(inlines)] =
-                                cell.content.as_slice()
-                            && !inlines.is_empty()
-                        {
-                            fast.push_space();
-                            if !write_cell_inlines_on(
-                                &mut fast,
-                                escape_buf,
-                                inlines,
-                                cfg,
-                                &mut tail_res,
-                            ) {
-                                ok = false;
-                                break;
-                            }
-                        }
-                    }
-                    if ok && fast.write_word_no_space(" \\\\") {
-                        total.saw_non_empty |= tail_res.saw_non_empty;
-                        total.saw_code |= tail_res.saw_code;
-                        total.saw_url |= tail_res.saw_url;
-                        row_done = true;
-                        break;
-                    }
-                    fast.rollback(tail_cp);
-                }
             }
         }
-        if !row_done {
-            sink.text_sized(" \\\\", 3);
-        }
+        sink.text_sized(" \\\\", 3);
         row_index += 1;
     }
     Some(total)
