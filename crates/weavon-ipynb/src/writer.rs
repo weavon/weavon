@@ -57,12 +57,12 @@ pub(crate) fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context
     .unwrap_or(usize::MAX);
     let limit = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
     check_depth(doc, context.limits.max_nesting_depth)?;
-    let mut markdown = options.clone();
-    markdown.template = None;
+    let mut markdown_options = options.clone();
+    markdown_options.template = None;
     let mut writer = NotebookWriter {
         context,
         options,
-        markdown,
+        markdown_options,
         budget: work_limit,
         limit,
         out: String::new(),
@@ -157,8 +157,7 @@ fn cell_kind(block: &Block) -> Option<&'static str> {
 struct NotebookWriter<'a> {
     context: &'a mut Context,
     options: &'a WriterOptions,
-    /// The options for the text of a Markdown cell.
-    markdown: WriterOptions,
+    markdown_options: WriterOptions,
     budget: usize,
     limit: usize,
     out: String,
@@ -476,7 +475,7 @@ impl NotebookWriter<'_> {
         status?;
         attachments.sort_cold_by(|a, b| a.0.cmp(&b.0));
         let writer = weavon_markdown_writer::writer("markdown").ok_or_else(budget_error)?;
-        let output = writer.write(&doc, &self.markdown, self.context)?;
+        let output = writer.write(&doc, &self.markdown_options, self.context)?;
         let bytes = output.into_bytes();
         charge(&mut self.budget, bytes.len())?;
         let source = String::from_utf8(bytes).map_err(|_| budget_error())?;

@@ -1,5 +1,3 @@
-//! The control words that the reader uses.
-
 macro_rules! words {
     ($($word:ident => $($name:literal)|+,)+) => {
         #[derive(Clone, Copy, PartialEq, Eq)]
@@ -131,35 +129,34 @@ words! {
     Ignored => "colortbl" | "filetbl" | "revtbl" | "rsidtbl" | "header" | "headerl" | "headerr" | "headerf" | "footer" | "footerl" | "footerr" | "footerf" | "nonesttables" | "object" | "annotation" | "xmlnstbl" | "mmathpr" | "listpicture",
 }
 
-/// The names of the metadata fields, which are the first members of [`Word`].
-const FIELDS: [&str; 12] = [
-    "title",
-    "author",
-    "subject",
-    "keywords",
-    "operator",
-    "company",
-    "manager",
-    "category",
-    "comment",
-    "doccomm",
-    "hlinkbase",
-    "generator",
-];
-
 impl Word {
-    pub(crate) fn field(self) -> Option<&'static str> {
-        FIELDS.get(self as usize).copied()
+    pub(crate) const fn field(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Title => "title",
+            Self::Author => "author",
+            Self::Subject => "subject",
+            Self::Keywords => "keywords",
+            Self::Operator => "operator",
+            Self::Company => "company",
+            Self::Manager => "manager",
+            Self::Category => "category",
+            Self::Comment => "comment",
+            Self::Doccomm => "doccomm",
+            Self::Hlinkbase => "hlinkbase",
+            Self::Generator => "generator",
+            _ => return None,
+        })
     }
 }
 
-/// Recent lookups. A key holds the bytes of a name of at most 8 letters.
-pub(super) struct Recent {
+const MAX_CACHED_NAME: usize = 8;
+
+pub(super) struct WordCache {
     keys: [u64; 64],
     words: [Word; 64],
 }
 
-impl Recent {
+impl WordCache {
     pub(super) const fn new() -> Self {
         Self {
             keys: [0; 64],
@@ -167,7 +164,6 @@ impl Recent {
         }
     }
 
-    /// Returns the word that starts at `start`, and its end.
     #[inline]
     pub(super) fn word(&mut self, input: &str, start: usize) -> (Word, usize) {
         let mut key = 0u64;
@@ -179,11 +175,11 @@ impl Recent {
             end += 1;
         }
         let slot = (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 58) as usize;
-        if self.keys[slot] == key && end - start <= 8 {
+        if self.keys[slot] == key && end - start <= MAX_CACHED_NAME {
             return (self.words[slot], end);
         }
         let word = Word::new(weavon_core::shared::str_range(input, start, end));
-        if end - start <= 8 {
+        if end - start <= MAX_CACHED_NAME {
             self.keys[slot] = key;
             self.words[slot] = word;
         }

@@ -790,7 +790,6 @@ impl Renderer<'_> {
     }
 }
 
-/// The bytes that `escape` does not copy.
 static ESCAPED: [bool; 256] = {
     let mut table = [false; 256];
     let mut byte = 0;

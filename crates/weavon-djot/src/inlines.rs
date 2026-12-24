@@ -148,11 +148,11 @@ impl Scan<'_> {
         while let Some(&byte) = bytes.get(pos) {
             self.finish(pos);
             self.cursor = pos;
-            if !SPECIAL[usize::from(byte)] {
+            if !ENDS_PLAIN_RUN[usize::from(byte)] {
                 let rest = bytes.get(pos..).unwrap_or_default();
                 let width = rest
                     .iter()
-                    .position(|&byte| SPECIAL[usize::from(byte)])
+                    .position(|&byte| ENDS_PLAIN_RUN[usize::from(byte)])
                     .unwrap_or(rest.len());
                 self.literal(self.source.get(pos..pos + width).unwrap_or_default());
                 pos += width;
@@ -263,7 +263,9 @@ impl Scan<'_> {
             .take_while(|b| *b == b'`')
             .count();
         let source = self.source;
-        let ticks = self.ticks.get_or_insert_with(|| code_spans(source));
+        let ticks = self
+            .ticks
+            .get_or_insert_with(|| backtick_run_closings(source));
         let close = pos_get(ticks, start);
         let end = close.unwrap_or(self.source.len());
         let payload = weavon_core::shared::str_range(self.source, start + width, end);
@@ -671,8 +673,7 @@ impl Scan<'_> {
     }
 }
 
-/// The bytes that can start more than plain text.
-static SPECIAL: [bool; 256] = {
+static ENDS_PLAIN_RUN: [bool; 256] = {
     let mut table = [false; 256];
     let mut bytes: &[u8] = b" \t\n\\`$[]!{}_*~^+=-<:'\".";
     while let [byte, rest @ ..] = bytes {
@@ -729,8 +730,7 @@ fn bounded_suffix(text: &str, close: char, invalid: impl Fn(char) -> bool) -> Op
     })
 }
 
-// Index the closing run of each backtick run once so unclosed runs do not rescan the input.
-fn code_spans(source: &str) -> Vec<(usize, usize)> {
+fn backtick_run_closings(source: &str) -> Vec<(usize, usize)> {
     let mut last: Vec<(usize, usize)> = Vec::new();
     let mut ticks: Vec<(usize, usize)> = Vec::new();
     let mut run_end = None;
@@ -798,16 +798,15 @@ fn destination(text: &str) -> String {
 
 fn collect(tokens: Drain<'_, Token>, positions: Option<&Positions<'_>>) -> Vec<Inline> {
     let mut out = Vec::<Inline>::with_capacity(tokens.len());
-    // The plain nodes after `plain` in `out` share the range from `start` to `end`.
-    let (mut plain, mut start, mut end) = (0, 0, 0);
+    let (mut plain_start, mut start, mut end) = (0, 0, 0);
     for token in tokens {
         if matches!(token.node, Inline::Str(_) | Inline::Space) {
-            if plain == out.len() {
+            if plain_start == out.len() {
                 start = token.start;
             }
             end = token.end;
             match (
-                out.get_mut(plain..).unwrap_or_default().last_mut(),
+                out.get_mut(plain_start..).unwrap_or_default().last_mut(),
                 token.node,
             ) {
                 (Some(Inline::Str(last)), Inline::Str(text)) => last.push_str_cold(&text),
@@ -815,7 +814,7 @@ fn collect(tokens: Drain<'_, Token>, positions: Option<&Positions<'_>>) -> Vec<I
             }
             continue;
         }
-        place(out.get_mut(plain..), positions, start, end);
+        place(out.get_mut(plain_start..), positions, start, end);
         match (out.last_mut(), token.node) {
             (Some(Inline::Emph(last)), Inline::Emph(nodes))
             | (Some(Inline::Strong(last)), Inline::Strong(nodes))
@@ -825,9 +824,9 @@ fn collect(tokens: Drain<'_, Token>, positions: Option<&Positions<'_>>) -> Vec<I
             }
             (_, node) => out.push(positioned(node, positions, token.start, token.end)),
         }
-        plain = out.len();
+        plain_start = out.len();
     }
-    place(out.get_mut(plain..), positions, start, end);
+    place(out.get_mut(plain_start..), positions, start, end);
     out
 }
 

@@ -5,7 +5,7 @@ use weavon_layout as layout;
 
 use crate::size_error;
 
-use super::out::{Held, width};
+use super::out::{Held, widest_line};
 use super::{Render, other_bullet};
 
 impl<'a> Render<'a> {
@@ -219,14 +219,14 @@ impl<'a> Render<'a> {
     ) -> Result<Vec<String>> {
         let mut rendered = Vec::with_capacity(row.len());
         for (cell, column) in row.into_iter().zip(widths) {
-            let recording = self.out.record();
+            let recording = self.out.begin_tape();
             if let Some([Block::Plain(nodes) | Block::Para(nodes)]) =
                 cell.map(|cell| cell.content.as_slice())
             {
                 self.inlines(nodes, depth)?;
             }
-            let tape = self.out.end(recording);
-            *column = (*column).max(width(&tape));
+            let tape = self.out.end_tape(recording);
+            *column = (*column).max(widest_line(&tape));
             let text = tape.render_limited_with_stop(None, self.budget, None);
             rendered.push(text.ok_or_else(size_error)?);
             self.out.recycle(tape);

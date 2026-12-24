@@ -3,9 +3,8 @@ use weavon_core::shared::{str_from, str_range};
 use super::Render;
 use super::out::Held;
 
-/// What is around a text.
 #[derive(Clone, Copy)]
-pub(super) struct Place {
+pub(super) struct TextContext {
     pub(super) after_markup: bool,
     pub(super) trailing_dollar: bool,
     pub(super) line_start: bool,
@@ -13,18 +12,14 @@ pub(super) struct Place {
 }
 
 impl Render<'_> {
-    /// Escapes text for Djot. A space that starts a line gets an empty `{}`
-    /// before it, as Pandoc writes, so that the line keeps its leading space.
-    ///
-    /// Each lone space becomes a breakable space, so that a line can wrap
-    /// there, as Pandoc does.
-    pub(super) fn escape(&mut self, text: &str, place: Place) {
+    /// Pandoc writes an empty `{}` before a space that starts a line. It can
+    /// break a line at the first space of a run, but not at the other spaces.
+    pub(super) fn escape(&mut self, text: &str, around: TextContext) {
         let bytes = text.as_bytes();
-        let mut after_space = place.after_space;
-        let mut after_bracket = place.after_markup;
-        let mut at_line_start = place.line_start;
-        // The text from `start` to `at` waits. `self.word` goes before it.
-        let mut start = 0;
+        let mut after_space = around.after_space;
+        let mut after_bracket = around.after_markup;
+        let mut at_line_start = around.line_start;
+        let mut pending_start = 0;
         let mut at = 0;
         while let Some(&byte) = bytes.get(at) {
             if is_plain(byte) {
@@ -42,7 +37,7 @@ impl Render<'_> {
                 b'\\' | b'`' | b'*' | b'_' | b'^' | b'~' | b'[' | b']' | b'{' | b'}' | b'<'
                 | b'>' | b'|' | b'\'' | b'"' => (0, "\\"),
                 b'!' if next == Some(b'[') || text == "!" => (0, "\\"),
-                b'$' if next == Some(b'`') || place.trailing_dollar && next.is_none() => (0, "\\"),
+                b'$' if next == Some(b'`') || around.trailing_dollar && next.is_none() => (0, "\\"),
                 b'-' if next == Some(b'-') => (0, "\\"),
                 b'.' if next == Some(b'.') && bytes.get(at + 2) == Some(&b'.') => (0, "\\"),
                 b':' if bracket_before
@@ -64,32 +59,32 @@ impl Render<'_> {
                 _ => (0, ""),
             };
             if !new.is_empty() {
-                self.word.push_str(str_range(text, start, at));
-                self.word.push_str(new);
-                start = at + length;
+                self.escaped_word
+                    .push_str(str_range(text, pending_start, at));
+                self.escaped_word.push_str(new);
+                pending_start = at + length;
             }
             if lone {
-                self.word_end(str_range(text, start, at));
+                self.word_end(str_range(text, pending_start, at));
                 self.out.put(Held::Space);
-                start = at + 1;
+                pending_start = at + 1;
             }
             at += length.max(1);
         }
-        self.word_end(str_from(text, start));
+        self.word_end(str_from(text, pending_start));
     }
 
     fn word_end(&mut self, rest: &str) {
-        if self.word.is_empty() {
+        if self.escaped_word.is_empty() {
             self.out.text(rest);
         } else {
-            self.word.push_str(rest);
-            self.out.text(&self.word);
-            self.word.clear();
+            self.escaped_word.push_str(rest);
+            self.out.text(&self.escaped_word);
+            self.escaped_word.clear();
         }
     }
 }
 
-/// Tells whether `byte` always stays as it is.
 const fn is_plain(byte: u8) -> bool {
     const SPECIAL: &[u8] = b" \n\\`*_^~[]{}<>|'\"!$-.:\xe2";
     const PLAIN: [bool; 256] = {

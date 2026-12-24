@@ -15,19 +15,17 @@ pub(super) struct Note<'a> {
 }
 
 impl Render<'_> {
-    /// Writes the reference lines and the notes at the end of the document.
-    /// `below` tells whether there is text before them.
-    pub(super) fn end(&mut self, mut below: bool) -> Result<()> {
-        let recording = self.out.record();
+    pub(super) fn references_and_notes(&mut self, mut after_blocks: bool) -> Result<()> {
+        let recording = self.out.begin_tape();
         self.notes()?;
-        let notes = self.out.end(recording);
+        let notes = self.out.end_tape(recording);
         for line in std::mem::take(&mut self.references) {
-            if std::mem::replace(&mut below, true) {
+            if std::mem::replace(&mut after_blocks, true) {
                 self.out.put(Held::Cr);
             }
             self.out.text(&line);
         }
-        if below && !notes.is_empty() {
+        if after_blocks && !notes.is_empty() {
             self.out.put(Held::Cr);
         }
         self.out.append(notes);

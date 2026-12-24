@@ -1,11 +1,9 @@
-//! Base64 for the pictures of a notebook, in lines of 76 characters.
-
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 const SKIP: u8 = u8::MAX;
+const LINE_WIDTH: usize = 76;
 
-/// The value of each Base64 character, and `SKIP` for each other byte.
-static VALUES: [u8; 256] = {
+static DECODED: [u8; 256] = {
     let mut values = [SKIP; 256];
     let mut value = 0;
     while value < ALPHABET.len() {
@@ -15,9 +13,7 @@ static VALUES: [u8; 256] = {
     values
 };
 
-/// Decodes Base64 and skips characters outside its alphabet.
-/// Returns `None` if the decoded data exceeds `limit` bytes.
-pub(crate) fn decode(text: &str, limit: usize) -> Option<Vec<u8>> {
+pub(crate) fn decode_lenient(text: &str, limit: usize) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity((text.len() / 4 * 3 + 3).min(limit));
     let mut rest = text.as_bytes();
     let (mut pending, mut bits) = (0u32, 0);
@@ -25,7 +21,7 @@ pub(crate) fn decode(text: &str, limit: usize) -> Option<Vec<u8>> {
         if bits == 0
             && let Some((group, tail)) = rest.split_first_chunk::<4>()
         {
-            let values = group.map(|byte| u32::from(VALUES[usize::from(byte)]));
+            let values = group.map(|byte| u32::from(DECODED[usize::from(byte)]));
             let [a, b, c, d] = values;
             if (a | b | c | d) < 64 && limit - out.len() >= 3 {
                 let [_, bytes @ ..] = (a << 18 | b << 12 | c << 6 | d).to_be_bytes();
@@ -35,7 +31,7 @@ pub(crate) fn decode(text: &str, limit: usize) -> Option<Vec<u8>> {
             }
         }
         rest = tail;
-        let value = VALUES[usize::from(first)];
+        let value = DECODED[usize::from(first)];
         if value == SKIP {
             continue;
         }
@@ -53,11 +49,10 @@ pub(crate) fn decode(text: &str, limit: usize) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Encodes `bytes` with a line break after each 76 characters and at the end.
 pub(crate) fn encode_lines(bytes: &[u8]) -> String {
     let size = bytes.len().div_ceil(3).saturating_mul(4);
-    let mut out = Vec::with_capacity(size.saturating_add(size.div_ceil(76)));
-    for line in bytes.chunks(57) {
+    let mut out = Vec::with_capacity(size.saturating_add(size.div_ceil(LINE_WIDTH)));
+    for line in bytes.chunks(LINE_WIDTH / 4 * 3) {
         for group in line.chunks(3) {
             let (a, b, c) = match *group {
                 [a, b, c] => (a, b, c),
@@ -99,7 +94,7 @@ mod tests {
         ] {
             for limit in 0..16 {
                 assert_eq!(
-                    decode(text, limit),
+                    decode_lenient(text, limit),
                     base64_decode_lenient(text, limit),
                     "{text:?} {limit}"
                 );

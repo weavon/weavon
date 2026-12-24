@@ -26,7 +26,7 @@ pub(crate) fn tokenize<'a>(
     let mut tokens = Vec::new();
     let mut groups = Vec::new();
     let mut skipped_depth = None;
-    let mut recent = words::Recent::new();
+    let mut recent = words::WordCache::new();
     let mut pos = 0;
     let bytes = input.as_bytes();
     while let Some(&byte) = bytes.get(pos) {
@@ -163,7 +163,6 @@ pub(crate) fn tokenize<'a>(
     Ok(tokens)
 }
 
-/// Returns the end of the text that starts at `pos`. It reads 8 bytes at a time.
 fn text_end(bytes: &[u8], mut pos: usize) -> usize {
     const ONES: u64 = u64::from_ne_bytes([1; 8]);
     const HIGHS: u64 = u64::from_ne_bytes([0x80; 8]);

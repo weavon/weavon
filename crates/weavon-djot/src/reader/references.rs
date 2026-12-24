@@ -5,8 +5,7 @@ struct Expansion {
     key: Option<String>,
     blocks: Vec<Block>,
     references: std::vec::IntoIter<(String, usize)>,
-    /// Tells whether the blocks have note references or reference links.
-    unresolved: bool,
+    has_references: bool,
     notes: Vec<Option<Vec<Block>>>,
 }
 
@@ -21,7 +20,7 @@ impl Expansion {
         Ok(Self {
             key,
             blocks,
-            unresolved: references.links || !references.items.is_empty(),
+            has_references: references.links || !references.items.is_empty(),
             references: references.items.into_iter(),
             notes: Vec::new(),
         })
@@ -174,7 +173,7 @@ impl<'s> State<'_, 's> {
                 nodes.retain(|node| !is_note(node));
             }
         }
-        if !frame.unresolved {
+        if !frame.has_references {
             return Ok((frame.key, frame.blocks));
         }
         let mut visitor = Resolve {

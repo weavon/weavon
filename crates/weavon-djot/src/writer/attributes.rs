@@ -4,7 +4,6 @@ use super::Render;
 use super::out::Held;
 
 impl Render<'_> {
-    /// Writes the attributes of a block, and tells whether there are any.
     pub(super) fn block_attr(&mut self, attr: &Attr) -> bool {
         self.braces(&attr.id, attr, "", Some(1), None)
     }
@@ -13,15 +12,13 @@ impl Render<'_> {
         self.braces(&attr.id, attr, title, None, None);
     }
 
-    /// Writes `attr` with another `id`, and without the key `hidden`. The
-    /// lines after the first line have an indent of `nest` spaces.
     pub(super) fn braces(
         &mut self,
         id: &str,
         attr: &Attr,
         title: &str,
         nest: Option<usize>,
-        hidden: Option<&str>,
+        hidden_key: Option<&str>,
     ) -> bool {
         let mut wrote = false;
         if !title.is_empty() {
@@ -34,7 +31,7 @@ impl Render<'_> {
             self.part(&[".", class], nest, &mut wrote);
         }
         for (key, value) in &attr.attributes {
-            if hidden != Some(key.as_str()) {
+            if hidden_key != Some(key.as_str()) {
                 self.pair(key, value, nest, &mut wrote);
             }
         }

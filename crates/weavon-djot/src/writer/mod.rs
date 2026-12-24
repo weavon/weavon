@@ -19,7 +19,7 @@ use weavon_templates::Val;
 
 use crate::{CrateResult as Result, depth_error, heading_text, identifier, size_error};
 use attributes::section_attr;
-use escape::Place;
+use escape::TextContext;
 use notes::Note;
 use out::{Held, Out};
 
@@ -42,7 +42,7 @@ pub(crate) fn write(
     let out = Out::new(width, budget, context.layout_stop());
     let mut render = Render::new(options, context, out);
     render.blocks(&doc.blocks, 0)?;
-    render.end(!doc.blocks.is_empty())?;
+    render.references_and_notes(!doc.blocks.is_empty())?;
     let text = render.out.finish();
     crate::check_deadline(context)?;
     let mut text = text.ok_or_else(size_error)?;
@@ -88,8 +88,7 @@ fn budget(context: &Context) -> usize {
 
 struct Render<'a> {
     out: Out,
-    /// The text of the current word, when it differs from its source.
-    word: String,
+    escaped_word: String,
     options: &'a WriterOptions,
     context: &'a Context,
     table_cells: usize,
@@ -134,7 +133,7 @@ impl<'a> Render<'a> {
     fn new(options: &'a WriterOptions, context: &'a Context, out: Out) -> Self {
         Self {
             out,
-            word: String::new(),
+            escaped_word: String::new(),
             options,
             context,
             table_cells: context.limits.max_table_cells,
@@ -258,7 +257,7 @@ impl<'a> Render<'a> {
                         self.out.put(Held::Cr);
                     }
                     self.out.text(":");
-                    let item = self.out.open(&[Held::Gap, Held::Nest(2)]);
+                    let item = self.out.open(&[Held::MarkerSpace, Held::Nest(2)]);
                     self.inlines(term, next)?;
                     for def in defs {
                         let blank: &[Held] = if self.out.has_items(&item) {
@@ -314,33 +313,33 @@ impl<'a> Render<'a> {
                 let saved_tail = self.in_tight_tail;
                 self.fence = 2;
                 self.in_tight_tail = false;
-                let recording = self.out.record();
+                let recording = self.out.begin_tape();
                 if !children.is_empty() {
                     self.blocks(children, next)?;
                 }
-                let contents = self.out.end(recording);
+                let contents = self.out.end_tape(recording);
                 self.in_tight_tail = saved_tail;
                 self.div(attr, contents, saved);
             }
             Block::Figure(b) => {
                 let (attr, caption, children) = &**b;
                 let saved = self.enter();
-                let recording = self.out.record();
+                let recording = self.out.begin_tape();
                 self.blocks(children, next)?;
                 if !children.is_empty() {
                     self.out.put(Held::Cr);
                 }
                 let inner = self.fence;
                 self.fence = 2;
-                let lines = self.out.record();
+                let lines = self.out.begin_tape();
                 if !caption.long.is_empty() {
                     self.blocks(&caption.long, next)?;
                 }
-                let caption = self.out.end(lines);
+                let caption = self.out.end_tape(lines);
                 let class = vec![weavon_core::shared::text_from("caption")];
                 self.div(&Attr::new("", class, vec![]), caption, inner);
                 self.out.put(Held::Blank);
-                let contents = self.out.end(recording);
+                let contents = self.out.end_tape(recording);
                 self.allow_section_div = saved.1;
                 self.in_tight_tail = saved.2;
                 self.div(attr, contents, saved.0);
@@ -360,8 +359,6 @@ impl<'a> Render<'a> {
         (self.fence, self.allow_section_div, self.in_tight_tail) = saved;
     }
 
-    /// Writes a fenced div. The width of the fences depends on the divs in
-    /// `contents`, so the contents come from a tape.
     fn div(&mut self, attr: &Attr, contents: Tape, old: usize) {
         let width = self.fence + 1;
         self.fence = old.saturating_add(width.saturating_sub(2));
@@ -389,11 +386,14 @@ impl<'a> Render<'a> {
         if level > self.budget {
             return Err(size_error());
         }
-        if self.context.compat_mode().is_compat() && self.allow_section_div && has_target(nodes) {
+        if self.context.compat_mode().is_compat()
+            && self.allow_section_div
+            && has_note_link_or_image(nodes)
+        {
             let (notes, references) = (self.notes.len(), self.references.len());
-            let recording = self.out.record();
+            let recording = self.out.begin_tape();
             self.inlines(nodes, depth)?;
-            let first = self.out.end(recording);
+            let first = self.out.end_tape(recording);
             self.out.recycle(first);
             if (self.notes.len(), self.references.len()) != (notes, references) {
                 for note in self.notes.iter_mut().skip(notes) {
@@ -443,13 +443,13 @@ impl<'a> Render<'a> {
             let chomp_tail = saved.2 && i == last_index;
             self.in_tight_tail = tight || chomp_tail;
             if chomp_tail {
-                let recording = self.out.record();
+                let recording = self.out.begin_tape();
                 let scope = self.out.open(&[]);
                 self.blocks(item, depth)?;
                 let blank = self.out.is_blank(&scope);
                 self.out.chomp(&scope);
                 self.out.close(&scope, true);
-                let contents = self.out.end(recording);
+                let contents = self.out.end_tape(recording);
                 let quoted = |block: &Block| matches!(block, Block::BlockQuote(_));
                 let bare =
                     blank || !item.iter().skip(1).any(quoted) && contents.render(None).is_empty();
@@ -462,7 +462,7 @@ impl<'a> Render<'a> {
                 }
             } else if tight {
                 self.out.text(&mark);
-                let scope = self.out.open(&[Held::Gap, nest]);
+                let scope = self.out.open(&[Held::MarkerSpace, nest]);
                 self.blocks(item, depth)?;
                 let keep = !self.out.is_blank(&scope);
                 self.out.chomp(&scope);
@@ -547,13 +547,13 @@ impl<'a> Render<'a> {
                     after_newline = text.ends_with('\n');
                 }
                 ends_with_space = text.ends_with(' ');
-                let place = Place {
+                let around = TextContext {
                     after_markup,
                     trailing_dollar,
                     line_start,
                     after_space,
                 };
-                self.escape(text, place);
+                self.escape(text, around);
             } else if matches!(node, Inline::Space) && after_space {
                 after_newline = false;
                 self.out.text(" ");
@@ -584,7 +584,6 @@ impl<'a> Render<'a> {
     fn inline(&mut self, node: &'a Inline, depth: usize) -> Result<()> {
         let next = depth + 1;
         match node {
-            // `inlines_then` writes the text nodes.
             Inline::Str(_) => {}
             Inline::SoftBreak if self.options.wrap_text == WrapOption::WrapPreserve => {
                 self.out.put(Held::Cr);
@@ -720,7 +719,6 @@ impl<'a> Render<'a> {
         Ok(())
     }
 
-    /// Writes `text` in backticks between `before` and `after`.
     fn code(&mut self, before: &str, text: &str, after: &str) {
         let fence = "`".repeat(max_ticks(text) + 1);
         let pad = if text.starts_with('`') || text.ends_with('`') {
@@ -755,8 +753,7 @@ fn join(group: &[Inline]) -> String {
     texts.collect()
 }
 
-/// Tells whether `nodes` have a note or a link, which gets a number.
-fn has_target(nodes: &[Inline]) -> bool {
+fn has_note_link_or_image(nodes: &[Inline]) -> bool {
     let mut found = false;
     for node in nodes {
         query_inlines(node, |node| {

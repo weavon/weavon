@@ -124,11 +124,11 @@ pub(crate) fn read(
     let fields = optional(root, "metadata", object)
         .map_err(explain)?
         .unwrap_or_default();
-    let mut markdown = options.clone();
-    markdown.standalone = false;
+    let mut markdown_options = options.clone();
+    markdown_options.standalone = false;
     let mut notebook = Notebook {
         options,
-        markdown,
+        markdown_options,
         budget: usize::try_from(
             context
                 .limits
@@ -207,8 +207,7 @@ pub(crate) fn read(
 
 struct Notebook<'a> {
     options: &'a ReaderOptions,
-    /// The options for the text of a Markdown cell.
-    markdown: ReaderOptions,
+    markdown_options: ReaderOptions,
     context: &'a mut Context,
     budget: usize,
     spans: SourceMap,
@@ -277,9 +276,13 @@ impl Notebook<'_> {
                     prefix = level + 1;
                     *attr.classes.at_mut(1) = "markdown".into_text();
                 }
-                let mut blocks =
-                    weavon_markdown::read_markdown(&source, "", &self.markdown, self.context)?
-                        .blocks;
+                let mut blocks = weavon_markdown::read_markdown(
+                    &source,
+                    "",
+                    &self.markdown_options,
+                    self.context,
+                )?
+                .blocks;
                 let spans = std::mem::take(self.context.span_table_mut());
                 let pieces = place.get("source").pieces(prefix);
                 for (path, entry) in spans.iter() {
@@ -553,7 +556,7 @@ impl Notebook<'_> {
             }
             text.into_owned().into_bytes()
         } else {
-            base64::decode(&text, limit).ok_or_else(budget_error)?
+            base64::decode_lenient(&text, limit).ok_or_else(budget_error)?
         };
         let path = path.map(str::to_owned).unwrap_or_else(|| {
             let mut name = sha1_hex(&bytes);
