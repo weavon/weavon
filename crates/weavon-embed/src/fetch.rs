@@ -1,5 +1,5 @@
 use crate::Result;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::rc::Rc;
@@ -38,7 +38,7 @@ pub(crate) struct Fetcher<'a> {
     context: &'a mut Context,
     host: Option<&'a mut dyn Host>,
     /// Results by type hint, then by URL. An absent hint is empty.
-    cache: HashMap<Text, HashMap<Text, Fetched>>,
+    cache: BTreeMap<Text, HashMap<Text, Fetched>>,
     remaining: u64,
     cache_remaining: u64,
     css_bytes_remaining: u64,
@@ -54,7 +54,7 @@ impl<'a> Fetcher<'a> {
             css_expansions_remaining: MAX_CSS_EXPANSIONS,
             context,
             host,
-            cache: HashMap::new(),
+            cache: BTreeMap::new(),
         }
     }
 
@@ -130,6 +130,11 @@ impl<'a> Fetcher<'a> {
 
     pub(crate) fn charge(&mut self, bytes: usize) -> Result<()> {
         take(&mut self.remaining, bytes)
+    }
+
+    /// Returns the number of bytes that the output gets from resources.
+    pub(crate) fn embedded(&self) -> usize {
+        (self.context.limits.max_embedded_size - self.remaining) as usize
     }
 
     fn load(&mut self, url: &str, hint: Option<&str>) -> Result<Fetched> {
