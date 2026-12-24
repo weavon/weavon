@@ -69,70 +69,75 @@ fn is_pipe_table_source(slice: &str) -> bool {
         })
 }
 
+/// Takes the path of a block, the number of block quotes around the block,
+/// and the block.
+type VisitBlock<'a> = dyn FnMut(&NodePath, usize, &mut Block) + 'a;
+
 #[inline(never)]
 fn walk_blocks_with_paths(
     blocks: &mut [Block],
     path: &mut Vec<u32>,
     quote_depth: usize,
-    f: &mut dyn FnMut(&NodePath, usize, &mut Block),
+    f: &mut VisitBlock<'_>,
 ) {
     for (idx, block) in blocks.iter_mut().enumerate() {
-        let Ok(i) = u32::try_from(idx) else {
-            continue;
-        };
-        path.push(i);
-        let node_path = NodePath::from_indices(path.iter().copied());
-        f(&node_path, quote_depth, block);
-        match block {
-            Block::BlockQuote(children) => {
-                walk_blocks_with_paths(children, path, quote_depth + 1, f);
-            }
-            Block::Div(b) => walk_blocks_with_paths(&mut b.1, path, quote_depth, f),
-            Block::BulletList(items) => {
-                for (item_idx, item) in items.iter_mut().enumerate() {
-                    if let Ok(ii) = u32::try_from(item_idx) {
-                        path.push(ii);
-                        walk_blocks_with_paths(item, path, quote_depth, f);
-                        path.pop();
-                    }
+        at_index(path, idx, &mut |path| {
+            f(
+                &NodePath::from_indices(path.iter().copied()),
+                quote_depth,
+                block,
+            );
+            let items = match block {
+                Block::BlockQuote(children) => {
+                    return walk_blocks_with_paths(children, path, quote_depth + 1, f);
                 }
-            }
-            Block::OrderedList(b) => {
-                for (item_idx, item) in b.1.iter_mut().enumerate() {
-                    if let Ok(ii) = u32::try_from(item_idx) {
-                        path.push(ii);
-                        walk_blocks_with_paths(item, path, quote_depth, f);
-                        path.pop();
+                Block::Div(b) => return walk_blocks_with_paths(&mut b.1, path, quote_depth, f),
+                Block::BulletList(items) => items,
+                Block::OrderedList(b) => &mut b.1,
+                Block::DefinitionList(items) => {
+                    for (item_idx, (_, defs)) in items.iter_mut().enumerate() {
+                        at_index(path, item_idx, &mut |path| {
+                            walk_items(defs, 1, path, quote_depth, f);
+                        });
                     }
+                    return;
                 }
-            }
-            Block::DefinitionList(items) => {
-                for (item_idx, (_, defs)) in items.iter_mut().enumerate() {
-                    if let Ok(ii) = u32::try_from(item_idx) {
-                        path.push(ii);
-                        for (def_idx, def) in defs.iter_mut().enumerate() {
-                            if let Ok(di) = u32::try_from(def_idx + 1) {
-                                path.push(di);
-                                walk_blocks_with_paths(def, path, quote_depth, f);
-                                path.pop();
-                            }
-                        }
-                        path.pop();
+                Block::Figure(b) => {
+                    for (child_idx, child) in b.2.iter_mut().enumerate() {
+                        at_index(path, child_idx + 1, &mut |path| {
+                            let child_path = NodePath::from_indices(path.iter().copied());
+                            f(&child_path, quote_depth, child);
+                        });
                     }
+                    return;
                 }
-            }
-            Block::Figure(b) => {
-                for (child_idx, child) in b.2.iter_mut().enumerate() {
-                    if let Ok(ci) = u32::try_from(child_idx + 1) {
-                        path.push(ci);
-                        let child_path = NodePath::from_indices(path.iter().copied());
-                        f(&child_path, quote_depth, child);
-                        path.pop();
-                    }
-                }
-            }
-            _ => {}
-        }
+                _ => return,
+            };
+            walk_items(items, 0, path, quote_depth, f);
+        });
+    }
+}
+
+/// Walks the blocks of each item. The first item has the number `first`.
+fn walk_items(
+    items: &mut [Vec<Block>],
+    first: usize,
+    path: &mut Vec<u32>,
+    quote_depth: usize,
+    f: &mut VisitBlock<'_>,
+) {
+    for (idx, item) in items.iter_mut().enumerate() {
+        at_index(path, first + idx, &mut |path| {
+            walk_blocks_with_paths(item, path, quote_depth, f);
+        });
+    }
+}
+
+/// Runs `visit` with `index` at the end of the path.
+fn at_index(path: &mut Vec<u32>, index: usize, visit: &mut dyn FnMut(&mut Vec<u32>)) {
+    if let Ok(index) = u32::try_from(index) {
+        path.push(index);
+        visit(path);
         path.pop();
     }
 }
@@ -217,12 +222,24 @@ pub(super) fn collect_tables_in_order(blocks: &[Block]) -> Vec<Block> {
     out
 }
 
+fn clear_widths(table: &mut Table) {
+    for spec in &mut table.col_specs {
+        spec.width = ColWidth::ColWidthDefault;
+    }
+}
+
+/// Makes a document with one block and no metadata.
+fn document_of(block: Block) -> Pandoc {
+    Pandoc {
+        meta: Meta::default(),
+        blocks: vec![block],
+    }
+}
+
 fn clear_doc_table_widths(mut doc: Pandoc) -> Pandoc {
     walk_blocks_mut(&mut doc, |block| {
         if let Block::Table(table) = block {
-            for spec in &mut table.col_specs {
-                spec.width = ColWidth::ColWidthDefault;
-            }
+            clear_widths(table);
         }
     });
     doc
@@ -230,10 +247,7 @@ fn clear_doc_table_widths(mut doc: Pandoc) -> Pandoc {
 
 fn block_has_note(block: &Block) -> bool {
     let mut found = false;
-    let mut doc = Pandoc {
-        meta: Meta::default(),
-        blocks: vec![block.clone()],
-    };
+    let mut doc = document_of(block.clone());
     walk_inlines_mut(&mut doc, |inline| {
         if matches!(inline, Inline::Note(_)) {
             found = true;
@@ -316,7 +330,7 @@ impl PipeTablePass<'_> {
         weavon_markdown_writer::write_round_trip_markdown(doc, options, &mut trial)
     }
 
-    fn reads_as(&self, text: &str, matches: impl Fn(Pandoc) -> bool) -> Result<bool> {
+    fn reads_as(&self, text: &str, matches: &dyn Fn(Pandoc) -> bool) -> Result<bool> {
         let mut read_ctx = child_context(self.context);
         match weavon_markdown::read_markdown(text, "", self.reader_options, &mut read_ctx) {
             Ok(parsed) => Ok(matches(parsed)),
@@ -339,9 +353,7 @@ impl PipeTablePass<'_> {
         let (source, spans) = (self.body_source, self.body_spans);
         let slice = spans.get(node_path).and_then(|span| span.slice(source));
         if slice.is_some_and(is_pipe_table_source) && is_pipe_table_compatible(table) {
-            for spec in &mut table.col_specs {
-                spec.width = ColWidth::ColWidthDefault;
-            }
+            clear_widths(table);
             return Ok(());
         }
         // Preserve explicit grid tables verbatim when the writer's column width
@@ -364,20 +376,11 @@ impl PipeTablePass<'_> {
             .get(ordinal)
             .cloned()
             .unwrap_or_else(|| block.clone());
-        let sub = Pandoc {
-            meta: Meta::default(),
-            blocks: vec![block.clone()],
-        };
+        let sub = document_of(block.clone());
         let written = self.write(&sub, self.writer_options)?;
         let normalize_breaks = self.writer_options.wrap_text != WrapOption::WrapPreserve;
-        let expected = normalized(
-            Pandoc {
-                meta: Meta::default(),
-                blocks: vec![orig_block],
-            },
-            normalize_breaks,
-        );
-        let matches = |parsed| normalized(parsed, normalize_breaks) == expected;
+        let expected = normalized(document_of(orig_block), normalize_breaks);
+        let matches = &|parsed| normalized(parsed, normalize_breaks) == expected;
         if self.reads_as(&written, matches)? {
             return Ok(());
         }
@@ -399,7 +402,7 @@ impl PipeTablePass<'_> {
     fn keep_with_reference_links(
         &mut self,
         sub: &Pandoc,
-        matches: impl Fn(Pandoc) -> bool,
+        matches: &dyn Fn(Pandoc) -> bool,
         block: &mut Block,
     ) -> Result<bool> {
         let mut ref_opts = self.writer_options.clone();
@@ -438,24 +441,17 @@ impl PipeTablePass<'_> {
     ) -> Result<()> {
         let mut default_block = block.clone();
         if let Block::Table(default_table) = &mut default_block {
-            for spec in &mut default_table.col_specs {
-                spec.width = ColWidth::ColWidthDefault;
-            }
+            clear_widths(default_table);
         }
-        let default_sub = Pandoc {
-            meta: Meta::default(),
-            blocks: vec![default_block],
-        };
+        let default_sub = document_of(default_block);
         let default_written = self.write(&default_sub, self.writer_options)?;
         let expected_no_widths = clear_doc_table_widths(expected);
-        let matches = |parsed| {
+        let matches = &|parsed| {
             clear_doc_table_widths(normalized(parsed, normalize_breaks)) == expected_no_widths
         };
         if self.reads_as(&default_written, matches)? {
             if let Block::Table(table) = block {
-                for spec in &mut table.col_specs {
-                    spec.width = ColWidth::ColWidthDefault;
-                }
+                clear_widths(table);
             }
             self.rebalanced.push(ordinal);
             return Ok(());
@@ -495,9 +491,7 @@ pub(super) fn normalize_pipe_table_widths(
                 .and_then(|span| span.slice(source))
                 .is_some_and(is_pipe_table_source)
         {
-            for spec in &mut table.col_specs {
-                spec.width = ColWidth::ColWidthDefault;
-            }
+            clear_widths(table);
         }
     });
 }
@@ -510,9 +504,7 @@ pub(super) fn normalize_rebalanced_table_widths(doc: &mut Pandoc, rebalanced: &[
     walk_blocks_with_paths(&mut doc.blocks, &mut path, 0, &mut |_, _, block| {
         if let Block::Table(table) = block {
             if rebalanced.contains(&table_ordinal) {
-                for spec in &mut table.col_specs {
-                    spec.width = ColWidth::ColWidthDefault;
-                }
+                clear_widths(table);
             }
             table_ordinal += 1;
         }
