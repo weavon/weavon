@@ -12,6 +12,8 @@ use crate::width::{char_width, chars_length, is_space, str_length};
 use crate::{Doc, Node};
 
 mod flatten;
+#[cfg(test)]
+mod tests;
 
 use flatten::{Flat, dispose, flatten, join_breaks, normalize, trim_list_end};
 
@@ -290,6 +292,7 @@ impl<'a> State<'a> {
                     self.link = Some(*target);
                 } else {
                     let mut rest = items.split_off(i + 1);
+                    crate::steps::count(rest.len());
                     if let Some(close) = rest.iter().position(|x| matches!(x, Flat::LinkClose)) {
                         rest.remove(close);
                     }
@@ -405,6 +408,7 @@ impl<'a> State<'a> {
                 while items.get(j).is_some_and(Flat::is_block) {
                     j += 1;
                 }
+                crate::steps::count(items.len() - i);
                 let blocks: Vec<Flat<'a>> = items.drain(i..j).collect();
                 frame.next = i;
                 return self.render_blocks(&blocks);
