@@ -60,13 +60,14 @@ impl Writer<'_> {
             return Ok(String::new());
         };
         fields.0.remove("body");
-        let mut body = Page::recorder();
+        let mut body = Page::body(super::output_limit(self.context));
         self.document(&mut body, &doc.blocks, true)?;
+        let body = body.into_tape().ok_or_else(super::too_long)?;
         if self.raw_tex {
             fields.insert("rawtex", Val::Bool(true));
         }
         (self.context)
-            .render_template_body(template, fields, body.into_tape(), self.width())
+            .render_template_body(template, fields, body, self.width())
             .map_err(Into::into)
     }
 

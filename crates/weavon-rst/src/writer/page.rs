@@ -115,6 +115,9 @@ pub(super) struct Page {
     events: usize,
     nestle: Option<Nestle>,
     measure: Option<Measure>,
+    /// The bytes of text that a page from [`Page::body`] still takes, or `None`
+    /// after too much text. Another page has `usize::MAX` and counts nothing.
+    room: Option<usize>,
     /// Each space is a normal space, so a line cannot end there.
     pub(super) nowrap: bool,
 }
@@ -141,6 +144,15 @@ impl Page {
         Page::from(Sink::recorder())
     }
 
+    /// Makes a recorder for the body of a template. `limit` is the limit for
+    /// its text, as [`Page::takes`] counts it.
+    pub(super) fn body(limit: usize) -> Self {
+        Page {
+            room: Some(limit),
+            ..Page::recorder()
+        }
+    }
+
     fn from(sink: Sink) -> Self {
         Page {
             sink,
@@ -148,6 +160,7 @@ impl Page {
             events: 0,
             nestle: None,
             measure: None,
+            room: Some(usize::MAX),
             nowrap: false,
         }
     }
@@ -183,7 +196,32 @@ impl Page {
         self.write(item);
     }
 
+    /// Takes the bytes of an item from `room`, and tells whether the item fits.
+    /// The layout can join the line breaks at the ends of a text, so they do
+    /// not count. It leaves out an indent on the line of a marker, and the
+    /// indent is not longer than the marker, so half of a tape counts.
+    #[inline]
+    fn takes(&mut self, item: &Item<'_>) -> bool {
+        self.room == Some(usize::MAX) || self.count(item)
+    }
+
+    #[inline(never)]
+    fn count(&mut self, item: &Item<'_>) -> bool {
+        let size = |text: &str| text.trim_matches('\n').len();
+        let bytes = match item {
+            Item::Lead(_) => return true,
+            Item::Text(text) | Item::Ascii(text) => size(text),
+            Item::Parts(parts) => parts.iter().map(|part| size(part)).sum(),
+            Item::Tape(tape) => tape.text_len() / 2,
+        };
+        self.room = self.room.and_then(|room| room.checked_sub(bytes));
+        self.room.is_some()
+    }
+
     fn write(&mut self, item: Item<'_>) {
+        if !self.takes(&item) {
+            return;
+        }
         if let Some(measure) = &mut self.measure {
             measure.add(&item);
         }
@@ -304,15 +342,21 @@ impl Page {
         }
     }
 
+    /// Writes a part that is not in the page yet. Its events and bytes count
+    /// when the page gets the part. A part that does not fit in `room` still
+    /// makes [`Page::into_tape`] give `None`.
     pub(super) fn record(&mut self, write: impl FnOnce(&mut Self) -> Result<()>) -> Result<Part> {
         let leads = std::mem::take(&mut self.leads);
         let nestle = self.nestle.take();
         let measure = self.measure.replace(Measure::default());
+        let (events, room) = (self.events, self.room);
         self.sink.begin();
         write(self)?;
         let tape = self.sink.end();
         self.leads = leads;
         self.nestle = nestle;
+        self.events = events;
+        self.room = self.room.and(room);
         let measure = std::mem::replace(&mut self.measure, measure).unwrap_or_default();
         let (width, word) = if measure.unknown {
             let doc = tape_to_doc(&tape);
@@ -343,11 +387,12 @@ impl Page {
         self.sink.finish()
     }
 
-    pub(super) fn into_tape(self) -> Tape {
-        self.sink.into_tape()
+    /// Gives `None` when the text exceeds the limit of the page.
+    pub(super) fn into_tape(self) -> Option<Tape> {
+        self.room.map(|_| self.sink.into_tape())
     }
 
     pub(super) fn into_doc(self) -> Doc {
-        tape_to_doc(&self.into_tape())
+        tape_to_doc(&self.sink.into_tape())
     }
 }

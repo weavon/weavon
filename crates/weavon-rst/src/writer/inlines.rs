@@ -274,7 +274,9 @@ impl Writer<'_> {
         let name =
             out.record(|out| self.unbroken(out, |out, writer| writer.inline_list(out, label, 0)))?;
         let name = name.tape;
-        let quote = if name.render(None).contains(':') {
+        let limit = super::output_limit(self.context);
+        let text = name.render_limited_with_stop(None, limit, self.context.layout_stop());
+        let quote = if text.ok_or_else(super::too_long)?.contains(':') {
             "`"
         } else {
             ""
