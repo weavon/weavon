@@ -6,7 +6,7 @@ use std::ops::Range;
 use super::boxes::PageBox;
 use super::{BoxDiff, BoxEdit, Prepared};
 use crate::geometry::Rect;
-use crate::sort::sort_by;
+use crate::sort::{sort_by_keys, total_order};
 
 const MAX_PAGE_CELLS: usize = 1_000_000;
 const PAGE_PERCENT: u32 = 30;
@@ -40,7 +40,10 @@ pub(super) fn pair_pages(old: &[Prepared], new: &[Prepared]) -> Vec<PagePairInde
     let words = |pages: &[Prepared], range: &Range<usize>| -> Vec<Vec<u64>> {
         let pages = pages.get(range.clone()).unwrap_or(&[]);
         let words = |page: &Prepared| {
-            let mut words: Vec<u64> = page.boxes.iter().flat_map(|b| b.words.clone()).collect();
+            let mut words: Vec<u64> = Vec::new();
+            for item in &page.boxes {
+                words.extend_from_slice(&item.words);
+            }
             words.sort_unstable();
             words.truncate(PAGE_WORDS);
             words
@@ -285,19 +288,17 @@ impl Matcher<'_> {
                 continue;
             }
             let order = |boxes: &[PageBox], list: &mut Vec<usize>| {
-                let place = |at: &usize| boxes.get(*at).map(|b| (b.bbox.y0(), b.bbox.x0()));
-                sort_by(list, |a, b| {
-                    let (a, b) = (place(a).unwrap_or_default(), place(b).unwrap_or_default());
-                    a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
-                });
+                let edge = |at: usize, edge: usize| {
+                    total_order(boxes.get(at).map_or(0.0, |item| item.bbox.edges()[edge]))
+                };
+                sort_by_keys(list, &[&|&at| edge(at, 1), &|&at| edge(at, 0)]);
             };
             order(self.old, &mut old);
             order(self.new, &mut new);
             pairs.extend(old.into_iter().zip(new).map(|(a, b)| (0.0, a, b)));
         }
-        sort_by(&mut pairs, |a, b| {
-            a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2)))
-        });
+        // The pairs of one box have equal content, and they are in order here.
+        sort_by_keys(&mut pairs, &[&|pair| total_order(pair.0)]);
         for (_, a, b) in pairs {
             self.link(a, b);
         }
@@ -324,10 +325,7 @@ impl Matcher<'_> {
                 }
             }
         }
-        sort_by(&mut pairs, |a, b| {
-            let order = b.0.cmp(&a.0).then(a.1.total_cmp(&b.1));
-            order.then((a.2, a.3).cmp(&(b.2, b.3)))
-        });
+        sort_by_keys(&mut pairs, &[&|pair| !pair.0, &|pair| total_order(pair.1)]);
         for (.., a, b) in pairs {
             self.link(a, b);
         }
@@ -381,15 +379,16 @@ pub(super) fn pair_boxes(
     }
     // A box that is gone comes before a new box at the same place.
     out.extend(added);
-    let place = |diff: &BoxDiff| {
+    let edge = |diff: &BoxDiff, edge: usize| {
         let side = diff.new.as_ref().or(diff.old.as_ref());
-        side.map_or([0.0; 4], |side| side.bbox.edges())
+        total_order(side.map_or(0.0, |side| side.bbox.edges()[edge]))
     };
-    sort_by(&mut out, |a, b| {
-        let (x, y) = (place(a), place(b));
-        let order = x[1].total_cmp(&y[1]).then(x[0].total_cmp(&y[0]));
-        order.then(a.kind.cmp(&b.kind))
-    });
+    sort_by_keys(
+        &mut out,
+        &[&|diff| edge(diff, 1), &|diff| edge(diff, 0), &|diff| {
+            diff.kind as u32
+        }],
+    );
     out
 }
 

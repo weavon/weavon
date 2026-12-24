@@ -1,8 +1,9 @@
 use std::cmp::Reverse;
+use std::collections::BTreeSet;
 
 use crate::geometry::Rect;
 use crate::page::{Page, PageItem, WritingDirection};
-use crate::sort::sort_by;
+use crate::sort::{sort_by_keys, total_order};
 
 /// How much of the document an analysis knew when it read a page.
 #[non_exhaustive]
@@ -621,21 +622,21 @@ struct BandRun<'p> {
 fn count_band(runs: Vec<BandRun<'_>>, max_bytes: usize, counts: [&mut SpaceSaving<String>; 2]) {
     let lines = band_lines(runs);
     for (keep_digits, count) in [false, true].into_iter().zip(counts) {
-        let mut texts: Vec<String> = lines
-            .iter()
-            .map(|line| line_text(line, max_bytes, keep_digits))
-            .filter(|text| !text.is_empty())
-            .collect();
-        sort_by(&mut texts, String::cmp);
-        texts.dedup();
+        let mut texts = BTreeSet::new();
+        for line in &lines {
+            texts.insert(line_text(line, max_bytes, keep_digits));
+        }
         for text in texts {
-            count.add(text, 1);
+            if !text.is_empty() {
+                count.add(text, 1);
+            }
         }
     }
 }
 
 fn band_lines(mut runs: Vec<BandRun<'_>>) -> Vec<Vec<BandRun<'_>>> {
-    sort_runs(&mut runs, Rect::y0);
+    let left = |run: &BandRun<'_>| total_order(run.bbox.x0());
+    sort_by_keys(&mut runs, &[&|run| total_order(run.bbox.y0()), &left]);
     let mut lines: Vec<(f32, Vec<BandRun<'_>>)> = Vec::new();
     for run in runs {
         match lines.last_mut() {
@@ -649,18 +650,10 @@ fn band_lines(mut runs: Vec<BandRun<'_>>) -> Vec<Vec<BandRun<'_>>> {
     lines
         .into_iter()
         .map(|(_, mut line)| {
-            sort_runs(&mut line, |_| 0.0);
+            sort_by_keys(&mut line, &[&left]);
             line
         })
         .collect()
-}
-
-fn sort_runs(runs: &mut [BandRun<'_>], row: fn(Rect) -> f32) {
-    sort_by(runs, |a, b| {
-        row(a.bbox)
-            .total_cmp(&row(b.bbox))
-            .then(a.bbox.x0().total_cmp(&b.bbox.x0()))
-    });
 }
 
 fn line_text(line: &[BandRun<'_>], max_bytes: usize, keep_digits: bool) -> String {

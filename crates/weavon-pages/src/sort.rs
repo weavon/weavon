@@ -1,22 +1,23 @@
-//! A stable sort with one shared copy of the sort code in the binary.
+//! A stable sort by number keys with one shared copy of the sort code.
 //!
 //! The standard `sort_by` makes one copy of its algorithm, of 1 KB to 3 KB,
-//! for each element type and each comparison. [`sort_by`] sorts a list of
-//! indices with one function that is not generic, and gives the same result.
-//! `weavon_ast::SortCold` does the same, but this crate has no dependencies.
+//! for each element type and each comparison. [`sort_by_keys`] sorts `u64`
+//! values that hold a key and a place, and then moves the elements.
 
-use std::cmp::Ordering;
-
-/// Sorts the slice stably, as the standard `sort_by` does.
-pub(crate) fn sort_by<T>(items: &mut [T], compare: impl Fn(&T, &T) -> Ordering) {
+/// Sorts the slice stably by its keys, the most significant key first. The
+/// slice has at most `u32::MAX` elements.
+pub(crate) fn sort_by_keys<T>(items: &mut [T], keys: &[&dyn Fn(&T) -> u32]) {
+    if items.len() < 2 {
+        return;
+    }
     let mut sources = {
         let items = &*items;
-        sorted_indices(items.len(), &|a, b| compare(&items[a], &items[b]))
+        sorted_indices(items.len(), keys.len(), &|at, key| keys[key](&items[at]))
     };
     for start in 0..items.len() {
         let mut place = start;
         loop {
-            let source = std::mem::replace(&mut sources[place], place);
+            let source = std::mem::replace(&mut sources[place], place as u64) as u32 as usize;
             if source == start {
                 break;
             }
@@ -26,60 +27,70 @@ pub(crate) fn sort_by<T>(items: &mut [T], compare: impl Fn(&T, &T) -> Ordering) 
     }
 }
 
-type Compare<'a> = &'a dyn Fn(usize, usize) -> Ordering;
-
-fn sorted_indices(len: usize, compare: Compare<'_>) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..len).collect();
-    merge_sort(&mut order, &mut Vec::new(), compare);
-    order
+/// The key that orders numbers as [`f32::total_cmp`] does.
+pub(crate) fn total_order(value: f32) -> u32 {
+    let bits = value.to_bits();
+    if bits >> 31 == 0 {
+        bits | 1 << 31
+    } else {
+        !bits
+    }
 }
 
-fn merge_sort(order: &mut [usize], left: &mut Vec<usize>, compare: Compare<'_>) {
-    let middle = order.len() / 2;
-    if middle == 0 {
-        return;
-    }
-    let (a, b) = order.split_at_mut(middle);
-    merge_sort(a, left, compare);
-    merge_sort(b, left, compare);
-    if compare(a[middle - 1], b[0]).is_le() {
-        return;
-    }
-    left.clear();
-    left.extend_from_slice(a);
-    let mut right = middle;
-    let mut to = 0;
-    for &index in left.iter() {
-        while right < order.len() && compare(order[right], index).is_lt() {
-            order[to] = order[right];
-            to += 1;
-            right += 1;
+/// The low half of each entry is the index of the element for its place.
+fn sorted_indices(len: usize, keys: usize, key_of: &dyn Fn(usize, usize) -> u32) -> Vec<u64> {
+    let mut entries: Vec<u64> = (0..len as u64).collect();
+    let mut before = Vec::new();
+    for key in (0..keys).rev() {
+        for (place, entry) in (0u64..).zip(&mut entries) {
+            *entry = u64::from(key_of(*entry as u32 as usize, key)) << 32 | place;
         }
-        order[to] = index;
-        to += 1;
+        entries.sort_unstable();
+        // For the first sort, the place of an element is its index.
+        for entry in &mut entries {
+            *entry = before
+                .get(*entry as u32 as usize)
+                .copied()
+                .unwrap_or(*entry);
+        }
+        if key > 0 {
+            before.clone_from(&entries);
+        }
     }
+    entries
 }
 
 #[cfg(test)]
 mod tests {
-    use super::sort_by;
+    use super::{sort_by_keys, total_order};
 
     #[test]
     fn gives_the_result_of_the_standard_stable_sort() {
+        let numbers = [
+            0.0,
+            -0.0,
+            1.5,
+            -1.5,
+            f32::MAX,
+            f32::INFINITY,
+            f32::NAN,
+            -f32::NAN,
+        ];
         let mut seed = 0x2545_f491_4f6c_dd1d_u64;
         for len in 0..200 {
-            let mut items: Vec<(u64, String)> = (0..len)
+            let mut items: Vec<(f32, u32, String)> = (0..len)
                 .map(|place| {
                     seed ^= seed << 13;
                     seed ^= seed >> 7;
                     seed ^= seed << 17;
-                    (seed % 7, place.to_string())
+                    let number = numbers[(seed % 8) as usize];
+                    (number, (seed >> 8) as u32 % 3, place.to_string())
                 })
                 .collect();
             let mut expected = items.clone();
-            expected.sort_by_key(|item| item.0);
-            sort_by(&mut items, |a, b| a.0.cmp(&b.0));
-            assert_eq!(items, expected);
+            expected.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
+            sort_by_keys(&mut items, &[&|item| total_order(item.0), &|item| !item.1]);
+            assert_eq!(format!("{items:?}"), format!("{expected:?}"));
         }
     }
 }

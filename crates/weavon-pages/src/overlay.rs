@@ -5,7 +5,7 @@ use crate::geometry::{Point, Rect};
 use crate::page::{
     FillRule, GlyphRun, Page, PageImage, PageItem, PathOp, VectorPath, WritingDirection,
 };
-use crate::sort::sort_by;
+use crate::sort::sort_by_keys;
 use crate::svg::{Svg, xml_forbids};
 use crate::validate::ValidationError;
 
@@ -340,7 +340,7 @@ pub fn render_overlay_svg(
             .iter()
             .filter_map(|overlay| Some((overlay.reading_order?, overlay)))
             .collect();
-        sort_by(&mut ordered, |a, b| a.0.cmp(&b.0));
+        sort_by_keys(&mut ordered, &[&|&(order, _)| order]);
         drawing.reading_order(&mut svg, &ordered)?;
     }
     if options.show_labels {
