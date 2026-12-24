@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use weavon_ast::{Attr, Block, Inline};
 use weavon_core::{CompatMode, Context, Extension, ReaderOptions, TrackChanges};
 
@@ -168,4 +170,94 @@ fn native_mode_joins_the_text_around_a_removed_change() {
     assert_eq!(accepted, "Strong(bold _ BETA2 _ here)");
     let code = read("c:a c:b", TrackChanges::AcceptChanges, CompatMode::Native);
     assert_eq!(code, "`ab`");
+}
+
+const SIZES: [usize; 4] = [1000, 2000, 4000, 5000];
+
+fn change(element: &str, author: usize) -> String {
+    format!(r#"<w:{element} w:id="5" w:author="A{author}">"#)
+}
+
+fn empty_deletions(count: usize) -> String {
+    let open = (0..count).map(|author| change("del", author));
+    open.map(|open| open + "</w:del>").collect()
+}
+
+fn nested_insertions(count: usize) -> String {
+    let open: String = (0..count).map(|author| change("ins", author)).collect();
+    let run = "<w:r><w:t>x</w:t></w:r>";
+    format!("{open}{run}{}", "</w:ins>".repeat(count))
+}
+
+fn read_changes(content: &str) -> (Vec<Block>, Duration) {
+    let bytes = docx(&format!("<w:p>{content}</w:p>"), &Parts::default());
+    let mut options = ReaderOptions::default();
+    options.track_changes = TrackChanges::AllChanges;
+    let mut context = Context::pure().with_compat(CompatMode::Pandoc3_14);
+    context.limits.max_nesting_depth = 16_384;
+    let start = Instant::now();
+    let doc = crate::oracle_dump::read_docx(&bytes, &options, &mut context).unwrap();
+    (doc.blocks, start.elapsed())
+}
+
+/// Runs `test` with a stack for the deep recursion of an unoptimised build.
+fn on_deep_stack(test: impl FnOnce() + Send + 'static) {
+    let thread = std::thread::Builder::new().stack_size(1 << 30);
+    thread.spawn(test).unwrap().join().unwrap();
+}
+
+fn assert_nested_as_pandoc(content: &str, count: usize, class: &str, inner: &[Inline]) {
+    let (blocks, _) = read_changes(content);
+    let [Block::Para(inlines)] = blocks.as_slice() else {
+        panic!("{} blocks", blocks.len());
+    };
+    let mut inlines = inlines.as_slice();
+    for author in 0..count {
+        let [Inline::Span(span)] = inlines else {
+            panic!("{} inlines at level {author} of {count}", inlines.len());
+        };
+        assert_eq!(span.0.classes, [class]);
+        assert_eq!(span.0.get("author"), Some(format!("A{author}").as_str()));
+        inlines = &span.1;
+    }
+    assert_eq!(inlines, inner);
+}
+
+fn assert_linear(content: fn(usize) -> String) {
+    let [small, large] = [SIZES[0], SIZES[3]].map(content);
+    let fastest = |content: &str| (0..5).map(|_| read_changes(content).1).min().unwrap();
+    let (small, large) = (fastest(&small), fastest(&large));
+    assert!(
+        large < small * 10,
+        "5 times the changes need {small:?} and then {large:?}"
+    );
+}
+
+#[test]
+fn compat_mode_nests_many_empty_deletions_as_pandoc() {
+    on_deep_stack(|| {
+        for count in SIZES {
+            assert_nested_as_pandoc(&empty_deletions(count), count, "deletion", &[]);
+        }
+    });
+}
+
+#[test]
+fn compat_mode_keeps_many_nested_insertions_as_pandoc() {
+    on_deep_stack(|| {
+        for count in SIZES {
+            let inner = [Inline::Str("x".into())];
+            assert_nested_as_pandoc(&nested_insertions(count), count, "insertion", &inner);
+        }
+    });
+}
+
+#[test]
+fn compat_mode_reads_many_empty_deletions_in_linear_time() {
+    on_deep_stack(|| assert_linear(empty_deletions));
+}
+
+#[test]
+fn compat_mode_reads_many_nested_insertions_in_linear_time() {
+    on_deep_stack(|| assert_linear(nested_insertions));
 }
