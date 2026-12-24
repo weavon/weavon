@@ -74,7 +74,7 @@ impl Snapshot {
             .map_err(|e| format!("cannot read the file snapshot: {e}"))
     }
 
-    pub(crate) fn changes(self, after: Self) -> FileChanges {
+    pub(crate) fn changes(&self, after: Self) -> FileChanges {
         let mut changes: FileChanges = self
             .0
             .keys()

@@ -280,6 +280,7 @@ pub(crate) fn build(spec_dir: &Path, facts: &[UnitFact]) -> Result<Value, String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::Scratch;
 
     fn fact(
         kind: UnitKind,
@@ -297,11 +298,9 @@ mod tests {
         }
     }
 
-    fn spec_dir(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "weavon-harness-matrix-{name}-{}",
-            std::process::id()
-        ));
+    fn spec_dir() -> Scratch {
+        let scratch = Scratch::new().unwrap();
+        let dir = scratch.path();
         let inventory = dir.join("inventory");
         fs::create_dir_all(&inventory).unwrap();
         fs::write(inventory.join("oracle.json"), r#"{"version":"fake 1"}"#).unwrap();
@@ -330,7 +329,7 @@ mod tests {
             r#"{"output:pdf":"needs an external engine"}"#,
         )
         .unwrap();
-        dir
+        scratch
     }
 
     #[test]
@@ -371,7 +370,8 @@ mod tests {
 
     #[test]
     fn the_matrix_counts_units_for_formats_extensions_and_options() {
-        let dir = spec_dir("counts");
+        let scratch = spec_dir();
+        let dir = scratch.path();
         let facts = [
             fact(UnitKind::Read, Some("markdown"), None, &["ext:smart"], true),
             fact(
@@ -398,7 +398,7 @@ mod tests {
             fact(UnitKind::Read, Some("json"), None, &[], true),
             fact(UnitKind::Command, None, None, &["opt:read"], true),
         ];
-        let matrix = build(&dir, &facts).unwrap();
+        let matrix = build(dir, &facts).unwrap();
 
         assert_eq!(matrix["oracle"], "fake 1");
         assert_eq!(
@@ -437,20 +437,19 @@ mod tests {
             matrix["summary"]["input_formats"],
             serde_json::json!({"not_started": 1, "partial": 1, "passing": 1})
         );
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_not_applicable_key_that_names_no_entry_is_an_error() {
-        let dir = spec_dir("unknown-key");
+        let scratch = spec_dir();
+        let dir = scratch.path();
         fs::write(
             dir.join("not-applicable.json"),
             r#"{"output:pdff":"misspelled"}"#,
         )
         .unwrap();
-        let error = build(&dir, &[]).unwrap_err();
+        let error = build(dir, &[]).unwrap_err();
         assert!(error.contains("output:pdff"), "{error}");
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -473,11 +472,9 @@ mod tests {
 
     #[test]
     fn a_missing_inventory_file_is_an_error() {
-        let dir =
-            std::env::temp_dir().join(format!("weavon-harness-matrix-none-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let error = build(&dir, &[]).unwrap_err();
+        let scratch = Scratch::new().unwrap();
+        let dir = scratch.path();
+        let error = build(dir, &[]).unwrap_err();
         assert!(error.contains("oracle.json"));
-        fs::remove_dir_all(&dir).unwrap();
     }
 }
