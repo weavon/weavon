@@ -2,7 +2,7 @@
 
 mod parse;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::ops::Range;
 
 use weavon_ast::SortCold as _;
@@ -19,6 +19,8 @@ use crate::limits::Interrupt;
 const OWN_ID_BLOCKS: usize = 3;
 const MIN_TITLE_WORDS: usize = 3;
 const MAX_ENTRIES: usize = 10_000;
+/// The target of a heading key that two blocks have or that no block has.
+const NO_BLOCK: usize = usize::MAX;
 
 /// How a citation names the document that it cites.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -182,41 +184,57 @@ pub struct CitationGraph {
 
 struct Titles {
     words: Vec<Vec<String>>,
-    starts: HashMap<[String; MIN_TITLE_WORDS], Vec<usize>>,
+    /// The last document for the first words of a title.
+    starts: HashMap<String, usize>,
+    /// For each document, the document before it whose title has the same
+    /// first words.
+    earlier: Vec<Option<usize>>,
+}
+
+/// Writes the first words of a title to `key`. No word holds a line feed.
+fn title_key<'w>(key: &mut String, words: impl Iterator<Item = &'w String>) {
+    key.clear();
+    for word in words.take(MIN_TITLE_WORDS) {
+        key.push_str(word);
+        key.push('\n');
+    }
 }
 
 impl Titles {
     fn new(documents: &[GraphDocument]) -> Self {
-        let mut starts: HashMap<[String; MIN_TITLE_WORDS], Vec<usize>> = HashMap::new();
-        let mut words = Vec::new();
+        let mut titles = Titles {
+            words: Vec::new(),
+            starts: HashMap::new(),
+            earlier: Vec::new(),
+        };
         for (index, document) in documents.iter().enumerate() {
-            let title: Vec<String> = parse::words(&document.title)
-                .into_iter()
-                .map(|word| word.folded)
-                .collect();
-            if let [a, b, c, ..] = title.as_slice() {
-                starts
-                    .entry([a.clone(), b.clone(), c.clone()])
-                    .or_default()
-                    .push(index);
+            let mut title = Vec::new();
+            for word in parse::words(&document.title) {
+                title.push(word.folded);
             }
-            words.push(title);
+            let mut earlier = None;
+            if title.len() >= MIN_TITLE_WORDS {
+                let mut key = String::new();
+                title_key(&mut key, title.iter());
+                earlier = titles.starts.insert(key, index);
+            }
+            titles.earlier.push(earlier);
+            titles.words.push(title);
         }
-        Titles { words, starts }
+        titles
     }
 
     fn find(&self, text: &str, words: &[Word], marked: bool) -> Vec<(usize, Range<usize>)> {
         let mut out: Vec<(usize, Range<usize>)> = Vec::new();
+        let mut key = String::new();
         let mut at = 0;
         while at + MIN_TITLE_WORDS <= words.len() {
-            let key = [
-                words[at].folded.clone(),
-                words[at + 1].folded.clone(),
-                words[at + 2].folded.clone(),
-            ];
+            title_key(&mut key, words[at..].iter().map(|word| &word.folded));
             let mut best: Option<(usize, usize)> = None;
             let mut tied = false;
-            for &document in self.starts.get(&key).into_iter().flatten() {
+            let mut next = self.starts.get(&key).copied();
+            while let Some(document) = next {
+                next = self.earlier[document];
                 let title = &self.words[document];
                 let end = at + title.len();
                 let fits = end <= words.len()
@@ -276,12 +294,6 @@ fn stands_alone(text: &str, start: usize, end: usize) -> bool {
     before.is_none_or(mark) && after.is_none_or(mark)
 }
 
-struct Edge {
-    by: CitationMatch,
-    place: Place,
-    mentions: Vec<Place>,
-}
-
 impl CitationGraph {
     /// Builds the graph of the documents of `index`.
     ///
@@ -304,13 +316,12 @@ impl CitationGraph {
             texts.push(text);
         }
         let titles = Titles::new(&documents);
-        let dois = unique(documents.iter().map(|document| document.doi.clone()));
-        let arxiv = unique(documents.iter().map(|document| document.arxiv.clone()));
+        let dois = unique(documents.iter().map(|document| &document.doi));
+        let arxiv = unique(documents.iter().map(|document| &document.arxiv));
         let mut graph = CitationGraph {
             documents,
             ..CitationGraph::default()
         };
-        let mut edges: BTreeMap<(usize, usize), Edge> = BTreeMap::new();
         for (from, text) in texts.iter().enumerate() {
             interrupt.poll()?;
             let reader = Reader {
@@ -321,33 +332,37 @@ impl CitationGraph {
                 dois: &dois,
                 arxiv: &arxiv,
             };
-            let found = reader.read(interrupt)?;
+            let mut found = reader.read(interrupt)?;
+            found.citations.sort_cold_by_key(|found| found.0);
+            let first = graph.citations.len();
+            let mut last = None;
             for (to, by, place, mentions) in found.citations {
-                let edge = edges.entry((from, to)).or_insert_with(|| Edge {
-                    by,
-                    place: place.clone(),
-                    mentions: Vec::new(),
-                });
-                if by < edge.by {
-                    edge.by = by;
-                    edge.place = place;
+                match graph.citations.last_mut() {
+                    Some(edge) if last == Some(to) => {
+                        if by < edge.by {
+                            edge.by = by;
+                            edge.place = place;
+                        }
+                        edge.mentions.extend(mentions);
+                    }
+                    _ => graph.citations.push(Citation {
+                        from: graph.documents[from].path.clone(),
+                        to: graph.documents[to].path.clone(),
+                        by,
+                        place,
+                        mentions,
+                    }),
                 }
-                edge.mentions.extend(mentions);
+                last = Some(to);
+            }
+            for edge in &mut graph.citations[first..] {
+                edge.mentions.sort_cold_by(|a, b| {
+                    (&a.locator, a.span.start).cmp(&(&b.locator, b.span.start))
+                });
+                edge.mentions.dedup();
             }
             graph.cross_references.extend(found.cross_references);
             graph.unresolved.extend(found.unresolved);
-        }
-        for ((from, to), mut edge) in edges {
-            edge.mentions
-                .sort_cold_by(|a, b| (&a.locator, a.span.start).cmp(&(&b.locator, b.span.start)));
-            edge.mentions.dedup();
-            graph.citations.push(Citation {
-                from: graph.documents[from].path.clone(),
-                to: graph.documents[to].path.clone(),
-                by: edge.by,
-                place: edge.place,
-                mentions: edge.mentions,
-            });
         }
         graph
             .citations
@@ -442,37 +457,21 @@ impl CitationGraph {
     pub fn to_dot(&self) -> String {
         let mut out = String::from("digraph citations {\n  rankdir=LR;\n  node [shape=box];\n");
         for document in &self.documents {
-            out.push_str(&format!(
-                "  {} [label={}];\n",
-                dot_id(&document.path),
-                dot_id(&document.title)
-            ));
+            dot_line(&mut out, "  ", &[&document.path], &document.title);
         }
         for citation in &self.citations {
-            out.push_str(&format!(
-                "  {} -> {} [label={}];\n",
-                dot_id(&citation.from),
-                dot_id(&citation.to),
-                dot_id(citation.by.name())
-            ));
+            let ends = [&*citation.from, &citation.to];
+            dot_line(&mut out, "  ", &ends, citation.by.name());
         }
-        let mut by_path: BTreeMap<&str, Vec<&CrossReference>> = BTreeMap::new();
-        for reference in &self.cross_references {
-            by_path.entry(&reference.path).or_default().push(reference);
-        }
-        for (cluster, (path, references)) in by_path.into_iter().enumerate() {
-            out.push_str(&format!(
-                "  subgraph {} {{\n    label={};\n",
-                dot_id(&format!("cluster_{cluster}")),
-                dot_id(path)
-            ));
+        let mut references: Vec<&CrossReference> = self.cross_references.iter().collect();
+        references.sort_cold_by(|a, b| a.path.cmp(&b.path));
+        for (cluster, references) in references.chunk_by(|a, b| a.path == b.path).enumerate() {
+            out.push_str(&format!("  subgraph \"cluster_{cluster}\" {{\n    label="));
+            dot_id(&mut out, &references[0].path);
+            out.push_str(";\n");
             for reference in references {
-                out.push_str(&format!(
-                    "    {} -> {} [label={}];\n",
-                    dot_id(&reference.from.locator),
-                    dot_id(&reference.to),
-                    dot_id(&reference.key)
-                ));
+                let ends = [&*reference.from.locator, &reference.to];
+                dot_line(&mut out, "    ", &ends, &reference.key);
             }
             out.push_str("  }\n");
         }
@@ -498,8 +497,20 @@ fn write_place(out: &mut JsonWriter, place: &Place) {
     });
 }
 
-fn dot_id(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 2);
+/// Writes a node, or the edge between two nodes, with its label.
+fn dot_line(out: &mut String, indent: &str, nodes: &[&str], label: &str) {
+    let mut before = indent;
+    for node in nodes {
+        out.push_str(before);
+        dot_id(out, node);
+        before = " -> ";
+    }
+    out.push_str(" [label=");
+    dot_id(out, label);
+    out.push_str("];\n");
+}
+
+fn dot_id(out: &mut String, text: &str) {
     out.push('"');
     for c in text.chars() {
         match c {
@@ -511,23 +522,23 @@ fn dot_id(text: &str) -> String {
         }
     }
     out.push('"');
-    out
 }
 
-fn unique(keys: impl Iterator<Item = Option<String>>) -> HashMap<String, usize> {
-    let mut found: HashMap<String, Option<usize>> = HashMap::new();
+/// The index of each key that one document has.
+fn unique<'k>(keys: impl Iterator<Item = &'k Option<String>>) -> HashMap<String, usize> {
+    let mut found = HashMap::new();
+    let mut shared = Vec::new();
     for (index, key) in keys.enumerate() {
-        if let Some(key) = key {
-            found
-                .entry(key)
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(index));
+        if let Some(key) = key
+            && found.insert(key.clone(), index).is_some()
+        {
+            shared.push(key);
         }
     }
+    for key in shared {
+        found.remove(key);
+    }
     found
-        .into_iter()
-        .filter_map(|(key, index)| index.map(|index| (key, index)))
-        .collect()
 }
 
 fn own_ids(text: &DocumentText) -> (Option<String>, Option<String>) {
@@ -590,6 +601,15 @@ impl Reader<'_> {
         }
     }
 
+    #[inline(never)]
+    fn unresolved(&self, kind: UnresolvedKind, block: usize, span: Range<usize>) -> Unresolved {
+        Unresolved {
+            kind,
+            path: self.path().to_owned(),
+            place: self.place(block, span),
+        }
+    }
+
     fn path(&self) -> &str {
         &self.graph.documents[self.from].path
     }
@@ -631,11 +651,11 @@ impl Reader<'_> {
                         .position(|entry| entry.number == Some(number))
                     {
                         Some(entry) => mentions[entry].push(self.place(index, span.clone())),
-                        None => out.unresolved.push(Unresolved {
-                            kind: UnresolvedKind::Marker,
-                            path: self.path().to_owned(),
-                            place: self.place(index, span.clone()),
-                        }),
+                        None => out.unresolved.push(self.unresolved(
+                            UnresolvedKind::Marker,
+                            index,
+                            span.clone(),
+                        )),
                     }
                 }
             }
@@ -649,24 +669,26 @@ impl Reader<'_> {
                     .collect();
                 match named.as_slice() {
                     [entry] => mentions[*entry].push(self.place(index, cite.span)),
-                    _ => out.unresolved.push(Unresolved {
-                        kind: UnresolvedKind::AuthorYear,
-                        path: self.path().to_owned(),
-                        place: self.place(index, cite.span),
-                    }),
+                    _ => out.unresolved.push(self.unresolved(
+                        UnresolvedKind::AuthorYear,
+                        index,
+                        cite.span,
+                    )),
                 }
             }
         }
         for ((entry, found), mentions) in entries.iter().zip(resolved).zip(mentions) {
-            let place = self.place(entry.block, entry.span.clone());
+            let (block, span) = (entry.block, entry.span.clone());
             match found {
-                Target::Document(to, by) => out.citations.push((to, by, place, mentions)),
+                Target::Document(to, by) => {
+                    let place = self.place(block, span);
+                    out.citations.push((to, by, place, mentions));
+                }
                 Target::Itself => {}
-                Target::Outside => out.unresolved.push(Unresolved {
-                    kind: UnresolvedKind::Entry,
-                    path: self.path().to_owned(),
-                    place,
-                }),
+                Target::Outside => {
+                    let entry = self.unresolved(UnresolvedKind::Entry, block, span);
+                    out.unresolved.push(entry);
+                }
             }
         }
         self.cross_references(&mut out);
@@ -734,17 +756,14 @@ impl Reader<'_> {
 
     fn cross_references(&self, out: &mut Findings) {
         let blocks = &self.text.blocks;
-        let mut headings: HashMap<String, Option<usize>> = HashMap::new();
-        let mut name = |key: String, block: usize| {
-            headings
-                .entry(key)
-                .and_modify(|slot| *slot = slot.filter(|&kept| kept == block))
-                .or_insert(Some(block));
-        };
+        let mut headings: HashMap<String, usize> = HashMap::new();
         for (index, block) in blocks.iter().enumerate() {
             if block.kind == BlockKind::Heading {
                 for key in heading_keys(&block.text) {
-                    name(key, index);
+                    let place = headings.entry(key).or_insert(index);
+                    if *place != index {
+                        *place = NO_BLOCK;
+                    }
                 }
             }
         }
@@ -757,30 +776,27 @@ impl Reader<'_> {
                 }
                 let mut key = entity.key.as_str();
                 let target = loop {
-                    if let Some(found) = headings.get(key) {
-                        break *found;
+                    if let Some(&found) = headings.get(key) {
+                        break found;
                     }
                     match key.strip_suffix(')').and_then(|rest| rest.rfind('(')) {
                         Some(open) => key = key.at(..open),
-                        None => break None,
+                        None => break NO_BLOCK,
                     }
                 };
-                let place = self.place(index, entity.span.clone());
-                match target {
-                    Some(heading) if heading != index => {
-                        out.cross_references.push(CrossReference {
-                            path: self.path().to_owned(),
-                            key: key.to_owned(),
-                            from: place,
-                            to: address(self.path(), blocks[heading].locator.as_str()),
-                        })
-                    }
-                    Some(_) => {}
-                    None => out.unresolved.push(Unresolved {
-                        kind: UnresolvedKind::CrossReference,
+                match blocks.get(target) {
+                    Some(_) if target == index => {}
+                    Some(heading) => out.cross_references.push(CrossReference {
                         path: self.path().to_owned(),
-                        place,
+                        key: key.to_owned(),
+                        from: self.place(index, entity.span),
+                        to: address(self.path(), heading.locator.as_str()),
                     }),
+                    None => out.unresolved.push(self.unresolved(
+                        UnresolvedKind::CrossReference,
+                        index,
+                        entity.span,
+                    )),
                 }
             }
         }
