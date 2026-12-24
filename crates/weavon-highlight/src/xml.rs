@@ -452,6 +452,7 @@ impl<'a> Parser<'a> {
             el.attrs.push((key, value));
         }
         let mut text = String::new();
+        let mut items = HashSet::new();
         loop {
             count(1);
             if self.eat("</") {
@@ -472,8 +473,28 @@ impl<'a> Parser<'a> {
             } else if self.eat("<?") {
                 self.until("?>")?;
             } else if self.starts("<") {
-                flush_text(&mut el, &mut text);
+                // A keyword list is a set, so its element keeps one of the items
+                // that have the same source.
+                let is_list = el.name == "list";
+                if is_list
+                    && let Some(item) = self.next_two_tags()
+                    && items.contains(item)
+                {
+                    self.pos += item.len();
+                    continue;
+                }
+                let start = self.pos;
                 let child = self.element(depth + 1)?;
+                // The limit to items without child elements prevents that nested
+                // lists read the same source again at each level.
+                if is_list && child.child_elements().next().is_none() {
+                    let item = self.src.get(start..self.pos).unwrap_or_default();
+                    count(item.len());
+                    if !items.insert(item) {
+                        continue;
+                    }
+                }
+                flush_text(&mut el, &mut text);
                 el.children.push(Node::Element(child));
             } else if self.peek().is_none() {
                 return Err(self.end_element_error(&el.name));
@@ -486,6 +507,16 @@ impl<'a> Parser<'a> {
                 self.expand(raw, &mut text, 0, false)?;
             }
         }
+    }
+
+    /// The source up to the end of the second tag. This is the complete source of
+    /// an element that has only plain text.
+    fn next_two_tags(&self) -> Option<&'a str> {
+        let rest = self.rest();
+        let close = 1 + rest.get(1..)?.find('<')?;
+        let end = close + 1 + rest.get(close..)?.find('>')?;
+        count(end);
+        rest.get(..end)
     }
 
     /// The namespace of `prefix` (`None` for the default namespace) in the
@@ -646,6 +677,10 @@ fn push_text(out: &mut String, s: &str, attribute: bool) {
 
 fn flush_text(el: &mut Element, text: &mut String) {
     if !text.is_empty() {
+        if el.children.capacity() == 0 {
+            // The first `push` would reserve space for four nodes.
+            el.children = Vec::with_capacity(1);
+        }
         el.children.push(Node::Text(std::mem::take(text)));
     }
 }
@@ -931,7 +966,7 @@ mod tests {
 
     #[test]
     fn repeated_constructs_take_linear_work() {
-        let constructs: [fn(usize) -> String; 6] = [
+        let constructs: [fn(usize) -> String; 10] = [
             |n| {
                 let attrs: Vec<String> = (0..n).map(|i| format!("k{i}='v'")).collect();
                 format!("<a {}/>", attrs.join(" "))
@@ -941,6 +976,16 @@ mod tests {
             |n| format!("<a>{}</a>", "&amp;x".repeat(n)),
             |n| format!("<!DOCTYPE a [<!ENTITY e 'xy'>]><a>{}</a>", "&e;".repeat(n)),
             |n| format!("<a>{}", "<!-- ".repeat(n)),
+            |n| format!("<list>{}</list>", "<item/> ".repeat(n)),
+            |n| format!("<list>{}</list>", "<item>a</item>".repeat(n)),
+            |n| {
+                let items: String = (0..n).map(|i| format!("<item>{i:05}</item>")).collect();
+                format!("<list>{items}</list>")
+            },
+            |n| {
+                let (open, close) = ("<list>".repeat(200), "</list>".repeat(200));
+                format!("{open}<item>{}</item>{close}", "a".repeat(n))
+            },
         ];
         for (index, make) in constructs.into_iter().enumerate() {
             let small = make(12_500);
