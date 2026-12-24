@@ -83,9 +83,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     /// An environment. For a list, a table and an environment that Pandoc
     /// does not know, a parse error inside does not stop the document, as
-    /// in Pandoc. The reader reads the environment again with the next rule
-    /// of a chain (a table or a list as an unknown environment, then the source
-    /// text as raw TeX, which only `raw_tex` keeps).
+    /// in Pandoc. The reader then uses the next rule of a chain. Without
+    /// `raw_tex`, that rule reads a table, or a list in the compat mode, as an
+    /// unknown environment. The last rule reads the source text as raw TeX,
+    /// which only `raw_tex` keeps.
     pub(super) fn environment(
         &mut self,
         name: &str,
@@ -488,11 +489,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// A list. In Pandoc, a description item without a term, content before the
     /// first item of `description`, or an option of `description` makes a `Div`
     /// with the class of the environment, without the terms. In a list, Pandoc
-    /// has no `Div` with items, so this rule fails there. The native mode keeps
-    /// the terms and the content. It makes a `Div` only when no item has a term,
-    /// and content before the first item of `description` goes to `before`,
-    /// except raw TeX such as `\tightlist`, which only sets the layout. A list
-    /// without items is a list only when nothing stands before its end. For
+    /// has no `Div` with items, so this rule fails there. In the native
+    /// mode, a `description` with items is a `Div` only when no item has a term.
+    /// For a definition list, `before` gets the content before the first item. A
+    /// list without items is a list only when nothing stands before its end. For
     /// `itemize` and `description`, not even a space can stand there.
     /// `enumerate` permits its option, spaces and a counter command of an `enum`
     /// counter.
@@ -640,7 +640,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             "itemize" => Block::BulletList(items),
             "enumerate" => Block::ordered_list(attributes, items),
             _ => {
-                lead.retain(|block| !matches!(block, Block::RawBlock(..)));
+                lead.retain(
+                    |block| !matches!(block, Block::RawBlock(raw) if raw.1.trim() == "\\tightlist"),
+                );
                 before.append(&mut lead);
                 Block::DefinitionList(
                     terms
