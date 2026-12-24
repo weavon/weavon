@@ -321,7 +321,7 @@ pub fn render_overlay_svg(
     let drawing = Drawing {
         page,
         points_per_pixel: 1.0 / scale,
-        id: page.number.get(),
+        id: page.number.get().into(),
     };
     let arrows = options.show_reading_order
         && boxes
@@ -330,307 +330,225 @@ pub fn render_overlay_svg(
             .take(2)
             .count()
             == 2;
-    drawing.open(&mut svg, scale, arrows)?;
+    drawing.open(&mut svg, scale, arrows);
     if options.show_page_items {
-        drawing.items(&mut svg)?;
+        drawing.items(&mut svg);
     }
-    drawing.boxes(&mut svg, boxes)?;
+    drawing.boxes(&mut svg, boxes);
     if options.show_reading_order {
         let mut ordered: Vec<(u32, &OverlayBox)> = boxes
             .iter()
             .filter_map(|overlay| Some((overlay.reading_order?, overlay)))
             .collect();
         sort_by_keys(&mut ordered, &[&|&(order, _)| order]);
-        drawing.reading_order(&mut svg, &ordered)?;
+        drawing.reading_order(&mut svg, &ordered);
     }
     if options.show_labels {
-        drawing.labels(&mut svg, boxes, options.show_reading_order)?;
+        drawing.labels(&mut svg, boxes, options.show_reading_order);
     }
-    svg.raw("</svg>\n")?;
-    Ok(svg.finish())
+    svg.raw("</svg>\n");
+    svg.finish()
 }
 
 struct Drawing<'a> {
     page: &'a Page,
     points_per_pixel: f64,
-    id: u32,
+    id: f64,
 }
 
-type Drawn = Result<(), RenderError>;
-
 impl Drawing<'_> {
-    fn open(&self, svg: &mut Svg, scale: f64, arrows: bool) -> Drawn {
+    fn open(&self, svg: &mut Svg, scale: f64, arrows: bool) {
         let (width, height) = self.page.boxes.display_size();
         let (width, height) = (f64::from(width), f64::from(height));
-        svg.raw("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ")?;
-        svg.num(width)?;
-        svg.raw(" ")?;
-        svg.num(height)?;
-        svg.raw("\"")?;
-        svg.attr_num("width", width * scale)?;
-        svg.attr_num("height", height * scale)?;
-        svg.attr_int("data-page", self.id)?;
-        svg.raw(">\n<defs><clipPath")?;
-        self.id_attr(svg, "clip")?;
-        svg.raw("><rect")?;
-        svg.attr_num("width", width)?;
-        svg.attr_num("height", height)?;
-        svg.raw("/></clipPath>")?;
+        svg.fill(
+            concat!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ~ ~\"",
+                " width=\"~\" height=\"~\" data-page=\"~\">\n",
+                "<defs><clipPath id=\"weavon-page-~-clip\">",
+                "<rect width=\"~\" height=\"~\"/></clipPath>",
+            ),
+            &[
+                width,
+                height,
+                width * scale,
+                height * scale,
+                self.id,
+                self.id,
+                width,
+                height,
+            ],
+        );
         if arrows {
-            svg.raw("<marker")?;
-            self.id_attr(svg, "arrow")?;
-            svg.raw(concat!(
-                " viewBox=\"0 0 10 10\" refX=\"10\" refY=\"5\" markerWidth=\"6\"",
-                " markerHeight=\"6\" orient=\"auto\"><path d=\"M0 0L10 5L0 10z\"",
-                " fill=\"#444444\"/></marker>",
-            ))?;
+            svg.fill(
+                concat!(
+                    "<marker id=\"weavon-page-~-arrow\"",
+                    " viewBox=\"0 0 10 10\" refX=\"10\" refY=\"5\" markerWidth=\"6\"",
+                    " markerHeight=\"6\" orient=\"auto\"><path d=\"M0 0L10 5L0 10z\"",
+                    " fill=\"#444444\"/></marker>",
+                ),
+                &[self.id],
+            );
         }
-        svg.raw("</defs>\n<rect")?;
-        svg.attr_num("width", width)?;
-        svg.attr_num("height", height)?;
-        svg.raw(" fill=\"#ffffff\"/>\n")
+        svg.fill(
+            "</defs>\n<rect width=\"~\" height=\"~\" fill=\"#ffffff\"/>\n",
+            &[width, height],
+        );
     }
 
-    fn id_attr(&self, svg: &mut Svg, name: &str) -> Drawn {
-        svg.raw(" id=\"weavon-page-")?;
-        svg.int(self.id)?;
-        svg.raw("-")?;
-        svg.raw(name)?;
-        svg.raw("\"")
-    }
-
-    fn url(&self, svg: &mut Svg, attr: &str, name: &str) -> Drawn {
-        svg.raw(" ")?;
-        svg.raw(attr)?;
-        svg.raw("=\"url(#weavon-page-")?;
-        svg.int(self.id)?;
-        svg.raw("-")?;
-        svg.raw(name)?;
-        svg.raw(")\"")
-    }
-
-    fn items(&self, svg: &mut Svg) -> Drawn {
-        svg.raw("<g")?;
-        self.url(svg, "clip-path", "clip")?;
-        svg.raw(">\n")?;
+    fn items(&self, svg: &mut Svg) {
+        svg.fill("<g clip-path=\"url(#weavon-page-~-clip)\">\n", &[self.id]);
         for item in &self.page.items {
             match item {
-                PageItem::Path(path) => self.path(svg, path)?,
-                PageItem::GlyphRun(run) => self.glyph_run(svg, run)?,
-                PageItem::Image(image) => self.image(svg, image)?,
+                PageItem::Path(path) => self.path(svg, path),
+                PageItem::GlyphRun(run) => glyph_run(svg, run),
+                PageItem::Image(image) => self.image(svg, image),
             }
-            svg.raw("\n")?;
+            svg.raw("\n");
         }
-        svg.raw("</g>\n")
+        svg.raw("</g>\n");
     }
 
-    fn path(&self, svg: &mut Svg, path: &VectorPath) -> Drawn {
-        svg.raw("<path d=\"")?;
+    fn path(&self, svg: &mut Svg, path: &VectorPath) {
+        svg.raw("<path d=\"");
         for op in &path.ops {
             match *op {
-                PathOp::MoveTo { to } => point(svg, "M", to)?,
-                PathOp::LineTo { to } => point(svg, "L", to)?,
-                PathOp::CubicTo { c1, c2, to } => {
-                    point(svg, "C", c1)?;
-                    point(svg, " ", c2)?;
-                    point(svg, " ", to)?;
-                }
-                PathOp::Close => svg.raw("Z")?,
+                PathOp::MoveTo { to } => points(svg, "M~ ~", &[to]),
+                PathOp::LineTo { to } => points(svg, "L~ ~", &[to]),
+                PathOp::CubicTo { c1, c2, to } => points(svg, "C~ ~ ~ ~ ~ ~", &[c1, c2, to]),
+                PathOp::Close => svg.raw("Z"),
             }
         }
-        svg.raw("\"")?;
+        svg.raw("\"");
         match path.fill {
             Some(fill) => {
-                svg.paint("fill", fill.color, fill.opacity)?;
+                svg.paint("fill", fill.color, fill.opacity);
                 if fill.rule == FillRule::EvenOdd {
-                    svg.attr("fill-rule", "evenodd")?;
+                    svg.raw(" fill-rule=\"evenodd\"");
                 }
             }
-            None => svg.attr("fill", "none")?,
+            None => svg.raw(" fill=\"none\""),
         }
         if let Some(stroke) = &path.stroke {
-            svg.paint("stroke", stroke.color, stroke.opacity)?;
-            let width = f64::from(stroke.width);
-            svg.attr_num(
-                "stroke-width",
-                if width > 0.0 {
-                    width
-                } else {
-                    self.points_per_pixel
-                },
-            )?;
+            svg.paint("stroke", stroke.color, stroke.opacity);
+            let width = if stroke.width > 0.0 {
+                stroke.width.into()
+            } else {
+                self.points_per_pixel
+            };
+            svg.fill(" stroke-width=\"~\"", &[width]);
             if !stroke.dash.is_empty() && stroke.dash.iter().all(|&length| length >= 0.0) {
-                svg.raw(" stroke-dasharray=\"")?;
-                for (index, length) in stroke.dash.iter().enumerate() {
-                    if index > 0 {
-                        svg.raw(" ")?;
-                    }
-                    svg.num(f64::from(*length))?;
+                let mut before = " stroke-dasharray=\"";
+                for &length in &stroke.dash {
+                    svg.raw(before);
+                    svg.num(length.into());
+                    before = " ";
                 }
-                svg.raw("\"")?;
-                svg.attr_num("stroke-dashoffset", f64::from(stroke.dash_phase))?;
+                svg.fill("\" stroke-dashoffset=\"~\"", &[stroke.dash_phase.into()]);
             }
         }
-        svg.raw("/>")
+        svg.raw("/>");
     }
 
-    fn glyph_run(&self, svg: &mut Svg, run: &GlyphRun) -> Drawn {
-        let origin = run.glyphs.first().map_or_else(
-            || (f64::from(run.bbox.x0()), f64::from(run.bbox.y1())),
-            |glyph| (f64::from(glyph.origin.x()), f64::from(glyph.origin.y())),
+    fn image(&self, svg: &mut Svg, image: &PageImage) {
+        svg.raw("<rect");
+        rect_attrs(svg, image.bbox);
+        svg.fill(
+            " fill=\"#000000\" fill-opacity=\"0.06\" stroke=\"#7f7f7f\" stroke-width=\"~\"",
+            &[self.points_per_pixel],
         );
-        svg.raw("<text")?;
-        svg.attr_num("x", origin.0)?;
-        svg.attr_num("y", origin.1)?;
-        svg.attr_num("font-size", f64::from(run.font_size.abs()))?;
-        svg.attr_text("font-family", &run.font)?;
-        if run.is_invisible() {
-            svg.attr("fill", "none")?;
-        } else {
-            svg.paint("fill", run.color, run.opacity)?;
-        }
-        let length: f64 = run
-            .glyphs
-            .iter()
-            .map(|glyph| f64::from(glyph.advance))
-            .sum();
-        if length > 0.0 {
-            svg.attr_num("textLength", length)?;
-            svg.attr("lengthAdjust", "spacingAndGlyphs")?;
-        }
-        match run.direction {
-            WritingDirection::VerticalRl => svg.attr("writing-mode", "vertical-rl")?,
-            WritingDirection::VerticalLr => svg.attr("writing-mode", "vertical-lr")?,
-            WritingDirection::HorizontalLtr | WritingDirection::HorizontalRtl => {}
-        }
-        let [a, b, ..] = run.transform.coefficients().map(f64::from);
-        let length = (a * a + b * b).sqrt();
-        if length > 0.0 && (b != 0.0 || a < 0.0) {
-            let (cos, sin) = (a / length, b / length);
-            let (x, y) = origin;
-            svg.raw(" transform=\"matrix(")?;
-            for (index, value) in [
-                cos,
-                sin,
-                -sin,
-                cos,
-                x - cos * x + sin * y,
-                y - sin * x - cos * y,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                if index > 0 {
-                    svg.raw(" ")?;
-                }
-                svg.num(value)?;
-            }
-            svg.raw(")\"")?;
-        }
-        svg.raw(">")?;
-        svg.text(&run.text)?;
-        svg.raw("</text>")
+        svg.attr("data-image", &image.key);
+        svg.fill(
+            " data-width=\"~\" data-height=\"~\"/>",
+            &[image.width.into(), image.height.into()],
+        );
     }
 
-    fn image(&self, svg: &mut Svg, image: &PageImage) -> Drawn {
-        svg.raw("<rect")?;
-        rect_attrs(svg, image.bbox)?;
-        svg.raw(" fill=\"#000000\" fill-opacity=\"0.06\" stroke=\"#7f7f7f\"")?;
-        svg.attr_num("stroke-width", self.points_per_pixel)?;
-        svg.attr_text("data-image", &image.key)?;
-        svg.attr_int("data-width", image.width)?;
-        svg.attr_int("data-height", image.height)?;
-        svg.raw("/>")
-    }
-
-    fn boxes(&self, svg: &mut Svg, boxes: &[OverlayBox]) -> Drawn {
+    fn boxes(&self, svg: &mut Svg, boxes: &[OverlayBox]) {
         if boxes.is_empty() {
-            return Ok(());
+            return;
         }
-        svg.raw("<g fill-opacity=\"0.08\"")?;
-        svg.attr_num("stroke-width", 1.5 * self.points_per_pixel)?;
-        svg.raw(">\n")?;
+        svg.fill(
+            "<g fill-opacity=\"0.08\" stroke-width=\"~\">\n",
+            &[1.5 * self.points_per_pixel],
+        );
         for overlay in boxes {
             let (name, color, dash) = overlay.kind.style();
-            svg.raw("<rect")?;
-            svg.attr_text("data-locator", &overlay.locator)?;
-            svg.attr("data-kind", name)?;
+            svg.raw("<rect");
+            svg.attr("data-locator", &overlay.locator);
+            svg.attr("data-kind", name);
             if let Some(order) = overlay.reading_order {
-                svg.attr_int("data-order", order)?;
+                svg.fill(" data-order=\"~\"", &[order.into()]);
             }
-            rect_attrs(svg, overlay.bbox)?;
-            svg.attr("fill", color)?;
-            svg.attr("stroke", color)?;
+            rect_attrs(svg, overlay.bbox);
+            svg.attr("fill", color);
+            svg.attr("stroke", color);
             let pattern = match dash {
                 Dash::Solid => None,
                 Dash::Dashed => Some((6.0, 3.0)),
                 Dash::Dotted => Some((1.5, 2.5)),
             };
             if let Some((on, off)) = pattern {
-                svg.raw(" stroke-dasharray=\"")?;
-                svg.num(on * self.points_per_pixel)?;
-                svg.raw(" ")?;
-                svg.num(off * self.points_per_pixel)?;
-                svg.raw("\"")?;
+                let pixel = self.points_per_pixel;
+                svg.fill(" stroke-dasharray=\"~ ~\"", &[on * pixel, off * pixel]);
             }
-            svg.raw("/>\n")?;
+            svg.raw("/>\n");
         }
-        svg.raw("</g>\n")
+        svg.raw("</g>\n");
     }
 
-    fn reading_order(&self, svg: &mut Svg, ordered: &[(u32, &OverlayBox)]) -> Drawn {
+    fn reading_order(&self, svg: &mut Svg, ordered: &[(u32, &OverlayBox)]) {
         if ordered.is_empty() {
-            return Ok(());
+            return;
         }
         if ordered.len() > 1 {
-            svg.raw("<g fill=\"none\" stroke=\"#444444\" stroke-opacity=\"0.6\"")?;
-            svg.attr_num("stroke-width", self.points_per_pixel)?;
-            svg.raw(">\n")?;
+            svg.fill(
+                "<g fill=\"none\" stroke=\"#444444\" stroke-opacity=\"0.6\" stroke-width=\"~\">\n",
+                &[self.points_per_pixel],
+            );
             for pair in ordered.windows(2) {
                 let (from, to) = (pair[0].1.bbox.center(), pair[1].1.bbox.center());
-                svg.raw("<line")?;
-                svg.attr_num("x1", f64::from(from.x()))?;
-                svg.attr_num("y1", f64::from(from.y()))?;
-                svg.attr_num("x2", f64::from(to.x()))?;
-                svg.attr_num("y2", f64::from(to.y()))?;
-                self.url(svg, "marker-end", "arrow")?;
-                svg.raw("/>\n")?;
+                points(
+                    svg,
+                    "<line x1=\"~\" y1=\"~\" x2=\"~\" y2=\"~\"",
+                    &[from, to],
+                );
+                svg.fill(" marker-end=\"url(#weavon-page-~-arrow)\"/>\n", &[self.id]);
             }
-            svg.raw("</g>\n")?;
+            svg.raw("</g>\n");
         }
         let size = 9.0 * self.points_per_pixel;
-        svg.raw("<g text-anchor=\"middle\" font-family=\"sans-serif\"")?;
-        svg.attr_num("font-size", size)?;
-        svg.raw(">\n")?;
+        svg.fill(
+            "<g text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"~\">\n",
+            &[size],
+        );
         for &(order, overlay) in ordered {
             let (x, y) = (f64::from(overlay.bbox.x0()), f64::from(overlay.bbox.y0()));
-            svg.raw("<circle")?;
-            svg.attr_num("cx", x)?;
-            svg.attr_num("cy", y)?;
-            svg.attr_num("r", 7.0 * self.points_per_pixel)?;
-            svg.attr("fill", overlay.kind.style().1)?;
-            svg.raw("/><text")?;
-            svg.attr_num("x", x)?;
-            svg.attr_num("y", y + 0.35 * size)?;
-            svg.raw(" fill=\"#ffffff\">")?;
-            svg.int(order)?;
-            svg.raw("</text>\n")?;
+            svg.fill(
+                "<circle cx=\"~\" cy=\"~\" r=\"~\"",
+                &[x, y, 7.0 * self.points_per_pixel],
+            );
+            svg.attr("fill", overlay.kind.style().1);
+            svg.fill(
+                "/><text x=\"~\" y=\"~\" fill=\"#ffffff\">~</text>\n",
+                &[x, y + 0.35 * size, order.into()],
+            );
         }
-        svg.raw("</g>\n")
+        svg.raw("</g>\n");
     }
 
-    fn labels(&self, svg: &mut Svg, boxes: &[OverlayBox], badges: bool) -> Drawn {
+    fn labels(&self, svg: &mut Svg, boxes: &[OverlayBox], badges: bool) {
         if boxes.is_empty() {
-            return Ok(());
+            return;
         }
         let size = 11.0 * self.points_per_pixel;
-        svg.raw(concat!(
-            "<g font-family=\"sans-serif\" stroke=\"#ffffff\"",
-            " stroke-linejoin=\"round\" paint-order=\"stroke\""
-        ))?;
-        svg.attr_num("font-size", size)?;
-        svg.attr_num("stroke-width", 3.0 * self.points_per_pixel)?;
-        svg.raw(">\n")?;
+        svg.fill(
+            concat!(
+                "<g font-family=\"sans-serif\" stroke=\"#ffffff\"",
+                " stroke-linejoin=\"round\" paint-order=\"stroke\"",
+                " font-size=\"~\" stroke-width=\"~\">\n",
+            ),
+            &[size, 3.0 * self.points_per_pixel],
+        );
         for overlay in boxes {
             let (name, color, _) = overlay.kind.style();
             let indent = if badges && overlay.reading_order.is_some() {
@@ -644,32 +562,82 @@ impl Drawing<'_> {
             } else {
                 above + size + 4.0 * self.points_per_pixel
             };
-            svg.raw("<text")?;
-            svg.attr_num(
-                "x",
-                f64::from(overlay.bbox.x0()) + indent * self.points_per_pixel,
-            )?;
-            svg.attr_num("y", y)?;
-            svg.attr("fill", color)?;
-            svg.raw(">")?;
-            svg.text(overlay.label.as_deref().unwrap_or(name))?;
-            svg.raw("</text>\n")?;
+            let x = f64::from(overlay.bbox.x0()) + indent * self.points_per_pixel;
+            svg.fill("<text x=\"~\" y=\"~\"", &[x, y]);
+            svg.attr("fill", color);
+            svg.raw(">");
+            svg.text(overlay.label.as_deref().unwrap_or(name));
+            svg.raw("</text>\n");
         }
-        svg.raw("</g>\n")
+        svg.raw("</g>\n");
     }
 }
 
-fn point(svg: &mut Svg, command: &str, point: Point) -> Drawn {
-    svg.raw(command)?;
-    svg.num(f64::from(point.x()))?;
-    svg.raw(" ")?;
-    svg.num(f64::from(point.y()))
+fn glyph_run(svg: &mut Svg, run: &GlyphRun) {
+    let (x, y) = run.glyphs.first().map_or_else(
+        || (run.bbox.x0(), run.bbox.y1()),
+        |glyph| (glyph.origin.x(), glyph.origin.y()),
+    );
+    let (x, y) = (f64::from(x), f64::from(y));
+    svg.fill(
+        "<text x=\"~\" y=\"~\" font-size=\"~\"",
+        &[x, y, run.font_size.abs().into()],
+    );
+    svg.attr("font-family", &run.font);
+    if run.is_invisible() {
+        svg.raw(" fill=\"none\"");
+    } else {
+        svg.paint("fill", run.color, run.opacity);
+    }
+    let length: f64 = run
+        .glyphs
+        .iter()
+        .map(|glyph| f64::from(glyph.advance))
+        .sum();
+    if length > 0.0 {
+        svg.fill(
+            " textLength=\"~\" lengthAdjust=\"spacingAndGlyphs\"",
+            &[length],
+        );
+    }
+    svg.raw(match run.direction {
+        WritingDirection::VerticalRl => " writing-mode=\"vertical-rl\"",
+        WritingDirection::VerticalLr => " writing-mode=\"vertical-lr\"",
+        WritingDirection::HorizontalLtr | WritingDirection::HorizontalRtl => "",
+    });
+    let [a, b, ..] = run.transform.coefficients().map(f64::from);
+    let length = (a * a + b * b).sqrt();
+    if length > 0.0 && (b != 0.0 || a < 0.0) {
+        let (cos, sin) = (a / length, b / length);
+        svg.fill(
+            " transform=\"matrix(~ ~ ~ ~ ~ ~)\"",
+            &[
+                cos,
+                sin,
+                -sin,
+                cos,
+                x - cos * x + sin * y,
+                y - sin * x - cos * y,
+            ],
+        );
+    }
+    svg.raw(">");
+    svg.text(&run.text);
+    svg.raw("</text>");
 }
 
-fn rect_attrs(svg: &mut Svg, rect: Rect) -> Drawn {
+fn points(svg: &mut Svg, template: &str, points: &[Point]) {
+    let mut values = [0.0; 6];
+    for (pair, point) in values.chunks_mut(2).zip(points) {
+        pair.copy_from_slice(&[point.x().into(), point.y().into()]);
+    }
+    svg.fill(template, &values);
+}
+
+fn rect_attrs(svg: &mut Svg, rect: Rect) {
     let [x0, y0, x1, y1] = rect.edges().map(f64::from);
-    svg.attr_num("x", x0)?;
-    svg.attr_num("y", y0)?;
-    svg.attr_num("width", x1 - x0)?;
-    svg.attr_num("height", y1 - y0)
+    svg.fill(
+        " x=\"~\" y=\"~\" width=\"~\" height=\"~\"",
+        &[x0, y0, x1 - x0, y1 - y0],
+    );
 }

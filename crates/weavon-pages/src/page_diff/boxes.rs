@@ -1,8 +1,10 @@
 //! The boxes of a page: lines of text, paths, images and annotations.
 
+use std::slice;
+
 use super::fingerprint::Hash;
 use super::{BoxKind, BoxSide};
-use crate::geometry::Rect;
+use crate::geometry::{Point, Rect};
 use crate::page::{
     Annotation, AnnotationKind, Color, GlyphRun, Page, PageImage, PageItem, PathOp, VectorPath,
     WritingDirection,
@@ -194,14 +196,18 @@ fn path_box(index: u32, path: &VectorPath) -> PageBox {
     };
     let mut content = Hash::new().number(2);
     for op in &path.ops {
-        let points = match *op {
-            PathOp::MoveTo { to } => (1, vec![to]),
-            PathOp::LineTo { to } => (2, vec![to]),
-            PathOp::CubicTo { c1, c2, to } => (3, vec![c1, c2, to]),
-            PathOp::Close => (4, Vec::new()),
+        let cubic;
+        let (kind, points): (u64, &[Point]) = match op {
+            PathOp::MoveTo { to } => (1, slice::from_ref(to)),
+            PathOp::LineTo { to } => (2, slice::from_ref(to)),
+            &PathOp::CubicTo { c1, c2, to } => {
+                cubic = [c1, c2, to];
+                (3, &cubic)
+            }
+            PathOp::Close => (4, &[]),
         };
-        content = content.number(points.0);
-        for point in points.1 {
+        content = content.number(kind);
+        for point in points {
             content = content.number(part(point.x(), x, width));
             content = content.number(part(point.y(), y, height));
         }

@@ -3,10 +3,13 @@ use std::fmt::Write as _;
 use crate::overlay::RenderError;
 use crate::page::Color;
 
+/// An SVG text of at most `limit` bytes. After the first part that does not
+/// fit, it takes no more text, and [`Svg::finish`] gives the error.
 pub(crate) struct Svg {
     out: String,
     limit: usize,
-    scratch: String,
+    is_full: bool,
+    number: String,
 }
 
 impl Svg {
@@ -14,58 +17,67 @@ impl Svg {
         Self {
             out: String::new(),
             limit,
-            scratch: String::new(),
+            is_full: false,
+            number: String::new(),
         }
     }
 
-    pub(crate) fn finish(self) -> String {
-        self.out
+    pub(crate) fn finish(self) -> Result<String, RenderError> {
+        if self.is_full {
+            return Err(RenderError::OutputLimit { limit: self.limit });
+        }
+        Ok(self.out)
     }
 
-    pub(crate) fn raw(&mut self, text: &str) -> Result<(), RenderError> {
-        let limit = self.limit;
-        let needed = self
-            .out
-            .len()
-            .checked_add(text.len())
-            .filter(|&needed| needed <= limit)
-            .ok_or(RenderError::OutputLimit { limit })?;
+    pub(crate) fn raw(&mut self, text: &str) {
+        let needed = self.out.len().saturating_add(text.len());
+        self.is_full |= needed > self.limit;
+        if self.is_full {
+            return;
+        }
         if needed > self.out.capacity() {
-            let target = needed.max(self.out.capacity().saturating_mul(2)).min(limit);
+            let double = self.out.capacity().saturating_mul(2);
+            let target = needed.max(double).min(self.limit);
             self.out.reserve_exact(target - self.out.len());
         }
         self.out.push_str(text);
-        Ok(())
     }
 
-    fn scratch(&mut self, fill: impl FnOnce(&mut String)) -> Result<(), RenderError> {
-        let mut scratch = std::mem::take(&mut self.scratch);
-        scratch.clear();
-        fill(&mut scratch);
-        let written = self.raw(&scratch);
-        self.scratch = scratch;
-        written
+    pub(crate) fn num(&mut self, value: f64) {
+        if self.is_full {
+            return;
+        }
+        let mut number = std::mem::take(&mut self.number);
+        number.clear();
+        let whole = value as i32;
+        let _infallible = if f64::from(whole) == value {
+            write!(number, "{whole}")
+        } else {
+            write!(number, "{value:.3}")
+        };
+        let kept = if number.contains('.') {
+            number.trim_end_matches('0').trim_end_matches('.')
+        } else {
+            &number
+        };
+        self.raw(if kept == "-0" { "0" } else { kept });
+        self.number = number;
     }
 
-    pub(crate) fn num(&mut self, value: f64) -> Result<(), RenderError> {
-        self.scratch(|text| {
-            let _infallible = write!(text, "{value:.3}");
-            let kept = text.trim_end_matches('0').trim_end_matches('.').len();
-            text.truncate(kept);
-            if text == "-0" {
-                text.remove(0);
+    /// Writes the template with one of the values in place of each `~`.
+    pub(crate) fn fill(&mut self, template: &str, values: &[f64]) {
+        let mut values = values.iter();
+        for (index, part) in template.split('~').enumerate() {
+            if index > 0
+                && let Some(&value) = values.next()
+            {
+                self.num(value);
             }
-        })
+            self.raw(part);
+        }
     }
 
-    pub(crate) fn int(&mut self, value: impl Into<u64>) -> Result<(), RenderError> {
-        let value = value.into();
-        self.scratch(|text| {
-            let _infallible = write!(text, "{value}");
-        })
-    }
-
-    pub(crate) fn text(&mut self, text: &str) -> Result<(), RenderError> {
+    pub(crate) fn text(&mut self, text: &str) {
         let mut start = 0;
         for (index, character) in text.char_indices() {
             let escaped = match character {
@@ -80,70 +92,32 @@ impl Svg {
                 other if xml_forbids(other) => "\u{FFFD}",
                 _ => continue,
             };
-            self.raw(&text[start..index])?;
-            self.raw(escaped)?;
+            self.raw(&text[start..index]);
+            self.raw(escaped);
             start = index + character.len_utf8();
         }
-        self.raw(&text[start..])
+        self.raw(&text[start..]);
     }
 
-    fn name(&mut self, name: &str) -> Result<(), RenderError> {
-        self.raw(" ")?;
-        self.raw(name)?;
-        self.raw("=\"")
+    pub(crate) fn attr(&mut self, name: &str, value: &str) {
+        self.raw(" ");
+        self.raw(name);
+        self.raw("=\"");
+        self.text(value);
+        self.raw("\"");
     }
 
-    pub(crate) fn attr(&mut self, name: &str, value: &str) -> Result<(), RenderError> {
-        self.name(name)?;
-        self.raw(value)?;
-        self.raw("\"")
-    }
-
-    pub(crate) fn attr_num(&mut self, name: &str, value: f64) -> Result<(), RenderError> {
-        self.name(name)?;
-        self.num(value)?;
-        self.raw("\"")
-    }
-
-    pub(crate) fn attr_int(
-        &mut self,
-        name: &str,
-        value: impl Into<u64>,
-    ) -> Result<(), RenderError> {
-        self.name(name)?;
-        self.int(value)?;
-        self.raw("\"")
-    }
-
-    pub(crate) fn attr_text(&mut self, name: &str, value: &str) -> Result<(), RenderError> {
-        self.name(name)?;
-        self.text(value)?;
-        self.raw("\"")
-    }
-
-    pub(crate) fn paint(
-        &mut self,
-        name: &str,
-        color: Color,
-        opacity: f32,
-    ) -> Result<(), RenderError> {
+    pub(crate) fn paint(&mut self, name: &str, color: Color, opacity: f32) {
         let Some(([r, g, b], alpha)) = srgb(color) else {
             return self.attr(name, "none");
         };
-        self.name(name)?;
-        self.scratch(|text| {
-            let _infallible = write!(text, "#{r:02x}{g:02x}{b:02x}");
-        })?;
-        self.raw("\"")?;
+        self.attr(name, &format!("#{r:02x}{g:02x}{b:02x}"));
         let opacity = f64::from(opacity.clamp(0.0, 1.0)) * alpha;
         if opacity < 1.0 {
-            self.raw(" ")?;
-            self.raw(name)?;
-            self.raw("-opacity=\"")?;
-            self.num(opacity)?;
-            self.raw("\"")?;
+            self.raw(" ");
+            self.raw(name);
+            self.fill("-opacity=\"~\"", &[opacity]);
         }
-        Ok(())
     }
 }
 
