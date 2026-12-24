@@ -187,9 +187,9 @@ An input that passes a cap ends with the failure `Limit`.
 
 ## Fuel
 
-The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. The fuel sets the largest file before the other caps.
+The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. The fuel sets the largest file before the other caps.
 
-| Content | Fuel | Restricted limit, 25 million | Default limit, 50 million |
+| Content | Fuel | Restricted limit, 25 million | Library default, 50 million |
 | --- | --- | --- | --- |
 | Concordance document with 8 fields | approximately 42,000 | 550 | 1,100 |
 | Concordance document with 20 fields | approximately 140,000 | 170 | 340 |
@@ -208,7 +208,7 @@ The host stops a plugin that uses more fuel than its limit, and the result is `P
 
 The plugin cannot read the fuel limit of the host. So one run has a fixed budget (`Budget::plugin` in `src/digest.rs`), which fits the restricted limit. A digest that does not fit gets the result `not checked`.
 
-The steps of a bag that give no output also use the budget, and the run ends with `Limit` when a step does not fit. Examples are a folder, a line that a manifest repeats, and the decompression of a tar archive. A step that gives output uses only a part of the budget, so a large bag can use the default limit.
+The steps of a bag that give no output also use the budget, and the run ends with `Limit` when a step does not fit. Examples are a folder, a line that a manifest repeats, and the decompression of a tar archive. A step that gives output uses only a part of the budget, so a large bag can use the full limit of the host.
 
 A file with Content Credentials has a different budget (`Budget::credentials`). It has the measured fuel of each box, value, key, certificate, manifest, assertion, and result. The run ends with `Limit` when these steps do not fit. The digest of a short assertion has priority over the digest of a picture.
 

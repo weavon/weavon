@@ -88,7 +88,7 @@ The host runs a module with a stack of 256 calls. `MAX_DEPTH` keeps the deepest 
 
 ## Fuel
 
-The fuel of a run grows in proportion to the input. This table gives the fuel of the release module for the inputs of `tests/fixtures/mod.rs`. The last two columns give the approximate number of units that uses all of the fuel. Each number is the same in each run.
+The fuel of a run grows in proportion to the input. This table gives the fuel of the release module for the inputs of `tests/fixtures/mod.rs`. The last two columns give the approximate number of units that uses all of the fuel. Each number is the same in each run. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million.
 
 | Input | Unit | Fuel for each unit | Units with `PluginLimits::restricted()` | Units with the default limits |
 | --- | --- | --- | --- | --- |
