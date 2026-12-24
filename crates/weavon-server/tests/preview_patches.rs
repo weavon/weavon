@@ -9,11 +9,12 @@
     reason = "a failed step stops the test with a panic"
 )]
 
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::process::Command;
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use weavon_server::preview::{PreviewConfig, PreviewFormat, PreviewHandle, start_preview};
 
 fn preview() -> PreviewHandle {
@@ -59,6 +60,15 @@ impl Socket {
     }
 
     fn message(&mut self) -> Value {
+        loop {
+            let message = self.any_message();
+            if message["type"] != "connected" {
+                return message;
+            }
+        }
+    }
+
+    fn any_message(&mut self) -> Value {
         let mut head = [0; 2];
         self.0.read_exact(&mut head).unwrap();
         let extra = match head[1] & 0x7F {
@@ -113,6 +123,8 @@ struct Client {
     socket: Socket,
     page: String,
     extension: &'static str,
+    /// What `client.js` needs to do the same steps.
+    steps: Vec<Value>,
 }
 
 impl Client {
@@ -125,14 +137,24 @@ impl Client {
             page: get(addr, "/content"),
             handle,
             extension,
+            steps: Vec::new(),
         }
     }
 
     fn update(&mut self, text: &str) -> bool {
+        let (is_patch, differences) = self.compare(text);
+        assert!(differences.is_empty(), "{differences:#?}\n{text}");
+        is_patch
+    }
+
+    /// Returns whether the client got a patch, and each place where the result
+    /// is not the result of a full render.
+    fn compare(&mut self, text: &str) -> (bool, Vec<String>) {
         self.handle.update(&format!("doc.{}", self.extension), text);
         let message = self.socket.message();
         let addr = self.handle.local_addr();
         let is_patch = message["type"] == "patch";
+        let before = self.page.clone();
         if is_patch {
             let from = tag_at(&self.page, &message["from"]);
             let until = match &message["until"] {
@@ -154,14 +176,24 @@ impl Client {
         let new = preview();
         new.update(&format!("doc.{}", self.extension), text);
         let full = new.local_addr();
-        assert_eq!(self.page, get(full, "/content"), "in the client\n{text}");
-        assert_eq!(get(addr, "/content"), self.page, "in the server\n{text}");
         let blocks = |addr| -> Value {
             let map: Value = serde_json::from_str(&get(addr, "/sourcemap")).unwrap();
             map["blocks"].clone()
         };
-        assert_eq!(blocks(addr), blocks(full), "{text}");
-        is_patch
+        let page = get(full, "/content");
+        self.steps
+            .push(json!({"before": before, "message": message, "after": page}));
+        let mut differences = Vec::new();
+        for (place, shown) in [("client", &self.page), ("server", &get(addr, "/content"))] {
+            if *shown != page {
+                differences.push(format!("in the {place}: {shown}\nin a full render: {page}"));
+            }
+        }
+        let (shown, all) = (blocks(addr), blocks(full));
+        if shown != all {
+            differences.push(format!("source map: {shown}\nin a full render: {all}"));
+        }
+        (is_patch, differences)
     }
 }
 
@@ -324,6 +356,488 @@ fn a_latex_edit_gives_the_page_of_a_full_render() {
             ),
             ("Another paragraph", "\\begin{quote} Another", false),
         ],
+    );
+}
+
+struct Case {
+    name: &'static str,
+    extension: &'static str,
+    document: String,
+    edit: (&'static str, &'static str),
+}
+
+fn latex(name: &'static str, definition: &str, new: &'static str) -> Case {
+    Case {
+        name,
+        extension: "tex",
+        document: format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\n\n\\section{{One}}\\label{{s1}}\n\n{definition}\n\nIntro.\n\n\\section{{Two}}\n\nPlain word here.\n\n\\section{{Three}}\n\nEnd.\n\n\\end{{document}}\n"
+        ),
+        edit: ("word here", new),
+    }
+}
+
+fn typst(name: &'static str, rule: &str, new: &'static str) -> Case {
+    Case {
+        name,
+        extension: "typ",
+        document: format!(
+            "= First\n\n{rule}\n\nIntro.\n\n= Second\n\nPlain text here.\n\n= Third\n\nEnd.\n"
+        ),
+        edit: ("Plain text here.", new),
+    }
+}
+
+fn markdown(
+    name: &'static str,
+    text: &str,
+    rest: &str,
+    edit: (&'static str, &'static str),
+) -> Case {
+    Case {
+        name,
+        extension: "md",
+        document: format!("# First\n\nIntro.\n\n# Second\n\n{text}\n\n# Third\n\nEnd.\n{rest}"),
+        edit,
+    }
+}
+
+/// Edits whose new text gets its meaning from a different part of the document.
+fn cases() -> Vec<Case> {
+    const EMPH: &str = "\\emph{word} here";
+    const SITE: &str = "\n[site]: https://example.org\n\n[pic]: https://example.org/p.png\n";
+    let mut cases = vec![
+        latex("emph", "\\renewcommand{\\emph}[1]{HI #1}", EMPH),
+        latex(
+            "textbf",
+            "\\renewcommand{\\textbf}[1]{HI #1}",
+            "\\textbf{word} here",
+        ),
+        latex(
+            "textit",
+            "\\renewcommand{\\textit}[1]{HI #1}",
+            "\\textit{word} here",
+        ),
+        latex(
+            "textrm",
+            "\\renewcommand{\\textrm}[1]{HI #1}",
+            "\\textrm{word} here",
+        ),
+        latex(
+            "textsc",
+            "\\renewcommand{\\textsc}[1]{HI #1}",
+            "\\textsc{word} here",
+        ),
+        latex(
+            "textsf",
+            "\\renewcommand{\\textsf}[1]{HI #1}",
+            "\\textsf{word} here",
+        ),
+        latex(
+            "texttt",
+            "\\renewcommand{\\texttt}[1]{HI #1}",
+            "\\texttt{word} here",
+        ),
+        latex(
+            "underline",
+            "\\renewcommand{\\underline}[1]{HI #1}",
+            "\\underline{word} here",
+        ),
+        latex(
+            "href",
+            "\\renewcommand{\\href}[2]{HI #2 (#1)}",
+            "\\href{https://example.com}{word} here",
+        ),
+        latex(
+            "url",
+            "\\renewcommand{\\url}[1]{HI #1}",
+            "\\url{https://example.com} here",
+        ),
+        latex("dots", "\\renewcommand{\\dots}{ELLIPSIS}", "\\dots here"),
+        latex("ldots", "\\renewcommand{\\ldots}{ELLIPSIS}", "\\ldots here"),
+        latex("item", "\\renewcommand{\\item}{ITEM!}", "\\item word here"),
+        latex(
+            "emph with a note",
+            "\\renewcommand{\\emph}[1]{#1\\footnote{BOOM}}",
+            EMPH,
+        ),
+        latex(
+            "emph with a reference",
+            "\\renewcommand{\\emph}[1]{\\ref{s1} #1}",
+            EMPH,
+        ),
+        latex("let", "\\let\\emph\\textbf", EMPH),
+        latex("def", "\\def\\emph#1{REPLACED:#1}", EMPH),
+        latex("global def", "\\global\\def\\emph#1{HI #1}", EMPH),
+        latex(
+            "RenewDocumentCommand",
+            "\\RenewDocumentCommand{\\emph}{m}{HI #1}",
+            EMPH,
+        ),
+        latex(
+            "DeclareDocumentCommand",
+            "\\DeclareDocumentCommand{\\emph}{m}{HI #1}",
+            EMPH,
+        ),
+        latex(
+            "DeclareRobustCommand",
+            "\\DeclareRobustCommand{\\emph}[1]{HI #1}",
+            EMPH,
+        ),
+        latex(
+            "RenewCommandCopy",
+            "\\RenewCommandCopy{\\emph}{\\textbf}",
+            EMPH,
+        ),
+        latex("tilde", "\\def~{TILDE}", "word~here"),
+        typst("show", "#show \"magic\": [BOOM]", "Plain magic here."),
+        typst(
+            "show strong",
+            "#show \"magic\": strong",
+            "Plain magic here.",
+        ),
+        typst(
+            "set smartquote",
+            "#set smartquote(enabled: false)",
+            "Plain \"text\" here.",
+        ),
+        typst("set enum", "#set enum(numbering: \"a)\")", "+ one\n+ two"),
+        markdown(
+            "code to link",
+            "Alpha `[site]` here.",
+            SITE,
+            ("`[site]`", "[site]"),
+        ),
+        markdown(
+            "code to heading",
+            "Alpha `[First]` here.",
+            "",
+            ("`[First]`", "[First]"),
+        ),
+        markdown(
+            "code to image",
+            "Alpha `![pic]` here.",
+            SITE,
+            ("`![pic]`", "![pic]"),
+        ),
+        markdown(
+            "code to collapsed link",
+            "Alpha `[site][]` here.",
+            SITE,
+            ("`[site][]`", "[site][]"),
+        ),
+        markdown(
+            "attribute to link",
+            "Alpha [x](https://a.org \"[site]\") here.",
+            SITE,
+            ("[x](https://a.org \"[site]\")", "[site]"),
+        ),
+        markdown(
+            "escape to heading",
+            "Alpha \\[First\\] here.",
+            "",
+            ("\\[First\\]", "[First]"),
+        ),
+        markdown(
+            "math to heading",
+            "Alpha $x [First] y$ here.",
+            "",
+            ("$x [First] y$", "x [First] y"),
+        ),
+        markdown(
+            "math block to heading",
+            "Alpha.\n\n$$\nx [First] y\n$$",
+            "",
+            ("$$\nx [First] y\n$$", "x [First] y"),
+        ),
+        markdown(
+            "entity to heading",
+            "Alpha &#91;First] here.",
+            "",
+            ("&#91;First]", "[First]"),
+        ),
+        markdown(
+            "image text to link",
+            "Alpha ![see site](p.png) here.",
+            SITE,
+            ("see site", "see [site]"),
+        ),
+        markdown(
+            "heading of the part to link",
+            "Alpha.",
+            "\n[second]: https://example.org\n",
+            ("Alpha.", "See [Second]."),
+        ),
+        markdown(
+            "text that is not a link",
+            "Alpha.",
+            "\n[second]: https://example.org\n",
+            ("Alpha.", "See [Second](a b c)."),
+        ),
+        markdown(
+            "source line of the user",
+            "Alpha.\n\n[Gamma]{data-source-line=\"99\"}",
+            "",
+            ("Intro.", "Intro.\n\nMore."),
+        ),
+        markdown(
+            "wv line of the user",
+            "Alpha.\n\n::: {data-wv-line=\"50\"}\nGamma\n:::",
+            "",
+            ("Intro.", "Intro.\n\nMore."),
+        ),
+        markdown(
+            "source line of the edit",
+            "Alpha.",
+            "",
+            ("Alpha.", "[Alpha]{source-line=\"99\"}."),
+        ),
+    ];
+    for (name, code) in [
+        ("identifier of code", "[Alpha]{id=cb1 title=\"a-b\"}"),
+        ("identifier of a code line", "[Alpha]{id=cb1-1}"),
+    ] {
+        let block = "```{.python .numberLines}\nx = 1\n```";
+        let mut case = markdown(name, "Alpha.", "", ("Alpha.", code));
+        case.document = case
+            .document
+            .replace("Intro.", block)
+            .replace("Alpha.", &format!("Alpha.\n\n{block}"));
+        cases.push(case);
+    }
+    cases.extend([
+        Case {
+            name: "emph in a fragment",
+            extension: "tex",
+            document: "\\section{One}\n\n\\renewcommand{\\emph}[1]{BIG #1}\n\n\\section{Two}\n\nPlain word here.\n\n\\section{Three}\n\nEnd.\n".to_owned(),
+            edit: ("word here", EMPH),
+        },
+        Case {
+            name: "macro of the preamble that defines emph",
+            extension: "tex",
+            document: "\\documentclass{article}\n\\newcommand{\\setup}{\\renewcommand{\\emph}[1]{HI ##1}}\n\\begin{document}\n\n\\section{One}\n\n\\setup\n\nIntro.\n\n\\section{Two}\n\nPlain word here.\n\n\\end{document}\n".to_owned(),
+            edit: ("word here", EMPH),
+        },
+        Case {
+            name: "copy of a definition command",
+            extension: "tex",
+            document: "\\documentclass{article}\n\\let\\change\\renewcommand\n\\begin{document}\n\n\\section{One}\n\n\\change{\\emph}[1]{HI #1}\n\nIntro.\n\n\\section{Two}\n\nPlain word here.\n\n\\end{document}\n".to_owned(),
+            edit: ("word here", EMPH),
+        },
+        Case {
+            name: "emph that compares its text",
+            extension: "tex",
+            document: "\\section{One}\n\n\\renewcommand{\\emph}[1]{\\ifstrequal{#1}{a test}{HI}{\\textit{#1}}}\n\n\\section{Two}\n\nPlain \\emph{a word} here.\n\n\\section{Three}\n\nEnd.\n".to_owned(),
+            edit: ("a word}", "a test}"),
+        },
+        Case {
+            name: "assignment",
+            extension: "typ",
+            document: "#let count = 1\n\n= One\n\n#{ count = 2 }\n\nIntro.\n\n= Two\n\nThe count is #count.\n".to_owned(),
+            edit: ("count = 2", "count = 3"),
+        },
+        Case {
+            name: "assignment on more lines",
+            extension: "typ",
+            document: "#let count = 1\n\n= One\n\n#(\n  count = 2\n)\n\nIntro.\n\n= Two\n\nThe count is #count.\n".to_owned(),
+            edit: ("count = 2", "count = 3"),
+        },
+        Case {
+            name: "show after a paragraph",
+            extension: "typ",
+            document: "Intro paragraph.\n\n#show \"magic\": [BOOM]\n\nSecond intro.\n\nThird paragraph.\n".to_owned(),
+            edit: ("Third paragraph", "Third magic paragraph"),
+        },
+        Case {
+            name: "code to link in the last part",
+            extension: "md",
+            document: "# First\n\nAlpha `[site]` here.\n\nBeta.\n\n[site]: https://example.org\n".to_owned(),
+            edit: ("`[site]`", "[site]"),
+        },
+    ]);
+    cases
+}
+
+#[test]
+fn an_edit_that_gets_its_meaning_from_a_different_part_gives_the_page_of_a_full_render() {
+    let failed: Vec<String> = cases()
+        .into_iter()
+        .filter_map(|case| {
+            let (old, new) = case.edit;
+            let changed = case.document.replacen(old, new, 1);
+            assert_ne!(changed, case.document, "{}", case.name);
+            let mut client = Client::open(case.extension, &case.document);
+            let (is_patch, differences) = client.compare(&changed);
+            (!differences.is_empty()).then(|| {
+                let kind = if is_patch { "patch" } else { "reload" };
+                format!(
+                    "{} {} ({kind}): {differences:#?}",
+                    case.extension, case.name
+                )
+            })
+        })
+        .collect();
+    assert!(
+        failed.is_empty(),
+        "{} cases:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+#[test]
+fn a_definition_in_the_body_keeps_the_patches_that_it_cannot_change() {
+    let latex = "\\documentclass{article}\n\\begin{document}\n\n\\section{One}\n\nFirst text.\n\n\\section{Two}\n\n\\renewcommand{\\emph}[1]{HI #1}\n\nSecond text.\n\n\\section{Three}\n\nThird text.\n\n\\end{document}\n";
+    check(
+        "tex",
+        latex,
+        &[
+            ("First text", "First \\emph{new} text", true),
+            ("Third text", "Third new text", true),
+        ],
+    );
+    let typst = "= One\n\nFirst text.\n\n= Two\n\n#show \"new\": [BOOM]\n\nSecond text.\n\n= Three\n\nThird text.\n";
+    check(
+        "typ",
+        typst,
+        &[
+            ("First text", "First new text", true),
+            ("Third text", "Third new text", false),
+        ],
+    );
+}
+
+#[test]
+fn an_edit_of_a_paragraph_with_a_link_or_of_code_with_brackets_is_a_patch() {
+    let document = "# One\n\nA [link](https://example.org) here.\n\nA list [sic] of words.\n\n```python\nx[0] = 1\n```\n\nThe end.\n";
+    check(
+        "md",
+        document,
+        &[
+            ("here.", "over here.", true),
+            ("x[0] = 1", "x[1] = 1", true),
+            ("The end", "An end", true),
+            ("A list", "One list", true),
+            ("[sic]", "[so]", false),
+        ],
+    );
+}
+
+/// Runs `client.js` in Node.js. A machine without Node.js skips the test.
+fn node(test: &str, steps: &[Value]) {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/preview_client.mjs");
+    let file = std::env::temp_dir().join(format!("weavon-preview-{test}-{}", std::process::id()));
+    std::fs::write(&file, Value::from(steps).to_string()).unwrap();
+    let run = Command::new("node")
+        .args(["--test", "--test-reporter=tap"])
+        .arg(script)
+        .env("WEAVON_PREVIEW_STEPS", &file)
+        .output();
+    std::fs::remove_file(&file).unwrap();
+    match run {
+        Err(error) if error.kind() == ErrorKind::NotFound => eprintln!("skipped: no Node.js"),
+        run => {
+            let run = run.unwrap();
+            let report = String::from_utf8_lossy(&run.stdout);
+            assert!(run.status.success(), "{report}");
+        }
+    }
+}
+
+#[test]
+fn the_client_script_shows_the_page_of_a_full_render() {
+    let mut steps = Vec::new();
+    for case in cases() {
+        let (old, new) = case.edit;
+        let mut client = Client::open(case.extension, &case.document);
+        client.compare(&case.document.replacen(old, new, 1));
+        steps.append(&mut client.steps);
+    }
+    for (extension, document, old, new) in [
+        ("md", MARKDOWN, "One *plain*", "One very *plain*"),
+        (
+            "md",
+            MARKDOWN,
+            "two lines.",
+            "two lines.\n\nA new paragraph.",
+        ),
+        ("md", MARKDOWN, "- item one\n- item two\n\n", ""),
+        ("typ", TYPST, "two lines.", "two lines.\n\nA new paragraph."),
+        (
+            "typ",
+            TYPST,
+            "The last paragraph.\n",
+            "The last.\n\nOne more.\n",
+        ),
+        ("tex", LATEX, "two lines.", "two lines.\n\nA new paragraph."),
+        ("tex", LATEX, "Some $x^2$ math.\n\n", ""),
+    ] {
+        let mut client = Client::open(extension, document);
+        let is_patch = client.update(&document.replacen(old, new, 1));
+        assert!(is_patch, "{old:?} to {new:?}");
+        steps.append(&mut client.steps);
+    }
+    node("client", &steps);
+}
+
+#[test]
+fn a_query_selects_patches_or_reloads() {
+    let handle = preview();
+    let addr = handle.local_addr();
+    let text = |count| format!("# One\n\nParagraph {count}.\n\nThe end.\n");
+    handle.update("doc.md", &text(0));
+    for (count, (path, expected)) in [
+        ("/ws?patch", "patch"),
+        ("/ws?patch=1", "patch"),
+        ("/ws?patch=true", "patch"),
+        ("/ws?PATCH", "patch"),
+        ("/ws?Patch=TRUE", "patch"),
+        ("/ws?foo=1&patch", "patch"),
+        ("/ws", "reload"),
+        ("/ws?patch=0", "reload"),
+        ("/ws?patch=false", "reload"),
+        ("/ws?patches", "reload"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut socket = Socket::open(addr, path);
+        handle.update("doc.md", &text(count + 1));
+        assert_eq!(socket.message()["type"], expected, "{path}");
+    }
+}
+
+#[test]
+fn a_client_that_asks_for_patches_first_gets_the_version_and_the_server() {
+    let first = preview();
+    first.update("doc.md", MARKDOWN);
+    let connected = |handle: &PreviewHandle| {
+        let mut socket = Socket::open(handle.local_addr(), "/ws?patch");
+        socket
+            .0
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        socket.any_message()
+    };
+    let message = connected(&first);
+    assert_eq!(message["type"], "connected");
+    assert_eq!(message["version"], 1);
+    assert_eq!(connected(&first), message);
+    std::thread::sleep(Duration::from_millis(5));
+    let second = preview();
+    second.update("doc.md", MARKDOWN);
+    assert_ne!(connected(&second)["server"], message["server"]);
+}
+
+#[test]
+fn a_page_that_the_client_script_loads_holds_its_version() {
+    let handle = preview();
+    handle.update("doc.md", "Some text.\n");
+    let page = get(handle.local_addr(), "/content");
+    assert!(page.starts_with("<p "), "{page}");
+    assert_eq!(
+        get(handle.local_addr(), "/content?v=1"),
+        format!("<meta name=\"weavon-version\" content=\"1\">{page}")
     );
 }
 
@@ -506,7 +1020,7 @@ fn a_client_that_does_not_ask_for_patches_gets_a_reload() {
         "doc.md",
         &MARKDOWN.replace("One *plain*", "One very *plain*"),
     );
-    let message = socket.message();
+    let message = socket.any_message();
     assert_eq!(message["type"], "reload");
     assert_eq!(message["version"], 2);
     assert!(get(handle.local_addr(), "/content").contains("One very "));

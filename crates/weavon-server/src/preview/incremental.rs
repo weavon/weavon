@@ -479,3 +479,15 @@ impl Syntax {
         is_nested && open.is_empty() && is_even('$') && (self == Self::Latex || is_even('`'))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::landmarks;
+
+    #[test]
+    fn a_hyphen_after_the_identifier_does_not_make_a_code_line() {
+        let span = "<span id=\"cb1\" title=\"a-b\">";
+        assert_eq!(landmarks(span), [span]);
+        assert_eq!(landmarks("<span id=\"cb1-2\" title=\"a\">"), [""; 0]);
+    }
+}

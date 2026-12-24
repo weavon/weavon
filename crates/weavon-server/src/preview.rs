@@ -434,25 +434,25 @@ struct Conversion {
 
 impl State {
     fn show(&self, name: &str, bytes: &[u8]) {
-        if !self.edit(name, bytes) {
+        let options = self.options(name);
+        let is_edit = self.edit(name, bytes, |text| {
+            let conversion = convert(name, text.as_bytes(), &options).ok()?;
+            conversion.reads_only_text.then_some(conversion.converted)
+        });
+        if !is_edit {
             self.replace(self.render(name, bytes));
         }
     }
 
-    fn edit(&self, name: &str, bytes: &[u8]) -> bool {
+    fn edit(&self, name: &str, bytes: &[u8], convert: impl Fn(&str) -> Option<Converted>) -> bool {
         let Some(text) = std::str::from_utf8(bytes).ok().map(source_text) else {
             return false;
         };
-        let options = self.options(name);
         let mut page = lock(&self.page);
         if page.source_name != name {
             return false;
         }
-        let change = incremental::edit(&mut page, &text, |text| {
-            let conversion = convert(name, text.as_bytes(), &options).ok()?;
-            conversion.reads_only_text.then_some(conversion.converted)
-        });
-        let Some(change) = change else {
+        let Some(change) = incremental::edit(&mut page, &text, convert) else {
             return false;
         };
         let version = self.next_version(&page);
@@ -1618,7 +1618,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("doc.md");
         std::fs::write(&path, text).unwrap();
-        let handle = preview(PreviewFormat::Html);
+        let handle = preview_with_from(Some("markdown+x_include"), PreviewFormat::Html);
         let watch = Watch::start(&handle.state, path.clone());
         (path, handle, watch)
     }
@@ -1688,6 +1688,56 @@ mod tests {
             matches!(shown.as_slice(), [page] if page.contains("Bravo")),
             "{shown:?}"
         );
+        handle.shutdown();
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_request_does_not_wait_for_the_render_of_an_edit() {
+        let handle = preview(PreviewFormat::Html);
+        handle.update("doc.md", "First text.\n\nLast text.\n");
+        let content = || {
+            let request = "GET /content HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+            response_body(&request_raw(handle.local_addr(), request)).to_owned()
+        };
+        let before = content();
+        let options = handle.state.options("doc.md");
+        let pages = std::cell::RefCell::new(Vec::new());
+        let is_edit = handle
+            .state
+            .edit("doc.md", b"First new text.\n\nLast text.\n", |text| {
+                pages.borrow_mut().push(content());
+                let conversion = convert("doc.md", text.as_bytes(), &options).ok()?;
+                Some(conversion.converted)
+            });
+        assert!(is_edit);
+        assert_eq!(pages.into_inner(), [before.clone(), before]);
+        assert!(content().contains("First new text."));
+    }
+
+    #[test]
+    fn only_a_change_of_a_file_that_the_document_includes_reloads() {
+        let (path, handle, mut watch) = watched("include", "Text.\n\n!include part.md\n");
+        let part = path.with_file_name("part.md");
+        let mut write = |path: &Path, text: &str| {
+            std::fs::write(path, text).unwrap();
+            reloads(&mut watch, &handle, SETTLE_POLLS + 2)
+        };
+        let shows = |pages: Vec<String>, text: &str| {
+            assert!(
+                matches!(pages.as_slice(), [page] if page.contains(text)),
+                "{text}: {pages:?}"
+            );
+        };
+        write(&part, "The first part.\n");
+        shows(
+            write(&path, "New.\n\n!include part.md\n"),
+            "The first part.",
+        );
+        shows(write(&part, "!include part.md\n"), "wv-error");
+        shows(write(&part, "The second part.\n"), "The second part.");
+        shows(write(&path, "No part.\n"), "No part.");
+        assert_eq!(write(&part, "The third and last part.\n"), [""; 0]);
         handle.shutdown();
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
