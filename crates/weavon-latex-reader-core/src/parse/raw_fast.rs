@@ -30,7 +30,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             && self
                 .ahead()
                 .find(|tok| !(skip_spaces && tok.tag() == KindTag::Space))
-                .is_some_and(|tok| tok.kind() == Kind::Other('*'));
+                .is_some_and(|tok| tok.is_other('*'));
         let space = !after_overlay && self.space_after_expanded(source);
         if !star
             && !space
@@ -277,11 +277,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             return Ok(false);
         }
         let mut rounds = Rounds::default();
-        while self
-            .peek_raw()
-            .is_some_and(|tok| tok.kind() == Kind::Other('['))
-            && self.closed_raw_option(0)
-        {
+        while self.peek_raw().is_some_and(|tok| tok.is_other('[')) && self.closed_raw_option(0) {
             self.round(&mut rounds)?;
             self.skip_bracket_tokens()?;
             self.skip_spaces();
@@ -356,10 +352,10 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
         }
         let mut dim = 0usize;
-        if iter.next_if(|tok| tok.kind() == Kind::Other('=')).is_some() {
+        if iter.next_if(|tok| tok.is_other('=')).is_some() {
             dim += 1;
         }
-        if iter.next_if(|tok| tok.kind() == Kind::Other('-')).is_some() {
+        if iter.next_if(|tok| tok.is_other('-')).is_some() {
             dim += 1;
         }
         let first = iter.next()?;
@@ -393,9 +389,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 } else {
                     dim += 1;
                     if first.tag() != KindTag::TextRun
-                        && iter
-                            .peek()
-                            .is_some_and(|tok| tok.kind() == Kind::Other('.'))
+                        && iter.peek().is_some_and(|tok| tok.is_other('.'))
                     {
                         iter.next();
                         if let Some(after) = iter.peek()

@@ -515,7 +515,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         KindTag::Par | KindTag::Space | KindTag::Newline | KindTag::Comment
                     )
                 })
-                .is_some_and(|tok| tok.kind() == Kind::Other('['))
+                .is_some_and(|tok| tok.is_other('['))
         {
             self.skip_blank();
         }
@@ -963,10 +963,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
     pub(super) fn color_holds_block(&self) -> bool {
         let mut tokens = self.ahead_from(1);
         skip_option_gap(&mut tokens, usize::MAX);
-        while tokens
-            .next_if(|tok| tok.kind() == Kind::Other('['))
-            .is_some()
-        {
+        while tokens.next_if(|tok| tok.is_other('[')).is_some() {
             let Some(end) = self.option_end_of(&tokens) else {
                 return false;
             };

@@ -49,10 +49,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if !holds_spaces {
             self.take_raw_while(consumed, |tok| tok.tag() == KindTag::Space);
         }
-        if self
-            .peek_raw()
-            .is_some_and(|tok| tok.kind() == Kind::Other('*'))
-        {
+        if self.peek_raw().is_some_and(|tok| tok.is_other('*')) {
             self.take_raw_star(consumed);
         }
         loop {
@@ -75,22 +72,22 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.take_raw_while(consumed, |tok| is_option_space(tok.tag()));
         }
         self.consume_raw_dimension(Some(consumed));
-        while matches!(
-            self.peek_raw().map(|tok| tok.literal_kind()),
-            Some(Kind::Open)
-        ) {
+        while self
+            .peek_raw()
+            .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
+        {
             let mut nesting = 0usize;
             while let Some(tok) = self.peek_raw() {
-                let kind = tok.literal_kind();
+                let tag = tok.literal_tag();
                 if let Some(tok) = self.bump() {
                     consumed.push(tok);
                 }
-                match kind {
-                    Kind::Open => nesting += 1,
-                    Kind::Close => nesting = nesting.saturating_sub(1),
+                match tag {
+                    KindTag::Open => nesting += 1,
+                    KindTag::Close => nesting = nesting.saturating_sub(1),
                     _ => {}
                 }
-                if kind == Kind::Close && nesting == 0 {
+                if tag == KindTag::Close && nesting == 0 {
                     break;
                 }
             }

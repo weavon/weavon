@@ -122,11 +122,18 @@ impl<'a, 'c> Parser<'a, 'c> {
         Ok(self.peek_raw().map(|tok| tok.kind()))
     }
 
+    /// The tag of the token that [`Parser::peek_kind`] gives.
+    #[inline]
+    pub fn peek_tag(&mut self) -> R<Option<KindTag>> {
+        self.expand()?;
+        Ok(self.peek_raw().map(Tok::tag))
+    }
+
     #[inline]
     pub fn skip_spaces(&mut self) {
         while matches!(
-            self.peek_raw().map(|tok| tok.kind()),
-            Some(Kind::Space | Kind::Newline | Kind::Comment)
+            self.peek_raw().map(Tok::tag),
+            Some(KindTag::Space | KindTag::Newline | KindTag::Comment)
         ) {
             self.bump();
         }
@@ -135,8 +142,8 @@ impl<'a, 'c> Parser<'a, 'c> {
     #[inline]
     pub fn skip_blank(&mut self) {
         while matches!(
-            self.peek_raw().map(|tok| tok.kind()),
-            Some(Kind::Space | Kind::Newline | Kind::Comment | Kind::Par)
+            self.peek_raw().map(Tok::tag),
+            Some(KindTag::Space | KindTag::Newline | KindTag::Comment | KindTag::Par)
         ) {
             self.bump();
         }
@@ -148,7 +155,10 @@ impl<'a, 'c> Parser<'a, 'c> {
         if self.bumps == self.overlay_end {
             return;
         }
-        while matches!(self.peek_raw().map(|tok| tok.kind()), Some(Kind::Space)) {
+        while self
+            .peek_raw()
+            .is_some_and(|tok| tok.tag() == KindTag::Space)
+        {
             self.bump();
         }
     }
@@ -158,7 +168,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     pub fn starred_label_at(&self, skip: usize) -> bool {
         self.ahead_from(skip)
             .find(|tok| tok.tag() != KindTag::Space)
-            .is_some_and(|tok| tok.kind() == Kind::Other('*'))
+            .is_some_and(|tok| tok.is_other('*'))
     }
 
     pub fn label_star(&mut self) {
@@ -175,10 +185,7 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     #[inline]
     pub fn star(&mut self) -> bool {
-        if matches!(
-            self.peek_raw().map(|tok| tok.kind()),
-            Some(Kind::Other('*'))
-        ) {
+        if self.peek_raw().is_some_and(|tok| tok.is_other('*')) {
             self.bump();
             true
         } else {
@@ -261,10 +268,10 @@ impl<'a, 'c> Parser<'a, 'c> {
         let mut nesting = 0usize;
         let mut out = Vec::new();
         while let Some(tok) = self.bump() {
-            match tok.literal_kind() {
-                Kind::Open => nesting += 1,
-                Kind::Close if nesting == 0 => return (out, true),
-                Kind::Close => nesting -= 1,
+            match tok.literal_tag() {
+                KindTag::Open => nesting += 1,
+                KindTag::Close if nesting == 0 => return (out, true),
+                KindTag::Close => nesting -= 1,
                 _ => {}
             }
             out.push(tok);
@@ -280,10 +287,10 @@ impl<'a, 'c> Parser<'a, 'c> {
     pub fn skip_until_close_or_end(&mut self) -> bool {
         let mut nesting = 0usize;
         while let Some(tok) = self.bump() {
-            match tok.literal_kind() {
-                Kind::Open => nesting += 1,
-                Kind::Close if nesting == 0 => return true,
-                Kind::Close => nesting -= 1,
+            match tok.literal_tag() {
+                KindTag::Open => nesting += 1,
+                KindTag::Close if nesting == 0 => return true,
+                KindTag::Close => nesting -= 1,
                 _ => {}
             }
             if self.must_stop_at(self.bumps) {

@@ -33,9 +33,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         let (_, line_end) = skip_option_gap(&mut tokens, usize::MAX);
         !self.native_features
             && !line_end
-            && tokens
-                .next_if(|tok| tok.kind() == Kind::Other('['))
-                .is_some()
+            && tokens.next_if(|tok| tok.is_other('[')).is_some()
             && self.option_end_in(&tokens, Conditionals::Source).is_none()
     }
 }

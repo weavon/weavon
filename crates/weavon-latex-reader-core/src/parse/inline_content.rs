@@ -129,19 +129,17 @@ impl<'a, 'c> Parser<'a, 'c> {
                     LoopStep::Fallback => {}
                 }
             }
-            let Some(kind) = self.peek_kind()? else {
+            self.expand()?;
+            let Some(&tok) = self.peek_raw() else {
                 break;
             };
             self.round(&mut rounds)?;
-            if kind == Kind::Other('`')
+            if tok.is_other('`')
                 && self.code_text == 0
                 && self.extensions.contains(Extension::Smart)
             {
                 self.bump();
-                let qkind = if self
-                    .peek_raw()
-                    .is_some_and(|tok| tok.kind() == Kind::Other('`'))
-                {
+                let qkind = if self.peek_raw().is_some_and(|tok| tok.is_other('`')) {
                     self.bump();
                     QuoteType::DoubleQuote
                 } else {
@@ -152,7 +150,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 open_quotes.push((qkind, Inlines::default(), 0));
                 continue;
             }
-            if kind == Kind::Other('\'') && self.code_text == 0 {
+            if tok.is_other('\'') && self.code_text == 0 {
                 match effective_until {
                     Until::Quote(QuoteType::DoubleQuote) if self.next_is_other_after('\'') => {
                         if self.close_open_quote(root_out, open_quotes, 2)? == QuoteClose::Closed {
@@ -169,9 +167,9 @@ impl<'a, 'c> Parser<'a, 'c> {
                     _ => {}
                 }
             }
-            match (until, kind) {
-                (Until::Paragraph | Until::Quote(_), Kind::Open | Kind::Close)
-                    if !self.native_features && self.raw_group_word_ahead(kind) =>
+            match (until, tok.tag()) {
+                (Until::Paragraph | Until::Quote(_), KindTag::Open | KindTag::Close)
+                    if !self.native_features && self.raw_group_word_ahead() =>
                 {
                     let out = open_quotes
                         .last_mut()
@@ -181,21 +179,21 @@ impl<'a, 'c> Parser<'a, 'c> {
                 }
                 (
                     Until::Close | Until::Argument | Until::Quote(_) | Until::Delimiter(_),
-                    Kind::Close,
+                    KindTag::Close,
                 ) => {
                     break;
                 }
-                (Until::Delimiter(delimiter), Kind::Other(c)) if c == delimiter => break,
-                (Until::Paragraph, Kind::Close) if self.depth == self.top_depth => {
+                (Until::Delimiter(delimiter), KindTag::Other) if tok.is_other(delimiter) => break,
+                (Until::Paragraph, KindTag::Close) if self.depth == self.top_depth => {
                     if !self.native_features && !self.peek_raw().is_some_and(Tok::is_group_word) {
                         return Err(self.unexpected());
                     }
                     self.bump();
                     continue;
                 }
-                (Until::Paragraph, Kind::Close) => break,
-                (Until::Paragraph | Until::Quote(_), Kind::Par) => break,
-                (Until::Argument | Until::Delimiter(_), Kind::Par) => {
+                (Until::Paragraph, KindTag::Close) => break,
+                (Until::Paragraph | Until::Quote(_), KindTag::Par) => break,
+                (Until::Argument | Until::Delimiter(_), KindTag::Par) => {
                     if !open_quotes.is_empty() {
                         self.flush_open_quotes(root_out, open_quotes);
                     }
@@ -216,33 +214,31 @@ impl<'a, 'c> Parser<'a, 'c> {
                     }
                     continue;
                 }
-                (_, Kind::Open) if self.unclosed_group_word_ahead() => {
+                (_, KindTag::Open) if self.unclosed_group_word_ahead() => {
                     self.bump();
                     continue;
                 }
-                (Until::Paragraph | Until::Quote(_), Kind::Open)
+                (Until::Paragraph | Until::Quote(_), KindTag::Open)
                     if (self.cold.group_holds_block)(self) =>
                 {
                     break;
                 }
-                (_, Kind::Word) if self.spans.is_none() && self.field.is_none() => {
-                    if let Some(&tok) = self.peek_raw() {
-                        let source = self.tok_text_cow(&tok);
-                        let name = source.strip_prefix('\\').unwrap_or(&source);
-                        if matches!(until, Until::Paragraph | Until::Quote(_))
-                            && self.starts_block(name)
-                            || self.native_group_ends_at(name, until)
-                        {
-                            break;
-                        }
-                        let out = open_quotes
-                            .last_mut()
-                            .map_or(&mut *root_out, |(_, buf, _)| buf);
-                        self.inline_word(tok, &source, name, out, effective_until)?;
-                        continue;
+                (_, KindTag::Word) if self.spans.is_none() && self.field.is_none() => {
+                    let source = self.tok_text_cow(&tok);
+                    let name = source.strip_prefix('\\').unwrap_or(&source);
+                    if matches!(until, Until::Paragraph | Until::Quote(_))
+                        && self.starts_block(name)
+                        || self.native_group_ends_at(name, until)
+                    {
+                        break;
                     }
+                    let out = open_quotes
+                        .last_mut()
+                        .map_or(&mut *root_out, |(_, buf, _)| buf);
+                    self.inline_word(tok, &source, name, out, effective_until)?;
+                    continue;
                 }
-                (Until::Paragraph | Until::Quote(_), Kind::Word)
+                (Until::Paragraph | Until::Quote(_), KindTag::Word)
                     if self
                         .peek_raw()
                         .and_then(|tok| self.tok_word(tok))
@@ -390,9 +386,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     pub fn next_is_other_after(&self, c: char) -> bool {
-        self.ahead()
-            .nth(1)
-            .is_some_and(|tok| tok.kind() == Kind::Other(c))
+        self.ahead().nth(1).is_some_and(|tok| tok.is_other(c))
     }
 
     pub fn next_is_letters_after(&self) -> bool {
@@ -457,11 +451,11 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// command in a paragraph. Each close is such a word. An open is such a
     /// word when its group does not close, holds a block, or holds a
     /// declaration such as `\bf`.
-    pub fn raw_group_word_ahead(&self, kind: Kind) -> bool {
-        if !self.peek_raw().is_some_and(Tok::is_group_word) {
+    pub fn raw_group_word_ahead(&self) -> bool {
+        let Some(tok) = self.peek_raw().filter(|tok| tok.is_group_word()) else {
             return false;
-        }
-        if kind == Kind::Close {
+        };
+        if tok.tag() == KindTag::Close {
             return true;
         }
         if self.group_word_unclosed_in_input() {

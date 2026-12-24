@@ -199,7 +199,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     fn ends_note(&self, tok: &Tok) -> bool {
-        self.note_copies == Some(self.copies) && tok.kind() == Kind::Other(')')
+        self.note_copies == Some(self.copies) && tok.is_other(')')
     }
 
     /// True when `count` required arguments follow the macro name. Pandoc

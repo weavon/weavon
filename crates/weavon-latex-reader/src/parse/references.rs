@@ -215,9 +215,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.skip_word_spaces();
         self.start_record();
         let recorders = std::mem::take(&mut self.recorders);
-        let starred = self
-            .peek_raw()
-            .is_some_and(|tok| tok.kind() == Kind::Other('*'));
+        let starred = self.peek_raw().is_some_and(|tok| tok.is_other('*'));
         if starred && !star_not_in_raw {
             self.recorders = recorders;
             self.star();
@@ -289,9 +287,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             None => None,
         };
         if first.is_some() {
-            let star = self
-                .peek_raw()
-                .is_some_and(|tok| tok.kind() == Kind::Other('*'));
+            let star = self.peek_raw().is_some_and(|tok| tok.is_other('*'));
             if star && !self.native_features {
                 return Err(self.unexpected_word());
             }
@@ -480,10 +476,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     /// The inlines of a `(...)` argument of `\cites`.
     fn paren_inlines(&mut self) -> R<Option<Vec<Inline>>> {
-        if !self
-            .peek_raw()
-            .is_some_and(|tok| tok.kind() == Kind::Other('('))
-        {
+        if !self.peek_raw().is_some_and(|tok| tok.is_other('(')) {
             return Ok(None);
         }
         self.bump();

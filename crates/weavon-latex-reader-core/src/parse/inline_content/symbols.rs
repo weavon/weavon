@@ -83,11 +83,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             out.push_char(c);
             return Ok(());
         }
-        let next_is = |parser: &Self, wanted: char| {
-            parser
-                .peek_raw()
-                .is_some_and(|tok| tok.kind() == Kind::Other(wanted))
-        };
+        let next_is =
+            |parser: &Self, wanted: char| parser.peek_raw().is_some_and(|tok| tok.is_other(wanted));
         match c {
             '-' if next_is(self, '-') => {
                 self.bump();

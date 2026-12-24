@@ -130,10 +130,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         // an unbraced body like `\hypertarget{a} b` stays an inline Span.
         let has_block_body = {
             let mut look = self.ahead_from(1);
-            if look
-                .peek()
-                .is_some_and(|tok| tok.kind() == Kind::Other('*'))
-            {
+            if look.peek().is_some_and(|tok| tok.is_other('*')) {
                 look.next();
             }
             while look.peek().is_some_and(|tok| {

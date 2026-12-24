@@ -23,10 +23,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
         let mut tokens = self.ahead();
         let gap = skip_option_gap(&mut tokens, usize::MAX);
-        tokens
-            .next()
-            .filter(|tok| tok.kind() == Kind::Other('['))
-            .map(|_| gap)
+        tokens.next().filter(|tok| tok.is_other('[')).map(|_| gap)
     }
 
     /// The `[...]` argument of a macro. Pandoc reads it after spaces, but not
@@ -111,7 +108,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         let end = self.option_end_in(&tokens, conditionals)?;
         let brackets_before_end = |conditionals| {
             self.chosen(&tokens, end + 1, conditionals)
-                .filter(|(_, tok)| tok.kind() == Kind::Other(']'))
+                .filter(|(_, tok)| tok.is_other(']'))
                 .position(|(at, _)| at == end)
         };
         let (conditionals, inner_brackets) = match brackets_before_end(conditionals) {
@@ -147,10 +144,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             {
                 continue;
             }
-            if self
-                .peek_raw()
-                .is_some_and(|tok| tok.kind() == Kind::Other(']'))
-            {
+            if self.peek_raw().is_some_and(|tok| tok.is_other(']')) {
                 if inner_brackets == 0 {
                     break;
                 }
@@ -282,10 +276,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             return Ok(None);
         }
         let inlines = self.nested(|parser| parser.inlines(Until::Delimiter(']')))?;
-        if self
-            .peek_raw()
-            .is_some_and(|tok| tok.kind() == Kind::Other(']'))
-        {
+        if self.peek_raw().is_some_and(|tok| tok.is_other(']')) {
             self.bump();
         }
         Ok(Some(if trim {

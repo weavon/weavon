@@ -89,10 +89,10 @@ impl<'a, 'c> Parser<'a, 'c> {
                 LoopStep::Break => break,
                 LoopStep::Fallback => {}
             }
-            let Some(kind) = self.peek_kind()? else {
+            let Some(tag) = self.peek_tag()? else {
                 break;
             };
-            let next_word = if kind == Kind::Word {
+            let next_word = if tag == KindTag::Word {
                 self.peek_raw().and_then(|tok| self.tok_word(tok))
             } else {
                 None

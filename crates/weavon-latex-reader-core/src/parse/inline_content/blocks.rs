@@ -54,20 +54,20 @@ impl<'a, 'c> Parser<'a, 'c> {
                     .map(|(start, mark)| (start, blocks.len(), mark));
             }
             self.block_start = true;
-            let peeked = self.peek_kind();
+            let peeked = self.peek_tag();
             self.block_start = false;
-            let Some(kind) = peeked? else {
+            let Some(tag) = peeked? else {
                 break;
             };
             self.round(&mut rounds)?;
-            if kind == Kind::Word {
+            if tag == KindTag::Word {
                 match self.block_word(blocks, end)? {
                     LoopStep::Break => break,
                     LoopStep::Continue | LoopStep::Fallback => continue,
                 }
             }
-            match kind {
-                Kind::Par
+            match tag {
+                KindTag::Par
                     if self
                         .peek_raw()
                         .is_some_and(|tok| self.tok_text(tok) == "\\par") =>
@@ -76,21 +76,21 @@ impl<'a, 'c> Parser<'a, 'c> {
                     self.star();
                     self.skip_options()?;
                 }
-                Kind::Par | Kind::Space | Kind::Newline | Kind::Comment => {
+                KindTag::Par | KindTag::Space | KindTag::Newline | KindTag::Comment => {
                     self.bump();
                 }
                 // Pandoc reads a group word such as `\bgroup` at the start of
                 // a block as a command, and not as a group.
-                Kind::Open | Kind::Close
+                KindTag::Open | KindTag::Close
                     if !self.native_features
-                        && (kind == Kind::Open || end != End::Close)
+                        && (tag == KindTag::Open || end != End::Close)
                         && self.peek_raw().is_some_and(Tok::is_group_word) =>
                 {
                     if !(self.cold.raw_block_command)(self, blocks)? {
                         self.paragraph(blocks)?;
                     }
                 }
-                Kind::Close => match end {
+                KindTag::Close => match end {
                     End::Close => break,
                     // LaTeX goes on after a `}` that closes no group.
                     _ if self.native_features => {
@@ -113,10 +113,10 @@ impl<'a, 'c> Parser<'a, 'c> {
                         self.bump();
                     }
                 },
-                Kind::Open if self.unclosed_group_word_ahead() => {
+                KindTag::Open if self.unclosed_group_word_ahead() => {
                     self.bump();
                 }
-                Kind::Open if (self.cold.group_holds_block)(self) => {
+                KindTag::Open if (self.cold.group_holds_block)(self) => {
                     let control_group = self
                         .bump()
                         .is_some_and(|tok| self.tok_text(&tok).starts_with("\\begingroup"));
@@ -432,7 +432,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 spaces += 1;
             }
         }
-        tokens.next_if(|tok| tok.kind() == Kind::Other('<'))?;
+        tokens.next_if(|tok| tok.is_other('<'))?;
         let mut inside = 0;
         let mut only_letters = true;
         let mut mode = false;

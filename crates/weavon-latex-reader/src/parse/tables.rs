@@ -169,9 +169,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         loop {
             self.round(&mut rounds)?;
             self.skip_blank();
-            let plain_empty = self
-                .peek_raw()
-                .is_some_and(|tok| tok.kind() == Kind::Symbol('\\'));
+            let plain_empty = self.peek_raw().is_some_and(|tok| tok.is_symbol('\\'));
             let rule = self.skip_rules(is_longtable)?;
             if rule && !rows.is_empty() && head_rows.is_none() {
                 head_rows = Some(rows.len());
@@ -270,8 +268,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             if self.must_stop_at(step) {
                 return Err(Stop::Late);
             }
-            match tok.kind() {
-                Kind::Word => match self.tok_word(&tok) {
+            match tok.tag() {
+                KindTag::Word => match self.tok_word(&tok) {
                     Some("begin") if self.begin_is_closed() => {
                         open.push(self.environment_name_ahead().unwrap_or_default());
                     }
@@ -307,7 +305,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     }
                     _ => {}
                 },
-                Kind::Tab if open.is_empty() => {
+                KindTag::Tab if open.is_empty() => {
                     if cells.len() == cell_limit {
                         return Err(Stop::TableLimit);
                     }
@@ -315,7 +313,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     cells.push(Vec::new());
                     continue;
                 }
-                Kind::Symbol('\\') if open.is_empty() => {
+                KindTag::Symbol if open.is_empty() && tok.is_symbol('\\') => {
                     self.bump();
                     let starred = self.star();
                     self.bracket_tokens()?;
@@ -395,8 +393,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn cell_content(&mut self) -> R<Cell> {
         let mut cell = Cell::default();
         self.skip_spaces();
-        let first = self.peek_kind()?;
-        if first == Some(Kind::Word) {
+        if self.peek_tag()? == Some(KindTag::Word) {
             let word = self
                 .peek_raw()
                 .and_then(|tok| self.tok_word_cow(tok))
@@ -430,7 +427,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 let content = self.argument_tokens().unwrap_or_default();
                 self.unread(content);
                 self.skip_spaces();
-                if self.peek_kind()? == Some(Kind::Word)
+                if self.peek_tag()? == Some(KindTag::Word)
                     && self.peek_raw().and_then(|tok| self.tok_word(tok)) == Some("multirow")
                 {
                     self.parse_multirow(&mut cell)?;
@@ -465,7 +462,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         loop {
             self.round(&mut rounds)?;
             self.skip_blank();
-            if self.peek_kind()? != Some(Kind::Word) {
+            if self.peek_tag()? != Some(KindTag::Word) {
                 return Ok(rule);
             }
             let Some(word) = self.peek_raw().and_then(|tok| self.tok_word(tok)) else {
@@ -492,10 +489,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     self.bump();
                     self.skip_options()?;
                     self.skip_spaces();
-                    if self
-                        .peek_raw()
-                        .is_some_and(|tok| tok.kind() == Kind::Other('('))
-                    {
+                    if self.peek_raw().is_some_and(|tok| tok.is_other('(')) {
                         self.bump();
                         let mut depth = 1usize;
                         while let Some(tok) = self.bump() {
@@ -651,7 +645,7 @@ fn column_specifications(
                 let mut text = Text::default();
                 read_token_group(&mut iter, |tok| text.push_str(tok.text(input, pool)));
                 let math = text.trim() == "$";
-                if tok.kind() == Kind::Other('>') {
+                if tok.is_other('>') {
                     math_prefix = math;
                 } else if let Some((_, previous)) = columns.last_mut() {
                     math_suffix |= math;

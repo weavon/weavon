@@ -81,7 +81,7 @@ impl Parser<'_, '_> {
         self.scanned.set(self.scanned.get() + tokens);
         let mut opened = None;
         for tok in &*definition.body {
-            let opens = if tok.kind() == Kind::Other(']') {
+            let opens = if tok.is_other(']') {
                 return Err(());
             } else if let Some(definition) = self.simple_macro(tok) {
                 self.body_opens(definition, fuel)?

@@ -160,6 +160,18 @@ impl Tok {
         self.payload
     }
 
+    /// True for one character `ch` with no special meaning.
+    #[inline]
+    pub fn is_other(&self, ch: char) -> bool {
+        self.tag == KindTag::Other && self.payload == u32::from(ch)
+    }
+
+    /// True for the control symbol of `ch`.
+    #[inline]
+    pub fn is_symbol(&self, ch: char) -> bool {
+        self.tag == KindTag::Symbol && self.payload == u32::from(ch)
+    }
+
     #[inline]
     pub fn new(kind: Kind, span: TextSpan) -> Self {
         let (tag, payload) = kind.encode();
