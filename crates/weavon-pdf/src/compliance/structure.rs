@@ -443,7 +443,8 @@ impl MarkedContent {
                         b"BDC" => {
                             depth += 1;
                             let named = || named_properties(doc, resources, &name);
-                            let properties = properties.take().or_else(named).unwrap_or_default();
+                            let inline = properties.take().map(|list| direct_entries(&list));
+                            let properties = inline.or_else(named).unwrap_or_default();
                             has_language_issue |=
                                 self.rulebook.has_wrong_language(doc, &properties);
                             let actual_text = doc.lookup(&properties, "ActualText");
@@ -670,6 +671,14 @@ fn selected_font(
     let state = doc.lookup_dict(&states, name).ok()?;
     let font = doc.lookup(&state, "Font").ok()?;
     font.as_array()?.first().cloned()
+}
+
+/// A property list with an indirect reference must be a named resource (ISO 32000-1, 14.6.2).
+fn direct_entries(inline: &Dict) -> Rc<Dict> {
+    let entries = inline.clone().into_iter();
+    let mut direct = Dict::new();
+    direct.extend(entries.filter(|(_, value)| value.ref_id().is_none()));
+    Rc::new(direct)
 }
 
 fn named_properties(doc: &mut Document<'_>, resources: &Dict, name: &str) -> Option<Rc<Dict>> {
