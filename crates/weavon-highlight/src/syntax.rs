@@ -7,6 +7,7 @@ use weavon_ast::slicing::SliceExt as _;
 
 pub use weavon_highlight_core::syntax::*;
 
+use crate::registry::MAX_TOTAL_DEFINITION_BYTES;
 use crate::token::TokenType;
 use crate::xml::Element;
 
@@ -446,6 +447,7 @@ pub(crate) fn resolve_syntax_keywords_parts<'a>(
     };
     let mut resolved: HashMap<(String, bool), Arc<WordSet>> = HashMap::new();
     let mut word_budget = MAX_RESOLVED_WORDS;
+    let mut read_budget = MAX_TOTAL_DEFINITION_BYTES;
     for context in contexts.values_mut() {
         for rule in &mut context.rules {
             let Matcher::Keyword(attr, list) = &mut rule.matcher else {
@@ -461,27 +463,31 @@ pub(crate) fn resolve_syntax_keywords_parts<'a>(
             let words = resolved
                 .entry(key)
                 .or_insert_with_key(|(name, case_sensitive)| {
-                    let words = collect_words(
-                        syntax_name,
-                        name,
-                        &combined,
-                        *case_sensitive,
+                    let words = if word_budget == 0 || *byte_budget == 0 {
+                        Vec::new()
+                    } else {
+                        collect_words(
+                            syntax_name,
+                            name,
+                            &combined,
+                            *case_sensitive,
+                            &mut read_budget,
+                        )
+                    };
+                    Arc::new(WordSet::within_budget(
+                        &words,
+                        !*case_sensitive,
                         &mut word_budget,
                         byte_budget,
-                    );
-                    Arc::new(if *case_sensitive {
-                        WordSet::case_sensitive(&words)
-                    } else {
-                        WordSet::case_insensitive(&words)
-                    })
+                    ))
                 });
             *list = KeywordList::Resolved(Arc::clone(words));
         }
     }
 }
 
-/// The largest number of words that the resolver collects for all keyword
-/// lists of one syntax. A definition file of a few megabytes can
+/// The largest number of different words that the resolver collects for all
+/// keyword lists of one syntax. A definition file of a few megabytes can
 /// otherwise include one large list from very many lists.
 const MAX_RESOLVED_WORDS: usize = 1_000_000;
 
@@ -493,16 +499,15 @@ const MAX_RESOLVED_WORDS: usize = 1_000_000;
 pub(crate) const MAX_RESOLVED_BYTES: usize = 32 * 1024 * 1024;
 
 /// The words of the list `list` of `syntax` and of each list that its `include`
-/// items reach. Each list is expanded once, so a cycle ends and a list that two
-/// paths include costs nothing the second time.
-/// `word_budget` and `byte_budget` cap total collected words and string bytes.
+/// items reach. Each list is expanded once, so a cycle ends. A word can occur
+/// more than once. A list costs one of `read_budget`, and a word costs one and its
+/// length, so lists that include the same large list many times come to an end.
 fn collect_words<'a, 'b>(
     syntax: &'b str,
     list: &'b str,
     lookup: &impl Fn(&str, &str) -> Option<&'a [ListItem]>,
     case_sensitive: bool,
-    word_budget: &mut usize,
-    byte_budget: &mut usize,
+    read_budget: &mut usize,
 ) -> Vec<Cow<'a, str>>
 where
     'a: 'b,
@@ -510,28 +515,28 @@ where
     let mut words = Vec::new();
     let mut expanded: HashSet<(&str, &str)> = HashSet::new();
     let mut pending: Vec<(&str, &str)> = vec![(syntax, list)];
-    while let Some((syntax, list)) = pending.pop() {
-        if *word_budget == 0 || *byte_budget == 0 {
-            break;
-        }
+    while *read_budget > 0
+        && let Some((syntax, list)) = pending.pop()
+    {
+        *read_budget -= 1;
         if !expanded.insert((syntax, list)) {
             continue;
         }
-        for item in lookup(syntax, list).unwrap_or_default() {
+        let items = lookup(syntax, list).unwrap_or_default();
+        words.reserve(items.len());
+        for item in items {
             match item {
                 ListItem::Item(word) => {
-                    let word = if case_sensitive {
+                    let Some(left) = read_budget.checked_sub(word.len() + 1) else {
+                        *read_budget = 0;
+                        break;
+                    };
+                    *read_budget = left;
+                    words.push(if case_sensitive {
                         Cow::Borrowed(word.as_str())
                     } else {
                         Cow::Owned(fold_case(word))
-                    };
-                    if *word_budget == 0 || word.len() > *byte_budget {
-                        *byte_budget = 0;
-                        break;
-                    }
-                    *word_budget -= 1;
-                    *byte_budget -= word.len();
-                    words.push(word);
+                    });
                 }
                 ListItem::IncludeList(syntax, list) => pending.push((syntax, list)),
             }
@@ -928,5 +933,23 @@ mod tests {
         assert_eq!(sets[0].len(), 2);
         assert!(sets[0].contains("a") && sets[0].contains("last"));
         assert!(sets[1].contains("next"));
+    }
+
+    /// Each rule reads the same long repeated word again, so the resolver stops
+    /// after a limited number of lists.
+    #[test]
+    fn included_lists_have_a_read_budget() {
+        let size = 64 * 1024;
+        let names: Vec<String> = (0..1_000).map(|i| format!("l{i}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut lists: Vec<_> = names
+            .iter()
+            .map(|&name| (name, vec![include("big")]))
+            .collect();
+        lists.push(("big", vec![word(&"a".repeat(size)); 100]));
+        let sets = resolve_lists(&names, lists);
+        let full = MAX_TOTAL_DEFINITION_BYTES.div_ceil(100 * (size + 1) + 2);
+        assert_eq!(sets.iter().filter(|set| set.len() == 1).count(), full);
+        assert!(sets[full..].iter().all(|set| set.is_empty()));
     }
 }
