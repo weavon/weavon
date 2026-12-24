@@ -8,7 +8,7 @@ use super::failure::{Expect, Follow, NumberPart, Parsed};
 use super::{Parser, Stop, single};
 use crate::tree::{Class, Exp};
 
-impl Parser {
+impl Parser<'_> {
     /// `\num[OPTION]{NUMBER}`. The oracle reads each option as math and drops
     /// it.
     pub(super) fn num_command(&mut self, _name: &str) -> Parsed<Option<Exp>> {

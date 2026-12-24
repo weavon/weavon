@@ -201,9 +201,9 @@ pub(super) fn sym(class: Class, text: &str) -> Exp {
 }
 
 /// The handler of one command or of a family of commands.
-type Handler = fn(&mut Parser, &str) -> Parsed<Option<Exp>>;
+type Handler<'a> = fn(&mut Parser<'a>, &str) -> Parsed<Option<Exp>>;
 
-impl Parser {
+impl Parser<'_> {
     pub(super) fn atom(&mut self) -> Parsed<Exp> {
         let Some(c) = self.peek() else {
             return self.fail("unexpected eof");
@@ -253,7 +253,7 @@ impl Parser {
     /// stays small, and a deep formula has one frame of it for each nested
     /// command.
     pub(super) fn known_command(&mut self, name: &str) -> Parsed<Option<Exp>> {
-        let handler: Handler = weavon_ast::match_name! { name,
+        let handler: Handler<'_> = weavon_ast::match_name! { name,
             "\n" | " " | ":" | ">" | "!" | "negthinspace" | "," | "thinspace" | ";" | "thickspace"
             | "negmedspace" | "negthickspace" | "enspace" | "qquad" | "quad" => {
                 Parser::space_command

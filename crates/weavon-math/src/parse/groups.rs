@@ -126,7 +126,7 @@ pub(super) fn paired_bars(chars: &[char]) -> Vec<usize> {
     paired
 }
 
-impl Parser {
+impl Parser<'_> {
     /// The delimiter after `\big` and the other size commands.
     pub(super) fn sized(&mut self, name: &str, percent: &'static str) -> Parsed<Exp> {
         self.skip_space()?;

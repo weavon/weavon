@@ -122,8 +122,10 @@ pub(crate) fn parse(
     max_depth: usize,
     target: Target,
 ) -> Parsed<(Vec<Exp>, Vec<String>)> {
+    let (chars, ascii) = macros::expand(tex);
     let mut parser = Parser {
-        chars: macros::expand(tex),
+        chars,
+        ascii,
         pos: 0,
         depth: 0,
         max_depth,
@@ -172,8 +174,11 @@ impl ScriptMarker {
     }
 }
 
-struct Parser {
+struct Parser<'a> {
     chars: Vec<char>,
+    /// The formula, or an empty string when it is not ASCII or starts with
+    /// definitions.
+    ascii: &'a str,
     pos: usize,
     depth: usize,
     max_depth: usize,
@@ -250,7 +255,7 @@ fn primes(count: usize) -> Text {
     text
 }
 
-impl Parser {
+impl Parser<'_> {
     fn fail<T>(&self, message: impl Into<String>) -> Parsed<T> {
         Err(ParseFailure::new(self.pos, message.into()))
     }
@@ -287,10 +292,13 @@ impl Parser {
     }
 
     fn text(&self, start: usize) -> Text {
-        self.chars
-            .get(start..self.pos)
-            .map(|cs| cs.iter().copied().collect())
-            .unwrap_or_default()
+        match self.ascii.get(start..self.pos) {
+            Some(text) => crate::text_new(text),
+            None => {
+                let chars = self.chars.get(start..self.pos).unwrap_or_default();
+                chars.iter().copied().collect()
+            }
+        }
     }
 
     fn peek(&self) -> Option<char> {
@@ -313,11 +321,19 @@ impl Parser {
         let mut waiting = Vec::new();
         loop {
             match self.peek() {
+                Some(' ') => self.pos += 1,
+                Some('&'..='[' | ']'..='~') if waiting.is_empty() => return Ok(()),
                 Some(c) if is_tex_space(c) => self.pos += 1,
                 Some('%') => {
                     while self.peek().is_some_and(|c| c != '\n') {
                         self.pos += 1;
                     }
+                }
+                Some('\\')
+                    if waiting.is_empty()
+                        && !matches!(self.peek_at(1), Some('a' | 'l' | 'n' | 't')) =>
+                {
+                    return Ok(());
                 }
                 Some('\\') if self.at_word("nonumber") => self.pos += 9,
                 Some('\\') if self.at_word("allowbreak") => self.pos += 11,
@@ -382,6 +398,25 @@ impl Parser {
     /// Reports whether the input at the cursor is `\NAME` and no more letters.
     fn at_word(&self, name: &str) -> bool {
         word_at(&self.chars, self.pos, name)
+    }
+
+    /// Returns `true` only when the command at the cursor is an item in each
+    /// list. The list compares each other command by name.
+    fn at_plain_command(&self) -> bool {
+        let rest = self.ascii.get(self.pos + 1..).unwrap_or_default();
+        let len = rest
+            .bytes()
+            .take_while(|byte| byte.is_ascii_alphabetic())
+            .count();
+        if len == 0 {
+            return !rest.is_empty() && !rest.starts_with(['\\', ')']);
+        }
+        let name = rest.get(..len).unwrap_or_default();
+        !(weavon_ast::is_name!(
+            name,
+            "cr" | "end" | "right" | "middle" | "rVert" | "hline" | "operatorname"
+        ) || STYLES.contains(&name)
+            || INFIX.iter().any(|infix| infix.name == name))
     }
 
     /// The length of the style command at the cursor, with its backslash.
@@ -510,6 +545,7 @@ impl Parser {
                 // the list around it.
                 Some('}' | '&') if matches!(stop, Stop::Right { .. }) => break,
                 Some(c) if is_stray(c) => return self.list_stray(stop, start, before, c),
+                Some('\\') if self.at_plain_command() => items.push(self.item(stop)?),
                 Some('\\') => {
                     if matches!(stop, Stop::Cell { .. } | Stop::Equation)
                         && (self.row_end_len().is_some() || self.at_word("end"))
@@ -759,7 +795,10 @@ impl Parser {
     ) -> Parsed<Exp> {
         let mut limits = None;
         self.skip_space()?;
-        if self.peek() == Some('\\') && (self.at_word("limits") || self.at_word("nolimits")) {
+        if self.peek() == Some('\\')
+            && matches!(self.peek_at(1), Some('l' | 'n'))
+            && (self.at_word("limits") || self.at_word("nolimits"))
+        {
             let on = self.at_word("limits");
             self.pos += if on { 7 } else { 9 };
             limits = Some(on);

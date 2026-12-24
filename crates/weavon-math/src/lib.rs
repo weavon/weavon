@@ -82,7 +82,7 @@ impl MathError {
         match self {
             MathError::Unsupported => String::new(),
             MathError::Parse { column, message } => {
-                let (line, place) = parsec_place(&macros::expand(tex), *column);
+                let (line, place) = parsec_place(&macros::expand(tex).0, *column);
                 // The oracle shows 40 characters of the line, with at most
                 // 19 columns before the place of the problem.
                 let start = place.saturating_sub(19);

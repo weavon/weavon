@@ -12,7 +12,7 @@ use super::{LIMIT_FUNCS, Parser, Stop, char_text, is_tex_space, quoted, single};
 use crate::render::{variant_char, variant_chars};
 use crate::tree::{Alphabet, Class, Exp};
 
-impl Parser {
+impl Parser<'_> {
     /// `\operatorname` after its star. Content that is text gives a function
     /// name. Other content is upright math, in which a script at the top
     /// level has an empty base.

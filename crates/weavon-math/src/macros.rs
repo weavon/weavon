@@ -245,11 +245,18 @@ impl<'a> Reader<'a> {
 }
 
 /// Reads the definitions at the start of `tex` and returns the rest of the
-/// text with each macro use expanded.
-pub(crate) fn expand(tex: &str) -> Vec<char> {
-    let chars: Vec<char> = tex.chars().collect();
-    if !tex.contains('\\') || (!tex.contains("command") && !tex.contains("\\DeclareMathOperator")) {
-        return chars;
+/// text with each macro use expanded. The second value is `tex` when it is
+/// ASCII and has no definitions, and otherwise an empty string.
+pub(crate) fn expand(tex: &str) -> (Vec<char>, &str) {
+    let ascii = if tex.is_ascii() { tex } else { "" };
+    let mut chars: Vec<char> = if ascii.is_empty() {
+        tex.chars().collect()
+    } else {
+        ascii.bytes().map(char::from).collect()
+    };
+    let start = tex.trim_start_matches(crate::parse::is_tex_space);
+    if !start.starts_with(['%', '\\']) {
+        return (chars, ascii);
     }
     let mut macros: Vec<(Vec<char>, Macro)> = Vec::new();
     let mut reader = Reader::new(&chars);
@@ -267,22 +274,22 @@ pub(crate) fn expand(tex: &str) -> Vec<char> {
         reader.skip_space();
         rest = reader.pos;
     }
-    let mut text = chars.get(rest..).map(<[char]>::to_vec).unwrap_or_default();
     if macros.is_empty() {
-        return text;
+        return (chars, ascii);
     }
     let limit = MAX_GROWTH + 4 * chars.len();
-    let original = text.clone();
+    let original = chars.split_off(rest);
+    let mut text = original.clone();
     for _ in 0..MAX_PASSES {
         match pass(&text, &macros, limit) {
             Some((next, true)) => text = next,
-            Some((next, false)) => return next,
+            Some((next, false)) => return (next, ""),
             None => break,
         }
     }
     // The oracle gives up on a macro that uses itself, and reads the text
     // with no expansion. The crate does the same at its limits.
-    original
+    (original, "")
 }
 
 /// Expands each macro use of `text` one time. `None`: the result, or the
@@ -464,6 +471,7 @@ mod tests {
     #[test]
     fn a_space_before_the_optional_argument_is_skipped() {
         let text: String = expand("\\newcommand\\f[1][x]{#1}\\f \n [y]")
+            .0
             .into_iter()
             .collect();
         assert_eq!(text, "{y}");
