@@ -19,7 +19,7 @@ use std::borrow::Cow;
 use super::decimal::{Decimal, small_int};
 use super::swar::{special_bits, starts_with_6, starts_with_10};
 use super::unescape::unescape;
-use crate::{Attr, Block, Format, Inline, Pandoc, Target, Text};
+use crate::{Attr, Block, Format, Inline, MetaValue, OrderedMap, Pandoc, Target, Text};
 
 /// The largest depth of arrays and objects that this decoder reads. The
 /// decoder uses recursion, so a deeper document goes to the tape path, which
@@ -56,6 +56,21 @@ fn string_stop(bytes: &[u8]) -> Option<usize> {
 
 /// Reads a document. `None` means that the tape path must read the text.
 pub fn decode_pandoc(text: &str, max_depth: usize) -> Option<Pandoc> {
+    decode(text, max_depth, Decoder::pandoc)
+}
+
+/// Reads a map of metadata in the order of the text. The last of two equal
+/// keys wins, at the position of the first one. `None` means that the tape
+/// path must read the text.
+pub fn decode_meta_map(text: &str, max_depth: usize) -> Option<OrderedMap<MetaValue>> {
+    decode(text, max_depth, Decoder::ordered_meta_map)
+}
+
+fn decode<'a, T>(
+    text: &'a str,
+    max_depth: usize,
+    read: fn(&mut Decoder<'a>) -> Option<T>,
+) -> Option<T> {
     let mut decoder = Decoder {
         text,
         bytes: text.as_bytes(),
@@ -65,8 +80,8 @@ pub fn decode_pandoc(text: &str, max_depth: usize) -> Option<Pandoc> {
         inline_buffers: Vec::new(),
         block_buffers: Vec::new(),
     };
-    let doc = decoder.pandoc()?;
-    decoder.only_space_follows().then_some(doc)
+    let value = read(&mut decoder)?;
+    decoder.only_space_follows().then_some(value)
 }
 
 struct Decoder<'a> {

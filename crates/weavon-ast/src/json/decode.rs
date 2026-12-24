@@ -8,14 +8,14 @@
 use std::collections::BTreeMap;
 
 use super::categories::{is_letter, is_number};
-use super::parse::{Items, Kind, Value};
+use super::parse::{Entries, Items, Kind, Value};
 use crate::keyword::{self, Names};
 use crate::slicing::SliceExt as _;
 use crate::sort::SortCold as _;
 use crate::{
     API_VERSION, Alignment, Attr, Block, Caption, Cell, Citation, CitationMode, ColSpec, ColWidth,
     Format, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, Meta, MetaValue,
-    Pandoc, QuoteType, Row, Table, TableBody, TableFoot, TableHead, Target, Text,
+    OrderedMap, Pandoc, QuoteType, Row, Table, TableBody, TableFoot, TableHead, Target, Text,
 };
 use weavon_ast_core::json::decimal::{Decimal, small_int};
 
@@ -115,6 +115,11 @@ pub trait Decode: Sized {
     /// `None` means that the caller must use the tape path: the text is not
     /// in the form that this function reads, or the type has no such path.
     fn decode_text(_text: &str, _max_depth: usize) -> Option<Self> {
+        None
+    }
+
+    /// As [`decode_text`](Self::decode_text), for a map of values of the type.
+    fn decode_map_text(_text: &str, _max_depth: usize) -> Option<OrderedMap<Self>> {
         None
     }
 }
@@ -567,17 +572,43 @@ impl Decode for MetaValue {
     fn decode(value: Value<'_>) -> Decoded<Self> {
         decode_sum(value, "MetaValue", METAS)
     }
+
+    fn decode_map_text(text: &str, max_depth: usize) -> Option<OrderedMap<Self>> {
+        super::fast::decode_meta_map(text, max_depth)
+    }
 }
 
-/// Reads a map. The first of two equal keys wins, and the keys are read in sorted order.
-fn decode_map(value: Value<'_>) -> Decoded<BTreeMap<Text, MetaValue>> {
+fn object(value: Value<'_>) -> Decoded<Entries<'_>> {
     if value.kind() != Kind::Object {
         return Err(DecodeError::new(crate::join_text!(
             "parsing Map ~Text failed, expected Object, but encountered ",
             value.type_name()
         )));
     }
-    let mut entries: Vec<_> = value.entries().collect();
+    Ok(value.entries())
+}
+
+/// Reads a map in the order of the text. The last of two equal keys wins, at
+/// the position of the first one, and no error comes from the other value.
+impl<V: Decode> Decode for OrderedMap<V> {
+    fn decode(value: Value<'_>) -> Decoded<Self> {
+        let entries = object(value)?.map(|(key, item)| (Text::new(key), item));
+        let mut out = OrderedMap::new();
+        for (key, item) in entries.collect::<OrderedMap<_>>() {
+            let value = at_key(&key, V::decode(item))?;
+            out.insert(key, value);
+        }
+        Ok(out)
+    }
+
+    fn decode_text(text: &str, max_depth: usize) -> Option<Self> {
+        V::decode_map_text(text, max_depth)
+    }
+}
+
+/// Reads a map. The first of two equal keys wins, and the keys are read in sorted order.
+fn decode_map(value: Value<'_>) -> Decoded<BTreeMap<Text, MetaValue>> {
+    let mut entries: Vec<_> = object(value)?.collect();
     entries.sort_cold_by_key(|(key, _)| *key);
     entries.dedup_by_key(|(key, _)| *key);
     // A plain loop: an iterator chain here uses a large stack frame at each level.

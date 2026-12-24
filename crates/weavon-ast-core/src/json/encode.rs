@@ -12,7 +12,7 @@ use super::haskell::show_double;
 use crate::{
     API_VERSION, Alignment, Attr, Block, Caption, Cell, Citation, CitationMode, ColSpec, ColWidth,
     Format, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, Meta, MetaValue,
-    Pandoc, QuoteType, Row, Table, TableBody, TableFoot, TableHead, Target, Text,
+    OrderedMap, Pandoc, QuoteType, Row, Table, TableBody, TableFoot, TableHead, Target, Text,
 };
 use out::Out;
 use task::{STRING_PART, Task, run, step};
@@ -201,6 +201,21 @@ impl<A: Encode, B: Encode> Encode for (A, B) {
         out.push(b',');
         self.1.write_to(out);
         out.push(b']');
+    }
+}
+
+impl<V: Encode> Encode for OrderedMap<V> {
+    fn write_to(&self, out: &mut Out) {
+        out.push(b'{');
+        for (index, (key, value)) in self.iter().enumerate() {
+            if index > 0 {
+                out.push(b',');
+            }
+            key.write_to(out);
+            out.push(b':');
+            value.write_to(out);
+        }
+        out.push(b'}');
     }
 }
 

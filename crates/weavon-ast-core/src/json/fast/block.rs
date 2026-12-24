@@ -9,8 +9,8 @@ use crate::json::swar::{
 };
 use crate::{
     API_VERSION, Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, Inline, ListAttributes,
-    ListNumberDelim, ListNumberStyle, Meta, MetaValue, Pandoc, Row, Table, TableBody, TableFoot,
-    TableHead, Text,
+    ListNumberDelim, ListNumberStyle, Meta, MetaValue, OrderedMap, Pandoc, Row, Table, TableBody,
+    TableFoot, TableHead, Text,
 };
 
 impl<'a> Decoder<'a> {
@@ -484,26 +484,40 @@ impl<'a> Decoder<'a> {
 
     /// Reads a map of metadata. Two equal keys go to the tape path, where the first one wins.
     fn meta_map(&mut self) -> Option<BTreeMap<Text, MetaValue>> {
-        self.open(b'{')?;
         let mut map = BTreeMap::new();
+        self.meta_entries(&mut |key, value| map.insert(key, value).is_none())?;
+        Some(map)
+    }
+
+    pub(super) fn ordered_meta_map(&mut self) -> Option<OrderedMap<MetaValue>> {
+        let mut map = OrderedMap::new();
+        self.meta_entries(&mut |key, value| {
+            map.insert(key, value);
+            true
+        })?;
+        Some(map)
+    }
+
+    /// Reads the entries of a map of metadata, and stops when `add` returns `false`.
+    fn meta_entries(&mut self, add: &mut dyn FnMut(Text, MetaValue) -> bool) -> Option<()> {
+        self.open(b'{')?;
         self.skip_space();
         if self.peek() == Some(b'}') {
             self.pos += 1;
             self.depth -= 1;
-            return Some(map);
+            return Some(());
         }
         loop {
             let key = self.text()?;
             self.byte(b':')?;
             let value = self.meta_value()?;
-            if map.insert(key, value).is_some() {
+            if !add(key, value) {
                 return None;
             }
             if !self.more(b'}')? {
-                break;
+                return Some(());
             }
         }
-        Some(map)
     }
 
     /// Reads the document object: each of the three keys one time, in any order.
