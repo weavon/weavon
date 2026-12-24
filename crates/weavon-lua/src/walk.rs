@@ -24,9 +24,9 @@ use crate::object::Node;
 use crate::peek::{Cx, Peek, PeekError, depth_message, lua_type_name};
 use crate::push;
 use crate::tree::{
-    SBlock, SBlockKind, SCaption, SCaptionData, SCell, SCellData, SCitation, SCitationData,
-    SInline, SInlineKind, SMeta, SMetaValue, SPandoc, SPandocData, SRow, SRowData, STable,
-    STableBody, STableBodyData, STableSection, STableSectionData, Stats, blocks_stats,
+    ListStats, SBlock, SBlockKind, SCaption, SCaptionData, SCell, SCellData, SCitation,
+    SCitationData, SInline, SInlineKind, SMeta, SMetaValue, SPandoc, SPandocData, SRow, SRowData,
+    STable, STableBody, STableBodyData, STableSection, STableSectionData, Stats, blocks_stats,
     inlines_stats,
 };
 use crate::typed::{cache_of, with_node};
@@ -37,7 +37,7 @@ mod traversal;
 use children::{
     WalkBlocksFn, WalkInlinesFn, walk_block_children, walk_cell, walk_inline_children, walk_row,
 };
-use traversal::{bottom_up_blocks, bottom_up_inlines, top_down_blocks, top_down_inlines};
+use traversal::{bottom_up, top_down};
 
 /// How a filter walks the tree: the field `traverse` of the filter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -364,8 +364,8 @@ fn check_smeta(cx: &Cx, meta: &SMeta) -> Peek<()> {
     })
 }
 
-fn check_inlines_at(cx: &Cx, items: &[SInline], level: usize) -> Peek<()> {
-    let stats = inlines_stats(items);
+fn check_items_at<T: Item>(cx: &Cx, items: &[T], level: usize) -> Peek<()> {
+    let stats = T::list_stats(items);
     if stats.list_height > 0
         && level
             .saturating_sub(1)
@@ -377,29 +377,7 @@ fn check_inlines_at(cx: &Cx, items: &[SInline], level: usize) -> Peek<()> {
     cx.check_list_stats(stats)
 }
 
-fn check_blocks_at(cx: &Cx, items: &[SBlock], level: usize) -> Peek<()> {
-    let stats = blocks_stats(items);
-    if stats.list_height > 0
-        && level
-            .saturating_sub(1)
-            .saturating_add(stats.list_height as usize)
-            > cx.max_depth
-    {
-        return Err(depth_error(cx));
-    }
-    cx.check_list_stats(stats)
-}
-
-fn check_inline_at(cx: &Cx, inline: &SInline, level: usize) -> Peek<()> {
-    let stats = inline.stats();
-    if level.saturating_add(stats.child_height as usize) > cx.max_depth {
-        return Err(depth_error(cx));
-    }
-    cx.check_stats(stats)
-}
-
-fn check_block_at(cx: &Cx, block: &SBlock, level: usize) -> Peek<()> {
-    let stats = block.stats();
+fn check_item_at(cx: &Cx, stats: Stats, level: usize) -> Peek<()> {
     if level.saturating_add(stats.child_height as usize) > cx.max_depth {
         return Err(depth_error(cx));
     }
@@ -422,11 +400,6 @@ fn call(cx: &Cx, function: &Function, argument: Value) -> Peek<(Value, bool)> {
     Ok((first, descend))
 }
 
-enum SpliceResult<T> {
-    Unchanged,
-    Replaced(Vec<T>),
-}
-
 fn is_unchanged_userdata(lua: &Lua, value: &Value, predicate: impl FnOnce(&Node) -> bool) -> bool {
     if cache_of(lua, value).is_some_and(|cache| !cache.is_empty()) {
         return false;
@@ -434,88 +407,163 @@ fn is_unchanged_userdata(lua: &Lua, value: &Value, predicate: impl FnOnce(&Node)
     with_node(lua, value, predicate).unwrap_or(false)
 }
 
-/// The new elements for one inline: `Unchanged` when the callback returns
-/// `nil` or the unmodified inline userdata.
-fn splice_inline(
-    cx: &Cx,
-    function: &Function,
-    inline: &SInline,
-) -> Peek<(SpliceResult<SInline>, bool)> {
-    let (result, descend) = call(cx, function, push::sinline(cx.lua, inline)?)?;
-    if result.is_nil()
-        || is_unchanged_userdata(
-            cx.lua,
-            &result,
-            |node| matches!(node, Node::Inline(inner) if inner.ptr_eq(inline)),
-        )
-    {
-        return Ok((SpliceResult::Unchanged, descend));
-    }
-    Ok((SpliceResult::Replaced(cx.sinlines_fuzzy(&result)?), descend))
+/// An inline or a block, with the parts of a walk that depend on its type.
+trait Item: Clone {
+    /// The filter function for a list of these items.
+    const LIST: &'static str;
+    const ELEMENT_PASS: Pass;
+    const LIST_PASS: Pass;
+
+    fn function<'a>(&self, filter: &'a Filter) -> Option<&'a Function>;
+    fn to_value(&self, lua: &Lua) -> Peek<Value>;
+    fn list_value(lua: &Lua, items: &[Self]) -> Peek<Value>;
+    fn peek_list(cx: &Cx, value: &Value) -> Peek<Vec<Self>>;
+    fn same(&self, other: &Self) -> bool;
+    fn is_node(&self, node: &Node) -> bool;
+    fn item_stats(&self) -> Stats;
+    fn list_stats(items: &[Self]) -> ListStats;
+    fn walk_children(
+        &self,
+        cx: &Cx,
+        level: usize,
+        walk_inlines: WalkInlinesFn<'_>,
+        walk_blocks: WalkBlocksFn<'_>,
+    ) -> Peek<Option<Self>>;
 }
 
-/// The new elements for one block: `Unchanged` when the callback returns
-/// `nil` or the unmodified block userdata.
-fn splice_block(
-    cx: &Cx,
-    function: &Function,
-    block: &SBlock,
-) -> Peek<(SpliceResult<SBlock>, bool)> {
-    let (result, descend) = call(cx, function, push::sblock(cx.lua, block)?)?;
-    if result.is_nil()
-        || is_unchanged_userdata(
-            cx.lua,
-            &result,
-            |node| matches!(node, Node::Block(inner) if inner.ptr_eq(block)),
-        )
-    {
-        return Ok((SpliceResult::Unchanged, descend));
-    }
-    Ok((SpliceResult::Replaced(cx.sblocks_fuzzy(&result)?), descend))
+macro_rules! item {
+    ($type:ty, $node:ident, $list:literal, $element_pass:ident, $list_pass:ident,
+     $function:ident, $push:path, $push_list:path, $peek_list:ident, $stats:path, $walk:path) => {
+        impl Item for $type {
+            const LIST: &'static str = $list;
+            const ELEMENT_PASS: Pass = Pass::$element_pass;
+            const LIST_PASS: Pass = Pass::$list_pass;
+
+            fn function<'a>(&self, filter: &'a Filter) -> Option<&'a Function> {
+                filter.$function(self)
+            }
+            fn to_value(&self, lua: &Lua) -> Peek<Value> {
+                $push(lua, self)
+            }
+            fn list_value(lua: &Lua, items: &[Self]) -> Peek<Value> {
+                $push_list(lua, items)
+            }
+            fn peek_list(cx: &Cx, value: &Value) -> Peek<Vec<Self>> {
+                cx.$peek_list(value)
+            }
+            fn same(&self, other: &Self) -> bool {
+                self.ptr_eq(other)
+            }
+            fn is_node(&self, node: &Node) -> bool {
+                matches!(node, Node::$node(inner) if inner.ptr_eq(self))
+            }
+            fn item_stats(&self) -> Stats {
+                self.stats()
+            }
+            fn list_stats(items: &[Self]) -> ListStats {
+                $stats(items)
+            }
+            fn walk_children(
+                &self,
+                cx: &Cx,
+                level: usize,
+                walk_inlines: WalkInlinesFn<'_>,
+                walk_blocks: WalkBlocksFn<'_>,
+            ) -> Peek<Option<Self>> {
+                $walk(cx, self, level, walk_inlines, walk_blocks)
+            }
+        }
+    };
 }
 
-/// Applies the `Inlines` callback to a list. Returns `(Some(new), descend)`
-/// only when the list actually changed.
-fn apply_to_inlines(
+item!(
+    SInline,
+    Inline,
+    "Inlines",
+    InlineElements,
+    InlineLists,
+    for_inline,
+    push::sinline,
+    push::sinlines,
+    sinlines_fuzzy,
+    inlines_stats,
+    walk_inline_children
+);
+item!(
+    SBlock,
+    Block,
+    "Blocks",
+    BlockElements,
+    BlockLists,
+    for_block,
+    push::sblock,
+    push::sblocks,
+    sblocks_fuzzy,
+    blocks_stats,
+    walk_block_children
+);
+
+/// Calls the function of an element. The new elements are `None` when the
+/// function returns `nil` or the unchanged element.
+fn splice<T: Item>(cx: &Cx, function: &Function, item: &T) -> Peek<(Option<Vec<T>>, bool)> {
+    let (result, descend) = call(cx, function, item.to_value(cx.lua)?)?;
+    if result.is_nil() || is_unchanged_userdata(cx.lua, &result, |node| item.is_node(node)) {
+        return Ok((None, descend));
+    }
+    Ok((Some(T::peek_list(cx, &result)?), descend))
+}
+
+/// Applies the `Inlines` or `Blocks` callback to a list. Returns
+/// `(Some(new), descend)` only when the list actually changed.
+fn apply_to_list<T: Item>(
     cx: &Cx,
     function: &Function,
-    items: &[SInline],
+    items: &[T],
     level: usize,
-) -> Peek<(Option<Vec<SInline>>, bool)> {
-    let (result, descend) = call(cx, function, push::sinlines(cx.lua, items)?)?;
+) -> Peek<(Option<Vec<T>>, bool)> {
+    let (result, descend) = call(cx, function, T::list_value(cx.lua, items)?)?;
     if result.is_nil() {
         return Ok((None, descend));
     }
-    let new = cx.sinlines_fuzzy(&result)?;
-    let unchanged =
-        new.len() == items.len() && new.iter().zip(items.iter()).all(|(a, b)| a.ptr_eq(b));
+    let new = T::peek_list(cx, &result)?;
+    let unchanged = new.len() == items.len() && new.iter().zip(items).all(|(a, b)| a.same(b));
     if unchanged {
         return Ok((None, descend));
     }
-    check_inlines_at(cx, &new, level)?;
+    check_items_at(cx, &new, level)?;
     Ok((Some(new), descend))
 }
 
-/// Applies the `Blocks` callback to a list. Returns `(Some(new), descend)`
-/// only when the list actually changed.
-fn apply_to_blocks(
-    cx: &Cx,
-    function: &Function,
-    items: &[SBlock],
-    level: usize,
-) -> Peek<(Option<Vec<SBlock>>, bool)> {
-    let (result, descend) = call(cx, function, push::sblocks(cx.lua, items)?)?;
-    if result.is_nil() {
-        return Ok((None, descend));
+/// A list that a walk copies only when an item of it changes.
+struct ListEdit<'a, T> {
+    items: &'a [T],
+    out: Option<Vec<T>>,
+}
+
+impl<'a, T: Clone> ListEdit<'a, T> {
+    fn new(items: &'a [T]) -> Self {
+        ListEdit { items, out: None }
     }
-    let new = cx.sblocks_fuzzy(&result)?;
-    let unchanged =
-        new.len() == items.len() && new.iter().zip(items.iter()).all(|(a, b)| a.ptr_eq(b));
-    if unchanged {
-        return Ok((None, descend));
+
+    /// The new list, which starts with the items before `index`.
+    #[inline(never)]
+    fn changed(&mut self, index: usize) -> &mut Vec<T> {
+        self.out.get_or_insert_with(|| {
+            let mut copy = Vec::with_capacity(self.items.len());
+            copy.extend_from_slice(self.items.at(..index));
+            copy
+        })
     }
-    check_blocks_at(cx, &new, level)?;
-    Ok((Some(new), descend))
+
+    /// Puts `new` in the place of the item at `index`, or keeps `item`.
+    #[inline(never)]
+    fn put(&mut self, index: usize, item: &T, new: Option<T>) {
+        if let Some(new) = new {
+            self.changed(index).push(new);
+        } else if let Some(out) = self.out.as_mut() {
+            out.push(item.clone());
+        }
+    }
 }
 
 /// Copy-on-write map over a slice: returns `Ok(None)` without allocation when
@@ -524,20 +572,12 @@ fn walk_vec<T: Clone>(
     items: &[T],
     mut f: impl FnMut(&T) -> Peek<Option<T>>,
 ) -> Peek<Option<Vec<T>>> {
-    let mut out: Option<Vec<T>> = None;
-    for (idx, item) in items.iter().enumerate() {
-        if let Some(changed) = f(item)? {
-            let vec = out.get_or_insert_with(|| {
-                let mut v = Vec::with_capacity(items.len());
-                v.extend_from_slice(items.at(..idx));
-                v
-            });
-            vec.push(changed);
-        } else if let Some(vec) = out.as_mut() {
-            vec.push(item.clone());
-        }
+    let mut edit = ListEdit::new(items);
+    for (index, item) in items.iter().enumerate() {
+        let new = f(item)?;
+        edit.put(index, item, new);
     }
-    Ok(out)
+    Ok(edit.out)
 }
 
 /// Walks the lists of a shared metadata value, returning `Some` only when changed.
@@ -640,16 +680,16 @@ pub(crate) fn walk_blocks_and_inlines(cx: &Cx, filter: &Filter, mut subject: Sub
         Order::Topdown => walk_subject_once(
             cx,
             &mut subject,
-            &mut |c, l| top_down_inlines(cx, filter, c, l),
-            &mut |c, l| top_down_blocks(cx, filter, c, l),
+            &mut |c, l| top_down(cx, filter, c, l),
+            &mut |c, l| top_down(cx, filter, c, l),
         ),
         Order::Typewise => {
             for pass in PASSES.into_iter().filter(|pass| filter.runs(*pass)) {
                 walk_subject_once(
                     cx,
                     &mut subject,
-                    &mut |c, l| bottom_up_inlines(cx, filter, pass, c, l),
-                    &mut |c, l| bottom_up_blocks(cx, filter, pass, c, l),
+                    &mut |c, l| bottom_up(cx, filter, pass, c, l),
+                    &mut |c, l| bottom_up(cx, filter, pass, c, l),
                 )?;
             }
             Ok(())
@@ -705,10 +745,10 @@ pub(crate) fn apply_fully(cx: &Cx, filter: &Filter, doc: &mut SPandoc) -> Peek<(
             let new_meta = walk_smeta(
                 cx,
                 &doc.data().meta,
-                &mut |c, l| top_down_inlines(cx, filter, c, l),
-                &mut |c, l| top_down_blocks(cx, filter, c, l),
+                &mut |c, l| top_down(cx, filter, c, l),
+                &mut |c, l| top_down(cx, filter, c, l),
             )?;
-            let new_blocks = top_down_blocks(cx, filter, &doc.data().blocks, 1)?;
+            let new_blocks = top_down(cx, filter, &doc.data().blocks, 1)?;
             if new_meta.is_some() || new_blocks.is_some() {
                 *doc = SPandoc::new(
                     cx,
@@ -724,10 +764,10 @@ pub(crate) fn apply_fully(cx: &Cx, filter: &Filter, doc: &mut SPandoc) -> Peek<(
                 let new_meta = walk_smeta(
                     cx,
                     &doc.data().meta,
-                    &mut |c, l| bottom_up_inlines(cx, filter, pass, c, l),
-                    &mut |c, l| bottom_up_blocks(cx, filter, pass, c, l),
+                    &mut |c, l| bottom_up(cx, filter, pass, c, l),
+                    &mut |c, l| bottom_up(cx, filter, pass, c, l),
                 )?;
-                let new_blocks = bottom_up_blocks(cx, filter, pass, &doc.data().blocks, 1)?;
+                let new_blocks = bottom_up(cx, filter, pass, &doc.data().blocks, 1)?;
                 if new_meta.is_some() || new_blocks.is_some() {
                     *doc = SPandoc::new(
                         cx,
