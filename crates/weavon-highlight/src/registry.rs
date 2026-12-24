@@ -7,7 +7,7 @@ use std::time::Instant;
 use weavon_ast::slicing::CopyExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
-use crate::syntax::{self, Syntax};
+use crate::syntax::{self, KeywordBudget, Syntax};
 use crate::token::{SourceLine, TokenType};
 use crate::tokenizer::HighlightError;
 use crate::xml;
@@ -91,16 +91,11 @@ impl OverlayEntry {
         }
     }
 
-    fn resolved(&self, registry: &Registry) -> Option<&Syntax> {
-        self.resolved
-            .get_or_init(|| {
-                let mut budget = syntax::MAX_RESOLVED_BYTES;
-                self.resolve(registry, &mut budget)
-            })
-            .as_ref()
+    fn resolved(&self) -> Option<&Syntax> {
+        self.resolved.get()?.as_ref()
     }
 
-    fn resolve(&self, registry: &Registry, budget: &mut usize) -> Option<Syntax> {
+    fn resolve(&self, registry: &Registry, budget: &mut KeywordBudget) -> Option<Syntax> {
         let mut syntax = (*self.definition).clone();
         syntax::resolve_syntax_keywords(
             &mut syntax,
@@ -184,7 +179,7 @@ impl<'a> MergedRef<'a> {
     fn resolved(&self, registry: &'a Registry) -> Option<&'a Syntax> {
         match self {
             Self::Builtin(idx, _) => registry.resolve_builtin(*idx),
-            Self::Overlay(_, entry) => entry.resolved(registry),
+            Self::Overlay(_, entry) => entry.resolved(),
         }
     }
 }
@@ -366,7 +361,7 @@ impl Registry {
         }
         let meta = builtins().get(idx)?;
         let resolved = parse_builtin(meta).map(|mut syntax| {
-            let mut budget = syntax::MAX_RESOLVED_BYTES;
+            let mut budget = KeywordBudget::new();
             let next_inflight = Inflight::Cons {
                 name: &syntax.name,
                 lists: &syntax.lists,
@@ -531,7 +526,7 @@ impl Registry {
     }
 
     /// Adds `parsed` and resolves the keyword lists of each added
-    /// definition, with one byte budget for all of them. The other
+    /// definition, with one budget for all of them. The built-in
     /// definitions resolve again on demand, because an added definition can
     /// change the lists that their `include` items reach.
     fn insert_all(&mut self, parsed: Vec<Syntax>) {
@@ -545,7 +540,7 @@ impl Registry {
         if self.builtin.is_some() {
             self.builtin = Some(BuiltinSlots::new_owned());
         }
-        let mut budget = syntax::MAX_RESOLVED_BYTES;
+        let mut budget = KeywordBudget::new();
         for entry in self.overlays.values() {
             let syntax = entry.resolve(self, &mut budget);
             let _ = entry.resolved.set(syntax);
@@ -640,14 +635,14 @@ impl Registry {
     /// lower-case keys.
     fn builtin_by_lower(
         &self,
-        table: &[u8],
+        table: &[usize],
         key: fn(&BuiltinMeta) -> &'static str,
         lower: &str,
     ) -> Option<&Syntax> {
         let metas = builtins();
-        let order = |i: &u8| {
+        let order = |i: &usize| {
             metas
-                .get(usize::from(*i))
+                .get(*i)
                 .map_or(std::cmp::Ordering::Less, |meta| cmp_lower(key(meta), lower))
         };
         let start = table.partition_point(|i| order(i).is_lt());
@@ -655,7 +650,7 @@ impl Registry {
             .get(start..)?
             .iter()
             .take_while(|i| order(i).is_eq())
-            .find_map(|i| self.resolve_builtin(usize::from(*i)))
+            .find_map(|i| self.resolve_builtin(*i))
     }
 
     /// Finds the syntax of the first class that names a language, as
@@ -789,7 +784,7 @@ impl Registry {
 
     pub(crate) fn get(&self, name: &str) -> Option<&Syntax> {
         if let Some(entry) = self.overlays.get(name) {
-            return entry.resolved(self);
+            return entry.resolved();
         }
         if self.builtin.is_some()
             && let Ok(idx) = builtins().binary_search_by_key(&name, |m| m.name())
@@ -1185,10 +1180,10 @@ mod tests {
             let lower = lang.to_lowercase();
             for (table, key) in [
                 (
-                    index.by_name.as_ref(),
+                    &index.by_name,
                     BuiltinMeta::name as fn(&BuiltinMeta) -> &'static str,
                 ),
-                (index.by_short_name.as_ref(), BuiltinMeta::short_name),
+                (&index.by_short_name, BuiltinMeta::short_name),
             ] {
                 let found = registry
                     .builtin_by_lower(table, key, &lower)

@@ -1,9 +1,8 @@
 //! Build-time clean-room syntax definitions (`MIT OR Apache-2.0`).
 //!
 //! Each language builds into a compact [`CleanSyntax`] intermediate form that
-//! `build.rs` encodes into per-language zlib streams in `clean-syntaxes.zlib`.
-//! At run time, `src/clean/mod.rs` inflates and decodes only the requested
-//! language on first use.
+//! `build.rs` packs into `syntaxes.bin`. At run time, `src/clean/mod.rs` decodes
+//! a language at its first use.
 
 mod apache;
 mod asm;

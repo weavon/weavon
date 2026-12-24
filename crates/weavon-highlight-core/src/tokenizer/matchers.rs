@@ -6,6 +6,10 @@ use crate::syntax::{CharSet, KeywordList, Matcher, Re, Rule, fold_case};
 use super::frames::{CaptureSet, Captures, Dynamic};
 use super::{Attempt, HighlightError, Span, Tokenizer};
 
+/// On a line of this many bytes or less, the set search of a dynamic pattern is
+/// faster than the ordered search.
+const SHORT_LINE: usize = 64;
+
 impl<'s, 'l> Tokenizer<'s, 'l> {
     pub(super) fn match_text(
         &mut self,
@@ -189,23 +193,22 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             let Some(sub) = self.dynamic_pattern(re, &compiled.expression)? else {
                 return Ok(None);
             };
-            // A pattern that lives for this call only gets its own memory,
-            // because the memory of the line holds addresses of patterns.
-            let mut memory = regex::LineMemory {
-                deadline: self.memory.deadline,
-                set_steps: self.memory.set_steps,
-                ..regex::LineMemory::default()
-            };
+            let long = self.line.len() > SHORT_LINE;
+            // The probe keys are addresses, and the frame can drop the pattern
+            // before the end of the line.
+            let probe = std::mem::take(&mut self.memory.probe);
             let search = regex::Search {
                 max_steps: budget,
-                ordered: false,
+                // The flag of the pattern with `%1` also holds after the
+                // substitution, because a capture gives only fixed characters.
+                ordered: long && compiled.ordered,
                 probe: false,
-                program: None,
-                memory: &mut memory,
-                base: 0,
+                program: long.then_some(&sub.program),
+                memory: &mut self.memory,
+                base: self.cursor.byte_pos,
             };
             let (m, steps) = (self.hooks.match_budgeted)(&sub.groups, &sub.re, rest, search);
-            self.memory.set_steps = memory.set_steps;
+            self.memory.probe = probe;
             (regex::FastMatch::from_option(m), steps)
         } else {
             let result = if precompiled.is_some() {
@@ -316,6 +319,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             Rc::new(Dynamic {
                 groups: (self.hooks.capturing_groups)(&re),
                 re,
+                program: regex::ProgramCell::default(),
             })
         });
         top.dynamic

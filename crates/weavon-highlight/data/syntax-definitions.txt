@@ -3666,344 +3666,297 @@ Based on csv.xml of skylighting-core 0.15 by Jonathan Poelen (jonathan.poelen@gm
   <highlighting>
     <contexts>
       <context name="Detect" lineEndContext="#stay" attribute="Column 0">
-        <RegExpr String="^(?:&quot;(?:[^&quot;]|&quot;&quot;)*&quot;|[^&quot;;|])*;" lookAhead="true" context="#pop!Semi0"/>
-        <RegExpr String="^(?:&quot;(?:[^&quot;]|&quot;&quot;)*&quot;|[^&quot;;|])*\|" lookAhead="true" context="#pop!Pipe0"/>
-        <RegExpr String="^(?:&quot;(?:[^&quot;]|&quot;&quot;)*&quot;|[^&quot;,])*," lookAhead="true" context="#pop!Comma0"/>
-        <RegExpr String="^[^&quot;;|, ]+&quot;[^&quot;;|]*;" lookAhead="true" context="#pop!Semi0ML"/>
-        <RegExpr String="^[^&quot;;|, ]+&quot;[^&quot;;|]*\|" lookAhead="true" context="#pop!Pipe0ML"/>
-        <RegExpr String="^[^&quot;,]+&quot;[^&quot;,]*," lookAhead="true" context="#pop!Comma0ML"/>
-        <RegExpr String="^[^ ]* " lookAhead="true" context="#pop!Space0"/>
+        <RegExpr String="^(?:&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)|[^&quot;;|][^;|]*)?;" lookAhead="true" context="#pop!Semi0"/>
+        <RegExpr String="^(?:[^&quot;;|][^;|]*)?\|" lookAhead="true" context="#pop!Pipe0"/>
+        <RegExpr String="^(?:&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)|[^&quot;,][^,]*)?," lookAhead="true" context="#pop!Comma0"/>
+        <RegExpr String="^[^ ]+ " lookAhead="true" context="#pop!Space0"/>
         <RegExpr String=".+" attribute="Column 0"/>
       </context>
       <context name="Comma0" lineEndContext="#stay" attribute="Column 0">
         <DetectChar char="," context="#pop!Comma1" attribute="Column 0 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=,|$)" attribute="Column 0"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 0"/>
-        <DetectChar char="&quot;" context="Comma0ML" attribute="Column 0"/>
-        <RegExpr String="[^&quot;,]+" attribute="Column 0"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=,|$)" attribute="Column 0"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="CommaError" attribute="Column 0"/>
+        <RegExpr String="[ \t]*&quot;" context="Comma0ML" attribute="Column 0"/>
+        <RegExpr String="[^,]+" attribute="Column 0"/>
       </context>
       <context name="Comma0ML" lineEndContext="#stay" attribute="Column 0">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=,|$)" context="#pop!Comma0" attribute="Column 0"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=,|$)" context="#pop" attribute="Column 0"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="#pop!CommaError" attribute="Column 0"/>
         <RegExpr String=".+" attribute="Column 0"/>
       </context>
       <context name="Comma1" lineEndContext="#pop!Comma0" attribute="Column 1">
         <DetectChar char="," context="#pop!Comma2" attribute="Column 1 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=,|$)" attribute="Column 1"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 1"/>
-        <DetectChar char="&quot;" context="Comma1ML" attribute="Column 1"/>
-        <RegExpr String="[^&quot;,]+" attribute="Column 1"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=,|$)" attribute="Column 1"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="CommaError" attribute="Column 1"/>
+        <RegExpr String="[ \t]*&quot;" context="Comma1ML" attribute="Column 1"/>
+        <RegExpr String="[^,]+" attribute="Column 1"/>
       </context>
       <context name="Comma1ML" lineEndContext="#stay" attribute="Column 1">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=,|$)" context="#pop!Comma1" attribute="Column 1"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=,|$)" context="#pop" attribute="Column 1"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="#pop!CommaError" attribute="Column 1"/>
         <RegExpr String=".+" attribute="Column 1"/>
       </context>
       <context name="Comma2" lineEndContext="#pop!Comma0" attribute="Column 2">
         <DetectChar char="," context="#pop!Comma3" attribute="Column 2 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=,|$)" attribute="Column 2"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 2"/>
-        <DetectChar char="&quot;" context="Comma2ML" attribute="Column 2"/>
-        <RegExpr String="[^&quot;,]+" attribute="Column 2"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=,|$)" attribute="Column 2"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="CommaError" attribute="Column 2"/>
+        <RegExpr String="[ \t]*&quot;" context="Comma2ML" attribute="Column 2"/>
+        <RegExpr String="[^,]+" attribute="Column 2"/>
       </context>
       <context name="Comma2ML" lineEndContext="#stay" attribute="Column 2">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=,|$)" context="#pop!Comma2" attribute="Column 2"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=,|$)" context="#pop" attribute="Column 2"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="#pop!CommaError" attribute="Column 2"/>
         <RegExpr String=".+" attribute="Column 2"/>
       </context>
       <context name="Comma3" lineEndContext="#pop!Comma0" attribute="Column 3">
         <DetectChar char="," context="#pop!Comma4" attribute="Column 3 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=,|$)" attribute="Column 3"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 3"/>
-        <DetectChar char="&quot;" context="Comma3ML" attribute="Column 3"/>
-        <RegExpr String="[^&quot;,]+" attribute="Column 3"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=,|$)" attribute="Column 3"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="CommaError" attribute="Column 3"/>
+        <RegExpr String="[ \t]*&quot;" context="Comma3ML" attribute="Column 3"/>
+        <RegExpr String="[^,]+" attribute="Column 3"/>
       </context>
       <context name="Comma3ML" lineEndContext="#stay" attribute="Column 3">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=,|$)" context="#pop!Comma3" attribute="Column 3"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=,|$)" context="#pop" attribute="Column 3"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="#pop!CommaError" attribute="Column 3"/>
         <RegExpr String=".+" attribute="Column 3"/>
       </context>
       <context name="Comma4" lineEndContext="#pop!Comma0" attribute="Column 4">
         <DetectChar char="," context="#pop!Comma5" attribute="Column 4 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=,|$)" attribute="Column 4"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 4"/>
-        <DetectChar char="&quot;" context="Comma4ML" attribute="Column 4"/>
-        <RegExpr String="[^&quot;,]+" attribute="Column 4"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=,|$)" attribute="Column 4"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="CommaError" attribute="Column 4"/>
+        <RegExpr String="[ \t]*&quot;" context="Comma4ML" attribute="Column 4"/>
+        <RegExpr String="[^,]+" attribute="Column 4"/>
       </context>
       <context name="Comma4ML" lineEndContext="#stay" attribute="Column 4">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=,|$)" context="#pop!Comma4" attribute="Column 4"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=,|$)" context="#pop" attribute="Column 4"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="#pop!CommaError" attribute="Column 4"/>
         <RegExpr String=".+" attribute="Column 4"/>
       </context>
       <context name="Comma5" lineEndContext="#pop!Comma0" attribute="Column 5">
         <DetectChar char="," context="#pop!Comma6" attribute="Column 5 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=,|$)" attribute="Column 5"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 5"/>
-        <DetectChar char="&quot;" context="Comma5ML" attribute="Column 5"/>
-        <RegExpr String="[^&quot;,]+" attribute="Column 5"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=,|$)" attribute="Column 5"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="CommaError" attribute="Column 5"/>
+        <RegExpr String="[ \t]*&quot;" context="Comma5ML" attribute="Column 5"/>
+        <RegExpr String="[^,]+" attribute="Column 5"/>
       </context>
       <context name="Comma5ML" lineEndContext="#stay" attribute="Column 5">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=,|$)" context="#pop!Comma5" attribute="Column 5"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=,|$)" context="#pop" attribute="Column 5"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="#pop!CommaError" attribute="Column 5"/>
         <RegExpr String=".+" attribute="Column 5"/>
       </context>
       <context name="Comma6" lineEndContext="#pop!Comma0" attribute="Column 6">
         <DetectChar char="," context="#pop!Comma7" attribute="Column 6 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=,|$)" attribute="Column 6"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 6"/>
-        <DetectChar char="&quot;" context="Comma6ML" attribute="Column 6"/>
-        <RegExpr String="[^&quot;,]+" attribute="Column 6"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=,|$)" attribute="Column 6"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="CommaError" attribute="Column 6"/>
+        <RegExpr String="[ \t]*&quot;" context="Comma6ML" attribute="Column 6"/>
+        <RegExpr String="[^,]+" attribute="Column 6"/>
       </context>
       <context name="Comma6ML" lineEndContext="#stay" attribute="Column 6">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=,|$)" context="#pop!Comma6" attribute="Column 6"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=,|$)" context="#pop" attribute="Column 6"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="#pop!CommaError" attribute="Column 6"/>
         <RegExpr String=".+" attribute="Column 6"/>
       </context>
       <context name="Comma7" lineEndContext="#pop!Comma0" attribute="Column 7">
         <DetectChar char="," context="#pop!Comma8" attribute="Column 7 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=,|$)" attribute="Column 7"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 7"/>
-        <DetectChar char="&quot;" context="Comma7ML" attribute="Column 7"/>
-        <RegExpr String="[^&quot;,]+" attribute="Column 7"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=,|$)" attribute="Column 7"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="CommaError" attribute="Column 7"/>
+        <RegExpr String="[ \t]*&quot;" context="Comma7ML" attribute="Column 7"/>
+        <RegExpr String="[^,]+" attribute="Column 7"/>
       </context>
       <context name="Comma7ML" lineEndContext="#stay" attribute="Column 7">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=,|$)" context="#pop!Comma7" attribute="Column 7"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=,|$)" context="#pop" attribute="Column 7"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="#pop!CommaError" attribute="Column 7"/>
         <RegExpr String=".+" attribute="Column 7"/>
       </context>
       <context name="Comma8" lineEndContext="#pop!Comma0" attribute="Column 8">
         <DetectChar char="," context="#pop!Comma9" attribute="Column 8 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=,|$)" attribute="Column 8"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 8"/>
-        <DetectChar char="&quot;" context="Comma8ML" attribute="Column 8"/>
-        <RegExpr String="[^&quot;,]+" attribute="Column 8"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=,|$)" attribute="Column 8"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="CommaError" attribute="Column 8"/>
+        <RegExpr String="[ \t]*&quot;" context="Comma8ML" attribute="Column 8"/>
+        <RegExpr String="[^,]+" attribute="Column 8"/>
       </context>
       <context name="Comma8ML" lineEndContext="#stay" attribute="Column 8">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=,|$)" context="#pop!Comma8" attribute="Column 8"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=,|$)" context="#pop" attribute="Column 8"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="#pop!CommaError" attribute="Column 8"/>
         <RegExpr String=".+" attribute="Column 8"/>
       </context>
       <context name="Comma9" lineEndContext="#pop!Comma0" attribute="Column 9">
         <DetectChar char="," context="#pop!Comma0" attribute="Column 9 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=,|$)" attribute="Column 9"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 9"/>
-        <DetectChar char="&quot;" context="Comma9ML" attribute="Column 9"/>
-        <RegExpr String="[^&quot;,]+" attribute="Column 9"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=,|$)" attribute="Column 9"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="CommaError" attribute="Column 9"/>
+        <RegExpr String="[ \t]*&quot;" context="Comma9ML" attribute="Column 9"/>
+        <RegExpr String="[^,]+" attribute="Column 9"/>
       </context>
       <context name="Comma9ML" lineEndContext="#stay" attribute="Column 9">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=,|$)" context="#pop!Comma9" attribute="Column 9"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=,|$)" context="#pop" attribute="Column 9"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="#pop!CommaError" attribute="Column 9"/>
         <RegExpr String=".+" attribute="Column 9"/>
+      </context>
+      <context name="CommaError" lineEndContext="#pop" attribute="Error">
+        <RegExpr String="[^,]+" context="#pop" attribute="Error"/>
       </context>
       <context name="Semi0" lineEndContext="#stay" attribute="Column 0">
         <DetectChar char=";" context="#pop!Semi1" attribute="Column 0 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=;|$)" attribute="Column 0"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 0"/>
-        <DetectChar char="&quot;" context="Semi0ML" attribute="Column 0"/>
-        <RegExpr String="[^&quot;;]+" attribute="Column 0"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=;|$)" attribute="Column 0"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="SemiError" attribute="Column 0"/>
+        <RegExpr String="[ \t]*&quot;" context="Semi0ML" attribute="Column 0"/>
+        <RegExpr String="[^;]+" attribute="Column 0"/>
       </context>
       <context name="Semi0ML" lineEndContext="#stay" attribute="Column 0">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=;|$)" context="#pop!Semi0" attribute="Column 0"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=;|$)" context="#pop" attribute="Column 0"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="#pop!SemiError" attribute="Column 0"/>
         <RegExpr String=".+" attribute="Column 0"/>
       </context>
       <context name="Semi1" lineEndContext="#pop!Semi0" attribute="Column 1">
         <DetectChar char=";" context="#pop!Semi2" attribute="Column 1 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=;|$)" attribute="Column 1"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 1"/>
-        <DetectChar char="&quot;" context="Semi1ML" attribute="Column 1"/>
-        <RegExpr String="[^&quot;;]+" attribute="Column 1"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=;|$)" attribute="Column 1"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="SemiError" attribute="Column 1"/>
+        <RegExpr String="[ \t]*&quot;" context="Semi1ML" attribute="Column 1"/>
+        <RegExpr String="[^;]+" attribute="Column 1"/>
       </context>
       <context name="Semi1ML" lineEndContext="#stay" attribute="Column 1">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=;|$)" context="#pop!Semi1" attribute="Column 1"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=;|$)" context="#pop" attribute="Column 1"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="#pop!SemiError" attribute="Column 1"/>
         <RegExpr String=".+" attribute="Column 1"/>
       </context>
       <context name="Semi2" lineEndContext="#pop!Semi0" attribute="Column 2">
         <DetectChar char=";" context="#pop!Semi3" attribute="Column 2 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=;|$)" attribute="Column 2"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 2"/>
-        <DetectChar char="&quot;" context="Semi2ML" attribute="Column 2"/>
-        <RegExpr String="[^&quot;;]+" attribute="Column 2"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=;|$)" attribute="Column 2"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="SemiError" attribute="Column 2"/>
+        <RegExpr String="[ \t]*&quot;" context="Semi2ML" attribute="Column 2"/>
+        <RegExpr String="[^;]+" attribute="Column 2"/>
       </context>
       <context name="Semi2ML" lineEndContext="#stay" attribute="Column 2">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=;|$)" context="#pop!Semi2" attribute="Column 2"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=;|$)" context="#pop" attribute="Column 2"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="#pop!SemiError" attribute="Column 2"/>
         <RegExpr String=".+" attribute="Column 2"/>
       </context>
       <context name="Semi3" lineEndContext="#pop!Semi0" attribute="Column 3">
         <DetectChar char=";" context="#pop!Semi4" attribute="Column 3 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=;|$)" attribute="Column 3"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 3"/>
-        <DetectChar char="&quot;" context="Semi3ML" attribute="Column 3"/>
-        <RegExpr String="[^&quot;;]+" attribute="Column 3"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=;|$)" attribute="Column 3"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="SemiError" attribute="Column 3"/>
+        <RegExpr String="[ \t]*&quot;" context="Semi3ML" attribute="Column 3"/>
+        <RegExpr String="[^;]+" attribute="Column 3"/>
       </context>
       <context name="Semi3ML" lineEndContext="#stay" attribute="Column 3">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=;|$)" context="#pop!Semi3" attribute="Column 3"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=;|$)" context="#pop" attribute="Column 3"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="#pop!SemiError" attribute="Column 3"/>
         <RegExpr String=".+" attribute="Column 3"/>
       </context>
       <context name="Semi4" lineEndContext="#pop!Semi0" attribute="Column 4">
         <DetectChar char=";" context="#pop!Semi5" attribute="Column 4 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=;|$)" attribute="Column 4"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 4"/>
-        <DetectChar char="&quot;" context="Semi4ML" attribute="Column 4"/>
-        <RegExpr String="[^&quot;;]+" attribute="Column 4"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=;|$)" attribute="Column 4"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="SemiError" attribute="Column 4"/>
+        <RegExpr String="[ \t]*&quot;" context="Semi4ML" attribute="Column 4"/>
+        <RegExpr String="[^;]+" attribute="Column 4"/>
       </context>
       <context name="Semi4ML" lineEndContext="#stay" attribute="Column 4">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=;|$)" context="#pop!Semi4" attribute="Column 4"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=;|$)" context="#pop" attribute="Column 4"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="#pop!SemiError" attribute="Column 4"/>
         <RegExpr String=".+" attribute="Column 4"/>
       </context>
       <context name="Semi5" lineEndContext="#pop!Semi0" attribute="Column 5">
         <DetectChar char=";" context="#pop!Semi6" attribute="Column 5 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=;|$)" attribute="Column 5"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 5"/>
-        <DetectChar char="&quot;" context="Semi5ML" attribute="Column 5"/>
-        <RegExpr String="[^&quot;;]+" attribute="Column 5"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=;|$)" attribute="Column 5"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="SemiError" attribute="Column 5"/>
+        <RegExpr String="[ \t]*&quot;" context="Semi5ML" attribute="Column 5"/>
+        <RegExpr String="[^;]+" attribute="Column 5"/>
       </context>
       <context name="Semi5ML" lineEndContext="#stay" attribute="Column 5">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=;|$)" context="#pop!Semi5" attribute="Column 5"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=;|$)" context="#pop" attribute="Column 5"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="#pop!SemiError" attribute="Column 5"/>
         <RegExpr String=".+" attribute="Column 5"/>
       </context>
       <context name="Semi6" lineEndContext="#pop!Semi0" attribute="Column 6">
         <DetectChar char=";" context="#pop!Semi7" attribute="Column 6 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=;|$)" attribute="Column 6"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 6"/>
-        <DetectChar char="&quot;" context="Semi6ML" attribute="Column 6"/>
-        <RegExpr String="[^&quot;;]+" attribute="Column 6"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=;|$)" attribute="Column 6"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="SemiError" attribute="Column 6"/>
+        <RegExpr String="[ \t]*&quot;" context="Semi6ML" attribute="Column 6"/>
+        <RegExpr String="[^;]+" attribute="Column 6"/>
       </context>
       <context name="Semi6ML" lineEndContext="#stay" attribute="Column 6">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=;|$)" context="#pop!Semi6" attribute="Column 6"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=;|$)" context="#pop" attribute="Column 6"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="#pop!SemiError" attribute="Column 6"/>
         <RegExpr String=".+" attribute="Column 6"/>
       </context>
       <context name="Semi7" lineEndContext="#pop!Semi0" attribute="Column 7">
         <DetectChar char=";" context="#pop!Semi8" attribute="Column 7 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=;|$)" attribute="Column 7"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 7"/>
-        <DetectChar char="&quot;" context="Semi7ML" attribute="Column 7"/>
-        <RegExpr String="[^&quot;;]+" attribute="Column 7"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=;|$)" attribute="Column 7"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="SemiError" attribute="Column 7"/>
+        <RegExpr String="[ \t]*&quot;" context="Semi7ML" attribute="Column 7"/>
+        <RegExpr String="[^;]+" attribute="Column 7"/>
       </context>
       <context name="Semi7ML" lineEndContext="#stay" attribute="Column 7">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=;|$)" context="#pop!Semi7" attribute="Column 7"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=;|$)" context="#pop" attribute="Column 7"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="#pop!SemiError" attribute="Column 7"/>
         <RegExpr String=".+" attribute="Column 7"/>
       </context>
       <context name="Semi8" lineEndContext="#pop!Semi0" attribute="Column 8">
         <DetectChar char=";" context="#pop!Semi9" attribute="Column 8 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=;|$)" attribute="Column 8"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 8"/>
-        <DetectChar char="&quot;" context="Semi8ML" attribute="Column 8"/>
-        <RegExpr String="[^&quot;;]+" attribute="Column 8"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=;|$)" attribute="Column 8"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="SemiError" attribute="Column 8"/>
+        <RegExpr String="[ \t]*&quot;" context="Semi8ML" attribute="Column 8"/>
+        <RegExpr String="[^;]+" attribute="Column 8"/>
       </context>
       <context name="Semi8ML" lineEndContext="#stay" attribute="Column 8">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=;|$)" context="#pop!Semi8" attribute="Column 8"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=;|$)" context="#pop" attribute="Column 8"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="#pop!SemiError" attribute="Column 8"/>
         <RegExpr String=".+" attribute="Column 8"/>
       </context>
       <context name="Semi9" lineEndContext="#pop!Semi0" attribute="Column 9">
         <DetectChar char=";" context="#pop!Semi0" attribute="Column 9 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=;|$)" attribute="Column 9"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 9"/>
-        <DetectChar char="&quot;" context="Semi9ML" attribute="Column 9"/>
-        <RegExpr String="[^&quot;;]+" attribute="Column 9"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=;|$)" attribute="Column 9"/>
+        <RegExpr String="[ \t]*&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="SemiError" attribute="Column 9"/>
+        <RegExpr String="[ \t]*&quot;" context="Semi9ML" attribute="Column 9"/>
+        <RegExpr String="[^;]+" attribute="Column 9"/>
       </context>
       <context name="Semi9ML" lineEndContext="#stay" attribute="Column 9">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=;|$)" context="#pop!Semi9" attribute="Column 9"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)(?=;|$)" context="#pop" attribute="Column 9"/>
+        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?!&quot;)" context="#pop!SemiError" attribute="Column 9"/>
         <RegExpr String=".+" attribute="Column 9"/>
+      </context>
+      <context name="SemiError" lineEndContext="#pop" attribute="Error">
+        <RegExpr String="[^;]+" context="#pop" attribute="Error"/>
       </context>
       <context name="Pipe0" lineEndContext="#stay" attribute="Column 0">
         <DetectChar char="|" context="#pop!Pipe1" attribute="Column 0 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=\||$)" attribute="Column 0"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 0"/>
-        <DetectChar char="&quot;" context="Pipe0ML" attribute="Column 0"/>
-        <RegExpr String="[^&quot;\|]+" attribute="Column 0"/>
-      </context>
-      <context name="Pipe0ML" lineEndContext="#stay" attribute="Column 0">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=\||$)" context="#pop!Pipe0" attribute="Column 0"/>
-        <RegExpr String=".+" attribute="Column 0"/>
+        <RegExpr String="[^|]+" attribute="Column 0"/>
       </context>
       <context name="Pipe1" lineEndContext="#pop!Pipe0" attribute="Column 1">
         <DetectChar char="|" context="#pop!Pipe2" attribute="Column 1 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=\||$)" attribute="Column 1"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 1"/>
-        <DetectChar char="&quot;" context="Pipe1ML" attribute="Column 1"/>
-        <RegExpr String="[^&quot;\|]+" attribute="Column 1"/>
-      </context>
-      <context name="Pipe1ML" lineEndContext="#stay" attribute="Column 1">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=\||$)" context="#pop!Pipe1" attribute="Column 1"/>
-        <RegExpr String=".+" attribute="Column 1"/>
+        <RegExpr String="[^|]+" attribute="Column 1"/>
       </context>
       <context name="Pipe2" lineEndContext="#pop!Pipe0" attribute="Column 2">
         <DetectChar char="|" context="#pop!Pipe3" attribute="Column 2 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=\||$)" attribute="Column 2"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 2"/>
-        <DetectChar char="&quot;" context="Pipe2ML" attribute="Column 2"/>
-        <RegExpr String="[^&quot;\|]+" attribute="Column 2"/>
-      </context>
-      <context name="Pipe2ML" lineEndContext="#stay" attribute="Column 2">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=\||$)" context="#pop!Pipe2" attribute="Column 2"/>
-        <RegExpr String=".+" attribute="Column 2"/>
+        <RegExpr String="[^|]+" attribute="Column 2"/>
       </context>
       <context name="Pipe3" lineEndContext="#pop!Pipe0" attribute="Column 3">
         <DetectChar char="|" context="#pop!Pipe4" attribute="Column 3 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=\||$)" attribute="Column 3"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 3"/>
-        <DetectChar char="&quot;" context="Pipe3ML" attribute="Column 3"/>
-        <RegExpr String="[^&quot;\|]+" attribute="Column 3"/>
-      </context>
-      <context name="Pipe3ML" lineEndContext="#stay" attribute="Column 3">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=\||$)" context="#pop!Pipe3" attribute="Column 3"/>
-        <RegExpr String=".+" attribute="Column 3"/>
+        <RegExpr String="[^|]+" attribute="Column 3"/>
       </context>
       <context name="Pipe4" lineEndContext="#pop!Pipe0" attribute="Column 4">
         <DetectChar char="|" context="#pop!Pipe5" attribute="Column 4 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=\||$)" attribute="Column 4"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 4"/>
-        <DetectChar char="&quot;" context="Pipe4ML" attribute="Column 4"/>
-        <RegExpr String="[^&quot;\|]+" attribute="Column 4"/>
-      </context>
-      <context name="Pipe4ML" lineEndContext="#stay" attribute="Column 4">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=\||$)" context="#pop!Pipe4" attribute="Column 4"/>
-        <RegExpr String=".+" attribute="Column 4"/>
+        <RegExpr String="[^|]+" attribute="Column 4"/>
       </context>
       <context name="Pipe5" lineEndContext="#pop!Pipe0" attribute="Column 5">
         <DetectChar char="|" context="#pop!Pipe6" attribute="Column 5 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=\||$)" attribute="Column 5"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 5"/>
-        <DetectChar char="&quot;" context="Pipe5ML" attribute="Column 5"/>
-        <RegExpr String="[^&quot;\|]+" attribute="Column 5"/>
-      </context>
-      <context name="Pipe5ML" lineEndContext="#stay" attribute="Column 5">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=\||$)" context="#pop!Pipe5" attribute="Column 5"/>
-        <RegExpr String=".+" attribute="Column 5"/>
+        <RegExpr String="[^|]+" attribute="Column 5"/>
       </context>
       <context name="Pipe6" lineEndContext="#pop!Pipe0" attribute="Column 6">
         <DetectChar char="|" context="#pop!Pipe7" attribute="Column 6 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=\||$)" attribute="Column 6"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 6"/>
-        <DetectChar char="&quot;" context="Pipe6ML" attribute="Column 6"/>
-        <RegExpr String="[^&quot;\|]+" attribute="Column 6"/>
-      </context>
-      <context name="Pipe6ML" lineEndContext="#stay" attribute="Column 6">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=\||$)" context="#pop!Pipe6" attribute="Column 6"/>
-        <RegExpr String=".+" attribute="Column 6"/>
+        <RegExpr String="[^|]+" attribute="Column 6"/>
       </context>
       <context name="Pipe7" lineEndContext="#pop!Pipe0" attribute="Column 7">
         <DetectChar char="|" context="#pop!Pipe8" attribute="Column 7 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=\||$)" attribute="Column 7"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 7"/>
-        <DetectChar char="&quot;" context="Pipe7ML" attribute="Column 7"/>
-        <RegExpr String="[^&quot;\|]+" attribute="Column 7"/>
-      </context>
-      <context name="Pipe7ML" lineEndContext="#stay" attribute="Column 7">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=\||$)" context="#pop!Pipe7" attribute="Column 7"/>
-        <RegExpr String=".+" attribute="Column 7"/>
+        <RegExpr String="[^|]+" attribute="Column 7"/>
       </context>
       <context name="Pipe8" lineEndContext="#pop!Pipe0" attribute="Column 8">
         <DetectChar char="|" context="#pop!Pipe9" attribute="Column 8 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=\||$)" attribute="Column 8"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 8"/>
-        <DetectChar char="&quot;" context="Pipe8ML" attribute="Column 8"/>
-        <RegExpr String="[^&quot;\|]+" attribute="Column 8"/>
-      </context>
-      <context name="Pipe8ML" lineEndContext="#stay" attribute="Column 8">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=\||$)" context="#pop!Pipe8" attribute="Column 8"/>
-        <RegExpr String=".+" attribute="Column 8"/>
+        <RegExpr String="[^|]+" attribute="Column 8"/>
       </context>
       <context name="Pipe9" lineEndContext="#pop!Pipe0" attribute="Column 9">
         <DetectChar char="|" context="#pop!Pipe0" attribute="Column 9 Separator"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;(?=\||$)" attribute="Column 9"/>
-        <RegExpr String="&quot;(?:[^&quot;]|&quot;&quot;)*&quot;.*" attribute="Column 9"/>
-        <DetectChar char="&quot;" context="Pipe9ML" attribute="Column 9"/>
-        <RegExpr String="[^&quot;\|]+" attribute="Column 9"/>
-      </context>
-      <context name="Pipe9ML" lineEndContext="#stay" attribute="Column 9">
-        <RegExpr String="(?:[^&quot;]|&quot;&quot;)*&quot;(?=\||$)" context="#pop!Pipe9" attribute="Column 9"/>
-        <RegExpr String=".+" attribute="Column 9"/>
+        <RegExpr String="[^|]+" attribute="Column 9"/>
       </context>
       <context name="Space0" lineEndContext="#stay" attribute="Column 0">
         <RegExpr String=" +" context="#pop!Space1" attribute="Column 0 Separator"/>

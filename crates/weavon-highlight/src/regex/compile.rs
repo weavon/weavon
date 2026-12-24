@@ -202,7 +202,13 @@ pub(super) fn mconcat(parts: Vec<Regex>) -> Regex {
     if parts.is_empty() {
         return Regex::MatchNull;
     }
-    let mut items: Vec<Regex> = parts.into_iter().flat_map(flatten).collect();
+    let mut items = Vec::with_capacity(parts.len() + 1);
+    for part in parts {
+        match part {
+            Regex::MatchConcat(inner) => items.extend(inner),
+            part => items.push(part),
+        }
+    }
     items.push(Regex::MatchNull);
     Regex::MatchConcat(items)
 }
@@ -230,9 +236,10 @@ pub(super) fn children(re: &Regex) -> &[Regex] {
 }
 
 fn measure(re: &Regex) -> (usize, usize) {
-    let mut stack = vec![(re, 1usize)];
+    let mut stack: Vec<(&Regex, usize)> = Vec::new();
     let (mut depth, mut size) = (0, 0);
-    while let Some((node, d)) = stack.pop() {
+    let mut next = Some((re, 1usize));
+    while let Some((node, d)) = next {
         size += 1;
         depth = depth.max(d);
         if let Regex::MatchAlt(a, b) = node {
@@ -240,6 +247,7 @@ fn measure(re: &Regex) -> (usize, usize) {
             stack.push((b, d + 1));
         }
         stack.extend(children(node).iter().map(|c| (c, d + 1)));
+        next = stack.pop();
     }
     (depth, size)
 }
