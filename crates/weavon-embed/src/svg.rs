@@ -10,7 +10,7 @@ use weavon_tagsoup::{
     AttrRange, BorrowedAttr, BorrowedTokenKind as TokenKind, BorrowedTokens, tokenize_borrowed,
 };
 
-use crate::fetch::{Fetcher, Resource};
+use crate::fetch::{DEADLINE_CHECK_TOKENS, Fetcher, Resource};
 use crate::render::render;
 use crate::{attribute, value};
 
@@ -28,7 +28,6 @@ struct Image<'a> {
     has_close: bool,
 }
 
-/// The tokens that replace an image at a position of the document.
 pub(crate) struct Replacement<'a> {
     pub(crate) position: usize,
     pub(crate) tokens: Vec<TokenKind<'a>>,
@@ -64,7 +63,6 @@ impl<'a> Inliner<'a> {
     }
 
     pub(crate) fn expand(&self, fetcher: &mut Fetcher<'_>) -> Result<Vec<Replacement<'_>>> {
-        // The root attributes of each SVG by digest, or `None` when it has no complete root.
         let mut definitions: HashMap<Rc<str>, Option<Attributes<'_>>> = HashMap::new();
         let mut digests: HashMap<*const Resource, Rc<str>> = HashMap::new();
         let mut replacements = Vec::with_capacity(self.images.len());
@@ -92,7 +90,7 @@ impl<'a> Inliner<'a> {
                 dimensions(&mut root);
                 let mut prefixed = 0;
                 for (step, token) in tokens.at(1..).iter().enumerate() {
-                    if step.is_multiple_of(64) {
+                    if step.is_multiple_of(DEADLINE_CHECK_TOKENS) {
                         fetcher.check_deadline()?;
                     }
                     if let TokenKind::Open(_, range) = token {
@@ -128,7 +126,6 @@ impl<'a> Inliner<'a> {
     }
 }
 
-/// Makes an open tag and adds its attributes to the table.
 fn open<'a>(
     name: &'a str,
     attributes: Attributes<'a>,
@@ -142,8 +139,6 @@ fn open<'a>(
     TokenKind::Open(name.into(), range)
 }
 
-/// Returns the range of the root attributes, the tokens from the root to its
-/// close tag, and the attribute table.
 fn parse(bytes: &[u8]) -> Option<(AttrRange, Vec<TokenKind<'_>>, Attributes<'_>)> {
     let BorrowedTokens { tokens, attrs } = tokenize_borrowed(std::str::from_utf8(bytes).ok()?);
     let mut root = None;
@@ -254,8 +249,6 @@ fn dimensions(attributes: &mut Attributes<'_>) {
     }
 }
 
-/// Adds the size of each new value to `size` and refuses a total above the limit
-/// before it makes the value.
 fn prefix_references(
     attributes: &mut [BorrowedAttr<'_>],
     prefix: &str,

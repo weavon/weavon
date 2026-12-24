@@ -765,7 +765,6 @@ fn soon() -> Option<std::time::Instant> {
     Some(std::time::Instant::now() + std::time::Duration::from_secs(60))
 }
 
-/// Cancels the conversion while it supplies a file.
 struct CancelOnRead {
     token: weavon_core::CancelToken,
     contents: Vec<u8>,

@@ -6,8 +6,7 @@ use weavon_core::shared::IntoText;
 use crate::data_uri::data_uri;
 use crate::fetch::{Fetched, Fetcher, Resource, http_parts, path_part, scheme_parts};
 
-/// The number of CSS bytes between two checks of the deadline.
-const CHECK_INTERVAL: usize = 1 << 16;
+const DEADLINE_CHECK_BYTES: usize = 1 << 16;
 
 pub(crate) enum Base {
     Document,
@@ -82,7 +81,7 @@ pub(crate) fn process(
     fetcher: &mut Fetcher<'_>,
 ) -> Result<(Vec<u8>, usize)> {
     if import_key.is_some() {
-        fetcher.charge_css_work(bytes.len())?;
+        fetcher.charge_css_bytes(bytes.len())?;
     }
     let mut output = CssOutput::default();
     let mut stack = import_key.into_iter().map(Text::new).collect();
@@ -131,7 +130,6 @@ fn scan(
     let external = !stack.is_empty();
     let start = output.bytes.len();
     let mut delimiters = Delimiters::default();
-    // The input from `copied` to `position` goes to the output without a change.
     let mut copied = 0;
     let mut position = 0;
     let mut next_check = 0;
@@ -143,7 +141,7 @@ fn scan(
         position += found;
         if position >= next_check {
             fetcher.check_deadline()?;
-            next_check = position + CHECK_INTERVAL;
+            next_check = position + DEADLINE_CHECK_BYTES;
         }
         let rest = input.at(position..);
         if whitespace(rest[0]) {
@@ -181,7 +179,6 @@ fn scan(
         } else if let Some((target, tail)) = url_target(rest, &mut delimiters) {
             output.emit(input.at(copied..position + 4), external, fetcher)?;
             position = input.len() - tail.len();
-            // The closing parenthesis starts the next copy.
             copied = position - 1;
             let uri = match target.resolve(base, fetcher)? {
                 Some(url) => encode_url(&url, fetcher, stack, depth)?,
@@ -278,8 +275,7 @@ impl Target<'_> {
             return Ok(None);
         }
         let resolved = base.resolve(url);
-        // The cache and the log keep one copy of the base path for each URL.
-        fetcher.charge_css_work(resolved.len().saturating_sub(url.len()))?;
+        fetcher.charge_css_bytes(resolved.len().saturating_sub(url.len()))?;
         Ok(Some(resolved))
     }
 }

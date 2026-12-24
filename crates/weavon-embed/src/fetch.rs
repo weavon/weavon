@@ -16,6 +16,8 @@ use crate::css::Base;
 
 const MAX_CSS_EXPANSIONS: usize = 16_384;
 const DECODE_STEP: u64 = 1 << 20;
+/// The number of tokens between two checks of the deadline.
+pub(crate) const DEADLINE_CHECK_TOKENS: usize = 64;
 const SIZE_LIMIT: &str = "the resource exceeds the size limit";
 const GZIP_ERROR: &str = "could not decompress: Codec.Compression.Zlib: compressed data stream format error (incorrect header check)";
 
@@ -37,7 +39,6 @@ pub(crate) struct Resource {
 pub(crate) struct Fetcher<'a> {
     context: &'a mut Context,
     host: Option<&'a mut dyn Host>,
-    /// Results by type hint, then by URL. An absent hint is empty.
     cache: BTreeMap<Text, HashMap<Text, Fetched>>,
     remaining: u64,
     cache_remaining: u64,
@@ -113,11 +114,10 @@ impl<'a> Fetcher<'a> {
             .css_expansions_remaining
             .checked_sub(1)
             .ok_or_else(embed_size_error)?;
-        self.charge_css_work(bytes)
+        self.charge_css_bytes(bytes)
     }
 
-    /// Counts bytes that CSS processing reads or makes and that the output can omit.
-    pub(crate) fn charge_css_work(&mut self, bytes: usize) -> Result<()> {
+    pub(crate) fn charge_css_bytes(&mut self, bytes: usize) -> Result<()> {
         take(&mut self.css_bytes_remaining, bytes)
     }
 
@@ -132,8 +132,7 @@ impl<'a> Fetcher<'a> {
         take(&mut self.remaining, bytes)
     }
 
-    /// Returns the number of bytes that the output gets from resources.
-    pub(crate) fn embedded(&self) -> usize {
+    pub(crate) fn embedded_bytes(&self) -> usize {
         (self.context.limits.max_embedded_size - self.remaining) as usize
     }
 
@@ -434,7 +433,6 @@ impl<'a> Fetcher<'a> {
         Ok(Fetched::Failed)
     }
 
-    /// Returns whether the data is valid up to the size limits.
     fn decode_gzip(&self, compressed: &[u8], decoded: &mut Vec<u8>) -> Result<bool> {
         let limit = self
             .context

@@ -4,9 +4,6 @@ use weavon_core::shared::has_byte;
 
 use weavon_tagsoup::{BorrowedAttr, BorrowedTokenKind as TokenKind, PANDOC};
 
-/// Appends borrowed tokens as `weavon_tagsoup::render` does.
-///
-/// `raw` names the open tag whose text has no escapes. It carries over to the next call.
 pub(crate) fn render<'a>(
     tokens: &'a [TokenKind<'_>],
     attrs: &[BorrowedAttr<'_>],
@@ -64,11 +61,8 @@ fn open_tag(name: &str, attributes: &[BorrowedAttr<'_>], end: &str, out: &mut St
 }
 
 fn escape(mut text: &str, out: &mut String) {
-    // Without branches, the test costs the same for each byte.
-    let special = |byte: u8| {
-        (byte == b'&') | (byte == b'<') | (byte == b'>') | (byte == b'"') | (byte == b'\'')
-    };
-    // A data URI is long and needs no escape. For a long text, `memchr` is faster than the loop.
+    let special = |byte: u8| matches!(byte, b'&' | b'<' | b'>' | b'"' | b'\'');
+    // For a long text, `memchr` is faster than the loop.
     if text.len() < 256 || b"&<>\"'".iter().any(|&byte| has_byte(text, byte)) {
         while let Some(index) = text.bytes().position(special) {
             out.push_str(text.at(..index));

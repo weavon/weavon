@@ -19,7 +19,7 @@ use weavon_tagsoup::{
 
 use crate::css::Base;
 use crate::data_uri::{data_uri, to_text};
-use crate::fetch::{Fetched, Fetcher, Resource};
+use crate::fetch::{DEADLINE_CHECK_TOKENS, Fetched, Fetcher, Resource};
 use crate::render::render;
 
 type Result<T> = std::result::Result<T, weavon_core::error::BoxError>;
@@ -46,8 +46,7 @@ fn embed(html: &str, mut fetcher: Fetcher<'_>) -> Result<String> {
     let mut svgs = svg::Inliner::default();
     let mut steps = 0usize;
     while let Some(token) = tokens.next() {
-        // A fetch and a style sheet check the deadline too.
-        if steps.is_multiple_of(64) {
+        if steps.is_multiple_of(DEADLINE_CHECK_TOKENS) {
             fetcher.check_deadline()?;
         }
         steps += 1;
@@ -79,7 +78,7 @@ fn embed(html: &str, mut fetcher: Fetcher<'_>) -> Result<String> {
                     let kept = move_first(attributes, key, uri);
                     range.len -= (attributes.len() - kept) as u32;
                 }
-                External::Inline(mime, text) => {
+                External::Inline { mime, text } => {
                     range.len = 0;
                     if let (Some(mime), Some(first)) = (mime, attributes.first_mut()) {
                         *first = ("type".into(), mime);
@@ -114,7 +113,7 @@ fn embed(html: &str, mut fetcher: Fetcher<'_>) -> Result<String> {
         rewritten.push(TokenKind::Open(name, range));
     }
     let svgs = svgs.expand(&mut fetcher)?;
-    let mut output = String::with_capacity(html.len() + fetcher.embedded());
+    let mut output = String::with_capacity(html.len() + fetcher.embedded_bytes());
     let mut raw = None;
     let mut position = 0;
     for svg in &svgs {
@@ -127,13 +126,13 @@ fn embed(html: &str, mut fetcher: Fetcher<'_>) -> Result<String> {
     Ok(output)
 }
 
-/// The result of a `link` or `script` tag.
 enum External<'a> {
     Unchanged,
-    /// The new URI of the resource.
     Reference(Cow<'a, str>),
-    /// The value of the `type` attribute and the text of an inline element.
-    Inline(Option<Cow<'a, str>>, String),
+    Inline {
+        mime: Option<Cow<'a, str>>,
+        text: String,
+    },
 }
 
 fn external<'a>(
@@ -162,7 +161,10 @@ fn external<'a>(
             && !attribute(attributes, "media").is_some_and(|media| !media.is_empty())
         {
             fetcher.charge(text.len())?;
-            return Ok(External::Inline(Some("text/css".into()), text.into_owned()));
+            return Ok(External::Inline {
+                mime: Some("text/css".into()),
+                text: text.into_owned(),
+            });
         }
         if item.mime.starts_with("text/") {
             data_uri(&item.mime, &processed)?
@@ -173,7 +175,10 @@ fn external<'a>(
         let text = to_text(&item.bytes)?;
         if !contains_tag(&text, b"</script") {
             fetcher.charge(text.len())?;
-            return Ok(External::Inline(hint.cloned(), text.into_owned()));
+            return Ok(External::Inline {
+                mime: hint.cloned(),
+                text: text.into_owned(),
+            });
         }
         data_uri(&item.mime, &item.bytes)?
     } else {
@@ -183,7 +188,6 @@ fn external<'a>(
     Ok(External::Reference(uri.into()))
 }
 
-/// Tests for the start of a tag in each letter case.
 fn contains_tag(text: &str, start: &[u8]) -> bool {
     text.match_indices('<').any(|(at, _)| {
         text.as_bytes()
@@ -231,7 +235,6 @@ fn attribute<'b>(attributes: &'b [BorrowedAttr<'_>], key: &str) -> Option<&'b st
     value(attributes, key).map(AsRef::as_ref)
 }
 
-/// Replaces each attribute `key` with one at the start. Returns the number of attributes that stay.
 fn move_first<'a>(attributes: &mut [BorrowedAttr<'a>], key: &str, uri: Cow<'a, str>) -> usize {
     let Some(found) = attributes.iter().position(|(name, _)| name == key) else {
         return attributes.len();
