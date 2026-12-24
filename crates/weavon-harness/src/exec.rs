@@ -15,8 +15,10 @@ use crate::files::{CaptureFiles, Snapshot};
 /// The time that both programs see as the current time, so that dates in the output are equal.
 pub(crate) const SOURCE_DATE_EPOCH: &str = "1700000000";
 
-/// The time that the harness gives the output pipes to close after the program ends.
-const PIPE_GRACE: Duration = Duration::from_secs(2);
+const POLL: Duration = Duration::from_millis(2);
+
+#[cfg(unix)]
+const MAX_SIGNALS: usize = 500;
 
 pub(crate) const DEFAULT_WALL_SECONDS: u64 = 600;
 
@@ -56,7 +58,7 @@ pub(crate) struct Program {
 #[derive(Debug, Clone)]
 pub(crate) struct Launcher {
     path: std::ffi::OsString,
-    perl: std::path::PathBuf,
+    pub(crate) perl: std::path::PathBuf,
     harness_sh: std::path::PathBuf,
 }
 
@@ -229,41 +231,41 @@ fn is_executable(path: &std::path::Path) -> bool {
 /// Stops the program and each process that it started.
 fn kill_tree(child: &mut Child) {
     #[cfg(unix)]
-    if !kill_group(child.id()) {
-        // The processes that the program started can stay. The program
-        // itself stops below.
+    kill_group(child.id());
+    // The program can have stopped already: then the kill fails, and the
+    // wait collects its status.
+    let _ = child.kill();
+    let _ = child.wait();
+    // A process that starts during a signal does not get it.
+    #[cfg(unix)]
+    if !(0..MAX_SIGNALS).any(|_| {
+        std::thread::sleep(POLL);
+        kill_group(child.id())
+    }) {
         eprintln!(
             "weavon-harness: could not stop the process group {}",
             child.id()
         );
     }
-    // The program can have stopped already: then the kill fails, and the
-    // wait collects its status.
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 /// Sends `SIGKILL` to the process group `group`. The program runs in its
 /// own process group, and the group identifier is its process identifier.
-/// Returns false when `kill` cannot start or fails. A group with no process
-/// left is a success.
+/// Returns true when the group has no process.
 #[cfg(unix)]
 fn kill_group(group: u32) -> bool {
-    let output = Command::new("kill")
+    Command::new("kill")
         .args(["-9", "--", &format!("-{group}")])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        .output();
-    match output {
-        Ok(output) if output.status.success() => true,
-        // `kill` fails with "No such process" when each process of the
-        // group stopped already.
-        Ok(output) => String::from_utf8_lossy(&output.stderr)
-            .to_ascii_lowercase()
-            .contains("no such process"),
-        Err(_) => false,
-    }
+        .output()
+        .is_ok_and(|output| {
+            !output.status.success()
+                && String::from_utf8_lossy(&output.stderr)
+                    .to_ascii_lowercase()
+                    .contains("no such process")
+        })
 }
 
 fn read_in_thread<R: Read + Send + 'static>(pipe: Option<R>) -> mpsc::Receiver<Vec<u8>> {
@@ -288,6 +290,9 @@ struct Setup<'a> {
     repo_root: Option<&'a Path>,
 }
 
+/// Gets the time since the start of the program, and returns true at the limit.
+type Limit<'a> = &'a dyn Fn(Duration) -> bool;
+
 impl Program {
     /// Runs the program under the name `pandoc` in `work_dir` and returns the outcome.
     ///
@@ -305,13 +310,26 @@ impl Program {
         files: &BTreeMap<String, Vec<u8>>,
         work_dir: &Path,
     ) -> Result<Outcome, String> {
+        self.run_until(args, stdin, files, work_dir, &|elapsed| {
+            elapsed >= self.timeout
+        })
+    }
+
+    fn run_until(
+        &self,
+        args: &[String],
+        stdin: &[u8],
+        files: &BTreeMap<String, Vec<u8>>,
+        work_dir: &Path,
+        limit: Limit<'_>,
+    ) -> Result<Outcome, String> {
         let setup = Setup {
             files,
             env: &BTreeMap::new(),
             capture: None,
             repo_root: None,
         };
-        self.run_captured(args, stdin, work_dir, setup)
+        self.run_captured(args, stdin, work_dir, setup, limit)
     }
 
     pub(crate) fn run_unit(
@@ -347,7 +365,9 @@ impl Program {
             capture: unit.capture_files.as_ref(),
             repo_root: Some(repo_root),
         };
-        self.run_captured(args, stdin, work_dir, setup)
+        self.run_captured(args, stdin, work_dir, setup, &|elapsed| {
+            elapsed >= self.timeout
+        })
     }
 
     fn run_captured(
@@ -356,6 +376,7 @@ impl Program {
         stdin: &[u8],
         work_dir: &Path,
         setup: Setup<'_>,
+        limit: Limit<'_>,
     ) -> Result<Outcome, String> {
         let Setup {
             files,
@@ -453,6 +474,9 @@ impl Program {
         let mut child = command
             .spawn()
             .map_err(|e| format!("{}: {e}", self.binary.display()))?;
+        #[cfg(unix)]
+        let _group =
+            crate::scratch::RunningGroup::new(child.id()).inspect_err(|_| kill_tree(&mut child))?;
 
         let child_stdin = child.stdin.take();
         let input = stdin.to_vec();
@@ -469,11 +493,11 @@ impl Program {
         let status = loop {
             match child.try_wait() {
                 Ok(Some(status)) => break status,
-                Ok(None) if started.elapsed() >= self.timeout => {
+                Ok(None) if limit(started.elapsed()) => {
                     kill_tree(&mut child);
                     return Err(format!("no result after {} s", self.timeout.as_secs()));
                 }
-                Ok(None) => std::thread::sleep(Duration::from_millis(2)),
+                Ok(None) => std::thread::sleep(POLL),
                 Err(error) => {
                     kill_tree(&mut child);
                     return Err(format!("cannot wait for the program: {error}"));
@@ -482,13 +506,15 @@ impl Program {
         };
 
         // A process that the program started can hold the pipes open after the program ends.
-        let pipe_deadline = Instant::now() + PIPE_GRACE;
-        let mut receive = |receiver: &mpsc::Receiver<Vec<u8>>| {
-            let wait = pipe_deadline.saturating_duration_since(Instant::now());
-            receiver.recv_timeout(wait).map_err(|_| {
-                kill_tree(&mut child);
-                "the output pipes stayed open after the program ended".to_owned()
-            })
+        let mut receive = |receiver: &mpsc::Receiver<Vec<u8>>| loop {
+            match receiver.recv_timeout(POLL) {
+                Ok(bytes) => return Ok(bytes),
+                Err(mpsc::RecvTimeoutError::Timeout) if !limit(started.elapsed()) => {}
+                Err(_) => {
+                    kill_tree(&mut child);
+                    return Err("the output pipes stayed open after the program ended".to_owned());
+                }
+            }
         };
         let stdout = receive(&stdout)?;
         let stderr = receive(&stderr)?;
@@ -583,7 +609,10 @@ fn parallel_map_keeps_item_order() {
 #[cfg(test)]
 #[cfg(unix)]
 mod tests {
+    use std::io::{BufRead, BufReader};
+
     use super::*;
+    use crate::scratch::Scratch;
 
     fn system_tool(name: &str) -> std::path::PathBuf {
         find_tool(&std::env::var_os("PATH").unwrap_or_default(), name)
@@ -593,8 +622,8 @@ mod tests {
     #[test]
     fn a_tool_is_the_first_executable_file_with_its_name_in_the_path() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = PrivateDir::new().unwrap();
-        let folders = ["plain", "folder", "tool"].map(|name| dir.0.join(name));
+        let dir = Scratch::new().unwrap();
+        let folders = ["plain", "folder", "tool"].map(|name| dir.path().join(name));
         for folder in &folders {
             fs::create_dir(folder).unwrap();
         }
@@ -614,17 +643,13 @@ mod tests {
         assert!(kill_group(999_999));
     }
 
-    fn work_dir(name: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("weavon-harness-exec-{name}-{}", std::process::id()))
-    }
-
     /// The program runs with the name `pandoc`. Bash ignores that name, but
     /// a multi-call shell such as the BusyBox `sh` of the Nix build sandbox
     /// looks for a tool with it.
-    fn shell(timeout_ms: u64) -> Result<Program, String> {
+    fn shell() -> Result<Program, String> {
         Ok(Program {
             binary: system_tool("bash"),
-            timeout: Duration::from_millis(timeout_ms),
+            timeout: Duration::from_secs(DEFAULT_WALL_SECONDS),
             ghcrts: None,
             launcher: Launcher::from_env()?,
         })
@@ -644,29 +669,28 @@ mod tests {
     fn stages_shebang_files_with_execute_permission() {
         use std::os::unix::fs::PermissionsExt;
 
-        let dir = work_dir("script-mode");
+        let dir = Scratch::new().unwrap();
         let script = format!("#!{}\nprintf ready\n", system_tool("sh").display());
         let files = BTreeMap::from([("filter".into(), script.into_bytes())]);
-        let outcome = shell(20_000)
+        let outcome = shell()
             .unwrap()
-            .run(&sh("./filter"), b"", &files, &dir)
+            .run(&sh("./filter"), b"", &files, dir.path())
             .unwrap();
-        let mode = fs::metadata(dir.join("filter"))
+        let mode = fs::metadata(dir.path().join("filter"))
             .unwrap()
             .permissions()
             .mode();
         assert_ne!(mode & 0o100, 0);
         assert_eq!(outcome.exit, 0);
         assert_eq!(outcome.stdout_bytes().unwrap(), b"ready");
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn stages_shell_files_without_a_shebang_with_mode_755() {
         use std::os::unix::fs::PermissionsExt;
 
-        let dir = PrivateDir::new().unwrap();
-        let path = dir.0.join("plain.sh");
+        let dir = Scratch::new().unwrap();
+        let path = dir.path().join("plain.sh");
         stage_file(&path, b"printf ready\n").unwrap();
         let mode = fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o7777, 0o755);
@@ -674,7 +698,7 @@ mod tests {
 
     #[test]
     fn a_staged_program_runs_while_other_threads_start_programs() {
-        let dir = PrivateDir::new().unwrap();
+        let dir = Scratch::new().unwrap();
         let program = format!("#!{}\nexit 0\n", system_tool("sh").display());
         let stop = std::sync::atomic::AtomicBool::new(false);
         std::thread::scope(|scope| {
@@ -687,7 +711,7 @@ mod tests {
             }
             let runs: std::io::Result<Vec<_>> = (0..500)
                 .map(|index| {
-                    let path = dir.0.join(format!("program-{index}"));
+                    let path = dir.path().join(format!("program-{index}"));
                     stage_file(&path, program.as_bytes())?;
                     Command::new(&path).status()
                 })
@@ -702,10 +726,10 @@ mod tests {
     /// does not, so this test also shows that the launcher writes nothing.
     #[test]
     fn captures_output_exit_code_and_stdin() {
-        let dir = work_dir("basic");
+        let dir = Scratch::new().unwrap();
         let program = Program {
             binary: system_tool("python3"),
-            ..shell(20_000).unwrap()
+            ..shell().unwrap()
         };
         let script = "import sys
 sys.stdout.buffer.write(sys.stdin.buffer.read())
@@ -716,63 +740,60 @@ sys.exit(7)";
                 &["-c", script].map(str::to_owned),
                 b"in\n",
                 &BTreeMap::new(),
-                &dir,
+                dir.path(),
             )
             .unwrap();
         assert_eq!(outcome.exit, 7);
         assert_eq!(outcome.stdout_bytes().unwrap(), b"in\n");
         assert_eq!(outcome.stderr_bytes(), b"err\n");
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn the_child_has_a_cpu_limit_and_keeps_its_arguments_and_exit_code() {
-        let dir = work_dir("cpu");
+        let dir = Scratch::new().unwrap();
         let args = [
             "-c",
             "ulimit -t; printf '%s\\n' \"$1\"; exit 127",
             "pandoc",
             "a $b ' c",
         ];
-        let outcome = shell(20_000)
+        let outcome = shell()
             .unwrap()
-            .run(&args.map(str::to_owned), b"", &BTreeMap::new(), &dir)
+            .run(&args.map(str::to_owned), b"", &BTreeMap::new(), dir.path())
             .unwrap();
         assert_eq!(outcome.stdout_bytes().unwrap(), b"60\na $b ' c\n");
         assert_eq!(outcome.exit, 127);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn the_environment_is_fixed_and_the_work_directory_starts_clean() {
-        let dir = work_dir("env");
-        fs::create_dir_all(dir.join("old")).unwrap();
-        fs::write(dir.join("stale.txt"), "x").unwrap();
+        let dir = Scratch::new().unwrap();
+        fs::create_dir_all(dir.path().join("old")).unwrap();
+        fs::write(dir.path().join("stale.txt"), "x").unwrap();
         let mut files = BTreeMap::new();
         files.insert("sub/a.txt".to_owned(), b"A".to_vec());
         files.insert("b.txt".to_owned(), b"B".to_vec());
         let script = "echo $SOURCE_DATE_EPOCH $TZ $LANG; echo $0; cat sub/a.txt b.txt; ls";
-        let outcome = shell(20_000)
+        let outcome = shell()
             .unwrap()
-            .run(&sh(script), b"", &files, &dir)
+            .run(&sh(script), b"", &files, dir.path())
             .unwrap();
         assert_eq!(
             String::from_utf8(outcome.stdout_bytes().unwrap()).unwrap(),
             "1700000000 UTC en_US.UTF-8\npandoc\nABb.txt\nsub\n"
         );
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn the_launcher_adds_no_variables_to_the_child_environment() {
-        let dir = work_dir("fixed-env");
+        let dir = Scratch::new().unwrap();
         let program = Program {
             binary: system_tool("perl"),
-            ..shell(20_000).unwrap()
+            ..shell().unwrap()
         };
         let path = program.launcher.path.to_str().unwrap().to_owned();
         let outcome = program
-            .run(&print_env(), b"", &BTreeMap::new(), &dir)
+            .run(&print_env(), b"", &BTreeMap::new(), dir.path())
             .unwrap();
         let stdout = String::from_utf8(outcome.stdout_bytes().unwrap()).unwrap();
         let mut variables: Vec<_> = stdout.lines().collect();
@@ -780,7 +801,7 @@ sys.exit(7)";
         assert_eq!(
             variables,
             [
-                format!("HOME={}", dir.join(".home").display()),
+                format!("HOME={}", dir.path().join(".home").display()),
                 "LANG=en_US.UTF-8".to_owned(),
                 "LC_ALL=en_US.UTF-8".to_owned(),
                 format!("PATH={path}"),
@@ -789,7 +810,6 @@ sys.exit(7)";
                 "WEAVON_COMPAT=pandoc".to_owned(),
             ]
         );
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     fn marking_tool(folder: &Path, marks: &Path, name: &str) {
@@ -804,14 +824,14 @@ sys.exit(7)";
 
     #[test]
     fn the_program_path_is_the_variable_then_a_standard_path_with_perl_then_the_harness_path() {
-        let dir = PrivateDir::new().unwrap();
-        let folders = ["chosen", "standard", "empty"].map(|name| dir.0.join(name));
+        let dir = Scratch::new().unwrap();
+        let folders = ["chosen", "standard", "empty"].map(|name| dir.path().join(name));
         for folder in &folders {
             fs::create_dir(folder).unwrap();
         }
         let [chosen, standard, empty] = &folders;
-        marking_tool(chosen, &dir.0, "perl");
-        marking_tool(standard, &dir.0, "perl");
+        marking_tool(chosen, dir.path(), "perl");
+        marking_tool(standard, dir.path(), "perl");
         let harness = std::env::var_os("PATH").unwrap_or_default();
         let path = |chosen: Option<&std::path::PathBuf>, standard: Option<&std::path::PathBuf>| {
             let launcher = Launcher::new(
@@ -829,42 +849,41 @@ sys.exit(7)";
 
     #[test]
     fn a_harness_path_without_system_folders_starts_the_program() {
-        let dir = work_dir("no-system-folders");
-        let tools = PrivateDir::new().unwrap();
-        let folders = ["bin", "system"].map(|name| tools.0.join(name));
+        let dir = Scratch::new().unwrap();
+        let tools = Scratch::new().unwrap();
+        let folders = ["bin", "system"].map(|name| tools.path().join(name));
         for folder in &folders {
             fs::create_dir(folder).unwrap();
         }
         let [bin, system] = folders;
         for name in ["sh", "perl"] {
-            marking_tool(&bin, &tools.0, name);
+            marking_tool(&bin, tools.path(), name);
         }
         let program = Program {
             binary: system_tool("perl"),
             launcher: Launcher::new(None, Some(system.into()), bin.clone().into()).unwrap(),
-            ..shell(20_000).unwrap()
+            ..shell().unwrap()
         };
         let outcome = program
-            .run(&print_env(), b"", &BTreeMap::new(), &dir)
+            .run(&print_env(), b"", &BTreeMap::new(), dir.path())
             .unwrap();
         let stdout = String::from_utf8(outcome.stdout_bytes().unwrap()).unwrap();
         let path = format!("PATH={}", bin.display());
         assert!(stdout.lines().any(|line| line == path), "{stdout}");
         for name in ["sh", "perl"] {
             assert!(
-                tools.0.join(format!("{name}-started")).exists(),
+                tools.path().join(format!("{name}-started")).exists(),
                 "the {name} of the harness PATH did not start the program"
             );
         }
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn the_program_named_pandoc_has_the_bytes_of_the_binary() {
-        let dir = PrivateDir::new().unwrap();
-        let binary = dir.0.join("weavon.exe");
+        let dir = Scratch::new().unwrap();
+        let binary = dir.path().join("weavon.exe");
         fs::write(&binary, b"program").unwrap();
-        let folder = dir.0.join("bin");
+        let folder = dir.path().join("bin");
         let named = named_pandoc(&binary, &folder).unwrap();
         let expected = format!("pandoc{}", std::env::consts::EXE_SUFFIX);
         assert_eq!(named.file_name(), Some(std::ffi::OsStr::new(&expected)));
@@ -875,185 +894,157 @@ sys.exit(7)";
 
     #[test]
     fn a_launcher_path_without_perl_is_an_error_that_names_the_variable() {
-        let empty = PrivateDir::new().unwrap();
+        let empty = Scratch::new().unwrap();
         let harness = std::env::var_os("PATH").unwrap_or_default();
-        let error = Launcher::new(Some(empty.0.clone().into()), None, harness).unwrap_err();
+        let error = Launcher::new(Some(empty.path().into()), None, harness).unwrap_err();
         assert!(error.contains("WEAVON_HARNESS_PATH"), "{error}");
     }
 
-    /// A folder with mode 0700 and a name that `mktemp` chooses. `Drop` removes it.
-    struct PrivateDir(std::path::PathBuf);
-
-    impl PrivateDir {
-        fn new() -> std::io::Result<PrivateDir> {
-            // Not `temp_dir()`: it can be on an exFAT volume, which has no named pipes.
-            // On macOS the folder of the user, not `/tmp`: the build sandbox can write only that one.
-            let base = Command::new("getconf")
-                .arg("DARWIN_USER_TEMP_DIR")
-                .output()
-                .ok()
-                .filter(|output| output.status.success())
-                .map(|output| {
-                    String::from_utf8_lossy(&output.stdout)
-                        .trim_end()
-                        .to_owned()
-                })
-                .filter(|path| !path.is_empty())
-                .unwrap_or_else(|| "/tmp".to_owned());
-            let template = format!("{}/weavon-harness.XXXXXX", base.trim_end_matches('/'));
-            let output = Command::new("mktemp").args(["-d", &template]).output()?;
-            assert!(output.status.success());
-            let path = String::from_utf8_lossy(&output.stdout);
-            Ok(PrivateDir(path.trim_end().into()))
-        }
+    /// Runs `script` and reaches the limit of the run when the script writes
+    /// its first line to descriptor 3. Returns the error of the run and all
+    /// text that the processes of the script wrote to descriptor 3. The text ends
+    /// only when no process of the script is alive.
+    fn stopped_after_its_first_line(script: &str) -> (String, String) {
+        let dir = Scratch::new().unwrap();
+        let fifo = dir.path().join("fifo");
+        let made = Command::new("mkfifo").arg(&fifo).status().unwrap();
+        assert!(made.success());
+        // Without a writer, the next open blocks.
+        let writer = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&fifo)
+            .unwrap();
+        let mut lines = BufReader::new(fs::File::open(&fifo).unwrap());
+        let (first_line, limit) = mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let mut text = String::new();
+            lines.read_line(&mut text).unwrap();
+            drop(writer);
+            first_line.send(()).unwrap();
+            lines.read_to_string(&mut text).unwrap();
+            text
+        });
+        let error = shell()
+            .unwrap()
+            .run_until(
+                &sh(&format!("exec 3>'{}'; {script}", fifo.display())),
+                b"",
+                &BTreeMap::new(),
+                &dir.path().join("work"),
+                &|_| limit.try_recv().is_ok(),
+            )
+            .unwrap_err();
+        (error, reader.join().unwrap())
     }
-
-    impl Drop for PrivateDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    /// Far below the 20 s bound and the 30 s sleep, and far above the start time of a shell.
-    const SLOW_LIMIT_MS: u64 = 3_000;
-    /// A wide bound that a harness that stops the program late or waits too long still exceeds.
-    const ELAPSED_BOUND: Duration = Duration::from_secs(20);
 
     #[test]
     fn a_slow_program_is_stopped_with_the_processes_that_it_started() {
-        let dir = work_dir("slow");
-        let private = PrivateDir::new().unwrap();
-        let fifo = private.0.join("fifo");
-        assert!(
-            Command::new("mkfifo")
-                .args(["-m", "600"])
-                .arg(&fifo)
-                .status()
-                .unwrap()
-                .success()
-        );
-        let fifo_name = fifo.to_str().unwrap();
         for script in [
             "sleep 30; echo alive >&3",
             "(sleep 30; echo alive >&3) & wait",
             "sleep 30 & sleep 30; echo alive >&3",
+            "for _ in $(seq 100); do sleep 30 & done; wait; echo alive >&3",
         ] {
-            // Each process of the script inherits descriptor 3, so the read below gets the end of
-            // the file only when each process is dead. A process that survives writes `alive`.
-            let both_ends = fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&fifo)
-                .unwrap();
-            let mut reader = fs::File::open(&fifo).unwrap();
-            drop(both_ends);
-            let script = format!("exec 3>'{fifo_name}'; echo started >&3; {script}");
-            let start = Instant::now();
-            let error = shell(SLOW_LIMIT_MS)
-                .unwrap()
-                .run(&sh(&script), b"", &BTreeMap::new(), &dir)
-                .unwrap_err();
-            let elapsed = start.elapsed();
+            let (error, lines) =
+                stopped_after_its_first_line(&format!("echo started >&3; {script}"));
             assert!(error.contains("no result after"), "{script}: {error}");
-            if std::env::var_os("WEAVON_TIMING").is_some() {
-                assert!(elapsed < ELAPSED_BOUND, "{script}: {elapsed:?}");
-            }
-            let mut lines = String::new();
-            reader.read_to_string(&mut lines).unwrap();
             assert_eq!(lines, "started\n", "{script}");
         }
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_background_process_that_holds_the_pipes_is_an_error() {
-        let dir = work_dir("pipes");
-        let start = Instant::now();
-        let error = shell(20_000)
-            .unwrap()
-            .run(&sh("sleep 30 & exit 0"), b"", &BTreeMap::new(), &dir)
-            .unwrap_err();
-        let elapsed = start.elapsed();
+        // `kill -0` finds the program until the harness reads its exit
+        // status, so the line comes only after the harness saw the end.
+        let (error, lines) = stopped_after_its_first_line(
+            "(while kill -0 $$ 2>&-; do sleep 0.01; done; echo ended >&3; sleep 30; echo alive >&3) & exit 0",
+        );
         assert!(error.contains("pipes stayed open"), "{error}");
-        if std::env::var_os("WEAVON_TIMING").is_some() {
-            assert!(elapsed < ELAPSED_BOUND, "{elapsed:?}");
-        }
-        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(lines, "ended\n");
+    }
+
+    #[test]
+    fn output_that_a_background_process_writes_after_the_program_ends_is_complete() {
+        let dir = Scratch::new().unwrap();
+        let script = "(while kill -0 $$ 2>&-; do sleep 0.01; done; echo late) & echo early";
+        let outcome = shell()
+            .unwrap()
+            .run(&sh(script), b"", &BTreeMap::new(), dir.path())
+            .unwrap();
+        assert_eq!(outcome.stdout_bytes().unwrap(), b"early\nlate\n");
     }
 
     #[test]
     fn unsafe_file_names_and_missing_programs_are_errors() {
-        let dir = work_dir("unsafe");
+        let scratch = Scratch::new().unwrap();
+        let dir = scratch.path().join("work");
         let mut files = BTreeMap::new();
         files.insert("../escape.txt".to_owned(), Vec::new());
-        let error = shell(20_000)
+        let error = shell()
             .unwrap()
             .run(&sh("true"), b"", &files, &dir)
             .unwrap_err();
         assert!(error.contains("not a relative path"));
-        assert!(!dir.join("../escape.txt").exists());
+        assert!(!scratch.path().join("escape.txt").exists());
 
         let missing = Program {
             binary: "/nonexistent/program".into(),
-            ..shell(1_000).unwrap()
+            ..shell().unwrap()
         };
         let error = missing.run(&[], b"", &BTreeMap::new(), &dir).unwrap_err();
         assert!(error.contains("/nonexistent/program"));
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_program_that_ignores_large_input_does_not_block() {
-        let dir = work_dir("large");
+        let dir = Scratch::new().unwrap();
         let input = vec![b'x'; 4 << 20];
-        let outcome = shell(20_000)
+        let outcome = shell()
             .unwrap()
-            .run(&sh("exit 0"), &input, &BTreeMap::new(), &dir)
+            .run(&sh("exit 0"), &input, &BTreeMap::new(), dir.path())
             .unwrap();
         assert_eq!(outcome.exit, 0);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn only_the_oracle_gets_the_heap_limit_and_its_exit_251_is_no_result() {
-        let dir = work_dir("heap");
+        let dir = Scratch::new().unwrap();
         let oracle = Program {
             ghcrts: Some(ORACLE_GHCRTS),
-            ..shell(20_000).unwrap()
+            ..shell().unwrap()
         };
         let outcome = oracle
-            .run(&sh("echo \"[$GHCRTS]\""), b"", &BTreeMap::new(), &dir)
+            .run(&sh("echo \"[$GHCRTS]\""), b"", &BTreeMap::new(), dir.path())
             .unwrap();
         assert_eq!(outcome.stdout_bytes().unwrap(), b"[-M3g]\n");
         let error = oracle
-            .run(&sh("exit 251"), b"", &BTreeMap::new(), &dir)
+            .run(&sh("exit 251"), b"", &BTreeMap::new(), dir.path())
             .unwrap_err();
         assert!(error.contains("heap limit"), "{error}");
 
-        let weavon = shell(20_000).unwrap();
+        let weavon = shell().unwrap();
         let outcome = weavon
             .run(
                 &sh("echo \"[$GHCRTS]\"; exit 251"),
                 b"",
                 &BTreeMap::new(),
-                &dir,
+                dir.path(),
             )
             .unwrap();
         assert_eq!(
             (outcome.exit, outcome.stdout_bytes().unwrap()),
             (251, b"[]\n".to_vec())
         );
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_program_that_a_signal_stops_is_an_error() {
-        let dir = work_dir("signal");
-        let error = shell(20_000)
+        let dir = Scratch::new().unwrap();
+        let error = shell()
             .unwrap()
-            .run(&sh("kill -9 $$"), b"", &BTreeMap::new(), &dir)
+            .run(&sh("kill -9 $$"), b"", &BTreeMap::new(), dir.path())
             .unwrap_err();
         assert!(error.contains("without an exit code"), "{error}");
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -746,18 +746,12 @@ pub(crate) fn save_expected(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("weavon-harness-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::scratch::Scratch;
 
     #[test]
     fn a_case_with_formats_expands_to_read_write_and_end_to_end_units() {
-        let dir = temp_dir("expand");
+        let scratch = Scratch::new().unwrap();
+        let dir = scratch.path();
         fs::create_dir_all(dir.join("cases/md")).unwrap();
         fs::write(
             dir.join("cases/md/basic.toml"),
@@ -805,16 +799,16 @@ cmd = ["--version"]
         assert_eq!(units[2].kind, UnitKind::EndToEnd);
         assert_eq!(units[5].args, ["--version", "--wrap=none"]);
         assert_eq!(units[5].kind, UnitKind::Command);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn bad_case_files_are_rejected_with_the_file_name() {
-        let dir = temp_dir("bad");
+        let scratch = Scratch::new().unwrap();
+        let dir = scratch.path();
         fs::create_dir_all(dir.join("cases")).unwrap();
         let check = |text: &str, expected: &str| {
             fs::write(dir.join("cases/x.toml"), text).unwrap();
-            let error = load_units(&dir.join("cases"), &dir).unwrap_err();
+            let error = load_units(&dir.join("cases"), dir).unwrap_err();
             assert!(error.contains("x.toml"), "{error}");
             assert!(error.contains(expected), "{error}");
         };
@@ -841,12 +835,12 @@ cmd = ["--version"]
             "from = \"json\"\n[[case]]\nid = \"a\"\ninput_file = \"/etc/hosts\"\n",
             "not a path in",
         );
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn input_files_come_from_the_fixtures_directory() {
-        let dir = temp_dir("fixtures");
+        let scratch = Scratch::new().unwrap();
+        let dir = scratch.path();
         fs::create_dir_all(dir.join("cases")).unwrap();
         fs::create_dir_all(dir.join("fixtures")).unwrap();
         fs::write(dir.join("fixtures/in.bin"), [0xffu8, 0x00]).unwrap();
@@ -861,34 +855,34 @@ cmd = ["--version"]
             units[0].files.get("inc.txt").map(Vec::as_slice),
             Some(&b"hi"[..])
         );
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn the_arguments_of_a_case_replace_the_arguments_of_the_file() {
-        let dir = temp_dir("args");
+        let scratch = Scratch::new().unwrap();
+        let dir = scratch.path();
         fs::create_dir_all(dir.join("cases")).unwrap();
         fs::write(
             dir.join("cases/x.toml"),
             "from = \"json\"\nargs = [\"--wrap=none\"]\n[[case]]\nid = \"a\"\nargs = []\n[[case]]\nid = \"b\"\nargs = [\"-s\"]\n[[case]]\nid = \"c\"\n",
         )
         .unwrap();
-        let units = load_units(&dir.join("cases"), &dir).unwrap();
+        let units = load_units(&dir.join("cases"), dir).unwrap();
         assert_eq!(units[0].args, ["-f", "json", "-t", "json"]);
         assert_eq!(units[1].args, ["-f", "json", "-t", "json", "-s"]);
         assert_eq!(units[2].args, ["-f", "json", "-t", "json", "--wrap=none"]);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn the_fingerprint_hashes_fixtures_only_for_units_that_name_them() {
-        let dir = temp_dir("fixture-hash");
+        let scratch = Scratch::new().unwrap();
+        let dir = scratch.path();
         fs::create_dir_all(dir.join("a")).unwrap();
         let path = dir.join("a/ref.docx");
         let arg = "--reference-doc=conformance/fixtures/a/ref.docx".to_owned();
         let fingerprint = |args: &[String]| {
             let mut unit = units_for(args);
-            unit.fixtures = read_fixtures(args, &dir);
+            unit.fixtures = read_fixtures(args, dir);
             unit.fingerprint(b"in")
         };
         fs::write(&path, b"one").unwrap();
@@ -901,7 +895,6 @@ cmd = ["--version"]
         fs::write(&path, b"two").unwrap();
         let second = fingerprint(std::slice::from_ref(&arg));
         assert_ne!(first, second);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     fn units_for(args: &[String]) -> Unit {
@@ -980,7 +973,8 @@ cmd = ["--version"]
 
     #[test]
     fn output_bytes_round_trip_through_the_expected_file() {
-        let dir = temp_dir("expected");
+        let scratch = Scratch::new().unwrap();
+        let dir = scratch.path();
         let mut binary = Outcome::new(0, vec![0x50, 0x4b, 0xff, 0x00], vec![0xfe, b'w']);
         binary.key = "k1".into();
         assert_eq!(binary.stdout_bytes().unwrap(), [0x50, 0x4b, 0xff, 0x00]);
@@ -995,18 +989,17 @@ cmd = ["--version"]
         };
         expected.units.insert("a#read".into(), binary.clone());
         expected.units.insert("b#cmd".into(), text.clone());
-        save_expected(&dir, "suite/file", &expected).unwrap();
-        let loaded = load_expected(&dir, "suite/file").unwrap();
+        save_expected(dir, "suite/file", &expected).unwrap();
+        let loaded = load_expected(dir, "suite/file").unwrap();
         assert_eq!(loaded.oracle, "pandoc 3.13");
         assert_eq!(loaded.units.get("a#read"), Some(&binary));
         assert_eq!(loaded.units.get("b#cmd"), Some(&text));
-        assert!(load_expected(&dir, "suite/none").unwrap().units.is_empty());
+        assert!(load_expected(dir, "suite/none").unwrap().units.is_empty());
 
         let mut other_key = binary.clone();
         other_key.key = "k2".into();
         assert!(binary.same_result(&other_key));
         assert!(!binary.same_result(&text));
         assert!(!text.same_result(&Outcome::new(3, b"ok\n".to_vec(), b"other\n".to_vec())));
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

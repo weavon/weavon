@@ -46,7 +46,8 @@ impl TestFolder {
             .arg(program)
             .arg("--weavon")
             .arg(program)
-            .env("TMPDIR", self.0.join("tmp"));
+            .current_dir(&self.0)
+            .env("TMPDIR", "tmp");
         harness
     }
 

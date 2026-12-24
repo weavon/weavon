@@ -14,18 +14,19 @@ mod ordered_json;
 #[cfg(test)]
 mod records;
 mod run;
+mod scratch;
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use cases::{ExpectedFile, Outcome, Stdin, Unit};
 use exec::Program;
 use oracle::{DECLARED_ORACLE, DeclaredOracle, record, verify_oracle};
 use run::{run, show};
+use scratch::Scratch;
 
 pub use run::{BaselineCheck, check_baseline};
 
@@ -53,7 +54,7 @@ Options:
   --matrix FILE       run: write the capability matrix to FILE. Needs --baseline.
   --report FILE       run: write the result of each unit to FILE. Default: target/harness/report.json.
   --jobs N            The number of programs to run at the same time. The oracle runs at most 2 times.
-  --timeout SECONDS   The wall-time limit for one program run. Default: 600.
+  --timeout SECONDS   The wall-time limit for the run of one unit. Default: 600.
   --root DIR          The repository root. Default: the current directory.
 
 record and verify-oracle need the oracle: the Pandoc binary that
@@ -173,7 +174,7 @@ struct Session {
     units: Vec<Unit>,
     expected: BTreeMap<String, ExpectedFile>,
     expected_dir: PathBuf,
-    scratch: PathBuf,
+    scratch: Scratch,
     oracle_data_dirs: BTreeMap<Vec<String>, PathBuf>,
 }
 
@@ -200,19 +201,12 @@ impl Session {
                 );
             }
         }
-        // Each session has its own directory, so that two sessions of one process do not share files.
-        static SESSIONS: AtomicUsize = AtomicUsize::new(0);
-        let scratch = std::env::temp_dir().join(format!(
-            "weavon-harness-{}-{}",
-            std::process::id(),
-            SESSIONS.fetch_add(1, Ordering::Relaxed)
-        ));
         Ok(Session {
             config,
             units,
             expected,
             expected_dir,
-            scratch,
+            scratch: Scratch::new()?,
             oracle_data_dirs: BTreeMap::new(),
         })
     }
@@ -222,7 +216,7 @@ impl Session {
     }
 
     fn work_dir(&self, worker: usize) -> PathBuf {
-        self.scratch.join(format!("w{worker}"))
+        self.scratch.path().join(format!("w{worker}"))
     }
 
     fn oracle(&self) -> Result<Program, String> {
@@ -258,7 +252,7 @@ impl Session {
             )
         })?;
         #[cfg(windows)]
-        let binary = exec::named_pandoc(&binary, &self.scratch.join("bin"))?;
+        let binary = exec::named_pandoc(&binary, &self.scratch.path().join("bin"))?;
         Ok(Program {
             binary,
             timeout: self.config.timeout,
@@ -353,13 +347,6 @@ impl Session {
         file.units
             .get(&unit.local_id)
             .filter(|outcome| outcome.is_record_of(unit, stdin))
-    }
-}
-
-/// The scratch directory goes away also when a command returns early with an error or panics.
-impl Drop for Session {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.scratch);
     }
 }
 
