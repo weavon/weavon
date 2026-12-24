@@ -111,14 +111,14 @@ pub(super) fn list_font_packs(fonts_dir: &Path) -> String {
         .count();
     let opens: Vec<&str> = OFFICE_FONTS.iter().map(|font| font.open).collect();
     let offices: Vec<&str> = OFFICE_FONTS.iter().map(|font| font.office).collect();
-    let _ = writeln!(
-        out,
-        "Office fonts ({OFFICE_GROUP}): {} of {} files installed (OFL-1.1, Apache-2.0)\n  {} replace {}",
+    out.push_str(&say!(
+        "Office fonts ({}): {} of {} files installed (OFL-1.1, Apache-2.0)\n  {} replace {}\n",
+        OFFICE_GROUP,
         installed,
         files.len(),
         opens.join(", "),
         offices.join(", ")
-    );
+    ));
     out
 }
 
@@ -141,7 +141,7 @@ pub(super) fn list_packs(packs: &[FontPackSpec], fonts_dir: &Path) -> String {
     for (group, members) in FONT_PACK_GROUPS {
         let _ = writeln!(out, "  {group:<9} {}", members.join(", "));
     }
-    let _ = writeln!(out, "  {:<9} every pack", "all");
+    out.push_str(&say!("  {} every pack\n", format_args!("{:<9}", "all")));
     out
 }
 
@@ -159,7 +159,11 @@ pub(super) fn install_packs(
     for pack in packs {
         let dest = fonts_dir.join(pack.filename);
         if !force && is_installed(pack, &dest) {
-            let _ = writeln!(out, "{}: already installed ({})", pack.id, dest.display());
+            out.push_str(&say!(
+                "{}: already installed ({})\n",
+                pack.id,
+                dest.display()
+            ));
             continue;
         }
         let body = match &mut source {
@@ -184,14 +188,13 @@ pub(super) fn install_packs(
             let _ = std::fs::remove_file(&tmp);
             crate::io_error(&dest.to_string_lossy(), "renameFile", &error)
         })?;
-        let _ = writeln!(
-            out,
-            "{}: installed {} ({} bytes, {}, SHA-256 verified)",
+        out.push_str(&say!(
+            "{}: installed {} ({} bytes, {}, SHA-256 verified)\n",
             pack.id,
             dest.display(),
             body.len(),
             pack.license
-        );
+        ));
     }
     Ok(out)
 }

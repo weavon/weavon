@@ -22,8 +22,9 @@ use super::check::{FailOn, Report};
 use super::document::{LoadOptions, Loaded, is_stdin, load_bytes, read_input, run_context};
 use crate::native::config::Loaded as Project;
 
-const KNOWN: &str =
-    "from diagnostics disable no-check-files fail-on bibliography config no-config sandbox help";
+const KNOWN: u16 = text_id!(
+    "from diagnostics disable no-check-files fail-on bibliography config no-config sandbox help"
+);
 
 pub(super) fn option_lines() -> &'static str {
     cold!(
@@ -793,7 +794,7 @@ mod tests {
     #[test]
     fn the_help_names_each_option() {
         let usage = super::super::Subcommand::Lint.usage();
-        for name in KNOWN.split_whitespace() {
+        for name in crate::cold_text::message(KNOWN).split_whitespace() {
             assert!(
                 usage.contains(&format!("--{name}")),
                 "weavon lint --help does not name --{name}"

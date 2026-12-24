@@ -141,9 +141,7 @@ fn decode_utf16_bytes(bytes: &[u8], little_endian: bool) -> Option<String> {
 }
 
 /// The Open Packaging Conventions ignore the letter case of a part name.
-fn omitted_kinds() -> &'static str {
-    cold!(
-        "\
+const OMITTED_KINDS: &str = "\
 headers|header|word/header
 footers|footer|word/footer
 custom_xml|custom XML part|customxml/
@@ -152,9 +150,7 @@ smartart|SmartArt part|word/diagrams/
 macros|macro part|word/vba|word/activex/
 embedded_files|embedded file|word/embeddings/
 svg_images|SVG image|word/media/
-thumbnails|thumbnail|docprops/thumbnail."
-    )
-}
+thumbnails|thumbnail|docprops/thumbnail.";
 
 pub(super) struct OmittedKind {
     pub(super) key: &'static str,
@@ -182,7 +178,7 @@ impl OmittedParts {
             .map(|(name, _)| weavon_data::concat2("word/", &name.to_ascii_lowercase()))
             .collect();
         let mut kinds = Vec::new();
-        for line in omitted_kinds().lines() {
+        for line in OMITTED_KINDS.lines() {
             let mut fields = line.splitn(3, '|');
             let (Some(key), Some(name), Some(starts)) =
                 (fields.next(), fields.next(), fields.next())
@@ -319,35 +315,19 @@ pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> weavon::Result<Ve
             continue;
         };
         let out_bytes = if name == "word/comments.xml" {
-            concat!(
-                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
-                r#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" />"#
-            )
+            cold!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:comments xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" />")
             .as_bytes()
             .to_vec()
         } else if scrubs_metadata && name == "docProps/core.xml" {
-            concat!(
-                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
-                r#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" "#,
-                r#"xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" "#,
-                r#"xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">"#,
-                r#"<dc:title></dc:title><dc:creator></dc:creator><cp:keywords></cp:keywords></cp:coreProperties>"#
-            )
+            cold!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:dcterms=\"http://purl.org/dc/terms/\" xmlns:dcmitype=\"http://purl.org/dc/dcmitype/\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><dc:title></dc:title><dc:creator></dc:creator><cp:keywords></cp:keywords></cp:coreProperties>")
             .as_bytes()
             .to_vec()
         } else if scrubs_metadata && name == "docProps/app.xml" {
-            concat!(
-                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
-                r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" />"#
-            )
+            cold!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\" />")
             .as_bytes()
             .to_vec()
         } else if scrubs_metadata && name == "docProps/custom.xml" {
-            concat!(
-                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
-                r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" "#,
-                r#"xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes" />"#
-            )
+            cold!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/custom-properties\" xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\" />")
             .as_bytes()
             .to_vec()
         } else if is_body_part(&name) {

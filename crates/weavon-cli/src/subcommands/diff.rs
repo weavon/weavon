@@ -23,7 +23,9 @@ use super::document::{
     refuse_output_over_input, refuse_outside_current_folder, run_context, write_regular_output,
 };
 
-const KNOWN: &str = "from from-old from-new to author date no-word-level stats standalone output exit-code matrix sandbox help";
+const KNOWN: u16 = text_id!(
+    "from from-old from-new to author date no-word-level stats standalone output exit-code matrix sandbox help"
+);
 
 pub(super) fn option_lines() -> &'static str {
     cold!(
@@ -366,13 +368,14 @@ fn write(
 
 /// Returns a complete HTML page around a diff fragment.
 fn html_page(body: &str) -> String {
-    format!(
+    say!(
         "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<title>Diff</title>\n<style>\n\
-         ins, .insertion {{ background: #e6ffec; text-decoration: none; }}\n\
-         del, .deletion {{ background: #ffebe9; text-decoration: line-through; }}\n\
-         div.insertion {{ border-left: 3px solid #2da44e; padding-left: 0.75em; }}\n\
-         div.deletion {{ border-left: 3px solid #cf222e; padding-left: 0.75em; }}\n\
-         </style>\n</head>\n<body>\n{body}</body>\n</html>\n"
+         ins, .insertion { background: #e6ffec; text-decoration: none; }\n\
+         del, .deletion { background: #ffebe9; text-decoration: line-through; }\n\
+         div.insertion { border-left: 3px solid #2da44e; padding-left: 0.75em; }\n\
+         div.deletion { border-left: 3px solid #cf222e; padding-left: 0.75em; }\n\
+         </style>\n</head>\n<body>\n{}</body>\n</html>\n",
+        body
     )
 }
 

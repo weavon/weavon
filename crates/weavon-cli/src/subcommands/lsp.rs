@@ -16,7 +16,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
 
     use super::args::{Arg, Args};
 
-    const KNOWN: &str = "stdio preview port format help";
+    const KNOWN: u16 = text_id!("stdio preview port format help");
     let mut args = Args::new("lsp", KNOWN, arguments);
     let (mut preview, mut port, mut format) = (false, 0, super::preview::Format::default());
     while let Some(arg) = args.next_arg() {

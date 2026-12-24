@@ -21,13 +21,13 @@ pub(super) struct Args<'a> {
     rest: std::slice::Iter<'a, String>,
     only_inputs: bool,
     command: &'static str,
-    known: &'static str,
+    known: u16,
 }
 
 impl<'a> Args<'a> {
-    /// `known` holds space-separated long option names of the subcommand, for the
+    /// `known` is the packed text of the space-separated long option names of the subcommand, for the
     /// "did you mean?" hint.
-    pub(super) fn new(command: &'static str, known: &'static str, args: &'a [String]) -> Self {
+    pub(super) fn new(command: &'static str, known: u16, args: &'a [String]) -> Self {
         Args {
             rest: args.iter(),
             only_inputs: false,
@@ -99,7 +99,7 @@ impl<'a> Args<'a> {
     pub(super) fn unknown(&self, name: &str) -> BoxError {
         let mut message = say!("weavon {}: unknown option {}.", self.command, name);
         if let Some(near) = name.strip_prefix("--").and_then(|long| {
-            let mut known = self.known.split_ascii_whitespace();
+            let mut known = crate::cold_text::message(self.known).split_ascii_whitespace();
             did_you_mean(long, known.clone()).or_else(|| known.find(|name| name.starts_with(long)))
         }) {
             message.push_str(&say!("\nDid you mean '--{}'?", near));

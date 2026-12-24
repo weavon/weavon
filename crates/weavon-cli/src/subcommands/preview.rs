@@ -47,7 +47,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
 
     use super::args::{Arg, Args};
 
-    const KNOWN: &str = "from format port open help";
+    const KNOWN: u16 = text_id!("from format port open help");
     let mut args = Args::new("preview", KNOWN, arguments);
     let (mut input, mut from, mut format, mut port, mut open) =
         (None, None, Format::default(), 0, false);

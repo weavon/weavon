@@ -12,7 +12,8 @@ fn pack_cold_texts(manifest: &Path, out_dir: &Path) -> io::Result<()> {
 }
 
 /// The macros that name a packed message. Their first token is the text.
-const MESSAGE_MACROS: [&str; 7] = [
+const MESSAGE_MACROS: [&str; 8] = [
+    "text_id!(",
     "cold!(",
     "say!(",
     "opt_err!(",

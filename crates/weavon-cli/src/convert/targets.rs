@@ -7,9 +7,10 @@ const MAX_OUTPUTS: usize = 16;
 pub(super) fn check(settings: &Settings, inputs: &[String]) -> Result<()> {
     let outputs = &settings.native.outputs;
     if outputs.len() > MAX_OUTPUTS {
-        return Err(crate::opt_err_fmt(format_args!(
-            "weavon: give {MAX_OUTPUTS} outputs or fewer with -o."
-        )));
+        return Err(opt_err!(
+            "weavon: give {} outputs or fewer with -o.",
+            MAX_OUTPUTS
+        ));
     }
     if outputs.iter().any(|output| output.path.is_empty()) {
         return Err(opt_err!("weavon: give a file name to each -o."));

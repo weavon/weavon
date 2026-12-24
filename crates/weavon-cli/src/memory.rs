@@ -155,8 +155,7 @@ pub(crate) fn limit_conversion(
         report = weavon::error::ErrorRecord::new("E_LIMIT", &report, None).json();
     }
     report.push('\n');
-    Ok(child::limit(limit, report)
-        .map_err(|error| crate::app_err_fmt(format_args!("--max-memory: {error}")))?)
+    Ok(child::limit(limit, report).map_err(|error| app_err!("--max-memory: {}", error))?)
 }
 
 pub(crate) fn start_watch(limit: MemoryLimit, on_stop: OnStop) -> io::Result<()> {

@@ -9,7 +9,7 @@ use weavon::did_you_mean;
 
 use super::args::{Arg, Args};
 
-const KNOWN: &str = "dir force help template";
+const KNOWN: u16 = text_id!("dir force help template");
 
 /// The name of the file that `weavon init` writes.
 const FILE_NAME: &str = "weavon.yaml";

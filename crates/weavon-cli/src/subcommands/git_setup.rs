@@ -70,7 +70,7 @@ fn program() -> String {
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut args = Args::new(
         "git-setup",
-        "global pre-commit dry-run dir merge help",
+        const { text_id!("global pre-commit dry-run dir merge help") },
         arguments,
     );
     let (mut global, mut hook, mut dry, mut merges) = (false, false, false, false);
@@ -157,8 +157,13 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     if !dry {
         let mut details = vec![format!("attributes: {}", attributes.display())];
         if config_changed {
-            details.push(format!(
-                "git config {scope} ({TEXTCONV_KEY}={textconv}, {MERGE_DRIVER_KEY}={driver})"
+            details.push(say!(
+                "git config {} ({}={}, {}={})",
+                scope,
+                TEXTCONV_KEY,
+                textconv,
+                MERGE_DRIVER_KEY,
+                driver
             ));
         }
         if hook_installed {
@@ -253,9 +258,12 @@ fn attributes_file(path: &Path, dry: bool) -> Result<bool> {
         _ => weavon_data::concat5(&start, &missing, END, "\n", &text),
     };
     if dry {
-        report(&format!(
-            "Add default rules at the start of {}\n{start}{missing}{END}\n",
-            path.display()
+        report(&say!(
+            "Add default rules at the start of {}\n{}{}{}\n",
+            path.display(),
+            start,
+            missing,
+            END
         ))?;
         return Ok(true);
     }

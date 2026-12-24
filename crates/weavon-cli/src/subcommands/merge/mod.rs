@@ -51,7 +51,9 @@ use template::{CompiledTemplate, Escape, MAX_RENDERED_BYTES, RowContext};
 /// Default maximum number of worker threads when `--jobs` is omitted.
 const MAX_DEFAULT_JOBS: usize = 8;
 
-const OPTIONS: &str = "data data-format sheet range output-dir filename from to pdf-engine pdf-preset pdf-standard template css standalone strict jobs keep-going dry-run sandbox json";
+const OPTIONS: u16 = text_id!(
+    "data data-format sheet range output-dir filename from to pdf-engine pdf-preset pdf-standard template css standalone strict jobs keep-going dry-run sandbox json"
+);
 
 /// Parsed CLI options for `weavon merge`.
 #[derive(Debug, Default)]

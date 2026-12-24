@@ -286,9 +286,11 @@ fn parse_nodes(
     name: &str,
 ) -> Result<Vec<Node>> {
     if depth > MAX_TEMPLATE_DEPTH {
-        return Err(crate::parse_err_fmt(format_args!(
-            "weavon merge: template '{name}' exceeds maximum block nesting depth of {MAX_TEMPLATE_DEPTH}."
-        )));
+        return Err(parse_err!(
+            "weavon merge: template '{}' exceeds maximum block nesting depth of {}.",
+            name,
+            MAX_TEMPLATE_DEPTH
+        ));
     }
     let mut nodes = Vec::new();
     while let Some(token) = tokens.get(*cursor) {
@@ -531,9 +533,10 @@ impl Resolved<'_> {
 
 fn consume_step(remaining_steps: &mut usize) -> Result<()> {
     *remaining_steps = remaining_steps.checked_sub(1).ok_or_else(|| {
-        crate::app_err_fmt(format_args!(
-                "weavon merge: template rendering exceeded the maximum step budget of {MAX_RENDER_STEPS} operations."
-            ))
+        app_err!(
+            "weavon merge: template rendering exceeded the maximum step budget of {} operations.",
+            MAX_RENDER_STEPS
+        )
     })?;
     Ok(())
 }

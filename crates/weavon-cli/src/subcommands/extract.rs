@@ -32,7 +32,9 @@ use super::document::{
     write_regular_output,
 };
 
-const OPTIONS: &str = "from output to format max-tokens overlap clean main-content ocr ocr-max-pages allow-network timeout envelope password-env stream pages overlay";
+const OPTIONS: u16 = text_id!(
+    "from output to format max-tokens overlap clean main-content ocr ocr-max-pages allow-network timeout envelope password-env stream pages overlay"
+);
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {

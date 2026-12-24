@@ -12,7 +12,8 @@ use super::document::{
 };
 use super::extract::load_scanned;
 
-const KNOWN: &str = "from max-tokens overlap main-content clean base-url output envelope help";
+const KNOWN: u16 =
+    text_id!("from max-tokens overlap main-content clean base-url output envelope help");
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String]) -> Result<i32> {

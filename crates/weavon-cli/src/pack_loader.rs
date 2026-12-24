@@ -62,9 +62,7 @@ pub(crate) fn trusted_roots() -> Result<RootKeyRing> {
             .map_err(|error| failed(&ROOT_KEY_VARIABLE, &error))?);
     }
     if OFFICIAL_ROOT_KEYS.is_empty() {
-        return Err(crate::app_err_fmt(format_args!(
-            "This build trusts no root key for signed packs. Set {ROOT_KEY_VARIABLE} to the root public key of the pack index."
-        )).into());
+        return Err(app_err!("This build trusts no root key for signed packs. Set {} to the root public key of the pack index.", ROOT_KEY_VARIABLE).into());
     }
     Ok(parse_root_keys(&OFFICIAL_ROOT_KEYS.join(" "))
         .map_err(|error| failed(&cold!("the official root keys"), &error))?)

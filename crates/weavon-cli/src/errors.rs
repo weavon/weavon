@@ -74,7 +74,6 @@ macro_rules! formatted_errors {
 }
 
 formatted_errors! {
-    opt_err_fmt => opt_err,
     app_err_fmt => app_err,
     parse_err_fmt => parse_err,
     io_err_fmt => io_err,

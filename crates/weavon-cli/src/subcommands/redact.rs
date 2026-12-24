@@ -46,7 +46,9 @@ use docx::{
 };
 pub use verify::{VerificationReport, verify_redacted_output};
 
-const OPTIONS: &str = "from to output profile scrub-metadata term terms-file ignore-case case-insensitive pattern replacement typed-placeholders report dry-run verify";
+const OPTIONS: u16 = text_id!(
+    "from to output profile scrub-metadata term terms-file ignore-case case-insensitive pattern replacement typed-placeholders report dry-run verify"
+);
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String]) -> Result<i32> {

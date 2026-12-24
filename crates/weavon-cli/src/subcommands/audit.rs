@@ -8,7 +8,7 @@ use super::args::{Arg, Args};
 use super::check::{FailOn, Report, convert};
 use crate::settings::Settings;
 
-const KNOWN: &str = "to from format fail-on track-changes sandbox help";
+const KNOWN: u16 = text_id!("to from format fail-on track-changes sandbox help");
 
 fn option_error(text: String) -> BoxError {
     crate::opt_err(&text)

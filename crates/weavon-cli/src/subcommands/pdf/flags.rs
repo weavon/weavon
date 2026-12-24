@@ -16,10 +16,6 @@ pub(super) fn usage() -> BoxError {
     crate::opt_err(usage_text())
 }
 
-pub(super) fn bad(message: std::fmt::Arguments<'_>) -> BoxError {
-    crate::opt_err(&message.to_string())
-}
-
 impl<'a> Flags<'a> {
     pub(super) fn parse(args: &'a [String], allowed: &[&'static str]) -> Result<Self> {
         let mut args = args.iter().map(String::as_str);
@@ -43,18 +39,18 @@ impl<'a> Flags<'a> {
             let &name = allowed
                 .iter()
                 .find(|&&name| name == key)
-                .ok_or_else(|| bad(format_args!("This command has no option {key}.")))?;
+                .ok_or_else(|| opt_err!("This command has no option {}.", key))?;
             if flags.on(name) && !REPEATS.contains(&name) {
-                return Err(bad(format_args!("Give {name} one time.")));
+                return Err(opt_err!("Give {} one time.", name));
             }
             let value = if SWITCHES.contains(&name) {
                 if inline.is_some() {
-                    return Err(bad(format_args!("{name} takes no value.")));
+                    return Err(opt_err!("{} takes no value.", name));
                 }
                 None
             } else {
                 let value = inline.or_else(|| args.next()).filter(|v| !v.is_empty());
-                Some(value.ok_or_else(|| bad(format_args!("{name} needs a value.")))?)
+                Some(value.ok_or_else(|| opt_err!("{} needs a value.", name))?)
             };
             flags.given.push((name, value));
         }

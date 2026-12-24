@@ -78,7 +78,7 @@ pub(crate) fn local(index: usize) -> &'static str {
 
 static MESSAGE_BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/messages.bwt"));
 
-/// Each text of `cold!`, `say!` and the error macros, sorted. `build.rs`
+/// Each text of `text_id!`, `cold!`, `say!` and the error macros, sorted. `build.rs`
 /// reads them from the sources. Only the compiler uses this list.
 const MESSAGES: &[&str] = include!(concat!(env!("OUT_DIR"), "/messages.rs"));
 
@@ -144,10 +144,17 @@ pub(crate) fn filled_message(id: u16, values: &[&dyn std::fmt::Display]) -> Stri
     text
 }
 
+/// The number of a constant text of a rare path, for [`message`].
+macro_rules! text_id {
+    ($text:literal) => {
+        $crate::cold_text::message_id($text, 0)
+    };
+}
+
 /// A constant text of a rare path. The program holds it packed.
 macro_rules! cold {
     ($text:literal) => {
-        $crate::cold_text::message(const { $crate::cold_text::message_id($text, 0) })
+        $crate::cold_text::message(const { text_id!($text) })
     };
 }
 

@@ -25,13 +25,13 @@ impl VerificationReport {
     pub fn format_human(&self) -> String {
         let mut out = String::new();
         let status = if self.passed { "PASS" } else { "FAIL" };
-        let _ = writeln!(
-            out,
-            "Verification: {status} (format: {}, {} leak(s), {} check(s))",
+        out.push_str(&say!(
+            "Verification: {} (format: {}, {} leak(s), {} check(s))\n",
+            status,
             self.format,
             self.leaks.len(),
             self.checks.len()
-        );
+        ));
         for leak in &self.leaks {
             let _ = writeln!(
                 out,

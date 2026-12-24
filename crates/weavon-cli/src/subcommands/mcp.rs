@@ -16,8 +16,9 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
 
     use super::args::{Arg, Args};
 
-    const KNOWN: &str =
-        "http token root sandbox allow-write allow-network timeout max-input max-memory help";
+    const KNOWN: u16 = text_id!(
+        "http token root sandbox allow-write allow-network timeout max-input max-memory help"
+    );
     let mut args = Args::new("mcp", KNOWN, arguments);
     let mut config = McpConfig {
         root: Some(".".into()),
@@ -48,9 +49,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                         return Err(opt_err!("weavon mcp: --max-input must be 1 or more"));
                     }
                     if mebibytes > MAX_INPUT_MIB {
-                        return Err(crate::opt_err_fmt(format_args!(
-                            "weavon mcp: --max-input must be at most {MAX_INPUT_MIB}, the largest value whose limits fit in memory"
-                        )));
+                        return Err(opt_err!("weavon mcp: --max-input must be at most {}, the largest value whose limits fit in memory", MAX_INPUT_MIB));
                     }
                     config.max_input = mebibytes << 20;
                 },

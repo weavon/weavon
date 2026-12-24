@@ -614,12 +614,13 @@ impl CliComplianceReport {
         let mut out = String::new();
         let status = if self.passed { "PASS" } else { "FAIL" };
         let passed_count = self.checks.iter().filter(|c| c.passed).count();
-        let _ = writeln!(
-            out,
-            "PDF compliance check ({}): {status} ({passed_count}/{} checks passed)",
+        out.push_str(&say!(
+            "PDF compliance check ({}): {} ({}/{} checks passed)\n",
             self.standard_label,
+            status,
+            passed_count,
             self.checks.len()
-        );
+        ));
         for check in &self.checks {
             let mark = if check.passed { "PASS" } else { "FAIL" };
             let _ = writeln!(

@@ -11,7 +11,7 @@ use weavon_cos::{
 };
 
 use super::MAX_BYTES;
-use super::flags::{Flags, bad, usage};
+use super::flags::{Flags, usage};
 use super::forms::{self, Setting};
 use super::{claims, redact};
 use crate::subcommands::document::note;
@@ -33,9 +33,13 @@ pub(super) enum Edit<'a> {
 
 const WORDING: Wording = Wording {
     error: failed,
-    not_saved: "The edited PDF did not pass verification because the saved file is not the same as the edit.",
-    undo_not_saved: "The edited PDF did not pass verification because the undo copy is not the same as the input.",
-    input_changed: "The source changed before replacement.",
+    not_saved: text_id!(
+        "The edited PDF did not pass verification because the saved file is not the same as the edit."
+    ),
+    undo_not_saved: text_id!(
+        "The edited PDF did not pass verification because the undo copy is not the same as the input."
+    ),
+    input_changed: text_id!("The source changed before replacement."),
     #[cfg(unix)]
     sync_error_names_folder: true,
 };
@@ -64,13 +68,14 @@ pub(super) fn failed(error: impl std::fmt::Display) -> BoxError {
 }
 
 fn font_advice(problem: impl std::fmt::Display) -> BoxError {
-    failed(format_args!(
-        "{problem}. Install the font pack of its script with `weavon setup --fonts`, or a system font that has it"
+    failed(say!(
+        "{}. Install the font pack of its script with `weavon setup --fonts`, or a system font that has it",
+        problem
     ))
 }
 
 pub(super) fn unopened(file: &str, error: CosError) -> BoxError {
-    failed(format_args!("cannot open {file} because {error}"))
+    failed(say!("cannot open {} because {}", file, error))
 }
 
 fn page_list(list: &str) -> Result<PageRange> {
@@ -88,9 +93,7 @@ fn with_damage(op: &Edit<'_>, source: &SliceSource<Vec<u8>>, error: BoxError) ->
     if matches!(op, Edit::Repair)
         && let Err(damage) = CosDoc::open(source, limits(false))
     {
-        return failed(format_args!(
-            "{error}\nThe input is damaged because {damage}"
-        ));
+        return failed(say!("{}\nThe input is damaged because {}", error, damage));
     }
     error
 }
@@ -153,7 +156,7 @@ fn parse(args: &[String]) -> Result<Job<'_>> {
                 .parse()
                 .ok()
                 .and_then(Rotation::from_degrees)
-                .ok_or_else(|| bad(format_args!("The angle {degrees} is not a multiple of 90.")))?;
+                .ok_or_else(|| opt_err!("The angle {} is not a multiple of 90.", degrees))?;
             Edit::Rotate(pages, rotation)
         }
         ("crop", [x1, y1, x2, y2]) => {
@@ -162,9 +165,7 @@ fn parse(args: &[String]) -> Result<Job<'_>> {
             let rect = Rect::new(left, bottom, right, top)
                 .filter(|_| left < right && bottom < top)
                 .ok_or_else(|| {
-                    bad(format_args!(
-                        "The crop box {x1} {y1} {x2} {y2} has no area. LEFT must be less than RIGHT, and BOTTOM must be less than TOP."
-                    ))
+                    opt_err!("The crop box {} {} {} {} has no area. LEFT must be less than RIGHT, and BOTTOM must be less than TOP.", x1, y1, x2, y2)
                 })?;
             Edit::Crop(pages, rect)
         }
@@ -180,9 +181,7 @@ fn parse(args: &[String]) -> Result<Job<'_>> {
             .into_iter()
             .find(|k| k.name().eq_ignore_ascii_case(key))
             .ok_or_else(|| {
-                bad(format_args!(
-                    "{key} is not an information key. Use Title, Author, Subject, Keywords, Creator or Producer."
-                ))
+                opt_err!("{} is not an information key. Use Title, Author, Subject, Keywords, Creator or Producer.", key)
             })?;
             Edit::Info(field, text)
         }
@@ -215,7 +214,7 @@ fn number(text: &str) -> Result<f64> {
     text.parse()
         .ok()
         .filter(|value: &f64| value.is_finite())
-        .ok_or_else(|| bad(format_args!("{text} is not a number.")))
+        .ok_or_else(|| opt_err!("{} is not a number.", text))
 }
 
 fn stamp(flags: &Flags<'_>) -> Result<Stamp> {

@@ -4,7 +4,7 @@ use weavon::Host;
 use super::args::{Arg, Args};
 use crate::native::trust::{PathStyle, RecordState, Store, config_identity, trust_file};
 
-const KNOWN: &str = "help list remove";
+const KNOWN: u16 = text_id!("help list remove");
 
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut args = Args::new("trust", KNOWN, arguments);

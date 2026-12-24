@@ -245,26 +245,29 @@ fn write_text(out: &mut String, report: &SignatureReport, len: u64) {
             Some(Ok(())) => "trusted",
             Some(Err(_)) => "not trusted",
         };
-        let _ = writeln!(
-            out,
-            "  Signer: {}\n  Issuer: {}\n  Certificate: {} to {}, {trust}\n  Algorithm: {}",
+        out.push_str(&say!(
+            "  Signer: {}\n  Issuer: {}\n  Certificate: {} to {}, {}\n  Algorithm: {}\n",
             line_text(&name_text(signer.subject())),
             line_text(&name_text(signer.issuer())),
             utc(first),
             utc(last),
-            algorithm_text(*algorithm, signer.public_key()),
-        );
+            trust,
+            algorithm_text(*algorithm, signer.public_key())
+        ));
         if let Some(time) = time {
-            let _ = writeln!(out, "  Time stamp: {}", utc(*time));
+            out.push_str(&say!("  Time stamp: {}\n", utc(*time)));
         }
     }
     if let Some(range) = report.range {
         let [first, second] = range.ranges();
-        let _ = writeln!(
-            out,
-            "  Signed bytes: {} to {} and {} to {} of {len}",
-            first.start, first.end, second.start, second.end
-        );
+        out.push_str(&say!(
+            "  Signed bytes: {} to {} and {} to {} of {}\n",
+            first.start,
+            first.end,
+            second.start,
+            second.end,
+            len
+        ));
     }
     let mut changes: Vec<&str> = Vec::new();
     for change in &report.changes {
@@ -274,7 +277,7 @@ fn write_text(out: &mut String, report: &SignatureReport, len: u64) {
         }
     }
     if !changes.is_empty() {
-        let _ = writeln!(out, "  Permitted later changes: {}", changes.join(", "));
+        out.push_str(&say!("  Permitted later changes: {}\n", changes.join(", ")));
     }
 }
 

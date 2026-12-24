@@ -178,7 +178,7 @@ fn json_line(write: impl FnOnce(&mut JsonWriter)) -> String {
 }
 
 pub(super) fn index(arguments: &[String]) -> Result<i32> {
-    let mut args = Args::new("index", "rebuild json help", arguments);
+    let mut args = Args::new("index", const { text_id!("rebuild json help") }, arguments);
     let (mut dir, mut rebuild, mut json) = (None, false, false);
     while let Some(arg) = args.next_arg() {
         match arg {
@@ -298,7 +298,7 @@ struct GrepOptions<'a> {
 fn grep_options(arguments: &[String]) -> Result<GrepOptions<'_>> {
     let mut args = Args::new(
         "grep",
-        "index kind any limit json ignore-case help",
+        const { text_id!("index kind any limit json ignore-case help") },
         arguments,
     );
     let mut options = GrepOptions {
@@ -454,7 +454,11 @@ fn grep_json(dir: &str, query: &str, hits: &[SearchHit<'_>]) -> String {
 }
 
 pub(super) fn read(arguments: &[String]) -> Result<i32> {
-    let mut args = Args::new("read", "max-tokens json help", arguments);
+    let mut args = Args::new(
+        "read",
+        const { text_id!("max-tokens json help") },
+        arguments,
+    );
     let (mut input, mut max_tokens, mut json) = (None, None, false);
     while let Some(arg) = args.next_arg() {
         match arg {

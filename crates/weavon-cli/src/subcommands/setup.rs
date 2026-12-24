@@ -24,7 +24,8 @@ mod pandoc;
 
 use pandoc::Spelling;
 
-const KNOWN: &str = "undo fonts plugins models from dir root-key force help as-pandoc unlink";
+const KNOWN: u16 =
+    text_id!("undo fonts plugins models from dir root-key force help as-pandoc unlink");
 
 /// What `weavon setup` does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -214,7 +215,7 @@ fn status(program: &Path, path_var: &OsStr) -> String {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
     });
-    let lines: Vec<(&str, &str)> = super::completions::INSTALL
+    let lines: Vec<(&str, u16)> = super::completions::INSTALL
         .into_iter()
         .filter(|(name, _)| shell.as_deref().is_none_or(|shell| shell == *name))
         .collect();
@@ -224,7 +225,7 @@ fn status(program: &Path, path_var: &OsStr) -> String {
         lines
     };
     for (name, command) in lines {
-        row(&mut out, name, command);
+        row(&mut out, name, crate::cold_text::message(command));
     }
     out
 }

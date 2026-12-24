@@ -61,9 +61,9 @@ use super::publish::{Destination, Wording, read};
 
 const WORDING: Wording = Wording {
     error: app,
-    not_saved: "The edited file did not save correctly.",
-    undo_not_saved: "The undo copy did not save correctly.",
-    input_changed: "The input file changed before the replacement.",
+    not_saved: text_id!("The edited file did not save correctly."),
+    undo_not_saved: text_id!("The undo copy did not save correctly."),
+    input_changed: text_id!("The input file changed before the replacement."),
     #[cfg(unix)]
     sync_error_names_folder: false,
 };

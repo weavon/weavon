@@ -23,11 +23,10 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
         for &(name, code) in EXIT_CODES {
             let _ = writeln!(out, "{code} {name}");
         }
-        let _ = writeln!(
-            out,
-            "\nOther errors give the code of their kind in Pandoc {}, as with --compat=pandoc.",
+        out.push_str(&say!(
+            "\nOther errors give the code of their kind in Pandoc {}, as with --compat=pandoc.\n",
             weavon::PANDOC_VERSION
-        );
+        ));
         for (name, code) in pandoc_exit_codes() {
             let _ = writeln!(out, "{code} {name}");
         }

@@ -389,17 +389,21 @@ fn load_delimited(
             return Ok(ControlFlow::Break(()));
         };
         if rows.len() >= MAX_MERGE_ROWS {
-            return Err(crate::app_err_fmt(format_args!(
-                "weavon merge: data file '{path}' exceeds the maximum of {MAX_MERGE_ROWS} rows."
-            ))
+            return Err(app_err!(
+                "weavon merge: data file '{}' exceeds the maximum of {} rows.",
+                path,
+                MAX_MERGE_ROWS
+            )
             .into());
         }
         let width = cols.len().max(fields.len());
         total_cells = total_cells.saturating_add(width);
         if total_cells > MAX_MERGE_CELLS {
-            return Err(crate::app_err_fmt(format_args!(
-                "weavon merge: data file '{path}' exceeds the maximum of {MAX_MERGE_CELLS} cells."
-            ))
+            return Err(app_err!(
+                "weavon merge: data file '{}' exceeds the maximum of {} cells.",
+                path,
+                MAX_MERGE_CELLS
+            )
             .into());
         }
         let mut row = MergeRow::new();
@@ -444,9 +448,11 @@ fn load_json(bytes: &[u8], path: &str) -> Result<MergeDataset> {
             let mut rows = Vec::new();
             for (idx, item) in root.items().enumerate() {
                 if rows.len() >= MAX_MERGE_ROWS {
-                    return Err(crate::app_err_fmt(format_args!(
-                        "weavon merge: data file '{path}' exceeds the maximum of {MAX_MERGE_ROWS} rows."
-                    )));
+                    return Err(app_err!(
+                        "weavon merge: data file '{}' exceeds the maximum of {} rows.",
+                        path,
+                        MAX_MERGE_ROWS
+                    ));
                 }
                 rows.push(json_object_to_row(item, path, idx, &mut node_budget)?);
             }
@@ -469,9 +475,11 @@ fn load_json(bytes: &[u8], path: &str) -> Result<MergeDataset> {
             let mut rows = Vec::new();
             for (idx, item) in array.items().enumerate() {
                 if rows.len() >= MAX_MERGE_ROWS {
-                    return Err(crate::app_err_fmt(format_args!(
-                        "weavon merge: data file '{path}' exceeds the maximum of {MAX_MERGE_ROWS} rows."
-                    )));
+                    return Err(app_err!(
+                        "weavon merge: data file '{}' exceeds the maximum of {} rows.",
+                        path,
+                        MAX_MERGE_ROWS
+                    ));
                 }
                 rows.push(json_object_to_row(item, path, idx, &mut node_budget)?);
             }
@@ -545,14 +553,18 @@ fn json_to_value(
     budget: &mut usize,
 ) -> Result<MergeValue> {
     if depth > MAX_VALUE_DEPTH {
-        return Err(crate::app_err_fmt(format_args!(
-            "weavon merge: '{path}' exceeds maximum nesting depth of {MAX_VALUE_DEPTH}."
-        )));
+        return Err(app_err!(
+            "weavon merge: '{}' exceeds maximum nesting depth of {}.",
+            path,
+            MAX_VALUE_DEPTH
+        ));
     }
     *budget = budget.checked_sub(1).ok_or_else(|| {
-        crate::app_err_fmt(format_args!(
-            "weavon merge: '{path}' exceeds the maximum of {MAX_MERGE_CELLS} data values."
-        ))
+        app_err!(
+            "weavon merge: '{}' exceeds the maximum of {} data values.",
+            path,
+            MAX_MERGE_CELLS
+        )
     })?;
     Ok(match val.kind() {
         JsonKind::Null => MergeValue::Null,
@@ -595,9 +607,11 @@ fn load_yaml(bytes: &[u8], path: &str) -> Result<MergeDataset> {
             let mut rows = Vec::with_capacity(items.len().min(MAX_MERGE_ROWS));
             for (idx, item) in items.iter().enumerate() {
                 if rows.len() >= MAX_MERGE_ROWS {
-                    return Err(crate::app_err_fmt(format_args!(
-                        "weavon merge: data file '{path}' exceeds the maximum of {MAX_MERGE_ROWS} rows."
-                    )));
+                    return Err(app_err!(
+                        "weavon merge: data file '{}' exceeds the maximum of {} rows.",
+                        path,
+                        MAX_MERGE_ROWS
+                    ));
                 }
                 rows.push(yaml_mapping_to_row(item, path, idx, &mut node_budget)?);
             }
@@ -618,9 +632,11 @@ fn load_yaml(bytes: &[u8], path: &str) -> Result<MergeDataset> {
             let mut rows = Vec::with_capacity(items.len().min(MAX_MERGE_ROWS));
             for (idx, item) in items.iter().enumerate() {
                 if rows.len() >= MAX_MERGE_ROWS {
-                    return Err(crate::app_err_fmt(format_args!(
-                        "weavon merge: data file '{path}' exceeds the maximum of {MAX_MERGE_ROWS} rows."
-                    )));
+                    return Err(app_err!(
+                        "weavon merge: data file '{}' exceeds the maximum of {} rows.",
+                        path,
+                        MAX_MERGE_ROWS
+                    ));
                 }
                 rows.push(yaml_mapping_to_row(item, path, idx, &mut node_budget)?);
             }
@@ -706,14 +722,18 @@ fn yaml_to_value(
     budget: &mut usize,
 ) -> Result<MergeValue> {
     if depth > MAX_VALUE_DEPTH {
-        return Err(crate::app_err_fmt(format_args!(
-            "weavon merge: '{path}' exceeds maximum nesting depth of {MAX_VALUE_DEPTH}."
-        )));
+        return Err(app_err!(
+            "weavon merge: '{}' exceeds maximum nesting depth of {}.",
+            path,
+            MAX_VALUE_DEPTH
+        ));
     }
     *budget = budget.checked_sub(1).ok_or_else(|| {
-        crate::app_err_fmt(format_args!(
-            "weavon merge: '{path}' exceeds the maximum of {MAX_MERGE_CELLS} data values."
-        ))
+        app_err!(
+            "weavon merge: '{}' exceeds the maximum of {} data values.",
+            path,
+            MAX_MERGE_CELLS
+        )
     })?;
     let preserve = ResolveOptions {
         preserve_scalar_lexemes: true,

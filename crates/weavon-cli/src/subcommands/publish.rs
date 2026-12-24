@@ -18,9 +18,9 @@ pub(super) enum Destination<'a> {
 
 pub(super) struct Wording {
     pub(super) error: fn(String) -> BoxError,
-    pub(super) not_saved: &'static str,
-    pub(super) undo_not_saved: &'static str,
-    pub(super) input_changed: &'static str,
+    pub(super) not_saved: u16,
+    pub(super) undo_not_saved: u16,
+    pub(super) input_changed: u16,
     #[cfg(unix)]
     pub(super) sync_error_names_folder: bool,
 }
@@ -100,8 +100,8 @@ impl Wording {
         Ok(undo)
     }
 
-    fn fail(&self, text: &str) -> BoxError {
-        (self.error)(text.to_owned())
+    fn fail(&self, text: u16) -> BoxError {
+        (self.error)(crate::cold_text::message(text).to_owned())
     }
 
     #[cfg(unix)]

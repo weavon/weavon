@@ -11,7 +11,7 @@ use weavon::{Host as _, NativeHost, WEAVON_VERSION};
 use super::args::{Arg, Args};
 use crate::info::COMMAND_FEATURES;
 
-const KNOWN: &str = "json help";
+const KNOWN: u16 = text_id!("json help");
 
 /// The status of the embedded engine. It is part of the program, so it is
 /// always present.
@@ -232,30 +232,31 @@ fn yes_no(value: bool) -> &'static str {
 fn report_text(report: &Report) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "weavon {WEAVON_VERSION}");
-    let _ = writeln!(out, "mode: native (--compat=pandoc selects compat mode)");
-    let _ = writeln!(out, "lua: {} (Lua 5.4 with LPeg)", yes_no(report.lua));
+    out.push_str(cold!(
+        "mode: native (--compat=pandoc selects compat mode)\n"
+    ));
+    out.push_str(&say!("lua: {} (Lua 5.4 with LPeg)\n", yes_no(report.lua)));
     let _ = writeln!(out, "server: {}", yes_no(report.server));
     if !COMMAND_FEATURES.is_empty() {
         let _ = writeln!(out, "features: {}", COMMAND_FEATURES.join(", "));
     }
-    let _ = writeln!(out, "highlight syntaxes: {}", report.syntaxes);
-    let _ = writeln!(
-        out,
-        "user data directory: {} ({})",
+    out.push_str(&say!("highlight syntaxes: {}\n", report.syntaxes));
+    out.push_str(&say!(
+        "user data directory: {} ({})\n",
         report.data_dir,
         if report.data_dir_exists {
             "found"
         } else {
             "missing"
         }
-    );
-    let _ = writeln!(out, "csl locales in user data: {}", report.csl_locales);
+    ));
+    out.push_str(&say!("csl locales in user data: {}\n", report.csl_locales));
     let _ = writeln!(
         out,
         "config: {}",
         report.config.as_deref().unwrap_or("none")
     );
-    let _ = writeln!(out, "pandoc on path: {}", report.pandoc.line());
+    out.push_str(&say!("pandoc on path: {}\n", report.pandoc.line()));
     out.push_str("pdf engines:\n");
     let _ = writeln!(out, "  {}: {EMBEDDED_STATUS}", weavon_pdf::EMBEDDED_ENGINE);
     for (engine, found) in &report.engines {
@@ -264,7 +265,7 @@ fn report_text(report: &Report) -> String {
                 let _ = writeln!(out, "  {engine}: {}", path.display());
             }
             None => {
-                let _ = writeln!(out, "  {engine}: not found");
+                out.push_str(&say!("  {}: not found\n", engine));
             }
         }
     }

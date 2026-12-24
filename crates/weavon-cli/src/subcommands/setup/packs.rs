@@ -326,7 +326,7 @@ fn load_settings_note(packs_dir: &Path) {
         let _ = writeln!(note, "  {PACK_PATH_VARIABLE}={}", quote(packs_dir));
     }
     if pack_loader::trusted_roots().is_err() {
-        let _ = writeln!(note, "  {ROOT_KEY_VARIABLE}=<root public key>");
+        note.push_str(&say!("  {}=<root public key>\n", ROOT_KEY_VARIABLE));
     }
     if !note.is_empty() {
         let _ = crate::stderr::text(&say!(

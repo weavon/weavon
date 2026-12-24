@@ -12,7 +12,7 @@ use super::document::{
     check_output_file, is_stdin, native_context, read_bytes, write_regular_output,
 };
 
-const KNOWN: &str = "check write columns wrap help";
+const KNOWN: u16 = text_id!("check write columns wrap help");
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String]) -> Result<i32> {

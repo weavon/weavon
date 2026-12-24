@@ -20,9 +20,9 @@ use crate::subcommands::publish::{Destination, Wording, read};
 
 const WORDING: Wording = Wording {
     error: failed,
-    not_saved: "The saved file is not the same as the signed PDF.",
-    undo_not_saved: "The undo copy is not the same as the input.",
-    input_changed: "The source changed before replacement.",
+    not_saved: text_id!("The saved file is not the same as the signed PDF."),
+    undo_not_saved: text_id!("The undo copy is not the same as the input."),
+    input_changed: text_id!("The source changed before replacement."),
     #[cfg(unix)]
     sync_error_names_folder: true,
 };
@@ -45,7 +45,7 @@ struct Options<'a> {
 fn parse(args: &[String]) -> Result<Options<'_>> {
     let mut args = Args::new(
         "pdf sign",
-        "key cert field reason allow-p256 output in-place expect-sha256 help",
+        const { text_id!("key cert field reason allow-p256 output in-place expect-sha256 help") },
         args,
     );
     let mut options = Options::default();

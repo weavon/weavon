@@ -17,7 +17,11 @@ const VAULT_FILES: [&str; 3] = ["index.html", "vault.js", "data/meta.js"];
 const NEEDS: &str = "The vault needs";
 
 pub(super) fn vault(arguments: &[String]) -> Result<i32> {
-    let mut args = Args::new("build", "to output-dir title help", arguments);
+    let mut args = Args::new(
+        "build",
+        const { text_id!("to output-dir title help") },
+        arguments,
+    );
     let (mut dir, mut output, mut options) = (None, None, VaultOptions::default());
     while let Some(arg) = args.next_arg() {
         match arg {
@@ -135,7 +139,11 @@ fn remove_old_files(folder: &Path, files: &[VaultFile]) -> Result<()> {
 }
 
 pub(super) fn citations(arguments: &[String]) -> Result<i32> {
-    let mut args = Args::new("inspect", "citations to output help", arguments);
+    let mut args = Args::new(
+        "inspect",
+        const { text_id!("citations to output help") },
+        arguments,
+    );
     let (mut dir, mut output, mut dot) = (None, None, false);
     while let Some(arg) = args.next_arg() {
         match arg {
@@ -171,7 +179,11 @@ pub(super) fn citations(arguments: &[String]) -> Result<i32> {
 }
 
 pub(super) fn schema(arguments: &[String]) -> Result<i32> {
-    let mut args = Args::new("extract", "schema output help", arguments);
+    let mut args = Args::new(
+        "extract",
+        const { text_id!("schema output help") },
+        arguments,
+    );
     let (mut input, mut schema, mut output) = (None, None, None);
     while let Some(arg) = args.next_arg() {
         match arg {

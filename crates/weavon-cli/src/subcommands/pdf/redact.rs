@@ -55,8 +55,9 @@ fn region(text: &str) -> Option<RedactTarget> {
 
 fn damaged(error: CosError) -> BoxError {
     match error {
-        CosError::Malformed { .. } => failed(format_args!(
-            "{error}. Run weavon pdf repair FILE -o FIXED.pdf, then redact FIXED.pdf"
+        CosError::Malformed { .. } => failed(say!(
+            "{}. Run weavon pdf repair FILE -o FIXED.pdf, then redact FIXED.pdf",
+            error
         )),
         error => failed(error),
     }
@@ -123,7 +124,7 @@ pub(crate) fn redact_in_place(
         )));
     }
     if let Some(r) = rest.unchecked.first() {
-        return Err(failed(format_args!(
+        return Err(failed(say!(
             "The redaction could not read object {} of the new PDF, so a match can remain in the file. Nothing was written.",
             object_name(r)
         )));
@@ -151,7 +152,7 @@ pub(super) fn check(args: &[String]) -> Result<i32> {
     let targets = targets(&flags)?;
     let source = SliceSource(read(Path::new(file), MAX_BYTES)?);
     let report = verify_redaction(&source, &targets, limits(false))
-        .map_err(|e| failed(format_args!("cannot check {file} because {e}")))?;
+        .map_err(|e| failed(say!("cannot check {} because {}", file, e)))?;
     if !report.clean {
         let lines = lines_by_number(&report, &targets);
         let text = say!("The file did not pass the redaction check.\n{}", lines);

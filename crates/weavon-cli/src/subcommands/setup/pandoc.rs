@@ -452,11 +452,10 @@ fn link(
         return Err(old_refusal(&link, dir, path_var));
     }
     if existing == Existing::ThisProgram {
-        let _ = writeln!(
-            out,
-            "{} already runs weavon. Nothing changed.",
+        out.push_str(&say!(
+            "{} already runs weavon. Nothing changed.\n",
             link.display()
-        );
+        ));
     } else {
         if !dir.is_dir() {
             return Err(app_err!("weavon setup: {} is not a folder.", dir.display()));
@@ -473,12 +472,11 @@ fn link(
             }
             Existing::Other => {
                 std::fs::rename(&link, &saved).map_err(|error| io(&link, "renameFile", error))?;
-                let _ = writeln!(
-                    out,
-                    "Saved the old {} as {}.",
+                out.push_str(&say!(
+                    "Saved the old {} as {}.\n",
                     link.display(),
                     saved.display()
-                );
+                ));
             }
             Existing::OtherWeavon => {
                 remove_link(&link).map_err(|error| io(&link, "removeFile", error))?;
@@ -491,18 +489,14 @@ fn link(
             }
             return Err(io(&link, "createLink", error));
         }
-        let _ = writeln!(
-            out,
-            "Created {}, which runs weavon as pandoc.",
+        out.push_str(&say!(
+            "Created {}, which runs weavon as pandoc.\n",
             link.display()
-        );
+        ));
     }
     let _ = writeln!(out, "{}", path_note(dir, path_var));
-    let _ = writeln!(
-        out,
-        "PDF note: 'pandoc notes.md -o notes.pdf' keeps Pandoc's pdflatex default; run 'weavon notes.md -o notes.pdf' to use the built-in PDF engine with no TeX."
-    );
-    let _ = writeln!(out, "To undo, run '{undo}'.");
+    out.push_str(cold!("PDF note: 'pandoc notes.md -o notes.pdf' keeps Pandoc's pdflatex default; run 'weavon notes.md -o notes.pdf' to use the built-in PDF engine with no TeX.\n"));
+    out.push_str(&say!("To undo, run '{}'.\n", undo));
     Ok(out)
 }
 
@@ -517,11 +511,10 @@ fn old_refusal(link: &Path, dir: &Path, path_var: &OsStr) -> BoxError {
         SAVED_FILE
     );
     if let Some(earlier) = earlier_writable_path_dir(link, path_var) {
-        let _ = write!(
-            text,
+        text.push_str(&say!(
             "\nOr run 'weavon setup pandoc --dir {}' to make the link earlier on the PATH.",
             quote(&earlier)
-        );
+        ));
     }
     crate::app_err(&text)
 }
@@ -591,11 +584,10 @@ fn path_note(dir: &Path, path_var: &OsStr) -> String {
                 folder_of(&found).display()
             );
             if let Some(earlier) = earlier_writable_path_dir(&found, path_var) {
-                let _ = write!(
-                    note,
+                note.push_str(&say!(
                     ", or run 'weavon setup pandoc --dir {}'",
                     quote(&earlier)
-                );
+                ));
             }
             note.push('.');
             note
@@ -701,19 +693,17 @@ fn undo_note(path_var: &OsStr) -> String {
 pub(super) fn status(out: &mut String, path_var: &OsStr) {
     match Pandoc::find(path_var) {
         Pandoc::Weavon(found) => {
-            let _ = writeln!(
-                out,
-                "Drop-in mode is on. The pandoc at {} runs weavon.",
+            out.push_str(&say!(
+                "Drop-in mode is on. The pandoc at {} runs weavon.\n",
                 found.display()
-            );
+            ));
             row(out, "Turn it off", "weavon setup pandoc --undo");
         }
         Pandoc::Other(found) => {
-            let _ = writeln!(
-                out,
-                "Drop-in mode is off. The pandoc at {} is another program.",
+            out.push_str(&say!(
+                "Drop-in mode is off. The pandoc at {} is another program.\n",
                 found.display()
-            );
+            ));
             row(out, "Turn it on", "weavon setup pandoc");
         }
         Pandoc::Missing => {
