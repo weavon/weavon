@@ -367,7 +367,7 @@ fn read_bounded_dyn(reader: &mut dyn std::io::Read, limit: usize, label: &str) -
         .map_err(|err| crate::io_err_fmt(format_args!("{label}: {err}")))?;
     if bytes.len() > limit {
         return Err(app_err!(
-            "weavon merge: {} exceeds the maximum size of {} bytes.",
+            "weavon merge: {} exceeds the maximum size of {} bytes.";
             label,
             limit
         ));

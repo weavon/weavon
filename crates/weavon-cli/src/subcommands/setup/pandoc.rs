@@ -147,7 +147,7 @@ fn known_own_dir(program: &Path) -> Result<PathBuf> {
     own_dir(program).ok_or_else(|| {
         app_err!(
             "weavon setup: {} is not writable and the home folder is not known.\n\
-             Use --dir DIR to choose the folder of the link.",
+             Use --dir DIR to choose the folder of the link.";
             folder_of(program).display()
         )
     })
@@ -441,7 +441,7 @@ fn link(
     if std::fs::symlink_metadata(&link).is_ok_and(|meta| meta.is_dir()) {
         return Err(app_err!(
             "weavon setup: {} is a folder, so weavon setup changed nothing.\n\
-             Move the folder, or use --dir DIR to make the link in another folder.",
+             Move the folder, or use --dir DIR to make the link in another folder.";
             link.display()
         ));
     }
@@ -453,18 +453,18 @@ fn link(
     }
     if existing == Existing::ThisProgram {
         out.push_str(&say!(
-            "{} already runs weavon. Nothing changed.\n",
+            "{} already runs weavon. Nothing changed.\n";
             link.display()
         ));
     } else {
         if !dir.is_dir() {
-            return Err(app_err!("weavon setup: {} is not a folder.", dir.display()));
+            return Err(app_err!("weavon setup: {} is not a folder."; dir.display()));
         }
         match existing {
             Existing::Other if exists(&saved) => {
                 return Err(app_err!(
                     "weavon setup: {} is another program, and {} already exists, so weavon setup changed nothing.\n\
-                     Move {} to another folder, then run 'weavon setup pandoc' again.",
+                     Move {} to another folder, then run 'weavon setup pandoc' again.";
                     link.display(),
                     saved.display(),
                     saved.display()
@@ -473,7 +473,7 @@ fn link(
             Existing::Other => {
                 std::fs::rename(&link, &saved).map_err(|error| io(&link, "renameFile", error))?;
                 out.push_str(&say!(
-                    "Saved the old {} as {}.\n",
+                    "Saved the old {} as {}.\n";
                     link.display(),
                     saved.display()
                 ));
@@ -490,7 +490,7 @@ fn link(
             return Err(io(&link, "createLink", error));
         }
         out.push_str(&say!(
-            "Created {}, which runs weavon as pandoc.\n",
+            "Created {}, which runs weavon as pandoc.\n";
             link.display()
         ));
     }
@@ -505,7 +505,7 @@ fn link(
 fn old_refusal(link: &Path, dir: &Path, path_var: &OsStr) -> BoxError {
     let mut text = say!(
         "weavon setup: {} is another program, so weavon setup left it in place.\n\
-         Run 'weavon setup pandoc --dir {}' to move it to {} and make the link.",
+         Run 'weavon setup pandoc --dir {}' to move it to {} and make the link.";
         link.display(),
         quote(dir),
         SAVED_FILE
@@ -573,12 +573,12 @@ fn path_note(dir: &Path, path_var: &OsStr) -> String {
             weavon::PANDOC_VERSION
         ),
         Pandoc::Weavon(found) => say!(
-            "Drop-in mode is on, through the link {} that comes first on the PATH.",
+            "Drop-in mode is on, through the link {} that comes first on the PATH.";
             found.display()
         ),
         Pandoc::Other(found) => {
             let mut note = say!(
-                "The PATH finds {} first. Put {} before {} on the PATH to turn drop-in mode on",
+                "The PATH finds {} first. Put {} before {} on the PATH to turn drop-in mode on";
                 found.display(),
                 dir.display(),
                 folder_of(&found).display()
@@ -593,7 +593,7 @@ fn path_note(dir: &Path, path_var: &OsStr) -> String {
             note
         }
         Pandoc::Missing => say!(
-            "{} is not on the PATH. Add it to the PATH to turn drop-in mode on.",
+            "{} is not on the PATH. Add it to the PATH to turn drop-in mode on.";
             dir.display()
         ),
     }
@@ -619,7 +619,7 @@ fn undo_refusal(dir: &Path) -> BoxError {
     let saved = dir.join(SAVED_FILE);
     app_err!(
         "weavon setup: {} is another program, and {} also exists, so weavon setup changed nothing.\n\
-         Remove {} and run 'weavon setup pandoc --undo' again to put back the saved program, or remove {} to keep {}.",
+         Remove {} and run 'weavon setup pandoc --undo' again to put back the saved program, or remove {} to keep {}.";
         link.display(),
         saved.display(),
         link.display(),
@@ -639,22 +639,22 @@ fn undo_in(dir: &Path, spelling: Spelling) -> Result<String> {
     remove_aside_links(dir);
     match (classify(&link), exists(&saved)) {
         (Existing::Missing, false) => Ok(say!(
-            "{} has no pandoc link. Nothing changed.\n",
+            "{} has no pandoc link. Nothing changed.\n";
             dir.display()
         )),
         (Existing::Other, false) if spelling == Spelling::New => Ok(say!(
-            "{} is another program. Nothing changed.\n",
+            "{} is another program. Nothing changed.\n";
             link.display()
         )),
         (Existing::Other, false) => Err(app_err!(
-            "weavon setup: {} is another program, so weavon setup left it in place.",
+            "weavon setup: {} is another program, so weavon setup left it in place.";
             link.display()
         )),
         (Existing::Other, true) => Err(undo_refusal(dir)),
         (Existing::ThisProgram | Existing::OtherWeavon, false) => {
             remove_link(&link).map_err(|error| io(&link, "removeFile", error))?;
             Ok(say!(
-                "Removed {}. Drop-in mode is off in {}.\n",
+                "Removed {}. Drop-in mode is off in {}.\n";
                 link.display(),
                 dir.display()
             ))
@@ -665,7 +665,7 @@ fn undo_in(dir: &Path, spelling: Spelling) -> Result<String> {
             }
             std::fs::rename(&saved, &link).map_err(|error| io(&saved, "renameFile", error))?;
             Ok(say!(
-                "Restored {} from {}.\n",
+                "Restored {} from {}.\n";
                 link.display(),
                 saved.display()
             ))
@@ -679,11 +679,11 @@ fn undo_note(path_var: &OsStr) -> String {
     match Pandoc::find(path_var) {
         Pandoc::Missing => cold!("Drop-in mode is off. No pandoc is on the PATH.").to_owned(),
         Pandoc::Other(found) => say!(
-            "Drop-in mode is off. The command pandoc now runs {}.",
+            "Drop-in mode is off. The command pandoc now runs {}.";
             found.display()
         ),
         Pandoc::Weavon(found) => say!(
-            "Drop-in mode is still on, through {}. Run 'weavon setup pandoc --undo' to remove that link.",
+            "Drop-in mode is still on, through {}. Run 'weavon setup pandoc --undo' to remove that link.";
             found.display()
         ),
     }
@@ -694,14 +694,14 @@ pub(super) fn status(out: &mut String, path_var: &OsStr) {
     match Pandoc::find(path_var) {
         Pandoc::Weavon(found) => {
             out.push_str(&say!(
-                "Drop-in mode is on. The pandoc at {} runs weavon.\n",
+                "Drop-in mode is on. The pandoc at {} runs weavon.\n";
                 found.display()
             ));
             row(out, "Turn it off", "weavon setup pandoc --undo");
         }
         Pandoc::Other(found) => {
             out.push_str(&say!(
-                "Drop-in mode is off. The pandoc at {} is another program.\n",
+                "Drop-in mode is off. The pandoc at {} is another program.\n";
                 found.display()
             ));
             row(out, "Turn it on", "weavon setup pandoc");

@@ -387,8 +387,8 @@ fn convert_one(
         }
         if !settings.sandbox && !formats::is_lua_script(to) {
             let policy = crate::convert::build_read_policy(settings, &read_roots, ctx);
-            let host = CachedHost::new(ScopedNativeHost::new(), Arc::clone(cache));
-            ctx.replace_host(Box::new(host.with_read_policy(policy)));
+            let inner = Box::new(ScopedNativeHost::new());
+            ctx.replace_host(crate::cached_host(inner, Arc::clone(cache), Some(policy)));
         }
         if html_output {
             rewrite_folder_markdown_links(doc);
@@ -416,10 +416,11 @@ fn convert_one(
             .then_some(&mut bytes),
         // Each worker has its own working directory and environment, so a
         // filter of one worker does not change the paths of another worker.
-        host: Some(Box::new(CachedHost::new(
-            ScopedNativeHost::new(),
+        host: Some(crate::cached_host(
+            Box::new(ScopedNativeHost::new()),
             Arc::clone(cache),
-        ))),
+            None,
+        )),
         process_exits: false,
         loss_report: None,
         diagnostics: None,

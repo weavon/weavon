@@ -213,7 +213,7 @@ impl Store {
         opened
             .take(limit)
             .read_to_end(&mut bytes)
-            .map_err(|error| Unread::Ignored(say!("cannot read {}: {}", file, error)))?;
+            .map_err(|error| Unread::Ignored(say!("cannot read {}: {}"; file, error)))?;
         Record::parse(&bytes).ok_or_else(|| Unread::Ignored(damaged(&file)))
     }
 
@@ -225,7 +225,7 @@ impl Store {
     /// A folder or a file that cannot be written gives an error message.
     pub fn put(&self, record: &Record, host: &mut dyn Host) -> Result<String, String> {
         let file = self.file(&record.config.path);
-        let failed = |error: std::io::Error| say!("cannot write {}: {}", file, error);
+        let failed = |error: std::io::Error| say!("cannot write {}: {}"; file, error);
         owner_only::create_folder(&self.dir, host).map_err(failed)?;
         rule::check(&self.dir, host)
             .map_err(|refusal| say!("cannot write {}, because {}", file, refusal.fact()))?;
@@ -273,7 +273,7 @@ impl Store {
         }
         host.remove_file(&file)
             .map(|()| true)
-            .map_err(|error| say!("cannot remove {}: {}", file, error))
+            .map_err(|error| say!("cannot remove {}: {}"; file, error))
     }
 
     /// Returns each record, by the path of the project file. A record file

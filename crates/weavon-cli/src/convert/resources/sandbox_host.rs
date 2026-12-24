@@ -253,7 +253,7 @@ impl weavon::Host for SandboxHost {
         if weavon::byte_source::ByteSource::len(&source) > max_bytes {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::FileTooLarge,
-                say!("{}: file is larger than {} bytes", path, max_bytes),
+                say!("{}: file is larger than {} bytes"; path, max_bytes),
             ));
         }
         Ok(Box::new(source))

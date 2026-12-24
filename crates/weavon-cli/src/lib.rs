@@ -890,6 +890,26 @@ pub(crate) fn native_host(settings: &Settings, inputs: &[String]) -> weavon::Gua
     weavon::GuardedNativeHost::for_mode(settings.native.mode, settings.native.offline, inputs)
 }
 
+/// Returns `inner` with the shared files of `cache` before it, and with the
+/// read limits of `policy`. The program then holds the code of this layer one
+/// time for all inner hosts.
+pub(crate) fn cached_host(
+    inner: Box<dyn weavon::Host>,
+    cache: std::sync::Arc<weavon::cache::BatchCache>,
+    policy: Option<weavon::CapabilityPolicy>,
+) -> Box<dyn weavon::Host> {
+    let layer = |lent| -> Box<dyn weavon::Host> {
+        let host = weavon::cache::CachedHost::new(lent, cache);
+        Box::new(match policy {
+            Some(policy) => host.with_read_policy(policy),
+            None => host,
+        })
+    };
+    let take =
+        |context: &mut weavon::Context| context.replace_host(weavon::PureHost::default().boxed());
+    weavon::Context::new(inner).with_host_layer(layer, take)
+}
+
 /// Returns `true` when the command line turns on the sandbox: the last
 /// `--sandbox` option has no value or a value other than `false`.
 pub(crate) fn sandbox_requested(parsed: &opts::Parsed) -> bool {

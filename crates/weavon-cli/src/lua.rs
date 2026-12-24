@@ -693,7 +693,7 @@ pub(crate) fn interpreter(program: &str, args: &[String]) -> Result<()> {
         if bytes.len() > max_bytes {
             return Err(weavon::Error::Lua(
                 say!(
-                    "cannot read stdin: the file is larger than {} bytes",
+                    "cannot read stdin: the file is larger than {} bytes";
                     max_bytes
                 )
                 .into_text(),

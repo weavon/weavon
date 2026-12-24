@@ -74,7 +74,7 @@ impl AssetOptStats {
             0.0
         };
         Some(say!(
-            "Optimized assets: {} unique ({} deduplicated, {} resized), {} -> {} bytes (saved {} bytes, {}%)",
+            "Optimized assets: {} unique ({} deduplicated, {} resized), {} -> {} bytes (saved {} bytes, {}%)";
             self.unique,
             self.deduplicated,
             self.resized,
@@ -338,7 +338,7 @@ impl AssetOptimizer {
             .or_else(|_| self.assets_dir.strip_prefix(&canonical_root))
             .map_err(|_| {
                 opt_err!(
-                    "weavon build: assets directory '{}' escapes output directory '{}'",
+                    "weavon build: assets directory '{}' escapes output directory '{}'";
                     self.assets_dir.display(),
                     canonical_root.display()
                 )
@@ -352,7 +352,7 @@ impl AssetOptimizer {
                         && meta.file_type().is_symlink()
                     {
                         return Err(opt_err!(
-                            "weavon build: assets directory '{}' traverses symlink '{}'",
+                            "weavon build: assets directory '{}' traverses symlink '{}'";
                             self.assets_dir.display(),
                             probe.display()
                         ));
@@ -361,7 +361,7 @@ impl AssetOptimizer {
                 Component::CurDir => {}
                 _ => {
                     return Err(opt_err!(
-                        "weavon build: assets directory '{}' escapes output directory",
+                        "weavon build: assets directory '{}' escapes output directory";
                         self.assets_dir.display()
                     ));
                 }
@@ -384,7 +384,7 @@ impl AssetOptimizer {
         })?;
         if !canon_assets.starts_with(&canon_root_after) {
             return Err(opt_err!(
-                "weavon build: assets directory '{}' escapes output directory '{}'",
+                "weavon build: assets directory '{}' escapes output directory '{}'";
                 canon_assets.display(),
                 canon_root_after.display()
             ));
@@ -395,7 +395,7 @@ impl AssetOptimizer {
             && meta.file_type().is_symlink()
         {
             return Err(opt_err!(
-                "weavon build: refusing to overwrite symlink asset '{}'",
+                "weavon build: refusing to overwrite symlink asset '{}'";
                 dest_path.display()
             ));
         }

@@ -100,14 +100,14 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         format: format.0,
         addr: "127.0.0.1:0".to_owned(),
     })
-    .map_err(|error| app_err!("weavon preview: {}", error))?;
+    .map_err(|error| app_err!("weavon preview: {}"; error))?;
     let backend_addr = backend.local_addr();
 
     let listener = TcpListener::bind(weavon::ast::join_text!("127.0.0.1:", port))
-        .map_err(|error| app_err!("weavon preview: {}", error))?;
+        .map_err(|error| app_err!("weavon preview: {}"; error))?;
     let local_addr = listener
         .local_addr()
-        .map_err(|error| app_err!("weavon preview: {}", error))?;
+        .map_err(|error| app_err!("weavon preview: {}"; error))?;
     let url = format!("http://{local_addr}/");
     super::document::note(&say!("weavon preview: {} at {}", input, url));
     if open {

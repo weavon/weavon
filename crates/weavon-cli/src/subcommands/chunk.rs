@@ -94,7 +94,7 @@ pub(super) fn check_chunk_options(
     // an explicit --overlap must be less than --max-tokens.
     if overlap_given && overlap_tokens >= max_tokens {
         return Err(opt_err!(
-            "weavon {}: --overlap ({}) must be less than --max-tokens ({}).",
+            "weavon {}: --overlap ({}) must be less than --max-tokens ({}).";
             command,
             overlap_tokens,
             max_tokens

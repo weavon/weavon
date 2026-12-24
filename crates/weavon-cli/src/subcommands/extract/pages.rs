@@ -180,7 +180,7 @@ impl<'a> Request<'a> {
                 crate::write_stdout(summary(&overlay, &numbers).as_str().as_bytes())?;
             } else if !self.json.enabled() {
                 let files = if count == 1 { "file" } else { "files" };
-                note(&say!("Wrote {} SVG {} to {}.", count, files, overlay.path));
+                note(&say!("Wrote {} SVG {} to {}."; count, files, overlay.path));
             }
         }
         if let Some(file) = file_out {
@@ -215,7 +215,7 @@ fn names(format: Option<&str>, id: FormatId) -> bool {
 
 fn page_list(list: &str, error: &weavon_cos::PageRangeError) -> BoxError {
     opt_err!(
-        "weavon extract: --pages '{}' is not valid because {}.",
+        "weavon extract: --pages '{}' is not valid because {}.";
         list,
         error
     )

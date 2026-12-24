@@ -711,7 +711,7 @@ pub(super) fn convert(
             })
         })
         .map_err(|error| {
-            Error::ShouldNeverHappen(say!("The check thread: {}", error).into_text())
+            Error::ShouldNeverHappen(say!("The check thread: {}"; error).into_text())
         })?;
     thread.join().unwrap_or_else(|_| {
         Err(Error::ShouldNeverHappen(cold!("The check thread stopped.").into_text()).into())

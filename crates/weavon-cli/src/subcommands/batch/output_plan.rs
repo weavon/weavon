@@ -191,7 +191,7 @@ impl OutputPlanner {
         let resolved = ensure_within_root(approved_root, path, label, &path.to_string_lossy())?;
         if resolved == approved_root {
             return Err(opt_err!(
-                "weavon build: {} '{}' cannot overwrite output-dir itself",
+                "weavon build: {} '{}' cannot overwrite output-dir itself";
                 role,
                 path.display()
             ));
@@ -201,7 +201,7 @@ impl OutputPlanner {
         if let Some(index) = self.input_index.get(&key, id) {
             let (in_role, in_path) = self.inputs.at(index);
             return Err(opt_err!(
-                "weavon build: {} '{}' would overwrite {} '{}'",
+                "weavon build: {} '{}' would overwrite {} '{}'";
                 role,
                 resolved.display(),
                 in_role,
@@ -218,7 +218,7 @@ impl OutputPlanner {
                 )
             };
             return Err(opt_err!(
-                "weavon build: colliding outputs — {} and {} both write to '{}'. {}",
+                "weavon build: colliding outputs — {} and {} both write to '{}'. {}";
                 prev,
                 role,
                 resolved.display(),
@@ -240,7 +240,7 @@ impl OutputPlanner {
             ensure_within_root(approved_root, dest, "copied asset", &dest.to_string_lossy())?;
         if resolved == approved_root {
             return Err(opt_err!(
-                "weavon build: copied asset '{}' cannot overwrite output-dir itself",
+                "weavon build: copied asset '{}' cannot overwrite output-dir itself";
                 dest.display()
             ));
         }
@@ -249,7 +249,7 @@ impl OutputPlanner {
         if let Some(index) = self.input_index.get(&key, id) {
             let (in_role, in_path) = self.inputs.at(index);
             return Err(opt_err!(
-                "weavon build: copied asset '{}' would overwrite {} '{}'",
+                "weavon build: copied asset '{}' would overwrite {} '{}'";
                 resolved.display(),
                 in_role,
                 in_path.display()
@@ -259,7 +259,7 @@ impl OutputPlanner {
             let prev = self.outputs.at(index);
             let Destination::Asset(prev_src, tracker) = prev else {
                 return Err(opt_err!(
-                    "weavon build: copied asset '{}' collides with {}.",
+                    "weavon build: copied asset '{}' collides with {}.";
                     resolved.display(),
                     prev
                 ));
@@ -268,7 +268,7 @@ impl OutputPlanner {
                 return Ok(AssetReservation::Wait(Arc::clone(tracker)));
             }
             return Err(opt_err!(
-                "weavon build: colliding assets, '{}' and '{}' both copy to '{}'.",
+                "weavon build: colliding assets, '{}' and '{}' both copy to '{}'.";
                 prev_src.display(),
                 real_src.display(),
                 resolved.display()

@@ -86,11 +86,11 @@ impl Pandoc {
             }
             Pandoc::Weavon(path) => say!(
                 "{} (weavon, drop-in mode is on)\n  hint: run weavon setup pandoc --undo to turn \
-                 drop-in mode off",
+                 drop-in mode off";
                 path.display()
             ),
             Pandoc::Other(path) => say!(
-                "{} (another program)\n  hint: run weavon setup pandoc to turn drop-in mode on",
+                "{} (another program)\n  hint: run weavon setup pandoc to turn drop-in mode on";
                 path.display()
             ),
         }
@@ -240,7 +240,7 @@ fn report_text(report: &Report) -> String {
     if !COMMAND_FEATURES.is_empty() {
         let _ = writeln!(out, "features: {}", COMMAND_FEATURES.join(", "));
     }
-    out.push_str(&say!("highlight syntaxes: {}\n", report.syntaxes));
+    out.push_str(&say!("highlight syntaxes: {}\n"; report.syntaxes));
     out.push_str(&say!(
         "user data directory: {} ({})\n",
         report.data_dir,
@@ -250,7 +250,7 @@ fn report_text(report: &Report) -> String {
             "missing"
         }
     ));
-    out.push_str(&say!("csl locales in user data: {}\n", report.csl_locales));
+    out.push_str(&say!("csl locales in user data: {}\n"; report.csl_locales));
     let _ = writeln!(
         out,
         "config: {}",

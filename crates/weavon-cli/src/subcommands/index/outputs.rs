@@ -64,7 +64,7 @@ pub(super) fn vault(arguments: &[String]) -> Result<i32> {
     }
     remove_old_files(target, &vault.files)?;
     note(&say!(
-        "Wrote the vault of {} documents to {}. Open {} in a browser.",
+        "Wrote the vault of {} documents to {}. Open {} in a browser.";
         index.len(),
         output,
         in_folder(output, "index.html")
@@ -84,7 +84,7 @@ fn check_vault_folder(folder: &Path) -> Result<()> {
                 "not a folder"
             };
             return Err(opt_err!(
-                "weavon build: --output-dir needs a folder, but {} is {}.",
+                "weavon build: --output-dir needs a folder, but {} is {}.";
                 place.display(),
                 kind
             ));
@@ -204,7 +204,7 @@ pub(super) fn schema(arguments: &[String]) -> Result<i32> {
         .map_err(|_| opt_err!("weavon extract: {} is not UTF-8 text.", schema))?;
     let fields = Schema::parse(schema_text).map_err(|error| {
         opt_err!(
-            "weavon extract: {} is not a schema that weavon reads. {}",
+            "weavon extract: {} is not a schema that weavon reads. {}";
             schema,
             error
         )

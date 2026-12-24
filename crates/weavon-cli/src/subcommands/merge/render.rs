@@ -52,7 +52,7 @@ pub(super) fn compile_layout_template(
     weavon_templates::Template::compile(path, &text, crate::CLI_MAX_NESTING_DEPTH, &mut no_partials)
         .map_err(|err| match err {
             weavon_templates::CompileError::Partial(inner) => inner,
-            other => parse_err!("weavon merge: template '{}': {}", path, other),
+            other => parse_err!("weavon merge: template '{}': {}"; path, other),
         })
 }
 
@@ -247,7 +247,7 @@ fn render_and_write_row(
         verify_output_confinement(shared.approved_output_root, &plan.relative, plan.index)?;
     if target_path != plan.output_path {
         return Err(opt_err!(
-            "weavon merge: row {}: output path '{}' changed during execution.",
+            "weavon merge: row {}: output path '{}' changed during execution.";
             plan.index + 1,
             plan.relative
         ));
@@ -265,8 +265,11 @@ pub(super) fn make_worker_context(
         Context::new(PureHost::sandboxed().boxed())
     } else {
         let guarded = GuardedNativeHost::for_mode(CompatMode::Native, offline, &[]);
-        let host = CachedHost::new(guarded, Arc::clone(cache));
-        Context::new(Box::new(host))
+        Context::new(crate::cached_host(
+            Box::new(guarded),
+            Arc::clone(cache),
+            None,
+        ))
     };
     ctx.set_compat_mode(CompatMode::Native);
     ctx.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;

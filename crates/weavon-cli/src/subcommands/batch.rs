@@ -343,7 +343,7 @@ fn note_summary(
     let not_started = total.saturating_sub(done + failed);
     let groups = match not_started {
         0 => weavon::ast::join_text!(failed, " failed"),
-        _ => say!("{} failed, {} not started", failed, not_started),
+        _ => say!("{} failed, {} not started"; failed, not_started),
     };
     note(&line(&format!("{done}/{total} {items} ({groups})")));
     if not_started > 0 {

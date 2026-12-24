@@ -89,7 +89,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         crate::write_stdout(
             say!(
                 "Created '{}' project ({} files):\n  {}\n\n\
-                 Build with:\n  weavon build\n",
+                 Build with:\n  weavon build\n";
                 canonical,
                 files.len(),
                 listed.join("\n  ")
@@ -118,7 +118,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
              Try these next\n\
              \x20\x20weavon notes.md --profile web -o notes.html\n\
              \x20\x20weavon build .\n\
-             \x20\x20weavon doctor\n",
+             \x20\x20weavon doctor\n";
             shown
         )
         .as_bytes(),
@@ -155,14 +155,14 @@ fn preflight_descendant(base: &Path, rel: &Path, force: bool) -> Result<()> {
             Ok(meta) => {
                 if meta.file_type().is_symlink() {
                     return Err(app_err!(
-                        "weavon init: refuses to write through symlink '{}'",
+                        "weavon init: refuses to write through symlink '{}'";
                         cur.display()
                     ));
                 }
                 if !is_last {
                     if !meta.is_dir() {
                         return Err(app_err!(
-                            "weavon init: '{}' exists and is not a directory",
+                            "weavon init: '{}' exists and is not a directory";
                             cur.display()
                         ));
                     }
@@ -234,7 +234,7 @@ fn create_dirs_tracked(
             Ok(meta) => {
                 if meta.file_type().is_symlink() || !meta.is_dir() {
                     return Err(app_err!(
-                        "weavon init: refuses to use '{}' as a directory",
+                        "weavon init: refuses to use '{}' as a directory";
                         cur.display()
                     ));
                 }
@@ -303,7 +303,7 @@ fn write_starter(path: &Path, force: bool) -> Result<()> {
         && meta.file_type().is_symlink()
     {
         return Err(app_err!(
-            "weavon init: refuses to write through symlink '{}'",
+            "weavon init: refuses to write through symlink '{}'";
             path.display()
         ));
     }

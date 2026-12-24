@@ -203,7 +203,7 @@ impl CompiledTemplate {
         let nodes = parse_nodes(&tokens, &mut cursor, None, 0, name)?;
         if let Some(extra) = tokens.get(cursor) {
             return Err(parse_err!(
-                "weavon merge: template '{}' line {}: unexpected tag '{}'.",
+                "weavon merge: template '{}' line {}: unexpected tag '{}'.";
                 name,
                 extra.line,
                 extra.raw
@@ -287,7 +287,7 @@ fn parse_nodes(
 ) -> Result<Vec<Node>> {
     if depth > MAX_TEMPLATE_DEPTH {
         return Err(parse_err!(
-            "weavon merge: template '{}' exceeds maximum block nesting depth of {}.",
+            "weavon merge: template '{}' exceeds maximum block nesting depth of {}.";
             name,
             MAX_TEMPLATE_DEPTH
         ));
@@ -353,7 +353,7 @@ fn parse_nodes(
                     return Ok(nodes);
                 }
                 return Err(parse_err!(
-                    "weavon merge: template '{}' line {}: unexpected '{}'.",
+                    "weavon merge: template '{}' line {}: unexpected '{}'.";
                     name,
                     token.line,
                     token.raw
@@ -393,7 +393,7 @@ fn parse_block_body(
             Ok((primary, else_branch))
         }
         Some(Token { line, raw, .. }) => Err(parse_err!(
-            "weavon merge: template '{}' line {}: expected '{{/{}}}' to close block opened on line {}, found '{}'.",
+            "weavon merge: template '{}' line {}: expected '{{/{}}}' to close block opened on line {}, found '{}'.";
             name,
             line,
             kind.tag_name(),
@@ -401,7 +401,7 @@ fn parse_block_body(
             raw
         )),
         None => Err(parse_err!(
-            "weavon merge: template '{}' line {}: unclosed '{{#{}}}' block.",
+            "weavon merge: template '{}' line {}: unclosed '{{#{}}}' block.";
             name,
             open_line,
             kind.tag_name()
@@ -414,7 +414,7 @@ fn parse_expr(raw: &str, line: usize, name: &str) -> Result<Expr> {
     let head = parts.next().unwrap_or_default().trim();
     if head.is_empty() {
         return Err(parse_err!(
-            "weavon merge: template '{}' line {}: empty expression.",
+            "weavon merge: template '{}' line {}: empty expression.";
             name,
             line
         ));
@@ -432,7 +432,7 @@ fn parse_expr(raw: &str, line: usize, name: &str) -> Result<Expr> {
                 rest
             } else {
                 return Err(parse_err!(
-                    "weavon merge: template '{}' line {}: invalid expression '{}'.",
+                    "weavon merge: template '{}' line {}: invalid expression '{}'.";
                     name,
                     line,
                     raw
@@ -445,7 +445,7 @@ fn parse_expr(raw: &str, line: usize, name: &str) -> Result<Expr> {
     for pipe in parts {
         let filter_name = pipe.trim();
         let filter = Filter::parse(filter_name).ok_or_else(|| {
-            parse_err!("weavon merge: template '{}' line {}: unknown filter '{}'. Supported: slug, upper, lower, trim.", name, line, filter_name)
+            parse_err!("weavon merge: template '{}' line {}: unknown filter '{}'. Supported: slug, upper, lower, trim."; name, line, filter_name)
         })?;
         filters.push(filter);
     }
@@ -464,7 +464,7 @@ fn parse_expr(raw: &str, line: usize, name: &str) -> Result<Expr> {
         let segs: Vec<String> = rem.split('.').map(str::to_owned).collect();
         if segs.iter().any(String::is_empty) {
             return Err(parse_err!(
-                "weavon merge: template '{}' line {}: invalid field path '{}'.",
+                "weavon merge: template '{}' line {}: invalid field path '{}'.";
                 name,
                 line,
                 path_str
@@ -534,7 +534,7 @@ impl Resolved<'_> {
 fn consume_step(remaining_steps: &mut usize) -> Result<()> {
     *remaining_steps = remaining_steps.checked_sub(1).ok_or_else(|| {
         app_err!(
-            "weavon merge: template rendering exceeded the maximum step budget of {} operations.",
+            "weavon merge: template rendering exceeded the maximum step budget of {} operations.";
             MAX_RENDER_STEPS
         )
     })?;
@@ -703,7 +703,7 @@ fn push_bounded(out: &mut String, piece: &str, max_bytes: usize) -> Result<()> {
         .is_none_or(|n| n > max_bytes)
     {
         return Err(app_err!(
-            "weavon merge: rendered document exceeds size budget of {} bytes.",
+            "weavon merge: rendered document exceeds size budget of {} bytes.";
             max_bytes
         ));
     }

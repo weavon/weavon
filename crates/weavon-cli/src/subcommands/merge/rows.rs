@@ -107,13 +107,13 @@ pub(super) fn handle_missing_placeholders(
     let joined = missing.join(", ");
     if strict {
         return Err(opt_err!(
-            "weavon merge: row {}: undefined placeholder(s): {}.",
+            "weavon merge: row {}: undefined placeholder(s): {}.";
             row_index + 1,
             joined
         ));
     }
     note(&say!(
-        "[WARNING] weavon merge: row {}: undefined placeholder(s): {}",
+        "[WARNING] weavon merge: row {}: undefined placeholder(s): {}";
         row_index + 1,
         joined
     ));
@@ -165,7 +165,7 @@ pub(super) fn plan_rows(
 
             if is_protected_input(&real, protected_inputs) {
                 return Err(opt_err!(
-                    "weavon merge: row {}: rendered filename '{}' would overwrite an input file.",
+                    "weavon merge: row {}: rendered filename '{}' would overwrite an input file.";
                     index + 1,
                     rel
                 ));
@@ -173,7 +173,7 @@ pub(super) fn plan_rows(
             let real_key = real.to_string_lossy().into_owned();
             if let Some(&prev_idx) = seen_real.get(&real_key) {
                 return Err(opt_err!(
-                    "weavon merge: duplicate output filename '{}' for rows {} and {}; include a unique field or {{@index}} in --filename.",
+                    "weavon merge: duplicate output filename '{}' for rows {} and {}; include a unique field or {{@index}} in --filename.";
                     rel,
                     prev_idx + 1,
                     index + 1
@@ -337,7 +337,7 @@ pub(super) fn emit_summary(
         crate::write_stdout(text.as_bytes())?;
         if !json.enabled() {
             note(&say!(
-                "Dry run: planned {}/{} documents into {} in {} ms",
+                "Dry run: planned {}/{} documents into {} in {} ms";
                 rendered,
                 total,
                 output_dir,
@@ -356,7 +356,7 @@ pub(super) fn emit_summary(
             }
         }
         note(&say!(
-            "Merged {}/{} documents ({} failed) into {} in {} ms",
+            "Merged {}/{} documents ({} failed) into {} in {} ms";
             rendered,
             total,
             failed,

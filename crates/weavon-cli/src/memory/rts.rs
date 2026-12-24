@@ -85,7 +85,7 @@ pub(crate) fn apply(program: &str, args: &mut Vec<String>) -> Option<i32> {
 /// Returns the message of Pandoc when the heap limit `bytes` stops it.
 fn heap_message(program: &str, bytes: u64) -> String {
     say!(
-        "{}: Heap exhausted;\n{}: Current maximum heap size is {} bytes ({} MB).\n{}: Use `+RTS -M<size>' to increase it.\n",
+        "{}: Heap exhausted;\n{}: Current maximum heap size is {} bytes ({} MB).\n{}: Use `+RTS -M<size>' to increase it.\n";
         program,
         program,
         bytes,
@@ -217,7 +217,7 @@ fn effect(program: &str, option: &str) -> Effect {
     let size = |text: &str, min: u64, max: u64| {
         sized(text, min, max).ok_or_else(|| {
             Effect::Stop(say!(
-                "{}: error in RTS option {}: size outside allowed range ({} - {})\n",
+                "{}: error in RTS option {}: size outside allowed range ({} - {})\n";
                 program,
                 option,
                 min,
@@ -274,7 +274,7 @@ fn effect(program: &str, option: &str) -> Effect {
             Some("") => error(cold!("-ol expects filename").to_owned()),
             Some(_) => Effect::Ignored,
             None => Effect::Stop(say!(
-                "{}: Unknown output flag -o{}\n{}: Internal error in the RTS options parser\n",
+                "{}: Unknown output flag -o{}\n{}: Internal error in the RTS options parser\n";
                 program,
                 value.chars().next().unwrap_or('\0'),
                 program

@@ -56,7 +56,7 @@ fn region(text: &str) -> Option<RedactTarget> {
 fn damaged(error: CosError) -> BoxError {
     match error {
         CosError::Malformed { .. } => failed(say!(
-            "{}. Run weavon pdf repair FILE -o FIXED.pdf, then redact FIXED.pdf",
+            "{}. Run weavon pdf repair FILE -o FIXED.pdf, then redact FIXED.pdf";
             error
         )),
         error => failed(error),
@@ -152,7 +152,7 @@ pub(super) fn check(args: &[String]) -> Result<i32> {
     let targets = targets(&flags)?;
     let source = SliceSource(read(Path::new(file), MAX_BYTES)?);
     let report = verify_redaction(&source, &targets, limits(false))
-        .map_err(|e| failed(say!("cannot check {} because {}", file, e)))?;
+        .map_err(|e| failed(say!("cannot check {} because {}"; file, e)))?;
     if !report.clean {
         let lines = lines_by_number(&report, &targets);
         let text = say!("The file did not pass the redaction check.\n{}", lines);
@@ -214,29 +214,29 @@ fn lines_by_number(report: &RedactionReport, targets: &[RedactTarget]) -> String
             let n = number(leak.target);
             match leak.place {
                 LeakPlace::Area { page } => {
-                    say!("Area {} of page {} still holds content.", n, page)
+                    say!("Area {} of page {} still holds content."; n, page)
                 }
                 LeakPlace::PageText { page } => {
-                    say!("Term {} remains in the text of page {}.", n, page)
+                    say!("Term {} remains in the text of page {}."; n, page)
                 }
                 LeakPlace::Bytes { offset } => {
-                    say!("Term {} remains at byte offset {}.", n, offset)
+                    say!("Term {} remains at byte offset {}."; n, offset)
                 }
                 LeakPlace::Object(r) => {
                     say!(
-                        "Term {} remains in a string of object {}.",
+                        "Term {} remains in a string of object {}.";
                         n,
                         object_name(&r)
                     )
                 }
                 LeakPlace::Stream(r) => {
                     say!(
-                        "Term {} remains in the data of stream {}.",
+                        "Term {} remains in the data of stream {}.";
                         n,
                         object_name(&r)
                     )
                 }
-                _ => say!("Term {} remains in the file.", n),
+                _ => say!("Term {} remains in the file."; n),
             }
         })
         .collect();

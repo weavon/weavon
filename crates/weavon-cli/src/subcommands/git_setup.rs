@@ -259,7 +259,7 @@ fn attributes_file(path: &Path, dry: bool) -> Result<bool> {
     };
     if dry {
         report(&say!(
-            "Add default rules at the start of {}\n{}{}{}\n",
+            "Add default rules at the start of {}\n{}{}{}\n";
             path.display(),
             start,
             missing,
@@ -337,7 +337,7 @@ fn install_hook(path: &Path, dry: bool) -> Result<()> {
             backup = Some(path.with_file_name(ORIGINAL));
         } else {
             return Err(app_err!(
-                "The hook at {} must be a file or a symbolic link.",
+                "The hook at {} must be a file or a symbolic link.";
                 path.display()
             ));
         }
@@ -345,7 +345,7 @@ fn install_hook(path: &Path, dry: bool) -> Result<()> {
     if let Some(backup) = &backup {
         if hook_metadata(backup)?.is_some() {
             return Err(app_err!(
-                "Cannot preserve the hook because {} already exists.",
+                "Cannot preserve the hook because {} already exists.";
                 backup.display()
             ));
         }
@@ -363,7 +363,7 @@ fn install_hook(path: &Path, dry: bool) -> Result<()> {
         }
     }
     if dry {
-        return report(&say!("Install check in {}\n{}", path.display(), script));
+        return report(&say!("Install check in {}\n{}"; path.display(), script));
     }
     let permissions = match original {
         Some(meta) if meta.is_symlink() => {

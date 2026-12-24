@@ -134,14 +134,23 @@ pub(crate) fn message(id: u16) -> &'static str {
 /// The message with each `{}` replaced by the next value.
 #[cold]
 #[inline(never)]
-pub(crate) fn filled_message(id: u16, values: &[&dyn std::fmt::Display]) -> String {
-    use std::fmt::Write as _;
+pub(crate) fn filled_message(id: u16, values: &[&str]) -> String {
     let mut pieces = message(id).split("{}");
     let mut text = pieces.next().unwrap_or_default().to_owned();
     for (value, piece) in values.iter().zip(pieces) {
-        let _ = write!(text, "{value}{piece}");
+        text.push_str(value);
+        text.push_str(piece);
     }
     text
+}
+
+/// As [`filled_message`], for values that are not all texts.
+#[cold]
+#[inline(never)]
+pub(crate) fn shown_message(id: u16, values: &[&dyn std::fmt::Display]) -> String {
+    let texts: Vec<_> = values.iter().map(ToString::to_string).collect();
+    let texts: Vec<_> = texts.iter().map(String::as_str).collect();
+    filled_message(id, &texts)
 }
 
 /// The number of a constant text of a rare path, for [`message`].
@@ -158,10 +167,17 @@ macro_rules! cold {
     };
 }
 
-/// A `String` from a text of a rare path. Each `{}` takes the next value.
+/// A `String` from a text of a rare path. Each `{}` takes the next value. After
+/// a `,` all values are texts, and after a `;` each value has `Display`.
 macro_rules! say {
     ($text:literal, $($value:expr),+ $(,)?) => {
         $crate::cold_text::filled_message(
+            const { $crate::cold_text::message_id($text, [$(stringify!($value)),+].len()) },
+            &[$(&$value),+],
+        )
+    };
+    ($text:literal; $($value:expr),+ $(,)?) => {
+        $crate::cold_text::shown_message(
             const { $crate::cold_text::message_id($text, [$(stringify!($value)),+].len()) },
             &[$(&$value),+],
         )
@@ -188,7 +204,7 @@ mod tests {
         let (a, rest) = MESSAGES[id].split_once("{}").expect("a hole");
         let (b, c) = rest.split_once("{}").expect("a hole");
         assert_eq!(
-            filled_message(id as u16, &[&"{}", &7]),
+            shown_message(id as u16, &[&"{}", &7]),
             [a, "{}", b, "7", c].concat()
         );
     }

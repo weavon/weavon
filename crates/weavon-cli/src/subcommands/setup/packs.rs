@@ -432,7 +432,7 @@ fn installed_list(packs: &Packs, packs_dir: &Path, why: &str) -> String {
 
 fn heading(packs: &Packs, packs_dir: &Path) -> String {
     say!(
-        "{} pack folder: {}\n",
+        "{} pack folder: {}\n";
         packs.kind_name(),
         packs_dir.display()
     )
@@ -454,7 +454,7 @@ fn read(path: &Path, max_bytes: usize) -> Result<Vec<u8>> {
 }
 
 fn failed(place: &dyn std::fmt::Display, error: &dyn std::fmt::Display) -> BoxError {
-    app_err!("weavon setup: {}: {}", place, error)
+    app_err!("weavon setup: {}: {}"; place, error)
 }
 
 #[cfg(test)]

@@ -34,7 +34,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             Arg::Positional(input) => return Err(args.extra(input)),
         }
     }
-    let fail = |error: std::io::Error| app_err!("weavon lsp: {}", error);
+    let fail = |error: std::io::Error| app_err!("weavon lsp: {}"; error);
     let preview = match preview {
         true => Some(
             start_preview(PreviewConfig {

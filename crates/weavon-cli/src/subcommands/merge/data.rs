@@ -295,7 +295,7 @@ fn decode_utf8_text<'a>(bytes: &'a [u8], path: &str) -> Result<&'a str> {
     }
     std::str::from_utf8(rest).map_err(|err| {
         parse_err!(
-            "weavon merge: data file '{}' is not valid UTF-8: {}",
+            "weavon merge: data file '{}' is not valid UTF-8: {}";
             path,
             err
         )
@@ -390,7 +390,7 @@ fn load_delimited(
         };
         if rows.len() >= MAX_MERGE_ROWS {
             return Err(app_err!(
-                "weavon merge: data file '{}' exceeds the maximum of {} rows.",
+                "weavon merge: data file '{}' exceeds the maximum of {} rows.";
                 path,
                 MAX_MERGE_ROWS
             )
@@ -400,7 +400,7 @@ fn load_delimited(
         total_cells = total_cells.saturating_add(width);
         if total_cells > MAX_MERGE_CELLS {
             return Err(app_err!(
-                "weavon merge: data file '{}' exceeds the maximum of {} cells.",
+                "weavon merge: data file '{}' exceeds the maximum of {} cells.";
                 path,
                 MAX_MERGE_CELLS
             )
@@ -427,7 +427,7 @@ fn load_delimited(
         rows.push(row);
         Ok(ControlFlow::Continue(()))
     })
-    .map_err(|err| parse_err!("weavon merge: failed to parse '{}': {}", path, err))?;
+    .map_err(|err| parse_err!("weavon merge: failed to parse '{}': {}"; path, err))?;
 
     Ok(rows)
 }
@@ -439,7 +439,7 @@ const WRAPPER_KEYS: &[&str] = &["rows", "records", "items", "data"];
 fn load_json(bytes: &[u8], path: &str) -> Result<MergeDataset> {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     let tape = JsonTape::parse_with_max_values(bytes, MAX_JSON_VALUES)
-        .map_err(|err| parse_err!("weavon merge: invalid JSON in '{}': {}", path, err))?;
+        .map_err(|err| parse_err!("weavon merge: invalid JSON in '{}': {}"; path, err))?;
     let root = tape.root();
     let mut node_budget = MAX_MERGE_CELLS;
 
@@ -449,7 +449,7 @@ fn load_json(bytes: &[u8], path: &str) -> Result<MergeDataset> {
             for (idx, item) in root.items().enumerate() {
                 if rows.len() >= MAX_MERGE_ROWS {
                     return Err(app_err!(
-                        "weavon merge: data file '{}' exceeds the maximum of {} rows.",
+                        "weavon merge: data file '{}' exceeds the maximum of {} rows.";
                         path,
                         MAX_MERGE_ROWS
                     ));
@@ -476,7 +476,7 @@ fn load_json(bytes: &[u8], path: &str) -> Result<MergeDataset> {
             for (idx, item) in array.items().enumerate() {
                 if rows.len() >= MAX_MERGE_ROWS {
                     return Err(app_err!(
-                        "weavon merge: data file '{}' exceeds the maximum of {} rows.",
+                        "weavon merge: data file '{}' exceeds the maximum of {} rows.";
                         path,
                         MAX_MERGE_ROWS
                     ));
@@ -533,7 +533,7 @@ fn json_object_to_row(
 ) -> Result<MergeRow> {
     if !val.is_object() {
         return Err(parse_err!(
-            "weavon merge: '{}': row {} must be a JSON object, found {}.",
+            "weavon merge: '{}': row {} must be a JSON object, found {}.";
             path,
             row_index + 1,
             val.type_name()
@@ -554,14 +554,14 @@ fn json_to_value(
 ) -> Result<MergeValue> {
     if depth > MAX_VALUE_DEPTH {
         return Err(app_err!(
-            "weavon merge: '{}' exceeds maximum nesting depth of {}.",
+            "weavon merge: '{}' exceeds maximum nesting depth of {}.";
             path,
             MAX_VALUE_DEPTH
         ));
     }
     *budget = budget.checked_sub(1).ok_or_else(|| {
         app_err!(
-            "weavon merge: '{}' exceeds the maximum of {} data values.",
+            "weavon merge: '{}' exceeds the maximum of {} data values.";
             path,
             MAX_MERGE_CELLS
         )
@@ -608,7 +608,7 @@ fn load_yaml(bytes: &[u8], path: &str) -> Result<MergeDataset> {
             for (idx, item) in items.iter().enumerate() {
                 if rows.len() >= MAX_MERGE_ROWS {
                     return Err(app_err!(
-                        "weavon merge: data file '{}' exceeds the maximum of {} rows.",
+                        "weavon merge: data file '{}' exceeds the maximum of {} rows.";
                         path,
                         MAX_MERGE_ROWS
                     ));
@@ -633,7 +633,7 @@ fn load_yaml(bytes: &[u8], path: &str) -> Result<MergeDataset> {
             for (idx, item) in items.iter().enumerate() {
                 if rows.len() >= MAX_MERGE_ROWS {
                     return Err(app_err!(
-                        "weavon merge: data file '{}' exceeds the maximum of {} rows.",
+                        "weavon merge: data file '{}' exceeds the maximum of {} rows.";
                         path,
                         MAX_MERGE_ROWS
                     ));
@@ -703,7 +703,7 @@ fn yaml_mapping_to_row(
 ) -> Result<MergeRow> {
     let YamlValue::Mapping(entries) = node.resolve() else {
         return Err(parse_err!(
-            "weavon merge: '{}': row {} must be a YAML mapping.",
+            "weavon merge: '{}': row {} must be a YAML mapping.";
             path,
             row_index + 1
         ));
@@ -723,14 +723,14 @@ fn yaml_to_value(
 ) -> Result<MergeValue> {
     if depth > MAX_VALUE_DEPTH {
         return Err(app_err!(
-            "weavon merge: '{}' exceeds maximum nesting depth of {}.",
+            "weavon merge: '{}' exceeds maximum nesting depth of {}.";
             path,
             MAX_VALUE_DEPTH
         ));
     }
     *budget = budget.checked_sub(1).ok_or_else(|| {
         app_err!(
-            "weavon merge: '{}' exceeds the maximum of {} data values.",
+            "weavon merge: '{}' exceeds the maximum of {} data values.";
             path,
             MAX_MERGE_CELLS
         )
@@ -824,10 +824,10 @@ fn load_xlsx_with_max_rows(
     context.limits.max_table_cells = prev_cells;
 
     let table =
-        extracted.map_err(|err| parse_err!("weavon merge: failed to read '{}': {}", path, err))?;
+        extracted.map_err(|err| parse_err!("weavon merge: failed to read '{}': {}"; path, err))?;
     if table.truncated {
         return Err(app_err!(
-            "weavon merge: data file '{}' exceeds the maximum of {} rows.",
+            "weavon merge: data file '{}' exceeds the maximum of {} rows.";
             path,
             max_rows
         ));
@@ -837,7 +837,7 @@ fn load_xlsx_with_max_rows(
     };
     if data_rows.len() > max_rows {
         return Err(app_err!(
-            "weavon merge: data file '{}' exceeds the maximum of {} rows.",
+            "weavon merge: data file '{}' exceeds the maximum of {} rows.";
             path,
             max_rows
         ));

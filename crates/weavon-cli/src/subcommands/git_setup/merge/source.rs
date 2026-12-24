@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::sync::Arc;
 
-use weavon::ast::align::{Budget, Edit, SearchLimits, myers};
+use weavon::ast::align::{Edit, SearchLimits};
 use weavon::ast::diff::{DELETION_CLASS, INSERTION_CLASS};
 use weavon::ast::walk::{query_blocks, walk_mut};
 use weavon::ast::{Block, Inline, Pandoc, Text};
@@ -27,7 +27,7 @@ use weavon_docx::edit::{
 use super::super::super::diff::{MediaNames, NameMedia};
 use super::super::super::document::run_context;
 use super::comments::{self, Comments, Marker};
-use super::{change_attr, docx_extensions};
+use super::{change_attr, docx_extensions, shortest_edits};
 
 /// Each edit reads and checks the full file, so a merge has few edits.
 const MAX_EDITS: usize = 200;
@@ -760,10 +760,11 @@ fn changed_ranges<T: PartialEq>(old: &[T], new: &[T]) -> Option<Vec<(Range<usize
         max_edit_distance: 2 * MAX_EDITS,
         max_work: usize::MAX,
     };
-    let mut go = || true;
-    let mut budget = Budget::new(usize::MAX, &mut go);
     let same = |x: usize, y: usize| old.get(x) == new.get(y);
-    let edits = myers(old.len(), new.len(), limits, &mut budget, same)?;
+    shortest_edits([old.len(), new.len()], limits, &same).map(|edits| changes(&edits))
+}
+
+fn changes(edits: &[Edit]) -> Vec<(Range<usize>, Range<usize>)> {
     let (mut x, mut y) = (0, 0);
     let mut changes = Vec::new();
     for run in edits.chunk_by(|a, b| (*a == Edit::Same) == (*b == Edit::Same)) {
@@ -774,5 +775,5 @@ fn changed_ranges<T: PartialEq>(old: &[T], new: &[T]) -> Option<Vec<(Range<usize
             changes.push((start.0..x, start.1..y));
         }
     }
-    Some(changes)
+    changes
 }

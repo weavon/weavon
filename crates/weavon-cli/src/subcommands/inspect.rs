@@ -204,7 +204,7 @@ fn report_text(loaded: &Loaded, config: Option<&str>, sections: &Sections) -> St
     }
     if sections.summary {
         let counts = counts(&loaded.doc);
-        out.push_str(&say!("counts: blocks {}, inlines {}, headings {}, tables {}, code blocks {}, images {}, links {}\n", counts.blocks, counts.inlines, counts.headings, counts.tables, counts.code_blocks, counts.images, counts.links));
+        out.push_str(&say!("counts: blocks {}, inlines {}, headings {}, tables {}, code blocks {}, images {}, links {}\n"; counts.blocks, counts.inlines, counts.headings, counts.tables, counts.code_blocks, counts.images, counts.links));
         out.push_str("outline:\n");
         for (level, title) in headings(&loaded.doc) {
             let indent = "  ".repeat(usize::try_from(level).unwrap_or(1).max(1));

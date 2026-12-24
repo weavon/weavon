@@ -95,5 +95,5 @@ pub(super) fn limits() -> CosLimits {
 }
 
 pub(super) fn failed(error: impl Display) -> BoxError {
-    pdf_err!("Weavon cannot check the PDF file because {}.", error)
+    pdf_err!("Weavon cannot check the PDF file because {}."; error)
 }

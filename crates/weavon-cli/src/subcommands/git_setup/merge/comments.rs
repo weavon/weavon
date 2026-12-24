@@ -2,12 +2,14 @@ use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
-use weavon::ast::align::{Budget, Edit, MIN_SIMILARITY_PERCENT, SearchLimits, add_words, myers};
+use weavon::ast::align::{Edit, MIN_SIMILARITY_PERCENT, SearchLimits, add_words};
+use weavon::ast::sort::SortCold;
 use weavon::ast::walk::{Visitor, VisitorMut, Walkable, query_inlines, walk_inlines_mut, walk_mut};
 use weavon::ast::{Block, Inline, Pandoc, Text};
 use weavon::{BlockHash, hash_block};
 use weavon_align::merge3;
 
+use super::shortest_edits;
 use super::source::Side;
 use text_map::{Part, TextMap, tokens};
 
@@ -266,10 +268,8 @@ fn same_units(old: &Marked<'_>, new: &Marked<'_>, unique: &[(usize, usize)]) -> 
     let is_unique = set_of(new.units.len(), unique.iter().map(|(_, y)| *y));
     let mut news: Vec<_> = (0..new.units.len()).collect();
     news.retain(|y| is_set(&is_unique, *y));
-    let mut go = || true;
-    let mut budget = Budget::new(SEARCH.max_work, &mut go);
     let is_pair = |x: usize, y: usize| unique.get(x).map(|(_, y)| y) == news.get(y);
-    let edits = myers(unique.len(), news.len(), SEARCH, &mut budget, is_pair);
+    let edits = shortest_edits([unique.len(), news.len()], SEARCH, &is_pair);
     let mut rest = unique.iter().copied();
     let sure = edits.into_iter().flatten().filter_map(|edit| {
         let pair = (edit != Edit::New).then(|| rest.next()).flatten();
@@ -458,11 +458,11 @@ fn similar_units(units: [(&Marked<'_>, &[usize]); 2], same: &[(usize, usize)]) -
             is_similar.then_some((Reverse(percent), distance, place, new_place))
         });
         let mut near: Vec<_> = near.collect();
-        near.sort_unstable();
+        near.sort_cold();
         near.truncate(MAX_CANDIDATES_PER_UNIT);
         similar.extend(near);
     }
-    similar.sort_unstable();
+    similar.sort_cold();
     let [mut used_old, mut used_new] = [&olds, &news].map(|units| vec![false; units.len()]);
     let pairs = similar.into_iter().filter_map(|(_, _, old, new)| {
         let [old_is_used, new_is_used] = [used_old.get_mut(old)?, used_new.get_mut(new)?];

@@ -78,7 +78,7 @@ pub(super) fn tokenize(source: &str, name: &str) -> Result<Vec<Token>> {
         let search_start = pos + open_len;
         let Some(rel_end) = source.at(search_start..).find(close_pat) else {
             return Err(parse_err!(
-                "weavon merge: template '{}' line {}: unclosed '{{' tag.",
+                "weavon merge: template '{}' line {}: unclosed '{{' tag.";
                 name,
                 tag_line
             ));
@@ -168,7 +168,7 @@ fn classify_tag(inner: &str, line: usize, name: &str) -> Result<TokenKind> {
             "if" => {
                 if arg.is_empty() {
                     return Err(parse_err!(
-                        "weavon merge: template '{}' line {}: '#if' requires an expression.",
+                        "weavon merge: template '{}' line {}: '#if' requires an expression.";
                         name,
                         line
                     ));
@@ -178,7 +178,7 @@ fn classify_tag(inner: &str, line: usize, name: &str) -> Result<TokenKind> {
             "unless" => {
                 if arg.is_empty() {
                     return Err(parse_err!(
-                        "weavon merge: template '{}' line {}: '#unless' requires an expression.",
+                        "weavon merge: template '{}' line {}: '#unless' requires an expression.";
                         name,
                         line
                     ));
@@ -188,7 +188,7 @@ fn classify_tag(inner: &str, line: usize, name: &str) -> Result<TokenKind> {
             "each" => {
                 if arg.is_empty() {
                     return Err(parse_err!(
-                        "weavon merge: template '{}' line {}: '#each' requires a collection expression.",
+                        "weavon merge: template '{}' line {}: '#each' requires a collection expression.";
                         name,
                         line
                     ));
@@ -196,7 +196,7 @@ fn classify_tag(inner: &str, line: usize, name: &str) -> Result<TokenKind> {
                 Ok(TokenKind::OpenEach(arg.to_owned()))
             }
             other => Err(parse_err!(
-                "weavon merge: template '{}' line {}: unknown block helper '#{}'. Supported: #if, #unless, #each.",
+                "weavon merge: template '{}' line {}: unknown block helper '#{}'. Supported: #if, #unless, #each.";
                 name,
                 line,
                 other
@@ -207,7 +207,7 @@ fn classify_tag(inner: &str, line: usize, name: &str) -> Result<TokenKind> {
         let kw = rest.trim();
         if !weavon::ast::is_name!(kw, "if" | "unless" | "each") {
             return Err(parse_err!(
-                "weavon merge: template '{}' line {}: unknown closing tag '/{}'.",
+                "weavon merge: template '{}' line {}: unknown closing tag '/{}'.";
                 name,
                 line,
                 kw

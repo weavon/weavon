@@ -92,7 +92,7 @@ pub(super) fn run(request: Request<'_>) -> Result<bool> {
 }
 
 fn failed(error: impl std::fmt::Display) -> BoxError {
-    opt_err!("weavon diff: {}", error)
+    opt_err!("weavon diff: {}"; error)
 }
 
 #[cold]
@@ -119,10 +119,10 @@ fn page_blocks(change: &PageChanges<'_>) -> Vec<Block> {
 fn page_text(page: &PagePair) -> String {
     let (old, new) = match (&page.old, &page.new) {
         (Some(old), Some(new)) => (old, new),
-        (Some(old), None) => return say!("Page {} is gone.", old.number.get()),
+        (Some(old), None) => return say!("Page {} is gone."; old.number.get()),
         (_, new) => {
             let number = new.as_ref().map_or(0, |new| new.number.get());
-            return say!("Page {} is new.", number);
+            return say!("Page {} is new."; number);
         }
     };
     let count = |is_counted: &dyn Fn(&BoxDiff) -> bool| {

@@ -532,7 +532,7 @@ pub(super) fn check_output_file(path: &str, needs: &str) -> Result<Option<std::f
     }
     let link = |place: &std::path::Path| {
         opt_err!(
-            "{} a new file or a regular file, but {} is a symbolic link.",
+            "{} a new file or a regular file, but {} is a symbolic link.";
             needs,
             place.display()
         )
@@ -542,7 +542,7 @@ pub(super) fn check_output_file(path: &str, needs: &str) -> Result<Option<std::f
             link(&folder)
         } else {
             opt_err!(
-                "{} a new file or a regular file, but {} is not a folder.",
+                "{} a new file or a regular file, but {} is not a folder.";
                 needs,
                 folder.display()
             )
@@ -579,7 +579,7 @@ pub(super) fn first_non_folder(
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 if components.any(|later| later == std::path::Component::ParentDir) {
                     return Err(opt_err!(
-                        "{} does not exist. Give a path without '..' after a missing folder.",
+                        "{} does not exist. Give a path without '..' after a missing folder.";
                         walked.display()
                     ));
                 }

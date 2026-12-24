@@ -345,7 +345,7 @@ fn escape(path: &str, target: bool, windows: bool, out: &mut String) -> Result<(
 #[inline(never)]
 fn unwritable(path: &str) -> BoxError {
     opt_err!(
-        "weavon: --depfile cannot write the path {}, because GNU Make reads this name in another way.",
+        "weavon: --depfile cannot write the path {}, because GNU Make reads this name in another way.";
         format_args!("{path:?}")
     )
 }

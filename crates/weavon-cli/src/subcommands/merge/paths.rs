@@ -80,7 +80,7 @@ pub(super) fn check_path_conflicts(
     };
     if let Some(&prev_idx) = seen_files.get(key) {
         return Err(opt_err!(
-            "weavon merge: colliding output filename '{}' for rows {} and {}{}; include a unique field or {{@index}} in --filename.",
+            "weavon merge: colliding output filename '{}' for rows {} and {}{}; include a unique field or {{@index}} in --filename.";
             rel_display,
             prev_idx + 1,
             index + 1,
@@ -89,7 +89,7 @@ pub(super) fn check_path_conflicts(
     }
     if let Some(&prev_idx) = seen_dirs.get(key) {
         return Err(opt_err!(
-            "weavon merge: output filename '{}' for row {} conflicts with directory prefix of row {}{}.",
+            "weavon merge: output filename '{}' for row {} conflicts with directory prefix of row {}{}.";
             rel_display,
             index + 1,
             prev_idx + 1,
@@ -100,7 +100,7 @@ pub(super) fn check_path_conflicts(
         let dir_prefix = key.at(..slash_pos);
         if let Some(&prev_idx) = seen_files.get(dir_prefix) {
             return Err(opt_err!(
-                "weavon merge: output filename '{}' for row {} conflicts with file path '{}' of row {}{}.",
+                "weavon merge: output filename '{}' for row {} conflicts with file path '{}' of row {}{}.";
                 rel_display,
                 index + 1,
                 dir_prefix,
@@ -133,19 +133,19 @@ pub(in crate::subcommands) fn validate_relative_filename(
 ) -> Result<String> {
     if raw.is_empty() || raw.trim().is_empty() {
         return Err(opt_err!(
-            "weavon merge: row {}: rendered --filename is empty.",
+            "weavon merge: row {}: rendered --filename is empty.";
             row_index + 1
         ));
     }
     if raw.bytes().any(|b| b == 0) || raw.chars().any(char::is_control) {
         return Err(opt_err!(
-            "weavon merge: row {}: rendered filename contains NUL or control characters.",
+            "weavon merge: row {}: rendered filename contains NUL or control characters.";
             row_index + 1
         ));
     }
     if raw.starts_with('/') || raw.starts_with('\\') || raw.contains('\\') {
         return Err(opt_err!(
-            "weavon merge: row {}: rendered filename '{}' must be a relative path inside --output-dir without leading '/' or '\\'.",
+            "weavon merge: row {}: rendered filename '{}' must be a relative path inside --output-dir without leading '/' or '\\'.";
             row_index + 1,
             raw
         ));
@@ -157,7 +157,7 @@ pub(in crate::subcommands) fn validate_relative_filename(
     for (seg_idx, segment) in split_segments.into_iter().enumerate() {
         if segment.is_empty() || segment == "." || segment == ".." {
             return Err(opt_err!(
-                "weavon merge: row {}: rendered filename '{}' contains disallowed path segment '{}'.",
+                "weavon merge: row {}: rendered filename '{}' contains disallowed path segment '{}'.";
                 row_index + 1,
                 raw,
                 segment
@@ -165,7 +165,7 @@ pub(in crate::subcommands) fn validate_relative_filename(
         }
         if seg_idx == 0 && segment.contains(':') {
             return Err(opt_err!(
-                "weavon merge: row {}: rendered filename '{}' contains a drive or colon prefix.",
+                "weavon merge: row {}: rendered filename '{}' contains a drive or colon prefix.";
                 row_index + 1,
                 raw
             ));
@@ -176,7 +176,7 @@ pub(in crate::subcommands) fn validate_relative_filename(
                 || segment.ends_with('.'))
         {
             return Err(opt_err!(
-                "weavon merge: row {}: rendered filename '{}' has an empty stem or hidden dotfile name.",
+                "weavon merge: row {}: rendered filename '{}' has an empty stem or hidden dotfile name.";
                 row_index + 1,
                 raw
             ));
@@ -192,7 +192,7 @@ pub(in crate::subcommands) fn validate_relative_filename(
             .all(|comp| matches!(comp, Component::Normal(_)))
     {
         return Err(opt_err!(
-            "weavon merge: row {}: rendered filename '{}' escapes --output-dir.",
+            "weavon merge: row {}: rendered filename '{}' escapes --output-dir.";
             row_index + 1,
             raw
         ));
@@ -211,7 +211,7 @@ fn reject_symlink_escape(root: &Path, relative: &str, row_index: usize) -> Resul
             Ok(meta) => {
                 if meta.file_type().is_symlink() {
                     return Err(opt_err!(
-                        "weavon merge: row {}: output path '{}' traverses or targets symbolic link '{}'.",
+                        "weavon merge: row {}: output path '{}' traverses or targets symbolic link '{}'.";
                         row_index + 1,
                         relative,
                         cursor.display()
@@ -219,14 +219,14 @@ fn reject_symlink_escape(root: &Path, relative: &str, row_index: usize) -> Resul
                 }
                 if is_last && meta.is_dir() {
                     return Err(opt_err!(
-                        "weavon merge: row {}: output path '{}' targets an existing directory.",
+                        "weavon merge: row {}: output path '{}' targets an existing directory.";
                         row_index + 1,
                         relative
                     ));
                 }
                 if !is_last && !meta.is_dir() {
                     return Err(opt_err!(
-                        "weavon merge: row {}: output path '{}' has non-directory ancestor '{}'.",
+                        "weavon merge: row {}: output path '{}' has non-directory ancestor '{}'.";
                         row_index + 1,
                         relative,
                         cursor.display()
@@ -259,7 +259,7 @@ pub(super) fn verify_output_confinement(
             .is_none_or(|parent| !parent.starts_with(approved_output_root))
     {
         return Err(opt_err!(
-            "weavon merge: row {}: rendered filename '{}' escapes output directory '{}'.",
+            "weavon merge: row {}: rendered filename '{}' escapes output directory '{}'.";
             row_index + 1,
             relative,
             approved_output_root.display()

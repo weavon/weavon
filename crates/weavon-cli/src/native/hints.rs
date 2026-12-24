@@ -71,7 +71,7 @@ pub fn native_io_error(path: &str, error: &std::io::Error) -> Error {
             "error: cannot read {}: it is a symbolic link. Give the path of the file.",
             path
         ),
-        _ => say!("error: cannot read {}: {}", path, error),
+        _ => say!("error: cannot read {}: {}"; path, error),
     };
     Error::file(
         path,
@@ -95,7 +95,7 @@ pub(crate) fn native_write_error(path: &Path, error: &std::io::Error) -> BoxErro
         ErrorKind::PermissionDenied => {
             say!("error: cannot write {}: permission denied", path)
         }
-        _ => say!("error: cannot write {}: {}", path, error),
+        _ => say!("error: cannot write {}: {}"; path, error),
     };
     Error::file(
         &path,

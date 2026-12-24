@@ -152,7 +152,7 @@ impl<'a> Overlay<'a> {
                 && name.eq_ignore_ascii_case(other)
                 && crate::convert::same_file(&file, records)
             {
-                return Err(opt_err!("-o and --overlay both write {}.", file.display()));
+                return Err(opt_err!("-o and --overlay both write {}."; file.display()));
             }
         }
         Ok(())
@@ -181,7 +181,7 @@ impl<'a> Overlay<'a> {
 }
 
 fn exists(file: &Path) -> BoxError {
-    opt_err!("{} exists. Give --overlay a new name.", file.display())
+    opt_err!("{} exists. Give --overlay a new name."; file.display())
 }
 
 fn refuse_links_and_files(path: Option<&Path>) -> Result<()> {
@@ -194,7 +194,7 @@ fn refuse_links_and_files(path: Option<&Path>) -> Result<()> {
         "not a folder"
     };
     Err(opt_err!(
-        "--overlay takes a folder or a .svg file, but {} is {}.",
+        "--overlay takes a folder or a .svg file, but {} is {}.";
         folder.display(),
         refused
     ))

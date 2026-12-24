@@ -207,7 +207,7 @@ fn data(file: &str) -> Result<Vec<Setting>> {
     let bytes = read(Path::new(file), MAX_DATA)?;
     let refuse = |reason: &str| crate::opt_err(&weavon::ast::join_text!(file, " ", reason));
     let text = std::str::from_utf8(&bytes).map_err(|_| refuse(cold!("is not UTF-8 text.")))?;
-    let tape = parse_value(text, 4).map_err(|e| refuse(&say!("is not valid JSON. {}", e)))?;
+    let tape = parse_value(text, 4).map_err(|e| refuse(&say!("is not valid JSON. {}"; e)))?;
     let root = tape.root();
     if !matches!(root.kind(), JsonKind::Object) {
         return Err(refuse(cold!(

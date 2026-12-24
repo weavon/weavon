@@ -49,7 +49,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                         return Err(opt_err!("weavon mcp: --max-input must be 1 or more"));
                     }
                     if mebibytes > MAX_INPUT_MIB {
-                        return Err(opt_err!("weavon mcp: --max-input must be at most {}, the largest value whose limits fit in memory", MAX_INPUT_MIB));
+                        return Err(opt_err!("weavon mcp: --max-input must be at most {}, the largest value whose limits fit in memory"; MAX_INPUT_MIB));
                     }
                     config.max_input = mebibytes << 20;
                 },
@@ -76,7 +76,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     if sandbox {
         config.root = None;
     }
-    let fail = |error: std::io::Error| app_err!("weavon mcp: {}", error);
+    let fail = |error: std::io::Error| app_err!("weavon mcp: {}"; error);
     config.isolation = crate::memory::child_isolation()?;
     let root_label = config
         .root
@@ -103,7 +103,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
     let handle = bind_mcp_http(server, addr).map_err(fail)?;
     super::document::note(&say!(
-        "weavon mcp: listening on http://{}/mcp",
+        "weavon mcp: listening on http://{}/mcp";
         handle.local_addr()
     ));
     super::document::note(&say!("weavon mcp: root={} auth={}", root_label, auth_label));

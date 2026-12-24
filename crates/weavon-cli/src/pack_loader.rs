@@ -126,7 +126,7 @@ impl Installed {
         let pack = verify_pack(&*source, &self.index, None, &self.limits)?;
         if pack.manifest().name != *name {
             return Err(PackError::InvalidManifest(say!(
-                "The file {}.wvpk is the pack {}.",
+                "The file {}.wvpk is the pack {}.";
                 name,
                 pack.manifest().name
             )));
@@ -157,7 +157,7 @@ impl Installed {
 
     fn refused(&self, name: &PackName, error: &PackError) -> BoxError {
         app_err!(
-            "Weavon refuses the installed pack {}. {}\nRemove it with weavon setup {} --undo, or install it again.",
+            "Weavon refuses the installed pack {}. {}\nRemove it with weavon setup {} --undo, or install it again.";
             self.store.pack_path(name).display(),
             error,
             if ocr::is_reserved_name(name) {

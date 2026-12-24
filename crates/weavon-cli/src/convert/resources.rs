@@ -88,7 +88,7 @@ fn fetch_media_url(
         other => other.to_string(),
     })?;
     if !response.is_success() {
-        return Err(say!("HTTP status {}", response.status));
+        return Err(say!("HTTP status {}"; response.status));
     }
     Ok((
         response.body,
@@ -823,7 +823,7 @@ pub(super) fn read_pdf_file(path: &str, max_bytes: usize, flag_label: &str) -> R
                         flag_label
                     )
                 } else {
-                    pdf_err!("{}: cannot open PDF file for {}: {}", path, flag_label, err)
+                    pdf_err!("{}: cannot open PDF file for {}: {}"; path, flag_label, err)
                 }
             })?
     };
@@ -846,7 +846,7 @@ pub(super) fn read_pdf_file(path: &str, max_bytes: usize, flag_label: &str) -> R
 
     let meta = file.metadata().map_err(|err| {
         pdf_err!(
-            "{}: cannot inspect PDF file for {}: {}",
+            "{}: cannot inspect PDF file for {}: {}";
             path,
             flag_label,
             err
@@ -868,7 +868,7 @@ pub(super) fn read_pdf_file(path: &str, max_bytes: usize, flag_label: &str) -> R
     }
     if meta.len() > max_bytes as u64 {
         return Err(pdf_err!(
-            "{}: PDF file exceeds the {}-byte limit for {}",
+            "{}: PDF file exceeds the {}-byte limit for {}";
             path,
             max_bytes,
             flag_label
@@ -881,10 +881,10 @@ pub(super) fn read_pdf_file(path: &str, max_bytes: usize, flag_label: &str) -> R
     let mut bytes = Vec::new();
     file.take(limit)
         .read_to_end(&mut bytes)
-        .map_err(|err| pdf_err!("{}: cannot read PDF file for {}: {}", path, flag_label, err))?;
+        .map_err(|err| pdf_err!("{}: cannot read PDF file for {}: {}"; path, flag_label, err))?;
     if bytes.len() > max_bytes {
         return Err(pdf_err!(
-            "{}: PDF file exceeds the {}-byte limit for {}",
+            "{}: PDF file exceeds the {}-byte limit for {}";
             path,
             max_bytes,
             flag_label

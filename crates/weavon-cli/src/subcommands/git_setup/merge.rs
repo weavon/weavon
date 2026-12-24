@@ -5,6 +5,7 @@ use crate::Result;
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Display;
 
+use weavon::ast::align::{Budget, Edit, SearchLimits, myers};
 use weavon::ast::diff::{DELETION_CLASS, INSERTION_CLASS};
 use weavon::ast::walk::{VisitorMut, query_blocks, walk_mut};
 use weavon::ast::{Attr, Block, Inline, ListAttributes, MetaValue, Pandoc, Row, Text};
@@ -26,6 +27,18 @@ mod comments;
 mod source;
 
 const LISTED: usize = 20;
+
+/// The edits that change a list of `lengths[0]` items to a list of
+/// `lengths[1]` items. `same` compares an old item with a new item.
+fn shortest_edits(
+    lengths: [usize; 2],
+    limits: SearchLimits,
+    same: &dyn Fn(usize, usize) -> bool,
+) -> Option<Vec<Edit>> {
+    let mut go = || true;
+    let mut budget = Budget::new(limits.max_work, &mut go);
+    myers(lengths[0], lengths[1], limits, &mut budget, same)
+}
 
 #[cold]
 #[inline(never)]
@@ -64,7 +77,7 @@ fn merge_files(base: &str, ours: &str, theirs: &str, path: &str) -> Result<i32> 
     let options = MergeOptions {
         limits: (&native_context().limits).into(),
     };
-    let error = |error: &dyn Display| opt_err!("weavon git-setup: {}", error);
+    let error = |error: &dyn Display| opt_err!("weavon git-setup: {}"; error);
     let mut merged =
         merge(&base, &file.doc, &their_side.doc, &options, &mut || true).map_err(|e| error(&e))?;
     let mut written_again = Vec::new();

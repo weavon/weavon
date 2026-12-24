@@ -193,8 +193,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     if let Some(folder) = input_folder(input) {
         reads = reads.allow_read_root(folder.to_string_lossy());
     }
-    let host = CachedHost::new(ScopedNativeHost::new(), BatchCache::new()).with_read_policy(reads);
-    context.replace_host(Box::new(host));
+    let inner = Box::new(ScopedNativeHost::new());
+    context.replace_host(crate::cached_host(inner, BatchCache::new(), Some(reads)));
     let noted = context.diagnostics().len();
     let bytes = if is_pdf_edit {
         let tokens = &outcome.redacted_tokens;

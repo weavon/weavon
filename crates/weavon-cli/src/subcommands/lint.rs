@@ -518,7 +518,7 @@ fn read_keys(
 ) -> Keys {
     let help = match &reach {
         Reach::Any => None,
-        Reach::Folder(root) => Some(say!("the front matter can name only a regular file in the project folder {}", root.display())),
+        Reach::Folder(root) => Some(say!("the front matter can name only a regular file in the project folder {}"; root.display())),
         Reach::Nothing => Some(
             cold!("standard input has no folder, so its front matter can name no file. Use --bibliography.")
                 .to_owned(),
@@ -535,7 +535,7 @@ fn read_keys(
             let mut diagnostic = Diagnostic::error(
                 "E_BIBLIOGRAPHY",
                 say!(
-                    "the bibliography cannot be read, so W009 did not run: {}",
+                    "the bibliography cannot be read, so W009 did not run: {}";
                     error
                 ),
             );
@@ -713,10 +713,10 @@ fn collect_book_chapter_targets(
             "I_BOOK_SCAN",
             match unscanned.len() {
                 1 => cold!("1 book chapter was not scanned for link targets, so a W005 or W008 finding about a target in it can be wrong").to_owned(),
-                count => say!("{} book chapters were not scanned for link targets, so a W005 or W008 finding about a target in them can be wrong", count),
+                count => say!("{} book chapters were not scanned for link targets, so a W005 or W008 finding about a target in them can be wrong"; count),
             },
         )
-        .with_help(say!("the first one is {}. The scan reads regular files in the project folder, at most {} chapters and {} MiB", first, MAX_BOOK_CHAPTERS, MAX_SIBLING_CHAPTER_BYTES >> 20))
+        .with_help(say!("the first one is {}. The scan reads regular files in the project folder, at most {} chapters and {} MiB"; first, MAX_BOOK_CHAPTERS, MAX_SIBLING_CHAPTER_BYTES >> 20))
     });
     BookTargets {
         chapters,

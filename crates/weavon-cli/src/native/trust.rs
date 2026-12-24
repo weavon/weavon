@@ -95,10 +95,10 @@ fn read_scripts(
         };
         let bytes = host
             .read_regular_file(&file, Some(MAX_SCRIPT_BYTES))
-            .map_err(|error| say!("cannot read {}: {}", file, error))?;
+            .map_err(|error| say!("cannot read {}: {}"; file, error))?;
         let canonical = host
             .canonical_path(&file)
-            .map_err(|error| say!("cannot read {}: {}", file, error))?
+            .map_err(|error| say!("cannot read {}: {}"; file, error))?
             .as_str()
             .to_owned();
         out.push(ReadScript {
@@ -137,7 +137,7 @@ fn start_file(
     if program.contains(['/', '\\']) {
         let cwd = host
             .working_directory()
-            .map_err(|error| StartRefusal::Refused(say!("cannot check {}: {}", program, error)))?;
+            .map_err(|error| StartRefusal::Refused(say!("cannot check {}: {}"; program, error)))?;
         let folder = match request.working_directory {
             Some(folder) => PathStyle::HOST.absolute(folder, cwd.as_str()),
             None => cwd.as_str().to_owned(),
@@ -203,10 +203,10 @@ fn read_started_programs(
         };
         let bytes = host
             .read_regular_file(&file, Some(MAX_SCRIPT_BYTES))
-            .map_err(|error| say!("cannot read {}: {}", file, error))?;
+            .map_err(|error| say!("cannot read {}: {}"; file, error))?;
         let canonical = host
             .canonical_path(&file)
-            .map_err(|error| say!("cannot read {}: {}", file, error))?
+            .map_err(|error| say!("cannot read {}: {}"; file, error))?
             .as_str()
             .to_owned();
         out.push(ReadScript {
@@ -271,7 +271,7 @@ impl TrustedScripts {
             .canonical_path(file)
             .map_err(|error| match error.kind() {
                 std::io::ErrorKind::NotFound => StartRefusal::NotFound(error.to_string()),
-                _ => StartRefusal::Refused(say!("cannot check {}: {}", file, error)),
+                _ => StartRefusal::Refused(say!("cannot check {}: {}"; file, error)),
             })?;
         let refused = StartRefusal::Refused;
         match self.programs.get(canonical.as_str()) {
@@ -402,7 +402,7 @@ impl LuaGuard {
         let bytes = match host.read_regular_file(&opened, Some(MAX_SCRIPT_BYTES)) {
             Ok(bytes) => bytes,
             Err(error) => {
-                return GuardDecision::Refuse(say!("cannot open {}: {}", path, error));
+                return GuardDecision::Refuse(say!("cannot open {}: {}"; path, error));
             }
         };
         let recorded = host
@@ -589,7 +589,7 @@ pub fn record(
 ) -> Result<Recorded, String> {
     let style = PathStyle::HOST;
     let config_path = config_identity(&file.path, host)
-        .map_err(|error| say!("cannot read {}: {}", file.path, error))?;
+        .map_err(|error| say!("cannot read {}: {}"; file.path, error))?;
     let top = file.parse(None, host).map_err(|error| error.to_string())?;
     let mut configs = Vec::with_capacity(top.base.available_profiles.len() + 1);
     for profile in &top.base.available_profiles {
@@ -643,7 +643,7 @@ pub fn record(
     for path in paths {
         if path.contains(['\n', '\r']) {
             return Err(say!(
-                "cannot record {}, because its path has a line break",
+                "cannot record {}, because its path has a line break";
                 format_args!("{path:?}")
             ));
         }

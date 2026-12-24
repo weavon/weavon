@@ -32,14 +32,20 @@ message_errors! {
 /// Defines one macro for each kind of message. It makes the error from a packed
 /// text and its values, as `say!` does.
 macro_rules! packed_errors {
-    ($($name:ident => $plain:ident),* $(,)?) => {
-        packed_errors!(@each ($) $($name => $plain),*);
+    ($($name:ident, $shown:ident => $plain:ident),* $(,)?) => {
+        packed_errors!(@each ($) $($name, $shown => $plain),*);
     };
-    (@each ($d:tt) $($name:ident => $plain:ident),*) => {$(
+    (@each ($d:tt) $($name:ident, $shown:ident => $plain:ident),*) => {$(
         #[cold]
         #[inline(never)]
-        pub(crate) fn $name(id: u16, values: &[&dyn std::fmt::Display]) -> BoxError {
+        pub(crate) fn $name(id: u16, values: &[&str]) -> BoxError {
             $plain(&crate::cold_text::filled_message(id, values))
+        }
+
+        #[cold]
+        #[inline(never)]
+        pub(crate) fn $shown(id: u16, values: &[&dyn std::fmt::Display]) -> BoxError {
+            $plain(&crate::cold_text::shown_message(id, values))
         }
 
         macro_rules! $plain {
@@ -51,16 +57,24 @@ macro_rules! packed_errors {
                     &[$d(&$d value),*],
                 )
             };
+            ($d text:literal; $d($d value:expr),+ $d(,)?) => {
+                $crate::errors::$shown(
+                    const {
+                        $crate::cold_text::message_id($d text, <[&str]>::len(&[$d(stringify!($d value)),+]))
+                    },
+                    &[$d(&$d value),+],
+                )
+            };
         }
     )*};
 }
 
 packed_errors! {
-    packed_opt_err => opt_err,
-    packed_app_err => app_err,
-    packed_parse_err => parse_err,
-    packed_io_err => io_err,
-    packed_pdf_err => pdf_err,
+    packed_opt_err, shown_opt_err => opt_err,
+    packed_app_err, shown_app_err => app_err,
+    packed_parse_err, shown_parse_err => parse_err,
+    packed_io_err, shown_io_err => io_err,
+    packed_pdf_err, shown_pdf_err => pdf_err,
 }
 
 macro_rules! formatted_errors {

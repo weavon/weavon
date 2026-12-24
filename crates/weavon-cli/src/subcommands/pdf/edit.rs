@@ -69,13 +69,13 @@ pub(super) fn failed(error: impl std::fmt::Display) -> BoxError {
 
 fn font_advice(problem: impl std::fmt::Display) -> BoxError {
     failed(say!(
-        "{}. Install the font pack of its script with `weavon setup --fonts`, or a system font that has it",
+        "{}. Install the font pack of its script with `weavon setup --fonts`, or a system font that has it";
         problem
     ))
 }
 
 pub(super) fn unopened(file: &str, error: CosError) -> BoxError {
-    failed(say!("cannot open {} because {}", file, error))
+    failed(say!("cannot open {} because {}"; file, error))
 }
 
 fn page_list(list: &str) -> Result<PageRange> {
@@ -93,7 +93,7 @@ fn with_damage(op: &Edit<'_>, source: &SliceSource<Vec<u8>>, error: BoxError) ->
     if matches!(op, Edit::Repair)
         && let Err(damage) = CosDoc::open(source, limits(false))
     {
-        return failed(say!("{}\nThe input is damaged because {}", error, damage));
+        return failed(say!("{}\nThe input is damaged because {}"; error, damage));
     }
     error
 }
@@ -314,7 +314,7 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
     }
     if let (Some(undo), Edit::Redact(_)) = (undo, &job.op) {
         note(&say!(
-            "The undo copy {} keeps the removed text.",
+            "The undo copy {} keeps the removed text.";
             undo.display()
         ));
     }

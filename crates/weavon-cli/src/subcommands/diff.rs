@@ -293,7 +293,7 @@ impl VisitorMut for NameMedia<'_> {
 
 fn stats_line(stats: &DiffStats) -> String {
     say!(
-        "Blocks: {} unchanged, {} added, {} removed, {} modified. Words: {} added, {} removed.",
+        "Blocks: {} unchanged, {} added, {} removed, {} modified. Words: {} added, {} removed.";
         stats.blocks_unchanged,
         stats.blocks_added,
         stats.blocks_removed,

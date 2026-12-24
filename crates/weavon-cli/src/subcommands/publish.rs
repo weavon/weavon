@@ -82,7 +82,7 @@ impl Wording {
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
                 if read(&undo, source.len())? != source {
                     return Err((self.error)(say!(
-                        "{} exists and holds other data. Move it, then repeat the edit.",
+                        "{} exists and holds other data. Move it, then repeat the edit.";
                         undo.display()
                     )));
                 }
@@ -137,7 +137,7 @@ impl Wording {
         let path = input.with_file_name(name);
         match TempFile::create(path.clone()) {
             Err(error) if error.kind() == ErrorKind::AlreadyExists => Err((self.error)(say!(
-                "Another in-place edit of {} is running. If no edit runs, delete {}.",
+                "Another in-place edit of {} is running. If no edit runs, delete {}.";
                 input.display(),
                 path.display()
             ))),

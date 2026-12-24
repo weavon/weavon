@@ -141,7 +141,7 @@ fn detail(
     let result = match errors {
         0 => "conforms".to_owned(),
         1 => cold!("does not conform (1 error)").to_owned(),
-        count => say!("does not conform ({} errors)", count),
+        count => say!("does not conform ({} errors)"; count),
     };
     let mut json = JsonWriter::new();
     json.object(|out| {

@@ -615,7 +615,7 @@ impl CliComplianceReport {
         let status = if self.passed { "PASS" } else { "FAIL" };
         let passed_count = self.checks.iter().filter(|c| c.passed).count();
         out.push_str(&say!(
-            "PDF compliance check ({}): {} ({}/{} checks passed)\n",
+            "PDF compliance check ({}): {} ({}/{} checks passed)\n";
             self.standard_label,
             status,
             passed_count,

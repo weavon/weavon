@@ -350,7 +350,7 @@ fn read_document(
     if ocr.skipped > 0 && !json {
         let plural = if ocr.skipped == 1 { "" } else { "s" };
         note(&say!(
-            "Warning: --ocr-max-pages={} skipped OCR on {} scanned page{}.",
+            "Warning: --ocr-max-pages={} skipped OCR on {} scanned page{}.";
             max_pages,
             ocr.skipped,
             plural
@@ -554,7 +554,7 @@ impl Ocr<'_> {
         let input = match copy_pdf_page(self.bytes, number, context) {
             Ok(input) => input,
             Err(error) => {
-                self.fail(&say!("OCR skipped page {}. {}", number, error));
+                self.fail(&say!("OCR skipped page {}. {}"; number, error));
                 return None;
             }
         };
@@ -593,20 +593,20 @@ impl Ocr<'_> {
         ) {
             Ok(result) => result,
             Err(error) => {
-                self.fail(&say!("OCR failed on page {}. {}", number, error));
+                self.fail(&say!("OCR failed on page {}. {}"; number, error));
                 return None;
             }
         };
         if result.exit_code != 0 {
             self.fail(&say!(
-                "OCR failed on page {} with exit code {}.",
+                "OCR failed on page {} with exit code {}.";
                 number,
                 result.exit_code
             ));
             return None;
         }
         let Ok(text) = String::from_utf8(result.stdout) else {
-            self.fail(&say!("OCR returned invalid UTF-8 on page {}.", number));
+            self.fail(&say!("OCR returned invalid UTF-8 on page {}."; number));
             return None;
         };
         Some(text)
@@ -637,7 +637,7 @@ impl PdfPageFallback for Ocr<'_> {
             Ok(blocks) => (!blocks.is_empty()).then_some(blocks),
             Err(error) => {
                 self.fail(&say!(
-                    "Weavon cannot read the OCR output of page {}. {}",
+                    "Weavon cannot read the OCR output of page {}. {}";
                     number,
                     error
                 ));
