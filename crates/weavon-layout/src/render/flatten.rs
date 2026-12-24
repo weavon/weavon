@@ -18,6 +18,7 @@ pub(super) enum Flat<'a> {
     Text(isize, &'a str),
     Block(isize, &'a [BlockLine]),
     VFill(isize, &'a str),
+    // The boxes keep an item at 32 bytes; the layout engine moves many items.
     Prefixed(Box<(&'a str, Vec<Flat<'a>>)>),
     BeforeNonBlank(Vec<Flat<'a>>),
     Flush(Vec<Flat<'a>>),
