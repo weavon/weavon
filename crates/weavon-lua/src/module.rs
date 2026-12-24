@@ -246,7 +246,6 @@ fn function(call: &Call, group: &str) -> Peek<Vec<Value>> {
         "path" => return path::call(call, call.name),
         "text" => return text::call(call, call.name),
         "format" => return formats::call(call, call.name),
-        "json" => return json::call(call, call.name),
         _ => {}
     }
     push::one(weavon_ast::match_name! { group,
@@ -262,7 +261,8 @@ fn function(call: &Call, group: &str) -> Peek<Vec<Value>> {
         "source" => crate::source::call(call)?,
         "image" => crate::image::call(call)?,
         "template" => crate::template::call(call, call.name)?,
-        _ => crate::simple_table::call(call)?,
+        "simple_table" => crate::simple_table::call(call)?,
+        _ => return json::call(call, call.name),
     })
 }
 
