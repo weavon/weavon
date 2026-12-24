@@ -110,7 +110,7 @@ pub fn escape_into(
             && latin_decomposition(c).is_none()
         {
             chars.next();
-            out.extend(['\\', accent, '{', c, '}']);
+            push_accent(out, accent, c);
             continue;
         }
         let command_next = || {
@@ -253,13 +253,20 @@ fn escape_ascii(out: &mut String, c: char, next: impl FnOnce() -> Option<char>, 
         command(out, name, next(), code);
     } else if let Some((base, mark)) = latin_decomposition(c) {
         if code {
-            out.extend([base, mark]);
+            out.push(base);
+            out.push(mark);
         } else if let Some(accent) = accent_command(mark) {
-            out.extend(['\\', accent, '{', base, '}']);
+            push_accent(out, accent, base);
         } else {
             out.push(c);
         }
     } else {
+        out.push(c);
+    }
+}
+
+fn push_accent(out: &mut String, accent: char, base: char) {
+    for c in ['\\', accent, '{', base, '}'] {
         out.push(c);
     }
 }
@@ -401,6 +408,10 @@ fn quote(out: &mut String, ligature: &str, next: Option<char>) {
     }
 }
 
+fn is_unsafe_in_uri(c: char) -> bool {
+    is_space(c) || matches!(c, '<' | '>' | '|' | '"' | '{' | '}' | '[' | ']' | '^' | '`')
+}
+
 /// Percent-encodes the characters that are not safe in a URI, as Pandoc's
 /// `escapeURI` does: white space and ``<>|"{}[]^` ``.
 pub fn escape_uri(input: &str) -> String {
@@ -409,15 +420,12 @@ pub fn escape_uri(input: &str) -> String {
 
 /// Percent-encodes URI-unsafe characters, borrowing `input` when unchanged.
 pub fn escape_uri_cow(input: &str) -> Cow<'_, str> {
-    let needs_escape = input
-        .chars()
-        .any(|c| is_space(c) || "<>|\"{}[]^`".contains(c));
-    if !needs_escape {
+    if !input.contains(is_unsafe_in_uri) {
         return Cow::Borrowed(input);
     }
     let mut out = String::with_capacity(input.len() + 8);
     for c in input.chars() {
-        if is_space(c) || "<>|\"{}[]^`".contains(c) {
+        if is_unsafe_in_uri(c) {
             let mut buffer = [0u8; 4];
             for byte in c.encode_utf8(&mut buffer).bytes() {
                 const HEX: &[u8; 16] = b"0123456789ABCDEF";
@@ -441,12 +449,13 @@ pub fn to_label(identifier: &str) -> String {
     to_label_cow(identifier).into_owned()
 }
 
+fn is_label_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+' | b'=' | b':' | b';' | b'.')
+}
+
 /// Borrows `identifier` when it is already a valid LaTeX label.
 pub fn to_label_cow(identifier: &str) -> Cow<'_, str> {
-    let plain = identifier.bytes().all(|b| {
-        b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+' | b'=' | b':' | b';' | b'.')
-    });
-    if plain {
+    if identifier.bytes().all(is_label_byte) {
         return Cow::Borrowed(identifier);
     }
     let mut out = String::with_capacity(identifier.len() + 8);
@@ -457,7 +466,7 @@ pub fn to_label_cow(identifier: &str) -> Cow<'_, str> {
             }
             '#' | '%' => out.push_str(&format!("ux5cux{:x}", u32::from(c))),
             '\\' => out.push_str("ux2f"),
-            _ if c.is_ascii_alphanumeric() || "_-+=:;.".contains(c) => out.push(c),
+            _ if u8::try_from(c).is_ok_and(is_label_byte) => out.push(c),
             _ => out.push_str(&format!("ux{:x}", u32::from(c))),
         }
     }
