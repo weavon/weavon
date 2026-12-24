@@ -1,5 +1,3 @@
-use std::fmt::Write as _;
-
 use crate::raster::{Layer, LayerSource, rasterize_layer};
 use crate::scene::{
     Extent, Filter, FilterEffect, Group, Item, MaskKind, Transform, clipped, items_bounds,
@@ -7,7 +5,7 @@ use crate::scene::{
 };
 
 use super::resources::{PdfSoftMask, PdfXObject, PdfXObjectData};
-use super::{Content, emit_clips, emit_items, is_valid_pdf_cm, write_cm, write_nums};
+use super::{Content, emit_clips, emit_items, is_valid_pdf_cm, push_array, write_cm};
 
 const MAX_IMAGE_BYTES: usize = 256 * 1024 * 1024;
 
@@ -35,13 +33,13 @@ pub(super) fn emit_group(out: &mut Content<'_, '_>, group: &Group, base: Transfo
     let Some(content) = content else {
         return;
     };
-    let form = transparency_group(out, content, |form| match &group.filter {
+    let form = transparency_group(out, content, &mut |form| match &group.filter {
         None => emit_items(form, &group.items, Transform::identity()),
         Some(filter) => emit_filtered(form, group, filter),
     });
     let mask = group.mask.as_ref().map(|mask| {
         let area = bounds(&mask.items).unwrap_or([0.0; 4]);
-        let form = transparency_group(out, area, |form| {
+        let form = transparency_group(out, area, &mut |form| {
             emit_items(form, &mask.items, Transform::identity());
         });
         (mask.kind, form)
@@ -59,7 +57,7 @@ pub(super) fn emit_group(out: &mut Content<'_, '_>, group: &Group, base: Transfo
         };
         out.soft_mask(subtype, mask);
     }
-    let _ = writeln!(out, "/X{} Do", form + 1);
+    out.use_resource("/X", form + 1, " Do\n");
     out.push_str("Q\n");
 }
 
@@ -127,15 +125,13 @@ pub(super) fn emit_image(out: &mut Content<'_, '_>, item: &Item) {
 pub(super) fn transparency_group(
     out: &mut Content<'_, '_>,
     [x, y, w, h]: [f64; 4],
-    write: impl FnOnce(&mut Content<'_, '_>),
+    write: &mut dyn FnMut(&mut Content<'_, '_>),
 ) -> Option<usize> {
     let stream = out.nested(write)?;
-    let mut entries = String::new();
-    let mut dict = Content::new(&mut entries, usize::MAX, None, None);
-    dict.push_str(
-        " /Type /XObject /Subtype /Form /Group << /S /Transparency /CS /DeviceRGB >> /BBox [",
+    let mut entries = String::from(
+        " /Type /XObject /Subtype /Form /Group << /S /Transparency /CS /DeviceRGB >> /BBox ",
     );
-    write_nums(&mut dict, &[x, y, x + w, y + h], "]");
+    push_array(&mut entries, &[x, y, x + w, y + h]);
     out.xobject(entries, PdfXObjectData::Form(stream), None)
 }
 
@@ -168,7 +164,7 @@ impl Content<'_, '_> {
             subtype,
             group,
         });
-        let _ = writeln!(self, "/SM{number} gs");
+        self.use_resource("/SM", number, " gs\n");
     }
 
     fn image(
@@ -219,7 +215,7 @@ impl Content<'_, '_> {
         self.push_str("q\n");
         self.alpha(opacity as f32, 1.0);
         write_cm(self, place);
-        let _ = writeln!(self, "/X{} Do", index + 1);
+        self.use_resource("/X", index + 1, " Do\n");
         self.push_str("Q\n");
     }
 }
