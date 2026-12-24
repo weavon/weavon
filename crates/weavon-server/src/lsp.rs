@@ -364,7 +364,10 @@ impl Lsp<'_> {
                             _ if uri.ends_with(".md") => Some("markdown"),
                             _ => None,
                         };
-                        let doc = Doc::open(uri, text.to_owned(), from);
+                        let doc = match self.roots {
+                            Roots::PerDocument => Doc::open(uri, text.to_owned(), from),
+                            Roots::Workspace(_) => Doc::new(uri, text.to_owned(), from),
+                        };
                         self.docs.retain(|doc| doc.uri != uri);
                         self.docs.push(doc);
                     },

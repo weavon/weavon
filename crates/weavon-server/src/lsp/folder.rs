@@ -29,6 +29,7 @@ pub(super) type Listed = OpenFolder;
 #[cfg(windows)]
 #[derive(Debug)]
 pub(super) struct Hold {
+    pub(super) path: std::path::PathBuf,
     _folders: Vec<std::fs::File>,
 }
 
@@ -39,12 +40,18 @@ impl Hold {
     pub(super) fn new(path: &std::path::Path) -> io::Result<Self> {
         use std::os::windows::fs::OpenOptionsExt as _;
 
+        // Windows compares the share mode only with a handle that has a right
+        // to the data, to execute, or to delete. The right to traverse a folder
+        // is the right to execute, and an account can have it without the right
+        // to list the folder.
+        const FILE_TRAVERSE: u32 = 0x20;
+        const FILE_READ_ATTRIBUTES: u32 = 0x80;
         const FILE_SHARE_READ_AND_WRITE: u32 = 0x3;
         const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
         const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
         let open = |path: &std::path::Path| {
             std::fs::OpenOptions::new()
-                .read(true)
+                .access_mode(FILE_TRAVERSE | FILE_READ_ATTRIBUTES)
                 .share_mode(FILE_SHARE_READ_AND_WRITE)
                 .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
                 .open(path)
@@ -53,7 +60,10 @@ impl Hold {
         let above = path.ancestors().skip(1);
         let above = above.filter(|path| path.parent().is_some());
         folders.extend(above.filter_map(|path| open(path).ok()));
-        Ok(Hold { _folders: folders })
+        Ok(Hold {
+            path: path.to_path_buf(),
+            _folders: folders,
+        })
     }
 }
 

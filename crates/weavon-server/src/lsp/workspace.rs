@@ -52,19 +52,20 @@ pub(super) struct Root {
 
 impl Root {
     pub(super) fn new(shown: PathBuf) -> Option<Rc<Self>> {
+        #[cfg(windows)]
+        let hold = Hold::new(PinnedRoot::new(&shown).ok()?.path()).ok()?;
         let pinned = PinnedRoot::new(&shown).ok()?;
-        let root = Root {
-            #[cfg(windows)]
-            _hold: Hold::new(pinned.path()).ok()?,
-            pinned,
-            shown,
-        };
         // A folder of the path can change before the handles are open.
         #[cfg(windows)]
-        if !root.is_in_place() {
+        if hold.path != pinned.path() {
             return None;
         }
-        Some(Rc::new(root))
+        Some(Rc::new(Root {
+            #[cfg(windows)]
+            _hold: hold,
+            pinned,
+            shown,
+        }))
     }
 
     pub(super) fn open_parent<'p>(&self, path: &'p Path) -> Option<(OpenFolder, &'p OsStr)> {
