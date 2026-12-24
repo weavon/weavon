@@ -19,6 +19,7 @@ b:bold_ i[ b:BETA_ ] b:here | Strong(bold _ BETA) _ Strong(here) | Strong(bold) 
 i:a_ d[ i:b ] i[ i:c ] i:_d | Emph(a) _ Emph(c _ d) | Emph(a _ b _ d) | Emph(a _ <deletion b> <insertion c> _ d)
 bi:a_ d[ bi:b ] b:_c | Emph(Strong(a)) _ Strong(c) | Strong(Emph(a _ b) _ c) | Strong(Emph(a _ <deletion b>) _ c)
 u:a_ dm[ u:b ] im[ u:c ] u:_d | Underline(a) _ Underline(c _ d) | Underline(a _ b _ d) | Underline(a _ <deletion b> <insertion c> _ d)
+biuhx:a | Emph(Strong(<mark Superscript(Underline(a))>))
 c:a d[ c:b ] i[ c:c ] c:d | `a` `c` `d` | `a` `b` `d` | `a` <deletion `b`> <insertion `c`> `d`
 p:a_ d[ p:b_ ] p:c | a _ c | a _ b _ c | a _ <deletion b _> c
 p:a_ i[ p:_b_ ] p:_c | a _ b _ c | a _ c | a _ <insertion _ b _> _ c
