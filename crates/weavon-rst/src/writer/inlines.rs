@@ -271,8 +271,9 @@ impl Writer<'_> {
         label: &[Inline],
         url: &str,
     ) -> Result<()> {
-        let name =
-            out.record(|out| self.unbroken(out, |out, writer| writer.inline_list(out, label, 0)))?;
+        let name = out.record(&mut |out| {
+            self.unbroken(out, &mut |out, writer| writer.inline_list(out, label, 0))
+        })?;
         let name = name.tape;
         let limit = super::output_limit(self.context);
         let text = name.render_limited_with_stop(None, limit, self.context.layout_stop());
@@ -326,7 +327,9 @@ impl Writer<'_> {
 
     pub(super) fn image_definition(&mut self, out: &mut Page, image: &Image) -> Result<()> {
         out.ascii(".. |");
-        self.unbroken(out, |out, writer| writer.inline_list(out, &image.label, 0))?;
+        self.unbroken(out, &mut |out, writer| {
+            writer.inline_list(out, &image.label, 0)
+        })?;
         out.parts(&["| image:: ", &image.url]);
         // A template removes the last line end of a body, but not inside `nest`.
         // Pandoc keeps that line end here.

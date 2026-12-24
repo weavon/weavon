@@ -99,9 +99,9 @@ impl Writer<'_> {
             out.close(nest);
             return Ok(());
         }
-        let mut caption = out.record(|out| self.inlines(out, &text, depth))?.tape;
+        let mut caption = out.record(&mut |out| self.inlines(out, &text, depth))?.tape;
         if self.table_level <= MAX_REPEATS {
-            caption = out.record(|out| self.inlines(out, &text, depth))?.tape;
+            caption = out.record(&mut |out| self.inlines(out, &text, depth))?.tape;
         }
         let mut layout = self.layout(table, depth, table.col_specs.len())?;
         let mut header = table.head.rows.first();
@@ -216,7 +216,7 @@ impl Writer<'_> {
                             let bottom = index.saturating_add(cell.row_span.max(1) as usize);
                             let covered = above.iter_mut().take(end).skip(start);
                             covered.for_each(|above| *above = Above { bottom, end });
-                            part = cells_page.record(|out| {
+                            part = cells_page.record(&mut |out| {
                                 if self.options.list_tables {
                                     self.item(out, ["-", " "], &cell.content, depth)
                                 } else {
@@ -500,7 +500,7 @@ fn share_width(widths: &mut [usize], natural: &[usize], columns: usize) {
     }
 }
 
-fn push_line(out: &mut String, write: impl FnOnce(&mut String)) -> usize {
+fn push_line(out: &mut String, write: &mut dyn FnMut(&mut String)) -> usize {
     let end = out.len();
     if end > 0 {
         out.push('\n');
@@ -520,9 +520,9 @@ fn push_simple_rule(
     widths: &[usize],
     spans: &mut dyn Iterator<Item = (usize, usize)>,
 ) {
-    push_line(out, |out| {
+    push_line(out, &mut |out| {
         let mut separator = "";
-        for (start, end) in spans {
+        for (start, end) in &mut *spans {
             let Some(columns) = widths.get(start..end) else {
                 continue;
             };
@@ -558,7 +558,7 @@ fn simple_row<'c>(
     }
     let (height, mut texts) = lines_of_cells(&texts);
     for _ in 0..height {
-        let len = push_line(out, |out| {
+        let len = push_line(out, &mut |out| {
             for (width, lines) in &mut texts {
                 push_padded(out, lines.next().unwrap_or_default(), *width);
             }
