@@ -311,6 +311,16 @@ fn an_open_element_keeps_the_sections_before_it() {
     assert!(sections > THREADS.len() * 2, "{sections}");
 }
 
+/// The search for the end of an environment reads no line after the section.
+#[test]
+fn threads_read_the_sections_with_raw_tex() {
+    let text = "# T\n\n\\begin{a}\nx {y}\n\\end{a}\n\nText.\n\n".repeat(100);
+    let before = counts();
+    assert_same_with(&text, &PLAIN, &[(4, 100)]);
+    let sections = counts()[2] - before[2];
+    assert!(sections > 20, "{sections}");
+}
+
 /// Returns how many texts more than one thread read during `f`, and how many
 /// of these reads gave the result.
 fn thread_reads(f: impl FnOnce()) -> (usize, usize) {

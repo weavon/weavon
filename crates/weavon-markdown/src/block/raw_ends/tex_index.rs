@@ -163,7 +163,7 @@ impl TexIndex {
         }
         let mut next_blank = vec![lines.len(); lines.len() + 1];
         for (j, line) in lines.iter().enumerate().rev() {
-            *next_blank.at_mut(j) = if line.is_blank() {
+            *next_blank.at_mut(j) = if !line.is_past() && line.is_blank() {
                 j
             } else {
                 next_blank.copy_at(j + 1)

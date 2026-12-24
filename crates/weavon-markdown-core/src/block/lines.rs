@@ -494,6 +494,11 @@ impl Ln {
         ""
     }
 
+    /// Tells whether this is a [`Ln::past`] line, and leaves no record in it.
+    pub fn is_past(&self) -> bool {
+        self.kind == LineKind::Past
+    }
+
     /// Tells whether this is a [`Ln::past`] line that the parser read.
     pub(super) fn was_read(&self) -> bool {
         self.kind == LineKind::Past && self.off.get() != UNREAD
