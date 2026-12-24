@@ -98,7 +98,7 @@ fn the_pdfa_check_reads_the_appearance_of_each_annotation() {
 }
 
 /// Each result is the result of veraPDF 1.30.4 for the same annotation, except for
-/// a string in the rectangle. There each entry must be a number.
+/// a string in the rectangle.
 #[test]
 fn only_an_annotation_with_an_empty_rectangle_needs_no_appearance() {
     let mut numbers = [0; 4];
@@ -361,7 +361,8 @@ fn failed_level_a_checks(pdf: &[u8]) -> Vec<String> {
 }
 
 /// Each result is the result of veraPDF 1.30.4 (`-f 2a`) for the same catalog and
-/// structure tree.
+/// structure tree. The tree has a second element, and its type is `/P`. In a tree
+/// without a `/P` element, veraPDF also permits `/Own /P /P /Own2`.
 #[test]
 fn the_pdfa_2a_check_reads_the_structure_of_the_file() {
     let pdf = claims_level_a(&sample());

@@ -75,7 +75,9 @@ impl RoleMap {
     }
 
     /// veraPDF 1.30.4 permits a role for a standard type when the role ends at a
-    /// different standard type.
+    /// different standard type. It reads the role of `/P` only for an element of the
+    /// type `/P`. This check is stricter: it also reads the role for a type that
+    /// leads to `/P`.
     fn leads_to_standard_type(&mut self, tag: &str) -> bool {
         let Some(role) = self.role(tag) else {
             return false;
