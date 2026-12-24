@@ -11,8 +11,9 @@
 //!   other text has an effect on these parts.
 //! - The old text and the new text must have no definition. They must show the
 //!   same headings, identifiers and text in square brackets.
-//! - Later text can close an open tag, comment or mark. When the page shows the
-//!   start of a Markdown tag or comment, each edit gets a full render.
+//! - Later text can close an open tag, comment or mark. When a Markdown tag or
+//!   comment has no end, each edit gets a full render. Exceptions are a tag in
+//!   code or in an equation, and a comment in a code block.
 //! - A Typst `*` or `_` can be open before the edit or in its new text. The edit
 //!   must then keep each word that has one of these marks.
 //! - An earlier LaTeX definition can have a condition, copy a command, or be in a
@@ -22,6 +23,7 @@
 //! - The HTML must not contain the names of the line attributes. The client
 //!   changes these attributes in the later parts.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -435,27 +437,45 @@ fn landmarks(html: &str) -> Vec<&str> {
         .collect()
 }
 
+/// Returns the places of the text outside tags. The first value tells whether the
+/// text is in an element that has one of the names.
+fn texts<'h>(
+    html: &'h str,
+    names: &'static [&str],
+) -> impl Iterator<Item = (bool, Range<usize>)> + use<'h> {
+    let mut from = 0;
+    let mut element = "";
+    let ends = tags(html).chain([(html.len(), "")]);
+    ends.map(move |(at, tag)| {
+        let text = from..at;
+        from = at + tag.len();
+        let is_named = !element.is_empty();
+        if is_named {
+            let closed = tag.strip_prefix("</").and_then(|end| end.strip_suffix('>'));
+            if closed == Some(element) {
+                element = "";
+            }
+        } else if names.contains(&tag_name(tag)) {
+            element = tag_name(tag);
+        }
+        (is_named, text)
+    })
+}
+
 /// Returns the places of the text that a reader of the page sees, without code
 /// and math.
 fn visible(html: &str) -> impl Iterator<Item = Range<usize>> {
-    let mut from = 0;
-    let mut literal = "";
-    let ends = tags(html).chain([(html.len(), "")]);
-    ends.filter_map(move |(at, tag)| {
-        let text = from..at;
-        from = at + tag.len();
-        if literal.is_empty() {
-            literal = Some(tag_name(tag))
-                .filter(|name| ["code", "math", "pre"].contains(name))
-                .unwrap_or_default();
-            return Some(text);
-        }
-        let closed = tag.strip_prefix("</").and_then(|end| end.strip_suffix('>'));
-        if closed == Some(literal) {
-            literal = "";
-        }
-        None
-    })
+    texts(html, &["code", "math", "pre"]).filter_map(|(is_code, text)| (!is_code).then_some(text))
+}
+
+/// Returns the text of each element that has one of the names. An element
+/// `annotation` has the TeX source of an equation.
+fn text_in(html: &str, names: &'static [&str]) -> String {
+    let mut found = String::new();
+    for (is_named, text) in texts(html, names) {
+        found.push_str(if is_named { html.at(text) } else { "\n" });
+    }
+    found
 }
 
 /// In Markdown, a link definition or a heading in another part can make a link
@@ -500,11 +520,75 @@ fn has_open_mark(text: &str) -> bool {
     })
 }
 
-fn has_tag_start(text: &str, mark: &str) -> bool {
-    text.match_indices(mark).any(|(at, _)| {
-        let after = text.at(at + mark.len()..);
-        !text.at(..at).ends_with('\\')
-            && after.starts_with(|c: char| c.is_ascii_alphabetic() || "!/?".contains(c))
+/// Returns whether later text can end a tag or a comment of this text. Each tag
+/// that has no end here and is not in the code of the page can be open. The page
+/// does not show such a tag when it is in a note or in the text of an image.
+fn has_open_tag(text: &str, html: &str) -> bool {
+    let open = open_tags(text);
+    if open.is_empty() {
+        return false;
+    }
+    let mut outside_code: HashMap<&str, usize> = HashMap::new();
+    for (_, name) in tag_starts(text, "<") {
+        *outside_code.entry(name).or_default() += 1;
+    }
+    // After a mark of code that has no end, the reader can find a comment in inline
+    // code. It also finds a comment in an equation.
+    let is_comment = |name: &str| name.starts_with(['!', '?']);
+    let code = text_in(html, &["annotation", "code", "pre"]);
+    let blocks = text_in(html, &["pre"]);
+    let tags = tag_starts(&code, "&lt;").filter(|(_, name)| !is_comment(name));
+    let comments = tag_starts(&blocks, "&lt;").filter(|(_, name)| is_comment(name));
+    for (_, name) in tags.chain(comments) {
+        if let Some(count) = outside_code.get_mut(name) {
+            *count = count.saturating_sub(1);
+        }
+    }
+    open.iter().any(|name| outside_code.get(name) != Some(&0))
+}
+
+/// Returns the names of the tags and comments that have no end in the text.
+fn open_tags(text: &str) -> Vec<&str> {
+    let ends = [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")]
+        .map(|(start, end)| (start, text.rfind(end)));
+    let mut starts: Vec<_> = tag_starts(text, "<").collect();
+    let mut open = Vec::new();
+    // Whether a tag has an end when the text from here is outside quotation
+    // marks, in single marks or in double marks.
+    let [mut plain, mut single, mut double] = [false; 3];
+    for (at, byte) in text.bytes().enumerate().rev() {
+        match byte {
+            b'>' => plain = true,
+            b'\'' => std::mem::swap(&mut plain, &mut single),
+            b'"' => std::mem::swap(&mut plain, &mut double),
+            _ => {}
+        }
+        let Some((_, name)) = starts.pop_if(|(start, _)| *start == at) else {
+            continue;
+        };
+        let tag = text.at(at..);
+        let special = ends.iter().find(|(start, _)| tag.starts_with(start));
+        let has_end = special.map_or(plain, |(start, end)| *end >= Some(at + start.len()));
+        let before = text.at(..at);
+        let escapes = at - before.trim_end_matches('\\').len();
+        if !has_end && escapes % 2 == 0 {
+            open.push(name);
+        }
+    }
+    open
+}
+
+/// Finds each `mark` that can start a tag or a comment, and the name after it.
+fn tag_starts<'t>(text: &'t str, mark: &'static str) -> impl Iterator<Item = (usize, &'t str)> {
+    text.match_indices(mark).filter_map(move |(at, _)| {
+        let name = text.at(at + mark.len()..);
+        let len = name
+            .bytes()
+            .skip(1)
+            .take_while(u8::is_ascii_alphanumeric)
+            .count();
+        name.starts_with(|c: char| c.is_ascii_alphabetic() || "!/?".contains(c))
+            .then(|| (at, name.at(..=len)))
     })
 }
 
@@ -522,16 +606,11 @@ impl Syntax {
 
     fn split(self, rendered: &Rendered, text: &str) -> Option<Vec<Arc<Part>>> {
         let can_start = |text: &str, kind| self.can_start(text, kind);
-        split(rendered, text, can_start, |text, html| {
-            let shows_tag = |at: Range<usize>| has_tag_start(html.at(at), "&lt;");
-            match self {
-                Self::Typst | Self::Latex if self.changes_meaning(text) => Effect::Definition,
-                Self::Latex if self.leaves_open_group(text) => Effect::OpenGroup,
-                Self::Markdown if has_tag_start(text, "<") && visible(html).any(shows_tag) => {
-                    Effect::OpenTag
-                }
-                _ => Effect::None,
-            }
+        split(rendered, text, can_start, |text, html| match self {
+            Self::Typst | Self::Latex if self.changes_meaning(text) => Effect::Definition,
+            Self::Latex if self.leaves_open_group(text) => Effect::OpenGroup,
+            Self::Markdown if has_open_tag(text, html) => Effect::OpenTag,
+            _ => Effect::None,
         })
     }
 

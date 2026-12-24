@@ -12,7 +12,7 @@
 //! clients.
 //!
 //! In an HTML preview, an edit of some blocks of a Markdown, Typst or LaTeX
-//! document renders only the blocks near the edit. The page stays equal to the
+//! document renders only the blocks near the edit. The page must be equal to the
 //! page of a full render. A client that opens `/ws?patch` or `/events?patch`
 //! can then get a `patch` event with the new elements in place of the `reload`
 //! event. The values `patch=1` and `patch=true` select the same events. The last
@@ -32,8 +32,9 @@
 //!   when the server cannot find the end of an earlier group. The exception for
 //!   plain text also applies here.
 //! - An edit after a Typst function that has a rule for later text.
-//! - An edit of a Markdown document whose page shows the start of a tag or a
-//!   comment that has no end.
+//! - An edit of a Markdown document that has the start of a tag or a comment with
+//!   no end. Exceptions are a tag in code or in an equation, and a comment in a
+//!   code block.
 //! - An edit that changes a Typst word with a `*` or `_`, when such a mark has no
 //!   closing mark. The open mark is before the edit or in its new text.
 //! - Each edit of a Typst document in which only code makes a paragraph, a table
