@@ -13,7 +13,6 @@ use weavon_core::{Context, PathKind, error::io_error};
 
 use crate::construct::Call;
 use crate::host::Host;
-use crate::mediabag::bytes;
 use crate::peek::{Cx, Peek, PeekError, all_choices, is_none_or_nil, mismatch};
 use crate::push;
 use crate::tree::{check_can_alloc_lua, remaining_memory};
@@ -137,7 +136,7 @@ fn archive(host: &Host, call: &Call) -> Peek<Value> {
     let value = call.argument(0);
     let entries = if is_none_or_nil(&value) {
         vec![]
-    } else if let Ok(bytes) = bytes(call.cx, &value) {
+    } else if let Ok(bytes) = call.cx.bytes(&value) {
         let limits = host.context(|context| Ok(ArchiveLimits::from_limits(&context.limits)))?;
         from_bytes(call.cx, &bytes.as_bytes(), limits)?
     } else {
@@ -151,7 +150,7 @@ fn archive(host: &Host, call: &Call) -> Peek<Value> {
 fn entry(host: &Host, call: &Call) -> Peek<Value> {
     let cx = call.cx;
     let path = call.required(0, "path", |v| cx.text(v))?;
-    let contents = call.required(1, "contents", |v| bytes(cx, v))?;
+    let contents = call.required(1, "contents", |v| cx.bytes(v))?;
     let time = match call.optional(2, "modtime", |v| cx.integral(v))? {
         Some(time) => time,
         None => host.system(|context| Ok(context.host().current_time().unix_seconds))?,
@@ -519,7 +518,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
         "get" | "set" | "tostring" => return property(call),
         "contents" => {
             let entry = typed::<LuaEntry>(call.cx.lua, &call.argument(0))?;
-            call.optional(1, "password", |v| bytes(call.cx, v))?;
+            call.optional(1, "password", |v| call.cx.bytes(v))?;
             Value::String(entry.0.contents.clone())
         }
         "symlink" => Value::Nil,

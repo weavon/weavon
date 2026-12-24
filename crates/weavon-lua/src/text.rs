@@ -8,7 +8,7 @@
 use mlua::Value;
 
 use crate::construct::Call;
-use crate::peek::{Cx, Peek, PeekError, mismatch};
+use crate::peek::{Peek, PeekError};
 use crate::push;
 use crate::utils::is_space;
 
@@ -17,38 +17,36 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
     let cx = call.cx;
     let lua = cx.lua;
     let text = |value: &str| -> Peek<Vec<Value>> { push::one(push::text(lua, value)?) };
-    let input = |parameter: &str| call.text(0, parameter);
+    let input = |parameter: &str| {
+        let text = call.text(0, parameter)?;
+        crate::runtime::charge_host_work(lua, (text.len() as u64).max(1))?;
+        Ok::<_, PeekError>(text)
+    };
     weavon_ast::match_name! { name,
         "len" => {
             let s = input("s")?;
-            crate::runtime::charge_host_work(lua, (s.len() as u64).max(1))?;
             push::one(Value::Integer(s.chars().count() as i64))
         },
         "lower" => {
             let s = input("s")?;
-            crate::runtime::charge_host_work(lua, (s.len() as u64).max(1))?;
             text(&s.chars().flat_map(char::to_lowercase).collect::<String>())
         },
         "upper" => {
             let s = input("s")?;
-            crate::runtime::charge_host_work(lua, (s.len() as u64).max(1))?;
             text(&s.chars().flat_map(char::to_uppercase).collect::<String>())
         },
         "reverse" => {
             let s = input("s")?;
-            crate::runtime::charge_host_work(lua, (s.len() as u64).max(1))?;
             text(&s.chars().rev().collect::<String>())
         },
         "sub" => {
             let s = input("s")?;
-            crate::runtime::charge_host_work(lua, (s.len() as u64).max(1))?;
             let start = call.integral(1, "i")?;
             let end = call.opt_integral(2, "j")?;
             text(&substring(&s, start, end.unwrap_or(-1)))
         },
         "subscript" | "superscript" => {
             let s = input("input")?;
-            crate::runtime::charge_host_work(lua, (s.len() as u64).max(1))?;
             let table = if name == "subscript" {
                 &SUBSCRIPTS
             } else {
@@ -61,7 +59,8 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
             }
         },
         "fromencoding" => {
-            let bytes = call.required(0, "s", |v| string_bytes(cx, v))?;
+            let bytes = call.required(0, "s", |v| cx.bytes(v))?;
+            let bytes = bytes.as_bytes();
             crate::runtime::charge_host_work(lua, (bytes.len() as u64).max(1))?;
             let encoding = call.opt_text(1, "encoding")?;
             let decoded = match encoding {
@@ -72,7 +71,6 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
         },
         "toencoding" => {
             let s = input("s")?;
-            crate::runtime::charge_host_work(lua, (s.len() as u64).max(1))?;
             let encoding = call.opt_text(1, "enc")?;
             let bytes = match encoding {
                 None => s.into_string().into_bytes(),
@@ -84,18 +82,6 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
             "internal error: unknown function ",
             other
         ))),
-    }
-}
-
-/// The bytes of a string or a number, as `lua_tolstring` gives them.
-fn string_bytes(cx: &Cx, value: &Value) -> Peek<Vec<u8>> {
-    match value {
-        Value::String(text) => Ok(text.as_bytes().to_vec()),
-        Value::Integer(_) | Value::Number(_) => match cx.lua.coerce_string(value.clone())? {
-            Some(text) => Ok(text.as_bytes().to_vec()),
-            None => Err(mismatch(cx.lua, "string", value)),
-        },
-        _ => Err(mismatch(cx.lua, "string", value)),
     }
 }
 

@@ -5,6 +5,7 @@
 //! `Inlines` in `Text.Pandoc.Builder` of `pandoc-types` 1.23.1 (BSD-3-Clause).
 
 use mlua::Value;
+use weavon_archive::media::sha1_hex;
 use weavon_ast::{Block, Inline};
 use weavon_core::shared::IntoText;
 use weavon_core::shared::{
@@ -14,7 +15,7 @@ use weavon_core::shared::{
 use weavon_core::{Extension, Extensions};
 
 use crate::construct::Call;
-use crate::peek::{Cx, Peek, PeekError, is_none, is_none_or_nil, mismatch};
+use crate::peek::{Cx, Peek, PeekError, is_none, is_none_or_nil};
 use crate::push;
 use crate::walk::check_blocks;
 
@@ -63,7 +64,8 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
             }
         },
         "sha1" => {
-            let input = call.required(0, "input", |v| bytes(cx, v))?;
+            let input = call.required(0, "input", |v| cx.bytes(v))?;
+            let input = input.as_bytes();
             crate::runtime::charge_host_work(
                 lua,
                 256u64.saturating_add((input.len() as u64).saturating_mul(4)),
@@ -133,18 +135,6 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
             "internal error: unknown function ",
             other
         ))),
-    }
-}
-
-/// Reads the bytes of a string, as `peekByteString` does.
-fn bytes(cx: &Cx, value: &Value) -> Peek<Vec<u8>> {
-    match value {
-        Value::String(text) => Ok(text.as_bytes().to_vec()),
-        Value::Integer(_) | Value::Number(_) => match cx.lua.coerce_string(value.clone())? {
-            Some(text) => Ok(text.as_bytes().to_vec()),
-            None => Err(mismatch(cx.lua, "string", value)),
-        },
-        _ => Err(mismatch(cx.lua, "string", value)),
     }
 }
 
@@ -505,59 +495,6 @@ pub(crate) fn roman_numeral(number: i64) -> String {
         }
     }
     text
-}
-
-/// The SHA-1 hash (FIPS 180-4) of `input` in lower-case hexadecimal.
-pub(crate) fn sha1_hex(input: &[u8]) -> String {
-    let mut state: [u32; 5] = [
-        0x6745_2301,
-        0xEFCD_AB89,
-        0x98BA_DCFE,
-        0x1032_5476,
-        0xC3D2_E1F0,
-    ];
-    let mut message = input.to_vec();
-    let bit_length = (input.len() as u64).wrapping_mul(8);
-    message.push(0x80);
-    while message.len() % 64 != 56 {
-        message.push(0);
-    }
-    message.extend_from_slice(&bit_length.to_be_bytes());
-    for block in message.as_chunks::<64>().0 {
-        let mut words = [0u32; 80];
-        for (word, bytes) in words.iter_mut().zip(block.as_chunks::<4>().0) {
-            *word = u32::from_be_bytes(*bytes);
-        }
-        for index in 16..80 {
-            words[index] =
-                (words[index - 3] ^ words[index - 8] ^ words[index - 14] ^ words[index - 16])
-                    .rotate_left(1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e] = state;
-        for (index, word) in words.iter().enumerate() {
-            let (f, k) = match index {
-                0..=19 => ((b & c) | (!b & d), 0x5A82_7999),
-                20..=39 => (b ^ c ^ d, 0x6ED9_EBA1),
-                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDC),
-                _ => (b ^ c ^ d, 0xCA62_C1D6),
-            };
-            let next = a
-                .rotate_left(5)
-                .wrapping_add(f)
-                .wrapping_add(e)
-                .wrapping_add(k)
-                .wrapping_add(*word);
-            e = d;
-            d = c;
-            c = b.rotate_left(30);
-            b = a;
-            a = next;
-        }
-        for (value, add) in state.iter_mut().zip([a, b, c, d, e]) {
-            *value = value.wrapping_add(add);
-        }
-    }
-    state.iter().map(|word| format!("{word:08x}")).collect()
 }
 
 /// The blocks of a `Pandoc` object, or a value that can stand for blocks.

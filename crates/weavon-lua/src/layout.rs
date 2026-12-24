@@ -301,6 +301,43 @@ fn concat(call: &Call) -> Peek<Doc> {
     )))
 }
 
+/// Returns the function `name` that changes a document and has no option.
+fn simple(name: &str) -> Peek<fn(Doc) -> Doc> {
+    Ok(weavon_ast::match_name! { name,
+        "before_non_blank" => layout::before_non_blank,
+        "bold" => layout::bold,
+        "italic" => layout::italic,
+        "underlined" => layout::underlined,
+        "strikeout" => layout::strikeout,
+        "braces" => layout::braces,
+        "brackets" => layout::brackets,
+        "parens" => layout::parens,
+        "quotes" => layout::quotes,
+        "double_quotes" => layout::double_quotes,
+        "chomp" => layout::chomp,
+        "flush" => layout::flush,
+        "nestle" => layout::nestle,
+        "nowrap" => layout::nowrap,
+        _ => return Err(PeekError::throw(format!("unknown layout function: {name}"))),
+    })
+}
+
+/// Reads the first argument as text that becomes a document.
+fn document_text(call: &Call, parameter: &str) -> Peek<weavon_ast::Text> {
+    let text = call.text(0, parameter)?;
+    let bytes = text.len().saturating_mul(2).saturating_add(64);
+    check_doc_budget(call.cx.lua, bytes)?;
+    Ok(text)
+}
+
+fn rendered(lua: &Lua, doc: &Doc) -> Peek<String> {
+    let text = doc
+        .render_limited(render_limit(lua))
+        .ok_or_else(size_error)?;
+    crate::runtime::charge_host_work(lua, (text.len() as u64).saturating_mul(4).max(1))?;
+    Ok(text)
+}
+
 pub(crate) fn call(call: &Call) -> Peek<Value> {
     let cx = call.cx;
     let text = |index, name| call.text(index, name);
@@ -318,16 +355,8 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
                 &call.argument(1),
             )));
         }
-        "literal" => {
-            let s = text(0, "text")?;
-            check_doc_budget(cx.lua, s.len().saturating_mul(2).saturating_add(64))?;
-            layout::literal(s)
-        }
-        "after_break" => {
-            let s = text(0, "text")?;
-            check_doc_budget(cx.lua, s.len().saturating_mul(2).saturating_add(64))?;
-            layout::after_break(&s)
-        }
+        "literal" => layout::literal(document_text(call, "text")?),
+        "after_break" => layout::after_break(&document_text(call, "text")?),
         "blanklines" => layout::blanklines(magnitude(call, 0, "n")?),
         "concat" => concat(call)?,
         "render" => return render(call, &call.argument(0)),
@@ -355,9 +384,8 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
                 _ => "doc",
             };
             if name == "vfill" {
-                let s = text(0, parameter)?;
-                check_doc_budget(cx.lua, s.len().saturating_mul(2).saturating_add(64))?;
-                return userdata(cx.lua, layout::vfill(&s));
+                let border = document_text(call, parameter)?;
+                return userdata(cx.lua, layout::vfill(&border));
             }
             let arg0 = call.argument(0);
             // Borrow LuaDoc in place for read-only and block-rendering operations
@@ -399,28 +427,14 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
                         return userdata(cx.lua, built);
                     },
                     "height" => {
-                        let limit = render_limit(cx.lua);
-                        let text = doc.render_limited(limit).ok_or_else(size_error)?;
-                        crate::runtime::charge_host_work(
-                            cx.lua,
-                            (text.len() as u64).saturating_mul(4).max(1),
-                        )?;
                         return Ok(Value::Integer(
-                            text.bytes().filter(|&b| b == b'\n').count() as i64 + 1,
+                            rendered(cx.lua, doc)?.bytes().filter(|&b| b == b'\n').count() as i64 + 1,
                         ));
                     },
                     "is_empty" => return Ok(Value::Boolean(doc.is_empty())),
                     "min_offset" => return Ok(Value::Integer(doc.min_offset() as i64)),
                     "offset" => return Ok(Value::Integer(doc.offset() as i64)),
-                    "tostring" => {
-                        let limit = render_limit(cx.lua);
-                        let text = doc.render_limited(limit).ok_or_else(size_error)?;
-                        crate::runtime::charge_host_work(
-                            cx.lua,
-                            (text.len() as u64).saturating_mul(4).max(1),
-                        )?;
-                        return push::text(cx.lua, &text);
-                    },
+                    "tostring" => return push::text(cx.lua, &rendered(cx.lua, doc)?),
                     "update_column" => {
                         let column = call.integral(1, "i")? as isize;
                         return Ok(Value::Integer(doc.update_column_signed(column) as i64));
@@ -454,20 +468,8 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             check_doc_budget(cx.lua, extra)?;
             let doc = call.required(0, parameter, |v| read(cx, v))?;
             weavon_ast::match_name! { name,
-                "before_non_blank" => layout::before_non_blank(doc),
-                "bold" => layout::bold(doc),
-                "italic" => layout::italic(doc),
-                "underlined" => layout::underlined(doc),
-                "strikeout" => layout::strikeout(doc),
                 "fg" => layout::fg(call.required(1, "color", |v| color(cx, v))?, doc),
                 "bg" => layout::bg(call.required(1, "color", |v| color(cx, v))?, doc),
-                "braces" => layout::braces(doc),
-                "brackets" => layout::brackets(doc),
-                "parens" => layout::parens(doc),
-                "quotes" => layout::quotes(doc),
-                "double_quotes" => layout::double_quotes(doc),
-                "chomp" => layout::chomp(doc),
-                "flush" => layout::flush(doc),
                 "hang" => layout::hang(
                     magnitude(call, 1, "ind")?,
                     call.required(2, "start", |v| read(cx, v))?,
@@ -479,12 +481,8 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
                     doc,
                 ),
                 "nest" => layout::nest(magnitude(call, 1, "ind")?, doc),
-                "nestle" => layout::nestle(doc),
-                "nowrap" => layout::nowrap(doc),
                 "prefixed" => layout::prefixed(&text(1, "prefix")?, doc),
-                _ => {
-                    return Err(PeekError::throw(format!("unknown layout function: {name}")));
-                }
+                _ => simple(name)?(doc),
             }
         }
     };

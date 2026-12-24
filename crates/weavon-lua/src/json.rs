@@ -352,20 +352,20 @@ fn table_json(cx: &Cx, table: &Table, depth: usize, tracker: &mut EncodeTracker)
             _ => None,
         };
         let value = Value::Table(table.clone());
-        match list_name.as_deref() {
+        let elements = match list_name.as_deref() {
             Some("Inlines") => {
                 let items: Vec<Inline> = cx.inlines_fuzzy(&value).map_err(PeekError::thrown)?;
-                let (bytes, json) = element_json(cx, cx.max_depth, &|| value_to_json(&items))?;
-                tracker.account(cx, bytes)?;
-                return Ok(json);
+                Some(element_json(cx, cx.max_depth, &|| value_to_json(&items))?)
             }
             Some("Blocks") => {
                 let items: Vec<Block> = cx.blocks_fuzzy(&value).map_err(PeekError::thrown)?;
-                let (bytes, json) = element_json(cx, cx.max_depth, &|| value_to_json(&items))?;
-                tracker.account(cx, bytes)?;
-                return Ok(json);
+                Some(element_json(cx, cx.max_depth, &|| value_to_json(&items))?)
             }
-            _ => {}
+            _ => None,
+        };
+        if let Some((bytes, json)) = elements {
+            tracker.account(cx, bytes)?;
+            return Ok(json);
         }
         let tojson = push::raw_get_value(&metatable, "__tojson")?;
         if !matches!(tojson, Value::Nil) {

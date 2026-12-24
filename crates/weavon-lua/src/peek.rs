@@ -443,12 +443,15 @@ impl Cx<'_> {
     pub(crate) fn text(&self, value: &Value) -> Peek<Text> {
         match value {
             Value::String(text) => self.lua_text(text),
-            Value::Integer(_) | Value::Number(_) => match self.lua.coerce_string(value.clone())? {
-                Some(text) => self.lua_text(&text),
-                None => Err(mismatch(self.lua, "string", value)),
-            },
-            _ => Err(mismatch(self.lua, "string", value)),
+            _ => self.lua_text(&self.bytes(value)?),
         }
+    }
+
+    /// Reads the bytes of a string or of a number, as `lua_tolstring` gives them.
+    pub(crate) fn bytes(&self, value: &Value) -> Peek<mlua::LuaString> {
+        self.lua
+            .coerce_string(value.clone())?
+            .ok_or_else(|| mismatch(self.lua, "string", value))
     }
 
     fn lua_text(&self, text: &mlua::LuaString) -> Peek<Text> {
