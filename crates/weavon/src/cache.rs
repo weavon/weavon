@@ -129,11 +129,48 @@ pub struct BatchCacheStats {
 
 type Parsed = Arc<dyn Any + Send + Sync>;
 
-/// A parsed value with the messages and diagnostics of its parse.
+/// A parsed value with the report of its parse.
 struct Reported<T> {
     value: Arc<T>,
+    report: Report,
+}
+
+/// The messages and diagnostics that a parse adds to its context.
+struct Report {
     messages: Vec<LogMessage>,
     diagnostics: Vec<Diagnostic>,
+}
+
+impl Report {
+    /// Takes the held messages of a parse and its diagnostics, which start
+    /// at `first_diagnostic`. A failed parse gives its messages back to the
+    /// context.
+    fn take(context: &mut Context, first_diagnostic: usize, failed: bool) -> Report {
+        let messages = context.release_messages();
+        if failed {
+            for message in &messages {
+                context.report(message.clone());
+            }
+        }
+        let diagnostics = context.diagnostics().get(first_diagnostic..);
+        Report {
+            messages,
+            diagnostics: diagnostics.unwrap_or_default().to_vec(),
+        }
+    }
+
+    /// Adds the report to a context. The context of the first parse has the
+    /// diagnostics already.
+    fn replay(&self, context: &mut Context, is_first: bool) {
+        for message in &self.messages {
+            context.report(message.clone());
+        }
+        if !is_first {
+            for diagnostic in &self.diagnostics {
+                context.emit_diagnostic(diagnostic.clone());
+            }
+        }
+    }
 }
 
 /// Cache key for a parsed file value: file identity, Rust result type, and
@@ -285,12 +322,40 @@ impl BatchCache {
         }
     }
 
-    fn get_parsed_arc<T: Any + Send + Sync>(&self, key: &CacheKey) -> Option<Arc<T>> {
-        if let Some(CacheVal::Parsed(value)) = read(&self.entries).get(key) {
-            value.clone().downcast::<T>().ok()
-        } else {
-            None
-        }
+    /// Returns the parsed value of a key, and counts the hit.
+    fn parsed(&self, key: &CacheKey) -> Option<Parsed> {
+        let value = match read(&self.entries).get(key) {
+            Some(CacheVal::Parsed(value)) => value.clone(),
+            _ => return None,
+        };
+        self.hits.fetch_add(1, Ordering::Relaxed);
+        Some(value)
+    }
+
+    /// Returns the key of a file and its value of the type `ty`.
+    fn parsed_file(
+        &self,
+        path: &Path,
+        ty: TypeId,
+        settings: &str,
+    ) -> Result<(ParsedKey, Option<Parsed>)> {
+        let file = FileKey::of(path).map_err(|error| io_error(&path.to_string_lossy(), &error))?;
+        let slot = ParsedKey {
+            file,
+            ty,
+            settings: settings.to_owned(),
+        };
+        let value = self.parsed(&CacheKey::Parsed(slot.clone()));
+        Ok((slot, value))
+    }
+
+    /// Reads a file for a parse, and counts the miss.
+    fn load_to_parse(&self, path: &Path) -> Result<Arc<[u8]>> {
+        let bytes = self
+            .get_or_load_bytes(path)
+            .map_err(|error| io_error(&path.to_string_lossy(), &error))?;
+        self.misses.fetch_add(1, Ordering::Relaxed);
+        Ok(bytes)
     }
 
     /// Runs `f` under a per-key single-flight lock so concurrent cache misses
@@ -438,21 +503,11 @@ impl BatchCache {
         F: FnOnce(&[u8]) -> Result<T>,
     {
         let path = path.as_ref();
-        let name = path.to_string_lossy();
-        let key = FileKey::of(path).map_err(|error| io_error(&name, &error))?;
-        let slot = ParsedKey {
-            file: key,
-            ty: TypeId::of::<T>(),
-            settings: settings.to_owned(),
-        };
-        if let Some(value) = self.get_parsed_arc::<T>(&CacheKey::Parsed(slot.clone())) {
-            self.hits.fetch_add(1, Ordering::Relaxed);
+        let (slot, found) = self.parsed_file(path, TypeId::of::<T>(), settings)?;
+        if let Some(value) = found.and_then(|value| value.downcast::<T>().ok()) {
             return Ok(value);
         }
-        let bytes = self
-            .get_or_load_bytes(path)
-            .map_err(|error| io_error(&name, &error))?;
-        self.misses.fetch_add(1, Ordering::Relaxed);
+        let bytes = self.load_to_parse(path)?;
         let value = Arc::new(parse(&bytes)?);
         self.keep_parsed(slot, value.clone());
         Ok(value)
@@ -504,34 +559,13 @@ impl BatchCache {
             let first_diagnostic = context.diagnostics().len();
             context.hold_messages();
             let value = parse(bytes, context);
-            let messages = context.release_messages();
-            match value {
-                Ok(value) => Ok(Reported {
-                    value: Arc::new(value),
-                    messages,
-                    diagnostics: context
-                        .diagnostics()
-                        .get(first_diagnostic..)
-                        .unwrap_or_default()
-                        .to_vec(),
-                }),
-                Err(error) => {
-                    for message in messages {
-                        context.report(message);
-                    }
-                    Err(error)
-                }
-            }
+            let report = Report::take(context, first_diagnostic, value.is_err());
+            Ok(Reported {
+                value: Arc::new(value?),
+                report,
+            })
         })?;
-        for message in &entry.messages {
-            context.report(message.clone());
-        }
-        // The first parse added its diagnostics to the context already.
-        if !fresh {
-            for diagnostic in &entry.diagnostics {
-                context.emit_diagnostic(diagnostic.clone());
-            }
-        }
+        entry.report.replay(context, fresh);
         Ok(Arc::clone(&entry.value))
     }
 
@@ -554,38 +588,75 @@ impl BatchCache {
         max_depth: usize,
         load: &mut dyn FnMut(&str) -> Result<String>,
     ) -> Result<Arc<Template>> {
-        let key = FileKey::of(path).map_err(|error| io_error(path, &error))?;
-        let slot = ParsedKey {
-            file: key,
-            ty: TypeId::of::<Template>(),
-            settings: weavon_ast::join_text!("tpl:depth=", max_depth),
+        let settings = weavon_ast::join_text!("tpl:depth=", max_depth);
+        let ty = TypeId::of::<Template>();
+        let (slot, found) = self.parsed_file(Path::new(path), ty, &settings)?;
+        let source = &mut || {
+            let bytes = self.load_to_parse(Path::new(path))?;
+            Ok(String::from_utf8_lossy(&bytes).into_owned())
         };
-        let cache_key = CacheKey::Parsed(slot.clone());
-        if let Some(template) = self.get_parsed_arc::<Template>(&cache_key) {
-            self.hits.fetch_add(1, Ordering::Relaxed);
+        let key = CacheKey::Parsed(slot);
+        self.compiled(key, found, path, source, max_depth, load, false)
+    }
+
+    /// Returns the template of `key`. When the cache does not have the
+    /// template, the function compiles the text that `source` gives, and
+    /// keeps a template with no partial. `keep_partials` also keeps the
+    /// other templates.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "each public function gives another key and another source"
+    )]
+    fn compiled(
+        &self,
+        key: CacheKey,
+        found: Option<Parsed>,
+        name: &str,
+        source: &mut dyn FnMut() -> Result<String>,
+        max_depth: usize,
+        load: &mut dyn FnMut(&str) -> Result<String>,
+        keep_partials: bool,
+    ) -> Result<Arc<Template>> {
+        if let Some(template) = found.and_then(|value| value.downcast().ok()) {
             return Ok(template);
         }
-        self.with_template_gate(cache_key.clone(), || {
-            if let Some(template) = self.get_parsed_arc::<Template>(&cache_key) {
-                self.hits.fetch_add(1, Ordering::Relaxed);
+        self.with_template_gate(key.clone(), || {
+            if let Some(template) = self.parsed(&key).and_then(|value| value.downcast().ok()) {
                 return Ok(template);
             }
-            let bytes = self
-                .get_or_load_bytes(path)
-                .map_err(|error| io_error(path, &error))?;
-            self.misses.fetch_add(1, Ordering::Relaxed);
-            let text = clean_template_text(&String::from_utf8_lossy(&bytes));
+            let text = clean_template_text(&source()?);
             let mut partials = 0usize;
-            let mut counting = |name: &str| {
+            let mut counting = |partial: &str| {
                 partials += 1;
-                load(name)
+                load(partial)
             };
-            let template = Arc::new(compile_template(path, &text, max_depth, &mut counting)?);
-            if partials == 0 {
-                self.keep_parsed(slot, template.clone());
+            let template = Arc::new(compile_template(name, &text, max_depth, &mut counting)?);
+            if partials == 0 || keep_partials {
+                match key.clone() {
+                    CacheKey::Parsed(slot) => self.keep_parsed(slot, template.clone()),
+                    CacheKey::Template(slot) => self.keep_template(slot, template.clone()),
+                    CacheKey::Bytes(_) | CacheKey::Seen(_) => {}
+                }
             }
             Ok(template)
         })
+    }
+
+    fn compiled_by_digest(
+        &self,
+        key: TemplateDigestKey,
+        source: &str,
+        load: &mut dyn FnMut(&str) -> Result<String>,
+        keep_partials: bool,
+    ) -> Result<Arc<Template>> {
+        let (name, max_depth) = (key.name.clone(), key.max_depth);
+        let key = CacheKey::Template(key);
+        let found = self.parsed(&key);
+        let source = &mut || {
+            self.misses.fetch_add(1, Ordering::Relaxed);
+            Ok(source.to_owned())
+        };
+        self.compiled(key, found, &name, source, max_depth, load, keep_partials)
     }
 
     /// Returns a compiled template keyed by `(name, digest, max_depth)`.
@@ -612,22 +683,7 @@ impl BatchCache {
             digest: digest.to_owned(),
             max_depth,
         };
-        let cache_key = CacheKey::Template(key.clone());
-        if let Some(template) = self.get_parsed_arc::<Template>(&cache_key) {
-            self.hits.fetch_add(1, Ordering::Relaxed);
-            return Ok(template);
-        }
-        self.with_template_gate(cache_key.clone(), || {
-            if let Some(template) = self.get_parsed_arc::<Template>(&cache_key) {
-                self.hits.fetch_add(1, Ordering::Relaxed);
-                return Ok(template);
-            }
-            self.misses.fetch_add(1, Ordering::Relaxed);
-            let cleaned = clean_template_text(source);
-            let template = Arc::new(compile_template(name, &cleaned, max_depth, load)?);
-            self.keep_template(key, Arc::clone(&template));
-            Ok(template)
-        })
+        self.compiled_by_digest(key, source, load, true)
     }
 
     /// Returns a compiled template keyed by `(name, sha256(source), max_depth)`.
@@ -646,35 +702,12 @@ impl BatchCache {
         max_depth: usize,
         load: &mut dyn FnMut(&str) -> Result<String>,
     ) -> Result<Arc<Template>> {
-        let digest = sha256_hex(source.as_bytes());
         let key = TemplateDigestKey {
             name: name.to_owned(),
-            digest,
+            digest: sha256_hex(source.as_bytes()),
             max_depth,
         };
-        let cache_key = CacheKey::Template(key.clone());
-        if let Some(template) = self.get_parsed_arc::<Template>(&cache_key) {
-            self.hits.fetch_add(1, Ordering::Relaxed);
-            return Ok(template);
-        }
-        self.with_template_gate(cache_key.clone(), || {
-            if let Some(template) = self.get_parsed_arc::<Template>(&cache_key) {
-                self.hits.fetch_add(1, Ordering::Relaxed);
-                return Ok(template);
-            }
-            self.misses.fetch_add(1, Ordering::Relaxed);
-            let cleaned = clean_template_text(source);
-            let mut partials = 0usize;
-            let mut counting = |partial: &str| {
-                partials += 1;
-                load(partial)
-            };
-            let template = Arc::new(compile_template(name, &cleaned, max_depth, &mut counting)?);
-            if partials == 0 {
-                self.keep_template(key, Arc::clone(&template));
-            }
-            Ok(template)
-        })
+        self.compiled_by_digest(key, source, load, false)
     }
 
     fn keep_template(&self, key: TemplateDigestKey, template: Arc<Template>) {
