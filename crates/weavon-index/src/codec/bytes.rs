@@ -124,7 +124,7 @@ impl<'a> ByteReader<'a> {
         Ok(value as u32)
     }
 
-    #[inline(never)]
+    #[inline(always)]
     pub(crate) fn str(&mut self) -> Result<&'a str> {
         let len = usize::try_from(self.varint()?).unwrap_or(usize::MAX);
         let bytes = self.take(len)?;

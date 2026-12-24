@@ -101,15 +101,12 @@ pub(super) fn encode(
         for &(doc, tf) in list {
             posting_section.varint(u64::from(doc - previous));
             previous = doc;
-            let fields = tf.fields();
-            let mut mask = 0u8;
-            for (kind, count) in &fields {
-                mask |= u8::from(*count > 0) << kind.code();
-            }
-            posting_section.u8(mask);
-            for (_, count) in &fields {
-                if *count > 0 {
-                    posting_section.varint(u64::from(*count));
+            let mask_at = posting_section.bytes.len();
+            posting_section.u8(0);
+            for (kind, count) in tf.fields() {
+                if count > 0 {
+                    posting_section.bytes[mask_at] |= 1 << kind.code();
+                    posting_section.varint(u64::from(count));
                 }
             }
         }
