@@ -1,8 +1,8 @@
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
 
-/// A longer text gives more runs, so that the parser can check the deadline
-/// between them.
+/// No word of a run of text starts after this number of bytes. The reader does
+/// not check the deadline between the words of a run.
 const MAX_TEXT_RUN: usize = 512;
 
 const CLS_OTHER: u8 = 0;
@@ -165,13 +165,46 @@ impl<'a> Tokenizer<'a, '_> {
         self.out.push(Tok::new(kind, self.make_span(start, end)));
     }
 
-    #[inline]
-    pub(super) fn skip_spaces_from(&self, mut i: usize) -> usize {
+    /// After a stop, the end can be too early, and `self.error` is set.
+    #[inline(always)]
+    pub(super) fn run_end(
+        &mut self,
+        mut pos: usize,
+        in_run: impl Fn(&'a [u8], usize) -> bool,
+    ) -> usize {
         let bytes = self.bytes;
-        while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
-            i += 1;
+        loop {
+            let end = bytes.len().min(pos + BYTES_PER_DEADLINE_CHECK);
+            while pos < end && in_run(bytes, pos) {
+                pos += 1;
+            }
+            if pos < end || end == bytes.len() || self.must_stop() {
+                return pos;
+            }
         }
-        i
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn must_stop(&mut self) -> bool {
+        let stops = self.context.check_deadline().is_err();
+        if stops {
+            self.error = Some(Stop::Late);
+        }
+        stops
+    }
+
+    #[inline(always)]
+    pub(super) fn skip_spaces_from(&mut self, pos: usize) -> usize {
+        if matches!(self.bytes.get(pos), Some(b' ' | b'\t')) {
+            self.spaces_end(pos + 1)
+        } else {
+            pos
+        }
+    }
+
+    fn spaces_end(&mut self, pos: usize) -> usize {
+        self.run_end(pos, |bytes, at| matches!(bytes[at], b' ' | b'\t'))
     }
 
     pub(super) fn run(&mut self) -> R<()> {
@@ -183,8 +216,8 @@ impl<'a> Tokenizer<'a, '_> {
         let mut pos = self.pos;
         let mut prev_escaped_nl = false;
         'input: while pos < len {
-            if self.context.check_deadline().is_err() {
-                return Err(Stop::Late);
+            if self.must_stop() {
+                break;
             }
             let next_check = len.min(pos + BYTES_PER_DEADLINE_CHECK);
             while pos < next_check {
@@ -280,10 +313,9 @@ impl<'a> Tokenizer<'a, '_> {
         let base_start = self.base_start;
         let is_ascii = self.input_is_ascii;
         let start = pos;
-        pos += 1;
-        while pos < len && BYTE_CLASS[usize::from(bytes[pos])] == CLS_ALNUM {
-            pos += 1;
-        }
+        pos = self.run_end(pos + 1, |bytes, at| {
+            BYTE_CLASS[usize::from(bytes[at])] == CLS_ALNUM
+        });
         if !is_ascii && pos < len && bytes[pos] >= 0x80 {
             self.out = std::mem::take(out);
             self.pos = start;
@@ -303,10 +335,9 @@ impl<'a> Tokenizer<'a, '_> {
                 && bytes.copy_at(scan) == b' '
                 && BYTE_CLASS[usize::from(bytes[scan + 1])] == CLS_ALNUM
             {
-                let mut w_end = scan + 2;
-                while w_end < len && BYTE_CLASS[usize::from(bytes[w_end])] == CLS_ALNUM {
-                    w_end += 1;
-                }
+                let w_end = self.run_end(scan + 2, |bytes, at| {
+                    BYTE_CLASS[usize::from(bytes[at])] == CLS_ALNUM
+                });
                 if !is_ascii && w_end < len && bytes[w_end] >= 0x80 {
                     break;
                 }
@@ -353,17 +384,8 @@ impl<'a> Tokenizer<'a, '_> {
     }
 
     #[inline(always)]
-    fn space_run(&self, out: &mut Vec<Tok>, mut pos: usize) -> usize {
-        let bytes = self.bytes;
-        let len = bytes.len();
-        let start = pos;
-        pos += 1;
-        if pos < len && BYTE_CLASS[usize::from(bytes[pos])] == CLS_SPACE {
-            pos += 1;
-            while pos < len && BYTE_CLASS[usize::from(bytes[pos])] == CLS_SPACE {
-                pos += 1;
-            }
-        }
+    fn space_run(&mut self, out: &mut Vec<Tok>, start: usize) -> usize {
+        let pos = self.skip_spaces_from(start + 1);
         out.push(Tok::from_raw(
             KindTag::Space,
             0,
@@ -388,10 +410,9 @@ impl<'a> Tokenizer<'a, '_> {
         let base_start = self.base_start;
         if *fast_bs {
             let start = pos;
-            let mut end = start + 1;
-            while end < len && IS_ASCII_ALPHA[usize::from(bytes[end])] {
-                end += 1;
-            }
+            let end = self.run_end(start + 1, |bytes, at| {
+                IS_ASCII_ALPHA[usize::from(bytes[at])]
+            });
             if end == len || bytes.copy_at(end) < 0x80 {
                 let word_len = end - (start + 1);
                 if word_len == 0 {
@@ -442,7 +463,7 @@ impl<'a> Tokenizer<'a, '_> {
 
     #[inline(always)]
     pub(super) fn newline(
-        &self,
+        &mut self,
         out: &mut Vec<Tok>,
         pos: usize,
         prev_escaped_nl: &mut bool,
@@ -466,14 +487,13 @@ impl<'a> Tokenizer<'a, '_> {
         let mut breaks = 0u32;
         let mut after_spaces;
         loop {
-            after_spaces = end;
-            while after_spaces < len && matches!(bytes[after_spaces], b' ' | b'\t') {
-                after_spaces += 1;
+            after_spaces = self.skip_spaces_from(end);
+            if after_spaces >= len || bytes[after_spaces] != b'\n' {
+                break;
             }
-            if after_spaces < len && bytes[after_spaces] == b'\n' {
-                end = after_spaces + 1;
-                breaks += 1;
-            } else {
+            end = after_spaces + 1;
+            breaks += 1;
+            if (breaks as usize).is_multiple_of(BYTES_PER_DEADLINE_CHECK) && self.must_stop() {
                 break;
             }
         }
@@ -513,14 +533,8 @@ impl<'a> Tokenizer<'a, '_> {
     }
 
     #[inline(always)]
-    fn percent_comment(&self, out: &mut Vec<Tok>, pos: usize) -> usize {
-        let bytes = self.bytes;
-        let len = bytes.len();
-        let start = pos;
-        let mut end = pos + 1;
-        while end < len && bytes[end] != b'\n' {
-            end += 1;
-        }
+    fn percent_comment(&mut self, out: &mut Vec<Tok>, start: usize) -> usize {
+        let end = self.run_end(start + 1, |bytes, at| bytes[at] != b'\n');
         out.push(Tok::from_raw(
             KindTag::Comment,
             0,
@@ -557,12 +571,12 @@ impl<'a> Tokenizer<'a, '_> {
 
     /// Continues scanning a `Kind::Letters` run that contains non-ASCII chars.
     fn letters_unicode(&mut self, mut end: usize) {
-        for ch in self.input.at(end..).chars() {
-            if ch.is_alphanumeric() {
-                end += ch.len_utf8();
-            } else {
+        let input = self.input;
+        for (read, ch) in (1..).zip(input.at(end..).chars()) {
+            if !ch.is_alphanumeric() || read % BYTES_PER_DEADLINE_CHECK == 0 && self.must_stop() {
                 break;
             }
+            end += ch.len_utf8();
         }
         self.take_to(Kind::Letters, end);
     }
@@ -572,7 +586,10 @@ impl<'a> Tokenizer<'a, '_> {
         let len = bytes.len();
         let start = self.pos;
         let mut end = start + 1;
-        while end < len {
+        for read in 1usize.. {
+            if end >= len || read.is_multiple_of(BYTES_PER_DEADLINE_CHECK) && self.must_stop() {
+                break;
+            }
             let b = bytes[end];
             if b.is_ascii_alphabetic()
                 || (self.at_letter && b == b'@')
@@ -650,7 +667,7 @@ impl<'a> Tokenizer<'a, '_> {
         }
     }
 
-    pub(super) fn skip_spaces_and_single_newline_from(&self, mut pos: usize) -> usize {
+    pub(super) fn skip_spaces_and_single_newline_from(&mut self, mut pos: usize) -> usize {
         pos = self.skip_spaces_from(pos);
         if self.bytes.get(pos) == Some(&b'\n') {
             let after_nl = self.skip_spaces_from(pos + 1);

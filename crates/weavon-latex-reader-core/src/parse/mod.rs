@@ -58,6 +58,8 @@ pub const ROUNDS_PER_TOKEN: usize = 64;
 /// Base step budget.
 pub const BASE_ROUNDS: usize = 100_000;
 pub const DEADLINE_ROUNDS: usize = 256;
+/// The steps of a loop without rounds between two checks of the deadline.
+pub const DEADLINE_STEPS: usize = 4096;
 /// Budget per input token for the lookaheads that expand macros to find the end
 /// of math.
 pub const SPECULATIVE_ROUNDS_PER_TOKEN: usize = 16;
@@ -595,6 +597,9 @@ pub struct Parser<'a, 'c> {
     pub bumps: usize,
     pub unread: usize,
     pub rounds: usize,
+    /// True after a check found a cancel or the deadline. The next
+    /// [`Parser::round`] stops the parser.
+    pub late: std::cell::Cell<bool>,
     /// The work of the lookaheads that expand macros to find the end of math.
     pub speculative_rounds: usize,
     pub input_tokens: usize,
@@ -749,6 +754,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             bumps: 0,
             unread: 0,
             rounds: 0,
+            late: std::cell::Cell::new(false),
             speculative_rounds: 0,
             source_name: Text::default(),
             copies: 0,

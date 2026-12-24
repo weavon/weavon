@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use super::*;
 use weavon_core::shared::{IntoText, text_from};
 
@@ -28,6 +30,10 @@ pub(super) fn is_plain_other_payload(
     true
 }
 
+/// The limit in tokens of one fast scan of a text or a group, so that the
+/// parser can check the deadline after the scan.
+pub(super) const MAX_SCAN: usize = 1024;
+
 #[inline]
 pub(super) fn coalesce_plain_text(
     tokens: &[Tok],
@@ -37,7 +43,8 @@ pub(super) fn coalesce_plain_text(
     is_quote: bool,
     code_text: bool,
 ) -> (usize, usize) {
-    while let Some(&next) = tokens.get(pos) {
+    let window = tokens.at(..tokens.len().min(pos + MAX_SCAN));
+    while let Some(&next) = window.get(pos) {
         if !next.span.is_source() || next.span.byte_start() != end_byte {
             break;
         }
@@ -181,7 +188,13 @@ fn scan_plain_group_inlines(
         return Some((start_pos + 1, words * 2 - 2, Inlines(vec)));
     }
     let mut inner = Inlines(Vec::with_capacity(4));
-    let (pos, extra_bumps) = scan_plain_inlines(tokens, input, start_pos, code_text, &mut inner);
+    let (pos, extra_bumps) = scan_plain_inlines(
+        tokens,
+        input,
+        start_pos..tokens.len(),
+        code_text,
+        &mut inner,
+    );
     tokens
         .get(pos)
         .is_some_and(|tok| tok.tag() == KindTag::Close && tok.span.len() == 1)
@@ -195,24 +208,43 @@ pub fn plain_cell_inlines(
     tokens: &[Tok],
     input: &str,
     code_text: bool,
+    context: &Context,
     out: &mut Inlines,
-) -> Option<usize> {
-    let (end, extra_bumps) = scan_plain_inlines(tokens, input, 0, code_text, out);
-    (end == tokens.len()).then_some(end + extra_bumps)
+) -> R<Option<usize>> {
+    let mut pos = 0;
+    let mut bumps = tokens.len();
+    loop {
+        let end = tokens.len().min(pos + MAX_SCAN);
+        let (scanned, extra_bumps) = scan_plain_inlines(tokens, input, pos..end, code_text, out);
+        bumps += extra_bumps;
+        pos = scanned;
+        if pos < end {
+            return Ok(None);
+        }
+        if pos == tokens.len() {
+            return Ok(Some(bumps));
+        }
+        if context.check_deadline().is_err() {
+            return Err(Stop::Late);
+        }
+    }
 }
 
-#[inline]
+/// Returns the place where the scan ends and the number of `bump` steps above
+/// one for each token. The last text can end up to [`MAX_SCAN`] tokens after
+/// `range`.
 fn scan_plain_inlines(
     tokens: &[Tok],
     input: &str,
-    start_pos: usize,
+    range: Range<usize>,
     code_text: bool,
     inner: &mut Inlines,
 ) -> (usize, usize) {
-    let mut pos = start_pos;
+    let mut pos = range.start;
     let mut extra_bumps = 0usize;
-    let mut last_inline = LastInline::Empty;
-    while let Some(&tok) = tokens.get(pos) {
+    let mut last_inline = LastInline::of(inner);
+    let window = tokens.at(..range.end);
+    while let Some(&tok) = window.get(pos) {
         match tok.tag() {
             KindTag::Space => {
                 pos += 1;
@@ -271,37 +303,17 @@ fn scan_plain_inlines(
                 }
                 pos += 1;
             }
-            KindTag::Letters if tok.span.is_source() => {
-                let start_byte = tok.span.byte_start();
-                let (next_pos, end_byte) = coalesce_plain_text(
-                    tokens,
-                    pos + 1,
-                    start_byte + tok.span.len(),
-                    NO_DELIMITER,
-                    false,
-                    code_text,
-                );
-                pos = next_pos;
-                let slice = input.at(start_byte..end_byte);
-                if last_inline == LastInline::NonEmptyStr {
-                    if let Some(Inline::Str(last)) = inner.0.last_mut() {
-                        last.push_str(slice);
-                    }
-                } else {
-                    inner.0.push(Inline::Str(text_from(slice)));
-                    last_inline = LastInline::NonEmptyStr;
-                }
-            }
-            KindTag::Other
+            tag @ (KindTag::Letters | KindTag::Other)
                 if tok.span.is_source()
-                    && is_plain_other_payload(
-                        tok.raw_payload(),
-                        tokens,
-                        pos,
-                        NO_DELIMITER,
-                        false,
-                        code_text,
-                    ) =>
+                    && (tag == KindTag::Letters
+                        || is_plain_other_payload(
+                            tok.raw_payload(),
+                            tokens,
+                            pos,
+                            NO_DELIMITER,
+                            false,
+                            code_text,
+                        )) =>
             {
                 let start_byte = tok.span.byte_start();
                 let (next_pos, end_byte) = coalesce_plain_text(

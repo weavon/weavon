@@ -358,7 +358,6 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
-    /// Applies the changed words that the marks do not have yet.
     #[inline]
     pub fn read_changed_words(&self) {
         if let Some(marks) = self.conditionals.get()
@@ -507,6 +506,9 @@ impl<'a, 'c> Parser<'a, 'c> {
         let wanted = if place > inputs { first_input } else { place };
         while input.len() <= wanted {
             let at = input.len();
+            if self.must_stop_at(at) {
+                return Closes::default();
+            }
             self.scanned.set(self.scanned.get() + 1);
             let index = inputs - at;
             let mut next = None;
@@ -515,7 +517,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 && self.conditional_word(tok).is_some()
                 && self.skips.jumps.get(index).is_none()
             {
-                // The evaluation can change the table.
+                // The evaluation can borrow this table.
                 drop(input);
                 next = (self.cold.after_conditional_word)(self, index);
                 input = table.input.borrow_mut();

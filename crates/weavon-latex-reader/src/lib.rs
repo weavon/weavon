@@ -59,6 +59,9 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
     let spans = parser.spans.take();
     let meta = std::mem::take(&mut parser.meta);
     drop(parser);
+    // A loop can stop at the deadline after the last round. The blocks then
+    // have no meaning.
+    context.check_deadline()?;
     context.store_spans(spans, &blocks);
     Ok(Pandoc { meta, blocks })
 }
@@ -108,6 +111,9 @@ fn report_macro_limit(context: &mut Context) {
 }
 
 fn parse_error(stop: Stop, context: &Context) -> Error {
+    if let Err(late) = context.check_deadline() {
+        return late;
+    }
     match stop {
         Stop::NestedDocument => Error::Parse(text_from("unexpected nested document")),
         Stop::TableLimit => Error::Parse(text_from("the table has too many cells")),
@@ -116,7 +122,7 @@ fn parse_error(stop: Stop, context: &Context) -> Error {
         Stop::Loop(name) => Error::MacroLoop(name),
         Stop::Unexpected(message) => Error::Parse(message),
         Stop::Stuck(message) => Error::ShouldNeverHappen(message),
-        Stop::Late => context.check_deadline().err().unwrap_or(Error::Timeout),
+        Stop::Late => Error::Timeout,
     }
 }
 

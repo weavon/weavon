@@ -268,6 +268,9 @@ impl<'a, 'c> Parser<'a, 'c> {
                 _ => {}
             }
             out.push(tok);
+            if self.must_stop_at(out.len()) {
+                break;
+            }
         }
         (out, false)
     }
@@ -282,6 +285,9 @@ impl<'a, 'c> Parser<'a, 'c> {
                 Kind::Close if nesting == 0 => return true,
                 Kind::Close => nesting -= 1,
                 _ => {}
+            }
+            if self.must_stop_at(self.bumps) {
+                break;
             }
         }
         false

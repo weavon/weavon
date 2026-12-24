@@ -104,17 +104,15 @@ impl<'a> Tokenizer<'a, '_> {
         let delim_len = delimiter.len_utf8();
         let body_start = delim_pos + delim_len;
         if body_start >= self.line_end {
-            let mut line_end = body_start;
-            while line_end < bytes.len() && bytes[line_end] != b'\n' {
-                line_end += 1;
+            let line_end = self.run_end(body_start, |bytes, at| bytes[at] != b'\n');
+            if self.error.is_some() {
+                return;
             }
             self.line_end = line_end;
             self.line_last.clear();
             let chars = self.input.at(body_start..line_end).char_indices();
-            for (read, (offset, ch)) in chars.enumerate() {
-                if read % BYTES_PER_DEADLINE_CHECK == 0 && self.context.check_deadline().is_err() {
-                    self.error = Some(Stop::Late);
-                    self.pos = bytes.len();
+            for (read, (offset, ch)) in (1..).zip(chars) {
+                if read % BYTES_PER_DEADLINE_CHECK == 0 && self.must_stop() {
                     return;
                 }
                 self.line_last.insert(ch, body_start + offset);
@@ -129,12 +127,13 @@ impl<'a> Tokenizer<'a, '_> {
             return;
         }
         let mut close_pos = None;
-        for (offset, ch) in self.input.at(body_start..).char_indices() {
+        let chars = self.input.at(body_start..).char_indices();
+        for (read, (offset, ch)) in (1..).zip(chars) {
             if ch == delimiter {
                 close_pos = Some(body_start + offset);
                 break;
             }
-            if ch == '\n' {
+            if ch == '\n' || read % BYTES_PER_DEADLINE_CHECK == 0 && self.must_stop() {
                 break;
             }
         }
@@ -296,10 +295,7 @@ impl<'a> Tokenizer<'a, '_> {
     pub(super) fn verbatim_argument(&mut self) {
         let bytes = self.bytes;
         let star = usize::from(bytes.get(self.pos) == Some(&b'*'));
-        let mut space_end = self.pos + star;
-        while bytes.get(space_end) == Some(&b' ') {
-            space_end += 1;
-        }
+        let space_end = self.run_end(self.pos + star, |bytes, at| bytes[at] == b' ');
         let spaces = space_end - (self.pos + star);
         let open_pos = space_end;
         let Some((body_start, body_end)) = self.group_bounds(open_pos) else {
@@ -376,9 +372,28 @@ impl<'a> Tokenizer<'a, '_> {
         self.take_to(Kind::Letters, name_end);
         self.push_ascii(Kind::Close, 1);
         let end_marker = format!("\\end{{{name}}}");
-        let rest = self.input.at(self.pos..);
-        let body_len = rest.find(&end_marker).unwrap_or(rest.len());
-        let body_end = self.pos + body_len;
+        let mut body_end = self.pos;
+        loop {
+            // The marker can cross the end of a window.
+            let next = self.ceil_char_boundary(body_end + BYTES_PER_DEADLINE_CHECK);
+            let window = body_end..self.ceil_char_boundary(next + end_marker.len());
+            if let Some(found) = self.input.at(window).find(&end_marker) {
+                body_end += found;
+                break;
+            }
+            body_end = next;
+            if next == bytes.len() || self.must_stop() {
+                break;
+            }
+        }
         self.take_to(Kind::Verbatim, body_end);
+    }
+
+    fn ceil_char_boundary(&self, pos: usize) -> usize {
+        let mut end = pos.min(self.bytes.len());
+        while !self.input.is_char_boundary(end) {
+            end += 1;
+        }
+        end
     }
 }

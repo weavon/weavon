@@ -40,6 +40,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             if let Some(tok) = self.bump() {
                 body.push(tok);
             }
+            if self.must_stop_at(body.len()) {
+                break;
+            }
         }
         (body, None)
     }

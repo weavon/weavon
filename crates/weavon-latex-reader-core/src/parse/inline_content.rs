@@ -10,7 +10,7 @@ mod words;
 
 pub use fast_list::RawEnd;
 use fast_run::{FastRun, LastInline};
-use plain_scan::{coalesce_plain_text, is_plain_other_payload, try_fast_inline_cmd};
+use plain_scan::{MAX_SCAN, coalesce_plain_text, is_plain_other_payload, try_fast_inline_cmd};
 pub use plain_scan::{plain_cell_inlines, push_extracting_spaces_from};
 pub use symbols::letter_symbol;
 pub use words::{URL_ESCAPES, unescape};

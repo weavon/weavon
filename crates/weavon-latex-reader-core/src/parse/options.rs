@@ -66,7 +66,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     fn bracket_tokens_in(&mut self, conditionals: Conditionals) -> R<Option<Vec<Tok>>> {
-        let Some(option) = self.open_option(conditionals) else {
+        let Some(option) = self.open_option(conditionals)? else {
             return Ok(None);
         };
         let mut tokens = Vec::new();
@@ -76,7 +76,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     pub fn take_option(&mut self, keep: &mut dyn FnMut(Tok)) -> R<bool> {
-        let Some(option) = self.open_option(Conditionals::Evaluated) else {
+        let Some(option) = self.open_option(Conditionals::Evaluated)? else {
             return Ok(false);
         };
         keep(option.open);
@@ -95,7 +95,17 @@ impl<'a, 'c> Parser<'a, 'c> {
         Some(self.option_end_ahead(gap).is_some())
     }
 
-    fn open_option(&mut self, conditionals: Conditionals) -> Option<OpenOption> {
+    /// A caller can loop until no option with an end follows, so a search that
+    /// the deadline stops must be an error.
+    fn open_option(&mut self, conditionals: Conditionals) -> R<Option<OpenOption>> {
+        let option = self.find_option(conditionals);
+        if self.late.get() {
+            return Err(Stop::Late);
+        }
+        Ok(option)
+    }
+
+    fn find_option(&mut self, conditionals: Conditionals) -> Option<OpenOption> {
         let (gap, _) = self.bracket_gap()?;
         let tokens = self.ahead_from(gap + 1);
         let end = self.option_end_in(&tokens, conditionals)?;
@@ -247,7 +257,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// expanded. The option is not a group, so a definition in it stays
     /// after it.
     pub fn bracket_inlines(&mut self) -> R<Option<Vec<Inline>>> {
-        let Some(option) = self.open_option(Conditionals::Evaluated) else {
+        let Some(option) = self.open_option(Conditionals::Evaluated)? else {
             return Ok(None);
         };
         let tokens = self.unrecorded(|parser| -> R<_> {
@@ -268,7 +278,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// as Pandoc reads the short title of a caption and the unit option of
     /// `\SI`.
     pub fn inlines_until_bracket(&mut self, trim: bool) -> R<Option<Vec<Inline>>> {
-        if self.open_option(Conditionals::Evaluated).is_none() {
+        if self.open_option(Conditionals::Evaluated)?.is_none() {
             return Ok(None);
         }
         let inlines = self.nested(|parser| parser.inlines(Until::Delimiter(']')))?;
@@ -407,7 +417,7 @@ impl<'p, 'a, 'c> ChosenTokens<'p, 'a, 'c> {
     }
 
     fn read(&mut self) -> Option<&'p Tok> {
-        if self.read == self.count {
+        if self.read == self.count || self.parser.must_stop_at(self.read) {
             return None;
         }
         self.read += 1;

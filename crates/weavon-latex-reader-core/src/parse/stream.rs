@@ -78,6 +78,9 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.line_offsets.get_or_init(|| {
             std::iter::once(0)
                 .chain(self.input.match_indices('\n').map(|(index, _)| index + 1))
+                .enumerate()
+                .take_while(|&(line, _)| !self.must_stop_at(line))
+                .map(|(_, offset)| offset)
                 .collect()
         })
     }
@@ -346,10 +349,25 @@ impl<'a, 'c> Parser<'a, 'c> {
         if self.rounds > budget {
             return Err(self.stuck("used its step budget"));
         }
-        if self.rounds % DEADLINE_ROUNDS == 1 && self.context.check_deadline().is_err() {
+        if self.late.get() || self.rounds % DEADLINE_ROUNDS == 1 && self.is_late() {
             return Err(Stop::Late);
         }
         Ok(())
+    }
+
+    /// `step` must increase by one in each pass of the loop, or the check can be
+    /// missed. After a stop, the result of the loop has no meaning, and the next
+    /// [`Parser::round`] stops the parser.
+    #[inline]
+    pub fn must_stop_at(&self, step: usize) -> bool {
+        step % DEADLINE_STEPS == DEADLINE_STEPS - 1 && self.is_late()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn is_late(&self) -> bool {
+        self.late.set(self.context.check_deadline().is_err());
+        self.late.get()
     }
 
     /// Runs `count` rounds of one loop that consumes nothing.
@@ -606,21 +624,18 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// end is one column of its own line, so a token that ends with a line
     /// end ends on that line.
     pub fn position_after(&self, tok: &Tok) -> SourcePos {
-        let SourcePos {
-            source,
-            mut line,
-            mut column,
-        } = self.tok_source_pos(tok);
-        let mut chars = self.tok_text(tok).chars().peekable();
-        while let Some(ch) = chars.next() {
-            if ch == '\n' && chars.peek().is_some() {
-                line = line.saturating_add(1);
-                column = 1;
-            } else {
-                column = column.saturating_add(1);
-            }
+        let mut pos = self.tok_source_pos(tok);
+        let text = self.tok_text(tok);
+        let lines = text.strip_suffix('\n').unwrap_or(text);
+        let mut last_line = text;
+        if let Some(last) = lines.rfind('\n') {
+            let ends = lines.bytes().filter(|&byte| byte == b'\n').count();
+            pos.line = pos.line.saturating_add(ends as u32);
+            pos.column = 1;
+            last_line = text.at(last + 1..);
         }
-        SourcePos::new(source, line, column)
+        pos.column = pos.column.saturating_add(last_line.chars().count() as u32);
+        pos
     }
 }
 

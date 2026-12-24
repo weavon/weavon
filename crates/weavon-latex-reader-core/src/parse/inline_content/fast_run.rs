@@ -182,7 +182,7 @@ impl FastRun<'_> {
                     .is_some_and(|t| t.tag() == KindTag::Open && t.span.len() == 1)
                 && let Some((next_pos, added_bumps, new_last)) = try_fast_inline_cmd(
                     w,
-                    tokens,
+                    tokens.at(..tokens.len().min(pos + MAX_SCAN)),
                     self.input,
                     pos + 2,
                     self.code_text,
@@ -251,7 +251,8 @@ impl FastRun<'_> {
                 scan += 1;
                 let mut nesting = 0usize;
                 let mut closed = false;
-                while let Some(&inner) = tokens.get(scan) {
+                let window = tokens.at(..tokens.len().min(scan + MAX_SCAN));
+                while let Some(&inner) = window.get(scan) {
                     scan += 1;
                     match inner.literal_tag() {
                         KindTag::Open => nesting += 1,
