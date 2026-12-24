@@ -2,9 +2,11 @@ use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use mlua::{Function, Lua, LuaString, MultiValue, Table, Value};
+use mlua::{Function, Lua, LuaString, Table, Value};
 
+use crate::bridge::native_function;
 use crate::peek::LuaText;
+use crate::push;
 
 /// What a code loader does with a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,24 +86,30 @@ struct Standard {
 impl Standard {
     fn read(lua: &Lua) -> mlua::Result<Standard> {
         let globals = lua.globals();
-        let package: Table = globals.get("package")?;
-        let searchers: Table = package.get("searchers")?;
+        let package = push::get_table(&globals, "package")?;
+        let searchers = push::get_table(&package, "searchers")?;
+        let searcher = |index: i64| push::get_value_key(&searchers, Value::Integer(index));
+        let c_searcher = |index| match searcher(index)? {
+            Value::Nil => Ok(None),
+            value => push::expect_function(value).map(Some),
+        };
         Ok(Standard {
-            load: globals.get("load")?,
-            loadfile: globals.get("loadfile")?,
-            loadlib: package.get("loadlib")?,
-            searchpath: package.get("searchpath")?,
-            lua_searcher: searchers.get(2)?,
-            c_searchers: [searchers.get(3)?, searchers.get(4)?],
+            load: push::get_function(&globals, "load")?,
+            loadfile: push::get_function(&globals, "loadfile")?,
+            loadlib: push::get_function(&package, "loadlib")?,
+            searchpath: push::get_function(&package, "searchpath")?,
+            lua_searcher: push::expect_function(searcher(2)?)?,
+            c_searchers: [c_searcher(3)?, c_searcher(4)?],
             package,
         })
     }
 
-    fn search(&self, name: &str, field: &str) -> mlua::Result<Option<LuaString>> {
-        let Value::String(template) = self.package.get::<Value>(field)? else {
+    fn search(&self, lua: &Lua, name: &str, field: &str) -> mlua::Result<Option<LuaString>> {
+        let Value::String(template) = push::get_value(&self.package, field)? else {
             return Ok(None);
         };
-        match self.searchpath.call::<Value>((name, template))? {
+        let name = push::text(lua, name)?;
+        match push::call(&self.searchpath, vec![name, Value::String(template)])? {
             Value::String(path) => Ok(Some(path)),
             _ => Ok(None),
         }
@@ -141,73 +149,72 @@ fn module_error(name: &LuaString, path: &LuaString, message: &str) -> String {
     )
 }
 
-fn passed(mut values: MultiValue) -> MultiValue {
-    values.push_front(Value::Boolean(true));
-    values
+fn call(function: &Function, arguments: Vec<Value>) -> mlua::Result<Vec<Value>> {
+    Ok(push::call_all(function, arguments)?.into_iter().collect())
 }
 
-fn failed(lua: &Lua, message: &str) -> mlua::Result<MultiValue> {
-    Ok(MultiValue::from_vec(vec![
-        Value::Boolean(false),
-        Value::String(lua.create_string(message)?),
-    ]))
+fn search_with(searcher: &Function, name: Value) -> mlua::Result<Vec<Value>> {
+    let mut results = call(searcher, vec![name])?;
+    results.insert(0, Value::Boolean(true));
+    Ok(results)
+}
+
+fn failed(lua: &Lua, message: &str) -> mlua::Result<Vec<Value>> {
+    Ok(vec![Value::Boolean(false), push::text(lua, message)?])
+}
+
+/// The arguments of `load` for the checked bytes of the file `path`.
+fn chunk_arguments(lua: &Lua, bytes: Vec<u8>, path: &LuaString) -> mlua::Result<Vec<Value>> {
+    let name = [b"@", &path.as_bytes()[..]].concat();
+    Ok(vec![
+        Value::String(lua.create_string(bytes)?),
+        Value::String(lua.create_string(name)?),
+    ])
 }
 
 pub(crate) fn install(lua: &Lua, guard: &LoaderGuard) -> mlua::Result<()> {
     let standard = Rc::new(Standard::read(lua)?);
 
     let (check, std) = (Arc::clone(&guard.check), Rc::clone(&standard));
-    let loadfile = lua.create_function(move |lua, args: MultiValue| {
-        let Some(name) = file_name(lua, args.front())? else {
-            return std.loadfile.call::<MultiValue>(args);
+    let loadfile = native_function(lua, move |lua, args| {
+        let Some(name) = file_name(lua, args.first())? else {
+            return call(&std.loadfile, args);
         };
         match decide(check.as_ref(), &name, LoadKind::Lua) {
-            LoadDecision::Outside => std.loadfile.call::<MultiValue>(args),
+            LoadDecision::Outside => call(&std.loadfile, args),
             LoadDecision::Load(bytes) => {
-                let mut call = vec![
-                    Value::String(lua.create_string(bytes)?),
-                    Value::String(lua.create_string([b"@", &name.as_bytes()[..]].concat())?),
-                    args.get(1).cloned().unwrap_or(Value::Nil),
-                ];
-                call.extend(args.into_iter().skip(2));
-                std.load.call::<MultiValue>(MultiValue::from_vec(call))
+                let mut load = chunk_arguments(lua, bytes, &name)?;
+                load.push(args.get(1).cloned().unwrap_or(Value::Nil));
+                load.extend(args.into_iter().skip(2));
+                call(&std.load, load)
             }
-            LoadDecision::Refuse(message) => Ok(MultiValue::from_vec(vec![
-                Value::Nil,
-                Value::String(lua.create_string(message)?),
-            ])),
+            LoadDecision::Refuse(message) => Ok(vec![Value::Nil, push::text(lua, &message)?]),
         }
     })?;
 
     let (check, std) = (Arc::clone(&guard.check), Rc::clone(&standard));
-    let searcher_lua = lua.create_function(move |lua, name: Value| {
-        let standard_search = || {
-            std.lua_searcher
-                .call::<MultiValue>(name.clone())
-                .map(passed)
-        };
+    let searcher_lua = native_function(lua, move |lua, args| {
+        let name = push::nth(&args, 0);
+        let standard_search = || search_with(&std.lua_searcher, name.clone());
         let Value::String(module) = &name else {
             return standard_search();
         };
-        let Some(path) = std.search(module.text().as_str(), "path")? else {
+        let Some(path) = std.search(lua, module.text().as_str(), "path")? else {
             return standard_search();
         };
         match decide(check.as_ref(), &path, LoadKind::Lua) {
             LoadDecision::Outside => standard_search(),
             LoadDecision::Load(bytes) => {
-                let chunk_name = [b"@", &path.as_bytes()[..]].concat();
-                let (chunk, message): (Value, Value) = std
-                    .load
-                    .call((lua.create_string(bytes)?, lua.create_string(chunk_name)?))?;
-                match chunk {
-                    Value::Function(chunk) => Ok(MultiValue::from_vec(vec![
+                let loaded = call(&std.load, chunk_arguments(lua, bytes, &path)?)?;
+                match push::nth(&loaded, 0) {
+                    Value::Function(chunk) => Ok(vec![
                         Value::Boolean(true),
                         Value::Function(chunk),
                         Value::String(path),
-                    ])),
+                    ]),
                     _ => {
                         let message = lua
-                            .coerce_string(message)?
+                            .coerce_string(push::nth(&loaded, 1))?
                             .map(|text| text.text().into_string())
                             .unwrap_or_default();
                         failed(lua, &module_error(module, &path, &message))
@@ -219,47 +226,49 @@ pub(crate) fn install(lua: &Lua, guard: &LoaderGuard) -> mlua::Result<()> {
     })?;
 
     let (check, std) = (Arc::clone(&guard.check), Rc::clone(&standard));
-    let searcher_c = lua.create_function(move |lua, (index, name): (usize, Value)| {
-        let Some(searcher) = index
-            .checked_sub(3)
-            .and_then(|slot| std.c_searchers.get(slot))
-            .and_then(Option::as_ref)
-        else {
+    let searcher_c = native_function(lua, move |lua, args| {
+        let (index, name) = (push::nth(&args, 0), push::nth(&args, 1));
+        let [third, fourth] = &std.c_searchers;
+        let is_fourth = index == Value::Integer(4);
+        let Some(searcher) = (if is_fourth { fourth } else { third }) else {
             return failed(lua, "no such searcher");
         };
         if let Value::String(module) = &name {
             let module_text = module.text();
-            let base = if index == 4 {
+            let base = if is_fourth {
                 module_text.split('.').next().unwrap_or_default()
             } else {
                 module_text.as_str()
             };
-            if let Some(path) = std.search(base, "cpath")?
+            if let Some(path) = std.search(lua, base, "cpath")?
                 && decide(check.as_ref(), &path, LoadKind::Native) != LoadDecision::Outside
             {
                 return failed(lua, &module_error(module, &path, NATIVE));
             }
         }
-        searcher.call::<MultiValue>(name).map(passed)
+        search_with(searcher, name)
     })?;
 
     let (check, std) = (Arc::clone(&guard.check), Rc::clone(&standard));
-    let loadlib = lua.create_function(move |lua, args: MultiValue| {
-        if let Some(path) = file_name(lua, args.front())?
+    let loadlib = native_function(lua, move |lua, args| {
+        if let Some(path) = file_name(lua, args.first())?
             && decide(check.as_ref(), &path, LoadKind::Native) != LoadDecision::Outside
         {
-            return Ok(MultiValue::from_vec(vec![
+            return Ok(vec![
                 Value::Nil,
-                Value::String(lua.create_string(NATIVE)?),
-                Value::String(lua.create_string("open")?),
-            ]));
+                push::text(lua, NATIVE)?,
+                push::text(lua, "open")?,
+            ]);
         }
-        std.loadlib.call::<MultiValue>(args)
+        call(&std.loadlib, args)
     })?;
 
-    lua.load(crate::chunks::guard_wrappers())
+    let wrap = lua
+        .load(crate::chunks::guard_wrappers())
         .set_name("=weavon-loader-guard")
-        .call::<()>((loadfile, searcher_lua, searcher_c, loadlib))
+        .into_function()?;
+    push::call(&wrap, vec![loadfile, searcher_lua, searcher_c, loadlib])?;
+    Ok(())
 }
 
 #[cfg(test)]

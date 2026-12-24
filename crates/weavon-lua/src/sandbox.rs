@@ -2,16 +2,21 @@
 
 use mlua::{Function, Lua, Table, Value};
 
+use crate::push;
+
 /// The registry key of the control table of the sandbox libraries.
 const CONTROL: &str = "weavon.sandbox";
 
 /// Gives the state of sandboxed mode its libraries `io`, `os` and
 /// `package`, and `require`, `loadfile` and `dofile`.
 pub(crate) fn install(lua: &Lua) -> mlua::Result<Table> {
-    let (control, file_metatable): (Table, Table) = lua
+    let chunk = lua
         .load(crate::chunks::sandbox())
         .set_name("=weavon sandbox")
-        .call(())?;
+        .into_function()?;
+    let mut results = push::call_all(&chunk, Vec::new())?.into_iter();
+    let mut next = || push::expect_table(results.next().unwrap_or(Value::Nil));
+    let (control, file_metatable) = (next()?, next()?);
     lua.set_named_registry_value(CONTROL, control)?;
     Ok(file_metatable)
 }
@@ -20,21 +25,25 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<Table> {
 pub(crate) fn activate(lua: &Lua, op: Option<Function>) -> mlua::Result<()> {
     let control: Table = lua.named_registry_value(CONTROL)?;
     let value = op.map_or(Value::Nil, Value::Function);
-    control.get::<Function>("install")?.call::<()>(value)
+    Ok(push::call_void(&control, "install", vec![value])?)
 }
 
 pub(crate) fn install_cputime(lua: &Lua) -> mlua::Result<()> {
     let Value::Table(control) = lua.named_registry_value(CONTROL)? else {
         return Ok(());
     };
-    let pandoc: Table = lua.globals().get("pandoc")?;
-    let system: Table = pandoc.get("system")?;
-    system.set("cputime", control.get::<Function>("cputime")?)
+    let pandoc = push::get_table(&lua.globals(), "pandoc")?;
+    let system = push::get_table(&pandoc, "system")?;
+    Ok(push::set_value(
+        &system,
+        "cputime",
+        push::get_value(&control, "cputime")?,
+    )?)
 }
 
 /// Flushes and closes each open file of the scripts, while the operation
 /// function of the conversion still works.
 pub(crate) fn close_all(lua: &Lua) -> mlua::Result<()> {
     let control: Table = lua.named_registry_value(CONTROL)?;
-    control.get::<Function>("close_all")?.call::<()>(())
+    Ok(push::call_void(&control, "close_all", Vec::new())?)
 }

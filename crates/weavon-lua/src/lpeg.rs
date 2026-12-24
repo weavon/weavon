@@ -11,6 +11,7 @@
 
 use mlua::{Function, Lua, Table, Value};
 
+use crate::push;
 use crate::runtime::Mode;
 
 #[allow(unsafe_code, reason = "declares `luaopen_lpeg` of the C library LPeg")]
@@ -57,31 +58,33 @@ fn lpeg_opener(lua: &Lua) -> mlua::Result<Function> {
 /// So restricted and sandboxed mode hide that metatable after `re` loads.
 pub(crate) fn install(lua: &Lua, mode: Mode) -> mlua::Result<()> {
     let open_lpeg = lpeg_opener(lua)?;
-    let lpeg: Table = open_lpeg.call("lpeg")?;
+    let lpeg = load_module(lua, &open_lpeg, "lpeg")?;
     let globals = lua.globals();
-    crate::push::set_value(&globals, "lpeg", Value::Table(lpeg.clone()))?;
+    push::set_value(&globals, "lpeg", Value::Table(lpeg.clone()))?;
     let re = match mode {
         Mode::Full => {
-            let package = crate::push::get_table(&globals, "package")?;
-            let loaded = crate::push::get_table(&package, "loaded")?;
-            crate::push::set_value(&loaded, "lpeg", Value::Table(lpeg.clone()))?;
-            let re: Table = re_loader(lua)?.call("re")?;
-            crate::push::set_value(&loaded, "re", Value::Table(re.clone()))?;
-            let searchers = crate::push::get_table(&package, "searchers")?;
-            let re_src = crate::push::text(lua, crate::chunks::re())?;
+            let package = push::get_table(&globals, "package")?;
+            let loaded = push::get_table(&package, "loaded")?;
+            push::set_value(&loaded, "lpeg", Value::Table(lpeg.clone()))?;
+            let re = load_module(lua, &re_loader(lua)?, "re")?;
+            push::set_value(&loaded, "re", Value::Table(re.clone()))?;
+            let searchers = push::get_table(&package, "searchers")?;
+            let re_src = push::text(lua, crate::chunks::re())?;
             let search = lua
                 .load("local l,s,ld=... return function(n) if n=='lpeg' then return l elseif n=='re' then return assert(ld(s,s)) end return nil end")
-                .call::<Function>((open_lpeg, re_src, crate::push::get_value(&globals, "load")?))?;
+                .into_function()?;
+            let load = push::get_value(&globals, "load")?;
+            let search = push::call(&search, vec![Value::Function(open_lpeg), re_src, load])?;
             searchers.push(search)?;
             re
         }
         Mode::Restricted => restricted_re(lua, lpeg)?,
         Mode::Sandboxed => {
             let re = restricted_re(lua, lpeg.clone())?;
-            let package = crate::push::get_table(&globals, "package")?;
-            let loaded = crate::push::get_table(&package, "loaded")?;
-            crate::push::set_value(&loaded, "lpeg", Value::Table(lpeg.clone()))?;
-            crate::push::set_value(&loaded, "re", Value::Table(re.clone()))?;
+            let package = push::get_table(&globals, "package")?;
+            let loaded = push::get_table(&package, "loaded")?;
+            push::set_value(&loaded, "lpeg", Value::Table(lpeg.clone()))?;
+            push::set_value(&loaded, "re", Value::Table(re.clone()))?;
             re
         }
     };
@@ -90,7 +93,13 @@ pub(crate) fn install(lua: &Lua, mode: Mode) -> mlua::Result<()> {
             .set_name("=weavon lpeg")
             .exec()?;
     }
-    Ok(crate::push::set_value(&globals, "re", Value::Table(re))?)
+    Ok(push::set_value(&globals, "re", Value::Table(re))?)
+}
+
+/// Calls the loader of a module with the name of the module, as `require` does.
+fn load_module(lua: &Lua, loader: &Function, name: &str) -> mlua::Result<Table> {
+    let name = push::text(lua, name)?;
+    Ok(push::expect_table(push::call(loader, vec![name])?)?)
 }
 
 /// Loads `re.lua` as a function that returns the module.
@@ -106,17 +115,19 @@ fn re_loader(lua: &Lua) -> mlua::Result<Function> {
 /// chunk sees the globals and a `require` that gives `lpeg`.
 fn restricted_re(lua: &Lua, lpeg: Table) -> mlua::Result<Table> {
     let environment = lua.create_table()?;
-    crate::push::set_value(
+    push::set_value(
         &environment,
         "require",
-        Value::Function(crate::push::const_fn(lua, Value::Table(lpeg))?),
+        Value::Function(push::const_fn(lua, Value::Table(lpeg))?),
     )?;
     let meta = lua.create_table()?;
-    crate::push::set_value(&meta, "__index", Value::Table(lua.globals()))?;
+    push::set_value(&meta, "__index", Value::Table(lua.globals()))?;
     environment.set_metatable(Some(meta))?;
     let source = crate::chunks::re();
-    lua.load(source)
+    let loader = lua
+        .load(source)
         .set_name(source)
         .set_environment(environment)
-        .call("re")
+        .into_function()?;
+    load_module(lua, &loader, "re")
 }

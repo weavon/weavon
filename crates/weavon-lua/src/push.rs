@@ -41,16 +41,6 @@ pub(crate) fn list_of(lua: &Lua, name: &str, items: Vec<Value>) -> Peek<Value> {
     Ok(Value::Table(table))
 }
 
-/// Makes a plain Lua sequence table from space-separated words.
-#[inline(never)]
-pub(crate) fn str_list_words(lua: &Lua, words: &str) -> Peek<Table> {
-    let mut values = Vec::new();
-    for word in words.split(' ').filter(|w| !w.is_empty()) {
-        values.push(text(lua, word)?);
-    }
-    seq(lua, values)
-}
-
 /// Sets a string key on `table` using a single `Table::set<&str, Value>` monomorphization.
 #[inline(never)]
 pub(crate) fn set_value(table: &Table, key: &str, value: Value) -> Peek<()> {
@@ -97,13 +87,26 @@ fn wrong_type(value: &Value, expected: &str) -> PeekError {
     .into()
 }
 
-/// Gets a string key from `table` as a `Table`, reusing `get_value`.
 #[inline(never)]
-pub(crate) fn get_table(table: &Table, key: &str) -> Peek<Table> {
-    match get_value(table, key)? {
+pub(crate) fn expect_table(value: Value) -> Peek<Table> {
+    match value {
         Value::Table(t) => Ok(t),
         other => Err(wrong_type(&other, "Table")),
     }
+}
+
+#[inline(never)]
+pub(crate) fn expect_function(value: Value) -> Peek<Function> {
+    match value {
+        Value::Function(f) => Ok(f),
+        other => Err(wrong_type(&other, "Function")),
+    }
+}
+
+/// Gets a string key from `table` as a `Table`, reusing `get_value`.
+#[inline(never)]
+pub(crate) fn get_table(table: &Table, key: &str) -> Peek<Table> {
+    expect_table(get_value(table, key)?)
 }
 
 /// Raw-gets a string key from `table` as a `Value` using one `Table::raw_get<&str, Value>` monomorphization.
@@ -115,10 +118,7 @@ pub(crate) fn raw_get_value(table: &Table, key: &str) -> Peek<Value> {
 /// Raw-gets a string key from `table` as a `Table`, reusing `raw_get_value`.
 #[inline(never)]
 pub(crate) fn raw_get_table(table: &Table, key: &str) -> Peek<Table> {
-    match raw_get_value(table, key)? {
-        Value::Table(t) => Ok(t),
-        other => Err(wrong_type(&other, "Table")),
-    }
+    expect_table(raw_get_value(table, key)?)
 }
 
 /// Raw-gets an integer index from `table` as a `Value` using one `Table::raw_get<usize, Value>` monomorphization.
@@ -148,24 +148,42 @@ pub(crate) fn raw_set_value_key(table: &Table, key: Value, value: Value) -> Peek
 /// Gets a string key from `table` as a `Function`, reusing `get_value`.
 #[inline(never)]
 pub(crate) fn get_function(table: &Table, key: &str) -> Peek<Function> {
-    match get_value(table, key)? {
-        Value::Function(f) => Ok(f),
-        other => Err(wrong_type(&other, "Function")),
-    }
+    expect_function(get_value(table, key)?)
 }
 
-/// Calls a void Lua function stored at `table[key]` with `args` using one `Function::call` monomorphization.
+/// Calls `function` using the single `Function::call` monomorphization of the crate.
+#[inline(never)]
+pub(crate) fn call_all(function: &Function, args: Vec<Value>) -> mlua::Result<MultiValue> {
+    function.call(MultiValue::from_vec(args))
+}
+
+/// Calls `function` and returns its first result, or `nil` when it has none.
+#[inline(never)]
+pub(crate) fn call(function: &Function, args: Vec<Value>) -> mlua::Result<Value> {
+    let mut results = call_all(function, args)?;
+    Ok(results.pop_front().unwrap_or(Value::Nil))
+}
+
+/// Returns the value at `index`, or `nil` when there is none.
+#[inline(never)]
+pub(crate) fn nth(values: &[Value], index: usize) -> Value {
+    values.get(index).cloned().unwrap_or(Value::Nil)
+}
+
+/// Calls the Lua function stored at `table[key]` and drops its results.
 #[inline(never)]
 pub(crate) fn call_void(table: &Table, key: &str, args: Vec<Value>) -> Peek<()> {
-    Ok(get_function(table, key)?.call::<()>(MultiValue::from_vec(args))?)
+    call(&get_function(table, key)?, args)?;
+    Ok(())
 }
 
 /// Returns a Lua closure `function() return value end` without a Rust `create_function` monomorphization.
 #[inline(never)]
 pub(crate) fn const_fn(lua: &Lua, value: Value) -> Peek<Function> {
-    Ok(lua
+    let make = lua
         .load("local v=... return function() return v end")
-        .call::<Function>(value)?)
+        .into_function()?;
+    expect_function(call(&make, vec![value])?)
 }
 
 /// Makes a `List` from the items of a slice.

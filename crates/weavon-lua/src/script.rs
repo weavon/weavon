@@ -328,8 +328,9 @@ impl CustomScript {
             let options = options::writer_object(cx, options, Some(extensions))?;
             let result = if classic {
                 let runner: Function = cx.lua.named_registry_value(WRITE_CLASSIC)?;
-                let (ok, value): (bool, Value) = runner.call((doc, options))?;
-                if !ok {
+                let results = push::call_all(&runner, vec![doc, options])?;
+                let value = results.get(1).cloned().unwrap_or(Value::Nil);
+                if results.front() != Some(&Value::Boolean(true)) {
                     let message = match &value {
                         Value::String(text) => text.text().into_string(),
                         other => cx.text(other).unwrap_or_default().into_string(),
@@ -384,7 +385,7 @@ impl CustomScript {
 
 /// Calls the global `name` with `arguments` and a traceback for an error.
 fn call(cx: &Cx, name: &str, arguments: MultiValue) -> Peek<Value> {
-    let function = crate::push::raw_get_value(&cx.lua.globals(), name)?;
+    let function = push::raw_get_value(&cx.lua.globals(), name)?;
     let results = traced_value(cx, function, arguments)?;
     Ok(results.into_iter().next().unwrap_or(Value::Nil))
 }

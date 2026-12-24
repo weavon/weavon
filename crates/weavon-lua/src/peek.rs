@@ -17,6 +17,7 @@ use mlua::{Lua, Table, Value};
 use weavon_ast::{Block, Inline, Text};
 
 use crate::object::Node;
+use crate::push;
 use crate::runtime;
 use crate::tree::{SBlock, SBlockKind, SInline, SInlineKind, blocks_to_ast, inlines_to_ast};
 
@@ -356,7 +357,7 @@ fn haskell_type_name(value: &Value) -> &'static str {
 /// string.
 pub(crate) fn metatable_name(table: &Table) -> Option<String> {
     let metatable = table.metatable()?;
-    match crate::push::raw_get_value(&metatable, "__name") {
+    match push::raw_get_value(&metatable, "__name") {
         Ok(Value::String(name)) => Some((name.text()).into_string()),
         _ => None,
     }
@@ -502,7 +503,7 @@ impl Cx<'_> {
             let length = table.raw_len();
             self.charge(length, 0)?;
             for index in 1..=length {
-                let element = crate::push::raw_get_index(table, index)?;
+                let element = push::raw_get_index(table, index)?;
                 visit(&element).map_err(|error| error.with_index(index))?;
             }
             Ok(())
@@ -539,8 +540,8 @@ impl Cx<'_> {
     fn raw_pair(&self, value: &Value) -> Peek<(Value, Value)> {
         let table = self.raw_table(value)?;
         Ok((
-            crate::push::raw_get_index(table, 1)?,
-            crate::push::raw_get_index(table, 2)?,
+            push::raw_get_index(table, 1)?,
+            push::raw_get_index(table, 2)?,
         ))
     }
 
@@ -557,7 +558,7 @@ impl Cx<'_> {
     #[inline(never)]
     fn raw_field(&self, value: &Value, name: &str) -> Peek<Value> {
         let table = self.raw_table(value)?;
-        crate::push::raw_get_value(table, name)
+        push::raw_get_value(table, name)
     }
 
     fn field<T>(&self, value: &Value, name: &str, read: impl Fn(&Value) -> Peek<T>) -> Peek<T> {
@@ -566,7 +567,7 @@ impl Cx<'_> {
     }
 
     fn index<T>(&self, table: &Table, index: usize, read: impl Fn(&Value) -> Peek<T>) -> Peek<T> {
-        let item = crate::push::raw_get_index(table, index)?;
+        let item = push::raw_get_index(table, index)?;
         read(&item).map_err(|error| error.with_raw_index(index))
     }
 
@@ -651,7 +652,7 @@ impl Cx<'_> {
     fn metamethod(&self, name: &str, value: &Value) -> Peek<Value> {
         let field = match value {
             Value::Table(table) => match table.metatable() {
-                Some(metatable) => crate::push::raw_get_value(&metatable, name)?,
+                Some(metatable) => push::raw_get_value(&metatable, name)?,
                 None => Value::Nil,
             },
             _ => Value::Nil,
@@ -663,7 +664,7 @@ impl Cx<'_> {
                 " metamethod"
             ))),
             Value::Function(function) => {
-                let result = function.call::<Value>(value.clone());
+                let result = push::call(&function, vec![value.clone()]);
                 crate::runtime::check_stopped(self.lua)?;
                 self.check_budget()?;
                 result.map_err(|error| {

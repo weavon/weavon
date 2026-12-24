@@ -309,7 +309,7 @@ fn custom_json(
     tracker: &mut EncodeTracker,
 ) -> Peek<Option<Json>> {
     let result = match tojson {
-        Value::Function(function) => function.call::<Value>(value),
+        Value::Function(function) => push::call(function, vec![value.clone()]),
         Value::Table(table) if has_call(table)? => table.call::<Value>(value),
         other => {
             return Err(PeekError::throw(weavon_ast::join_text!(

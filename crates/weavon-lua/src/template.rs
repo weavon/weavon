@@ -171,7 +171,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
             let render_inlines = call.argument(2);
             let table = context_table(cx.lua)?;
             for (key, value) in meta.0 {
-                crate::push::raw_set_value(
+                push::raw_set_value(
                     &table,
                     key.as_str(),
                     meta_value(cx, value, &render_blocks, &render_inlines)?,
@@ -399,7 +399,7 @@ fn template_value(cx: &Cx, value: &Value, level: usize, budget: &mut ContextBudg
             if length > 0 {
                 let mut items = Vec::with_capacity(length.min(budget.remaining_nodes()));
                 for index in 1..=length {
-                    let item = crate::push::raw_get_index(table, index)?;
+                    let item = push::raw_get_index(table, index)?;
                     items.push(template_value(cx, &item, level + 1, budget)?);
                 }
                 Val::List(items)
@@ -441,7 +441,7 @@ fn meta_value(cx: &Cx, value: MetaValue, blocks: &Value, inlines: &Value) -> Pee
                 " value"
             )));
         };
-        let rendered = callback.call::<Value>(value)?;
+        let rendered = push::call(callback, vec![value])?;
         doc_userdata(cx.lua, crate::layout::read(cx, &rendered)?)
     };
     match value {

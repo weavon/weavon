@@ -78,14 +78,49 @@ native.metatables.CommonStateInterface = { __name = 'CommonStateInterface' }
 --
 -- Objects
 --
-local TYPES = native.types
-for type_name, spec in pairs(TYPES) do
-  protected_names[type_name] = true
-  local methods = {}
-  for _, name in ipairs(spec.method_names) do
-    methods[name] = c_wrap(call, 'method', type_name, name)
+local function words(text, pattern)
+  local list = {}
+  for word in text:gmatch(pattern or '%S+') do list[#list + 1] = word end
+  return list
+end
+
+-- The name of each type, its properties, its read-only properties, its aliases
+-- and its methods.
+local TYPES = {}
+for _, line in ipairs(words([[
+Inline|attr caption citations content format mathtype quotetype src target title text|tag|t=tag c=content identifier=attr.identifier classes=attr.classes attributes=attr.attributes|clone walk
+Block|attr bodies caption colspecs content foot format head level listAttributes text|tag|t=tag c=content identifier=attr.identifier classes=attr.classes attributes=attr.attributes start=listAttributes.start style=listAttributes.style delimiter=listAttributes.delimiter|clone show walk
+Pandoc|blocks meta|||clone normalize walk
+Attr|identifier classes attributes|tag|t=tag|clone
+Citation|id mode prefix suffix note_num hash|||clone
+ListAttributes|start style delimiter|||clone
+Cell|attr alignment row_span col_span contents||content=contents identifier=attr.identifier classes=attr.classes attributes=attr.attributes|walk
+Row|attr cells||identifier=attr.identifier classes=attr.classes attributes=attr.attributes|clone walk
+TableHead|attr rows||identifier=attr.identifier classes=attr.classes attributes=attr.attributes|clone
+TableFoot|attr rows||identifier=attr.identifier classes=attr.classes attributes=attr.attributes|clone
+TableBody|attr row_head_columns head body||identifier=attr.identifier classes=attr.classes attributes=attr.attributes|clone
+Caption|short long|||clone
+]], '[^\n]+')) do
+  local type_name, properties, readonly, aliases, methods = table.unpack(words(line, '[^|]*'))
+  local spec = {
+    getters = {}, setters = {}, readonly = {}, aliases = {}, methods = {},
+    method_names = words(methods),
+  }
+  for _, name in ipairs(words(properties)) do
+    spec.getters[name], spec.setters[name] = true, true
   end
-  spec.methods = methods
+  for _, name in ipairs(words(readonly)) do
+    spec.getters[name], spec.readonly[name] = true, true
+  end
+  for _, alias in ipairs(words(aliases)) do
+    local path = words(alias, '[^.=]+')
+    spec.aliases[table.remove(path, 1)] = path
+  end
+  for _, name in ipairs(spec.method_names) do
+    spec.methods[name] = c_wrap(call, 'method', type_name, name)
+  end
+  protected_names[type_name] = true
+  TYPES[type_name] = spec
 end
 protected_names.AttributeList = true
 protected_names.Version = true
@@ -216,10 +251,20 @@ end)
 -- The module `pandoc`
 --
 local pandoc = {}
-for _, name in ipairs(native.constructors) do
+for _, name in ipairs(words [[
+Cite Code Emph Image LineBreak Link Math Note Quoted RawInline SmallCaps SoftBreak Space Span
+Str Strikeout Strong Subscript Superscript Underline Inlines BlockQuote BulletList CodeBlock
+DefinitionList Div Figure Header HorizontalRule LineBlock OrderedList Para Plain RawBlock Table
+Blocks Attr AttributeList Caption Cell Citation ListAttributes Meta MetaBlocks MetaBool
+MetaInlines MetaList MetaMap MetaString Pandoc Row TableBody TableFoot TableHead
+]]) do
   pandoc[name] = c_wrap(call, 'construct', name)
 end
-for _, name in ipairs(native.constants) do
+for _, name in ipairs(words [[
+AlignCenter AlignDefault AlignLeft AlignRight AuthorInText Decimal DefaultDelim DefaultStyle
+DisplayMath DoubleQuote Example InlineMath LowerAlpha LowerRoman NormalCitation OneParen Period
+SingleQuote SuppressAuthor TwoParens UpperAlpha UpperRoman
+]]) do
   pandoc[name] = name
 end
 pandoc.List = List

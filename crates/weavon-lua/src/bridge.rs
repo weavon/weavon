@@ -13,9 +13,11 @@ use std::rc::Rc;
 
 use mlua::{
     FromLuaMulti, Function, IntoLua, IntoLuaMulti, LightUserData, Lua, MultiValue, Table, Value,
+    Variadic,
 };
 
 use crate::peek::{Peek, PeekError};
+use crate::push;
 use crate::runtime::VmControl;
 
 #[allow(
@@ -228,18 +230,21 @@ pub(crate) fn refuse_finalizers(
     allowed: Option<Table>,
 ) -> mlua::Result<()> {
     let refuse = bridge_fn(lua, ffi::weavon_refuse_finalizers)?;
-    match allowed {
-        Some(metatable) => refuse.call((message, metatable)),
-        None => refuse.call(message),
-    }
+    let mut arguments = vec![push::text(lua, message)?];
+    arguments.extend(allowed.map(Value::Table));
+    push::call(&refuse, arguments)?;
+    Ok(())
 }
 
 pub(crate) fn seal_types(lua: &Lua, types: Table) -> mlua::Result<()> {
-    bridge_fn(lua, ffi::weavon_seal_types)?.call(types)
+    let seal = bridge_fn(lua, ffi::weavon_seal_types)?;
+    push::call(&seal, vec![Value::Table(types)])?;
+    Ok(())
 }
 
 pub(crate) fn track_files(lua: &Lua) -> mlua::Result<Table> {
-    bridge_fn(lua, ffi::weavon_track_files)?.call(())
+    let track = bridge_fn(lua, ffi::weavon_track_files)?;
+    Ok(push::expect_table(push::call(&track, Vec::new())?)?)
 }
 
 #[allow(
@@ -382,6 +387,25 @@ fn bridge_fn(lua: &Lua, func: mlua::ffi::lua_CFunction) -> mlua::Result<Function
     unsafe { lua.create_c_function(func) }
 }
 
+type NativeFunction = dyn Fn(&Lua, Vec<Value>) -> mlua::Result<Vec<Value>>;
+
+/// Makes a Lua function from `function` with the single `create_function`
+/// monomorphization of the cold functions.
+pub(crate) fn native_function(
+    lua: &Lua,
+    function: impl Fn(&Lua, Vec<Value>) -> mlua::Result<Vec<Value>> + 'static,
+) -> Peek<Value> {
+    boxed_function(lua, Box::new(function))
+}
+
+#[inline(never)]
+fn boxed_function(lua: &Lua, function: Box<NativeFunction>) -> Peek<Value> {
+    let function = lua.create_function(move |lua, arguments: Variadic<Value>| {
+        function(lua, arguments.into()).map(MultiValue::from_vec)
+    })?;
+    Ok(Value::Function(function))
+}
+
 /// Installs the C bridge helpers onto `native`.
 pub(crate) fn install(lua: &Lua, native: &Table) -> mlua::Result<()> {
     let functions: [(&str, mlua::ffi::lua_CFunction); 6] = [
@@ -393,25 +417,29 @@ pub(crate) fn install(lua: &Lua, native: &Table) -> mlua::Result<()> {
         ("make_getenv", ffi::weavon_make_getenv),
     ];
     for (name, function) in functions {
-        crate::push::set_value(native, name, Value::Function(bridge_fn(lua, function)?))?;
+        push::set_value(native, name, Value::Function(bridge_fn(lua, function)?))?;
     }
-    let unwrap_error = lua.create_function(|lua, value: Value| {
-        let text = match value {
-            Value::String(s) => return Ok(Value::String(s)),
+    let unwrap_error = native_function(lua, |lua, arguments| {
+        let text = match push::nth(&arguments, 0) {
+            Value::String(s) => return Ok(vec![Value::String(s)]),
             Value::Error(err) => crate::runtime::message(&err),
             other => match crate::typed::host::<crate::log::LuaError>(lua, &other) {
-                Some(err) => return Ok(Value::String(err.0.clone())),
+                Some(err) => return Ok(vec![Value::String(err.0.clone())]),
                 None => other.to_string()?,
             },
         };
-        Ok(crate::push::text(lua, &text)?)
+        Ok(vec![push::text(lua, &text)?])
     })?;
     let make_msgh = bridge_fn(lua, ffi::weavon_make_msgh)?;
-    let msgh: Function = make_msgh.call(unwrap_error)?;
+    let msgh = push::expect_function(push::call(&make_msgh, vec![unwrap_error])?)?;
     let make_changed_objects = bridge_fn(lua, ffi::weavon_make_changed_objects)?;
+    let converters = vec![
+        push::text(lua, "__toinline")?,
+        push::text(lua, "__toblock")?,
+    ];
     lua.set_app_data(Handles {
         msgh,
-        changed_objects: make_changed_objects.call(("__toinline", "__toblock"))?,
+        changed_objects: push::expect_function(push::call(&make_changed_objects, converters)?)?,
         metatables: Vec::new(),
     });
     Ok(())
@@ -459,7 +487,8 @@ pub(crate) fn changed_objects(lua: &Lua, cache: &Table, max_depth: usize) -> Pee
         .map(|handles| handles.changed_objects.clone())
         .ok_or_else(|| missing("handles"))?;
     let limit = i64::try_from(max_depth).unwrap_or(i64::MAX);
-    Ok(match function.call((cache, limit))? {
+    let arguments = vec![Value::Table(cache.clone()), Value::Integer(limit)];
+    Ok(match push::call(&function, arguments)? {
         Value::Table(objects) => ChangedObjects::InnermostFirst(objects),
         Value::Boolean(false) => ChangedObjects::UniqueAndShallow,
         Value::Boolean(true) => ChangedObjects::TooDeep,

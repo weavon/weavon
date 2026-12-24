@@ -2,10 +2,11 @@
 
 use std::cell::Cell;
 
-use mlua::{Lua, LuaString, MultiValue, Table, Value, Variadic};
+use mlua::{Lua, LuaString, Table, Value};
 use weavon_ast::{MetaValue, Pandoc, Row, Text};
 use weavon_core::shared::{stringify, stringify_blocks, stringify_meta};
 
+use crate::bridge::native_function;
 use crate::construct::{Call, construct, version};
 use crate::object::{Node, attribute_list_pairs};
 use crate::peek::{Cx, LuaText, Peek, PeekError, is_none_or_nil, mismatch, none, retrieving};
@@ -64,17 +65,6 @@ pub(crate) fn install(lua: &Lua, max_depth: usize) -> Peek<()> {
     let native = lua.create_table()?;
     push::set_value(&native, "metatables", Value::Table(lua.create_table()?))?;
     push::set_value(&native, "typed", Value::Table(lua.create_table()?))?;
-    push::set_value(
-        &native,
-        "constructors",
-        Value::Table(push::str_list_words(lua, crate::chunks::constructors())?),
-    )?;
-    push::set_value(
-        &native,
-        "constants",
-        Value::Table(push::str_list_words(lua, crate::chunks::constants())?),
-    )?;
-    push::set_value(&native, "types", Value::Table(type_tables(lua)?))?;
     push::set_value(&native, "json_null", json::null())?;
     push::set_value(&native, "os", push::text(lua, system_os())?)?;
     push::set_value(&native, "arch", push::text(lua, system_arch())?)?;
@@ -96,47 +86,37 @@ pub(crate) fn install(lua: &Lua, max_depth: usize) -> Peek<()> {
     push::set_value(
         &native,
         "docs",
-        Value::Table(
-            lua.load(crate::chunks::docs())
-                .set_name(weavon_ast::join_text!("=", PRELUDE_NAME))
-                .eval::<Table>()?,
-        ),
+        run_chunk(lua, crate::chunks::docs(), &native)?,
     )?;
     lua.set_named_registry_value(NATIVE, native.clone())?;
     crate::bridge::install(lua, &native)?;
-    push::set_value(
-        &native,
-        "pandoc_error",
-        Value::Function(lua.create_function(|lua, value: Value| {
-            if host::<crate::log::LuaError>(lua, &value).is_some() {
-                return Ok(value);
+    let pandoc_error = native_function(lua, |lua, arguments| {
+        let value = push::nth(&arguments, 0);
+        if host::<crate::log::LuaError>(lua, &value).is_some() {
+            return Ok(vec![value]);
+        }
+        let text = match value {
+            Value::String(s) => s,
+            other => lua.create_string(other.to_string()?)?,
+        };
+        Ok(vec![new_host(lua, crate::log::LuaError(text))?])
+    })?;
+    push::set_value(&native, "pandoc_error", pandoc_error)?;
+    let call = native_function(lua, |lua, arguments| {
+        let mut results = Vec::new();
+        match dispatch(&cx(lua), &arguments) {
+            Ok(values) => {
+                results.push(Value::Boolean(true));
+                results.extend(values);
             }
-            let text = match value {
-                Value::String(s) => s,
-                other => lua.create_string(other.to_string()?)?,
-            };
-            Ok(new_host(lua, crate::log::LuaError(text))?)
-        })?),
-    )?;
-    push::set_value(
-        &native,
-        "call",
-        Value::Function(lua.create_function(|lua, arguments: Variadic<Value>| {
-            let cx = cx(lua);
-            let mut results = Vec::new();
-            match dispatch(&cx, &arguments) {
-                Ok(values) => {
-                    results.push(Value::Boolean(true));
-                    results.extend(values);
-                }
-                Err(error) => {
-                    results.push(Value::Boolean(false));
-                    results.push(error.to_lua_value(lua)?);
-                }
+            Err(error) => {
+                results.push(Value::Boolean(false));
+                results.push(error.to_lua_value(lua)?);
             }
-            Ok(MultiValue::from_vec(results))
-        })?),
-    )?;
+        }
+        Ok(results)
+    })?;
+    push::set_value(&native, "call", call)?;
     push::set_value(
         &native,
         "get",
@@ -152,9 +132,7 @@ pub(crate) fn install(lua: &Lua, max_depth: usize) -> Peek<()> {
             },
         )?),
     )?;
-    lua.load(crate::chunks::prelude())
-        .set_name(weavon_ast::join_text!("=", PRELUDE_NAME))
-        .call::<()>(native.clone())?;
+    run_chunk(lua, crate::chunks::prelude(), &native)?;
     crate::sandbox::install_cputime(lua)?;
     let metatables = push::get_table(&native, "metatables")?;
     for pair in metatables.pairs::<Value, Value>() {
@@ -165,15 +143,12 @@ pub(crate) fn install(lua: &Lua, max_depth: usize) -> Peek<()> {
     crate::bridge::seal_types(lua, push::get_table(&native, "typed")?)?;
     let pandoc = push::raw_get_table(&lua.globals(), "pandoc")?;
     crate::layout::install_constants(lua, &push::raw_get_table(&pandoc, "layout")?)?;
-    let cli: Table = lua
-        .load(crate::chunks::cli())
-        .set_name(weavon_ast::join_text!("=", PRELUDE_NAME))
-        .call(native.clone())?;
-    push::raw_set_value(&pandoc, "cli", Value::Table(cli.clone()))?;
+    let cli = run_chunk(lua, crate::chunks::cli(), &native)?;
+    push::raw_set_value(&pandoc, "cli", cli.clone())?;
     if let Value::Table(package) = push::raw_get_value(&lua.globals(), "package")?
         && let Value::Table(loaded) = push::raw_get_value(&package, "loaded")?
     {
-        push::raw_set_value(&loaded, "pandoc.cli", Value::Table(cli))?;
+        push::raw_set_value(&loaded, "pandoc.cli", cli)?;
     }
     lua.set_named_registry_value(
         crate::script::WRITE_CLASSIC,
@@ -183,20 +158,27 @@ pub(crate) fn install(lua: &Lua, max_depth: usize) -> Peek<()> {
         crate::source::SOURCES_MT,
         push::get_table(&native, "sources_mt")?,
     )?;
-    let globals = lua.globals();
-    push::set_value(
-        &globals,
-        "PANDOC_VERSION",
-        new_object(lua, Node::Version(SVersion::new_lua(lua, vec![3, 14])?))?,
-    )?;
-    push::set_value(
-        &globals,
-        "PANDOC_API_VERSION",
-        new_object(
-            lua,
-            Node::Version(SVersion::new_lua(lua, weavon_ast::API_VERSION.to_vec())?),
-        )?,
-    )?;
+    set_version_globals(lua)
+}
+
+/// Runs a chunk of the prelude with `native` as its argument.
+fn run_chunk(lua: &Lua, source: &'static str, native: &Table) -> Peek<Value> {
+    let chunk = lua
+        .load(source)
+        .set_name(weavon_ast::join_text!("=", PRELUDE_NAME))
+        .into_function()?;
+    Ok(push::call(&chunk, vec![Value::Table(native.clone())])?)
+}
+
+#[inline(never)]
+fn set_version_globals(lua: &Lua) -> Peek<()> {
+    for (name, parts) in [
+        ("PANDOC_VERSION", vec![3, 14]),
+        ("PANDOC_API_VERSION", weavon_ast::API_VERSION.to_vec()),
+    ] {
+        let version = Node::Version(SVersion::new_lua(lua, parts)?);
+        push::set_value(&lua.globals(), name, new_object(lua, version)?)?;
+    }
     Ok(())
 }
 
@@ -209,77 +191,7 @@ pub(crate) fn reset_runtime_state(lua: &Lua) -> Peek<()> {
     if let Some(active) = lua.app_data_ref::<std::rc::Rc<crate::peek::ActiveObjects>>() {
         active.clear();
     }
-    let globals = lua.globals();
-    push::set_value(
-        &globals,
-        "PANDOC_VERSION",
-        new_object(lua, Node::Version(SVersion::new_lua(lua, vec![3, 14])?))?,
-    )?;
-    push::set_value(
-        &globals,
-        "PANDOC_API_VERSION",
-        new_object(
-            lua,
-            Node::Version(SVersion::new_lua(lua, weavon_ast::API_VERSION.to_vec())?),
-        )?,
-    )?;
-    Ok(())
-}
-
-/// Makes the table that tells the prelude the members of each object type.
-#[inline(never)]
-fn type_tables(lua: &Lua) -> Peek<Table> {
-    let types = lua.create_table()?;
-    for line in crate::chunks::type_specs().lines() {
-        let mut parts = line.split('|');
-        let name = parts.next().unwrap_or("");
-        let properties = parts.next().unwrap_or("");
-        let readonly_list = parts.next().unwrap_or("");
-        let alias_list = parts.next().unwrap_or("");
-        let methods = parts.next().unwrap_or("");
-
-        let table = lua.create_table()?;
-        let getters = lua.create_table()?;
-        let setters = lua.create_table()?;
-        let readonly = lua.create_table()?;
-        for prop in properties.split(' ').filter(|s| !s.is_empty()) {
-            push::set_value(&getters, prop, Value::Boolean(true))?;
-            push::set_value(&setters, prop, Value::Boolean(true))?;
-        }
-        for prop in readonly_list.split(' ').filter(|s| !s.is_empty()) {
-            push::set_value(&getters, prop, Value::Boolean(true))?;
-            push::set_value(&readonly, prop, Value::Boolean(true))?;
-        }
-        let aliases = lua.create_table()?;
-        for entry in alias_list.split(' ').filter(|s| !s.is_empty()) {
-            if entry == "@A" {
-                for (k, path) in [
-                    ("identifier", "attr identifier"),
-                    ("classes", "attr classes"),
-                    ("attributes", "attr attributes"),
-                ] {
-                    push::set_value(&aliases, k, Value::Table(push::str_list_words(lua, path)?))?;
-                }
-            } else if let Some((k, path)) = entry.split_once('=') {
-                let mut segs = Vec::new();
-                for seg in path.split('.') {
-                    segs.push(push::text(lua, seg)?);
-                }
-                push::set_value(&aliases, k, Value::Table(push::seq(lua, segs)?))?;
-            }
-        }
-        push::set_value(&table, "getters", Value::Table(getters))?;
-        push::set_value(&table, "setters", Value::Table(setters))?;
-        push::set_value(&table, "readonly", Value::Table(readonly))?;
-        push::set_value(&table, "aliases", Value::Table(aliases))?;
-        push::set_value(
-            &table,
-            "method_names",
-            Value::Table(push::str_list_words(lua, methods)?),
-        )?;
-        push::set_value(&types, name, Value::Table(table))?;
-    }
-    Ok(types)
+    set_version_globals(lua)
 }
 
 fn argument(arguments: &[Value], index: usize) -> Value {

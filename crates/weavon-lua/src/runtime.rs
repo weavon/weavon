@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::time::Instant;
 use weavon_ast::slicing::CellExt as _;
 
+use crate::push;
 use mlua::{HookTriggers, Lua, LuaOptions, StdLib, VmState};
 use weavon_core::{CancelToken, Error};
 
@@ -278,10 +279,7 @@ pub(crate) struct NoFinalizers;
 /// refuses `__gc` metamethods.
 pub(crate) fn check_finalizer(lua: &Lua, metatable: &mlua::Table) -> mlua::Result<()> {
     if lua.app_data_ref::<NoFinalizers>().is_some()
-        && !matches!(
-            crate::push::raw_get_value(metatable, "__gc")?,
-            mlua::Value::Nil
-        )
+        && !matches!(push::raw_get_value(metatable, "__gc")?, mlua::Value::Nil)
     {
         return Err(mlua::Error::runtime(FINALIZER_MESSAGE));
     }
@@ -356,10 +354,14 @@ impl LuaRuntime {
             }
         };
         if mode != Mode::Full {
-            let set_output: mlua::Function = lua
+            let set_output = lua
                 .load(crate::chunks::restrict())
                 .set_name("=weavon setup")
-                .call(PATTERN_LIMIT_MESSAGE)
+                .into_function()
+                .and_then(|setup| {
+                    let message = push::text(&lua, PATTERN_LIMIT_MESSAGE)?;
+                    push::call(&setup, vec![message])
+                })
                 .map_err(|e| to_error(&e))?;
             lua.set_named_registry_value(PRINT_OUTPUT, set_output)
                 .map_err(|e| to_error(&e))?;

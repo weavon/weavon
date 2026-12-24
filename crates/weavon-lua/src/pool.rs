@@ -14,6 +14,7 @@ use weavon_core::shared::sha256;
 use crate::filter::{self, FilterEnvironment, Globals, LuaFilter};
 use crate::module;
 use crate::peek::{Cx, Peek, PeekError};
+use crate::push;
 use crate::runtime::{LuaRuntime, Mode, RuntimeLimits};
 use crate::walk::{apply_fully, check_document};
 
@@ -258,11 +259,13 @@ fn create_pooled_state(
         filter::in_scope(&runtime, environment, context, |cx| {
             let native: Table = cx.lua.named_registry_value(module::NATIVE)?;
             let tracked_files = crate::bridge::track_files(cx.lua)?;
-            let reset_fn: Function = cx
+            let control = cx
                 .lua
                 .load(crate::chunks::pool_control())
                 .set_name("=[weavon pool]")
-                .call((native, tracked_files))?;
+                .into_function()?;
+            let arguments = vec![Value::Table(native), Value::Table(tracked_files)];
+            let reset_fn = push::call(&control, arguments)?;
             cx.lua.set_named_registry_value(POOL_RESET, reset_fn)?;
             Ok(())
         })
@@ -294,7 +297,10 @@ fn reset_pooled_state(state: &PooledState) -> bool {
         return false;
     }
     let healthy = match lua.named_registry_value::<Function>(POOL_RESET) {
-        Ok(reset_fn) => matches!(reset_fn.call::<Value>(tainted), Ok(Value::Boolean(true))),
+        Ok(reset_fn) => matches!(
+            push::call(&reset_fn, vec![Value::Boolean(tainted)]),
+            Ok(Value::Boolean(true))
+        ),
         Err(_) => false,
     };
     state.runtime.clear_taint();
