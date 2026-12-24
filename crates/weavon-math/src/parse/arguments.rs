@@ -22,7 +22,7 @@ pub(super) enum Gap {
 /// before an argument.
 pub(super) const SYMBOL_TOKENS: &str = "!'*+,-./:;<=>?@~";
 
-impl Parser {
+impl Parser<'_> {
     /// One argument of a command: a group, one digit, one character or one
     /// control sequence that takes no argument.
     pub(super) fn argument(&mut self) -> Parsed<Exp> {

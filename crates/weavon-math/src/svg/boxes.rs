@@ -5,6 +5,7 @@
 
 use super::metrics::MathFont;
 use crate::render::Unsupported;
+use weavon_ast::slicing::SliceExt as _;
 
 /// One drawing segment of a [`MathItem::Path`], in em units (Y grows downward).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -441,23 +442,26 @@ fn em_text(units: i64) -> String {
 /// character that XML 1.0 forbids becomes U+FFFD. In an attribute, white
 /// space other than the space is a reference, so it keeps its value.
 pub(super) fn escape(text: &str, attribute: bool, out: &mut String) {
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            '\t' | '\n' | '\r' if attribute => {
-                out.push_str("&#");
-                out.push_str(&u32::from(c).to_string());
-                out.push(';');
-            }
-            '\t' | '\n' | '\r' => out.push(c),
-            c if c < ' ' || c == '\u{fffe}' || c == '\u{ffff}' => out.push('\u{fffd}'),
-            c => out.push(c),
-        }
+    let mut start = 0;
+    for (end, c) in text.char_indices() {
+        let reference = match c {
+            '&' => "&amp;",
+            '<' => "&lt;",
+            '>' => "&gt;",
+            '"' => "&quot;",
+            '\'' => "&#39;",
+            '\t' if attribute => "&#9;",
+            '\n' if attribute => "&#10;",
+            '\r' if attribute => "&#13;",
+            '\t' | '\n' | '\r' => continue,
+            '\0'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => "\u{fffd}",
+            _ => continue,
+        };
+        out.push_str(text.at(start..end));
+        out.push_str(reference);
+        start = end + c.len_utf8();
     }
+    out.push_str(text.at(start..));
 }
 
 struct Writer {

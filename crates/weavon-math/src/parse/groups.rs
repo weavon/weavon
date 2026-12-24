@@ -1,7 +1,7 @@
 use weavon_ast::SortCold as _;
 use weavon_ast::Text;
 
-use super::commands::{delimiter_command, lookup_size, sym};
+use super::commands::{delimiter_command, sym};
 use super::failure::{Braces, Expect, Follow, Lead, Parsed, RowStart};
 use super::{Parser, Stop, char_text, is_tex_space, quoted, single};
 use crate::symbols::{is_delimiter, is_sized_delimiter};
@@ -126,15 +126,7 @@ pub(super) fn paired_bars(chars: &[char]) -> Vec<usize> {
     paired
 }
 
-impl Parser {
-    pub(super) fn size(&self, name: &str) -> Option<&'static str> {
-        let base = name
-            .strip_suffix(['l', 'r'])
-            .filter(|base| lookup_size(base).is_some())
-            .unwrap_or(name);
-        lookup_size(base)
-    }
-
+impl Parser<'_> {
     /// The delimiter after `\big` and the other size commands.
     pub(super) fn sized(&mut self, name: &str, percent: &'static str) -> Parsed<Exp> {
         self.skip_space()?;

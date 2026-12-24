@@ -49,7 +49,7 @@ struct Width {
     unit: &'static Unit,
 }
 
-impl Parser {
+impl Parser<'_> {
     /// `\hspace{WIDTH}`.
     pub(super) fn hspace_command(&mut self, _name: &str) -> Parsed<Option<Exp>> {
         self.skip_space()?;
