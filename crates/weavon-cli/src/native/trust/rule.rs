@@ -4,6 +4,7 @@
 //! an entry of its path. A program that a bare name finds on the `PATH` has
 //! no hash, and the rule does not apply to it.
 
+use crate::lists::CollectVec as _;
 use std::collections::VecDeque;
 use std::fmt;
 use std::io;
@@ -404,7 +405,7 @@ fn check_windows(
     let mut links = 0;
     'path: loop {
         let entries = windows_entries(&path);
-        let paths: Vec<&str> = entries.iter().map(String::as_str).collect();
+        let paths: Vec<&str> = entries.iter().map(String::as_str).collect_vec();
         let facts = host
             .entry_access(&paths)
             .map_err(|error| unknown(&path, &error))?;

@@ -2,6 +2,7 @@
 
 #[cfg(feature = "server")]
 use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::ast::slicing::SliceExt as _;
 
 /// The `--format` value of `preview` and `lsp`.
@@ -497,7 +498,7 @@ fn proxy_content(client: &mut std::net::TcpStream, req: &ParsedHead, state: &Pro
     let header_refs: Vec<(&str, &str)> = out_headers
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))
-        .collect();
+        .collect_vec();
     let _ = write_http_response(client, status_code, &header_refs, final_body.as_bytes());
 }
 

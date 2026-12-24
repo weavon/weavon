@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::time::{Duration, Instant};
 use weavon::shared::IntoText;
 
@@ -198,7 +199,7 @@ fn installed_ocr(json: bool) -> Result<Option<Vec<Text>>> {
             note(&weavon_data::concat2("Warning: ", &error.to_string()));
         }
     } else if command.is_none() && !refused.is_empty() {
-        let messages: Vec<String> = refused.iter().map(ToString::to_string).collect();
+        let messages: Vec<String> = refused.iter().map(ToString::to_string).collect_vec();
         return Err(Error::ocr_pack_refused(&messages.join("\n")).into());
     }
     Ok(command)

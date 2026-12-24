@@ -1,4 +1,5 @@
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZeroU32;
@@ -108,7 +109,7 @@ pub(super) fn parse(spec: &str, format: Format) -> Found<Vec<Op>> {
         .map_err(|error| say!("The SPEC is not valid JSON: {}"; error))?;
     let root = tape.root();
     let items: Vec<JsonValue<'_>> = match root.kind() {
-        JsonKind::Array => root.items().collect(),
+        JsonKind::Array => root.items().collect_vec(),
         _ => vec![root],
     };
     if items.is_empty() {
@@ -378,7 +379,7 @@ impl<'t> Fields<'t> {
         let mut texts = Vec::new();
         for (_, value) in self.0.entries().filter(|(name, _)| *name == key) {
             let items: Vec<JsonValue<'t>> = match value.kind() {
-                JsonKind::Array => value.items().collect(),
+                JsonKind::Array => value.items().collect_vec(),
                 _ => vec![value],
             };
             for item in items {

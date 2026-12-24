@@ -3,6 +3,7 @@
 //! format and its list number.
 
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::sync::Arc;
@@ -70,7 +71,7 @@ impl Side {
     }
 
     pub(super) fn change(&mut self, change: impl FnOnce(&mut Pandoc, &mut Comments)) {
-        let old_hashes: Vec<_> = self.doc.blocks.iter().map(hash_block).collect();
+        let old_hashes: Vec<_> = self.doc.blocks.iter().map(hash_block).collect_vec();
         change(&mut self.doc, &mut self.comments);
         let mut old_blocks = std::mem::take(&mut self.source.blocks);
         for (old, block) in old_hashes.iter().zip(&self.doc.blocks) {
@@ -264,7 +265,7 @@ pub(super) fn of_merge(
         .blocks
         .iter()
         .map(|block| (hash_without_start(block), None))
-        .collect();
+        .collect_vec();
     add_sources(&mut blocks, &our_blocks, |xml| Some(Arc::clone(xml)));
     if same_format(ours.package(), theirs.package()) {
         if let Some(their_blocks) = theirs.blocks() {
@@ -357,8 +358,8 @@ fn add_sources(
     side: &[SourceBlock<'_>],
     copy: impl Fn(&Arc<str>) -> Option<Arc<str>>,
 ) {
-    let old: Vec<_> = side.iter().map(|block| block.hash).collect();
-    let new: Vec<_> = blocks.iter().map(|(hash, _)| *hash).collect();
+    let old: Vec<_> = side.iter().map(|block| block.hash).collect_vec();
+    let new: Vec<_> = blocks.iter().map(|(hash, _)| *hash).collect_vec();
     let places = same_places(&old, &new);
     let used: HashSet<_> = places.iter().flatten().copied().collect();
     let mut moved = HashMap::<_, VecDeque<_>>::new();
@@ -521,7 +522,7 @@ fn put_texts(
     let places: Vec<_> = old
         .iter()
         .map(|paragraph| places.get_mut(paragraph.text.as_str())?.pop_front())
-        .collect();
+        .collect_vec();
     let mut package = EditedPackage {
         source: &side.bytes,
         edited: None,
@@ -634,7 +635,7 @@ fn new_comments(
         };
         Some(DocxComment::new(anchor, plain_text(&comment.text)?, by))
     });
-    comments.collect()
+    comments.collect_vec()
 }
 
 #[cold]
@@ -656,7 +657,7 @@ fn edits(
         xml.get(xml.find("rPr>")?..xml.rfind("rPr>")?)
     };
     let [old_words, new_words] =
-        [&place.text, &new.text].map(|text| text.split_inclusive(' ').collect::<Vec<_>>());
+        [&place.text, &new.text].map(|text| text.split_inclusive(' ').collect_vec());
     let target = EditTarget::Block(place.block_number);
     let mut edits = Vec::new();
     // The last edit comes first, so that the ranges before it stay correct.
@@ -672,7 +673,12 @@ fn edits(
         // The new text gets the format of the first run that it replaces.
         let touched =
             |piece: &&RunPiece| piece.text.start < change.end && change.start < piece.text.end;
-        let mut formats: Vec<_> = runs.pieces().iter().filter(touched).map(format).collect();
+        let mut formats: Vec<_> = runs
+            .pieces()
+            .iter()
+            .filter(touched)
+            .map(format)
+            .collect_vec();
         formats.dedup();
         if formats.len() > 1 && !added.is_empty() {
             return None;

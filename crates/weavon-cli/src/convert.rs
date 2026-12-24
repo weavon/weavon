@@ -3,6 +3,7 @@
 
 use crate::BoxError;
 use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 mod ast_cache;
@@ -138,7 +139,7 @@ fn remove_east_asian_line_breaks(doc: &mut Pandoc) {
                                 && wide(text(next).chars().next())
                         })
                 })
-                .collect();
+                .collect_vec();
             let mut index = 0;
             inlines.retain(|_| {
                 let keep = !remove.copy_at(index);
@@ -239,7 +240,7 @@ fn writer_options(settings: &Settings, extensions: weavon::Extensions) -> Writer
         .epub_fonts
         .iter()
         .map(|s| s.as_str().into_text())
-        .collect();
+        .collect_vec();
     options.epub_title_page = settings.epub_title_page;
     options.split_level = settings.split_level;
     options.chunk_template = settings.chunk_template.as_str().into_text();
@@ -271,7 +272,7 @@ pub fn log_text(messages: &[LogMessage]) -> String {
 /// Returns the folders of the image check of `--loss-report`: the resource
 /// path, then the folder of the first input file.
 fn media_dirs(settings: &Settings, inputs: &[String]) -> Vec<String> {
-    let mut dirs: Vec<String> = settings.resource_path.iter().cloned().collect();
+    let mut dirs: Vec<String> = settings.resource_path.iter().cloned().collect_vec();
     if let Some(input) = inputs
         .first()
         .filter(|input| *input != "-" && !is_http_url(input))
@@ -649,7 +650,10 @@ pub(crate) fn run_with(
 }
 
 fn texts(items: &[String]) -> Vec<weavon::Text> {
-    items.iter().map(|item| item.as_str().into_text()).collect()
+    items
+        .iter()
+        .map(|item| item.as_str().into_text())
+        .collect_vec()
 }
 
 fn new_context(
@@ -682,12 +686,12 @@ fn new_context(
         .resource_path
         .iter()
         .map(|s| s.as_str().into_text())
-        .collect();
+        .collect_vec();
     context.state.request_headers = settings
         .request_headers
         .iter()
         .map(|(k, v)| (k.as_str().into_text(), v.as_str().into_text()))
-        .collect();
+        .collect_vec();
     context.state.no_check_certificate = settings.no_check_certificate;
     context.set_compat_mode(settings.native.mode);
     // `--diagnostics=json` and `sarif` write each log message in the one

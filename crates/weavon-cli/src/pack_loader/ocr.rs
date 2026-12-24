@@ -1,3 +1,4 @@
+use crate::lists::CollectVec as _;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -38,7 +39,7 @@ fn target_of_this_computer() -> Option<String> {
 
 pub(crate) fn names_by_preference() -> Vec<String> {
     let specific = target_of_this_computer().map(|target| weavon_data::concat2("ocr-", &target));
-    specific.into_iter().chain(["ocr".to_owned()]).collect()
+    specific.into_iter().chain(["ocr".to_owned()]).collect_vec()
 }
 
 pub(crate) fn is_name_for_this_computer(name: &PackName) -> bool {
@@ -150,7 +151,7 @@ fn check_unpacked(folder: &Path, manifest: &PackManifest) -> Result<(), PackErro
         .files
         .iter()
         .map(|file| (file.path.as_str(), file.size, file.sha256))
-        .collect();
+        .collect_vec();
     expected.push((
         MANIFEST,
         json.len() as u64,

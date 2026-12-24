@@ -1,6 +1,7 @@
 //! Re-exports CLI cold static texts from `weavon_data::cold` and local BWT-packed
 //! CLI help/template/preview texts decoded lazily via `weavon::decompress_bwt`.
 
+use crate::lists::CollectVec as _;
 use std::sync::OnceLock;
 
 pub(crate) use weavon_data::cold::get;
@@ -148,8 +149,8 @@ pub(crate) fn filled_message(id: u16, values: &[&str]) -> String {
 #[cold]
 #[inline(never)]
 pub(crate) fn shown_message(id: u16, values: &[&dyn std::fmt::Display]) -> String {
-    let texts: Vec<_> = values.iter().map(ToString::to_string).collect();
-    let texts: Vec<_> = texts.iter().map(String::as_str).collect();
+    let texts: Vec<_> = values.iter().map(ToString::to_string).collect_vec();
+    let texts: Vec<_> = texts.iter().map(String::as_str).collect_vec();
     filled_message(id, &texts)
 }
 

@@ -2,6 +2,7 @@
 
 use crate::BoxError;
 use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::ast::json::JsonWriter;
 use weavon::ast::{Block, Pandoc};
 use weavon::shared::words_to_inlines;
@@ -64,7 +65,7 @@ pub(super) fn run(request: Request<'_>) -> Result<bool> {
             }),
         }
     }
-    let named: Vec<(&str, &Pandoc)> = request.inputs.iter().copied().zip(&documents).collect();
+    let named: Vec<(&str, &Pandoc)> = request.inputs.iter().copied().zip(&documents).collect_vec();
     let options = MatrixOptions {
         limits: (&run_context(request.sandbox).limits).into(),
     };
@@ -106,7 +107,7 @@ fn page_blocks(change: &PageChanges<'_>) -> Vec<Block> {
     let changed = change.diff.pages.iter().filter(|page| !page.is_unchanged());
     let items = changed
         .map(|page| vec![Block::Plain(words_to_inlines(&page_text(page)))])
-        .collect();
+        .collect_vec();
     let text = say!("The pages of {} differ from the pages of {}:", new, old);
     vec![
         Block::Para(words_to_inlines(&text)),
@@ -137,7 +138,7 @@ fn page_text(page: &PagePair) -> String {
         .iter()
         .filter(|(count, _)| *count > 0)
         .map(|(count, what)| format!("{count} {what}"))
-        .collect();
+        .collect_vec();
     if old.size != new.size {
         parts.push("a new page size".to_owned());
     }

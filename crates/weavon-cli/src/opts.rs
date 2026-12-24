@@ -4,6 +4,7 @@
 //! options and input files can mix, `--` ends the options, a long option can
 //! be abbreviated to a unique prefix, and short options can form a cluster.
 
+use crate::lists::CollectVec as _;
 use weavon::ast::slicing::SliceExt as _;
 
 /// The argument of an option.
@@ -469,7 +470,7 @@ fn find_long(name: &str) -> Result<&'static OptDef, Vec<&'static OptDef>> {
     let candidates: Vec<&OptDef> = OPTIONS
         .iter()
         .filter(|def| def.long_names().any(|long| long.starts_with(name)))
-        .collect();
+        .collect_vec();
     match candidates.as_slice() {
         [one] => Ok(one),
         _ => Err(candidates),
@@ -750,7 +751,7 @@ fn append_argument(out: &mut String, arg: Arg, separator: &str) {
 
 /// Returns the text of `--help`.
 pub fn help_text() -> String {
-    let all: Vec<&OptDef> = OPTIONS.iter().collect();
+    let all: Vec<&OptDef> = OPTIONS.iter().collect_vec();
     let mut text = String::from(cold!("pandoc [OPTIONS] [FILES]\n"));
     for line in usage_lines(&all) {
         text.push_str(line.trim_end());

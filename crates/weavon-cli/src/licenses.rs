@@ -1,6 +1,7 @@
 //! `weavon help licenses`, from the rows of `licenses.tsv` that `build.rs` packs.
 
 use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::Error;
 use weavon::ast::json::JsonWriter;
 use weavon::shared::IntoText;
@@ -75,7 +76,7 @@ fn report(table: &str, texts: String) -> Report<'_> {
             version: "",
             license,
         })
-        .collect();
+        .collect_vec();
     Report {
         crates,
         works,

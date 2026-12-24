@@ -6,6 +6,7 @@
 
 use crate::BoxError;
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::path::{Component, Path, PathBuf};
 
 use weavon::ast::Pandoc;
@@ -452,7 +453,7 @@ impl StagedOutputs {
                     !folder.as_os_str().is_empty() && std::fs::symlink_metadata(folder).is_err()
                 })
                 .map(std::path::Path::to_path_buf)
-                .collect();
+                .collect_vec();
             self.folders.extend(missing.into_iter().rev());
             std::fs::create_dir_all(parent).map_err(|error| {
                 crate::io_error(&parent.to_string_lossy(), "createDirectory", &error)

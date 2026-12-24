@@ -1,5 +1,6 @@
 use crate::BoxError;
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::cell::Cell;
 use std::io::{BufWriter, ErrorKind, Write};
 use std::path::Path;
@@ -123,7 +124,7 @@ impl<'a> Request<'a> {
             .map_err(|error| page_list(self.pages.unwrap_or_default(), &error))?
             .into_iter()
             .filter_map(|index| u32::try_from(index + 1).ok().and_then(PageNumber::new))
-            .collect();
+            .collect_vec();
         if let Some(overlay) = &mut overlay {
             overlay.plan(&numbers, output)?;
         }

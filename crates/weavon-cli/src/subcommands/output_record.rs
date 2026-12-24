@@ -17,6 +17,7 @@
 
 use crate::BoxError;
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -277,7 +278,7 @@ impl OutputRecord {
             .keys()
             .filter(|key| !planned.contains(*key))
             .cloned()
-            .collect();
+            .collect_vec();
         keys.sort_cold();
         let mut removed = Vec::new();
         let mut kept = Vec::new();
@@ -375,7 +376,7 @@ impl OutputRecord {
             let _ = std::fs::remove_file(pending);
             return;
         }
-        let mut paths: Vec<&String> = self.interrupted.iter().collect();
+        let mut paths: Vec<&String> = self.interrupted.iter().collect_vec();
         paths.sort_cold();
         let body: String = paths
             .iter()
@@ -389,7 +390,7 @@ impl OutputRecord {
         if std::fs::symlink_metadata(&record).is_ok_and(|meta| meta.file_type().is_symlink()) {
             return Err(opt_err!("the record is a symbolic link"));
         }
-        let mut entries: Vec<&Entry> = self.entries.values().collect();
+        let mut entries: Vec<&Entry> = self.entries.values().collect_vec();
         entries.sort_cold_by(|a, b| a.path.cmp(&b.path));
         let mut body = String::new();
         for entry in entries {
@@ -627,7 +628,7 @@ fn list_names(names: &[String]) -> String {
         .iter()
         .take(LISTED_NAMES)
         .map(String::as_str)
-        .collect::<Vec<_>>()
+        .collect_vec()
         .join(", ");
     if names.len() > LISTED_NAMES {
         let _ = write!(text, " and {} more", names.len() - LISTED_NAMES);
@@ -687,8 +688,8 @@ fn lookup_key(path: &str) -> String {
 
 /// Gives the path of `target` from `root`, for example `../docs/a.md`.
 pub(crate) fn relative_from(root: &Path, target: &Path) -> String {
-    let root_parts: Vec<Component<'_>> = root.components().collect();
-    let target_parts: Vec<Component<'_>> = target.components().collect();
+    let root_parts: Vec<Component<'_>> = root.components().collect_vec();
+    let target_parts: Vec<Component<'_>> = target.components().collect_vec();
     let common = root_parts
         .iter()
         .zip(&target_parts)

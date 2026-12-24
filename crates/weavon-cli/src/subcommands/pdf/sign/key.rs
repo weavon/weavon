@@ -2,6 +2,7 @@
 
 use crate::BoxError;
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::error::Error;
 use std::path::Path;
 
@@ -148,7 +149,7 @@ impl Signer {
         Ok(Signer {
             key: own,
             validity: found[0].validity(),
-            certificates: found.iter().map(|one| one.der().to_vec()).collect(),
+            certificates: found.iter().map(|one| one.der().to_vec()).collect_vec(),
         })
     }
 

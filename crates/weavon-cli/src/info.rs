@@ -1,6 +1,7 @@
 //! The information commands: `--help`, `--version`, the lists and the
 //! printing of the default files.
 
+use crate::lists::CollectVec as _;
 use weavon::ast::SortCold as _;
 use weavon::{CompatMode, FormatId, format_extensions};
 
@@ -166,7 +167,7 @@ fn sorted_lines<'a>(first: impl IntoIterator<Item = &'a str>, second: &[&'a str]
 
 #[inline(never)]
 fn sorted_lines_dyn<'a>(first: &mut dyn Iterator<Item = &'a str>, second: &[&'a str]) -> String {
-    let mut names: Vec<&str> = first.chain(second.iter().copied()).collect();
+    let mut names: Vec<&str> = first.chain(second.iter().copied()).collect_vec();
     names.sort_cold();
     names.dedup();
     lines(names)
@@ -395,7 +396,7 @@ pub(crate) fn native_help_all() -> String {
 
 pub(crate) fn with_names(text: &[u8], names: &[String]) -> Vec<u8> {
     let text = String::from_utf8_lossy(text);
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect_vec();
     sorted_lines(text.lines(), &names).into_bytes()
 }
 

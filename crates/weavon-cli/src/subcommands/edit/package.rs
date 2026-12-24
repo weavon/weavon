@@ -1,3 +1,4 @@
+use crate::lists::CollectVec as _;
 use std::collections::{BTreeSet, HashSet};
 
 use weavon::Limits;
@@ -13,7 +14,7 @@ pub(super) fn check(before: &[u8], after: &[u8]) -> Result<(), String> {
     let new: Vec<String> = faults(after)
         .into_iter()
         .filter(|fault| !old.contains(fault))
-        .collect();
+        .collect_vec();
     if new.is_empty() {
         return Ok(());
     }
@@ -37,7 +38,7 @@ fn faults(bytes: &[u8]) -> BTreeSet<String> {
         .into_iter()
         .filter(|name| !name.ends_with('/'))
         .map(str::to_owned)
-        .collect();
+        .collect_vec();
     let parts: HashSet<String> = names.iter().map(|name| name.to_ascii_lowercase()).collect();
     let mut read = |name: &str, faults: &mut BTreeSet<String>| -> Option<XmlDoc> {
         let bytes = match archive.read(name) {

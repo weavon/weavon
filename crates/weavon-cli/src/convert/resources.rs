@@ -1,4 +1,5 @@
 use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::shared::IntoText;
 mod sandbox_host;
 
@@ -388,7 +389,7 @@ fn write_media_entries(
         .media
         .iter()
         .map(|(k, v)| (k.to_string(), v.clone()))
-        .collect();
+        .collect_vec();
     let clean_dir = dir.trim_end_matches(is_separator);
     let mut rewrites: HashMap<String, String> = HashMap::new();
 
@@ -505,11 +506,11 @@ pub(super) fn read_epub_metadata(path: &str, context: &mut Context) -> Result<St
 type SandboxNamedFiles = fn(&Settings) -> Vec<&String>;
 
 const SANDBOX_NAMED_FILES: &[SandboxNamedFiles] = &[
-    |s| s.reference_doc.iter().collect(),
-    |s| s.csl.iter().collect(),
-    |s| s.citation_abbreviations.iter().collect(),
-    |s| s.epub_fonts.iter().collect(),
-    |s| s.bibliography.iter().collect(),
+    |s| s.reference_doc.iter().collect_vec(),
+    |s| s.csl.iter().collect_vec(),
+    |s| s.citation_abbreviations.iter().collect_vec(),
+    |s| s.epub_fonts.iter().collect_vec(),
+    |s| s.bibliography.iter().collect_vec(),
 ];
 
 /// Checks the named files that Pandoc reads only in sandbox mode, in read order.
@@ -677,7 +678,7 @@ pub(super) fn abbreviations(
                 .data_dirs
                 .iter()
                 .map(|d| d.as_str().to_owned())
-                .collect();
+                .collect_vec();
             let mut found = None;
             for dir in std::iter::once(data_dir).chain(extra.iter().map(String::as_str)) {
                 if let Ok(bytes) = context.host().read_file(&data_abbreviations(dir)) {
@@ -757,7 +758,7 @@ pub fn resource_candidates(name: &str, resource_path: &VecDeque<String>) -> Vec<
     resource_path
         .iter()
         .map(|dir| join_resource(dir, name))
-        .collect()
+        .collect_vec()
 }
 
 /// Returns the first candidate of NAME that is a regular file.

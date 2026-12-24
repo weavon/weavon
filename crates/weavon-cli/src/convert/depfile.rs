@@ -269,7 +269,7 @@ fn targets(settings: &Settings) -> Vec<&str> {
         .chain(single)
         .map(String::as_str)
         .filter(|output| *output != "-")
-        .collect()
+        .collect_vec()
 }
 
 /// GNU Make removes each `./` and the slashes after it at the start of a

@@ -3,6 +3,7 @@
 //! that depend on the document and renders the template.
 
 use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::ast::{Block, Inline, MetaValue, Pandoc};
 use weavon::shared::IntoText;
@@ -135,7 +136,7 @@ pub fn default_template(
         .data_dirs
         .iter()
         .map(|d| d.as_str().to_owned())
-        .collect();
+        .collect_vec();
     let mut text = None;
     for dir in std::iter::once(files.data_dir).chain(extra_dirs.iter().map(String::as_str)) {
         if let Ok(bytes) = files.read(&crate::convert::data_path(dir, &name), context) {
@@ -284,7 +285,7 @@ pub(crate) fn compile_with_refs(
             crate::convert::resource_candidates(path, files.resource_path)
                 .into_iter()
                 .map(|candidate| (candidate, true))
-                .collect()
+                .collect_vec()
         } else {
             Vec::new()
         };
@@ -404,14 +405,14 @@ pub fn variables(
     let sources: Vec<&str> = if inputs.is_empty() {
         vec!["-"]
     } else {
-        inputs.iter().map(String::as_str).collect()
+        inputs.iter().map(String::as_str).collect_vec()
     };
     // `sourcefile` is a list, also for one input (oracle matrix of the Lua
     // writer options).
     if vars.get("sourcefile").is_none() {
         vars.insert(
             "sourcefile",
-            Val::List(sources.into_iter().map(Val::text).collect()),
+            Val::List(sources.into_iter().map(Val::text).collect_vec()),
         );
     } else {
         for source in sources {
@@ -704,7 +705,7 @@ pub(crate) fn find_template(
         .data_dirs
         .iter()
         .map(|d| d.as_str().to_owned())
-        .collect();
+        .collect_vec();
     let candidates = template_candidates_with_extra(
         name,
         format,

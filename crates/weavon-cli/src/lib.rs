@@ -11,6 +11,7 @@
 //! `weavon.yaml`, "did you mean?" hints and the subcommands of
 //! [`subcommands`].
 
+use crate::lists::CollectVec as _;
 use weavon::ast::slicing::SliceExt as _;
 #[macro_use]
 mod cold_text;
@@ -25,6 +26,7 @@ mod filter;
 mod help;
 pub mod info;
 mod licenses;
+mod lists;
 mod lua;
 pub mod memory;
 pub mod native;
@@ -449,7 +451,7 @@ pub(crate) fn parse_pandoc_data_dirs(raw: &std::ffi::OsStr) -> Vec<String> {
     weavon::search_path::split_search_path(&raw.to_string_lossy(), Platform::current())
         .into_iter()
         .filter(|path| std::path::Path::new(path).is_absolute())
-        .collect()
+        .collect_vec()
 }
 
 /// Strips a Windows `\\?\` verbatim prefix when the path is a standard drive
@@ -670,7 +672,7 @@ fn run_checked(
             if let Some((command, option)) = subcommands::Subcommand::from_alias(name) {
                 let arguments: Vec<String> = std::iter::once(option.to_owned())
                     .chain(arguments.iter().cloned())
-                    .collect();
+                    .collect_vec();
                 return subcommands::run_with_mode(command, &arguments, json);
             }
         }
@@ -833,7 +835,7 @@ fn native_settings_with_origin(
             .chain(&settings.output_file)
             .filter(|path| *path != "-")
             .filter_map(|path| convert::format_from_extension(path))
-            .collect();
+            .collect_vec();
         let output_format = formats
             .iter()
             .find(|format| **format == FormatId::Pdf)

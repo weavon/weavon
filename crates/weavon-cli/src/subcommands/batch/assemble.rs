@@ -303,7 +303,7 @@ fn apply_project_metadata(doc: &mut Pandoc, config: &ResolvedConfig) {
             .author
             .iter()
             .map(|a| MetaValue::MetaInlines(text_words(a)))
-            .collect();
+            .collect_vec();
         doc.meta.insert("author", MetaValue::MetaList(items));
     }
     for (k, v) in &config.metadata {
@@ -315,7 +315,7 @@ fn apply_project_metadata(doc: &mut Pandoc, config: &ResolvedConfig) {
             .bibliography
             .iter()
             .map(|b| MetaValue::MetaString(b.as_str().into_text()))
-            .collect();
+            .collect_vec();
         doc.meta.insert("bibliography", MetaValue::MetaList(items));
     }
     if let Some(csl) = &config.csl {

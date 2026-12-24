@@ -9,6 +9,7 @@
 //!
 //! Each record is one file in the trust folder of the user.
 
+use crate::lists::CollectVec as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use weavon::shared::IntoText;
@@ -183,7 +184,7 @@ fn read_started_programs(
         .iter()
         .filter(|script| script.kind == ScriptKind::JsonFilter)
         .filter_map(|script| crate::filter::interpreter(script.path))
-        .collect();
+        .collect_vec();
     let writer = match config.base.to.as_deref().map(FormatValue::parse) {
         Some(FormatValue::BuiltIn(writer)) if trusted.pdf_program.is_none() => {
             weavon_pdf::resolve_pdf_plan(Some(writer.as_str()), None).ok()
@@ -628,13 +629,13 @@ pub fn record(
         .iter()
         .filter(|script| script.kind.is_lua())
         .map(|script| style.parent(&script.canonical).0.to_owned())
-        .collect();
+        .collect_vec();
     let roots = if lua_folders.is_empty() {
         Vec::new()
     } else {
         std::iter::once(style.parent(&config_path).0.to_owned())
             .chain(lua_folders)
-            .collect()
+            .collect_vec()
     };
     let lua = lua_files(&roots, host);
     let paths = std::iter::once(&config_path)
@@ -660,10 +661,10 @@ pub fn record(
                     path: script.canonical.clone(),
                     sha256: Sha256::of(&script.bytes),
                 })
-                .collect(),
+                .collect_vec(),
             lua: lua.files,
         },
-        scripts: scripts.into_iter().map(|script| script.file).collect(),
+        scripts: scripts.into_iter().map(|script| script.file).collect_vec(),
         keys,
         stopped: lua.stopped,
     })

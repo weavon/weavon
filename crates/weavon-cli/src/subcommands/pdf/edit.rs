@@ -1,5 +1,6 @@
 use crate::BoxError;
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::path::Path;
 
 use weavon::{byte_source::SliceSource, shared::sha256_hex};
@@ -329,7 +330,7 @@ fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
         Edit::Info(key, text) => set_info(doc, &[(*key, Some(text))], out),
         Edit::Extract(range) => extract_pages(doc, range, out),
         Edit::Reorder(range) => reorder_pages(doc, range, out),
-        Edit::Merge => merge_documents(&docs.iter().collect::<Vec<_>>(), &limits(false), out),
+        Edit::Merge => merge_documents(&docs.iter().collect_vec(), &limits(false), out),
         Edit::Repair => repair_document(doc, out),
         Edit::Fill { values, flatten } => {
             let values = forms::resolve(doc, values)?;

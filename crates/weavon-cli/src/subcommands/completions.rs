@@ -6,6 +6,7 @@
 //! `--bash-completion` keeps its compat-mode script.
 
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::fmt::Write as _;
 use weavon::ast::SortCold as _;
 
@@ -117,7 +118,10 @@ fn sorted(
     first: impl IntoIterator<Item = &'static str>,
     second: &[&'static str],
 ) -> Vec<&'static str> {
-    let mut names: Vec<&'static str> = first.into_iter().chain(second.iter().copied()).collect();
+    let mut names: Vec<&'static str> = first
+        .into_iter()
+        .chain(second.iter().copied())
+        .collect_vec();
     names.sort_cold();
     names.dedup();
     names
@@ -155,7 +159,7 @@ fn value_of(long: &str, arg: Option<&'static str>) -> Value {
                     b.is_ascii_lowercase() || b.is_ascii_digit() || b"|-.".contains(&b)
                 }) =>
         {
-            Value::Words(words.split('|').collect())
+            Value::Words(words.split('|').collect_vec())
         }
         Some(_) => Value::Text,
     }
@@ -193,7 +197,7 @@ fn model() -> Model {
                 def.long_names()
                     .map(|name| weavon_data::concat2("--", name)),
             )
-            .collect();
+            .collect_vec();
         let value = value_of(def.first_long(), arg);
         flags.push(Flag { names, value });
     }
@@ -203,7 +207,7 @@ fn model() -> Model {
             .map(|c| format!("-{c}"))
             .into_iter()
             .chain(std::iter::once(weavon_data::concat2("--", def.long)))
-            .collect();
+            .collect_vec();
         // An optional argument comes only after `=`, so the next word is
         // not its value.
         let value = if def.optional {
@@ -234,12 +238,12 @@ fn all_names(model: &Model) -> String {
         .flags
         .iter()
         .flat_map(|flag| flag.names.iter().map(String::as_str))
-        .collect();
+        .collect_vec();
     names.join(" ")
 }
 
 fn command_names(model: &Model) -> String {
-    let names: Vec<&str> = model.commands.iter().map(|(name, _)| *name).collect();
+    let names: Vec<&str> = model.commands.iter().map(|(name, _)| *name).collect_vec();
     names.join(" ")
 }
 
@@ -341,7 +345,7 @@ fn powershell_list(words: &[&str]) -> String {
     let quoted: Vec<String> = words
         .iter()
         .map(|word| weavon_data::concat3("'", word, "'"))
-        .collect();
+        .collect_vec();
     weavon_data::concat3("@(", &(quoted.join(", ")), ")")
 }
 
@@ -354,10 +358,10 @@ fn powershell(model: &Model) -> String {
         .flags
         .iter()
         .flat_map(|flag| flag.names.iter().map(String::as_str))
-        .collect();
+        .collect_vec();
     let mut cases = String::new();
     for flag in &model.flags {
-        let names = powershell_list(&flag.names.iter().map(String::as_str).collect::<Vec<_>>());
+        let names = powershell_list(&flag.names.iter().map(String::as_str).collect_vec());
         match &flag.value {
             Value::None => {}
             Value::Path | Value::Text => {

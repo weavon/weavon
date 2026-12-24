@@ -5,6 +5,7 @@
 //! of the document must have the text of their source.
 
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -65,7 +66,7 @@ impl<'a> CitationCheck<'a> {
     pub(super) fn names(&self) -> Result<Vec<&'static str>> {
         match (self.wanted, self.sources.is_empty()) {
             (false, false) => Err(opt_err!("--source needs --citations.")),
-            (wanted, _) => Ok(wanted.then_some("citations").into_iter().collect()),
+            (wanted, _) => Ok(wanted.then_some("citations").into_iter().collect_vec()),
         }
     }
 
@@ -270,7 +271,7 @@ fn read_source(
 }
 
 fn cited<'k>(keys: impl IntoIterator<Item = &'k String>) -> String {
-    let keys: Vec<String> = keys.into_iter().map(|key| format!("@{key}")).collect();
+    let keys: Vec<String> = keys.into_iter().map(|key| format!("@{key}")).collect_vec();
     line_text(&keys.join(", "))
 }
 

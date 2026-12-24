@@ -1,6 +1,7 @@
 //! `weavon lint`: document checks (ADR 34 item 9).
 
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use weavon::ast::SortCold as _;
@@ -397,7 +398,7 @@ fn read_shared_keys(
             files
                 .into_iter()
                 .map(|file| MetaValue::MetaString(file.into_text()))
-                .collect(),
+                .collect_vec(),
         ),
     );
     read_keys(meta, ".", Reach::Any, None, findings)
@@ -412,7 +413,7 @@ fn bibliography_meta(meta: &Meta) -> Option<Meta> {
     .iter()
     .filter(|file| has_text(file))
     .cloned()
-    .collect();
+    .collect_vec();
     if !files.is_empty() {
         out.insert("bibliography", MetaValue::MetaList(files));
     }
@@ -663,7 +664,7 @@ fn collect_book_chapter_targets(
     let file_inputs: Vec<&String> = inputs
         .iter()
         .filter(|path| !is_stdin(Some(path.as_str())))
-        .collect();
+        .collect_vec();
     let Some(config) = project.map(|project| &project.config.base) else {
         return BookTargets::default();
     };

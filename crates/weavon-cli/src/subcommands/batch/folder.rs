@@ -48,7 +48,7 @@ pub(super) fn run_conversion_batch_inner(
     let outputs: Vec<String> = jobs
         .iter()
         .map(|job| output_path(&output_dir, &job.relative, extension))
-        .collect();
+        .collect_vec();
     let mut planner = OutputPlanner::default();
     let mut protected_inputs: Vec<PathBuf> = Vec::with_capacity(jobs.len());
     for job in &jobs {
@@ -60,7 +60,7 @@ pub(super) fn run_conversion_batch_inner(
     }
     let mut planned_outputs: Vec<PathBuf> = Vec::with_capacity(outputs.len() + 2);
     // The paths as the user names them: a link at an output path stays a link.
-    let mut named_outputs: Vec<PathBuf> = outputs.iter().map(PathBuf::from).collect();
+    let mut named_outputs: Vec<PathBuf> = outputs.iter().map(PathBuf::from).collect_vec();
     for (job, out) in jobs.iter().zip(&outputs) {
         let resolved = planner.register_output(
             weavon_data::concat3("output for '", &job.input, "'"),
@@ -103,7 +103,7 @@ pub(super) fn run_conversion_batch_inner(
     let reservations = Mutex::new(planner);
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
-    let results: Vec<_> = jobs.iter().map(|_| Mutex::new(None)).collect();
+    let results: Vec<_> = jobs.iter().map(|_| Mutex::new(None)).collect_vec();
     let progress = crate::terminal::progress(
         &settings,
         crate::terminal::Kind::Steps,
@@ -377,9 +377,13 @@ fn convert_one(
     let read_roots: Vec<&Path> = project_root
         .into_iter()
         .chain(allowed_asset_roots.iter().map(PathBuf::as_path))
-        .collect();
-    file_settings.native.read_roots =
-        Some(read_roots.iter().map(|root| root.to_path_buf()).collect());
+        .collect_vec();
+    file_settings.native.read_roots = Some(
+        read_roots
+            .iter()
+            .map(|root| root.to_path_buf())
+            .collect_vec(),
+    );
     let mut post_hook = |doc: &mut Pandoc, ctx: &mut Context| -> Result<()> {
         if let Some(key) = css_key {
             let folders = &ctx.state.resource_path;
@@ -507,7 +511,7 @@ pub(super) fn file_stem(relative: &str) -> &str {
 pub(super) fn slash_path(path: &Path) -> String {
     path.components()
         .map(|part| part.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
+        .collect_vec()
         .join("/")
 }
 
@@ -595,10 +599,13 @@ fn expand_inputs(
             let mut found = Vec::new();
             walk(Path::new(&base), "", skip.as_deref(), &mut found);
             let pattern = weavon::shared::nfc(&pattern);
-            let pattern: Vec<&str> = pattern.split('/').filter(|part| !part.is_empty()).collect();
+            let pattern: Vec<&str> = pattern
+                .split('/')
+                .filter(|part| !part.is_empty())
+                .collect_vec();
             for relative in found {
                 let name = weavon::shared::nfc(&relative);
-                let parts: Vec<&str> = name.split('/').collect();
+                let parts: Vec<&str> = name.split('/').collect_vec();
                 if glob_match(&pattern, &parts) {
                     jobs.push(Job {
                         input: join(&base, &relative),
@@ -615,7 +622,7 @@ fn expand_inputs(
             let docs: Vec<String> = found
                 .into_iter()
                 .filter(|relative| has_document_extension(relative))
-                .collect();
+                .collect_vec();
             let mut source_by_stem: HashMap<String, String> = HashMap::new();
             for relative in &docs {
                 if file_extension(relative)

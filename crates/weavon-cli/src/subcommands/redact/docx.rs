@@ -2,6 +2,7 @@
 
 use super::markup::walk_xml_elements;
 use super::*;
+use crate::lists::CollectVec as _;
 use weavon::ast::slicing::EditExt as _;
 use weavon::shared::IntoText;
 
@@ -95,7 +96,7 @@ pub(super) fn read_part(
 pub(super) fn part_names(archive: &Archive) -> Vec<String> {
     (archive.entry_names().into_iter())
         .map(str::to_owned)
-        .collect()
+        .collect_vec()
 }
 
 /// Decodes XML/HTML/text bytes supporting UTF-8 (with optional BOM) and
@@ -284,9 +285,9 @@ pub(super) fn harvest_input_sensitive_artifacts(bytes: &[u8]) -> (Vec<String>, V
             }
         }
     }
-    let mut tokens: Vec<String> = tokens.into_iter().collect();
+    let mut tokens: Vec<String> = tokens.into_iter().collect_vec();
     tokens.sort_cold();
-    let mut meta_vals: Vec<String> = meta_vals.into_iter().collect();
+    let mut meta_vals: Vec<String> = meta_vals.into_iter().collect_vec();
     meta_vals.sort_cold();
     (tokens, meta_vals)
 }

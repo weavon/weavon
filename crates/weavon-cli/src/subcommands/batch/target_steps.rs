@@ -34,7 +34,7 @@ impl BookFilters {
                 .map(Filter::Json)
                 .chain(config.lua_filters.iter().cloned().map(Filter::Lua))
                 .chain(cli.filters.iter().cloned())
-                .collect(),
+                .collect_vec(),
             native: crate::native::NativeSettings {
                 mode: CompatMode::Native,
                 offline: cli.offline || crate::native::offline_from_env(),
@@ -109,7 +109,7 @@ impl BookFilters {
             self.chapters
                 .iter()
                 .map(|path| path.as_str().into_text())
-                .collect(),
+                .collect_vec(),
         );
         let output_file = std::mem::replace(
             &mut context.state.output_file,
@@ -120,7 +120,7 @@ impl BookFilters {
             crate::pandoc_data_dirs()
                 .into_iter()
                 .map(Into::into)
-                .collect(),
+                .collect_vec(),
         );
         let filtered = crate::convert::apply_filters(
             &settings,

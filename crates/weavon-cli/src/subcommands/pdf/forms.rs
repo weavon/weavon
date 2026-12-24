@@ -1,4 +1,5 @@
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::path::Path;
 
 use weavon::ast::json::{JsonKind, JsonWriter, parse_value};
@@ -83,7 +84,7 @@ fn fields_text(fields: &[FormField]) -> String {
                         Some(label) => format!("{} ({label})", option.value),
                         None => option.value.clone(),
                     })
-                    .collect();
+                    .collect_vec();
                 block.push_str(&weavon::ast::join_text!(
                     "Options: ",
                     options.join(", "),
@@ -93,13 +94,13 @@ fn fields_text(fields: &[FormField]) -> String {
             let flags: Vec<&str> = [(field.read_only, "read-only"), (field.required, "required")]
                 .into_iter()
                 .filter_map(|(on, name)| on.then_some(name))
-                .collect();
+                .collect_vec();
             if !flags.is_empty() {
                 block.push_str(&weavon::ast::join_text!("Flags: ", flags.join(", "), "\n"));
             }
             block
         })
-        .collect();
+        .collect_vec();
     blocks.join("\n")
 }
 

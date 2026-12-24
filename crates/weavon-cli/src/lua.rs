@@ -7,6 +7,7 @@
 //! sandbox (ADR 11).
 
 use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::ast::Pandoc;
 use weavon::{Context, Output, ReaderOptions, WriterOptions};
 
@@ -25,7 +26,7 @@ fn find(
     let extra: Vec<String> = extra_data_dirs
         .iter()
         .map(|dir| dir.as_str().to_owned())
-        .collect();
+        .collect_vec();
     crate::filter::locate_script(kind, path, data_dir, &extra, NativeHost.as_dyn())
         .unwrap_or_else(|| path.to_owned())
 }
@@ -41,7 +42,7 @@ fn request_headers(settings: &Settings) -> Vec<(weavon::ast::Text, weavon::ast::
         .iter()
         .filter(|(name, _)| seen.insert(name.as_str()))
         .map(|(name, value)| (name.as_str().into_text(), value.as_str().into_text()))
-        .collect();
+        .collect_vec();
     if !seen.contains("User-Agent") {
         headers.push((
             "User-Agent".into_text(),
@@ -129,7 +130,7 @@ fn environment(
             .input_files
             .iter()
             .map(|path| sandbox_basename(path).into_text())
-            .collect()
+            .collect_vec()
     } else {
         context.state.input_files.clone()
     };
@@ -147,7 +148,7 @@ fn environment(
             .resource_path
             .iter()
             .map(|s| s.as_str().into_text())
-            .collect()
+            .collect_vec()
     };
     // A user data folder that the command line does not name counts only
     // when it exists. Native `--sandbox` never probes or exposes host data dirs.
@@ -186,7 +187,7 @@ fn environment(
                 .input_files
                 .iter()
                 .map(|name| weavon_templates::Val::text(name.as_str()))
-                .collect();
+                .collect_vec();
             environment
                 .writer_options
                 .variables
@@ -715,7 +716,7 @@ pub(crate) fn interpreter(program: &str, args: &[String]) -> Result<()> {
     context.state.data_dirs = crate::pandoc_data_dirs()
         .into_iter()
         .map(Into::into)
-        .collect();
+        .collect_vec();
     let reader = ReaderOptions::default();
     let writer = WriterOptions::default();
     let options = Options {

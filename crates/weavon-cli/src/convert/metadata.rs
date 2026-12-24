@@ -1,4 +1,5 @@
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::collections::{BTreeMap, VecDeque};
 use std::io::ErrorKind;
 use std::path::{Component, Path};
@@ -149,7 +150,7 @@ pub(super) fn read_metadata_file(
                     .data_dirs
                     .iter()
                     .map(|d| d.as_str().to_owned())
-                    .collect();
+                    .collect_vec();
                 let mut last = error;
                 for dir in std::iter::once(data_dir).chain(extra.iter().map(String::as_str)) {
                     match context.host().read_file(&data_metadata_file(path, dir)) {
@@ -268,7 +269,7 @@ pub(super) fn add_citation_metadata(doc: &mut Pandoc, settings: &Settings) {
             .bibliography
             .iter()
             .map(|file| MetaValue::MetaString(file.as_str().into_text()))
-            .collect();
+            .collect_vec();
         doc.meta.insert("bibliography", MetaValue::MetaList(files));
     }
     if let Some(csl) = &settings.csl {
@@ -404,7 +405,7 @@ fn load_translation_table(
         .data_dirs
         .iter()
         .map(|d| d.as_str().to_owned())
-        .collect();
+        .collect_vec();
     let mut table = None;
     let mut dirs = Vec::with_capacity(1 + extra.len());
     dirs.push(data_dir);
@@ -563,7 +564,7 @@ fn stringify_abbrev_meta(value: &MetaValue) -> String {
         MetaValue::MetaList(items) => items
             .iter()
             .map(stringify_abbrev_meta)
-            .collect::<Vec<_>>()
+            .collect_vec()
             .join(" "),
         other => weavon::shared::stringify_meta(other).into_string(),
     }
@@ -636,7 +637,7 @@ fn report_citeproc_style(doc: &Pandoc, settings: &Settings, context: &mut Contex
             .state
             .all_data_dirs()
             .map(ToOwned::to_owned)
-            .collect();
+            .collect_vec();
         dirs.into_iter().find_map(|dir| {
             let path = weavon::ast::join_text!(dir, "/csl/", name);
             context.host().file_exists(&path).then_some(path)
@@ -760,7 +761,7 @@ fn find_citation_resource(
         .state
         .all_data_dirs()
         .map(ToOwned::to_owned)
-        .collect();
+        .collect_vec();
     for dir in dirs {
         let path = weavon::ast::join_text!(dir, "/csl/", name);
         if context.host().file_exists(&path) {

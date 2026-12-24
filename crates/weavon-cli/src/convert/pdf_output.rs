@@ -77,7 +77,7 @@ pub(super) fn apply_embedded_pdf_css(
                     weavon_templates::Val::Simple(doc) => Some(doc.render(None)),
                     _ => None,
                 })
-                .collect::<Vec<_>>()
+                .collect_vec()
                 .join("\n"),
             _ => String::new(),
         };
@@ -214,7 +214,7 @@ pub(super) fn write_external_pdf_output(
         .pdf_engine_opts
         .iter()
         .map(|s| s.as_str().into_text())
-        .collect();
+        .collect_vec();
     let guarded = settings
         .pdf_engine
         .as_deref()

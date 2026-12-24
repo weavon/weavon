@@ -1,5 +1,6 @@
 //! The places of a text in a changed copy of the text.
 
+use crate::lists::CollectVec as _;
 use std::ops::{Range, RangeInclusive};
 
 use weavon::ast::align::{Edit, SpacelessTokens};
@@ -43,7 +44,7 @@ impl TextMap {
         part: impl Fn(&T) -> Part,
     ) -> Option<Self> {
         let same = |x: usize, y: usize| old.get(x) == new.get(y);
-        let parts = [old, new].map(|items| items.iter().map(&part).collect());
+        let parts = [old, new].map(|items| items.iter().map(&part).collect_vec());
         Self::of_parts(parts, &same)
     }
 

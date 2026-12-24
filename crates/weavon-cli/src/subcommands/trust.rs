@@ -1,4 +1,5 @@
 use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::Host;
 
 use super::args::{Arg, Args};
@@ -82,7 +83,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         .scripts
         .iter()
         .map(|entry| entry.path.as_str())
-        .collect();
+        .collect_vec();
     for entry in &recorded.record.lua {
         if !scripts.contains(&entry.path.as_str()) {
             text.push_str(&weavon::ast::join_text!(

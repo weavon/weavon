@@ -1,6 +1,7 @@
 //! The value types of the defaults keys and the decoder of a value by its type.
 
 use super::*;
+use crate::lists::CollectVec as _;
 use weavon::shared::IntoText;
 
 /// An enumerated string value of a defaults key.
@@ -261,7 +262,7 @@ pub(super) fn key_text(key: &Node) -> String {
 /// Converts a YAML node of the `metadata` key to a literal metadata value.
 pub(super) fn meta_value(node: &Node) -> MetaValue {
     match &node.kind {
-        Kind::Sequence(items) => MetaValue::MetaList(items.iter().map(meta_value).collect()),
+        Kind::Sequence(items) => MetaValue::MetaList(items.iter().map(meta_value).collect_vec()),
         Kind::Mapping(entries) => {
             let mut map = std::collections::BTreeMap::new();
             for (k, v) in entries {

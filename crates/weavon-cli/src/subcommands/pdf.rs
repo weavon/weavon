@@ -1,4 +1,5 @@
 use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::ast::json::JsonWriter;
 use weavon_cos::Version;
 
@@ -177,7 +178,7 @@ fn info_fields(bytes: Vec<u8>) -> Vec<(&'static str, String)> {
         let text = text.trim();
         (!text.is_empty()).then(|| (key, text.to_owned()))
     })
-    .collect()
+    .collect_vec()
 }
 
 #[cfg(not(feature = "pdf-edit"))]

@@ -5,6 +5,7 @@
 //! named error, so the `weavon` program runs a conversion with a limit in a
 //! child process of itself.
 
+use crate::lists::CollectVec as _;
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, BufRead, BufReader, IsTerminal, Write};
@@ -69,7 +70,7 @@ fn child_args(args: &[String]) -> Option<(Stream, Vec<String>)> {
         return None;
     };
     (marker == CHILD_ARGUMENT).then(|| {
-        let args = std::iter::once(program).chain(rest).cloned().collect();
+        let args = std::iter::once(program).chain(rest).cloned().collect_vec();
         let stream = match stderr.as_str() {
             "tty" => Stream::Terminal,
             "drawing" => Stream::Drawing,
@@ -135,7 +136,7 @@ pub(crate) fn record_output(path: &Path) {
     let made: Vec<&Path> = path
         .ancestors()
         .filter(|path| fs::symlink_metadata(path).is_err())
-        .collect();
+        .collect_vec();
     let mut text = String::new();
     for path in made.into_iter().rev() {
         text.push_str(&path.to_string_lossy());

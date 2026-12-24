@@ -1,6 +1,7 @@
 //! The files and the names of X.509 certificates.
 
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::hint::black_box;
 use std::path::Path;
 
@@ -181,7 +182,8 @@ pub(super) fn name_text(der: &[u8]) -> String {
                 let value = match tag {
                     BMP_STRING => {
                         let units = value.as_chunks::<2>().0.iter();
-                        let units: Vec<u16> = units.map(|unit| u16::from_be_bytes(*unit)).collect();
+                        let units: Vec<u16> =
+                            units.map(|unit| u16::from_be_bytes(*unit)).collect_vec();
                         String::from_utf16_lossy(&units)
                     }
                     _ => String::from_utf8_lossy(value).into_owned(),

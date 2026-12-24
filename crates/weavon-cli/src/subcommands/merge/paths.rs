@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::ast::slicing::SliceExt as _;
 
 /// Maximum byte length of a rendered `--filename` relative path.
@@ -152,7 +153,7 @@ pub(in crate::subcommands) fn validate_relative_filename(
     }
 
     let mut segments = Vec::new();
-    let split_segments: Vec<&str> = raw.split('/').collect();
+    let split_segments: Vec<&str> = raw.split('/').collect_vec();
     let last_idx = split_segments.len().saturating_sub(1);
     for (seg_idx, segment) in split_segments.into_iter().enumerate() {
         if segment.is_empty() || segment == "." || segment == ".." {
@@ -203,7 +204,7 @@ pub(in crate::subcommands) fn validate_relative_filename(
 /// Checks every path component under `root` for symlinks or directory conflicts.
 fn reject_symlink_escape(root: &Path, relative: &str, row_index: usize) -> Result<()> {
     let mut cursor = root.to_path_buf();
-    let parts: Vec<&str> = relative.split('/').collect();
+    let parts: Vec<&str> = relative.split('/').collect_vec();
     for (idx, part) in parts.iter().enumerate() {
         cursor.push(part);
         let is_last = idx + 1 == parts.len();

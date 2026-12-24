@@ -1,6 +1,7 @@
 //! The font packs of `weavon setup --fonts`.
 
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::io::Read;
 
 use super::*;
@@ -16,7 +17,7 @@ pub(super) fn default_fonts_dir() -> PathBuf {
 
 /// The names that `--fonts` accepts, for the usage errors.
 fn font_pack_choices() -> String {
-    let mut names: Vec<&str> = FONT_PACKS.iter().map(|pack| pack.id).collect();
+    let mut names: Vec<&str> = FONT_PACKS.iter().map(|pack| pack.id).collect_vec();
     names.extend(FONT_PACK_GROUPS.iter().map(|(group, _)| *group));
     names.extend([OFFICE_GROUP, "all"]);
     weavon_data::concat2(&(names.join(", ")), ", or list")
@@ -53,7 +54,7 @@ pub(super) fn select_font_packs(spec: &str) -> Result<Vec<&'static FontPackSpec>
     let mut selected: Vec<&'static FontPackSpec> = FONT_PACKS
         .iter()
         .filter(|pack| wanted.contains(&pack.id))
-        .collect();
+        .collect_vec();
     if office {
         selected.extend(OFFICE_FONTS.iter().flat_map(|font| font.files()));
     }
@@ -104,13 +105,16 @@ pub(super) fn is_installed(pack: &FontPackSpec, path: &Path) -> bool {
 
 pub(super) fn list_font_packs(fonts_dir: &Path) -> String {
     let mut out = list_packs(FONT_PACKS, fonts_dir);
-    let files: Vec<&FontPackSpec> = OFFICE_FONTS.iter().flat_map(|font| font.files()).collect();
+    let files: Vec<&FontPackSpec> = OFFICE_FONTS
+        .iter()
+        .flat_map(|font| font.files())
+        .collect_vec();
     let installed = files
         .iter()
         .filter(|file| is_installed(file, &fonts_dir.join(file.filename)))
         .count();
-    let opens: Vec<&str> = OFFICE_FONTS.iter().map(|font| font.open).collect();
-    let offices: Vec<&str> = OFFICE_FONTS.iter().map(|font| font.office).collect();
+    let opens: Vec<&str> = OFFICE_FONTS.iter().map(|font| font.open).collect_vec();
+    let offices: Vec<&str> = OFFICE_FONTS.iter().map(|font| font.office).collect_vec();
     out.push_str(&say!(
         "Office fonts ({}): {} of {} files installed (OFL-1.1, Apache-2.0)\n  {} replace {}\n";
         OFFICE_GROUP,

@@ -448,7 +448,7 @@ pub(super) fn begin_book_record(
     let planned_book_outputs: Vec<PathBuf> = plans
         .iter()
         .flat_map(|p| std::iter::once(p.output_path.clone()).chain(p.search_path.clone()))
-        .collect();
+        .collect_vec();
     recover_interrupted_build(approved_output_root);
     let mut record = OutputRecord::load(approved_output_root);
     record.check_planned(named_book_outputs, input_paths, cli.force)?;

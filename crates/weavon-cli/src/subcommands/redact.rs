@@ -15,7 +15,7 @@ use weavon::ast::SortCold as _;
 
 use weavon::ast::json::JsonWriter;
 use weavon::ast::{Block, Inline, MetaValue, Pandoc, walk};
-use weavon::cache::{BatchCache, CachedHost};
+use weavon::cache::BatchCache;
 use weavon::redact::{
     RedactOptions, RedactProfile, RedactReport, RedactionLeak, RedactionVerifier,
     image_metadata_leaks, redact_document_with_tokens, scrub_image_metadata,

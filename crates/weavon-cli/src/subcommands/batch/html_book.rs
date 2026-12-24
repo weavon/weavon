@@ -55,7 +55,7 @@ pub(super) fn apply_writer_css(
         let vals = css
             .iter()
             .map(|c| weavon_templates::Val::text(c.as_str()))
-            .collect();
+            .collect_vec();
         opts.variables
             .insert("css", weavon_templates::Val::List(vals));
     }
@@ -303,7 +303,7 @@ pub(super) fn render_html_book(
             MetaValue::MetaList(items) => items
                 .iter()
                 .map(|item| stringify_meta(item).into_string())
-                .collect::<Vec<_>>()
+                .collect_vec()
                 .join(", "),
             other => stringify_meta(other).into_string(),
         })
@@ -490,7 +490,7 @@ fn split_chapters(blocks: &[Block]) -> Vec<&[Block]> {
         .iter()
         .enumerate()
         .filter_map(|(idx, block)| matches!(block, Block::Header(h) if h.0 == 1).then_some(idx))
-        .collect();
+        .collect_vec();
     if starts.len() <= 1 {
         return vec![blocks];
     }

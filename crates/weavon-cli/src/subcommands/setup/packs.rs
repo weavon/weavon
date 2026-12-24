@@ -1,4 +1,5 @@
 use crate::BoxError;
+use crate::lists::CollectVec as _;
 use std::io::{self, Read};
 
 use super::fonts::{download, is_list, open_download};
@@ -41,7 +42,7 @@ impl Packs {
                 .split(',')
                 .map(str::trim)
                 .filter(|name| !name.is_empty())
-                .collect(),
+                .collect_vec(),
             Packs::Ocr => Vec::new(),
         }
     }
@@ -71,7 +72,7 @@ impl Packs {
             .filter(|pack| pack.kind == PackKind::Wasm && !ocr::is_reserved_name(&pack.name));
         let names = self.names();
         if self.is_list() || names == ["all"] {
-            return Ok(plugins.collect());
+            return Ok(plugins.collect_vec());
         }
         let mut selected: Vec<&IndexPackEntry> = Vec::new();
         for name in names {
@@ -352,7 +353,7 @@ pub(super) fn status(out: &mut String) {
             let words: Vec<String> = command
                 .iter()
                 .map(|word| quote(Path::new(word.as_str())))
-                .collect();
+                .collect_vec();
             super::row(out, "OCR", &words.join(" "));
         }
         None if refused.is_empty() => {

@@ -1,6 +1,7 @@
 //! `weavon init`: a starter `weavon.yaml` or project template.
 
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -55,7 +56,7 @@ fn template_files(name: &str) -> Result<(&'static str, Vec<TemplateFile>)> {
         .split('\u{1e}')
         .filter_map(|entry| entry.split_once('\u{1f}'))
         .map(|(path, contents)| TemplateFile { path, contents })
-        .collect();
+        .collect_vec();
     Ok((canonical, files))
 }
 
@@ -85,7 +86,10 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         let (canonical, files) = template_files(template_name)?;
         let base = dir.unwrap_or_else(|| PathBuf::from("."));
         write_template_files(&base, &files, force)?;
-        let listed: Vec<String> = files.iter().map(|f| display_path(&base, f.path)).collect();
+        let listed: Vec<String> = files
+            .iter()
+            .map(|f| display_path(&base, f.path))
+            .collect_vec();
         crate::write_stdout(
             say!(
                 "Created '{}' project ({} files):\n  {}\n\n\
@@ -145,7 +149,7 @@ fn preflight_descendant(base: &Path, rel: &Path, force: bool) -> Result<()> {
     let components: Vec<_> = rel
         .components()
         .filter(|c| !matches!(c, Component::CurDir))
-        .collect();
+        .collect_vec();
     let mut cur = base.to_path_buf();
     for (idx, component) in components.iter().enumerate() {
         let is_last = idx + 1 == components.len();

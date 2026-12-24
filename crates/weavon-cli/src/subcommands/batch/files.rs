@@ -27,7 +27,10 @@ pub(super) fn lexical_path(path: &str) -> Vec<String> {
 /// files, for example `sub1/x.md` and `sub2/x.md` for the inputs
 /// `docs/sub1/x.md` and `docs/sub2/x.md`.
 pub(super) fn relative_paths(files: &[(usize, String)]) -> Vec<String> {
-    let paths: Vec<Vec<String>> = files.iter().map(|(_, input)| lexical_path(input)).collect();
+    let paths: Vec<Vec<String>> = files
+        .iter()
+        .map(|(_, input)| lexical_path(input))
+        .collect_vec();
     let common = paths.first().map_or(0, |first| {
         let folder = first.at(..first.len().saturating_sub(1));
         paths.iter().fold(folder.len(), |count, path| {
@@ -42,7 +45,7 @@ pub(super) fn relative_paths(files: &[(usize, String)]) -> Vec<String> {
     paths
         .iter()
         .map(|path| path.get(common..).unwrap_or_default().join("/"))
-        .collect()
+        .collect_vec()
 }
 
 pub(super) fn join(base: &str, relative: &str) -> String {
@@ -66,7 +69,7 @@ pub(super) fn file_extension(relative: &str) -> Option<&str> {
 /// Splits a glob pattern into the folder before the first wildcard and the
 /// pattern after it.
 pub(super) fn split_glob(input: &str) -> (String, String) {
-    let parts: Vec<&str> = input.split('/').collect();
+    let parts: Vec<&str> = input.split('/').collect_vec();
     let first = parts
         .iter()
         .position(|part| part.contains(['*', '?']))
@@ -160,8 +163,8 @@ pub(super) fn glob_match(pattern: &[&str], path: &[&str]) -> bool {
 
 /// Matches one segment: `*` matches any characters and `?` one character.
 pub(super) fn segment_match(pattern: &str, text: &str) -> bool {
-    let pattern: Vec<char> = pattern.chars().collect();
-    let text: Vec<char> = text.chars().collect();
+    let pattern: Vec<char> = pattern.chars().collect_vec();
+    let text: Vec<char> = text.chars().collect_vec();
     let (mut p, mut t) = (0, 0);
     let mut star: Option<(usize, usize)> = None;
     while t < text.len() {

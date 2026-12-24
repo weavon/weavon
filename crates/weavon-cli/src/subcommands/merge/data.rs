@@ -5,6 +5,7 @@
 //! row, cell, nesting, and file-size budgets.
 
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::collections::HashSet;
 use std::ops::ControlFlow;
 use weavon::ast::slicing::SliceExt as _;
@@ -188,7 +189,7 @@ impl MergeValue {
             Self::List(items) => items
                 .iter()
                 .map(Self::to_display_string)
-                .collect::<Vec<_>>()
+                .collect_vec()
                 .join(", "),
             Self::Map(_) => String::new(),
         }
@@ -379,7 +380,7 @@ fn load_delimited(
 
     weavon_tabular::scan_records(text, options, MAX_FIELDS_PER_ROW, |fields| {
         if headers.is_none() {
-            let raw: Vec<String> = fields.iter().map(|f| f.as_ref().to_owned()).collect();
+            let raw: Vec<String> = fields.iter().map(|f| f.as_ref().to_owned()).collect_vec();
             let normalized = normalize_headers(&raw, path)?;
             let header_set: HashSet<String> = normalized.iter().cloned().collect();
             headers = Some((normalized, header_set));
@@ -842,7 +843,7 @@ fn load_xlsx_with_max_rows(
             max_rows
         ));
     }
-    let raw_headers: Vec<String> = header_row.iter().map(sheet_value_to_header).collect();
+    let raw_headers: Vec<String> = header_row.iter().map(sheet_value_to_header).collect_vec();
     let headers = normalize_headers(&raw_headers, path)?;
 
     let mut rows = Vec::with_capacity(data_rows.len());

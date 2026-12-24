@@ -1,6 +1,7 @@
 //! `weavon check --pdfx` and `weavon check --facturx`.
 
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::fmt::Display;
 
 use weavon::ast::json::JsonWriter;
@@ -128,7 +129,7 @@ fn rows<R: Display>(findings: &[CheckFinding<R>]) -> Vec<Row<'_>> {
             object: finding.object,
             message: &finding.message,
         })
-        .collect()
+        .collect_vec()
 }
 
 fn detail(

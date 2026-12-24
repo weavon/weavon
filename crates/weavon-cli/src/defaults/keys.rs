@@ -1,6 +1,7 @@
 //! The keys of a defaults file and how each key changes the settings.
 
 use super::*;
+use crate::lists::CollectVec as _;
 
 fn filter(
     node: &Node,
@@ -86,7 +87,7 @@ pub(super) fn apply_key(
 pub(super) fn paths(decoded: Decoded, path: &mut dyn FnMut(String) -> String) -> Vec<String> {
     match decoded {
         Decoded::Texts(list) | Decoded::OptTexts(Some(list)) => {
-            list.into_iter().map(path).collect()
+            list.into_iter().map(path).collect_vec()
         }
         _ => Vec::new(),
     }

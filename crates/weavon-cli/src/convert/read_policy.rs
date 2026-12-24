@@ -1,3 +1,4 @@
+use crate::lists::CollectVec as _;
 use std::path::{Path, PathBuf};
 
 use weavon::ast::MetaValue;
@@ -16,7 +17,7 @@ pub(crate) fn local_candidates(name: &str, resource_path: &[weavon::ast::Text]) 
         whole.path().unwrap_or(name),
         part.path().unwrap_or(name),
     ];
-    let mut paths: Vec<PathBuf> = names.iter().map(PathBuf::from).collect();
+    let mut paths: Vec<PathBuf> = names.iter().map(PathBuf::from).collect_vec();
     for folder in resource_path {
         for name in names {
             paths.push(Path::new(&**folder).join(name));
@@ -38,10 +39,10 @@ pub(crate) fn build_read_policy(
             .push(root.as_ref().to_string_lossy().into_owned());
     }
     let data_folders: Vec<&str> = if settings.sandbox {
-        settings.data_dir.iter().map(String::as_str).collect()
+        settings.data_dir.iter().map(String::as_str).collect_vec()
     } else {
         let folders = state.user_data_dir.iter().chain(&state.data_dirs);
-        folders.map(|folder| &**folder).collect()
+        folders.map(|folder| &**folder).collect_vec()
     };
     for folder in data_folders {
         if !folder.is_empty() {

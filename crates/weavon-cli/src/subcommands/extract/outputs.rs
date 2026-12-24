@@ -1,5 +1,6 @@
 use crate::BoxError;
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::fs::{self, File, Permissions};
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf, is_separator};
@@ -33,7 +34,7 @@ impl Rollback {
             .ancestors()
             .skip(1)
             .take_while(|folder| !folder.as_os_str().is_empty() && !folder.exists())
-            .collect();
+            .collect_vec();
         for folder in missing.into_iter().rev() {
             match fs::create_dir(folder) {
                 Ok(()) => self.folders.push(folder.to_path_buf()),

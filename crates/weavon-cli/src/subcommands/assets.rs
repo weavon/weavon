@@ -16,6 +16,7 @@
 //! (`MAX_ASSET_INPUT_BYTES`) budgets protect against image bombs and OOMs.
 
 use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::{IntoText, text_from};
 mod image;
@@ -479,8 +480,8 @@ pub(crate) fn rebase_asset_urls(
 
 /// Computes a POSIX relative path from `from_dir` to `to_file`.
 fn relative_posix_path(from_dir: &Path, to_file: &Path) -> String {
-    let from_comps: Vec<_> = from_dir.components().collect();
-    let to_comps: Vec<_> = to_file.components().collect();
+    let from_comps: Vec<_> = from_dir.components().collect_vec();
+    let to_comps: Vec<_> = to_file.components().collect_vec();
     let common = from_comps
         .iter()
         .zip(&to_comps)

@@ -15,6 +15,7 @@
 //! any conversion starts.
 
 use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::ast::slicing::SliceExt as _;
 mod assemble;
 mod book_args;
@@ -43,8 +44,7 @@ use crate::native::trust::Refusal;
 use weavon::ast::json::JsonWriter;
 use weavon::ast::{Block, Inline, MetaValue, Pandoc};
 use weavon::cache::{
-    BatchCache, CacheKeyBuilder, CachedHost, DEFAULT_CACHE_DIR, DepDigest, PersistentCache,
-    hash_file_content,
+    BatchCache, CacheKeyBuilder, DEFAULT_CACHE_DIR, DepDigest, PersistentCache, hash_file_content,
 };
 use weavon::charts::{ChartOptions, expand_charts};
 use weavon::config::{ExtendedConfig, ResolvedConfig, TargetConfig};
@@ -485,7 +485,8 @@ fn run_multi_target_book(
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
     let keep_going = cli.json.enabled() || cli.keep_going || config.keep_going.unwrap_or(false);
-    let results: Vec<Mutex<Option<Result<()>>>> = plans.iter().map(|_| Mutex::new(None)).collect();
+    let results: Vec<Mutex<Option<Result<()>>>> =
+        plans.iter().map(|_| Mutex::new(None)).collect_vec();
     let progress = book_progress_status(cli, plans.len())
         .and_then(|status| crate::terminal::Progress::start(crate::terminal::Kind::Steps, status));
 

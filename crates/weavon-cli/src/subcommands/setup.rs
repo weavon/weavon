@@ -6,6 +6,7 @@ mod packs;
 
 use crate::BoxError;
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -218,7 +219,7 @@ fn status(program: &Path, path_var: &OsStr) -> String {
     let lines: Vec<(&str, u16)> = super::completions::INSTALL
         .into_iter()
         .filter(|(name, _)| shell.as_deref().is_none_or(|shell| shell == *name))
-        .collect();
+        .collect_vec();
     let lines = if lines.is_empty() {
         super::completions::INSTALL.to_vec()
     } else {

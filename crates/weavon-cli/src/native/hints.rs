@@ -4,6 +4,7 @@
 //! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
 
 use crate::BoxError;
+use crate::lists::CollectVec as _;
 use std::path::Path;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
@@ -20,7 +21,7 @@ pub fn subcommand_hint(typed: &str) -> Option<&'static str> {
     let mut names: Vec<&'static str> = crate::subcommands::Subcommand::ALL
         .iter()
         .map(|cmd| cmd.name())
-        .collect();
+        .collect_vec();
     names.push("help");
     names.push("version");
     names.push("convert");
@@ -44,7 +45,7 @@ pub fn nearby_file_hint(path: &str) -> Option<String> {
         .ok()?
         .filter_map(|e| e.ok())
         .filter_map(|e| e.file_name().into_string().ok())
-        .collect();
+        .collect_vec();
     let near = did_you_mean(target, entries.iter().map(String::as_str))?;
     let (folder, _) = path.rsplit_once(target)?;
     Some(weavon_data::concat2(folder, near))
@@ -162,7 +163,7 @@ pub fn error_suggestion(error: &Error, args: &[String]) -> Option<String> {
             let names: Vec<&str> = supported_extensions_for_mode(format, mode)
                 .iter()
                 .map(weavon::Extension::name)
-                .collect();
+                .collect_vec();
             let typed = typed_extension(args, extension);
             typed
                 .as_deref()

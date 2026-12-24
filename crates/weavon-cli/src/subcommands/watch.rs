@@ -14,6 +14,7 @@
 
 use crate::BoxError;
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::hash::{DefaultHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -176,7 +177,7 @@ fn snapshot<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -> Snapshot {
     paths
         .into_iter()
         .map(|path| (path.clone(), path_state(path)))
-        .collect()
+        .collect_vec()
 }
 
 /// Returns `true` when `path` changed after `state`.
@@ -361,7 +362,7 @@ fn build(rest: &[String], previous: &Snapshot, progress: &mut Option<Progress>) 
             .chain(inputs)
             .map(|path| absolute(Path::new(path)))
             .filter(|path| !skip.contains(path))
-            .collect();
+            .collect_vec();
         if failed {
             paths.extend(previous.iter().map(|(path, _)| path.clone()));
         }

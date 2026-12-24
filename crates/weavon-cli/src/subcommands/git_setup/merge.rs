@@ -2,6 +2,7 @@
 //! that both branches changed.
 
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Display;
 
@@ -110,7 +111,7 @@ fn merge_files(base: &str, ours: &str, theirs: &str, path: &str) -> Result<i32> 
             let blocks = merged.document.blocks.iter();
             let texts: Vec<_> = blocks
                 .map(|b| stringify_blocks(std::slice::from_ref(b)))
-                .collect();
+                .collect_vec();
             let doc = &mut merged.document;
             let (source, missing) =
                 source::of_merge(doc, &comments, &file, their_side, &by, &mut media)?;

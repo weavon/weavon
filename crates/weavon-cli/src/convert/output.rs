@@ -117,7 +117,7 @@ pub(super) fn write_chunked_html_dir(dir: &str, zip: &[u8]) -> Result<()> {
         .entry_names()
         .into_iter()
         .map(str::to_owned)
-        .collect();
+        .collect_vec();
     for name in names {
         if name.ends_with('/') {
             continue;

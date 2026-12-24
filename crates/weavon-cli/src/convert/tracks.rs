@@ -97,7 +97,7 @@ pub(crate) fn outputs(parsed: &Parsed) -> Result<(Vec<OutputFile>, Vec<Step>)> {
         ));
     }
     Ok((
-        outputs.into_iter().map(|(_, output)| output).collect(),
+        outputs.into_iter().map(|(_, output)| output).collect_vec(),
         Vec::new(),
     ))
 }

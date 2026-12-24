@@ -1,5 +1,6 @@
 use crate::BoxError;
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::path::Path;
 
 use weavon::MediaBag;
@@ -24,7 +25,7 @@ pub(super) fn targets(flags: &Flags<'_>) -> Result<Vec<RedactTarget>> {
             text: text.into(),
             ignore_case: true,
         })
-        .collect();
+        .collect_vec();
     for rect in flags.all("--rect") {
         targets.push(
             region(rect).ok_or_else(|| {
@@ -70,7 +71,7 @@ fn text_targets(terms: &[String], ignore_case: bool) -> Vec<RedactTarget> {
             text: text.clone(),
             ignore_case,
         })
-        .collect()
+        .collect_vec()
 }
 
 pub(crate) fn add_hidden_matches(
@@ -84,7 +85,7 @@ pub(crate) fn add_hidden_matches(
     let texts = remaining_text(&doc, &known).map_err(failed)?.texts;
     let block = |text: String| Block::Plain(vec![Inline::Str(text.into())]);
     let mut hidden = Pandoc {
-        blocks: texts.into_iter().map(block).collect(),
+        blocks: texts.into_iter().map(block).collect_vec(),
         ..Pandoc::default()
     };
     let found = redact_document_with_tokens(&mut hidden, &mut MediaBag::default(), rule)?;
@@ -130,7 +131,7 @@ pub(crate) fn redact_in_place(
         )));
     }
     if !rest.binary_files.is_empty() {
-        let files: Vec<String> = rest.binary_files.iter().map(object_name).collect();
+        let files: Vec<String> = rest.binary_files.iter().map(object_name).collect_vec();
         let note = say!(
             "The PDF has attached files that are not text, in the objects {}. The redaction does not read the content of such a file, so check each file.",
             files.join(", ")
@@ -239,7 +240,7 @@ fn lines_by_number(report: &RedactionReport, targets: &[RedactTarget]) -> String
                 _ => say!("Term {} remains in the file."; n),
             }
         })
-        .collect();
+        .collect_vec();
     lines.extend(
         report
             .unchecked

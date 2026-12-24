@@ -1,4 +1,5 @@
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::path::Path;
 
 use weavon_cos::{EmbeddedFont, FontFormat};
@@ -43,7 +44,7 @@ fn embedded(face: &Face<'_>, text: &str) -> Result<EmbeddedFont> {
     let found: Vec<_> = text
         .chars()
         .filter_map(|c| Some((c, face.glyph(c).filter(|glyph| glyph.0 != 0)?)))
-        .collect();
+        .collect_vec();
     let mut used = GlyphSet::new();
     for &(c, glyph) in &found {
         let chars = used.entry_or_default(glyph);

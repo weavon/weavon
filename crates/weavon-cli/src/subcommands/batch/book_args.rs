@@ -455,7 +455,7 @@ pub(super) fn check_book_settings(config: &ExtendedConfig) -> Result<()> {
     ]
     .into_iter()
     .filter_map(|(key, set)| set.then_some(key))
-    .collect();
+    .collect_vec();
     if !unused.is_empty() {
         note(&say!(
             "[WARNING] {}: a book with 'targets' does not use '{}'",

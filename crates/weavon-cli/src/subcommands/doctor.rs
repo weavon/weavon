@@ -1,6 +1,7 @@
 //! `weavon doctor`: the environment checks (ADR 34 item 5).
 
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -181,7 +182,7 @@ fn collect() -> Report {
     let engines = pdf_engines_text()
         .lines()
         .map(|engine| (engine, find_program(engine, &path)))
-        .collect();
+        .collect_vec();
     Report {
         pandoc: Pandoc::find(&path),
         lua: cfg!(feature = "lua"),

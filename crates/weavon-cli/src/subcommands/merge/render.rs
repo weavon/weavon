@@ -3,6 +3,7 @@
 use super::rows::{PlannedRow, RowPlan, RowResult, handle_missing_placeholders};
 use super::*;
 use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 
@@ -76,7 +77,7 @@ pub(super) fn render_rows(
     let next_index = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
     let slots: Vec<Mutex<Option<RowResult>>> =
-        planned_rows.iter().map(|_| Mutex::new(None)).collect();
+        planned_rows.iter().map(|_| Mutex::new(None)).collect_vec();
 
     let run_worker = || {
         loop {
@@ -389,7 +390,7 @@ fn write_target_document(
     }
 
     if !shared.css.is_empty() {
-        let list = shared.css.iter().map(|c| Val::text(*c)).collect();
+        let list = shared.css.iter().map(|c| Val::text(*c)).collect_vec();
         opts.variables.insert("css", Val::List(list));
     }
 

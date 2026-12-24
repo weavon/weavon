@@ -12,6 +12,7 @@ pub mod hints;
 pub mod trust;
 
 use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::citations_lock::ResolveCitationsMode;
 use weavon::{CompatMode, DiagnosticFormat};
@@ -301,7 +302,7 @@ pub fn native_options() -> &'static [NativeDef] {
                     optional,
                 })
             })
-            .collect();
+            .collect_vec();
         opts.push(NativeDef {
             long: "clean-markup",
             short: None,

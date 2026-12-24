@@ -23,7 +23,7 @@ use std::time::Instant;
 
 use weavon::ast::json::JsonWriter;
 use weavon::ast::{MetaValue, Pandoc};
-use weavon::cache::{BatchCache, CachedHost};
+use weavon::cache::BatchCache;
 use weavon::crossref::{CrossrefOptions, chapters_from_meta, resolve_crossrefs};
 use weavon::diagrams::{DiagramOptions, DiagramOutput, expand_diagrams};
 use weavon::include::{IncludeOptions, expand_includes};

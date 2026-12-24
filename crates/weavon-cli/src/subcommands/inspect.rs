@@ -2,6 +2,7 @@
 //! (ADR 34 item 5).
 
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::fmt::Write as _;
 
 use weavon::ast::json::JsonWriter;
@@ -156,11 +157,11 @@ fn extension_names(loaded: &Loaded) -> Vec<&'static str> {
         .extensions
         .iter()
         .map(weavon::Extension::name)
-        .collect()
+        .collect_vec()
 }
 
 fn meta_keys(doc: &Pandoc) -> Vec<String> {
-    doc.meta.0.keys().map(ToString::to_string).collect()
+    doc.meta.0.keys().map(ToString::to_string).collect_vec()
 }
 
 fn counts(doc: &Pandoc) -> Counts {
@@ -214,7 +215,7 @@ fn report_text(loaded: &Loaded, config: Option<&str>, sections: &Sections) -> St
     }
     if sections.ast {
         out.push_str("ast:\n");
-        let blocks: Vec<&Block> = loaded.doc.blocks.iter().collect();
+        let blocks: Vec<&Block> = loaded.doc.blocks.iter().collect_vec();
         block_tree(&blocks, 1, &mut out);
     }
     weavon::terminal_text(&out).into_owned()
@@ -354,23 +355,23 @@ fn headings(doc: &Pandoc) -> Vec<(i64, String)> {
 /// Returns the blocks inside a block.
 fn children(block: &Block) -> Vec<&Block> {
     match block {
-        Block::BlockQuote(blocks) => blocks.iter().collect(),
+        Block::BlockQuote(blocks) => blocks.iter().collect_vec(),
         Block::Div(b) => {
             let (_, blocks) = &**b;
-            blocks.iter().collect()
+            blocks.iter().collect_vec()
         }
-        Block::BulletList(items) => items.iter().flatten().collect(),
+        Block::BulletList(items) => items.iter().flatten().collect_vec(),
         Block::OrderedList(b) => {
             let (_, items) = &**b;
-            items.iter().flatten().collect()
+            items.iter().flatten().collect_vec()
         }
         Block::DefinitionList(items) => items
             .iter()
             .flat_map(|(_, definitions)| definitions.iter().flatten())
-            .collect(),
+            .collect_vec(),
         Block::Figure(b) => {
             let (_, _, blocks) = &**b;
-            blocks.iter().collect()
+            blocks.iter().collect_vec()
         }
         _ => Vec::new(),
     }

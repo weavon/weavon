@@ -1,6 +1,7 @@
 //! The application of the command-line options to the settings.
 
 use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::shared::IntoText;
 #[cfg(test)]
@@ -657,7 +658,7 @@ fn code_classes(arg: &str) -> Vec<String> {
     arg.split([' ', ','])
         .filter(|class| !class.is_empty())
         .map(str::to_owned)
-        .collect()
+        .collect_vec()
 }
 
 fn shift_heading_level_by(arg: &str) -> Result<i64> {

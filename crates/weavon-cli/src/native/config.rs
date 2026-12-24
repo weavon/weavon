@@ -11,6 +11,7 @@
 //! for one run.
 
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::sync::Arc;
 use weavon::ast::slicing::SliceExt as _;
 
@@ -483,8 +484,8 @@ fn parse_wrap(value: &str) -> Option<WrapOption> {
 pub fn print(config: Option<ExtendedConfig>, parsed: &Parsed, settings: &Settings) -> String {
     let mut extended = config.unwrap_or_default();
     let config = &mut extended.base;
-    let typed: Vec<Opt> = parsed.actions.iter().map(|action| action.opt).collect();
-    let native: Vec<&str> = parsed.native.iter().map(|action| action.name).collect();
+    let typed: Vec<Opt> = parsed.actions.iter().map(|action| action.opt).collect_vec();
+    let native: Vec<&str> = parsed.native.iter().map(|action| action.name).collect_vec();
     let mut cli = |key: &str| {
         config.origins.insert(key.to_owned(), ConfigOrigin::Cli);
     };
@@ -573,7 +574,7 @@ pub fn print(config: Option<ExtendedConfig>, parsed: &Parsed, settings: &Setting
     config
         .include_in_header
         .clone_from(&settings.include_in_header);
-    config.syntax_definitions = settings.syntax_definitions.iter().cloned().collect();
+    config.syntax_definitions = settings.syntax_definitions.iter().cloned().collect_vec();
     if changed.contains(&"columns") {
         config.columns = usize::try_from(settings.columns).ok();
     }

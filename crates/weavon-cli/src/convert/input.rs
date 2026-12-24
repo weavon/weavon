@@ -1,5 +1,6 @@
 use crate::BoxError;
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::io::Read;
 use weavon::shared::IntoText;
 
@@ -70,7 +71,7 @@ pub(super) fn guess_format(inputs: &[String], default: &str, context: &mut Conte
         inputs
             .iter()
             .map(|path| extension_of(path).into_text())
-            .collect(),
+            .collect_vec(),
         default.into_text(),
     ));
     default.to_owned()
@@ -480,7 +481,7 @@ pub(super) fn reader_options(
         .indented_code_classes
         .iter()
         .map(|s| s.as_str().into_text())
-        .collect();
+        .collect_vec();
     options.default_image_extension = settings.default_image_extension.as_str().into_text();
     options.track_changes = settings.track_changes;
     options.strip_comments = settings.strip_comments;
@@ -488,7 +489,7 @@ pub(super) fn reader_options(
         .typst_inputs
         .iter()
         .map(|(k, v)| (k.as_str().into_text(), v.as_str().into_text()))
-        .collect();
+        .collect_vec();
     options.ipynb_output = settings.ipynb_output;
     options
 }
@@ -631,7 +632,7 @@ impl VisitorMut for FileScope<'_> {
 pub(super) fn file_scope_paths<'a>(names: impl Iterator<Item = &'a str>) -> Vec<(Text, Text)> {
     names
         .map(|name| (name.into_text(), file_scope_prefix(name)))
-        .collect()
+        .collect_vec()
 }
 
 /// The identifiers of a document tree in JSON or native format stay.

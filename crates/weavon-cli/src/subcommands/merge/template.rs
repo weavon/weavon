@@ -16,6 +16,7 @@
 //!   intact inside loops and conditionals.
 
 use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::ast::slicing::SliceExt as _;
 mod lexer;
 
@@ -461,7 +462,7 @@ fn parse_expr(raw: &str, line: usize, name: &str) -> Result<Expr> {
         Vec::new()
     } else {
         let rem = rem.strip_prefix("this.").unwrap_or(rem);
-        let segs: Vec<String> = rem.split('.').map(str::to_owned).collect();
+        let segs: Vec<String> = rem.split('.').map(str::to_owned).collect_vec();
         if segs.iter().any(String::is_empty) {
             return Err(parse_err!(
                 "weavon merge: template '{}' line {}: invalid field path '{}'.";

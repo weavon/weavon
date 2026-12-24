@@ -338,8 +338,8 @@ pub(super) fn copy_referenced_local_assets(
 }
 
 fn relative_url_between(from_dir: &Path, to_file: &Path) -> String {
-    let from_parts: Vec<_> = from_dir.components().collect();
-    let to_parts: Vec<_> = to_file.components().collect();
+    let from_parts: Vec<_> = from_dir.components().collect_vec();
+    let to_parts: Vec<_> = to_file.components().collect_vec();
     let common = from_parts
         .iter()
         .zip(&to_parts)

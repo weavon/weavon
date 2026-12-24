@@ -3,6 +3,7 @@
 
 use crate::BoxError;
 use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::ast::Pandoc;
 use weavon::search_path::Platform;
 use weavon::shared::{IntoText, text_from};
@@ -478,6 +479,8 @@ fn is_wasm(path: &str) -> bool {
 mod wasm {
     use std::time::{Duration, Instant};
 
+    use crate::lists::CollectVec as _;
+
     use super::{Found, failure, on_path};
     use crate::Result;
     use weavon::{Context, ProcessOutput, ProcessRequest, Text};
@@ -610,7 +613,7 @@ mod wasm {
                     .filter(|name| !KEPT_VARIABLES.contains(name))
                     .map(|name| (weavon::shared::text_from(name), None)),
             )
-            .collect()
+            .collect_vec()
     }
 
     /// Runs the filter in `wasmtime`. The guest gets no directory and only
@@ -700,7 +703,7 @@ fn start_script(
     context.check_program(&found.program)?;
     let arguments: Vec<Text> = std::iter::once(text_from(found.program.as_str()))
         .chain(args.iter().cloned())
-        .collect();
+        .collect_vec();
     context.host().run_process(program, &arguments, input)
 }
 
@@ -724,7 +727,7 @@ fn failure(label: &str, message: String) -> BoxError {
 /// `PANDOC_READER_OPTIONS`, with the fields in the order of Pandoc. The
 /// `--typst-input` pairs come last first, as in Pandoc.
 fn reader_options_json(options: &ReaderOptions, typst_inputs: &[(Text, Text)]) -> String {
-    let mut extensions: Vec<&str> = options.extensions.iter().map(|e| e.name()).collect();
+    let mut extensions: Vec<&str> = options.extensions.iter().map(|e| e.name()).collect_vec();
     crate::info::sort_extensions(&mut extensions);
     let track_changes = match options.track_changes {
         TrackChanges::AcceptChanges => "accept-changes",

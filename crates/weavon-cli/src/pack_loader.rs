@@ -3,6 +3,7 @@
 pub(crate) mod ocr;
 
 use crate::BoxError;
+use crate::lists::CollectVec as _;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -113,7 +114,7 @@ impl Installed {
                 claims: names
                     .iter()
                     .map(|name| UnverifiedClaim::of(&store, name, &limits))
-                    .collect(),
+                    .collect_vec(),
             }),
         }
     }
@@ -246,10 +247,13 @@ pub(crate) fn plugin_formats() -> (Vec<String>, Vec<Error>) {
         .iter()
         .flat_map(|plugin| plugin.descriptor.formats())
         .map(|format| format.name().to_owned())
-        .collect();
+        .collect_vec();
     formats.sort_cold();
     formats.dedup();
-    let refused = refusals.into_iter().map(|refusal| refusal.error).collect();
+    let refused = refusals
+        .into_iter()
+        .map(|refusal| refusal.error)
+        .collect_vec();
     (formats, refused)
 }
 
@@ -263,8 +267,11 @@ pub(crate) fn installed_plugin_versions(dir: &Path) -> (Vec<(String, String)>, V
             let manifest = plugin.loaded.pack.manifest();
             (manifest.name.as_str().to_owned(), manifest.version.clone())
         })
-        .collect();
-    let refused = refusals.into_iter().map(|refusal| refusal.error).collect();
+        .collect_vec();
+    let refused = refusals
+        .into_iter()
+        .map(|refusal| refusal.error)
+        .collect_vec();
     (versions, refused)
 }
 
@@ -325,7 +332,7 @@ impl Plugin {
                 let (distance, format) = wanted.nearest(&plugin.descriptor)?;
                 Some((distance, plugin, format))
             })
-            .collect();
+            .collect_vec();
         let nearest = matches.iter().map(|(distance, ..)| *distance).min();
         let mut chosen = matches
             .iter()
@@ -346,7 +353,7 @@ impl Plugin {
         let mut warnings: Vec<String> = refusals
             .iter()
             .map(|refusal| refusal.error.to_string())
-            .collect();
+            .collect_vec();
         let Some((_, plugin, format)) = found else {
             return Ok((None, warnings));
         };

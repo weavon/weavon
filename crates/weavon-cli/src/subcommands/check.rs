@@ -21,6 +21,7 @@ pub(super) mod x509;
 
 use crate::BoxError;
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::borrow::Cow;
 
 use self::citations::CitationCheck;
@@ -94,7 +95,7 @@ fn check_names(checks: u8) -> Vec<&'static str> {
         .iter()
         .filter(|(_, bit)| bit.count_ones() == 1 && checks & bit != 0)
         .map(|(name, _)| *name)
-        .collect()
+        .collect_vec()
 }
 
 const ERROR: u8 = 1;

@@ -3,6 +3,7 @@
 //! model and the structured diagnostics. Compat mode does not call them.
 
 use crate::Result;
+use crate::lists::CollectVec as _;
 use std::collections::HashSet;
 use std::path::{Path, is_separator};
 use std::sync::{Mutex, PoisonError};
@@ -161,7 +162,7 @@ pub(super) fn alias_extracted_latex_svgs(dir: &str, context: &mut Context) {
                 },
             )
         })
-        .collect();
+        .collect_vec();
     for (aliased, item) in aliases {
         if context.media.get(&aliased).is_none() {
             context.media.insert(aliased, item);
@@ -194,7 +195,7 @@ pub(super) fn write_latex_media_pngs(
                     || key.to_ascii_lowercase().ends_with(".png"))
         })
         .map(|(key, item)| (key.to_string(), item.contents.clone()))
-        .collect();
+        .collect_vec();
     if pngs.is_empty() {
         return Ok(());
     }
@@ -371,7 +372,7 @@ pub(super) fn print_diagnostics(native: &NativeSettings, context: &Context, erro
             diagnostic.severity == Severity::Error || context.state.verbosity >= Verbosity::Warning
         })
         .cloned()
-        .collect();
+        .collect_vec();
     if format == DiagnosticFormat::Human {
         if let Some(error) = error
             && diagnostics
@@ -398,7 +399,7 @@ pub(super) fn print_diagnostics(native: &NativeSettings, context: &Context, erro
                 && !matches!(message, LogMessage::NotUtf8Encoded(_))
         })
         .map(log_diagnostic)
-        .collect();
+        .collect_vec();
     all.extend(diagnostics.iter().cloned());
     if let Some(error) = error {
         if !diagnostics
@@ -553,7 +554,7 @@ fn shown_diagnostics(diagnostics: &[Diagnostic], verbosity: Verbosity) -> Vec<Di
             Severity::Info | Severity::Hint => false,
         })
         .cloned()
-        .collect()
+        .collect_vec()
 }
 
 #[cfg(test)]

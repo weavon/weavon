@@ -1,6 +1,7 @@
 //! The trust records on the disk: their text form, their folder, and the
 //! permissions that keep other users from changing them.
 
+use crate::lists::CollectVec as _;
 use weavon::Host;
 use weavon::ast::SortCold as _;
 use weavon::config::ProjectFile;
@@ -292,7 +293,7 @@ impl Store {
                     Unread::Ignored(message) => message,
                 })
             })
-            .collect();
+            .collect_vec();
         records.sort_cold_by(|a, b| match (a, b) {
             (Ok(a), Ok(b)) => a.config.path.cmp(&b.config.path),
             (Ok(_), Err(_)) => std::cmp::Ordering::Less,

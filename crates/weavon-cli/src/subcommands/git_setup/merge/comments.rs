@@ -1,3 +1,4 @@
+use crate::lists::CollectVec as _;
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
@@ -266,7 +267,7 @@ fn set_of(len: usize, members: impl Iterator<Item = usize>) -> Vec<bool> {
 /// `old`.
 fn same_units(old: &Marked<'_>, new: &Marked<'_>, unique: &[(usize, usize)]) -> UnitPairs {
     let is_unique = set_of(new.units.len(), unique.iter().map(|(_, y)| *y));
-    let mut news: Vec<_> = (0..new.units.len()).collect();
+    let mut news: Vec<_> = (0..new.units.len()).collect_vec();
     news.retain(|y| is_set(&is_unique, *y));
     let is_pair = |x: usize, y: usize| unique.get(x).map(|(_, y)| y) == news.get(y);
     let edits = shortest_edits([unique.len(), news.len()], SEARCH, &is_pair);
@@ -361,9 +362,9 @@ fn unit_maps(old: &Marked<'_>, new: &Marked<'_>) -> Vec<Option<UnitMap>> {
     set_pairs(&mut found, &unique);
     let used = |found: &[Option<usize>]| set_of(new.units.len(), found.iter().copied().flatten());
     let is_used = used(&found);
-    let mut olds: Vec<_> = (0..old.units.len()).collect();
+    let mut olds: Vec<_> = (0..old.units.len()).collect_vec();
     olds.retain(|at| partner(&found, *at).is_none());
-    let mut news: Vec<_> = (0..new.units.len()).collect();
+    let mut news: Vec<_> = (0..new.units.len()).collect_vec();
     news.retain(|unit| !is_set(&is_used, *unit));
     set_pairs(
         &mut found,
@@ -397,7 +398,7 @@ fn unit_maps(old: &Marked<'_>, new: &Marked<'_>) -> Vec<Option<UnitMap>> {
         })?;
         Some(UnitMap { unit, text })
     });
-    maps.collect()
+    maps.collect_vec()
 }
 
 fn partner(found: &[Option<usize>], at: usize) -> Option<usize> {
@@ -421,7 +422,7 @@ fn similar_units(units: [(&Marked<'_>, &[usize]); 2], same: &[(usize, usize)]) -
             });
             Some((at, words))
         });
-        words.collect::<Vec<_>>()
+        words.collect_vec()
     });
     let mut with_word = HashMap::<u64, Vec<usize>>::new();
     for (place, (_, words)) in news.iter().enumerate() {
@@ -457,7 +458,7 @@ fn similar_units(units: [(&Marked<'_>, &[usize]); 2], same: &[(usize, usize)]) -
             let is_similar = percent >= MIN_SIMILARITY_PERCENT;
             is_similar.then_some((Reverse(percent), distance, place, new_place))
         });
-        let mut near: Vec<_> = near.collect();
+        let mut near: Vec<_> = near.collect_vec();
         near.sort_cold();
         near.truncate(MAX_CANDIDATES_PER_UNIT);
         similar.extend(near);
@@ -472,7 +473,7 @@ fn similar_units(units: [(&Marked<'_>, &[usize]); 2], same: &[(usize, usize)]) -
         (*old_is_used, *new_is_used) = (true, true);
         Some((olds.get(old)?.0, news.get(new)?.0))
     });
-    pairs.collect()
+    pairs.collect_vec()
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -781,7 +782,7 @@ fn merge_texts(texts: [&[Inline]; 3]) -> Option<Vec<Inline>> {
     let is_clean = merged.is_clean();
     match <[Block; 1]>::try_from(merged.document.blocks) {
         Ok([Block::Plain(text)]) if is_clean => {
-            Some(text.into_iter().flat_map(split_text).collect())
+            Some(text.into_iter().flat_map(split_text).collect_vec())
         }
         _ => None,
     }
@@ -809,7 +810,7 @@ fn split_text(inline: Inline) -> Vec<Inline> {
     match inline {
         Inline::Str(text) => {
             let parts = tokens(&text).into_iter();
-            parts.map(|part| Inline::Str(part.into())).collect()
+            parts.map(|part| Inline::Str(part.into())).collect_vec()
         }
         inline => vec![inline],
     }
@@ -915,7 +916,7 @@ pub(super) fn changed_texts<'a>(
 ) -> Vec<(&'a [Inline], &'a [Inline])> {
     let list = listed(doc, comments).into_iter();
     let texts = list.filter_map(|new| Some((&*file.get(&new.id)?.text, &*new.comment.text)));
-    texts.filter(|(old, new)| old != new).collect()
+    texts.filter(|(old, new)| old != new).collect_vec()
 }
 
 pub(super) fn are_those_of(doc: &Pandoc, comments: &Comments, file: &Side) -> bool {

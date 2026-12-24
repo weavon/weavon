@@ -1,4 +1,5 @@
 use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::byte_source::SliceSource;
 use weavon_cos::{CosDoc, Indirect, Object, Page, PageRange, Rect, StreamRef};
 
@@ -116,7 +117,7 @@ fn copied(
             Edit::Extract(range) | Edit::Reorder(range) => {
                 range.resolve(input.len()).map_err(failed)?
             }
-            _ => (0..input.len()).collect(),
+            _ => (0..input.len()).collect_vec(),
         };
         for i in order {
             let page = written
