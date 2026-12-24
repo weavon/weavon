@@ -1,5 +1,7 @@
 use super::*;
 
+mod structure;
+
 #[test]
 fn split_task_item_requires_explicit_space_or_end() {
     let followed_by_strong = vec![Block::Plain(vec![

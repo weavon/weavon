@@ -154,12 +154,12 @@ fn a_pdf_claims_pdfua1_only_when_it_passes_the_checks() {
         (
             "skipped level",
             vec![header(1, "a", "A"), header(3, "b", "B")],
-            false,
+            true,
         ),
         (
             "first level",
             vec![header(2, "a", "A"), para("Text.")],
-            false,
+            true,
         ),
         (
             "figure",
@@ -249,12 +249,11 @@ fn default_pdf_omits_false_pdfua1_claim_when_ua_checks_fail() {
         vec![
             header(1, "doc", "Doc"),
             Block::Para(vec![image("ok.png", "", &[])]),
-            header(4, "skip", "Skip"),
         ],
     );
 
     // 1. Implicit default preset: succeeds cleanly, claims PDF/A-2u, and MUST NOT
-    // stamp `<pdfuaid:part>1</pdfuaid:part>` because figure alt & heading hierarchy fail.
+    // stamp `<pdfuaid:part>1</pdfuaid:part>` because the figure has no alt text.
     let mut default_ctx = media_context(&[("ok.png", &png_bytes)]);
     let default_pdf = write_embedded_pdf(
         &bad_ua_doc,
@@ -299,11 +298,6 @@ fn default_pdf_omits_false_pdfua1_claim_when_ua_checks_fail() {
         .expect("expected W_PDF_UA_NONCOMPLIANT diagnostic");
     assert!(
         ua_warn.message.contains("pdfua.figure_alt"),
-        "{}",
-        ua_warn.message
-    );
-    assert!(
-        ua_warn.message.contains("pdfua.heading_hierarchy"),
         "{}",
         ua_warn.message
     );

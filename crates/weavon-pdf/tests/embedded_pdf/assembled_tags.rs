@@ -374,9 +374,11 @@ fn an_archive_standard_keeps_the_pdfua1_claim_of_a_document_that_passes() {
         assert_passes(&pdf, archive);
         assert_passes(&pdf, ComplianceStandard::PdfUa1);
 
-        let skips = doc(&[], vec![header(1, "a", "One"), header(3, "b", "Three")]);
+        let art = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' \
+             height='9'%3E%3Crect width='9' height='9'/%3E%3C/svg%3E";
+        let no_alt = doc(&[], vec![Block::Para(vec![image(art, "", &[])])]);
         let mut context = Context::pure();
-        let pdf = write(&skips, &mut context);
+        let pdf = write(&no_alt, &mut context);
         assert_passes(&pdf, archive);
         assert!(!check_pdf_compliance(&pdf, ComplianceStandard::PdfUa1).passed);
         assert_eq!(codes(&context), Vec::<String>::new());

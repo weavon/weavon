@@ -1326,6 +1326,14 @@ mod tests {
         );
     }
 
+    /// Changes the type of a heading in the file, because the engine writes
+    /// only heading levels with no gap.
+    fn with_heading_type(mut pdf: Vec<u8>, from: &[u8; 6], to: &[u8; 6]) -> Vec<u8> {
+        let at = pdf.windows(6).position(|window| window == from).unwrap();
+        pdf[at..at + 6].copy_from_slice(to);
+        pdf
+    }
+
     #[test]
     fn pdfua_rejects_skipped_headings_and_untagged_or_altless_images_and_supports_a2b_and_a2u_title()
      {
@@ -1341,19 +1349,18 @@ mod tests {
             assert_eq!(ComplianceStandard::parse(raw), Some(expected), "{raw}");
         }
 
-        // 2. Skipped heading levels (H1 -> H3 and H1 -> H4) fail pdfua.heading_hierarchy.
+        // 2. A skipped heading level (H1 -> H3) fails pdfua.heading_hierarchy.
         let skipped_doc = Pandoc {
             meta: sample_doc().meta,
             blocks: vec![
                 Block::header(1, Attr::default(), vec![Inline::Str("Top".into())]),
-                Block::header(3, Attr::default(), vec![Inline::Str("Skipped H3".into())]),
-                Block::header(1, Attr::default(), vec![Inline::Str("Again".into())]),
-                Block::header(4, Attr::default(), vec![Inline::Str("Skipped H4".into())]),
+                Block::header(2, Attr::default(), vec![Inline::Str("Skipped H3".into())]),
             ],
         };
         let mut ctx = Context::pure();
         let skipped_pdf =
             write_embedded_pdf(&skipped_doc, &EmbeddedPdfOptions::default(), &mut ctx).unwrap();
+        let skipped_pdf = with_heading_type(skipped_pdf, b"/S /H2", b"/S /H3");
         let ua_rep = check_pdf_compliance(&skipped_pdf, ComplianceStandard::PdfUa1);
         assert!(!ua_rep.passed, "{}", ua_rep.format_human());
         assert!(
@@ -1548,6 +1555,7 @@ mod tests {
         let mut h2_ctx = Context::pure();
         let h2_pdf =
             write_embedded_pdf(&h2_first_doc, &EmbeddedPdfOptions::default(), &mut h2_ctx).unwrap();
+        let h2_pdf = with_heading_type(h2_pdf, b"/S /H1", b"/S /H2");
         let h2_rep = check_pdf_compliance(&h2_pdf, ComplianceStandard::PdfUa1);
         assert!(
             h2_rep

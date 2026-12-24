@@ -460,12 +460,17 @@ fn a_merged_pdf_makes_no_claim_that_a_source_makes_falsely() {
     let path = |name: &str| work.0.join(name);
     std::fs::write(path("doc.md"), DOCUMENT).unwrap();
     std::fs::write(
-        path("low.md"),
-        "---\ntitle: Low\nlang: en\n---\n\n## Low\n\nText.\n",
+        path("no-alt.md"),
+        "---\ntitle: Art\nlang: en\n---\n\n# Art\n\n![](art.svg)\n",
+    )
+    .unwrap();
+    std::fs::write(
+        path("art.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#,
     )
     .unwrap();
     work.ok(".", &["doc.md", "-o", "a.pdf"]);
-    work.ok(".", &["low.md", "-o", "low.pdf"]);
+    work.ok(".", &["no-alt.md", "-o", "no-alt.pdf"]);
     with_catalog(&path("a.pdf"), &path("untagged.pdf"), |catalog, _| {
         catalog.remove(b"StructTreeRoot");
         catalog.remove(b"MarkInfo");
@@ -473,15 +478,15 @@ fn a_merged_pdf_makes_no_claim_that_a_source_makes_falsely() {
     let claim = "<rdf:Description rdf:about=\"\" \
          xmlns:pdfuaid=\"http://www.aiim.org/pdfua/ns/id/\">\
          <pdfuaid:part>1</pdfuaid:part></rdf:Description></rdf:RDF>";
-    with_catalog(&path("low.pdf"), &path("heading.pdf"), |_, packet| {
+    with_catalog(&path("no-alt.pdf"), &path("figure.pdf"), |_, packet| {
         *packet = packet.replace("</rdf:RDF>", claim);
     });
-    assert!(claims(&path("heading.pdf")).is_pdfua1());
+    assert!(claims(&path("figure.pdf")).is_pdfua1());
 
     for files in [
         ["a.pdf", "untagged.pdf"],
-        ["heading.pdf", "a.pdf"],
-        ["heading.pdf", "heading.pdf"],
+        ["figure.pdf", "a.pdf"],
+        ["figure.pdf", "figure.pdf"],
     ] {
         let messages = work.ok(".", &["pdf", "merge", files[0], files[1], "-o", "out.pdf"]);
         let found = claims(&path("out.pdf"));

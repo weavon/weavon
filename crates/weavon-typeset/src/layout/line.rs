@@ -772,7 +772,7 @@ impl Line {
 }
 
 /// The alignment of the lines of a block.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Align {
     /// The start edge of the base direction.
     Start,

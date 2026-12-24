@@ -1,0 +1,76 @@
+# How the runs of one paragraph join. The results come from black-box runs of
+# Pandoc 3.14 on a DOCX file with one paragraph for each case.
+#
+# Each line has a case and the results of --track-changes=accept, reject and
+# all. One result means that the three results are equal.
+#
+# A case has the runs FORMAT:TEXT, where _ is a space and ^ is a line break.
+# The formats are p plain, b bold, i italic, u underline, h highlight, x
+# superscript, c code, and mixes such as biu. A group has a name and [ ]: d and
+# i are a deletion and an insertion, dm and im are the two parts of a move, k is
+# a hyperlink, fh is a HYPERLINK field and fx is a DATE field. The other items
+# are gb (the _GoBack bookmark), er (a run with no content), e (the same with
+# bold), lb (a rendered page break), cs1 and ce1 (the ends of a comment range),
+# cs2 (the start of the range of an empty comment), cr (a comment reference) and
+# fn (a footnote).
+b:bold_ d[ b:alpha ] i[ b:BETA2 ] b:_here | Strong(bold) _ Strong(BETA2 _ here) | Strong(bold _ alpha _ here) | Strong(bold _ <deletion alpha> <insertion BETA2> _ here)
+b:bold_ d[ b:alpha_ ] b:here | Strong(bold) _ Strong(here) | Strong(bold _ alpha) _ Strong(here) | Strong(bold) _ <deletion Strong(alpha) _> Strong(here)
+b:bold d[ b:alpha ] b:here | Strong(boldhere) | Strong(boldalphahere) | Strong(bold <deletion alpha> here)
+b:bold_ i[ b:BETA_ ] b:here | Strong(bold _ BETA) _ Strong(here) | Strong(bold) _ Strong(here) | Strong(bold) _ <insertion Strong(BETA) _> Strong(here)
+i:a_ d[ i:b ] i[ i:c ] i:_d | Emph(a) _ Emph(c _ d) | Emph(a _ b _ d) | Emph(a _ <deletion b> <insertion c> _ d)
+bi:a_ d[ bi:b ] b:_c | Emph(Strong(a)) _ Strong(c) | Strong(Emph(a _ b) _ c) | Strong(Emph(a _ <deletion b>) _ c)
+u:a_ dm[ u:b ] im[ u:c ] u:_d | Underline(a) _ Underline(c _ d) | Underline(a _ b _ d) | Underline(a _ <deletion b> <insertion c> _ d)
+biuhx:a | Emph(Strong(<mark Superscript(Underline(a))>))
+c:a d[ c:b ] i[ c:c ] c:d | `a` `c` `d` | `a` `b` `d` | `a` <deletion `b`> <insertion `c`> `d`
+p:a_ d[ p:b_ ] p:c | a _ c | a _ b _ c | a _ <deletion b _> c
+p:a_ i[ p:_b_ ] p:_c | a _ b _ c | a _ c | a _ <insertion _ b _> _ c
+b:a_ i[ b:_b_ b:_c_ ] b:_d | Strong(a) _ Strong(b _ c) _ Strong(d) | Strong(a) _ Strong(d) | Strong(a) _ <insertion _ Strong(b _ c) _> _ Strong(d)
+b:a_ d[ ] b:_b | Strong(a) _ Strong(b) | Strong(a) _ Strong(b) | Strong(a) _ <deletion > _ Strong(b)
+b:a_ d[ d[ ] ] b:_b | Strong(a) _ Strong(b) | Strong(a) _ Strong(b) | Strong(a) _ <deletion <deletion >> _ Strong(b)
+b:a_ d[ i[ b:b ] ] b:_c | Strong(a) _ Strong(c) | Strong(a) _ Strong(c) | Strong(a _ <deletion <insertion b>> _ c)
+i[ b:a_ ] d[ i:_b ] bi:c | Strong(a) _ Emph(Strong(c)) | Emph(b Strong(c)) | <insertion Strong(a) _> <deletion _ Emph(b)> Emph(Strong(c))
+i[ i[ b:a ] ] i[ b:b_ ] | Strong(ab) |  | <insertion <insertion Strong(ab) _>>
+k[ b:a_ d[ b:b ] b:_c ] b:_d | Link(Strong(a) _ Strong(c)) _ Strong(d) | Strong(Link(a _ b _ c) _ d) | Strong(Link(a _ <deletion b> _ c) _ d)
+d[ k[ b:a_ ] ] b:_b | Strong(b) | Link(Strong(a)) _ Strong(b) | <deletion Link(Strong(a)) _> _ Strong(b)
+h:a_ d[ h:b ] h:_c | <mark a> _ <mark c> | <mark a _ b _ c> | <mark a _ <deletion b> _ c>
+d[ h: ] i[ h: ] p:a | <mark > a | <mark > a | <mark <deletion <insertion >>> a
+b:a_ gb b:_b | Strong(a) _ Strong(b)
+b:a_ gb i:_b | Strong(a) _ Emph(b)
+i[ gb ] b:a_ i[ gb ] b:_b | Strong(a) _ Strong(b) | Strong(a) _ Strong(b) | <insertion > Strong(a) _ <insertion > _ Strong(b)
+b:a i:b_ bi:_c | Strong(a) Emph(b _ Strong(c))
+bi:a iu:b biu:c | Emph(Strong(a) Underline(b Strong(c)))
+b:_ i:a_ p:_b | Emph(a) _ b
+bi:a_ b:b | Strong(Emph(a) _ b)
+u:x bu:_y_ iu:z | Underline(x _ Strong(y) _ Emph(z))
+c:a c:b | `a` `b`
+b:a_ er b:_b | Strong(a) _ Strong(b)
+b:a_ lb b:_b | Strong(a) _ Strong(b)
+b:a_ e b:_b | Strong(a _ b)
+i:a_ e i:_b | Emph(a) _ Emph(b)
+p:a h: p:b | a <mark > b
+b:a_ cr b:_b | Strong(a) _ Strong(b)
+b:q_ cs1 b:_a_ ce1 b:_c | Strong(q) _ Strong(a) _ Strong(c) | Strong(q) _ Strong(a) _ Strong(c) | Strong(q) _ <comment-start remark> _ Strong(a) _ <comment-end > _ Strong(c)
+b:q cs1 b:a ce1 b:c | Strong(qac) | Strong(qac) | Strong(q) <comment-start remark> Strong(a) <comment-end > Strong(c)
+b:a_ fx[ b:1 ] b:_c | Strong(a _ 1 _ c)
+b:a_ fx[ b:_1_ b:_d_ ] b:_c | Strong(a) _ Strong(1 _ d) _ Strong(c)
+b:a_ i[ fx[ b:_1_ ] ] b:_c | Strong(a) _ Strong(1) _ Strong(c) | Strong(a) _ Strong(c) | Strong(a) _ <insertion _ Strong(1) _> _ Strong(c)
+b:a_ fh[ b:x ] b:_c | Strong(a _ Link(x) _ c)
+b:a_ fh[ ] b:_c | Strong(a) _ Strong(c)
+fh[ b:a ] fh[ b:b ] | Link(Strong(ab))
+fh[ b:a_ ] fh[ b:b ] | Link(Strong(a) _ Strong(b))
+fh[ b:a_ ] b:b | Link(Strong(a)) _ Strong(b)
+fx[ fh[ b:a_ ] ] fh[ b:b ] | Link(Strong(a)) _ Link(Strong(b))
+k[ p:a_ ] k[ p:_b ] | Link(a _ b)
+b:a_^ i:_^b | Strong(a LineBreak) Emph(LineBreak b)
+b:a_^ p:_ p:^b | Strong(a LineBreak) LineBreak b
+p:a_^_b | a LineBreak b
+k[ b:a^ ] p:_b | Link(Strong(a LineBreak)) _ b
+b:a_ fn b:_c | Strong(a) _ Note _ Strong(c)
+cs1 cs1 | | | <comment-start remarkremark>
+cs1 d[ cs1 ] | | | <comment-start remark <deletion remark>>
+d[ cs1 ] cs1 | | | <comment-start <deletion remark> remark>
+d[ cs1 ] d[ cs1 ] | | | <deletion <comment-start remarkremark>>
+cs2 d[ ] i[ ] | | | <comment-start <deletion <insertion >>>
+d[ ] cs2 i[ ] dm[ ] | | | <deletion <comment-start <insertion >>>
+cs2 d[ ] cs2 d[ ] | | | <deletion <comment-start >>
+cs2 ce1 d[ ] | | | <comment-start <comment-end <deletion >>>

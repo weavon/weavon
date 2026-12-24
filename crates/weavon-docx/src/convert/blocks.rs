@@ -8,9 +8,7 @@ use weavon_ast::{Attr, Block, Caption, Inline, ListAttributes, Text};
 use weavon_core::shared::stringify;
 use weavon_core::{Error, TrackChanges};
 
-use super::formatting::{
-    is_space, normalize_inline_list, push_normalized_inline, trim_para_edges_in_place,
-};
+use super::formatting::{is_space, trim_para_edges_in_place};
 use super::{BodyItem, Converter, ListCounters, ParaMarkChange, ParsedPara};
 use crate::numbering::{ListKind, ResolvedListItem};
 use crate::styles::{StyleNames, heading_info};
@@ -70,15 +68,6 @@ impl<'a, 'b> Converter<'a, 'b> {
         } else {
             if let Some(item_origins) = &mut item_origins {
                 item_origins.extend((0..items.len()).map(|index| Some(index..index + 1)));
-            }
-            if self.has_needs_normalize {
-                for item in items.iter_mut() {
-                    if let BodyItem::Para(p) = item
-                        && p.needs_normalize
-                    {
-                        p.inlines = normalize_inline_list(std::mem::take(&mut p.inlines));
-                    }
-                }
             }
             items.as_mut_slice()
         };

@@ -22,6 +22,8 @@ mod paragraph_mark_tests;
 mod reader_tests;
 #[cfg(test)]
 mod rule_tests;
+#[cfg(test)]
+mod run_join_tests;
 mod shadow;
 mod styles;
 mod symbol;
