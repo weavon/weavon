@@ -55,11 +55,6 @@ const MAX_ENTITY_DEPTH: usize = 64;
 /// The largest attribute count for a linear check of resolved names.
 const LINEAR_ATTR_CHECK_MAX: usize = 32;
 
-/// Cap on the initial `Vec` capacity pre-reserved for non-`xmlns` attributes
-/// on a single start tag so attacker-controlled inputs cannot over-allocate
-/// ahead of DOM budget enforcement.
-const INITIAL_ATTR_RESERVE_MAX: usize = 16;
-
 const XML_NS_URI: &str = "http://www.w3.org/XML/1998/namespace";
 const XMLNS_NS_URI: &str = "http://www.w3.org/2000/xmlns/";
 
@@ -604,10 +599,15 @@ pub fn decode_utf8(bytes: &[u8]) -> Result<&str, XmlError> {
 
 /// Releases a tree of [`XmlNode`] values iteratively without overflowing the
 /// call stack on deeply nested XML documents.
-pub fn drop_nodes(mut nodes: Vec<XmlNode>) {
-    while let Some(node) = nodes.pop() {
-        if let XmlNode::Element(mut element) = node {
-            nodes.append(&mut element.children);
+pub fn drop_nodes(nodes: Vec<XmlNode>) {
+    let mut lists = vec![nodes];
+    while let Some(mut list) = lists.pop() {
+        for node in &mut list {
+            if let XmlNode::Element(element) = node
+                && !element.children.is_empty()
+            {
+                lists.push(std::mem::take(&mut element.children));
+            }
         }
     }
 }
@@ -700,25 +700,6 @@ fn syntax_at(input: &str, span: Range<usize>, detail: impl Into<Text>) -> XmlErr
         end: XmlPos::at(input, span.end),
         detail: detail.into(),
     }
-}
-
-/// Counts `=` bytes outside quoted attribute values so values containing many
-/// `=` characters do not inflate attribute-count estimates.
-fn count_unquoted_eq(bytes: &[u8]) -> usize {
-    let mut count = 0usize;
-    let mut quote: Option<u8> = None;
-    for &b in bytes {
-        if let Some(q) = quote {
-            if b == q {
-                quote = None;
-            }
-        } else if b == b'"' || b == b'\'' {
-            quote = Some(b);
-        } else if b == b'=' {
-            count += 1;
-        }
-    }
-    count
 }
 
 #[cfg(test)]
@@ -1443,11 +1424,10 @@ mod tests {
             .expect("single attribute with many equals");
         assert_eq!(doc.root.attrs.len(), 1);
         assert!(
-            doc.root.attrs.capacity() <= INITIAL_ATTR_RESERVE_MAX,
+            doc.root.attrs.capacity() <= 16,
             "unexpected attr capacity: {}",
             doc.root.attrs.capacity()
         );
-        assert_eq!(count_unquoted_eq(br#" a="====" b='===='"#), 2);
     }
 
     #[test]
@@ -1485,6 +1465,70 @@ mod tests {
             parse(&unquoted, &limits, options),
             Err(XmlError::Syntax { .. })
         ));
+    }
+
+    #[test]
+    fn space_in_a_tag_does_not_change_the_tree() {
+        let limits = XmlLimits::default();
+        let options = XmlOptions::default();
+        let short = r#"<w:r xmlns:w="u" xmlns="d"><p w:a="1" b='x &amp; "y"'>t<e/>u</p>v</w:r>"#;
+        let long = "<w:r\n xmlns:w = \"u\"\txmlns\n=\n'd'\r\n><p  w:a= \"1\" b ='x &amp; \"y\"' >t<e />u</p >v</w:r\n>";
+        let expected = parse(short, &limits, options).expect("tags without extra space");
+        assert_eq!(parse(long, &limits, options), Ok(expected.clone()));
+        let many: String = (0..12).map(|i| format!(" a{i}='{i}'")).collect();
+        let doc = parse(
+            &format!("<r{many}><é{many}/></r>"),
+            &limits,
+            XmlOptions::default(),
+        )
+        .expect("many attributes and a name that is not ASCII");
+        assert_eq!(doc.root.attrs.len(), 12);
+        let [XmlNode::Element(child)] = doc.root.children.as_slice() else {
+            panic!("one child element");
+        };
+        assert_eq!(child.attrs, doc.root.attrs);
+    }
+
+    #[test]
+    fn a_syntax_error_in_a_tag_names_its_position_and_cause() {
+        for (xml, line, column, cause) in [
+            (
+                "<r>\n<a x='1' y='2' x='3'/></r>",
+                2,
+                1,
+                "position 14: duplicated attribute, previous declaration at position 2",
+            ),
+            ("<r><a x='<'/></r>", 1, 4, "unescaped '<' in attribute"),
+            ("<r><a></b></r>", 1, 7, "Unexpected close tag b"),
+            ("<r><p:a/></r>", 1, 4, "undeclared namespace prefix 'p'"),
+            ("<r/><s/>", 1, 5, "multiple root elements"),
+            ("<r/>text", 1, 5, "character data outside root element"),
+        ] {
+            let error = parse(xml, &XmlLimits::default(), XmlOptions::default())
+                .expect_err("a syntax error");
+            let XmlError::Syntax { start, detail, .. } = error else {
+                panic!("{xml}: {error:?}");
+            };
+            assert_eq!(
+                (start.line, start.column, detail.as_str()),
+                (line, column, cause),
+                "{xml}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_order_of_the_default_namespaces_does_not_change_the_charge() {
+        let xml = "<w:r><x:a/><w:b/><x:c xmlns:x='urn:x'/><x:d/></w:r>";
+        let used = |namespaces: &[(&str, &str)]| {
+            let budget = XmlBudget::new(XmlLimits::default());
+            budget
+                .parse_with_namespaces(xml, XmlOptions::default(), namespaces)
+                .expect("declared prefixes");
+            budget.memory.used()
+        };
+        let (w, x) = (("w", "urn:w"), ("x", "urn:x"));
+        assert_eq!(used(&[w, x]), used(&[x, w]));
     }
 
     #[test]
