@@ -138,17 +138,19 @@ fn nothing_stays_after_sigkill() {
     nothing_stays_after("KILL", 9);
 }
 
-/// `exec` keeps the process identifier of the shell, so the shell makes the
-/// folder with the name that the harness tries first.
 #[test]
 fn a_folder_that_the_harness_did_not_make_stays_after_sigkill() {
     let folder = TestFolder::new("folder-of-another-owner");
     folder.write("conformance/cases/s/f.toml", "");
-    // This `perl` gets one message, stops the harness with SIGKILL, and gives
-    // the message to the real cleanup process.
+    // The harness starts `perl` for the cleanup, and with more arguments for a
+    // program. This `perl` lets the cleanup process get only one message.
     folder.write(
         "bin/perl",
         "#!/bin/sh
+if [ $# -gt 2 ]; then
+    while kill -0 $PPID; do sleep 0.01; done 2>/dev/null
+    exit
+fi
 exec \"$REAL_PERL\" -e '
     my $message = \"\";
     while (sysread STDIN, my $byte, 1) {
@@ -156,6 +158,8 @@ exec \"$REAL_PERL\" -e '
         last if $byte eq \"\\0\";
     }
     kill \"KILL\", getppid;
+    open my $log, \">\", \"$ENV{FIRST_MESSAGE}\" or die $!;
+    print $log $message;
     open my $cleanup, \"|-\", $ENV{REAL_PERL}, @ARGV or die $!;
     print $cleanup $message;
 ' -- \"$@\"
@@ -164,6 +168,8 @@ exec \"$REAL_PERL\" -e '
     let perl = folder.0.join("bin/perl");
     fs::set_permissions(&perl, fs::Permissions::from_mode(0o755)).unwrap();
     let program = folder.program("program", "cat");
+    let first_message = folder.0.join("first-message");
+    // `exec` keeps the process identifier of the shell.
     let output = Command::new("sh")
         .args([
             "-c",
@@ -178,6 +184,7 @@ exec \"$REAL_PERL\" -e '
         ])
         .arg(&program)
         .current_dir(&folder.0)
+        .env("FIRST_MESSAGE", &first_message)
         .env("TMPDIR", "tmp")
         .output()
         .unwrap();
@@ -187,6 +194,11 @@ exec \"$REAL_PERL\" -e '
         .map(|entry| fs::read_to_string(entry.unwrap().path().join("kept")).ok())
         .collect();
     assert_eq!(folders, [Some("text\n".to_owned())]);
+    let message = fs::read_to_string(first_message).unwrap();
+    assert!(
+        message.ends_with("-1\0"),
+        "the harness did not try the name of the folder: {message:?}"
+    );
 }
 
 #[test]

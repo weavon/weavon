@@ -23,16 +23,16 @@ impl Scratch {
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
-            #[cfg(unix)]
-            cleanup::tell(b"+f", path.as_os_str())?;
-            let Err(error) = private_folder().create(&path) else {
-                return Ok(Scratch(path));
-            };
-            #[cfg(unix)]
-            cleanup::tell(b"-f", path.as_os_str())?;
-            // A stopped process with the same identifier can leave its folder.
-            if error.kind() != ErrorKind::AlreadyExists {
-                return Err(format!("{}: {error}", path.display()));
+            match private_folder().create(&path) {
+                Ok(()) => {
+                    let scratch = Scratch(path);
+                    #[cfg(unix)]
+                    cleanup::tell(b"+f", scratch.0.as_os_str())?;
+                    return Ok(scratch);
+                }
+                // A stopped process with the same identifier can leave its folder.
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(format!("{}: {error}", path.display())),
             }
         }
     }
@@ -60,13 +60,14 @@ fn private_folder() -> fs::DirBuilder {
 }
 
 #[cfg(unix)]
-pub(crate) struct RunningGroup(String);
+pub(crate) struct RunningGroup(crate::exec::ProcessGroup);
 
 #[cfg(unix)]
 impl RunningGroup {
-    pub(crate) fn new(group: u32) -> Result<RunningGroup, String> {
-        let group = group.to_string();
-        cleanup::tell(b"+g", group.as_ref())?;
+    pub(crate) fn new(id: u32) -> Result<RunningGroup, String> {
+        let group = crate::exec::ProcessGroup::new(id)
+            .ok_or_else(|| format!("{id} is not the identifier of a process group"))?;
+        cleanup::tell(b"+g", group.to_string().as_ref())?;
         Ok(RunningGroup(group))
     }
 }
@@ -74,7 +75,7 @@ impl RunningGroup {
 #[cfg(unix)]
 impl Drop for RunningGroup {
     fn drop(&mut self) {
-        let _ = cleanup::tell(b"-g", self.0.as_ref());
+        let _ = cleanup::tell(b"-g", self.0.to_string().as_ref());
     }
 }
 
@@ -94,19 +95,28 @@ mod cleanup {
     /// an open copy would keep the output of a program open.
     const SCRIPT: &str = r#"
 use POSIX ();
-POSIX::close($_) for 3 .. 255;
+my @files = 3 .. 255;
+if (opendir my $open, "/dev/fd") {
+    push @files, grep { /^[0-9]+$/ && $_ > 2 } readdir $open;
+    closedir $open;
+}
+POSIX::close($_) for @files;
 $SIG{$_} = "IGNORE" for qw(HUP INT TERM);
 $/ = "\0";
 my (%folders, %groups);
 while (my $message = <STDIN>) {
     last unless chomp $message;
     my ($change, $kind, $name) = $message =~ /^([+-])([fg])(.+)$/s or next;
+    next if $kind eq "g" && ($name !~ /^[0-9]+$/ || $name < 2);
     my $list = $kind eq "f" ? \%folders : \%groups;
     if ($change eq "+") { $list->{$name} = 1 } else { delete $list->{$name} }
 }
 for (1 .. 500) {
     # A process that starts during a signal does not get it.
-    last unless grep { kill "KILL", -$_ } keys %groups;
+    for my $group (keys %groups) {
+        delete $groups{$group} if !kill("KILL", -$group) && $! == POSIX::ESRCH();
+    }
+    last unless %groups;
     select undef, undef, undef, 0.002;
 }
 for (1 .. 100) {
@@ -200,8 +210,9 @@ BEGIN {
             let mut stdin = cleanup.stdin.take().unwrap();
             stdin.write_all(messages.as_bytes()).unwrap();
             drop(stdin);
-            running.wait().unwrap();
             let output = cleanup.wait_with_output().unwrap();
+            running.kill().unwrap();
+            running.wait().unwrap();
             let signals = String::from_utf8(output.stdout).unwrap();
             let count = |group: u32| {
                 signals

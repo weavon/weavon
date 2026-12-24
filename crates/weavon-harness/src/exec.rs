@@ -231,42 +231,69 @@ fn is_executable(path: &std::path::Path) -> bool {
 
 /// Stops the program and each process that it started.
 fn kill_tree(child: &mut Child) {
-    #[cfg(unix)]
-    kill_group(child.id());
-    // The program can have stopped already: then the kill fails, and the
-    // wait collects its status.
     let _ = child.kill();
+    #[cfg(not(unix))]
     let _ = child.wait();
-    // A process that starts during a signal does not get it.
     #[cfg(unix)]
-    if !(0..MAX_SIGNALS).any(|_| {
-        std::thread::sleep(POLL);
-        kill_group(child.id())
-    }) {
-        eprintln!(
-            "weavon-harness: could not stop the process group {}",
-            child.id()
-        );
+    {
+        let group = ProcessGroup::new(child.id());
+        // A process that starts during a signal does not get it.
+        let (mut empty, mut ended) = (false, false);
+        let stopped = (0..MAX_SIGNALS).any(|_| {
+            empty = empty || group.is_none_or(ProcessGroup::kill);
+            // The group is empty only after the harness reads the exit status of the program.
+            ended = ended || matches!(child.try_wait(), Ok(Some(_)));
+            if !(empty && ended) {
+                std::thread::sleep(POLL);
+            }
+            empty && ended
+        });
+        if !stopped {
+            eprintln!(
+                "weavon-harness: could not stop the process group {}",
+                child.id()
+            );
+        }
     }
 }
 
-/// Sends `SIGKILL` to the process group `group`. The program runs in its
-/// own process group, and the group identifier is its process identifier.
-/// Returns true when the group has no process.
+/// The group that a program leads. The identifier of the group is the process
+/// identifier of the program.
 #[cfg(unix)]
-fn kill_group(group: u32) -> bool {
-    Command::new("kill")
-        .args(["-9", "--", &format!("-{group}")])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .output()
-        .is_ok_and(|output| {
-            !output.status.success()
-                && String::from_utf8_lossy(&output.stderr)
-                    .to_ascii_lowercase()
-                    .contains("no such process")
-        })
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ProcessGroup(u32);
+
+#[cfg(unix)]
+impl ProcessGroup {
+    /// For `kill`, the group 0 is the group of the harness, and the group 1 is
+    /// each process of the user.
+    pub(crate) fn new(id: u32) -> Option<ProcessGroup> {
+        (id >= 2).then_some(ProcessGroup(id))
+    }
+
+    /// Sends `SIGKILL` to the group. Returns true when the group has no process.
+    fn kill(self) -> bool {
+        Command::new("kill")
+            .args(["-9", "--", &format!("-{self}")])
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .is_ok_and(|output| {
+                !output.status.success()
+                    && String::from_utf8_lossy(&output.stderr)
+                        .to_ascii_lowercase()
+                        .contains("no such process")
+            })
+    }
+}
+
+#[cfg(unix)]
+impl std::fmt::Display for ProcessGroup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
 }
 
 fn read_in_thread<R: Read + Send + 'static>(pipe: Option<R>) -> mpsc::Receiver<Vec<u8>> {
@@ -701,7 +728,12 @@ mod tests {
     #[test]
     fn a_group_with_no_process_counts_as_stopped() {
         // No process has this group identifier: `kill` says "No such process".
-        assert!(kill_group(999_999));
+        assert!(ProcessGroup::new(999_999).unwrap().kill());
+    }
+
+    #[test]
+    fn a_group_identifier_that_names_other_processes_is_no_group() {
+        assert_eq!([0, 1].map(ProcessGroup::new), [None, None]);
     }
 
     /// The program runs with the name `pandoc`. Bash ignores that name, but
