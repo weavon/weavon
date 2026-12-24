@@ -216,6 +216,40 @@ mod tests {
     }
 
     #[test]
+    fn a_run_of_many_windows_is_one_token() {
+        const WINDOW: usize = BYTES_PER_DEADLINE_CHECK;
+        for (start, part, end) in [
+            ("", "a", " "),
+            ("", "é", " "),
+            ("a", " ", "b"),
+            ("%", "a", "\n"),
+            ("\\", "a", " "),
+            ("\\a", "é", " "),
+            ("\\verb|", "a", "| "),
+            ("\\begin{verbatim}", "a", "\\end{verbatim}"),
+            ("\\begin{verbatim}", "é", "\\end{verbatim}"),
+            ("\\begin{verbatim}", "\\", "\\end{verbatim}"),
+        ] {
+            for len in (WINDOW - 20..WINDOW + 3).chain(2 * WINDOW - 20..2 * WINDOW + 3) {
+                let run = part.repeat(len / part.len());
+                let input = format!("{start}{run}{end}");
+                let mut pool = TextPool::default();
+                let tokens = tokenize(&input, &mut pool, false, &Context::pure())
+                    .expect("tokenize")
+                    .tokens;
+                let longest = tokens
+                    .iter()
+                    .map(|tok| tok.text(&input, &pool))
+                    .max_by_key(|text| text.len());
+                assert!(
+                    longest.is_some_and(|text| text.contains(&run) && !text.contains(end)),
+                    "{start:?} {part:?} {len}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn control_words_symbols_and_groups() {
         let input = "\\emph{a1}\\% x";
         let mut pool = TextPool::default();

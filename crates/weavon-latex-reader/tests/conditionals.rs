@@ -454,6 +454,90 @@ mod tests {
         }
     }
 
+    fn late_stops<'t>(
+        size: usize,
+        margin: Duration,
+        deadlines: &[u64],
+        shapes: &[(&'t str, &'t str, &'t str)],
+    ) -> Vec<(&'t str, &'t str, &'t str, u64)> {
+        let mut late = Vec::new();
+        for &(start, part, end) in shapes {
+            let text = format!("{start}{}{end}", part.repeat(size / part.len()));
+            for &millis in deadlines {
+                let limit = Duration::from_millis(millis);
+                let stops_in_time = (0..20).any(|_| {
+                    let begin = Instant::now();
+                    let result = read_until(&text, millis);
+                    let time = begin.elapsed();
+                    time < limit || time < limit + margin && result == Err(Error::Timeout)
+                });
+                if !stops_in_time {
+                    late.push((start, part, end, millis));
+                }
+            }
+        }
+        late
+    }
+
+    #[test]
+    fn a_stop_ends_one_long_token_at_once() {
+        let shapes = [
+            ("", "a", ""),
+            ("", "é", ""),
+            ("", " ", ""),
+            ("", "\n", ""),
+            ("%", "a", "\n"),
+            ("\\", "a", " b"),
+            ("\\a", "é", " b"),
+            ("\\verb|", "a", "|"),
+            ("\\begin{verbatim}\n", "a", "\\end{verbatim}"),
+            ("\\begin{verbatim}\n", "\\", "\\end{verbatim}"),
+            ("\\begin{lstlisting}\n", "a b\n", ""),
+            ("\\begin{minted}{rs}\n", "a b\n", ""),
+        ];
+        let late = late_stops(8 << 20, Duration::from_millis(5), &[1, 10, 20, 40], &shapes);
+        assert!(late.is_empty(), "{late:#?}");
+    }
+
+    #[test]
+    fn a_stop_ends_one_long_argument_soon() {
+        let shapes = [
+            ("\\begin{tabular}{l}", "a ", "\\end{tabular}"),
+            ("\\begin{tabular}{l}", "a.", "\\end{tabular}"),
+            ("\\begin{tabular}{l}", "%\n", "\\end{tabular}"),
+            ("\\emph{", "a.", "}"),
+            ("\\texttt{", "a.", "}"),
+            ("\\foo[", "a ", "]"),
+            ("\\foo[", "a.", ""),
+            ("\\foo[", "[", ""),
+            ("\\foo[", "{", ""),
+            ("\\section[", "a.", "]{a}"),
+            ("\\newcommand{\\x}{", "a.", "}"),
+        ];
+        let late = late_stops(
+            4 << 20,
+            Duration::from_millis(10),
+            &[1, 30, 40, 50, 60, 70, 80],
+            &shapes,
+        );
+        assert!(late.is_empty(), "{late:#?}");
+    }
+
+    #[test]
+    fn a_stop_ends_an_option_of_conditionals() {
+        let text = format!("\\foo[{}]\n", "\\iftrue a\\fi ".repeat(20_000));
+        let (sender, results) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for millis in 1..=20 {
+                let _ = sender.send(read_until(&text, millis));
+            }
+        });
+        for millis in 1..=20 {
+            let result = results.recv_timeout(Duration::from_secs(60));
+            assert_eq!(result, Ok(Err(Error::Timeout)), "{millis} ms");
+        }
+    }
+
     #[test]
     fn a_stop_ends_the_text_of_a_long_option() {
         let plain = format!("\\foo[{}]\n", "a ".repeat(500_000));
