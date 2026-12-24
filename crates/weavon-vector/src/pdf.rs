@@ -165,7 +165,6 @@ impl Content<'_, '_> {
         }
     }
 
-    /// Writes `op`, which names the resource with this prefix and number.
     fn use_resource(&mut self, prefix: &str, number: usize, op: &str) {
         self.push_str(prefix);
         write_nums(self, &[number as f64], op);
@@ -890,14 +889,12 @@ fn push_num(out: &mut String, v: f64) {
     }
 }
 
-/// Writes `[1 2 3]`.
 fn push_array(out: &mut String, nums: &[f64]) {
     out.push('[');
     push_nums(out, nums);
     out.push(']');
 }
 
-/// Writes `nums` with a space between them.
 fn push_nums(out: &mut String, nums: &[f64]) {
     for (i, &v) in nums.iter().enumerate() {
         if i > 0 {

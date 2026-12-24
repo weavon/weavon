@@ -12,7 +12,7 @@ const MAX_IMAGE_BYTES: usize = 256 * 1024 * 1024;
 
 #[derive(Default)]
 pub(super) struct ImageCache {
-    /// The image of each decoded element, by the index of the element.
+    /// Sorted by the index of the element.
     decoded: Vec<(usize, Option<Rgba8>)>,
     used_bytes: usize,
 }

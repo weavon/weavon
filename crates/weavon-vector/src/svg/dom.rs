@@ -1,5 +1,3 @@
-//! The elements of an SVG document, which borrow their text from its tokens.
-
 use weavon_tagsoup::{BorrowedAttr, BorrowedTokenKind, BorrowedTokens};
 
 use crate::scene::Transform;
@@ -18,7 +16,6 @@ macro_rules! named {
         }
 
         impl $type {
-            /// Compares ASCII letters without case.
             pub(super) fn from_name(name: &str) -> Option<Self> {
                 weavon_ast::match_name! { name.to_ascii_lowercase().as_str(),
                     $($name => Some(Self::$variant),)+
@@ -31,7 +28,6 @@ macro_rules! named {
 pub(super) use named;
 
 named! {
-    /// The elements that change how the parser reads or draws a document.
     enum Tag {
         Svg = "svg",
         Use = "use",
@@ -88,12 +84,9 @@ impl Tag {
 }
 
 pub(super) struct Node<'a> {
-    /// The index of the element, which is its position in document order.
     pub(super) id: usize,
     pub(super) depth: usize,
-    /// `None` for an element that the parser does not know.
     pub(super) tag: Option<Tag>,
-    /// The local name as the document writes it.
     pub(super) name: &'a str,
     pub(super) attrs: &'a [BorrowedAttr<'a>],
     pub(super) children: Vec<Child<'a>>,
@@ -116,7 +109,6 @@ impl<'a> Node<'a> {
         self.attr("href").or_else(|| self.attr("xlink:href"))
     }
 
-    /// Returns the `id` that `href` names in this document.
     pub(super) fn href_id(&self) -> Option<&'a str> {
         self.href()?.trim().strip_prefix('#')
     }

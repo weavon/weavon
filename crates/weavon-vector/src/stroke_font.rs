@@ -513,16 +513,14 @@ const STROKE_BYTES: usize = {
     total
 };
 
-/// The strokes of all glyphs in one list, which needs no pointer for a glyph.
 struct Strokes {
-    /// The start of each glyph in `bytes`, and the end of the last glyph.
-    starts: [u16; ASCII_GLYPHS.len() + 1],
+    offsets: [u16; ASCII_GLYPHS.len() + 1],
     bytes: [u8; STROKE_BYTES],
 }
 
 static STROKES: Strokes = {
     let mut strokes = Strokes {
-        starts: [0; ASCII_GLYPHS.len() + 1],
+        offsets: [0; ASCII_GLYPHS.len() + 1],
         bytes: [0; STROKE_BYTES],
     };
     let mut end = 0;
@@ -535,14 +533,14 @@ static STROKES: Strokes = {
             i += 1;
         }
         glyph += 1;
-        strokes.starts[glyph] = end as u16;
+        strokes.offsets[glyph] = end as u16;
     }
     strokes
 };
 
 fn ascii_strokes(ch: char) -> &'static [u8] {
     let glyph = (ch as usize).wrapping_sub(0x20);
-    match STROKES.starts.get(glyph..).and_then(<[_]>::first_chunk) {
+    match STROKES.offsets.get(glyph..).and_then(<[_]>::first_chunk) {
         Some(&[start, end]) => &STROKES.bytes[usize::from(start)..usize::from(end)],
         None => UNKNOWN_GLYPH,
     }

@@ -1,7 +1,6 @@
 use super::dom::{Node, named};
 
 named! {
-    /// The style properties that the parser reads.
     enum Prop {
         BaselineShift = "baseline-shift",
         ClipPath = "clip-path",
@@ -47,7 +46,6 @@ named! {
 /// `XmlSpace` must stay the last property.
 const PROPS: usize = Prop::XmlSpace as usize + 1;
 
-/// The cascaded value of each [`Prop`] of one element.
 pub(super) struct Props<'a>(Box<[Option<&'a str>; PROPS]>);
 
 impl<'a> Props<'a> {
@@ -68,7 +66,6 @@ impl<'a> Props<'a> {
             .is_some_and(|v| v.eq_ignore_ascii_case("none"))
     }
 
-    /// Writes the value in lower case to `word`, or no text without a value.
     pub(super) fn keyword<'w>(&self, prop: Prop, word: &'w mut String) -> &'w str {
         word.clear();
         word.push_str(self.get(prop).unwrap_or_default());
@@ -77,7 +74,6 @@ impl<'a> Props<'a> {
     }
 }
 
-/// The CSS rules of a document, in the order in which they apply.
 #[derive(Default)]
 pub(super) struct Stylesheet<'a> {
     rules: Vec<Rule<'a>>,
@@ -92,8 +88,6 @@ struct Rule<'a> {
 
 /// One part of a selector. An empty name matches each element.
 struct Compound<'a> {
-    /// Whether this part needs the part before it to match its parent, and
-    /// not only an ancestor.
     is_child: bool,
     tag: &'a str,
     class: &'a str,
@@ -243,7 +237,6 @@ fn skip_css_at_rule(rest: &str) -> &str {
     ""
 }
 
-/// Returns the name and the value of each declaration that has both.
 pub(super) fn style_decls(input: &str) -> impl Iterator<Item = (&str, &str)> {
     input.split(';').filter_map(|decl| {
         let (name, value) = decl.split_once(':')?;

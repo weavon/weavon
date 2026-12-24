@@ -386,7 +386,6 @@ impl<'a> SvgParser<'a> {
     }
 }
 
-/// Returns the attribute of the nearest element that has it.
 fn chain_attr<'a>(chain: &[&Node<'a>], name: &str) -> Option<&'a str> {
     chain.iter().find_map(|node| node.attr(name))
 }

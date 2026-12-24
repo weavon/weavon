@@ -178,7 +178,6 @@ fn for_each_row(
     }
 }
 
-/// Draws the area inside `edges` with the colors of `sampler`.
 pub(super) fn rasterize_fill(
     edges: &[Edge],
     rule: FillRule,

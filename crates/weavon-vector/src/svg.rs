@@ -227,14 +227,12 @@ impl<'a> SvgParser<'a> {
         });
     }
 
-    /// Returns the element that a reference names.
     fn by_id(&self, id: &str) -> Option<&'a Node<'a>> {
         let index = self.ids.partition_point(|(known, _)| *known < id);
         let &(known, node) = self.ids.get(index)?;
         (known == id).then_some(node)
     }
 
-    /// Returns the child elements of `node`.
     fn elements(&self, node: &'a Node<'a>) -> impl Iterator<Item = &'a Node<'a>> + use<'a> {
         let nodes = self.nodes;
         node.children.iter().filter_map(move |child| match child {
@@ -552,8 +550,8 @@ impl<'a> SvgParser<'a> {
         res
     }
 
-    /// Computes the cascaded style properties of `node`:
-    /// presentation attributes < `<style>` rules (by specificity) < inline `style="..."`.
+    /// Computes the cascaded style of `node`. A `<style>` rule overrides a
+    /// presentation attribute, and an inline `style` overrides both.
     fn collect_properties(&self, node: &'a Node<'a>) -> Props<'a> {
         let mut props = Props::new();
         for (name, value) in node.attrs {
