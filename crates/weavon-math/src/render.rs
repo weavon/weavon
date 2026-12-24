@@ -85,50 +85,27 @@ fn escape_char(c: char, out: &mut String) {
     }
 }
 
-/// Copies clean slices verbatim and escapes XML markup and unprintable
-/// characters without per-character binary search on printable ASCII.
 fn push_escaped(text: &str, out: &mut String) {
-    let bytes = text.as_bytes();
     let mut start = 0;
-    let mut i = 0;
-    while let Some(&b) = bytes.get(i) {
-        if b < 0x80 {
-            let esc = match b {
-                b'&' => "&amp;",
-                b'<' => "&lt;",
-                b'>' => "&gt;",
-                b'\'' => "&#39;",
-                b'"' => "&quot;",
-                0x00..=0x09 | 0x0B..=0x1F | 0x7F => {
-                    out.push_str(text.get(start..i).unwrap_or(""));
-                    let _ = write!(out, "&#{b};");
-                    i += 1;
-                    start = i;
-                    continue;
-                }
-                _ => {
-                    i += 1;
-                    continue;
-                }
-            };
-            out.push_str(text.get(start..i).unwrap_or(""));
-            out.push_str(esc);
-            i += 1;
-            start = i;
+    let mut end = 0;
+    while let Some(&byte) = text.as_bytes().get(end) {
+        let (c, plain) = if byte.is_ascii() {
+            let special = matches!(byte, b'&' | b'<' | b'>' | b'\'' | b'"' | 0x7F)
+                || (byte < b' ' && byte != b'\n');
+            (char::from(byte), !special)
         } else {
-            let ch = text.get(i..).and_then(|s| s.chars().next()).unwrap_or('\0');
-            let ch_len = ch.len_utf8();
-            if not_printable(ch) {
-                out.push_str(text.get(start..i).unwrap_or(""));
-                let _ = write!(out, "&#{};", u32::from(ch));
-                i += ch_len;
-                start = i;
-            } else {
-                i += ch_len;
-            }
+            let rest = text.get(end..).unwrap_or_default();
+            let c = rest.chars().next().unwrap_or_default();
+            (c, !not_printable(c))
+        };
+        if !plain {
+            out.push_str(text.get(start..end).unwrap_or_default());
+            escape_char(c, out);
+            start = end + c.len_utf8();
         }
+        end += c.len_utf8();
     }
-    out.push_str(text.get(start..).unwrap_or(""));
+    out.push_str(text.get(start..).unwrap_or_default());
 }
 
 /// Reports whether the oracle writes `c` as a character reference: a control
@@ -167,19 +144,16 @@ pub(crate) fn mathml_into(
     out: &mut String,
 ) {
     out.reserve(160 + tex.len().saturating_mul(6));
-    let prefix = if matches!(flavor, MathMlFlavor::Html | MathMlFlavor::Odt) {
-        ""
-    } else {
-        "mml:"
+    let (start_mark, end_mark, attr_mark) = match flavor {
+        MathMlFlavor::Html | MathMlFlavor::Odt => ("<", "</", " "),
+        MathMlFlavor::DocBook => ("<mml:", "</mml:", " mml:"),
+        MathMlFlavor::Jats => ("<mml:", "</mml:", " "),
     };
     let mut writer = MathMl {
         out,
-        prefix,
-        attr_prefix: if flavor == MathMlFlavor::DocBook {
-            prefix
-        } else {
-            ""
-        },
+        start_mark,
+        end_mark,
+        attr_mark,
         display,
         style: None,
     };
@@ -220,8 +194,9 @@ pub(crate) fn mathml_into(
 
 struct MathMl<'a> {
     out: &'a mut String,
-    prefix: &'static str,
-    attr_prefix: &'static str,
+    start_mark: &'static str,
+    end_mark: &'static str,
+    attr_mark: &'static str,
     display: bool,
     /// The math alphabet around the item.
     style: Option<&'static Alphabet>,
@@ -238,8 +213,7 @@ impl MathMl<'_> {
     }
 
     fn start(&mut self, name: &str, attrs: &[(&str, &str)]) {
-        self.out.push('<');
-        self.out.push_str(self.prefix);
+        self.out.push_str(self.start_mark);
         self.out.push_str(name);
         for (key, value) in attrs {
             self.attribute(key, value);
@@ -247,8 +221,7 @@ impl MathMl<'_> {
     }
 
     fn attribute(&mut self, key: &str, value: &str) {
-        self.out.push(' ');
-        self.out.push_str(self.attr_prefix);
+        self.out.push_str(self.attr_mark);
         self.out.push_str(key);
         self.out.push_str("=\"");
         self.out.push_str(value);
@@ -256,8 +229,7 @@ impl MathMl<'_> {
     }
 
     fn close(&mut self, name: &str) {
-        self.out.push_str("</");
-        self.out.push_str(self.prefix);
+        self.out.push_str(self.end_mark);
         self.out.push_str(name);
         self.out.push('>');
     }
@@ -594,8 +566,7 @@ impl MathMl<'_> {
                     }
                 };
                 self.start("mtd", &[("columnalign", align)]);
-                self.out.push(' ');
-                self.out.push_str(self.attr_prefix);
+                self.out.push_str(self.attr_mark);
                 self.out.push_str("style=\"text-align: ");
                 self.out.push_str(align);
                 if padded {
@@ -656,11 +627,15 @@ fn leaf(text: &str, style: Option<&Alphabet>, out: &mut Vec<Inline>) {
         }
         if !word.is_empty() {
             after_space = false;
-            inner.push(str_(
-                word.chars()
-                    .map(|c| variant_char(pairs, c))
-                    .collect::<String>(),
-            ));
+            inner.push(if pairs.is_empty() {
+                str_(word)
+            } else {
+                str_(
+                    word.chars()
+                        .map(|c| variant_char(pairs, c))
+                        .collect::<String>(),
+                )
+            });
         }
     }
     match style {
