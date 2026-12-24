@@ -1814,3 +1814,64 @@ fn fb2_keywords_have_a_separator_in_native_mode_and_none_in_compat_mode() {
         "{native}"
     );
 }
+
+#[test]
+fn docbook_indents_the_body_at_each_place_of_a_template() {
+    let doc = Pandoc {
+        blocks: vec![
+            para("one"),
+            Block::code_block(Attr::default(), "a\n b".into()),
+        ],
+        ..Default::default()
+    };
+    let indented = "  <para>\n    one\n  </para>\n  <programlisting>\na\n b\n</programlisting>\n";
+    let plain = "<para>\n  one\n</para>\n<programlisting>\na\n b\n</programlisting>\n";
+    for (template, expected) in [
+        ("<a>\n  $body$\n</a>\n", format!("<a>\n{indented}</a>\n")),
+        (
+            "<a>\n$if(body)$\n  $body$\n$endif$\n</a>\n",
+            format!("<a>\n{indented}</a>\n"),
+        ),
+        (
+            "<a>\n  $body$\n$body$\n</a>\n",
+            format!("<a>\n{indented}{plain}</a>\n"),
+        ),
+    ] {
+        let mut options = WriterOptions::default();
+        options.template = Some(
+            weavon_templates::Template::compile::<String>("t", template, 8, &mut |path| {
+                Err(path.to_owned())
+            })
+            .unwrap(),
+        );
+        assert_eq!(
+            write_with("docbook5", &doc, &options),
+            expected,
+            "{template}"
+        );
+    }
+}
+
+#[test]
+fn a_raw_block_of_an_unknown_format_shows_no_other_block() {
+    let raw = Block::raw_block(Format::new("\u{f8ff}weavon-source-block"), "1".into());
+    for name in ["docbook5", "jats", "tei"] {
+        let mut doc = Pandoc {
+            blocks: vec![Block::div(Attr::default(), Vec::new()), para("one")],
+            ..Default::default()
+        };
+        let expected = write_with(name, &doc, &WriterOptions::default());
+        doc.blocks[0] = Block::div(Attr::default(), vec![raw.clone()]);
+        assert_eq!(
+            write_with(name, &doc, &WriterOptions::default()),
+            expected,
+            "{name}"
+        );
+        doc.blocks[0] = raw.clone();
+        assert_eq!(
+            write_with(name, &doc, &WriterOptions::default()),
+            expected,
+            "{name}"
+        );
+    }
+}
