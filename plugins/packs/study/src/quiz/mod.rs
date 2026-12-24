@@ -21,7 +21,8 @@ pub use score::{Outcome, Reading, Score, Thresholds};
 pub const MAX_QUIZ_BYTES: u64 = 2 << 20;
 /// The largest number of questions of one quiz.
 pub const MAX_QUESTIONS: usize = 2_000;
-/// The largest number of choices of one question. Each choice has a letter.
+/// The largest number of choices of one question, and of its answers. Each choice
+/// has a letter.
 pub const MAX_CHOICES: usize = 26;
 
 /// The largest sum in bytes of the choices that questions take from the quiz
@@ -158,7 +159,7 @@ impl Quiz {
     /// breaks a rule of the format, and [`Failure::Limit`] for a quiz that
     /// passes a cap.
     pub fn from_yaml(text: &str) -> Result<Quiz, Failure> {
-        parse::quiz(text)
+        parse::quiz(&parse::tree(text, ALIAS_BUDGET)?)
     }
 
     /// The questions of all sections in the order of their numbers.
@@ -166,6 +167,9 @@ impl Quiz {
         self.sections.iter().flat_map(|section| &section.questions)
     }
 }
+
+/// The alias budget of [`Quiz::from_yaml`], which has no limit of fuel.
+const ALIAS_BUDGET: usize = 100_000;
 
 /// The budget to read a quiz, before the plugin writes it.
 const UNITS: u64 = 18_000_000;
@@ -180,7 +184,15 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     work.spend(text.len().saturating_sub(len), fuel::UNITS_PER_READ_BYTE)?;
     let marks = fuel::Marks::count(&text);
     work.spend(1, marks.price)?;
-    let quiz = Quiz::from_yaml(&text)?;
-    fuel::check(&quiz, marks.units)?;
+    let mut units = marks.units;
+    let tree = if fuel::has_alias(&text, &work)? {
+        let tree = parse::tree(&text, fuel::alias_budget(&text, &work)?)?;
+        units += fuel::units_of_tree(&tree);
+        tree
+    } else {
+        parse::tree(&text, 0)?
+    };
+    let quiz = parse::quiz(&tree)?;
+    fuel::check(&quiz, units)?;
     page::write(&quiz, output)
 }

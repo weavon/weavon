@@ -4,16 +4,18 @@ use weavon_plugin_sdk::Failure;
 use weavon_yaml::{Kind, Limits, Node, parse};
 
 use super::{
-    Choices, MAX_CHOICES, MAX_COPIED_BYTES, MAX_QUESTIONS, Points, Question, Quiz, Section, letter,
+    Choices, MAX_CHOICES, MAX_COPIED_BYTES, MAX_QUESTIONS, Points, Question, Quiz, Section,
 };
 
 type Result<T> = std::result::Result<T, Failure>;
 
-const LIMITS: Limits = Limits {
-    max_depth: 16,
-    alias_budget: 100_000,
-};
+const MAX_DEPTH: usize = 16;
+/// The start of the message of [`parse`] for aliases above their budget.
+const TOO_MANY_ALIASES: &str = "the aliases add more than";
 const MAX_POINTS: u32 = 10_000 * 100;
+/// The largest number of choices that questions take from the quiz or from their
+/// section.
+const MAX_COPIED_CHOICES: usize = 20_000;
 
 const QUIZ_KEYS: [&str; 8] = [
     "title",
@@ -47,22 +49,39 @@ impl Defaults<'_> {
 
 struct Budget {
     questions: usize,
+    copied_choices: usize,
     copied_bytes: usize,
 }
 
-pub(super) fn quiz(text: &str) -> Result<Quiz> {
-    let node = parse(text, LIMITS).map_err(|_| Failure::Malformed)?;
+/// The aliases can add `alias_budget` values and characters, or as many as the text
+/// has when that is more.
+pub(super) fn tree(text: &str, alias_budget: usize) -> Result<Node> {
+    let limits = Limits {
+        max_depth: MAX_DEPTH,
+        alias_budget,
+    };
+    parse(text, limits).map_err(|error| {
+        if error.error.message.contains(TOO_MANY_ALIASES) {
+            Failure::Limit
+        } else {
+            Failure::Malformed
+        }
+    })
+}
+
+pub(super) fn quiz(node: &Node) -> Result<Quiz> {
     if node.get("questions").is_none() && node.get("sections").is_none() {
         return Err(Failure::UnknownFormat);
     }
-    has_only(&node, &QUIZ_KEYS)?;
+    has_only(node, &QUIZ_KEYS)?;
     let defaults = Defaults {
         choices: None,
         points: Points::ONE,
     };
-    let defaults = Defaults::read(&node, &defaults)?;
+    let defaults = Defaults::read(node, &defaults)?;
     let mut budget = Budget {
         questions: MAX_QUESTIONS,
+        copied_choices: MAX_COPIED_CHOICES,
         copied_bytes: MAX_COPIED_BYTES,
     };
     let mut sections = Vec::new();
@@ -88,14 +107,14 @@ pub(super) fn quiz(text: &str) -> Result<Quiz> {
         return Err(Failure::Malformed);
     }
     Ok(Quiz {
-        title: optional_text(&node, "title")?,
-        instructions: optional_text(&node, "instructions")?,
+        title: optional_text(node, "title")?,
+        instructions: optional_text(node, "instructions")?,
         student: match node.get("student") {
             Some(node) => sequence(node)?.iter().map(text_of).collect::<Result<_>>()?,
             None => vec!["Name".into(), "Date".into()],
         },
         sections,
-        shows_key: match optional_text(&node, "answer_key")?.as_deref() {
+        shows_key: match optional_text(node, "answer_key")?.as_deref() {
             None | Some("true") => true,
             Some("false") => false,
             Some(_) => return Err(Failure::Malformed),
@@ -187,6 +206,10 @@ fn question(node: &Node, defaults: &Defaults<'_>, budget: &mut Budget) -> Result
             .copied_bytes
             .checked_sub(bytes)
             .ok_or(Failure::Limit)?;
+        budget.copied_choices = budget
+            .copied_choices
+            .checked_sub(choices.len())
+            .ok_or(Failure::Limit)?;
     }
     Ok(Question {
         text: optional_text(node, "question")?,
@@ -205,15 +228,17 @@ fn answer(node: &Node, choices: &[String]) -> Result<Choices> {
         Kind::Sequence(nodes) if !nodes.is_empty() => nodes,
         _ => std::slice::from_ref(node),
     };
+    if nodes.len() > MAX_CHOICES {
+        return Err(Failure::Limit);
+    }
     let index = |node: &Node| {
         let text = text_of(node)?;
-        let has_letter = |index: &usize| {
-            letter(*index)
-                .is_some_and(|letter| text.eq_ignore_ascii_case(letter.encode_utf8(&mut [0; 4])))
+        let letter = match text.as_bytes() {
+            [letter] => usize::from(letter.to_ascii_uppercase().wrapping_sub(b'A')),
+            _ => usize::MAX,
         };
-        let mut indexes = 0..choices.len();
-        indexes
-            .find(has_letter)
+        (letter < choices.len())
+            .then_some(letter)
             .or_else(|| {
                 choices
                     .iter()

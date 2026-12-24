@@ -6,8 +6,11 @@
 //! restricted limit.
 
 use std::cell::Cell;
+use std::collections::BTreeSet;
 
+use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
+use weavon_yaml::{Kind, Node};
 
 use crate::entity;
 
@@ -34,6 +37,15 @@ pub(super) const UNITS_PER_READ_BYTE: u64 = 150;
 const UNITS_PER_LONG_TEXT_BYTE: u64 = 215;
 /// The usual length of a text between two colons, commas, or line ends.
 const USUAL_TEXT_BYTES: usize = 2_048;
+/// The price of one value or character that an alias adds, in the budget to read.
+/// A value with no text has the price of one character.
+const UNITS_PER_ADDED: u64 = 420;
+/// The measured fuel to compare the text after a `*` with the names of anchors.
+const UNITS_PER_STAR: u64 = 900;
+/// The measured fuel of one value of a quiz with aliases, and of one byte of its
+/// text.
+const UNITS_PER_VALUE: u64 = 1_300;
+const UNITS_PER_VALUE_BYTE: u64 = 12;
 /// The measured fuel to read a byte that is not a space.
 const UNITS_PER_READ_LETTER: u64 = 300;
 
@@ -123,6 +135,66 @@ impl Marks {
         price += units_of_long_text(bytes.len() - start);
         Marks { price, units }
     }
+}
+
+/// The start of the name of an anchor or of an alias. `rest` is the text after the
+/// `&` or the `*`.
+fn name_start(rest: &str) -> Option<&str> {
+    const LEN: usize = 8;
+    let is_end = |c: char| c.is_whitespace() || matches!(c, '[' | ']' | '{' | '}' | ',');
+    let mut letters = rest.char_indices().enumerate();
+    let end = letters.find(|(count, (_, letter))| *count == LEN || is_end(*letter));
+    let (name, _) = rest.split_at(end.map_or(rest.len(), |(_, (at, _))| at));
+    (!name.is_empty()).then_some(name)
+}
+
+/// Tells whether `text` can have an alias. The `&` in `caf&eacute;` is not an anchor,
+/// and `*word*` is not an alias when no anchor has that name.
+pub(super) fn has_alias(text: &str, work: &Work) -> Result<bool, Failure> {
+    let names = |mark: char| {
+        let marks = text.match_indices(mark);
+        marks.filter_map(|(at, _)| {
+            let (before, after) = text.split_at(at);
+            let is_in_word = before.ends_with(char::is_alphanumeric);
+            name_start(after.get(1..)?).filter(|_| !is_in_word)
+        })
+    };
+    let anchors: BTreeSet<&str> = names('&').collect();
+    if anchors.is_empty() {
+        return Ok(false);
+    }
+    work.spend(text.matches('*').count(), UNITS_PER_STAR)?;
+    Ok(names('*').any(|name| anchors.contains(name)))
+}
+
+/// The number of values and characters that the aliases of each YAML document of
+/// `text` can add. The parser also permits as many as the document has, so a longer
+/// `text` gives [`Failure::Limit`].
+pub(super) fn alias_budget(text: &str, work: &Work) -> Result<usize, Failure> {
+    let lines = text.split(['\n', '\r']).skip(1);
+    let next_documents = lines.filter(|line| line.starts_with("---") || line.starts_with("..."));
+    let budget = work.left() / UNITS_PER_ADDED / (1 + next_documents.count() as u64);
+    // A `%TAG` line lets a short tag have a name that is as long as the text.
+    let tags = text.split('!').skip(1);
+    let tags = tags.filter(|rest| rest.starts_with(|c: char| !c.is_whitespace() && c != '"'));
+    let names = text.len().saturating_mul(tags.count());
+    // A colon and a question mark can each add a value with no text.
+    let marks = text.bytes().filter(|byte| matches!(byte, b':' | b'?'));
+    let size = (text.len() + marks.count()).saturating_add(names);
+    let budget = usize::try_from(budget).map_err(|_| Failure::Limit)?;
+    (size <= budget).then_some(budget).ok_or(Failure::Limit)
+}
+
+pub(super) fn units_of_tree(node: &Node) -> u64 {
+    let inside: u64 = match &node.kind {
+        Kind::Scalar { text, .. } => text.len() as u64 * UNITS_PER_VALUE_BYTE,
+        Kind::Sequence(nodes) => nodes.iter().map(units_of_tree).sum(),
+        Kind::Mapping(entries) => entries
+            .iter()
+            .map(|(key, value)| units_of_tree(key) + units_of_tree(value))
+            .sum(),
+    };
+    UNITS_PER_VALUE + inside
 }
 
 fn units_of_long_text(len: usize) -> u64 {
