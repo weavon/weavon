@@ -4,11 +4,8 @@ use crate::display::Saved;
 use crate::graphics::uncropped;
 use weavon_scene::{HPos, RelativeRect};
 
-/// The largest number of characters of [`caption_alt`].
 const MAX_CAPTION_ALT: usize = 1000;
 
-/// Returns the alt text of an image, or its `alt` attribute or its title when
-/// the text before it is empty.
 pub(super) fn image_alt(attr: &Attr, alt: &[Inline], title: &str) -> String {
     let title = title.strip_prefix("fig:").unwrap_or(title);
     [&stringify(alt), attr.get("alt").unwrap_or_default(), title]
@@ -18,8 +15,6 @@ pub(super) fn image_alt(attr: &Attr, alt: &[Inline], title: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Returns the start of a caption as the alt text of an image that has none.
-/// Each image of a figure repeats it, so its length has a limit.
 pub(super) fn caption_alt(caption: &[Block]) -> String {
     let blocks = caption.iter().map(std::slice::from_ref);
     let text = blocks.map(stringify_blocks).collect::<Vec<_>>().join(" ");

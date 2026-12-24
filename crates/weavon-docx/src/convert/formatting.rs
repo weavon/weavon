@@ -92,8 +92,6 @@ impl<'a, 'b> Converter<'a, 'b> {
         joiner.end_part(out);
     }
 
-    /// Returns `true` if [`Converter::render_formatted_run`] puts the
-    /// inlines of a run with `props` in formatting, in a span or in code.
     #[inline]
     fn wraps_run(&self, props: &RunProps) -> bool {
         props.is_code_char()
@@ -198,8 +196,6 @@ fn render_code_run(props: &RunProps, atoms: &mut [RunAtom], text_buf: &str) -> V
     inlines
 }
 
-/// As [`push_text_tokens`]. Compat mode drops the spaces after a line break,
-/// as [`Joiner::push`] does.
 pub(super) fn push_run_text(
     joiner: Joiner,
     mut text: &str,
@@ -242,9 +238,6 @@ pub(super) fn tokenize_text_preserving_edges(text: &str) -> Vec<Inline> {
     out
 }
 
-/// Pushes the tokens of `tokenize_text_preserving_edges(text)` with
-/// [`push_normalized_after`]. The result is the same: the normalization
-/// merges adjacent spaces as the tokenizer does.
 /// Returns `true` if at least one non-whitespace `Inline::Str` token was emitted.
 #[inline]
 pub(super) fn push_text_tokens(text: &str, out: &mut Vec<Inline>, floor: usize) -> bool {

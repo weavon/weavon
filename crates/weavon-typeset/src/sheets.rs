@@ -455,7 +455,6 @@ pub(crate) fn draw(stage: &mut Stage, plan: &SheetPlan) -> Result<()> {
     Ok(())
 }
 
-/// The drawings of the headers and the footers that are the same on each page.
 type KeptHeaders = HashMap<(StoryId, Align), DisplayList>;
 
 fn draw_headers(

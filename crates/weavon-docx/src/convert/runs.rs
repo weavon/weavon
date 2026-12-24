@@ -37,8 +37,6 @@ pub(super) enum RawInline {
     FldSeparate,
     FldEnd,
     FldInstr(Text),
-    /// Items that join alone before they join the text around them. A group
-    /// with no items keeps the runs around it apart.
     Group(Vec<RawInline>),
 }
 
@@ -288,8 +286,6 @@ impl<'a, 'b> Converter<'a, 'b> {
         }
     }
 
-    /// Marks the place of an item that gives no output. In compat mode, the
-    /// runs around it stay apart.
     fn push_removed(&self, out: &mut Vec<RawInline>) {
         if !self.context.compat_mode().is_native() {
             out.push(RawInline::Group(Vec::new()));
@@ -432,7 +428,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 self.push_empty_run(props, out);
                 return Ok(());
             }
-            self.start_formatted_run();
+            self.end_previous_run();
             let text = self.symbols(Some(first), ns, &props).text(&raw_text);
             push_run_plain_str(
                 &mut self.run_atoms,
@@ -465,7 +461,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             .styles
             .resolve_run_el(r_pr, ns, self.keep_styles(), mode.link);
         let symbols = self.symbols(r_pr, ns, &props);
-        self.start_formatted_run();
+        self.end_previous_run();
         let native = self.context.compat_mode().is_native();
         let before = (out.len(), self.run_atoms.len());
 
@@ -514,10 +510,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         }
     }
 
-    /// Keeps the content of a formatted run apart from the run before it, with
-    /// a gap in the atoms. Compat mode joins the two runs later, because the
-    /// result is not always one run, for example for code.
-    fn start_formatted_run(&mut self) {
+    fn end_previous_run(&mut self) {
         if !self.context.compat_mode().is_native() {
             self.run_atoms.push(RunAtom::Text(0..0));
         }

@@ -1,5 +1,3 @@
-//! The structure tree that a screen reader follows.
-
 use crate::display::{DrawOp, TEST_CANVAS};
 use crate::font::Fonts;
 use crate::graphics::{Graphic, Graphics};
@@ -8,7 +6,6 @@ use crate::tags::{DOCUMENT, Kid};
 use weavon_ast::{Attr, Block, Caption, Inline, Pandoc, Target};
 use weavon_core::Context;
 
-/// Gives a square image for each address.
 struct SquareImages;
 
 impl Graphics for SquareImages {
@@ -57,8 +54,6 @@ fn structure(blocks: Vec<Block>) -> Rendered {
     .unwrap()
 }
 
-/// Returns the types of the headings with content, in reading order. The pages
-/// must use the same types.
 fn headings(blocks: Vec<Block>) -> Vec<&'static str> {
     let Rendered { tree, pages, .. } = structure(blocks);
     for (page, owners) in pages.iter().zip(&tree.parents) {
@@ -145,7 +140,6 @@ fn figure(caption: Vec<Block>, blocks: Vec<Block>) -> Block {
     Block::figure(Attr::default(), caption, blocks)
 }
 
-/// Returns the alternate text of each `/Figure` element.
 fn figure_texts(blocks: Vec<Block>) -> Vec<Option<String>> {
     let elems = structure(blocks).tree.elems.into_iter();
     elems

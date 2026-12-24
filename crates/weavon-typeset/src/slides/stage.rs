@@ -250,14 +250,12 @@ impl<'a> Stage<'a> {
         result
     }
 
-    /// Returns what `body` draws, and does not put it on the page.
     pub(crate) fn record(&mut self, body: impl FnOnce(&mut Self)) -> DisplayList {
         let page = std::mem::replace(&mut self.out, DisplayList::new(self.canvas));
         body(self);
         std::mem::replace(&mut self.out, page)
     }
 
-    /// Puts a drawing of [`Stage::record`] on the page.
     pub(crate) fn place(&mut self, drawn: DisplayList) {
         self.out.append(drawn);
     }

@@ -496,7 +496,6 @@ pub struct DisplayList {
     canvas: Canvas,
     drawn: Drawn,
     marking: Marking,
-    /// The identifier and the output range of the start of each heading.
     headings: Vec<(usize, Range<usize>)>,
     #[cfg(test)]
     ops: Vec<DrawOp>,
@@ -578,15 +577,13 @@ impl DisplayList {
         self.ops.push(op);
     }
 
-    /// Writes the start of each heading again with the type that `tag` gives
-    /// for its identifier. The types in [`HEADINGS`] have the same length, so
-    /// all other content keeps its place.
     pub(crate) fn retag_headings(&mut self, tag: impl Fn(usize) -> Option<&'static str>) {
         for (mcid, range) in &self.headings {
             if let Some(tag) = tag(*mcid) {
                 let mut start = Drawn::default();
                 let op = DrawOp::BeginTagged { tag, mcid: *mcid };
                 (self.canvas.write)(&mut start, &op, self.canvas.mode);
+                debug_assert_eq!(start.text.len(), range.len());
                 self.drawn.text.replace_range(range.clone(), &start.text);
             }
         }

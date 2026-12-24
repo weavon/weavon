@@ -25,8 +25,6 @@ fn has_any_field(items: &[RawInline]) -> bool {
     })
 }
 
-/// Returns `true` when each field that starts in `items` also ends in it, and
-/// each part of a field is in such a field.
 pub(super) fn has_whole_fields(items: &[RawInline]) -> bool {
     let mut open = 0usize;
     for item in items {

@@ -97,8 +97,6 @@ impl Laid {
         self.lines.len()
     }
 
-    /// Drops each line with no glyph in `visible`, which is a range on the
-    /// block axis from the top of the text. The other lines keep their place.
     pub(crate) fn drop_lines_outside(&mut self, visible: Range<f64>) {
         self.lines.retain(|line| {
             let looks = line.spans.iter().map(|span| &span.look);
@@ -633,7 +631,6 @@ pub(crate) fn source_para(stage: &mut Stage, source: &Paragraph, fit: Fit) -> Re
     Ok(para)
 }
 
-/// Returns `true` when the text of a story can be different on each page.
 pub(crate) fn shows_page_number(scene: &SceneDoc, story: StoryId) -> bool {
     let paras = scene
         .story(story)

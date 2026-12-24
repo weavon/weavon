@@ -1,5 +1,3 @@
-//! The headers and the footers of a sheet.
-
 use std::cell::Cell;
 
 use weavon_ast::Pandoc;
@@ -26,7 +24,6 @@ fn footer(scene: &mut SceneBuilder, text: &str) -> Option<StoryId> {
     fill(scene, story, text)
 }
 
-/// Puts `text` in a story, or the number of the page for [`PAGE`].
 fn fill(scene: &mut SceneBuilder, story: StoryId, text: &str) -> Option<StoryId> {
     let defaults = scene.current_defaults();
     let mut para = Paragraph::new(defaults.para, defaults.run);
@@ -48,7 +45,6 @@ thread_local! {
     static TEXTS: Cell<usize> = const { Cell::new(0) };
 }
 
-/// Counts the texts that the layout writes.
 const COUNTING: Canvas = Canvas {
     write: |out, op, mode| {
         if matches!(op, DrawOp::Text(_)) {
@@ -59,8 +55,6 @@ const COUNTING: Canvas = Canvas {
     ..TEST_CANVAS
 };
 
-/// Lays out a sheet with no text in its cells. Returns the content of each
-/// page and the number of texts that the layout wrote.
 fn pages(
     pages: usize,
     set_headers: impl FnOnce(&mut SceneBuilder, &mut SheetSection),

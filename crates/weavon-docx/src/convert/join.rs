@@ -1,8 +1,3 @@
-//! Joins the parts of a paragraph: runs, links, fields, bookmarks and tracked
-//! changes. Two parts next to each other share the wrappers that they have in
-//! common. In each other case, the spaces at their edges move out of the
-//! wrappers.
-
 use weavon_ast::walk::{VisitorMut, walk_mut};
 use weavon_ast::{Attr, Inline};
 
@@ -15,9 +10,6 @@ pub(super) struct Joiner {
     pub(super) max_depth: usize,
 }
 
-/// An inline as its wrappers (formatting, spans and links), from the outer to
-/// the inner one, and the content of the last wrapper. Each wrapper is an
-/// inline with no children.
 struct Chain {
     wrappers: Vec<Inline>,
     content: Vec<Inline>,
@@ -30,8 +22,6 @@ enum Edge {
 }
 
 impl Joiner {
-    /// Joins `right` to the end of `left`. An empty `right` only ends the
-    /// part before it, so that part does not share a wrapper with the next.
     pub(super) fn join(self, left: &mut Vec<Inline>, right: Vec<Inline>) {
         let mut right = right.into_iter();
         let Some(next) = right.next() else {
@@ -68,9 +58,8 @@ impl Joiner {
         self.push_all(left, right);
     }
 
-    /// Moves the spaces at the end of the last part out of its wrappers.
     pub(super) fn end_part(self, left: &mut Vec<Inline>) {
-        if let Some(prev) = left.pop_if(|prev| self.children(prev).is_some()) {
+        if let Some(prev) = left.pop_if(|prev| self.wrapper_children(prev).is_some()) {
             self.push_all(left, self.lift(self.open(prev), Edge::End));
         }
     }
@@ -81,8 +70,6 @@ impl Joiner {
         }
     }
 
-    /// Adds `inline` to `out` and merges text and spaces. Compat mode also
-    /// drops the spaces next to a line break, and keeps two code runs apart.
     pub(super) fn push(self, out: &mut Vec<Inline>, inline: Inline) {
         match (out.last_mut(), inline) {
             (Some(Inline::Str(prev)), Inline::Str(next)) => prev.push_str(&next),
@@ -97,8 +84,6 @@ impl Joiner {
         }
     }
 
-    /// Returns the wrappers of `prev` that `next` also has. Native mode keeps
-    /// two links apart.
     fn shared(self, prev: &Chain, next: &Chain) -> Vec<Inline> {
         let shares = |wrapper: &&Inline| {
             next.wrappers.contains(wrapper) && !(self.native && matches!(wrapper, Inline::Link(_)))
@@ -109,7 +94,7 @@ impl Joiner {
     fn open(self, mut inline: Inline) -> Chain {
         let mut wrappers = Vec::new();
         loop {
-            let Some(children) = self.children(&mut inline) else {
+            let Some(children) = self.wrapper_children(&mut inline) else {
                 let content = vec![inline];
                 return Chain { wrappers, content };
             };
@@ -122,10 +107,7 @@ impl Joiner {
         }
     }
 
-    /// Returns the children of a wrapper. A comment with text is not a
-    /// wrapper, so that nested comments take linear time. In native mode, a
-    /// span is a wrapper only when it is the formatting of a run.
-    fn children(self, inline: &mut Inline) -> Option<&mut Vec<Inline>> {
+    fn wrapper_children(self, inline: &mut Inline) -> Option<&mut Vec<Inline>> {
         match inline {
             Inline::Span(b) if self.native && !is_run_formatting(&b.0) => None,
             Inline::Span(b) if b.0.has_class("comment-start") && !b.1.is_empty() => None,
@@ -133,8 +115,6 @@ impl Joiner {
         }
     }
 
-    /// Moves the spaces at one edge of the content out of the wrappers. They
-    /// stay in a tracked change. Without content, only the spans stay.
     fn lift(self, mut chain: Chain, edge: Edge) -> Vec<Inline> {
         if let Some(change) = chain.wrappers.iter().rposition(is_change_span) {
             if !chain.content.is_empty() {
@@ -193,7 +173,6 @@ impl Chain {
         inner
     }
 
-    /// Removes each wrapper of `shared` one time.
     fn remove(&mut self, shared: &[Inline]) {
         for wrapper in shared {
             if let Some(index) = self.wrappers.iter().position(|own| own == wrapper) {
@@ -203,8 +182,6 @@ impl Chain {
     }
 }
 
-/// Puts the content that [`Joiner::join`] put in a bookmark after it, because
-/// the pass that removes bookmarks looks for empty ones.
 pub(super) fn release_bookmarks(inlines: &mut Vec<Inline>) {
     struct Release;
     impl VisitorMut for Release {
@@ -247,8 +224,6 @@ fn is_change_span(wrapper: &Inline) -> bool {
     matches!(wrapper, Inline::Span(b) if is_change(&b.0))
 }
 
-/// Returns `true` for the span of a highlight, of a character style or of
-/// right-to-left text.
 fn is_run_formatting(attr: &Attr) -> bool {
     attr.id.is_empty()
         && match (attr.classes.as_slice(), attr.attributes.as_slice()) {

@@ -857,8 +857,6 @@ struct Layout<'d, 'c> {
     box_end: Option<FlowPos>,
     /// Sequential counter for figures (used to synthesize LOF anchors when `attr.id` is empty).
     figure_counter: usize,
-    /// The caption of the innermost open figure, for an image with no text of
-    /// its own.
     figure_caption: String,
     /// Sequential counter for tables (used to synthesize LOT anchors when `attr.id` is empty).
     table_counter: usize,

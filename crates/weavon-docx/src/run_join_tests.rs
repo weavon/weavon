@@ -1,6 +1,3 @@
-//! How the runs, the links and the tracked changes of one paragraph join.
-//! `tests/data/run-joins.txt` has the cases and explains their text.
-
 use weavon_ast::{Attr, Block, Inline};
 use weavon_core::{CompatMode, Context, Extension, ReaderOptions, TrackChanges};
 

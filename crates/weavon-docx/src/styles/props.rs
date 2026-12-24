@@ -24,7 +24,6 @@ pub(super) struct RunStyle {
     pub(super) style_id: Option<Arc<str>>,
     pub(super) style_name: Option<Arc<str>>,
     pub(super) style_names: StyleNames,
-    /// `true` when the style sheet has no style with this identifier.
     pub(super) is_undefined: bool,
 }
 

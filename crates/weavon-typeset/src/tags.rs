@@ -299,7 +299,6 @@ impl Tagger {
         }
     }
 
-    /// Returns the finished tree of `pages`.
     pub(crate) fn finish(self, pages: &mut [DisplayList]) -> StructTree {
         let Self {
             mut elems,
@@ -315,14 +314,11 @@ impl Tagger {
     }
 }
 
-/// The structure types of the headings, from level 1.
 pub(crate) const HEADINGS: [&str; 6] = ["H1", "H2", "H3", "H4", "H5", "H6"];
 
 /// Gives the headings, in reading order, levels that start at 1 and skip no
-/// level (ISO 14289-1, 7.4.2). A tree with no gap stays the same. A heading
-/// with no content does not count, because the writer drops it.
+/// level (ISO 14289-1, 7.4.2).
 fn close_heading_gaps(elems: &mut [Elem]) {
-    // The indexes in `HEADINGS` of the headings around the next heading.
     let mut outer = Vec::new();
     let mut stack = vec![DOCUMENT];
     while let Some(id) = stack.pop() {

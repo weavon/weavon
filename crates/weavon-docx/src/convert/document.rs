@@ -219,9 +219,8 @@ pub(super) fn drop_unmatched_comment_ends(doc: &mut Pandoc) {
     weavon_ast::walk::walk_mut(doc, &mut Ends(starts.0));
 }
 
-/// Native mode: joins the parts of one tracked change. Word puts a change
-/// inside a hyperlink, and splits a change into elements with the
-/// same author and date. Thus `[{++link++}](url)` becomes `{++[link](url)++}`,
+/// Joins the parts of one tracked change. Word puts a change inside a
+/// hyperlink, and splits a change into elements with the same author and date. Thus `[{++link++}](url)` becomes `{++[link](url)++}`,
 /// and two adjacent `insertion` or `deletion` spans with the same attributes
 /// become one span.
 pub(super) fn join_change_spans(blocks: &mut Vec<Block>) {
@@ -434,8 +433,7 @@ fn strip_unused_anchors(inlines: &mut Vec<Inline>, keep: &HashSet<Text>, out: &m
     });
 }
 
-/// Removes `_GoBack` anchors and each anchor right after another anchor,
-/// and returns `(fragments, remaining_anchors)`.
+/// Removes `_GoBack` anchors and each anchor right after another anchor.
 fn collapse_adjacent_anchors(
     blocks: &mut [Block],
     retarget: &mut HashMap<Text, Text>,
