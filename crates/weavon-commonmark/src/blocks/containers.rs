@@ -62,10 +62,10 @@ impl Parser<'_> {
                 // line (`listItemSpec`). The open last child is on the node stack upstream, not a
                 // child yet. A block of attribute lines is a child of the item upstream.
                 let (blanks, closed) = self.nodes.get(container).map_or((false, 0), |n| {
-                    let open_last = n.children.last().is_some_and(|&c| self.is_open(c));
+                    let open_last = n.last_child.is_some_and(|c| self.is_open(c.index()));
                     (
-                        !n.blanks_slice().is_empty(),
-                        n.children.len() + n.removed_children - usize::from(open_last),
+                        n.newest_blank.is_some(),
+                        n.child_count + n.removed_children - u32::from(open_last),
                     )
                 });
                 let no_children =
@@ -298,8 +298,10 @@ impl Parser<'_> {
     /// `commonmark` parser reads the raw input. Returns the attributes and the
     /// number of later lines that the group holds.
     fn multiline_attributes(&self, offset: usize) -> Option<(attrs::Pairs, usize)> {
-        let index = self.line_number.checked_sub(1)?;
-        let start = self.line_starts.get(index)? + offset;
+        if !self.config.attributes {
+            return None;
+        }
+        let start = self.line_start + offset;
         let (end, pairs) = attrs::parse_attributes(self.full, start)?;
         let line_end = self
             .full
@@ -309,24 +311,16 @@ impl Parser<'_> {
         if !self.full.get(end..line_end)?.bytes().all(is_space_or_tab) {
             return None;
         }
-        let last = self
-            .line_starts
-            .partition_point(|&s| s <= end)
-            .checked_sub(1)?;
-        let lines = last.checked_sub(index)?;
+        let lines = self.full.get(start..end)?.matches('\n').count();
         (lines > 0).then_some((pairs, lines))
     }
 
     /// Returns `true` when an attribute group starts at `offset` of this line and ends on a later line.
     fn attribute_group_ends(&self, offset: usize) -> bool {
-        let Some(start) = self
-            .line_number
-            .checked_sub(1)
-            .and_then(|index| self.line_starts.get(index))
-            .map(|s| s + offset)
-        else {
+        if !self.config.attributes {
             return false;
-        };
+        }
+        let start = self.line_start + offset;
         let line_end = self
             .full
             .get(start..)
@@ -457,26 +451,6 @@ impl Parser<'_> {
 
     pub(super) fn finalize(&mut self, index: usize) {
         let parent = self.parent(index);
-        let (mut line, mut blank) = self
-            .nodes
-            .get(index)
-            .map_or((0, false), |n| (n.blank_line, n.last_line_blank));
-        // The newest value comes from the last child, because later lines go to later children.
-        // Reading only that child keeps a block that opens again (a definition list) at constant cost.
-        let last = self
-            .nodes
-            .get(index)
-            .and_then(|n| n.children.last().copied());
-        if let Some(child) = last.and_then(|c| self.nodes.get(c))
-            && child.blank_line > line
-        {
-            line = child.blank_line;
-            blank = child.last_line_blank;
-        }
-        if let Some(node) = self.nodes.get_mut(index) {
-            node.blank_line = line;
-            node.last_line_blank = blank;
-        }
         if let Some(node) = self.nodes.get_mut(index) {
             node.open = false;
         }
@@ -531,6 +505,7 @@ impl Parser<'_> {
             );
         }
         match fin {
+            Fin::Paragraph if self.starts_no_definition(index) => {}
             Fin::Paragraph => {
                 let mut content = self
                     .nodes
@@ -554,12 +529,9 @@ impl Parser<'_> {
                     node.content_origin += refs_len;
                     node.content = content;
                 }
-                if empty
-                    && let Some(p) = self.nodes.get_mut(parent)
-                    && p.children.last() == Some(&index)
-                {
-                    p.children.pop();
-                    p.removed_children += 1;
+                if empty && self.last_child(parent) == Some(index) {
+                    self.unlink(index);
+                    self.nodes.at_mut(parent).removed_children += 1;
                 }
             }
             Fin::IndentedCode => {
@@ -588,16 +560,22 @@ impl Parser<'_> {
                 }
             }
             Fin::FootnoteDef => {
-                if let Some(node) = self.nodes.get_mut(parent)
-                    && node.children.last() == Some(&index)
-                {
-                    node.children.pop();
+                if self.last_child(parent) == Some(index) {
+                    self.unlink(index);
                 }
                 self.notes.push(index);
             }
             Fin::Other | Fin::Div | Fin::DefList => {}
         }
         self.tip = parent;
+    }
+
+    fn starts_no_definition(&self, index: usize) -> bool {
+        let Some(&Content::Slice(start, end)) = self.nodes.get(index).map(|n| &n.content) else {
+            return false;
+        };
+        let first = self.full.as_bytes().get(start as usize);
+        start < end && first.is_some_and(|&b| b > b' ' && b != b'[')
     }
 
     /// The line of the parser position at a finalization: the end of the input is one line

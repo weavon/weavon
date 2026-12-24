@@ -28,6 +28,7 @@ use weavon_ast::{Meta, Pandoc};
 use weavon_core::{Context, Extension, FormatId, Limits, Reader, ReaderOptions, Result, Sources};
 
 pub(crate) use weavon_core::shared::FastHashMap;
+use weavon_core::shared::has_byte;
 
 fn byte_classes(config: &Config) -> [Class; 256] {
     let mut classes = [Class::Plain; 256];
@@ -223,39 +224,6 @@ fn block_special_table(config: &Config) -> [bool; 256] {
     t
 }
 
-/// Scans `bytes` once in 8-byte SWAR chunks, reporting `(has_non_ascii, has_tab, has_cr, has_nul)`.
-fn scan_input_flags(bytes: &[u8]) -> (bool, bool, bool, bool) {
-    const LO: u64 = 0x0101_0101_0101_0101;
-    const HI: u64 = 0x8080_8080_8080_8080;
-    const TAB: u64 = 0x0909_0909_0909_0909;
-    const CR: u64 = 0x0D0D_0D0D_0D0D_0D0D;
-    let mut non_ascii = 0u64;
-    let mut tab = 0u64;
-    let mut cr = 0u64;
-    let mut nul = 0u64;
-    let (chunks, rem) = bytes.as_chunks::<8>();
-    for chunk in chunks {
-        let w = u64::from_ne_bytes(*chunk);
-        non_ascii |= w & HI;
-        let xt = w ^ TAB;
-        tab |= xt.wrapping_sub(LO) & !xt & HI;
-        let xc = w ^ CR;
-        cr |= xc.wrapping_sub(LO) & !xc & HI;
-        nul |= w.wrapping_sub(LO) & !w & HI;
-    }
-    let mut has_non_ascii = non_ascii != 0;
-    let mut has_tab = tab != 0;
-    let mut has_cr = cr != 0;
-    let mut has_nul = nul != 0;
-    for &b in rem {
-        has_non_ascii |= b >= 0x80;
-        has_tab |= b == b'\t';
-        has_cr |= b == b'\r';
-        has_nul |= b == 0;
-    }
-    (has_non_ascii, has_tab, has_cr, has_nul)
-}
-
 fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
     let mut config = Config::new(options, &context.limits);
     config.positions |= context.track_source_spans();
@@ -280,22 +248,15 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
         map: spans::SpanMap::new(joined.to_string(), options.tab_stop),
         recorder: std::cell::RefCell::new(recorder),
     });
-    let (has_non_ascii, has_tab, has_cr, mut has_nul) = scan_input_flags(joined.as_bytes());
-    if config.sourcepos && has_cr {
+    if config.sourcepos && has_byte(&joined, b'\r') {
         joined = joined.replace("\r\n", "\n").replace('\r', "\n").into();
     }
-    // ASCII text is in NFC already; the single pre-scan checks ASCII, tabs, CR, and NUL at once.
-    let normal = if !has_non_ascii {
+    let normal = if joined.is_ascii() {
         Cow::Borrowed(joined.as_ref())
     } else {
-        has_nul = true; // NFC could theoretically keep NUL; let block parser check if non-ASCII
         weavon_core::shared::nfc(&joined)
     };
-    let text = if has_tab && options.tab_stop > 0 {
-        expand_tabs(&normal, options.tab_stop)
-    } else {
-        Cow::Borrowed(normal.as_ref())
-    };
+    let text = expand_tabs(&normal, options.tab_stop);
     let mut meta = Meta::default();
     let mut body: &str = &text;
     if options.extensions.contains(Extension::YamlMetadataBlock)
@@ -327,7 +288,7 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
         body = rest;
     }
     // Pandoc parses the input with one more line ending, which an open block at the end keeps.
-    let mut tree = blocks::parse_with_flags(body, &config, false, true, has_nul);
+    let mut tree = blocks::parse_with_flags(body, &config, false, true);
     let doc = Pandoc {
         meta,
         blocks: convert::convert(&mut tree, &config, spans.as_ref()),
@@ -356,7 +317,7 @@ fn directory(path: &str) -> String {
 
 /// Replaces each tab with spaces to the next tab stop, as Pandoc does before it parses.
 fn expand_tabs(text: &str, tab_stop: i64) -> Cow<'_, str> {
-    if tab_stop <= 0 || !text.contains('\t') {
+    if tab_stop <= 0 || !has_byte(text, b'\t') {
         return Cow::Borrowed(text);
     }
     let stop = usize::try_from(tab_stop.clamp(1, 256)).unwrap_or(256);
@@ -620,7 +581,7 @@ mod tests {
     #[test]
     fn blocks_node_size_is_compact() {
         assert!(
-            std::mem::size_of::<blocks::Node>() <= 168,
+            std::mem::size_of::<blocks::Node>() <= 144,
             "blocks::Node grew to {} bytes",
             std::mem::size_of::<blocks::Node>()
         );
