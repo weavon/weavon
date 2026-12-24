@@ -131,6 +131,35 @@ pub(super) struct Shown<'t> {
 }
 
 pub(super) fn shown(text: &str) -> Shown<'_> {
+    shown_with(text, false)
+}
+
+/// A string that is no XML shows a character reference as it is, so a word can end there. A
+/// divider shows that end. A match can go across a markup and end at a reference. A string with
+/// both thus comes as two texts.
+pub(super) fn shown_in_string(text: &str) -> Vec<String> {
+    let Shown { text: read, markup } = shown(text);
+    let divided = shown_with(text, true).text;
+    let mut texts = if divided != read && read.contains(MARKUP_DIVIDER) {
+        vec![read.into_owned(), text.to_owned()]
+    } else {
+        let references = raw_references(text).map(str::to_owned);
+        std::iter::once(divided.into_owned())
+            .chain(references)
+            .collect()
+    };
+    texts.extend(markup.into_iter().map(str::to_owned));
+    texts
+}
+
+fn raw_references(text: &str) -> impl Iterator<Item = &str> {
+    let is_part = |c: char| c.is_alphanumeric() || matches!(c, '&' | '#' | ';');
+    let is_reference = |(_, unit): (char, &str)| unit.len() > 1 && unit.starts_with('&');
+    text.split(move |c| !is_part(c))
+        .filter(move |part| xml_units(part).any(is_reference))
+}
+
+fn shown_with(text: &str, divides_at_references: bool) -> Shown<'_> {
     let mut markup = Vec::new();
     if !text.contains(['<', '&']) {
         return Shown {
@@ -139,24 +168,29 @@ pub(super) fn shown(text: &str) -> Shown<'_> {
         };
     }
     let mut out = String::with_capacity(text.len());
-    let mut add = |text: &mut dyn Iterator<Item = char>| {
-        let mut text = text.peekable();
-        if divides(out.chars().next_back(), text.peek().copied()) {
-            out.push(MARKUP_DIVIDER);
+    let continues = |c: char| c.is_alphanumeric() || matches!(c, '-' | '.' | '_' | '+');
+    let mut add = |units: &mut dyn Iterator<Item = (char, &str)>| {
+        let mut is_edge = true;
+        for (c, unit) in units {
+            let joins = divides_at_references && unit.len() > c.len_utf8() && continues(c);
+            if (is_edge || joins) && divides(out.chars().next_back(), Some(c)) {
+                out.push(MARKUP_DIVIDER);
+            }
+            out.push(c);
+            is_edge = joins;
         }
-        out.extend(text);
     };
     for piece in pieces(text) {
         match piece {
             Piece::Text(mut text) => {
                 while let Some((before, tag, after)) = cut_inline_tag(text) {
-                    add(&mut xml_units(before).map(|(c, _)| c));
+                    add(&mut xml_units(before));
                     markup.push(tag);
                     text = after;
                 }
-                add(&mut xml_units(text).map(|(c, _)| c));
+                add(&mut xml_units(text));
             }
-            Piece::Data(text) => add(&mut text.chars()),
+            Piece::Data(text) => add(&mut text.chars().map(|c| (c, ""))),
             Piece::Markup(text) => markup.push(text),
         }
     }
