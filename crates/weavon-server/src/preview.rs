@@ -28,8 +28,9 @@
 //! - An edit after a LaTeX definition that has a condition, that is in a
 //!   different command, or that copies a command. An edit of plain text there
 //!   can still render only the blocks near it.
-//! - An edit after a definition in a group that starts in an earlier block. The
-//!   exception for plain LaTeX text also applies here.
+//! - An edit after a LaTeX definition, when an earlier group has an empty line or
+//!   when the server cannot find the end of an earlier group. The exception for
+//!   plain text also applies here.
 //! - An edit after a Typst function that has a rule for later text.
 //! - An edit of a Markdown document whose page shows the start of a tag or a
 //!   comment that has no end.
@@ -90,6 +91,7 @@ use crate::ws;
 mod annotate;
 mod connection;
 mod incremental;
+mod latex;
 mod page;
 mod typst;
 

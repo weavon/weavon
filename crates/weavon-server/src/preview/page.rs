@@ -42,6 +42,9 @@ pub(super) enum Effect {
     None,
     /// The part can change the meaning of later text.
     Definition,
+    /// The part has no definition, but a definition in a later part can be in a
+    /// group of this part.
+    OpenGroup,
     /// The part shows the start of a tag or a comment that later text can end.
     OpenTag,
 }

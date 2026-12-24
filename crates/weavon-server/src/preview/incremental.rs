@@ -4,8 +4,8 @@
 //! text, it puts the text before the first section. For Typst and LaTeX, it also
 //! puts each earlier section that has a definition.
 //!
-//! These rules keep the page equal to a full render. When a rule does not hold,
-//! the caller renders the full document.
+//! The page must be equal to the page of a full render. When one of these rules
+//! does not hold, the caller renders the full document.
 //!
 //! - The old text must give the HTML that the page has. A difference shows that
 //!   other text has an effect on these parts.
@@ -15,10 +15,10 @@
 //!   start of a Markdown tag or comment, each edit gets a full render.
 //! - A Typst `*` or `_` can be open before the edit or in its new text. The edit
 //!   must then keep each word that has one of these marks.
-//! - An earlier LaTeX definition can have a condition, be in a group, or copy a
-//!   command. The texts must then have no backslash and the same symbols.
-//! - An earlier Typst function can have a rule, or an earlier definition can be
-//!   in an open group. The edit then gets a full render.
+//! - An earlier LaTeX definition can have a condition, copy a command, or be in a
+//!   group. A group that has an empty line can hold each later definition. The
+//!   texts must then have no backslash and the same symbols.
+//! - An earlier Typst function can have a rule. The edit then gets a full render.
 //! - The HTML must not contain the names of the line attributes. The client
 //!   changes these attributes in the later parts.
 
@@ -32,6 +32,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_core::FormatId;
 
 use super::annotate::{annotate, find_tag_end};
+use super::latex::{self, command_name};
 use super::page::{Effect, Page, Part, Rendered, split};
 use super::typst;
 
@@ -307,21 +308,18 @@ impl<'a> Alone<'a> {
             syntax,
         };
         let mut from = 0;
-        let (mut depth, mut counted) = (0, 0);
+        let mut is_in_group = false;
         for part in page.parts.get(..changed)? {
             let at = from;
             from += part.bytes;
-            let text = source.text.get(at..from)?;
-            if !part.is_section {
-                alone.has_hidden_definition = syntax.has_defining_command(text);
-            } else if part.effect == Effect::Definition {
-                // A group that an earlier part opens can end before the edit.
-                depth += syntax.depth(source.text.get(counted..at)?);
-                counted = at;
-                alone.has_hidden_definition |= depth != 0 || syntax.has_defining_command(text);
-            } else {
+            is_in_group |= part.effect == Effect::OpenGroup;
+            if part.is_section && part.effect != Effect::Definition {
                 continue;
             }
+            let text = source.text.get(at..from)?;
+            is_in_group |= syntax.leaves_open_group(text);
+            alone.has_hidden_definition |=
+                (part.is_section && is_in_group) || syntax.has_defining_command(text);
             alone.before.push(part);
             alone.before_text.push_str(text);
             if alone.before_text.len() > MAX_LEAD {
@@ -510,39 +508,6 @@ fn has_tag_start(text: &str, mark: &str) -> bool {
     })
 }
 
-fn latex_definitions(text: &str) -> impl Iterator<Item = usize> {
-    const STARTS: [&str; 17] = [
-        "Declare",
-        "ExplSyntax",
-        "New",
-        "Provide",
-        "Renew",
-        "catcode",
-        "csname",
-        "def",
-        "edef",
-        "gdef",
-        "global",
-        "let",
-        "makeat",
-        "new",
-        "provide",
-        "renew",
-        "xdef",
-    ];
-    text.match_indices('\\').filter_map(|(at, _)| {
-        let name = command_name(text.get(at + 1..)?);
-        let is_definition = STARTS.iter().any(|start| name.starts_with(start))
-            && !["newline", "newpage"].contains(&name);
-        is_definition.then_some(at)
-    })
-}
-
-fn command_name(text: &str) -> &str {
-    let len = text.bytes().take_while(u8::is_ascii_alphabetic).count();
-    text.at(..len)
-}
-
 impl Syntax {
     fn parse(from: &str) -> Option<Self> {
         match FormatId::from_name(from)? {
@@ -561,6 +526,7 @@ impl Syntax {
             let shows_tag = |at: Range<usize>| has_tag_start(html.at(at), "&lt;");
             match self {
                 Self::Typst | Self::Latex if self.changes_meaning(text) => Effect::Definition,
+                Self::Latex if self.leaves_open_group(text) => Effect::OpenGroup,
                 Self::Markdown if has_tag_start(text, "<") && visible(html).any(shows_tag) => {
                     Effect::OpenTag
                 }
@@ -589,22 +555,13 @@ impl Syntax {
     fn changes_meaning(self, text: &str) -> bool {
         match self {
             Self::Typst => typst::changes_state(text),
-            Self::Markdown | Self::Latex => latex_definitions(text).next().is_some(),
+            Self::Markdown | Self::Latex => latex::definitions(text).next().is_some(),
         }
     }
 
-    /// Returns the number of groups that the text opens and does not close.
-    fn depth(self, text: &str) -> i64 {
-        let brackets = i64::from(self == Self::Typst);
-        text.bytes()
-            .map(|byte| match byte {
-                b'{' => 1,
-                b'}' => -1,
-                b'[' => brackets,
-                b']' => -brackets,
-                _ => 0,
-            })
-            .sum()
+    /// In Typst, the source of a part has complete groups only.
+    fn leaves_open_group(self, text: &str) -> bool {
+        self == Self::Latex && latex::groups(text).stay_open
     }
 
     /// Returns whether a definition can get a different meaning with no later
@@ -619,16 +576,14 @@ impl Syntax {
                     && command_name(name) == name
             })
         };
-        let mut from = 0;
-        let mut depth = 0;
         match self {
             Self::Markdown => false,
             Self::Typst => typst::has_rule_in_function(text),
-            Self::Latex => latex_definitions(text).any(|at| {
-                depth += self.depth(text.at(from..at));
-                from = at;
-                depth > 0 || text.contains("\\if") || is_copied(at)
-            }),
+            Self::Latex => {
+                latex::groups(text).hold_definition
+                    || (text.contains("\\if") && self.changes_meaning(text))
+                    || latex::definitions(text).any(is_copied)
+            }
         }
     }
 
