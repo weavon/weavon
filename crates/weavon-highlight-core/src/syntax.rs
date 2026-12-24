@@ -2,7 +2,7 @@
 //! XML tree into that model. Ported from `Skylighting.Types` and
 //! `Skylighting.Parser` of skylighting-core 0.15.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::{Arc, OnceLock};
 
@@ -175,64 +175,63 @@ impl WordSet {
     /// A set of the first words that fit in the budgets. Each different word
     /// costs one of `word_budget` and its length of `byte_budget`. When a word
     /// does not fit, the set is complete and `byte_budget` becomes 0. With
-    /// `folded`, the words are case-folded.
+    /// `folded`, [`WordSet::contains`] folds its word, and `words` must have the
+    /// result of [`fold_case`].
     pub fn within_budget<S: AsRef<str>>(
         words: &[S],
         folded: bool,
         word_budget: &mut usize,
         byte_budget: &mut usize,
     ) -> WordSet {
-        let mut text = String::with_capacity(words.iter().map(|w| w.as_ref().len()).sum());
-        let mut slots = Vec::new();
-        let (mut lengths, mut firsts, mut len) = (0, 0, 0);
+        let bytes: usize = words.iter().map(|w| w.as_ref().len()).sum();
+        let mut text = String::with_capacity(bytes.min(*byte_budget));
+        let (mut slots, mut ranges) = (Vec::new(), Vec::new());
+        let (mut lengths, mut firsts) = (0, 0);
         let mut push = |text: &mut String, len: usize, word: &str| {
             if len == *word_budget || word.len() > *byte_budget - text.len() {
                 return None;
             }
+            let range = push_word(text, word)?;
             lengths |= length_bit(word);
             firsts |= first_bit(word);
-            push_word(text, word)
+            Some(range)
         };
-        let (mut hashed, mut full) = (true, false);
+        // The words that get no slot, because their probe is too long. `HashSet`
+        // has a different hash, so these words do not share a slot there.
+        let mut without_slot = HashSet::new();
+        let mut full = false;
         let mut size = table_size(words.len().min(*word_budget));
-        // A second table costs time, so a few repeated words do not cause it.
-        while hashed && slots.len() != size {
+        while without_slot.is_empty() && slots.len() != size {
             text.clear();
+            ranges.clear();
             slots = vec![EMPTY_SLOT; size];
-            len = 0;
             for word in words.iter().map(AsRef::as_ref) {
-                let Some(slot) = find_slot(&text, &mut slots, word) else {
-                    hashed = false;
-                    break;
+                let slot = find_slot(&text, &mut slots, word);
+                let is_new = match &slot {
+                    Some(slot) => **slot == EMPTY_SLOT,
+                    None => without_slot.insert(word),
                 };
-                if *slot != EMPTY_SLOT {
+                if !is_new {
                     continue;
                 }
-                let Some(range) = push(&mut text, len, word) else {
+                let Some(range) = push(&mut text, ranges.len(), word) else {
                     full = true;
                     break;
                 };
-                *slot = range;
-                len += 1;
+                ranges.push(range);
+                if let Some(slot) = slot {
+                    *slot = range;
+                }
             }
-            if table_size(len) < size / 2 {
-                size = table_size(len);
-            }
+            size = table_size(ranges.len());
         }
+        let len = ranges.len();
+        let hashed = without_slot.is_empty();
         if !hashed {
-            let mut sorted: Vec<&str> = words.iter().map(AsRef::as_ref).collect();
-            weavon_ast::SortCold::sort_cold(sorted.as_mut_slice());
-            sorted.dedup();
-            text.clear();
-            slots.clear();
-            for word in sorted {
-                let Some(range) = push(&mut text, slots.len(), word) else {
-                    full = true;
-                    break;
-                };
-                slots.push(range);
-            }
-            len = slots.len();
+            slots = ranges;
+            weavon_ast::SortCold::sort_cold_by(slots.as_mut_slice(), |a, b| {
+                word_at(&text, *a).cmp(&word_at(&text, *b))
+            });
         }
         *word_budget -= len;
         *byte_budget = if full { 0 } else { *byte_budget - text.len() };
