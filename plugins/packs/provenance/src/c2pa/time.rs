@@ -50,7 +50,6 @@ impl Time {
     /// of a month in UTC can have a leap second (RFC 3339, section 5.7).
     fn with_year(year: u32, digits: &[u8], offset: i64) -> Option<Time> {
         const LAST_MINUTE: i64 = 24 * 60 - 1;
-        const LAST_MINUTE_OF_NEXT_DAY: i64 = LAST_MINUTE + 24 * 60;
         let digits: &[u8; 10] = digits.try_into().ok()?;
         let mut parts = [0; 5];
         for (part, pair) in parts.iter_mut().zip(digits.as_chunks::<2>().0) {
@@ -61,7 +60,6 @@ impl Time {
         let has_leap_second = match i64::from(hour * 60 + minute) - offset {
             -1 => day == 1,
             LAST_MINUTE => day == last_day,
-            LAST_MINUTE_OF_NEXT_DAY => day + 1 == last_day,
             _ => false,
         };
         let is_valid = (1..=last_day).contains(&day)
