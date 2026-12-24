@@ -112,10 +112,14 @@ const PAGE_NUMBER_WORDS: usize = 4;
 
 fn has_page_number_at_an_end(text: &str) -> bool {
     let words: Vec<&str> = text.split_whitespace().collect();
-    (1..=PAGE_NUMBER_WORDS.min(words.len())).any(|count| {
-        is_page_number(&words[..count].join(" "))
-            || is_page_number(&words[words.len() - count..].join(" "))
-    })
+    for count in 1..=PAGE_NUMBER_WORDS.min(words.len()) {
+        for part in [&words[..count], &words[words.len() - count..]] {
+            if is_page_number(&part.join(" ")) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 const DIVISIONS: [&str; 7] = [

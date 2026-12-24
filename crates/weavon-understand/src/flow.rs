@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use crate::Result;
 use weavon_ast::{Attr, Block, SortCold as _};
 use weavon_core::Context;
@@ -360,13 +362,20 @@ fn has_later_item(
     else {
         return false;
     };
-    markers
-        .iter()
-        .zip(starts)
-        .skip(index + 1)
-        .take(MAX_LOOKAHEAD)
-        .find(|&(marker, &start)| marker.is_some() || start < text_x - MARGIN_EM * size)
-        .is_some_and(|(marker, &start)| marker.is_some() && start >= marker_x - MARGIN_EM * size)
+    for next in lines_after(index, markers.len()) {
+        if markers[next].is_some() {
+            return starts[next] >= marker_x - MARGIN_EM * size;
+        }
+        if starts[next] < text_x - MARGIN_EM * size {
+            return false;
+        }
+    }
+    false
+}
+
+/// The lines after the line `index` that a decision about it can use.
+fn lines_after(index: usize, lines: usize) -> Range<usize> {
+    index + 1..lines.min(index + 1 + MAX_LOOKAHEAD)
 }
 
 fn continues_list(groups: &[Group<'_>], marker: &Marker, x0: f32, size: f32) -> bool {
@@ -390,16 +399,12 @@ fn has_successor(markers: &[Option<Marker>], starts: &[f32], index: usize, size:
     let (Some(Some(marker)), Some(&x0)) = (markers.get(index), starts.get(index)) else {
         return false;
     };
-    for (next, &start) in markers
-        .iter()
-        .zip(starts)
-        .skip(index + 1)
-        .take(MAX_LOOKAHEAD)
-    {
+    for next in lines_after(index, markers.len()) {
+        let start = starts[next];
         if start < x0 - MARGIN_EM * size {
             return false;
         }
-        if let Some(next) = next
+        if let Some(next) = &markers[next]
             && (start - x0).abs() <= MARGIN_EM * size
         {
             return marker.precedes(next);

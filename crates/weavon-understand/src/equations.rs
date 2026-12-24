@@ -33,12 +33,13 @@ pub(crate) fn is_math_font(font: &str) -> bool {
 }
 
 pub(crate) fn is_equation(lines: &[TextLine<'_>]) -> bool {
-    let runs = || lines.iter().flat_map(|line| &line.runs);
-    let has = |test: fn(char) -> bool| runs().any(|run| run.text.chars().any(test));
+    let any_run =
+        |test: &dyn Fn(&TextRun<'_>) -> bool| lines.iter().any(|line| line.runs.iter().any(test));
+    let has = |test: fn(char) -> bool| any_run(&|run| run.text.chars().any(test));
     let found: Vec<LineWords> = lines.iter().map(LineWords::of).collect();
     let symbols = found.iter().map(|line| line.most_clause_symbols).max();
     let equals = found.iter().any(|line| line.equals);
-    let typeset = runs().any(|run| run.math) || has(is_math_letter);
+    let typeset = any_run(&|run| run.math) || has(is_math_letter);
     let least_symbols = if typeset && (equals || has(is_operator)) {
         1
     } else {

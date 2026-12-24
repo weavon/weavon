@@ -200,14 +200,13 @@ impl SumCheck {
 }
 
 pub(crate) fn sum_checks(rows: &[Vec<String>], header_rows: usize) -> Vec<SumCheck> {
-    let total_rows: Vec<usize> = (header_rows..rows.len())
-        .filter(|&row| {
-            rows[row]
-                .iter()
-                .find(|text| !text.is_empty())
-                .is_some_and(|text| is_total(text))
-        })
-        .collect();
+    let mut total_rows = Vec::new();
+    for (row, cells) in rows.iter().enumerate().skip(header_rows) {
+        let first = cells.iter().find(|text| !text.is_empty());
+        if first.is_some_and(|text| is_total(text)) {
+            total_rows.push(row);
+        }
+    }
     let mut checks = Vec::new();
     for (index, &row) in total_rows.iter().enumerate() {
         let section_start = index
@@ -224,7 +223,7 @@ pub(crate) fn sum_checks(rows: &[Vec<String>], header_rows: usize) -> Vec<SumChe
                         texts.push(&cells[column]);
                     }
                 }
-                sum(&mut texts.into_iter())
+                sum(&texts)
             };
             let section = column_sum(section_start);
             let whole = column_sum(header_rows);
@@ -251,7 +250,8 @@ pub(crate) fn sum_checks(rows: &[Vec<String>], header_rows: usize) -> Vec<SumChe
     if let Some(column) = total_column {
         for (row, cells) in rows.iter().enumerate().skip(header_rows) {
             let stated = Amount::parse(&cells[column]);
-            let computed = sum(&mut cells[1..column].iter());
+            let parts: Vec<&String> = cells[1..column].iter().collect();
+            let computed = sum(&parts);
             if let (Some(stated), Some(computed)) = (stated, computed) {
                 checks.push(SumCheck {
                     axis: SumAxis::Row,
@@ -266,9 +266,12 @@ pub(crate) fn sum_checks(rows: &[Vec<String>], header_rows: usize) -> Vec<SumChe
     checks
 }
 
-fn sum(cells: &mut dyn Iterator<Item = &String>) -> Option<Amount> {
+fn sum(cells: &[&String]) -> Option<Amount> {
     let mut total: Option<Amount> = None;
-    for text in cells.filter(|text| text.chars().any(|c| c.is_ascii_digit())) {
+    for text in cells {
+        if !text.bytes().any(|byte| byte.is_ascii_digit()) {
+            continue;
+        }
         let amount = Amount::parse(text)?;
         total = Some(match total {
             Some(total) => total.checked_add(amount)?,

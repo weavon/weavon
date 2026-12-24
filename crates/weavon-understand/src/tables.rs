@@ -205,8 +205,7 @@ fn header_rows(rows: &[Vec<TableCell<'_>>], columns: usize) -> usize {
         filled(row)
             && row
                 .iter()
-                .flat_map(|cell| &cell.lines)
-                .all(|line| line.style.bold)
+                .all(|cell| cell.lines.iter().all(|line| line.style.bold))
     };
     if bold(first) && !body.iter().all(|row| bold(row)) {
         return 1;
