@@ -1,8 +1,9 @@
 //! The element API of the XML DOM and the XML escape functions.
 
 use weavon_ast::Text;
+use weavon_ast::slicing::SliceExt as _;
 
-use super::{QName, XmlElement, XmlNode};
+use super::{QName, XmlElement, XmlNode, first_invalid_xml_char};
 
 /// Iterator over direct child elements of an [`XmlElement`].
 #[derive(Clone)]
@@ -213,55 +214,52 @@ pub fn is_illegal_xml_1_0_char(ch: char) -> bool {
 
 /// Strips characters forbidden by XML 1.0 in place (no-op when none are present).
 pub fn strip_illegal_xml_1_0_chars(text: &mut String) {
-    if text.chars().any(is_illegal_xml_1_0_char) {
+    if first_invalid_xml_char(text).is_some() {
         text.retain(|c| !is_illegal_xml_1_0_char(c));
     }
 }
 
 /// Escapes character data for XML text content, stripping illegal XML 1.0 control characters.
 pub fn escape_xml_text(text: &str, out: &mut String) {
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            c if is_illegal_xml_1_0_char(c) => {}
-            _ => out.push(ch),
-        }
-    }
+    escape(text, b"", out);
 }
 
 /// Escapes character data for a double-quoted XML attribute value.
 pub fn escape_xml_attr(text: &str, out: &mut String) {
-    escape_xml_text_quot(text, out);
+    escape(text, b"\"", out);
 }
 
 /// Escapes XML text, including double quotation marks.
 pub fn escape_xml_text_quot(text: &str, out: &mut String) {
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            c if is_illegal_xml_1_0_char(c) => {}
-            _ => out.push(ch),
-        }
-    }
+    escape(text, b"\"", out);
 }
 
 /// Escapes XML text, including `"` as `&quot;` and `'` as `&#39;`, and strips
 /// the characters that XML 1.0 forbids.
 pub fn escape_xml_text_apos(text: &str, out: &mut String) {
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            c if is_illegal_xml_1_0_char(c) => {}
-            _ => out.push(ch),
-        }
+    escape(text, b"\"'", out);
+}
+
+/// Escapes the markup characters and each quotation mark of `quotes`, and
+/// strips the characters that XML 1.0 forbids.
+fn escape(text: &str, quotes: &[u8], out: &mut String) {
+    let bytes = text.as_bytes();
+    let mut run = 0;
+    for (at, &byte) in bytes.iter().enumerate() {
+        let (length, replacement) = match byte {
+            b'&' => (1, "&amp;"),
+            b'<' => (1, "&lt;"),
+            b'>' => (1, "&gt;"),
+            b'"' if quotes.contains(&byte) => (1, "&quot;"),
+            b'\'' if quotes.contains(&byte) => (1, "&#39;"),
+            b'\t' | b'\n' | b'\r' => continue,
+            0..0x20 => (1, ""),
+            0xEF if matches!(bytes.get(at + 1..at + 3), Some([0xBF, 0xBE | 0xBF])) => (3, ""),
+            _ => continue,
+        };
+        out.push_str(text.at(run..at));
+        out.push_str(replacement);
+        run = at + length;
     }
+    out.push_str(text.at(run..));
 }
