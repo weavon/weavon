@@ -412,7 +412,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         let mut texts = ["desc", "title"]
             .into_iter()
             .filter_map(|name| Some(frame.child(SVG, name)?.all_text()));
-        let text = texts.find(|text| !text.trim().is_empty())?;
+        let text = texts.find(|text| crate::has_visible_text(text))?;
         let mut alt = Vec::new();
         push_prose_text(text.trim(), &mut alt);
         Some(alt)

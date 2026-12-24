@@ -55,6 +55,37 @@ pub fn writer(format: &str) -> Option<weavon_core::Writer> {
 
 pub(crate) use weavon_core::error::{BoxError, app_err_fmt};
 
+/// Returns `false` for a text that has only white space, control characters,
+/// and characters that Unicode ignores by default or uses only as a format
+/// control.
+pub(crate) fn has_visible_text(text: &str) -> bool {
+    let is_invisible = |c: char| {
+        c.is_whitespace()
+            || c.is_control()
+            || matches!(
+                u32::from(c),
+                0xAD | 0x34F
+                    | 0x61C
+                    | 0x115F..=0x1160
+                    | 0x17B4..=0x17B5
+                    | 0x180B..=0x180F
+                    | 0x200B..=0x200F
+                    | 0x202A..=0x202E
+                    | 0x2060..=0x206F
+                    | 0x3164
+                    | 0xFE00..=0xFE0F
+                    | 0xFEFF
+                    | 0xFFA0
+                    | 0xFFF0..=0xFFFB
+                    | 0x13430..=0x1343F
+                    | 0x1BCA0..=0x1BCA3
+                    | 0x1D173..=0x1D17A
+                    | 0xE0000..=0xE0FFF
+            )
+    };
+    !text.chars().all(is_invisible)
+}
+
 #[cold]
 #[inline(never)]
 pub(crate) fn parse_err(msg: &str) -> weavon_core::Error {

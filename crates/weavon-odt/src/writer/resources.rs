@@ -259,7 +259,7 @@ impl Renderer<'_> {
             )
         });
         let description = stringify(alt);
-        if self.context.compat_mode().is_native() && !description.trim().is_empty() {
+        if self.context.compat_mode().is_native() && crate::has_visible_text(&description) {
             let description = escaped(&description);
             image.push_str(&weavon_data::concat3(
                 "<svg:desc>",
