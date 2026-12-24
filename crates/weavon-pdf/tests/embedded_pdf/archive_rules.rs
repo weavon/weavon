@@ -99,6 +99,43 @@ fn the_pdfa_check_reads_the_appearance_of_each_annotation() {
 
 /// Each result is the result of veraPDF 1.30.4 for the same annotation.
 #[test]
+fn only_an_annotation_with_an_empty_rectangle_needs_no_appearance() {
+    let mut numbers = [0; 3];
+    let pdf = with_objects(&sample(), |writer| {
+        numbers = ["1", "5", "/a"].map(|number| writer.add_object(parse(number)).num);
+    });
+    let [one, five, name] = numbers.map(|number| format!("{number} 0 R"));
+    for (rectangle, is_empty) in [
+        ("[1 2 3 2]", false),
+        ("[1 2 1 4]", false),
+        ("[1 2 1]", false),
+        ("[]", false),
+        ("null", false),
+        ("[/a /b /c /d]", false),
+        ("[/a /a /a /a]", false),
+        ("[null null null null]", false),
+        ("[true true true true]", false),
+        ("[null 2 null 2]", false),
+        ("[1 /a 1 /a]", false),
+        (&*format!("[{one} 2 {five} 2]"), false),
+        (&format!("[{one} {one} {five} {five}]"), false),
+        (&format!("[{name} {name} {name} {name}]"), false),
+        ("[9999 0 R 9999 0 R 9999 0 R 9999 0 R]", false),
+        ("[1 2 1 2]", true),
+        ("[1.0 2 1 2.0]", true),
+        ("[1 2 1 2 3]", true),
+        (&format!("[{one} 2 {one} 2]"), true),
+        (&format!("[{one} 2 1 2]"), true),
+    ] {
+        let annotation =
+            format!("<</Type /Annot /Subtype /Square /F 4 /Contents (x) /Rect {rectangle}>>");
+        let new = with_graphics(&pdf, &[], "", "", &annotation);
+        assert_verdict(&new, is_empty, rectangle);
+    }
+}
+
+/// Each result is the result of veraPDF 1.30.4 for the same annotation.
+#[test]
 fn the_pdfa_check_reads_the_type_of_each_annotation() {
     let pdf = sample();
     let streams = [(FORM.to_owned(), "0 0 1 1 re f")];
@@ -194,6 +231,39 @@ fn the_pdfa_check_reads_each_part_of_a_large_object() {
     };
     assert_eq!(failed_checks(&filtered("/FlateDecode")), none);
     assert_eq!(failed_checks(&filtered("/LZWDecode")), ["pdfa.graphics"]);
+}
+
+#[test]
+fn the_pdfa_check_reports_a_reference_after_the_last_kept_token() {
+    const KEPT_TOKENS: usize = 1 << 17;
+    let pdf = sample();
+    let limits = CosLimits {
+        max_entries: usize::MAX,
+        ..CosLimits::default()
+    };
+    for (nulls, entry, failed) in [
+        (KEPT_TOKENS - 3, "/Metadata @0", &["pdfa.graphics"][..]),
+        (
+            KEPT_TOKENS - 2,
+            "/Metadata @0",
+            &["pdfa.graphics", "pdf.limits"],
+        ),
+        (
+            KEPT_TOKENS - 1,
+            "/Metadata @0",
+            &["pdfa.graphics", "pdf.limits"],
+        ),
+        (KEPT_TOKENS - 1, "/Filter /FlateDecode", &[]),
+    ] {
+        let new = with_objects(&pdf, |writer| {
+            let metadata = writer.add_stream(Default::default(), b"<foo/>".to_vec());
+            let entry = entry.replace("@0", &format!("{} 0 R", metadata.num));
+            let parameters = "null ".repeat(nulls);
+            let object = format!("<</DecodeParms [{parameters}] {entry}>>");
+            writer.add_object(parse_object(object.as_bytes(), &limits).unwrap());
+        });
+        assert_eq!(failed_checks(&new), failed, "{nulls} {entry}");
+    }
 }
 
 #[test]
@@ -367,6 +437,14 @@ fn the_pdfa_2a_check_reads_the_structure_of_the_file() {
         ("/Own", "/Own /P /P (H1)", true),
         ("/Own", "/Own /P /P /Own", false),
         ("/Own", "/Own /P /P /Own2", false),
+        ("/Own", "/Own /P /P /Own2 /Own2 /H1", true),
+        ("/P", "/P /Own /Own /H1", true),
+        ("/P", "/P /Own /Own /B2 /B2 /H1", true),
+        ("/P", "/P /Own /Own /H1 /H1 /P", true),
+        ("/P", "/P /H1 /H1 /P", true),
+        ("/P", "/P /Own /Own /B2 /B2 /P", false),
+        ("/P", "/P /Own /Own /B2 /B2 /Own", false),
+        ("/P", "/P /Own /Own /H1 /H1 /B2", true),
     ] {
         let changes = [
             (paragraph, &*format!("/S {tag}")),
@@ -376,39 +454,133 @@ fn the_pdfa_2a_check_reads_the_structure_of_the_file() {
         check(&changes, failed_check);
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+
+    for (map, is_permitted) in [
+        ("/Own /H1", true),
+        ("/P /H1", false),
+        ("/P /Own /Own /H1", false),
+    ] {
+        let new = changed(&[(tree, &format!("/RoleMap <<{map}>>"))]);
+        let report = check_pdf_compliance(&new, ComplianceStandard::PdfUa1);
+        assert_eq!(report.passed, is_permitted, "{map}");
+    }
 }
 
-/// Each result is the result of veraPDF 1.30.4 (`-f 2a`) for the same content.
+const SHOWS: &str = "BT /Own 9 Tf (a) Tj ET";
+
+const TYPE_3: &str = "/Type /Font /Subtype /Type3 /FontBBox [0 0 9 9] /FontMatrix [1 0 0 1 0 0] \
+    /FirstChar 97 /LastChar 98 /Widths [9 9] /Resources <<>> \
+    /Encoding <</Differences [97 /a /b]>> /CharProcs <</a @0 /b @0>>";
+
+fn unicode_map(code: &str) -> String {
+    format!(
+        "begincmap 1 begincodespacerange <00> <FF> endcodespacerange \
+         2 beginbfchar <61> <{code}> <62> <0062> endbfchar endcmap"
+    )
+}
+
+fn with_text(pdf: &[u8], utf16_of_a: &str, form: &str, content: &str) -> Vec<u8> {
+    let map = unicode_map(utf16_of_a);
+    let fonts = format!("/Font <</Own <<{TYPE_3} /ToUnicode @1>>>>");
+    let streams = [
+        (String::new(), "9 0 d0 0 0 1 1 re f"),
+        (String::new(), &*map),
+        (format!("{FORM} /Resources <<{fonts}>>"), form),
+    ];
+    let resources = format!(
+        "{fonts} /XObject <</Form @2>> /Properties <</Good <</ActualText (x)>> /Bad <<>>>>"
+    );
+    with_graphics(pdf, &streams, &resources, content, "")
+}
+
+/// Each result is the result of veraPDF 1.30.4 for the same content.
+#[test]
+fn an_inline_property_list_has_no_indirect_reference() {
+    let mut numbers = [0; 2];
+    let pdf = with_objects(&claims_level_a(&sample()), |writer| {
+        numbers = ["(x)", "(en_US)"].map(|text| writer.add_object(parse(text)).num);
+    });
+    let [text, language] = numbers;
+    let new = with_text(
+        &pdf,
+        "E000",
+        "",
+        &format!("/Span <</ActualText {text} 0 R>> BDC {SHOWS} EMC"),
+    );
+    assert_eq!(failed_level_a_checks(&new), ["pdfa.marked_content"]);
+
+    let list = format!("<</Lang {language} 0 R>>");
+    for (content, is_permitted) in [
+        (format!("/Span {list} BDC EMC"), true),
+        ("/Span /List BDC EMC".to_owned(), false),
+    ] {
+        let resources = format!("/Properties <</List {list}>>");
+        let new = with_graphics(&pdf, &[], &resources, &content, "");
+        let level_a = failed_level_a_checks(&new);
+        assert_eq!(level_a.is_empty(), is_permitted, "{level_a:?}");
+        let report = check_pdf_compliance(&new, ComplianceStandard::PdfUa1);
+        assert_eq!(report.passed, is_permitted, "{}", report.format_human());
+    }
+}
+
+#[test]
+fn the_pdfa_2a_check_reads_a_form_again_only_for_text_in_an_inherited_font() {
+    const FONTS: usize = 80;
+    let pdf = claims_level_a(&sample());
+    let [plain, private] = ["0061", "E000"].map(unicode_map);
+    let long = "0 ".repeat(1 << 19);
+    let check = |form: &str, content: &str, expected: &[&str]| {
+        let entries = format!("{FORM} /Resources <<>>");
+        let streams = [
+            (String::new(), "9 0 d0 0 0 1 1 re f"),
+            (String::new(), &*private),
+            (String::new(), &*plain),
+            (entries, form),
+            (
+                format!("{FORM} /Resources <</XObject <</Form @3>>>>"),
+                "/Form Do",
+            ),
+        ];
+        let fonts = (0..FONTS).map(|index| format!("/T{index} <<{TYPE_3} /ToUnicode @1>>"));
+        let resources = format!(
+            "/Font <</Plain <<{TYPE_3} /ToUnicode @2>> {}>> /XObject <</Form @3 /Outer @4>>",
+            fonts.collect::<String>()
+        );
+        let new = with_graphics(&pdf, &streams, &resources, content, "");
+        let failed = failed_level_a_checks(&new);
+        assert_eq!(failed, expected, "{form:.40} {content:.40}");
+    };
+    let each_font = |form: &str| {
+        let uses = (0..FONTS).map(|index| format!("BT /T{index} 9 Tf ET /{form} Do "));
+        uses.collect::<String>()
+    };
+    check(&long, &each_font("Form"), &[]);
+    check(&long, &each_font("Outer"), &[]);
+    let shows_safe_text = format!("{long} BT (b) Tj ET");
+    check(&shows_safe_text, &each_font("Form"), &["pdf.limits"]);
+    check("BT (b) Tj ET", &each_font("Outer"), &[]);
+    for form in ["Form", "Outer"] {
+        let content = format!("/{form} Do BT /Plain 9 Tf ET /{form} Do BT /T0 9 Tf ET /{form} Do");
+        check("BT (a) Tj ET", &content, &["pdfa.marked_content"]);
+        check(
+            "q BT (b) Tj ET Q BT (a) Tj ET",
+            &content,
+            &["pdfa.marked_content"],
+        );
+    }
+}
+
+/// Each result is the result of veraPDF 1.30.4 (`-f 2a`) for the same content, except
+/// for a form that inherits two fonts. There veraPDF reads only the first one.
 #[test]
 fn the_pdfa_2a_check_reads_the_content_of_the_file() {
-    const SHOWS: &str = "BT /Own 9 Tf (a) Tj ET";
     const INHERITS: &str = "BT (a) Tj ET";
     let pdf = claims_level_a(&sample());
-    let font = |code: &str| {
-        let map = format!(
-            "begincmap 1 begincodespacerange <00> <FF> endcodespacerange \
-             2 beginbfchar <61> <{code}> <62> <0062> endbfchar endcmap"
-        );
-        let entries = "/Type /Font /Subtype /Type3 /FontBBox [0 0 9 9] /FontMatrix [1 0 0 1 0 0] \
-                       /FirstChar 97 /LastChar 98 /Widths [9 9] /Resources <<>> \
-                       /Encoding <</Differences [97 /a /b]>> /CharProcs <</a @0 /b @0>> \
-                       /ToUnicode @1";
-        (map, format!("/Font <</Own <<{entries}>>>>"))
-    };
     let replaced = |text: &str| format!("/Span <</ActualText {text}>> BDC {SHOWS} EMC");
     let failed = ["pdfa.marked_content"];
     let none: [&str; 0] = [];
     let check = |code: &str, form: &str, content: &str, is_permitted: bool| {
-        let (map, fonts) = font(code);
-        let streams = [
-            (String::new(), "9 0 d0 0 0 1 1 re f"),
-            (String::new(), &*map),
-            (format!("{FORM} /Resources <<{fonts}>>"), form),
-        ];
-        let resources = format!(
-            "{fonts} /XObject <</Form @2>> /Properties <</Good <</ActualText (x)>> /Bad <<>>>>"
-        );
-        let new = with_graphics(&pdf, &streams, &resources, content, "");
+        let new = with_text(&pdf, code, form, content);
         let expected = if is_permitted { &none[..] } else { &failed };
         assert_eq!(
             failed_level_a_checks(&new),
@@ -452,6 +624,13 @@ fn the_pdfa_2a_check_reads_the_content_of_the_file() {
         ("F8FF", false),
         ("DBFFDFFD", false),
         ("0061E000", false),
+        ("DB80DC00", false),
+        ("DBBFDFFD", false),
+        ("DBBFDFFE", true),
+        ("DBBFDFFF", true),
+        ("DBC0DC00", false),
+        ("DBFFDFFE", true),
+        ("DBFFDFFF", true),
     ] {
         check(code, "", SHOWS, is_permitted);
     }
