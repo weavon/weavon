@@ -1,4 +1,4 @@
-//! The userdata values of the `pandoc` module.
+//! The Rust values behind the objects of the `pandoc` module.
 //!
 //! This is a port of the object model of `hslua-objectorientation` 2.5.0 and
 //! of the types of `pandoc-lua-marshal` 0.3.2.1 (both MIT). A userdata value
@@ -10,7 +10,6 @@
 //! property; a bad value gives its error at that time.
 
 use std::cell::{Cell, RefCell};
-use std::marker::PhantomData;
 use std::rc::Rc;
 use weavon_ast::slicing::CellExt as _;
 
@@ -19,11 +18,12 @@ use crate::peek::{Cx, LuaText, Peek, PeekError, depth_message, mismatch};
 use crate::properties::set_property;
 use crate::tree::{
     SAttr, SAttributeList, SBlock, SCaption, SCell, SCitation, SInline, SPandoc, SRow, STableBody,
-    STableFoot, STableHead, SVersion, Stats,
+    STableSection, SVersion, Stats,
 };
+use crate::typed::{cache_of, node_type_name, with_node};
 use crate::walk::check_node;
 
-use mlua::{AnyUserData, Lua, Table, UserData, UserDataFields, Value};
+use mlua::{Lua, Table, Value};
 use weavon_ast::{Block, ListAttributes, Text};
 
 /// The Rust value behind one userdata value (reference-counted CoW).
@@ -38,8 +38,8 @@ pub(crate) enum Node {
     ListAttributes(ListAttributes),
     Cell(SCell),
     Row(SRow),
-    TableHead(STableHead),
-    TableFoot(STableFoot),
+    TableHead(STableSection),
+    TableFoot(STableSection),
     TableBody(STableBody),
     Caption(SCaption),
     Version(SVersion),
@@ -92,269 +92,14 @@ impl Node {
     }
 }
 
-/// The userdata type of the objects of one type of the `pandoc` module.
-/// Each type has its own Rust type, so that it has its own metatable with
-/// the type name in `__name`, as in Pandoc: Lua shows that name in its
-/// messages, for example `attempt to call a Inline value`.
-pub(crate) struct Object<K> {
-    pub(crate) node: Node,
-    kind: PhantomData<K>,
-}
-
-/// One object type: its name and the metamethods that it has besides the
-/// common ones.
-pub(crate) trait Kind: 'static {
-    /// The type name.
-    const NAME: &'static str;
-    /// The metamethods of this type only.
-    const EXTRA: &'static [&'static str];
-}
-
-macro_rules! kinds {
-    ($($kind:ident: $name:literal [$($extra:literal),*]),* $(,)?) => {
-        $(
-            pub(crate) struct $kind;
-            impl Kind for $kind {
-                const NAME: &'static str = $name;
-                const EXTRA: &'static [&'static str] = &[$($extra),*];
-            }
-        )*
-
-        /// Returns the Pandoc type name of an object userdata without borrowing it.
-        #[inline(never)]
-        fn type_name_any(userdata: &AnyUserData) -> Option<&'static str> {
-            let type_id = userdata.type_id()?;
-            $(
-                if type_id == std::any::TypeId::of::<Object<$kind>>() {
-                    return Some($name);
-                }
-            )*
-            None
-        }
-
-        /// Calls `f` with the base of the object in `userdata`.
-        #[inline(never)]
-        fn with_any_dyn(userdata: &AnyUserData, f: &mut dyn FnMut(&Node)) -> bool {
-            let Some(type_id) = userdata.type_id() else {
-                return false;
-            };
-            $(
-                if type_id == std::any::TypeId::of::<Object<$kind>>() {
-                    if let Ok(object) = userdata.borrow::<Object<$kind>>() {
-                        f(&object.node);
-                        return true;
-                    }
-                    return false;
-                }
-            )*
-            false
-        }
-
-        /// Makes a userdata value for `node`, with the type of its name.
-        #[inline(never)]
-        pub(crate) fn new_object(lua: &Lua, node: Node) -> mlua::Result<Value> {
-            match node.type_name() {
-                $($name => create_object::<$kind>(lua, node),)*
-                other => Err(mlua::Error::runtime(format!("no object type {}", other))),
-            }
-        }
-
-        /// Returns one lightweight sample userdata per AST object kind so a
-        /// pooled state can snapshot their `mlua` metatables directly.
-        pub(crate) fn sample_objects(lua: &Lua) -> mlua::Result<Vec<Value>> {
-            use crate::tree::{
-                SAttr, SAttributeList, SBlock, SCaption, SCell, SCitation, SInline, SInlineKind,
-                SPandoc, SRow, STableBody, STableFoot, STableHead, SVersion,
-            };
-            use weavon_ast::{
-                Attr, Block, Caption, Cell, Citation, CitationMode, ListAttributes, Pandoc, Row,
-                TableBody, TableFoot, TableHead,
-            };
-
-            let dummy_inline = SInline::new_lua(lua, SInlineKind::Space)?;
-            let dummy_block = SBlock::from_ast(lua, &Block::HorizontalRule)?;
-            let dummy_pandoc = SPandoc::from_ast(lua, &Pandoc::default())?;
-            let dummy_attr = SAttr::new_lua(lua, Attr::default())?;
-            let dummy_attr_list = SAttributeList::new_lua(lua, Vec::new())?;
-            let dummy_citation = SCitation::from_ast(
-                lua,
-                &Citation {
-                    id: Text::default(),
-                    prefix: Vec::new(),
-                    suffix: Vec::new(),
-                    mode: CitationMode::NormalCitation,
-                    note_num: 0,
-                    hash: 0,
-                },
-            )?;
-            let dummy_cell = SCell::from_ast(lua, &Cell::default())?;
-            let dummy_row = SRow::from_ast(lua, &Row::default())?;
-            let dummy_head = STableHead::from_ast(lua, &TableHead::default())?;
-            let dummy_foot = STableFoot::from_ast(lua, &TableFoot::default())?;
-            let dummy_body = STableBody::from_ast(lua, &TableBody::default())?;
-            let dummy_caption = SCaption::from_ast(lua, &Caption::default())?;
-            let dummy_version = SVersion::new_lua(lua, vec![1])?;
-
-            let nodes = [
-                Node::Inline(dummy_inline),
-                Node::Block(dummy_block),
-                Node::Pandoc(dummy_pandoc),
-                Node::Attr(dummy_attr),
-                Node::AttributeList(dummy_attr_list),
-                Node::Citation(dummy_citation),
-                Node::ListAttributes(ListAttributes::default()),
-                Node::Cell(dummy_cell),
-                Node::Row(dummy_row),
-                Node::TableHead(dummy_head),
-                Node::TableFoot(dummy_foot),
-                Node::TableBody(dummy_body),
-                Node::Caption(dummy_caption),
-                Node::Version(dummy_version),
-            ];
-            let mut out = Vec::with_capacity(nodes.len());
-            for node in nodes {
-                out.push(new_object(lua, node)?);
-            }
-            Ok(out)
-        }
-    };
-}
-
-fn create_object<K: Kind>(lua: &Lua, node: Node) -> mlua::Result<Value> {
-    lua.create_userdata(Object::<K> {
-        node,
-        kind: PhantomData,
-    })
-    .map(Value::UserData)
-}
-
-kinds! {
-    InlineKind: "Inline" ["__eq"],
-    BlockKind: "Block" ["__eq"],
-    PandocKind: "Pandoc" ["__eq", "__concat"],
-    AttrKind: "Attr" ["__eq"],
-    AttributeListKind: "AttributeList" ["__eq", "__len"],
-    CitationKind: "Citation" ["__eq"],
-    ListAttributesKind: "ListAttributes" ["__eq"],
-    CellKind: "Cell" ["__eq"],
-    RowKind: "Row" ["__eq"],
-    TableHeadKind: "TableHead" ["__eq"],
-    TableFootKind: "TableFoot" ["__eq"],
-    TableBodyKind: "TableBody" ["__eq"],
-    CaptionKind: "Caption" ["__eq"],
-    VersionKind: "Version" ["__eq", "__len", "__lt", "__le"],
-}
-
-/// The metamethods that the prelude defines for each type.
-///
-/// They are Lua functions or C functions, not Rust functions, because `mlua`
-/// raises an error of a Rust function as a userdata value, and a script must
-/// get a string.
-const METAMETHODS: [&str; 4] = ["__index", "__newindex", "__tostring", "__pairs"];
-
-#[inline(never)]
-fn meta_field_value(lua: &Lua, type_name: &str, method: Option<&str>) -> mlua::Result<Value> {
-    match method {
-        Some(name) => {
-            let metamethods: Table =
-                lua.named_registry_value(&weavon_ast::join_text!("weavon.typed.", type_name))?;
-            crate::push::get_value(&metamethods, name)
-        }
-        None => lua.create_string(type_name).map(Value::String),
-    }
-}
-
-fn make_meta_getter(
-    type_name: &'static str,
-    method: Option<&'static str>,
-) -> impl Fn(&Lua) -> mlua::Result<Value> + 'static {
-    move |lua| meta_field_value(lua, type_name, method)
-}
-
-pub(crate) fn typed_fields<T: UserData, F: UserDataFields<T>>(
-    fields: &mut F,
-    type_name: &'static str,
-    extra: &'static [&'static str],
-) {
-    for &name in METAMETHODS.iter().chain(extra) {
-        fields.add_meta_field_with(name, make_meta_getter(type_name, Some(name)));
-    }
-    fields.add_meta_field_with("__name", make_meta_getter(type_name, None));
-}
-
-impl<K: Kind> UserData for Object<K> {
-    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        typed_fields(fields, K::NAME, K::EXTRA);
-    }
-}
-
-/// Returns the Pandoc type name of an object without borrowing its contents.
-pub(crate) fn node_type_name(value: &Value) -> Option<&'static str> {
-    match value {
-        Value::UserData(userdata) => type_name_any(userdata),
-        _ => None,
-    }
-}
-
-/// Calls `f` with the base of an object. Returns `None` when `value` is not
-/// an object of this crate.
-pub(crate) fn with_node<R>(value: &Value, f: impl FnOnce(&Node) -> R) -> Option<R> {
-    let Value::UserData(userdata) = value else {
-        return None;
-    };
-    let mut f = Some(f);
-    let mut out = None;
-    with_any_dyn(userdata, &mut |node| {
-        if let Some(f) = f.take() {
-            out = Some(f(node));
-        }
-    });
-    out
-}
-
 /// Reads the key-value pairs of an `AttributeList` object.
 #[inline(never)]
-pub(crate) fn attribute_list_pairs(value: &Value) -> Option<Vec<(Text, Text)>> {
-    let Value::UserData(userdata) = value else {
-        return None;
-    };
-    let object = userdata.borrow::<Object<AttributeListKind>>().ok()?;
-    match &object.node {
+pub(crate) fn attribute_list_pairs(lua: &Lua, value: &Value) -> Option<Vec<(Text, Text)>> {
+    with_node(lua, value, |node| match node {
         Node::AttributeList(pairs) => Some(pairs.get().to_vec()),
         _ => None,
-    }
-}
-
-/// Replaces the key-value pairs of an `AttributeList` object.
-#[inline(never)]
-pub(crate) fn set_attribute_list(value: &Value, pairs: SAttributeList) -> bool {
-    let Value::UserData(userdata) = value else {
-        return false;
-    };
-    let Ok(mut object) = userdata.borrow_mut::<Object<AttributeListKind>>() else {
-        return false;
-    };
-    object.node = Node::AttributeList(pairs);
-    true
-}
-
-/// Returns the caching table of an object when it exists.
-pub(crate) fn cache_of(userdata: &AnyUserData) -> Option<Table> {
-    match userdata.user_value::<Value>() {
-        Ok(Value::Table(table)) => Some(table),
-        _ => None,
-    }
-}
-
-/// Returns the caching table of an object. Makes the table when the object
-/// has none.
-pub(crate) fn ensure_cache(lua: &Lua, userdata: &AnyUserData) -> mlua::Result<Table> {
-    if let Some(table) = cache_of(userdata) {
-        return Ok(table);
-    }
-    let table = lua.create_table()?;
-    userdata.set_user_value(table.clone())?;
-    Ok(table)
+    })
+    .flatten()
 }
 
 /// Returns the constructor name of a block, which is its `tag`.
@@ -386,33 +131,32 @@ impl Cx<'_> {
 
     fn object_value(&self, type_name: &str, value: &Value) -> Peek<Node> {
         let base = || {
-            with_node(value, |node| self.clone_node(node))
-                .unwrap_or_else(|| Err(mismatch(type_name, value)))
+            with_node(self.lua, value, |node| {
+                (node.type_name() == type_name).then(|| self.clone_node(node))
+            })
+            .flatten()
+            .unwrap_or_else(|| Err(mismatch(self.lua, type_name, value)))
         };
-        if node_type_name(value) != Some(type_name) {
-            return Err(mismatch(type_name, value));
-        }
-        let Value::UserData(userdata) = value else {
+        let is_version = type_name == "Version";
+        let Some(cache) = cache_of(self.lua, value).filter(|cache| is_version || !cache.is_empty())
+        else {
             return base();
         };
-        if type_name == "Version" {
-            if let Some(cache) = cache_of(userdata) {
-                let mut parts = Vec::new();
-                for index in 1.. {
-                    let item = crate::push::raw_get_index(&cache, index)?;
-                    if item.is_nil() {
-                        break;
-                    }
-                    parts.push(self.integral(&item)?);
+        if node_type_name(self.lua, value) != Some(type_name) {
+            return Err(mismatch(self.lua, type_name, value));
+        }
+        if is_version {
+            let mut parts = Vec::new();
+            for index in 1.. {
+                let item = crate::push::raw_get_index(&cache, index)?;
+                if item.is_nil() {
+                    break;
                 }
-                return Ok(Node::Version(SVersion::new_lua(self.lua, parts)?));
+                parts.push(self.integral(&item)?);
             }
-            return base();
+            return Ok(Node::Version(SVersion::new_lua(self.lua, parts)?));
         }
-        let Some(cache) = cache_of(userdata).filter(|cache| !cache.is_empty()) else {
-            return base();
-        };
-        let address = userdata.to_pointer() as usize;
+        let address = value.to_pointer() as usize;
         let Some(active) = active_objects(self.lua) else {
             return Err(PeekError::throw(
                 "internal error: no list of active objects".into(),
@@ -459,7 +203,7 @@ impl Cx<'_> {
             let _conversion = ConversionCache::install(&active);
             for index in 1..=order.raw_len() {
                 let value = crate::push::raw_get_index(&order, index)?;
-                if let Some(type_name) = node_type_name(&value) {
+                if let Some(type_name) = node_type_name(self.lua, &value) {
                     // Errors are cached per inner object in `converted` so an outer
                     // chain deeper than MAX_ACTIVE_OBJECTS still surfaces the exact
                     // inner error without triggering the recursion bound (I-LUA-21).

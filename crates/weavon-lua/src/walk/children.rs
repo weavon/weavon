@@ -102,36 +102,17 @@ pub(super) fn walk_row(
     )?))
 }
 
-fn walk_table_head(
+fn walk_table_section(
     cx: &Cx,
-    head: &STableHead,
+    section: &STableSection,
     level: usize,
     walk_blocks: WalkBlocksFn<'_>,
-) -> Peek<Option<STableHead>> {
-    let data = head.data();
+) -> Peek<Option<STableSection>> {
+    let data = section.data();
     let Some(new_rows) = walk_vec(&data.rows, |row| walk_row(cx, row, level, walk_blocks))? else {
         return Ok(None);
     };
-    Ok(Some(STableHead::new(
-        cx,
-        STableSectionData {
-            attr: data.attr.clone(),
-            rows: new_rows,
-        },
-    )?))
-}
-
-fn walk_table_foot(
-    cx: &Cx,
-    foot: &STableFoot,
-    level: usize,
-    walk_blocks: WalkBlocksFn<'_>,
-) -> Peek<Option<STableFoot>> {
-    let data = foot.data();
-    let Some(new_rows) = walk_vec(&data.rows, |row| walk_row(cx, row, level, walk_blocks))? else {
-        return Ok(None);
-    };
-    Ok(Some(STableFoot::new(
+    Ok(Some(STableSection::new(
         cx,
         STableSectionData {
             attr: data.attr.clone(),
@@ -170,7 +151,7 @@ pub(super) fn walk_inline_children(
     walk_inlines: WalkInlinesFn<'_>,
     walk_blocks: WalkBlocksFn<'_>,
 ) -> Peek<Option<SInline>> {
-    let kind = match inline.kind() {
+    let kind = match inline.data() {
         SInlineKind::Emph(c) => walk_inlines(c, child_level)?.map(SInlineKind::Emph),
         SInlineKind::Underline(c) => walk_inlines(c, child_level)?.map(SInlineKind::Underline),
         SInlineKind::Strong(c) => walk_inlines(c, child_level)?.map(SInlineKind::Strong),
@@ -226,7 +207,7 @@ pub(super) fn walk_block_children(
     walk_inlines: WalkInlinesFn<'_>,
     walk_blocks: WalkBlocksFn<'_>,
 ) -> Peek<Option<SBlock>> {
-    let kind = match block.kind() {
+    let kind = match block.data() {
         SBlockKind::Plain(c) => walk_inlines(c, child_level)?.map(SBlockKind::Plain),
         SBlockKind::Para(c) => walk_inlines(c, child_level)?.map(SBlockKind::Para),
         SBlockKind::Header(l, a, c) => {
@@ -261,11 +242,11 @@ pub(super) fn walk_block_children(
         SBlockKind::Table(table) => {
             let new_caption =
                 walk_caption(cx, &table.caption, child_level, walk_inlines, walk_blocks)?;
-            let new_head = walk_table_head(cx, &table.head, child_level, walk_blocks)?;
+            let new_head = walk_table_section(cx, &table.head, child_level, walk_blocks)?;
             let new_bodies = walk_vec(&table.bodies, |body| {
                 walk_table_body(cx, body, child_level, walk_blocks)
             })?;
-            let new_foot = walk_table_foot(cx, &table.foot, child_level, walk_blocks)?;
+            let new_foot = walk_table_section(cx, &table.foot, child_level, walk_blocks)?;
             if new_caption.is_none()
                 && new_head.is_none()
                 && new_bodies.is_none()

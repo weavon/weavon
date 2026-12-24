@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use weavon_core::shared::IntoText;
 
-use mlua::{Lua, Table, UserData, UserDataFields, Value};
+use mlua::{Lua, Table, Value};
 use weavon_ast::{Inline, MetaValue};
 use weavon_core::{Context, Error, FormatId};
 use weavon_templates::{Context as TemplateContext, Template, Val};
@@ -13,6 +13,7 @@ use crate::construct::Call;
 use crate::layout::userdata as doc_userdata;
 use crate::peek::{Cx, LuaText, Peek, PeekError, depth_message, mismatch};
 use crate::push;
+use crate::typed::{HostType, host, new_host};
 
 /// Maximum total nodes visited when converting a Lua table to a
 /// [`TemplateContext`] (prevents exponential DAG-to-tree blowup such as
@@ -59,7 +60,7 @@ impl Drop for LuaTemplate {
     }
 }
 
-pub(crate) fn userdata(lua: &Lua, template: Template) -> mlua::Result<Value> {
+pub(crate) fn userdata(lua: &Lua, template: Template) -> Peek<Value> {
     let live = match lua.app_data_ref::<LiveBytes>() {
         Some(live) => LiveBytes::clone(&live),
         None => {
@@ -71,24 +72,25 @@ pub(crate) fn userdata(lua: &Lua, template: Template) -> mlua::Result<Value> {
     let bytes = template.estimated_size();
     let total = live.used.get().saturating_add(bytes);
     if total > live.limit {
-        return Err(mlua::Error::RuntimeError(
+        return Err(PeekError::throw(
             "compiled templates exceeded live size limit".into(),
         ));
     }
     let alloc = crate::tree::alloc_lua(lua, bytes)?;
     live.used.set(total);
-    Ok(Value::UserData(lua.create_userdata(LuaTemplate {
-        template,
-        live,
-        bytes,
-        _alloc: alloc,
-    })?))
+    new_host(
+        lua,
+        LuaTemplate {
+            template,
+            live,
+            bytes,
+            _alloc: alloc,
+        },
+    )
 }
 
-impl UserData for LuaTemplate {
-    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        crate::object::typed_fields(fields, "Template", &[]);
-    }
+impl HostType for LuaTemplate {
+    const NAME: &'static str = "Template";
 }
 
 struct ContextBudget {
@@ -130,15 +132,12 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
         )),
         "tostring" => {
             let value = call.argument(0);
-            let Value::UserData(data) = value else {
-                return Err(mismatch("Template", &value));
-            };
-            if !data.is::<LuaTemplate>() {
-                return Err(mismatch("Template", &Value::UserData(data)));
+            if host::<LuaTemplate>(cx.lua, &value).is_none() {
+                return Err(mismatch(cx.lua, "Template", &value));
             }
             Ok(push::text(
                 cx.lua,
-                &format!("Template: {:p}", data.to_pointer()),
+                &format!("Template: {:p}", value.to_pointer()),
             )?)
         },
         "apply" => {
@@ -172,7 +171,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
             let render_inlines = call.argument(2);
             let table = context_table(cx.lua)?;
             for (key, value) in meta.0 {
-                crate::push::raw_set_value(
+                push::raw_set_value(
                     &table,
                     key.as_str(),
                     meta_value(cx, value, &render_blocks, &render_inlines)?,
@@ -188,13 +187,11 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
 }
 
 pub(crate) fn extract_template(cx: &Cx, value: &Value) -> Peek<Template> {
-    if let Value::UserData(ud) = value
-        && let Ok(tpl) = ud.borrow::<LuaTemplate>()
-    {
+    if let Some(tpl) = host::<LuaTemplate>(cx.lua, value) {
         return Ok(tpl.template.clone());
     }
     if !matches!(value, Value::String(_)) {
-        return Err(mismatch("Template", value));
+        return Err(mismatch(cx.lua, "Template", value));
     }
     let source = cx.text(value)?;
     compile(cx, &source, Some("templates/default.custom"), None)
@@ -228,19 +225,16 @@ pub(crate) fn file(call: &Call, host: &mut Context) -> Peek<Value> {
                     | FormatId::Xml
             )
         ) {
-            return Ok(push::text(cx.lua, "")?);
+            return push::text(cx.lua, "");
         }
         weavon_ast::join_text!("default.", template_format(&name))
     } else {
         if let Some(text) = read_text(host, &name, limit)? {
-            return Ok(push::text(cx.lua, &text)?);
+            return push::text(cx.lua, &text);
         }
         name.rsplit('/').next().unwrap_or(&name).to_owned()
     };
-    Ok(push::text(
-        cx.lua,
-        &data_template(host, &data_name, limit)?,
-    )?)
+    push::text(cx.lua, &data_template(host, &data_name, limit)?)
 }
 
 fn template_format(format: &str) -> &str {
@@ -320,10 +314,7 @@ pub(crate) fn compile_userdata(call: &Call, host: &mut Context) -> Peek<Value> {
     let source = call.required(0, "template", |v| call.cx.text(v))?;
     let path = call.optional(1, "path", |v| call.cx.text(v))?;
     let template = compile(call.cx, &source, path.as_deref(), Some(host))?;
-    userdata(call.cx.lua, template).map_err(|error| match error {
-        mlua::Error::RuntimeError(text) => PeekError::throw(text),
-        other => other.into(),
-    })
+    userdata(call.cx.lua, template)
 }
 
 fn compile(
@@ -372,7 +363,7 @@ fn compile(
 /// The template context of a table: each string key with its value.
 pub(crate) fn context(cx: &Cx, value: &Value) -> Peek<TemplateContext> {
     let Value::Table(table) = value else {
-        return Err(mismatch("table", value).with_retrieving("Map"));
+        return Err(mismatch(cx.lua, "table", value).with_retrieving("Map"));
     };
     let mut budget = ContextBudget::new();
     let mut context = TemplateContext::new();
@@ -408,7 +399,7 @@ fn template_value(cx: &Cx, value: &Value, level: usize, budget: &mut ContextBudg
             if length > 0 {
                 let mut items = Vec::with_capacity(length.min(budget.remaining_nodes()));
                 for index in 1..=length {
-                    let item = crate::push::raw_get_index(table, index)?;
+                    let item = push::raw_get_index(table, index)?;
                     items.push(template_value(cx, &item, level + 1, budget)?);
                 }
                 Val::List(items)
@@ -433,7 +424,7 @@ fn template_value(cx: &Cx, value: &Value, level: usize, budget: &mut ContextBudg
     })
 }
 
-pub(crate) fn context_table(lua: &Lua) -> mlua::Result<Table> {
+pub(crate) fn context_table(lua: &Lua) -> Peek<Table> {
     let table = lua.create_table()?;
     let metatable = lua.create_table()?;
     push::raw_set_text(lua, &metatable, "__name", "pandoc Context")?;
@@ -450,7 +441,7 @@ fn meta_value(cx: &Cx, value: MetaValue, blocks: &Value, inlines: &Value) -> Pee
                 " value"
             )));
         };
-        let rendered = callback.call::<Value>(value)?;
+        let rendered = push::call(callback, vec![value])?;
         doc_userdata(cx.lua, crate::layout::read(cx, &rendered)?)
     };
     match value {

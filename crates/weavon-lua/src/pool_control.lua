@@ -1,5 +1,5 @@
 
-local native, sample_objects, tracked_files = ...
+local native, tracked_files = ...
 
 local raw_next = next
 local raw_type = type
@@ -85,13 +85,6 @@ do
         snapshot_table(v, nil)
       end
     end
-  end
-end
-
--- Snapshot userdata metatables directly via sample objects (AST nodes, options).
-if raw_type(sample_objects) == "table" then
-  for i = 1, #sample_objects do
-    snapshot_table(raw_getmt(sample_objects[i]), nil)
   end
 end
 

@@ -9,6 +9,12 @@ pub(super) enum LuaParseErr {
     Error(PeekError),
 }
 
+impl From<PeekError> for LuaParseErr {
+    fn from(err: PeekError) -> Self {
+        LuaParseErr::Error(err)
+    }
+}
+
 impl From<mlua::Error> for LuaParseErr {
     fn from(err: mlua::Error) -> Self {
         LuaParseErr::Error(err.into())
@@ -98,7 +104,7 @@ impl<'a> LuaParser<'a> {
             b'f' => self.literal("false", Value::Boolean(false)),
             b'"' => {
                 let s = self.string_bytes()?;
-                Ok(Value::String(self.lua.create_string(&s)?))
+                Ok(push::bytes(self.lua, &s)?)
             }
             b'[' => {
                 self.at += 1;

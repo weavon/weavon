@@ -178,9 +178,10 @@ impl CustomScript {
             Value::Nil => None,
             Value::Table(table) => Some(table),
             other => {
-                return Err(Error::Lua(
-                    to(crate::peek::mismatch("table", &other).text()),
-                ));
+                return Err(Error::Lua(to(crate::peek::mismatch(
+                    cx.lua, "table", &other,
+                )
+                .text())));
             }
         };
         if let Some(table) = table {
@@ -301,7 +302,7 @@ impl CustomScript {
         context: &mut Context,
     ) -> Result<Pandoc, Error> {
         self.read(options, extensions, context, "ByteStringReader", |cx| {
-            Ok(Value::String(cx.lua.create_string(bytes)?))
+            push::bytes(cx.lua, bytes)
         })
     }
 
@@ -326,9 +327,10 @@ impl CustomScript {
             let doc = push::pandoc(cx.lua, doc)?;
             let options = options::writer_object(cx, options, Some(extensions))?;
             let result = if classic {
-                let runner: Function = cx.lua.named_registry_value(WRITE_CLASSIC)?;
-                let (ok, value): (bool, Value) = runner.call((doc, options))?;
-                if !ok {
+                let runner = push::registry_function(cx.lua, WRITE_CLASSIC)?;
+                let results = push::call_all(&runner, vec![doc, options])?;
+                let value = results.get(1).cloned().unwrap_or(Value::Nil);
+                if results.front() != Some(&Value::Boolean(true)) {
                     let message = match &value {
                         Value::String(text) => text.text().into_string(),
                         other => cx.text(other).unwrap_or_default().into_string(),
@@ -344,7 +346,7 @@ impl CustomScript {
                 Value::Integer(_) | Value::Number(_) => {
                     Ok(cx.text(&result)?.into_string().into_bytes())
                 }
-                other => Err(crate::peek::mismatch("string", other).thrown()),
+                other => Err(crate::peek::mismatch(cx.lua, "string", other).thrown()),
             }
         })?;
         Ok(match kind {
@@ -383,7 +385,7 @@ impl CustomScript {
 
 /// Calls the global `name` with `arguments` and a traceback for an error.
 fn call(cx: &Cx, name: &str, arguments: MultiValue) -> Peek<Value> {
-    let function = crate::push::raw_get_value(&cx.lua.globals(), name)?;
+    let function = push::raw_get_value(&cx.lua.globals(), name)?;
     let results = traced_value(cx, function, arguments)?;
     Ok(results.into_iter().next().unwrap_or(Value::Nil))
 }
@@ -400,7 +402,7 @@ fn traced_value(cx: &Cx, function: Value, arguments: MultiValue) -> Peek<MultiVa
 /// The `Sources` value of a custom reader: a `Sources` list of `Source`
 /// userdata values with `pandoc.List` methods and `__tostring`.
 fn push_sources(cx: &Cx, sources: &Sources) -> Peek<Value> {
-    Ok(crate::source::push_sources(cx.lua, sources)?)
+    crate::source::push_sources(cx.lua, sources)
 }
 
 /// The command line of `pandoc lua`, which gives the global `arg`.
@@ -680,9 +682,9 @@ pub fn run_interpreter(
                     let chunk = load_chunk(cx, path, &bytes, environment.mode)?;
                     traced(cx, &chunk, MultiValue::new())?;
                 } else {
-                    let chunk = crate::runtime::load_code(lua, environment.mode, init.as_bytes())
-                        .set_name(chunk_name)
-                        .into_function()?;
+                    let source = init.as_bytes();
+                    let chunk =
+                        crate::runtime::load_code(lua, environment.mode, source, chunk_name)?;
                     traced(cx, &chunk, MultiValue::new())?;
                 }
             }
@@ -690,9 +692,8 @@ pub fn run_interpreter(
         for action in &request.actions {
             match action {
                 InterpreterAction::Exec(stat) => {
-                    let chunk = crate::runtime::load_code(lua, environment.mode, stat.as_bytes())
-                        .set_name(stat.as_str())
-                        .into_function()?;
+                    let source = stat.as_bytes();
+                    let chunk = crate::runtime::load_code(lua, environment.mode, source, stat)?;
                     traced(cx, &chunk, MultiValue::new())?;
                 }
                 InterpreterAction::Load { global, module } => {

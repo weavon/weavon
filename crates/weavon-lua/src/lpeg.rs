@@ -11,6 +11,8 @@
 
 use mlua::{Function, Lua, Table, Value};
 
+use crate::peek::Peek;
+use crate::push;
 use crate::runtime::Mode;
 
 #[allow(unsafe_code, reason = "declares `luaopen_lpeg` of the C library LPeg")]
@@ -22,13 +24,11 @@ mod ffi {
 }
 
 /// Returns `luaopen_lpeg` as a Lua function.
-///
-/// This function holds the second `unsafe` call of the crate (ADR 19).
 #[allow(
     unsafe_code,
     reason = "makes a Lua function from `luaopen_lpeg` with `create_c_function`"
 )]
-fn lpeg_opener(lua: &Lua) -> mlua::Result<Function> {
+fn lpeg_opener(lua: &Lua) -> Peek<Function> {
     // SAFETY: `create_c_function` is `unsafe` because Lua runs the C
     // function without a check. The argument for `luaopen_lpeg` has four
     // parts.
@@ -36,10 +36,11 @@ fn lpeg_opener(lua: &Lua) -> mlua::Result<Function> {
     //    `sources.rs`) with the changes of `build.rs`, compiled against the
     //    headers of the same Lua 5.4.8 that this state runs, so the
     //    `lua_State` layout and the `lua_CFunction` convention agree.
-    // 2. LPeg uses only the Lua C API. Each pattern, compiled code block
-    //    and stack of LPeg is a userdata that the garbage collector owns, so
-    //    the memory limit of `mlua` applies and no C code frees memory that
-    //    a match still reads. LPeg reports each error with `lua_error`. Lua
+    // 2. LPeg uses only the Lua C API. Each pattern and stack of LPeg is a
+    //    userdata. LPeg gets the compiled code of a pattern from the
+    //    allocator of the state and frees it with the pattern. So the memory
+    //    limit of `mlua` applies, and no C code frees memory that a match
+    //    still reads. LPeg reports each error with `lua_error`. Lua
     //    calls each C function inside a protected call of `mlua`, so a
     //    `longjmp` of LPeg never crosses a Rust frame.
     // 3. A pattern can call a Lua or Rust function (a function capture).
@@ -48,75 +49,84 @@ fn lpeg_opener(lua: &Lua) -> mlua::Result<Function> {
     //    own boundary.
     // 4. LPeg reads no file, starts no process and loads no code, so the
     //    function adds no access to restricted mode.
-    unsafe { lua.create_c_function(ffi::luaopen_lpeg) }
+    Ok(unsafe { lua.create_c_function(ffi::luaopen_lpeg) }?)
 }
 
 /// Gives `lua` the modules `lpeg` and `re` as Pandoc has them.
 ///
 /// `re` reads the metatable of patterns when it loads (`re.lua` line 17).
 /// So restricted and sandboxed mode hide that metatable after `re` loads.
-pub(crate) fn install(lua: &Lua, mode: Mode) -> mlua::Result<()> {
+pub(crate) fn install(lua: &Lua, mode: Mode) -> Peek<()> {
     let open_lpeg = lpeg_opener(lua)?;
-    let lpeg: Table = open_lpeg.call("lpeg")?;
+    let lpeg = load_module(lua, &open_lpeg, "lpeg")?;
     let globals = lua.globals();
-    crate::push::set_value(&globals, "lpeg", Value::Table(lpeg.clone()))?;
+    push::set_value(&globals, "lpeg", Value::Table(lpeg.clone()))?;
     let re = match mode {
         Mode::Full => {
-            let package = crate::push::get_table(&globals, "package")?;
-            let loaded = crate::push::get_table(&package, "loaded")?;
-            crate::push::set_value(&loaded, "lpeg", Value::Table(lpeg.clone()))?;
-            let re: Table = re_loader(lua)?.call("re")?;
-            crate::push::set_value(&loaded, "re", Value::Table(re.clone()))?;
-            let searchers = crate::push::get_table(&package, "searchers")?;
-            let re_src = crate::push::text(lua, crate::chunks::re())?;
+            let package = push::get_table(&globals, "package")?;
+            let loaded = push::get_table(&package, "loaded")?;
+            push::set_value(&loaded, "lpeg", Value::Table(lpeg.clone()))?;
+            let re = load_module(lua, &re_loader(lua)?, "re")?;
+            push::set_value(&loaded, "re", Value::Table(re.clone()))?;
+            let searchers = push::get_table(&package, "searchers")?;
+            let re_src = push::text(lua, crate::chunks::re())?;
             let search = lua
                 .load("local l,s,ld=... return function(n) if n=='lpeg' then return l elseif n=='re' then return assert(ld(s,s)) end return nil end")
-                .call::<Function>((open_lpeg, re_src, crate::push::get_value(&globals, "load")?))?;
+                .into_function()?;
+            let load = push::get_value(&globals, "load")?;
+            let search = push::call(&search, vec![Value::Function(open_lpeg), re_src, load])?;
             searchers.push(search)?;
             re
         }
         Mode::Restricted => restricted_re(lua, lpeg)?,
         Mode::Sandboxed => {
             let re = restricted_re(lua, lpeg.clone())?;
-            let package = crate::push::get_table(&globals, "package")?;
-            let loaded = crate::push::get_table(&package, "loaded")?;
-            crate::push::set_value(&loaded, "lpeg", Value::Table(lpeg.clone()))?;
-            crate::push::set_value(&loaded, "re", Value::Table(re.clone()))?;
+            let package = push::get_table(&globals, "package")?;
+            let loaded = push::get_table(&package, "loaded")?;
+            push::set_value(&loaded, "lpeg", Value::Table(lpeg.clone()))?;
+            push::set_value(&loaded, "re", Value::Table(re.clone()))?;
             re
         }
     };
     if mode != Mode::Full {
-        lua.load("getmetatable(lpeg.P(0)).__metatable = false")
-            .set_name("=weavon lpeg")
-            .exec()?;
+        let hide = "getmetatable(lpeg.P(0)).__metatable = false";
+        push::call(&push::load(lua, hide, "=weavon lpeg")?, Vec::new())?;
     }
-    crate::push::set_value(&globals, "re", Value::Table(re))
+    push::set_value(&globals, "re", Value::Table(re))
+}
+
+/// Calls the loader of a module with the name of the module, as `require` does.
+fn load_module(lua: &Lua, loader: &Function, name: &str) -> Peek<Table> {
+    let name = push::text(lua, name)?;
+    push::expect_table(push::call(loader, vec![name])?)
 }
 
 /// Loads `re.lua` as a function that returns the module.
 ///
 /// Pandoc loads `re.lua` as a string chunk, so its chunk name is the text
 /// itself, and an error of `re` starts with `[string "--..."]:LINE:`.
-fn re_loader(lua: &Lua) -> mlua::Result<Function> {
+fn re_loader(lua: &Lua) -> Peek<Function> {
     let source = crate::chunks::re();
-    lua.load(source).set_name(source).into_function()
+    push::load(lua, source, source)
 }
 
 /// Loads `re` without `require`, which restricted mode does not have: the
 /// chunk sees the globals and a `require` that gives `lpeg`.
-fn restricted_re(lua: &Lua, lpeg: Table) -> mlua::Result<Table> {
+fn restricted_re(lua: &Lua, lpeg: Table) -> Peek<Table> {
     let environment = lua.create_table()?;
-    crate::push::set_value(
+    push::set_value(
         &environment,
         "require",
-        Value::Function(crate::push::const_fn(lua, Value::Table(lpeg))?),
+        Value::Function(push::const_fn(lua, Value::Table(lpeg))?),
     )?;
     let meta = lua.create_table()?;
-    crate::push::set_value(&meta, "__index", Value::Table(lua.globals()))?;
+    push::set_value(&meta, "__index", Value::Table(lua.globals()))?;
     environment.set_metatable(Some(meta))?;
     let source = crate::chunks::re();
-    lua.load(source)
+    let loader = lua
+        .load(source)
         .set_name(source)
         .set_environment(environment)
-        .call("re")
+        .into_function()?;
+    load_module(lua, &loader, "re")
 }

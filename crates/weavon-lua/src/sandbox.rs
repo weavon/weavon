@@ -2,39 +2,42 @@
 
 use mlua::{Function, Lua, Table, Value};
 
+use crate::peek::Peek;
+use crate::push;
+
 /// The registry key of the control table of the sandbox libraries.
 const CONTROL: &str = "weavon.sandbox";
 
 /// Gives the state of sandboxed mode its libraries `io`, `os` and
 /// `package`, and `require`, `loadfile` and `dofile`.
-pub(crate) fn install(lua: &Lua) -> mlua::Result<Table> {
-    let (control, file_metatable): (Table, Table) = lua
-        .load(crate::chunks::sandbox())
-        .set_name("=weavon sandbox")
-        .call(())?;
+pub(crate) fn install(lua: &Lua) -> Peek<Table> {
+    let chunk = push::load(lua, crate::chunks::sandbox(), "=weavon sandbox")?;
+    let mut results = push::call_all(&chunk, Vec::new())?.into_iter();
+    let mut next = || push::expect_table(results.next().unwrap_or(Value::Nil));
+    let (control, file_metatable) = (next()?, next()?);
     lua.set_named_registry_value(CONTROL, control)?;
     Ok(file_metatable)
 }
 
 /// Sets the operation function of the current conversion, or removes it.
-pub(crate) fn activate(lua: &Lua, op: Option<Function>) -> mlua::Result<()> {
-    let control: Table = lua.named_registry_value(CONTROL)?;
+pub(crate) fn activate(lua: &Lua, op: Option<Function>) -> Peek<()> {
+    let control = push::registry_table(lua, CONTROL)?;
     let value = op.map_or(Value::Nil, Value::Function);
-    control.get::<Function>("install")?.call::<()>(value)
+    push::call_void(&control, "install", vec![value])
 }
 
-pub(crate) fn install_cputime(lua: &Lua) -> mlua::Result<()> {
+pub(crate) fn install_cputime(lua: &Lua) -> Peek<()> {
     let Value::Table(control) = lua.named_registry_value(CONTROL)? else {
         return Ok(());
     };
-    let pandoc: Table = lua.globals().get("pandoc")?;
-    let system: Table = pandoc.get("system")?;
-    system.set("cputime", control.get::<Function>("cputime")?)
+    let pandoc = push::get_table(&lua.globals(), "pandoc")?;
+    let system = push::get_table(&pandoc, "system")?;
+    push::set_value(&system, "cputime", push::get_value(&control, "cputime")?)
 }
 
 /// Flushes and closes each open file of the scripts, while the operation
 /// function of the conversion still works.
-pub(crate) fn close_all(lua: &Lua) -> mlua::Result<()> {
-    let control: Table = lua.named_registry_value(CONTROL)?;
-    control.get::<Function>("close_all")?.call::<()>(())
+pub(crate) fn close_all(lua: &Lua) -> Peek<()> {
+    let control = push::registry_table(lua, CONTROL)?;
+    push::call_void(&control, "close_all", Vec::new())
 }

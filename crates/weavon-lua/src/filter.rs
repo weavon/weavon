@@ -6,7 +6,7 @@ use weavon_core::{
     CompatMode, Context, Error, LogMessage, ReaderOptions, SourcePos, StandardStream, WriterOptions,
 };
 
-use std::cell::RefCell;
+use std::cell::{RefCell, RefMut};
 
 use crate::construct::Call;
 use crate::convert::{self, ReaderLookup, WriterLookup};
@@ -359,15 +359,18 @@ pub(crate) fn run_init(cx: &Cx, environment: &FilterEnvironment) -> Peek<()> {
         saved.push(globals.raw_get::<Value>(name)?);
         globals.raw_set(name, Value::Nil)?;
     }
-    let error = match runtime::load_code(cx.lua, environment.mode, source)
-        .set_name(String::from_utf8_lossy(name))
-        .into_function()
-    {
+    let name = String::from_utf8_lossy(name);
+    let error = match runtime::load_code(cx.lua, environment.mode, source, &name) {
         Ok(chunk) => {
-            let pcall: Function = globals.raw_get("pcall")?;
-            let (ok, error): (bool, Value) = pcall.call(chunk)?;
+            let pcall = push::expect_function(push::raw_get_value(&globals, "pcall")?)?;
+            let results = push::call_all(&pcall, vec![Value::Function(chunk)])?;
             runtime::check_stopped(cx.lua)?;
-            (!ok).then(|| error.to_string()).transpose()?
+            match results.front() {
+                Some(Value::Nil | Value::Boolean(false)) | None => {
+                    Some(results.get(1).unwrap_or(&Value::Nil).to_string()?)
+                }
+                Some(_) => None,
+            }
         }
         Err(error) => Some(runtime::message(&error)),
     };
@@ -411,8 +414,8 @@ fn run_scoped_op(
     environment: &FilterEnvironment,
     context: &RefCell<&mut Context>,
     os: &RefCell<Os>,
-    arguments: Variadic<Value>,
-) -> mlua::Result<MultiValue> {
+    arguments: &[Value],
+) -> Peek<Vec<Value>> {
     if let (ScopedOp::Print, Some(Value::String(text))) = (op, arguments.first()) {
         crate::vfs::charge_bytes(lua, text.as_bytes().len())?;
     }
@@ -441,7 +444,7 @@ fn run_scoped_op(
             }
             context.report(LogMessage::ScriptingWarning(message.text(), position));
         }
-        return Ok(MultiValue::new());
+        return Ok(Vec::new());
     }
     if matches!(op, ScopedOp::Print) {
         if let Some(Value::String(line)) = arguments.first()
@@ -451,14 +454,11 @@ fn run_scoped_op(
                 .host()
                 .write_standard_stream(StandardStream::Output, &line.as_bytes());
         }
-        return Ok(MultiValue::new());
+        return Ok(Vec::new());
     }
     if matches!(op, ScopedOp::Vfs) {
-        crate::runtime::charge_host_work(lua, 1_000)
-            .map_err(|error| mlua::Error::runtime(error.text()))?;
-        let mut context = context
-            .try_borrow_mut()
-            .map_err(|_| mlua::Error::runtime(SANDBOX_BUSY))?;
+        crate::runtime::charge_host_work(lua, 1_000)?;
+        let mut context = borrow(context, SANDBOX_BUSY)?;
         return crate::vfs::call(lua, &mut context, arguments);
     }
     if matches!(
@@ -469,10 +469,8 @@ fn run_scoped_op(
             | ScopedOp::CompileTemplate
             | ScopedOp::Host
     ) {
-        crate::runtime::charge_host_work(lua, 1_000)
-            .map_err(|error| mlua::Error::runtime(error.text()))?;
+        crate::runtime::charge_host_work(lua, 1_000)?;
     }
-    let arguments = arguments.as_slice();
     let cx = Cx { lua, max_depth };
     let result = match op {
         ScopedOp::Read | ScopedOp::Write => {
@@ -485,9 +483,7 @@ fn run_scoped_op(
                 name,
                 arguments,
             };
-            context
-                .try_borrow_mut()
-                .map_err(|_| PeekError::throw(BUSY.into()))
+            borrow(context, BUSY)
                 .and_then(|mut context| {
                     convert::without_system_access(environment.mode, &mut context, |context| {
                         match op {
@@ -496,7 +492,7 @@ fn run_scoped_op(
                         }
                     })
                 })
-                .map(|value| vec![value])
+                .and_then(push::one)
         }
         ScopedOp::Citeproc => (|| {
             let call = Call {
@@ -516,14 +512,12 @@ fn run_scoped_op(
             let process = environment
                 .citeproc
                 .ok_or_else(|| PeekError::throw("pandoc.utils.citeproc is not available".into()))?;
-            let mut context = context
-                .try_borrow_mut()
-                .map_err(|_| PeekError::throw(BUSY.into()))?;
+            let mut context = borrow(context, BUSY)?;
             convert::without_system_access(environment.mode, &mut context, |context| {
                 process(context, &mut doc, environment)
             })
             .map_err(|error| PeekError::throw(error.to_string()))?;
-            Ok(vec![crate::push::pandoc(lua, &doc)?])
+            push::one(push::pandoc(lua, &doc)?)
         })(),
         ScopedOp::CompileTemplate => {
             let call = Call {
@@ -533,7 +527,7 @@ fn run_scoped_op(
             };
             let host = Host::new(&cx, environment, context);
             host.system(|context| {
-                crate::template::compile_userdata(&call, context).map(|value| vec![value])
+                crate::template::compile_userdata(&call, context).and_then(push::one)
             })
         }
         ScopedOp::Host => (|| {
@@ -551,13 +545,9 @@ fn run_scoped_op(
                 Some((Value::String(name), rest)) => (name.text(), rest),
                 _ => (weavon_ast::Text::default(), &arguments[..0]),
             };
-            let mut context = context
-                .try_borrow_mut()
-                .map_err(|_| PeekError::throw(BUSY.into()))?;
+            let mut context = borrow(context, BUSY)?;
             let guard = context.start_guard();
-            let mut os = os
-                .try_borrow_mut()
-                .map_err(|_| PeekError::throw(BUSY.into()))?;
+            let mut os = borrow(os, BUSY)?;
             let mut native = weavon_core::NativeHost;
             let host = if environment.context_system_host {
                 context.host()
@@ -619,19 +609,24 @@ fn in_scope_dyn(
     let context = RefCell::new(context);
     let os = RefCell::new(Os::default());
     let result = lua.scope(|scope| {
-        let native: Table = lua.named_registry_value(module::NATIVE)?;
+        let native = push::registry_table(lua, module::NATIVE)?;
         let make_op = |op: ScopedOp| {
             let context = &context;
             let os = &os;
             scope.create_function(move |lua, arguments: Variadic<Value>| {
-                run_scoped_op(op, lua, max_depth, environment, context, os, arguments)
+                let result =
+                    run_scoped_op(op, lua, max_depth, environment, context, os, &arguments);
+                Ok(MultiValue::from_vec(result?))
             })
         };
         let report = make_op(ScopedOp::Warn)?;
         push::call_void(&native, "install_warn", vec![Value::Function(report)])?;
         if environment.mode != Mode::Full {
-            let set_output: Function = lua.named_registry_value(crate::runtime::PRINT_OUTPUT)?;
-            set_output.call::<()>(make_op(ScopedOp::Print)?)?;
+            let set_output = push::registry_function(lua, crate::runtime::PRINT_OUTPUT)?;
+            push::call(
+                &set_output,
+                vec![Value::Function(make_op(ScopedOp::Print)?)],
+            )?;
         }
         let read = make_op(ScopedOp::Read)?;
         let write = make_op(ScopedOp::Write)?;
@@ -709,6 +704,12 @@ fn in_scope_dyn(
 /// that the same state runs.
 pub(crate) const BUSY: &str =
     "pandoc.read and pandoc.write cannot run inside a reader or writer of the same script";
+
+pub(crate) fn borrow<'a, T>(shared: &'a RefCell<T>, busy: &str) -> Peek<RefMut<'a, T>> {
+    shared
+        .try_borrow_mut()
+        .map_err(|_| PeekError::throw(busy.into()))
+}
 
 /// The error of a file operation of sandboxed mode while Rust code uses the
 /// context.
@@ -805,22 +806,19 @@ pub(crate) fn open_error(path: &str, error: &std::io::Error) -> String {
 /// The result of a system function for the Lua wrapper of the prelude:
 /// `true` and the values, or `false` and the message.
 #[inline(never)]
-fn system_result(lua: &Lua, result: Peek<Vec<Value>>) -> mlua::Result<MultiValue> {
-    let values = match result {
-        Ok(rest) => {
-            let mut out = Vec::with_capacity(rest.len() + 1);
-            out.push(Value::Boolean(true));
-            out.extend(rest);
-            out
+pub(crate) fn system_result(lua: &Lua, result: Peek<Vec<Value>>) -> Peek<Vec<Value>> {
+    Ok(match result {
+        Ok(mut values) => {
+            values.insert(0, Value::Boolean(true));
+            values
         }
         Err(error) => vec![Value::Boolean(false), error.to_lua_value(lua)?],
-    };
-    Ok(MultiValue::from_vec(values))
+    })
 }
 
-fn opt_text_value(lua: &Lua, value: Option<&str>) -> mlua::Result<Value> {
+fn opt_text_value(lua: &Lua, value: Option<&str>) -> Peek<Value> {
     match value {
-        Some(text) => crate::push::text(lua, text),
+        Some(text) => push::text(lua, text),
         None => Ok(Value::Nil),
     }
 }
@@ -832,8 +830,8 @@ pub(crate) fn set_globals(
     kind: Globals,
     environment: &FilterEnvironment,
     max_depth: usize,
-) -> mlua::Result<()> {
-    use crate::push::{seq, set_value, str_list_words, text};
+) -> Peek<()> {
+    use push::{seq, set_value, text};
     let globals = lua.globals();
     set_value(&globals, "FORMAT", opt_text_value(lua, kind.format)?)?;
     if kind.options {
@@ -864,12 +862,8 @@ pub(crate) fn set_globals(
         opt_text_value(lua, environment.output_file.as_deref())?,
     )?;
     let getters = lua.create_table()?;
-    let native: Table = lua.named_registry_value(module::NATIVE)?;
-    set_value(
-        &getters,
-        "log",
-        crate::push::get_value(&native, "state_log")?,
-    )?;
+    let native = push::registry_table(lua, module::NATIVE)?;
+    set_value(&getters, "log", push::get_value(&native, "state_log")?)?;
     let mut header_values = Vec::with_capacity(environment.request_headers.len());
     for (name, value) in &environment.request_headers {
         header_values.push(Value::Table(seq(
@@ -877,7 +871,7 @@ pub(crate) fn set_globals(
             vec![text(lua, name)?, text(lua, value)?],
         )?));
     }
-    let headers = crate::push::list_of(lua, "List", header_values)?;
+    let headers = push::list_of(lua, "List", header_values)?;
     set_value(&state, "request_headers", headers)?;
     set_value(
         &state,
@@ -902,18 +896,15 @@ pub(crate) fn set_globals(
     )?;
     // Pandoc makes each value again at each read, so a change to a list
     // that a script read does not change the state.
-    let metatable = crate::push::metatable(lua, "CommonStateInterface")?;
-    let index: Function = lua
-        .load(crate::chunks::state_index())
-        .set_name("=[weavon]")
-        .call((
-            state,
-            str_list_words(lua, crate::chunks::state_keys())?,
-            getters,
-            crate::push::get_function(&native, "state_override")?,
-            crate::push::get_function(&native, "pandoc_error")?,
-        ))?;
-    set_value(&metatable, "__index", Value::Function(index))?;
+    let metatable = push::metatable(lua, "CommonStateInterface")?;
+    let make_index = push::load(lua, crate::chunks::state_index(), "=[weavon]")?;
+    let arguments = vec![
+        Value::Table(state),
+        Value::Table(getters),
+        push::get_value(&native, "state_override")?,
+        push::get_value(&native, "pandoc_error")?,
+    ];
+    set_value(&metatable, "__index", push::call(&make_index, arguments)?)?;
     let proxy = lua.create_table()?;
     proxy.set_metatable(Some(metatable))?;
     set_value(&globals, "PANDOC_STATE", Value::Table(proxy))
@@ -948,9 +939,8 @@ pub(crate) fn load_chunk(cx: &Cx, path: &str, source: &[u8], mode: Mode) -> Peek
     } else {
         path
     };
-    runtime::load_code(cx.lua, mode, source)
-        .set_name(weavon_ast::join_text!("@", display))
-        .into_function()
+    let name = weavon_ast::join_text!("@", display);
+    runtime::load_code(cx.lua, mode, source, &name)
         .map_err(|error| PeekError::throw(runtime::message(&error)))
 }
 
@@ -977,14 +967,14 @@ pub(crate) fn run_chunk(cx: &Cx, chunk: Function, env: Table) -> Peek<Vec<Filter
         Value::Table(table) if table.raw_len() > 0 => {
             let mut filters = Vec::new();
             for index in 1..=table.raw_len() {
-                filters.push(Filter::peek(&crate::push::raw_get_index(table, index)?)?);
+                filters.push(Filter::peek(&push::raw_get_index(table, index)?)?);
             }
             Ok(filters)
         }
         Value::String(text) if text.as_bytes().is_empty() => Ok(vec![Filter::peek(&last)?]),
         Value::String(_) | Value::UserData(_) => Err(retrieving::<Vec<Filter>>(
             "list",
-            Err(mismatch("table", &last)),
+            Err(mismatch(cx.lua, "table", &last)),
         )
         .err()
         .unwrap_or_else(|| PeekError::failure("table expected"))),
