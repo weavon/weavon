@@ -311,6 +311,77 @@ fn an_open_element_keeps_the_sections_before_it() {
     assert!(sections > THREADS.len() * 2, "{sections}");
 }
 
+/// Returns how many texts more than one thread read during `f`, and how many
+/// of these reads gave the result.
+fn thread_reads(f: impl FnOnce()) -> (usize, usize) {
+    let before = counts();
+    f();
+    let [tried, counted, _, _] = std::array::from_fn(|k| counts()[k] - before[k]);
+    (tried, counted)
+}
+
+#[test]
+fn a_cancelled_read_starts_no_thread() {
+    let case = Case {
+        configure: |context, _| {
+            let token = CancelToken::new();
+            token.cancel();
+            context.set_cancel_token(Some(token));
+        },
+        ..PLAIN
+    };
+    let text = chapters(200);
+    let reads = thread_reads(|| {
+        let (doc, log, _) = read(&text, &case, (8, 100));
+        assert!(matches!(doc, Err(Error::Cancelled)), "{doc:?}");
+        assert_eq!(log, []);
+    });
+    assert_eq!(reads, (0, 0));
+}
+
+#[test]
+fn an_error_ends_the_read_of_the_threads() {
+    let table = "\n+---+---+\n| a | b |\n+---+---+\n| c | d |\n+---+---+\n\n";
+    let cells = Case {
+        configure: |context, _| context.limits.max_table_cells = 3,
+        ..PLAIN
+    };
+    let output = Case {
+        configure: |context, _| context.limits.max_output_size = 60,
+        ..PLAIN
+    };
+    for (text, case) in [
+        (chapters(20) + table + &chapters(100), cells),
+        (chapters(100), output),
+    ] {
+        let (doc, log, _) = read(&text, &case, (1, 0));
+        let error = format!("{:?}", doc.expect_err("the limit stops the read"));
+        let reads = thread_reads(|| {
+            let (other, other_log, _) = read(&text, &case, (8, 100));
+            assert_eq!(format!("{:?}", other.expect_err("a limit")), error);
+            assert_eq!(other_log, log);
+        });
+        assert_eq!(reads, (1, 1), "{error}");
+    }
+}
+
+#[test]
+fn a_text_with_no_work_for_a_second_thread_has_one_thread() {
+    let chapters = chapters(100);
+    let texts = [
+        "<hr />\n\n".repeat(500),
+        "# H\n\npara <hr /> end\n\n".repeat(100),
+        format!("```\n\n{}", "# H\n\n<hr />\n\n".repeat(100)),
+        format!("<div>\n\n{chapters}"),
+        format!("::: open\n\n<div>\n\n{chapters}"),
+        "- item\n\n".repeat(500),
+    ];
+    for text in texts {
+        let reads = thread_reads(|| assert_same_with(&text, &PLAIN, &[(8, 200)]));
+        assert_eq!(reads, (0, 0), "{:?}", text.get(..40));
+    }
+}
+
 #[test]
 fn a_cancel_and_a_deadline_stop_the_threads() {
     let text = chapters(2000);
