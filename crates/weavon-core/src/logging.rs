@@ -236,194 +236,215 @@ impl LogMessage {
     }
 
     /// Returns the message text without the level label.
+    #[cold]
+    #[inline(never)]
     pub fn text(&self) -> Text {
+        use crate::cold_text::Quoted;
         use LogMessage::*;
-        #[inline(never)]
-        fn cat(parts: &[&str]) -> Text {
-            let mut out = String::with_capacity(parts.iter().map(|s| s.len()).sum());
-            for p in parts {
-                out.push_str(p);
-            }
-            crate::shared::text_owned(out)
-        }
-        #[inline(never)]
-        fn at_pos(prefix: &str, mid: &str, suffix: &str, pos: &SourcePos) -> Text {
-            let pos_s = pos.to_string();
-            cat(&[prefix, mid, suffix, &pos_s])
-        }
-        #[inline(never)]
-        fn opt_detail(prefix: &str, item: &str, sep: &str, detail: &str) -> Text {
-            if detail.is_empty() {
-                cat(&[prefix, item])
-            } else {
-                cat(&[prefix, item, sep, detail])
-            }
-        }
         match self {
-            SkippedContent(content, pos) => at_pos("Skipped '", content, "' at ", pos),
-            IgnoredElement(element) => cat(&["Ignored element ", element]),
+            SkippedContent(content, pos) => say_text!("Skipped '{}' at {}", display: content, pos),
+            IgnoredElement(element) => say_text!("Ignored element {}", element.as_str()),
             DuplicateLinkReference(key, pos) => {
-                at_pos("Duplicate link reference '", key, "' at ", pos)
+                say_text!("Duplicate link reference '{}' at {}", display: key, pos)
             }
             DuplicateNoteReference(key, pos) => {
-                at_pos("Duplicate note reference '", key, "' at ", pos)
+                say_text!("Duplicate note reference '{}' at {}", display: key, pos)
             }
             NoteDefinedButNotUsed(key, pos) => {
-                let pos_s = pos.to_string();
-                cat(&[
-                    "Note with key '",
-                    key,
-                    "' defined at ",
-                    &pos_s,
-                    " but not used.",
-                ])
+                say_text!(
+                    "Note with key '{}' defined at {} but not used.",
+                    display: key,
+                    pos
+                )
             }
-            DuplicateIdentifier(id, pos) => at_pos("Duplicate identifier '", id, "' at ", pos),
-            ReferenceNotFound(key, pos) => at_pos("Reference not found for '", key, "' at ", pos),
-            CircularReference(key, pos) => at_pos("Circular reference '", key, "' at ", pos),
-            UndefinedToggle(name, pos) => at_pos("Undefined toggle '", name, "' at ", pos),
-            ParsingUnescaped(text, pos) => at_pos("Parsing unescaped '", text, "' at ", pos),
+            DuplicateIdentifier(id, pos) => {
+                say_text!("Duplicate identifier '{}' at {}", display: id, pos)
+            }
+            ReferenceNotFound(key, pos) => {
+                say_text!("Reference not found for '{}' at {}", display: key, pos)
+            }
+            CircularReference(key, pos) => {
+                say_text!("Circular reference '{}' at {}", display: key, pos)
+            }
+            UndefinedToggle(name, pos) => {
+                say_text!("Undefined toggle '{}' at {}", display: name, pos)
+            }
+            ParsingUnescaped(text, pos) => {
+                say_text!("Parsing unescaped '{}' at {}", display: text, pos)
+            }
             CouldNotLoadIncludeFile(file, pos) => {
-                at_pos("Could not load include file ", file, " at ", pos)
+                say_text!("Could not load include file {} at {}", display: file, pos)
             }
             CouldNotParseIncludeFile(file, pos) => {
-                at_pos("Parsing include file ", file, " failed at ", pos)
+                say_text!("Parsing include file {} failed at {}", display: file, pos)
             }
             MacroAlreadyDefined(name, pos) => {
-                at_pos("Macro '", name, "' already defined, ignoring at ", pos)
+                say_text!(
+                    "Macro '{}' already defined, ignoring at {}",
+                    display: name,
+                    pos
+                )
             }
-            InlineNotRendered(shown) | BlockNotRendered(shown) => cat(&["Not rendering ", shown]),
-            DocxParserWarning(detail) => cat(&["Docx parser warning: ", detail]),
-            PowerpointTemplateWarning(detail) => cat(&["Powerpoint template warning: ", detail]),
-            IgnoredIoError(detail) => cat(&["IO Error (ignored): ", detail]),
+            InlineNotRendered(shown) | BlockNotRendered(shown) => {
+                say_text!("Not rendering {}", shown.as_str())
+            }
+            DocxParserWarning(detail) => say_text!("Docx parser warning: {}", detail.as_str()),
+            PowerpointTemplateWarning(detail) => {
+                say_text!("Powerpoint template warning: {}", detail.as_str())
+            }
+            IgnoredIoError(detail) => say_text!("IO Error (ignored): {}", detail.as_str()),
+            CouldNotFetchResource(resource, detail) if detail.is_empty() => {
+                say_text!("Could not fetch resource {}", resource.as_str())
+            }
             CouldNotFetchResource(resource, detail) => {
-                opt_detail("Could not fetch resource ", resource, ": ", detail)
+                say_text!(
+                    "Could not fetch resource {}: {}",
+                    resource.as_str(),
+                    detail.as_str()
+                )
             }
-            CouldNotDetermineImageSize(image, detail) => {
-                opt_detail("Could not determine image size for ", image, ": ", detail)
+            CouldNotDetermineImageSize(image, detail) if detail.is_empty() => {
+                say_text!("Could not determine image size for {}", image.as_str())
             }
-            CouldNotConvertImage(image, detail) => {
-                opt_detail("Could not convert image ", image, ": ", detail)
+            CouldNotDetermineImageSize(image, detail) => say_text!(
+                "Could not determine image size for {}: {}",
+                image.as_str(),
+                detail.as_str()
+            ),
+            CouldNotConvertImage(image, detail) if detail.is_empty() => {
+                say_text!("Could not convert image {}", image.as_str())
             }
-            CouldNotDetermineMimeType(file) => cat(&["Could not determine mime type for ", file]),
-            CouldNotConvertTexMath(math, detail) => {
-                if detail.is_empty() {
-                    cat(&["Could not convert TeX math ", math, ", rendering as TeX"])
-                } else {
-                    cat(&[
-                        "Could not convert TeX math ",
-                        math,
-                        ", rendering as TeX:\n",
-                        detail,
-                    ])
-                }
+            CouldNotConvertImage(image, detail) => say_text!(
+                "Could not convert image {}: {}",
+                image.as_str(),
+                detail.as_str()
+            ),
+            CouldNotDetermineMimeType(file) => {
+                say_text!("Could not determine mime type for {}", file.as_str())
             }
-            CouldNotParseCss(detail) => cat(&["Could not parse CSS:\n", detail]),
-            Fetching(resource) => cat(&["Fetching ", resource, "..."]),
-            Extracting(file) => cat(&["Extracting ", file, "..."]),
-            LoadedResource(original, found) => cat(&["Loaded ", original, " from ", found]),
+            CouldNotConvertTexMath(math, detail) if detail.is_empty() => {
+                say_text!(
+                    "Could not convert TeX math {}, rendering as TeX",
+                    math.as_str()
+                )
+            }
+            CouldNotConvertTexMath(math, detail) => say_text!(
+                "Could not convert TeX math {}, rendering as TeX:\n{}",
+                math.as_str(),
+                detail.as_str()
+            ),
+            CouldNotParseCss(detail) => say_text!("Could not parse CSS:\n{}", detail.as_str()),
+            Fetching(resource) => say_text!("Fetching {}...", resource.as_str()),
+            Extracting(file) => say_text!("Extracting {}...", file.as_str()),
+            LoadedResource(original, found) => {
+                say_text!("Loaded {} from {}", original.as_str(), found.as_str())
+            }
             ScriptingInfo(detail, pos) | ScriptingWarning(detail, pos) => {
                 let label = if matches!(self, ScriptingInfo(..)) {
-                    "Scripting info"
+                    cold!("Scripting info")
                 } else {
-                    "Scripting warning"
+                    cold!("Scripting warning")
                 };
                 match pos {
-                    Some(pos) => {
-                        let pos_s = pos.to_string();
-                        cat(&[label, " at ", &pos_s, ": ", detail])
-                    }
-                    None => cat(&[label, ": ", detail]),
+                    Some(pos) => say_text!("{} at {}: {}", display: label, pos, detail),
+                    None => say_text!("{}: {}", label, detail.as_str()),
                 }
             }
-            NoTitleElement(fallback) => cat(&[
-                "This document format requires a nonempty <title> element.\nDefaulting to '",
-                fallback,
-                "' as the title.\nTo specify a title, use --variable pagetitle=\"...\".",
-            ]),
-            NoLangSpecified => crate::shared::text_from(
-                "No value for 'lang' was specified in the metadata.\n\
-                 It is recommended that lang be specified for this format.",
+            NoTitleElement(fallback) => say_text!(
+                "This document format requires a nonempty <title> element.\nDefaulting to '{}' as the title.\nTo specify a title, use --variable pagetitle=\"...\".",
+                fallback.as_str()
             ),
-            InvalidLang(lang) => cat(&[
-                "Invalid 'lang' value '",
-                lang,
-                "'.\nUse an IETF language tag like 'en-US'.",
-            ]),
-            CouldNotHighlight(detail) => cat(&["Could not highlight code block:\n", detail]),
-            MissingCharacter(detail) => cat(&["Missing character: ", detail]),
-            Deprecated(thing, detail) => opt_detail("Deprecated: ", thing, ". ", detail),
-            NoTranslation(term) => cat(&["The term ", term, " has no translation defined."]),
-            CouldNotLoadTranslations(lang, detail) => {
-                opt_detail("Could not load translations for ", lang, "\n", detail)
+            NoLangSpecified => crate::shared::text_from(cold!(
+                "No value for 'lang' was specified in the metadata.\nIt is recommended that lang be specified for this format."
+            )),
+            InvalidLang(lang) => say_text!(
+                "Invalid 'lang' value '{}'.\nUse an IETF language tag like 'en-US'.",
+                lang.as_str()
+            ),
+            CouldNotHighlight(detail) => {
+                say_text!("Could not highlight code block:\n{}", detail.as_str())
             }
-            UnusualConversion(detail) => cat(&["Unusual conversion: ", detail]),
+            MissingCharacter(detail) => say_text!("Missing character: {}", detail.as_str()),
+            Deprecated(thing, detail) if detail.is_empty() => {
+                say_text!("Deprecated: {}", thing.as_str())
+            }
+            Deprecated(thing, detail) => {
+                say_text!("Deprecated: {}. {}", thing.as_str(), detail.as_str())
+            }
+            NoTranslation(term) => {
+                say_text!("The term {} has no translation defined.", term.as_str())
+            }
+            CouldNotLoadTranslations(lang, detail) if detail.is_empty() => {
+                say_text!("Could not load translations for {}", lang.as_str())
+            }
+            CouldNotLoadTranslations(lang, detail) => say_text!(
+                "Could not load translations for {}\n{}",
+                lang.as_str(),
+                detail.as_str()
+            ),
+            UnusualConversion(detail) => say_text!("Unusual conversion: {}", detail.as_str()),
             UnexpectedXmlElement(element, parent) => {
-                cat(&["Unexpected XML element ", element, " in ", parent])
+                say_text!(
+                    "Unexpected XML element {} in {}",
+                    element.as_str(),
+                    parent.as_str()
+                )
             }
             UnknownOrgExportOption(option) => {
-                cat(&["Ignoring unknown Org export option: ", option])
+                say_text!("Ignoring unknown Org export option: {}", option.as_str())
             }
             CouldNotDeduceFormat(extensions, format) => {
                 let joined = extensions.join(" or ");
-                cat(&[
-                    "Could not deduce format from file extension ",
-                    &joined,
-                    "\nDefaulting to ",
-                    format,
-                ])
+                say_text!(
+                    "Could not deduce format from file extension {}\nDefaulting to {}",
+                    joined.as_str(),
+                    format.as_str()
+                )
             }
-            RunningFilter(filter) => cat(&["Running filter ", filter]),
+            RunningFilter(filter) => say_text!("Running filter {}", filter.as_str()),
             FilterCompleted(filter, milliseconds) => {
-                let ms = milliseconds.to_string();
-                cat(&["Completed filter ", filter, " in ", &ms, " ms"])
+                say_text!("Completed filter {} in {} ms", display: filter, milliseconds)
             }
-            CiteprocWarning(detail) => cat(&["Citeproc: ", detail]),
-            AtxHeadingInLhs(level, contents) => cat(&[
-                "Rendering heading '",
-                contents,
-                "' as a paragraph.\nATX headings cannot be used in literate Haskell, because '#' is not\nallowed in column 1.",
-                if *level < 3 {
-                    " Consider using --markdown-headings=setext."
+            CiteprocWarning(detail) => say_text!("Citeproc: {}", detail.as_str()),
+            AtxHeadingInLhs(level, contents) => {
+                let extra = if *level < 3 {
+                    cold!(" Consider using --markdown-headings=setext.")
                 } else {
                     ""
-                },
-            ]),
-            EnvironmentVariableUndefined(name) => cat(&[
-                "Undefined environment variable ",
-                name,
-                " in defaults file.",
-            ]),
-            DuplicateAttribute(name, value) => {
-                crate::shared::text_owned(format!("Ignoring duplicate attribute {name}={value:?}."))
+                };
+                say_text!(
+                    "Rendering heading '{}' as a paragraph.\nATX headings cannot be used in literate Haskell, because '#' is not\nallowed in column 1.{}",
+                    contents.as_str(),
+                    extra
+                )
             }
-            NotUtf8Encoded(source) => {
-                cat(&[source, " is not UTF-8 encoded: falling back to latin1."])
-            }
-            MakePdfInfo(head, detail) => {
-                if detail.is_empty() {
-                    head.clone()
-                } else {
-                    cat(&[head, "\n", detail])
-                }
-            }
+            EnvironmentVariableUndefined(name) => say_text!(
+                "Undefined environment variable {} in defaults file.",
+                name.as_str()
+            ),
+            DuplicateAttribute(name, value) => say_text!(
+                "Ignoring duplicate attribute {}={}.",
+                display: name,
+                Quoted(value)
+            ),
+            NotUtf8Encoded(source) => say_text!(
+                "{} is not UTF-8 encoded: falling back to latin1.",
+                source.as_str()
+            ),
+            MakePdfInfo(head, detail) if detail.is_empty() => head.clone(),
+            MakePdfInfo(head, detail) => say_text!("{}\n{}", head.as_str(), detail.as_str()),
             MakePdfWarning(detail) => detail.clone(),
-            UnclosedDiv(open, close) => {
-                let o = open.to_string();
-                let c = close.to_string();
-                cat(&["Div at ", &o, " unclosed at ", &c, ", closing implicitly."])
-            }
-            UnsupportedCodePage(page) => {
-                let p = page.to_string();
-                cat(&[
-                    "Unsupported code page ",
-                    &p,
-                    ". Text will likely be garbled.",
-                ])
-            }
+            UnclosedDiv(open, close) => say_text!(
+                "Div at {} unclosed at {}, closing implicitly.",
+                display: open,
+                close
+            ),
+            UnsupportedCodePage(page) => say_text!(
+                "Unsupported code page {}. Text will likely be garbled.",
+                display: page
+            ),
             YamlWarning(pos, detail) => {
-                let pos_s = pos.to_string();
-                cat(&["YAML warning (", &pos_s, "): ", detail])
+                say_text!("YAML warning ({}): {}", display: pos, detail)
             }
         }
     }

@@ -10,6 +10,8 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+#[macro_use]
+mod cold_text;
 mod bwt;
 pub mod byte_source;
 pub mod cfb;

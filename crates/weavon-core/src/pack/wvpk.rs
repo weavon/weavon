@@ -303,7 +303,7 @@ pub fn verify_pack(
     let manifest = parse_manifest(manifest_bytes, limits)?;
     if manifest.key_id != key_id {
         return Err(PackError::InvalidManifest(
-            "The parse of the manifest gives a different key_id than its scan.".to_owned(),
+            cold!("The parse of the manifest gives a different key_id than its scan.").to_owned(),
         ));
     }
     if let Some(entry) = expected
@@ -311,14 +311,14 @@ pub fn verify_pack(
             || manifest.version != entry.version
             || manifest.kind != entry.kind)
     {
-        return Err(PackError::InvalidManifest(format!(
+        return Err(PackError::InvalidManifest(say!(
             "The manifest is the {} pack {} {}, and the index gives the {} pack {} {}.",
-            manifest.kind.as_str(),
+            display: manifest.kind.as_str(),
             manifest.name,
             manifest.version,
             entry.kind.as_str(),
             entry.name,
-            entry.version,
+            entry.version
         )));
     }
     check_totals(&manifest, limits)?;

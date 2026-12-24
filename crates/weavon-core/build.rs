@@ -4,11 +4,11 @@
 //! only for some inputs. The crate keeps them compressed and inflates each
 //! blob on its first use: `src/shared/nfc.rs` and `src/shared/emoji.rs` read the blobs.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::env;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The packed spans of the generated tables.
 mod packed {
@@ -183,11 +183,84 @@ fn pack_entities() -> io::Result<Vec<u8>> {
     Ok(out.into_bytes())
 }
 
+const DIRECT_MACROS: [&str; 3] = ["cold!(", "say!(", "say_text!("];
+const FMT_MACROS: [&str; 2] = ["fmt_cold!(", "fmt_say!("];
+
+fn collect_messages(path: &Path, texts: &mut BTreeSet<String>) -> io::Result<()> {
+    if path.is_dir() {
+        for entry in fs::read_dir(path)? {
+            collect_messages(&entry?.path(), texts)?;
+        }
+    } else if path.extension().is_some_and(|ext| ext == "rs") {
+        let source = fs::read_to_string(path)?.replace("\r\n", "\n");
+        for name in DIRECT_MACROS {
+            for (at, _) in source.match_indices(name) {
+                if let Some(literal) = source[at + name.len()..].trim_start().strip_prefix('"') {
+                    texts.insert(string_value(literal).ok_or_else(|| {
+                        io::Error::other(format!("{}: bad text after {name}", path.display()))
+                    })?);
+                }
+            }
+        }
+        for name in FMT_MACROS {
+            for (at, _) in source.match_indices(name) {
+                let after = &source[at + name.len()..];
+                if let Some((_, rest)) = after.split_once(',')
+                    && let Some(literal) = rest.trim_start().strip_prefix('"')
+                {
+                    texts.insert(string_value(literal).ok_or_else(|| {
+                        io::Error::other(format!("{}: bad text after {name}", path.display()))
+                    })?);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn string_value(literal: &str) -> Option<String> {
+    let mut value = String::new();
+    let mut rest = literal.chars();
+    loop {
+        match rest.next()? {
+            '"' => return Some(value),
+            '\\' => match rest.next()? {
+                'n' => value.push('\n'),
+                't' => value.push('\t'),
+                'x' => {
+                    let digits = [rest.next()?, rest.next()?].iter().collect::<String>();
+                    value.push(char::from(u8::from_str_radix(&digits, 16).ok()?));
+                }
+                '\n' => rest = rest.as_str().trim_start().chars(),
+                same @ ('"' | '\\' | '\'') => value.push(same),
+                _ => return None,
+            },
+            same => value.push(same),
+        }
+    }
+}
+
+fn pack_messages(manifest: &Path, out_dir: &Path) -> io::Result<()> {
+    println!("cargo:rerun-if-changed=src");
+    let mut texts = BTreeSet::new();
+    collect_messages(&manifest.join("src"), &mut texts)?;
+    let texts: Vec<String> = texts.into_iter().collect();
+    fs::write(out_dir.join("messages.rs"), format!("&{texts:?}"))?;
+    fs::write(
+        out_dir.join("messages.bwt"),
+        weavon_buildutil::bwt_compress(texts.join("\u{c}").as_bytes())?,
+    )
+}
+
 fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=data/nfc_tables.rs");
     println!("cargo:rerun-if-changed=data/emoji_tables.rs");
     println!("cargo:rerun-if-changed=data/entity_tables.rs");
+    let manifest = PathBuf::from(
+        env::var_os("CARGO_MANIFEST_DIR")
+            .ok_or_else(|| io::Error::other("CARGO_MANIFEST_DIR is missing"))?,
+    );
     let out_dir = PathBuf::from(
         env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("OUT_DIR is missing"))?,
     );
@@ -203,5 +276,6 @@ fn main() -> io::Result<()> {
         out_dir.join("entities.bwt"),
         weavon_buildutil::bwt_compress(&pack_entities()?)?,
     )?;
+    pack_messages(&manifest, &out_dir)?;
     Ok(())
 }

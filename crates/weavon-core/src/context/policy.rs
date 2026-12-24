@@ -647,7 +647,7 @@ fn check_url(policy: &CapabilityPolicy, url: &str) -> Result<()> {
     } else {
         Err(Error::Http {
             url: text_from(url),
-            message: text_from("the capability policy does not permit this fetch"),
+            message: text_from(cold!("the capability policy does not permit this fetch")),
         })
     }
 }
@@ -662,7 +662,9 @@ fn fetch_dyn(
     if !inner.supports_single_hop_fetch() {
         return Err(Error::Http {
             url: text_from(request.url),
-            message: text_from("the capability policy cannot check the redirects of this host"),
+            message: text_from(cold!(
+                "the capability policy cannot check the redirects of this host"
+            )),
         });
     }
     super::net::follow_redirects(
@@ -696,10 +698,12 @@ fn ensure_writable_regular_dyn(inner: &mut dyn Host, path: &str) -> io::Result<(
     }
 }
 
+#[cold]
+#[inline(never)]
 fn not_a_regular_file(path: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
-        weavon_ast::join_text!(path, ": not a regular file"),
+        say!("{}: not a regular file", path),
     )
 }
 
@@ -707,12 +711,14 @@ fn changed(path: &str) -> io::Error {
     denied(path, "access to a changed path")
 }
 
+#[cold]
+#[inline(never)]
 fn denied(subject: &str, what: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::PermissionDenied,
-        weavon_ast::join_text!(
+        say!(
+            "{}: the capability policy does not permit this {}",
             subject,
-            ": the capability policy does not permit this ",
             what
         ),
     )

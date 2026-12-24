@@ -88,8 +88,9 @@ impl PackManifest {
             name: PackName::new(object.str("name").map_err(invalid)?)?,
             version: object.str("version").map_err(invalid)?.to_owned(),
             kind: PackKind::parse(kind).ok_or_else(|| {
-                invalid(format!(
-                    "The kind {kind:?} is not data, wasm or executable."
+                invalid(say!(
+                    "The kind {} is not data, wasm or executable.",
+                    display: crate::cold_text::Quoted(kind)
                 ))
             })?,
             key_id: object.str("key_id").map_err(invalid)?.to_owned(),
@@ -123,7 +124,7 @@ impl PackManifest {
     pub(super) fn check_metadata(&self) -> Result<(), PackError> {
         if self.version.is_empty() || self.key_id.is_empty() {
             return Err(PackError::InvalidManifest(
-                "The version and the key_id must not be empty.".to_owned(),
+                cold!("The version and the key_id must not be empty.").to_owned(),
             ));
         }
         match (self.kind, &self.target) {
@@ -138,10 +139,9 @@ impl PackManifest {
             check_licence(self.kind, file)?;
         }
         match first_repeat(self.files.iter().map(|file| file.path.as_str()).collect()) {
-            Some(path) => Err(PackError::InvalidManifest(weavon_ast::join_text!(
-                "The path ",
-                path,
-                " occurs two times."
+            Some(path) => Err(PackError::InvalidManifest(say!(
+                "The path {} occurs two times.",
+                path
             ))),
             None => Ok(()),
         }
@@ -171,9 +171,10 @@ impl PackManifest {
                 });
             }
             if offset > cursor.0 {
-                return Err(PackError::InvalidManifest(format!(
-                    "The bytes from offset {} to offset {offset} belong to no file.",
-                    cursor.0
+                return Err(PackError::InvalidManifest(say!(
+                    "The bytes from offset {} to offset {} belong to no file.",
+                    display: cursor.0,
+                    offset
                 )));
             }
             cursor = (end, path);
@@ -181,10 +182,9 @@ impl PackManifest {
         if cursor.0 == pack_len {
             Ok(())
         } else {
-            Err(PackError::InvalidManifest(weavon_ast::join_text!(
-                "The bytes from offset ",
-                cursor.0,
-                " to the end of the pack belong to no file."
+            Err(PackError::InvalidManifest(say!(
+                "The bytes from offset {} to the end of the pack belong to no file.",
+                display: cursor.0
             )))
         }
     }

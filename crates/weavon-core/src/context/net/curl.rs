@@ -284,17 +284,18 @@ fn curl_call(
 fn too_large(url: &str, max_bytes: u64) -> Error {
     http_error(
         url,
-        weavon_ast::join_text!("the response exceeds ", max_bytes, " bytes"),
+        say!("the response exceeds {} bytes", display: max_bytes),
     )
 }
 
 fn start_error(url: &str, error: &io::Error) -> Error {
     match error.kind() {
-        io::ErrorKind::NotFound => http_error(url, "the curl program is not available"),
-        _ => http_error(url, weavon_ast::join_text!("curl: ", error)),
+        io::ErrorKind::NotFound => http_error(url, cold!("the curl program is not available")),
+        _ => http_error(url, say!("curl: {}", display: error)),
     }
 }
 
+#[inline(never)]
 fn check_transfer(
     url: &str,
     max_bytes: u64,
@@ -308,13 +309,13 @@ fn check_transfer(
             63 => too_large(url, max_bytes),
             _ if messages.is_empty() => http_error(
                 url,
-                weavon_ast::join_text!("curl failed with exit code ", exit_code),
+                say!("curl failed with exit code {}", display: exit_code),
             ),
             _ => http_error(url, messages),
         });
     }
-    let metadata =
-        metadata.ok_or_else(|| http_error(url, "curl did not report the response status"))?;
+    let metadata = metadata
+        .ok_or_else(|| http_error(url, cold!("curl did not report the response status")))?;
     if let Some(pin) = pin {
         let peer = metadata
             .remote_ip
@@ -323,7 +324,7 @@ fn check_transfer(
         if peer != Some(pin.ip) {
             return Err(http_error(
                 url,
-                "curl connected to an address that was not checked",
+                cold!("curl connected to an address that was not checked"),
             ));
         }
     }
@@ -422,7 +423,7 @@ pub(crate) fn native_fetch_stream(
 
 fn check_network(network: NetworkPolicy, url: &str) -> Result<()> {
     match network {
-        NetworkPolicy::Disabled => Err(http_error(url, "network access is not available")),
+        NetworkPolicy::Disabled => Err(http_error(url, cold!("network access is not available"))),
         NetworkPolicy::Enabled => Ok(()),
     }
 }
@@ -430,7 +431,10 @@ fn check_network(network: NetworkPolicy, url: &str) -> Result<()> {
 fn check_hop(guard: &NetworkGuard, url: &str) -> Result<()> {
     match http_scheme(url) {
         Some(_) => check_native_url_guard(guard, url),
-        None => Err(http_error(url, "only http and https URLs can be fetched")),
+        None => Err(http_error(
+            url,
+            cold!("only http and https URLs can be fetched"),
+        )),
     }
 }
 

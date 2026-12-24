@@ -78,9 +78,9 @@ impl DecodedText {
         (self.encoding == TextEncoding::Windows1252).then(|| {
             Diagnostic::warning(
                 "W_NOT_UTF8_ENCODED",
-                weavon_ast::join_text!(
-                    source,
-                    " is not valid UTF-8, so Weavon read it as Windows-1252."
+                say!(
+                    "{} is not valid UTF-8, so Weavon read it as Windows-1252.",
+                    source
                 ),
             )
         })
@@ -117,37 +117,57 @@ pub enum DecodeTextError {
     },
 }
 
+struct UpperHex(u32, usize);
+
+impl fmt::Display for UpperHex {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:0width$X}", self.0, width = self.1)
+    }
+}
+
 impl fmt::Display for DecodeTextError {
+    #[cold]
+    #[inline(never)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            DecodeTextError::Binary => f.write_str("binary data, not text"),
-            DecodeTextError::Truncated { encoding, offset } => write!(
+            DecodeTextError::Binary => fmt_cold!(f, "binary data, not text"),
+            DecodeTextError::Truncated { encoding, offset } => fmt_say!(
                 f,
-                "the {encoding} text ends inside a character at byte offset {offset}"
+                "the {} text ends inside a character at byte offset {}",
+                display: encoding,
+                offset
             ),
             DecodeTextError::Invalid {
                 encoding: TextEncoding::Utf8,
                 offset,
                 value,
-            } => write!(
+            } => fmt_say!(
                 f,
-                "the UTF-8 text has the invalid byte {value:02X} at byte offset {offset}"
+                "the UTF-8 text has the invalid byte {} at byte offset {}",
+                display: UpperHex(value, 2),
+                offset
             ),
             DecodeTextError::Invalid {
                 encoding: encoding @ (TextEncoding::Utf16Le | TextEncoding::Utf16Be),
                 offset,
                 value,
-            } => write!(
+            } => fmt_say!(
                 f,
-                "the {encoding} text has the unpaired surrogate {value:04X} at byte offset {offset}"
+                "the {} text has the unpaired surrogate {} at byte offset {}",
+                display: encoding,
+                UpperHex(value, 4),
+                offset
             ),
             DecodeTextError::Invalid {
                 encoding,
                 offset,
                 value,
-            } => write!(
+            } => fmt_say!(
                 f,
-                "the {encoding} text has the invalid code point {value:04X} at byte offset {offset}"
+                "the {} text has the invalid code point {} at byte offset {}",
+                display: encoding,
+                UpperHex(value, 4),
+                offset
             ),
         }
     }

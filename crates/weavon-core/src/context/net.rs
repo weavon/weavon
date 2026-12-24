@@ -506,22 +506,21 @@ fn target(url: &str) -> std::result::Result<Target, String> {
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let host_port = authority.rsplit('@').next().unwrap_or_default();
     if host_port.contains(['%', '\\']) {
-        return Err(weavon_ast::join_text!(
-            "the host of ",
-            url,
-            " has a character that is not permitted"
+        return Err(say!(
+            "the host of {} has a character that is not permitted",
+            url
         ));
     }
     let (host, port) = if let Some(bracketed) = host_port.strip_prefix('[') {
         let (address, after) = bracketed
             .split_once(']')
-            .ok_or_else(|| weavon_ast::join_text!("the host of ", url, " is not valid"))?;
+            .ok_or_else(|| say!("the host of {} is not valid", url))?;
         let port = match after {
             "" => None,
             _ => Some(
                 after
                     .strip_prefix(':')
-                    .ok_or_else(|| weavon_ast::join_text!("the host of ", url, " is not valid"))?,
+                    .ok_or_else(|| say!("the host of {} is not valid", url))?,
             ),
         };
         (address, port)
@@ -543,16 +542,16 @@ fn target(url: &str) -> std::result::Result<Target, String> {
             .parse::<u16>()
             .ok()
             .filter(|port| *port != 0 && digits.bytes().all(|b| b.is_ascii_digit()))
-            .ok_or_else(|| weavon_ast::join_text!("the port of ", url, " is not valid"))?,
+            .ok_or_else(|| say!("the port of {} is not valid", url))?,
     };
     if host.is_empty() || !host.is_ascii() {
-        return Err(weavon_ast::join_text!("the host of ", url, " is not valid"));
+        return Err(say!("the host of {} is not valid", url));
     }
     let host = host.to_ascii_lowercase();
     if host_port.starts_with('[') {
         let ip: Ipv6Addr = host
             .parse()
-            .map_err(|_| weavon_ast::join_text!("the host of ", url, " is not valid"))?;
+            .map_err(|_| say!("the host of {} is not valid", url))?;
         return Ok(Target {
             host,
             port,
@@ -576,10 +575,9 @@ fn target(url: &str) -> std::result::Result<Target, String> {
                 .strip_prefix("0x")
                 .is_some_and(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit())));
     if numeric {
-        return Err(weavon_ast::join_text!(
-            "the host of ",
-            url,
-            " is an IP address in a form that is not permitted"
+        return Err(say!(
+            "the host of {} is an IP address in a form that is not permitted",
+            url
         ));
     }
     Ok(Target {
@@ -640,22 +638,18 @@ fn pin_address_dyn(
     let addresses = match target.literal {
         Some(ip) => vec![ip],
         None => resolve(target.host.trim_end_matches('.'), target.port).map_err(|error| {
-            http_error(
-                url,
-                weavon_ast::join_text!("cannot resolve the host: ", error),
-            )
+            http_error(url, say!("cannot resolve the host: {}", display: error))
         })?,
     };
     let first = *addresses
         .first()
-        .ok_or_else(|| http_error(url, "the host has no address"))?;
+        .ok_or_else(|| http_error(url, cold!("the host has no address")))?;
     if let Some(blocked) = addresses.iter().find(|ip| !check_address(**ip, policy)) {
         return Err(http_error(
             url,
-            weavon_ast::join_text!(
-                "the address ",
-                blocked,
-                " of the host is not a public address"
+            say!(
+                "the address {} of the host is not a public address",
+                display: blocked
             ),
         ));
     }
@@ -829,7 +823,10 @@ fn follow_redirects_dyn(
                     deadline.saturating_duration_since(now)
                 });
                 if left.is_zero() {
-                    return Err(http_error(request.url, "the fetch exceeded its time limit"));
+                    return Err(http_error(
+                        request.url,
+                        cold!("the fetch exceeded its time limit"),
+                    ));
                 }
                 Some(left)
             }
@@ -853,10 +850,9 @@ fn follow_redirects_dyn(
         if redirects >= request.max_redirects {
             return Err(http_error(
                 request.url,
-                weavon_ast::join_text!(
-                    "too many redirects (more than ",
-                    request.max_redirects,
-                    ")"
+                say!(
+                    "too many redirects (more than {})",
+                    display: request.max_redirects
                 ),
             ));
         }
@@ -865,7 +861,7 @@ fn follow_redirects_dyn(
             .ok_or_else(|| {
                 http_error(
                     &url,
-                    weavon_ast::join_text!("the redirect target ", location, " is not valid"),
+                    say!("the redirect target {} is not valid", location.as_str()),
                 )
             })?;
         redirects += 1;

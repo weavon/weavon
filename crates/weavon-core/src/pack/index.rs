@@ -195,7 +195,7 @@ impl PackIndex {
         for item in object.array("revoked_keys")? {
             let key_id = item
                 .as_str()
-                .ok_or("Each item of revoked_keys must be a string.")?;
+                .ok_or_else(|| cold!("Each item of revoked_keys must be a string."))?;
             revoked_keys.push(key_id.to_owned());
         }
         let mut revoked_packs = Vec::new();
@@ -203,7 +203,9 @@ impl PackIndex {
             let digest = item
                 .as_str()
                 .and_then(|text| text.parse().ok())
-                .ok_or("Each item of revoked_packs must be 64 lowercase hexadecimal digits.")?;
+                .ok_or_else(|| {
+                    cold!("Each item of revoked_packs must be 64 lowercase hexadecimal digits.")
+                })?;
             revoked_packs.push(digest);
         }
         Ok(PackIndex {
@@ -224,21 +226,21 @@ fn parse_key(value: JsonValue<'_>) -> Result<(&str, SigningKeyInfo), String> {
         return Err(invalid(
             "valid_from",
             valid_from,
-            "is not a date YYYY-MM-DD.",
+            cold!("is not a date YYYY-MM-DD."),
         ));
     }
     let key = PublicKey::from_hex(public_key).ok_or_else(|| {
         invalid(
             "public_key",
             public_key,
-            "is not 64 lowercase hexadecimal digits.",
+            cold!("is not 64 lowercase hexadecimal digits."),
         )
     })?;
     if !key.is_valid() {
         return Err(invalid(
             "public_key",
             public_key,
-            "is not a point of the curve, or is a point of small order.",
+            cold!("is not a point of the curve, or is a point of small order."),
         ));
     }
     let key_id = object.non_empty_str("key_id")?;
@@ -258,13 +260,13 @@ fn parse_pack(value: JsonValue<'_>) -> Result<(&str, IndexPackEntry), String> {
         return Err(invalid(
             "url",
             url,
-            "is not an https:// URL with no white space or control character.",
+            cold!("is not an https:// URL with no white space or control character."),
         ));
     }
     let name = object.str("name")?;
     let version = object.non_empty_str("version")?;
     let kind = PackKind::parse(kind)
-        .ok_or_else(|| invalid("kind", kind, "is not data, wasm or executable."))?;
+        .ok_or_else(|| invalid("kind", kind, cold!("is not data, wasm or executable.")))?;
     let size = object.u64("size")?;
     let sha256 = object.sha256("sha256")?;
     let entry = IndexPackEntry {
