@@ -484,21 +484,20 @@ impl<'a> Tokenizer<'a, '_> {
             ));
             return end;
         }
-        let mut breaks = 0u32;
         let mut after_spaces;
         loop {
             after_spaces = self.skip_spaces_from(end);
             if after_spaces >= len || bytes[after_spaces] != b'\n' {
                 break;
             }
-            end = after_spaces + 1;
-            breaks += 1;
-            if (breaks as usize).is_multiple_of(BYTES_PER_DEADLINE_CHECK) && self.must_stop() {
+            let last_end = std::mem::replace(&mut end, after_spaces + 1);
+            let check = |at: usize| at / BYTES_PER_DEADLINE_CHECK;
+            if check(end) != check(last_end) && self.must_stop() {
                 break;
             }
         }
         let at_end = !self.stop_at_endinput && after_spaces >= len;
-        let tag = if breaks == 0 && !at_end && !*prev_escaped_nl {
+        let tag = if end == start + 1 && !at_end && !*prev_escaped_nl {
             KindTag::Newline
         } else {
             KindTag::Par

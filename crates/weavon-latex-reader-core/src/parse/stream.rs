@@ -218,6 +218,9 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.expansion_call = None;
         self.last_depth = tok.depth;
         self.bumps += 1;
+        if self.must_stop_at(self.bumps) {
+            self.finished = true;
+        }
         if self.spans.is_some() && tok.depth == 0 && tok.span.is_source() {
             self.source_end = tok.span.byte_start() + tok.span.len();
         }
@@ -261,6 +264,11 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
+    fn forget_jumps_past_the_cut(&mut self) {
+        self.skips = Default::default();
+        self.branches = Default::default();
+    }
+
     #[cold]
     #[inline(never)]
     fn split_text_runs_slow(&mut self) {
@@ -269,7 +277,11 @@ impl<'a, 'c> Parser<'a, 'c> {
         let rest = self.tokens.split_from(from.min(self.tokens.len()));
         let moves = !self.skips.is_empty() || !self.branches.is_empty();
         let mut indexes = Vec::new();
-        for tok in rest {
+        for (index, tok) in rest.into_iter().enumerate() {
+            if self.must_stop_at(index) {
+                self.forget_jumps_past_the_cut();
+                break;
+            }
             if moves {
                 indexes.push(self.tokens.len());
             }
@@ -347,9 +359,9 @@ impl<'a, 'c> Parser<'a, 'c> {
         Ok(())
     }
 
-    /// `step` must increase by one in each pass of the loop, or the check can be
-    /// missed. After a stop, the result of the loop has no meaning, and the next
-    /// [`Parser::round`] stops the parser.
+    /// True when a loop must end because the deadline passed. The loop must pass
+    /// each value of `step`, because most values make no check. Its result has
+    /// no meaning after a stop, and the next [`Parser::round`] gives the error.
     #[inline]
     pub fn must_stop_at(&self, step: usize) -> bool {
         step % DEADLINE_STEPS == DEADLINE_STEPS - 1 && self.is_late()
@@ -357,9 +369,36 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     #[cold]
     #[inline(never)]
-    fn is_late(&self) -> bool {
+    pub fn is_late(&self) -> bool {
         self.late.set(self.context.check_deadline().is_err());
         self.late.get()
+    }
+
+    #[inline]
+    pub(super) fn scan_window(&self) -> &[Tok] {
+        let end = self.position + MAX_FAST_SCAN_TOKENS;
+        self.tokens.at(..end.min(self.tokens.len()))
+    }
+
+    #[inline]
+    pub(super) fn scan_token(&self, index: usize) -> Option<&Tok> {
+        if self.must_stop_at(index) {
+            return None;
+        }
+        self.tokens.get(index)
+    }
+
+    /// The input tokens and their indexes, up to the deadline.
+    pub fn scan_tokens(&self) -> impl Iterator<Item = (usize, &Tok)> {
+        let tokens = self.tokens.iter().enumerate();
+        tokens.take_while(|&(index, _)| !self.must_stop_at(index))
+    }
+
+    #[inline]
+    pub(super) fn count_scan(&self) -> bool {
+        let scanned = self.scanned.get() + 1;
+        self.scanned.set(scanned);
+        self.must_stop_at(scanned)
     }
 
     /// Runs `count` rounds of one loop that consumes nothing.
@@ -464,10 +503,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             closed: vec![false; self.tokens.len()],
             ..EnvironmentMarks::default()
         };
-        for (index, tok) in self.tokens.iter().enumerate() {
-            if self.must_stop_at(index) {
-                break;
-            }
+        for (index, tok) in self.scan_tokens() {
             let begins = self.is_word(tok, "begin");
             if !begins && !self.is_word(tok, "end") {
                 continue;

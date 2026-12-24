@@ -261,13 +261,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn row_tokens(&mut self, name: &str, cell_limit: usize) -> R<Vec<Vec<Tok>>> {
         let mut cells = vec![Vec::new()];
         let mut open: Vec<Text> = Vec::new();
-        for step in 0.. {
-            let Some(&tok) = self.peek_raw() else {
-                break;
-            };
-            if self.must_stop_at(step) {
-                return Err(Stop::Late);
-            }
+        while let Some(&tok) = self.peek_raw() {
             match tok.tag() {
                 KindTag::Word => match self.tok_word(&tok) {
                     Some("begin") if self.begin_is_closed() => {

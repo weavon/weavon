@@ -408,7 +408,7 @@ impl<'p, 'a, 'c> ChosenTokens<'p, 'a, 'c> {
     }
 
     fn read(&mut self) -> Option<&'p Tok> {
-        if self.read == self.count || self.parser.must_stop_at(self.read) {
+        if self.read == self.count {
             return None;
         }
         self.read += 1;

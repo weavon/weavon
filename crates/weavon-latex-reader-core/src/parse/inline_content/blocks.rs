@@ -26,7 +26,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             {
                 let mut pos = self.position;
                 let input_bytes = self.input.as_bytes();
-                while let Some(&tok) = self.tokens.get(pos) {
+                let tokens = self.scan_window();
+                while let Some(&tok) = tokens.get(pos) {
                     match tok.tag() {
                         KindTag::Space | KindTag::Newline | KindTag::Comment => pos += 1,
                         KindTag::Par

@@ -277,7 +277,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         {
             return Ok(LoopStep::Fallback);
         }
-        while self.tokens.get(look).is_some_and(|t| {
+        let tokens = self.scan_window();
+        while tokens.get(look).is_some_and(|t| {
             matches!(
                 t.tag(),
                 KindTag::Space | KindTag::Newline | KindTag::Comment
@@ -368,7 +369,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             let mut idx = body_start;
             let mut nesting = 0usize;
             let mut close_pos = None;
-            while let Some(&t) = self.tokens.get(idx) {
+            let tokens = self.scan_window();
+            while let Some(&t) = tokens.get(idx) {
                 match t.tag() {
                     KindTag::TextRun => break,
                     KindTag::Open => nesting += 1,
@@ -496,7 +498,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         if !self.finished && self.pending.is_empty() && self.skips.is_empty() {
             let mut at = self.position + 1;
             let mut nesting = 1usize;
-            while let Some(&tok) = self.tokens.get(at) {
+            let tokens = self.scan_window();
+            while let Some(&tok) = tokens.get(at) {
                 at += 1;
                 match tok.literal_tag() {
                     KindTag::Open => nesting += 1,

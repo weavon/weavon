@@ -182,9 +182,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             self.truncate_pending_tables(0);
         } else {
-            while !self.pending.is_empty() {
-                self.bump();
-            }
+            while !self.pending.is_empty() && self.bump().is_some() {}
         }
         let parent = self.branch_at(fi_mark.index).map(|(start, _)| start);
         self.enter_input_branch(value, depth, parent, (else_mark, fi_mark))?;
@@ -405,6 +403,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         let below = |profile: &[Nesting]| profile.last().copied().unwrap_or(Nesting::EMPTY);
         for index in profile.len()..self.pending.len() {
+            if self.must_stop_at(index) {
+                break;
+            }
             let role = match index.checked_sub(1).and_then(|at| self.pending.get(at)) {
                 Some(tok) => self.conditional_role(tok),
                 None => Role::None,
@@ -490,10 +491,10 @@ impl WordScan<'_, '_, '_> {
 fn match_conditionals(parser: &Parser) -> ConditionalMarks {
     let (input, pool) = (parser.input, &parser.pool);
     let has_all_words = parser.macros_open;
-    let counts = |tok: &&Tok| {
+    let counts = |(_, tok): &(usize, &Tok)| {
         has_all_words && tok.tag() == KindTag::Word || parser.conditional_word(tok).is_some()
     };
-    let words = parser.tokens.iter().filter(counts).count();
+    let words = parser.scan_tokens().filter(counts).count();
     let mut marks = ConditionalMarks::with_capacity(words);
     marks.changes_read = parser.changed_words.len();
     marks.has_all_words = has_all_words;
@@ -504,7 +505,7 @@ fn match_conditionals(parser: &Parser) -> ConditionalMarks {
     };
     let mut in_verb_comment = false;
     let mut newif = None;
-    for (index, tok) in parser.tokens.iter().enumerate() {
+    for (index, tok) in parser.scan_tokens() {
         if in_verb_comment {
             in_verb_comment = !matches!(tok.tag(), KindTag::Newline | KindTag::Par);
             continue;

@@ -47,7 +47,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 }
             }
             self.scanned.set(self.scanned.get() + at - base);
-            let ends = self.group_ends.get_or_init(|| match_groups(&self.tokens));
+            let ends = self.group_ends();
             let Some(end) = ends.of(at) else {
                 return false;
             };
@@ -91,7 +91,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             return false;
         }
         if self.pending.is_empty() && self.skips.is_empty() && !plain_scans() {
-            let ends = self.group_ends.get_or_init(|| match_groups(&self.tokens));
+            let ends = self.group_ends();
             return ends.of(self.raw_position()).is_none();
         }
         let indexed = !plain_scans();
@@ -112,7 +112,9 @@ impl<'a, 'c> Parser<'a, 'c> {
         !indexed
             || !self
                 .group_depths
-                .get_or_init(|| GroupDepths::new(&self.tokens, |tok| self.group_kind(tok)))
+                .get_or_init(|| {
+                    GroupDepths::new(self.scan_tokens().map(|(_, tok)| self.group_kind(tok)))
+                })
                 .closes(self.raw_position(), nesting)
     }
 
@@ -275,9 +277,6 @@ impl<'a, 'c> Parser<'a, 'c> {
                 _ => {}
             }
             out.push(tok);
-            if self.must_stop_at(out.len()) {
-                break;
-            }
         }
         (out, false)
     }
@@ -292,9 +291,6 @@ impl<'a, 'c> Parser<'a, 'c> {
                 KindTag::Close if nesting == 0 => return true,
                 KindTag::Close => nesting -= 1,
                 _ => {}
-            }
-            if self.must_stop_at(self.bumps) {
-                break;
             }
         }
         false
@@ -386,7 +382,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             let mut expected_byte = start_byte;
             let mut fast_end = None;
             let mut extra_bumps = 0usize;
-            while let Some(tok) = self.tokens.get(idx) {
+            while let Some(tok) = self.scan_token(idx) {
                 if !tok.span.is_source() || tok.span.byte_start() != expected_byte {
                     break;
                 }

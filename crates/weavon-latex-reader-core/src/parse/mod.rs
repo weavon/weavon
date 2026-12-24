@@ -17,7 +17,7 @@ pub use arguments::{
     name_in, name_in_cow, parameter_count, skip_option_gap, tokens_text_in, without_comments,
 };
 pub use conditional_marks::{BranchEnd, CondMark, ConditionalMarks, FiProfile, Nesting, Role};
-pub use groups::{GroupDepths, GroupEnds, match_groups};
+pub use groups::{GroupDepths, GroupEnds};
 pub use inline_content::{
     RawEnd, URL_ESCAPES, is_declaration, letter_symbol, plain_cell_inlines,
     push_extracting_spaces_from, unescape,
@@ -55,6 +55,7 @@ use crate::tokens::{
 /// The deepest macro expansion chain Pandoc 3.14 permits before reporting a loop.
 pub const MAX_EXPANSION_DEPTH: u32 = 20;
 pub const MAX_OPTION_TOKENS: usize = 256;
+const MAX_FAST_SCAN_TOKENS: usize = 1024;
 /// Macro expansion token budget per input token.
 pub const EXPANDED_PER_INPUT_TOKEN: usize = 20;
 /// Step budget per token.

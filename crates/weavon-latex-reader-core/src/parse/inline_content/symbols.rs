@@ -241,6 +241,9 @@ impl<'a, 'c> Parser<'a, 'c> {
         let mut place = self.next_place();
         let mut groups = 0usize;
         while let Some(tok) = self.tok_at(place) {
+            if self.must_stop_at(self.scanned.get()) {
+                return None;
+            }
             let read_groups = self.count_math_scan();
             match tok.literal_kind() {
                 Kind::Dollar if groups == 0 => return Some(true),
@@ -362,7 +365,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             .is_some_and(|tok| tok.tag() == KindTag::Open);
         let tokens = self.argument_tokens().unwrap_or_default();
         let tokens = self.unrecorded(|parser| (parser.cold.expand_tokens)(parser, tokens))?;
-        let ends = match_groups(&tokens);
+        let ends = self.match_groups(&tokens);
         let mut from = 0;
         let mut to = tokens.len();
         while to > from && ends.of(from) == Some(to - 1) {

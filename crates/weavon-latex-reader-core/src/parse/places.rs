@@ -270,7 +270,10 @@ impl<'p> Iterator for Ahead<'p, '_, '_> {
 
     fn next(&mut self) -> Option<&'p Tok> {
         let tok = self.peek()?;
-        self.parser.scanned.set(self.parser.scanned.get() + 1);
+        if self.parser.count_scan() {
+            self.place = 0;
+            return None;
+        }
         self.place = self.parser.place_after(self.place);
         Some(tok)
     }
@@ -506,10 +509,9 @@ impl<'a, 'c> Parser<'a, 'c> {
         let wanted = if place > inputs { first_input } else { place };
         while input.len() <= wanted {
             let at = input.len();
-            if self.must_stop_at(at) {
+            if self.count_scan() {
                 return Closes::default();
             }
-            self.scanned.set(self.scanned.get() + 1);
             let index = inputs - at;
             let mut next = None;
             if conditionals == Conditionals::Evaluated
@@ -538,7 +540,9 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
         let mut pending = table.pending.borrow_mut();
         for index in pending.len()..place - inputs {
-            self.scanned.set(self.scanned.get() + 1);
+            if self.count_scan() {
+                return Closes::default();
+            }
             let at = inputs + index + 1;
             let tok = self.pending.at(index);
             if table.first_pending_word.get().is_none() && self.conditional_word(tok).is_some() {

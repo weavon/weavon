@@ -2,6 +2,37 @@ use std::num::NonZeroU32;
 
 use super::*;
 
+impl Parser<'_, '_> {
+    pub fn group_ends(&self) -> &GroupEnds {
+        self.group_ends
+            .get_or_init(|| self.match_groups(&self.tokens))
+    }
+
+    pub(super) fn match_groups(&self, tokens: &[Tok]) -> GroupEnds {
+        let mut open = Vec::new();
+        let mut ends = vec![None; tokens.len()];
+        let mut index = 0u32;
+        for part in tokens.chunks(DEADLINE_STEPS) {
+            if self.is_late() {
+                break;
+            }
+            for tok in part {
+                match tok.tag() {
+                    KindTag::Open => open.push(index as usize),
+                    KindTag::Close => {
+                        if let Some(end) = open.pop().and_then(|start| ends.get_mut(start)) {
+                            *end = NonZeroU32::new(index);
+                        }
+                    }
+                    _ => {}
+                }
+                index += 1;
+            }
+        }
+        GroupEnds(ends)
+    }
+}
+
 /// The group depth before each input token, in one pass. With it, a scan
 /// for the close of open groups is one lookup. See
 /// [`Parser::group_word_unclosed_in_input`].
@@ -15,14 +46,13 @@ pub struct GroupDepths {
 }
 
 impl GroupDepths {
-    /// Counts the opens and the closes of `tokens` as `kind` gives them.
-    pub fn new(tokens: &[Tok], kind: impl Fn(&Tok) -> Kind) -> Self {
-        let mut before = Vec::with_capacity(tokens.len() + 1);
+    pub fn new(kinds: impl Iterator<Item = Kind>) -> Self {
+        let mut before = Vec::new();
         let mut opens = Vec::new();
         let mut depth = 0i64;
-        for (at, tok) in tokens.iter().enumerate() {
+        for (at, kind) in kinds.enumerate() {
             before.push(depth);
-            match kind(tok) {
+            match kind {
                 Kind::Open => {
                     depth += 1;
                     opens.push(at);
@@ -74,24 +104,6 @@ impl GroupEnds {
     }
 }
 
-/// The position of the `}` of each `{` of the input, in one pass.
-pub fn match_groups(tokens: &[Tok]) -> GroupEnds {
-    let mut open = Vec::new();
-    let mut ends = vec![None; tokens.len()];
-    for (index, tok) in tokens.iter().enumerate() {
-        match tok.tag() {
-            KindTag::Open => open.push(index),
-            KindTag::Close => {
-                if let Some(end) = open.pop().and_then(|start| ends.get_mut(start)) {
-                    *end = NonZeroU32::new(index as u32);
-                }
-            }
-            _ => {}
-        }
-    }
-    GroupEnds(ends)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,7 +141,7 @@ mod tests {
             let tokens = tokenize(&input, &mut pool, false, &Context::pure())
                 .expect("tokens")
                 .tokens;
-            let depths = GroupDepths::new(&tokens, Tok::kind);
+            let depths = GroupDepths::new(tokens.iter().map(Tok::kind));
             for position in 0..=tokens.len() {
                 for nesting in 0..4 {
                     assert_eq!(

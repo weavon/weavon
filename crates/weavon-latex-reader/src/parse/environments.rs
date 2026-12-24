@@ -40,9 +40,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             if let Some(tok) = self.bump() {
                 body.push(tok);
             }
-            if self.must_stop_at(body.len()) {
-                break;
-            }
         }
         (body, None)
     }
@@ -894,7 +891,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                     .get(base)
                     .copied()
                     .unwrap_or(u32::MAX);
-                let ends = self.group_ends.get_or_init(|| match_groups(&self.tokens));
+                let ends = self.group_ends();
                 return match ends.of(base) {
                     Some(end) => (next_block as usize) < end,
                     None if self.native_features => self.tokens_hold_block(self.ahead()),
@@ -910,11 +907,18 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
     fn next_block_tokens(&self) -> Vec<u32> {
         let mut next = vec![u32::MAX; self.tokens.len()];
         let mut after = u32::MAX;
-        for (at, tok) in self.tokens.iter().enumerate().rev() {
-            if self.is_block_token(tok, self.tokens.get(at + 1..).unwrap_or_default().iter()) {
-                after = u32::try_from(at).unwrap_or(u32::MAX);
+        let mut at = next.len();
+        for part in self.tokens.rchunks(DEADLINE_STEPS) {
+            if self.is_late() {
+                break;
             }
-            *next.at_mut(at) = after;
+            for tok in part.iter().rev() {
+                at -= 1;
+                if self.is_block_token(tok, self.tokens.get(at + 1..).unwrap_or_default().iter()) {
+                    after = u32::try_from(at).unwrap_or(u32::MAX);
+                }
+                *next.at_mut(at) = after;
+            }
         }
         next
     }

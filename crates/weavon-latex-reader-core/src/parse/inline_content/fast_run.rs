@@ -182,7 +182,7 @@ impl FastRun<'_> {
                     .is_some_and(|t| t.tag() == KindTag::Open && t.span.len() == 1)
                 && let Some((next_pos, added_bumps, new_last)) = try_fast_inline_cmd(
                     w,
-                    tokens.at(..tokens.len().min(pos + MAX_SCAN)),
+                    tokens.at(..tokens.len().min(pos + MAX_FAST_SCAN_TOKENS)),
                     self.input,
                     pos + 2,
                     self.code_text,
@@ -243,6 +243,7 @@ impl FastRun<'_> {
         };
         scan = end;
         let mut closed_ok = true;
+        let tokens = tokens.at(..tokens.len().min(pos + MAX_FAST_SCAN_TOKENS));
         if raw_fast::may_start_raw_dimension(tokens, scan, self.input, self.pool) {
             return ControlFlow::Break(());
         }
@@ -251,8 +252,7 @@ impl FastRun<'_> {
                 scan += 1;
                 let mut nesting = 0usize;
                 let mut closed = false;
-                let window = tokens.at(..tokens.len().min(scan + MAX_SCAN));
-                while let Some(&inner) = window.get(scan) {
+                while let Some(&inner) = tokens.get(scan) {
                     scan += 1;
                     match inner.literal_tag() {
                         KindTag::Open => nesting += 1,

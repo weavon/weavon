@@ -82,9 +82,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 if let Some(tok) = self.bump() {
                     consumed.push(tok);
                 }
-                if self.must_stop_at(consumed.len()) {
-                    return Err(Stop::Late);
-                }
                 match tag {
                     KindTag::Open => nesting += 1,
                     KindTag::Close => nesting = nesting.saturating_sub(1),

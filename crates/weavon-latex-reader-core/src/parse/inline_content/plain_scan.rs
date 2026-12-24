@@ -30,10 +30,6 @@ pub(super) fn is_plain_other_payload(
     true
 }
 
-/// The limit in tokens of one fast scan of a text or a group, so that the
-/// parser can check the deadline after the scan.
-pub(super) const MAX_SCAN: usize = 1024;
-
 #[inline]
 pub(super) fn coalesce_plain_text(
     tokens: &[Tok],
@@ -43,7 +39,7 @@ pub(super) fn coalesce_plain_text(
     is_quote: bool,
     code_text: bool,
 ) -> (usize, usize) {
-    let window = tokens.at(..tokens.len().min(pos + MAX_SCAN));
+    let window = tokens.at(..tokens.len().min(pos + MAX_FAST_SCAN_TOKENS));
     while let Some(&next) = window.get(pos) {
         if !next.span.is_source() || next.span.byte_start() != end_byte {
             break;
@@ -214,7 +210,7 @@ pub fn plain_cell_inlines(
     let mut pos = 0;
     let mut bumps = tokens.len();
     loop {
-        let end = tokens.len().min(pos + MAX_SCAN);
+        let end = tokens.len().min(pos + MAX_FAST_SCAN_TOKENS);
         let (scanned, extra_bumps) = scan_plain_inlines(tokens, input, pos..end, code_text, out);
         bumps += extra_bumps;
         pos = scanned;
@@ -231,7 +227,7 @@ pub fn plain_cell_inlines(
 }
 
 /// Returns the place where the scan ends and the number of `bump` steps above
-/// one for each token. The last text can end up to [`MAX_SCAN`] tokens after
+/// one for each token. The last text can end up to [`MAX_FAST_SCAN_TOKENS`] tokens after
 /// `range`.
 fn scan_plain_inlines(
     tokens: &[Tok],
