@@ -793,6 +793,9 @@ pub(super) fn starts_math_environment(text: &str) -> bool {
         .is_some_and(|(name, _)| weavon_ast::is_name!(name, in MATH_ENVIRONMENTS))
 }
 
+pub(super) const IMAGES_WITHOUT_TABLE_LOOKUP: [&str; 6] =
+    ["png", "jpg", "jpeg", "gif", "svg", "webp"];
+
 /// Selects an HTML element for the type of media in an image target.
 fn image_element(url: &str) -> &'static str {
     if let Some(data) = url.strip_prefix("data:") {
@@ -811,12 +814,15 @@ fn image_element(url: &str) -> &'static str {
         Some(authority) => authority.split_once('/').map_or("", |(_, path)| path),
         None => path,
     };
-    let kind = path
+    let extension = path
         .rsplit('/')
         .next()
         .and_then(|name| name.rsplit_once('.'))
-        .and_then(|(_, ext)| weavon_archive::mime::by_extension(ext));
-    match kind {
+        .map(|(_, extension)| extension);
+    if extension.is_some_and(|extension| IMAGES_WITHOUT_TABLE_LOOKUP.contains(&extension)) {
+        return "img";
+    }
+    match extension.and_then(weavon_archive::mime::by_extension) {
         Some(mime) if mime.starts_with("image/") => "img",
         Some(mime) if mime.starts_with("video/") => "video",
         Some(mime) if mime.starts_with("audio/") => "audio",
