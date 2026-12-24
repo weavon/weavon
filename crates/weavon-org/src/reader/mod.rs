@@ -49,7 +49,7 @@ struct Parser<'a> {
     /// The source column of each line that a list item took from a column at
     /// or before its marker, by the address of its first character after the
     /// indentation.
-    moved_columns: HashMap<usize, usize>,
+    moved_columns: Vec<(usize, usize)>,
     /// Whether the blocks being read are inside an item of a bullet or ordered
     /// list, at any depth.
     in_plain_item: bool,
@@ -115,7 +115,7 @@ pub(super) fn read(
         select_active: false,
         item_offset: 0,
         item_parent: None,
-        moved_columns: HashMap::new(),
+        moved_columns: Vec::new(),
         in_plain_item: false,
         blank_or_end_after: true,
         unterminated_end_address: None,

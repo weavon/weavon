@@ -368,7 +368,7 @@ pub(super) fn code_attributes(
     }
     if let Some(flag) = args.next_if(|word| matches!(*word, "-n" | "+n")) {
         let start = args
-            .next_if(|word| word.parse::<i64>().is_ok())
+            .next_if(|word| weavon_data::parse_i64(word).is_some())
             .unwrap_or_default();
         if !start.is_empty() && args.peek().is_some() {
             return None;
