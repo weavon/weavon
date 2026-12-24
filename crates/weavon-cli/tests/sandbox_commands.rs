@@ -480,9 +480,13 @@ fn a_missing_file_outside_the_current_folder_gives_the_same_error_as_a_file() {
             (1, format!("error: cannot read {path}: {OUTSIDE}\n"))
         );
     }
-    let (code, text) = work.run(&["check", "notes/sorce.md", "--sandbox"]);
-    assert_eq!(code, 1, "{text}");
-    assert!(text.contains("did you mean 'notes/source.md'"), "{text}");
+    for folder in ["notes/", "notes//"] {
+        let path = format!("{folder}sorce.md");
+        let (code, text) = work.run(&["check", &path, "--sandbox"]);
+        assert_eq!(code, 1, "{text}");
+        let hint = format!("did you mean '{folder}source.md'");
+        assert!(text.contains(&hint), "{text}");
+    }
 }
 
 #[test]
