@@ -140,9 +140,10 @@ impl<'a> Packer<'a> {
                         self.word(last, word)?;
                         last = word;
                     } else {
-                        let (syntax, list) = (self.str()?, self.str()?);
+                        let name = target(self.str()?, self.str()?);
+                        check_word(&name)?;
                         self.out.words.push(INCLUDED_LIST);
-                        self.out.words.push_str(&target(syntax, list));
+                        self.out.words.push_str(&name);
                         last = "";
                     }
                 }
@@ -153,9 +154,7 @@ impl<'a> Packer<'a> {
     }
 
     fn word(&mut self, last: &str, word: &str) -> io::Result<()> {
-        if word.contains(|c| c < ' ') {
-            return Err(io::Error::other("a keyword has a control character"));
-        }
+        check_word(word)?;
         let shared = word
             .char_indices()
             .map(|(at, c)| at + c.len_utf8())
@@ -313,7 +312,7 @@ impl<'a> Packer<'a> {
     fn number(&mut self) -> io::Result<u64> {
         let mut value = 0;
         let mut shift = 0;
-        loop {
+        while shift < u64::BITS {
             let byte = self.byte()?;
             value |= u64::from(byte & 0x7f) << shift;
             if byte & 0x80 == 0 {
@@ -321,6 +320,7 @@ impl<'a> Packer<'a> {
             }
             shift += 7;
         }
+        Err(io::Error::other("an encoded number is too long"))
     }
 
     fn str(&mut self) -> io::Result<&'a str> {
@@ -332,6 +332,14 @@ impl<'a> Packer<'a> {
         self.rest = rest;
         std::str::from_utf8(text).map_err(io::Error::other)
     }
+}
+
+/// Control characters separate the items of a list.
+fn check_word(word: &str) -> io::Result<()> {
+    if word.contains(|c| c < ' ') {
+        return Err(io::Error::other("a keyword list has a control character"));
+    }
+    Ok(())
 }
 
 fn target(syntax: &str, name: &str) -> String {

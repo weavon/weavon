@@ -138,11 +138,8 @@ fn group_definitions(defs: &[OwnedDefinition]) -> io::Result<Vec<Vec<usize>>> {
             .filter(|def| !groups.iter().flatten().any(|common| common == def))
             .collect(),
     );
-    let size = others
-        .iter()
-        .map(|&def| defs[def].packed.len())
-        .sum::<usize>()
-        / LZMA_GROUPS;
+    let bytes: usize = others.iter().map(|&def| defs[def].packed.len()).sum();
+    let size = (bytes / LZMA_GROUPS).max(1);
     let mut used = 0;
     let first = groups.len();
     groups.resize(first + LZMA_GROUPS, Vec::new());
