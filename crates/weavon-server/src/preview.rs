@@ -974,7 +974,7 @@ fn shell(format: PreviewFormat, version: u64) -> String {
 mod tests {
 
     use super::*;
-    use std::io::{Read, Write};
+    use std::io::{BufRead as _, BufReader, Read, Write};
 
     #[test]
     fn annotates_headings_with_source_lines() {
@@ -1760,23 +1760,57 @@ mod tests {
     }
 
     #[test]
-    fn a_page_that_changes_during_the_render_of_an_edit_stays() {
-        let handle = preview(PreviewFormat::Html);
-        handle.update("doc.md", "First text.\n\nLast text.\n");
-        let options = handle.state.options("doc.md");
-        let is_edit = handle
-            .state
-            .edit("doc.md", b"First new text.\n\nLast text.\n", |text| {
-                handle.state.replace(error_page("The file is not there."));
-                let conversion = convert("doc.md", text.as_bytes(), &options).ok()?;
-                Some(conversion.converted)
-            });
-        assert!(!is_edit);
+    fn an_error_that_comes_during_a_render_stays() {
+        let (path, handle, mut watch) = watched("late-error", "# Start here\n");
+        let text = "# Title\n\nSome *text* of a long document.\n\n".repeat(20_000);
+        thread::scope(|scope| {
+            scope.spawn(|| handle.update("doc.md", &text));
+            while handle.state.show_order.try_lock().is_ok() {
+                thread::yield_now();
+            }
+            std::fs::remove_file(&path).unwrap();
+            watch.seen_contents = contents(&path);
+            watch.show(&handle.state);
+        });
         let (page, version) = handle.state.shown();
-        assert_eq!(
-            (page.body(), version),
-            (error_page("The file is not there.").body(), 3)
-        );
+        assert!(page.body().contains("wv-error"), "{:.200}", page.body());
+        assert_eq!(version, 2);
+        handle.shutdown();
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn the_events_of_texts_and_errors_that_race_are_in_the_order_of_their_versions() {
+        const TEXTS: usize = 2_000;
+        let (path, handle, mut watch) = watched("event-order", "# Start here\n");
+        let mut events = TcpStream::connect(handle.local_addr()).unwrap();
+        write!(events, "GET /events HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
+        let mut events = BufReader::new(events).lines().map_while(Result::ok);
+        assert!(events.any(|line| line == "event: connected"));
+        watch.seen_contents = Err("The file is not there.".to_owned());
+        let reader = thread::spawn(move || -> Vec<u64> {
+            events
+                .filter_map(|line| line.strip_prefix("data: ").map(str::to_owned))
+                .filter_map(|data| serde_json::from_str::<serde_json::Value>(&data).ok())
+                .filter_map(|message| message["version"].as_u64())
+                .collect()
+        });
+        thread::scope(|scope| {
+            let texts = scope.spawn(|| {
+                for text in 0..TEXTS {
+                    handle.update("doc.md", &format!("Text {text}.\n"));
+                }
+            });
+            while !texts.is_finished() {
+                watch.show(&handle.state);
+            }
+        });
+        let last = handle.version();
+        handle.shutdown();
+        let versions = reader.join().unwrap();
+        let first = versions[0];
+        assert!(versions.iter().copied().eq(first..=last), "{versions:?}");
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]

@@ -9,6 +9,7 @@
     reason = "a failed step stops the test with a panic"
 )]
 
+use std::collections::HashSet;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::process::Command;
@@ -589,6 +590,138 @@ fn cases() -> Vec<Case> {
             ("Alpha.", "[Alpha]{source-line=\"99\"}."),
         ),
     ];
+    const WORD: &str = "Plain magic here.";
+    for (name, rules, text) in [
+        (
+            "selector that a block changes",
+            "#let s = \"nope\"\n\nOne.\n\n#{ s = \"magic\" }\n\nTwo.\n\n#show s: [BOOM]",
+            WORD,
+        ),
+        (
+            "selector that a group changes",
+            "#let s = \"nope\"\n\nOne.\n\n#(s = \"magic\")\n\nTwo.\n\n#show s: [BOOM]",
+            WORD,
+        ),
+        (
+            "selector that a condition changes",
+            "#let s = \"nope\"\n\nOne.\n\n#if true { s = \"magic\" }\n\nTwo.\n\n#show s: [BOOM]",
+            WORD,
+        ),
+        (
+            "selector that grows",
+            "#let s = \"mag\"\n\nOne.\n\n#(s += \"ic\")\n\nTwo.\n\n#show s: [BOOM]",
+            WORD,
+        ),
+        (
+            "changed replacement",
+            "#let r = [SAFE]\n\nOne.\n\n#{ r = [BOOM] }\n\nTwo.\n\n#show \"magic\": r",
+            WORD,
+        ),
+        (
+            "changed quotation marks",
+            "#let q = true\n\nOne.\n\n#{ q = false }\n\nTwo.\n\n#set smartquote(enabled: q)",
+            "Plain \"text\" here.",
+        ),
+        (
+            "changed numbers of a list",
+            "#let fmt = \"1.\"\n\nOne.\n\n#{ fmt = \"a)\" }\n\nTwo.\n\n#set enum(numbering: fmt)",
+            "+ one\n+ two",
+        ),
+        (
+            "changed dictionary",
+            "#let d = (k: \"nope\")\n\nOne.\n\n#{ d.insert(\"k\", \"magic\") }\n\nTwo.\n\n#show d.k: [BOOM]",
+            WORD,
+        ),
+        (
+            "changed array",
+            "#let a = (\"nope\",)\n\nOne.\n\n#{ a.push(\"magic\") }\n\nTwo.\n\n#show a.last(): [BOOM]",
+            WORD,
+        ),
+        (
+            "changed selector of strong text",
+            "#let s = \"nope\"\n\nOne.\n\n#{ s = \"magic\" }\n\nTwo.\n\n#show s: strong",
+            WORD,
+        ),
+        (
+            "call that changes an array",
+            "#let a = (\"magic\", \"nope\")\n\nOne.\n\n#a.pop()\n\nTwo.\n\n#show a.last(): [BOOM]",
+            WORD,
+        ),
+        (
+            "change in the content of a call",
+            "#let s = \"nope\"\n\nOne #emph[two #(s = \"magic\")].\n\nTwo.\n\n#show s: [BOOM]",
+            WORD,
+        ),
+        (
+            "change in a loop",
+            "#let s = \"nope\"\n\nOne.\n\n#for x in (\"a\", \"magic\") { s = x }\n\nTwo.\n\n#show s: [BOOM]",
+            WORD,
+        ),
+        (
+            "assignment after a comment",
+            "#let s = \"nope\"\n\nOne.\n\n#(s /*\n*/ = \"magic\")\n\nTwo.\n\n#show s: [BOOM]",
+            WORD,
+        ),
+        (
+            "set in a group",
+            "#(set enum(numbering: \"a)\"))",
+            "+ one\n+ two",
+        ),
+        ("show in a group", "#(show \"magic\": [BOOM])", WORD),
+        (
+            "set in a condition",
+            "#if set enum(numbering: \"a)\") { }",
+            "+ one\n+ two",
+        ),
+        (
+            "function with a set rule",
+            "#let setup() = set enum(numbering: \"a)\")\n\nOne.\n\n#setup()",
+            "+ one\n+ two",
+        ),
+        (
+            "function with a set rule after a comment",
+            "#let setup() = // The numbers\n  set enum(numbering: \"a)\")\n\nOne.\n\n#setup()",
+            "+ one\n+ two",
+        ),
+        (
+            "function with a show rule",
+            "#let setup = () => show \"magic\": [BOOM]\n\nOne.\n\n#setup()",
+            WORD,
+        ),
+        (
+            "function of a block with a set rule",
+            "#let setup = { () => set enum(numbering: \"a)\") }\n\nOne.\n\n#setup()",
+            "+ one\n+ two",
+        ),
+        (
+            "heading rule with a set rule",
+            "#show heading: it => set enum(numbering: \"a)\")",
+            "+ one\n+ two",
+        ),
+    ] {
+        cases.push(typst(name, rules, text));
+    }
+    for (name, rules, text) in [
+        (
+            "emph with a condition",
+            "\\newif\\ifbig\n\\renewcommand{\\emph}[1]{\\ifbig BOOM\\else #1\\fi}\n\nOne.\n\n\\bigtrue\n\nTwo.",
+            EMPH,
+        ),
+        (
+            "emph with a counter",
+            "\\newcounter{c}\n\\renewcommand{\\emph}[1]{\\arabic{c} #1}\n\nOne.\n\n\\setcounter{c}{7}\n\nTwo.",
+            EMPH,
+        ),
+        (
+            "emph with the value of a counter",
+            "\\newcounter{c}\n\\renewcommand{\\emph}[1]{\\ifnum\\value{c}=1 BOOM\\else #1\\fi}\n\nOne.\n\n\\setcounter{c}{1}\n\nTwo.",
+            EMPH,
+        ),
+        ("short verb", "\\MakeShortVerb{\\|}", "|word| here"),
+        ("obeylines", "\\obeylines", "word\nhere"),
+    ] {
+        cases.push(latex(name, rules, text));
+    }
     for (name, code) in [
         ("identifier of code", "[Alpha]{id=cb1 title=\"a-b\"}"),
         ("identifier of a code line", "[Alpha]{id=cb1-1}"),
@@ -642,6 +775,18 @@ fn cases() -> Vec<Case> {
             name: "assignment on more lines",
             extension: "typ",
             document: "#let count = 1\n\n= One\n\n#(\n  count = 2\n)\n\nIntro.\n\n= Two\n\nThe count is #count.\n".to_owned(),
+            edit: ("count = 2", "count = 3"),
+        },
+        Case {
+            name: "argument of a call that changes a dictionary",
+            extension: "typ",
+            document: "#let d = (k: \"nope\")\n\n= One\n\n#d.insert(\"k\", \"first\")\n\nIntro.\n\n= Two\n\nThe value is #d.k.\n".to_owned(),
+            edit: ("\"first\"", "\"other\""),
+        },
+        Case {
+            name: "assignment in the arguments of a call",
+            extension: "typ",
+            document: "#let count = 1\n\n= One\n\n#text(\n  count = 2\n)\n\nIntro.\n\n= Two\n\nThe count is #count.\n".to_owned(),
             edit: ("count = 2", "count = 3"),
         },
         Case {
@@ -735,6 +880,33 @@ fn a_definition_in_the_body_keeps_the_patches_that_it_cannot_change() {
 }
 
 #[test]
+fn an_edit_of_a_long_typst_document_with_rules_is_a_patch() {
+    let mut document = "// Show the names.\n#let name = \"Weavon\"\n#let count = 0\n#let conf(doc) = {\n  set text(size: 11pt)\n  show raw: set text(size: 9pt)\n  doc\n}\n#set enum(numbering: \"a)\")\n#show heading: set text(blue)\n#show \"magic\": strong\n\n".to_owned();
+    for n in 0.. {
+        if document.len() > 200 << 10 {
+            break;
+        }
+        document += &format!(
+            "== Section {n}\n\nParagraph {n} of #name shows a #link(\"https://example.org/{n}\")[link].\n\nText {n} has *strong* words.\n\n#figure(image(\"p{n}.png\"), caption: [Picture {n}])\n\n+ one of {n}\n+ two of {n}\n\n"
+        );
+        if n % 50 == 0 {
+            document += "#{ count += 1 }\n\n";
+        }
+    }
+    let document = document + "The count is #count.\n";
+    check(
+        "typ",
+        &document,
+        &[
+            ("Text 3 has", "Text 3 has magic and", true),
+            ("Text 300 has", "Text 300 has magic and", true),
+            ("one of 600\n", "one of 600\n+ more\n", true),
+            ("count += 1", "count += 2", false),
+        ],
+    );
+}
+
+#[test]
 fn an_edit_of_a_paragraph_with_a_link_or_of_code_with_brackets_is_a_patch() {
     let document = "# One\n\nA [link](https://example.org) here.\n\nA list [sic] of words.\n\n```python\nx[0] = 1\n```\n\nThe end.\n";
     check(
@@ -823,6 +995,13 @@ fn a_query_selects_patches_or_reloads() {
         ("/ws?patch=0", "reload"),
         ("/ws?patch=false", "reload"),
         ("/ws?patches", "reload"),
+        ("/ws?patch=", "reload"),
+        ("/ws?patch=yes", "reload"),
+        ("/ws?patch=%31", "patch"),
+        ("/ws?%70atch=tr%75e", "patch"),
+        ("/ws?patch=0&patch=1", "patch"),
+        ("/ws?patch=1&patch=0", "reload"),
+        ("/ws?patch&patch=0", "reload"),
     ]
     .into_iter()
     .enumerate()
@@ -848,11 +1027,22 @@ fn a_client_that_asks_for_patches_first_gets_the_version_and_the_server() {
     let message = connected(&first);
     assert_eq!(message["type"], "connected");
     assert_eq!(message["version"], 1);
+    assert!(message["server"].is_string(), "{message}");
     assert_eq!(connected(&first), message);
-    std::thread::sleep(Duration::from_millis(5));
-    let second = preview();
-    second.update("doc.md", MARKDOWN);
-    assert_ne!(connected(&second)["server"], message["server"]);
+}
+
+#[test]
+fn servers_that_start_in_a_row_have_different_names() {
+    const STARTS: usize = 100;
+    let handles: Vec<PreviewHandle> = (0..STARTS).map(|_| preview()).collect();
+    let names: HashSet<String> = handles
+        .iter()
+        .map(|handle| {
+            let mut socket = Socket::open(handle.local_addr(), "/ws?patch");
+            socket.any_message()["server"].to_string()
+        })
+        .collect();
+    assert_eq!(names.len(), STARTS);
 }
 
 #[test]
@@ -865,6 +1055,14 @@ fn a_page_that_the_client_script_loads_holds_its_version() {
         get(handle.local_addr(), "/content?v=1"),
         format!("<meta name=\"weavon-version\" content=\"1\">{page}")
     );
+    for path in [
+        "/content?v=",
+        "/content?v",
+        "/content?v=1&v=",
+        "/content?v=x",
+    ] {
+        assert_eq!(get(handle.local_addr(), path), page, "{path}");
+    }
 }
 
 struct Random(u64);

@@ -9,9 +9,13 @@ const HEAD = new Set(['LINK', 'META', 'SCRIPT', 'STYLE', 'TITLE']);
 
 class Target {
   listeners = [];
-  addEventListener(name, listener) { this.listeners.push([name, listener]); }
+  addEventListener(name, listener, { signal } = {}) {
+    const entry = [name, listener];
+    this.listeners.push(entry);
+    signal?.addEventListener('abort', () => this.listeners.splice(this.listeners.indexOf(entry), 1));
+  }
   emit(name, event = {}) {
-    for (const [wanted, listener] of this.listeners) if (wanted === name) listener(event);
+    for (const [wanted, listener] of [...this.listeners]) if (wanted === name) listener(event);
   }
 }
 
@@ -101,7 +105,7 @@ const PAGE = '<p data-source-line="1" data-source-line-end="1">one</p>\n'
   + '<p data-source-line="3" data-source-line-end="3">three</p>\n'
   + '<p data-source-line="5" data-source-line-end="5">five</p>';
 
-const open = ({ version = 1, page = PAGE, hasServerTiming = true, without = [] } = {}) => {
+const open = ({ version = 1, page = PAGE, hasServerTiming = true, protocol = 'http:', without = [] } = {}) => {
   const tab = { loads: [], fetches: [], timers: new Map(), sockets: [], streams: [], observers: [] };
   const frame = new Element('IFRAME');
   Object.defineProperty(frame, 'src', { set: url => tab.loads.push(url) });
@@ -120,7 +124,8 @@ const open = ({ version = 1, page = PAGE, hasServerTiming = true, without = [] }
   };
   const globals = {
     F: 'html',
-    location: { host: '127.0.0.1:1' },
+    AbortController,
+    location: { host: '127.0.0.1:1', protocol },
     document: { getElementById: id => ids[id] },
     DOMParser: class { parseFromString(html) { return parse(html); } },
     WebSocket: class { constructor(url) { this.url = url; tab.sockets.push(this); } },
@@ -178,6 +183,7 @@ test('a tab uses one connection', () => {
   tab.connect({ version: 1, server: 7 });
   assert.deepEqual([tab.sockets.length, tab.streams.length], [1, 0]);
   assert.equal(tab.sockets[0].url, 'ws://127.0.0.1:1/ws?patch');
+  assert.equal(open({ protocol: 'https:' }).sockets[0].url, 'wss://127.0.0.1:1/ws?patch');
 });
 
 test('a tab without a WebSocket uses the event stream', () => {
@@ -205,6 +211,31 @@ test('a tab that the event stream refuses connects again', () => {
   tab.streams[0].onerror();
   tab.run();
   assert.equal(tab.sockets.length, 2);
+});
+
+test('a tab that cannot open its socket again uses the event stream', () => {
+  const tab = open();
+  tab.connect({ version: 1, server: 'a' });
+  const refuse = () => { tab.sockets.at(-1).onclose(); tab.run(); };
+  refuse();
+  assert.deepEqual([tab.sockets.length, tab.streams.length], [2, 0]);
+  tab.connect({ version: 1, server: 'a' });
+  for (let count = 0; count < 5 && !tab.streams.length; count++) refuse();
+  assert.equal(tab.streams.length, 1);
+  tab.streams[0].emit('connected', { data: '{"type":"connected","version":1,"server":"a"}' });
+  tab.streams[0].emit('patch', { data: JSON.stringify(patch(2)) });
+  assert.deepEqual(tab.lines(), ['1', '4', '6']);
+  assert.deepEqual(tab.loads, []);
+});
+
+test('a tab uses the event stream when each socket closes before a message', () => {
+  const tab = open();
+  for (let count = 0; count < 5 && !tab.streams.length; count++) {
+    tab.sockets.at(-1).onopen?.();
+    tab.sockets.at(-1).onclose();
+    tab.run();
+  }
+  assert.equal(tab.streams.length, 1);
 });
 
 test('a new connection to the same server keeps the page', () => {
@@ -257,6 +288,14 @@ test('a server that starts again gives its page', () => {
   restart(same, message => same.connect(message));
 });
 
+test('a patch with a style element loads the page', () => {
+  for (const html of ['<style>p{}</style><p data-source-line="1">a</p>', '<p data-source-line="1">a</p><style>p{}</style>']) {
+    const tab = open();
+    tab.receive({ ...patch(2), html });
+    assert.deepEqual(tab.loads, ['/content?v=2'], html);
+  }
+});
+
 test('a page without Server-Timing loads one time and then gets patches', () => {
   const tab = open({ hasServerTiming: false });
   tab.receive(patch(2));
@@ -286,4 +325,39 @@ test('a page that the tab replaces sends no cursor', () => {
   tab.frame.contentWindow.emit('scroll');
   tab.run();
   assert.deepEqual(tab.fetches, ['/cursor']);
+});
+
+test('the events of an old page do not move the editor', () => {
+  const click = tab => {
+    const target = tab.frame.contentDocument.body.children[2];
+    return { altKey: true, target: { closest: () => target }, preventDefault() {} };
+  };
+  for (const replace of [
+    tab => { tab.receive({ type: 'reload', version: 2 }); tab.finish(2, PAGE); },
+    tab => tab.finish(1, PAGE),
+  ]) {
+    const tab = open();
+    const { contentDocument: doc, contentWindow: win } = tab.frame;
+    const event = click(tab);
+    replace(tab);
+    win.emit('scroll');
+    doc.emit('click', event);
+    tab.run();
+    assert.deepEqual(tab.fetches, []);
+    assert.deepEqual([win.listeners, doc.listeners], [[], []]);
+
+    tab.frame.contentDocument.emit('click', click(tab));
+    assert.deepEqual(tab.fetches, ['/cursor']);
+  }
+});
+
+test('the events of an old page do not stop the report of the new page', () => {
+  const tab = open();
+  const old = tab.frame.contentWindow;
+  tab.receive({ type: 'reload', version: 2 });
+  tab.finish(2, PAGE);
+  tab.frame.contentWindow.emit('scroll');
+  const waiting = [...tab.timers.keys()];
+  old.emit('scroll');
+  assert.deepEqual([...tab.timers.keys()], waiting);
 });
