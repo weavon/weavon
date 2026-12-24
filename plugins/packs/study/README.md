@@ -142,8 +142,9 @@ An input that passes a cap ends with the failure `Limit`.
 | Inlines and blocks of one field | `MAX_NODES` in `weavon-plugin-kit/src/markup.rs` |
 | Size of a quiz file | `MAX_QUIZ_BYTES` in `src/quiz/mod.rs` |
 | Questions of a quiz | `MAX_QUESTIONS` in `src/quiz/mod.rs` |
-| Choices of a question | `MAX_CHOICES` in `src/quiz/mod.rs` |
-| Choices that questions take from the quiz or from their section. They count for each question. | `MAX_COPIED_BYTES` in `src/quiz/mod.rs` |
+| Choices of a question, and letters or texts in its answer | `MAX_CHOICES` in `src/quiz/mod.rs` |
+| Choices that questions take from the quiz or from their section. They count for each question. | `MAX_COPIED_BYTES` in `src/quiz/mod.rs`, and `MAX_COPIED_CHOICES` in `src/quiz/parse.rs` |
+| Values and characters that the YAML aliases of a quiz add | `alias_budget` in `src/quiz/fuel.rs` |
 
 The content of an HTML element in more elements than `MAX_DEPTH` in `src/anki/field.rs` belongs to the element around it.
 
@@ -158,7 +159,7 @@ The plugin reads all notes before it writes the first text, and it adds the meas
 - With the default limit, a collection ends with success or with a `Failure`.
 - With the restricted limit, a collection of too many usual notes ends with `OutOfFuel`, also when it has an error after its notes.
 
-A quiz has a budget to read it and a check before its first text (`src/quiz/fuel.rs`). The budget has a price for each byte and for each mark, for example a comma or a line end. The check adds the measured fuel to read the quiz and to write its texts, marks, bubbles, and tables. A usual quiz must fit the default limit, and a different quiz must fit the restricted limit. The other result is `Limit`. So with the restricted limit, a quiz with too many usual questions ends with `OutOfFuel`, also when it has an error.
+A quiz has a budget to read it and a check before its first text (`src/quiz/fuel.rs`). The budget has a price for each byte and for each mark, for example a comma or a line end. The check adds the measured fuel to read the quiz and to write its texts, marks, bubbles, and tables. A usual quiz must fit the default limit, and a different quiz must fit the restricted limit. The other result is `Limit`. So with the restricted limit, a quiz with too many usual questions ends with `OutOfFuel`, also when it has an error. The plugin takes the fuel to add the values of YAML aliases from the budget to read. So a quiz with too many aliases ends with `Limit`, also when it has an error.
 
 | Content | Fuel | Restricted limit, 25 million | Default limit, 50 million |
 | --- | --- | --- | --- |
