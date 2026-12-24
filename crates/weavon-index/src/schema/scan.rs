@@ -317,19 +317,16 @@ impl Reader<'_, '_> {
                 continue;
             };
             let first = (previous + 2).max((index + 1).saturating_sub(MAX_LABEL_WORDS));
-            let longest = (first..=index).find(|&start| {
-                body.at(words.at(start).clone())
-                    .starts_with(char::is_alphabetic)
-                    && matches!(
-                        self.find(scopes, body.at(words.at(start).start..label_end)),
-                        Some((_, Class::Exact))
-                    )
-            });
-            if let Some(start) = longest {
-                let start = words.at(start).start;
-                add(from..start);
-                from = start;
-                last_label = Some(index);
+            for word in words.at(first..=index) {
+                let label = body.at(word.start..label_end);
+                if label.starts_with(char::is_alphabetic)
+                    && matches!(self.find(scopes, label), Some((_, Class::Exact)))
+                {
+                    add(from..word.start);
+                    from = word.start;
+                    last_label = Some(index);
+                    break;
+                }
             }
         }
         add(from..body.len());
@@ -542,9 +539,12 @@ impl Reader<'_, '_> {
         let Shape::Object(children) = &item.shape else {
             return None;
         };
-        let scalars: Vec<usize> = (0..children.len())
-            .filter(|&child| matches!(children.at(child).shape, Shape::Scalar(_)))
-            .collect();
+        let mut scalars = Vec::new();
+        for (index, child) in children.iter().enumerate() {
+            if matches!(child.shape, Shape::Scalar(_)) {
+                scalars.push(index);
+            }
+        }
         let mut columns: Vec<Column> = Vec::new();
         for (cell, span) in header.iter().enumerate() {
             let words = label_words(text.at(span.clone()));

@@ -212,15 +212,17 @@ impl<'a> Scan<'a> {
         }
     }
 
-    fn words(&self, word: &'static str) -> impl Iterator<Item = usize> + '_ {
-        self.word_starts
-            .get(letter_index(word.as_bytes()[0]))
-            .into_iter()
-            .flatten()
-            .copied()
-            .filter(move |&start| {
-                self.lower.at(start..).starts_with(word) && self.boundary_after(start + word.len())
-            })
+    fn words(&self, word: &str) -> Vec<usize> {
+        let mut found = Vec::new();
+        let Some(starts) = self.word_starts.get(letter_index(word.as_bytes()[0])) else {
+            return found;
+        };
+        for &start in starts {
+            if self.lower.at(start..).starts_with(word) && self.boundary_after(start + word.len()) {
+                found.push(start);
+            }
+        }
+        found
     }
 
     fn boundary_before(&self, at: usize) -> bool {
