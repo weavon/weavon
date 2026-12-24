@@ -1,10 +1,12 @@
 use weavon_ast::Text;
+use weavon_ast::slicing::SliceExt as _;
 
 /// The text of the tokens read since each open recording started. The
 /// recordings share one log, so a token is copied once however many are open.
 #[derive(Debug, Default)]
 pub struct Recorders {
     log: Text,
+    examined: usize,
     /// The start in `log` and the prefix of each open recording.
     open: Vec<(usize, Text)>,
 }
@@ -24,6 +26,7 @@ fn ends_with_control_word(text: &str) -> bool {
 pub struct RecordMark {
     open: usize,
     len: usize,
+    examined: usize,
 }
 
 impl Recorders {
@@ -50,9 +53,11 @@ impl Recorders {
         }
         if text.starts_with(char::is_alphabetic) {
             let len = self.log.len();
-            let spaced = ends_with_control_word(&self.log);
+            let spaced = ends_with_control_word(self.log.at(self.examined..));
             if spaced {
                 self.log.push(' ');
+            } else if self.log.ends_with(char::is_alphabetic) {
+                self.examined = len;
             }
             let empty = self.open.iter_mut().rev();
             for (start, prefix) in empty.take_while(|(start, _)| *start == len) {
@@ -70,6 +75,7 @@ impl Recorders {
         RecordMark {
             open: self.open.len(),
             len: self.log.len(),
+            examined: self.examined,
         }
     }
 
@@ -77,13 +83,19 @@ impl Recorders {
     pub fn truncate(&mut self, mark: RecordMark) {
         self.open.truncate(mark.open);
         self.log.truncate(mark.len);
+        self.examined = mark.examined;
     }
 
     /// Drops the newest open recording without building its text.
     pub fn discard(&mut self) {
         self.open.pop();
+        self.close_log();
+    }
+
+    fn close_log(&mut self) {
         if self.open.is_empty() {
             self.log.clear();
+            self.examined = 0;
         }
     }
 
@@ -97,9 +109,7 @@ impl Recorders {
             return Text::default();
         };
         text.push_str(self.log.get(start..).unwrap_or_default());
-        if self.open.is_empty() {
-            self.log.clear();
-        }
+        self.close_log();
         text
     }
 }
