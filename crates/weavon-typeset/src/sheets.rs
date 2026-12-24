@@ -8,6 +8,8 @@ mod side;
 mod strips;
 mod style;
 mod table;
+#[cfg(test)]
+mod tests;
 mod track;
 mod work;
 
