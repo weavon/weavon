@@ -629,7 +629,6 @@ fn slot_rank(slot: Slot) -> (u8, u32, u64) {
     }
 }
 
-/// The children of each node, for the steps of a path.
 pub(crate) struct PathIndex<'n> {
     nodes: &'n [TreeNode<'n>],
     /// The nodes, grouped by parent. The roots are first.
@@ -722,10 +721,60 @@ impl<'n> PathIndex<'n> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use weavon_ast::Attr;
+    use weavon_ast::{Attr, Caption, Cell, TableFoot};
 
     fn para(text: &str) -> Block {
         Block::Para(vec![Inline::Str(text.into())])
+    }
+
+    #[test]
+    fn the_path_index_finds_each_node_of_each_kind_of_slot() {
+        let note = |text: &str| Inline::Note(vec![para(text), para("next")]);
+        let cell = |text: &str| Cell {
+            content: vec![para(text), para("next")],
+            ..Cell::default()
+        };
+        let row = |text: &str| Row {
+            attr: Attr::default(),
+            cells: vec![cell(text), cell("b")],
+        };
+        let long = || vec![para("caption"), para("next")];
+        let table = Table {
+            caption: Caption {
+                short: None,
+                long: long(),
+            },
+            foot: TableFoot {
+                attr: Attr::default(),
+                rows: vec![row("x"), row("y")],
+            },
+            ..Table::default()
+        };
+        let caption = Caption {
+            short: None,
+            long: long(),
+        };
+        let figure = (Attr::default(), caption, vec![para("body"), para("next")]);
+        let item = |text: &str| {
+            let defs = vec![vec![para(text), para("next")], vec![para("second")]];
+            (vec![Inline::Str("term".into()), note("n")], defs)
+        };
+        let doc = Pandoc {
+            meta: Default::default(),
+            blocks: vec![
+                Block::Para(vec![note("a"), note("b")]),
+                Block::BulletList(vec![long(), long()]),
+                Block::DefinitionList(vec![item("a"), item("b")]),
+                Block::Table(Box::new(table)),
+                Block::Figure(Box::new(figure)),
+            ],
+        };
+        let nodes = nodes(&doc);
+        let index = PathIndex::new(&nodes);
+        for (i, node) in nodes.iter().enumerate() {
+            let step = TreeStep::new(node.slot, node.index);
+            assert_eq!(index.find(node.parent, step), Some(i as u32), "{step:?}");
+        }
     }
 
     #[test]

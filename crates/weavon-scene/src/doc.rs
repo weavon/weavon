@@ -279,7 +279,6 @@ pub struct SceneDoc {
 pub(crate) struct Interner(HashMap<u64, u32>);
 
 impl Interner {
-    /// The map of a list of one item.
     pub(crate) fn of_one(item: &impl Hash) -> Self {
         let mut map = HashMap::new();
         map.insert(map.hasher().hash_one(item), 0);
@@ -678,7 +677,8 @@ impl SceneDoc {
     }
 }
 
-/// Puts the code that drops a shared scene into this crate. Each other crate
-/// then calls this copy and compiles none of its own.
+/// Nothing reads this static. It compiles the code that drops a shared scene
+/// in this crate. With `share-generics`, each other crate calls this copy and
+/// compiles none of its own.
 #[used]
 static DROP_SHARED: fn(std::sync::Arc<SceneDoc>) = drop;

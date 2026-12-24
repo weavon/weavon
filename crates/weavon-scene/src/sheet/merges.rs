@@ -1,5 +1,3 @@
-//! The merged ranges of a sheet that share no cell.
-
 use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -30,7 +28,6 @@ fn place(col: ColIx) -> usize {
     col.get() as usize
 }
 
-/// The kept ranges that can still cover a cell of a later range.
 struct OpenRanges {
     /// The range that starts in each column that has a bit in `starts`.
     ranges: Vec<CellRange>,

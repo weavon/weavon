@@ -141,7 +141,6 @@ impl fmt::Display for SceneError {
 
 impl std::error::Error for SceneError {}
 
-/// A [`SceneError`] in one word, for the checks that each object runs.
 struct Fault(Box<SceneError>);
 
 impl From<SceneError> for Fault {
@@ -169,10 +168,8 @@ pub struct SceneBuilder {
     attaches: Vec<(TreePath, Attach)>,
     meta_attaches: Vec<(MetaPath, Attach)>,
     cell_attaches: Vec<(TreePath, PandocCell, u32)>,
-    /// The attached runs of each paragraph.
     claimed: Vec<Vec<Range<u32>>>,
     box_prev: Vec<Option<DrawingId>>,
-    /// Whether a list of shapes has each drawing.
     listed: Vec<bool>,
     section_start: u32,
 }
