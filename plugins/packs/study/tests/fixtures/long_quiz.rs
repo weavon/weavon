@@ -41,6 +41,15 @@ fn aliases() -> Vec<Case> {
             SUCCESS,
         ),
         (
+            "150 questions with the choices of an alias and exclamation marks in the title",
+            [
+                b"title: Survey !x !x !x !x !x !x !x !x !x !x\n",
+                survey(150).as_slice(),
+            ]
+            .concat(),
+            SUCCESS,
+        ),
+        (
             "a quiz with an alias of no anchor",
             b"choices: 4\nquestions: [{question: *text}]".to_vec(),
             MALFORMED,
