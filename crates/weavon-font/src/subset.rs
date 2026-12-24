@@ -11,7 +11,6 @@ use crate::error::FontError;
 use crate::face::{
     Face, GlyphData, GlyphId, OutlineFormat, comp, parse_composite, parse_simple, tag,
 };
-use crate::reader::{u16_at, u32_at};
 
 /// The glyphs that a document uses, with the Unicode text of each glyph.
 ///
@@ -237,12 +236,27 @@ impl SubsetFont {
     }
 }
 
-fn put_u16(out: &mut Vec<u8>, v: u16) {
-    out.extend_from_slice(&v.to_be_bytes());
+fn put_u16s(out: &mut Vec<u8>, values: &[u16]) {
+    for value in values {
+        out.extend_from_slice(&value.to_be_bytes());
+    }
 }
 
-fn put_u32(out: &mut Vec<u8>, v: u32) {
-    out.extend_from_slice(&v.to_be_bytes());
+fn put_u32s(out: &mut Vec<u8>, values: &[u32]) {
+    for value in values {
+        out.extend_from_slice(&value.to_be_bytes());
+    }
+}
+
+/// Adds zero bytes up to a multiple of 4 bytes.
+fn pad(out: &mut Vec<u8>) {
+    out.resize(out.len().next_multiple_of(4), 0);
+}
+
+/// Returns the first `len` bytes of a table.
+fn header(table: &[u8], len: usize, t: [u8; 4]) -> Result<Vec<u8>, FontError> {
+    let header = table.get(..len).ok_or(FontError::Truncated(t))?;
+    Ok(header.to_vec())
 }
 
 fn set_u16(out: &mut [u8], pos: usize, v: u16) {
@@ -262,15 +276,17 @@ fn to_u16(n: usize, t: [u8; 4]) -> Result<u16, FontError> {
     u16::try_from(n).map_err(|_| FontError::Overflow(t))
 }
 
-/// Returns (searchRange, entrySelector, rangeShift) for `n` items of `size`
+/// Returns a size as `u32`, or an overflow error for `t`.
+fn to_u32(n: usize, t: [u8; 4]) -> Result<u32, FontError> {
+    u32::try_from(n).map_err(|_| FontError::Overflow(t))
+}
+
+/// Returns searchRange, entrySelector and rangeShift for `n` items of `size`
 /// bytes.
-fn search_params(n: u16, size: u16) -> (u16, u16, u16) {
-    let mut sel = 0u16;
-    while n >> (sel + 1) != 0 {
-        sel += 1;
-    }
+fn search_params(n: u16, size: u16) -> [u16; 3] {
+    let sel = n.checked_ilog2().unwrap_or(0) as u16;
     let range = if n == 0 { 0 } else { size << sel };
-    (range, sel, (n.saturating_mul(size)).saturating_sub(range))
+    [range, sel, n.saturating_mul(size).saturating_sub(range)]
 }
 
 /// The traversal state of one glyph in [`closure`].
@@ -369,7 +385,7 @@ fn build_glyf(face: &Face<'_>, keep: &[u16]) -> Result<(Vec<u8>, Vec<u8>, bool),
                     .get(iend..s.end)
                     .ok_or(FontError::Truncated(tag::GLYF))?;
                 glyf.extend_from_slice(head);
-                put_u16(&mut glyf, 0);
+                put_u16s(&mut glyf, &[0]);
                 glyf.extend_from_slice(body);
             }
             GlyphData::Composite(data) => {
@@ -391,21 +407,16 @@ fn build_glyf(face: &Face<'_>, keep: &[u16]) -> Result<(Vec<u8>, Vec<u8>, bool),
                 glyf.extend_from_slice(&buf);
             }
         }
-        while glyf.len() % 4 != 0 {
-            glyf.push(0);
-        }
+        pad(&mut glyf);
         offsets.push(glyf.len());
     }
     let long = glyf.len() > 0x1FFFE;
     let mut loca = Vec::with_capacity(offsets.len() * 4);
     for off in offsets {
         if long {
-            put_u32(
-                &mut loca,
-                u32::try_from(off).map_err(|_| FontError::Overflow(tag::GLYF))?,
-            );
+            put_u32s(&mut loca, &[to_u32(off, tag::GLYF)?]);
         } else {
-            put_u16(&mut loca, to_u16(off / 2, tag::LOCA)?);
+            put_u16s(&mut loca, &[to_u16(off / 2, tag::LOCA)?]);
         }
     }
     Ok((glyf, loca, long))
@@ -414,146 +425,84 @@ fn build_glyf(face: &Face<'_>, keep: &[u16]) -> Result<(Vec<u8>, Vec<u8>, bool),
 /// Builds a format 4 subtable for the BMP entries, or `None` if it does not
 /// fit in the 16-bit length.
 fn cmap_format4(entries: &[(u32, u16)]) -> Option<Vec<u8>> {
-    // Each segment: (start, end, Some(delta) or the glyph IDs).
-    let mut segs: Vec<(u16, u16, Result<u16, Vec<u16>>)> = Vec::new();
-    let bmp: Vec<(u16, u16)> = entries
-        .iter()
-        .filter_map(|&(c, g)| {
-            u16::try_from(c)
-                .ok()
-                .filter(|c| *c != 0xFFFF)
-                .map(|c| (c, g))
-        })
-        .collect();
-    let mut i = 0;
-    while let Some(&(start, g0)) = bmp.get(i) {
-        let mut j = i + 1;
-        while bmp
-            .get(j)
-            .zip(bmp.get(j - 1))
-            .is_some_and(|(a, b)| u32::from(a.0) == u32::from(b.0) + 1)
-        {
-            j += 1;
-        }
-        let run = bmp.get(i..j)?;
-        let end = run.last()?.0;
-        let consecutive = run
-            .windows(2)
-            .all(|w| matches!(w, [a, b] if u32::from(b.1) == u32::from(a.1) + 1));
-        if consecutive {
-            segs.push((start, end, Ok(g0.wrapping_sub(start))));
+    let (bmp, _) = entries.split_at(entries.partition_point(|&(c, _)| c < 0xFFFF));
+    let runs = || bmp.chunk_by(|a, b| a.0 + 1 == b.0);
+    let count = runs().count() + 1;
+    // The end, the start, the delta and the range offset of each segment.
+    let mut segments: Vec<[u16; 4]> = Vec::with_capacity(count);
+    let mut ids: Vec<u16> = Vec::new();
+    for run in runs() {
+        let (&[(start, first), ..], &[.., (end, _)]) = (run, run) else {
+            continue;
+        };
+        let delta = first.wrapping_sub(start as u16);
+        let one_delta = |&(c, g): &(u32, u16)| g.wrapping_sub(c as u16) == delta;
+        let (delta, range) = if run.iter().all(one_delta) {
+            (delta, 0)
         } else {
-            segs.push((start, end, Err(run.iter().map(|e| e.1).collect())));
+            let range = 2 * (count - segments.len() + ids.len());
+            ids.extend(run.iter().map(|&(_, g)| g));
+            (0, u16::try_from(range).ok()?)
+        };
+        segments.push([end as u16, start as u16, delta, range]);
+    }
+    segments.push([0xFFFF, 0xFFFF, 1, 0]);
+    let len = u16::try_from(16 + 8 * count + 2 * ids.len()).ok()?;
+    let count = count as u16;
+    let mut out = Vec::with_capacity(usize::from(len));
+    put_u16s(&mut out, &[4, len, 0, 2 * count]);
+    put_u16s(&mut out, &search_params(count, 2));
+    for column in 0..4 {
+        if column == 1 {
+            put_u16s(&mut out, &[0]);
         }
-        i = j;
-    }
-    segs.push((0xFFFF, 0xFFFF, Ok(1)));
-    let n = segs.len();
-    let array_len: usize = segs
-        .iter()
-        .map(|s| s.2.as_ref().err().map_or(0, Vec::len))
-        .sum();
-    let len = 16 + 8 * n + 2 * array_len;
-    let len16 = u16::try_from(len).ok()?;
-    let n16 = u16::try_from(n).ok()?;
-    let (range, sel, shift) = search_params(n16, 2);
-    let mut out = Vec::with_capacity(len);
-    put_u16(&mut out, 4);
-    put_u16(&mut out, len16);
-    put_u16(&mut out, 0);
-    put_u16(&mut out, n16.checked_mul(2)?);
-    put_u16(&mut out, range);
-    put_u16(&mut out, sel);
-    put_u16(&mut out, shift);
-    for s in &segs {
-        put_u16(&mut out, s.1);
-    }
-    put_u16(&mut out, 0);
-    for s in &segs {
-        put_u16(&mut out, s.0);
-    }
-    for s in &segs {
-        put_u16(&mut out, *s.2.as_ref().unwrap_or(&0));
-    }
-    let mut array_pos = 0usize;
-    for (k, s) in segs.iter().enumerate() {
-        match &s.2 {
-            Ok(_) => put_u16(&mut out, 0),
-            Err(ids) => {
-                let off = 2 * (n - k) + 2 * array_pos;
-                put_u16(&mut out, u16::try_from(off).ok()?);
-                array_pos += ids.len();
-            }
+        for segment in &segments {
+            put_u16s(&mut out, &[segment[column]]);
         }
     }
-    for s in &segs {
-        if let Err(ids) = &s.2 {
-            for &g in ids {
-                put_u16(&mut out, g);
-            }
-        }
-    }
+    put_u16s(&mut out, &ids);
     Some(out)
 }
 
 /// Builds a format 12 subtable.
 fn cmap_format12(entries: &[(u32, u16)]) -> Result<Vec<u8>, FontError> {
-    let mut groups: Vec<(u32, u32, u32)> = Vec::new();
+    // The first character, the last character and the first glyph.
+    let mut groups: Vec<[u32; 3]> = Vec::new();
     for &(c, g) in entries {
+        let g = u32::from(g);
         match groups.last_mut() {
-            Some(last) if last.1 + 1 == c && last.2 + (last.1 - last.0) + 1 == u32::from(g) => {
-                last.1 = c;
-            }
-            _ => groups.push((c, c, u32::from(g))),
+            Some([start, end, first]) if *end + 1 == c && *first + c - *start == g => *end = c,
+            _ => groups.push([c, c, g]),
         }
     }
-    let len = u32::try_from(16 + 12 * groups.len()).map_err(|_| FontError::Overflow(tag::CMAP))?;
-    let count = u32::try_from(groups.len()).map_err(|_| FontError::Overflow(tag::CMAP))?;
+    let len = to_u32(16 + 12 * groups.len(), tag::CMAP)?;
     let mut out = Vec::new();
-    put_u16(&mut out, 12);
-    put_u16(&mut out, 0);
-    put_u32(&mut out, len);
-    put_u32(&mut out, 0);
-    put_u32(&mut out, count);
-    for (s, e, g) in groups {
-        put_u32(&mut out, s);
-        put_u32(&mut out, e);
-        put_u32(&mut out, g);
-    }
+    put_u16s(&mut out, &[12, 0]);
+    put_u32s(&mut out, &[len, 0, groups.len() as u32]);
+    put_u32s(&mut out, groups.as_flattened());
     Ok(out)
 }
 
 /// Builds the `cmap` table: format 4 for (0,3) and (3,1) when it fits, and
 /// format 12 for (0,4) or (3,10).
 pub(crate) fn build_cmap(entries: &[(u32, u16)]) -> Result<Vec<u8>, FontError> {
-    let f4 = cmap_format4(entries);
-    let f12 = cmap_format12(entries)?;
+    let format4 = cmap_format4(entries);
+    let format12 = cmap_format12(entries)?;
+    let after = format4.as_ref().map_or(0, Vec::len);
+    let encodings: &[(u16, u16, usize)] = if format4.is_some() {
+        &[(0, 3, 0), (3, 1, 0), (3, 10, after)]
+    } else {
+        &[(0, 4, 0), (3, 10, 0)]
+    };
     let mut out = Vec::new();
-    put_u16(&mut out, 0);
-    match &f4 {
-        Some(f4) => {
-            put_u16(&mut out, 3);
-            let f4_off = 4 + 3 * 8;
-            let f12_off = f4_off + f4.len();
-            let f4_off = u32::try_from(f4_off).map_err(|_| FontError::Overflow(tag::CMAP))?;
-            let f12_off = u32::try_from(f12_off).map_err(|_| FontError::Overflow(tag::CMAP))?;
-            for (p, e, off) in [(0, 3, f4_off), (3, 1, f4_off), (3, 10, f12_off)] {
-                put_u16(&mut out, p);
-                put_u16(&mut out, e);
-                put_u32(&mut out, off);
-            }
-            out.extend_from_slice(f4);
-        }
-        None => {
-            put_u16(&mut out, 2);
-            for (p, e) in [(0, 4), (3, 10)] {
-                put_u16(&mut out, p);
-                put_u16(&mut out, e);
-                put_u32(&mut out, 4 + 2 * 8);
-            }
-        }
+    put_u16s(&mut out, &[0, encodings.len() as u16]);
+    for &(platform, encoding, offset) in encodings {
+        let offset = 4 + 8 * encodings.len() + offset;
+        put_u16s(&mut out, &[platform, encoding]);
+        put_u32s(&mut out, &[to_u32(offset, tag::CMAP)?]);
     }
-    out.extend_from_slice(&f12);
+    out.extend(format4.unwrap_or_default());
+    out.extend(format12);
     Ok(out)
 }
 
@@ -591,37 +540,30 @@ pub(crate) fn build_sfnt_version(
         }
     }
     let n = to_u16(tables.len(), tag::SFNT)?;
-    let (range, sel, shift) = search_params(n, 16);
     let total = tables
         .iter()
         .fold(12 + 16 * tables.len(), |sum, (_, data)| {
-            sum.saturating_add(data.len().div_ceil(4) * 4)
+            sum.saturating_add(data.len().next_multiple_of(4))
         });
     let mut out = Vec::with_capacity(total);
-    put_u32(&mut out, version);
-    put_u16(&mut out, n);
-    put_u16(&mut out, range);
-    put_u16(&mut out, sel);
-    put_u16(&mut out, shift);
+    put_u32s(&mut out, &[version]);
+    put_u16s(&mut out, &[n]);
+    put_u16s(&mut out, &search_params(n, 16));
     let mut offset = 12 + 16 * tables.len();
     let mut head_pos = None;
     for (t, data) in &tables {
-        let len = u32::try_from(data.len()).map_err(|_| FontError::Overflow(*t))?;
-        let off = u32::try_from(offset).map_err(|_| FontError::Overflow(*t))?;
+        let len = to_u32(data.len(), *t)?;
+        let off = to_u32(offset, *t)?;
         if *t == tag::HEAD {
             head_pos = Some(offset);
         }
         out.extend_from_slice(t);
-        put_u32(&mut out, checksum(data));
-        put_u32(&mut out, off);
-        put_u32(&mut out, len);
-        offset += data.len().div_ceil(4) * 4;
+        put_u32s(&mut out, &[checksum(data), off, len]);
+        offset += data.len().next_multiple_of(4);
     }
     for (_, data) in &tables {
         out.extend_from_slice(data);
-        while out.len() % 4 != 0 {
-            out.push(0);
-        }
+        pad(&mut out);
     }
     if let Some(pos) = head_pos {
         let adjust = 0xB1B0_AFBAu32.wrapping_sub(checksum(&out));
@@ -804,33 +746,22 @@ fn subset_glyf(face: &Face<'_>, used: &GlyphSet) -> Result<SubsetFont, FontError
     let mut hmtx = Vec::new();
     for (i, &(adv, lsb)) in metrics.iter().enumerate() {
         if i < nhm {
-            put_u16(&mut hmtx, adv);
+            put_u16s(&mut hmtx, &[adv]);
         }
-        hmtx.extend_from_slice(&lsb.to_be_bytes());
+        put_u16s(&mut hmtx, &[lsb.cast_unsigned()]);
     }
 
     // Character map: the characters that the font itself maps to a kept glyph.
     let (entries, texts) = unicode_texts(face, used, &keep);
     let cmap = build_cmap(&entries)?;
 
-    let head_src = face.table(face.idx.head);
-    let mut head = head_src
-        .get(..54)
-        .ok_or(FontError::Truncated(tag::HEAD))?
-        .to_vec();
+    let mut head = header(face.table(face.idx.head), 54, tag::HEAD)?;
     set_u32(&mut head, 8, 0);
     set_u16(&mut head, 50, u16::from(long));
 
-    let hhea_src = face.table(face.idx.hhea);
-    let mut hhea = hhea_src
-        .get(..36)
-        .ok_or(FontError::Truncated(tag::HHEA))?
-        .to_vec();
-    set_u16(
-        &mut hhea,
-        10,
-        metrics.iter().map(|m| m.0).max().unwrap_or(0),
-    );
+    let mut hhea = header(face.table(face.idx.hhea), 36, tag::HHEA)?;
+    let max_advance = metrics.iter().map(|m| m.0).max();
+    set_u16(&mut hhea, 10, max_advance.unwrap_or(0));
     set_u16(&mut hhea, 34, to_u16(nhm, tag::HHEA)?);
 
     let mut maxp = face.table(face.idx.maxp).to_vec();
@@ -848,10 +779,10 @@ fn subset_glyf(face: &Face<'_>, used: &GlyphSet) -> Result<SubsetFont, FontError
     if let Some(span) = face.idx.os2 {
         let mut os2 = face.table(span).to_vec();
         if os2.len() >= 68 {
-            let first = entries.first().map_or(0, |e| e.0).min(0xFFFF);
-            let last = entries.last().map_or(0, |e| e.0).min(0xFFFF);
-            set_u16(&mut os2, 64, u16::try_from(first).unwrap_or(0xFFFF));
-            set_u16(&mut os2, 66, u16::try_from(last).unwrap_or(0xFFFF));
+            for (at, entry) in [(64, entries.first()), (66, entries.last())] {
+                let c = entry.map_or(0, |e| e.0);
+                set_u16(&mut os2, at, u16::try_from(c).unwrap_or(0xFFFF));
+            }
         }
         tables.push((tag::OS2, os2));
     }
@@ -859,13 +790,13 @@ fn subset_glyf(face: &Face<'_>, used: &GlyphSet) -> Result<SubsetFont, FontError
         tables.push((tag::NAME, face.table(span).to_vec()));
     }
     let post_src = face.opt_table(face.idx.post);
-    let mut post = Vec::with_capacity(32);
-    put_u32(&mut post, 0x0003_0000);
-    put_u32(&mut post, u32_at(post_src, 4).unwrap_or(0));
-    put_u16(&mut post, u16_at(post_src, 8).unwrap_or(0));
-    put_u16(&mut post, u16_at(post_src, 10).unwrap_or(0));
-    put_u32(&mut post, u32_at(post_src, 12).unwrap_or(0));
-    post.extend_from_slice(&[0; 16]);
+    let mut post = vec![0; 32];
+    set_u32(&mut post, 0, 0x0003_0000);
+    for field in [4..8, 8..10, 10..12, 12..16] {
+        if let Some(value) = post_src.get(field.clone()) {
+            post[field].copy_from_slice(value);
+        }
+    }
     tables.push((tag::POST, post));
 
     let bytes = build_sfnt(tables)?;
