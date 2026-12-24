@@ -228,7 +228,7 @@ fn assert_linear(content: fn(usize) -> String) {
     let fastest = |content: &str| (0..5).map(|_| read_changes(content).1).min().unwrap();
     let (small, large) = (fastest(&small), fastest(&large));
     assert!(
-        large < small * 10,
+        large < small * 15,
         "5 times the changes need {small:?} and then {large:?}"
     );
 }

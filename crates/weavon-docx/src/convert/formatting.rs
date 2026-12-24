@@ -90,6 +90,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
         }
         joiner.end_part(out);
+        joiner.nest_empty_parts(out);
     }
 
     #[inline]

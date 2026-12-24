@@ -4,6 +4,10 @@ use weavon_ast::{Attr, Inline};
 use super::document::is_change;
 use super::formatting::{is_space, push_merging_space};
 
+/// The most wrappers that one join opens. A join compares and closes each open
+/// wrapper, so this limit keeps the work for each run constant.
+const MAX_OPEN: usize = 32;
+
 #[derive(Clone, Copy)]
 pub(super) struct Joiner {
     pub(super) native: bool,
@@ -100,6 +104,9 @@ impl Joiner {
             };
             let content = std::mem::take(children);
             wrappers.push(inline);
+            if wrappers.len() == MAX_OPEN {
+                return Chain { wrappers, content };
+            }
             match <[Inline; 1]>::try_from(content) {
                 Ok([only]) => inline = only,
                 Err(content) => return Chain { wrappers, content },
@@ -157,7 +164,50 @@ impl Joiner {
         !self.native
             && prev.content.is_empty()
             && next.content.is_empty()
-            && prev.wrappers.len() + next.wrappers.len() <= self.max_depth
+            && prev.wrappers.len() + next.wrappers.len() <= self.max_depth.min(MAX_OPEN)
+    }
+
+    /// Puts each part with no content in the part before it that also has no
+    /// content. `join` leaves such parts next to each other at `MAX_OPEN`.
+    pub(super) fn nest_empty_parts(self, inlines: &mut Vec<Inline>) {
+        if self.native {
+            return;
+        }
+        let mut after_empty = false;
+        let is_split = inlines.iter_mut().any(|inline| {
+            let before = std::mem::replace(&mut after_empty, self.is_empty_part(inline));
+            before && after_empty
+        });
+        if !is_split {
+            return;
+        }
+        let mut nested = Vec::with_capacity(inlines.len());
+        let mut depth = 0;
+        for inline in inlines.drain(..).rev() {
+            let mut part = self.open(inline);
+            let own = part.wrappers.len();
+            if !part.content.is_empty() {
+                depth = 0;
+            } else if depth > 0 && depth + own <= self.max_depth {
+                part.content.extend(nested.pop());
+                depth += own;
+            } else {
+                depth = own;
+            }
+            nested.extend(part.close());
+        }
+        inlines.extend(nested.into_iter().rev());
+    }
+
+    fn is_empty_part(self, mut inline: &mut Inline) -> bool {
+        for _ in 0..MAX_OPEN {
+            match self.wrapper_children(inline).map(Vec::as_mut_slice) {
+                Some([]) => return true,
+                Some([only]) => inline = only,
+                _ => return false,
+            }
+        }
+        false
     }
 }
 
