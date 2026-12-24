@@ -6,9 +6,9 @@
 //!   that the page has. So nothing outside these parts has an effect on them.
 //! - The old text and the new text must have the same names, definitions and
 //!   delimiters. So the edit has no effect outside these parts.
-//! - After a definition in an earlier section, the new text must have no mark
-//!   to which that definition can give a different meaning. The render of the
-//!   parts alone does not have that definition.
+//! - The render of the changed parts alone must have each earlier definition,
+//!   because a definition gives a meaning to the new text. When a LaTeX command
+//!   can hide a definition, the texts must have no command and the same marks.
 //! - The document must not set the line attributes itself, because the client
 //!   shifts these attributes in the later parts.
 //!
@@ -42,7 +42,6 @@ enum Syntax {
 pub(super) struct Source {
     text: String,
     syntax: Syntax,
-    first_definition: Option<usize>,
 }
 
 pub(super) struct Converted {
@@ -94,25 +93,17 @@ impl Patch {
 }
 
 pub(super) fn open(rendered: Rendered, text: String, from: &str) -> (Vec<Part>, Option<Source>) {
-    let found = Syntax::parse(from)
+    let parts = Syntax::parse(from)
         .filter(|_| rendered.found.all_matched && !has_line_attribute(&rendered.html))
         .and_then(|syntax| {
             let parts = split(&rendered, &text, |text, kind| syntax.can_start(text, kind))?;
             let lead = parts.first().filter(|part| !part.is_section);
-            let (lead_text, own_text) = text.split_at_checked(lead.map_or(0, |lead| lead.bytes))?;
+            let own_text = text.get(lead.map_or(0, |lead| lead.bytes)..)?;
             let is_plain = syntax != Syntax::Latex || !own_text.contains("\\begin{document}");
-            let first_definition = syntax.first_definition(lead_text, own_text);
-            is_plain.then_some((parts, syntax, first_definition))
+            is_plain.then_some((parts, syntax))
         });
-    match found {
-        Some((parts, syntax, first_definition)) => {
-            let source = Source {
-                text,
-                syntax,
-                first_definition,
-            };
-            (parts, Some(source))
-        }
+    match parts {
+        Some((parts, syntax)) => (parts, Some(Source { text, syntax })),
         None => (vec![Part::whole(rendered)], None),
     }
 }
@@ -142,22 +133,12 @@ impl Edit {
         let Changed { parts, old, new } = Changed::find(&page.parts, source, text)?;
         let (old_text, new_text) = (source.text.get(old.clone())?, text.get(new)?);
         let syntax = source.syntax;
-        let after_definition = source.first_definition.is_some_and(|at| at < old.start);
-        if old_text.len().max(new_text.len()) > MAX_CHANGED
-            || syntax.fixed_words(old_text, after_definition)?
-                != syntax.fixed_words(new_text, after_definition)?
-        {
-            return None;
-        }
-        let lead = page.parts.first().filter(|part| !part.is_section);
         let is_last = old.end == source.text.len();
-        let alone = Alone {
-            lead,
-            lead_text: source.text.get(..lead.map_or(0, |lead| lead.bytes))?,
-            is_last,
-            syntax,
-        };
-        if alone.lead_text.len() > MAX_LEAD || (is_last && parts.end != page.parts.len()) {
+        let alone = Alone::new(page, source, parts.start, is_last)?;
+        if old_text.len().max(new_text.len()) > MAX_CHANGED
+            || alone.fixed_words(old_text)? != alone.fixed_words(new_text)?
+            || (is_last && parts.end != page.parts.len())
+        {
             return None;
         }
         let shown = page.parts.get(parts.clone())?;
@@ -177,8 +158,16 @@ impl Edit {
         let converted = convert(&alone.full_text(new_text))?;
         let changed = alone.parts(converted, new_text, shift)?;
         let changed_html: String = changed.iter().map(|part| part.html.as_str()).collect();
+        let has_open_mark = || {
+            let before = page.parts.iter().take(parts.start);
+            let mut pages = before.map(|part| &part.html).chain([&changed_html]);
+            pages.any(|html| visible(html).any(|text| has_open_mark(html.at(text))))
+        };
         if landmarks(&shown_html) != landmarks(&changed_html)
             || bracketed(&shown_html) != bracketed(&changed_html)
+            || (syntax == Syntax::Typst
+                && marked_words(old_text).ne(marked_words(new_text))
+                && has_open_mark())
             || has_line_attribute(&changed_html)
         {
             return None;
@@ -209,11 +198,6 @@ impl Edit {
         let new_parts = self.parts.start..self.parts.start + self.changed.len();
         page.parts.splice(self.parts, self.changed);
         if let Some(source) = &mut page.source {
-            if let Some(at) = &mut source.first_definition
-                && *at >= self.old.end
-            {
-                *at = *at - self.old.len() + self.new_text.len();
-            }
             source.text.replace_range(self.old, &self.new_text);
         }
         if self.has_raw_html {
@@ -286,21 +270,59 @@ impl Changed {
 }
 
 struct Alone<'a> {
-    lead: Option<&'a Part>,
-    lead_text: &'a str,
+    /// The text before the first section, and each earlier section that has a
+    /// definition.
+    before: Vec<&'a Part>,
+    before_text: String,
+    has_hidden_definition: bool,
     is_last: bool,
     syntax: Syntax,
 }
 
-impl Alone<'_> {
+impl<'a> Alone<'a> {
+    fn new(page: &'a Page, source: &Source, changed: usize, is_last: bool) -> Option<Self> {
+        let syntax = source.syntax;
+        let mut alone = Alone {
+            before: Vec::new(),
+            before_text: String::new(),
+            has_hidden_definition: false,
+            is_last,
+            syntax,
+        };
+        let mut from = 0;
+        let (mut depth, mut counted) = (0, 0);
+        for part in page.parts.get(..changed)? {
+            let at = from;
+            from += part.bytes;
+            let text = source.text.get(at..from)?;
+            if !part.is_section {
+                alone.has_hidden_definition = syntax.has_defining_command(text);
+            } else if syntax != Syntax::Markdown && syntax.definitions(text).next().is_some() {
+                // A group that an earlier part opens can end before the edit.
+                depth += syntax.depth(source.text.get(counted..at)?);
+                counted = at;
+                alone.has_hidden_definition |= depth != 0 || syntax.has_defining_command(text);
+            } else {
+                continue;
+            }
+            alone.before.push(part);
+            alone.before_text.push_str(text);
+        }
+        (alone.before_text.len() <= MAX_LEAD).then_some(alone)
+    }
+
+    fn fixed_words<'t>(&self, text: &'t str) -> Option<Vec<&'t str>> {
+        self.syntax.fixed_words(text, self.has_hidden_definition)
+    }
+
     fn full_text(&self, text: &str) -> String {
         let after = if self.is_last { "" } else { FENCE.0 };
-        [self.lead_text, FENCE.0, text, after].concat()
+        [&self.before_text, FENCE.0, text, after].concat()
     }
 
     fn html_before(&self) -> String {
-        let lead = self.lead.map_or("", |lead| lead.html.as_str());
-        [lead, FENCE.1, "\n"].concat()
+        let before = self.before.iter().map(|part| part.html.as_str());
+        before.chain([FENCE.1, "\n"]).collect()
     }
 
     fn parts(&self, mut converted: Converted, text: &str, shift: u64) -> Option<Vec<Part>> {
@@ -320,16 +342,15 @@ impl Alone<'_> {
         if !self.is_last && !is_fence(parts.pop()?) {
             return None;
         }
-        let own = parts.iter().position(|part| part.is_section)? + 1;
-        let mut before = parts.drain(..own);
-        if before.len() != 1 + usize::from(self.lead.is_some())
-            || !is_fence(before.next_back()?)
-            || before.next().as_ref() != self.lead
-        {
+        let before = self.before.len() + 1;
+        if parts.len() < before {
             return None;
         }
-        drop(before);
-        parts.iter().all(|part| part.is_section).then_some(parts)
+        let own = parts.split_off(before);
+        if !is_fence(parts.pop()?) || !parts.iter().eq(self.before.iter().copied()) {
+            return None;
+        }
+        own.iter().all(|part| part.is_section).then_some(own)
     }
 }
 
@@ -396,39 +417,69 @@ fn landmarks(html: &str) -> Vec<&str> {
         .collect()
 }
 
+/// Returns the places of the text that a reader of the page sees, without code
+/// and math.
+fn visible(html: &str) -> impl Iterator<Item = Range<usize>> {
+    let mut from = 0;
+    let mut literal = "";
+    let ends = tags(html).chain([(html.len(), "")]);
+    ends.filter_map(move |(at, tag)| {
+        let text = from..at;
+        from = at + tag.len();
+        if literal.is_empty() {
+            literal = Some(tag_name(tag))
+                .filter(|name| ["code", "math", "pre"].contains(name))
+                .unwrap_or_default();
+            return Some(text);
+        }
+        let closed = tag.strip_prefix("</").and_then(|end| end.strip_suffix('>'));
+        if closed == Some(literal) {
+            literal = "";
+        }
+        None
+    })
+}
+
 /// In Markdown, a link definition or a heading in another part can make a link
 /// of a text in square brackets.
 fn bracketed(html: &str) -> Vec<&str> {
     let mut found = Vec::new();
-    let (mut depth, mut start, mut from) = (0_usize, 0, 0);
-    let mut literal = "";
-    for (at, tag) in tags(html).chain([(html.len(), "")]) {
-        if literal.is_empty() {
-            for (offset, bracket) in html.at(from..at).match_indices(['[', ']']) {
-                if bracket == "[" {
-                    if depth == 0 {
-                        start = from + offset;
-                    }
-                    depth += 1;
-                } else if depth > 0 {
-                    depth -= 1;
-                    if depth == 0 {
-                        found.push(html.at(start..from + offset));
-                    }
+    let (mut depth, mut start) = (0_usize, 0);
+    for text in visible(html) {
+        for (offset, bracket) in html.at(text.clone()).match_indices(['[', ']']) {
+            let at = text.start + offset;
+            if bracket == "[" {
+                if depth == 0 {
+                    start = at;
+                }
+                depth += 1;
+            } else if depth > 0 {
+                depth -= 1;
+                if depth == 0 {
+                    found.push(html.at(start..at));
                 }
             }
-            literal = Some(tag_name(tag))
-                .filter(|name| ["code", "math", "pre"].contains(name))
-                .unwrap_or_default();
-        } else if tag.strip_prefix("</").and_then(|end| end.strip_suffix('>')) == Some(literal) {
-            literal = "";
         }
-        from = at + tag.len();
     }
     if depth > 0 {
         found.push(html.at(start..));
     }
     found
+}
+
+fn marked_words(text: &str) -> impl Iterator<Item = &str> {
+    text.split_whitespace()
+        .filter(|word| word.contains(['*', '_']))
+}
+
+/// In Typst, a `*` or `_` that stays open can close in a later part. A mark
+/// between two letters can close, but it does not open.
+fn has_open_mark(text: &str) -> bool {
+    text.match_indices(['*', '_']).any(|(at, _)| {
+        let before = text.at(..at).chars().next_back();
+        let after = text.at(at + 1..).chars().next();
+        !(before.is_some_and(char::is_alphanumeric) && after.is_some_and(char::is_alphanumeric))
+    })
 }
 
 fn command_name(text: &str) -> &str {
@@ -500,14 +551,18 @@ impl Syntax {
         })
     }
 
-    fn first_definition(self, lead_text: &str, own_text: &str) -> Option<usize> {
-        if self == Self::Markdown {
-            return None;
-        }
-        if self == Self::Latex && self.has_defining_command(lead_text) {
-            return Some(0);
-        }
-        Some(lead_text.len() + self.definitions(own_text).next()?)
+    /// Returns the number of groups that the text opens and does not close.
+    fn depth(self, text: &str) -> i64 {
+        let brackets = i64::from(self == Self::Typst);
+        text.bytes()
+            .map(|byte| match byte {
+                b'{' => 1,
+                b'}' => -1,
+                b'[' => brackets,
+                b']' => -brackets,
+                _ => 0,
+            })
+            .sum()
     }
 
     /// Returns whether a LaTeX command can define others where the document
@@ -523,17 +578,16 @@ impl Syntax {
             })
         };
         let mut from = 0;
-        let mut depth = 0_i64;
-        self.definitions(text).any(|at| {
-            for byte in text.at(from..at).bytes() {
-                depth += i64::from(byte == b'{') - i64::from(byte == b'}');
-            }
-            from = at;
-            depth > 0 || is_copied(at)
-        })
+        let mut depth = 0;
+        self == Self::Latex
+            && self.definitions(text).any(|at| {
+                depth += self.depth(text.at(from..at));
+                from = at;
+                depth > 0 || is_copied(at)
+            })
     }
 
-    fn fixed_words(self, text: &str, after_definition: bool) -> Option<Vec<&str>> {
+    fn fixed_words(self, text: &str, has_hidden_definition: bool) -> Option<Vec<&str>> {
         const NAMES: [&str; 12] = [
             "]:",
             "\"cb",
@@ -556,10 +610,10 @@ impl Syntax {
         }
         // Typst code can assign a value to a name of the document.
         let is_code = || text.contains("#(") || (text.contains('#') && text.contains('{'));
-        if self == Self::Typst && (after_definition || is_code()) {
+        if self == Self::Typst && (has_hidden_definition || is_code()) {
             return None;
         }
-        if self == Self::Latex && after_definition && text.contains('\\') {
+        if has_hidden_definition && text.contains('\\') {
             return None;
         }
         // A comment, raw HTML and a definition give a meaning to plain
@@ -567,7 +621,7 @@ impl Syntax {
         let is_strict = match self {
             Self::Markdown => text.contains('<'),
             Self::Typst => text.contains("//") || text.contains("/*") || text.contains("*/"),
-            Self::Latex => after_definition || text.contains('%'),
+            Self::Latex => has_hidden_definition || text.contains('%'),
         };
         let is_prose = |c: char| c.is_alphanumeric() || ".,;:!?'\"()-".contains(c);
         let mut words = Vec::new();

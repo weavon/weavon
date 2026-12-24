@@ -22,8 +22,10 @@
 //! - An edit of metadata, a definition, a heading, a note or a table caption.
 //! - An edit of square brackets, or of the text in them, in Markdown text that
 //!   the reader of the page sees.
-//! - An edit of LaTeX text with a command, or of Typst text, after a definition
-//!   in an earlier section of the document.
+//! - An edit after a definition that is in a different command, or in a group
+//!   that starts in an earlier block. An edit of plain LaTeX text can stay.
+//! - An edit that adds a `*` or `_` to Typst text, when one of these marks has no
+//!   closing mark.
 //! - Each edit of a document whose text sets `data-source-line`,
 //!   `data-source-line-end` or `data-wv-line`.
 //!
