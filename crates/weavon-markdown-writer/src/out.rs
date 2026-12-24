@@ -26,6 +26,15 @@ enum Held {
     Close,
 }
 
+impl Held {
+    fn is_break(&self) -> bool {
+        matches!(
+            self,
+            Held::Space { frozen: false, .. } | Held::Cr | Held::NewLine | Held::Blank(_)
+        )
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Mark {
     count: usize,
@@ -35,6 +44,8 @@ pub(crate) struct Mark {
 
 pub(crate) struct Outer {
     held: Vec<Held>,
+    opens: Vec<(usize, &'static str)>,
+    only_breaks: bool,
     count: usize,
     inline_level: usize,
     nowrap: bool,
@@ -43,6 +54,12 @@ pub(crate) struct Outer {
 pub(crate) struct Out {
     sink: Sink,
     held: Vec<Held>,
+    /// The delimiters of [`Out::begin_delimited`] that wait for the first
+    /// event that is not a break, each with the number of events that were
+    /// held before it.
+    opens: Vec<(usize, &'static str)>,
+    /// `true` when `held` has breaks only.
+    only_breaks: bool,
     /// Changes with each text and each break, but not with the break of
     /// [`Out::begin_gap`].
     count: usize,
@@ -63,6 +80,8 @@ impl Out {
         Out {
             sink,
             held: Vec::new(),
+            opens: Vec::new(),
+            only_breaks: true,
             count: 0,
             released: 0,
             inline_level: 0,
@@ -85,8 +104,8 @@ impl Out {
 
     fn release(&mut self) {
         match self.held.as_slice() {
-            [] => {}
-            [Held::Space { frozen: false, .. }] => {
+            [] if self.opens.is_empty() => {}
+            [Held::Space { frozen: false, .. }] if self.opens.is_empty() => {
                 self.released += 1;
                 self.held.clear();
                 self.sink.space();
@@ -97,9 +116,16 @@ impl Out {
 
     fn release_held(&mut self) {
         self.released += 1;
+        self.only_breaks = true;
         let mut held = std::mem::take(&mut self.held);
         freeze(&mut held);
-        for event in held.drain(..) {
+        let mut opens = self.opens.drain(..).peekable();
+        for (index, event) in held.drain(..).enumerate() {
+            if !event.is_break() {
+                while let Some((_, open)) = opens.next_if(|(start, _)| *start <= index) {
+                    self.sink.text(open);
+                }
+            }
             match event {
                 Held::Space { frozen: false, .. } => self.sink.space(),
                 Held::Space { frozen: true, .. } => self.sink.text(" "),
@@ -112,6 +138,9 @@ impl Out {
                 Held::Close => self.sink.close(),
             }
         }
+        for (_, open) in opens {
+            self.sink.text(open);
+        }
         self.held = held;
     }
 
@@ -120,15 +149,29 @@ impl Out {
         self.held.push(event);
     }
 
+    /// Holds an event that is not a break.
+    fn hold_content(&mut self, event: Held) {
+        self.only_breaks = false;
+        self.held.push(event);
+    }
+
+    /// Returns `true` when an event can go to the sink before the next
+    /// [`Out::release`].
+    fn is_released(&self) -> bool {
+        self.held.is_empty() && self.opens.is_empty()
+    }
+
     /// Holds `text` when it is a marker after a space. Otherwise the held
     /// events go to the sink.
     fn hold_marker(&mut self, text: &str) -> bool {
         self.count += 1;
-        if matches!(self.held.last(), Some(Held::Space { level: 1.., .. }))
+        let after_open = matches!(self.opens.last(), Some((start, _)) if *start == self.held.len());
+        if !after_open
+            && matches!(self.held.last(), Some(Held::Space { level: 1.., .. }))
             && is_interrupting_marker(text, self.list_level > 0)
             && !text.contains('\n')
         {
-            self.held.push(Held::Marker(text.to_owned()));
+            self.hold_content(Held::Marker(text.to_owned()));
             return true;
         }
         self.release();
@@ -136,7 +179,13 @@ impl Out {
     }
 
     /// Adds literal text. Each newline in the text is a forced line break.
-    pub(crate) fn text(&mut self, text: &str) {
+    pub(crate) fn text(&mut self, mut text: &str) {
+        if !self.opens.is_empty() {
+            while let Some(rest) = text.strip_prefix('\n') {
+                self.hold(Held::NewLine);
+                text = rest;
+            }
+        }
         let body = text.trim_end_matches('\n');
         if !body.is_empty() && !self.hold_marker(body) {
             self.sink.text(body);
@@ -192,26 +241,26 @@ impl Out {
     }
 
     pub(crate) fn open_nest(&mut self, indent: usize) {
-        if self.held.is_empty() {
+        if self.is_released() {
             self.sink.open_nest(indent);
         } else {
-            self.held.push(Held::Nest(indent));
+            self.hold_content(Held::Nest(indent));
         }
     }
 
     pub(crate) fn open_prefix(&mut self, prefix: &str) {
-        if self.held.is_empty() {
+        if self.is_released() {
             self.sink.open_prefix(prefix);
         } else {
-            self.held.push(Held::Prefix(prefix.to_owned()));
+            self.hold_content(Held::Prefix(prefix.to_owned()));
         }
     }
 
     pub(crate) fn close(&mut self) {
-        if self.held.is_empty() {
+        if self.is_released() {
             self.sink.close();
         } else {
-            self.held.push(Held::Close);
+            self.hold_content(Held::Close);
         }
     }
 
@@ -292,6 +341,8 @@ impl Out {
         self.sink.begin();
         Outer {
             held: std::mem::take(&mut self.held),
+            opens: std::mem::take(&mut self.opens),
+            only_breaks: std::mem::replace(&mut self.only_breaks, true),
             count: self.count,
             inline_level: std::mem::take(&mut self.inline_level),
             nowrap: std::mem::take(&mut self.nowrap),
@@ -301,6 +352,8 @@ impl Out {
     pub(crate) fn end(&mut self, outer: Outer) -> Tape {
         self.release();
         self.held = outer.held;
+        self.opens = outer.opens;
+        self.only_breaks = outer.only_breaks;
         self.count = outer.count;
         self.inline_level = outer.inline_level;
         self.nowrap = outer.nowrap;
@@ -313,11 +366,17 @@ impl Out {
 
     /// Adds the events of `tape` without the breaks at its end.
     pub(crate) fn append_before_end_breaks(&mut self, tape: &Tape) {
-        let (start, end) = text_range(tape);
-        if start == end {
-            return;
-        }
-        let mut index = 0;
+        let (mut end, mut index) = (0, 0);
+        tape.for_each_event(|event| {
+            index += 1;
+            if !matches!(
+                event,
+                TapeEvent::Space | TapeEvent::Cr | TapeEvent::NewLine | TapeEvent::Blank(_)
+            ) {
+                end = index;
+            }
+        });
+        index = 0;
         tape.for_each_event(|event| {
             if index < end {
                 self.event(event);
@@ -326,27 +385,37 @@ impl Out {
         });
     }
 
-    /// Adds the events of `tape` with `open` and `close` around the events
-    /// between its outer breaks.
-    pub(crate) fn append_enclosed(&mut self, tape: &Tape, open: &str, close: &str) {
-        let (start, end) = text_range(tape);
-        let mut index = 0;
-        tape.for_each_event(|event| {
-            if index == start {
-                self.text(open);
-            }
-            if index == end {
-                self.text(close);
-            }
-            self.event(event);
-            index += 1;
-        });
-        if index == start {
+    /// Starts content in delimiters. The breaks at the start of the content
+    /// go before `open`. Returns the argument for [`Out::end_delimited`].
+    pub(crate) fn begin_delimited(&mut self, open: &'static str) -> usize {
+        self.opens.push((self.held.len(), open));
+        self.opens.len() - 1
+    }
+
+    /// Ends the content in delimiters. The breaks at the end of the content
+    /// go after `close`. Content of breaks alone goes before both delimiters.
+    pub(crate) fn end_delimited(&mut self, index: usize, close: &str) {
+        let waiting = self.opens.get(index).copied();
+        if waiting.is_none() && self.only_breaks {
+            self.count += 1;
+            self.sink.text(close);
+            return;
+        }
+        freeze(&mut self.held);
+        let start = waiting.map_or(0, |(start, _)| start);
+        let content = self.held.iter().rposition(|event| !event.is_break());
+        let end = content.map_or(0, |last| last + 1);
+        if let Some((_, open)) = waiting
+            && end <= start
+        {
+            self.opens.truncate(index);
             self.text(open);
-        }
-        if index == end {
             self.text(close);
+            return;
         }
+        let breaks = self.held.split_off(end);
+        self.text(close);
+        self.held.extend(breaks);
     }
 
     fn event(&mut self, event: TapeEvent<'_>) {
@@ -364,6 +433,7 @@ impl Out {
             TapeEvent::Blank(lines) => self.blanklines(lines),
             TapeEvent::Prefix(prefix) => self.open_prefix(prefix),
             TapeEvent::Flush => {
+                self.count += 1;
                 self.release();
                 self.sink.open_flush();
             }
@@ -433,24 +503,6 @@ impl Out {
     }
 }
 
-/// Returns the number of breaks at the start of `tape` and the index of the
-/// first event of the breaks at its end.
-fn text_range(tape: &Tape) -> (usize, usize) {
-    let (mut start, mut end, mut index) = (None, 0, 0);
-    tape.for_each_event(|event| {
-        index += 1;
-        if !matches!(
-            event,
-            TapeEvent::Space | TapeEvent::Cr | TapeEvent::NewLine | TapeEvent::Blank(_)
-        ) {
-            start.get_or_insert(index - 1);
-            end = index;
-        }
-    });
-    let start = start.unwrap_or(index);
-    (start, end.max(start))
-}
-
 /// Makes the space before a marker unbreakable when a space follows the
 /// marker, as Pandoc does. A space that an inner list made unbreakable does
 /// not count for an outer list.
@@ -467,5 +519,19 @@ fn freeze(held: &mut [Held]) {
         {
             *frozen = *level > 0 && !(*next_frozen && next_level > level);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Out, Sink, TapeEvent};
+
+    #[test]
+    fn a_flush_that_releases_a_gap_is_output() {
+        let mut out = Out::new(Sink::new(None, usize::MAX));
+        out.text("a");
+        let gap = out.begin_gap(true);
+        out.event(TapeEvent::Flush);
+        assert!(out.wrote_since(gap));
     }
 }

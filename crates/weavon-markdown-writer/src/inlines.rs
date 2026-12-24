@@ -463,44 +463,32 @@ impl W<'_> {
         Ok(())
     }
 
-    /// Returns `true` when the output of `content` has a text, not a break, at
-    /// its start and at its end.
-    fn has_text_edges(&self, content: &[Inline]) -> bool {
-        self.has_text_edge(content, <[Inline]>::first)
-            && self.has_text_edge(content, <[Inline]>::last)
-    }
-
-    fn has_text_edge(
-        &self,
-        mut content: &[Inline],
-        edge: impl Fn(&[Inline]) -> Option<&Inline>,
-    ) -> bool {
-        loop {
-            match edge(content) {
-                Some(Inline::Emph(inner) | Inline::Strong(inner)) => content = inner,
-                Some(Inline::Str(text)) => {
-                    return !text.is_empty() && !text.starts_with('\n') && !text.ends_with('\n');
-                }
-                Some(Inline::Quoted(..)) => return true,
-                Some(Inline::Code(..) | Inline::Link(..)) => return !self.plain() && !self.in_toc,
-                _ => return false,
-            }
-        }
-    }
-
     /// Outer breakable spaces and line breaks go outside non-HTML delimiters.
-    fn delimited(&mut self, content: &[Inline], open: &str, close: &str) -> Result<()> {
+    fn delimited(
+        &mut self,
+        content: &[Inline],
+        open: &'static str,
+        close: &'static str,
+    ) -> Result<()> {
         if content.is_empty() {
             return Ok(());
         }
         if open.is_empty() {
             return self.write_inlines(content, false);
         }
-        if open.starts_with('<') || self.has_text_edges(content) {
+        if open.starts_with('<') {
             return self.enclosed(content, open, close);
         }
-        let inner = self.tape(|w| w.write_inlines(content, false))?;
-        self.out.append_enclosed(&inner, open, close);
+        if self.out.nowrap {
+            // A recording keeps the spaces breakable, so that the outer ones
+            // go outside the delimiters.
+            let tape = self.tape(|w| w.delimited(content, open, close))?;
+            self.out.append(&tape);
+            return Ok(());
+        }
+        let delimiter = self.out.begin_delimited(open);
+        self.write_inlines(content, false)?;
+        self.out.end_delimited(delimiter, close);
         Ok(())
     }
 
