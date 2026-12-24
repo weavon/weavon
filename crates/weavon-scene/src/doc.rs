@@ -621,3 +621,8 @@ impl SceneDoc {
         }
     }
 }
+
+/// Puts the code that drops a shared scene into this crate. Each other crate
+/// then calls this copy and compiles none of its own.
+#[used]
+static DROP_SHARED: fn(std::sync::Arc<SceneDoc>) = drop;
