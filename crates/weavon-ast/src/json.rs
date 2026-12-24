@@ -181,8 +181,8 @@ fn value_from_json_with_limit_cold<T: FromJson>(
     text: &str,
     max_depth: usize,
 ) -> Result<T, JsonError> {
-    let (tree, end) = parse::parse(text, max_depth).map_err(JsonError::from_parse)?;
-    let value = T::decode(tree.root()).map_err(|error| JsonError::from_decode(&error))?;
+    let (tape, end) = parse_value_prefix(text, max_depth)?;
+    let value = T::decode(tape.root()).map_err(|error| JsonError::from_decode(&error))?;
     check_rest(text, end)?;
     Ok(value)
 }
