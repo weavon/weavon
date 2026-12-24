@@ -37,9 +37,17 @@ pub(super) fn read(
         std::borrow::Cow::Owned(sources.concat().into_string())
     };
     let name = sources.0.first().map_or("", |source| source.name.as_str());
-    let marks = parser::parse(&text, name, depth)?;
+    let (marks, weight) = parser::parse(&text, name, depth)?;
     let files = eval::File::default();
-    let mut doc = eval::evaluate(&text, name, &marks, &files, depth, options, context)?;
+    let mut doc = eval::evaluate(
+        &text,
+        name,
+        (&marks, weight),
+        &files,
+        depth,
+        options,
+        context,
+    )?;
     let recorder = context
         .span_recorder()
         .map(|recorder| spans::record(&text, &marks, recorder));

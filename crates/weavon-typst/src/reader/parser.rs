@@ -64,17 +64,26 @@ pub(super) struct Arg<'a> {
     pub expr: Expr<'a>,
 }
 
-pub(super) fn parse<'a>(source: &'a str, name: &str, depth: usize) -> Result<Vec<Mark<'a>>> {
-    (Parser {
+/// Gives the marks of a source and their weight. The weight of plain markup is
+/// about the `Flow::weight` of its content. A comment outside an equation has no
+/// weight.
+pub(super) fn parse<'a>(
+    source: &'a str,
+    name: &str,
+    depth: usize,
+) -> Result<(Vec<Mark<'a>>, usize)> {
+    let mut parser = Parser {
         source,
         pos: 0,
         last_item: 0,
         last_item_line: 0,
         max_depth: depth,
-    }
-    .markup(None, depth)
-    .map_err(|error| with_source_name(weavon_core::Error::from(error), name)))
-    .map_err(Into::into)
+        weight: 0,
+    };
+    let marks = parser
+        .markup(None, depth)
+        .map_err(|error| with_source_name(weavon_core::Error::from(error), name))?;
+    Ok((marks, parser.weight))
 }
 
 pub(super) fn with_source_name(error: Error, name: &str) -> Error {
@@ -102,6 +111,7 @@ struct Parser<'a> {
     last_item: usize,
     last_item_line: usize,
     max_depth: usize,
+    weight: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -139,6 +149,11 @@ impl<'a> Parser<'a> {
         let len = tail.find(|c| !predicate(c)).unwrap_or(tail.len());
         self.pos += len;
         weavon_core::shared::str_to(tail, len)
+    }
+    /// Adds `nodes` marks or expressions and `bytes` of text. A node weighs as
+    /// much as a text item without its text in `Flow::weight`.
+    fn weigh(&mut self, nodes: usize, bytes: usize) {
+        self.weight = self.weight.saturating_add(nodes * 64 + bytes);
     }
     fn blanks(&mut self) {
         let bytes = self.source.as_bytes();
@@ -240,6 +255,7 @@ impl<'a> Parser<'a> {
             return Err(crate::BoxError::from(self.fail("Unclosed raw text.")));
         };
         self.pos += end + ticks.len();
+        self.weigh(0, end);
         let value = weavon_core::shared::str_range(self.source, start, start + end);
         if ticks.len() >= 3
             && let Some((lang, code)) = value.split_once('\n')
@@ -261,6 +277,7 @@ impl<'a> Parser<'a> {
         loop {
             match self.step() {
                 Some('"') => {
+                    self.weigh(0, self.pos - start);
                     return Ok(weavon_core::shared::str_range(self.source, start, self.pos));
                 }
                 Some('\\') => {
@@ -277,6 +294,7 @@ impl<'a> Parser<'a> {
         loop {
             match self.peek() {
                 Some('$') => {
+                    self.weigh(0, self.pos - start);
                     let math = weavon_core::shared::str_range(self.source, start, self.pos);
                     self.step();
                     return Ok(math);
@@ -321,6 +339,7 @@ impl<'a> Parser<'a> {
                 {
                     marks[0] = Mark::Space;
                 }
+                self.weigh(marks.len(), 0);
                 return Ok(marks);
             }
             if c == '/' && self.comment()? {
@@ -439,6 +458,7 @@ impl<'a> Parser<'a> {
                         .scan(|c| !c.is_whitespace() && !matches!(c, '[' | ']' | '<' | '>' | '"'))
                         .trim_end_matches(['.', ',', ';', ')']);
                     self.pos = start + url.len();
+                    self.weigh(0, url.len());
                     Mark::Link(url)
                 }
                 _ => self.text_mark(start),
@@ -450,6 +470,7 @@ impl<'a> Parser<'a> {
                 self.fail(&format!("Unclosed Typst markup. Expected {end:?}.")),
             ));
         }
+        self.weigh(marks.len(), 0);
         Ok(marks)
     }
 
@@ -584,6 +605,7 @@ impl<'a> Parser<'a> {
                 ) || c.is_whitespace()
             })
             .unwrap_or(tail.len());
+        self.weigh(0, self.pos - start);
         Mark::Text(weavon_core::shared::str_range(self.source, start, self.pos))
     }
 
@@ -593,6 +615,7 @@ impl<'a> Parser<'a> {
                 self.fail("The Typst expression is nested too deeply."),
             ));
         }
+        self.weigh(1, 0);
         let start = self.pos;
         let kind = self.atom(depth - 1)?;
         let mut left = Expr {

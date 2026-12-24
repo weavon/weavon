@@ -648,7 +648,7 @@ impl<'a> Evaluator<'a, '_> {
             Value::Content(content) => match Rc::try_unwrap(content) {
                 Ok(content) => content,
                 Err(content) => {
-                    self.spend(content.weight(), pos)?;
+                    self.spend_markup(content.weight(), pos)?;
                     content.as_ref().clone()
                 }
             },

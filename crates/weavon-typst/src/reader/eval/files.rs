@@ -80,7 +80,11 @@ impl<'a> Evaluator<'a, '_> {
         }
         let limit = usize::try_from(self.context.limits.max_input_size)
             .unwrap_or(usize::MAX)
-            .min(self.budget.expansion);
+            .min(if include {
+                self.budget.expansion
+            } else {
+                self.budget.values
+            });
         let real = self.real_path(&path, &outside, pos)?;
         let bytes = self
             .context
@@ -90,7 +94,11 @@ impl<'a> Evaluator<'a, '_> {
         if self.real_path(&real, &outside, pos)? != real {
             return Err(crate::BoxError::from(self.fail(pos, &outside)));
         }
-        self.spend(bytes.len(), pos)?;
+        if include {
+            self.spend_markup(bytes.len(), pos)?;
+        } else {
+            self.spend(bytes.len(), pos)?;
+        }
         Ok((path, bytes))
     }
 
@@ -166,8 +174,8 @@ impl<'a> Evaluator<'a, '_> {
         }
         self.work(count / 16, pos)?;
         let source = file.source.get_or_init(|| source);
-        self.budget.add_source(source);
-        let marks = parser::parse(source, &path, self.max_depth)?;
+        let (marks, weight) = parser::parse(source, &path, self.max_depth)?;
+        self.budget.add_source(source, weight);
         file.marks.get_or_init(|| marks);
         file.path.get_or_init(|| path);
         Ok(file)
@@ -190,7 +198,7 @@ impl<'a> Evaluator<'a, '_> {
         let result = self.nested(file).file(marks(file), depth);
         self.budget.active.pop();
         let result = result?;
-        self.spend(result.0.weight(), pos)?;
+        self.spend_markup(result.0.weight(), pos)?;
         Ok(result)
     }
 

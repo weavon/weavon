@@ -370,24 +370,37 @@ struct Rule<'a> {
 
 struct Budget {
     active: Vec<String>,
+    source_weight: usize,
     /// The steps that the evaluation can still take.
     fuel: usize,
     /// The bytes that the evaluation can still copy or make.
     expansion: usize,
-    /// The steps that can still go to copies of shared arrays, dictionaries
-    /// and scopes. A copy takes much more memory than another step, so this
+    /// The bytes that can still go to texts, arrays and dictionaries that the
+    /// evaluation makes. Markup, string literals and included files take only
+    /// from `expansion`.
+    values: usize,
+    /// The steps that can still go to copies of arrays, dictionaries, scopes
+    /// and settings. A copy takes much more memory than another step, so this
     /// part of the budget does not depend on the source.
     copies: usize,
 }
 
 impl Budget {
-    /// The budget grows only with the source. A long document stays within it,
-    /// also when some templates copy it, and an endless loop does not.
-    fn add_source(&mut self, source: &str) {
-        let per_byte = |count| source.len().saturating_mul(count);
-        let bytes = per_byte(64).min(per_byte(16).max(1 << 29));
-        self.fuel = self.fuel.saturating_add(source.len());
-        self.expansion = self.expansion.saturating_add(bytes);
+    /// Adds the share of a source. The bytes depend on the weight of all
+    /// sources together, up to a fixed limit, so a comment adds no bytes. The
+    /// share of `expansion` permits two copies of the markup, because a template
+    /// copies the document that it gets. A source adds at most one step for each
+    /// of its bytes.
+    fn add_source(&mut self, source: &str, weight: usize) {
+        let before = self.source_weight;
+        self.source_weight = before.saturating_add(weight);
+        let added = |most| {
+            let share = |weight: usize| weight.saturating_mul(2).min(most);
+            share(self.source_weight) - share(before)
+        };
+        self.expansion += added(512 << 20);
+        self.values += added(48 << 20);
+        self.fuel = self.fuel.saturating_add(source.len().min(weight / 8));
     }
 }
 
@@ -425,7 +438,7 @@ impl Drop for EvaluationScope<'_, '_, '_> {
 pub(super) fn evaluate<'a>(
     source: &'a str,
     path: &'a str,
-    marks: &'a [Mark<'a>],
+    (marks, weight): (&'a [Mark<'a>], usize),
     files: &'a File<'a>,
     depth: usize,
     options: &ReaderOptions,
@@ -433,11 +446,13 @@ pub(super) fn evaluate<'a>(
 ) -> Result<Pandoc> {
     let mut budget = Budget {
         active: vec![path.to_owned()],
+        source_weight: 0,
         fuel: 1_000_000,
-        expansion: 16 * 1024 * 1024,
+        expansion: 16 << 20,
+        values: 16 << 20,
         copies: 1_000_000,
     };
-    budget.add_source(source);
+    budget.add_source(source, weight);
     let mut eval = Evaluator {
         files,
         source,
@@ -583,7 +598,7 @@ impl<'a> Evaluator<'a, '_> {
     pub(super) fn shown(&mut self, value: &Value<'a>, pos: usize) -> Result<String> {
         let mut text = String::new();
         value
-            .repr(&mut text, self.budget.expansion)
+            .repr(&mut text, self.budget.values)
             .ok_or_else(|| limit_error(pos, self.source))?;
         self.spend(text.len(), pos)?;
         self.work(text.len() / 64, pos)?;
@@ -600,7 +615,6 @@ impl<'a> Evaluator<'a, '_> {
         Ok(())
     }
 
-    /// Takes the steps for a copy of a shared value.
     fn copy(&mut self, cost: usize, pos: usize) -> Result<()> {
         self.budget.copies =
             (self.budget.copies.checked_sub(cost)).ok_or_else(|| limit_error(pos, self.source))?;
@@ -640,11 +654,16 @@ impl<'a> Evaluator<'a, '_> {
         self.work(1, pos)
     }
 
-    pub(super) fn spend(&mut self, value: usize, pos: usize) -> Result<()> {
-        self.budget.expansion = self
-            .budget
-            .expansion
-            .checked_sub(value)
+    /// Takes the bytes of a text, an array or a dictionary that the evaluation
+    /// makes.
+    pub(super) fn spend(&mut self, bytes: usize, pos: usize) -> Result<()> {
+        self.budget.values =
+            (self.budget.values.checked_sub(bytes)).ok_or_else(|| limit_error(pos, self.source))?;
+        self.spend_markup(bytes, pos)
+    }
+
+    pub(super) fn spend_markup(&mut self, bytes: usize, pos: usize) -> Result<()> {
+        self.budget.expansion = (self.budget.expansion.checked_sub(bytes))
             .ok_or_else(|| limit_error(pos, self.source))?;
         Ok(())
     }
@@ -697,15 +716,18 @@ impl<'a> Evaluator<'a, '_> {
     }
 
     fn set(&mut self, name: String, named: Scope<'a>, pos: usize) -> Result<()> {
+        let mut copied = 0;
         let shared = Rc::strong_count(&self.settings) > 1;
         if shared {
-            self.work(self.settings.len(), pos)?;
+            copied += self.settings.len();
         }
         if let Some(settings) = self.settings.get(name.as_str())
             && (shared || Rc::strong_count(settings) > 1)
         {
-            self.work(settings.len(), pos)?;
+            copied += settings.len();
         }
+        self.work(copied, pos)?;
+        self.copy(copied / 8, pos)?;
         let settings = Rc::make_mut(&mut self.settings).entry_or_default(name.into());
         Rc::make_mut(settings).extend(named);
         Ok(())

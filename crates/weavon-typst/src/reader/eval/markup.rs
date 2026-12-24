@@ -207,7 +207,7 @@ impl<'a> Evaluator<'a, '_> {
     }
 
     fn markup_text(&mut self, text: &str, out: &mut Flow, depth: usize) -> EvalResult<'a, ()> {
-        self.spend(text.len(), 0)?;
+        self.spend_markup(text.len(), 0)?;
         self.work(text.len() / 64, 0)?;
         let quotes = text.contains(['\'', '"'])
             && self
@@ -331,7 +331,7 @@ impl<'a> Evaluator<'a, '_> {
 
     pub(super) fn raw(&mut self, lang: &str, code: &str, block: bool, pos: usize) -> Result<Item> {
         let len = lang.len().saturating_add(code.len());
-        self.spend(len, pos)?;
+        self.spend_markup(len, pos)?;
         self.work(len / 64, pos)?;
         Ok(lower::raw(lang, code, block))
     }
@@ -348,7 +348,7 @@ impl<'a> Evaluator<'a, '_> {
                 return Ok(None);
             };
             let text = if let Value::Content(content) = value {
-                self.spend(content.weight().saturating_add(2), pos)?;
+                self.spend_markup(content.weight().saturating_add(2), pos)?;
                 self.work(content.weight().div_ceil(64), pos)?;
                 let mut text = String::from("{");
                 for inline in lower::inlines(content.as_ref().clone(), true) {

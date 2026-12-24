@@ -68,6 +68,7 @@ impl<'a> Evaluator<'a, '_> {
                     Ok(items) => items,
                     Err(items) => {
                         self.spend(items.len().saturating_mul(32), pos)?;
+                        self.copy(items.len() / 16, pos)?;
                         items.as_ref().clone()
                     }
                 };
@@ -85,7 +86,8 @@ impl<'a> Evaluator<'a, '_> {
             }
             ("+" | "join", Value::Dict(a), Value::Dict(b)) => {
                 self.spend((a.len() + b.len()).saturating_mul(64), pos)?;
-                self.work((a.len() + b.len()) / 8, pos)?;
+                self.copy(a.len() / 8, pos)?;
+                self.work(b.len() / 8, pos)?;
                 let mut items = a.data.clone();
                 for key in &b.order {
                     items.insert(key, b.get(key).cloned().unwrap_or(Value::None));
@@ -100,12 +102,16 @@ impl<'a> Evaluator<'a, '_> {
             ("*", Value::Text(text), Value::Number(n, ""))
             | ("*", Value::Number(n, ""), Value::Text(text)) => {
                 let n = n.max(0.) as usize;
-                self.spend(text.len().saturating_mul(n).max(n), pos)?;
+                let bytes = text.len().saturating_mul(n).max(n);
+                self.work(bytes / 256, pos)?;
+                self.spend(bytes, pos)?;
                 Value::Text(text.repeat(n).into())
             }
             ("*", Value::Array(items), Value::Number(n, "")) => {
                 let n = n.max(0.) as usize;
-                self.spend(items.len().max(1).saturating_mul(n).saturating_mul(32), pos)?;
+                let count = items.len().max(1).saturating_mul(n);
+                self.work(count / 16, pos)?;
+                self.spend(count.saturating_mul(32), pos)?;
                 Value::array((0..n).flat_map(|_| items.iter().cloned()).collect())
             }
             (op, a, b @ (Value::Array(_) | Value::Text(_)))

@@ -458,7 +458,7 @@ impl<'a> Evaluator<'a, '_> {
 
     fn literal(&mut self, text: &'a str, pos: usize) -> EvalResult<'a, Value<'a>> {
         if text.starts_with('"') {
-            self.spend(text.len(), pos)?;
+            self.spend_markup(text.len(), pos)?;
             self.work(text.len() / 64, pos)?;
             return Ok(Value::Text(decode_string(text).into()));
         }
@@ -550,7 +550,7 @@ impl<'a> Evaluator<'a, '_> {
             Value::Content(content) if key == "body" => match content.as_slice() {
                 [Item::Block(Block::Header(b))] => {
                     let (_, _, xs) = &**b;
-                    self.spend(content.weight(), pos)?;
+                    self.spend_markup(content.weight(), pos)?;
                     let flow = xs.iter().cloned().map(Item::Inline).collect();
                     self.new_content(flow, pos)?
                 }
