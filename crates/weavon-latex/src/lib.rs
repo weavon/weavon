@@ -3,8 +3,9 @@
 //! The writer streams layout events directly into [`weavon_layout::Sink`],
 //! rendering at the line width of the options without building an intermediate
 //! document rope, as Pandoc does. With a template in the options, the writer
-//! records into a [`weavon_layout::Tape`] and renders the template with the
-//! context of `standalone.rs`.
+//! lays out the first blocks of the body live when it can. It records the
+//! other blocks into a [`weavon_layout::Tape`] and renders the template with
+//! the context of `standalone.rs`.
 
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 #![forbid(unsafe_code)]
@@ -99,9 +100,9 @@ fn write(
     context: &mut Context,
     beamer: bool,
 ) -> Result<Text> {
-    // The digest of the body needs a layout without a width, a second run
-    // must find the media of the first run, and a deadline needs the layout
-    // that checks it.
+    // The digest needs the body with no line wrapping. A second run loses the
+    // image warnings when the first run added images to the bag. The live
+    // layout cannot stop for a deadline or a cancel token.
     let live = options.template.is_some()
         && context.layout_stop().is_none()
         && context.media.is_empty()
@@ -115,10 +116,8 @@ fn write(
     Ok(write_document(doc, options, context, beamer, false)?.unwrap_or_default())
 }
 
-/// Writes the document. When `live` is `true`, the body of a template is
-/// laid out while the writer writes it. The result is then `None` when the
-/// template does not start a new line for the body, when the body does not
-/// start and end in text, or when the body exceeds the output limit.
+/// Writes the document. Returns `None` when `live` is `true` and
+/// [`LatexWriter::write_live`] or [`render_after_newline`] refuses the body.
 fn write_document(
     doc: &Pandoc,
     options: &WriterOptions,
@@ -225,9 +224,9 @@ fn output_limit(context: &Context) -> usize {
     usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX)
 }
 
-/// Renders a template with a body that is already laid out. Returns `None`
-/// for an empty body, for fields that set the body, and when the text of the template before the body does
-/// not end in a newline.
+/// Renders a template around a body that is already laid out. Returns `None`
+/// when the body is empty, when `fields` sets it, or when the template does
+/// not write it one time, unchanged and after a newline.
 fn render_after_newline(
     context: &Context,
     template: &Template,
@@ -279,7 +278,7 @@ fn live_blocks(blocks: &[&Block], beamer: bool) -> usize {
         }
         !matches!(last, Block::CodeBlock(..) | Block::RawBlock(..))
     };
-    // A slide ends in text, also when its last block is code.
+    // The slide level and the sections depend on all blocks.
     if beamer {
         return blocks.len();
     }
@@ -356,7 +355,7 @@ pub(crate) struct LatexWriter<'a> {
     pub(crate) beamer: bool,
     pub(crate) smart: bool,
     pub(crate) csquotes: bool,
-    /// The output sink: a streaming layout engine, or a recorder for templates.
+    /// The current output sink, which lays out or records.
     pub(crate) out: LatexSink,
     /// Reusable scratch buffer for escaping text without per-word heap allocations.
     pub(crate) escape_buf: String,
@@ -375,7 +374,7 @@ pub(crate) struct LatexWriter<'a> {
     pub(crate) skip_invalid: bool,
     /// `true` when the writer skips notes, for a short caption.
     pub(crate) skip_notes: bool,
-    /// Set when the writer meets code, which makes a Beamer frame fragile.
+    /// Set when the writer meets code. A recorded Beamer frame reads it.
     pub(crate) saw_code: bool,
     pub(crate) pending_notes: Vec<(usize, Tape)>,
     /// `true` inside a footnote.
@@ -516,9 +515,9 @@ impl<'a> LatexWriter<'a> {
         limit: usize,
         render: impl FnOnce(&mut Self) -> Result<()>,
     ) -> Result<bool> {
-        // The text of the template before the body, up to its last newline.
+        // Stands for the template text before the body, which ends in a newline.
         const BEFORE: &str = "x\n";
-        // A text without a width shows a break at the end of the output.
+        // The layout drops a final break. A text after the break keeps it.
         const END: &str = "\0";
         let outer = std::mem::replace(&mut self.out, LatexSink::new(width, limit));
         self.out.text(BEFORE);
@@ -535,7 +534,8 @@ impl<'a> LatexWriter<'a> {
             return Ok(false);
         };
         if let Some((finished, rest)) = last.rsplit_once('\n') {
-            // A forced line break follows, so the width has no effect.
+            // The text holds newlines, which `text_sized` does not expect. The
+            // newline after it resets the column, so its width has no effect.
             self.out.text_sized(finished, 0);
             self.out.newline();
             last = rest;

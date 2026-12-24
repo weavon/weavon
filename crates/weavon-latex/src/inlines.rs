@@ -361,7 +361,7 @@ impl LatexWriter<'_> {
                     self.out.text(math);
                     return Ok(());
                 }
-                // A comment at the end needs a newline before the delimiter.
+                // A comment hides the rest of its line, also the delimiter.
                 let end = if ends_in_comment(math) { "\n" } else { "" };
                 let (open, close) =
                     match (*kind == MathType::InlineMath || self.in_cell, self.in_soul) {
@@ -790,7 +790,6 @@ fn has_display_environment(math: &str) -> bool {
     )
 }
 
-/// `true` when the last line of math holds a comment.
 fn ends_in_comment(math: &str) -> bool {
     let last_line = math.rsplit('\n').next().unwrap_or(math);
     last_line

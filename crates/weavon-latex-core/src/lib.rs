@@ -14,8 +14,8 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Block, Cell, Inline, MathType, Row, Text};
 use weavon_layout_core::{FastLine, Sink};
 
-/// Lookup table of ASCII bytes that [`escape::StringContext::Text`] and
-/// [`escape::escape_code_cow`] keep unchanged in every position.
+/// Lookup table of ASCII bytes that [`escape::StringContext::Text`] keeps
+/// unchanged in every position.
 const PLAIN_LATEX: [bool; 256] = {
     let mut table = [false; 256];
     let mut b = b'0';
@@ -237,15 +237,13 @@ impl FastLatexResult {
     }
 }
 
-/// An element that is one command: a text in it, or plain inlines after it
-/// and a closing brace.
+/// A simple element. When `inner` is set, `inner` and `}` follow `open`.
 struct PlainSpan<'a> {
     open: [&'a str; 3],
     inner: Option<&'a [Inline]>,
     res: FastLatexResult,
 }
 
-/// Returns the command of simple emphasis, code, math or a link.
 #[inline(never)]
 fn plain_span(inline: &Inline, cfg: FastLatexConfig) -> Option<PlainSpan<'_>> {
     let mut res = FastLatexResult::default();
@@ -321,7 +319,7 @@ pub fn write_plain_heading_fast(
 }
 
 /// Hot inline loop for contiguous plain/escaped `Str`, `Space`, `SoftBreak`,
-/// and simple `Emph`/`Strong`/`Code`/`Math(InlineMath)` elements in a LaTeX
+/// and simple `Emph`/`Strong`/`Code`/`Math(InlineMath)`/`Link` elements in a LaTeX
 /// inline slice, avoiding repeated cross-crate calls per line wrap or span.
 pub fn fast_plain_latex_run<'a>(
     sink: &mut Sink,
@@ -579,8 +577,7 @@ fn slow_inline_step<'a>(
 }
 
 /// Checks whether `inlines` can be fully rendered by [`fast_plain_latex_run`]
-/// without falling back to `weavon-latex` (and with no `LineBreak` or leading
-/// NBSP).
+/// without falling back to `weavon-latex`.
 fn is_fully_fast_latex_inlines(inlines: &[Inline], cfg: FastLatexConfig) -> bool {
     inlines.iter().all(|inline| match inline {
         Inline::Str(text) => !text.is_empty(),
@@ -590,9 +587,8 @@ fn is_fully_fast_latex_inlines(inlines: &[Inline], cfg: FastLatexConfig) -> bool
     })
 }
 
-/// Attempts to write all `inlines` onto an active [`FastLine`]. Returns `true`
-/// if the entire slice was written, or `false` (leaving `fast` rolled back to
-/// `cp` by the caller) if a non-ASCII escape or limit was hit.
+/// Writes `inlines` on `fast`. Returns `false` when a part does not fit, and
+/// the caller then rolls `fast` back.
 #[inline]
 fn write_cell_inlines_on(
     fast: &mut FastLine<'_>,
@@ -651,9 +647,6 @@ pub fn try_write_simple_table_rows_fast(
     let mut row_index = 0;
     while row_index < rows.len() {
         let mut wrote_part = false;
-        // If `FastLine` is not yet open (e.g. a pending `cr` before row 0),
-        // write the row through `fast_plain_latex_run` to flush the run and
-        // open `FastLine` for the rest of the table.
         if let Some(mut fast) = sink.try_fast_line() {
             let mut fast_ok = true;
             while row_index < rows.len() {
@@ -707,7 +700,8 @@ pub fn try_write_simple_table_rows_fast(
                 return Some(total);
             }
         }
-        // Slow fallback for the current row (or row 0 when `cr` is pending).
+        // `FastLine` is closed in a recorder and after a pending `cr`, and it
+        // refuses a row that is not ASCII.
         let row = rows.at(row_index);
         if row_index > 0 {
             sink.cr();

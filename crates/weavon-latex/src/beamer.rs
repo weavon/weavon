@@ -154,7 +154,6 @@ fn sections<'b>(
     Ok(stack.pop().map(|entry| entry.2).unwrap_or_default())
 }
 
-/// Returns `true` when an element of the node passes a test.
 fn node_any(
     node: &Node<'_>,
     depth: usize,
@@ -468,8 +467,9 @@ impl LatexWriter<'_> {
         Ok(())
     }
 
-    /// Tells whether the contents of a frame hold code. The result is `None`
-    /// when only the output tells it, because the writer can skip an element.
+    /// Tells whether a frame holds code. Returns `None` when the code is in a
+    /// block that also holds a citation, a table or a figure, because the
+    /// writer can leave out a part of those.
     fn frame_holds_code(&self, nodes: &[&Node<'_>]) -> Option<bool> {
         let mut result = Some(false);
         for node in nodes {
@@ -490,7 +490,6 @@ impl LatexWriter<'_> {
         result
     }
 
-    /// Writes the contents of a frame, or the record of them.
     fn write_frame_contents(&mut self, nodes: &[&Node<'_>], record: Option<Tape>) -> Result<()> {
         match record {
             Some(contents) => {
