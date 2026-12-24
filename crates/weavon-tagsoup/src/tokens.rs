@@ -164,27 +164,33 @@ pub fn line_column_at(input: &str, byte_offset: usize) -> (u32, u32) {
 }
 
 fn advance_line_column(bytes: &[u8], start: usize, end: usize, line: &mut u32, column: &mut u32) {
-    const HIGH: u64 = u64::from_ne_bytes([0x80; 8]);
-    let mut rest = bytes.get(start..end).unwrap_or(&[]);
-    while let Some((&b, tail)) = rest.split_first() {
-        if let Some((word, tail)) = rest.split_first_chunk::<8>() {
-            let word = u64::from_ne_bytes(*word);
-            // The subtraction sets bit 7 for a byte below 0x20.
-            if (word | word.wrapping_sub(u64::from_ne_bytes([0x20; 8]))) & HIGH == 0 {
-                *column = column.saturating_add(8);
-                rest = tail;
-                continue;
-            }
+    const HIGHS: u64 = u64::from_ne_bytes([0x80; 8]);
+    const SPACES: u64 = u64::from_ne_bytes([b' '; 8]);
+    let (chunks, remainder) = bytes.get(start..end).unwrap_or(&[]).as_chunks::<8>();
+    for chunk in chunks {
+        let word = u64::from_ne_bytes(*chunk);
+        let has_control = word.wrapping_sub(SPACES) & !word & HIGHS != 0;
+        if has_control {
+            advance_each_byte(chunk, line, column);
+        } else {
+            let continuations = (word & !(word << 1) & HIGHS).count_ones();
+            *column = column.saturating_add(8 - continuations);
         }
-        rest = tail;
+    }
+    advance_each_byte(remainder, line, column);
+}
+
+#[inline]
+fn advance_each_byte(bytes: &[u8], line: &mut u32, column: &mut u32) {
+    for &b in bytes {
         match b {
             b'\n' => {
                 *line = line.saturating_add(1);
                 *column = 1;
             }
             b'\t' => {
-                let past = column.saturating_sub(1) % 8;
-                *column = column.saturating_add(8 - past);
+                let rest = column.saturating_sub(1) % 8;
+                *column = column.saturating_add(8 - rest);
             }
             // A UTF-8 continuation byte is part of the character before it.
             _ if b & 0xC0 == 0x80 => {}
@@ -852,6 +858,7 @@ mod tests {
             ("1234567\t9", (1, 10)),
             ("12345678\n12345678ab", (2, 11)),
             ("1234567\u{e9}12345678", (1, 17)),
+            ("\u{4e16}\u{754c}ab\u{1f980}\u{e9}x", (1, 8)),
             ("123\u{1}5678", (1, 9)),
             ("123\u{7f}5678", (1, 9)),
         ] {
