@@ -4,10 +4,10 @@ use weavon_core::shared::text_from;
 impl<'a> Parser<'a> {
     /// A `div` with the class `line-block`: lines that `br` elements separate.
     pub(super) fn line_block(&mut self, out: &mut Vec<Block>) -> Parse<()> {
-        let mut content = self.inlines_in("div")?;
+        let mut content = self.inlines_in()?;
         if !matches!(
-            self.view_at(self.pos.wrapping_sub(1)),
-            Some(CompactTokenView::Close("div"))
+            self.node(self.pos.wrapping_sub(1)),
+            Some(Node::Close(Tag::Div))
         ) {
             return Err(Stop::Fail);
         }
@@ -31,17 +31,18 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn figure(&mut self, out: &mut Vec<Block>) -> Parse<()> {
-        let Some(CompactTokenView::Open(_, attr_range)) = self.peek() else {
+        let Some(Node::Open(_, attr_range)) = self.peek() else {
             return Err(Stop::Fail);
         };
         let attr = to_attr(&self.clean_attrs(attr_range));
+        let figure = self.element();
         let (content, caption) = self.nested(|parser| {
             parser.pos += 1;
             let mut content = Vec::new();
             let mut caption = Vec::new();
-            while !parser.ends("figure") {
-                if matches!(parser.peek(), Some(CompactTokenView::Open("figcaption", _))) {
-                    caption.append(&mut parser.blocks_in("figcaption")?);
+            while !parser.ends(figure) {
+                if parser.at_open(Tag::Figcaption) {
+                    caption.append(&mut parser.blocks_in()?);
                 } else {
                     parser.block(&mut content)?;
                 }
@@ -57,18 +58,18 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn pre(&mut self, out: &mut Vec<Block>) -> Parse<()> {
-        let Some(CompactTokenView::Open(_, pre_range)) = self.peek() else {
+        let Some(Node::Open(_, pre_range)) = self.peek() else {
             return Err(Stop::Fail);
         };
-        let code = match self.view_at(self.pos + 1) {
-            Some(CompactTokenView::Open("code", code_range)) => Some(code_range),
+        let code = match self.node(self.pos + 1) {
+            Some(Node::Open(Tag::Code, code_range)) => Some(code_range),
             _ => None,
         };
         let Some(code_range) = code else {
             // Without a `code` element first, the content is read as blocks.
             // White space stays: see `TextMode::Pre`.
             let was = std::mem::replace(&mut self.mode, TextMode::Pre);
-            let content = self.blocks_in("pre");
+            let content = self.blocks_in();
             self.mode = was;
             out.append(&mut content?);
             return Ok(());
@@ -83,24 +84,21 @@ impl<'a> Parser<'a> {
                 *class = text_from(language);
             }
         }
-        let start = self.pos;
-        while !self.ends("pre") {
+        let (start, pre) = (self.pos, self.element());
+        while !self.ends(pre) {
             self.check_deadline_at_token(self.pos)?;
             self.pos += 1;
         }
-        let slice = self.tokens.tokens.get(start..self.pos).unwrap_or_default();
-        let cap: usize = slice
-            .iter()
-            .filter(|tok| tok.kind() == CompactKind::Text)
-            .map(|tok| self.tokens.resolve(self.input, tok.text).len())
-            .sum();
-        let mut text = Text::with_capacity(cap);
-        for tok in slice {
-            match tok.kind() {
-                CompactKind::Text => text.push_str(self.tokens.resolve(self.input, tok.text)),
-                CompactKind::Open if self.tokens.resolve(self.input, tok.text) == "br" => {
-                    text.push('\n');
-                }
+        let nodes = || (start..self.pos).filter_map(|index| self.node(index));
+        let cap = nodes().map(|node| match node {
+            Node::Text(text) => text.len(),
+            _ => 0,
+        });
+        let mut text = Text::with_capacity(cap.sum());
+        for node in nodes() {
+            match node {
+                Node::Text(part) => text.push_str(part),
+                Node::Open(Tag::Br, _) => text.push('\n'),
                 _ => {}
             }
         }
@@ -112,10 +110,10 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn list(&mut self, out: &mut Vec<Block>) -> Parse<()> {
-        let Some(CompactTokenView::Open(name, attr_range)) = self.peek() else {
+        let Some(Node::Open(tag, attr_range)) = self.peek() else {
             return Err(Stop::Fail);
         };
-        let ordered = name == "ol";
+        let ordered = tag == Tag::Ol;
         let list_attr = if ordered {
             if attr_range.is_empty() {
                 weavon_ast::ListAttributes::default()
@@ -125,15 +123,16 @@ impl<'a> Parser<'a> {
         } else {
             weavon_ast::ListAttributes::default()
         };
+        let list = self.element();
         let items = self.nested(|parser| {
             parser.pos += 1;
-            let mut items: Vec<Vec<Block>> = Vec::new();
+            let mut items: Vec<Vec<Block>> = Vec::with_capacity(4);
             let mut item_id = Text::default();
             let mut after_block = false;
-            while !parser.ends(name) {
+            while !parser.ends(list) {
                 parser.step()?;
                 match parser.peek() {
-                    Some(CompactTokenView::Open("li", item_range)) => {
+                    Some(Node::Open(Tag::Li, item_range)) => {
                         let start = parser.pos;
                         let item = parser.list_item(item_range)?;
                         parser.record_span(Some(weavon_core::NodeKind::Item), start);
@@ -142,16 +141,16 @@ impl<'a> Parser<'a> {
                         item_id = parser.item_id(item_range);
                         after_block = false;
                     }
-                    Some(CompactTokenView::Text(text)) if !after_block && is_blank(text) => {
+                    Some(Node::Text(text)) if !after_block && is_blank(text) => {
                         parser.pos += 1;
                     }
-                    Some(CompactTokenView::Comment(_)) if !after_block => parser.pos += 1,
-                    Some(CompactTokenView::Close(_)) => return Err(Stop::Fail),
+                    Some(Node::Comment) if !after_block => parser.pos += 1,
+                    Some(Node::Close(_)) => return Err(Stop::Fail),
                     view => {
                         let mut blocks = Vec::new();
                         // Blank text after a block starts plain text, and
                         // that text also takes the stray close tags.
-                        if matches!(view, Some(CompactTokenView::Text(_))) {
+                        if matches!(view, Some(Node::Text(_))) {
                             parser.plain_or_raw(&mut blocks)?;
                         } else {
                             parser.block(&mut blocks)?;
@@ -185,29 +184,14 @@ impl<'a> Parser<'a> {
     fn list_item(&mut self, attr_range: AttrRange) -> Parse<Vec<Block>> {
         if attr_range.is_empty()
             && self.spans.is_none()
-            && self.depth < self.max_depth
-            && let Some(&t1) = self.tokens.tokens.get(self.pos + 1)
-            && t1.kind() == CompactKind::Text
-            && let Some(&t2) = self.tokens.tokens.get(self.pos + 2)
-            && t2.kind() == CompactKind::Close
-            && self.tokens.resolve(self.input, t2.text) == "li"
+            && let Some(text) = self.only_text()
+            && let Some((_, items, _)) = self.plain_words(text)
         {
-            let text = self.tokens.resolve(self.input, t1.text);
-            if let Some((_, items, _)) = plain_words_trimmed_edges(text, self.mode, self.extensions)
-            {
-                self.step()?;
-                self.furthest_failure = self.furthest_failure.max(self.pos + 1);
-                self.ended_at_eof = false;
-                self.pos += 3;
-                return Ok(if items.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![Block::Plain(items)]
-                });
-            }
+            self.skip_text_element()?;
+            return Ok(plain_block(items));
         }
         let was = std::mem::replace(&mut self.in_list_item, true);
-        let content = self.blocks_in("li");
+        let content = self.blocks_in();
         self.in_list_item = was;
         content
     }
@@ -227,8 +211,8 @@ impl<'a> Parser<'a> {
             // A later list that reaches one of these parts fails in the same way.
             let flag = self.block_flag(FAILED_DEFINITION_PART);
             for index in visited {
-                if let Some(flags) = self.failed.get_mut(index) {
-                    *flags |= flag;
+                if let Some(mark) = self.marks.get_mut(index) {
+                    mark.failed |= flag;
                 }
             }
         }
@@ -241,9 +225,9 @@ impl<'a> Parser<'a> {
     fn definition_part_failed(&mut self, visited: &mut Vec<usize>) -> bool {
         visited.push(self.pos);
         let flag = self.block_flag(FAILED_DEFINITION_PART);
-        self.failed
+        self.marks
             .get(self.pos)
-            .is_some_and(|flags| flags & flag != 0)
+            .is_some_and(|mark| mark.failed & flag != 0)
     }
 
     fn definition_items(&mut self, visited: &mut Vec<usize>) -> Parse<Vec<DefinitionItem>> {
@@ -257,7 +241,7 @@ impl<'a> Parser<'a> {
             let mut term_exact: Option<Vec<Inline>> = None;
             let mut term: Option<Inlines> = None;
             let mut terms = 0usize;
-            while self.at_open("dt") {
+            while self.at_open(Tag::Dt) {
                 if let Err(stop) = self.step() {
                     if let Some(t) = term {
                         self.recycle_inlines(t);
@@ -271,11 +255,11 @@ impl<'a> Parser<'a> {
                     return Err(Stop::Fail);
                 }
                 if terms == 0 {
-                    term_exact = Some(self.inlines_in_trimmed_exact("dt")?);
+                    term_exact = Some(self.inlines_in_trimmed_exact()?);
                 } else {
                     let t =
                         term.get_or_insert_with(|| Inlines(term_exact.take().unwrap_or_default()));
-                    let mut part = match self.inlines_in("dt") {
+                    let mut part = match self.inlines_in() {
                         Ok(part) => part,
                         Err(stop) => {
                             if let Some(t) = term {
@@ -308,7 +292,7 @@ impl<'a> Parser<'a> {
                 return Err(Stop::Fail);
             }
             let mut definitions = Vec::new();
-            while self.at_open("dd") {
+            while self.at_open(Tag::Dd) {
                 if let Err(stop) = self.step() {
                     if let Some(t) = term {
                         self.recycle_inlines(t);
@@ -321,37 +305,19 @@ impl<'a> Parser<'a> {
                     }
                     return Err(Stop::Fail);
                 }
-                let fast_dd = if self.spans.is_none()
-                    && self.depth < self.max_depth
-                    && let Some(&t1) = self.tokens.tokens.get(self.pos + 1)
-                    && t1.kind() == CompactKind::Text
-                    && let Some(&t2) = self.tokens.tokens.get(self.pos + 2)
-                    && t2.kind() == CompactKind::Close
-                    && self.tokens.resolve(self.input, t2.text) == "dd"
+                if self.spans.is_none()
+                    && let Some(text) = self.only_text()
+                    && let Some((_, items, _)) = self.plain_words(text)
                 {
-                    let text = self.tokens.resolve(self.input, t1.text);
-                    plain_words_trimmed_edges(text, self.mode, self.extensions)
-                        .map(|(_, items, _)| items)
-                } else {
-                    None
-                };
-                if let Some(items) = fast_dd {
-                    if let Err(stop) = self.step() {
+                    if let Err(stop) = self.skip_text_element() {
                         if let Some(t) = term {
                             self.recycle_inlines(t);
                         }
                         return Err(stop);
                     }
-                    self.furthest_failure = self.furthest_failure.max(self.pos + 1);
-                    self.ended_at_eof = false;
-                    self.pos += 3;
-                    definitions.push(if items.is_empty() {
-                        Vec::new()
-                    } else {
-                        vec![Block::Plain(items)]
-                    });
+                    definitions.push(plain_block(items));
                 } else {
-                    let content = match self.blocks_in("dd") {
+                    let content = match self.blocks_in() {
                         Ok(content) => content,
                         Err(stop) => {
                             if let Some(t) = term {
@@ -382,42 +348,34 @@ impl<'a> Parser<'a> {
     /// definition list, which it consumes.
     fn ends_definition_list(&mut self) -> bool {
         match self.peek() {
-            Some(CompactTokenView::Close("dl")) => {
+            Some(Node::Close(Tag::Dl)) => {
                 self.pos += 1;
                 true
             }
-            Some(CompactTokenView::Close("td" | "th")) => true,
+            Some(Node::Close(Tag::Td | Tag::Th)) => true,
             _ => false,
         }
-    }
-
-    fn at_open(&self, tag: &str) -> bool {
-        matches!(self.peek(), Some(CompactTokenView::Open(name, _)) if name == tag)
     }
 
     /// Moves to the next `dt` or `dd` open tag or to the `dl` close tag.
     fn skip_to_definition_part(&mut self) {
         if self.next_definition_part.is_empty() {
-            let tokens = &self.tokens.tokens;
-            let scan_end = self.pos.saturating_add(16).min(tokens.len());
-            for (offset, tok) in tokens.at(self.pos..scan_end).iter().enumerate() {
-                let is_part = match tok.kind() {
-                    CompactKind::Open => {
-                        matches!(self.tokens.resolve(self.input, tok.text), "dt" | "dd")
-                    }
-                    CompactKind::Close => self.tokens.resolve(self.input, tok.text) == "dl",
-                    _ => false,
-                };
-                if is_part {
-                    self.pos += offset;
-                    return;
-                }
-            }
-            if scan_end == tokens.len() {
-                self.pos = tokens.len();
+            let len = self.tokens.tokens.len();
+            let scan_end = self.pos.saturating_add(16).min(len);
+            let next = (self.pos..scan_end).find(|&index| is_definition_part(self.node(index)));
+            if next.is_some() || scan_end == len {
+                self.pos = next.unwrap_or(len);
                 return;
             }
-            self.next_definition_part = next_definition_parts(self.input, self.tokens);
+            let mut parts = vec![len; len];
+            let mut part = len;
+            for (index, next) in parts.iter_mut().enumerate().rev() {
+                if is_definition_part(self.node(index)) {
+                    part = index;
+                }
+                *next = part;
+            }
+            self.next_definition_part = parts;
         }
         if let Some(&next) = self.next_definition_part.get(self.pos) {
             self.pos = next;

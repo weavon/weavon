@@ -752,3 +752,69 @@ fn a_main_element_after_many_nested_ones_stays() {
         );
     assert!(blocks.contains("last"), "{blocks}");
 }
+
+#[test]
+fn a_table_with_rows_of_one_length_keeps_its_bodies_header_columns_and_foot() {
+    assert_cases(&[
+        (
+            r#"html"#,
+            r#"<table><tr><th>a</th><th>b</th></tr><tr><th>c</th><td>d</td></tr><tr><th>e</th><td>f</td></tr><tfoot><tr><td>g</td><td>h</td></tr></tfoot></table>"#,
+            r#"[{"t":"Table","c":[["",[],[]],[null,[]],[[{"t":"AlignDefault"},{"t":"ColWidthDefault"}],[{"t":"AlignDefault"},{"t":"ColWidthDefault"}]],[["",[],[]],[[["",[],[]],[[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"a"}]}]],[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"b"}]}]]]]]],[[["",[],[]],1,[],[[["",[],[]],[[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"c"}]}]],[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"d"}]}]]]],[["",[],[]],[[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"e"}]}]],[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"f"}]}]]]]]]],[["",[],[]],[[["",[],[]],[[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"g"}]}]],[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"h"}]}]]]]]]]}]"#,
+            &[],
+        ),
+        (
+            r#"html"#,
+            r#"<table><tr><td>a</td><td>b</td></tr><tbody id=n><tr><th>c</th><th>d</th></tr><tr><th>e</th><td>f</td></tr><tr><td>g</td><td>h</td></tr></tbody></table>"#,
+            r#"[{"t":"Table","c":[["",[],[]],[null,[]],[[{"t":"AlignDefault"},{"t":"ColWidthDefault"}],[{"t":"AlignDefault"},{"t":"ColWidthDefault"}]],[["",[],[]],[]],[[["",[],[]],0,[],[[["",[],[]],[[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"a"}]}]],[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"b"}]}]]]]]],[["n",[],[]],0,[[["",[],[]],[[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"c"}]}]],[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"d"}]}]]]]],[[["",[],[]],[[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"e"}]}]],[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"f"}]}]]]],[["",[],[]],[[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"g"}]}]],[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"h"}]}]]]]]]],[["",[],[]],[]]]}]"#,
+            &[],
+        ),
+        (
+            r#"html"#,
+            r#"<table><tr><td align=right>a</td><td><p>b</p><p>c</p></td></tr></table>"#,
+            r#"[{"t":"Table","c":[["",[],[]],[null,[]],[[{"t":"AlignRight"},{"t":"ColWidth","c":0.5}],[{"t":"AlignDefault"},{"t":"ColWidth","c":0.5}]],[["",[],[]],[]],[[["",[],[]],0,[],[[["",[],[]],[[["",[],[]],{"t":"AlignRight"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"a"}]}]],[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Para","c":[{"t":"Str","c":"b"}]},{"t":"Para","c":[{"t":"Str","c":"c"}]}]]]]]]],[["",[],[]],[]]]}]"#,
+            &[],
+        ),
+        (
+            r#"html"#,
+            r#"<table><tr><td>a</td><td>b<br>c</td></tr><tr><td>d</td><td>e</td></tr></table>"#,
+            r#"[{"t":"Table","c":[["",[],[]],[null,[]],[[{"t":"AlignDefault"},{"t":"ColWidth","c":0.5}],[{"t":"AlignDefault"},{"t":"ColWidth","c":0.5}]],[["",[],[]],[]],[[["",[],[]],0,[],[[["",[],[]],[[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"a"}]}]],[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"b"},{"t":"LineBreak"},{"t":"Str","c":"c"}]}]]]],[["",[],[]],[[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"d"}]}]],[["",[],[]],{"t":"AlignDefault"},1,1,[{"t":"Plain","c":[{"t":"Str","c":"e"}]}]]]]]]],[["",[],[]],[]]]}]"#,
+            &[],
+        ),
+    ]);
+}
+
+#[test]
+fn a_mathml_close_tag_out_of_order_ends_the_open_elements() {
+    assert_cases(&[
+        (
+            r#"html"#,
+            r#"<math><mrow><mi>a</mi><mo>+</mn></mrow></mi></mo><mi>b</mi></math>"#,
+            r#"[{"t":"Plain","c":[{"t":"Math","c":[{"t":"InlineMath"},"{a\\operatorname{+</mn>}}b"]}]}]"#,
+            &[],
+        ),
+        (
+            r#"html"#,
+            r#"<math><mrow><mi>a</mrow><mi>b</mi></math>"#,
+            r#"[{"t":"Plain","c":[{"t":"Math","c":[{"t":"InlineMath"},"ab"]}]}]"#,
+            &[],
+        ),
+        (
+            r#"html"#,
+            r#"<math><mrow></mi><mi>a</mi></mrow><mi>b</mi></math>"#,
+            r#"[{"t":"Plain","c":[{"t":"Math","c":[{"t":"InlineMath"},"ab"]}]}]"#,
+            &[],
+        ),
+        (
+            r#"html"#,
+            r#"<math><msup><mi>a<mn>2</mn></mi><mn>3</mn></msup></math>"#,
+            r#"[{"t":"Plain","c":[{"t":"Math","c":[{"t":"InlineMath"},"a^{3}"]}]}]"#,
+            &[],
+        ),
+        (
+            r#"html"#,
+            r#"<math><mrow><mi>a</mn></mi></mrow><mi>c</mi></math>"#,
+            r#"[{"t":"Plain","c":[{"t":"Math","c":[{"t":"InlineMath"},"{a</mn>}c"]}]}]"#,
+            &[],
+        ),
+    ]);
+}
