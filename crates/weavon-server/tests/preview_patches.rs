@@ -201,9 +201,9 @@ const TYPST: &str = "#let name = \"Weavon\"\n\n= First <first>\n\nOne _plain_ pa
 
 const LATEX: &str = "\\documentclass{article}\n\\newcommand{\\name}{Weavon}\n\\begin{document}\n\n\\section{First}\\label{first}\n\nOne \\emph{plain} paragraph.\nIt has two lines.\n\n\\begin{itemize}\n\\item item one\n\\item item two\n\\end{itemize}\n\nThe name is \\name{} here.\n\n\\begin{verbatim}\nx = 1\n\\end{verbatim}\n\n\\subsection{Second}\n\nAnother paragraph, see \\ref{first}.\n\nSome $x^2$ math.\n\n\\section{Last}\n\nThe last paragraph.\n\n\\end{document}\n";
 
-type Edit = (&'static str, &'static str, bool);
+type Edit<'a> = (&'a str, &'a str, bool);
 
-fn check(extension: &'static str, document: &str, edits: &[Edit]) {
+fn check(extension: &'static str, document: &str, edits: &[Edit<'_>]) {
     for (old, new, is_patch) in edits {
         let changed = document.replacen(old, new, 1);
         assert_ne!(changed, document, "{old:?} is not in the document");
@@ -267,7 +267,7 @@ fn an_edit_beside_raw_html_loads_the_page() {
 #[test]
 fn an_edit_at_the_end_of_a_document_gives_the_page_of_a_full_render() {
     let markdown = "# Title\n\nSome text.\n\nThe last paragraph.\n";
-    let last: &[Edit] = &[
+    let last: &[Edit<'_>] = &[
         ("The last", "The very last", true),
         ("The last paragraph.\n", "", true),
         ("last paragraph.\n", "last paragraph.\n\nOne more.\n", true),
@@ -398,6 +398,92 @@ fn markdown(
         document: format!("# First\n\nIntro.\n\n# Second\n\n{text}\n\n# Third\n\nEnd.\n{rest}"),
         edit,
     }
+}
+
+/// Documents that change `\\emph` in a group of more paragraphs. The text before
+/// the change has a `}` that does not close the group.
+fn group_cases() -> Vec<Case> {
+    const RENEW: &str = "\\renewcommand{\\emph}[1]{HI #1}";
+    let quote = "\\begin{quote}\nQ.\n\\end{quote}";
+    let new = "\\newcommand{\\emph}[1]{HI #1}\n\nText.";
+    let mut groups = vec![
+        (
+            "comment before a quotation",
+            "",
+            format!("Some % }}\n\n{{\n\n{quote}\n\n{RENEW}"),
+        ),
+        (
+            "comment before a new command",
+            "",
+            format!("Some % }}\n\n{{\n\n\\section{{A}}\n\n{new}"),
+        ),
+    ];
+    for (name, preamble, text) in [
+        ("comment", "", "Some % }"),
+        ("escape", "", "Some \\}"),
+        ("verbatim", "", "\\begin{verbatim}\n}\n\\end{verbatim}"),
+        (
+            "lstlisting",
+            "",
+            "\\begin{lstlisting}\n}\n\\end{lstlisting}",
+        ),
+        ("alltt", "", "\\begin{alltt}\n}\n\\end{alltt}"),
+        ("verb", "", "Some \\verb|}| text"),
+        ("verb with a star", "", "Some \\verb*+}+ text"),
+        ("lstinline", "", "Some \\lstinline[language=C]|}| text"),
+        ("mintinline", "", "Some \\mintinline{c}|}| text"),
+        (
+            "address with a percent sign",
+            "",
+            "See \\href{a%b}{c%}\n} text",
+        ),
+        ("condition", "", "Some \\iffalse } \\fi text"),
+        ("character code", "", "Some \\char`\\} text"),
+        ("stray brace", "", "Some } text"),
+        (
+            "own verbatim argument",
+            "\\NewDocumentCommand{\\code}{v}{#1}",
+            "Some \\code|}| text",
+        ),
+        (
+            "own environment",
+            "\\lstnewenvironment{py}{}{}",
+            "\\begin{py}\n}\n\\end{py}",
+        ),
+    ] {
+        groups.extend([
+            (
+                name,
+                preamble,
+                format!("{text}\n\n{{\n\n\\section{{A}}\n\n{RENEW}"),
+            ),
+            (
+                name,
+                preamble,
+                format!("{{\n\n{text}\n\n\\section{{A}}\n\n{RENEW}"),
+            ),
+            (
+                name,
+                preamble,
+                format!("{{\n{text}\n\n\\section{{A}}\n\n{RENEW}"),
+            ),
+            (
+                name,
+                preamble,
+                format!("{{\n\n\\section{{A}}\n\n{text}\n\n\\section{{B}}\n\n{RENEW}"),
+            ),
+            (name, preamble, format!("{{\n\n{text}\n\n{RENEW}")),
+        ]);
+    }
+    let case = |(name, preamble, text): (&'static str, &str, String)| {
+        let mut case = latex(name, &text, "\\emph{word} here");
+        case.document = case.document.replace("Intro.\n", "Intro.\n\n}\n").replace(
+            "\\begin{document}",
+            &format!("{preamble}\n\\begin{{document}}"),
+        );
+        case
+    };
+    groups.into_iter().map(case).collect()
 }
 
 fn cases() -> Vec<Case> {
@@ -836,6 +922,17 @@ fn cases() -> Vec<Case> {
             edit: ("`[site]`", "[site]"),
         },
     ]);
+    for (name, text) in [
+        ("line comment before a block", "Some // ]"),
+        ("comment before a block", "Some /* ] */ text"),
+        ("escape before a block", "Some \\] text"),
+        ("raw text before a block", "Some `]` text"),
+        ("string before a block", "Some #\"]\" text"),
+    ] {
+        let block = "#[\n\nIntro.\n\n#show \"magic\": [BOOM]\n\nMore.\n\n]";
+        cases.push(typst(name, &format!("{text}\n\n{block}"), WORD));
+    }
+    cases.extend(group_cases());
     cases
 }
 
@@ -878,6 +975,20 @@ fn a_definition_in_the_body_keeps_the_patches_that_it_cannot_change() {
             ("Third text", "Third \\emph{new} text", true),
         ],
     );
+    for text in [
+        "Some % }",
+        "Some % {",
+        "The set $\\{ x \\}$ and \\{",
+        "Some \\verb|{| and \\url{https://example.org/a%20b}",
+        "\\begin{verbatim}\nint f() {\n\n}\n}\n\\end{verbatim}",
+        "{\\small Some \\textbf{text}} % the end",
+    ] {
+        check(
+            "tex",
+            &latex.replace("First text.", text),
+            &[("Third text", "Third \\emph{new} text", true)],
+        );
+    }
     let typst = "= One\n\nFirst text.\n\n= Two\n\n#show \"new\": [BOOM]\n\nSecond text.\n\n= Three\n\nThird text.\n";
     check(
         "typ",
@@ -887,6 +998,8 @@ fn a_definition_in_the_body_keeps_the_patches_that_it_cannot_change() {
             ("Third text", "Third new text", true),
         ],
     );
+    let document = typst.replace("First text.", "First #\"[\" text. // [");
+    check("typ", &document, &[("Third text", "Third new text", true)]);
 }
 
 #[test]
@@ -1070,6 +1183,10 @@ fn a_page_that_the_client_script_loads_holds_its_version() {
         "/content?v",
         "/content?v=1&v=",
         "/content?v=x",
+        "/content?v=+1",
+        "/content?v=%2B1",
+        "/content?v=-1",
+        "/content?v=1.0",
     ] {
         assert_eq!(get(handle.local_addr(), path), page, "{path}");
     }
@@ -1090,6 +1207,40 @@ fn an_edit_that_closes_an_earlier_tag_or_comment_gives_the_page_of_a_full_render
     }
     let document = "<b title=\"a words\n\nNow here.\n\nThen a > b.\n\nLast words.\n";
     Client::open("md", document).update(&document.replace("words\n\nNow", "words\"\n\nNow"));
+    for (start, end) in [
+        ("<b title='a", "'>"),
+        ("<!-- open", "-->"),
+        ("<?pi", "?>"),
+        ("<div class=\"a", "\">"),
+        ("<div class", ">"),
+        ("</div", ">"),
+        ("<span class=\"a", "\">"),
+        ("<script type=\"x", "\">"),
+    ] {
+        for count in 0..=4 {
+            let escape = "\\".repeat(count);
+            let document =
+                format!("Text {escape}{start} words\n\nMiddle.\n\nNow here.\n\nLast words.\n");
+            check(
+                "md",
+                &document,
+                &[("Now here.", &format!("Now {end} here."), count % 2 == 1)],
+            );
+        }
+        for text in [
+            format!("Text ![{start}](a.png) words"),
+            format!("Text^[{start}] words"),
+            format!("Text \\foo{{{start}}} words"),
+            format!("Text `{start}` ![{start}](a.png) words"),
+            format!("Text `\\`\\\\{start} words"),
+        ] {
+            let document = format!("{text}\n\nMiddle.\n\nNow here.\n\nLast words.\n");
+            Client::open("md", &document)
+                .update(&document.replace("Now here.", &format!("Now {end} here.")));
+        }
+    }
+    let code = "Here `<b title='a` and $a<b$ and `\\\\<b` hold.\n\n```c\nif (a <b) {}\n```\n\nNow here.\n\nLast words.\n";
+    check("md", code, &[("Now here.", "Now '> here.", true)]);
     let document = "Here a < b and Vec\\<T> hold.\n\nNow here.\n\nLast words.\n";
     check("md", document, &[("Now here.", "Now a > b here.", true)]);
 }

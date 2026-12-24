@@ -209,6 +209,10 @@ test('a tab that the event stream refuses connects again', () => {
   assert.equal(tab.sockets.length, 1);
   tab.streams[0].readyState = 2;
   tab.streams[0].onerror();
+  tab.streams[0].onerror();
+  tab.run();
+  assert.equal(tab.sockets.length, 2);
+  tab.streams[0].onerror();
   tab.run();
   assert.equal(tab.sockets.length, 2);
 });
@@ -288,12 +292,18 @@ test('a server that starts again gives its page', () => {
   restart(same, message => same.connect(message));
 });
 
-test('a patch with a style element loads the page', () => {
-  for (const html of ['<style>p{}</style><p data-source-line="1">a</p>', '<p data-source-line="1">a</p><style>p{}</style>']) {
-    const tab = open();
-    tab.receive({ ...patch(2), html });
-    assert.deepEqual(tab.loads, ['/content?v=2'], html);
+test('a patch with a style or link element loads the page', () => {
+  const text = '<p data-source-line="1">a</p>';
+  for (const style of ['<style>p{}</style>', '<link rel="stylesheet" href="a.css">', '<LINK rel="stylesheet" href="a.css">']) {
+    for (const html of [style + text, text + style]) {
+      const tab = open();
+      tab.receive({ ...patch(2), html });
+      assert.deepEqual(tab.loads, ['/content?v=2'], html);
+    }
   }
+  const tab = open();
+  tab.receive({ ...patch(2), html: '<p data-source-line="1">&lt;link&gt; and &lt;style&gt;</p>' });
+  assert.deepEqual(tab.loads, []);
 });
 
 test('a page without Server-Timing loads one time and then gets patches', () => {
