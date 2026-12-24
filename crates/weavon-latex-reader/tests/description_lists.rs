@@ -116,6 +116,25 @@ mod tests {
     }
 
     #[test]
+    fn the_default_mode_keeps_raw_tex_before_the_items() {
+        let list = "DefinitionList\n    [ ( [ Str \"a\" ] , [ [ Para [ Str \"b\" ] ] ] ) ]\n]\n";
+        for (lead, raw) in [
+            ("\\tightlist", ""),
+            ("\\foo{t}", "\\\\foo{t}"),
+            ("\\begin{foo}t\\end{foo}", "\\\\begin{foo}t\\\\end{foo}"),
+        ] {
+            let input = format!("\\begin{{description}}{lead}\\item[a] b\\end{{description}}\n");
+            let tree = match raw {
+                "" => format!("[ {list}"),
+                _ => format!("[ RawBlock (Format \"latex\") \"{raw}\"\n, {list}"),
+            };
+            let from = "latex+raw_tex";
+            let (code, native, _) = eval_in(CompatMode::Native, from, &input, false, false, &[]);
+            assert_eq!((code, native), (0, tree), "{input}");
+        }
+    }
+
+    #[test]
     fn content_before_the_first_item_makes_a_div() {
         assert_compat_trees(&[
             (
