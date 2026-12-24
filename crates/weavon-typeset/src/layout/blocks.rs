@@ -508,12 +508,11 @@ impl<'d> Layout<'d, '_> {
             Err(reason) => return Ok(Some(reason)),
         };
         let style = self.style(self.s.font_size);
-        let alt: String = source.trim().chars().take(1000).collect();
         let piece = ImagePiece {
             image: ImageView::full(graphic.index),
             width: graphic.natural.0,
             height: graphic.natural.1,
-            alt: ImageAlt::Text(alt),
+            alt: ImageAlt::Text(source_alt(source)),
             style: self.ts.intern(&style)?,
             size: style.font_size(),
             align: None,

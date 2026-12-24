@@ -58,9 +58,9 @@ use packs::{
 };
 pub use pictures::{PICTURES_PER_FONT, Picture, Pictures, picture};
 pub(crate) use plain::WrittenText;
-use script::Script;
+pub(crate) use script::is_han_run_char;
 pub use script::{CjkLang, document_cjk_lang, is_cjk_lang_tag};
-pub(crate) use script::{is_format, is_han_run_char};
+use script::{Script, is_format};
 pub use system::is_bundled_core_family;
 pub use system::resolve_system_font_family;
 #[cfg(test)]

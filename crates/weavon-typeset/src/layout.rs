@@ -130,7 +130,7 @@ pub(crate) use line::{
 pub(crate) use links::accepts_link;
 use links::{link_target, push_bounded};
 use lists::{indent, ordered_markers, split_task_item};
-use media::{caption_alt, image_alt, single_image};
+use media::{caption_alt, image_alt, single_image, source_alt};
 use notes::Footnotes;
 pub use notes::{NotePlacement, note_placement};
 use page_setup::PageCounter;

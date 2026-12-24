@@ -1,11 +1,14 @@
 use super::story::{Column, float_x};
 use super::*;
 use crate::display::Saved;
-use crate::font::is_format;
 use crate::graphics::uncropped;
+use weavon_font::{grapheme_clusters, is_cluster_visible};
 use weavon_scene::{HPos, RelativeRect};
 
-const MAX_CAPTION_ALT: usize = 1000;
+const MAX_ALT_CHARS: usize = 1000;
+/// The largest number of invisible characters between two visible characters.
+/// The longest emoji sequences need fewer.
+const MAX_INVISIBLE: usize = 16;
 
 pub(super) fn image_alt(attr: &Attr, alt: &[Inline], title: &str) -> String {
     let title = title.strip_prefix("fig:").unwrap_or(title);
@@ -17,36 +20,88 @@ pub(super) fn image_alt(attr: &Attr, alt: &[Inline], title: &str) -> String {
 }
 
 fn has_visible_text(text: &str) -> bool {
-    text.chars().any(|c| !c.is_whitespace() && !is_format(c))
+    text.chars().any(is_visible)
+}
+
+/// Returns `false` for white space, for control characters, and for each
+/// character that Unicode ignores by default or uses only as a format control.
+fn is_visible(c: char) -> bool {
+    is_cluster_visible(c)
+        && !c.is_whitespace()
+        && !c.is_control()
+        && !matches!(
+            u32::from(c),
+            0x115F..=0x1160
+                | 0x17B4..=0x17B5
+                | 0x3164
+                | 0xFFA0
+                | 0xFFF0..=0xFFFB
+                | 0x13430..=0x1343F
+                | 0x1BCA0..=0x1BCA3
+                | 0x1D173..=0x1D17A
+        )
+}
+
+pub(super) fn source_alt(source: &str) -> String {
+    let source = source.trim_matches(|c| !is_visible(c));
+    let start: String = source.chars().take(MAX_ALT_CHARS).collect();
+    start.trim_end_matches(|c| !is_visible(c)).to_owned()
 }
 
 #[derive(Default)]
 struct TextStart {
     text: String,
     chars: usize,
+    pending: String,
+    is_full: bool,
 }
 
 impl TextStart {
-    fn is_full(&self) -> bool {
-        self.chars == MAX_CAPTION_ALT
-    }
-
     fn push_collapsed(&mut self, text: &str) {
         for c in text.chars() {
-            if self.is_full() {
+            if self.is_full {
                 return;
             }
-            let c = if c.is_whitespace() { ' ' } else { c };
-            if c != ' ' || !(self.text.is_empty() || self.text.ends_with(' ')) {
-                self.text.push(c);
-                self.chars += 1;
+            if is_visible(c) {
+                self.push_visible(c);
+            } else if self.text.is_empty() {
+                continue;
+            } else if c.is_whitespace() {
+                if !self.pending.contains(' ') {
+                    self.pending.push(' ');
+                }
+            } else if self.pending.chars().count() < MAX_INVISIBLE {
+                self.pending.push(c);
             }
         }
     }
 
+    fn push_visible(&mut self, c: char) {
+        let end = self.text.len();
+        self.chars += 1 + usize::from(self.pending.contains(' '));
+        self.is_full = self.chars > MAX_ALT_CHARS;
+        self.text.push_str(&std::mem::take(&mut self.pending));
+        self.text.push(c);
+        if self.is_full {
+            let last = grapheme_clusters(&self.text).pop();
+            let start = last.map_or(0, |cluster| cluster.start);
+            self.text.truncate(if start == 0 { end } else { start });
+        }
+    }
+
+    fn finish(mut self) -> String {
+        self.text.push_str(&self.pending);
+        let clusters = grapheme_clusters(&self.text).into_iter().rev();
+        let mut ends =
+            clusters.map(|cluster| (has_visible_text(&self.text[cluster.clone()]), cluster.end));
+        let end = ends.find_map(|(is_visible, end)| is_visible.then_some(end));
+        self.text.truncate(end.unwrap_or(0));
+        self.text.trim_end_matches('\u{200d}').to_owned()
+    }
+
     fn push_inlines(&mut self, inlines: &[Inline]) {
         let mut open = vec![(inlines.iter(), "")];
-        while !self.is_full()
+        while !self.is_full
             && let Some((rest, end)) = open.last_mut()
         {
             let Some(inline) = rest.next() else {
@@ -85,7 +140,7 @@ impl TextStart {
 pub(super) fn caption_alt(caption: &[Block]) -> String {
     let mut start = TextStart::default();
     for block in caption {
-        if start.is_full() {
+        if start.is_full {
             break;
         }
         match block {
@@ -94,10 +149,7 @@ pub(super) fn caption_alt(caption: &[Block]) -> String {
         }
         start.push_collapsed(" ");
     }
-    if !has_visible_text(&start.text) {
-        return String::new();
-    }
-    start.text.trim_end().to_owned()
+    start.finish()
 }
 
 /// Returns the image of a paragraph that holds one image and nothing else
@@ -188,7 +240,7 @@ impl<'d> Layout<'d, '_> {
         let [x1, y1, x2, y2] = rect;
         let mark = if let (false, ImageAlt::Text(alt)) = (self.tags.is_artifact(), alt) {
             let figure = self.tags.create("Figure", parent);
-            if !alt.trim().is_empty() {
+            if has_visible_text(alt) {
                 self.tags.set_alt(figure, alt);
             }
             let dx = self.col_dx;
