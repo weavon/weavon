@@ -171,9 +171,10 @@ impl<'a> Read<'a, '_> {
             let mut normalized = String::new();
             for part in date_parts(date) {
                 if normalized.is_empty() {
-                    normalized = part.to_string();
+                    weavon_data::push_u64(&mut normalized, u64::from(part));
                 } else {
-                    normalized.push_str(&format!("-{part:02}"));
+                    normalized.push_str(if part < 10 { "-0" } else { "-" });
+                    weavon_data::push_u64(&mut normalized, u64::from(part));
                 }
             }
             if !normalized.is_empty() {

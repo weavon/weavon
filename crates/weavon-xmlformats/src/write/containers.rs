@@ -65,14 +65,14 @@ impl Write<'_> {
                 } else {
                     alt
                 };
-                self.line(start, |writer| writer.image(a, alt, target, true))?;
+                self.line(start, &mut |writer| writer.image(a, alt, target, true))?;
                 if self.fb() && (!target.title.is_empty() || self.binaries.len() == images) {
                     fb_caption = false;
                 }
             } else if self.fb() || group {
-                self.line(start, |writer| writer.block(block, level))?;
+                self.line(start, &mut |writer| writer.block(block, level))?;
             } else {
-                self.line(start, |writer| {
+                self.line(start, &mut |writer| {
                     writer.jats_blocks(from_ref(block), level, |block| {
                         matches!(
                             block,
@@ -114,7 +114,7 @@ impl Write<'_> {
                 }
                 self.image(&b.0, &b.1, &b.2, true)?;
             } else if !self.compat {
-                self.line(start, |writer| writer.block(block, level))?;
+                self.line(start, &mut |writer| writer.block(block, level))?;
             } else if self.dialect == Dialect::DocBook5 {
                 // Pandoc writes the full body for each block without an image.
                 if copy.is_none() {
@@ -275,7 +275,7 @@ impl Write<'_> {
     pub(super) fn docbook_child_blocks(&mut self, blocks: &[Block], level: usize) -> Result<()> {
         let start = self.out.mark();
         for block in blocks {
-            self.line(start, |writer| match block {
+            self.line(start, &mut |writer| match block {
                 Block::Plain(lines) => writer.paragraph(lines),
                 other => writer.block(other, level),
             })?;
@@ -312,12 +312,12 @@ impl Write<'_> {
                 self.inlines(term)?;
                 self.close(term_tag);
             } else {
-                self.container(term_tag, "", |writer| writer.inlines(term))?;
+                self.container(term_tag, "", &mut |writer| writer.inlines(term))?;
             }
             self.out.cr();
             let start = self.open_container(item, "");
             for blocks in definitions {
-                self.line(start, |writer| {
+                self.line(start, &mut |writer| {
                     if jats {
                         writer.jats_item(blocks, level, jats::is_paragraph)
                     } else if docbook {

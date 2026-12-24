@@ -53,7 +53,9 @@ impl Write<'_> {
             }
         }
         if !db && !jats {
-            return self.container("table", &attrs, |writer| writer.table_parts(table, level));
+            return self.container("table", &attrs, &mut |writer| {
+                writer.table_parts(table, level)
+            });
         }
         let long = &table.caption.long;
         let captioned = if db {
@@ -82,7 +84,7 @@ impl Write<'_> {
                 self.caption(long)?;
                 self.close("title");
             } else {
-                self.container("caption", "", |writer| {
+                self.container("caption", "", &mut |writer| {
                     writer.jats_blocks(long, level, super::jats::is_paragraph)
                 })?;
             }
@@ -363,7 +365,9 @@ impl Write<'_> {
             "td"
         };
         if fb {
-            return self.compact(tag, &attrs, |writer| writer.blocks(&cell.content, level));
+            return self.compact(tag, &attrs, &mut |writer| {
+                writer.blocks(&cell.content, level)
+            });
         }
         if db {
             self.open_container(tag, &attrs);
