@@ -87,6 +87,20 @@ html = weavon.convert(
 )
 ```
 
+`convert_with_diagnostics` also returns the warnings of a conversion that succeeds. Each entry of `diagnostics` has `code`, `severity`, `message`, `location`, `secondary`, `help` and `suggestion`. `location` has the lines and the columns, or it is `None` when the place is not known.
+
+```python
+result = weavon.convert_with_diagnostics("See @fig:none.", "html", "markdown+x_crossref")
+result["output"]                        # '<p>See ...</p>'
+result["diagnostics"][0]["code"]        # 'W_CROSSREF_UNRESOLVED'
+```
+
+Give a function as `progress` to follow a conversion. It gets a dict at the start of each stage, and `stage` is for example `read`, `include`, `crossref` or `write`. An exception in the function stops the conversion.
+
+```python
+weavon.convert(text, "html", "markdown", progress=lambda event: print(event["stage"]))
+```
+
 `convert_with_log` (native only) also returns the messages of the conversion. Its result has `output`, `log` with the entries of the Pandoc `--log` file, and `diagnostics`.
 
 ### Files and web resources

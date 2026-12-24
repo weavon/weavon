@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from typing_extensions import Unpack
 
 from . import ast, compat
-from ._document import _CtypesDocument, _NativeDocument, emit_progress
+from ._document import _CtypesDocument, _NativeDocument, _output_value, emit_progress
 from ._errors import CtypesUnsupportedOptionError, native_only
 from ._ffi import (
     _BINARY_DIFF_FORMATS,
@@ -82,6 +82,7 @@ __all__ = [
     "compat",
     "convert",
     "convert_bytes",
+    "convert_with_diagnostics",
     "convert_with_log",
     "default_client",
     "diff",
@@ -165,6 +166,15 @@ def _convert_fields(
     return {**fields, "to": to_format, "from": from_format, "compat": mode_name(mode)}
 
 
+def _c_library_options(function: str, options: Mapping[str, Any]) -> Dict[str, Any]:
+    given = given_options(function, options)
+    for name in given:
+        if name not in _C_LIBRARY_OPTIONS:
+            raise native_only(name)
+    given["mode"] = resolve_mode(given.pop("mode", CompatMode.NATIVE), given.pop("compat", None))
+    return given
+
+
 def convert_bytes(
     source: Source,
     to_format: str,
@@ -179,16 +189,8 @@ def convert_bytes(
     if _native_mod is not None:
         return run_native("convert", {"input": source}, _convert_fields("convert_bytes", to_format, from_format, options))
 
-    given = given_options("convert_bytes", options)
-    for name in given:
-        if name not in _C_LIBRARY_OPTIONS:
-            raise native_only(name)
-    progress = given.pop("progress", None)
-    check_not_cancelled(given.get("cancel_token"))
-    emit_progress(progress, "read")
-    mode = resolve_mode(given.pop("mode", CompatMode.NATIVE), given.pop("compat", None))
-    result = default_client().convert_bytes(source, to_format, from_format, mode=mode, **given)
-    emit_progress(progress, "write")
+    given = _c_library_options("convert_bytes", options)
+    result = default_client().convert_bytes(source, to_format, from_format, **given)
     check_not_cancelled(given.get("cancel_token"))
     return result
 
@@ -207,6 +209,26 @@ def _with_output(raw: bytes) -> Dict[str, Any]:
     result = _json.loads(raw)
     encoded = result.pop("output_base64", None)
     return result if encoded is None else {"output": _base64.b64decode(encoded), **result}
+
+
+def convert_with_diagnostics(
+    source: Source,
+    to_format: str,
+    from_format: Optional[str] = None,
+    **options: Unpack[ConvertOptions],
+) -> Dict[str, Any]:
+    """Converts a document and returns ``output`` and the ``diagnostics``.
+
+    ``output`` is ``str`` for a text format and ``bytes`` for a binary format.
+    Each diagnostic has the keys of a finding of ``lint``. A conversion with
+    warnings succeeds, and its ``diagnostics`` hold the warnings.
+    """
+    if _native_mod is not None:
+        result = convert_with_log(source, to_format, from_format, **options)
+        return {"output": result["output"], "diagnostics": result["diagnostics"]}
+    given = _c_library_options("convert_with_diagnostics", options)
+    result = default_client().convert_with_diagnostics(source, to_format, from_format, **given)
+    return {**result, "output": _output_value(result["output"], to_format)}
 
 
 def convert_with_log(

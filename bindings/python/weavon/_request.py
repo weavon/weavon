@@ -18,7 +18,7 @@ Filter = Union[Callable[[Document], Optional[Document]], str, Mapping[str, Any]]
 
 
 class ConvertOptions(TypedDict, total=False):
-    """The keyword options of ``convert``, ``convert_bytes`` and ``convert_with_log``.
+    """The keyword options of ``convert``, ``convert_bytes``, ``convert_with_diagnostics`` and ``convert_with_log``.
 
     The ctypes backend has the first group and ``reference_doc``. The other
     options need the native extension. An option that is ``None`` has its
