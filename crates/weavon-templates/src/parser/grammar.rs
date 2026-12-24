@@ -7,7 +7,7 @@ use super::{
     PartialKey, RESERVED, Reply, State, is_space, partial_path, to_breakable,
 };
 use crate::categories::is_alphanumeric;
-use crate::parsec::{Msg, PErr, Pos};
+use crate::parsec::{Failure, PErr, Pos};
 use crate::render::{Align, Node, Pipe, Variable};
 
 struct Body {
@@ -774,7 +774,7 @@ impl Parser<'_> {
                 Pipe::Block(align, width, left, right)
             },
             _ => {
-                self.fail(Msg::Message(format!("Unknown pipe {name}")), "");
+                self.fail(None, Failure::UnknownPipe(&name));
                 return None;
             }
         })
@@ -797,7 +797,7 @@ impl Parser<'_> {
             });
             Some(usize::try_from(value).unwrap_or(0).min(MAX_BLOCK_WIDTH))
         });
-        if width.is_none() {
+        if width.is_none() && self.record_messages {
             self.reply.err = self.take_err().set_expect("integer parameter for pipe");
         }
         self.merge_after(before);

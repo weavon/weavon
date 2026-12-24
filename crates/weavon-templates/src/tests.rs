@@ -1051,6 +1051,46 @@ fn errors_after_pipes_and_partials() {
     );
 }
 
+#[test]
+fn a_syntax_error_loads_each_partial_once() {
+    let mut texts = vec!["$x", "(a)", "(b)", "(a)"];
+    let mut loads = Vec::new();
+    let result = Template::compile("main.txt", "$p()$$q()$$p()$$p()$", DEPTH, &mut |path| {
+        loads.push(path.to_owned());
+        texts.pop().map(str::to_owned).ok_or("no more texts")
+    });
+    assert_eq!(
+        result,
+        Err(CompileError::Syntax(
+            "\"p.txt\" (line 1, column 3):\nunexpected end of input\nexpecting \".\", \"/\", \"(\", \":\", \"[\" or \"$\""
+                .to_owned()
+        ))
+    );
+    assert_eq!(loads, ["p.txt", "q.txt", "p.txt", "p.txt"]);
+}
+
+/// Pandoc uses the full width. Weavon stops at 100,000 columns (I-TPL-02).
+#[test]
+fn a_block_pipe_is_at_most_100_000_columns_wide() {
+    let mut ctx = Context::new();
+    ctx.insert("x", "a");
+    for (width, expected) in [
+        ("99999", 99_999),
+        ("100000", 100_000),
+        ("100001", 100_000),
+        ("9223372036854775807", 100_000),
+    ] {
+        let right = render(&format!("$x/right {width}$"), &ctx, None);
+        assert_eq!(right.len(), expected, "right {width}");
+        assert!(right.trim_start() == "a", "right {width}");
+        for align in ["left", "center"] {
+            let source = format!("$x/{align} {width} \"\" \"|\"$");
+            let out = render(&source, &ctx, None);
+            assert_eq!(out.len(), expected + 1, "{align} {width}");
+        }
+    }
+}
+
 const REPEATED: [&str; 16] = [
     "$x$",
     "${x}",

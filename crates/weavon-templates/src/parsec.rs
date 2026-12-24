@@ -1,8 +1,7 @@
 //! Parse errors with the semantics and the text of Parsec 3.1, which
 //! `doctemplates` uses. Pandoc prints these texts for a template error.
 
-use std::fmt;
-use weavon_ast::SortCold as _;
+use weavon_ast::json::{show_char, show_string};
 
 const COORD_MASK: u32 = 0x00FF_FFFF;
 
@@ -63,38 +62,46 @@ impl Pos {
         }
         *self = Pos::pack(name_idx, line, col);
     }
-
-    fn fmt_with(&self, names: &[String], f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let name = names.get(self.name_idx()).map_or("", String::as_str);
-        if !name.is_empty() {
-            write!(f, "\"{name}\" ")?;
-        }
-        write!(f, "(line {}, column {})", self.line(), self.column())
-    }
 }
 
-/// A Parsec error message. The kinds sort in the order of the variants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    SysUnExpect,
+    UnExpect,
+    Expect,
+    Message,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Msg {
-    SysUnExpect(String),
-    UnExpect(String),
-    Expect(String),
-    Message(String),
+pub(crate) struct Msg(pub(crate) Kind, pub(crate) String);
+
+#[derive(Clone, Copy)]
+pub(crate) enum Failure<'a> {
+    Satisfy(&'a str),
+    Literal(&'a str),
+    NotFollowedBy,
+    Eof,
+    UnknownPipe(&'a str),
 }
 
-impl Msg {
-    fn rank(&self) -> u8 {
+impl Failure<'_> {
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn explain(self, pos: Pos, next: Option<char>) -> PErr {
+        let msg = match (self, next) {
+            (Failure::UnknownPipe(name), _) => {
+                Msg(Kind::Message, weavon_ast::join_text!("Unknown pipe ", name))
+            }
+            (_, None) => Msg(Kind::SysUnExpect, "end of input".to_owned()),
+            (Failure::NotFollowedBy | Failure::Eof, Some(c)) => Msg(Kind::UnExpect, show_char(c)),
+            (_, Some(c)) => Msg(Kind::SysUnExpect, show_string(&c.to_string())),
+        };
+        let err = PErr::new(pos, msg);
         match self {
-            Msg::SysUnExpect(_) => 0,
-            Msg::UnExpect(_) => 1,
-            Msg::Expect(_) => 2,
-            Msg::Message(_) => 3,
-        }
-    }
-
-    fn text(&self) -> &str {
-        match self {
-            Msg::SysUnExpect(s) | Msg::UnExpect(s) | Msg::Expect(s) | Msg::Message(s) => s,
+            Failure::Satisfy(label) if !label.is_empty() => err.set_expect(label),
+            Failure::Literal(text) => err.set_expect(&show_string(text)),
+            Failure::Eof => err.set_expect("end of input"),
+            _ => err,
         }
     }
 }
@@ -144,8 +151,8 @@ impl PErr {
     #[inline(never)]
     pub(crate) fn set_expect(mut self, label: &str) -> PErr {
         let msgs = self.msgs.get_or_insert_with(Box::default);
-        msgs.retain(|m| m.rank() != 2);
-        msgs.insert(0, Msg::Expect(label.to_owned()));
+        msgs.retain(|m| m.0 != Kind::Expect);
+        msgs.insert(0, Msg(Kind::Expect, label.to_owned()));
         self
     }
 
@@ -192,79 +199,50 @@ impl PErr {
     #[cold]
     #[inline(never)]
     pub(crate) fn format(&self, names: &[String]) -> String {
-        struct Show<'a>(&'a PErr, &'a [String]);
-        impl fmt::Display for Show<'_> {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                self.0.fmt_with(self.1, f)
+        let name = names.get(self.pos.name_idx()).map_or("", String::as_str);
+        let mut out = String::new();
+        if !name.is_empty() {
+            out = weavon_ast::join_text!("\"", name, "\" ");
+        }
+        let (line, column) = (self.pos.line(), self.pos.column());
+        out += &format!("(line {line}, column {column}):");
+        if self.is_unknown() {
+            out += "unknown parse error";
+        }
+        let texts = |kind: Kind| {
+            let mut texts: Vec<&str> = Vec::new();
+            for Msg(_, text) in self.msgs().iter().filter(|msg| msg.0 == kind) {
+                if !texts.contains(&text.as_str()) {
+                    texts.push(text);
+                }
             }
-        }
-        Show(self, names).to_string()
-    }
-
-    fn fmt_with(&self, names: &[String], f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.pos.fmt_with(names, f)?;
-        f.write_str(":")?;
-        let mut msgs = self.msgs().to_vec();
-        msgs.sort_cold_by_key(Msg::rank);
-        if msgs.is_empty() {
-            return write!(f, "unknown parse error");
-        }
-        let of = |rank: u8| -> Vec<&str> {
-            msgs.iter()
-                .filter(|m| m.rank() == rank)
-                .map(Msg::text)
-                .collect()
+            texts
         };
-        let sys = of(0);
-        let unexpect = of(1);
-        let mut lines = Vec::new();
-        match sys.first() {
-            Some(first) if unexpect.is_empty() && first.is_empty() => {
-                lines.push("unexpected end of input".to_owned());
+        let mut unexpected = texts(Kind::UnExpect);
+        if unexpected.is_empty() {
+            unexpected = texts(Kind::SysUnExpect);
+            unexpected.truncate(1);
+        }
+        for (prefix, texts) in [
+            ("\nunexpected ", unexpected),
+            ("\nexpecting ", texts(Kind::Expect)),
+            ("\n", texts(Kind::Message)),
+        ] {
+            if let Some((last, others)) = texts.split_last() {
+                out += prefix;
+                if !others.is_empty() {
+                    out += &others.join(", ");
+                    out += " or ";
+                }
+                out += last;
             }
-            Some(first) if unexpect.is_empty() => {
-                lines.push(weavon_ast::join_text!("unexpected ", first))
-            }
-            _ => {}
         }
-        lines.push(show_many("unexpected", &unexpect));
-        lines.push(show_many("expecting", &of(2)));
-        lines.push(show_many("", &of(3)));
-        for line in clean(lines.iter().map(String::as_str)) {
-            write!(f, "\n{line}")?;
-        }
-        Ok(())
-    }
-}
-
-fn clean<'a>(items: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
-    let mut out: Vec<&str> = Vec::new();
-    for item in items {
-        if !item.is_empty() && !out.contains(&item) {
-            out.push(item);
-        }
-    }
-    out
-}
-
-fn show_many(prefix: &str, msgs: &[&str]) -> String {
-    let items = clean(msgs.iter().copied());
-    let text = match items.as_slice() {
-        [] => return String::new(),
-        [one] => (*one).to_owned(),
-        [init @ .., last] => format!("{} or {last}", init.join(", ")),
-    };
-    if prefix.is_empty() {
-        text
-    } else {
-        weavon_ast::join_text!(prefix, " ", text)
+        out
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use weavon_ast::json::{show_char, show_string};
-
     use super::*;
 
     #[test]
@@ -296,24 +274,24 @@ mod tests {
 
     #[test]
     fn merge_prefers_meaningful_errors() {
-        let meaningful = PErr::new(at(2), Msg::Expect("x".to_owned()));
+        let meaningful = PErr::new(at(2), Msg(Kind::Expect, "x".to_owned()));
         let later_unknown = PErr::unknown(at(5));
         assert_eq!(meaningful.clone().merge(later_unknown.clone()), meaningful);
         assert_eq!(later_unknown.merge(meaningful.clone()), meaningful);
-        let earlier = PErr::new(at(1), Msg::Expect("y".to_owned()));
+        let earlier = PErr::new(at(1), Msg(Kind::Expect, "y".to_owned()));
         assert_eq!(earlier.merge(meaningful.clone()), meaningful);
     }
 
     #[test]
     fn unexpect_hides_system_unexpect() {
         let names = vec!["t".to_owned()];
-        let mut err = PErr::new(at(3), Msg::SysUnExpect("\"a\"".to_owned()));
-        err.push(Msg::UnExpect("'b'".to_owned()));
+        let mut err = PErr::new(at(3), Msg(Kind::SysUnExpect, "\"a\"".to_owned()));
+        err.push(Msg(Kind::UnExpect, "'b'".to_owned()));
         assert_eq!(
             err.format(&names),
             "\"t\" (line 1, column 3):\nunexpected 'b'"
         );
-        let sys = PErr::new(at(3), Msg::SysUnExpect("\"a\"".to_owned()));
+        let sys = PErr::new(at(3), Msg(Kind::SysUnExpect, "\"a\"".to_owned()));
         assert_eq!(
             sys.format(&names),
             "\"t\" (line 1, column 3):\nunexpected \"a\""
