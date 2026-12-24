@@ -269,8 +269,6 @@ fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<
     })
 }
 
-/// Gives the identifiers, links and images of a chapter the names that they
-/// have in the whole book.
 struct ChapterVisitor<'a, 'b, 'c> {
     id: &'a str,
     path: &'a str,

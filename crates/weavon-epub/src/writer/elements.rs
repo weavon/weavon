@@ -27,7 +27,6 @@ pub(super) fn has_word(words: &str, word: &str) -> bool {
     !word.is_empty() && words.split(' ').any(|other| other == word)
 }
 
-/// Returns the rule of an element in its parent. `base` is its [`base_rule`].
 pub(super) fn rule(name: &str, parent: &str, base: Rule) -> Rule {
     let block = Rename("div", "");
     let (parents, misplaced) = weavon_ast::match_name! { name,

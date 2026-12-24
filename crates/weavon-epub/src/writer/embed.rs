@@ -31,15 +31,15 @@ pub(super) fn embed_media(
         resources,
         context,
         status: Ok(()),
-        has_block_media: false,
+        may_need_block_pass: false,
     };
     walk_mut(doc, &mut inlines);
     let InlineMedia {
         mut status,
-        has_block_media,
+        may_need_block_pass,
         ..
     } = inlines;
-    if !has_block_media {
+    if !may_need_block_pass {
         return status;
     }
     walk_blocks_mut(doc, |block| {
@@ -56,14 +56,13 @@ pub(super) fn embed_media(
     status
 }
 
-/// The first pass, which also looks for blocks that need the second pass.
 struct InlineMedia<'a> {
     math: &'a HtmlMathMethod,
     version: EpubVersion,
     resources: &'a mut Resources,
     context: &'a mut Context,
     status: Result<()>,
-    has_block_media: bool,
+    may_need_block_pass: bool,
 }
 
 impl VisitorMut for InlineMedia<'_> {
@@ -80,7 +79,7 @@ impl VisitorMut for InlineMedia<'_> {
     }
 
     fn block(&mut self, block: &mut Block) {
-        self.has_block_media |= matches!(block, Block::RawBlock(..) | Block::Figure(..));
+        self.may_need_block_pass |= matches!(block, Block::RawBlock(..) | Block::Figure(..));
     }
 }
 

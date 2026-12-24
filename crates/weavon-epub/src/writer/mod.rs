@@ -642,17 +642,18 @@ impl Pages<'_> {
         .map_err(Into::into)
     }
 
-    /// Renders a page with a body. The default template writes the body once
-    /// and as it is, so it renders a mark, and the body then replaces the
-    /// mark without a layout.
+    /// Renders a page with a body. The default templates write the body once,
+    /// at the start of a line and without a pipe. Thus such a template can
+    /// render a mark, and the text of the body then replaces the mark.
     fn render_body(
         &self,
         fields: &mut TemplateContext,
         body: &str,
         context: &Context,
     ) -> Result<String> {
-        const MARK: &str = "\u{F8FF}body\u{F8FF}";
-        // The limit also counts the work of a layout.
+        const MARK: &str = "\u{E000}body\u{E000}";
+        // A render charges the memory of the body to the page limit. A body
+        // near the limit takes the full render, which gives the exact error.
         let fits = body.len() <= self.page_limit / 1024;
         // The template drops one final newline of a value.
         let text = body.strip_suffix('\n').unwrap_or(body);
@@ -673,9 +674,8 @@ impl Pages<'_> {
     }
 }
 
-/// Removes the characters that XML 1.0 forbids. Most pages have none, and a
-/// test of whole parts of the text finds that faster than a test of each
-/// character. The byte 0xEF starts U+FFFE and U+FFFF.
+/// Removes the characters that XML 1.0 forbids. Only a text with a control
+/// byte or the byte 0xEF, which starts U+FFFE and U+FFFF, can have one.
 fn strip_illegal_chars(text: &mut String) {
     let suspicious =
         |byte: u8| (byte < b' ' && !matches!(byte, b'\t' | b'\n' | b'\r')) || byte == 0xEF;
