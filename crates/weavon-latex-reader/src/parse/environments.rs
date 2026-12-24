@@ -120,13 +120,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let has_div_rule = !raw_tex
             && match class.kind {
                 EnvironmentKind::Tabular => position.is_some(),
-                EnvironmentKind::List => !self.in_list,
+                EnvironmentKind::List => !self.in_list && !self.native_features,
                 _ => false,
             }
             && start.is_some();
         self.div_rule.is_next = has_div_rule;
         let has_failed = position.is_some_and(|p| self.div_rule.failed.contains(&p));
-        let mut fails_as_list = class.kind == EnvironmentKind::List;
         if !has_failed || plain_scans() {
             let snapshot = if has_div_rule {
                 start.clone()
@@ -139,14 +138,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             let prev_len = blocks.len();
             match self.scope(|parser| parser.known_environment(name, class.kind, blocks)) {
                 Ok(()) => return Ok(()),
-                Err(Stop::Unexpected(message)) => {
+                Err(Stop::Unexpected(_)) => {
                     blocks.truncate(prev_len);
                     self.restore(snapshot);
-                    let has_failed_list = message.as_str() == NO_LIST;
-                    if fails_as_list && self.native_features && !has_failed_list {
-                        return self.raw_fallback(name, blocks);
-                    }
-                    fails_as_list |= has_failed_list;
                 }
                 Err(other) => {
                     blocks.truncate(prev_len);
@@ -157,7 +151,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 self.div_rule.failed.extend(position);
             }
         }
-        self.div_rule.failures += 1;
         if has_div_rule && let Some(snapshot) = start {
             let prev_len = blocks.len();
             let outer = self.body.take();
@@ -174,9 +167,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     return Err(other);
                 }
             }
-        }
-        if fails_as_list && self.native_features && self.in_list && !raw_tex {
-            return self.skip_raw_environment(name, RawEnd::OwnAndFirst);
         }
         self.raw_fallback(name, blocks)
     }
@@ -371,7 +361,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     fn list_environment(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<()> {
         let in_list = std::mem::replace(&mut self.in_list, true);
-        let list = self.list(name, in_list);
+        let list = self.list(name, in_list, blocks);
         self.in_list = in_list;
         match list {
             Ok(Block::Div(..)) if self.raw_tex() => {
@@ -424,11 +414,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn div_environment(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<()> {
         self.bump();
         self.skip_argument_tokens();
-        let in_list = self.in_list;
-        self.in_list &= !self.native_features;
-        let result = self.div_body(name, blocks);
-        self.in_list = in_list;
-        result
+        self.div_body(name, blocks)
     }
 
     /// An environment of a known name that Pandoc reads as one that it does
@@ -496,14 +482,18 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         ))
     }
 
-    /// A list. A description item without a term, content before the first
-    /// item of `description`, or an option of `description` makes a `Div` with
-    /// the class of the environment, as in Pandoc. In a list, Pandoc has no
-    /// `Div` with items, so this rule fails there. A list without items is a
-    /// list only when nothing stands before its end. For `itemize` and
-    /// `description`, not even a space can stand there. `enumerate` permits its
-    /// option, spaces and a counter command of an `enum` counter.
-    fn list(&mut self, name: &str, in_list: bool) -> R<Block> {
+    /// A list. In Pandoc, a description item without a term, content before the
+    /// first item of `description`, or an option of `description` makes a `Div`
+    /// with the class of the environment, without the terms. In a list, Pandoc
+    /// has no `Div` with items, so this rule fails there. The native mode keeps
+    /// the terms and the content. It makes a `Div` only when no item has a term,
+    /// and content before the first item of `description` goes to `before`,
+    /// except raw TeX such as `\tightlist`, which only sets the layout. A list
+    /// without items is a list only when nothing stands before its end. For
+    /// `itemize` and `description`, not even a space can stand there.
+    /// `enumerate` permits its option, spaces and a counter command of an `enum`
+    /// counter.
+    fn list(&mut self, name: &str, in_list: bool, before: &mut Vec<Block>) -> R<Block> {
         let mut attributes = ListAttributes {
             start: 1,
             style: ListNumberStyle::DefaultStyle,
@@ -525,11 +515,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.skip_blank();
         }
         let is_description = name == "description";
-        let div_rule = self.div_rule.is_next.then_some(self.div_rule.failures);
+        let has_div_rule = self.div_rule.is_next;
+        let pandoc_rules = !self.native_features;
         let mut valid = name != "enumerate" || self.option_is_closed() != Some(false);
         let option = self.bracket_tokens()?;
         match &option {
-            Some(_) if is_description => valid = false,
+            Some(_) if is_description => valid = !pandoc_rules,
             Some(label) => {
                 (attributes.style, attributes.delim) = list_label(&self.tokens_text(label));
             }
@@ -554,6 +545,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let counted = self.bumps;
         let mut items = Vec::new();
         let mut terms = Vec::new();
+        let mut has_term = false;
         let mut lead = Vec::new();
         let mut rounds = Rounds::default();
         loop {
@@ -576,19 +568,19 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             if next_word != Some("item") {
                 if next_word == Some("end") {
                     let end = self.environment_name_ahead();
-                    if !self.native_features && end.as_deref() != Some(name) {
+                    if pandoc_rules && end.as_deref() != Some(name) {
                         return Err(Stop::Unexpected(NO_LIST.into_text()));
                     }
                     break;
                 }
-                valid &= !is_description || !items.is_empty();
+                valid &= !(pandoc_rules && is_description && items.is_empty());
                 self.in_list = valid || in_list;
-                let before = self.bumps;
+                let start = self.bumps;
                 let blocks = self.blocks(End::Item(name))?;
                 if items.is_empty() {
                     lead.extend(blocks);
                 }
-                if self.bumps == before {
+                if self.bumps == start {
                     self.bump();
                 }
                 continue;
@@ -604,11 +596,13 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             } else {
                 self.scope(|parser| parser.bracket_inlines())?
             };
-            let has_list_content =
-                in_list || valid && !items.is_empty() && self.reads_again(div_rule);
-            valid &= !is_description || term.is_some();
-            if has_list_content && !valid {
-                return Err(Stop::Unexpected(NO_LIST.into_text()));
+            has_term |= term.is_some();
+            if pandoc_rules {
+                let has_list_content = in_list || valid && !items.is_empty() && has_div_rule;
+                valid &= !is_description || term.is_some();
+                if has_list_content && !valid {
+                    return Err(Stop::Unexpected(NO_LIST.into_text()));
+                }
             }
             self.in_list = valid;
             if !is_description {
@@ -627,8 +621,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 _ => Block::DefinitionList(Vec::new()),
             });
         }
+        valid &= pandoc_rules || !is_description || has_term;
         if items.is_empty() || !valid {
-            if valid && self.reads_again(div_rule) {
+            if valid && has_div_rule {
                 return Err(Stop::Unexpected(NO_LIST.into_text()));
             }
             let mut content = lead;
@@ -641,13 +636,17 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(match name {
             "itemize" => Block::BulletList(items),
             "enumerate" => Block::ordered_list(attributes, items),
-            _ => Block::DefinitionList(
-                terms
-                    .into_iter()
-                    .zip(items)
-                    .map(|(term, content)| (term, vec![content]))
-                    .collect(),
-            ),
+            _ => {
+                lead.retain(|block| !matches!(block, Block::RawBlock(..)));
+                before.append(&mut lead);
+                Block::DefinitionList(
+                    terms
+                        .into_iter()
+                        .zip(items)
+                        .map(|(term, content)| (term, vec![content]))
+                        .collect(),
+                )
+            }
         })
     }
 

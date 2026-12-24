@@ -8,9 +8,6 @@ pub enum RawEnd {
     First,
     /// The one that matches the `\begin{NAME}`, with macros expanded.
     Own,
-    /// As `Own`. It is an error when that is not the first one, because the
-    /// list around the environment then fails in Pandoc.
-    OwnAndFirst,
 }
 
 impl<'a, 'c> Parser<'a, 'c> {
@@ -36,7 +33,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         }) {
             return Ok(false);
         }
-        let div_rule = (!self.in_list).then_some(self.div_rule.failures);
+        let has_div_rule = !self.in_list && !self.native_features;
         let in_list = std::mem::replace(&mut self.in_list, true);
         let outer = self.body.take();
         let list = self.fast_list_body(name, opened);
@@ -54,7 +51,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                         format!("expecting \\end{{{name}}}").into(),
                     ));
                 }
-                if matches!(block, Block::Div(_)) && self.reads_again(div_rule) {
+                if matches!(block, Block::Div(_)) && has_div_rule {
                     return Err(Stop::Unexpected(NO_LIST.into()));
                 }
                 blocks.push(block);
@@ -178,7 +175,6 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     pub fn skip_raw_environment(&mut self, name: &str, end: RawEnd) -> R<()> {
-        let start = self.raw_position();
         self.bump();
         self.skip_argument_tokens();
         let mut nesting = 0usize;
@@ -197,13 +193,6 @@ impl<'a, 'c> Parser<'a, 'c> {
             if (ends || self.is_word(tok, "begin"))
                 && self.environment_name_ahead_cow().as_deref() == Some(name)
             {
-                if end == RawEnd::OwnAndFirst {
-                    let first = self.environment_marks().next_end(name, start);
-                    let is_first = self.pending.is_empty() && first == Some(self.raw_position());
-                    if ends && !is_first || !ends && first.is_some() {
-                        return Err(Stop::Unexpected(NO_LIST.into()));
-                    }
-                }
                 if ends && (nesting == 0 || end == RawEnd::First) {
                     self.bump();
                     self.skip_argument_tokens();

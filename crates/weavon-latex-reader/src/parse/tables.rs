@@ -349,19 +349,17 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     /// A parse error inside a cell ends the cell, and the cell keeps the
     /// blocks before the error, as in Pandoc. An error of `$` math fails the
-    /// table instead. In the native mode, a list in a cell is not in the list
-    /// around the table, so that a list that fails keeps its text as a `Div`.
+    /// table instead.
     pub(super) fn cell(&mut self, tokens: Vec<Tok>) -> R<Cell> {
         if let Some(cell) = self.plain_cell(&tokens)? {
             return Ok(cell);
         }
         self.scope(|parser| {
             parser.with_tokens(tokens, |parser| {
-                let saved = (parser.cell_copies, parser.top_depth, parser.in_list);
+                let saved = (parser.cell_copies, parser.top_depth);
                 (parser.cell_copies, parser.top_depth) = (parser.copies, parser.depth);
-                parser.in_list &= !parser.native_features;
                 let cell = parser.cell_content();
-                (parser.cell_copies, parser.top_depth, parser.in_list) = saved;
+                (parser.cell_copies, parser.top_depth) = saved;
                 cell
             })
         })

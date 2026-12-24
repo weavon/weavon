@@ -196,7 +196,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 let prev_len = blocks.len();
                 let res = self.group(|parser| match parser.fast_list(&environment, blocks) {
                     Ok(handled) => Ok(handled),
-                    Err(Stop::Unexpected(message)) => {
+                    Err(Stop::Unexpected(_)) => {
                         blocks.truncate(prev_len);
                         parser.position = saved_pos;
                         parser.pending.clear();
@@ -207,13 +207,12 @@ impl<'a, 'c> Parser<'a, 'c> {
                         parser.math_failed = false;
                         parser.quote_kinds.truncate(saved_quotes);
                         parser.restore_numbers(numbers);
-                        if parser.native_features && message != NO_LIST {
+                        if parser.native_features {
                             parser.skip_raw_environment(&environment, RawEnd::Own)?;
                             return Ok(true);
                         }
                         let position = parser.source_position();
                         parser.div_rule.failed.extend(position);
-                        parser.div_rule.failures += 1;
                         Ok(false)
                     }
                     Err(err) => Err(err),
