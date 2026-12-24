@@ -1,15 +1,29 @@
 //! The Unicode Line Breaking Algorithm (UAX #14).
 
+use std::sync::OnceLock;
+
 use crate::text::BreakOpportunity;
 
 include!(concat!(env!("OUT_DIR"), "/line_break.rs"));
 
+/// The next state and the break for each class and each state.
+fn steps() -> &'static [u8] {
+    static STEPS: OnceLock<Vec<u8>> = OnceLock::new();
+    STEPS.get_or_init(|| {
+        let mut steps = Vec::new();
+        crate::runs::each_run(PACKED_STEPS, |length, step| {
+            steps.resize(steps.len() + length as usize, step);
+        });
+        steps
+    })
+}
+
 pub(crate) fn line_breaks(text: &str) -> impl Iterator<Item = BreakOpportunity> + '_ {
+    let (classes, steps) = (CLASSES.runs(), steps());
     let mut state = 0;
     text.char_indices()
         .filter_map(move |(offset, c)| {
-            let class = CLASSES.number(u32::from(c)).unwrap_or_default();
-            let step = STEPS.get(class)?.get(state)?;
+            let step = steps.get(classes.number(u32::from(c)) * STATES + state)?;
             state = usize::from(step & ((1 << STATE_BITS) - 1));
             let kind = step >> STATE_BITS;
             (kind != 0).then_some(BreakOpportunity {
@@ -56,8 +70,8 @@ mod tests {
         };
         for c in (0..=u32::from(char::MAX)).filter_map(char::from_u32) {
             assert_eq!(
-                super::CLASSES.number(u32::from(c)),
-                sample_of(c).and_then(|&s| super::CLASSES.number(u32::from(s))),
+                Some(super::CLASSES.runs().number(u32::from(c))),
+                sample_of(c).map(|&s| super::CLASSES.runs().number(u32::from(s))),
                 "U+{:04X}",
                 u32::from(c)
             );

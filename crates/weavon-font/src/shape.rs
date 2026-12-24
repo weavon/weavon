@@ -9,11 +9,11 @@ use crate::emoji::{is_sequence_part, sequence_glyphs};
 use crate::face::{Face, GlyphId};
 use crate::facedata::FaceData;
 use crate::fallback::{
-    grapheme_clusters, is_extended_pictographic, is_ignorable_char, is_preserved_variation_or_tag,
-    resolve_cluster_in_faces,
+    grapheme_clusters, is_ignorable_char, is_preserved_variation_or_tag, resolve_cluster_in_faces,
 };
 use crate::nfc::nfc_clusters;
 use crate::otl;
+use crate::properties::{self, flags};
 use crate::text::{Direction, needs_complex_shaper};
 
 /// An ordered list of fonts. A character uses the first font that has it.
@@ -539,7 +539,9 @@ fn itemize(
         if group.is_empty() {
             continue;
         }
-        let cluster_has_pictograph = group.iter().any(|(_, c)| is_extended_pictographic(*c));
+        let cluster_has_pictograph = group
+            .iter()
+            .any(|(_, c)| properties::flags(*c) & flags::PICTOGRAPHIC != 0);
 
         // When a grapheme cluster has multiple visible code points (such as a
         // base letter plus combining mark or an emoji sequence), pick the first

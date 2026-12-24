@@ -5,17 +5,65 @@
 //! Vietnamese, Greek, Cyrillic, Arabic, Hebrew, and Kana) so decomposed
 //! NFD text from macOS and other tools maps to precomposed glyphs.
 
+#[cfg(test)]
 mod ccc_table;
+#[cfg(test)]
 mod composition_table;
 
 use std::borrow::Cow;
 use std::ops::Range;
-use weavon_ast::slicing::SliceExt as _;
+use std::sync::OnceLock;
 
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
 
-use ccc_table::CCC_RANGES;
-use composition_table::COMP;
+use crate::runs::{Bits, Recent};
+
+include!(concat!(env!("OUT_DIR"), "/nfc.rs"));
+
+/// A canonical composition of the Basic Multilingual Plane: the two parts and
+/// the composed character.
+type Composition = (u16, u16, u16);
+
+struct Compositions {
+    by_parts: Vec<Composition>,
+    by_composed: Vec<Composition>,
+}
+
+/// Unpacks the compositions. The stream has the count of the second parts and
+/// their distances, then the count of the compositions. A composition is the
+/// distance from the last composed character, the signed distance from the
+/// last first part, and the index of the second part in [`Recent`].
+fn compositions() -> &'static Compositions {
+    static COMPOSITIONS: OnceLock<Compositions> = OnceLock::new();
+    COMPOSITIONS.get_or_init(|| {
+        let mut bits = Bits::new(PACKED_COMPOSITIONS);
+        let mut last = 0;
+        let seconds: Vec<u32> = (0..bits.number(0))
+            .map(|_| {
+                last += bits.number(4);
+                last
+            })
+            .collect();
+        let mut recent = Recent::new();
+        let (mut first, mut composed) = (0, 0);
+        let by_composed: Vec<Composition> = (0..bits.number(0))
+            .map(|_| {
+                composed += bits.number(0);
+                first += bits.signed(5);
+                let second = recent.take(bits.number(0) as usize);
+                let second = seconds.copy_at(usize::from(second));
+                (first as u16, second as u16, composed as u16)
+            })
+            .collect();
+        let mut by_parts = by_composed.clone();
+        by_parts.sort_cold();
+        Compositions {
+            by_parts,
+            by_composed,
+        }
+    })
+}
 
 const S_BASE: u32 = 0xAC00;
 const L_BASE: u32 = 0x1100;
@@ -33,13 +81,7 @@ pub(crate) fn canonical_combining_class(c: char) -> u8 {
     if !(0x0300..=0xFFFF).contains(&cp) {
         return 0;
     }
-    let cp = cp as u16;
-    let idx = CCC_RANGES.partition_point(|&(lo, _, _)| lo <= cp);
-    if idx == 0 {
-        return 0;
-    }
-    let (_, hi, ccc) = CCC_RANGES[idx - 1];
-    if cp <= hi { ccc } else { 0 }
+    COMBINING_CLASS_VALUES.copy_at(COMBINING_CLASSES.runs().number(cp))
 }
 
 /// Composes two characters if they form a primary canonical pair or a
@@ -59,9 +101,9 @@ fn compose_pair(a: char, b: char) -> Option<char> {
     }
     let a16 = u16::try_from(au).ok()?;
     let b16 = u16::try_from(bu).ok()?;
-    COMP.binary_search_by_key(&(a16, b16), |&(x, y, _)| (x, y))
-        .ok()
-        .and_then(|i| char::from_u32(u32::from(COMP.at(i).2)))
+    let table = &compositions().by_parts;
+    let found = table.binary_search_by_key(&(a16, b16), |&(x, y, _)| (x, y));
+    char::from_u32(u32::from(table.at(found.ok()?).2))
 }
 
 /// Returns the two-character canonical decomposition of `c` if it exists
@@ -71,9 +113,10 @@ fn decompose_bmp(c: char) -> Option<(char, char)> {
     if cp < 0x00C0 {
         return None;
     }
-    COMP.iter()
-        .find(|&&(_, _, r)| r == cp)
-        .and_then(|&(a, b, _)| Some((char::from_u32(u32::from(a))?, char::from_u32(u32::from(b))?)))
+    let table = &compositions().by_composed;
+    let found = table.binary_search_by_key(&cp, |&(_, _, r)| r).ok()?;
+    let &(a, b, _) = table.at(found);
+    Some((char::from_u32(u32::from(a))?, char::from_u32(u32::from(b))?))
 }
 
 /// Recursively expands `c` into its canonical decomposition (excluding Hangul).
@@ -261,7 +304,21 @@ pub(crate) fn nfc_clusters(text: &str) -> Vec<(Range<usize>, char)> {
 
 #[cfg(test)]
 mod tests {
+    use super::ccc_table::CCC_RANGES;
+    use super::composition_table::COMP;
     use super::*;
+
+    #[test]
+    fn the_unpacked_tables_are_the_source_tables() {
+        assert_eq!(compositions().by_parts, COMP);
+        for c in '\0'..=char::MAX {
+            let range = CCC_RANGES
+                .iter()
+                .find(|&&(lo, hi, _)| (u32::from(lo)..=u32::from(hi)).contains(&u32::from(c)));
+            let class = range.map_or(0, |&(_, _, class)| class);
+            assert_eq!(canonical_combining_class(c), class, "{c:?}");
+        }
+    }
 
     #[test]
     fn every_comp_pair_triggers_fast_path_and_composes() {

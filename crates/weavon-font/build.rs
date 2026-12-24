@@ -1,10 +1,29 @@
-//! Writes the tables of `unicode-bidi` and `unicode-linebreak` in a compact form.
+//! Writes the character tables in a packed form.
 
+// The build script uses only a part of these modules, which the crate shares.
 #[path = "src/bidi/classes.rs"]
 mod classes;
+#[path = "src/nfc/ccc_table.rs"]
+mod combining_class;
+#[path = "src/nfc/composition_table.rs"]
+mod composition;
+#[path = "src/runs.rs"]
+#[expect(dead_code, reason = "only the crate searches in the runs")]
+mod runs;
+#[path = "src/script.rs"]
+#[expect(
+    dead_code,
+    unreachable_pub,
+    reason = "only the crate exports the scripts and uses their names"
+)]
+mod script;
+#[path = "src/properties"]
+mod properties {
+    pub(crate) mod flags;
+    pub(crate) mod source;
+}
 
-use std::collections::HashMap;
-use std::fmt::Write as _;
+use std::collections::{BTreeSet, HashMap};
 use std::iter::once;
 use std::{env, fs, io, path::PathBuf};
 
@@ -15,59 +34,199 @@ fn characters() -> impl Iterator<Item = char> {
     (0..=u32::from(char::MAX)).filter_map(char::from_u32)
 }
 
-fn run_table_source(
-    name: &str,
-    number_bits: u32,
-    number: impl Fn(char) -> usize,
-) -> io::Result<String> {
-    let block_bits = u16::BITS - number_bits;
-    let (mut blocks, mut runs, mut last) = (Vec::new(), Vec::new(), None);
-    for c in characters() {
-        let code = u32::from(c);
-        while blocks.len() <= (code >> block_bits) as usize {
-            blocks.push(u16::try_from(runs.len()).map_err(io::Error::other)?);
+/// Writes the stream that `runs::Bits` reads.
+#[derive(Default)]
+struct Bits {
+    bytes: Vec<u8>,
+    len: usize,
+}
+
+impl Bits {
+    fn bit(&mut self, bit: bool) {
+        if self.len.is_multiple_of(8) {
+            self.bytes.push(0);
         }
-        let number = number(c);
-        if last != Some(number) {
-            let offset = code & ((1 << block_bits) - 1);
-            let low = u32::try_from(number).map_err(io::Error::other)?;
-            if low >> number_bits != 0 {
-                return Err(io::Error::other(format!(
-                    "{name}: {number} is more than {number_bits} bits"
-                )));
-            }
-            runs.push((offset << number_bits) | low);
-            last = Some(number);
+        if let Some(last) = self.bytes.last_mut() {
+            *last |= u8::from(bit) << (7 - self.len % 8);
+        }
+        self.len += 1;
+    }
+
+    fn number(&mut self, value: usize, low: u32) {
+        let value = value + (1 << low);
+        let width = value.ilog2();
+        for _ in low..width {
+            self.bit(false);
+        }
+        for at in (0..=width).rev() {
+            self.bit(value >> at & 1 == 1);
         }
     }
-    blocks.push(u16::try_from(runs.len()).map_err(io::Error::other)?);
+
+    fn signed(&mut self, value: i32, low: u32) {
+        let number = (value << 1) ^ (value >> 31);
+        self.number(number.unsigned_abs() as usize, low);
+    }
+
+    fn source(&self, name: &str) -> String {
+        format!("static {name}: &[u8] = &{:?};\n", self.bytes)
+    }
+}
+
+/// Finds the indices that `runs::Recent` turns into the values again.
+struct Recent(Vec<u8>);
+
+impl Recent {
+    fn new() -> Self {
+        Self(once(u8::MAX).chain(0..u8::MAX).collect())
+    }
+
+    fn index(&mut self, value: u8) -> usize {
+        let index = self.0.iter().position(|&known| known == value);
+        let index = index.unwrap_or_default();
+        self.0.remove(index);
+        self.0.insert(0, value);
+        index
+    }
+}
+
+fn pack_runs(values: impl Iterator<Item = u8>) -> io::Result<Bits> {
+    let mut found: Vec<(usize, u8)> = Vec::new();
+    for value in values {
+        match found.last_mut() {
+            Some((length, last)) if *last == value => *length += 1,
+            _ => found.push((1, value)),
+        }
+    }
+    let mut bits = Bits::default();
+    bits.number(found.len(), 0);
+    let mut recent = Recent::new();
+    for &(length, value) in &found {
+        bits.number(length - 1, 1);
+        let index = recent.index(value).checked_sub(1);
+        let index = index.ok_or_else(|| io::Error::other("The first run has the number 255"))?;
+        bits.number(index, 0);
+    }
+    let mut unpacked = Vec::new();
+    runs::each_run(bits.bytes.clone().leak(), |length, value| {
+        unpacked.push((length as usize, value));
+    });
+    if unpacked != found {
+        return Err(io::Error::other("The packed runs differ from the runs"));
+    }
+    Ok(bits)
+}
+
+/// Writes a `RunTable` for all code points. A surrogate has the number of the
+/// character before it.
+fn run_table(name: &str, number: impl Fn(char) -> usize) -> io::Result<String> {
+    let mut last = 0;
+    let mut numbers = Vec::new();
+    for code in 0..=u32::from(char::MAX) {
+        if let Some(c) = char::from_u32(code) {
+            last = u8::try_from(number(c)).map_err(io::Error::other)?;
+        }
+        numbers.push(last);
+    }
+    if numbers
+        .iter()
+        .any(|&number| number >> runs::NUMBER_BITS != 0)
+    {
+        return Err(io::Error::other(format!("{name} has too many numbers")));
+    }
+    let bits = pack_runs(numbers.into_iter())?;
     Ok(format!(
-        "static {name}: crate::runs::RunTable = crate::runs::RunTable {{\n    \
-         number_bits: {number_bits},\n    blocks: &{blocks:?},\n    runs: &{runs:?},\n}};\n"
+        "static {name}: crate::runs::RunTable = crate::runs::RunTable::new(&{:?});\n",
+        bits.bytes
     ))
 }
 
+/// Writes a `RunTable` of the index of each value in a list, and the list.
+fn value_table<T: Copy + Ord + std::fmt::Debug>(
+    name: &str,
+    list: &str,
+    value: impl Fn(char) -> T,
+) -> io::Result<String> {
+    let values: BTreeSet<T> = characters().map(&value).collect();
+    let values: Vec<T> = values.into_iter().collect();
+    let table = run_table(name, |c| {
+        let value = value(c);
+        values
+            .iter()
+            .position(|&known| known == value)
+            .unwrap_or(usize::MAX)
+    })?;
+    let kind = std::any::type_name::<T>();
+    Ok(format!(
+        "{table}static {list}: [{kind}; {}] = {values:?};\n",
+        values.len()
+    ))
+}
+
+fn properties() -> io::Result<String> {
+    use properties::{flags, source};
+    value_table("RUNS", "VALUES", |c| {
+        let code = u32::from(c);
+        (source::script(code) as u16) << flags::BITS | source::flags_of(code)
+    })
+}
+
+fn nfc() -> io::Result<String> {
+    let mut out = value_table("COMBINING_CLASSES", "COMBINING_CLASS_VALUES", |c| {
+        let c = u32::from(c);
+        let ranges = combining_class::CCC_RANGES.iter();
+        ranges
+            .filter(|&&(lo, hi, _)| (u32::from(lo)..=u32::from(hi)).contains(&c))
+            .map(|&(_, _, class)| class)
+            .next()
+            .unwrap_or_default()
+    })?;
+    let mut compositions = composition::COMP.to_vec();
+    compositions.sort_by_key(|&(_, _, composed)| composed);
+    let seconds: BTreeSet<u16> = compositions.iter().map(|&(_, second, _)| second).collect();
+    let mut bits = Bits::default();
+    bits.number(seconds.len(), 0);
+    let mut last = 0;
+    for &second in &seconds {
+        bits.number(usize::from(second - last), 4);
+        last = second;
+    }
+    bits.number(compositions.len(), 0);
+    let mut recent = Recent::new();
+    let (mut last_first, mut last_composed) = (0, 0);
+    for (first, second, composed) in compositions {
+        bits.number(usize::from(composed - last_composed), 0);
+        bits.signed(i32::from(first) - last_first, 5);
+        let second = seconds.iter().position(|&known| known == second);
+        let second = u8::try_from(second.unwrap_or(usize::MAX)).map_err(io::Error::other)?;
+        bits.number(recent.index(second), 0);
+        (last_first, last_composed) = (i32::from(first), composed);
+    }
+    out += &bits.source("PACKED_COMPOSITIONS");
+    Ok(out)
+}
+
 fn bidi() -> io::Result<String> {
-    let class_number = |c| {
+    let mut out = run_table("CLASSES", |c| {
         let class = HardcodedBidiData.bidi_class(c);
         let known = classes::BY_NUMBER.iter().position(|&known| known == class);
         known.unwrap_or(usize::MAX)
-    };
-    let mut out = run_table_source("CLASSES", classes::NUMBER_BITS, class_number)?;
-    let mut brackets = Vec::new();
-    for c in characters() {
-        if let Some(bracket) = HardcodedBidiData.bidi_matched_opening_bracket(c) {
-            let c = u16::try_from(u32::from(c)).map_err(io::Error::other)?;
-            let opening = u16::try_from(u32::from(bracket.opening)).map_err(io::Error::other)?;
-            brackets.push((c, opening, bracket.is_open));
-        }
+    })?;
+    let brackets: Vec<_> = characters()
+        .filter_map(|c| Some((c, HardcodedBidiData.bidi_matched_opening_bracket(c)?)))
+        .collect();
+    let mut bits = Bits::default();
+    bits.number(brackets.len(), 0);
+    let mut last = 0;
+    for (c, pair) in brackets {
+        let c = i32::from(u16::try_from(u32::from(c)).map_err(io::Error::other)?);
+        let opening = i32::from(u16::try_from(u32::from(pair.opening)).map_err(io::Error::other)?);
+        bits.number((c - last).unsigned_abs() as usize, 0);
+        bits.signed(opening - c, 0);
+        bits.number(usize::from(pair.is_open), 0);
+        last = c;
     }
-    writeln!(
-        out,
-        "static BRACKETS: [(u16, u16, bool); {}] = {brackets:?};",
-        brackets.len()
-    )
-    .map_err(io::Error::other)?;
+    out += &bits.source("PACKED_BRACKETS");
     Ok(out)
 }
 
@@ -148,26 +307,33 @@ fn line_break_state_machine() -> io::Result<String> {
             columns.push(column);
         }
     }
-    let mut out = run_table_source("CLASSES", 6, |c| {
+    let classes = run_table("CLASSES", |c| {
         class_of_sample[sample_of[&(break_property(u32::from(c)) as u8)]]
     })?;
-    writeln!(
-        out,
-        "const STATE_BITS: u32 = {STATE_BITS};\nconst MANDATORY: u8 = {MANDATORY};\n\
-         static STEPS: [[u8; {}]; {}] = {columns:?};",
-        steps.len(),
-        columns.len()
-    )
-    .map_err(io::Error::other)?;
-    Ok(out)
+    let packed = pack_runs(columns.concat().into_iter())?.source("PACKED_STEPS");
+    Ok(format!(
+        "{classes}{packed}const STATE_BITS: u32 = {STATE_BITS};\n\
+         const MANDATORY: u8 = {MANDATORY};\nconst STATES: usize = {};\n",
+        steps.len()
+    ))
 }
 
 fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=src/bidi/classes.rs");
+    for file in [
+        "bidi/classes.rs",
+        "nfc",
+        "properties",
+        "runs.rs",
+        "script.rs",
+    ] {
+        println!("cargo:rerun-if-changed=src/{file}");
+    }
     let out = PathBuf::from(
         env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("OUT_DIR is missing"))?,
     );
     fs::write(out.join("bidi.rs"), bidi()?)?;
+    fs::write(out.join("nfc.rs"), nfc()?)?;
+    fs::write(out.join("properties.rs"), properties()?)?;
     fs::write(out.join("line_break.rs"), line_break_state_machine()?)
 }

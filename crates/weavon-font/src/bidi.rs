@@ -1,26 +1,48 @@
 mod classes;
 
+use std::sync::OnceLock;
+
 use unicode_bidi::data_source::BidiMatchedOpeningBracket;
 use unicode_bidi::{BidiClass, BidiDataSource};
 
+use crate::runs::Bits;
+
 include!(concat!(env!("OUT_DIR"), "/bidi.rs"));
+
+/// Returns the brackets with their opening bracket, sorted. The stream has
+/// their count, and then for each bracket its distance from the last bracket,
+/// the signed distance of its opening bracket, and 1 for an opening bracket.
+fn brackets() -> &'static [(u16, u16, bool)] {
+    static BRACKETS: OnceLock<Vec<(u16, u16, bool)>> = OnceLock::new();
+    BRACKETS.get_or_init(|| {
+        let mut bits = Bits::new(PACKED_BRACKETS);
+        let mut bracket = 0;
+        (0..bits.number(0))
+            .map(|_| {
+                bracket += bits.number(0).cast_signed();
+                let opening = bracket + bits.signed(0);
+                (bracket as u16, opening as u16, bits.number(0) == 1)
+            })
+            .collect()
+    })
+}
 
 pub(crate) struct Data;
 
 impl BidiDataSource for Data {
     fn bidi_class(&self, c: char) -> BidiClass {
-        CLASSES
-            .number(u32::from(c))
-            .and_then(|number| classes::BY_NUMBER.get(number).copied())
+        let number = CLASSES.runs().number(u32::from(c));
+        classes::BY_NUMBER
+            .get(number)
+            .copied()
             .unwrap_or(BidiClass::L)
     }
 
     fn bidi_matched_opening_bracket(&self, c: char) -> Option<BidiMatchedOpeningBracket> {
         let c = u16::try_from(u32::from(c)).ok()?;
-        let pair = BRACKETS
-            .binary_search_by_key(&c, |&(bracket, ..)| bracket)
-            .ok()?;
-        let &(_, opening, is_open) = BRACKETS.get(pair)?;
+        let brackets = brackets();
+        let found = brackets.binary_search_by_key(&c, |&(bracket, ..)| bracket);
+        let &(_, opening, is_open) = brackets.get(found.ok()?)?;
         Some(BidiMatchedOpeningBracket {
             opening: char::from_u32(u32::from(opening))?,
             is_open,

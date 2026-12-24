@@ -1,0 +1,354 @@
+//! The ranges of the character properties. Only `build.rs` and the tests use
+//! them. The program has a table with the same values.
+
+use super::flags;
+use crate::script::ScriptId;
+
+pub(crate) fn script(code: u32) -> ScriptId {
+    match code {
+        0x0041..=0x005A
+        | 0x0061..=0x007A
+        | 0x00C0..=0x024F
+        | 0x0300..=0x036F
+        | 0x1AB0..=0x1AFF
+        | 0x1DC0..=0x1DFF
+        | 0x1E00..=0x1EFF
+        | 0x2C60..=0x2C7F
+        | 0xA720..=0xA7FF
+        | 0xAB30..=0xAB6F => ScriptId::Latin,
+        0x0370..=0x03FF | 0x1F00..=0x1FFF => ScriptId::Greek,
+        0x0400..=0x052F | 0x2DE0..=0x2DFF | 0xA640..=0xA69F => ScriptId::Cyrillic,
+        0x0530..=0x058F | 0xFB13..=0xFB17 => ScriptId::Armenian,
+        0x0590..=0x05FF | 0xFB1D..=0xFB4F => ScriptId::Hebrew,
+        0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF => {
+            ScriptId::Arabic
+        }
+        0x0900..=0x097F | 0xA8E0..=0xA8FF => ScriptId::Devanagari,
+        0x0980..=0x09FF => ScriptId::Bengali,
+        0x0A00..=0x0A7F => ScriptId::Gurmukhi,
+        0x0A80..=0x0AFF => ScriptId::Gujarati,
+        0x0B00..=0x0B7F => ScriptId::Oriya,
+        0x0B80..=0x0BFF => ScriptId::Tamil,
+        0x0C00..=0x0C7F => ScriptId::Telugu,
+        0x0C80..=0x0CFF => ScriptId::Kannada,
+        0x0D00..=0x0D7F => ScriptId::Malayalam,
+        0x0D80..=0x0DFF => ScriptId::Sinhala,
+        0x0E00..=0x0E7F => ScriptId::Thai,
+        0x0E80..=0x0EFF => ScriptId::Lao,
+        0x0F00..=0x0FFF => ScriptId::Tibetan,
+        0x1000..=0x109F | 0xA9E0..=0xA9FF | 0xAA60..=0xAA7F => ScriptId::Myanmar,
+        0x10A0..=0x10FF | 0x1C90..=0x1CBF | 0x2D00..=0x2D2F => ScriptId::Georgian,
+        0x1100..=0x11FF | 0x3164 | 0xA960..=0xA97F | 0xD7B0..=0xD7FF | 0xFFA0..=0xFFDC => {
+            ScriptId::HangulJamo
+        }
+        0x1200..=0x139F | 0x2D80..=0x2DDF | 0xAB00..=0xAB2F => ScriptId::Ethiopic,
+        0x1780..=0x17FF | 0x19E0..=0x19FF => ScriptId::Khmer,
+        0x2190..=0x21FF | 0x2500..=0x25FF | 0x27F0..=0x27FF | 0x2900..=0x297F => ScriptId::Symbols,
+        0x2200..=0x22FF
+        | 0x27C0..=0x27EF
+        | 0x2980..=0x2AFF
+        | 0x1D400..=0x1D7FF
+        | 0x2100..=0x214F => ScriptId::Math,
+        0x2600..=0x27BF | 0x1F000..=0x1FAFF => ScriptId::Emoji,
+        0x3041..=0x3096 | 0x3099..=0x30FF | 0x31F0..=0x31FF | 0xFF61..=0xFF9F => ScriptId::Kana,
+        0x3131..=0x3163 | 0x3165..=0x318E | 0xAC00..=0xD7A3 => ScriptId::Hangul,
+        0xFF01..=0xFF60 | 0xFFE0..=0xFFE6 | 0xFFE8..=0xFFEE | 0xFE10..=0xFE19 | 0xFE30..=0xFE4F => {
+            ScriptId::FullwidthPunct
+        }
+        0x2E80..=0x2E99
+        | 0x2E9B..=0x2EF3
+        | 0x2F00..=0x2FD5
+        | 0x2FF0..=0x2FFF
+        | 0x3000..=0x303F
+        | 0x3105..=0x312F
+        | 0x3190..=0x31E3
+        | 0x3200..=0x33FF
+        | 0x3400..=0x4DBF
+        | 0x4E00..=0x9FFF
+        | 0xF900..=0xFA6D => ScriptId::Han,
+        0xFA70..=0xFAD9 | 0x20000..=0x3FFFF => ScriptId::RareHan,
+        _ => ScriptId::Other,
+    }
+}
+
+pub(crate) fn flags_of(code: u32) -> u16 {
+    [
+        (is_grapheme_extend(code), flags::EXTEND),
+        (is_extended_pictographic(code), flags::PICTOGRAPHIC),
+        (is_picture(code), flags::PICTURE),
+        (is_cjk_or_fullwidth(code), flags::CJK),
+        (is_keep_all_word_char(code), flags::KEEP_ALL),
+        (
+            matches!(code, 0x1100..=0x115F | 0xA960..=0xA97C),
+            flags::HANGUL_L,
+        ),
+        (
+            matches!(code, 0x1160..=0x11A7 | 0xD7B0..=0xD7C6),
+            flags::HANGUL_V,
+        ),
+        (
+            matches!(code, 0x11A8..=0x11FF | 0xD7CB..=0xD7FB),
+            flags::HANGUL_T,
+        ),
+        (matches!(code, 0xAC00..=0xD7A3), flags::HANGUL_SYLLABLE),
+    ]
+    .iter()
+    .filter(|(has, _)| *has)
+    .fold(0, |all, (_, flag)| all | flag)
+}
+
+/// UAX #29 `Extend` and `SpacingMark` characters.
+fn is_grapheme_extend(code: u32) -> bool {
+    matches!(
+        code,
+        0x0300..=0x036F // Combining Diacritical Marks
+            | 0x0483..=0x0489 // Cyrillic combining marks
+            | 0x0591..=0x05BD
+            | 0x05BF
+            | 0x05C1..=0x05C2
+            | 0x05C4..=0x05C5
+            | 0x05C7 // Hebrew marks
+            | 0x0610..=0x061A
+            | 0x064B..=0x065F
+            | 0x0670
+            | 0x06D6..=0x06DC
+            | 0x06DF..=0x06E4
+            | 0x06E7..=0x06E8
+            | 0x06EA..=0x06ED // Arabic marks
+            | 0x0711
+            | 0x0730..=0x074A // Syriac
+            | 0x08D3..=0x08E1
+            | 0x08E3..=0x08FF // Arabic Extended-A
+            | 0x0900..=0x0903
+            | 0x093A..=0x094F
+            | 0x0951..=0x0957
+            | 0x0962..=0x0963 // Devanagari marks/matras/virama
+            | 0x0981..=0x0983
+            | 0x09BC
+            | 0x09BE..=0x09C4
+            | 0x09C7..=0x09C8
+            | 0x09CB..=0x09CD
+            | 0x09D7
+            | 0x09E2..=0x09E3 // Bengali
+            | 0x0A01..=0x0A03
+            | 0x0A3C
+            | 0x0A3E..=0x0A42
+            | 0x0A47..=0x0A48
+            | 0x0A4B..=0x0A4D
+            | 0x0A51
+            | 0x0A70..=0x0A71
+            | 0x0A75 // Gurmukhi
+            | 0x0A81..=0x0A83
+            | 0x0ABC
+            | 0x0ABE..=0x0AC5
+            | 0x0AC7..=0x0AC9
+            | 0x0ACB..=0x0ACD
+            | 0x0AE2..=0x0AE3 // Gujarati
+            | 0x0B01..=0x0B03
+            | 0x0B3C
+            | 0x0B3E..=0x0B44
+            | 0x0B47..=0x0B48
+            | 0x0B4B..=0x0B4D
+            | 0x0B55..=0x0B57
+            | 0x0B62..=0x0B63 // Oriya
+            | 0x0B82
+            | 0x0BBE..=0x0BC2
+            | 0x0BC6..=0x0BC8
+            | 0x0BCA..=0x0BCD
+            | 0x0BD7 // Tamil
+            | 0x0C00..=0x0C04
+            | 0x0C3C
+            | 0x0C3E..=0x0C44
+            | 0x0C46..=0x0C48
+            | 0x0C4A..=0x0C4D
+            | 0x0C55..=0x0C56
+            | 0x0C62..=0x0C63 // Telugu
+            | 0x0C81..=0x0C83
+            | 0x0CBC
+            | 0x0CBE..=0x0CC4
+            | 0x0CC6..=0x0CC8
+            | 0x0CCA..=0x0CCD
+            | 0x0CD5..=0x0CD6
+            | 0x0CE2..=0x0CE3 // Kannada
+            | 0x0D00..=0x0D03
+            | 0x0D3B..=0x0D3C
+            | 0x0D3E..=0x0D44
+            | 0x0D46..=0x0D48
+            | 0x0D4A..=0x0D4D
+            | 0x0D57
+            | 0x0D62..=0x0D63 // Malayalam
+            | 0x0D81..=0x0D83
+            | 0x0DCA
+            | 0x0DCF..=0x0DD4
+            | 0x0DD6
+            | 0x0DD8..=0x0DDF
+            | 0x0DF2..=0x0DF3 // Sinhala
+            | 0x0E31
+            | 0x0E33..=0x0E3A
+            | 0x0E47..=0x0E4E // Thai marks
+            | 0x0EB1
+            | 0x0EB3..=0x0EBC
+            | 0x0EC8..=0x0ECE // Lao marks
+            | 0x0F18..=0x0F19
+            | 0x0F35
+            | 0x0F37
+            | 0x0F39
+            | 0x0F3E..=0x0F3F
+            | 0x0F71..=0x0F84
+            | 0x0F86..=0x0F87
+            | 0x0F8D..=0x0FBC
+            | 0x0FC6 // Tibetan
+            | 0x102B..=0x103E
+            | 0x1056..=0x1059
+            | 0x105E..=0x1060
+            | 0x1062..=0x1064
+            | 0x1067..=0x106D
+            | 0x1071..=0x1074
+            | 0x1082..=0x108D
+            | 0x108F
+            | 0x109A..=0x109D // Myanmar
+            | 0x135D..=0x135F // Ethiopic
+            | 0x17B4..=0x17D3
+            | 0x17DD // Khmer
+            | 0x1AB0..=0x1AFF // Combining Diacritical Marks Extended
+            | 0x1DC0..=0x1DFF // Combining Diacritical Marks Supplement
+            | 0x200C // ZWNJ
+            | 0x20D0..=0x20FF // Combining Diacritical Marks for Symbols
+            | 0x2DE0..=0x2DFF // Cyrillic Extended-A
+            | 0x302A..=0x302F
+            | 0x3099..=0x309A // Kana voicing marks
+            | 0xA66F..=0xA672
+            | 0xA674..=0xA67D
+            | 0xA69E..=0xA69F // Cyrillic Extended-B
+            | 0xA8E0..=0xA8F1 // Devanagari Extended
+            | 0xFE00..=0xFE0F // Variation Selectors
+            | 0xFE20..=0xFE2F // Combining Half Marks
+            | 0xFF9E..=0xFF9F // Halfwidth Kana voicing marks
+            | 0x1F3FB..=0x1F3FF // Emoji Fitzpatrick skin-tone modifiers
+            | 0xE0020..=0xE007F // Tag characters
+            | 0xE0100..=0xE01EF // Variation Selectors Supplement
+    )
+}
+
+/// Unicode `Extended_Pictographic` characters.
+fn is_extended_pictographic(code: u32) -> bool {
+    matches!(
+        code,
+        0x00A9
+            | 0x00AE
+            | 0x203C
+            | 0x2049
+            | 0x2122
+            | 0x2139
+            | 0x2194..=0x2199
+            | 0x21A9..=0x21AA
+            | 0x231A..=0x231B
+            | 0x2328
+            | 0x23CF
+            | 0x23E9..=0x23F3
+            | 0x23F8..=0x23FA
+            | 0x24C2
+            | 0x25AA..=0x25AB
+            | 0x25B6
+            | 0x25C0
+            | 0x25FB..=0x25FE
+            | 0x2600..=0x27BF
+            | 0x2934..=0x2935
+            | 0x2B05..=0x2B07
+            | 0x2B1B..=0x2B1C
+            | 0x2B50
+            | 0x2B55
+            | 0x3030
+            | 0x303D
+            | 0x3297
+            | 0x3299
+            | 0x1F000..=0x1FAFF
+    )
+}
+
+/// The characters that `prefers_picture` takes as a picture.
+fn is_picture(code: u32) -> bool {
+    matches!(
+    code,
+        0x231A..=0x231B
+            | 0x23E9..=0x23EC
+            | 0x23F0
+            | 0x23F3
+            | 0x25FD..=0x25FE
+            | 0x2614..=0x2615
+            | 0x2648..=0x2653
+            | 0x267F
+            | 0x2693
+            | 0x26A1
+            | 0x26AA..=0x26AB
+            | 0x26BD..=0x26BE
+            | 0x26C4..=0x26C5
+            | 0x26CE
+            | 0x26D4
+            | 0x26EA
+            | 0x26F2..=0x26F3
+            | 0x26F5
+            | 0x26FA
+            | 0x26FD
+            | 0x2705
+            | 0x270A..=0x270B
+            | 0x2728
+            | 0x274C
+            | 0x274E
+            | 0x2753..=0x2755
+            | 0x2757
+            | 0x2795..=0x2797
+            | 0x27B0
+            | 0x27BF
+            | 0x2B1B..=0x2B1C
+            | 0x2B50
+            | 0x2B55
+            | 0x1F000..=0x1FAFF
+    )
+}
+
+/// The CJK characters that are a word unit under `WordBreak::KeepAll`.
+fn is_keep_all_word_char(code: u32) -> bool {
+    matches!(
+        code,
+        0x1100..=0x11FF
+            | 0x2E80..=0x2FDF
+            | 0x3005..=0x3007
+            | 0x3041..=0x309F
+            | 0x30A1..=0x30FF
+            | 0x3105..=0x312F
+            | 0x3131..=0x318E
+            | 0x31A0..=0x31BF
+            | 0x31F0..=0x31FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xA960..=0xA97F
+            | 0xAC00..=0xD7AF
+            | 0xD7B0..=0xD7FF
+            | 0xF900..=0xFAFF
+            | 0xFF66..=0xFF9F
+            | 0x20000..=0x323AF
+    )
+}
+
+/// The CJK scripts and the fullwidth CJK punctuation.
+fn is_cjk_or_fullwidth(code: u32) -> bool {
+    matches!(
+        code,
+        0x1100..=0x11FF
+            | 0x2E80..=0x2FDF
+            | 0x3000..=0x30FF
+            | 0x3105..=0x312F
+            | 0x3131..=0x318E
+            | 0x31A0..=0x31FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xA960..=0xA97F
+            | 0xAC00..=0xD7FF
+            | 0xF900..=0xFAFF
+            | 0xFE10..=0xFE19
+            | 0xFE30..=0xFE6F
+            | 0xFF00..=0xFFEF
+            | 0x20000..=0x323AF
+    )
+}
