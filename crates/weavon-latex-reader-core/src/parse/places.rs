@@ -19,7 +19,7 @@ pub struct DivRule {
     /// The tables and the lists that failed, by their
     /// [`Parser::source_position`], so that nested ones do not read their
     /// content once for each rule.
-    pub failed: HashSet<(u32, u32)>,
+    pub failed: ByIndex<()>,
     /// The environment that the parser reads next has this rule.
     pub is_next: bool,
 }

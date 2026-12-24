@@ -211,8 +211,9 @@ impl<'a, 'c> Parser<'a, 'c> {
                             parser.skip_raw_environment(&environment, RawEnd::Own)?;
                             return Ok(true);
                         }
-                        let position = parser.source_position();
-                        parser.div_rule.failed.extend(position);
+                        if let Some(position) = parser.source_position() {
+                            parser.div_rule.failed.insert(position, ());
+                        }
                         Ok(false)
                     }
                     Err(err) => Err(err),

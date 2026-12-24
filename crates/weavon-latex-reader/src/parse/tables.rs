@@ -55,7 +55,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
         }
         let label = float.label.unwrap_or_default();
-        self.number_float(FloatKind::Figure, &label, 1);
+        self.number_float(Series::Figure, &label, 1);
         let mut attr = Attr {
             id: label,
             ..Attr::default()
@@ -106,19 +106,15 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
         });
         if let Some(label) = &float.label {
-            self.number_float(FloatKind::Table, label, tables);
+            self.number_float(Series::Table, label, tables);
         }
         Ok(content)
     }
 
-    fn number_float(&mut self, kind: FloatKind, label: &str, floats: u64) {
+    fn number_float(&mut self, series: Series, label: &str, floats: u64) {
         if !label.is_empty() && floats > 0 {
             let chapter = self.sections.chapter();
-            let key = FloatKey { chapter, kind };
-            self.counted.push(Counted::Floats(key, floats));
-            let count = self.float_counts.entry(key).or_default();
-            *count += floats;
-            let count = *count;
+            let count = self.series.add(chapter, series, floats);
             self.section_numbers
                 .push((label.into_text(), theorem::numbered(chapter, count)));
         }
@@ -147,7 +143,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 };
             }
             if let Some(label) = float.label {
-                self.number_float(FloatKind::Table, &label, 1);
+                self.number_float(Series::Table, &label, 1);
                 remove_label_spans(&mut **table, &label);
                 table.attr.id = label;
             }
@@ -349,8 +345,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if !self.pending.is_empty() {
             return true;
         }
-        let marks = self.environment_marks();
-        marks.closed_begins.contains_key(&self.raw_position())
+        self.environment_marks()
+            .is_closed_begin(self.raw_position())
     }
 
     /// A parse error inside a cell ends the cell, and the cell keeps the

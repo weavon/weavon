@@ -27,7 +27,7 @@ pub use places::{
 };
 pub use raw_fast::{code_inlines_into, is_option_space};
 pub use sections::{
-    Counted, FloatKey, FloatKind, Identifiers, NumberMark, SectionCounter, SectionUnit, Sectioning,
+    Identifiers, NumberMark, SectionCounter, SectionUnit, Sectioning, Series, SeriesCounts,
 };
 pub use stream::{EnvironmentMarks, GroupDepths, GroupEnds, Rounds, after_document, match_groups};
 use weavon_ast::slicing::SliceExt as _;
@@ -466,7 +466,6 @@ pub struct TheoremDefinition {
 pub struct Theorems {
     pub style: TheoremStyle,
     pub definitions: HashMap<Text, TheoremDefinition>,
-    pub counters: HashMap<(u64, Text), u64>,
 }
 
 impl Theorems {
@@ -574,8 +573,7 @@ pub struct Parser<'a, 'c> {
     pub section_numbers: Vec<(Text, Text)>,
     pub has_section_refs: bool,
     pub theorems: Theorems,
-    pub float_counts: HashMap<FloatKey, u64>,
-    pub counted: Vec<Counted>,
+    pub series: SeriesCounts,
     pub note_count: u64,
     pub active_note: Option<u64>,
     pub footnote_marks: HashMap<Text, usize>,
@@ -733,8 +731,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             section_numbers: Vec::new(),
             has_section_refs: false,
             theorems: Theorems::default(),
-            float_counts: HashMap::new(),
-            counted: Vec::new(),
+            series: SeriesCounts::default(),
             note_count: 0,
             active_note: None,
             footnote_marks: HashMap::new(),

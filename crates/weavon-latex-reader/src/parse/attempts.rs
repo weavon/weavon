@@ -21,7 +21,7 @@ pub(super) struct Snapshot {
     numbers: NumberMark,
     /// The source span key of the `\begin`; `None` for a token of a
     /// macro expansion. Copies of tokens keep the source spans.
-    pub(super) source_position: Option<(u32, u32)>,
+    pub(super) source_position: Option<usize>,
 }
 
 impl Cold<'_, '_, '_> {

@@ -75,14 +75,8 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     pub fn line_offsets(&self) -> &[usize] {
-        self.line_offsets.get_or_init(|| {
-            std::iter::once(0)
-                .chain(self.input.match_indices('\n').map(|(index, _)| index + 1))
-                .enumerate()
-                .take_while(|&(line, _)| !self.must_stop_at(line))
-                .map(|(_, offset)| offset)
-                .collect()
-        })
+        self.line_offsets
+            .get_or_init(|| line_starts(self.input, &|line| self.must_stop_at(line)))
     }
 
     /// Computes the 1-based `(line, column)` of a byte offset in `self.input`.
@@ -406,12 +400,12 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
-    /// The start and the length of the next token in the source, or `None` for
-    /// a token of a macro.
-    pub fn source_position(&self) -> Option<(u32, u32)> {
+    /// The start of the next token in the source, or `None` for a token of a
+    /// macro.
+    pub fn source_position(&self) -> Option<usize> {
         self.peek_raw()
             .filter(|tok| tok.depth == 0)
-            .map(|tok| (tok.span.raw_start(), tok.span.len() as u32))
+            .map(|tok| tok.span.raw_start() as usize)
     }
 
     /// Marks the body of the innermost environment as committed at the start
@@ -467,9 +461,50 @@ impl<'a, 'c> Parser<'a, 'c> {
         None
     }
 
+    fn match_environments(&self) -> EnvironmentMarks {
+        let mut marks = EnvironmentMarks {
+            closed: vec![false; self.tokens.len()],
+            ..EnvironmentMarks::default()
+        };
+        for (index, tok) in self.tokens.iter().enumerate() {
+            if self.must_stop_at(index) {
+                break;
+            }
+            let begins = self.is_word(tok, "begin");
+            if !begins && !self.is_word(tok, "end") {
+                continue;
+            }
+            let after = self.tokens.at(index + 1..).iter().take(64);
+            let Some(name) = name_in(after, self.input, &self.pool) else {
+                continue;
+            };
+            let id = match marks.names.get(&name) {
+                Some(&id) => id,
+                None => {
+                    marks.names.insert(name, marks.named.len());
+                    marks.named.push(NamedMarks::default());
+                    marks.named.len() - 1
+                }
+            };
+            let Some(named) = marks.named.get_mut(id) else {
+                continue;
+            };
+            if begins {
+                named.open_begins.push(index);
+                continue;
+            }
+            let begin = named.open_begins.pop();
+            if let Some(closed) = begin.and_then(|begin| marks.closed.get_mut(begin)) {
+                *closed = true;
+            }
+            named.ends.push(index);
+        }
+        marks
+    }
+
     pub fn environment_marks(&self) -> &EnvironmentMarks {
         self.environment_marks
-            .get_or_init(|| match_environments(&self.tokens, self.input, &self.pool))
+            .get_or_init(|| self.match_environments())
     }
 
     /// The position of the next input token after the jumps of `skips`.
@@ -645,8 +680,8 @@ impl<'a, 'c> Parser<'a, 'c> {
 pub struct GroupDepths {
     /// The depth before each token, and after the last token.
     before: Vec<i64>,
-    /// For each depth, the last close after which the depth is that depth.
-    last_close: HashMap<i64, usize>,
+    /// The smallest depth from each token on.
+    least_from: Vec<i64>,
     /// The position of each open, in order.
     opens: Vec<usize>,
 }
@@ -655,7 +690,6 @@ impl GroupDepths {
     /// Counts the opens and the closes of `tokens` as `kind` gives them.
     pub fn new(tokens: &[Tok], kind: impl Fn(&Tok) -> Kind) -> Self {
         let mut before = Vec::with_capacity(tokens.len() + 1);
-        let mut last_close = HashMap::new();
         let mut opens = Vec::new();
         let mut depth = 0i64;
         for (at, tok) in tokens.iter().enumerate() {
@@ -665,17 +699,19 @@ impl GroupDepths {
                     depth += 1;
                     opens.push(at);
                 }
-                Kind::Close => {
-                    depth -= 1;
-                    last_close.insert(depth, at);
-                }
+                Kind::Close => depth -= 1,
                 _ => {}
             }
         }
         before.push(depth);
+        let mut least_from = before.clone();
+        for least in least_from.iter_mut().rev() {
+            depth = depth.min(*least);
+            *least = depth;
+        }
         Self {
             before,
-            last_close,
+            least_from,
             opens,
         }
     }
@@ -693,13 +729,11 @@ impl GroupDepths {
         } else {
             (position, nesting)
         };
-        let Some(&depth) = self.before.get(position) else {
+        let (Some(depth), Some(least)) = (self.before.get(position), self.least_from.get(position))
+        else {
             return false;
         };
-        let target = depth - i64::try_from(nesting).unwrap_or(i64::MAX);
-        self.last_close
-            .get(&target)
-            .is_some_and(|&close| close >= position)
+        *least <= depth - i64::try_from(nesting).unwrap_or(i64::MAX)
     }
 }
 
@@ -730,47 +764,34 @@ pub fn match_groups(tokens: &[Tok]) -> GroupEnds {
     GroupEnds(ends)
 }
 
-/// The `\begin{NAME}` and the `\end{NAME}` tokens of the input, by token index.
+/// The `\begin{NAME}` and the `\end{NAME}` tokens of the input.
 #[derive(Default)]
 pub struct EnvironmentMarks {
-    /// The `\end` of each `\begin` that has one.
-    pub closed_begins: HashMap<usize, usize>,
-    /// The `\end` tokens of each name, in the order of the input.
-    ends: HashMap<Text, Vec<usize>>,
+    /// True at the index of each `\begin` that has an `\end`.
+    closed: Vec<bool>,
+    /// The index in `named` of each name.
+    names: HashMap<Text, usize>,
+    named: Vec<NamedMarks>,
+}
+
+/// The token indexes of one name, in the order of the input.
+#[derive(Default)]
+struct NamedMarks {
+    open_begins: Vec<usize>,
+    ends: Vec<usize>,
 }
 
 impl EnvironmentMarks {
     /// The first `\end{NAME}` from `index` on.
     pub fn next_end(&self, name: &str, index: usize) -> Option<usize> {
-        let ends = self.ends.get(name)?;
+        let ends = &self.named.get(*self.names.get(name)?)?.ends;
         ends.get(ends.partition_point(|&end| end < index)).copied()
     }
-}
 
-fn match_environments(tokens: &[Tok], input: &str, pool: &TextPool) -> EnvironmentMarks {
-    let mut open: HashMap<Text, Vec<usize>> = HashMap::new();
-    let mut marks = EnvironmentMarks::default();
-    for (index, tok) in tokens.iter().enumerate() {
-        if tok.tag() != KindTag::Word {
-            continue;
-        }
-        let begins = tok.is_word("begin", input, pool);
-        if !begins && !tok.is_word("end", input, pool) {
-            continue;
-        }
-        let Some(name) = name_in(tokens.at(index + 1..).iter().take(64), input, pool) else {
-            continue;
-        };
-        if begins {
-            open.entry(name).or_default().push(index);
-            continue;
-        }
-        if let Some(begin) = open.get_mut(&name).and_then(Vec::pop) {
-            marks.closed_begins.insert(begin, index);
-        }
-        marks.ends.entry(name).or_default().push(index);
+    /// True when the token at `index` is a `\begin` that has an `\end`.
+    pub fn is_closed_begin(&self, index: usize) -> bool {
+        self.closed.get(index) == Some(&true)
     }
-    marks
 }
 
 #[inline]
@@ -840,6 +861,18 @@ pub fn advance_line_cursor(
     )
 }
 
+#[inline(never)]
+fn line_starts(input: &str, must_stop_at: &dyn Fn(usize) -> bool) -> Vec<usize> {
+    let mut starts = vec![0];
+    for (index, _) in input.match_indices('\n') {
+        if must_stop_at(starts.len()) {
+            break;
+        }
+        starts.push(index + 1);
+    }
+    starts
+}
+
 #[cold]
 #[inline(never)]
 fn offset_line_column_slow(
@@ -851,11 +884,7 @@ fn offset_line_column_slow(
     clamped: usize,
 ) -> (u32, u32) {
     let (cur_off, line, line_start) = cursor;
-    let offsets = line_offsets.get_or_init(|| {
-        std::iter::once(0)
-            .chain(input.match_indices('\n').map(|(index, _)| index + 1))
-            .collect()
-    });
+    let offsets = line_offsets.get_or_init(|| line_starts(input, &|_| false));
     let cached = last_line_idx.get();
     let line_idx = if let Some(&start) = offsets.get(cached)
         && clamped >= start

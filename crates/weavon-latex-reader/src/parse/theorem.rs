@@ -1,5 +1,5 @@
 use super::tables::{is_label_span, remove_label_spans};
-use super::{Cold, Counted, End, R, TheoremDefinition as Definition, TheoremStyle as Style};
+use super::{Cold, End, R, Series, TheoremDefinition as Definition, TheoremStyle as Style};
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::walk::walk_blocks_mut;
 use weavon_ast::{Attr, Block, Inline, Text};
@@ -49,11 +49,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         let chapter = self.sections.chapter();
         let count = if self.theorems.definitions.contains_key(&definition.counter) {
-            let key = (chapter, definition.counter);
-            self.counted.push(Counted::Theorem(key.clone()));
-            let count = self.theorems.counters.entry(key).or_default();
-            *count += 1;
-            *count
+            self.series
+                .add(chapter, Series::Theorem(definition.counter), 1)
         } else {
             1
         };

@@ -129,7 +129,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             && start.is_some();
         self.div_rule.is_next = has_div_rule;
-        let has_failed = position.is_some_and(|p| self.div_rule.failed.contains(&p));
+        let has_failed = position.is_some_and(|at| self.div_rule.failed.get(at).is_some());
         if !has_failed || plain_scans() {
             let snapshot = if has_div_rule {
                 start.clone()
@@ -151,8 +151,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     return Err(other);
                 }
             }
-            if matches!(class.kind, EnvironmentKind::Tabular | EnvironmentKind::List) {
-                self.div_rule.failed.extend(position);
+            if matches!(class.kind, EnvironmentKind::Tabular | EnvironmentKind::List)
+                && let Some(position) = position
+            {
+                self.div_rule.failed.insert(position, ());
             }
         }
         if has_div_rule && let Some(snapshot) = start {

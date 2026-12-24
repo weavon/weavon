@@ -100,16 +100,39 @@ impl SectionCounter {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum FloatKind {
+/// The figures, the tables or the theorems that count together.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub enum Series {
     Figure,
     Table,
+    Theorem(Text),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct FloatKey {
-    pub chapter: u64,
-    pub kind: FloatKind,
+/// The counts of each series in each chapter.
+#[derive(Default)]
+pub struct SeriesCounts {
+    counts: HashMap<(u64, Series), u64>,
+    added: Vec<((u64, Series), u64)>,
+}
+
+impl SeriesCounts {
+    pub fn add(&mut self, chapter: u64, series: Series, number: u64) -> u64 {
+        let key = (chapter, series);
+        self.added.push((key.clone(), number));
+        let count = self.counts.entry(key).or_default();
+        *count += number;
+        *count
+    }
+
+    fn truncate(&mut self, len: usize) {
+        while self.added.len() > len
+            && let Some((key, number)) = self.added.pop()
+        {
+            if let Some(count) = self.counts.get_mut(&key) {
+                *count -= number;
+            }
+        }
+    }
 }
 
 /// The identifiers in use, with the rules of
@@ -171,11 +194,6 @@ impl Identifiers {
     }
 }
 
-pub enum Counted {
-    Theorem((u64, Text)),
-    Floats(FloatKey, u64),
-}
-
 #[derive(Clone, Copy)]
 pub struct NumberMark {
     sections: SectionCounter,
@@ -190,7 +208,7 @@ impl Parser<'_, '_> {
         NumberMark {
             sections: self.sections,
             notes: self.note_count,
-            counted: self.counted.len(),
+            counted: self.series.added.len(),
             labels: self.section_numbers.len(),
             identifiers: self.identifiers.added.len(),
         }
@@ -208,17 +226,7 @@ impl Parser<'_, '_> {
         self.note_count = mark.notes;
         self.section_numbers.truncate(mark.labels);
         self.identifiers.truncate(mark.identifiers);
-        while self.counted.len() > mark.counted
-            && let Some(counted) = self.counted.pop()
-        {
-            let (count, step) = match counted {
-                Counted::Theorem(key) => (self.theorems.counters.get_mut(&key), 1),
-                Counted::Floats(key, floats) => (self.float_counts.get_mut(&key), floats),
-            };
-            if let Some(count) = count {
-                *count -= step;
-            }
-        }
+        self.series.truncate(mark.counted);
     }
 }
 
