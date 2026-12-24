@@ -187,21 +187,11 @@ impl<H: Host> PolicyHost<H> {
     /// Makes a host that applies `policy` to `inner`. The inner host
     /// resolves the roots of the policy one time, here.
     pub fn new(mut inner: H, policy: CapabilityPolicy) -> Self {
-        let resolve_all = |inner: &mut dyn Host, paths: &mut dyn Iterator<Item = &String>| {
-            paths
-                .filter_map(|path| resolve(inner, path))
-                .collect::<Vec<_>>()
-        };
-        let roots = resolve_all(inner.as_dyn(), &mut policy.read_roots.iter());
-        let files = resolve_all(inner.as_dyn(), &mut policy.allowed_read_files.iter());
-        let write_roots = resolve_all(inner.as_dyn(), &mut policy.write_roots.iter());
-        let rules = |paths: Vec<PathBuf>, is_root| {
-            let rule = move |path| Rule::new(path, is_root, uses_real_files::<H>());
-            paths.into_iter().map(rule)
-        };
+        let (read_rules, write_rules) =
+            build_policy_rules(inner.as_dyn(), &policy, uses_real_files::<H>());
         PolicyHost {
-            read_rules: rules(roots, true).chain(rules(files, false)).collect(),
-            write_rules: rules(write_roots, true).collect(),
+            read_rules,
+            write_rules,
             inner,
             policy,
         }
@@ -211,12 +201,7 @@ impl<H: Host> PolicyHost<H> {
     /// is not in its place at this call. [`PinnedRoot`] tells what is compared.
     #[must_use]
     pub fn allow_pinned_read_root(mut self, root: &PinnedRoot) -> Self {
-        if let Some(rule) = root.rule() {
-            self.policy
-                .read_roots
-                .push(rule.path.to_string_lossy().into_owned());
-            self.read_rules.push(rule);
-        }
+        push_pinned_rule(&mut self.policy.read_roots, &mut self.read_rules, root);
         self
     }
 
@@ -224,12 +209,7 @@ impl<H: Host> PolicyHost<H> {
     /// is not in its place at this call. [`PinnedRoot`] tells what is compared.
     #[must_use]
     pub fn allow_pinned_write_root(mut self, root: &PinnedRoot) -> Self {
-        if let Some(rule) = root.rule() {
-            self.policy
-                .write_roots
-                .push(rule.path.to_string_lossy().into_owned());
-            self.write_rules.push(rule);
-        }
+        push_pinned_rule(&mut self.policy.write_roots, &mut self.write_rules, root);
         self
     }
 
@@ -248,52 +228,80 @@ impl<H: Host> PolicyHost<H> {
         self.inner
     }
 
-    /// Returns the canonical form of `path` as text when the policy
-    /// permits the access.
+    fn core(&mut self) -> PolicyCore<'_> {
+        PolicyCore {
+            inner: self.inner.as_dyn(),
+            policy: &self.policy,
+            read_rules: &self.read_rules,
+            write_rules: &self.write_rules,
+            real_files: uses_real_files::<H>(),
+        }
+    }
+}
+
+#[inline(never)]
+fn build_policy_rules(
+    inner: &mut dyn Host,
+    policy: &CapabilityPolicy,
+    real_files: bool,
+) -> (Vec<Rule>, Vec<Rule>) {
+    let mut read_rules = Vec::new();
+    for path in &policy.read_roots {
+        if let Some(resolved) = resolve(inner, path) {
+            read_rules.push(Rule::new(resolved, true, real_files));
+        }
+    }
+    for path in &policy.allowed_read_files {
+        if let Some(resolved) = resolve(inner, path) {
+            read_rules.push(Rule::new(resolved, false, real_files));
+        }
+    }
+    let mut write_rules = Vec::new();
+    for path in &policy.write_roots {
+        if let Some(resolved) = resolve(inner, path) {
+            write_rules.push(Rule::new(resolved, true, real_files));
+        }
+    }
+    (read_rules, write_rules)
+}
+
+#[inline(never)]
+fn push_pinned_rule(roots: &mut Vec<String>, rules: &mut Vec<Rule>, root: &PinnedRoot) {
+    if let Some(rule) = root.rule() {
+        roots.push(rule.path.to_string_lossy().into_owned());
+        rules.push(rule);
+    }
+}
+
+struct PolicyCore<'a> {
+    inner: &'a mut dyn Host,
+    policy: &'a CapabilityPolicy,
+    read_rules: &'a [Rule],
+    write_rules: &'a [Rule],
+    real_files: bool,
+}
+
+impl PolicyCore<'_> {
+    #[inline(never)]
     fn permitted(&mut self, path: &str, access: Access) -> io::Result<String> {
         let rules = match access {
-            Access::Read => &self.read_rules,
-            Access::Write => &self.write_rules,
+            Access::Read => self.read_rules,
+            Access::Write => self.write_rules,
         };
         let permits = |path: &Path| rules.iter().any(|rule| rule.permits(path));
-        permitted_dyn(self.inner.as_dyn(), &permits, path, access)
+        permitted_dyn(self.inner, &permits, path, access)
     }
 
     fn check(&mut self, path: &str, access: Access) -> io::Result<()> {
         self.permitted(path, access).map(drop)
     }
 
-    /// Refuses a path that is not a regular file. A host without file kinds
-    /// passes.
-    fn ensure_regular(&mut self, canonical: &str) -> io::Result<()> {
-        ensure_regular_dyn(self.inner.as_dyn(), canonical)
-    }
-
-    fn read_checked<T>(
-        &mut self,
-        path: &str,
-        read_file: impl FnOnce(File) -> io::Result<T>,
-        read: impl FnOnce(&mut H, &str) -> io::Result<T>,
-    ) -> io::Result<T> {
-        let canonical = self.permitted(path, Access::Read)?;
-        let bytes = if uses_real_files::<H>() {
-            read_file(self.open_real_file(&canonical)?)?
-        } else {
-            self.ensure_regular(&canonical)?;
-            read(&mut self.inner, &canonical)?
-        };
-        match self.permitted(path, Access::Read) {
-            Ok(again) if again == canonical => Ok(bytes),
-            _ => Err(changed(path)),
-        }
-    }
-
     #[cfg(unix)]
     fn real_files(&mut self) -> real_files::RealFiles<'_> {
         real_files::RealFiles {
-            inner: self.inner.as_dyn(),
-            read_rules: &self.read_rules,
-            write_rules: &self.write_rules,
+            inner: self.inner,
+            read_rules: self.read_rules,
+            write_rules: self.write_rules,
         }
     }
 
@@ -304,14 +312,242 @@ impl<H: Host> PolicyHost<H> {
 
     #[cfg(not(unix))]
     fn open_real_file(&mut self, canonical: &str) -> io::Result<File> {
-        self.ensure_regular(canonical)?;
+        ensure_regular_dyn(self.inner, canonical)?;
         super::open_regular_nofollow(Path::new(canonical))
     }
 
-    /// Checks a write that removes or moves `path`. The path must be below
-    /// a write root, so a write root cannot remove or rename itself.
-    fn check_below_write_root(&mut self, path: &str) -> io::Result<()> {
-        check_below_write_root_dyn(self.inner.as_dyn(), &self.write_rules, path)
+    #[inline(never)]
+    fn read_checked_bytes(
+        &mut self,
+        path: &str,
+        max_bytes: Option<usize>,
+        font: bool,
+    ) -> io::Result<Vec<u8>> {
+        let canonical = self.permitted(path, Access::Read)?;
+        let bytes = if self.real_files {
+            read_open_file(self.open_real_file(&canonical)?, max_bytes)?
+        } else {
+            ensure_regular_dyn(self.inner, &canonical)?;
+            if font {
+                self.inner.read_font(&canonical, max_bytes.unwrap_or(0))?
+            } else {
+                self.inner.read_regular_file(&canonical, max_bytes)?
+            }
+        };
+        match self.permitted(path, Access::Read) {
+            Ok(again) if again == canonical => Ok(bytes),
+            _ => Err(changed(path)),
+        }
+    }
+
+    #[inline(never)]
+    fn open_regular_file(&mut self, path: &str, max_bytes: u64) -> io::Result<Box<dyn ByteSource>> {
+        let canonical = self.permitted(path, Access::Read)?;
+        let source = if self.real_files {
+            open_file_source(self.open_real_file(&canonical)?, max_bytes)?
+        } else {
+            ensure_regular_dyn(self.inner, &canonical)?;
+            self.inner.open_regular_file(&canonical, max_bytes)?
+        };
+        match self.permitted(path, Access::Read) {
+            Ok(again) if again == canonical => Ok(source),
+            _ => Err(changed(path)),
+        }
+    }
+
+    #[inline(never)]
+    fn file_exists(&mut self, path: &str) -> bool {
+        #[cfg(unix)]
+        if self.real_files {
+            return self.real_files().file_exists(path);
+        }
+        self.permitted(path, Access::Read)
+            .is_ok_and(|canonical| self.inner.file_exists(&canonical))
+    }
+
+    #[inline(never)]
+    fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {
+        #[cfg(unix)]
+        if self.real_files {
+            return self.real_files().write_file(path, contents);
+        }
+        let canonical = self.permitted(path, Access::Write)?;
+        ensure_writable_regular_dyn(self.inner, &canonical)?;
+        self.inner.write_file(&canonical, contents)
+    }
+
+    #[inline(never)]
+    fn write_media_file(
+        &mut self,
+        root_dir: &str,
+        rel_path: &str,
+        contents: &[u8],
+    ) -> io::Result<()> {
+        #[cfg(unix)]
+        if self.real_files {
+            return self
+                .real_files()
+                .write_media_file(root_dir, rel_path, contents);
+        }
+        super::files::validate_relative_media_path(rel_path)?;
+        let full = Path::new(root_dir).join(rel_path);
+        let full = full.to_str().unwrap_or(root_dir);
+        self.check(full, Access::Write)?;
+        ensure_writable_regular_dyn(self.inner, full)?;
+        self.inner.write_media_file(root_dir, rel_path, contents)
+    }
+
+    #[inline(never)]
+    fn list_directory(&mut self, path: &str) -> io::Result<Vec<Text>> {
+        #[cfg(unix)]
+        if self.real_files {
+            return self.real_files().list_directory(path);
+        }
+        self.check(path, Access::Read)?;
+        self.inner.list_directory(path)
+    }
+
+    #[inline(never)]
+    fn create_directory(&mut self, path: &str, parents: bool) -> io::Result<()> {
+        #[cfg(unix)]
+        if self.real_files {
+            return self.real_files().create_directory(path, parents);
+        }
+        self.check(path, Access::Write)?;
+        self.inner.create_directory(path, parents)
+    }
+
+    #[inline(never)]
+    fn remove_file(&mut self, path: &str) -> io::Result<()> {
+        #[cfg(unix)]
+        if self.real_files {
+            return self.real_files().remove_file(path);
+        }
+        self.check(path, Access::Write)?;
+        self.inner.remove_file(path)
+    }
+
+    #[inline(never)]
+    fn remove_directory(&mut self, path: &str, recursive: bool) -> io::Result<()> {
+        #[cfg(unix)]
+        if self.real_files {
+            return self.real_files().remove_directory(path, recursive);
+        }
+        check_below_write_root_dyn(self.inner, self.write_rules, path)?;
+        self.inner.remove_directory(path, recursive)
+    }
+
+    #[inline(never)]
+    fn rename(&mut self, from: &str, to: &str) -> io::Result<()> {
+        #[cfg(unix)]
+        if self.real_files {
+            return self.real_files().rename(from, to);
+        }
+        check_below_write_root_dyn(self.inner, self.write_rules, from)?;
+        self.check(to, Access::Write)?;
+        self.inner.rename(from, to)
+    }
+
+    #[inline(never)]
+    fn copy_file(&mut self, from: &str, to: &str) -> io::Result<()> {
+        #[cfg(unix)]
+        if self.real_files {
+            return self.real_files().copy_file(from, to);
+        }
+        let from = self.permitted(from, Access::Read)?;
+        ensure_regular_dyn(self.inner, &from)?;
+        let canonical_to = self.permitted(to, Access::Write)?;
+        ensure_writable_regular_dyn(self.inner, to)?;
+        ensure_writable_regular_dyn(self.inner, &canonical_to)?;
+        self.inner.copy_file(&from, &canonical_to)
+    }
+
+    #[inline(never)]
+    fn path_kind(&mut self, path: &str, follow_links: bool) -> io::Result<PathKind> {
+        #[cfg(unix)]
+        if self.real_files {
+            return self.real_files().path_kind(path, follow_links);
+        }
+        self.check(path, Access::Read)?;
+        self.inner.path_kind(path, follow_links)
+    }
+
+    #[inline(never)]
+    fn is_regular_file(&mut self, path: &str) -> io::Result<bool> {
+        #[cfg(unix)]
+        if self.real_files {
+            return self.real_files().is_regular_file(path);
+        }
+        self.check(path, Access::Read)?;
+        self.inner.is_regular_file(path)
+    }
+
+    #[inline(never)]
+    fn path_times(&mut self, path: &str) -> io::Result<PathTimes> {
+        #[cfg(unix)]
+        if self.real_files {
+            return self.real_files().path_times(path);
+        }
+        self.check(path, Access::Read)?;
+        self.inner.path_times(path)
+    }
+
+    #[inline(never)]
+    fn canonical_path(&mut self, path: &str) -> io::Result<Text> {
+        #[cfg(unix)]
+        if self.real_files {
+            return self.real_files().canonical_path(path);
+        }
+        self.check(path, Access::Read)?;
+        self.inner.canonical_path(path)
+    }
+
+    #[inline(never)]
+    fn read_link(&mut self, path: &str) -> io::Result<Text> {
+        #[cfg(unix)]
+        if self.real_files {
+            return self.real_files().read_link(path);
+        }
+        self.check(path, Access::Read)?;
+        self.inner.read_link(path)
+    }
+
+    #[inline(never)]
+    fn entry_access(&mut self, paths: &[&str]) -> io::Result<Vec<EntryAccess>> {
+        #[cfg(unix)]
+        if self.real_files {
+            return self.real_files().entry_access(paths);
+        }
+        for path in paths {
+            self.check(path, Access::Read)?;
+        }
+        self.inner.entry_access(paths)
+    }
+
+    #[inline(never)]
+    fn environment(&mut self) -> io::Result<Vec<(Text, Text)>> {
+        let mut variables = self.inner.environment()?;
+        variables.retain(|(name, _)| self.policy.allowed_env_vars.contains(name.as_str()));
+        Ok(variables)
+    }
+
+    #[inline(never)]
+    fn create_temporary_directory(&mut self, parent: &str, template: &str) -> io::Result<Text> {
+        if !is_plain_file_name(template) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                weavon_ast::join_text!(template, ": the template is not a plain file name"),
+            ));
+        }
+        #[cfg(unix)]
+        if self.real_files {
+            return self
+                .real_files()
+                .create_temporary_directory(parent, template);
+        }
+        let probe = Path::new(parent).join(template);
+        self.check(probe.to_str().unwrap_or(parent), Access::Write)?;
+        self.inner.create_temporary_directory(parent, template)
     }
 
     fn check_process(&self, program: &str) -> io::Result<()> {
@@ -320,14 +556,6 @@ impl<H: Host> PolicyHost<H> {
         } else {
             Err(denied(program, "process"))
         }
-    }
-
-    /// Rejects writes to directories, FIFOs, devices, sockets and symbolic
-    /// links even when the policy grants write-only access (so metadata
-    /// checks on the outer policy host are denied). Missing paths and hosts
-    /// that do not support metadata probes proceed normally.
-    fn ensure_writable_regular(&mut self, path: &str) -> io::Result<()> {
-        ensure_writable_regular_dyn(self.inner.as_dyn(), path)
     }
 }
 
@@ -609,65 +837,39 @@ fn url_host(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
-macro_rules! return_from_real_files {
-    ($host:ident.$method:ident($($argument:expr),*)) => {
-        #[cfg(unix)]
-        if uses_real_files::<H>() {
-            return $host.real_files().$method($($argument),*);
-        }
-    };
-}
-
 impl<H: Host> Host for PolicyHost<H> {
     fn is_sandboxed(&self) -> bool {
         self.policy.sandboxed
     }
 
     fn read_file(&mut self, path: &str) -> io::Result<Vec<u8>> {
-        self.read_regular_file(path, None)
+        self.core().read_checked_bytes(path, None, false)
     }
 
     fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
-        self.read_regular_file(path, Some(max_bytes))
+        self.core().read_checked_bytes(path, Some(max_bytes), false)
     }
 
     fn read_regular_file(&mut self, path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
-        self.read_checked(
-            path,
-            |file| read_open_file(file, max_bytes),
-            |inner, canonical| inner.read_regular_file(canonical, max_bytes),
-        )
+        self.core().read_checked_bytes(path, max_bytes, false)
     }
 
     fn open_regular_file(&mut self, path: &str, max_bytes: u64) -> io::Result<Box<dyn ByteSource>> {
-        self.read_checked(
-            path,
-            |file| open_file_source(file, max_bytes),
-            |inner, canonical| inner.open_regular_file(canonical, max_bytes),
-        )
+        self.core().open_regular_file(path, max_bytes)
     }
 
     fn read_font(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
-        self.read_checked(
-            path,
-            |file| read_open_file(file, Some(max_bytes)),
-            |inner, canonical| inner.read_font(canonical, max_bytes),
-        )
+        self.core().read_checked_bytes(path, Some(max_bytes), true)
     }
 
     fn file_exists(&mut self, path: &str) -> bool {
-        return_from_real_files!(self.file_exists(path));
-        self.permitted(path, Access::Read)
-            .is_ok_and(|canonical| self.inner.file_exists(&canonical))
+        self.core().file_exists(path)
     }
 
     /// Refuses a symbolic link to a path outside the write roots, and a path
     /// that is not a regular file.
     fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {
-        return_from_real_files!(self.write_file(path, contents));
-        let canonical = self.permitted(path, Access::Write)?;
-        self.ensure_writable_regular(&canonical)?;
-        self.inner.write_file(&canonical, contents)
+        self.core().write_file(path, contents)
     }
 
     fn write_media_file(
@@ -676,13 +878,7 @@ impl<H: Host> Host for PolicyHost<H> {
         rel_path: &str,
         contents: &[u8],
     ) -> io::Result<()> {
-        return_from_real_files!(self.write_media_file(root_dir, rel_path, contents));
-        super::files::validate_relative_media_path(rel_path)?;
-        let full = Path::new(root_dir).join(rel_path);
-        let full = full.to_str().unwrap_or(root_dir);
-        self.check(full, Access::Write)?;
-        self.ensure_writable_regular(full)?;
-        self.inner.write_media_file(root_dir, rel_path, contents)
+        self.core().write_media_file(root_dir, rel_path, contents)
     }
 
     fn fetch_url(
@@ -744,84 +940,51 @@ impl<H: Host> Host for PolicyHost<H> {
     }
 
     fn list_directory(&mut self, path: &str) -> io::Result<Vec<Text>> {
-        return_from_real_files!(self.list_directory(path));
-        self.check(path, Access::Read)?;
-        self.inner.list_directory(path)
+        self.core().list_directory(path)
     }
 
     fn create_directory(&mut self, path: &str, parents: bool) -> io::Result<()> {
-        return_from_real_files!(self.create_directory(path, parents));
-        self.check(path, Access::Write)?;
-        self.inner.create_directory(path, parents)
+        self.core().create_directory(path, parents)
     }
 
     fn remove_file(&mut self, path: &str) -> io::Result<()> {
-        return_from_real_files!(self.remove_file(path));
-        self.check(path, Access::Write)?;
-        self.inner.remove_file(path)
+        self.core().remove_file(path)
     }
 
     fn remove_directory(&mut self, path: &str, recursive: bool) -> io::Result<()> {
-        return_from_real_files!(self.remove_directory(path, recursive));
-        self.check_below_write_root(path)?;
-        self.inner.remove_directory(path, recursive)
+        self.core().remove_directory(path, recursive)
     }
 
     fn rename(&mut self, from: &str, to: &str) -> io::Result<()> {
-        return_from_real_files!(self.rename(from, to));
-        self.check_below_write_root(from)?;
-        self.check(to, Access::Write)?;
-        self.inner.rename(from, to)
+        self.core().rename(from, to)
     }
 
     fn copy_file(&mut self, from: &str, to: &str) -> io::Result<()> {
-        return_from_real_files!(self.copy_file(from, to));
-        let from = self.permitted(from, Access::Read)?;
-        self.ensure_regular(&from)?;
-        let canonical_to = self.permitted(to, Access::Write)?;
-        // Check the raw destination before using its canonical target so a
-        // final symbolic link inside the write root is rejected.
-        self.ensure_writable_regular(to)?;
-        self.ensure_writable_regular(&canonical_to)?;
-        self.inner.copy_file(&from, &canonical_to)
+        self.core().copy_file(from, to)
     }
 
     fn path_kind(&mut self, path: &str, follow_links: bool) -> io::Result<PathKind> {
-        return_from_real_files!(self.path_kind(path, follow_links));
-        self.check(path, Access::Read)?;
-        self.inner.path_kind(path, follow_links)
+        self.core().path_kind(path, follow_links)
     }
 
     fn is_regular_file(&mut self, path: &str) -> io::Result<bool> {
-        return_from_real_files!(self.is_regular_file(path));
-        self.check(path, Access::Read)?;
-        self.inner.is_regular_file(path)
+        self.core().is_regular_file(path)
     }
 
     fn path_times(&mut self, path: &str) -> io::Result<PathTimes> {
-        return_from_real_files!(self.path_times(path));
-        self.check(path, Access::Read)?;
-        self.inner.path_times(path)
+        self.core().path_times(path)
     }
 
     fn canonical_path(&mut self, path: &str) -> io::Result<Text> {
-        return_from_real_files!(self.canonical_path(path));
-        self.check(path, Access::Read)?;
-        self.inner.canonical_path(path)
+        self.core().canonical_path(path)
     }
 
     fn read_link(&mut self, path: &str) -> io::Result<Text> {
-        return_from_real_files!(self.read_link(path));
-        self.check(path, Access::Read)?;
-        self.inner.read_link(path)
+        self.core().read_link(path)
     }
 
     fn entry_access(&mut self, paths: &[&str]) -> io::Result<Vec<EntryAccess>> {
-        return_from_real_files!(self.entry_access(paths));
-        for path in paths {
-            self.check(path, Access::Read)?;
-        }
-        self.inner.entry_access(paths)
+        self.core().entry_access(paths)
     }
 
     fn accounts(&mut self) -> io::Result<Accounts> {
@@ -847,9 +1010,7 @@ impl<H: Host> Host for PolicyHost<H> {
     }
 
     fn environment(&mut self) -> io::Result<Vec<(Text, Text)>> {
-        let mut variables = self.inner.environment()?;
-        variables.retain(|(name, _)| self.policy.allowed_env_vars.contains(name.as_str()));
-        Ok(variables)
+        self.core().environment()
     }
 
     fn set_environment_variable(&mut self, name: &str, value: Option<&str>) -> io::Result<()> {
@@ -865,12 +1026,12 @@ impl<H: Host> Host for PolicyHost<H> {
         arguments: &[Text],
         input: &[u8],
     ) -> io::Result<ProcessOutput> {
-        self.check_process(program)?;
+        self.core().check_process(program)?;
         self.inner.run_process(program, arguments, input)
     }
 
     fn run_process_with(&mut self, request: &ProcessRequest<'_>) -> io::Result<ProcessOutput> {
-        self.check_process(request.program)?;
+        self.core().check_process(request.program)?;
         self.inner.run_process_with(request)
     }
 
@@ -880,21 +1041,12 @@ impl<H: Host> Host for PolicyHost<H> {
         deadline: Option<std::time::Instant>,
         cancel: Option<&crate::CancelToken>,
     ) -> io::Result<ProcessOutput> {
-        self.check_process(request.program)?;
+        self.core().check_process(request.program)?;
         self.inner.run_process_until(request, deadline, cancel)
     }
 
     fn create_temporary_directory(&mut self, parent: &str, template: &str) -> io::Result<Text> {
-        if !is_plain_file_name(template) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                weavon_ast::join_text!(template, ": the template is not a plain file name"),
-            ));
-        }
-        return_from_real_files!(self.create_temporary_directory(parent, template));
-        let probe = Path::new(parent).join(template);
-        self.check(probe.to_str().unwrap_or(parent), Access::Write)?;
-        self.inner.create_temporary_directory(parent, template)
+        self.core().create_temporary_directory(parent, template)
     }
 
     fn processor_time(&mut self) -> io::Result<std::time::Duration> {

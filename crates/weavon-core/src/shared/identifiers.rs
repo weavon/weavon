@@ -10,7 +10,7 @@
 //! has different rules ([`commonmark_auto_identifier`],
 //! [`CommonmarkIdentifierSet`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use weavon_ast::slicing::EditExt as _;
 
 use weavon_ast::ucd::{self, GeneralCategory};
@@ -643,7 +643,7 @@ pub fn commonmark_auto_identifier(inlines: &[Inline], extensions: Extensions) ->
     sink.finish()
 }
 
-fn push_usize(out: &mut String, mut n: usize) {
+pub(super) fn push_usize(out: &mut String, mut n: usize) {
     let mut buf = [0u8; 20];
     let mut i = buf.len();
     loop {
@@ -674,8 +674,7 @@ fn push_usize(out: &mut String, mut n: usize) {
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct IdentifierSet {
-    used: HashSet<Text>,
-    next_suffix: HashMap<Text, usize>,
+    used: HashMap<Text, usize>,
     #[cfg(test)]
     probes: usize,
 }
@@ -703,10 +702,11 @@ impl IdentifierSet {
     /// assert!(!ids.register("a-1"));
     /// ```
     pub fn register(&mut self, id: &str) -> bool {
-        if self.used.contains(id) {
+        if self.used.contains_key(id) {
             return false;
         }
-        self.used.insert(super::text_from(id))
+        self.used.insert(super::text_from(id), 1);
+        true
     }
 
     /// Returns a unique identifier for `base` and records it.
@@ -722,15 +722,14 @@ impl IdentifierSet {
     /// ```
     pub fn unique(&mut self, base: &str) -> Text {
         let base = if base.is_empty() { "section" } else { base };
-        if !self.used.contains(base) {
+        let Some(next_slot) = self.used.get_mut(base) else {
             let text = super::text_from(base);
-            self.used.insert(text.clone());
+            self.used.insert(text.clone(), 1);
             return text;
-        }
-        let next = match self.next_suffix.get_mut(base) {
-            Some(next) => next,
-            None => self.next_suffix.entry(super::text_from(base)).or_insert(1),
         };
+        let initial_next = *next_slot;
+        *next_slot = initial_next + 1;
+        let mut next = initial_next;
         let mut candidate = String::with_capacity(base.len() + 12);
         candidate.push_str(base);
         candidate.push('-');
@@ -741,11 +740,16 @@ impl IdentifierSet {
                 self.probes += 1;
             }
             candidate.truncate_at(prefix_len);
-            push_usize(&mut candidate, *next);
-            *next += 1;
-            if !self.used.contains(candidate.as_str()) {
+            push_usize(&mut candidate, next);
+            next += 1;
+            if !self.used.contains_key(candidate.as_str()) {
+                if next != initial_next + 1
+                    && let Some(slot) = self.used.get_mut(base)
+                {
+                    *slot = next;
+                }
                 let text = super::text_from(&candidate);
-                self.used.insert(text.clone());
+                self.used.insert(text.clone(), 1);
                 return text;
             }
         }

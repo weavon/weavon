@@ -619,6 +619,19 @@ pub(crate) fn pin_address(
     policy: AddressPolicy,
     resolve: impl FnOnce(&str, u16) -> io::Result<Vec<IpAddr>>,
 ) -> Result<Option<Pin>> {
+    let mut resolve = Some(resolve);
+    pin_address_dyn(url, policy, &mut |h, p| match resolve.take() {
+        Some(f) => f(h, p),
+        None => Ok(Vec::new()),
+    })
+}
+
+#[inline(never)]
+fn pin_address_dyn(
+    url: &str,
+    policy: AddressPolicy,
+    resolve: &mut dyn FnMut(&str, u16) -> io::Result<Vec<IpAddr>>,
+) -> Result<Option<Pin>> {
     if policy == AddressPolicy::Any {
         return Ok(None);
     }
@@ -792,6 +805,15 @@ pub fn follow_redirects(
     request: &FetchRequest<'_>,
     mut hop: impl FnMut(&FetchRequest<'_>) -> Result<FetchResponse>,
     mut check: impl FnMut(&str) -> Result<()>,
+) -> Result<FetchResponse> {
+    follow_redirects_dyn(request, &mut hop, &mut check)
+}
+
+#[inline(never)]
+fn follow_redirects_dyn(
+    request: &FetchRequest<'_>,
+    hop: &mut dyn FnMut(&FetchRequest<'_>) -> Result<FetchResponse>,
+    check: &mut dyn FnMut(&str) -> Result<()>,
 ) -> Result<FetchResponse> {
     let mut url = request.url.to_owned();
     let mut redirects = 0u32;

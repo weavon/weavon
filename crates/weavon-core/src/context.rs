@@ -347,7 +347,7 @@ struct ContextPrivate {
     track_source_spans: bool,
     diagnostics: Vec<Diagnostic>,
     /// The node that a diagnostic is about, by the index of the diagnostic.
-    diagnostic_nodes: BTreeMap<usize, NodePath>,
+    diagnostic_nodes: Vec<(usize, NodePath)>,
     cancel_token: Option<CancelToken>,
     progress_sink: Option<Arc<dyn ProgressSink>>,
     /// `Some` after [`Context::set_source_date_epoch`]: the value replaces
@@ -566,7 +566,7 @@ impl Context {
                 span_table: SpanTable::new(),
                 track_source_spans: false,
                 diagnostics: Vec::new(),
-                diagnostic_nodes: BTreeMap::new(),
+                diagnostic_nodes: Vec::new(),
                 cancel_token: None,
                 progress_sink: None,
                 source_date_epoch: None,
@@ -735,7 +735,7 @@ impl Context {
     pub fn emit_node_diagnostic(&mut self, diagnostic: Diagnostic, node: NodePath) {
         self.inner
             .diagnostic_nodes
-            .insert(self.inner.diagnostics.len(), node);
+            .push((self.inner.diagnostics.len(), node));
         self.inner.diagnostics.push(diagnostic);
     }
 
@@ -748,7 +748,12 @@ impl Context {
     /// [`Context::diagnostics`], when [`Context::emit_node_diagnostic`]
     /// recorded it.
     pub fn diagnostic_node(&self, index: usize) -> Option<&NodePath> {
-        self.inner.diagnostic_nodes.get(&index)
+        let pos = self
+            .inner
+            .diagnostic_nodes
+            .binary_search_by_key(&index, |&(i, _)| i)
+            .ok()?;
+        self.inner.diagnostic_nodes.get(pos).map(|(_, node)| node)
     }
 
     /// Removes each structured diagnostic.
@@ -760,7 +765,9 @@ impl Context {
     /// removes the others.
     pub fn truncate_diagnostics(&mut self, len: usize) {
         self.inner.diagnostics.truncate(len);
-        self.inner.diagnostic_nodes.retain(|&index, _| index < len);
+        self.inner
+            .diagnostic_nodes
+            .retain(|&(index, _)| index < len);
     }
 
     /// Sets or removes the cancel token that [`Context::check_deadline`]

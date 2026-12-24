@@ -1,10 +1,9 @@
 //! A real-system host whose working directory and environment changes
 //! belong to the host value, not to the process.
 
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::{Component, Path};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use weavon_ast::Text;
@@ -12,7 +11,10 @@ use weavon_ast::Text;
 use crate::byte_source::ByteSource;
 use crate::logging::LogMessage;
 
-use super::native::{check_environment_change, exit_code, os_text, path_text};
+use super::native::{
+    PipeCollector, PipeRecv, check_environment_change, exit_code, os_text, path_text,
+    spawn_pipe_reader,
+};
 use super::{
     Accounts, EntryAccess, FetchRequest, FetchResponse, GuardedNativeHost, Host, NativeHost,
     PathKind, PathTimes, ProcessOutput, ProcessRequest, StandardStream, Timestamp,
@@ -448,62 +450,69 @@ fn run_command(
             let _ = stdin.write_all(&input);
         });
     }
-    let (sender, receiver) = mpsc::channel();
-    read_pipe(
+    let collector = PipeCollector::new(2);
+    spawn_pipe_reader(
         0,
-        child.stdout.take(),
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn io::Read + Send>),
         request.max_stdout_bytes,
         "Standard output",
-        sender.clone(),
+        None,
+        collector.clone(),
     );
-    read_pipe(
+    spawn_pipe_reader(
         1,
-        child.stderr.take(),
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn io::Read + Send>),
         request.max_stderr_bytes,
         "Standard error",
-        sender,
+        None,
+        collector.clone(),
     );
     let mut outputs: [Vec<u8>; 2] = Default::default();
     let mut finished = 0;
     while finished < 2 {
-        let received = match (deadline, cancel) {
+        let wait = match (deadline, cancel) {
             (_, Some(_)) => {
                 let slice = Duration::from_millis(25);
-                let wait = deadline
-                    .map(|d| d.saturating_duration_since(Instant::now()).min(slice))
-                    .unwrap_or(slice);
-                match receiver.recv_timeout(wait) {
-                    Ok(item) => Ok(item),
-                    Err(mpsc::RecvTimeoutError::Timeout) => {
-                        if let Err(error) = check_abort(request.program, deadline, cancel) {
-                            stop(&mut child, group_leader);
-                            return Err(error);
-                        }
-                        continue;
-                    }
-                    Err(mpsc::RecvTimeoutError::Disconnected) => {
-                        Err(io::Error::other("process pipe channel disconnected"))
-                    }
-                }
+                Some(
+                    deadline
+                        .map(|d| d.saturating_duration_since(Instant::now()).min(slice))
+                        .unwrap_or(slice),
+                )
             }
-            (Some(deadline), None) => receiver
-                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .map_err(|error| match error {
-                    mpsc::RecvTimeoutError::Timeout => timed_out(request.program),
-                    mpsc::RecvTimeoutError::Disconnected => io::Error::other(error),
-                }),
-            (None, None) => receiver.recv().map_err(io::Error::other),
+            (Some(d), None) => Some(d.saturating_duration_since(Instant::now())),
+            (None, None) => None,
         };
-        match received.and_then(|(index, result)| Ok((index, result?))) {
-            Ok((index, bytes)) => {
+        match collector.recv(wait) {
+            PipeRecv::Item(index, Ok(bytes)) => {
                 if let Some(slot) = outputs.get_mut(index) {
                     *slot = bytes;
                 }
                 finished += 1;
             }
-            Err(error) => {
+            PipeRecv::Item(_, Err(error)) => {
                 stop(&mut child, group_leader);
                 return Err(error);
+            }
+            PipeRecv::Timeout => {
+                if cancel.is_some() {
+                    if let Err(error) = check_abort(request.program, deadline, cancel) {
+                        stop(&mut child, group_leader);
+                        return Err(error);
+                    }
+                    continue;
+                }
+                stop(&mut child, group_leader);
+                return Err(timed_out(request.program));
+            }
+            PipeRecv::Disconnected => {
+                stop(&mut child, group_leader);
+                return Err(io::Error::other("process pipe channel disconnected"));
             }
         }
     }
@@ -514,43 +523,6 @@ fn run_command(
         stdout,
         stderr,
     })
-}
-
-type PipeResult = (usize, io::Result<Vec<u8>>);
-
-/// Reads one pipe on a thread of its own and sends the bytes with `index`.
-fn read_pipe<R: Read + Send + 'static>(
-    index: usize,
-    pipe: Option<R>,
-    limit: Option<u64>,
-    name: &'static str,
-    sender: mpsc::Sender<PipeResult>,
-) {
-    std::thread::spawn(move || {
-        let read = || -> io::Result<Vec<u8>> {
-            let mut bytes = Vec::new();
-            let Some(pipe) = pipe else {
-                return Ok(bytes);
-            };
-            match limit {
-                Some(limit) => {
-                    pipe.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
-                    if bytes.len() as u64 > limit {
-                        return Err(io::Error::new(
-                            io::ErrorKind::FileTooLarge,
-                            weavon_ast::join_text!(name, " exceeds ", limit, " bytes."),
-                        ));
-                    }
-                }
-                None => {
-                    let mut pipe = pipe;
-                    pipe.read_to_end(&mut bytes)?;
-                }
-            }
-            Ok(bytes)
-        };
-        let _ = sender.send((index, read()));
-    });
 }
 
 /// Waits for the end of `child`, and stops it at the deadline or cancel.

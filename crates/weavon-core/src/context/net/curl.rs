@@ -146,18 +146,51 @@ pub(crate) fn system_resolve_with_timeout(
         ));
     }
     let host_owned = host.to_owned();
-    let (tx, rx) = std::sync::mpsc::channel();
+    let slot = std::sync::Arc::new((
+        std::sync::Mutex::new(None::<io::Result<Vec<IpAddr>>>),
+        std::sync::Condvar::new(),
+    ));
+    let worker = std::sync::Arc::clone(&slot);
     std::thread::Builder::new()
         .name("weavon-dns".to_owned())
         .spawn(move || {
-            let _ = tx.send(system_resolve(&host_owned, port));
+            let res = system_resolve(&host_owned, port);
+            let (lock, cvar) = &*worker;
+            let mut guard = lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *guard = Some(res);
+            cvar.notify_one();
         })?;
-    match rx.recv_timeout(limit) {
-        Ok(result) => result,
-        Err(_) => Err(io::Error::new(
-            io::ErrorKind::TimedOut,
-            "the request timed out during host resolution",
-        )),
+    let (lock, cvar) = &*slot;
+    let deadline = std::time::Instant::now() + limit;
+    let mut guard = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    loop {
+        if let Some(result) = guard.take() {
+            return result;
+        }
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the request timed out during host resolution",
+            ));
+        }
+        let (next, waited) = cvar
+            .wait_timeout(guard, left)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard = next;
+        if let Some(result) = guard.take() {
+            return result;
+        }
+        if waited.timed_out() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the request timed out during host resolution",
+            ));
+        }
     }
 }
 
@@ -169,8 +202,8 @@ pub(crate) fn system_resolve_with_timeout(
 /// the host name with the system resolver under [`FetchRequest::timeout`],
 /// or under `idle_timeout` without one. `curl` stops when no data arrives
 /// for `idle_timeout`.
-pub(crate) fn curl_fetch_once<H: Host + ?Sized>(
-    host: &mut H,
+pub(crate) fn curl_fetch_once(
+    host: &mut dyn Host,
     request: &FetchRequest<'_>,
     idle_timeout: Option<Duration>,
 ) -> Result<FetchResponse> {
@@ -201,11 +234,12 @@ impl CurlCall {
     }
 }
 
-fn curl_call<H: Host + ?Sized>(
-    host: &mut H,
+#[inline(never)]
+fn curl_call(
+    host: &mut dyn Host,
     request: &FetchRequest<'_>,
     idle_timeout: Option<Duration>,
-    resolve: impl FnOnce(&str, u16) -> io::Result<Vec<IpAddr>>,
+    resolve: &mut dyn FnMut(&str, u16) -> io::Result<Vec<IpAddr>>,
 ) -> Result<CurlCall> {
     let url = request.url;
     if http_scheme(url).is_none() {
@@ -297,11 +331,30 @@ fn check_transfer(
 }
 
 /// [`curl_fetch_once`] with the resolver `resolve`.
-pub(crate) fn curl_fetch_once_with<H: Host + ?Sized>(
-    host: &mut H,
+pub(crate) fn curl_fetch_once_with(
+    host: &mut dyn Host,
     request: &FetchRequest<'_>,
     idle_timeout: Option<Duration>,
     resolve: impl FnOnce(&str, u16) -> io::Result<Vec<IpAddr>>,
+) -> Result<FetchResponse> {
+    let mut resolve = Some(resolve);
+    curl_fetch_once_dyn(
+        host,
+        request,
+        idle_timeout,
+        &mut |h, p| match resolve.take() {
+            Some(f) => f(h, p),
+            None => Ok(Vec::new()),
+        },
+    )
+}
+
+#[inline(never)]
+fn curl_fetch_once_dyn(
+    host: &mut dyn Host,
+    request: &FetchRequest<'_>,
+    idle_timeout: Option<Duration>,
+    resolve: &mut dyn FnMut(&str, u16) -> io::Result<Vec<IpAddr>>,
 ) -> Result<FetchResponse> {
     let url = request.url;
     let call = curl_call(host, request, idle_timeout, resolve)?;
@@ -395,7 +448,7 @@ pub(crate) fn curl_stream_once(
         &mut NativeHost,
         request,
         Some(idle_timeout),
-        |host, port| system_resolve_with_timeout(host, port, Some(timeout)),
+        &mut |host, port| system_resolve_with_timeout(host, port, Some(timeout)),
     )?;
     call.arguments.extend(crate::shared::text_words(
         "--include --suppress-connect-headers --speed-limit 1 --speed-time",
@@ -405,11 +458,16 @@ pub(crate) fn curl_stream_once(
     ));
     let mut child =
         start_process(&call.process(request)).map_err(|error| start_error(url, &error))?;
-    let stderr = child.stderr.take();
+    let mut stderr = child.stderr.take();
     let mut body = CurlBody {
         stdout: child.stdout.take().map(BufReader::new),
         stderr: Some(std::thread::spawn(move || {
-            read_process_pipe(stderr, Some(MAX_STDERR_BYTES), "Standard error", None)
+            read_process_pipe(
+                stderr.as_mut().map(|p| p as &mut dyn Read),
+                Some(MAX_STDERR_BYTES),
+                "Standard error",
+                None,
+            )
         })),
         child,
         url: url.to_owned(),

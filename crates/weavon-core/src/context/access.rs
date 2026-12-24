@@ -185,7 +185,11 @@ mod unix {
     pub(crate) struct Volume;
 
     pub(crate) fn entry_access(paths: &[&str]) -> io::Result<Vec<EntryAccess>> {
-        paths.iter().map(|path| entry(path)).collect()
+        let mut out = Vec::with_capacity(paths.len());
+        for &path in paths {
+            out.push(entry(path)?);
+        }
+        Ok(out)
     }
 
     #[cfg(target_os = "linux")]
@@ -202,7 +206,9 @@ mod unix {
         } else {
             path
         };
-        facts(entry, &volume_of(volume)?, |group| acl_writers(path, group))
+        facts(entry, &volume_of(volume)?, &mut |group| {
+            acl_writers(path, group)
+        })
     }
 
     #[cfg(target_os = "linux")]
@@ -211,7 +217,7 @@ mod unix {
         // `fgetxattr` refuses a file that `O_PATH` opened. This path names
         // the open file itself.
         let path = weavon_ast::join_text!("/proc/self/fd/", file.as_raw_fd());
-        facts(Entry::of_open(file)?, &open_volume(file)?, |group| {
+        facts(Entry::of_open(file)?, &open_volume(file)?, &mut |group| {
             acl_writers(&path, group).map_err(name_proc)
         })
     }
@@ -253,13 +259,13 @@ mod unix {
         // and the volume has no access control lists.
         const NO_LISTS: [&str; 3] = ["devfs", "exfat", "msdos"];
         if entry.kind() == PathKind::SymbolicLink {
-            return facts(entry, &volume()?, |_| Ok(Vec::new()));
+            return facts(entry, &volume()?, &mut |_| Ok(Vec::new()));
         }
         let path = number_path(entry.stat());
         match volume_of(&path) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let volume = volume()?;
-                facts(entry, &volume, |_| {
+                facts(entry, &volume, &mut |_| {
                     if NO_LISTS.contains(&volume.filesystem_type_name()) {
                         Ok(Vec::new())
                     } else {
@@ -269,7 +275,7 @@ mod unix {
                     }
                 })
             }
-            volume => facts(entry, &volume?, |group| acl_writers(&path, group)),
+            volume => facts(entry, &volume?, &mut |group| acl_writers(&path, group)),
         }
     }
 
@@ -283,13 +289,16 @@ mod unix {
         entry: Entry,
         volume: impl FnOnce() -> io::Result<Volume>,
     ) -> io::Result<EntryAccess> {
-        facts(entry, &volume()?, |group| acl_writers("the entry", group))
+        facts(entry, &volume()?, &mut |group| {
+            acl_writers("the entry", group)
+        })
     }
 
+    #[inline(never)]
     fn facts(
         entry: Entry,
         volume: &Volume,
-        acl_writers: impl FnOnce(&str) -> io::Result<Vec<Principal>>,
+        acl_writers: &mut dyn FnMut(&str) -> io::Result<Vec<Principal>>,
     ) -> io::Result<EntryAccess> {
         use nix::unistd::{Gid, Group, Uid, User};
         let (kind, stat) = (entry.kind(), entry.stat());

@@ -620,22 +620,28 @@ fn run_process_inner(
     };
     check_abort(false)?;
     let mut child = start_process(request)?;
-    let (ready, done) = std::sync::mpsc::channel();
+    let collector = PipeCollector::new(2);
     spawn_pipe_reader(
         0,
-        child.stdout.take(),
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn io::Read + Send>),
         request.max_stdout_bytes,
         "Standard output",
         idle_timeout.map(|_| (started, Arc::clone(&last_activity_ms))),
-        ready.clone(),
+        collector.clone(),
     );
     spawn_pipe_reader(
         1,
-        child.stderr.take(),
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn io::Read + Send>),
         request.max_stderr_bytes,
         "Standard error",
         None,
-        ready,
+        collector.clone(),
     );
     let stop = |child: &mut std::process::Child, error: io::Error| {
         let _ = child.kill();
@@ -648,14 +654,8 @@ fn run_process_inner(
     let mut finished = 0;
     let mut stdout_done = false;
     while finished < 2 {
-        let received = match step {
-            Some(step) => done.recv_timeout(step),
-            None => done
-                .recv()
-                .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected),
-        };
-        match received {
-            Ok((index, Ok(bytes))) => {
+        match collector.recv(step) {
+            PipeRecv::Item(index, Ok(bytes)) => {
                 if index == 0 {
                     stdout_done = true;
                 }
@@ -664,13 +664,13 @@ fn run_process_inner(
                 }
                 finished += 1;
             }
-            Ok((_, Err(error))) => return stop(&mut child, error),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            PipeRecv::Item(_, Err(error)) => return stop(&mut child, error),
+            PipeRecv::Timeout => {
                 if let Err(error) = check_abort(stdout_done) {
                     return stop(&mut child, error);
                 }
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            PipeRecv::Disconnected => {
                 return stop(
                     &mut child,
                     io::Error::other("process pipe channel disconnected"),
@@ -699,28 +699,132 @@ fn run_process_inner(
     })
 }
 
+pub(super) enum PipeRecv {
+    Item(usize, io::Result<Vec<u8>>),
+    Timeout,
+    Disconnected,
+}
+
+struct PipeState {
+    ready: [Option<io::Result<Vec<u8>>>; 2],
+    senders: u8,
+}
+
+#[derive(Clone)]
+pub(super) struct PipeCollector(std::sync::Arc<(std::sync::Mutex<PipeState>, std::sync::Condvar)>);
+
+impl PipeCollector {
+    pub(super) fn new(senders: u8) -> Self {
+        Self(std::sync::Arc::new((
+            std::sync::Mutex::new(PipeState {
+                ready: [None, None],
+                senders,
+            }),
+            std::sync::Condvar::new(),
+        )))
+    }
+
+    fn finish(&self, item: Option<(usize, io::Result<Vec<u8>>)>) {
+        let (lock, cvar) = &*self.0;
+        let mut state = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((index, result)) = item
+            && let Some(slot) = state.ready.get_mut(index)
+        {
+            *slot = Some(result);
+        }
+        state.senders = state.senders.saturating_sub(1);
+        cvar.notify_one();
+    }
+
+    #[inline(never)]
+    pub(super) fn recv(&self, timeout: Option<std::time::Duration>) -> PipeRecv {
+        let (lock, cvar) = &*self.0;
+        let deadline = timeout.map(|d| std::time::Instant::now() + d);
+        let mut state = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        loop {
+            for (index, slot) in state.ready.iter_mut().enumerate() {
+                if let Some(result) = slot.take() {
+                    return PipeRecv::Item(index, result);
+                }
+            }
+            if state.senders == 0 {
+                return PipeRecv::Disconnected;
+            }
+            state = match deadline {
+                Some(end) => {
+                    let left = end.saturating_duration_since(std::time::Instant::now());
+                    if left.is_zero() {
+                        return PipeRecv::Timeout;
+                    }
+                    let (guard, waited) = cvar
+                        .wait_timeout(state, left)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if waited.timed_out() && guard.ready.iter().all(Option::is_none) {
+                        return PipeRecv::Timeout;
+                    }
+                    guard
+                }
+                None => cvar
+                    .wait(state)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            };
+        }
+    }
+}
+
+struct PipeDropGuard {
+    collector: PipeCollector,
+    sent: bool,
+}
+
+impl Drop for PipeDropGuard {
+    fn drop(&mut self) {
+        if !self.sent {
+            self.collector.finish(None);
+        }
+    }
+}
+
 /// Reads a pipe of a child process on a detached thread and sends the bytes
 /// with the index of the pipe.
-fn spawn_pipe_reader(
+#[inline(never)]
+pub(super) fn spawn_pipe_reader(
     index: usize,
-    pipe: Option<impl io::Read + Send + 'static>,
+    pipe: Option<Box<dyn io::Read + Send>>,
     limit: Option<u64>,
     name: &'static str,
     activity: Option<(
         std::time::Instant,
         std::sync::Arc<std::sync::atomic::AtomicU64>,
     )>,
-    ready: std::sync::mpsc::Sender<(usize, io::Result<Vec<u8>>)>,
+    collector: PipeCollector,
 ) {
     std::thread::spawn(move || {
-        let _ = ready.send((index, read_process_pipe(pipe, limit, name, activity)));
+        let mut guard = PipeDropGuard {
+            collector,
+            sent: false,
+        };
+        let mut pipe = pipe;
+        let result = read_process_pipe(
+            pipe.as_deref_mut().map(|p| p as &mut dyn io::Read),
+            limit,
+            name,
+            activity,
+        );
+        guard.sent = true;
+        guard.collector.finish(Some((index, result)));
     });
 }
 
 /// Reads a pipe of a child process in chunks, enforcing an optional byte limit
 /// and updating `activity` on each received chunk.
+#[inline(never)]
 pub(super) fn read_process_pipe(
-    pipe: Option<impl io::Read>,
+    pipe: Option<&mut dyn io::Read>,
     limit: Option<u64>,
     name: &str,
     activity: Option<(
@@ -731,12 +835,12 @@ pub(super) fn read_process_pipe(
     use std::sync::atomic::Ordering;
 
     let mut bytes = Vec::new();
-    let Some(mut pipe) = pipe else {
+    let Some(pipe) = pipe else {
         return Ok(bytes);
     };
     let mut chunk = [0u8; 16384];
     loop {
-        match io::Read::read(&mut pipe, &mut chunk) {
+        match pipe.read(&mut chunk) {
             Ok(0) => break,
             Ok(n) => {
                 if let Some((started, ref last_ms)) = activity {

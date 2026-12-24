@@ -9,8 +9,14 @@ use crate::{Error, Result};
 /// in the same block list. The search skips that content block, including
 /// a div. It searches other divs and caps the result at level 6.
 pub fn slide_level<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> i64 {
+    let mut iter = blocks.into_iter();
+    slide_level_dyn(&mut iter)
+}
+
+#[inline(never)]
+fn slide_level_dyn(blocks: &mut dyn Iterator<Item = &Block>) -> i64 {
     fn scan<'a>(
-        blocks: impl Iterator<Item = &'a Block>,
+        blocks: &mut dyn Iterator<Item = &'a Block>,
         mut least: i64,
         work: &mut Vec<(i64, &'a [Block])>,
     ) -> i64 {
@@ -38,9 +44,9 @@ pub fn slide_level<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> i64 {
     }
 
     let mut work = Vec::new();
-    let mut lowest = scan(blocks.into_iter(), 6, &mut work);
+    let mut lowest = scan(blocks, 6, &mut work);
     while let Some((least, blocks)) = work.pop() {
-        lowest = lowest.min(scan(blocks.iter(), least, &mut work));
+        lowest = lowest.min(scan(&mut blocks.iter(), least, &mut work));
     }
     lowest
 }

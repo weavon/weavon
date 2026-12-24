@@ -80,11 +80,10 @@ impl PackManifest {
         let invalid = PackError::InvalidManifest;
         let object = Object::new(root, "The manifest").map_err(invalid)?;
         let kind = object.str("kind").map_err(invalid)?;
-        let files = object
-            .array("files")
-            .map_err(invalid)?
-            .map(PackFileEntry::parse)
-            .collect::<Result<_, _>>()?;
+        let mut files = Vec::new();
+        for item in object.array("files").map_err(invalid)? {
+            files.push(PackFileEntry::parse(item)?);
+        }
         Ok(PackManifest {
             name: PackName::new(object.str("name").map_err(invalid)?)?,
             version: object.str("version").map_err(invalid)?.to_owned(),
