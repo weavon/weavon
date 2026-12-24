@@ -18,14 +18,15 @@ use crate::text;
 #[non_exhaustive]
 pub struct RemainingText {
     /// Each text of the file without the matches of the targets. A zero width space stands where
-    /// a markup divides a text, and a reader shows no space there. A match can go across that
-    /// place or end there. To count it one time, look for it in the text with the zero width
-    /// spaces and in the text without them, and join the matches that overlap. A text that has
-    /// more than one reading comes one time for each reading.
+    /// a markup or a character that is possibly no text divides a word. A reader shows no space there. A match can go across that place or end there. To count a
+    /// match one time, look for it in the text with these spaces and in the text without them.
+    /// Then join the matches that overlap. A text that has more than one reading comes one time
+    /// for each reading.
     pub texts: Vec<String>,
     /// `true` when the file holds a match of a target.
     pub holds_target: bool,
-    /// The streams that do not decode or parse. A text can be in them.
+    /// The streams that do not decode or parse. A text can be in them. A stream is also here when
+    /// the names of a color profile in it have too many bytes.
     pub unchecked: Vec<ObjRef>,
     /// The attached files that are not text, such as a ZIP archive or an
     /// image. The texts have only the runs of characters in their data. A run
@@ -59,7 +60,7 @@ impl Reader<'_> {
         self.texts.push(walk::joined(glyphs));
     }
 
-    pub(super) fn content(&mut self, items: &[Item], unused: &Unused, data: &[u8]) {
+    pub(super) fn content(&mut self, items: &[Item], unused: &Unused, data: &[u8]) -> Option<()> {
         for item in items {
             match item {
                 Item::Op { operands, operator } => operands
@@ -76,8 +77,9 @@ impl Reader<'_> {
         for unused in unused.texts(data) {
             let mut patterns = self.names.patterns.iter();
             self.holds_target |= patterns.any(|one| pattern::in_bytes(one, unused));
-            self.texts.extend(plain::read(unused).texts);
+            self.texts.extend(plain::read(unused)?.texts);
         }
+        Some(())
     }
 
     pub(super) fn object(&mut self, object: &Object) {
@@ -262,7 +264,10 @@ impl Check<'_> {
             if is_map {
                 cmap_text::texts(&data)
             } else {
-                let found = plain::read(&data);
+                let Some(found) = plain::read(&data) else {
+                    self.unchecked.insert(r);
+                    return Ok(());
+                };
                 if let Some(reader) = &mut self.reader
                     && !found.is_whole
                     && uses.files.contains(&r)

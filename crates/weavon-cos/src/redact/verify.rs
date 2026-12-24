@@ -729,7 +729,10 @@ impl Check<'_> {
     /// each other text of the content.
     fn operands(&mut self, items: &[Item], unused: &Unused, data: &[u8], owners: &[ObjRef]) {
         if let Some(reader) = &mut self.reader {
-            return reader.content(items, unused, data);
+            if reader.content(items, unused, data).is_none() {
+                self.unchecked.extend(owners.first());
+            }
+            return;
         }
         let own = items.iter().flat_map(|item| match item {
             Item::Op { operands, operator } => {

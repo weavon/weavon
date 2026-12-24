@@ -118,9 +118,10 @@ fn cut_inline_tag(text: &str) -> Option<(&str, &str, &str)> {
 
 pub(super) const MARKUP_DIVIDER: char = '\u{200B}';
 
+/// An `@` is in no word, so a divider next to it shows no new word.
 fn divides(before: Option<char>, after: Option<char>) -> bool {
-    let ends_no_word = |c: char| c.is_whitespace() || matches!(c, '<' | '>');
-    let is_word_edge = |c: Option<char>| c.is_some_and(|c| !ends_no_word(c));
+    let is_in_no_word = |c: char| c.is_whitespace() || matches!(c, '<' | '>' | '@');
+    let is_word_edge = |c: Option<char>| c.is_some_and(|c| !is_in_no_word(c));
     is_word_edge(before) && is_word_edge(after)
 }
 

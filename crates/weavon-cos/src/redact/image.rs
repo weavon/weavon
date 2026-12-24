@@ -104,9 +104,11 @@ impl Format {
     }
 
     pub(crate) fn texts(self, data: &[u8]) -> Option<Vec<String>> {
-        let parts = self.parts(data)?.into_iter();
-        let texts = parts.filter_map(|part| Some(plain::read(data.get(part.text)?).texts));
-        Some(texts.flatten().collect())
+        let mut texts = Vec::new();
+        for part in self.parts(data)? {
+            texts.extend(plain::read(data.get(part.text)?)?.texts);
+        }
+        Some(texts)
     }
 }
 
