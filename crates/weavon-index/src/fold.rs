@@ -119,40 +119,50 @@ struct RangeTable {
 impl RangeTable {
     fn unpack(packed: &str) -> Self {
         let mut head = packed.chars();
-        let sizes = [(); 5].map(|()| number(&mut head) as usize);
+        let sizes = [(); 6].map(|()| number(&mut head) as usize);
         let mut columns = head.as_str();
-        let [mut gaps, mut spans, mut lengths, mut steps, mut others] = sizes.map(|size| {
+        let [
+            mut repeats,
+            mut gaps,
+            mut spans,
+            mut lengths,
+            mut steps,
+            mut others,
+        ] = sizes.map(|size| {
             let (column, rest) = columns.split_at_checked(size).unwrap_or_default();
             columns = rest;
             column.chars()
         });
         let mut table = RangeTable {
-            ranges: Vec::with_capacity(sizes[0]),
+            ranges: Vec::with_capacity(sizes[4]),
             blocks: Vec::new(),
             targets: String::new(),
         };
         let (mut end, mut distance) = (0, 0u32);
         while !gaps.as_str().is_empty() {
-            let first = end + number(&mut gaps);
-            end = first + number(&mut spans) + 1;
-            let step = number(&mut steps);
-            distance = distance.wrapping_add(step >> 1 ^ (step & 1).wrapping_neg());
-            let target_start = table.targets.len() as u16;
+            let (gap, span) = (number(&mut gaps), number(&mut spans));
             let length = number(&mut lengths);
-            if length > 0 {
-                let lead = char::from_u32(first.wrapping_add(distance));
-                table.targets.push(lead.unwrap_or_default());
+            for _ in 0..=number(&mut repeats) {
+                let first = end + gap;
+                end = first + span + 1;
+                let step = number(&mut steps);
+                distance = distance.wrapping_add(step >> 1 ^ (step & 1).wrapping_neg());
+                let target_start = table.targets.len() as u16;
+                if length > 0 {
+                    let lead = char::from_u32(first.wrapping_add(distance));
+                    table.targets.push(lead.unwrap_or_default());
+                }
+                for _ in 1..length {
+                    table.targets.push(others.next().unwrap_or_default());
+                }
+                table.start_blocks(first >> 8);
+                table.ranges.push(FoldRange {
+                    first,
+                    last: end - 1,
+                    target_start,
+                    target_end: table.targets.len() as u16,
+                });
             }
-            for _ in 1..length {
-                table.targets.push(others.next().unwrap_or_default());
-            }
-            table.start_blocks(first >> 8);
-            table.ranges.push(FoldRange {
-                first,
-                last: end - 1,
-                target_start,
-                target_end: table.targets.len() as u16,
-            });
         }
         table.start_blocks((end >> 8) + 1);
         table

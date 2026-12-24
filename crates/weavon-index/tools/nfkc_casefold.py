@@ -23,10 +23,12 @@ is their canonical decomposition, which weavon_core::shared holds. The script
 checks this against UnicodeData.txt.
 
 `pack` writes the table as a text in columns, and `RangeTable::unpack` in
-`fold.rs` reads them. A column with small distances compresses better than
-rows. The stream is zlib for weavon_core::inflate_text.
+`fold.rs` reads them. Neighbours with the same gap, span and length share one
+entry with a count, so the reader has half of the text to read. The stream is
+zlib for weavon_core::inflate_text.
 """
 import hashlib
+import itertools
 import os
 import sys
 import zlib
@@ -88,18 +90,22 @@ def number(value):
 
 def pack(entries):
     assert sum(len(target.encode("utf-8")) for _, _, target in entries) < 1 << 16
-    gaps, spans, lengths, steps, rest = ("" for _ in range(5))
+    shapes, steps, rest = [], "", ""
     end = distance = 0
     for first, last, target in entries:
-        gaps += number(first - end)
-        spans += number(last - first)
-        lengths += number(len(target))
+        shapes.append((first - end, last - first, len(target)))
         end = last + 1
         step = ord(target[0]) - first - distance if target else 0
         distance += step
         steps += number(step * 2 if step >= 0 else step * -2 - 1)
         rest += target[1:]
-    columns = [gaps, spans, lengths, steps, rest]
+    repeats, gaps, spans, lengths = ("" for _ in range(4))
+    for (gap, span, length), same in itertools.groupby(shapes):
+        repeats += number(len(list(same)) - 1)
+        gaps += number(gap)
+        spans += number(span)
+        lengths += number(length)
+    columns = [repeats, gaps, spans, lengths, steps, rest]
     return "".join([number(len(column.encode("utf-8"))) for column in columns] + columns)
 
 
