@@ -51,7 +51,7 @@ use std::borrow::Cow;
 use std::ops::{Add, AddAssign};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use operations::is_non_blank;
+use operations::lead;
 use weavon_layout_core::width;
 
 pub use operations::Trailing;
@@ -209,12 +209,10 @@ enum Node {
     VFill(isize, String),
     /// Content with each line prefixed by the text.
     Prefixed(String, Box<Doc>),
-    /// Content that is rendered only before non-blank content. The flag is
-    /// `is_non_blank` of the content.
-    BeforeNonBlank(bool, Box<Doc>),
-    /// Content laid out without the current prefix. The flag is
-    /// `is_non_blank` of the content.
-    Flush(bool, Box<Doc>),
+    /// Content that is rendered only before non-blank content.
+    BeforeNonBlank(Lead, Box<Doc>),
+    /// Content laid out without the current prefix.
+    Flush(Lead, Box<Doc>),
     BreakingSpace,
     /// Text that is rendered only at the start of a line.
     AfterBreak(String),
@@ -228,6 +226,15 @@ enum Node {
     Linked(String, Box<Doc>),
 }
 
+/// The first item of a document, through concatenations, `flush` and
+/// `before_non_blank`. The nodes keep it, so a query is constant work.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Lead {
+    Text,
+    Space,
+    Other,
+}
+
 /// What the queries need to know about a concatenation without a walk of
 /// its items. An append updates it in constant time.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -235,8 +242,7 @@ struct Summary {
     /// The number of items: the nodes below the concatenation that are not
     /// concatenations.
     items: usize,
-    /// `is_non_blank` of the first item.
-    non_blank: bool,
+    lead: Lead,
 }
 
 #[derive(PartialEq)]
@@ -261,40 +267,15 @@ impl<'a> Shell<'a> {
     }
 
     fn wrap(self, doc: Doc) -> Doc {
-        let non_blank = is_non_blank(&doc);
+        let lead = lead(&doc);
         let inner = Box::new(doc);
         Doc(match self {
             Shell::Prefixed(prefix) => Node::Prefixed(prefix.clone(), inner),
-            Shell::BeforeNonBlank => Node::BeforeNonBlank(non_blank, inner),
-            Shell::Flush => Node::Flush(non_blank, inner),
+            Shell::BeforeNonBlank => Node::BeforeNonBlank(lead, inner),
+            Shell::Flush => Node::Flush(lead, inner),
             Shell::Styled(style) => Node::Styled(*style, inner),
             Shell::Linked(target) => Node::Linked(target.clone(), inner),
         })
-    }
-}
-
-/// Joins two non-empty documents. A concatenation on the left gets
-/// `second` as a new item, so the cost is amortized constant.
-fn join(first: Doc, second: Doc) -> Doc {
-    let added = item_count(&second);
-    match first.into_node() {
-        Node::Concat(mut items, mut summary) => {
-            items.push(second);
-            summary.items += added;
-            Doc(Node::Concat(items, summary))
-        }
-        node => {
-            let first = Doc(node);
-            let summary = Summary {
-                items: item_count(&first) + added,
-                non_blank: is_non_blank(&first),
-            };
-            // A concatenation usually gets more items, so it starts with room for them.
-            let mut items = Vec::with_capacity(4);
-            items.push(first);
-            items.push(second);
-            Doc(Node::Concat(items, summary))
-        }
     }
 }
 
@@ -302,7 +283,7 @@ fn join(first: Doc, second: Doc) -> Doc {
 fn concat(items: Vec<Doc>) -> Doc {
     let summary = Summary {
         items: items.iter().map(item_count).sum(),
-        non_blank: items.first().is_some_and(is_non_blank),
+        lead: items.first().map_or(Lead::Other, lead),
     };
     Doc(Node::Concat(items, summary))
 }
@@ -465,6 +446,12 @@ fn has_children(node: &Node) -> bool {
     )
 }
 
+/// Whether a child of the node has children. The drop of a node without
+/// such a child needs no stack.
+fn has_grandchildren(node: &Node) -> bool {
+    children(node).iter().any(|child| has_children(&child.0))
+}
+
 impl Drop for Doc {
     fn drop(&mut self) {
         if !has_children(&self.0) {
@@ -474,16 +461,17 @@ impl Drop for Doc {
             std::mem::forget(self.take_node());
             return;
         }
-        let mut nodes = vec![std::mem::take(&mut self.0)];
+        if !has_grandchildren(&self.0) {
+            return;
+        }
+        let mut nodes = vec![self.take_node()];
         while let Some(mut node) = nodes.pop() {
             steps::count(1);
             match &mut node {
-                // A leaf drops in place with the item list; only nodes with
-                // children go on the stack.
                 Node::Concat(items, _) => nodes.extend(
                     items
                         .iter_mut()
-                        .filter(|item| has_children(&item.0))
+                        .filter(|item| has_grandchildren(&item.0))
                         .map(Doc::take_node),
                 ),
                 Node::Prefixed(_, inner)
@@ -598,19 +586,18 @@ impl Doc {
 
     #[inline(never)]
     fn literal_lines(text: Cow<'_, str>) -> Self {
-        if !text.contains('\n') {
-            return if text.is_empty() {
-                Doc(Node::Empty)
-            } else {
-                let width = str_length(&text);
-                Doc(Node::Text(
-                    width,
-                    match text {
-                        Cow::Borrowed(text) => NodeText::copy(text),
-                        Cow::Owned(text) => NodeText::Owned(text),
-                    },
-                ))
-            };
+        if text.is_empty() {
+            return Doc(Node::Empty);
+        }
+        if width::is_printable_ascii(&text) || !text.contains('\n') {
+            let width = str_length(&text);
+            return Doc(Node::Text(
+                width,
+                match text {
+                    Cow::Borrowed(text) => NodeText::copy(text),
+                    Cow::Owned(text) => NodeText::Owned(text),
+                },
+            ));
         }
         let mut doc = Doc::default();
         for (index, piece) in text.split('\n').enumerate() {
@@ -695,23 +682,34 @@ impl From<String> for Doc {
 impl Add for Doc {
     type Output = Doc;
 
-    fn add(self, other: Doc) -> Doc {
-        if self.is_empty() {
-            other
-        } else if other.is_empty() {
-            self
-        } else {
-            steps::count(1);
-            join(self, other)
-        }
+    fn add(mut self, other: Doc) -> Doc {
+        self += other;
+        self
     }
 }
 
-/// Appends a document horizontally (`<>`).
+/// Appends a document horizontally (`<>`). A concatenation gets `other` as a
+/// new item, so the cost is amortized constant.
 impl AddAssign for Doc {
     fn add_assign(&mut self, other: Doc) {
-        let this = std::mem::take(self);
-        *self = this + other;
+        if other.is_empty() {
+            return;
+        }
+        if self.is_empty() {
+            *self = other;
+            return;
+        }
+        steps::count(1);
+        if let Node::Concat(items, summary) = &mut self.0 {
+            summary.items += item_count(&other);
+            items.push(other);
+            return;
+        }
+        // A concatenation usually gets more items, so it starts with room for them.
+        let mut items = Vec::with_capacity(4);
+        items.push(std::mem::take(self));
+        items.push(other);
+        *self = concat(items);
     }
 }
 

@@ -3,8 +3,8 @@ use std::borrow::Cow;
 use weavon_layout_core::Stop;
 
 use super::{
-    BlockLine, Color, Doc, Line, Node, NodeText, Shell, Stream, StyleReq, item_count, rebuild,
-    render, steps, str_length,
+    BlockLine, Color, Doc, Lead, Line, Node, NodeText, Shell, Stream, StyleReq, children,
+    has_children, item_count, rebuild, render, steps, str_length,
 };
 
 pub(super) fn to_isize(n: usize) -> isize {
@@ -151,37 +151,36 @@ impl Doc {
     /// Estimates the bytes needed to keep this document in memory.
     pub fn estimated_size(&self) -> usize {
         let mut total = 0usize;
-        let mut pending = vec![self];
-        while let Some(doc) = pending.pop() {
-            total = total.saturating_add(std::mem::size_of::<Self>());
-            let bytes = match &doc.0 {
-                Node::Text(_, text) => text.heap_bytes(),
-                Node::VFill(_, text) | Node::AfterBreak(text) => text.capacity(),
-                Node::Prefixed(text, child) | Node::Linked(text, child) => {
-                    pending.push(child);
-                    text.capacity()
+        let mut pending = vec![std::slice::from_ref(self)];
+        while let Some(docs) = pending.pop() {
+            for doc in docs {
+                let bytes = match &doc.0 {
+                    Node::Text(_, text) => text.heap_bytes(),
+                    Node::VFill(_, text)
+                    | Node::AfterBreak(text)
+                    | Node::Prefixed(text, _)
+                    | Node::Linked(text, _) => text.capacity(),
+                    Node::Block(_, lines) => lines
+                        .iter()
+                        .flat_map(|line| &line.line)
+                        .fold(0usize, |bytes, attr| {
+                            bytes
+                                .saturating_add(std::mem::size_of::<render::Attr>())
+                                .saturating_add(attr.text.capacity())
+                                .saturating_add(attr.link.as_ref().map_or(0, String::capacity))
+                        })
+                        .saturating_add(
+                            lines.len().saturating_mul(std::mem::size_of::<BlockLine>()),
+                        ),
+                    _ => 0,
+                };
+                total = total
+                    .saturating_add(std::mem::size_of::<Self>())
+                    .saturating_add(bytes);
+                if has_children(&doc.0) {
+                    pending.push(children(&doc.0));
                 }
-                Node::BeforeNonBlank(_, child) | Node::Flush(_, child) | Node::Styled(_, child) => {
-                    pending.push(child);
-                    0
-                }
-                Node::Concat(children, _) => {
-                    pending.extend(children);
-                    0
-                }
-                Node::Block(_, lines) => lines
-                    .iter()
-                    .flat_map(|line| &line.line)
-                    .fold(0usize, |bytes, attr| {
-                        bytes
-                            .saturating_add(std::mem::size_of::<render::Attr>())
-                            .saturating_add(attr.text.capacity())
-                            .saturating_add(attr.link.as_ref().map_or(0, String::capacity))
-                    })
-                    .saturating_add(lines.len().saturating_mul(std::mem::size_of::<BlockLine>())),
-                _ => 0,
-            };
-            total = total.saturating_add(bytes);
+            }
         }
         total
     }
@@ -310,7 +309,7 @@ fn get_offset(
             Node::BeforeNonBlank(_, inner) => {
                 let followed = stack
                     .last()
-                    .is_some_and(|&(next, _, c)| c == chain && is_non_blank(next));
+                    .is_some_and(|&(next, _, c)| c == chain && lead(next) == Lead::Text);
                 if followed {
                     stack.push((inner, prefix, chain));
                 }
@@ -338,16 +337,19 @@ fn get_offset(
     (longest, column)
 }
 
-/// Tells whether the first item of `doc` is text, through `flush` and
-/// `before_non_blank` wrappers. The nodes keep the answer, so this is
-/// constant work.
-pub(super) fn is_non_blank(doc: &Doc) -> bool {
+pub(super) fn lead(doc: &Doc) -> Lead {
     match &doc.0 {
-        Node::Text(..) => true,
-        Node::BeforeNonBlank(non_blank, _) | Node::Flush(non_blank, _) => *non_blank,
-        Node::Concat(_, summary) => summary.non_blank,
-        _ => false,
+        Node::Text(..) => Lead::Text,
+        Node::BreakingSpace => Lead::Space,
+        Node::BeforeNonBlank(lead, _) | Node::Flush(lead, _) => *lead,
+        Node::Concat(_, summary) => summary.lead,
+        _ => Lead::Other,
     }
+}
+
+/// Replaces a breakable space with the text of a space.
+fn freeze(space: &mut Doc) {
+    space.0 = Node::Text(1, NodeText::Static(" "));
 }
 
 /// The empty document.
@@ -474,11 +476,35 @@ pub fn before_non_blank(doc: Doc) -> Doc {
 }
 
 /// Makes each breakable space in `doc` a normal space.
-pub fn nowrap(doc: Doc) -> Doc {
-    rebuild(&doc, &|node| match node {
-        Node::BreakingSpace => Node::Text(1, NodeText::Static(" ")),
-        other => other.clone(),
-    })
+pub fn nowrap(mut doc: Doc) -> Doc {
+    let freeze_lead = |lead: &mut Lead| {
+        if *lead == Lead::Space {
+            *lead = Lead::Text;
+        }
+    };
+    let mut pending = vec![&mut doc];
+    while let Some(doc) = pending.pop() {
+        steps::count(1);
+        if matches!(doc.0, Node::BreakingSpace) {
+            freeze(doc);
+            continue;
+        }
+        match &mut doc.0 {
+            Node::Concat(items, summary) => {
+                freeze_lead(&mut summary.lead);
+                pending.extend(items);
+            }
+            Node::BeforeNonBlank(lead, inner) | Node::Flush(lead, inner) => {
+                freeze_lead(lead);
+                pending.push(inner);
+            }
+            Node::Prefixed(_, inner) | Node::Styled(_, inner) | Node::Linked(_, inner) => {
+                pending.push(inner);
+            }
+            _ => {}
+        }
+    }
+    doc
 }
 
 /// Text that is rendered only at the start of a line, for example to
@@ -752,35 +778,50 @@ pub fn replace_top_blanklines(doc: Doc, replacement: &Doc) -> Doc {
 /// satisfying `predicate` and followed by another breakable space with a
 /// non-breaking space literal.
 #[must_use]
-pub fn freeze_space_before(doc: Doc, mut predicate: impl FnMut(&str) -> bool) -> Doc {
-    let mut stack = vec![doc];
-    let mut items = Vec::new();
-    while let Some(current) = stack.pop() {
+pub fn freeze_space_before(mut doc: Doc, mut predicate: impl FnMut(&str) -> bool) -> Doc {
+    let mut levels = vec![std::slice::from_mut(&mut doc).iter_mut()];
+    // The last breakable space with the text after it, when only one text is after it.
+    let mut last_space: Option<(&mut Doc, Option<&str>)> = None;
+    let mut at_start = true;
+    let mut froze_start = false;
+    let mut starts_with_space = false;
+    while let Some(level) = levels.last_mut() {
+        let Some(item) = level.next() else {
+            levels.pop();
+            continue;
+        };
         steps::count(1);
-        match current.into_node() {
-            Node::Empty => {}
-            Node::Concat(children, _) => stack.extend(children.into_iter().rev()),
-            other => items.push(Doc(other)),
+        match item {
+            Doc(Node::Concat(items, _)) => {
+                levels.push(items.iter_mut());
+                continue;
+            }
+            Doc(Node::BreakingSpace) => {
+                if let Some((space, Some(word))) = last_space
+                    && predicate(word)
+                {
+                    freeze(space);
+                    froze_start |= starts_with_space;
+                }
+                starts_with_space = at_start;
+                last_space = Some((item, None));
+            }
+            Doc(Node::Text(_, text)) => {
+                last_space = match last_space {
+                    Some((space, None)) => Some((space, Some(text.as_str()))),
+                    _ => None,
+                };
+            }
+            _ => last_space = None,
         }
+        at_start = false;
     }
-    let mut i = 0;
-    while i + 2 < items.len() {
-        if matches!(items[i].0, Node::BreakingSpace)
-            && matches!(items[i + 2].0, Node::BreakingSpace)
-            && let Node::Text(_, text) = &items[i + 1].0
-            && predicate(text.as_str())
-        {
-            items[i] = Doc(Node::Text(1, NodeText::Static(" ")));
-            i += 2;
-        } else {
-            i += 1;
-        }
+    let mut start = Some(&mut doc).filter(|_| froze_start);
+    while let Some(Doc(Node::Concat(items, summary))) = start {
+        summary.lead = Lead::Text;
+        start = items.first_mut();
     }
-    match items.len() {
-        0 => empty(),
-        1 => items.pop().unwrap_or_default(),
-        _ => super::concat(items),
-    }
+    doc
 }
 
 /// Encloses `contents` between `start` and `end`.
