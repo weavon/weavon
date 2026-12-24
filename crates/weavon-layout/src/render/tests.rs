@@ -2,8 +2,6 @@ use crate::{
     Doc, blankline, cr, hang, hcat, lblock, link, literal, nest, rblock, space, steps, vfill,
 };
 
-/// Lays out `shape` with 1,000 to 8,000 parts. Twice the parts must give at
-/// most 2.1 times the items that the layout reads or moves.
 fn assert_render_is_linear(name: &str, shape: fn(usize) -> Doc) {
     let counts = [1_000, 2_000, 4_000, 8_000].map(|parts| {
         let doc = shape(parts);

@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use weavon_layout_core::Stop;
 
 use super::{
-    BlockLine, Color, Doc, Lead, Line, Node, NodeText, Shell, Stream, StyleReq, children,
+    BlockLine, Color, Doc, FirstItem, Line, Node, NodeText, Shell, Stream, StyleReq, children,
     has_children, item_count, rebuild, render, steps, str_length,
 };
 
@@ -315,7 +315,7 @@ fn get_offset(
             Node::BeforeNonBlank(_, inner) => {
                 let followed = stack
                     .last()
-                    .is_some_and(|&(next, _, c)| c == chain && lead(next) == Lead::Text);
+                    .is_some_and(|&(next, _, c)| c == chain && first_item(next) == FirstItem::Text);
                 if followed {
                     stack.push((inner, prefix, chain));
                 }
@@ -343,17 +343,16 @@ fn get_offset(
     (longest, column)
 }
 
-pub(super) fn lead(doc: &Doc) -> Lead {
+pub(super) fn first_item(doc: &Doc) -> FirstItem {
     match &doc.0 {
-        Node::Text(..) => Lead::Text,
-        Node::BreakingSpace => Lead::Space,
-        Node::BeforeNonBlank(lead, _) | Node::Flush(lead, _) => *lead,
-        Node::Concat(_, summary) => summary.lead,
-        _ => Lead::Other,
+        Node::Text(..) => FirstItem::Text,
+        Node::BreakingSpace => FirstItem::Space,
+        Node::BeforeNonBlank(first, _) | Node::Flush(first, _) => *first,
+        Node::Concat(_, summary) => summary.first,
+        _ => FirstItem::Other,
     }
 }
 
-/// Replaces a breakable space with the text of a space.
 fn freeze(space: &mut Doc) {
     space.0 = Node::Text(1, NodeText::Static(" "));
 }
@@ -483,9 +482,9 @@ pub fn before_non_blank(doc: Doc) -> Doc {
 
 /// Makes each breakable space in `doc` a normal space.
 pub fn nowrap(mut doc: Doc) -> Doc {
-    let freeze_lead = |lead: &mut Lead| {
-        if *lead == Lead::Space {
-            *lead = Lead::Text;
+    let freeze_first = |first: &mut FirstItem| {
+        if *first == FirstItem::Space {
+            *first = FirstItem::Text;
         }
     };
     let mut pending = vec![&mut doc];
@@ -497,11 +496,11 @@ pub fn nowrap(mut doc: Doc) -> Doc {
         }
         match &mut doc.0 {
             Node::Concat(items, summary) => {
-                freeze_lead(&mut summary.lead);
+                freeze_first(&mut summary.first);
                 pending.extend(items);
             }
-            Node::BeforeNonBlank(lead, inner) | Node::Flush(lead, inner) => {
-                freeze_lead(lead);
+            Node::BeforeNonBlank(first, inner) | Node::Flush(first, inner) => {
+                freeze_first(first);
                 pending.push(inner);
             }
             Node::Prefixed(_, inner) | Node::Styled(_, inner) | Node::Linked(_, inner) => {
@@ -780,14 +779,18 @@ pub fn replace_top_blanklines(doc: Doc, replacement: &Doc) -> Doc {
     }
 }
 
+struct SpaceBeforeWord<'a> {
+    space: &'a mut Doc,
+    word: Option<&'a str>,
+}
+
 /// Replaces each breakable space that immediately precedes a single text node
 /// satisfying `predicate` and followed by another breakable space with a
 /// non-breaking space literal.
 #[must_use]
 pub fn freeze_space_before(mut doc: Doc, mut predicate: impl FnMut(&str) -> bool) -> Doc {
     let mut levels = vec![std::slice::from_mut(&mut doc).iter_mut()];
-    // The last breakable space with the text after it, when only one text is after it.
-    let mut last_space: Option<(&mut Doc, Option<&str>)> = None;
+    let mut candidate: Option<SpaceBeforeWord> = None;
     let mut at_start = true;
     let mut froze_start = false;
     let mut starts_with_space = false;
@@ -803,28 +806,37 @@ pub fn freeze_space_before(mut doc: Doc, mut predicate: impl FnMut(&str) -> bool
                 continue;
             }
             Doc(Node::BreakingSpace) => {
-                if let Some((space, Some(word))) = last_space
+                if let Some(SpaceBeforeWord {
+                    space,
+                    word: Some(word),
+                }) = candidate
                     && predicate(word)
                 {
                     freeze(space);
                     froze_start |= starts_with_space;
                 }
                 starts_with_space = at_start;
-                last_space = Some((item, None));
+                candidate = Some(SpaceBeforeWord {
+                    space: item,
+                    word: None,
+                });
             }
             Doc(Node::Text(_, text)) => {
-                last_space = match last_space {
-                    Some((space, None)) => Some((space, Some(text.as_str()))),
-                    _ => None,
-                };
+                candidate =
+                    candidate
+                        .filter(|found| found.word.is_none())
+                        .map(|found| SpaceBeforeWord {
+                            word: Some(text.as_str()),
+                            ..found
+                        });
             }
-            _ => last_space = None,
+            _ => candidate = None,
         }
         at_start = false;
     }
     let mut start = froze_start.then_some(&mut doc);
     while let Some(Doc(Node::Concat(items, summary))) = start {
-        summary.lead = Lead::Text;
+        summary.first = FirstItem::Text;
         start = items.first_mut();
     }
     doc

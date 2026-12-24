@@ -51,7 +51,7 @@ use std::borrow::Cow;
 use std::ops::{Add, AddAssign};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use operations::lead;
+use operations::first_item;
 use weavon_layout_core::width;
 
 pub use operations::Trailing;
@@ -209,10 +209,8 @@ enum Node {
     VFill(isize, String),
     /// Content with each line prefixed by the text.
     Prefixed(String, Box<Doc>),
-    /// Content that is rendered only before non-blank content.
-    BeforeNonBlank(Lead, Box<Doc>),
-    /// Content laid out without the current prefix.
-    Flush(Lead, Box<Doc>),
+    BeforeNonBlank(FirstItem, Box<Doc>),
+    Flush(FirstItem, Box<Doc>),
     BreakingSpace,
     /// Text that is rendered only at the start of a line.
     AfterBreak(String),
@@ -226,14 +224,14 @@ enum Node {
     Linked(String, Box<Doc>),
 }
 
-/// The first item of a document, through concatenations, `flush` and
-/// `before_non_blank`. The nodes keep it, so a query is constant work.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Lead {
+enum FirstItem {
     Text,
     Space,
     Other,
 }
+
+const USUAL_CONCAT_ITEMS: usize = 4;
 
 /// What the queries need to know about a concatenation without a walk of
 /// its items. An append updates it in constant time.
@@ -242,7 +240,7 @@ struct Summary {
     /// The number of items: the nodes below the concatenation that are not
     /// concatenations.
     items: usize,
-    lead: Lead,
+    first: FirstItem,
 }
 
 #[derive(PartialEq)]
@@ -267,12 +265,12 @@ impl<'a> Shell<'a> {
     }
 
     fn wrap(self, doc: Doc) -> Doc {
-        let lead = lead(&doc);
+        let first = first_item(&doc);
         let inner = Box::new(doc);
         Doc(match self {
             Shell::Prefixed(prefix) => Node::Prefixed(prefix.clone(), inner),
-            Shell::BeforeNonBlank => Node::BeforeNonBlank(lead, inner),
-            Shell::Flush => Node::Flush(lead, inner),
+            Shell::BeforeNonBlank => Node::BeforeNonBlank(first, inner),
+            Shell::Flush => Node::Flush(first, inner),
             Shell::Styled(style) => Node::Styled(*style, inner),
             Shell::Linked(target) => Node::Linked(target.clone(), inner),
         })
@@ -283,7 +281,7 @@ impl<'a> Shell<'a> {
 fn concat(items: Vec<Doc>) -> Doc {
     let summary = Summary {
         items: items.iter().map(item_count).sum(),
-        lead: items.first().map_or(Lead::Other, lead),
+        first: items.first().map_or(FirstItem::Other, first_item),
     };
     Doc(Node::Concat(items, summary))
 }
@@ -446,9 +444,7 @@ fn has_children(node: &Node) -> bool {
     )
 }
 
-/// Whether a child of the node has children. The drop of a node without
-/// such a child needs no stack.
-fn has_grandchildren(node: &Node) -> bool {
+fn needs_drop_stack(node: &Node) -> bool {
     children(node).iter().any(|child| has_children(&child.0))
 }
 
@@ -461,7 +457,7 @@ impl Drop for Doc {
             std::mem::forget(self.take_node());
             return;
         }
-        if !has_grandchildren(&self.0) {
+        if !needs_drop_stack(&self.0) {
             return;
         }
         let mut nodes = vec![self.take_node()];
@@ -471,7 +467,7 @@ impl Drop for Doc {
                 Node::Concat(items, _) => nodes.extend(
                     items
                         .iter_mut()
-                        .filter(|item| has_grandchildren(&item.0))
+                        .filter(|item| needs_drop_stack(&item.0))
                         .map(Doc::take_node),
                 ),
                 Node::Prefixed(_, inner)
@@ -688,8 +684,7 @@ impl Add for Doc {
     }
 }
 
-/// Appends a document horizontally (`<>`). A concatenation gets `other` as a
-/// new item, so the cost is amortized constant.
+/// Appends a document horizontally (`<>`). The cost is amortized constant.
 impl AddAssign for Doc {
     fn add_assign(&mut self, other: Doc) {
         if other.is_empty() {
@@ -705,8 +700,7 @@ impl AddAssign for Doc {
             items.push(other);
             return;
         }
-        // A concatenation usually gets more items, so it starts with room for them.
-        let mut items = Vec::with_capacity(4);
+        let mut items = Vec::with_capacity(USUAL_CONCAT_ITEMS);
         items.push(std::mem::take(self));
         items.push(other);
         *self = concat(items);

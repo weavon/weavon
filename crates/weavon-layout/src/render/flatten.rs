@@ -18,7 +18,6 @@ pub(super) enum Flat<'a> {
     Text(isize, &'a str),
     Block(isize, &'a [BlockLine]),
     VFill(isize, &'a str),
-    /// The prefix and the items, in one box, which keeps an item at 32 bytes.
     Prefixed(Box<(&'a str, Vec<Flat<'a>>)>),
     BeforeNonBlank(Vec<Flat<'a>>),
     Flush(Vec<Flat<'a>>),
@@ -52,7 +51,6 @@ impl<'a> Flat<'a> {
         matches!(self, Flat::Block(..) | Flat::VFill(..))
     }
 
-    /// The number of lines that a block has on its own.
     pub(super) fn height(&self) -> usize {
         match self {
             Flat::Block(_, lines) => lines.len(),
@@ -120,6 +118,11 @@ impl<'a> Flat<'a> {
     }
 }
 
+struct OpenList<'a> {
+    rest: std::slice::Iter<'a, Doc>,
+    parent: Option<&'a Node>,
+}
+
 pub(super) fn flatten<'a>(
     mut items: Vec<Flat<'a>>,
     doc: &'a Doc,
@@ -127,9 +130,11 @@ pub(super) fn flatten<'a>(
 ) -> Option<Vec<Flat<'a>>> {
     items.reserve(crate::item_count(doc));
     let mut outer: Vec<Vec<Flat<'a>>> = Vec::new();
-    // The rest of each open list, with the node to close after it.
-    let mut open: Vec<(std::slice::Iter<'a, Doc>, Option<&'a Node>)> = vec![(one(doc), None)];
-    while let Some((rest, parent)) = open.last_mut() {
+    let mut open = vec![OpenList {
+        rest: one(doc),
+        parent: None,
+    }];
+    while let Some(OpenList { rest, parent }) = open.last_mut() {
         let Some(Doc(node)) = rest.next() else {
             let parent = *parent;
             open.pop();
@@ -168,21 +173,33 @@ pub(super) fn flatten<'a>(
             Node::AfterBreak(text) if text.is_empty() => continue,
             Node::AfterBreak(text) => Flat::AfterBreak(literal_items(text)),
             Node::Concat(docs, _) => {
-                open.push((docs.iter(), None));
+                open.push(OpenList {
+                    rest: docs.iter(),
+                    parent: None,
+                });
                 continue;
             }
             Node::Styled(style, inner) => {
-                open.push((one(inner), Some(node)));
+                open.push(OpenList {
+                    rest: one(inner),
+                    parent: Some(node),
+                });
                 Flat::StyleOpen(*style)
             }
             Node::Linked(target, inner) => {
-                open.push((one(inner), Some(node)));
+                open.push(OpenList {
+                    rest: one(inner),
+                    parent: Some(node),
+                });
                 Flat::LinkOpen(target)
             }
             Node::Prefixed(_, inner) | Node::BeforeNonBlank(_, inner) | Node::Flush(_, inner) => {
                 let level = Vec::with_capacity(crate::item_count(inner));
                 outer.push(std::mem::replace(&mut items, level));
-                open.push((one(inner), Some(node)));
+                open.push(OpenList {
+                    rest: one(inner),
+                    parent: Some(node),
+                });
                 continue;
             }
         });
@@ -206,7 +223,6 @@ pub(super) fn dispose(items: Vec<Flat<'_>>) {
     }
 }
 
-/// Gives the items that `literal` would make from the text.
 fn literal_items(text: &str) -> Vec<Flat<'_>> {
     let mut items = Vec::new();
     for (index, piece) in text.split('\n').enumerate() {

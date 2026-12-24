@@ -25,14 +25,12 @@ pub(crate) struct Attr {
     pub(crate) text: String,
 }
 
-/// The style of the output text from `start` to the next run.
 struct Run {
     start: usize,
     font: Font,
     link: Option<String>,
 }
 
-/// The text of a layout with its styles, within a byte limit.
 pub(crate) struct Output {
     text: String,
     runs: Vec<Run>,
@@ -82,7 +80,6 @@ impl Output {
         self.push(text, Font::default(), None);
     }
 
-    /// The runs with their text.
     fn pieces(&self) -> impl Iterator<Item = (&Run, &str)> {
         let ends = self.runs.iter().skip(1).map(|run| run.start);
         self.runs
@@ -91,7 +88,6 @@ impl Output {
             .map(|(run, end)| (run, self.text.get(run.start..end).unwrap_or_default()))
     }
 
-    /// The text without its styles.
     pub(crate) fn into_text(self) -> String {
         self.text
     }
@@ -113,7 +109,6 @@ pub(crate) fn line_length(line: &[Attr]) -> isize {
     }
 }
 
-/// The length of a block line with the spaces before it.
 fn indented_length(BlockLine { spaces, line }: &BlockLine) -> isize {
     if *spaces > 0 {
         // A combining character has no width after a space.
@@ -175,8 +170,7 @@ struct State<'a> {
     newlines: usize,
     fonts: Vec<Font>,
     link: Option<&'a str>,
-    /// The open links in `link`. They have no effect.
-    inner_links: usize,
+    ignored_links: usize,
 }
 
 impl<'a> State<'a> {
@@ -194,7 +188,6 @@ impl<'a> State<'a> {
         self.newlines += 1;
     }
 
-    /// Writes the prefix at the start of a line.
     fn start_line(&mut self, font: Font) {
         if self.column != 0 {
             return;
@@ -274,11 +267,11 @@ impl<'a> State<'a> {
                 if self.link.is_none() {
                     self.link = Some(*target);
                 } else {
-                    self.inner_links += 1;
+                    self.ignored_links += 1;
                 }
             }
             Flat::LinkClose => {
-                if !self.close_inner_link(item) {
+                if !self.skip_ignored_link_close(item) {
                     self.link = None;
                 }
             }
@@ -343,7 +336,7 @@ impl<'a> State<'a> {
             }
             Flat::NewLine => self.newline(),
             Flat::BreakingSpace => {
-                let j = self.run_end(items, i, |x| matches!(x, Flat::BreakingSpace));
+                let j = self.take_run(items, i, |x| matches!(x, Flat::BreakingSpace));
                 let wraps = self.line_length.is_some_and(|limit| {
                     let word = items.iter().skip(j).take_while(|x| !x.is_breakable());
                     let end = word.fold(self.column.wrapping_add(1), |end, x| {
@@ -365,7 +358,7 @@ impl<'a> State<'a> {
                 }
             }
             Flat::Block(..) | Flat::VFill(..) => {
-                let j = self.run_end(items, i, Flat::is_block);
+                let j = self.take_run(items, i, Flat::is_block);
                 crate::steps::count(j - i);
                 frame.next = j;
                 self.render_blocks(items.get(i..j).unwrap_or_default(), stop);
@@ -374,28 +367,23 @@ impl<'a> State<'a> {
         None
     }
 
-    /// Returns the end of the run of items of one kind that starts at `start`.
-    /// The end of a link in a link does not end the run.
-    fn run_end(&mut self, items: &[Flat<'a>], start: usize, same: fn(&Flat<'a>) -> bool) -> usize {
+    fn take_run(&mut self, items: &[Flat<'a>], start: usize, same: fn(&Flat<'a>) -> bool) -> usize {
         let mut end = start + 1;
         while items
             .get(end)
-            .is_some_and(|x| same(x) || self.close_inner_link(x))
+            .is_some_and(|x| same(x) || self.skip_ignored_link_close(x))
         {
             end += 1;
         }
         end
     }
 
-    /// Ends a link in a link when `item` is its end.
-    fn close_inner_link(&mut self, item: &Flat<'a>) -> bool {
-        let closes = self.inner_links > 0 && matches!(item, Flat::LinkClose);
-        self.inner_links -= usize::from(closes);
+    fn skip_ignored_link_close(&mut self, item: &Flat<'a>) -> bool {
+        let closes = self.ignored_links > 0 && matches!(item, Flat::LinkClose);
+        self.ignored_links -= usize::from(closes);
         closes
     }
 
-    /// Writes adjacent blocks line by line. Each line starts at the current
-    /// column, and a line without text is left out.
     fn render_blocks(&mut self, blocks: &[Flat<'a>], stop: &mut Option<Stop>) {
         let mut outer = None;
         let indent = self.column.wrapping_sub(self.prefix.length);
@@ -449,11 +437,11 @@ impl<'a> State<'a> {
             };
             gap = block.offset().wrapping_sub(length);
         }
-        if let Some(start) = line.start.take() {
+        if let Some(start) = line.text_start.take() {
             let text = self.output.text.get(start..).unwrap_or_default();
             self.column = self.column.wrapping_add(str_length(text));
             self.newlines = 0;
-            line.is_below = true;
+            line.has_line_above = true;
         }
     }
 
@@ -466,17 +454,16 @@ impl<'a> State<'a> {
         }
     }
 
-    /// Writes a part of a block line. The first part with text starts the line.
     fn row_text(&mut self, line: &mut BlockRow, text: &str, font: Font, link: Option<&str>) {
         if text.is_empty() {
             return;
         }
-        if line.start.is_none() {
-            if line.is_below {
+        if line.text_start.is_none() {
+            if line.has_line_above {
                 self.newline();
             }
             self.start_line(Font::default());
-            line.start = Some(self.output.text.len());
+            line.text_start = Some(self.output.text.len());
         }
         self.output.push(text, font, link);
     }
@@ -484,13 +471,10 @@ impl<'a> State<'a> {
 
 const SPACES: &str = "                                                                ";
 
-/// The state of the lines that adjacent blocks write.
 #[derive(Default)]
 struct BlockRow {
-    /// Where the text of the current line starts in the output.
-    start: Option<usize>,
-    /// Whether a line with text is above.
-    is_below: bool,
+    text_start: Option<usize>,
+    has_line_above: bool,
 }
 
 /// What to reset when a frame ends.
@@ -607,7 +591,7 @@ impl Stream {
             newlines: self.newlines,
             fonts: Vec::new(),
             link: None,
-            inner_links: 0,
+            ignored_links: 0,
         };
         let start = state.output.text.len();
         state.render_list(list, &mut self.stop);
@@ -686,8 +670,6 @@ fn stopped(stop: &mut Option<Stop>) -> bool {
     stop.as_mut().is_some_and(Stop::step)
 }
 
-/// Lays out a document, or returns `None` when the text passes the byte limit
-/// or a stop ends the layout.
 pub(crate) fn layout(
     doc: &Doc,
     line_length: Option<isize>,
@@ -739,7 +721,6 @@ pub(crate) fn encode_ansi(output: &Output, max_bytes: usize) -> Option<String> {
     Some(out)
 }
 
-/// Splits the text into lines at each newline.
 fn split_lines(mut output: Output, max_lines: usize) -> Option<Vec<Line>> {
     if let [_] = output.runs.as_slice()
         && !output.text.contains('\n')
