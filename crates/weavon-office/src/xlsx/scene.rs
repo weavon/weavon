@@ -270,7 +270,16 @@ impl SceneFill {
     fn grid(&mut self, root: &XmlElement) -> Result<SheetGrid> {
         let mut sources = Vec::new();
         if let Some(data) = root.child(&self.ns, "sheetData") {
-            for ((row, col), cell) in occupied_cells(data, &self.ns) {
+            let mut occupied = Vec::new();
+            for row in data.children_ns(&self.ns, "row") {
+                for cell in row.children_ns(&self.ns, "c") {
+                    if let Some(place) = cell.attr_unqualified("r").and_then(coordinate) {
+                        occupied.push((place, cell));
+                    }
+                }
+            }
+            sort_keep_last(&mut occupied, |&(place, _)| place);
+            for ((row, col), cell) in occupied {
                 if let Some(pos) = cell_pos(row, col) {
                     sources.push(self.source(cell, pos)?);
                 }

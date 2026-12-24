@@ -377,6 +377,7 @@ mod pptx_cell_alignment;
 mod pptx_cell_lists;
 mod pptx_default_deck;
 mod pptx_run_languages;
+mod pptx_shapes;
 mod pptx_slide_visibility;
 mod pptx_smartart;
 mod pptx_svg;

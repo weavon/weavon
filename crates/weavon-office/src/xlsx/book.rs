@@ -18,19 +18,23 @@ pub fn sheet_cells(bytes: &[u8], context: &Context) -> weavon_core::Result<Vec<(
 
 fn sheet_cells_inner(bytes: &[u8], context: &Context) -> Result<Vec<(String, Cells)>> {
     let mut book = Book::open(bytes, context)?;
+    book.load(true, TextForm::native(book.native))?;
     let mut sheets = Vec::new();
     for SheetRef { name, rel_id, .. } in std::mem::take(&mut book.sheets) {
         context.check_deadline()?;
         let path = book.sheet_path(rel_id.as_deref())?;
-        let xml = book.package.xml(&path)?;
+        let part = book.package.read(&path)?;
+        let (_, found) = read_sheet(&book.package, &part, &book.ns, false)?;
         let mut cells = Vec::new();
-        if let Some(data) = xml.root.child(&book.ns, "sheetData") {
-            for ((row, col), cell) in occupied_cells(data, &book.ns) {
+        if let Some(mut found) = found {
+            sort_keep_last(&mut found, |cell| cell.place);
+            for cell in &found {
+                let (row, col) = cell.place;
                 let place = u32::try_from(row)
                     .ok()
                     .and_then(locator::RowNo::new)
                     .zip(u16::try_from(col).ok().and_then(locator::ColNo::new));
-                let text = weavon_core::shared::stringify(&book.cell_inlines(cell)?);
+                let text = weavon_core::shared::stringify(&book.formatted_inlines(cell)?);
                 let text = text.trim();
                 if let Some((row, col)) = place.filter(|_| !text.is_empty()) {
                     cells.push((locator::Cell { col, row }, text.to_owned()));
@@ -51,15 +55,16 @@ pub(super) struct SheetRef {
 pub(super) struct Book<'a> {
     pub(super) package: Package<'a>,
     workbook: String,
+    document: PartXml,
     pub(super) ns: String,
     date1904: bool,
     pub(super) native: bool,
-    strings: Vec<SharedText>,
+    pub(super) strings: Vec<SharedText>,
     styles: Vec<Font>,
+    parts: Vec<Relationship>,
     rels: RelIndex,
     pub(super) sheets: Vec<SheetRef>,
     pub(super) remaining_text: u64,
-    pub(super) scene: Option<SceneFill>,
 }
 
 impl<'a> Book<'a> {
@@ -77,45 +82,7 @@ impl<'a> Book<'a> {
             .child(ns, "workbookPr")
             .and_then(|pr| pr.attr_unqualified("date1904"))
             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-        let rels = package.relationships(&workbook)?;
-        let mut strings = Vec::new();
-        let mut styles = Vec::new();
-        let capture = context.capture_scene();
-        let (mut strings_part, mut styles_part, mut theme) = (None, None, None);
-        for rel in &rels {
-            if rel_kind(rel, "sharedStrings") {
-                let path = target(&package, &workbook, rel)?;
-                let xml = package.xml(&path)?;
-                strings = xml
-                    .root
-                    .children_ns(ns, "si")
-                    .map(|element| {
-                        SharedText::from_item(element, ns, context.compat_mode().is_native())
-                    })
-                    .collect();
-                strings_part = capture.then_some(xml);
-            } else if rel_kind(rel, "styles") {
-                let path = target(&package, &workbook, rel)?;
-                let xml = package.xml(&path)?;
-                styles = font_styles(&xml.root, ns);
-                styles_part = capture.then_some(xml);
-            } else if capture && rel_kind(rel, "theme") {
-                theme = target(&package, &workbook, rel)
-                    .and_then(|path| package.xml(&path))
-                    .ok();
-            }
-        }
-        let scene = capture.then(|| {
-            let parts = Parts {
-                workbook: &doc.root,
-                strings: strings_part.as_ref().map(|part| &part.root),
-                styles: styles_part,
-                theme: theme.as_ref().map(|part| &part.root),
-                ns,
-                date1904,
-            };
-            SceneFill::new(parts, context.conversion_limits().max_xml_memory)
-        });
+        let parts = package.relationships(&workbook)?;
         let sheets = doc
             .root
             .child(ns, "sheets")
@@ -142,15 +109,73 @@ impl<'a> Book<'a> {
             ns: ns.to_owned(),
             date1904,
             native: context.compat_mode().is_native(),
-            strings,
-            styles,
-            rels: rel_index(rels),
+            strings: Vec::new(),
+            styles: Vec::new(),
+            rels: rel_index(parts.clone()),
+            parts,
             sheets,
-            scene: scene.and_then(std::result::Result::ok),
             remaining_text,
             workbook,
             package,
+            document: doc,
         })
+    }
+
+    pub(super) fn load(&mut self, styles: bool, form: TextForm) -> Result<()> {
+        self.load_parts(styles, form, false).map(drop)
+    }
+
+    /// Loads the strings and the styles, and gives the same parts to the page model.
+    pub(super) fn load_scene(
+        &mut self,
+        form: TextForm,
+        max_bytes: u64,
+    ) -> Result<Option<SceneFill>> {
+        let (strings, styles) = self.load_parts(true, form, true)?;
+        let theme = self.parts.iter().rfind(|rel| rel_kind(rel, "theme"));
+        let theme = theme.and_then(|rel| {
+            let path = target(&self.package, &self.workbook, rel).ok()?;
+            self.package.xml(&path).ok()
+        });
+        let parts = Parts {
+            workbook: &self.document.root,
+            strings: strings.as_ref().map(|part| &part.root),
+            styles,
+            theme: theme.as_ref().map(|part| &part.root),
+            ns: &self.ns,
+            date1904: self.date1904,
+        };
+        Ok(SceneFill::new(parts, max_bytes).ok())
+    }
+
+    fn load_parts(
+        &mut self,
+        styles: bool,
+        form: TextForm,
+        keep_trees: bool,
+    ) -> Result<(Option<PartXml>, Option<PartXml>)> {
+        let (mut strings_part, mut styles_part) = (None, None);
+        for rel in &self.parts {
+            let shared = rel_kind(rel, "sharedStrings");
+            if !shared && !(styles && rel_kind(rel, "styles")) {
+                continue;
+            }
+            let path = target(&self.package, &self.workbook, rel)?;
+            let part = self.package.read(&path)?;
+            if shared {
+                let (xml, strings) =
+                    read_strings(&self.package, &part, &self.ns, keep_trees, |item| {
+                        SharedText::from_item(&item, form)
+                    })?;
+                self.strings = strings;
+                strings_part = Some(xml);
+            } else {
+                let xml = self.package.parse(&part)?;
+                self.styles = font_styles(&xml.root, &self.ns);
+                styles_part = Some(xml);
+            }
+        }
+        Ok((strings_part, styles_part))
     }
 
     pub(super) fn sheet_path(&self, id: Option<&str>) -> Result<String> {
@@ -160,50 +185,91 @@ impl<'a> Book<'a> {
         target(&self.package, &self.workbook, rel)
     }
 
-    pub(super) fn font(&self, cell: &XmlElement) -> Option<Font> {
-        index(cell, "s").and_then(|id| self.styles.get(id)).copied()
+    fn font(&self, cell: &SheetCell<'_>) -> Font {
+        cell.style
+            .and_then(|id| self.styles.get(id))
+            .copied()
+            .unwrap_or_default()
     }
 
-    pub(super) fn cell_inlines(&mut self, cell: &XmlElement) -> Result<Vec<Inline>> {
-        let value = cell
-            .child(&self.ns, "v")
-            .map(XmlElement::text)
-            .unwrap_or_default();
-        Ok(match cell.attr_unqualified("t") {
-            Some("inlineStr") => inline_string(
-                &self.package,
-                cell,
-                &self.ns,
-                &mut self.remaining_text,
-                self.native,
-            )?,
-            Some("b") => bool_inlines(&value),
-            None | Some("n") => {
-                let num_fmt = self.font(cell).map_or(NumFmtKind::General, |s| s.num_fmt);
-                if let Some(number) = read_double(&value) {
-                    if let Some(formatted) =
-                        format_excel_styled_number(number, num_fmt, self.date1904, self.native)
-                    {
-                        text_inlines(&formatted)
-                    } else {
-                        vec![Inline::Str(weavon_core::shared::text_owned(
-                            format_excel_general(number),
-                        ))]
-                    }
+    pub(super) fn styled(&self, cell: &SheetCell<'_>, mut inlines: Vec<Inline>) -> Vec<Inline> {
+        let font = self.font(cell);
+        if font.bold {
+            inlines = vec![Inline::Strong(inlines)];
+        }
+        if font.italic {
+            inlines = vec![Inline::Emph(inlines)];
+        }
+        inlines
+    }
+
+    pub(super) fn formatted_inlines(&mut self, cell: &SheetCell<'_>) -> Result<Vec<Inline>> {
+        if cell.kind != CellKind::Number {
+            return self.unformatted_inlines(cell, self.native);
+        }
+        let num_fmt = self.font(cell).num_fmt;
+        if num_fmt == NumFmtKind::General && is_shortest_decimal(&cell.value) {
+            return Ok(text_inlines(&cell.value));
+        }
+        let Some(number) = read_double(&cell.value) else {
+            return Ok(text_inlines(&cell.value));
+        };
+        Ok(
+            match format_excel_styled_number(number, num_fmt, self.date1904, self.native) {
+                Some(formatted) => text_inlines(&formatted),
+                None => vec![Inline::Str(weavon_core::shared::text_owned(
+                    format_excel_general(number),
+                ))],
+            },
+        )
+    }
+
+    pub(super) fn unformatted_inlines(
+        &mut self,
+        cell: &SheetCell<'_>,
+        native: bool,
+    ) -> Result<Vec<Inline>> {
+        Ok(match cell.kind {
+            CellKind::Inline => match &cell.item {
+                Some(item) => {
+                    let text = SharedText::from_item(item, TextForm::native(native));
+                    self.charge(text.bytes, "Cell text exceeds the output limit")?;
+                    text.inlines(native)
+                }
+                None => Vec::new(),
+            },
+            CellKind::Shared => match lookup_shared_string(&cell.value, &self.strings) {
+                Some(shared) => {
+                    let (inlines, bytes) = (shared.inlines(native), shared.bytes);
+                    self.charge(bytes, "Shared strings exceed the output limit")?;
+                    inlines
+                }
+                None => Vec::new(),
+            },
+            CellKind::Bool => match parse_excel_bool(&cell.value) {
+                Some(value) => vec![Inline::Str(weavon_core::shared::text_from(if value {
+                    "TRUE"
                 } else {
-                    text_inlines(&value)
+                    "FALSE"
+                }))],
+                None => text_inlines(&cell.value),
+            },
+            CellKind::Formula => cell_text_inlines(&cell.value, native),
+            CellKind::Number | CellKind::Error | CellKind::Other => {
+                match shown_double(&cell.value) {
+                    Some(number) => vec![Inline::Str(weavon_core::shared::text_owned(number))],
+                    None => cell_text_inlines(&cell.value, native),
                 }
             }
-            _ => read_value(
-                &self.package,
-                cell,
-                &value,
-                &self.strings,
-                &mut self.remaining_text,
-                true,
-                self.native,
-            )?,
         })
+    }
+
+    pub(super) fn charge(&mut self, bytes: u64, message: &str) -> Result<()> {
+        self.remaining_text = self
+            .remaining_text
+            .checked_sub(bytes)
+            .ok_or_else(|| self.package.error(message))?;
+        Ok(())
     }
 }
 
