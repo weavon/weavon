@@ -260,6 +260,10 @@ pub(crate) fn wrong_structures() -> Vec<(&'static str, Value)> {
             status(&sequence(&[&element(0x0C, b"Operation\nOkay")])),
         ),
         (
+            "a time stamp with a control character of two bytes in the text of its authority",
+            status(&sequence(&[&element(0x0C, "Okay\u{9B}".as_bytes())])),
+        ),
+        (
             "a time stamp with a signature that is too long",
             from(StampParts {
                 signature: &[7; 500_000],
@@ -371,6 +375,24 @@ pub(crate) fn certificate_with_names() -> Vec<u8> {
     })))
 }
 
+/// A signed image whose signer has the common name `text`, which has the type `tag`.
+pub(crate) fn with_signer_name(tag: u8, text: &[u8]) -> Vec<u8> {
+    let certificate = certificate_from(&CertificateParts {
+        name: &common_name(tag, text),
+        ..CertificateParts::default()
+    });
+    let header = Value::Map(vec![
+        (Value::Int(1), Value::Int(-7)),
+        (CERTIFICATES, Value::Bytes(certificate)),
+    ]);
+    signed_with(0, Value::Bytes(header.to_bytes()))
+}
+
+/// The name `A` in the type UniversalString, which has four bytes for each character.
+pub(crate) fn with_wide_signer_name() -> Vec<u8> {
+    with_signer_name(0x1C, &[0, 0, 0, b'A'])
+}
+
 /// A signed image with `certificate` only in the header that the signature does
 /// not cover.
 pub(crate) fn unsigned_certificate(certificate: Value) -> Vec<u8> {
@@ -431,6 +453,54 @@ pub(crate) fn wrong_unsigned_certificates() -> Vec<(&'static str, Vec<u8>)> {
         (
             "a certificate with a line end in a name with four bytes for each character",
             named(0x1C, &[0, 0, 0, b'A', 0, 0, 0, b'\n']),
+        ),
+        (
+            "a certificate with the first control character of two bytes in a name in UTF-8",
+            named(0x0C, "Good\u{80}Name".as_bytes()),
+        ),
+        (
+            "a certificate with a control character of two bytes in a name in UTF-8",
+            named(0x0C, "Good\u{9B}Name".as_bytes()),
+        ),
+        (
+            "a certificate with a control character above 0x7F in a Teletex name",
+            named(0x14, b"Good\x80Name"),
+        ),
+        (
+            "a certificate with a control character above 0x7F in a general name",
+            named(0x1B, b"Good\x9FName"),
+        ),
+        (
+            "a certificate with the character 0x9B in a name with two bytes for each character",
+            named(0x1E, &[0, b'A', 0, 0x9B]),
+        ),
+        (
+            "a certificate with one half of a UTF-16 pair in its name",
+            named(0x1E, &[0xD8, 0]),
+        ),
+        (
+            "a certificate with the second half of a UTF-16 pair before the first half",
+            named(0x1E, &[0xDC, 0, 0xD8, 0]),
+        ),
+        (
+            "a certificate with one byte after a name with two bytes for each character",
+            named(0x1E, &[0, b'A', 0]),
+        ),
+        (
+            "a certificate with the character 0x80 in a name with four bytes for each character",
+            named(0x1C, &[0, 0, 0, b'A', 0, 0, 0, 0x80]),
+        ),
+        (
+            "a certificate with a character above the last one of Unicode",
+            named(0x1C, &[0, 0x11, 0, 0]),
+        ),
+        (
+            "a certificate with one half of a UTF-16 pair in a name with four bytes for each character",
+            named(0x1C, &[0, 0, 0xD8, 0]),
+        ),
+        (
+            "a certificate with three bytes after a name with four bytes for each character",
+            named(0x1C, &[0, 0, 0, b'A', 0, 0, 0]),
         ),
         (
             "a certificate with a name that is too long",
@@ -526,6 +596,10 @@ pub(crate) fn wrong_messages() -> Vec<(&'static str, Vec<u8>)> {
             protected(header(sequence(&[&fields]))),
         ),
         ("a certificate with no dates", protected(header(body))),
+        (
+            "a certificate with bytes in the place of the text of its name",
+            with_signer_name(4, b"Good\0Name"),
+        ),
         (
             "a certificate with a text in its first date",
             dates(GENERALIZED_TIME, b"20260101000000FORGERYZ"),

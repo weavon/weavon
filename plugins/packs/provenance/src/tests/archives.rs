@@ -6,7 +6,7 @@ use super::fixtures::archive::{
     FILE, FOLDER, GNU_LONG_NAME, PAX, gzip, pax, tar, tar_entry, with_header, with_unix_mode, zip,
     zip64,
 };
-use super::fixtures::headers::{self, DATA_DESCRIPTOR, with_local};
+use super::fixtures::headers::{self, DATA_DESCRIPTOR, bag_of, with_local};
 use super::fixtures::names::UTF8_NAME;
 use super::fixtures::tampered::{bag_files, borrowed};
 use super::fixtures::{BAG, BAG_TAR};
@@ -161,21 +161,6 @@ fn name_that_is_not_ascii_can_have_a_field_with_the_same_name_in_utf8() {
     assert!(!findings(&expected).contains("different program"));
 }
 
-/// A bag of `paths`, which has `entries` for its payload files. Each file has the
-/// content `note`.
-fn bag_of(paths: &[&str], entries: impl Fn(&str) -> Vec<Vec<u8>>) -> Vec<u8> {
-    let digest = Algorithm::Sha256.digest(b"note");
-    let lines = paths.iter().map(|path| format!("{digest}  {path}\n"));
-    let lines: String = lines.collect();
-    let version = b"BagIt-Version: 1.0\nTag-File-Character-Encoding: UTF-8\n";
-    let files = [
-        ("bag/bagit.txt", &version[..]),
-        ("bag/manifest-sha256.txt", lines.as_bytes()),
-    ];
-    let entries: Vec<_> = paths.iter().flat_map(|path| entries(path)).collect();
-    tar(&files, &entries)
-}
-
 fn assert_no_finding(name: &str, archive: &[u8]) {
     let outline = convert(archive);
     assert!(outline.contains("The bag is valid."), "{name}: {outline}");
@@ -275,9 +260,33 @@ fn tar_header_can_have_a_short_form_of_a_long_path() {
     assert_no_finding("no end of the name", &middle);
     let in_long_folder = bag_of(&in_folder.each_ref().map(String::as_str), |path| {
         let path = full(path);
-        vec![pax(PAX, &format!("path={path}")), entry(path.as_bytes())]
+        let file = vec![pax(PAX, &format!("path={path}")), entry(path.as_bytes())];
+        if path.ends_with("k/a.txt") {
+            let folder = tar_entry(FOLDER, &(full(&folder) + "/"), 0, b"");
+            [vec![folder], file].concat()
+        } else {
+            file
+        }
     });
     assert_no_finding("two files in a long folder", &in_long_folder);
+    let hidden = format!("data/{}/.hidden", "h".repeat(89));
+    let hidden = bag_of(&[&hidden], |path| {
+        let path = full(path);
+        vec![pax(PAX, &format!("path={path}")), entry(path.as_bytes())]
+    });
+    assert_no_finding("a header that ends after a dot", &hidden);
+    let accents = format!("data/{}", "\u{E9}".repeat(90));
+    let in_accents = bag_of(&[&format!("{accents}/a.txt")], |path| {
+        let (folder, path) = (full(&accents) + "/", full(path));
+        let ascii = |path: &str| path.replace('\u{E9}', "?");
+        vec![
+            pax(PAX, &format!("path={folder}")),
+            tar_entry(FOLDER, &ascii(&folder), 0, b""),
+            pax(PAX, &format!("path={path}")),
+            entry(ascii(&path).as_bytes()),
+        ]
+    });
+    assert_no_finding("a long folder that is not ASCII", &in_accents);
     let folder = format!("data/{}", "w".repeat(91));
     let without_slash = bag_of(&[&format!("{folder}/a.txt")], |path| {
         let (folder, path) = (full(&folder) + "/", full(path));
@@ -317,6 +326,30 @@ fn tar_headers_of_two_long_names_can_have_one_path_of_7_zip() {
     let outline = convert(&bag);
     assert!(outline.contains("The bag is valid."), "{outline}");
     assert_eq!(findings(&outline).matches("Warning | ").count(), 2);
+}
+
+/// 7-Zip gives a long folder and a long file next to it one path.
+#[test]
+fn tar_headers_of_a_long_folder_and_a_long_file_can_have_one_path() {
+    let folder = format!("data/{}", "n".repeat(200));
+    let long = [format!("{folder}/a.txt"), format!("{folder}.txt")];
+    let header = format!("@PathCut/_pc_crc32/00FA94B6/{}", "n".repeat(72));
+    let bag = bag_of(&long.each_ref().map(String::as_str), |path| {
+        let record = |path: &str| pax(PAX, &format!("path=bag/{path}"));
+        if path.ends_with("/a.txt") {
+            vec![
+                record(&format!("{folder}/")),
+                tar_entry(FOLDER, &header, 0, b""),
+                record(path),
+                tar_entry(FILE, "@PathCut/_pc_crc32/5540EA68/a.txt", 4, b"note"),
+            ]
+        } else {
+            vec![record(path), tar_entry(FILE, &header, 4, b"note")]
+        }
+    });
+    let outline = convert(&bag);
+    assert!(outline.contains("The bag is valid."), "{outline}");
+    assert!(!findings(&outline).contains("Error | "), "{outline}");
 }
 
 #[test]

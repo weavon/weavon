@@ -4,7 +4,7 @@ use super::fixtures::credential::{Draft, change_box, sized, store};
 use super::fixtures::der::{ocsp_response, stamp, stamp_response};
 use super::fixtures::signed::{
     TIME, certificate_with_names, full_certificate, full_structures, revocation, salt, stamps,
-    two_times,
+    two_times, with_signer_name, with_wide_signer_name,
 };
 use super::fixtures::tampered::{self, removal, signed_with};
 use super::fixtures::{
@@ -406,6 +406,27 @@ fn unsigned_values_with_each_optional_part_are_not_an_error() {
     }
     for file in [full_certificate(), certificate_with_names()] {
         assert_eq!(findings(&convert(&file)), signature_only());
+    }
+}
+
+#[test]
+fn signer_has_the_text_of_its_name_in_each_encoding() {
+    let names = [
+        (
+            with_signer_name(0x0C, "\u{C9}t\u{E9}".as_bytes()),
+            "\u{C9}t\u{E9}",
+        ),
+        (with_signer_name(0x14, b"\xC9t\xE9"), "\u{C9}t\u{E9}"),
+        (with_signer_name(0x1B, b"\xC9t\xE9"), "\u{C9}t\u{E9}"),
+        (
+            with_signer_name(0x1E, &[0, b'A', 0xD8, 0x3D, 0xDE, 0]),
+            "A\u{1F600}",
+        ),
+        (with_wide_signer_name(), "A"),
+        (with_signer_name(0x1C, &[0, 1, 0xF6, 0]), "\u{1F600}"),
+    ];
+    for (file, name) in names {
+        assert_eq!(fact(&convert(&file), "Signer"), Some(name));
     }
 }
 

@@ -334,6 +334,7 @@ pub(crate) fn complete_files() -> Vec<(&'static str, Vec<u8>)> {
         ("open-ended.mp4", open_ended(with_store(&signer(), media))),
         ("open-ended.tif", open_ended(with_store(&signer(), tiff))),
         ("photo.pdf", pdf_with_photo()),
+        ("wide-signer-name.png", signed::with_wide_signer_name()),
     ];
     files.extend(revised_files());
     files

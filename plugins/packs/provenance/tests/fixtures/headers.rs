@@ -1,9 +1,10 @@
 //! Bags in an archive with a wrong header, or with two headers for one entry that
 //! do not agree.
 
+use provenance::digest::Algorithm;
 use weavon_plugin_kit::testing::{RawFile, raw_zip};
 
-use super::archive::{FILE, PAX, pax, tar, tar_entry};
+use super::archive::{FILE, FOLDER, PAX, pax, tar, tar_entry, with_header};
 use super::tampered::{Tampered, bag_files, bag_tar, borrowed};
 
 const PAYLOAD: &str = "bag/data/a.txt";
@@ -25,6 +26,21 @@ pub(crate) fn bag_zip(change: impl Fn(&mut RawFile)) -> Vec<u8> {
         file
     });
     raw_zip(&files.collect::<Vec<_>>())
+}
+
+/// A bag of `paths`, which has `entries` for its payload files. Each file has the
+/// content `note`.
+pub(crate) fn bag_of(paths: &[&str], entries: impl Fn(&str) -> Vec<Vec<u8>>) -> Vec<u8> {
+    let digest = Algorithm::Sha256.digest(b"note");
+    let lines = paths.iter().map(|path| format!("{digest}  {path}\n"));
+    let lines: String = lines.collect();
+    let version = b"BagIt-Version: 1.0\nTag-File-Character-Encoding: UTF-8\n";
+    let files = [
+        ("bag/bagit.txt", &version[..]),
+        ("bag/manifest-sha256.txt", lines.as_bytes()),
+    ];
+    let entries: Vec<_> = paths.iter().flat_map(|path| entries(path)).collect();
+    tar(&files, &entries)
 }
 
 /// Writes `bytes` at the place `field` of the local header of the payload file.
@@ -236,9 +252,111 @@ fn header_paths() -> Vec<Tampered> {
     ]
 }
 
+/// Bags whose files all have a correct digest, and a short form of a path as a header
+/// path that clashes with a different header or that a bag cannot have.
+fn short_header_paths() -> Vec<Tampered> {
+    const FOLDER_OF_FILES: &str = "bag/data/";
+    /// The payload files, each with its header path.
+    type Files<'f> = &'f [[&'f str; 2]];
+    let entry = |path: &str, header: &str| {
+        let path = format!("bag/{path}");
+        if let Some(name) = header
+            .strip_prefix(FOLDER_OF_FILES)
+            .filter(|_| path == header)
+        {
+            with_header(tar_entry(FILE, name, 4, b"note"), 345, b"bag/data")
+        } else {
+            let record = pax(PAX, &format!("path={path}"));
+            [record, tar_entry(FILE, header, 4, b"note")].concat()
+        }
+    };
+    let bag_with = |first: &[Vec<u8>], files: Files| {
+        let paths: Vec<&str> = files.iter().map(|[path, _]| *path).collect();
+        let entries: Vec<_> = files
+            .iter()
+            .map(|[path, header]| entry(path, header))
+            .collect();
+        bag_of(&paths, |path| {
+            let at = paths.iter().position(|other| *other == path);
+            let entry = at.and_then(|at| entries.get(at)).cloned();
+            let first = first.iter().filter(|_| at == Some(0)).cloned();
+            first.chain(entry).collect()
+        })
+    };
+    let bag = |files: Files| bag_with(&[], files);
+    let long = "x".repeat(91);
+    let cut = format!("bag/data/{long}");
+    let long_file = format!("data/{long}yyyy");
+    let in_cut = [format!("data/{long}/a.txt"), format!("{cut}/a.txt")];
+    let seven_zip = format!("@PathCut/{}\\evil", "b".repeat(85));
+    vec![
+        Tampered {
+            name: "a file with the header path of a folder that has no other name",
+            file: bag(&[
+                ["data/a", "bag/data/a"],
+                ["data/a\u{E9}/child.txt", "bag/data/a/child.txt"],
+            ]),
+            finding: "Error | data/a\u{E9}/child.txt | A different program can read the path data/a/child.txt for this entry.",
+        },
+        Tampered {
+            name: "a header path without a letter that is the folder of a file",
+            file: bag(&[
+                ["data/a/child.txt", "bag/data/a/child.txt"],
+                ["data/a\u{E9}", "bag/data/a"],
+            ]),
+            finding: "Error | data/a\u{E9} | A different program can read the path data/a for this entry.",
+        },
+        Tampered {
+            name: "two header paths without a letter, and one is the folder of the other",
+            file: bag(&[
+                ["data/a\u{E9}", "bag/data/a"],
+                ["data/a\u{E8}/child.txt", "bag/data/a/child.txt"],
+            ]),
+            finding: "Error | data/a\u{E9} | A different program can read the path data/a for this entry.",
+        },
+        Tampered {
+            name: "two header paths without a letter and an empty folder with their path",
+            file: bag_with(
+                &[tar_entry(FOLDER, "bag/data/a/", 0, b"")],
+                &[
+                    ["data/a\u{E9}", "bag/data/a"],
+                    ["data/a\u{E8}", "bag/data/a"],
+                ],
+            ),
+            finding: "Error | data/a\u{E8} | A different program can read the path data/a for this entry.",
+        },
+        Tampered {
+            name: "a header path that is cut and is the folder of a file",
+            file: bag(&[[&in_cut[0], &in_cut[1]], [&long_file, &cut]]),
+            finding: "Error | data/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxyyyy | A different program can read the path data/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx for this entry.",
+        },
+        Tampered {
+            name: "a header path that is cut and is an empty folder",
+            file: bag_with(&[tar_entry(FOLDER, &cut, 0, b"")], &[[&long_file, &cut]]),
+            finding: "Error | data/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxyyyy | A different program can read the path data/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx for this entry.",
+        },
+        Tampered {
+            name: "a header path without a letter that ends with a dot",
+            file: bag(&[["data/\u{E9}.", "bag/data/."]]),
+            finding: "Error | data/\u{E9}. | A different program can read the path data/. for this entry.",
+        },
+        Tampered {
+            name: "a header path of a file without a letter and with a slash at its end",
+            file: bag(&[["data/a\u{E9}.txt", "bag/data/a.txt/"]]),
+            finding: "Error | data/a\u{E9}.txt | A different program can read the path data/a.txt/ for this entry.",
+        },
+        Tampered {
+            name: "a header path of 7-Zip with a backslash",
+            file: bag(&[[&long_file, &seven_zip]]),
+            finding: "Error | data/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxyyyy | A different program can read the path @PathCut/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\\evil for this entry.",
+        },
+    ]
+}
+
 pub(crate) fn cases() -> Vec<Tampered> {
     let mut cases = local_headers();
     cases.extend(pax_numbers());
     cases.extend(header_paths());
+    cases.extend(short_header_paths());
     cases
 }
