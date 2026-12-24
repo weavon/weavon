@@ -857,8 +857,6 @@ fn each_tracked_docx_file_takes_a_paragraph_edit() {
     ] {
         docx_files(&dir, &mut files);
     }
-    // The reader skips a part of the text of these files, as Pandoc does.
-    files.retain(|path| !path.parent().unwrap().ends_with("pandoc-changes"));
     files.sort();
     assert!(files.len() >= 14, "found {} DOCX files", files.len());
     let mut edited = 0;
