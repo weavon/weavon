@@ -5,7 +5,7 @@ use weavon_ast::{Block, Inline, ListAttributes, MathType, MetaValue, Pandoc, Tab
 use weavon_core::{LogMessage, shared::stringify_meta};
 use weavon_layout::{Sink, Tape};
 
-use super::{Write, can_move, containers::number_marker, limit_error, meta_items};
+use super::{Write, containers::number_marker, is_order_independent, limit_error, meta_items};
 
 const INDENT: &str = "\u{a0}\u{a0}\u{a0}\u{a0}";
 
@@ -193,7 +193,6 @@ impl Write<'_> {
         self.finish(text.ok_or_else(|| limit_error("XML output size", limit))?)
     }
 
-    /// Writes the metadata and returns the title.
     fn fb2_description(&mut self, doc: &Pandoc) -> Result<Tape> {
         self.open("description", "");
         self.open("title-info", "");
@@ -330,7 +329,7 @@ impl Write<'_> {
         for (term, definitions) in items {
             // Pandoc numbers the notes of the term after the notes of the definition.
             let mut content = None;
-            if !can_move(term) {
+            if !is_order_independent(term) {
                 self.out.begin();
                 self.fb2_definition(definitions)?;
                 content = Some(self.out.end());

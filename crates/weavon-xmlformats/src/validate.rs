@@ -4,8 +4,7 @@ use weavon_core::shared::chunks::inspect_tree;
 
 use crate::{CrateResult as Result, limit_error, table::check_grid};
 
-/// Checks the limits of the document. Returns its number of headings and of
-/// blocks in the format `mark`.
+/// Returns the number of headings and of raw blocks in the format `mark`.
 pub(crate) fn validate(
     doc: &Pandoc,
     max_depth: usize,

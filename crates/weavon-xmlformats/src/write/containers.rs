@@ -4,7 +4,6 @@ use super::*;
 /// body, for example repeated spaces, but each copy keeps them in memory.
 const MEMORY_PER_BYTE: usize = 128;
 
-/// The memory that counts for one event of a tape.
 const MEMORY_PER_EVENT: usize = 64;
 
 impl Write<'_> {

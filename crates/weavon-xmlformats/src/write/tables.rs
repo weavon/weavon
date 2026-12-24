@@ -4,13 +4,11 @@ use weavon_ast::{Alignment, Attr, Block, Cell, ColWidth, Row, Table};
 
 use crate::table::align_name;
 
-use super::{Dialect, Write, blocks_to_inlines, can_move};
+use super::{Dialect, Write, blocks_to_inlines, is_order_independent};
 
-/// The rows that share row spans, for example the rows of one table body.
-struct Grid<'a> {
+struct RowSpanGroup<'a> {
     table: &'a Table,
-    /// The first row below the cells that fill each column.
-    occupied: Vec<usize>,
+    free_from_row: Vec<usize>,
     row: usize,
     rows: usize,
     header_rows: usize,
@@ -73,7 +71,7 @@ impl Write<'_> {
         let mut parts = None;
         if captioned {
             if !long.iter().all(
-                |block| matches!(block, Block::Plain(text) | Block::Para(text) if can_move(text)),
+                |block| matches!(block, Block::Plain(text) | Block::Para(text) if is_order_independent(text)),
             ) {
                 self.out.begin();
                 self.table_parts(table, level)?;
@@ -109,7 +107,6 @@ impl Write<'_> {
         Ok(())
     }
 
-    /// Writes the columns and the rows, each on a line of its own.
     pub(super) fn table_parts(&mut self, table: &Table, level: usize) -> Result<()> {
         let db = self.dialect.docbook();
         let jats = self.dialect.jats();
@@ -148,7 +145,7 @@ impl Write<'_> {
         }
         let head = &table.head.rows;
         let foot = &table.foot.rows;
-        let mut grid = Grid::new(table, head.len(), level);
+        let mut grid = RowSpanGroup::new(table, head.len(), level);
         grid.header_rows = if simple { 1 } else { head.len() };
         if simple {
             if let Some((first, rest)) = head.split_first() {
@@ -172,10 +169,13 @@ impl Write<'_> {
                 self.open_container("tbody", "");
             }
             for body in &table.bodies {
-                let mut grid = Grid::new(table, body.head.len() + body.body.len(), level);
+                let mut grid = RowSpanGroup::new(table, body.head.len() + body.body.len(), level);
                 self.rows(&mut grid, &mut body.head.iter().chain(&body.body))?;
             }
-            self.rows(&mut Grid::new(table, foot.len(), level), &mut foot.iter())?;
+            self.rows(
+                &mut RowSpanGroup::new(table, foot.len(), level),
+                &mut foot.iter(),
+            )?;
             if db {
                 self.close_container("tbody");
             }
@@ -185,17 +185,17 @@ impl Write<'_> {
             self.row_group("thead", &mut grid, &mut head.iter())?;
         }
         if jats && has_cells(foot) {
-            let mut grid = Grid::new(table, foot.len(), level);
+            let mut grid = RowSpanGroup::new(table, foot.len(), level);
             self.row_group("tfoot", &mut grid, &mut foot.iter())?;
         }
         for body in &table.bodies {
-            let mut grid = Grid::new(table, body.head.len() + body.body.len(), level);
+            let mut grid = RowSpanGroup::new(table, body.head.len() + body.body.len(), level);
             grid.header_rows = body.head.len();
             grid.head_columns = usize::try_from(body.row_head_columns).unwrap_or_default();
             self.row_group("tbody", &mut grid, &mut body.head.iter().chain(&body.body))?;
         }
         if !jats && !foot.is_empty() {
-            let mut grid = Grid::new(table, foot.len(), level);
+            let mut grid = RowSpanGroup::new(table, foot.len(), level);
             self.row_group("tfoot", &mut grid, &mut foot.iter())?;
         }
         Ok(())
@@ -222,7 +222,7 @@ impl Write<'_> {
     fn row_group(
         &mut self,
         tag: &str,
-        grid: &mut Grid<'_>,
+        grid: &mut RowSpanGroup<'_>,
         rows: &mut dyn Iterator<Item = &Row>,
     ) -> Result<()> {
         if self.dialect.docbook() || self.dialect.jats() {
@@ -242,7 +242,11 @@ impl Write<'_> {
         }
     }
 
-    fn rows(&mut self, grid: &mut Grid<'_>, rows: &mut dyn Iterator<Item = &Row>) -> Result<()> {
+    fn rows(
+        &mut self,
+        grid: &mut RowSpanGroup<'_>,
+        rows: &mut dyn Iterator<Item = &Row>,
+    ) -> Result<()> {
         for row in rows {
             self.row(grid, row)?;
             self.end_line();
@@ -250,7 +254,7 @@ impl Write<'_> {
         Ok(())
     }
 
-    fn row(&mut self, grid: &mut Grid<'_>, row: &Row) -> Result<()> {
+    fn row(&mut self, grid: &mut RowSpanGroup<'_>, row: &Row) -> Result<()> {
         let jats = self.dialect.jats();
         let header = grid.row < grid.header_rows;
         let mut attrs = self.table_attributes(&row.attr, |key| {
@@ -282,7 +286,7 @@ impl Write<'_> {
         let mut cells = row.cells.iter();
         let mut col = 0;
         while col < cols {
-            let covered = grid.occupied.copy_at(col) > grid.row;
+            let covered = grid.free_from_row.copy_at(col) > grid.row;
             let (cell, span) = if covered {
                 (&empty, 1)
             } else {
@@ -396,11 +400,11 @@ impl Write<'_> {
     }
 }
 
-impl<'a> Grid<'a> {
+impl<'a> RowSpanGroup<'a> {
     fn new(table: &'a Table, rows: usize, level: usize) -> Self {
         Self {
             table,
-            occupied: vec![0; table.col_specs.len()],
+            free_from_row: vec![0; table.col_specs.len()],
             row: 0,
             rows,
             header_rows: 0,
@@ -409,28 +413,25 @@ impl<'a> Grid<'a> {
         }
     }
 
-    /// Fills the columns of a cell that starts at `col` and returns the cell
-    /// with its width.
     fn place<'c>(&mut self, col: usize, cell: &'c Cell) -> (&'c Cell, usize) {
         let span = usize::try_from(cell.col_span.max(1))
             .unwrap_or(usize::MAX)
-            .min(self.occupied.len() - col);
+            .min(self.free_from_row.len() - col);
         let height = usize::try_from(cell.row_span.max(1))
             .unwrap_or(usize::MAX)
             .min(self.rows - self.row);
-        self.occupied
+        self.free_from_row
             .get_mut(col..col + span)
             .unwrap_or_default()
             .fill(self.row + height);
         (cell, span)
     }
 
-    /// Passes over a row that has no output.
     fn skip(&mut self, row: &Row) {
         let empty = Cell::default();
         let mut cells = row.cells.iter();
         let mut col = 0;
-        while col < self.occupied.len() {
+        while col < self.free_from_row.len() {
             col += self.place(col, cells.next().unwrap_or(&empty)).1;
         }
         self.row += 1;

@@ -80,7 +80,7 @@ impl XmlWriter {
         let cells = context.limits.max_table_cells;
         let headings = validate(doc, depth, input, cells, SOURCE_MARK)?;
         let number_sections = self.0.jats() && opts.number_sections;
-        let (source, blocks) = if headings == outline_headings(&doc.blocks) {
+        let (source, blocks) = if headings == section_heading_count(&doc.blocks) {
             let outline = doc.blocks.iter().enumerate().map(outline_block);
             (doc.blocks.as_slice(), outline.collect())
         } else {
@@ -98,7 +98,7 @@ impl XmlWriter {
             depth,
             source,
             out: Sink::recorder(),
-            escaped: String::new(),
+            escape_buffer: String::new(),
             notes: Vec::new(),
             refs: Vec::new(),
             bibliography: if self.0.jats() && opts.extensions.contains(Extension::ElementCitations)
@@ -235,8 +235,7 @@ struct Write<'a> {
     /// The blocks that the marks of [`outline_block`] stand for.
     source: &'a [Block],
     out: Sink,
-    /// The buffer of [`Write::esc`].
-    escaped: String,
+    escape_buffer: String,
     notes: Vec<Tape>,
     refs: Vec<Tape>,
     bibliography: Vec<(weavon_ast::Text, &'a Fields)>,
@@ -273,11 +272,10 @@ fn without_body_indent(template: &Template, depth: usize) -> Option<Template> {
 
 const SOURCE_MARK: &str = "\u{f8ff}weavon-source-block";
 
-/// Counts the headings that can start a section.
-fn outline_headings(blocks: &[Block]) -> usize {
+fn section_heading_count(blocks: &[Block]) -> usize {
     let headings = blocks.iter().map(|block| match block {
         Block::Header(_) => 1,
-        Block::Div(b) => outline_headings(&b.1),
+        Block::Div(b) => section_heading_count(&b.1),
         _ => 0,
     });
     headings.sum()
@@ -309,7 +307,6 @@ fn is_letter(ch: char) -> bool {
     weavon_core::shared::is_haskell_alphanum(ch) && !ch.is_numeric()
 }
 
-/// The bytes that each format writes as they are, at a width of one column.
 static PLAIN: [bool; 256] = {
     let mut plain = [false; 256];
     let mut byte = b' ';
@@ -320,8 +317,7 @@ static PLAIN: [bool; 256] = {
     plain
 };
 
-/// Appends the text with references in place of the characters of XML syntax.
-/// XML 1.0 forbids some characters. FB2 keeps these, as Pandoc does.
+/// Pandoc keeps the characters that XML 1.0 forbids only in FB2.
 fn escape_into(value: &str, fb2: bool, out: &mut String) {
     let mut plain = 0;
     let bytes = value.as_bytes();
@@ -354,7 +350,6 @@ fn escape(value: &str, fb2: bool) -> String {
 }
 
 impl<'a> Write<'a> {
-    /// Writes the output of `write` to a document for a template.
     fn recorded(&mut self, write: impl FnOnce(&mut Self) -> Result<()>) -> Result<Doc> {
         self.out.begin();
         write(self)?;
@@ -364,8 +359,6 @@ impl<'a> Write<'a> {
         Ok(doc)
     }
 
-    /// Starts a new line for the output of `write`, when it has output and
-    /// there is output since `start`. FB2 has no line breaks between elements.
     fn line(&mut self, start: Mark, write: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
         let cr = (!self.fb() && self.out.wrote_since(start)).then(|| self.out.defer_cr());
         write(self)?;
@@ -393,7 +386,6 @@ impl<'a> Write<'a> {
         self.close(tag);
     }
 
-    /// Opens an element that has its content on indented lines of its own.
     fn open_container(&mut self, tag: &str, attrs: &str) -> Mark {
         self.open(tag, attrs);
         self.out.cr();
@@ -419,7 +411,6 @@ impl<'a> Write<'a> {
         Ok(())
     }
 
-    /// Writes a container with each of the items on a line of its own.
     fn tapes(&mut self, tag: &str, items: &[Tape]) {
         self.open_container(tag, "");
         for item in items {
@@ -429,7 +420,6 @@ impl<'a> Write<'a> {
         self.close_container(tag);
     }
 
-    /// Writes an element that has the empty form when it has no content.
     fn compact(
         &mut self,
         tag: &str,
@@ -506,11 +496,11 @@ impl<'a> Write<'a> {
             }
             return;
         }
-        let mut escaped = std::mem::take(&mut self.escaped);
+        let mut escaped = std::mem::take(&mut self.escape_buffer);
         escaped.clear();
         escape_into(value, self.fb(), &mut escaped);
         self.out.text(&escaped);
-        self.escaped = escaped;
+        self.escape_buffer = escaped;
     }
 
     fn attr(&self, key: &str, value: &str) -> String {
@@ -575,7 +565,6 @@ impl<'a> Write<'a> {
         Ok(())
     }
 
-    /// Returns the block of the document that a mark stands for.
     fn source_block<'b>(&self, block: &'b Block) -> &'b Block
     where
         'a: 'b,
@@ -887,7 +876,7 @@ impl<'a> Write<'a> {
         }
         let attrs = self.id(id);
         let saved = std::mem::take(&mut self.hard_break);
-        if self.dialect.docbook() && inlines.iter().any(can_break) {
+        if self.dialect.docbook() && inlines.iter().any(may_have_hard_break) {
             self.out.begin();
             self.inlines(inlines)?;
             let mut contents = self.out.end();
@@ -939,11 +928,9 @@ impl<'a> Write<'a> {
     }
 }
 
-/// Returns `true` when a DocBook paragraph with this inline can have a hard
-/// line break.
-fn can_break(inline: &Inline) -> bool {
+fn may_have_hard_break(inline: &Inline) -> bool {
     match inline {
-        Inline::LineBreak | Inline::Math(..) => true,
+        Inline::LineBreak | Inline::Math(..) | Inline::Image(_) => true,
         Inline::Emph(items)
         | Inline::Underline(items)
         | Inline::Strong(items)
@@ -951,22 +938,15 @@ fn can_break(inline: &Inline) -> bool {
         | Inline::Superscript(items)
         | Inline::Subscript(items)
         | Inline::SmallCaps(items)
-        | Inline::Quoted(_, items) => items.iter().any(can_break),
-        Inline::Cite(b) => b.1.iter().any(can_break),
-        Inline::Link(b) => b.1.iter().any(can_break),
-        // The break can also be in a citation of the description.
-        Inline::Image(b) => {
-            !b.1.iter()
-                .all(|item| matches!(item, Inline::Str(_) | Inline::Space | Inline::SoftBreak))
-        }
-        Inline::Span(b) => b.1.iter().any(can_break),
+        | Inline::Quoted(_, items) => items.iter().any(may_have_hard_break),
+        Inline::Cite(b) => b.1.iter().any(may_have_hard_break),
+        Inline::Link(b) => b.1.iter().any(may_have_hard_break),
+        Inline::Span(b) => b.1.iter().any(may_have_hard_break),
         _ => false,
     }
 }
 
-/// Returns `true` when no note number, image number or warning depends on the
-/// time at which the writer reaches these inlines.
-fn can_move(inlines: &[Inline]) -> bool {
+fn is_order_independent(inlines: &[Inline]) -> bool {
     let mut movable = true;
     for inline in inlines {
         weavon_ast::walk::query_inlines(inline, |inline| {

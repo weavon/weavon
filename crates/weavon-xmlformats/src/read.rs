@@ -117,7 +117,6 @@ fn read_xml_inner(
     Ok(Pandoc { blocks, meta })
 }
 
-/// An element with an identifier, and what its references made of it.
 struct Named<'a> {
     key: &'a str,
     el: &'a Element,

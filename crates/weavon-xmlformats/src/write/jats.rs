@@ -151,7 +151,7 @@ impl Write<'_> {
         children: &[Block],
         nesting: usize,
     ) -> Result<()> {
-        // A section that has only the references gives its title to the list.
+        // Pandoc gives the title of a section that has only references to the list.
         let only_references = nesting == 0
             && children.iter().any(|block| matches!(block, Block::Div(_)))
             && children.iter().all(can_be_empty);
@@ -258,7 +258,6 @@ impl Write<'_> {
         self.container(tag, &attrs, |writer| writer.blocks(children, level))
     }
 
-    /// Writes the field `key` of a reference on a line of its own.
     fn citation_field(&mut self, reference: &Fields, key: &str, tag: &str) {
         if let Some(value) = reference.get(key) {
             self.element(tag, "", &stringify_meta(value));
@@ -371,7 +370,6 @@ impl Write<'_> {
     }
 }
 
-/// Returns `true` when the block of a section can have no output.
 fn can_be_empty(block: &Block) -> bool {
     match block {
         Block::Div(b) => {
