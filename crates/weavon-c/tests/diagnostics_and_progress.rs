@@ -643,6 +643,7 @@ fn a_strict_c11_program_reads_the_warnings_and_the_stages() {
         compile(&work, "c++", "main.cpp", CPP_PROGRAM, "-std=c++11");
     }
     if cfg!(windows) {
+        // I-CABI-01
         return;
     }
     let exe = std::env::current_exe().unwrap();
