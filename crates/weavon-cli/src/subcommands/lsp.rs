@@ -3,6 +3,7 @@
 use crate::Result;
 #[cfg(feature = "server")]
 use crate::cold_text::MessageId;
+#[cfg(feature = "server")]
 use weavon::ast::slicing::{CopyExt as _, SliceExt as _};
 
 #[cfg(not(feature = "server"))]

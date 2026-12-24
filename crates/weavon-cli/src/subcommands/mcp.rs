@@ -1,6 +1,7 @@
 //! `weavon mcp`: the Model Context Protocol server.
 
 use crate::Result;
+#[cfg(feature = "server")]
 use crate::cold_text::MessageId;
 
 #[cfg(not(feature = "server"))]

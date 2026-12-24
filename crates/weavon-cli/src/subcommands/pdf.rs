@@ -1,4 +1,5 @@
 use crate::Result;
+#[cfg(feature = "pdf-edit")]
 use crate::lists::CollectVec as _;
 use weavon::ast::json::JsonWriter;
 use weavon_cos::Version;

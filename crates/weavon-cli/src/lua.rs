@@ -7,6 +7,7 @@
 //! sandbox (ADR 11).
 
 use crate::Result;
+#[cfg(feature = "lua")]
 use crate::lists::CollectVec as _;
 use weavon::ast::Pandoc;
 use weavon::{Context, Output, ReaderOptions, WriterOptions};
@@ -742,7 +743,7 @@ pub(crate) fn run(
     _options: Options<'_>,
     _context: &mut Context,
 ) -> Result<()> {
-    Err(weavon::Error::NoScriptingEngine)
+    Err(weavon::Error::NoScriptingEngine.into())
 }
 
 /// Without Lua, a script has no kinds.
@@ -783,7 +784,7 @@ pub(crate) fn load_custom(
     _options: Options<'_>,
     _context: &mut Context,
 ) -> Result<CustomScript> {
-    Err(weavon::Error::NoScriptingEngine)
+    Err(weavon::Error::NoScriptingEngine.into())
 }
 
 #[cfg(not(feature = "lua"))]
@@ -849,7 +850,7 @@ impl CustomScript {
 /// Without Lua, `pandoc lua` gives the error of a Pandoc without Lua.
 #[cfg(not(feature = "lua"))]
 pub(crate) fn interpreter(_program: &str, _args: &[String]) -> Result<()> {
-    Err(weavon::Error::NoScriptingEngine)
+    Err(weavon::Error::NoScriptingEngine.into())
 }
 
 #[cfg(all(test, feature = "lua"))]

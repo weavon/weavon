@@ -24,7 +24,7 @@ mod edit {
         )
     }
 
-    pub(super) fn run(_: &[String]) -> weavon::Result<i32> {
+    pub(super) fn run(_: &[String]) -> crate::Result<i32> {
         Err(crate::opt_err(usage_text()))
     }
 }

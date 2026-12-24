@@ -3,7 +3,6 @@
 //! Compat mode never calls these functions, so its messages stay equal to
 //! <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
 
-use crate::BoxError;
 use crate::lists::CollectVec as _;
 use std::path::Path;
 use weavon::ast::slicing::SliceExt as _;
@@ -83,7 +82,7 @@ pub fn native_io_error(path: &str, error: &std::io::Error) -> Error {
 }
 
 #[cfg(any(feature = "office-edit", feature = "pdf-edit"))]
-pub(crate) fn native_write_error(path: &Path, error: &std::io::Error) -> BoxError {
+pub(crate) fn native_write_error(path: &Path, error: &std::io::Error) -> crate::BoxError {
     use std::io::ErrorKind;
     let path = path.to_string_lossy();
     let cause = match error.kind() {

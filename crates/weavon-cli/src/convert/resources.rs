@@ -828,10 +828,10 @@ pub(super) fn read_pdf_file(path: &str, max_bytes: usize, flag_label: &str) -> R
     };
 
     #[cfg(not(unix))]
-    let file = {
-        let lmeta = std::fs::symlink_metadata(path).map_err(|err| {
-            pdf_err!("{}: cannot stat PDF file for {}: {}", path, flag_label, err)
-        })?;
+    let mut file = {
+        let lmeta = std::fs::symlink_metadata(path).map_err(
+            |err| pdf_err!("{}: cannot stat PDF file for {}: {}", display: path, flag_label, err),
+        )?;
         if lmeta.file_type().is_symlink() {
             return Err(pdf_err!(
                 "{}: symbolic links are not permitted for {}",
@@ -839,8 +839,9 @@ pub(super) fn read_pdf_file(path: &str, max_bytes: usize, flag_label: &str) -> R
                 flag_label
             ));
         }
-        std::fs::File::open(path)
-            .map_err(|err| pdf_err!("{}: cannot open PDF file for {}: {}", path, flag_label, err))?
+        std::fs::File::open(path).map_err(
+            |err| pdf_err!("{}: cannot open PDF file for {}: {}", display: path, flag_label, err),
+        )?
     };
 
     let meta = file.metadata().map_err(|err| {

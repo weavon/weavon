@@ -3,7 +3,9 @@
 use crate::Result;
 #[cfg(feature = "server")]
 use crate::cold_text::MessageId;
+#[cfg(feature = "server")]
 use crate::lists::CollectVec as _;
+#[cfg(feature = "server")]
 use weavon::ast::slicing::SliceExt as _;
 
 /// The `--format` value of `preview` and `lsp`.
