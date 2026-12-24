@@ -248,8 +248,8 @@ pub(super) fn verify(path: &str, pin: Option<&str>, format: DiagnosticFormat) ->
         (Some(signer), _) => (
             Severity::Info,
             say!(
-                "The evidence bundle is intact. Ed25519 public key {}";
-                signer
+                "The evidence bundle is intact. Ed25519 public key {}",
+                display: signer
             ),
         ),
     };

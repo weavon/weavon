@@ -143,7 +143,7 @@ pub(in crate::subcommands) fn certificates(
                 .der
                 .ok_or_else(|| cold!("has a certificate with a password"))?;
             let certificate = Certificate::from_der(&der.0)
-                .map_err(|error| say!("has a damaged certificate, because {}"; error))?;
+                .map_err(|error| say!("has a damaged certificate, because {}", display: error))?;
             found.push(certificate);
         }
     }

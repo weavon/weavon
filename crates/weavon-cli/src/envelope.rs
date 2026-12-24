@@ -108,8 +108,8 @@ fn random_boundary_token() -> Result<String> {
     let mut bytes = [0; 8];
     getrandom::fill(&mut bytes).map_err(|error| {
         io_err!(
-            "weavon: --envelope needs random bytes, and the operating system gave none ({}).";
-            error
+            "weavon: --envelope needs random bytes, and the operating system gave none ({}).",
+            display: error
         )
     })?;
     Ok(format!("{:016x}", u64::from_be_bytes(bytes)))

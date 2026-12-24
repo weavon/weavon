@@ -6,6 +6,7 @@
 //! `--bash-completion` keeps its compat-mode script.
 
 use crate::Result;
+use crate::cold_text::MessageId;
 use crate::lists::{CollectVec as _, PushAll as _};
 use std::fmt::Write as _;
 use weavon::ast::SortCold as _;
@@ -14,7 +15,7 @@ use super::Subcommand;
 use super::args::{Arg, Args};
 use crate::info::{input_formats, output_formats};
 
-const KNOWN: u16 = text_id!("help");
+const KNOWN: MessageId = text_id!("help");
 
 /// The shells that have a script.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +35,7 @@ const SHELLS: [(&str, Shell); 4] = [
 
 /// The command that installs the script of each shell, as [`USAGE`] shows
 /// it. `weavon setup` prints the line of the current shell.
-pub(super) const INSTALL: [(&str, u16); 4] = [
+pub(super) const INSTALL: [(&str, MessageId); 4] = [
     (
         "bash",
         text_id!("weavon completions bash > ~/.local/share/bash-completion/completions/weavon"),

@@ -61,7 +61,6 @@ pub(crate) const LOCAL_CONVERT_HELP: usize = 18;
 
 static LOCAL_BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cli_cold.bwt"));
 
-/// The text number `index` of a packed list, which stays unpacked after the first use.
 fn unpacked(cell: &'static OnceLock<String>, blob: &[u8], index: usize) -> &'static str {
     let all = cell.get_or_init(|| {
         weavon::decompress_bwt(blob)
@@ -79,8 +78,6 @@ pub(crate) fn local(index: usize) -> &'static str {
 
 static MESSAGE_BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/messages.bwt"));
 
-/// Each text of `text_id!`, `cold!`, `say!` and the error macros, sorted. `build.rs`
-/// reads them from the sources. Only the compiler uses this list.
 const MESSAGES: &[&str] = include!(concat!(env!("OUT_DIR"), "/messages.rs"));
 
 #[inline]
@@ -95,10 +92,11 @@ const fn precedes(a: &[u8], b: &[u8]) -> bool {
     a.len() < b.len()
 }
 
-/// The number of `text` in the packed messages. The build fails when the text is
-/// absent, or when its `{}` holes do not match the number of values.
+#[derive(Clone, Copy)]
+pub(crate) struct MessageId(u16);
+
 #[inline]
-pub(crate) const fn message_id(text: &str, values: usize) -> u16 {
+pub(crate) const fn message_id(text: &str, values: usize) -> MessageId {
     let bytes = text.as_bytes();
     let (mut i, mut holes) = (0, 0);
     while i + 1 < bytes.len() {
@@ -122,20 +120,19 @@ pub(crate) const fn message_id(text: &str, values: usize) -> u16 {
         "build.rs did not find this text"
     );
     assert!(low <= u16::MAX as usize);
-    low as u16
+    MessageId(low as u16)
 }
 
 #[cold]
 #[inline(never)]
-pub(crate) fn message(id: u16) -> &'static str {
+pub(crate) fn message(id: MessageId) -> &'static str {
     static TEXT: OnceLock<String> = OnceLock::new();
-    unpacked(&TEXT, MESSAGE_BLOB, usize::from(id))
+    unpacked(&TEXT, MESSAGE_BLOB, usize::from(id.0))
 }
 
-/// The message with each `{}` replaced by the next value.
 #[cold]
 #[inline(never)]
-pub(crate) fn filled_message(id: u16, values: &[&str]) -> String {
+pub(crate) fn filled_message(id: MessageId, values: &[&str]) -> String {
     let mut pieces = message(id).split("{}");
     let mut text = pieces.next().unwrap_or_default().to_owned();
     for (value, piece) in values.iter().zip(pieces) {
@@ -145,40 +142,35 @@ pub(crate) fn filled_message(id: u16, values: &[&str]) -> String {
     text
 }
 
-/// As [`filled_message`], for values that are not all texts.
 #[cold]
 #[inline(never)]
-pub(crate) fn shown_message(id: u16, values: &[&dyn std::fmt::Display]) -> String {
+pub(crate) fn shown_message(id: MessageId, values: &[&dyn std::fmt::Display]) -> String {
     let texts: Vec<_> = values.iter().map(ToString::to_string).collect_vec();
     let texts: Vec<_> = texts.iter().map(String::as_str).collect_vec();
     filled_message(id, &texts)
 }
 
-/// The number of a constant text of a rare path, for [`message`].
 macro_rules! text_id {
     ($text:literal) => {
-        $crate::cold_text::message_id($text, 0)
+        const { $crate::cold_text::message_id($text, 0) }
     };
 }
 
-/// A constant text of a rare path. The program holds it packed.
 macro_rules! cold {
     ($text:literal) => {
-        $crate::cold_text::message(const { text_id!($text) })
+        $crate::cold_text::message(text_id!($text))
     };
 }
 
-/// A `String` from a text of a rare path. Each `{}` takes the next value. After
-/// a `,` all values are texts, and after a `;` each value has `Display`.
 macro_rules! say {
-    ($text:literal, $($value:expr),+ $(,)?) => {
-        $crate::cold_text::filled_message(
+    ($text:literal, display: $($value:expr),+ $(,)?) => {
+        $crate::cold_text::shown_message(
             const { $crate::cold_text::message_id($text, [$(stringify!($value)),+].len()) },
             &[$(&$value),+],
         )
     };
-    ($text:literal; $($value:expr),+ $(,)?) => {
-        $crate::cold_text::shown_message(
+    ($text:literal, $($value:expr),+ $(,)?) => {
+        $crate::cold_text::filled_message(
             const { $crate::cold_text::message_id($text, [$(stringify!($value)),+].len()) },
             &[$(&$value),+],
         )
@@ -192,7 +184,7 @@ mod tests {
     #[test]
     fn the_packed_messages_are_the_texts_of_the_sources() {
         for (id, text) in MESSAGES.iter().enumerate() {
-            assert_eq!(message(id as u16), *text);
+            assert_eq!(message(MessageId(id as u16)), *text);
         }
     }
 
@@ -205,7 +197,7 @@ mod tests {
         let (a, rest) = MESSAGES[id].split_once("{}").expect("a hole");
         let (b, c) = rest.split_once("{}").expect("a hole");
         assert_eq!(
-            shown_message(id as u16, &[&"{}", &7]),
+            shown_message(MessageId(id as u16), &[&"{}", &7]),
             [a, "{}", b, "7", c].concat()
         );
     }

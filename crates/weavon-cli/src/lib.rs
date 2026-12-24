@@ -892,7 +892,6 @@ pub(crate) fn native_host(settings: &Settings, inputs: &[String]) -> weavon::Gua
     weavon::GuardedNativeHost::for_mode(settings.native.mode, settings.native.offline, inputs)
 }
 
-/// Adds the bytes of `reader` to `bytes`, but not more than `limit` bytes.
 #[inline(never)]
 pub(crate) fn read_at_most(
     reader: &mut dyn std::io::Read,
@@ -903,8 +902,6 @@ pub(crate) fn read_at_most(
     reader.take(limit).read_to_end(bytes).map(|_| ())
 }
 
-/// Starts a thread with a small stack. The program then holds the start of
-/// such a thread one time.
 pub(crate) fn start_thread(
     name: &str,
     stack_bytes: usize,
@@ -916,9 +913,6 @@ pub(crate) fn start_thread(
         .spawn(work)
 }
 
-/// Returns `inner` with the shared files of `cache` before it, and with the
-/// read limits of `policy`. The program then holds the code of this layer one
-/// time for all inner hosts.
 pub(crate) fn cached_host(
     inner: Box<dyn weavon::Host>,
     cache: std::sync::Arc<weavon::cache::BatchCache>,

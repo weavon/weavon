@@ -302,8 +302,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
 fn report(output: &str, first: bool, started: Instant, tracked: usize, error: Option<&BoxError>) {
     match error {
         None => note(&say!(
-            "{} {} in {} ms ({} tracked {})";
-            if first { "Built" } else { "Rebuilt" },
+            "{} {} in {} ms ({} tracked {})",
+            display: if first { "Built" } else { "Rebuilt" },
             output,
             started.elapsed().as_millis(),
             tracked,

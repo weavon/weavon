@@ -106,7 +106,7 @@ pub(super) enum Op {
 
 pub(super) fn parse(spec: &str, format: Format) -> Found<Vec<Op>> {
     let tape = parse_value(spec, DEFAULT_MAX_DEPTH)
-        .map_err(|error| say!("The SPEC is not valid JSON: {}"; error))?;
+        .map_err(|error| say!("The SPEC is not valid JSON: {}", display: error))?;
     let root = tape.root();
     let items: Vec<JsonValue<'_>> = match root.kind() {
         JsonKind::Array => root.items().collect_vec(),
@@ -122,7 +122,7 @@ pub(super) fn parse(spec: &str, format: Format) -> Found<Vec<Op>> {
         .map(|(at, item)| {
             op(format, &Fields(item)).map_err(|error| {
                 if numbered {
-                    say!("Operation {}: {}"; at + 1, error)
+                    say!("Operation {}: {}", display: at + 1, error)
                 } else {
                     error
                 }
@@ -282,7 +282,7 @@ fn op(format: Format, f: &Fields<'_>) -> Found<Op> {
                     .map_err(|error| error.to_string())?,
             }
         }
-        _ => return Err(say!("{} files have no operation {}."; format, name)),
+        _ => return Err(say!("{} files have no operation {}.", display: format, name)),
     })
 }
 
@@ -507,7 +507,7 @@ impl<'t> Fields<'t> {
             super::read(Path::new(path), MAX_DATA_BYTES).map_err(|error| error.to_string())?;
         let text = std::str::from_utf8(&bytes).map_err(|_| say!("{} is not UTF-8 text.", path))?;
         let tape = parse_value(text, DEFAULT_MAX_DEPTH)
-            .map_err(|error| say!("{} is not valid JSON: {}"; path, error))?;
+            .map_err(|error| say!("{} is not valid JSON: {}", display: path, error))?;
         template_map(tape.root(), "")
     }
 }
@@ -564,8 +564,8 @@ impl Paragraph {
         match index.para_id(id) {
             ParaIdMatch::Unique(paragraph) => Ok(paragraph.text_sha256),
             _ => Err(say!(
-                "No one paragraph has the w14:paraId {}.";
-                format_args!("{id:08X}")
+                "No one paragraph has the w14:paraId {}.",
+                display: format_args!("{id:08X}")
             )),
         }
     }

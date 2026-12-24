@@ -26,8 +26,8 @@ impl VerificationReport {
         let mut out = String::new();
         let status = if self.passed { "PASS" } else { "FAIL" };
         out.push_str(&say!(
-            "Verification: {} (format: {}, {} leak(s), {} check(s))\n";
-            status,
+            "Verification: {} (format: {}, {} leak(s), {} check(s))\n",
+            display: status,
             self.format,
             self.leaks.len(),
             self.checks.len()
@@ -346,7 +346,7 @@ fn verify_zip_container(
                         leaks,
                         &loc,
                         "AUDIT_INCOMPLETE",
-                        say!("XML part failed bounded parse during verification: {}"; err),
+                        say!("XML part failed bounded parse during verification: {}", display: err),
                     );
                     let fallback = extract_markup_text_and_attrs(&text);
                     scan_surface(verifier, &loc, &fallback, leaks);

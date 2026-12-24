@@ -1,6 +1,7 @@
 //! `weavon doctor`: the environment checks (ADR 34 item 5).
 
 use crate::Result;
+use crate::cold_text::MessageId;
 use crate::lists::CollectVec as _;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -12,7 +13,7 @@ use weavon::{Host as _, NativeHost, WEAVON_VERSION};
 use super::args::{Arg, Args};
 use crate::info::COMMAND_FEATURES;
 
-const KNOWN: u16 = text_id!("json help");
+const KNOWN: MessageId = text_id!("json help");
 
 /// The status of the embedded engine. It is part of the program, so it is
 /// always present.
@@ -87,12 +88,12 @@ impl Pandoc {
             }
             Pandoc::Weavon(path) => say!(
                 "{} (weavon, drop-in mode is on)\n  hint: run weavon setup pandoc --undo to turn \
-                 drop-in mode off";
-                path.display()
+                 drop-in mode off",
+                display: path.display()
             ),
             Pandoc::Other(path) => say!(
-                "{} (another program)\n  hint: run weavon setup pandoc to turn drop-in mode on";
-                path.display()
+                "{} (another program)\n  hint: run weavon setup pandoc to turn drop-in mode on",
+                display: path.display()
             ),
         }
     }
@@ -241,7 +242,7 @@ fn report_text(report: &Report) -> String {
     if !COMMAND_FEATURES.is_empty() {
         let _ = writeln!(out, "features: {}", COMMAND_FEATURES.join(", "));
     }
-    out.push_str(&say!("highlight syntaxes: {}\n"; report.syntaxes));
+    out.push_str(&say!("highlight syntaxes: {}\n", display: report.syntaxes));
     out.push_str(&say!(
         "user data directory: {} ({})\n",
         report.data_dir,
@@ -251,7 +252,7 @@ fn report_text(report: &Report) -> String {
             "missing"
         }
     ));
-    out.push_str(&say!("csl locales in user data: {}\n"; report.csl_locales));
+    out.push_str(&say!("csl locales in user data: {}\n", display: report.csl_locales));
     let _ = writeln!(
         out,
         "config: {}",

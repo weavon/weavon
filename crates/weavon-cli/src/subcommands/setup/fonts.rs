@@ -116,8 +116,8 @@ pub(super) fn list_font_packs(fonts_dir: &Path) -> String {
     let opens: Vec<&str> = OFFICE_FONTS.iter().map(|font| font.open).collect_vec();
     let offices: Vec<&str> = OFFICE_FONTS.iter().map(|font| font.office).collect_vec();
     out.push_str(&say!(
-        "Office fonts ({}): {} of {} files installed (OFL-1.1, Apache-2.0)\n  {} replace {}\n";
-        OFFICE_GROUP,
+        "Office fonts ({}): {} of {} files installed (OFL-1.1, Apache-2.0)\n  {} replace {}\n",
+        display: OFFICE_GROUP,
         installed,
         files.len(),
         opens.join(", "),
@@ -127,7 +127,7 @@ pub(super) fn list_font_packs(fonts_dir: &Path) -> String {
 }
 
 pub(super) fn list_packs(packs: &[FontPackSpec], fonts_dir: &Path) -> String {
-    let mut out = say!("Font pack folder: {}\n"; fonts_dir.display());
+    let mut out = say!("Font pack folder: {}\n", display: fonts_dir.display());
     for pack in packs {
         let installed = is_installed(pack, &fonts_dir.join(pack.filename));
         let state = if installed {
@@ -145,7 +145,7 @@ pub(super) fn list_packs(packs: &[FontPackSpec], fonts_dir: &Path) -> String {
     for (group, members) in FONT_PACK_GROUPS {
         let _ = writeln!(out, "  {group:<9} {}", members.join(", "));
     }
-    out.push_str(&say!("  {} every pack\n"; format_args!("{:<9}", "all")));
+    out.push_str(&say!("  {} every pack\n", display: format_args!("{:<9}", "all")));
     out
 }
 
@@ -164,8 +164,8 @@ pub(super) fn install_packs(
         let dest = fonts_dir.join(pack.filename);
         if !force && is_installed(pack, &dest) {
             out.push_str(&say!(
-                "{}: already installed ({})\n";
-                pack.id,
+                "{}: already installed ({})\n",
+                display: pack.id,
                 dest.display()
             ));
             continue;
@@ -193,8 +193,8 @@ pub(super) fn install_packs(
             crate::io_error(&dest.to_string_lossy(), "renameFile", &error)
         })?;
         out.push_str(&say!(
-            "{}: installed {} ({} bytes, {}, SHA-256 verified)\n";
-            pack.id,
+            "{}: installed {} ({} bytes, {}, SHA-256 verified)\n",
+            display: pack.id,
             dest.display(),
             body.len(),
             pack.license
@@ -264,7 +264,7 @@ pub(super) fn download(
             .unwrap_or_else(|error| http_error(error.to_string()))
     })?;
     if bytes.len() as u64 > max_bytes {
-        return Err(http_error(say!("the response exceeds {} bytes"; max_bytes)).into());
+        return Err(http_error(say!("the response exceeds {} bytes", display: max_bytes)).into());
     }
     Ok(bytes)
 }
@@ -316,15 +316,18 @@ pub(super) fn open_download(
     }
     if (300..400).contains(&response.status) {
         return Err(http_error(say!(
-            "Refused HTTP {} redirect for {} to {}";
-            response.status,
+            "Refused HTTP {} redirect for {} to {}",
+            display: response.status,
             what,
             response.location.as_deref().unwrap_or("an unknown URL")
         ))
         .into());
     }
     if !response.is_success() {
-        return Err(http_error(say!("HTTP {} while downloading {}"; response.status, what)).into());
+        return Err(http_error(
+            say!("HTTP {} while downloading {}", display: response.status, what),
+        )
+        .into());
     }
     Ok(body)
 }
@@ -346,8 +349,8 @@ fn read_local_pack(pack: &FontPackSpec, folder: &Path) -> Result<Vec<u8>> {
                 None => say!("Download {} to that folder", pack.url),
             };
             say!(
-                "weavon setup --fonts {} --from {}: {} does not exist.\n{} first.";
-                pack.id,
+                "weavon setup --fonts {} --from {}: {} does not exist.\n{} first.",
+                display: pack.id,
                 folder.display(),
                 shown,
                 step

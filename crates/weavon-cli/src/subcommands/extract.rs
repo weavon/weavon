@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 use crate::Result;
+use crate::cold_text::MessageId;
 use crate::lists::CollectVec as _;
 use std::time::{Duration, Instant};
 use weavon::shared::IntoText;
@@ -33,7 +34,7 @@ use super::document::{
     write_regular_output,
 };
 
-const OPTIONS: u16 = text_id!(
+const OPTIONS: MessageId = text_id!(
     "from output to format max-tokens overlap clean main-content ocr ocr-max-pages allow-network timeout envelope password-env stream pages overlay"
 );
 
@@ -351,8 +352,8 @@ fn read_document(
     if ocr.skipped > 0 && !json {
         let plural = if ocr.skipped == 1 { "" } else { "s" };
         note(&say!(
-            "Warning: --ocr-max-pages={} skipped OCR on {} scanned page{}.";
-            max_pages,
+            "Warning: --ocr-max-pages={} skipped OCR on {} scanned page{}.",
+            display: max_pages,
             ocr.skipped,
             plural
         ));
@@ -555,7 +556,7 @@ impl Ocr<'_> {
         let input = match copy_pdf_page(self.bytes, number, context) {
             Ok(input) => input,
             Err(error) => {
-                self.fail(&say!("OCR skipped page {}. {}"; number, error));
+                self.fail(&say!("OCR skipped page {}. {}", display: number, error));
                 return None;
             }
         };
@@ -594,20 +595,20 @@ impl Ocr<'_> {
         ) {
             Ok(result) => result,
             Err(error) => {
-                self.fail(&say!("OCR failed on page {}. {}"; number, error));
+                self.fail(&say!("OCR failed on page {}. {}", display: number, error));
                 return None;
             }
         };
         if result.exit_code != 0 {
             self.fail(&say!(
-                "OCR failed on page {} with exit code {}.";
-                number,
+                "OCR failed on page {} with exit code {}.",
+                display: number,
                 result.exit_code
             ));
             return None;
         }
         let Ok(text) = String::from_utf8(result.stdout) else {
-            self.fail(&say!("OCR returned invalid UTF-8 on page {}."; number));
+            self.fail(&say!("OCR returned invalid UTF-8 on page {}.", display: number));
             return None;
         };
         Some(text)
@@ -638,8 +639,8 @@ impl PdfPageFallback for Ocr<'_> {
             Ok(blocks) => (!blocks.is_empty()).then_some(blocks),
             Err(error) => {
                 self.fail(&say!(
-                    "Weavon cannot read the OCR output of page {}. {}";
-                    number,
+                    "Weavon cannot read the OCR output of page {}. {}",
+                    display: number,
                     error
                 ));
                 None

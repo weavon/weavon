@@ -21,6 +21,7 @@ pub(super) mod x509;
 
 use crate::BoxError;
 use crate::Result;
+use crate::cold_text::MessageId;
 use crate::lists::{CollectVec as _, PushAll as _};
 use std::borrow::Cow;
 
@@ -46,7 +47,7 @@ use super::lint::{self, Lint};
 use crate::convert::RunHooks;
 use crate::settings::{Settings, VarValue};
 
-const KNOWN: u16 = text_id!(
+const KNOWN: MessageId = text_id!(
     "from to checks preflight overlay contact-sheet evidence signing-key verify-key signatures trust pdfx facturx citations source format diagnostics fail-on sandbox data-dir variable metadata help"
 );
 
@@ -712,7 +713,7 @@ pub(super) fn convert(
             })
         })
         .map_err(|error| {
-            Error::ShouldNeverHappen(say!("The check thread: {}"; error).into_text())
+            Error::ShouldNeverHappen(say!("The check thread: {}", display: error).into_text())
         })?;
     thread.join().unwrap_or_else(|_| {
         Err(Error::ShouldNeverHappen(cold!("The check thread stopped.").into_text()).into())

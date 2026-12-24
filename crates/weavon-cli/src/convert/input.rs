@@ -242,8 +242,8 @@ pub(crate) fn read_reader_limited(
         .map_err(|error| crate::io_err_fmt(format_args!("{label}: {error}")))?;
     if bytes.len() as u64 > max_bytes {
         return Err(io_err!(
-            "{}: the input is larger than {} bytes";
-            label,
+            "{}: the input is larger than {} bytes",
+            display: label,
             max_bytes
         ));
     }
@@ -389,7 +389,7 @@ pub(super) fn fetch_input_url(
     if !response.is_success() {
         return Err(Error::Http {
             url: url.into_text(),
-            message: say!("HTTP status {}"; response.status).into_text(),
+            message: say!("HTTP status {}", display: response.status).into_text(),
         }
         .into());
     }
@@ -815,8 +815,8 @@ impl InputReader {
                     }
                     let text = expand_tabs_owned(text, tab_stop, max_len).ok_or_else(|| {
                         app_err!(
-                            "The tab expansion of {} with --tab-stop={} is larger than {} bytes.";
-                            if name.is_empty() {
+                            "The tab expansion of {} with --tab-stop={} is larger than {} bytes.",
+                            display: if name.is_empty() {
                                 "<stdin>"
                             } else {
                                 name.as_str()

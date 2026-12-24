@@ -118,7 +118,7 @@ fn problems(report: &SignatureReport, time: i64) -> Vec<Diagnostic> {
     if let Some(Err(reason)) = report.trust {
         found.push(error(
             "W_SIGNATURE_UNTRUSTED",
-            say!("The signature {} is not trusted because {}."; field, reason),
+            say!("The signature {} is not trusted because {}.", display: field, reason),
         ));
     }
     for finding in &report.findings {
@@ -133,8 +133,8 @@ fn problems(report: &SignatureReport, time: i64) -> Vec<Diagnostic> {
         found.push(error(
             "W_SIGNATURE_CHANGED",
             say!(
-                "After the signature {}, {}{}.{}";
-                field,
+                "After the signature {}, {}{}.{}",
+                display: field,
                 finding.kind,
                 place.unwrap_or_default(),
                 class
@@ -261,8 +261,8 @@ fn write_text(out: &mut String, report: &SignatureReport, len: u64) {
     if let Some(range) = report.range {
         let [first, second] = range.ranges();
         out.push_str(&say!(
-            "  Signed bytes: {} to {} and {} to {} of {}\n";
-            first.start,
+            "  Signed bytes: {} to {} and {} to {} of {}\n",
+            display: first.start,
             first.end,
             second.start,
             second.end,

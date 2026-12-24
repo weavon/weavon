@@ -8,8 +8,8 @@ pub(super) fn check(settings: &Settings, inputs: &[String]) -> Result<()> {
     let outputs = &settings.native.outputs;
     if outputs.len() > MAX_OUTPUTS {
         return Err(opt_err!(
-            "weavon: give {} outputs or fewer with -o.";
-            MAX_OUTPUTS
+            "weavon: give {} outputs or fewer with -o.",
+            display: MAX_OUTPUTS
         ));
     }
     if outputs.iter().any(|output| output.path.is_empty()) {

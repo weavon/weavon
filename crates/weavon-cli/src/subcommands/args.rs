@@ -5,6 +5,7 @@
 
 use crate::BoxError;
 use crate::Result;
+use crate::cold_text::MessageId;
 use weavon::did_you_mean;
 
 /// One argument.
@@ -21,14 +22,12 @@ pub(super) struct Args<'a> {
     rest: std::slice::Iter<'a, String>,
     only_inputs: bool,
     command: &'static str,
-    known: u16,
+    known: MessageId,
 }
 
 impl<'a> Args<'a> {
-    /// `known` is the packed text of the space-separated long option names of the subcommand, for the
-    /// "did you mean?" hint.
     #[inline(never)]
-    pub(super) fn new(command: &'static str, known: u16, args: &'a [String]) -> Self {
+    pub(super) fn new(command: &'static str, known: MessageId, args: &'a [String]) -> Self {
         Args {
             rest: args.iter(),
             only_inputs: false,
@@ -58,7 +57,6 @@ impl<'a> Args<'a> {
         Some(Arg::Option(name, (!tail.is_empty()).then_some(tail)))
     }
 
-    /// Returns the value of an option.
     pub(super) fn text(&mut self, name: &str, inline: Option<&'a str>) -> Result<&'a str> {
         inline
             .or_else(|| self.rest.next().map(String::as_str))

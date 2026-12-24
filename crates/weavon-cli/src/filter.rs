@@ -287,7 +287,7 @@ pub(crate) fn run(
     // The filter shares the standard error of Pandoc.
     crate::stderr::child(&output.stderr);
     if output.exit_code != 0 {
-        let mut message = say!("Filter returned error status {}"; output.exit_code);
+        let mut message = say!("Filter returned error status {}", display: output.exit_code);
         if context.compat_mode().is_native()
             && !use_v1_22
             && stderr_mentions_api_version(&output.stderr)
@@ -391,8 +391,8 @@ fn read_output(label: &str, text: &str, use_v1_22: bool, context: &mut Context) 
                     label,
                     say!(
                         "{}\nThe filter wrote pandoc-api-version {}, which Weavon \
-                         reads with a change to version {}.";
-                        error,
+                         reads with a change to version {}.",
+                        display: error,
                         version,
                         ours
                     ),

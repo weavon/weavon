@@ -1,11 +1,8 @@
-//! The boxed error of the internal functions, and one constructor for each
-//! kind of message.
-
+use crate::cold_text::MessageId;
 use weavon::Error;
 pub(crate) use weavon::error::BoxError;
 use weavon::shared::IntoText as _;
 
-/// The result of an internal function. A public function returns [`weavon::Result`].
 pub(crate) type Result<T> = std::result::Result<T, BoxError>;
 
 macro_rules! message_errors {
@@ -29,8 +26,6 @@ message_errors! {
     data_file_err => CouldNotFindDataFile,
 }
 
-/// Defines one macro for each kind of message. It makes the error from a packed
-/// text and its values, as `say!` does.
 macro_rules! packed_errors {
     ($($name:ident, $shown:ident => $plain:ident),* $(,)?) => {
         packed_errors!(@each ($) $($name, $shown => $plain),*);
@@ -38,31 +33,31 @@ macro_rules! packed_errors {
     (@each ($d:tt) $($name:ident, $shown:ident => $plain:ident),*) => {$(
         #[cold]
         #[inline(never)]
-        pub(crate) fn $name(id: u16, values: &[&str]) -> BoxError {
+        pub(crate) fn $name(id: MessageId, values: &[&str]) -> BoxError {
             $plain(&crate::cold_text::filled_message(id, values))
         }
 
         #[cold]
         #[inline(never)]
-        pub(crate) fn $shown(id: u16, values: &[&dyn std::fmt::Display]) -> BoxError {
+        pub(crate) fn $shown(id: MessageId, values: &[&dyn std::fmt::Display]) -> BoxError {
             $plain(&crate::cold_text::shown_message(id, values))
         }
 
         macro_rules! $plain {
+            ($d text:literal, display: $d($d value:expr),+ $d(,)?) => {
+                $crate::errors::$shown(
+                    const {
+                        $crate::cold_text::message_id($d text, <[&str]>::len(&[$d(stringify!($d value)),+]))
+                    },
+                    &[$d(&$d value),+],
+                )
+            };
             ($d text:literal $d(, $d value:expr)* $d(,)?) => {
                 $crate::errors::$name(
                     const {
                         $crate::cold_text::message_id($d text, <[&str]>::len(&[$d(stringify!($d value)),*]))
                     },
                     &[$d(&$d value),*],
-                )
-            };
-            ($d text:literal; $d($d value:expr),+ $d(,)?) => {
-                $crate::errors::$shown(
-                    const {
-                        $crate::cold_text::message_id($d text, <[&str]>::len(&[$d(stringify!($d value)),+]))
-                    },
-                    &[$d(&$d value),+],
                 )
             };
         }

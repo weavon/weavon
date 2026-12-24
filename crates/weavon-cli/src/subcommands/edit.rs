@@ -83,8 +83,8 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
             .readonly()
     {
         return Err(app(say!(
-            "{} is read-only. Make it writable to edit it in place.";
-            path.display()
+            "{} is read-only. Make it writable to edit it in place.",
+            display: path.display()
         )));
     }
     if job
@@ -98,7 +98,7 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
     for (at, op) in ops.iter().enumerate() {
         let edited = ops::apply(op, &bytes, &id).map_err(|error| match ops.len() {
             1 => app(error),
-            _ => app(say!("Operation {}: {}"; at + 1, error)),
+            _ => app(say!("Operation {}: {}", display: at + 1, error)),
         })?;
         bytes = Cow::Owned(edited);
     }

@@ -6,6 +6,7 @@ mod packs;
 
 use crate::BoxError;
 use crate::Result;
+use crate::cold_text::MessageId;
 use crate::lists::CollectVec as _;
 use std::ffi::OsStr;
 use std::fmt::Write as _;
@@ -25,7 +26,7 @@ mod pandoc;
 
 use pandoc::Spelling;
 
-const KNOWN: u16 =
+const KNOWN: MessageId =
     text_id!("undo fonts plugins models from dir root-key force help as-pandoc unlink");
 
 /// What `weavon setup` does.
@@ -216,7 +217,7 @@ fn status(program: &Path, path_var: &OsStr) -> String {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
     });
-    let lines: Vec<(&str, u16)> = super::completions::INSTALL
+    let lines: Vec<(&str, MessageId)> = super::completions::INSTALL
         .into_iter()
         .filter(|(name, _)| shell.as_deref().is_none_or(|shell| shell == *name))
         .collect_vec();

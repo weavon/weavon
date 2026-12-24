@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 use crate::Result;
+use crate::cold_text::MessageId;
 use crate::lists::PushAll as _;
 use weavon::shared::IntoText;
 mod docx;
@@ -47,7 +48,7 @@ use docx::{
 };
 pub use verify::{VerificationReport, verify_redacted_output};
 
-const OPTIONS: u16 = text_id!(
+const OPTIONS: MessageId = text_id!(
     "from to output profile scrub-metadata term terms-file ignore-case case-insensitive pattern replacement typed-placeholders report dry-run verify"
 );
 

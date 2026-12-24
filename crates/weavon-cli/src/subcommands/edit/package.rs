@@ -29,7 +29,7 @@ fn faults(bytes: &[u8]) -> BTreeSet<String> {
     let mut archive = match Archive::open(bytes, ArchiveLimits::default()) {
         Ok(archive) => archive,
         Err(error) => {
-            faults.insert(say!("the archive does not open ({})"; error));
+            faults.insert(say!("the archive does not open ({})", display: error));
             return faults;
         }
     };
@@ -48,7 +48,7 @@ fn faults(bytes: &[u8]) -> BTreeSet<String> {
                 return None;
             }
             Err(error) => {
-                faults.insert(say!("{} does not read ({})"; name, error));
+                faults.insert(say!("{} does not read ({})", display: name, error));
                 return None;
             }
         };

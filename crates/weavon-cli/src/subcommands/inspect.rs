@@ -2,6 +2,7 @@
 //! (ADR 34 item 5).
 
 use crate::Result;
+use crate::cold_text::MessageId;
 use crate::lists::CollectVec as _;
 use std::fmt::Write as _;
 
@@ -16,7 +17,7 @@ use super::args::{Arg, Args};
 use super::document::{LoadOptions, Loaded, load, native_context};
 use weavon::shared::block_kind_name as block_kind;
 
-const KNOWN: u16 = text_id!("from extensions meta ast json help password-env");
+const KNOWN: MessageId = text_id!("from extensions meta ast json help password-env");
 
 /// The counts of the elements of a document.
 #[derive(Debug, Default)]
@@ -205,7 +206,7 @@ fn report_text(loaded: &Loaded, config: Option<&str>, sections: &Sections) -> St
     }
     if sections.summary {
         let counts = counts(&loaded.doc);
-        out.push_str(&say!("counts: blocks {}, inlines {}, headings {}, tables {}, code blocks {}, images {}, links {}\n"; counts.blocks, counts.inlines, counts.headings, counts.tables, counts.code_blocks, counts.images, counts.links));
+        out.push_str(&say!("counts: blocks {}, inlines {}, headings {}, tables {}, code blocks {}, images {}, links {}\n", display: counts.blocks, counts.inlines, counts.headings, counts.tables, counts.code_blocks, counts.images, counts.links));
         out.push_str("outline:\n");
         for (level, title) in headings(&loaded.doc) {
             let indent = "  ".repeat(usize::try_from(level).unwrap_or(1).max(1));

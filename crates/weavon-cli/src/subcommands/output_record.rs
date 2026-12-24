@@ -193,8 +193,8 @@ impl OutputRecord {
                 Existing::Missing | Existing::Unchanged => {}
                 Existing::Folder => {
                     return Err(opt_err!(
-                        "weavon build: cannot overwrite directory '{}'";
-                        path.display()
+                        "weavon build: cannot overwrite directory '{}'",
+                        display: path.display()
                     ));
                 }
                 Existing::Untracked | Existing::Changed | Existing::Interrupted if force => {}
@@ -207,8 +207,8 @@ impl OutputRecord {
         }
         if self.damaged_lines > 0 {
             note(&say!(
-                "[WARNING] weavon build: ignoring {} line(s) of '{}' that Weavon cannot read";
-                self.damaged_lines,
+                "[WARNING] weavon build: ignoring {} line(s) of '{}' that Weavon cannot read",
+                display: self.damaged_lines,
                 self.root.join(RECORD_FILE).display()
             ));
         }
@@ -317,8 +317,8 @@ impl OutputRecord {
                 (Prune::NotPlanned, false) => cold!("this build does not make them"),
             };
             note(&say!(
-                "removed {} from '{}' because {}: {}";
-                count_files(removed.len()),
+                "removed {} from '{}' because {}: {}",
+                display: count_files(removed.len()),
                 self.root.display(),
                 why,
                 list_names(&removed)
@@ -326,8 +326,8 @@ impl OutputRecord {
         }
         for path in kept {
             note(&say!(
-                "kept '{}' because it changed after Weavon wrote it; Weavon no longer tracks this file";
-                self.root.join(path).display()
+                "kept '{}' because it changed after Weavon wrote it; Weavon no longer tracks this file",
+                display: self.root.join(path).display()
             ));
         }
         Ok(())
@@ -364,8 +364,8 @@ impl OutputRecord {
         if self.dirty {
             if let Err(error) = self.save() {
                 note(&say!(
-                    "[WARNING] weavon build: cannot write '{}': {}";
-                    self.root.join(RECORD_FILE).display(),
+                    "[WARNING] weavon build: cannot write '{}': {}",
+                    display: self.root.join(RECORD_FILE).display(),
                     error
                 ));
                 return;
@@ -595,8 +595,8 @@ pub(super) fn recover_interrupted_build(root: &Path) {
     record.finish();
     if recovered > 0 {
         note(&say!(
-            "recorded {} in '{}' that an interrupted build wrote";
-            count_files(recovered),
+            "recorded {} in '{}' that an interrupted build wrote",
+            display: count_files(recovered),
             root.display()
         ));
     }

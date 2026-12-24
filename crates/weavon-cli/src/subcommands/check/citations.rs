@@ -112,7 +112,7 @@ impl<'a> CitationCheck<'a> {
         }
         let text = match checks.len() {
             0 => String::new(),
-            count => say!("Quotes checked against their sources: {}\n"; count),
+            count => say!("Quotes checked against their sources: {}\n", display: count),
         };
         Ok(Some(Detail {
             name: "citations",
@@ -218,7 +218,7 @@ impl<'a> CitationCheck<'a> {
             ..QuoteOptions::default()
         };
         let checks = verify(&sources, &quotes, &options, &mut || true)
-            .map_err(|error| opt_err!("weavon check: {}"; error))?;
+            .map_err(|error| opt_err!("weavon check: {}", display: error))?;
         let pairs = quotes.iter().zip(&checks);
         diagnostics.push_all(pairs.filter_map(|(quote, check)| finding(quote, check)));
         Ok((quotes, checks))
@@ -325,8 +325,8 @@ fn finding(quote: &Quote, check: &QuoteCheck) -> Option<Diagnostic> {
             let message = match page {
                 Some(page) => {
                     say!(
-                        "The quote \"{}\" is on page {} of the file of {}.";
-                        text,
+                        "The quote \"{}\" is on page {} of the file of {}.",
+                        display: text,
                         page,
                         source
                     )

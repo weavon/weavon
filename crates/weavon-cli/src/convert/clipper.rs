@@ -357,8 +357,8 @@ fn fetch_article_images(
         }
         let skipped = if index >= MAX_CLIPPED_IMAGES {
             Some(say!(
-                "the article has more than {} images";
-                MAX_CLIPPED_IMAGES
+                "the article has more than {} images",
+                display: MAX_CLIPPED_IMAGES
             ))
         } else if budget.bytes_left == 0 {
             Some(cold!("the images of the article exceed 64 MiB").to_owned())
@@ -439,7 +439,7 @@ fn fetch_image(
         other => other.to_string(),
     })?;
     if !response.is_success() {
-        return Err(say!("HTTP status {}"; response.status));
+        return Err(say!("HTTP status {}", display: response.status));
     }
     if u64::try_from(response.body.len()).unwrap_or(u64::MAX) > request.max_bytes {
         return Err(cold!("the image exceeds the clipper limit").into());

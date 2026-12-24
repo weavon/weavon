@@ -1,5 +1,3 @@
-//! Lists from iterators, with little code at each call.
-
 pub(crate) trait CollectVec: Iterator + Sized {
     /// As `collect`, with one copy of the iterator step in the program.
     /// `collect` into a `Vec` holds the step two times, and an allocation for
@@ -12,7 +10,6 @@ pub(crate) trait CollectVec: Iterator + Sized {
         items
     }
 
-    /// As `collect_vec`, and stops at the first error.
     fn try_collect_vec<T, E>(self) -> Result<Vec<T>, E>
     where
         Self: Iterator<Item = Result<T, E>>,

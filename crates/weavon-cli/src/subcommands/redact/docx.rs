@@ -90,7 +90,7 @@ pub(super) fn read_part(
 ) -> Result<Option<Vec<u8>>> {
     archive
         .read(name)
-        .map_err(|err| app_err!("Cannot read {} entry {}: {}"; format, name, err))
+        .map_err(|err| app_err!("Cannot read {} entry {}: {}", display: format, name, err))
 }
 
 pub(super) fn part_names(archive: &Archive) -> Vec<String> {
@@ -356,11 +356,11 @@ pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> weavon::Result<Ve
         };
         writer
             .write_deflated(&name, &out_bytes)
-            .map_err(|err| app_err!("Cannot write DOCX entry {}: {}"; name, err))?;
+            .map_err(|err| app_err!("Cannot write DOCX entry {}: {}", display: name, err))?;
     }
     Ok(writer
         .finish()
-        .map_err(|err| app_err!("Cannot finalize scrubbed DOCX archive: {}"; err))?)
+        .map_err(|err| app_err!("Cannot finalize scrubbed DOCX archive: {}", display: err))?)
 }
 
 pub(super) fn has_jpeg_png_or_gif_signature(bytes: &[u8]) -> bool {
@@ -371,7 +371,7 @@ pub(super) fn has_jpeg_png_or_gif_signature(bytes: &[u8]) -> bool {
 
 fn scrub_docx_body_xml(xml_text: &str) -> Result<String> {
     let mut doc = xml::parse(xml_text, &XmlLimits::default(), XmlOptions::default())
-        .map_err(|err| app_err!("Cannot parse DOCX XML for scrubbing: {}"; err))?;
+        .map_err(|err| app_err!("Cannot parse DOCX XML for scrubbing: {}", display: err))?;
     scrub_wml_element_tree(&mut doc.root);
     let mut out = String::with_capacity(xml_text.len() + 64);
     out.push_str(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#);

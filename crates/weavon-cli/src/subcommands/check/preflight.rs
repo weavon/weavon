@@ -175,8 +175,8 @@ pub(super) fn check(
     let mut diagnostics = Vec::new();
     for f in findings {
         let text = say!(
-            "{} on page {} at {} pt, {} px. {}";
-            f.address,
+            "{} on page {} at {} pt, {} px. {}",
+            display: f.address,
             f.page,
             format_args!("{:?}", f.pt()),
             format_args!("{:?}", f.px()),
@@ -269,8 +269,8 @@ fn run(
         let scene = raster::scene(&page, &mut pages, output.is_some(), &mut findings)?;
         if output.is_some() && !(scene.width > 0.0 && scene.height > 0.0) {
             return Err(pdf_err!(
-                "Page {} has no area, so preflight cannot draw it.";
-                page.number.get()
+                "Page {} has no area, so preflight cannot draw it.",
+                display: page.number.get()
             ));
         }
         if check || overlay {

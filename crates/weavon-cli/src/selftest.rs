@@ -49,8 +49,8 @@ pub(crate) fn run(json: JsonMode) -> Result<i32> {
         missing.join(", ")
     };
     crate::write_stdout_text(&say!(
-        "deferred functions: {}\nmissing: {}\n";
-        functions.len(),
+        "deferred functions: {}\nmissing: {}\n",
+        display: functions.len(),
         names
     ))?;
     Ok(i32::from(!missing.is_empty()))

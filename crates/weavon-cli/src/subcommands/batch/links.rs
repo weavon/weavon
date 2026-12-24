@@ -312,8 +312,8 @@ pub(super) fn copy_referenced_local_assets(
                 if let Err(msg) = tracker.wait() {
                     first_error = Some(
                         app_err!(
-                            "weavon build: failed to copy shared asset '{}': {}";
-                            dest.display(),
+                            "weavon build: failed to copy shared asset '{}': {}",
+                            display: dest.display(),
                             msg
                         )
                         .into(),

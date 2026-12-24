@@ -132,8 +132,8 @@ pub(super) fn run(args: &[String], json: crate::JsonMode) -> Result<i32> {
         w.into_string() + "\n"
     } else {
         let mut text = say!(
-            "PDF {}\nPages: {}\nBytes: {}\nSHA-256: {}\n";
-            version,
+            "PDF {}\nPages: {}\nBytes: {}\nSHA-256: {}\n",
+            display: version,
             pages,
             len,
             hash

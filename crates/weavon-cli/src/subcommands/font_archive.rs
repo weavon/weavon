@@ -15,9 +15,9 @@ pub(super) fn extract(bytes: &[u8], url: &str, member: &str, max: u64) -> Result
         let mut tar = Vec::new();
         let mut decoder = flate2::read::GzDecoder::new(bytes);
         crate::read_at_most(&mut decoder, max.saturating_add(1), &mut tar)
-            .map_err(|error| say!("the archive does not decompress: {}"; error))?;
+            .map_err(|error| say!("the archive does not decompress: {}", display: error))?;
         if tar.len() as u64 > max {
-            return Err(say!("the archive is larger than {} bytes"; max));
+            return Err(say!("the archive is larger than {} bytes", display: max));
         }
         tar_member(&tar, member)
     } else if url.ends_with(".zip") {
@@ -27,7 +27,9 @@ pub(super) fn extract(bytes: &[u8], url: &str, member: &str, max: u64) -> Result
         };
         Archive::open(bytes, limits)
             .and_then(|mut archive| archive.read(member))
-            .map_err(|error| say!("the archive does not open: {}"; format_args!("{error:?}")))?
+            .map_err(
+                |error| say!("the archive does not open: {}", display: format_args!("{error:?}")),
+            )?
             .ok_or_else(|| cold!("the archive has no such file").to_owned())
     } else {
         Err(cold!("the archive format is not .tar.gz or .zip").to_owned())

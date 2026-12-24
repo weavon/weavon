@@ -345,7 +345,9 @@ pub fn run(settings: Settings, positional: Vec<String>) -> weavon::Result<()> {
     std::thread::Builder::new()
         .stack_size(crate::CONVERSION_STACK_BYTES)
         .spawn(move || run_with(settings, positional, RunHooks::default()))
-        .map_err(|error| Error::ShouldNeverHappen(say!("The conversion thread: {}"; error).into()))?
+        .map_err(|error| {
+            Error::ShouldNeverHappen(say!("The conversion thread: {}", display: error).into())
+        })?
         .join()
         .unwrap_or_else(|_| {
             Err(Error::ShouldNeverHappen(cold!("The conversion thread stopped.").into()).into())

@@ -11,7 +11,6 @@ fn pack_cold_texts(manifest: &Path, out_dir: &Path) -> io::Result<()> {
     std::fs::write(out_dir.join("cli_cold.bwt"), bwt_compress(text.as_bytes())?)
 }
 
-/// The macros that name a packed message. Their first token is the text.
 const MESSAGE_MACROS: [&str; 8] = [
     "text_id!(",
     "cold!(",
@@ -23,7 +22,6 @@ const MESSAGE_MACROS: [&str; 8] = [
     "pdf_err!(",
 ];
 
-/// Adds the texts of the message macros in the sources below `path` to `texts`.
 fn collect_messages(path: &Path, texts: &mut BTreeSet<String>) -> io::Result<()> {
     if path.is_dir() {
         for entry in std::fs::read_dir(path)? {
@@ -44,7 +42,6 @@ fn collect_messages(path: &Path, texts: &mut BTreeSet<String>) -> io::Result<()>
     Ok(())
 }
 
-/// The value of a string literal of Rust, from the character after its first quote.
 fn string_value(literal: &str) -> Option<String> {
     let mut value = String::new();
     let mut rest = literal.chars();
@@ -67,7 +64,6 @@ fn string_value(literal: &str) -> Option<String> {
     }
 }
 
-/// Writes the packed messages, and the sorted list that gives each text its number.
 fn pack_messages(manifest: &Path, out_dir: &Path) -> io::Result<()> {
     println!("cargo:rerun-if-changed=src");
     let mut texts = BTreeSet::new();

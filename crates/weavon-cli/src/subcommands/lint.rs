@@ -1,6 +1,7 @@
 //! `weavon lint`: document checks (ADR 34 item 9).
 
 use crate::Result;
+use crate::cold_text::MessageId;
 use crate::lists::{CollectVec as _, PushAll as _};
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -23,7 +24,7 @@ use super::check::{FailOn, Report};
 use super::document::{LoadOptions, Loaded, is_stdin, load_bytes, read_input, run_context};
 use crate::native::config::Loaded as Project;
 
-const KNOWN: u16 = text_id!(
+const KNOWN: MessageId = text_id!(
     "from diagnostics disable no-check-files fail-on bibliography config no-config sandbox help"
 );
 
@@ -519,7 +520,7 @@ fn read_keys(
 ) -> Keys {
     let help = match &reach {
         Reach::Any => None,
-        Reach::Folder(root) => Some(say!("the front matter can name only a regular file in the project folder {}"; root.display())),
+        Reach::Folder(root) => Some(say!("the front matter can name only a regular file in the project folder {}", display: root.display())),
         Reach::Nothing => Some(
             cold!("standard input has no folder, so its front matter can name no file. Use --bibliography.")
                 .to_owned(),
@@ -536,8 +537,8 @@ fn read_keys(
             let mut diagnostic = Diagnostic::error(
                 "E_BIBLIOGRAPHY",
                 say!(
-                    "the bibliography cannot be read, so W009 did not run: {}";
-                    error
+                    "the bibliography cannot be read, so W009 did not run: {}",
+                    display: error
                 ),
             );
             if let Some(span) = span {
@@ -714,10 +715,10 @@ fn collect_book_chapter_targets(
             "I_BOOK_SCAN",
             match unscanned.len() {
                 1 => cold!("1 book chapter was not scanned for link targets, so a W005 or W008 finding about a target in it can be wrong").to_owned(),
-                count => say!("{} book chapters were not scanned for link targets, so a W005 or W008 finding about a target in them can be wrong"; count),
+                count => say!("{} book chapters were not scanned for link targets, so a W005 or W008 finding about a target in them can be wrong", display: count),
             },
         )
-        .with_help(say!("the first one is {}. The scan reads regular files in the project folder, at most {} chapters and {} MiB"; first, MAX_BOOK_CHAPTERS, MAX_SIBLING_CHAPTER_BYTES >> 20))
+        .with_help(say!("the first one is {}. The scan reads regular files in the project folder, at most {} chapters and {} MiB", display: first, MAX_BOOK_CHAPTERS, MAX_SIBLING_CHAPTER_BYTES >> 20))
     });
     BookTargets {
         chapters,

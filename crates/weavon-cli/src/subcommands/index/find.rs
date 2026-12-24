@@ -208,8 +208,8 @@ pub(super) fn index(arguments: &[String]) -> Result<i32> {
         && unreadable_index(error)
     {
         note(&say!(
-            "weavon index: the index in {} is not valid, so weavon index builds it again. {}";
-            in_folder(dir, ".weavon/index"),
+            "weavon index: the index in {} is not valid, so weavon index builds it again. {}",
+            display: in_folder(dir, ".weavon/index"),
             error
         ));
         folder = Folder::new(root);
@@ -245,8 +245,8 @@ fn documents(stats: &UpdateStats) -> u32 {
 
 fn index_text(dir: &str, stats: &UpdateStats, failed: usize) -> String {
     let mut text = say!(
-        "The index of {} has {} documents. {} added, {} changed, {} removed, {} unchanged.\n";
-        dir,
+        "The index of {} has {} documents. {} added, {} changed, {} removed, {} unchanged.\n",
+        display: dir,
         documents(stats),
         stats.added,
         stats.updated,
@@ -254,7 +254,7 @@ fn index_text(dir: &str, stats: &UpdateStats, failed: usize) -> String {
         stats.unchanged
     );
     if failed > 0 {
-        text.push_str(&say!("{} files gave no text.\n"; failed));
+        text.push_str(&say!("{} files gave no text.\n", display: failed));
     }
     text
 }
@@ -505,8 +505,8 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
         && !read.is_complete()
     {
         note(&say!(
-            "weavon read: {} tokens hold no part of {}. Give a larger --max-tokens.";
-            max_tokens,
+            "weavon read: {} tokens hold no part of {}. Give a larger --max-tokens.",
+            display: max_tokens,
             input
         ));
     }
@@ -538,8 +538,8 @@ fn read_target(input: &str) -> Result<(String, Option<Part>)> {
         Ok(locator) => Ok((locator.path().to_owned(), Some(locator.part().clone()))),
         Err(_) if is_file(input) => Ok((input.to_owned(), None)),
         Err(error) => Err(opt_err!(
-            "weavon read: {} is not a valid address. {}";
-            input,
+            "weavon read: {} is not a valid address. {}",
+            display: input,
             error
         )),
     }

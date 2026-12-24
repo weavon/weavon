@@ -767,7 +767,7 @@ fn changed_ranges<T: PartialEq>(old: &[T], new: &[T]) -> Option<Vec<(Range<usize
         max_work: usize::MAX,
     };
     let same = |x: usize, y: usize| old.get(x) == new.get(y);
-    shortest_edits([old.len(), new.len()], limits, &same).map(|edits| changes(&edits))
+    shortest_edits(old.len(), new.len(), limits, &same).map(|edits| changes(&edits))
 }
 
 fn changes(edits: &[Edit]) -> Vec<(Range<usize>, Range<usize>)> {

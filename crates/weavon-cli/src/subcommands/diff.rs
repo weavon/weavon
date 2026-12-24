@@ -3,6 +3,7 @@
 mod matrix;
 
 use crate::Result;
+use crate::cold_text::MessageId;
 use std::collections::HashMap;
 use std::io::IsTerminal;
 use weavon::shared::IntoText;
@@ -23,7 +24,7 @@ use super::document::{
     refuse_output_over_input, refuse_outside_current_folder, run_context, write_regular_output,
 };
 
-const KNOWN: u16 = text_id!(
+const KNOWN: MessageId = text_id!(
     "from from-old from-new to author date no-word-level stats standalone output exit-code matrix sandbox help"
 );
 
@@ -293,8 +294,8 @@ impl VisitorMut for NameMedia<'_> {
 
 fn stats_line(stats: &DiffStats) -> String {
     say!(
-        "Blocks: {} unchanged, {} added, {} removed, {} modified. Words: {} added, {} removed.";
-        stats.blocks_unchanged,
+        "Blocks: {} unchanged, {} added, {} removed, {} modified. Words: {} added, {} removed.",
+        display: stats.blocks_unchanged,
         stats.blocks_added,
         stats.blocks_removed,
         stats.blocks_modified,

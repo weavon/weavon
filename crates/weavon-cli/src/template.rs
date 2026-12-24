@@ -379,8 +379,8 @@ pub fn variables(
             VarValue::Json(json) => {
                 let value = json_val(json, max_depth).ok_or_else(|| {
                     app_err!(
-                        "The value of the template variable '{}' has more than {} levels.";
-                        name,
+                        "The value of the template variable '{}' has more than {} levels.",
+                        display: name,
                         max_depth
                     )
                 })?;

@@ -4,6 +4,7 @@
 //! the input, and it refuses to give output that changes the document.
 
 use crate::Result;
+use crate::cold_text::MessageId;
 use weavon::WrapOption;
 use weavon::fmt::{FmtOptions, format_markdown};
 
@@ -12,7 +13,7 @@ use super::document::{
     check_output_file, is_stdin, native_context, read_bytes, write_regular_output,
 };
 
-const KNOWN: u16 = text_id!("check write columns wrap help");
+const KNOWN: MessageId = text_id!("check write columns wrap help");
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String]) -> Result<i32> {

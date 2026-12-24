@@ -1,7 +1,8 @@
 //! `weavon preview`: the live preview server.
 
-#[cfg(feature = "server")]
 use crate::Result;
+#[cfg(feature = "server")]
+use crate::cold_text::MessageId;
 use crate::lists::CollectVec as _;
 use weavon::ast::slicing::SliceExt as _;
 
@@ -47,7 +48,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
 
     use super::args::{Arg, Args};
 
-    const KNOWN: u16 = text_id!("from format port open help");
+    const KNOWN: MessageId = text_id!("from format port open help");
     let mut args = Args::new("preview", KNOWN, arguments);
     let (mut input, mut from, mut format, mut port, mut open) =
         (None, None, Format::default(), 0, false);
@@ -100,14 +101,14 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         format: format.0,
         addr: "127.0.0.1:0".to_owned(),
     })
-    .map_err(|error| app_err!("weavon preview: {}"; error))?;
+    .map_err(|error| app_err!("weavon preview: {}", display: error))?;
     let backend_addr = backend.local_addr();
 
     let listener = TcpListener::bind(weavon::ast::join_text!("127.0.0.1:", port))
-        .map_err(|error| app_err!("weavon preview: {}"; error))?;
+        .map_err(|error| app_err!("weavon preview: {}", display: error))?;
     let local_addr = listener
         .local_addr()
-        .map_err(|error| app_err!("weavon preview: {}"; error))?;
+        .map_err(|error| app_err!("weavon preview: {}", display: error))?;
     let url = format!("http://{local_addr}/");
     super::document::note(&say!("weavon preview: {} at {}", input, url));
     if open {

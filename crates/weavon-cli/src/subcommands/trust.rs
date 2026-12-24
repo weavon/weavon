@@ -1,11 +1,12 @@
 use crate::Result;
+use crate::cold_text::MessageId;
 use crate::lists::CollectVec as _;
 use weavon::Host;
 
 use super::args::{Arg, Args};
 use crate::native::trust::{PathStyle, RecordState, Store, config_identity, trust_file};
 
-const KNOWN: u16 = text_id!("help list remove");
+const KNOWN: MessageId = text_id!("help list remove");
 
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut args = Args::new("trust", KNOWN, arguments);

@@ -1,6 +1,7 @@
 //! `weavon init`: a starter `weavon.yaml` or project template.
 
 use crate::Result;
+use crate::cold_text::MessageId;
 use crate::lists::CollectVec as _;
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
@@ -10,7 +11,7 @@ use weavon::did_you_mean;
 
 use super::args::{Arg, Args};
 
-const KNOWN: u16 = text_id!("dir force help template");
+const KNOWN: MessageId = text_id!("dir force help template");
 
 /// The name of the file that `weavon init` writes.
 const FILE_NAME: &str = "weavon.yaml";
@@ -93,8 +94,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         crate::write_stdout(
             say!(
                 "Created '{}' project ({} files):\n  {}\n\n\
-                 Build with:\n  weavon build\n";
-                canonical,
+                 Build with:\n  weavon build\n",
+                display: canonical,
                 files.len(),
                 listed.join("\n  ")
             )
@@ -122,8 +123,8 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
              Try these next\n\
              \x20\x20weavon notes.md --profile web -o notes.html\n\
              \x20\x20weavon build .\n\
-             \x20\x20weavon doctor\n";
-            shown
+             \x20\x20weavon doctor\n",
+            display: shown
         )
         .as_bytes(),
     )?;
@@ -159,15 +160,15 @@ fn preflight_descendant(base: &Path, rel: &Path, force: bool) -> Result<()> {
             Ok(meta) => {
                 if meta.file_type().is_symlink() {
                     return Err(app_err!(
-                        "weavon init: refuses to write through symlink '{}'";
-                        cur.display()
+                        "weavon init: refuses to write through symlink '{}'",
+                        display: cur.display()
                     ));
                 }
                 if !is_last {
                     if !meta.is_dir() {
                         return Err(app_err!(
-                            "weavon init: '{}' exists and is not a directory";
-                            cur.display()
+                            "weavon init: '{}' exists and is not a directory",
+                            display: cur.display()
                         ));
                     }
                 } else if meta.is_dir() {
@@ -238,8 +239,8 @@ fn create_dirs_tracked(
             Ok(meta) => {
                 if meta.file_type().is_symlink() || !meta.is_dir() {
                     return Err(app_err!(
-                        "weavon init: refuses to use '{}' as a directory";
-                        cur.display()
+                        "weavon init: refuses to use '{}' as a directory",
+                        display: cur.display()
                     ));
                 }
             }
@@ -307,8 +308,8 @@ fn write_starter(path: &Path, force: bool) -> Result<()> {
         && meta.file_type().is_symlink()
     {
         return Err(app_err!(
-            "weavon init: refuses to write through symlink '{}'";
-            path.display()
+            "weavon init: refuses to write through symlink '{}'",
+            display: path.display()
         ));
     }
     write_file_checked(path, starter().as_bytes(), force)

@@ -1,7 +1,8 @@
 //! `weavon lsp`: the Language Server Protocol server.
 
-#[cfg(feature = "server")]
 use crate::Result;
+#[cfg(feature = "server")]
+use crate::cold_text::MessageId;
 use weavon::ast::slicing::{CopyExt as _, SliceExt as _};
 
 #[cfg(not(feature = "server"))]
@@ -16,7 +17,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
 
     use super::args::{Arg, Args};
 
-    const KNOWN: u16 = text_id!("stdio preview port format help");
+    const KNOWN: MessageId = text_id!("stdio preview port format help");
     let mut args = Args::new("lsp", KNOWN, arguments);
     let (mut preview, mut port, mut format) = (false, 0, super::preview::Format::default());
     while let Some(arg) = args.next_arg() {
@@ -34,7 +35,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             Arg::Positional(input) => return Err(args.extra(input)),
         }
     }
-    let fail = |error: std::io::Error| app_err!("weavon lsp: {}"; error);
+    let fail = |error: std::io::Error| app_err!("weavon lsp: {}", display: error);
     let preview = match preview {
         true => Some(
             start_preview(PreviewConfig {

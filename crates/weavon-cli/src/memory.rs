@@ -153,7 +153,9 @@ pub(crate) fn limit_conversion(
         report = weavon::error::ErrorRecord::new("E_LIMIT", &report, None).json();
     }
     report.push('\n');
-    Ok(child::limit(limit, report).map_err(|error| app_err!("--max-memory: {}"; error))?)
+    let code = child::limit(limit, report)
+        .map_err(|error| app_err!("--max-memory: {}", display: error))?;
+    Ok(code)
 }
 
 pub(crate) fn start_watch(limit: MemoryLimit, on_stop: OnStop) -> io::Result<()> {
@@ -191,7 +193,7 @@ pub(crate) fn this_program() -> io::Result<std::path::PathBuf> {
 pub(crate) fn child_isolation() -> crate::Result<weavon_server::worker::Isolation> {
     this_program()
         .map(weavon_server::worker::Isolation::Children)
-        .map_err(|error| app_err!("the path of this program is not known: {}"; error))
+        .map_err(|error| app_err!("the path of this program is not known: {}", display: error))
 }
 
 #[cfg(feature = "server")]
@@ -214,7 +216,7 @@ pub(crate) fn serve_child(arguments: &[String]) -> i32 {
     match served {
         Ok(()) => 0,
         Err(error) => {
-            let _ = crate::stderr::text(&say!("weavon: worker: {}\n"; error));
+            let _ = crate::stderr::text(&say!("weavon: worker: {}\n", display: error));
             1
         }
     }

@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 use crate::Result;
+use crate::cold_text::MessageId;
 use weavon::shared::IntoText;
 mod data;
 mod paths;
@@ -51,7 +52,7 @@ use template::{CompiledTemplate, Escape, MAX_RENDERED_BYTES, RowContext};
 /// Default maximum number of worker threads when `--jobs` is omitted.
 const MAX_DEFAULT_JOBS: usize = 8;
 
-const OPTIONS: u16 = text_id!(
+const OPTIONS: MessageId = text_id!(
     "data data-format sheet range output-dir filename from to pdf-engine pdf-preset pdf-standard template css standalone strict jobs keep-going dry-run sandbox json"
 );
 
@@ -358,8 +359,8 @@ fn read_bounded(reader: &mut dyn std::io::Read, limit: usize, label: &str) -> Re
         .map_err(|err| crate::io_err_fmt(format_args!("{label}: {err}")))?;
     if bytes.len() > limit {
         return Err(app_err!(
-            "weavon merge: {} exceeds the maximum size of {} bytes.";
-            label,
+            "weavon merge: {} exceeds the maximum size of {} bytes.",
+            display: label,
             limit
         ));
     }

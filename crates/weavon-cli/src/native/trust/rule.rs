@@ -78,8 +78,8 @@ impl Refusal {
                 say!("Weavon cannot check who can change {}: {}", entry, error)
             }
             Cause::Links => say!(
-                "{} has more than {} symbolic links in its path";
-                entry,
+                "{} has more than {} symbolic links in its path",
+                display: entry,
                 MAX_LINKS
             ),
         }

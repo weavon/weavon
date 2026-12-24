@@ -1,6 +1,7 @@
 //! `weavon chunk`: JSON Lines chunks for retrieval (ADR 34 item 6).
 
 use crate::Result;
+use crate::cold_text::MessageId;
 use weavon::rag::{ChunkOptions, chunk_document, chunks_to_jsonl};
 
 use crate::envelope::Facts;
@@ -12,7 +13,7 @@ use super::document::{
 };
 use super::extract::load_scanned;
 
-const KNOWN: u16 =
+const KNOWN: MessageId =
     text_id!("from max-tokens overlap main-content clean base-url output envelope help");
 
 #[inline(never)]
@@ -94,8 +95,8 @@ pub(super) fn check_chunk_options(
     // an explicit --overlap must be less than --max-tokens.
     if overlap_given && overlap_tokens >= max_tokens {
         return Err(opt_err!(
-            "weavon {}: --overlap ({}) must be less than --max-tokens ({}).";
-            command,
+            "weavon {}: --overlap ({}) must be less than --max-tokens ({}).",
+            display: command,
             overlap_tokens,
             max_tokens
         ));

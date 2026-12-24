@@ -176,8 +176,8 @@ impl Marked<'_> {
         for listed in &self.list {
             if let Some(comments) = by_unit.get_mut(listed.start.unit) {
                 let place = (listed.start.offset, &*listed.comment.attributes);
-                comments.insert((place, None));
-                comments.insert((place, Some(listed.text_hash)));
+                comments.insert(CommentKey::Place(place));
+                comments.insert(CommentKey::PlaceAndText(place, listed.text_hash));
             }
         }
         by_unit
@@ -186,9 +186,13 @@ impl Marked<'_> {
 
 type PlaceAndAttributes<'a> = (usize, &'a [(Text, Text)]);
 
-/// Each comment has one entry without the hash of its text and one with it, so
-/// two comments that differ only in their text share an entry.
-type UnitComments<'a> = HashSet<(PlaceAndAttributes<'a>, Option<BlockHash>)>;
+#[derive(PartialEq, Eq, Hash)]
+enum CommentKey<'a> {
+    Place(PlaceAndAttributes<'a>),
+    PlaceAndText(PlaceAndAttributes<'a>, BlockHash),
+}
+
+type UnitComments<'a> = HashSet<CommentKey<'a>>;
 
 pub(super) fn listed<'a>(doc: &Pandoc, comments: &'a Comments) -> Vec<Listed<'a>> {
     marked(doc, comments).list
@@ -265,15 +269,18 @@ fn set_of(len: usize, members: impl Iterator<Item = usize>) -> Vec<bool> {
 }
 
 /// A repeated text has more than one possible partner. The unique texts in the
-/// same order in both documents limit the choice. `unique` has the order of
-/// `old`.
-fn same_units(old: &Marked<'_>, new: &Marked<'_>, unique: &[(usize, usize)]) -> UnitPairs {
-    let is_unique = set_of(new.units.len(), unique.iter().map(|(_, y)| *y));
+/// same order in both documents limit the choice.
+fn same_units(
+    old: &Marked<'_>,
+    new: &Marked<'_>,
+    unique_in_old_order: &[(usize, usize)],
+) -> UnitPairs {
+    let is_unique = set_of(new.units.len(), unique_in_old_order.iter().map(|(_, y)| *y));
     let mut news: Vec<_> = (0..new.units.len()).collect_vec();
     news.retain(|y| is_set(&is_unique, *y));
-    let is_pair = |x: usize, y: usize| unique.get(x).map(|(_, y)| y) == news.get(y);
-    let edits = shortest_edits([unique.len(), news.len()], SEARCH, &is_pair);
-    let mut rest = unique.iter().copied();
+    let is_pair = |x: usize, y: usize| unique_in_old_order.get(x).map(|(_, y)| y) == news.get(y);
+    let edits = shortest_edits(unique_in_old_order.len(), news.len(), SEARCH, &is_pair);
+    let mut rest = unique_in_old_order.iter().copied();
     let sure = edits.into_iter().flatten().filter_map(|edit| {
         let pair = (edit != Edit::New).then(|| rest.next()).flatten();
         pair.filter(|_| edit == Edit::Same)

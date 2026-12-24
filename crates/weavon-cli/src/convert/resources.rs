@@ -89,7 +89,7 @@ fn fetch_media_url(
         other => other.to_string(),
     })?;
     if !response.is_success() {
-        return Err(say!("HTTP status {}"; response.status));
+        return Err(say!("HTTP status {}", display: response.status));
     }
     Ok((
         response.body,
@@ -822,7 +822,7 @@ pub(super) fn read_pdf_file(path: &str, max_bytes: usize, flag_label: &str) -> R
                         flag_label
                     )
                 } else {
-                    pdf_err!("{}: cannot open PDF file for {}: {}"; path, flag_label, err)
+                    pdf_err!("{}: cannot open PDF file for {}: {}", display: path, flag_label, err)
                 }
             })?
     };
@@ -845,8 +845,8 @@ pub(super) fn read_pdf_file(path: &str, max_bytes: usize, flag_label: &str) -> R
 
     let meta = file.metadata().map_err(|err| {
         pdf_err!(
-            "{}: cannot inspect PDF file for {}: {}";
-            path,
+            "{}: cannot inspect PDF file for {}: {}",
+            display: path,
             flag_label,
             err
         )
@@ -867,8 +867,8 @@ pub(super) fn read_pdf_file(path: &str, max_bytes: usize, flag_label: &str) -> R
     }
     if meta.len() > max_bytes as u64 {
         return Err(pdf_err!(
-            "{}: PDF file exceeds the {}-byte limit for {}";
-            path,
+            "{}: PDF file exceeds the {}-byte limit for {}",
+            display: path,
             max_bytes,
             flag_label
         ));
@@ -878,12 +878,13 @@ pub(super) fn read_pdf_file(path: &str, max_bytes: usize, flag_label: &str) -> R
         .unwrap_or(u64::MAX)
         .saturating_add(1);
     let mut bytes = Vec::new();
-    crate::read_at_most(&mut file, limit, &mut bytes)
-        .map_err(|err| pdf_err!("{}: cannot read PDF file for {}: {}"; path, flag_label, err))?;
+    crate::read_at_most(&mut file, limit, &mut bytes).map_err(
+        |err| pdf_err!("{}: cannot read PDF file for {}: {}", display: path, flag_label, err),
+    )?;
     if bytes.len() > max_bytes {
         return Err(pdf_err!(
-            "{}: PDF file exceeds the {}-byte limit for {}";
-            path,
+            "{}: PDF file exceeds the {}-byte limit for {}",
+            display: path,
             max_bytes,
             flag_label
         ));

@@ -1,5 +1,6 @@
 use crate::BoxError;
 use crate::Result;
+use crate::cold_text::MessageId;
 use std::borrow::Cow;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
@@ -18,9 +19,9 @@ pub(super) enum Destination<'a> {
 
 pub(super) struct Wording {
     pub(super) error: fn(String) -> BoxError,
-    pub(super) not_saved: u16,
-    pub(super) undo_not_saved: u16,
-    pub(super) input_changed: u16,
+    pub(super) not_saved: MessageId,
+    pub(super) undo_not_saved: MessageId,
+    pub(super) input_changed: MessageId,
     #[cfg(unix)]
     pub(super) sync_error_names_folder: bool,
 }
@@ -82,8 +83,8 @@ impl Wording {
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
                 if read(&undo, source.len())? != source {
                     return Err((self.error)(say!(
-                        "{} exists and holds other data. Move it, then repeat the edit.";
-                        undo.display()
+                        "{} exists and holds other data. Move it, then repeat the edit.",
+                        display: undo.display()
                     )));
                 }
             }
@@ -100,7 +101,7 @@ impl Wording {
         Ok(undo)
     }
 
-    fn fail(&self, text: u16) -> BoxError {
+    fn fail(&self, text: MessageId) -> BoxError {
         (self.error)(crate::cold_text::message(text).to_owned())
     }
 
@@ -137,8 +138,8 @@ impl Wording {
         let path = input.with_file_name(name);
         match TempFile::create(path.clone()) {
             Err(error) if error.kind() == ErrorKind::AlreadyExists => Err((self.error)(say!(
-                "Another in-place edit of {} is running. If no edit runs, delete {}.";
-                input.display(),
+                "Another in-place edit of {} is running. If no edit runs, delete {}.",
+                display: input.display(),
                 path.display()
             ))),
             created => Ok(at(&path, created)?.0),
