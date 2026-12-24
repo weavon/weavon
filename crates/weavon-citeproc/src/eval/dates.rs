@@ -42,38 +42,26 @@ impl<'a> Eval<'a, '_> {
         for part in parts {
             first_part[date_part_index(part.name)].get_or_insert(part);
         }
-        let (parts, formatting): (Vec<Cow<DatePart>>, Formatting) =
-            match self.locale.date(date_type) {
-                Some(Element {
-                    kind:
-                        ElementType::Date {
-                            parts: locale_parts,
-                            ..
-                        },
-                    formatting: locale_formatting,
-                }) => (
-                    locale_parts
-                        .iter()
-                        .map(|old| match first_part[date_part_index(old.name)] {
-                            Some(new) => Cow::Owned(DatePart {
-                                formatting: old.formatting.combine(&new.formatting),
-                                ..new.clone()
-                            }),
-                            None => Cow::Borrowed(old),
-                        })
-                        .filter(|part| shown(part))
-                        .collect(),
-                    formatting.combine(locale_formatting),
-                ),
-                _ => (
-                    parts
-                        .iter()
-                        .filter(|p| shown(p))
-                        .map(Cow::Borrowed)
-                        .collect(),
-                    formatting.clone(),
-                ),
-            };
+        let (base, formatting) = match self.locale.date(date_type) {
+            Some(Element {
+                kind: ElementType::Date { parts, .. },
+                formatting: locale_formatting,
+            }) => (parts.as_slice(), formatting.combine(locale_formatting)),
+            _ => {
+                first_part = [None; 3];
+                (parts, formatting.clone())
+            }
+        };
+        let mut parts: Vec<Cow<DatePart>> = Vec::with_capacity(base.len());
+        for old in base.iter().filter(|part| shown(part)) {
+            parts.push(match first_part[date_part_index(old.name)] {
+                Some(new) => Cow::Owned(DatePart {
+                    formatting: old.formatting.combine(&new.formatting),
+                    ..new.clone()
+                }),
+                None => Cow::Borrowed(old),
+            });
+        }
         if let Some(text) = &date.literal {
             // A literal stands for the year: parts with no year leave it out.
             if parts.is_empty() || parts.iter().any(|p| p.name == DatePartName::Year) {

@@ -181,6 +181,10 @@ pub(crate) struct Cited {
     locator: Option<String>,
 }
 
+/// Evaluates one item of a citation at its positions.
+type EvalCite<'e, 'a> =
+    dyn FnMut(&mut Engine<'a>, &CitationItem, Vec<Position>) -> Result<(), EvalError> + 'e;
+
 /// The state of an evaluation (`EvalState` and `Context`).
 pub(crate) struct Engine<'a> {
     pub style: &'a Style,
@@ -448,7 +452,7 @@ fn sort_citation_items(
     }
 }
 
-impl Engine<'_> {
+impl<'a> Engine<'a> {
     fn reference(&self, id: &str) -> Option<&Reference<Vec<Inline>>> {
         self.index.get(id).and_then(|n| self.refs.get(*n))
     }
@@ -705,7 +709,7 @@ impl Engine<'_> {
         group: i64,
         citation: &Citation,
         items: &[CitationItem],
-        mut eval: impl FnMut(&mut Self, &CitationItem, Vec<Position>) -> Result<(), EvalError>,
+        eval: &mut EvalCite<'_, 'a>,
     ) -> Result<(), EvalError> {
         if citation.reset_position {
             self.clear_history();
@@ -752,7 +756,7 @@ impl Engine<'_> {
         };
         match cache {
             Some(cache) => {
-                self.walk_cites(group, citation, &items, |engine, item, positions| {
+                self.walk_cites(group, citation, &items, &mut |engine, item, positions| {
                     push(item, cache.take(engine, name_format, &positions, item)?);
                     Ok(())
                 })?

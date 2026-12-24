@@ -130,7 +130,7 @@ fn analyze_all(
             group,
             citation,
             &citation.items,
-            |engine, item, positions| {
+            &mut |engine, item, positions| {
                 let analysis = analyze_item(engine, cache, citation, item, &positions, seen.len())?;
                 seen.push((item.kind, positions, analysis));
                 Ok(())

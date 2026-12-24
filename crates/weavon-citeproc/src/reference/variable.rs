@@ -1,9 +1,6 @@
 //! The name of a variable and its type.
 
 use std::cmp::Ordering;
-use std::sync::OnceLock;
-
-use weavon_ast::sort::SortCold;
 
 /// A variable name. Two names that differ only in case are equal: they
 /// compare with full Unicode case folding, as the upstream `CI Text` does.
@@ -80,18 +77,9 @@ pub enum VariableType {
 /// The type of a variable from its lower-case name (`variableType`).
 #[inline(never)]
 fn variable_type(folded: &str) -> VariableType {
-    static TYPES: OnceLock<Vec<(&str, Option<u8>)>> = OnceLock::new();
-    let types = TYPES.get_or_init(|| {
-        let mut types: Vec<_> = weavon_data::cold::get(weavon_data::cold::CITEPROC_VAR_TYPES)
-            .lines()
-            .filter_map(|line| line.split_once('\t'))
-            .map(|(name, kind)| (name, kind.bytes().next()))
-            .collect();
-        types.sort_cold();
-        types
-    });
-    let index = types.binary_search_by_key(&folded, |&(name, _)| name).ok();
-    match index.and_then(|index| types.get(index)?.1) {
+    let mut lines = weavon_data::cold::get(weavon_data::cold::CITEPROC_VAR_TYPES).lines();
+    let kind = lines.find_map(|line| line.strip_prefix(folded)?.strip_prefix('\t'));
+    match kind.and_then(|kind| kind.bytes().next()) {
         Some(b'D') => VariableType::Date,
         Some(b'N') => VariableType::Name,
         Some(b'U') => VariableType::Number,

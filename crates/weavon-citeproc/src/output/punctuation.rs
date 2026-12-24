@@ -59,22 +59,20 @@ fn clean_once(inlines: &mut Vec<Inline>, clean: &mut bool) {
 
 /// The first character of `stringify`.
 pub(super) fn first_char(inlines: &[Inline]) -> Option<char> {
-    let first = match inlines.first()? {
-        Inline::Str(text) => text.chars().next(),
-        _ => None,
-    };
     crate::eval::step();
-    first.or_else(|| EdgeChars::forward(inlines).next())
+    match inlines.first()? {
+        Inline::Str(text) if !text.is_empty() => text.chars().next(),
+        _ => EdgeChars::forward(inlines).next(),
+    }
 }
 
 /// The last character of `stringify`.
 fn last_char(inlines: &[Inline]) -> Option<char> {
-    let last = match inlines.last()? {
-        Inline::Str(text) => text.chars().next_back(),
-        _ => None,
-    };
     crate::eval::step();
-    last.or_else(|| EdgeChars::backward(inlines).next())
+    match inlines.last()? {
+        Inline::Str(text) if !text.is_empty() => text.chars().next_back(),
+        _ => EdgeChars::backward(inlines).next(),
+    }
 }
 
 /// The characters of `stringify`, from the start or from the end.

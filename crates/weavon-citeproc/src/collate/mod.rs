@@ -414,32 +414,31 @@ impl Collator {
         if shifted {
             shift_variables(&mut elements);
         }
-        let mut key: Vec<u16> = elements.iter().map(|e| e.l1).filter(|w| *w != 0).collect();
-        key.push(0);
-        let secondary = elements.iter().map(|e| e.l2).filter(|w| *w != 0);
-        if self.french_accents {
-            let mut secondary: Vec<u16> = secondary.collect();
-            secondary.reverse();
-            key.extend(secondary);
-        } else {
-            key.extend(secondary);
-        }
-        key.push(0);
-        key.extend(
-            elements
-                .iter()
-                .map(|e| match e.l3 {
-                    0x0002 if self.upper_first => 0x0008,
-                    0x0008 if self.upper_first => 0x0002,
+        if self.upper_first {
+            for element in &mut elements {
+                element.l3 = match element.l3 {
+                    0x0002 => 0x0008,
+                    0x0008 => 0x0002,
                     w => w,
-                })
-                .filter(|w| *w != 0),
-        );
-        if shifted {
-            let quaternary: Vec<u16> = elements.iter().map(|e| e.l4).filter(|w| *w != 0).collect();
-            if !quaternary.is_empty() {
+                };
+            }
+        }
+        let levels: [fn(&Element) -> u16; 4] = [|e| e.l1, |e| e.l2, |e| e.l3, |e| e.l4];
+        let mut key = Vec::with_capacity(4 * elements.len() + 3);
+        for (level, weight) in (1..).zip(levels) {
+            if level == 4 && !shifted {
+                break;
+            }
+            if level > 1 {
                 key.push(0);
-                key.extend(quaternary);
+            }
+            let start = key.len();
+            key.extend(elements.iter().map(weight).filter(|w| *w != 0));
+            if level == 2 && self.french_accents {
+                key.get_mut(start..).unwrap_or_default().reverse();
+            }
+            if level == 4 && key.len() == start {
+                key.pop();
             }
         }
         key
