@@ -499,6 +499,11 @@ fn cases() -> Vec<Case> {
             "Plain \"text\" here.",
         ),
         typst("set enum", "#set enum(numbering: \"a)\")", "+ one\n+ two"),
+        typst(
+            "an assignment between the marks of a raw block in math",
+            "#let s = \"nope\"\n\nA $```$ #(s = \"magic\") $```$ b.\n\nTwo.\n\n#show s: [BOOM]",
+            "Plain magic here.",
+        ),
         markdown(
             "code to link",
             "Alpha `[site]` here.",
