@@ -15,15 +15,16 @@ impl Parser {
         if first.indent() > 3 {
             return None;
         }
-        let s = first.t().trim_start_matches(SPACE);
+        let s = Self::trim_start_space(first.t());
+        if !s.starts_with('[') {
+            return None;
+        }
         // A label can continue on the next line.
         let owned_joined: String;
         let (label, rest, mut used): (&str, &str, usize) = match bracket_label(s) {
             Some((label, rest)) => (label, rest, 1),
             None => {
-                let next = lines
-                    .get(1)
-                    .filter(|l| s.starts_with('[') && !l.is_blank())?;
+                let next = lines.get(1).filter(|l| !l.is_blank())?;
                 owned_joined = format!("{s}\n{}", next.t());
                 let (label, rest) = bracket_label(&owned_joined)?;
                 if !label.contains('\n') {

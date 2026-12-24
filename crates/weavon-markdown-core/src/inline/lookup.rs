@@ -94,6 +94,12 @@ pub(super) struct Searches {
 }
 
 impl Searches {
+    /// Empties the results for a new buffer and keeps the memory.
+    fn clear(&mut self) {
+        self.last = None;
+        self.blocks.clear();
+    }
+
     /// Returns the result of the last search when it is the result for `from`
     /// too.
     pub(super) fn last(&self, from: usize) -> Option<Option<usize>> {
@@ -201,7 +207,7 @@ impl Tables {
         };
         if self.finds_valid & (1 << slot) == 0 {
             self.finds_valid |= 1 << slot;
-            self.finds_fast[slot] = Searches::default();
+            self.finds_fast[slot].clear();
         }
         &mut self.finds_fast[slot]
     }

@@ -176,7 +176,7 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
         let mut suffix = Vec::new();
         let mut more = Vec::new();
         // Oracle: the text of `@{key}` leaves out the braces.
-        let mut raw = format!("@{key}");
+        let mut raw = ["@", &*key].concat();
         if self.s.byte(open) == Some(b'[')
             && let Some(close) = self.matching_bracket(open)
             && !self.bracket_continues(close)
