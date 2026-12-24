@@ -1043,6 +1043,25 @@ fn build_adopts_legacy_v030_output_folders_once_and_protects_handwritten_files()
     );
 }
 
+#[test]
+fn build_refuses_an_edited_output_when_the_record_is_lost() {
+    let work = Work::new("lost-record");
+    work.write("docs/a.md", "# A\n");
+    assert_eq!(build_docs(&work, &[]).code, 0);
+    fs::remove_file(work.0.join("dist/.weavon-generated")).unwrap();
+    work.write("dist/a.html", "edited\n");
+    let refused = build_docs(&work, &[]);
+    assert_eq!(refused.code, 6, "{}", refused.stderr);
+    assert!(
+        refused.stderr.contains("no record that it wrote this file"),
+        "{}",
+        refused.stderr
+    );
+    assert_eq!(read(&work, "dist/a.html"), "edited\n");
+    assert_eq!(build_docs(&work, &["--force"]).code, 0);
+    assert!(read(&work, "dist/a.html").contains(">A<"));
+}
+
 fn read(work: &Work, rel: &str) -> String {
     fs::read_to_string(work.0.join(rel)).unwrap()
 }

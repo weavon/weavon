@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
+use super::markup;
 use crate::object::Name;
 use crate::syntax::hex_digit;
 use crate::text;
@@ -96,13 +97,22 @@ fn holds_chars(pattern: &Pattern, chars: impl Iterator<Item = char>) -> bool {
     false
 }
 
-/// Matches `chars` as they are and with their XML references read.
+/// Matches `chars` as they are, with their XML references read, and as a
+/// reader of XML shows them.
 fn holds_text(pattern: &Pattern, chars: impl Iterator<Item = char> + Clone) -> bool {
-    holds_chars(pattern, chars.clone())
-        || (chars.clone().any(|c| c == '&') && {
-            let text: String = chars.collect();
-            holds_chars(pattern, xml_units(&text).map(|(c, _)| c))
-        })
+    if holds_chars(pattern, chars.clone()) {
+        return true;
+    }
+    let is_xml = chars.clone().any(|c| matches!(c, '&' | '<'));
+    is_xml && {
+        let text: String = chars.collect();
+        holds_chars(pattern, xml_units(&text).map(|(c, _)| c))
+            || holds_chars(pattern, markup::shown(&text).text.chars())
+    }
+}
+
+pub(crate) fn in_text(pattern: &Pattern, text: &str) -> bool {
+    holds_text(pattern, text.chars())
 }
 
 pub(crate) fn in_name(pattern: &Pattern, name: &Name) -> bool {
@@ -173,7 +183,7 @@ fn unescaped(data: &[u8]) -> Vec<u8> {
 
 /// The encodings of XMP metadata (ISO 16684-1, 7.1).
 #[derive(Clone, Copy)]
-enum Encoding {
+pub(super) enum Encoding {
     Utf8,
     Utf16Be,
     Utf16Le,
@@ -184,7 +194,7 @@ enum Encoding {
 impl Encoding {
     /// Reads the encoding from a byte order mark or from the zero bytes of
     /// the first character, which is ASCII (XML 1.0, Appendix F).
-    fn of_xml(data: &[u8]) -> Encoding {
+    pub(super) fn of_xml(data: &[u8]) -> Encoding {
         match data {
             [0, 0, 0xFE, 0xFF, ..] | [0, 0, 0, _, ..] => Encoding::Utf32Be,
             [0xFF, 0xFE, 0, 0, ..] | [_, 0, 0, 0, ..] => Encoding::Utf32Le,
@@ -194,7 +204,7 @@ impl Encoding {
         }
     }
 
-    fn decode(self, data: &[u8]) -> String {
+    pub(super) fn decode(self, data: &[u8]) -> String {
         let wide = |unit: fn([u8; 2]) -> u16| {
             let units: Vec<u16> = data.as_chunks().0.iter().map(|&pair| unit(pair)).collect();
             String::from_utf16_lossy(&units)
@@ -218,7 +228,7 @@ impl Encoding {
         }
     }
 
-    fn encode(self, text: &str) -> Vec<u8> {
+    pub(super) fn encode(self, text: &str) -> Vec<u8> {
         let full = |bytes: fn(u32) -> [u8; 4]| text.chars().flat_map(|c| bytes(c.into())).collect();
         match self {
             Encoding::Utf8 => text.as_bytes().to_vec(),
@@ -243,10 +253,8 @@ pub(crate) fn scrub(patterns: &[Pattern], text: &str) -> Option<String> {
     )
 }
 
-pub(crate) fn scrub_xml(patterns: &[Pattern], data: &[u8]) -> Option<Vec<u8>> {
-    let encoding = Encoding::of_xml(data);
-    let clean = scrub_units(patterns, xml_units(&encoding.decode(data)))?;
-    Some(encoding.encode(&clean))
+pub(crate) fn scrub_xml(patterns: &[Pattern], text: &str) -> Option<String> {
+    scrub_units(patterns, xml_units(text))
 }
 
 fn scrub_units<'t>(
@@ -274,7 +282,7 @@ fn scrub_units<'t>(
 
 /// Splits XML text into characters. A character reference or a reference
 /// to a predefined entity is one character (XML 1.0, 4.1 and 4.6).
-fn xml_units(text: &str) -> impl Iterator<Item = (char, &str)> {
+pub(super) fn xml_units(text: &str) -> impl Iterator<Item = (char, &str)> {
     let mut rest = text;
     std::iter::from_fn(move || {
         let c = rest.chars().next()?;
@@ -365,8 +373,8 @@ mod tests {
     fn an_xml_scrub_removes_the_whole_reference_of_a_matched_character() {
         let all = patterns(&[("R&D", true), ("<b>", false)]);
         assert_eq!(
-            scrub_xml(&all, b"x R&#38;D &#x52;&amp;d &lt;b&gt; &bogus; &").as_deref(),
-            Some(&b"x    &bogus; &"[..])
+            scrub_xml(&all, "x R&#38;D &#x52;&amp;d &lt;b&gt; &bogus; &").as_deref(),
+            Some("x    &bogus; &")
         );
         assert!(in_bytes(&all[0], b"r&#x26;D"));
         assert!(!in_bytes(&all[0], b"r&#x27;D"));

@@ -15,7 +15,7 @@ pub(super) fn stroke_to_polygons(
     full_xform: Transform,
     width: u32,
     height: u32,
-    budget: &mut FlattenBudget,
+    budget: &mut FlattenBudget<'_>,
 ) -> Result<Vec<Vec<(f64, f64)>>, VectorError> {
     let hw = stroke.width * 0.5;
     if !(hw > 0.0 && hw.is_finite()) {
@@ -106,7 +106,7 @@ fn stroke_subpath(
     cap: LineCap,
     join: LineJoin,
     miter_limit: f64,
-    budget: &mut FlattenBudget,
+    budget: &mut FlattenBudget<'_>,
     out: &mut Vec<Vec<(f64, f64)>>,
 ) -> Result<(), VectorError> {
     // Deduplicate consecutive identical points.

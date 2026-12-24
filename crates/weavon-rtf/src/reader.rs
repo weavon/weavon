@@ -1,15 +1,19 @@
 use weavon_core::shared::IntoText as _;
+use weavon_core::shared::PushCold as _;
 
 mod destinations;
 
+use std::collections::HashMap;
+
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_ast::source::NodeKind;
 use weavon_ast::{
     Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Pandoc, Target,
 };
-use weavon_core::{Context, LogMessage, MediaItem, ReaderOptions, Sources};
+use weavon_core::{Context, LogMessage, MediaItem, ReaderOptions, SourceSpan, Sources};
 
-use crate::blocks::{Budget, Flow, ListItem};
+use crate::blocks::{Budget, Flow, ListItem, Trace, Traced};
 use crate::lexer::{self, CodePage, Token};
 
 #[derive(Clone, Copy)]
@@ -59,93 +63,159 @@ const MONO: u8 = 128;
 
 #[derive(Default)]
 struct Runs {
-    root: Vec<Inline>,
-    frames: Vec<(u8, Vec<Inline>)>,
+    parts: Vec<(u8, SourceSpan, Vec<Inline>)>,
     text: String,
+    span: SourceSpan,
+    at: SourceSpan,
+    traced: Traced,
     style: u8,
+    /// Pandoc puts the bookmark around each run.
+    anchor: Option<String>,
+    first: Option<(Option<i64>, u8)>,
+    /// Pandoc drops bold and italic from a heading when all its runs have them.
+    plain: u8,
 }
 
 impl Runs {
-    fn current(&mut self) -> &mut Vec<Inline> {
-        self.frames
-            .last_mut()
-            .map_or(&mut self.root, |(_, items)| items)
-    }
-
-    fn close(&mut self) {
-        if let Some((flag, items)) = self.frames.pop()
-            && !items.is_empty()
-        {
-            let item = match flag {
-                BOLD => Inline::Strong(items),
-                ITALIC => Inline::Emph(items),
-                UNDERLINE => Inline::Underline(items),
-                STRIKE => Inline::Strikeout(items),
-                SUPER => Inline::Superscript(items),
-                SUB => Inline::Subscript(items),
-                _ => Inline::SmallCaps(items),
-            };
-            self.current().push(item);
-        }
-    }
-
     fn flush(&mut self, link: Option<&str>) {
         if self.text.is_empty() {
             return;
         }
         let text = std::mem::take(&mut self.text);
-        let mut items = if self.style & MONO != 0 {
+        let items = if self.style & MONO != 0 {
             vec![Inline::code(Attr::default(), text.into_text())]
         } else {
             words(&text)
         };
-        if let Some(url) = link
-            && !items.is_empty()
-        {
+        self.push(items, self.style, self.span, link);
+    }
+
+    fn note_run(&mut self, level: Option<i64>, style: u8) {
+        self.first.get_or_insert((level, style)).1 &= style;
+    }
+
+    fn push(&mut self, mut items: Vec<Inline>, style: u8, span: SourceSpan, link: Option<&str>) {
+        if let Some(id) = &self.anchor {
+            items = vec![Inline::span(Attr::new(id, vec![], vec![]), items)];
+        }
+        if let Some(url) = link {
             items = vec![Inline::link(Attr::default(), items, Target::new(url, ""))];
         }
-        self.current().append(&mut items);
+        self.parts.push((style, span, items));
     }
 
     fn set_style(&mut self, style: u8, link: Option<&str>) {
-        if self.style == style {
-            return;
+        if self.style != style {
+            self.flush(link);
+            self.style = style;
         }
-        self.flush(link);
-        let changed = self.style ^ style;
-        let first = 1 << changed.trailing_zeros();
-        while self.frames.last().is_some_and(|(flag, _)| *flag >= first) {
-            self.close();
-        }
-        for flag in [BOLD, ITALIC, UNDERLINE, STRIKE, SUPER, SUB, CAPS] {
-            if flag >= first && style & flag != 0 {
-                self.frames.push((flag, Vec::new()));
-            }
-        }
-        self.style = style;
     }
 
     fn inline(&mut self, inline: Inline, style: u8, link: Option<&str>) {
-        if matches!(inline, Inline::LineBreak) {
-            if style & MONO != 0 {
-                self.set_style(style, link);
-                self.text.push('\n');
-            } else {
-                self.set_style(0, link);
-                self.flush(link);
-                self.root.push(inline);
-            }
+        self.flush(link);
+        if matches!(inline, Inline::LineBreak | Inline::Note(_)) {
+            self.parts.push((0, self.at, vec![inline]));
         } else {
-            self.set_style(style, link);
-            self.flush(link);
-            self.current().push(inline);
+            self.push(vec![inline], style, self.at, link);
         }
     }
 
     fn take(&mut self, link: Option<&str>) -> Vec<Inline> {
         self.flush(link);
-        self.set_style(0, link);
-        std::mem::take(&mut self.root)
+        let mut inlines = Vec::new();
+        let mut outer = 0;
+        for (style, span, mut items) in std::mem::take(&mut self.parts) {
+            for (flag, mark) in MARKS {
+                if style & !self.plain & flag != 0 {
+                    items = vec![mark(items)];
+                }
+            }
+            let traced = &mut self.traced;
+            traced.span = if traced.span.is_empty() {
+                span
+            } else {
+                traced.span.cover(span)
+            };
+            let records = if span.is_empty() {
+                Vec::new()
+            } else {
+                nested_kinds(&items)
+            };
+            let joined = append(&mut inlines, items);
+            if joined {
+                if let Some((_, whole)) = traced.inlines.get_mut(outer) {
+                    *whole = whole.cover(span);
+                }
+            } else {
+                outer = traced.inlines.len();
+            }
+            let records = records.into_iter().skip(usize::from(joined));
+            traced.inlines.extend(records.map(|kind| (kind, span)));
+        }
+        inlines
+    }
+}
+
+fn nested_kinds(items: &[Inline]) -> Vec<NodeKind> {
+    let mut kinds = Vec::new();
+    let mut items = items;
+    while let [item] = items
+        && !matches!(item, Inline::Str(_) | Inline::Space | Inline::LineBreak)
+    {
+        kinds.push(NodeKind::of_inline(item));
+        items = match item {
+            Inline::Strong(inner)
+            | Inline::Emph(inner)
+            | Inline::Strikeout(inner)
+            | Inline::Superscript(inner)
+            | Inline::Subscript(inner)
+            | Inline::SmallCaps(inner)
+            | Inline::Underline(inner) => inner,
+            Inline::Link(link) => &link.1,
+            Inline::Span(span) => &span.1,
+            _ => &[],
+        };
+    }
+    kinds
+}
+
+type Mark = fn(Vec<Inline>) -> Inline;
+
+/// Pandoc nests the marks of a run in this order, from the innermost mark to the
+/// outermost mark.
+const MARKS: [(u8, Mark); 7] = [
+    (UNDERLINE, Inline::Underline),
+    (CAPS, Inline::SmallCaps),
+    (SUPER, Inline::Superscript),
+    (SUB, Inline::Subscript),
+    (STRIKE, Inline::Strikeout),
+    (ITALIC, Inline::Emph),
+    (BOLD, Inline::Strong),
+];
+
+fn append(items: &mut Vec<Inline>, mut run: Vec<Inline>) -> bool {
+    if let (Some(last), [first]) = (items.last_mut(), &mut run[..])
+        && std::mem::discriminant(last) == std::mem::discriminant(first)
+        && let (
+            Inline::Strong(before)
+            | Inline::Emph(before)
+            | Inline::Strikeout(before)
+            | Inline::Superscript(before)
+            | Inline::Subscript(before)
+            | Inline::Underline(before),
+            Inline::Strong(after)
+            | Inline::Emph(after)
+            | Inline::Strikeout(after)
+            | Inline::Superscript(after)
+            | Inline::Subscript(after)
+            | Inline::Underline(after),
+        ) = (last, first)
+    {
+        before.append(after);
+        true
+    } else {
+        items.append(&mut run);
+        false
     }
 }
 
@@ -173,14 +243,30 @@ fn words(text: &str) -> Vec<Inline> {
     inlines
 }
 
+fn code_text(items: &[Inline]) -> Option<weavon_ast::Text> {
+    let mut text = String::new();
+    for item in items {
+        match item {
+            Inline::Code(code) => text.push_str(&code.1),
+            Inline::LineBreak => text.push('\n'),
+            _ => return None,
+        }
+    }
+    Some(text.into_text())
+}
+
 fn trim(items: &mut Vec<Inline>) {
     if items.first() == Some(&Inline::Space) {
         items.remove(0);
     }
-    items.dedup_by(|current, prior| match (&*current, &*prior) {
+    items.dedup_by(|current, prior| match (&mut *current, &mut *prior) {
         (Inline::Space, Inline::Space | Inline::LineBreak) => true,
         (Inline::LineBreak, Inline::Space) => {
             std::mem::swap(current, prior);
+            true
+        }
+        (Inline::Str(after), Inline::Str(before)) => {
+            before.push_str_cold(after);
             true
         }
         _ => false,
@@ -195,9 +281,9 @@ struct Output {
     runs: Runs,
     inlines: Vec<Inline>,
     bookmark: Option<String>,
-    marker: bool,
+    marker: Option<SourceSpan>,
     high_surrogate: Option<u16>,
-    inline_code: bool,
+    prose: bool,
     para: Paragraph,
     flow: Flow,
     inline_depth: usize,
@@ -216,11 +302,12 @@ impl Output {
         }
     }
 
-    fn inlines(&mut self, link: Option<&str>) -> Vec<Inline> {
+    fn inlines(&mut self, link: Option<&str>) -> (Vec<Inline>, bool) {
         self.bookmark_part(link);
         let mut items = std::mem::take(&mut self.inlines);
+        let content = !items.is_empty();
         trim(&mut items);
-        items
+        (items, content)
     }
 }
 
@@ -282,40 +369,49 @@ fn format_enabled(name: &str, value: i64) -> bool {
 
 #[derive(Default)]
 struct Definitions {
-    fonts: Vec<i64>,
-    font_pages: std::collections::BTreeMap<i64, CodePage>,
-    styles: Vec<(i64, Style)>,
-    resolved: Vec<(i64, Style)>,
-    lists: Vec<(i64, Vec<Level>)>,
-    overrides: Vec<(i64, (i64, Option<i64>))>,
-    legacy: Vec<(i64, Level)>,
+    fonts: Table<()>,
+    font_pages: Table<CodePage>,
+    styles: Table<Style>,
+    resolved: Table<Style>,
+    lists: Table<Vec<Level>>,
+    overrides: Table<(i64, Option<i64>)>,
+    legacy: Table<Level>,
 }
 
-fn vec_map_set<K: PartialEq, V>(map: &mut Vec<(K, V)>, key: K, val: V) {
-    if let Some((_, existing)) = map.iter_mut().find(|(k, _)| *k == key) {
-        *existing = val;
-    } else {
-        map.push((key, val));
+struct Table<V> {
+    index: HashMap<i64, usize>,
+    values: Vec<V>,
+}
+
+impl<V> Default for Table<V> {
+    fn default() -> Self {
+        Self {
+            index: HashMap::new(),
+            values: Vec::new(),
+        }
     }
 }
 
-fn vec_map_get<'a, K: PartialEq, V>(map: &'a [(K, V)], key: &K) -> Option<&'a V> {
-    map.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+impl<V> Table<V> {
+    fn set(&mut self, id: i64, value: V) {
+        self.index.insert(id, self.values.len());
+        self.values.push(value);
+    }
+
+    fn get(&self, id: i64) -> Option<&V> {
+        self.values.get(*self.index.get(&id)?)
+    }
 }
 
 impl Definitions {
     fn style(&mut self, mut id: i64) -> Style {
         let mut path = Vec::new();
-        let mut seen = Vec::new();
         let mut result = loop {
-            if let Some(style) = vec_map_get(&self.resolved, &id) {
+            if let Some(style) = self.resolved.get(id) {
                 break *style;
             }
-            if seen.contains(&id) {
-                break Style::default();
-            }
-            seen.push(id);
-            let Some(style) = vec_map_get(&self.styles, &id) else {
+            self.resolved.set(id, Style::default());
+            let Some(style) = self.styles.get(id) else {
                 break Style::default();
             };
             path.push((id, *style));
@@ -333,20 +429,20 @@ impl Definitions {
             result.uppercase = style.uppercase.or(result.uppercase);
             result.hidden = style.hidden.or(result.hidden);
             result.prefix = style.prefix.or(result.prefix);
-            vec_map_set(&mut self.resolved, id, result);
+            self.resolved.set(id, result);
         }
         result
     }
 
     fn list(&self, id: i64, level: usize) -> Option<Level> {
-        if let Some(&(list, start)) = vec_map_get(&self.overrides, &id) {
-            let mut properties = *vec_map_get(&self.lists, &list)?.get(level)?;
+        if let Some(&(list, start)) = self.overrides.get(id) {
+            let mut properties = *self.lists.get(list)?.get(level)?;
             if level == 0 {
                 properties.start = start.unwrap_or(properties.start);
             }
             Some(properties)
         } else {
-            vec_map_get(&self.legacy, &id).copied()
+            self.legacy.get(id).copied()
         }
     }
 }
@@ -365,16 +461,21 @@ pub(crate) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
         sum.checked_add(source.text.len() as u64)
     });
     if size.is_none_or(|size| size > context.limits.max_input_size) {
-        return Err(crate::BoxError::from(crate::app_err(
-            "The RTF input size limit was exceeded.",
-        )));
+        return Err(crate::app_err("The RTF input size limit was exceeded.").into());
     }
     let input = sources.concat();
-    let tokens = lexer::tokenize(&input, context.limits.max_nesting_depth)?;
+    let mut trace = Trace {
+        recorder: context.span_recorder(),
+        ..Trace::default()
+    };
+    let ranges = trace.recorder.is_some().then_some(&mut trace.tokens);
+    crate::check_deadline(context)?;
+    let tokens = lexer::tokenize(&input, context.limits.max_nesting_depth, ranges)?;
     let mut parser = Parser {
         budget: Budget {
             depth: context.limits.max_nesting_depth,
             cells_left: context.limits.max_table_cells,
+            trace,
         },
         context,
         definitions: Definitions::default(),
@@ -383,6 +484,9 @@ pub(crate) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
         default_font: 0,
     };
     let (blocks, _) = parser.blocks(&tokens, 0, tokens.len(), State::default(), true)?;
+    let recorder = parser.budget.trace.recorder.take();
+    parser.context.store_spans(recorder, &blocks);
+    crate::check_deadline(parser.context)?;
     for (path, item) in parser.media {
         parser.context.media.insert(path, item);
     }
@@ -409,24 +513,23 @@ impl Parser<'_> {
 
     fn paragraph(&mut self, output: &mut Output, link: Option<&str>) -> Result<()> {
         let depth = std::mem::take(&mut output.inline_depth);
-        let items = output.inlines(link);
-        if items.is_empty() {
+        let compat = self.context.compat_mode().is_compat();
+        let (outline, marks) = output.runs.first.take().unwrap_or_default();
+        let outline = outline.filter(|_| !compat || output.para.list.is_none());
+        output.runs.plain = outline.map_or(0, |_| marks & (BOLD | ITALIC));
+        let (items, content) = output.inlines(link);
+        let mut traced = std::mem::take(&mut output.runs.traced);
+        let shown = compat && content && (outline.is_some() || output.para.list.is_some());
+        if items.is_empty() && !shown {
             return Ok(());
         }
-        let inline_code = std::mem::take(&mut output.inline_code);
-        let block = match (output.para.level, &items[..]) {
-            (Some(level), _) => {
-                let mut items = items;
-                if let [Inline::Strong(whole)] = &mut items[..] {
-                    items = std::mem::take(whole);
-                }
-                Block::header(level.saturating_add(1), Attr::default(), items)
-            }
-            (None, [Inline::Code(b)]) if !inline_code => {
-                let (_, code) = &**b;
-                Block::code_block(Attr::default(), code.clone())
-            }
-            _ => Block::Para(items),
+        let prose = std::mem::take(&mut output.prose);
+        let block = if let Some(level) = outline {
+            Block::header(level.saturating_add(1), Attr::default(), items)
+        } else if let Some(code) = (!prose).then(|| code_text(&items)).flatten() {
+            Block::code_block(Attr::default(), code)
+        } else {
+            Block::Para(items)
         };
         let block = if output.para.rtl && self.context.compat_mode().is_native() {
             Block::div(
@@ -437,23 +540,31 @@ impl Parser<'_> {
             block
         };
         let level = output.para.list_level;
-        let marker = std::mem::take(&mut output.marker);
+        let marker = output.marker.take();
+        traced.item = marker.map_or(traced.span, |marker| marker.cover(traced.span));
         let list = output.para.list.and_then(|id| {
-            self.definitions.list(id, level).map(|props| ListItem {
+            let props = self.definitions.list(id, level);
+            (compat || props.is_some()).then(|| ListItem {
                 id,
                 level,
-                marker: marker || self.definitions.legacy.iter().any(|(k, _)| *k == id),
-                ordered: props.attributes(),
+                separate: compat,
+                marker: marker.is_some() || self.definitions.legacy.get(id).is_some(),
+                ordered: props.and_then(Level::attributes),
             })
         });
-        output
-            .flow
-            .paragraph(block, output.para.table, list, depth, &mut self.budget)
+        output.flow.paragraph(
+            block,
+            output.para.table,
+            list,
+            depth,
+            &traced,
+            &mut self.budget,
+        )
     }
 
     fn style(&self, state: State) -> u8 {
         state.style
-            | if self.definitions.fonts.contains(&state.font) {
+            | if self.definitions.fonts.get(state.font).is_some() {
                 MONO
             } else {
                 0
@@ -467,17 +578,18 @@ impl Parser<'_> {
         if state.hidden {
             return;
         }
-        if state.fallback != 1 && self.style(state) & MONO != 0 {
-            output.inline_code = true;
-            self.inline(
-                output,
-                state,
-                Inline::code(Attr::default(), weavon_core::shared::text_from(text)),
-                link,
-            );
-        } else if !text.is_empty() {
+        let style = self.style(state);
+        output.prose |= state.fallback != 1 || style & MONO == 0;
+        if !text.is_empty() {
             output.para = state.para;
-            output.runs.set_style(self.style(state), link);
+            output.runs.note_run(state.para.level, style);
+            output.runs.set_style(style, link);
+            let at = self.budget.trace.at;
+            output.runs.span = if output.runs.text.is_empty() {
+                at
+            } else {
+                output.runs.span.cover(at)
+            };
             if state.uppercase {
                 output
                     .runs
@@ -486,14 +598,21 @@ impl Parser<'_> {
             } else {
                 output.runs.text.push_str(text);
             }
+            if self.context.compat_mode().is_compat() {
+                output.runs.flush(link);
+            }
         }
     }
 
     fn inline(&self, output: &mut Output, state: State, inline: Inline, link: Option<&str>) {
         output.high_surrogate = None;
         if !state.hidden {
+            let style = self.style(state);
+            output.prose |= style & MONO == 0;
             output.para = state.para;
-            output.runs.inline(inline, self.style(state), link);
+            output.runs.note_run(state.para.level, style);
+            output.runs.at = self.budget.trace.at;
+            output.runs.inline(inline, style, link);
         }
     }
 
@@ -515,7 +634,11 @@ impl Parser<'_> {
         let mut stack = Vec::new();
         let mut skip = 0;
         while index < end {
+            if index.is_multiple_of(64) {
+                crate::check_deadline(self.context)?;
+            }
             let token = tokens.copy_at(index);
+            self.budget.trace.at = self.token_span(index);
             index += 1;
             if skip > 0 {
                 match token {
@@ -546,7 +669,14 @@ impl Parser<'_> {
             match token {
                 Token::Open(close) => {
                     let (name, content, starred) = destination(tokens, index, close);
-                    if self.group(tokens, name, content, close, state, output, link)? || starred {
+                    self.budget.trace.at = self.budget.trace.at.cover(self.token_span(close));
+                    // Pandoc reads a note only when its group has no star.
+                    let ignored =
+                        starred && name == "footnote" && self.context.compat_mode().is_compat();
+                    if ignored
+                        || self.group(tokens, name, content, close, state, output, link)?
+                        || starred
+                    {
                         index = close + 1;
                     } else {
                         stack.push(state);
@@ -565,7 +695,7 @@ impl Parser<'_> {
                     let page = self
                         .definitions
                         .font_pages
-                        .get(&state.font)
+                        .get(state.font)
                         .copied()
                         .unwrap_or(state.code_page);
                     self.text(
@@ -629,6 +759,11 @@ impl Parser<'_> {
         Ok(())
     }
 
+    fn token_span(&self, index: usize) -> SourceSpan {
+        let spans = &self.budget.trace.tokens;
+        spans.get(index).copied().unwrap_or_default()
+    }
+
     fn apply_style(
         &mut self,
         tokens: &[Token<'_>],
@@ -675,7 +810,7 @@ impl Parser<'_> {
             }
             return Ok(());
         }
-        match name {
+        weavon_ast::match_name! { name,
             "ansi" => state.code_page = CodePage::Ansi,
             "mac" => state.code_page = CodePage::Mac,
             "pc" => state.code_page = CodePage::Pc,
@@ -688,15 +823,21 @@ impl Parser<'_> {
                 } else if value != 1252 {
                     self.context.report(LogMessage::UnsupportedCodePage(value));
                 }
-            }
-            "uc" if number.is_some() => {
-                state.fallback = usize::try_from(value).unwrap_or_default();
-            }
+            },
+            "uc" => {
+                if number.is_some() {
+                    state.fallback = usize::try_from(value).unwrap_or_default();
+                }
+            },
             "deff" => {
                 self.default_font = value;
                 state.font = value;
-            }
-            "f" if scoped => state.font = value,
+            },
+            "f" => {
+                if scoped {
+                    state.font = value;
+                }
+            },
             "v" => state.hidden = value != 0,
             "caps" => state.uppercase = value != 0,
             "htmlrtf" => state.html_rtf = value != 0,
@@ -705,8 +846,8 @@ impl Parser<'_> {
                 state.font = self.default_font;
                 state.hidden = false;
                 state.uppercase = false;
-            }
-            "outlinelevel" => state.para.level = Some(value),
+            },
+            "outlinelevel" => state.para.level = number,
             "rtlpar" => state.para.rtl = true,
             "ltrpar" => state.para.rtl = false,
             "ls" => state.para.list = Some(value),
@@ -723,7 +864,7 @@ impl Parser<'_> {
                         .flow
                         .leave_completed(state.para.table, &mut self.budget)?;
                 }
-            }
+            },
             "par" | "pard" => {
                 self.paragraph(output, link)?;
                 if name == "pard" {
@@ -733,60 +874,50 @@ impl Parser<'_> {
                     state.uppercase = false;
                     state.font = self.default_font;
                 }
-            }
+            },
             "line" => self.inline(output, *state, Inline::LineBreak, link),
-            "cell" | "nestcell" => {
-                self.paragraph(output, link)?;
-                let depth = if name == "cell" {
-                    1
-                } else {
-                    state.para.table.max(2)
-                };
-                if depth > self.budget.depth {
-                    return Err(crate::BoxError::from(crate::app_err(
-                        "RTF tables are nested too deeply.",
-                    )));
-                }
-                output.flow.cell(depth, &mut self.budget)?;
-            }
-            "row" | "nestrow" => {
-                if state.para.table > 0 {
+            "cell" | "nestcell" | "row" | "nestrow" => {
+                let cell = name.ends_with("cell");
+                if cell || state.para.table > 0 {
                     self.paragraph(output, link)?;
                 }
-                let depth = if name == "row" {
-                    1
-                } else {
+                let depth = if name.starts_with("nest") {
                     state.para.table.max(2)
+                } else {
+                    1
                 };
                 if depth > self.budget.depth {
-                    return Err(crate::BoxError::from(crate::app_err(
-                        "RTF tables are nested too deeply.",
-                    )));
+                    return Err(crate::app_err("RTF tables are nested too deeply.").into());
                 }
-                output.flow.row(depth, &mut self.budget)?;
-            }
+                if cell {
+                    output.flow.cell(depth, &mut self.budget)?;
+                } else {
+                    output.flow.row(depth, &mut self.budget)?;
+                }
+            },
             "tab" => self.text(output, *state, "\t", link),
-            "zwnj" if self.context.compat_mode().is_native() => {
-                self.text(output, *state, "\u{200c}", link)
+            _ => {
+                let text = weavon_ast::match_name! { name,
+                    "zwnj" => "\u{200c}",
+                    "zwj" => "\u{200d}",
+                    "ltrmark" => "\u{200e}",
+                    "rtlmark" => "\u{200f}",
+                    "emdash" => "—",
+                    "endash" => "–",
+                    "emspace" | "enspace" | "qmspace" => " ",
+                    "lquote" => "‘",
+                    "rquote" => "’",
+                    "ldblquote" => "“",
+                    "rdblquote" => "”",
+                    "bullet" => "•",
+                    _ => return Ok(()),
+                };
+                // Pandoc loses the joiners and the direction marks.
+                let lost = text.starts_with(|ch| ('\u{200c}'..='\u{200f}').contains(&ch));
+                if !lost || self.context.compat_mode().is_native() {
+                    self.text(output, *state, text, link);
+                }
             }
-            "zwj" if self.context.compat_mode().is_native() => {
-                self.text(output, *state, "\u{200d}", link)
-            }
-            "ltrmark" if self.context.compat_mode().is_native() => {
-                self.text(output, *state, "\u{200e}", link)
-            }
-            "rtlmark" if self.context.compat_mode().is_native() => {
-                self.text(output, *state, "\u{200f}", link)
-            }
-            "emdash" => self.text(output, *state, "—", link),
-            "endash" => self.text(output, *state, "–", link),
-            "emspace" | "enspace" | "qmspace" => self.text(output, *state, " ", link),
-            "lquote" => self.text(output, *state, "‘", link),
-            "rquote" => self.text(output, *state, "’", link),
-            "ldblquote" => self.text(output, *state, "“", link),
-            "rdblquote" => self.text(output, *state, "”", link),
-            "bullet" => self.text(output, *state, "•", link),
-            _ => {}
         }
         Ok(())
     }
@@ -794,9 +925,7 @@ impl Parser<'_> {
     fn depth(&self, value: i64) -> Result<usize> {
         let depth = usize::try_from(value).unwrap_or_default();
         if depth > self.budget.depth {
-            return Err(crate::BoxError::from(crate::app_err(
-                "The RTF nesting limit was exceeded.",
-            )));
+            return Err(crate::app_err("The RTF nesting limit was exceeded.").into());
         }
         Ok(depth)
     }

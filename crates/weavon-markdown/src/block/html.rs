@@ -1,3 +1,4 @@
+use super::cold_blocks::TexBlocks;
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
@@ -73,28 +74,6 @@ pub(crate) fn is_block_tag(s: &str) -> bool {
 /// text on the same line.
 pub(crate) fn is_mid_line_block_tag(s: &str) -> bool {
     is_mid_line_block_tag_name(s) && html_tag_len(s).is_some()
-}
-
-/// Maps the position of each `[` in `bytes` that has a matching `]` to the
-/// position of that `]`. A `[` or `]` after a backslash does not count.
-fn matching_brackets(bytes: &[u8]) -> HashMap<usize, usize> {
-    let mut open = Vec::new();
-    let mut pairs = HashMap::new();
-    let mut i = 0;
-    while let Some(&b) = bytes.get(i) {
-        match b {
-            b'\\' => i += 1,
-            b'[' => open.push(i),
-            b']' => {
-                if let Some(start) = open.pop() {
-                    pairs.insert(start, i);
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    pairs
 }
 
 /// Returns the byte length of a complete HTML tag at the start of `s`.
@@ -196,6 +175,7 @@ fn raw_tex_block_end(
     scope: usize,
     at_block_lead: bool,
     raw_ends: &mut RawEnds,
+    clock: &Clock,
 ) -> Option<Pos> {
     use weavon_latex_reader::CommandClass;
     let t = lines.get(from.0)?.t();
@@ -226,7 +206,7 @@ fn raw_tex_block_end(
     }
     let bound = scope.min(lines.len());
     let after = lines.get(from.0 + 1..bound).unwrap_or(&[]);
-    let (rel_line, col, _) = super::cold_blocks::raw_tex_commands(rest, after, raw_ends)?;
+    let (rel_line, col, _) = super::cold_blocks::raw_tex_commands(rest, after, raw_ends, clock)?;
     let end_byte = if rel_line == 0 { from.1 + col } else { col };
     Some((from.0 + rel_line, end_byte))
 }
@@ -289,6 +269,11 @@ pub(super) fn markdown_attribute(tag: &str) -> Option<bool> {
         .map(|(_, value)| value != "0")
 }
 
+enum Bracket {
+    Text { cut_before: Option<usize> },
+    Destination,
+}
+
 /// A tag of the element that a `CloserScan` searches.
 #[derive(Clone, Copy)]
 enum Tag {
@@ -304,11 +289,14 @@ impl ColdRef<'_> {
             && (self.ext(Extension::MarkdownInHtmlBlocks) || self.ext(Extension::MarkdownAttribute))
             && is_mid_line_block_tag(s)
     }
+}
 
-    /// Returns the byte offset in the paragraph text `text` of the first
-    /// block tag after the start that is not in a code span. The inline
-    /// parse of Pandoc stops there, so the paragraph ends before the tag.
-    pub(super) fn inline_block_tag(&self, text: &str) -> Option<usize> {
+impl Cold<'_> {
+    /// Returns the byte offset in the inline text `text` of the first block
+    /// tag at or after `from` that is not in a code span. The inline parse
+    /// of Pandoc stops there. A paragraph gives 1 for `from`, because the
+    /// block parse reads a tag at its start.
+    pub(super) fn inline_block_tag(&mut self, text: &str, from: usize) -> Option<usize> {
         let html = self.ext(Extension::RawHtml)
             && (self.ext(Extension::MarkdownInHtmlBlocks)
                 || self.ext(Extension::MarkdownAttribute));
@@ -316,21 +304,14 @@ impl ColdRef<'_> {
         if self.split_budget == 0 || !(html || tex) {
             return None;
         }
-        // The answer is a `<` of a block tag or a `\\` of a TeX block after
-        // the start, so a text with neither needs no scan.
-        let tag_after_start = || {
+        let has_tag = || {
             text.match_indices('<')
-                .any(|(i, _)| i > 0 && is_mid_line_block_tag(text.at(i..)))
+                .any(|(i, _)| i >= from && is_mid_line_block_tag(text.at(i..)))
         };
-        if !tex && !(html && tag_after_start()) {
+        if !tex && !(html && has_tag()) {
             return None;
         }
-        // The last position of each environment end of the text, and its
-        // environments.
-        let mut environment_ends = None;
-        let mut environments = None;
         let bytes = text.as_bytes();
-        let brackets = matching_brackets(bytes);
         let lines: Vec<Ln> = text.split('\n').map(|t| Ln::new(t, 0)).collect();
         let mut offsets = Vec::with_capacity(lines.len());
         let mut offset = 0;
@@ -343,61 +324,90 @@ impl ColdRef<'_> {
             at: 0,
         };
         let mut tokens = TokenIndex::default();
+        let mut blocks = TexBlocks::new(text);
+        let clock = self.clock();
+        // The text of a bracket ends at a block tag of its own, so the first
+        // cut counts only when no bracket around it closes.
+        let mut cut = None;
+        let mut brackets = Vec::new();
         let mut i = 0;
         let mut j = 0;
         while let Some(&b) = bytes.get(i) {
             crate::step(1);
+            if !clock.can_read() || (cut.is_some() && brackets.is_empty()) {
+                break;
+            }
             while offsets.get(j + 1).is_some_and(|start| *start <= i) {
                 j += 1;
             }
             let here = (j, i - offsets.copy_at(j));
             let absolute = |(line, byte): (usize, usize)| offsets.copy_at(line) + byte;
+            if b == b']'
+                && let Some(Bracket::Text { cut_before }) = brackets.pop()
+            {
+                cut = cut_before;
+            }
             if let Some(end) = tokens.end(view, here, self.token_rules(true)) {
-                i = absolute(end);
+                let end = absolute(end);
+                // The brackets of a link destination count too (oracle:
+                // `[a [b](c]d) <div>](u)` ends at the tag).
+                if b == b']' {
+                    while i + 1 < end {
+                        i += 1;
+                        match bytes.get(i) {
+                            Some(b'\\') => i += 1,
+                            Some(b'[') => brackets.push(Bracket::Destination),
+                            Some(b']') => {
+                                if let Some(Bracket::Text { cut_before }) = brackets.pop() {
+                                    cut = cut_before;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                i = end;
                 continue;
             }
             match b {
                 b'\\' => {
-                    if tex
-                        && i > 0
-                        && super::cold_blocks::tex_block_at(
-                            text,
-                            i,
-                            &mut environment_ends,
-                            &mut environments,
-                        )
-                    {
-                        return Some(i);
+                    if tex && i >= from && blocks.starts_at(i, &clock) {
+                        cut = cut.or(Some(i));
+                        i += 2;
+                        continue;
                     }
                     // An inline TeX argument can contain a block tag.
                     // The Beamer overlay <article> is one such argument.
-                    if tex
-                        && html
-                        && let Some(raw) = crate::raw_tex::inline_command(text.get(i..)?)
-                    {
-                        i += raw.len;
-                        continue;
-                    }
-                    i += 2;
+                    i += tex
+                        .then(|| crate::raw_tex::inline_command(text.get(i..)?))
+                        .flatten()
+                        .map_or(2, |raw| raw.len);
                 }
-                // A bracket that a link destination follows is read at
-                // its closing bracket.
-                b'[' => i = brackets.get(&i).copied().unwrap_or(i + 1),
+                b'[' => {
+                    brackets.push(Bracket::Text { cut_before: cut });
+                    i += 1;
+                }
                 b'<' => {
-                    let rest = text.get(i..)?;
-                    if html && i > 0 && is_mid_line_block_tag(rest) {
-                        return Some(i);
+                    if html && cut.is_none() && i >= from && is_mid_line_block_tag(text.get(i..)?) {
+                        cut = Some(i);
                     }
                     i = tokens.tag_end(view, here).map_or(i + 1, absolute);
                 }
                 _ => i += 1,
             }
         }
-        None
+        if self.can_read_now() { cut } else { None }
     }
-}
 
-impl Cold<'_> {
+    /// Returns the byte offset where the inline text `text` ends when no
+    /// block can follow it. Pandoc reads the raw TeX blocks there before it
+    /// drops the rest of the text, so their `\graphicspath` folders stay.
+    pub(crate) fn line_cut(&mut self, text: &str) -> Option<usize> {
+        let end = self.inline_block_tag(text, 0)?;
+        self.keep_dropped_graphicspath(text.get(end..)?);
+        Some(end)
+    }
+
     /// Returns the index of the line that ends a comment or a processing
     /// instruction that the paragraph lines `range` leave open. `at` is the
     /// index of `lines` in the slice of `fences`.
@@ -481,6 +491,7 @@ impl Cold<'_> {
                     &mut raw_ends,
                     |open, close, rest| results.push((open, close, rest)),
                 );
+                self.can_read_now();
                 let cs = self.cold_state_mut();
                 cs.raw_ends = raw_ends;
                 for ((open, open_pos), close, rest) in results {

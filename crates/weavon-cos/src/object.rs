@@ -149,6 +149,10 @@ impl Dict {
         }
     }
 
+    pub(crate) fn insert_name(&mut self, key: &str, name: &str) {
+        self.insert(key, Object::Name(name.into()));
+    }
+
     /// Removes `key`, and returns its value.
     pub fn remove(&mut self, key: &[u8]) -> Option<Object> {
         let index = self.0.iter().position(|(name, _)| name.as_bytes() == key)?;
@@ -186,7 +190,12 @@ impl FromIterator<(Name, Object)> for Dict {
     /// Collects the entries. A later entry with a repeated key replaces the
     /// value of the first one and keeps its place.
     fn from_iter<I: IntoIterator<Item = (Name, Object)>>(iter: I) -> Self {
-        let entries: Vec<(Name, Object)> = iter.into_iter().collect();
+        Dict::from_entries(iter.into_iter().collect())
+    }
+}
+
+impl Dict {
+    fn from_entries(entries: Vec<(Name, Object)>) -> Self {
         let mut out: Vec<(Name, Object)> = Vec::with_capacity(entries.len());
         if entries.len() <= SMALL_DICT {
             for (key, value) in entries {

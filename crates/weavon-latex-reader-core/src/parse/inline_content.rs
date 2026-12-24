@@ -14,12 +14,18 @@ use plain_scan::{coalesce_plain_text, is_plain_other_payload, try_fast_inline_cm
 pub use symbols::letter_symbol;
 pub use words::{URL_ESCAPES, unescape};
 
+/// No character has this code, so it closes no inlines.
+const NO_DELIMITER: u32 = u32::MAX;
+
 impl<'a, 'c> Parser<'a, 'c> {
     pub fn inlines(&mut self, until: Until) -> R<Inlines> {
         let mut out = self.take_inlines();
         let previous = self.restricted_inlines;
-        self.restricted_inlines |= matches!(until, Until::Argument | Until::Bracket);
+        self.restricted_inlines |= matches!(until, Until::Argument | Until::Delimiter(_));
+        let note = (until == Until::Delimiter(')')).then_some(self.copies);
+        let outer_note = std::mem::replace(&mut self.note_copies, note);
         let result = self.inlines_into(&mut out, until);
+        self.note_copies = outer_note;
         self.restricted_inlines = previous;
         if let Err(err) = result {
             self.recycle_inlines(out);
@@ -94,7 +100,10 @@ impl<'a, 'c> Parser<'a, 'c> {
         root_trim_leading: bool,
     ) -> R<()> {
         let mut rounds = Rounds::default();
-        let is_bracket = until == Until::Bracket;
+        let delimiter = match until {
+            Until::Delimiter(delimiter) => u32::from(delimiter),
+            _ => NO_DELIMITER,
+        };
         loop {
             self.mark_body_progress();
             let effective_until = open_quotes
@@ -112,7 +121,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 let out: &mut Inlines = open_quotes
                     .last_mut()
                     .map_or(&mut *root_out, |(_, buf, _)| buf);
-                self.fast_run(out, is_bracket, is_quote, trim_leading);
+                self.fast_run(out, delimiter, is_quote, trim_leading);
                 match self.word_after_fast_run(out, &mut rounds, until, effective_until)? {
                     LoopStep::Continue => continue,
                     LoopStep::Break => break,
@@ -170,12 +179,12 @@ impl<'a, 'c> Parser<'a, 'c> {
                     continue;
                 }
                 (
-                    Until::Close | Until::Argument | Until::Quote(_) | Until::Bracket,
+                    Until::Close | Until::Argument | Until::Quote(_) | Until::Delimiter(_),
                     Kind::Close,
                 ) => {
                     break;
                 }
-                (Until::Bracket, Kind::Other(']')) => break,
+                (Until::Delimiter(delimiter), Kind::Other(c)) if c == delimiter => break,
                 (Until::Paragraph, Kind::Close) if self.depth == self.top_depth => {
                     if !self.native_features && !self.peek_raw().is_some_and(Tok::is_group_word) {
                         return Err(self.unexpected());
@@ -185,7 +194,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 }
                 (Until::Paragraph, Kind::Close) => break,
                 (Until::Paragraph | Until::Quote(_), Kind::Par) => break,
-                (Until::Argument | Until::Bracket, Kind::Par) => {
+                (Until::Argument | Until::Delimiter(_), Kind::Par) => {
                     if !open_quotes.is_empty() {
                         self.flush_open_quotes(root_out, open_quotes);
                     }
@@ -251,19 +260,14 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     #[inline(always)]
-    fn fast_run(
-        &mut self,
-        out: &mut Inlines,
-        is_bracket: bool,
-        is_quote: bool,
-        trim_leading: bool,
-    ) {
+    fn fast_run(&mut self, out: &mut Inlines, delimiter: u32, is_quote: bool, trim_leading: bool) {
         let fast_symbols = self.spans.is_none() && self.field.is_none();
         let fast_unknown = fast_symbols
             && !self.extensions.contains(Extension::RawTex)
             && self.copies == 0
             && self.depth < self.max_depth
-            && self.flags.is_empty();
+            && self.flags.is_empty()
+            && !self.macros_open;
         let context = &mut *self.context;
         let records_info = context.records_info();
         let mut run = FastRun {
@@ -283,7 +287,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             can_inline_cmd: fast_symbols && self.depth + 2 <= self.max_depth,
             can_fast_label: fast_unknown && self.floats.is_empty() && self.active_note.is_none(),
             below_max_depth: self.depth < self.max_depth,
-            is_bracket,
+            delimiter,
             is_quote,
             trim_leading,
             lc: self.line_cursor.get(),
@@ -472,7 +476,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
         let budget = EXPANSION_SCANS_PER_TOKEN * self.input_tokens + BASE_EXPANSION_SCANS;
         let mut bodies: Vec<std::slice::Iter<'_, Tok>> = Vec::new();
-        let mut input = self.scan();
+        let mut input = self.ahead();
         let mut nesting = 0usize;
         let mut declaration = false;
         loop {
@@ -523,7 +527,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// reads on past the group word that closes the group.
     fn group_holds_declaration(&self) -> bool {
         let mut nesting = 0usize;
-        for tok in self.scan().skip(1) {
+        for tok in self.ahead_from(1) {
             match self.group_kind(tok) {
                 Kind::Open => nesting += 1,
                 Kind::Close if nesting == 0 => return false,

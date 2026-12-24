@@ -6,7 +6,7 @@ use std::io::{self, Read};
 use std::path::Path;
 
 use weavon_core::{Host, Timestamp};
-use weavon_tex::{Config, Encoding, Engine, Halt, Limits, Problem};
+use weavon_tex::{Config, Encoding, Engine, Limits, Problem};
 
 type Files = BTreeMap<String, Vec<u8>>;
 
@@ -107,7 +107,7 @@ fn each_paper_ends_with_no_panic() {
             .push_text(name, text)
             .and_then(|()| engine.push_text("start", start))
             .and_then(|()| {
-                while engine.next_event()?.is_some() {}
+                while engine.next_page()?.is_some() {}
                 engine.finish()
             });
         most = most.max(engine.steps());
@@ -129,7 +129,7 @@ fn each_paper_ends_with_no_panic() {
             engine.steps(),
             match result {
                 Ok(()) => "complete".to_owned(),
-                Err(Halt::Limit(limit)) => format!("{limit:?}"),
+                Err(halt) => format!("{halt:?}"),
             }
         );
         complete += usize::from(result.is_ok());

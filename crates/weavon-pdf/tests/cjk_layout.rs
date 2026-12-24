@@ -20,6 +20,10 @@ use weavon_pdf::{
     ComplianceStandard, EmbeddedPdfOptions, check_pdf_compliance, read_pdf, write_embedded_pdf,
 };
 
+#[path = "shared/glyph_strings.rs"]
+mod glyph_strings;
+use glyph_strings::with_hex_codes;
+
 // ---------------------------------------------------------------------------
 // Synthetic TrueType CJK test font generator (deterministic, runs on all OSes)
 // ---------------------------------------------------------------------------
@@ -385,6 +389,7 @@ fn inflate_pdf_objects(pdf: &[u8]) -> BTreeMap<usize, String> {
                     let mut out = Vec::new();
                     let mut dec = ZlibDecoder::new(raw);
                     if dec.read_to_end(&mut out).is_ok() {
+                        let out = with_hex_codes(out);
                         format!(
                             "{}stream\n{}\nendstream",
                             String::from_utf8_lossy(dict),

@@ -294,10 +294,8 @@ test("the package imports only its own files and works from a copy", async () =>
       assert.ok(pkg.files.includes(target) || pkg.files.includes(published), `${file} imports ${specifier}, which is not a published file`);
     }
   }
-  // Copy the published files and the module under test as weavon_wasm.wasm, as `npm install`
-  // does, and verify `loadWeavon()` works with WEAVON_WASM_PATH unset.
   const dir = mkdtempSync(join(tmpdir(), "weavon-node-"));
-  const savedEnv = process.env.WEAVON_WASM_PATH;
+  const { WEAVON_WASM_PATH, WEAVON_NATIVE_PATH } = process.env;
   try {
     const copied = pkg.files.filter((entry) => !entry.includes("*") && entry !== "weavon_wasm.wasm");
     for (const file of [...copied, "package.json"]) {
@@ -307,6 +305,7 @@ test("the package imports only its own files and works from a copy", async () =>
     const packagedWasm = join(dir, "weavon_wasm.wasm");
     cpSync(wasmPath, packagedWasm);
     delete process.env.WEAVON_WASM_PATH;
+    delete process.env.WEAVON_NATIVE_PATH;
     await import(pathToFileURL(join(dir, "src", "vite.mjs")).href);
     const installed = await import(pathToFileURL(join(dir, "index.mjs")).href);
     const copy = await installed.loadWeavon();
@@ -319,10 +318,10 @@ test("the package imports only its own files and works from a copy", async () =>
       return true;
     });
   } finally {
-    if (savedEnv === undefined) {
-      delete process.env.WEAVON_WASM_PATH;
-    } else {
-      process.env.WEAVON_WASM_PATH = savedEnv;
+    for (const [name, value] of Object.entries({ WEAVON_WASM_PATH, WEAVON_NATIVE_PATH })) {
+      if (value !== undefined) {
+        process.env[name] = value;
+      }
     }
     rmSync(dir, { recursive: true, force: true });
   }

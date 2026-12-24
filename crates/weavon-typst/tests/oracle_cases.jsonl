@@ -596,3 +596,33 @@
 {"group":"equality","repr":"1.0 in (1, 2)","text":"false"}
 {"group":"equality","repr":"<a> == <a>","text":"false"}
 {"group":"equality","repr":"(<a>, <b>).contains(<b>)","text":"true"}
+{"group":"fields","input":"#let c = [abc]\n#c.has(\"body\")","blocks":[{"t":"Para","c":[{"t":"Str","c":"true"}]}]}
+{"group":"fields","input":"#let c = [abc]\n#c.has(\"text\")","blocks":[{"t":"Para","c":[{"t":"Str","c":"false"}]}]}
+{"group":"fields","input":"#let c = [abc]\n#c.has(\"children\")","blocks":[{"t":"Para","c":[{"t":"Str","c":"false"}]}]}
+{"group":"fields","input":"#let c = [abc]\n#c.has([body])","blocks":[{"t":"Para","c":[{"t":"Str","c":"true"}]}]}
+{"group":"fields","input":"#let c = []\n#c.has(\"body\")","blocks":[{"t":"Para","c":[{"t":"Str","c":"false"}]}]}
+{"group":"fields","input":"#let c = [a *b* c]\n#c.has(\"body\")","blocks":[{"t":"Para","c":[{"t":"Str","c":"true"}]}]}
+{"group":"fields","input":"#let c = [abc]\n#c.body.has(\"body\")","blocks":[{"t":"Para","c":[{"t":"Str","c":"false"}]}]}
+{"group":"fields","input":"#let c = [= H]\n#c.has(\"body\")","blocks":[{"t":"Para","c":[{"t":"Str","c":"true"}]}]}
+{"group":"fields","input":"#let c = [= H *x*]\n#c.body.has(\"body\")","blocks":[{"t":"Para","c":[{"t":"Str","c":"true"}]}]}
+{"group":"fields","input":"#let c = [`b`]\n#c.has(\"body\")","blocks":[{"t":"Para","c":[{"t":"Str","c":"false"}]}]}
+{"group":"fields","input":"#let c = [a `b`]\n#c.has(\"text\")","blocks":[{"t":"Para","c":[{"t":"Str","c":"true"}]}]}
+{"group":"fields","input":"#let c = [`b`]\n#c.text","blocks":[{"t":"Para","c":[{"t":"Str","c":"b"}]}]}
+{"group":"fields","input":"#let c = [`b`]\n#c.text.len()","blocks":[{"t":"Para","c":[{"t":"Str","c":"1"}]}]}
+{"group":"fields","input":"#let c = [*`a`*]\n#c.has(\"text\")","blocks":[{"t":"Para","c":[{"t":"Str","c":"false"}]}]}
+{"group":"fields","input":"#let c = [- a]\n#c.has(\"children\")","blocks":[{"t":"Para","c":[{"t":"Str","c":"true"}]}]}
+{"group":"fields","input":"#let c = [+ a]\n#c.has(\"children\")","blocks":[{"t":"Para","c":[{"t":"Str","c":"true"}]}]}
+{"group":"fields","input":"#let c = [/ a: b]\n#c.has(\"children\")","blocks":[{"t":"Para","c":[{"t":"Str","c":"true"}]}]}
+{"group":"fields","input":"#let c = [- a]\n#c.has(\"body\")","blocks":[{"t":"Para","c":[{"t":"Str","c":"false"}]}]}
+{"group":"fields","input":"#let c = [#table(columns: 1)[a]]\n#c.has(\"children\")","blocks":[{"t":"Para","c":[{"t":"Str","c":"true"}]}]}
+{"group":"fields","input":"#let c = [#table(columns: 1)[a]]\n#c.has(\"body\")","blocks":[{"t":"Para","c":[{"t":"Str","c":"false"}]}]}
+{"group":"fields","input":"#let c = [#image(\"x.png\")]\n#c.has(\"body\")","blocks":[{"t":"Para","c":[{"t":"Str","c":"false"}]}]}
+{"group":"fields","input":"#let c = [@k]\n#c.has(\"body\")","blocks":[{"t":"Para","c":[{"t":"Str","c":"false"}]}]}
+{"group":"fields","input":"#let c = [#line()]\n#c.has(\"body\")","blocks":[{"t":"Para","c":[{"t":"Str","c":"false"}]}]}
+{"group":"fields","input":"#let c = [#figure[a]]\n#c.has(\"body\")","blocks":[{"t":"Para","c":[{"t":"Str","c":"true"}]}]}
+{"group":"fields","input":"#let c = $x$\n#c.has(\"body\")","blocks":[{"t":"Para","c":[{"t":"Str","c":"true"}]}]}
+{"group":"fields","input":"#let f(it) = { if it.has(\"text\") { it.text } else if it.has(\"children\") { \"list\" } else if it.has(\"body\") { f(it.body) } else { \"end\" } }\nx#f([Ada Quill])y","blocks":[{"t":"Para","c":[{"t":"Str","c":"xendy"}]}]}
+{"group":"fields","input":"#let f(it) = { if it.has(\"text\") { it.text } else if it.has(\"children\") { \"list\" } else if it.has(\"body\") { f(it.body) } else { \"end\" } }\nx#f([`Ada`])y","blocks":[{"t":"Para","c":[{"t":"Str","c":"xAday"}]}]}
+{"group":"fields","input":"#let f(it) = { if it.has(\"text\") { it.text } else if it.has(\"children\") { \"list\" } else if it.has(\"body\") { f(it.body) } else { \"end\" } }\nx#f([= Ada])y","blocks":[{"t":"Para","c":[{"t":"Str","c":"xendy"}]}]}
+{"group":"fields","input":"#let f(it) = { if it.has(\"text\") { it.text } else if it.has(\"children\") { \"list\" } else if it.has(\"body\") { f(it.body) } else { \"end\" } }\nx#f([])y","blocks":[{"t":"Para","c":[{"t":"Str","c":"xendy"}]}]}
+{"group":"fields","input":"#let f(it) = { if it.has(\"text\") { it.text } else if it.has(\"children\") { \"list\" } else if it.has(\"body\") { f(it.body) } else { \"end\" } }\nx#f([- a])y","blocks":[{"t":"Para","c":[{"t":"Str","c":"xlisty"}]}]}

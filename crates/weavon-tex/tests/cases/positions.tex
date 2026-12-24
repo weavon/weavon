@@ -1,0 +1,29 @@
+\input fonts.inc \rm
+\def\w{\write16{>>\the\pdflastxpos,\the\pdflastypos}}
+\say{\the\pdflastxpos,\the\pdflastypos,\the\pdfpagewidth,\the\pdfpageheight}\immediate\write16{>>a \pdfsavepos b}
+\setbox1\hbox to 3pt{\pdfsavepos\w\hfil}
+\shipout\hbox{\kern1sp\pdfsavepos\w}\shipout\hbox{\vrule height10sp depth5sp width7sp \pdfsavepos\w}
+\shipout\hbox{\leaders\copy1\hskip9.5pt\w}\shipout\hbox{\vrule height3pt\immediate\pdfsavepos\w}
+\shipout\hbox{\kern5pt\copy1\raise3pt\copy1$\pdfsavepos\w$}
+\shipout\vbox to 100pt{\hbox{x}\kern1sp\moveright2sp\hbox{x\pdfsavepos}\w\pdfsavepos\w\vfil}
+\hoffset=100sp \voffset=200sp \shipout\hbox{\vrule height10sp depth5sp width7sp \pdfsavepos\w}
+\pdfpageheight=1000sp \pdfpagewidth=500sp \shipout\hbox{\vrule height10sp depth5sp width7sp \pdfsavepos\w}
+\setbox2\hbox{\pdfsavepos x}\showbox2 \count1=-\pdflastxpos \say{\the\count1,\ifnum\pdflastypos=0 a\else b\fi}
+\global\pdfsavepos
+\say{\pdffontsize\it,\pdffontsize\rm,\pdffontsize\font,\pdffontsize\textfont1}\dimen0=2\pdffontsize\it \say{\the\dimen0}
+\catcode`\_=11 \catcode`\~=13 \let\endgraf\par \def\_mypar{\say{P}\endgraf}\def~{\say{active}\endgraf}\deadcycles=-99
+\def\T{\say{vbox}\setbox0\vbox{a}\say{vtop}\setbox0\vtop{a}\say{vcenter}\setbox0\hbox{$\vcenter{a}$}\say{insert}\setbox0\hbox{\insert3{a}}\say{vadjust}\setbox0\hbox{\vadjust{a}}%
+\say{valign}\setbox0\hbox{\valign{##\cr a&a\cr}}\say{noalign}\setbox0\vbox{\halign{##\cr\noalign{a}a\cr}}\say{lines}\setbox0\vbox{a
+
+b\vskip1pt c\hrule d\unvcopy2 e\halign{##\cr a\cr}f}\say{ended}\setbox0\vbox{\say{empty}}\setbox0\vbox{a\par}\say{display}\setbox0\vbox{a$$b$$}%
+\setbox0\vbox{$$\halign{##\cr\noalign{a}a\cr}$$}\say{end}}
+\setbox2\vbox{} \T\partokenname\_mypar \T\say{\the\partokencontext}\partokencontext=1 \T\partokencontext=7 \T
+\begingroup\partokencontext=-1 \T\partokenname\par\endgroup \T
+\partokenname~\setbox0\vbox{b}\partokenname a \setbox0\vbox{b}\partokenname\_mypar
+\output={\say{output}\setbox1\box255 a}x\endgraf\penalty-10000 \output={\setbox1\box255}
+\def\x#1{(#1)}\setbox0\vbox{\x{a
+
+b}\setbox0\hbox{\x{a \par b}}\edef\z{a
+
+b}\say{\meaning\z}
+\partokencontext=0 \end

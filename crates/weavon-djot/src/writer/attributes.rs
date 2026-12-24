@@ -3,10 +3,17 @@ use weavon_ast::slicing::EditExt as _;
 use weavon_layout::{self as layout, Doc};
 
 pub(super) fn block_attr(attr: &Attr) -> Doc {
-    layout::literal(attributes(attr))
+    match brace_body(attr, "") {
+        Some(body) => layout::hang(1, layout::literal("{"), body),
+        None => layout::empty(),
+    }
 }
 
-pub(super) fn link_attributes(attr: &Attr, title: &str) -> Doc {
+pub(super) fn attributes(attr: &Attr, title: &str) -> Doc {
+    brace_body(attr, title).map_or_else(layout::empty, |body| layout::literal("{") + body)
+}
+
+fn brace_body(attr: &Attr, title: &str) -> Option<Doc> {
     let mut parts = attribute_parts(attr);
     if !title.is_empty() {
         parts.insert_at(
@@ -15,20 +22,27 @@ pub(super) fn link_attributes(attr: &Attr, title: &str) -> Doc {
         );
     }
     if parts.is_empty() {
-        layout::empty()
-    } else {
-        layout::literal("{")
-            + layout::hsep(parts.into_iter().map(layout::literal))
-            + layout::literal("}")
+        return None;
     }
+    Some(layout::hsep(parts.into_iter().map(layout::literal)) + layout::literal("}"))
 }
 
-pub(super) fn attributes(attr: &Attr) -> String {
-    if attr.is_empty() {
-        String::new()
-    } else {
-        weavon_data::concat3("{", &(attribute_parts(attr).join(" ")), "}")
+pub(super) fn section_attr(section: &Attr, heading: &Attr) -> Attr {
+    let mut merged = section.clone();
+    if merged.id.is_empty() {
+        merged.id = heading.id.clone();
     }
+    merged.attributes.retain(|(key, _)| {
+        key != "wrapper" && !heading.attributes.iter().any(|(other, _)| other == key)
+    });
+    merged.attributes.extend(heading.attributes.iter().cloned());
+    merged.classes = heading.classes.clone();
+    for class in &section.classes {
+        if class != "section" && !merged.classes.contains(class) {
+            merged.classes.push(class.clone());
+        }
+    }
+    merged
 }
 
 fn attribute_parts(attr: &Attr) -> Vec<String> {

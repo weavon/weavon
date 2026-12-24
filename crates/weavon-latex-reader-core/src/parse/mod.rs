@@ -1,9 +1,12 @@
 //! Hot parser state, token stream, argument helpers, and inline loop.
 
 pub mod arguments;
+mod conditional_marks;
 pub mod inline_content;
 pub mod known_words;
+mod macros;
 pub mod options;
+pub mod places;
 pub mod raw_fast;
 pub mod sections;
 pub mod stream;
@@ -11,17 +14,21 @@ pub mod stream;
 pub use arguments::{
     name_in, name_in_cow, parameter_count, skip_option_gap, tokens_text_in, without_comments,
 };
+pub use conditional_marks::{BranchEnd, CondMark, ConditionalMarks, Nesting, Role};
 pub use inline_content::{
     URL_ESCAPES, is_declaration, letter_symbol, push_extracting_spaces_from, unescape,
 };
 pub use known_words::is_maybe_known_word;
-pub use options::option_end;
+pub use macros::{BodyFacts, Macro};
+pub use options::{flag_word, is_tex_conditional};
+pub use places::{Ahead, ByIndex, Closes, ClosesTables, ConditionalState, Conditionals, Skips};
 pub use raw_fast::{code_inlines_into, is_option_space};
 pub use sections::{FloatKey, FloatKind, SectionCounter, SectionUnit, Sectioning};
 pub use stream::{GroupDepths, Rounds, after_document, match_environments, match_groups};
 use weavon_ast::slicing::SliceExt as _;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use weavon_ast::{Attr, Block, Format, Inline, MathType, Meta, QuoteType, Text};
@@ -36,7 +43,6 @@ use crate::tokens::{Kind, KindTag, MAX_SPAN_BYTES, SpanLimit, TextPool, Tok, tok
 /// The expansion depth at which Weavon stops a macro as a loop.
 /// The deepest macro expansion chain Pandoc 3.14 permits before reporting a loop.
 pub const MAX_EXPANSION_DEPTH: u32 = 20;
-/// The longest optional argument of `\cites` that the lookahead accepts.
 pub const MAX_OPTION_TOKENS: usize = 256;
 /// Macro expansion token budget per input token.
 pub const EXPANDED_PER_INPUT_TOKEN: usize = 20;
@@ -44,6 +50,11 @@ pub const EXPANDED_PER_INPUT_TOKEN: usize = 20;
 pub const ROUNDS_PER_TOKEN: usize = 64;
 /// Base step budget.
 pub const BASE_ROUNDS: usize = 100_000;
+pub const DEADLINE_ROUNDS: usize = 256;
+/// Budget per input token for the lookaheads that expand macros to find the end
+/// of math.
+pub const SPECULATIVE_ROUNDS_PER_TOKEN: usize = 16;
+pub const BASE_SPECULATIVE_ROUNDS: usize = 1 << 20;
 /// Copy budget per token.
 pub const COPIES_PER_TOKEN: usize = 1;
 /// Base copy budget.
@@ -52,6 +63,11 @@ pub const BASE_COPIES: usize = 50_000;
 pub const EXPANSION_SCANS_PER_TOKEN: usize = 16;
 /// Base budget for the scans of [`Parser::group_close_in_expansion`].
 pub const BASE_EXPANSION_SCANS: usize = 1 << 20;
+pub const RESCANS_PER_TOKEN: usize = 4;
+pub const BASE_RESCANS: usize = 1 << 16;
+/// Budget per input token for the work that new flags of `\newif` cause, on top
+/// of [`BASE_RESCANS`]. After that, the lookaheads keep what they found.
+pub const FLAG_WORK_PER_TOKEN: usize = 32;
 
 /// Why the parser stopped before the end of the input.
 #[derive(Debug, Clone, PartialEq)]
@@ -71,6 +87,8 @@ pub enum Stop {
     /// A parser loop made no progress, or the parser used its step budget.
     /// Both are defects of the reader. The text is the message.
     Stuck(Text),
+    /// The deadline of the context passed, or its token was cancelled.
+    Late,
 }
 
 impl From<SpanLimit> for Stop {
@@ -127,8 +145,8 @@ pub enum Until {
     Paragraph,
     /// At the closing quotation mark.
     Quote(QuoteType),
-    /// At the `]` of an optional argument.
-    Bracket,
+    /// At the character that closes an optional argument.
+    Delimiter(char),
 }
 
 /// The text of the tokens read since each open recording started. The
@@ -247,6 +265,9 @@ pub struct Body {
     pub depth: usize,
     /// True when an element of the body is complete.
     pub committed: bool,
+    /// True for a figure. Pandoc reads it as raw TeX when `$` math directly
+    /// in its body fails, also after a complete element.
+    pub figure: bool,
 }
 
 /// The chosen branch of a conditional of the input: the tokens from its key
@@ -257,15 +278,6 @@ pub struct Branch {
     pub depth: u32,
     /// The key of the branch that holds this branch.
     pub parent: Option<usize>,
-}
-
-/// Position of a matching `\else` or `\fi` in the source token stream.
-#[derive(Clone, Copy, Debug)]
-pub struct CondMark {
-    pub index: usize,
-    /// When the marker occurred inside a `\verb|...|` token, the byte offset
-    /// inside that token's text immediately after the keyword.
-    pub verb_tail: Option<usize>,
 }
 
 /// The state of a figure or a table environment.
@@ -331,31 +343,6 @@ pub enum Processor {
     Split(TokenPattern, Option<usize>),
 }
 
-/// Macro definition data types.
-#[derive(Debug, Clone)]
-pub struct Macro {
-    pub parameters: usize,
-    pub default: Option<Vec<Tok>>,
-    pub signature: Option<Arc<Signature>>,
-    pub body: Arc<[Tok]>,
-    pub delimiters: Option<Arc<Delimiters>>,
-    /// True when a `\usepackage` file defined the macro.
-    pub from_package: bool,
-}
-
-#[derive(Debug, Clone)]
-pub struct Delimiters {
-    pub id: usize,
-    pub chunks: Vec<Delimiter>,
-}
-
-#[derive(Debug, Clone)]
-pub struct Delimiter {
-    pub tokens: Vec<Tok>,
-    keys: Vec<DelimiterKey>,
-    pub prefix: Vec<usize>,
-}
-
 /// A token of a delimiter as it matches the input. A word of letters
 /// matches only the same whole word. Each other token matches by its kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -371,6 +358,19 @@ impl DelimiterKey {
             Self::Kind(want) => *want == kind,
         }
     }
+}
+
+#[derive(Debug, Clone)]
+pub struct Delimiters {
+    pub id: usize,
+    pub chunks: Vec<Delimiter>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Delimiter {
+    pub tokens: Vec<Tok>,
+    keys: Vec<DelimiterKey>,
+    pub prefix: Vec<usize>,
 }
 
 impl Delimiter {
@@ -483,6 +483,11 @@ pub struct ColdHooks {
     pub color_holds_block: for<'a, 'c> fn(&Parser<'a, 'c>) -> bool,
     pub raw_inline_suffix: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> R<()>,
     pub expands_raw_token: for<'a, 'c> fn(&Parser<'a, 'c>, &Tok) -> bool,
+    pub math_ends_in_expansion: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> R<bool>,
+    pub evaluated_condition: for<'a, 'c> fn(&Parser<'a, 'c>, &str) -> Option<bool>,
+    pub after_conditional_word: for<'a, 'c> fn(&Parser<'a, 'c>, usize) -> Option<usize>,
+    pub read_changed_words: for<'a, 'c> fn(&mut Parser<'a, 'c>),
+    pub read_conditional: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> bool,
     pub is_inline_environment: fn(&str) -> bool,
     pub is_latex_block_only: fn(&str) -> bool,
     pub block_command: for<'a, 'c> fn(&mut Parser<'a, 'c>, &str, &mut Vec<Block>) -> R<bool>,
@@ -529,7 +534,7 @@ pub struct Parser<'a, 'c> {
     pub last_origin: Option<Origin>,
     pub expansion_call: Option<(Tok, Origin, bool)>,
     /// The expansion depth of the last consumed token.
-    pub last_depth: u16,
+    pub last_depth: u8,
     pub after_newcommand_at: Option<usize>,
     pub block_start: bool,
     pub overlay_end: usize,
@@ -539,8 +544,7 @@ pub struct Parser<'a, 'c> {
     /// as a group, the messages of the word itself. A message hold of the
     /// context collects the messages after it.
     pub group_trials: Vec<Vec<LogMessage>>,
-    pub fi_profile: Vec<(i64, i64)>,
-    pub profile_valid: usize,
+    pub fi_profile: Vec<Nesting>,
     pub macros: Scoped<Macro>,
     pub environments: Scoped<EnvironmentMacro>,
     pub group_level: u32,
@@ -584,8 +588,11 @@ pub struct Parser<'a, 'c> {
     pub bumps: usize,
     pub unread: usize,
     pub rounds: usize,
+    /// The work of the lookaheads that expand macros to find the end of math.
+    pub speculative_rounds: usize,
     pub input_tokens: usize,
-    pub has_text_runs: bool,
+    /// No token from this index on is a run of text.
+    pub text_runs_end: usize,
     pub source_name: Text,
     pub copies: usize,
     pub copied: usize,
@@ -594,14 +601,16 @@ pub struct Parser<'a, 'c> {
     pub group_ends: std::cell::OnceCell<HashMap<usize, usize>>,
     /// The [`GroupDepths`] of the input tokens.
     pub group_depths: std::cell::OnceCell<GroupDepths>,
-    /// The `option_ends` of the input tokens.
-    pub option_ends: std::cell::OnceCell<Vec<u32>>,
+    pub closes: ClosesTables,
     /// For each input token, the index of the next token that starts a block.
     pub next_block_tokens: std::cell::OnceCell<Vec<u32>>,
     pub failed_arguments: Option<(usize, usize, usize)>,
-    pub failed_delimiters: HashMap<(usize, bool), (usize, usize)>,
+    /// By [`Delimiters::id`], the places where the macro has no match.
+    pub failed_delimiters: HashMap<usize, RangeInclusive<usize>>,
     pub next_delimiter_id: usize,
     pub restricted_inlines: bool,
+    /// The value of `copies` in a `(...)` note of `\cites`.
+    pub note_copies: Option<usize>,
     pub field: Option<FieldOptions>,
     pub cell_copies: usize,
     pub top_depth: usize,
@@ -610,13 +619,18 @@ pub struct Parser<'a, 'c> {
     /// a package file. An error at the end of a package file names it.
     pub package_end: Option<SourcePos>,
     pub file_contents: HashMap<Text, Text>,
+    /// A macro of the document has a conditional word in its body.
+    pub macros_open: bool,
     pub flags: Scoped<bool>,
+    pub changed_words: Vec<Text>,
+    pub flag_work: usize,
+    pub flag_changes: usize,
     pub toggles: Scoped<bool>,
-    pub conditionals: std::cell::OnceCell<HashMap<usize, (Option<CondMark>, CondMark)>>,
-    pub skips: HashMap<usize, usize>,
+    pub conditionals: std::cell::OnceCell<ConditionalMarks>,
+    pub skips: Skips,
     /// The chosen branches of the conditionals of the input, by the index of
     /// their first token. See [`Parser::next_depth`].
-    pub branches: std::collections::BTreeMap<usize, Branch>,
+    pub branches: ByIndex<Branch>,
     /// The start of the body of the innermost environment. See [`Body`].
     pub body: Option<Body>,
     pub quote_kinds: Vec<QuoteType>,
@@ -626,6 +640,12 @@ pub struct Parser<'a, 'c> {
     pub scanned: std::cell::Cell<usize>,
     /// The tokens that [`Parser::group_close_in_expansion`] read so far.
     pub expansion_scans: std::cell::Cell<usize>,
+    /// The number of tokens that the lookaheads for the end of math and for
+    /// conditionals in `pending` and in macros read, plus the number of closes
+    /// that a new value of a flag removed.
+    pub rescans: std::cell::Cell<usize>,
+    /// True while the parse error of `$` math has no handler yet.
+    pub math_failed: bool,
 }
 
 impl<'a, 'c> Parser<'a, 'c> {
@@ -660,7 +680,11 @@ impl<'a, 'c> Parser<'a, 'c> {
             spans: context.span_recorder(),
             source_end: 0,
             input_tokens: tokenized.logical_tokens,
-            has_text_runs: tokenized.has_text_runs,
+            text_runs_end: if tokenized.has_text_runs {
+                usize::MAX
+            } else {
+                0
+            },
             tokens,
             position: 0,
             pending: Vec::new(),
@@ -674,7 +698,6 @@ impl<'a, 'c> Parser<'a, 'c> {
             overlay_spaces: Text::default(),
             group_trials: Vec::new(),
             fi_profile: Vec::new(),
-            profile_valid: 0,
             macros: Scoped::default(),
             environments: Scoped::default(),
             group_level: 0,
@@ -716,6 +739,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             bumps: 0,
             unread: 0,
             rounds: 0,
+            speculative_rounds: 0,
             source_name: Text::default(),
             copies: 0,
             copied: 0,
@@ -723,12 +747,13 @@ impl<'a, 'c> Parser<'a, 'c> {
             closed_begins: std::cell::OnceCell::new(),
             group_ends: std::cell::OnceCell::new(),
             group_depths: std::cell::OnceCell::new(),
-            option_ends: std::cell::OnceCell::new(),
+            closes: ClosesTables::default(),
             next_block_tokens: std::cell::OnceCell::new(),
             failed_arguments: None,
             failed_delimiters: HashMap::new(),
             next_delimiter_id: 0,
             restricted_inlines: false,
+            note_copies: None,
             field: None,
             cell_copies: 0,
             top_depth: 0,
@@ -737,14 +762,20 @@ impl<'a, 'c> Parser<'a, 'c> {
             file_contents: HashMap::new(),
             scanned: std::cell::Cell::new(0),
             expansion_scans: std::cell::Cell::new(0),
+            rescans: std::cell::Cell::new(0),
+            math_failed: false,
             quote_kinds: Vec::new(),
             titlecase_exclusions: HashSet::new(),
             case_depth: 0,
             translation_tables: TranslationTables::new(),
             flags: Scoped::default(),
+            changed_words: Vec::new(),
+            flag_work: 0,
+            macros_open: false,
+            flag_changes: 0,
             toggles: Scoped::default(),
-            skips: HashMap::new(),
-            branches: std::collections::BTreeMap::new(),
+            skips: Skips::default(),
+            branches: ByIndex::default(),
             body: None,
             conditionals: std::cell::OnceCell::new(),
         })
@@ -838,7 +869,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     pub fn unexpected_word(&self) -> Stop {
         self.peek_raw()
             .map_or(Stop::Unexpected(Text::default()), |tok| {
-                let spelling = self.diagnostic_spelling(tok, self.scan().nth(1));
+                let spelling = self.diagnostic_spelling(tok, self.ahead().nth(1));
                 self.error_at(tok, &weavon_ast::join_text!("unexpected ", spelling))
             })
     }
@@ -880,7 +911,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 self.input.at(s..s + letters.span.len()),
             ));
         }
-        name_in_cow(self.ahead().skip(1).take(64), self.input, &self.pool)
+        name_in_cow(self.ahead_from(1).take(64), self.input, &self.pool)
     }
 
     pub fn environment_name_ahead(&self) -> Option<Text> {
@@ -916,33 +947,31 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.word_bytes_cannot_expand(tok.text(self.input, &self.pool).as_bytes())
     }
 
+    /// False when `tok` as the next token cannot expand.
     #[inline]
-    pub fn expand(&mut self) -> R<()> {
-        let Some(tok) = self.peek_raw() else {
-            return Ok(());
-        };
+    pub fn can_expand(&self, tok: &Tok) -> bool {
         if tok.frozen {
-            return Ok(());
+            return false;
         }
         match tok.tag() {
-            KindTag::Word => {
-                if self.word_cannot_expand(tok) {
-                    return Ok(());
-                }
-                (self.cold.expand_slow)(self)
-            }
+            KindTag::Word => !self.word_cannot_expand(tok),
             KindTag::Symbol
                 if !self.macros.is_empty() && self.extensions.contains(Extension::LatexMacros) =>
             {
                 let p = tok.raw_payload();
                 let b = if p < 128 { p as u8 } else { 127 };
-                if self.macros.may_contain_byte(b) {
-                    (self.cold.expand_slow)(self)
-                } else {
-                    Ok(())
-                }
+                self.macros.may_contain_byte(b)
             }
-            _ => Ok(()),
+            _ => false,
+        }
+    }
+
+    #[inline]
+    pub fn expand(&mut self) -> R<()> {
+        if self.peek_raw().is_some_and(|tok| self.can_expand(tok)) {
+            (self.cold.expand_slow)(self)
+        } else {
+            Ok(())
         }
     }
 }

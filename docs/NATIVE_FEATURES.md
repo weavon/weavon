@@ -300,7 +300,9 @@ weavon brief.md \
 
 ### PDF standards and `--pdf-check`
 
-By default, the embedded engine writes tagged PDF claiming both PDF/A-2u and PDF/UA-1. Change the target standard with `--pdf-standard` (`pdfa-2u`, `pdfa-2b`, `pdfua-1`, `pdfa-2u,pdfua-1`, or `none`; short aliases `a-2u`, `a-2b`, and `ua-1` also work). PDF assembly (`--pdf-prepend` or `--pdf-append`) automatically drops the default PDF/UA-1 claim (keeping PDF/A-2u and emitting `W_PDF_ASSEMBLY_UNTAGGED`), and explicitly combining `pdfua-1` with `--pdf-prepend` or `--pdf-append` returns an error because imported PDF pages do not preserve full structure-tree remapping.
+By default, the embedded engine writes tagged PDF claiming both PDF/A-2u and PDF/UA-1. Change the target standard with `--pdf-standard` (`pdfa-2u`, `pdfa-2b`, `pdfua-1`, `pdfa-2u,pdfua-1`, or `none`; short aliases `a-2u`, `a-2b`, and `ua-1` also work). With `pdfa-2u` or `pdfa-2b` alone, the PDF also claims PDF/UA-1 when it passes the built-in check.
+
+The pages of `--pdf-prepend` and `--pdf-append` keep their structure tags, so a screen reader reads each file in page order. The PDF claims PDF/UA-1 when each file claims PDF/UA-1 and the PDF passes the built-in check. If a file does not claim PDF/UA-1, the PDF keeps PDF/A-2u, and the warning `W_PDF_ASSEMBLY_UNTAGGED` names the file. With an explicit `pdfua-1`, such a file gives an error. The same rule applies to PDF/A-2 with the warning `W_PDF_ASSEMBLY_NON_PDFA`, because one page that breaks PDF/A-2 breaks the whole file.
 
 Run built-in structural compliance checks during generation or against an existing PDF file with `--pdf-check` (`pdfa-2u`, `pdfa-2b`, `pdfua-1`, `all`, or comma-separated combinations such as `pdfa-2b,pdfua-1`; short aliases `a-2u`, `a-2b`, and `ua-1` also work). The `pdfa-2b` value runs the built-in PDF/A-2b check set, and `pdfa-2b,pdfua-1` runs PDF/A-2b plus PDF/UA-1 without requiring PDF/A-2u checks. During PDF generation, bare `--pdf-check` matches `--pdf-standard` when it selects specific standards (`pdfa-2u`, `pdfa-2b`, `pdfua-1`, `pdfa-2b,pdfua-1`, or `pdfa-2u,pdfua-1`), and otherwise checks `all`. When checking an existing PDF file, bare `--pdf-check` always checks `all` and ignores `--pdf-standard`.
 
@@ -312,7 +314,7 @@ weavon report.md --pdf-check -o report.pdf
 weavon --pdf-check=all --diagnostics=json report.pdf
 ```
 
-`--pdf-check` runs Weavon's built-in structural checks (verifying items such as PDF/A output intents, embedded fonts, Unicode maps, forbidden actions, PDF/UA structure trees, document language, and figure alt text). Use it for quick structural checks in CI, and keep external validators such as veraPDF when you need formal certification. When it checks an existing PDF file, the report goes to standard output whether the checks pass or fail, and a failed check exits with a nonzero status.
+`--pdf-check` runs Weavon's built-in structural checks (verifying items such as PDF/A output intents, embedded fonts, Unicode maps, forbidden actions, PDF/UA structure trees, document language, and figure alt text). For PDF/A-2, it also checks the graphics states, images and forms, and it compares each XMP property with its predefined schema or with the extension schema of the file. Use it for quick structural checks in CI, and keep external validators such as veraPDF when you need formal certification. When it checks an existing PDF file, the report goes to standard output whether the checks pass or fail, and a failed check exits with a nonzero status.
 
 ## Notion, Confluence, and Google Docs import
 
@@ -851,6 +853,12 @@ weavon redact notes.md --profile pii --term "Project Falcon" --dry-run --report 
 Options include `-f`, `-t`, `-o`, `--profile` (`pii`, `secrets`, `metadata`, `all`), `--scrub-metadata`, `--term`, `--terms-file`, `--pattern`, `--replacement`, `--ignore-case` (alias `--case-insensitive`), `--typed-placeholders`, `--report` (`text`, `json`), `--dry-run`, and `--verify`. `--verify` reads back the emitted output bytes and re-checks them for recognized redacted tokens, active profile detectors, and scrubbed metadata (including Word revisions and comments, PDF text and metadata surfaces, and image metadata chunks), so it cannot be combined with `--dry-run`.
 
 `weavon redact` reads the input into a document tree and writes a new file from that tree. A redacted DOCX file keeps only the document body. It does not keep the headers, the footers, the comments, the deleted text of tracked changes, the `customXml` parts, the files in `word/embeddings`, or an SVG image that the body does not show. The report counts the comments and tracked changes in `Comments and change markers` (`comments` in JSON). It counts the other parts in `Omitted headers`, `Omitted footers`, `Omitted custom XML parts`, `Omitted embedded files`, and `Omitted SVG images` (`omitted_parts` in JSON). The command prints a warning when the input has one of these other parts, except with `--report json`.
+
+With a PDF input and a PDF output, the command edits the file, so the pages keep their layout. It also finds the matches in the form fields, the annotations, the bookmarks, the alternative texts, the metadata, the scripts, the XFA form, the attached files, the names and the comments. It removes each match and reads the new PDF again, and it writes no file when a match remains. It removes the comments and the Exif, XMP, Photoshop and ICC segments of each JPEG image. The image dictionary keeps the color space of the image. The command also removes the comments and the metadata boxes of each JPEG 2000 image.
+
+The command reads an attached file as text. For another attached file, such as a ZIP archive or an image, a message names the object, and `--verify` fails because the command cannot check its content. Remove that attached file or check it before you share the PDF.
+
+For a PDF, the profiles `metadata` and `all` also remove the title. PDF/UA-1 needs a title, so the new PDF does not claim PDF/UA-1, and it keeps a PDF/A claim. The profiles `pii` and `secrets` keep both claims.
 
 The command also redacts the text and the attributes of each SVG image that the output keeps. It omits an SVG image that it cannot read or clean, and the report counts that image in `Omitted malformed images` (`skipped_images` in JSON).
 

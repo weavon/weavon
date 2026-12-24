@@ -25,16 +25,16 @@ impl<'a, 'b> Converter<'a, 'b> {
         &mut self,
         items: Vec<BodyItem>,
         allow_meta: bool,
-        allow_lists: bool,
+        join_paragraphs: bool,
     ) -> Result<Vec<Block>> {
-        self.build_blocks_with_origins(items, allow_meta, allow_lists, None)
+        self.build_blocks_with_origins(items, allow_meta, join_paragraphs, None)
     }
 
     pub(super) fn build_blocks_with_origins(
         &mut self,
         mut items: Vec<BodyItem>,
         allow_meta: bool,
-        allow_lists: bool,
+        join_paragraphs: bool,
         origins: Option<&mut Vec<Option<Range<usize>>>>,
     ) -> Result<Vec<Block>> {
         let mut blocks = Vec::with_capacity(items.len());
@@ -42,7 +42,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         self.build_blocks_into(
             &mut items,
             allow_meta,
-            allow_lists,
+            join_paragraphs,
             origins,
             &mut list_counters,
             &mut blocks,
@@ -54,7 +54,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         &mut self,
         items: &mut Vec<BodyItem>,
         allow_meta: bool,
-        allow_lists: bool,
+        join_paragraphs: bool,
         mut origins: Option<&mut Vec<Option<Range<usize>>>>,
         list_counters: &mut ListCounters,
         blocks: &mut Vec<Block>,
@@ -95,7 +95,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 item_origins.as_deref().unwrap_or_default(),
                 &mut previous,
                 idx,
-                blocks.len(),
+                blocks,
             );
             if in_bibl {
                 if let BodyItem::Para(p) = &merged[idx]
@@ -119,12 +119,12 @@ impl<'a, 'b> Converter<'a, 'b> {
             // caption paragraph.
             let table = match (current, next) {
                 (BodyItem::Para(p), Some(BodyItem::Table(_, level, _)))
-                    if is_caption_style(&p.style_names) =>
+                    if join_paragraphs && is_caption_style(&p.style_names) =>
                 {
                     Some((idx + 1, *level, Some(idx)))
                 }
                 (BodyItem::Table(_, level, _), Some(BodyItem::Para(p)))
-                    if is_caption_style(&p.style_names) =>
+                    if join_paragraphs && is_caption_style(&p.style_names) =>
                 {
                     Some((idx, *level, Some(idx + 1)))
                 }
@@ -150,7 +150,8 @@ impl<'a, 'b> Converter<'a, 'b> {
                 idx += 1;
                 continue;
             }
-            if is_image_only_inlines(&p.inlines)
+            if join_paragraphs
+                && is_image_only_inlines(&p.inlines)
                 && let Some(BodyItem::Para(next_p)) = merged.get(idx + 1)
                 && is_caption_style(&next_p.style_names)
                 && !next_p.inlines.is_empty()
@@ -178,7 +179,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 && p.inlines
                     .iter()
                     .all(|i| matches!(i, Inline::Space | Inline::SoftBreak | Inline::LineBreak))
-                && !(allow_lists && self.para_list_info(p).is_some())
+                && !(join_paragraphs && self.para_list_info(p).is_some())
                 && !(self.keep_heading_edges()
                     && (heading_info(&p.style_names).is_some()
                         || (allow_meta
@@ -211,7 +212,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 continue;
             }
 
-            if allow_lists && let Some((num_id, ilvl, resolved)) = self.para_list_info(p) {
+            if join_paragraphs && let Some((num_id, ilvl, resolved)) = self.para_list_info(p) {
                 let num_id = text_from(num_id);
                 let root = ListRoot {
                     num_id: &num_id,
@@ -240,9 +241,9 @@ impl<'a, 'b> Converter<'a, 'b> {
             item_origins.as_deref().unwrap_or_default(),
             &mut previous,
             idx,
-            blocks.len(),
+            blocks,
         );
-        if has_definitions {
+        if has_definitions && join_paragraphs {
             join_definitions(blocks, first_block, origins);
             self.needs_post_trim = true;
         }
@@ -745,11 +746,12 @@ fn for_each_origin(
     item_origins: &[Option<Range<usize>>],
     previous: &mut (usize, usize),
     item_end: usize,
-    block_end: usize,
+    blocks: &[Block],
 ) {
     if let Some(origins) = origins {
-        let block_count = block_end - previous.1;
-        if block_count == 1 {
+        let added = blocks.get(previous.1..).unwrap_or_default();
+        let has_bottom_border = matches!(added, [_, Block::HorizontalRule]);
+        if added.len() == 1 || has_bottom_border {
             let items = item_origins.at(previous.0..item_end);
             let contiguous = items.iter().all(Option::is_some);
             let range = items
@@ -758,10 +760,9 @@ fn for_each_origin(
                 .and_then(|(first, last)| Some(first.as_ref()?.start..last.as_ref()?.end))
                 .filter(|_| contiguous);
             origins.push(range);
-        } else {
-            origins.resize(block_end, None);
         }
-        *previous = (item_end, block_end);
+        origins.resize(blocks.len(), None);
+        *previous = (item_end, blocks.len());
     }
 }
 

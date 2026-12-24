@@ -10,6 +10,7 @@ use crate::geometry::{Bounds, Matrix};
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::Overlay;
 use crate::sort::sorted_by;
+use crate::syntax::is_one_of;
 
 pub(crate) struct Glyph {
     pub(crate) item: usize,
@@ -42,8 +43,10 @@ pub(crate) enum Mark {
     Shading {
         clip: Bounds,
     },
-    /// A `BDC` operation and the glyphs before its `EMC`.
-    Marked(Range<usize>),
+    Marked {
+        glyphs: Range<usize>,
+        items: Range<usize>,
+    },
 }
 
 pub(crate) struct Walk {
@@ -158,6 +161,9 @@ pub(crate) fn walk(
                 walker.out.marks.insert(index, Mark::Image(bounds));
             }
         }
+    }
+    for open in std::mem::take(&mut walker.marked).into_iter().flatten() {
+        walker.close_marked(&open, items.len());
     }
     Ok(walker.out)
 }
@@ -310,7 +316,7 @@ impl Walker<'_, '_, '_, '_> {
                 }
             }
             b"S" | b"s" | b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" | b"n" => {
-                if matches!(operator, b"s" | b"b" | b"b*") {
+                if is_one_of(operator, "s b b*") {
                     self.close_subpath(false);
                 }
                 if let Some(OpenPath {
@@ -332,7 +338,7 @@ impl Walker<'_, '_, '_, '_> {
                     }
                     let [a, b, c, d, _, _] = self.state.ctm.0;
                     let mut half = self.state.line_width / 2.0;
-                    if matches!(operator, b"S" | b"s" | b"B" | b"B*" | b"b" | b"b*") {
+                    if is_one_of(operator, "S s B B* b b*") {
                         half *= self.state.stroke.reach(joins);
                     }
                     let (pad_x, pad_y) = (half * a.hypot(c), half * b.hypot(d));
@@ -379,13 +385,20 @@ impl Walker<'_, '_, '_, '_> {
             })),
             b"EMC" => {
                 if let Some(Some(open)) = self.marked.pop() {
-                    let range = open.first_glyph..self.out.glyphs.len();
-                    self.out.marks.insert(open.item, Mark::Marked(range));
+                    self.close_marked(&open, index);
                 }
             }
             _ => {}
         }
         Ok(())
+    }
+
+    fn close_marked(&mut self, open: &OpenMarked, end: usize) {
+        let mark = Mark::Marked {
+            glyphs: open.first_glyph..self.out.glyphs.len(),
+            items: open.item + 1..end,
+        };
+        self.out.marks.insert(open.item, mark);
     }
 
     fn next_line(&mut self, x: f64, y: f64) {
@@ -545,6 +558,26 @@ impl Walker<'_, '_, '_, '_> {
         }
         Ok(Some((r, form)))
     }
+}
+
+pub(crate) fn joined(glyphs: &[Glyph]) -> String {
+    let mut text = String::new();
+    let mut before: Option<&Glyph> = None;
+    for glyph in glyphs {
+        if let Some(before) = before {
+            let height = before.height.max(glyph.height).max(1.0);
+            let gap = glyph.origin.0 - before.bounds.x1;
+            let is_new_line = (glyph.origin.1 - before.origin.1).abs() > 0.35 * height;
+            if is_new_line || gap.abs() > height {
+                text.push('\n');
+            } else if gap > 0.18 * height {
+                text.push(' ');
+            }
+        }
+        text.push_str(&glyph.text);
+        before = Some(glyph);
+    }
+    text
 }
 
 pub(crate) fn reading_order(glyphs: &[Glyph]) -> Vec<usize> {

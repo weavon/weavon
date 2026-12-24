@@ -12,9 +12,14 @@ const TYPES: &[&str] = &[
     "short", "signed", "static", "unsigned", "void", "volatile", "wchar_t",
 ];
 const KEYWORDS: &[&str] = &[
+    "and",
+    "and_eq",
     "asm",
+    "bitand",
+    "bitor",
     "catch",
     "class",
+    "compl",
     "const_cast",
     "delete",
     "dynamic_cast",
@@ -27,7 +32,11 @@ const KEYWORDS: &[&str] = &[
     "inline",
     "namespace",
     "new",
+    "not",
+    "not_eq",
     "operator",
+    "or",
+    "or_eq",
     "private",
     "protected",
     "public",
@@ -47,6 +56,7 @@ const KEYWORDS: &[&str] = &[
     "union",
     "using",
     "virtual",
+    "xor",
 ];
 const DIRECTIVES: &[&str] = &[
     "@class",

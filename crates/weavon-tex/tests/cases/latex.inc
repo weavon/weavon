@@ -26,8 +26,8 @@
 \let\renewcommand=\newcommand
 \let\providecommand=\newcommand
 \let\DeclareRobustCommand=\newcommand
-\def\command@#1{\option@0{\count@{#1}}}
-\def\count@#1[#2]{\ifnext@[{\default@#1{#2}}{\define@#1\relax{#2}}}
+\def\command@#1{\option@0{\counted@{#1}}}
+\def\counted@#1[#2]{\ifnext@[{\default@#1{#2}}{\define@#1\relax{#2}}}
 \def\default@#1#2[#3]{
   \edef#1{\noexpand\option@{\unexpanded{#3}}{\expandafter\noexpand\csname\string#1\endcsname}}
   \mean#1\expandafter\define@\csname\string#1\endcsname[{#2}}

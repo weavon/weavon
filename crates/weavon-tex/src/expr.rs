@@ -1,9 +1,13 @@
 use crate::conditional::Branch;
 use crate::engine::{Engine, Run};
 use crate::error::Problem;
+use crate::list::Mode;
+use crate::node::{GlueKind, Node};
+use crate::page::LastNode;
 use crate::primitives::{Query, Shape};
 use crate::scaled::{Glue, MAX_DIMEN, rounded_quotient, within};
 use crate::store::{Kind, Value};
+use crate::tfm::CharInfo;
 use crate::token::Token;
 
 const OPERATORS: [Token; 4] = [
@@ -21,21 +25,43 @@ const ETEX_VERSION: i32 = 2;
 /// kernel reads it to select its engine code.
 const PDFTEX_VERSION: i32 = 140;
 
+fn glue_part(query: Query, glue: Glue) -> Value {
+    match query {
+        Query::GlueStretch => Value::Dimen(glue.stretch.0),
+        Query::GlueShrink => Value::Dimen(glue.shrink.0),
+        Query::GlueStretchOrder => Value::Int(glue.stretch_order as i32),
+        Query::GlueShrinkOrder => Value::Int(glue.shrink_order as i32),
+        Query::GlueToMu => Value::MuGlue(glue),
+        _ => Value::Glue(glue),
+    }
+}
+
 impl Engine<'_> {
     pub(crate) fn scan_query(&mut self, query: Query) -> Run<Value> {
         Ok(match query {
             Query::InputLineNo => {
                 Value::Int(self.top_source()?.map_or(0, |source| source.number as i32))
             }
-            Query::Badness | Query::LastPenalty => Value::Int(0),
-            // An engine with no list builder has an empty list, and the type
-            // of the last node of an empty list is -1.
-            Query::LastNodeType => Value::Int(-1),
-            Query::LastKern => Value::Dimen(0),
-            Query::LastSkip => Value::Glue(Glue::default()),
+            Query::Badness => Value::Int(self.last_badness),
+            Query::LastPenalty => Value::Int(match self.last_node() {
+                LastNode::Penalty(penalty) => penalty,
+                _ => 0,
+            }),
+            Query::LastNodeType => Value::Int(self.last_node().type_number()),
+            Query::LastKern => Value::Dimen(match self.last_node() {
+                LastNode::Kern(size) => size.0,
+                _ => 0,
+            }),
+            Query::LastSkip => match (self.last_node(), self.list.nodes.last()) {
+                (LastNode::Glue(glue), Some(Node::Glue(_, GlueKind::Mu))) => Value::MuGlue(glue),
+                (LastNode::Glue(glue), _) => Value::Glue(glue),
+                _ => Value::Glue(Glue::default()),
+            },
             Query::Version => Value::Int(ETEX_VERSION),
             Query::PdfTexVersion => Value::Int(PDFTEX_VERSION),
             Query::ShellEscape => Value::Int(0),
+            Query::LastXPosition => Value::Int(self.last_position.x.0),
+            Query::LastYPosition => Value::Int(self.last_position.y.0),
             Query::GroupLevel => Value::Int(self.groups.len() as i32),
             Query::GroupType => Value::Int(self.groups.last().map_or(0, |group| group.kind as i32)),
             Query::IfLevel => Value::Int(self.conds.len() as i32),
@@ -48,12 +74,12 @@ impl Engine<'_> {
                 Branch::Then | Branch::Case => 1,
                 Branch::Else => -1,
             })),
-            Query::GlueStretch => Value::Dimen(self.scan_glue(false)?.stretch.0),
-            Query::GlueShrink => Value::Dimen(self.scan_glue(false)?.shrink.0),
-            Query::GlueStretchOrder => Value::Int(self.scan_glue(false)?.stretch_order as i32),
-            Query::GlueShrinkOrder => Value::Int(self.scan_glue(false)?.shrink_order as i32),
-            Query::GlueToMu => Value::MuGlue(self.scan_glue(false)?),
-            Query::MuToGlue => Value::Glue(self.scan_glue(true)?),
+            Query::GlueStretch
+            | Query::GlueShrink
+            | Query::GlueStretchOrder
+            | Query::GlueShrinkOrder
+            | Query::GlueToMu
+            | Query::MuToGlue => glue_part(query, self.scan_glue(query == Query::MuToGlue)?),
             Query::NumExpr => Value::Int(self.scan_expression(Kind::Int)?.width.0),
             Query::DimExpr => Value::Dimen(self.scan_expression(Kind::Dimen)?.width.0),
             Query::GlueExpr => Value::Glue(self.scan_expression(Kind::Glue)?),
@@ -65,12 +91,33 @@ impl Engine<'_> {
             | Query::FontCharHeight
             | Query::FontCharDepth
             | Query::FontCharItalic => {
-                // The engine reads no font metrics.
-                self.scan_font()?;
-                self.scan_char_code()?;
-                Value::Dimen(0)
+                let info = self.scan_font_char()?.unwrap_or(CharInfo::NONE);
+                let size = match query {
+                    Query::FontCharWidth => info.width,
+                    Query::FontCharHeight => info.height,
+                    Query::FontCharDepth => info.depth,
+                    _ => info.italic,
+                };
+                Value::Dimen(size.0)
             }
         })
+    }
+
+    /// The last node of the current list. In the main vertical list, a node
+    /// that went to the page counts too.
+    fn last_node(&self) -> LastNode {
+        match self.list.nodes.last() {
+            _ if self.list.mode == Mode::Write => LastNode::None,
+            Some(node) => LastNode::of(node),
+            None if self.list.mode == Mode::Vertical => self.page.last,
+            None => LastNode::None,
+        }
+    }
+
+    pub(crate) fn scan_font_char(&mut self) -> Run<Option<CharInfo>> {
+        let font = self.scan_font()?;
+        let code = u8::try_from(self.scan_char_code()? as u32).ok();
+        Ok(code.and_then(|code| self.fonts[font as usize].metrics.char(code)))
     }
 
     /// Reads a line number of `\parshape`. The last line applies to each line

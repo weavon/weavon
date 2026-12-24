@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 import tempfile
@@ -183,7 +184,7 @@ class ConvertTextTest(CompatTestCase):
         self.assertTrue(zipfile.is_zipfile(out))
 
     def test_unsupported_options_raise_a_clear_error(self) -> None:
-        for args in (["-M", "title=x"], ["--wrap=none"], ["-o", "x.html"], ["--citeproc"]):
+        for args in (["-o", "x.html"], ["--extract-media=x"], ["--metadata-file", "x"], ["--self-contained"], ["x.md"]):
             with self.subTest(args=args), self.assertRaises(CompatError) as ctx:
                 pypandoc.convert_text("# A", "html", extra_args=args)
             self.assertIn(args[0], str(ctx.exception))
@@ -193,10 +194,21 @@ class ConvertTextTest(CompatTestCase):
         with self.assertRaises(CompatError):
             pypandoc.convert_text("# A", "html", extra_args="--toc")
 
-    def test_filters_are_refused(self) -> None:
-        with self.assertRaises(CompatError) as ctx:
-            pypandoc.convert_text("# A", "html", filters=["pandoc-crossref"])
-        self.assertIn("filter", str(ctx.exception))
+    def test_a_wrong_option_value_names_the_option(self) -> None:
+        for args in (["--toc-depth=x"], ["--columns"], ["--markdown-headings=big"], ["--standalone=maybe"], ["-M"]):
+            with self.subTest(args=args), self.assertRaisesRegex(CompatError, "--"):
+                pypandoc.convert_text("# A", "html", extra_args=args)
+
+    def test_filter_programs_are_refused(self) -> None:
+        for call in ({"filters": ["pandoc-crossref"]}, {"extra_args": ["-F", "pandoc-crossref"]}):
+            with self.subTest(call=call), self.assertRaisesRegex(CompatError, "filter program 'pandoc-crossref'"):
+                pypandoc.convert_text("# A", "html", **call)
+
+    @unittest.skipIf(weavon.backend() == "native", "the native extension has these options, I-SETUP-04")
+    def test_an_option_that_needs_the_native_extension_says_so(self) -> None:
+        for args in (["-M", "title=x"], ["--wrap=none"], ["--citeproc"]):
+            with self.subTest(args=args), self.assertRaisesRegex(CompatError, "requires the native"):
+                pypandoc.convert_text("# A", "html", extra_args=args)
 
     def test_engine_errors_become_compat_errors(self) -> None:
         with self.assertRaises(CompatError) as ctx:
@@ -205,6 +217,143 @@ class ConvertTextTest(CompatTestCase):
         self.assertIsNotNone(ctx.exception.status)
         with self.assertRaises(RuntimeError):
             pypandoc.convert_text("x", "html", format="nosuch")
+
+
+@unittest.skipUnless(weavon.backend() == "native", "requires native extension, I-SETUP-04")
+class NativeOptionsTest(CompatTestCase):
+    def convert(self, source: str, *args: str, to: str = "html") -> str:
+        return pypandoc.convert_text(source, to, format="markdown", extra_args=list(args))
+
+    def test_metadata_and_variables(self) -> None:
+        template = self.write("page.html", "$title$|$for(tag)$$tag$;$endfor$|$if(draft)$draft$endif$|$body$\n")
+        page = f"--template={template}"
+        for args in (["-M", "title=T"], ["-Mtitle:T"], ["--metadata=title:T"], ["-V", "title=T"]):
+            with self.subTest(args=args):
+                self.assertEqual(self.convert("a", page, *args), "T|||<p>a</p>\n")
+        self.assertEqual(self.convert("a", page, "-V", "tag=1", "-V", "tag=2", "-M", "draft"), "|1;2;|draft|<p>a</p>\n")
+        self.assertEqual(self.convert("a", page, "-M", "draft=false"), "|||<p>a</p>\n")
+
+    def test_a_template_reads_its_partials(self) -> None:
+        self.write("page.html", "$head()$\n$body$\n")
+        self.write("head.html", "HEAD $title$\n")
+        for name in ("page.html", "page"):
+            with self.subTest(name=name):
+                html = self.convert("a", "--template", str(self.dir / name), "-M", "title=T")
+                self.assertEqual(html, "HEAD T<p>a</p>\n")
+
+    def test_a_template_reads_the_partials_that_it_names(self) -> None:
+        (self.dir / "sub").mkdir()
+        self.write("page.html", "$head()$|${ sub/foot() }|$for(tag)$$tag:item()[, ]$$endfor$|$body$\n")
+        self.write("head.html", "$sub/foot.html()$ $title$\n")
+        self.write("sub/foot.html", "$last()$\n")
+        self.write("last.html", "LAST\n")
+        self.write("item.html", "<$it$>\n")
+        page = f"--template={self.dir / 'page.html'}"
+        html = self.convert("a", page, "-M", "title=T", "-M", "tag=x")
+        self.assertEqual(html, "LAST T|LAST|<x>|<p>a</p>\n")
+
+    def test_a_template_gives_no_other_file_of_its_folder_to_the_document(self) -> None:
+        self.write("page.html", "$body$\n")
+        self.write("refs.bib", "@book{doe99, author={Doe, Jane}, title={A Book}, year={1999}}\n")
+        self.write("part.tex", "harbour")
+        source = "---\nbibliography: refs.bib\n---\n\n[@doe99]\n"
+        folder = Path.cwd()
+        os.chdir(self.dir)
+        try:
+            for template in ("page.html", str(self.dir / "page.html")):
+                with self.subTest(template=template):
+                    with self.assertRaisesRegex(CompatError, "refs.bib"):
+                        self.convert(source, "--template", template, "--citeproc")
+                    text = pypandoc.convert_text(
+                        "\\input{part}", "html", format="latex", extra_args=["--template", template]
+                    )
+                    self.assertNotIn("harbour", text)
+        finally:
+            os.chdir(folder)
+
+    def test_files_and_styles_of_the_page(self) -> None:
+        head = self.write("head.txt", "<!-- head -->\n")
+        html = self.convert("a", "-s", "-H", str(head), "-B", str(head), "-A", str(head), "-c", "x.css", "--css=y.css")
+        self.assertEqual(html.count("<!-- head -->"), 3)
+        self.assertLess(html.index('href="x.css"'), html.index('href="y.css"'))
+
+    def test_citations(self) -> None:
+        refs = self.write("refs.bib", "@book{doe99, author={Doe, Jane}, title={A Book}, year={1999}}\n")
+        source = "[@doe99]"
+        html = self.convert(source, "--citeproc", f"--bibliography={refs}")
+        self.assertIn("(Doe 1999)", html)
+        self.assertEqual(self.convert(source, "-C", "-M", f"bibliography={refs}"), html)
+        paper = self.write("paper.md", "---\nbibliography: refs.bib\n---\n\n[@doe99]\n")
+        self.assertEqual(pypandoc.convert_file(paper, "html", extra_args=["-C"]), html)
+        self.assertIn("\\citep{doe99}", self.convert(source, "--natbib", to="latex"))
+
+    def test_filters_run_in_the_order_of_the_command_line(self) -> None:
+        refs = self.write("refs.bib", "@book{doe99, author={Doe, Jane}, title={A Book}, year={1999}}\n")
+        upper = self.write("upper.lua", "function Str(s) return pandoc.Str(s.text:upper()) end\n")
+        cite = ("--citeproc", f"--bibliography={refs}")
+        self.assertIn("(DOE 1999)", self.convert("[@doe99]", *cite, "-L", str(upper)))
+        self.assertIn("(Doe 1999)", self.convert("[@doe99]", f"--lua-filter={upper}", *cite))
+
+        def add_block(doc: weavon.Document) -> None:
+            doc.blocks.append(weavon.Block("Para", [weavon.Inline("Str", "added")]))
+
+        html = pypandoc.convert_text("a", "html", format="md", filters=[add_block, str(upper)])
+        self.assertEqual(html, "<p>A</p>\n<p>ADDED</p>\n")
+
+    def test_a_lua_filter_can_have_each_file_name(self) -> None:
+        script = "function Str(s) return pandoc.Str(s.text:upper()) end\n"
+        (self.dir / "my filters").mkdir()
+        plain = self.write("upper", script)
+        spaced = str(self.write("my filters/up.lua", script))
+        for args in ([f"--lua-filter={plain}"], ["-L", str(plain)], [f"-L{plain}"], ["--lua-filter", spaced]):
+            with self.subTest(args=args):
+                self.assertEqual(self.convert("a", *args), "<p>A</p>\n")
+        for filters in (spaced, Path(spaced), [spaced], f"{self.write('one.lua', script)} {self.write('two.lua', script)}"):
+            with self.subTest(filters=filters):
+                self.assertEqual(pypandoc.convert_text("a", "html", format="md", filters=filters), "<p>A</p>\n")
+        with self.assertRaisesRegex(CompatError, "does not run the filter program"):
+            self.convert("a", f"--filter={spaced}")
+
+    def test_short_options_in_one_argument(self) -> None:
+        source = "# One\n\na\n"
+        for bundle, args in (
+            ("-sN", ["-s", "-N"]),
+            ("-Ns", ["-s", "-N"]),
+            ("-NC", ["-N", "--citeproc"]),
+            ("-Ntrue", ["-N"]),
+            ("-Nfalse", []),
+            ("-NMlang=de", ["-N", "-M", "lang=de"]),
+        ):
+            with self.subTest(bundle=bundle):
+                self.assertEqual(self.convert(source, "-Mtitle=T", bundle), self.convert(source, "-Mtitle=T", *args))
+        self.assertEqual(self.convert(source, "-sNM", "title=T"), self.convert(source, "-s", "-N", "-M", "title=T"))
+        for bundle in ("-Nx", "-N=true"):
+            with self.subTest(bundle=bundle), self.assertRaises(CompatError):
+                self.convert(source, bundle)
+
+    def test_layout_options_change_the_output(self) -> None:
+        source = "# One\n\n## Two\n\n" + "word " * 30 + "`x`\n\n~~~ python\nprint(1)\n~~~\n"
+        plain = self.convert(source)
+        for args in (
+            ["--wrap=none"], ["--columns", "20"], ["-N"], ["--shift-heading-level-by=1"], ["--id-prefix=p-"],
+            ["--section-divs"], ["--no-highlight"], ["--syntax-highlighting=none"], ["--indented-code-classes=x", "-N"],
+        ):
+            with self.subTest(args=args):
+                self.assertNotEqual(self.convert(source, *args), plain)
+
+    def test_a_document_reads_only_the_permitted_folders(self) -> None:
+        folder = self.dir / "doc"
+        (folder / "sub").mkdir(parents=True)
+        shared = self.dir / "shared"
+        shared.mkdir()
+        (self.dir / "secret.tex").write_text("SECRET", encoding="utf-8")
+        (shared / "part.tex").write_text("SHARED", encoding="utf-8")
+        (folder / "sub" / "own.tex").write_text("OWN", encoding="utf-8")
+        paper = folder / "paper.tex"
+        paper.write_text("\\input{sub/own} \\input{part} \\input{../secret}", encoding="utf-8")
+        text = pypandoc.convert_file(paper, "plain", extra_args=[f"--resource-path={shared}"])
+        self.assertEqual(text.split(), ["OWN", "SHARED"])
+        self.assertEqual(pypandoc.convert_file(paper, "plain").split(), ["OWN"])
 
 
 class ConvertFileTest(CompatTestCase):

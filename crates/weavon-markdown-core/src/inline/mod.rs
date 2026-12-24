@@ -11,7 +11,7 @@ mod slice;
 mod spans;
 mod text;
 
-pub use links::{autolink_len, bare_email_len, cite_key, find_cite_key, is_email, split_citations};
+pub use links::{CiteGroup, autolink_len, bare_email_len, is_email};
 pub use text::trim_inlines;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use text::unescape;
@@ -23,7 +23,7 @@ use text::{SPECIAL_BYTE, drain_merged, join_in_place};
 use weavon_ast::slicing::SliceExt as _;
 
 pub use lookup::{Index, Tables, TablesCell, build_plain_table, build_seq_table};
-use lookup::{MAX_RETAINED_CODE_RUN_LENGTHS, SEQ_FAST_STOP, find_slot};
+use lookup::{MAX_RETAINED_CODE_RUN_LENGTHS, SEQ_FAST_STOP};
 pub use slice::Slice;
 
 use crate::block::SPACE;
@@ -110,9 +110,6 @@ pub struct Inl<'p, 's> {
     sequence: Option<(MemoKey, usize)>,
     /// The most recent successful contents of each nested quote type.
     quote_suffixes: [Option<(MemoKey, usize)>; 2],
-    /// The window end and the starts of the last `<` link destination that
-    /// found no `>`. A scan from any of these starts stops at the same line end.
-    angle_miss: (usize, Range<usize>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -165,6 +162,12 @@ pub enum Find {
     Unescaped(char),
     /// A white-space character.
     Space,
+    /// A character that is no white space.
+    NotSpace,
+    /// A quote or `)` after white space, which ends a URL with no `<`.
+    UrlStop,
+    /// An unescaped quote that ends a link title: `)` comes next.
+    TitleEnd(u8),
     /// A run of the emphasis delimiter that can close an emphasis.
     Ender(char, usize),
 }
@@ -228,7 +231,6 @@ impl<'p, 's> Inl<'p, 's> {
             spare,
             sequence: None,
             quote_suffixes: [None; 2],
-            angle_miss: (0, 0..0),
         }
     }
 
@@ -748,7 +750,20 @@ impl<'s> Inl<'_, 's> {
         let start = self.i;
         // A nested call takes an empty list and gives back its own one.
         let mut out = std::mem::take(&mut self.spare);
+        // A bracket writes into the buffer itself. A list for each bracket
+        // would move the text of nested brackets at each level.
+        let bracket = matches!(
+            (self.cur_byte(), self.s.byte(start + 1)),
+            (Some(b'['), _) | (Some(b'!'), Some(b'['))
+        );
+        if bracket {
+            std::mem::swap(&mut self.buf, &mut out);
+        }
         self.inline(InlineDestination::EmphasisBuffer, &mut out);
+        if bracket {
+            std::mem::swap(&mut self.buf, &mut out);
+        }
+        crate::step(out.len());
         self.buf.append(&mut out);
         self.spare = out;
         if self.i == start {
@@ -797,13 +812,14 @@ impl<'s> Inl<'_, 's> {
             }
             '-' if self.peek(1) == Some('@')
                 && self.ext(Extension::Citations)
-                && !is_alnum(self.prev()) =>
+                && !self.after_word() =>
             {
                 (self.p.cold.inline_suppress_cite)(self, out)
             }
             '-' if self.ext(Extension::Smart) => (self.p.cold.inline_dash)(self, out),
             '.' if self.ext(Extension::Smart) && self.starts_with("...") => {
                 self.i += 3;
+                self.word_end = (self.i, false);
                 out.push(Inline::Str("\u{2026}".into_text()));
                 true
             }

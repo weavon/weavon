@@ -17,6 +17,10 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
+#[path = "../../weavon-pdf/tests/shared/glyph_strings.rs"]
+mod glyph_strings;
+use glyph_strings::with_hex_codes;
+
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 
 /// A 1 by 1 grey PNG image.
@@ -210,7 +214,7 @@ fn objects(pdf: &[u8]) -> BTreeMap<u32, Object> {
             flate2::read::ZlibDecoder::new(raw)
                 .read_to_end(&mut data)
                 .expect("valid zlib data");
-            data
+            with_hex_codes(data)
         } else {
             raw.to_vec()
         };
@@ -566,4 +570,23 @@ fn a_native_document_uses_each_new_pdf_feature_together() {
     };
     assert!(at("Last body paragraph.") < at("Notes"), "{text}");
     assert!(at("Notes") < at("Heading note."), "{text}");
+}
+
+#[test]
+fn a_workbook_has_the_printed_pages_of_each_sheet() {
+    let book = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../conformance/fixtures/reader-baseline/xlsx-sheet-order.xlsx");
+    let pages_with = |options: &[&str]| {
+        let output = Command::new(WEAVON)
+            .arg(&book)
+            .args(["-t", "pdf", "-o", "-"])
+            .args(options)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+        pages(&output.stdout).len()
+    };
+    assert_eq!(pages_with(&[]), 2);
+    assert_eq!(pages_with(&["-V", "papersize=a4"]), 1);
 }

@@ -50,6 +50,9 @@ RULES = {
     "empty-heading": "empty-heading",
     "scope-attr-valid": "header-scope",
     "link-name": "link-text",
+    "label": "form-label",
+    "select-name": "form-label",
+    "color-contrast": "color-contrast",
 }
 
 CONTAINER = (
@@ -198,6 +201,12 @@ CASES = {
     "hidden-problems": body(
         '<div aria-hidden="true"><img src="pic.svg"/></div><div hidden="hidden"><h5>x</h5></div>'
     ),
+    "input-without-label": body('<p><input type="text"/> Name</p>'),
+    "input-with-label": body('<p><label for="i">N</label><input id="i"/></p>'),
+    "input-in-label": body("<p><label>N <input/></label></p>"),
+    "select-without-label": body("<p><select><option>One</option></select></p>"),
+    "contrast-low": body('<p style="color:#777;background-color:#fff">Some words</p>'),
+    "contrast-limit": body('<p style="color:#767676;background-color:#fff">Some words</p>'),
 }
 
 

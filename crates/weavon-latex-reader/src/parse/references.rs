@@ -229,15 +229,29 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.skip_word_spaces();
             self.recorders = recorders;
         }
-        let first = self.bracket_inlines();
+        let first = self.option_inlines();
+        let mut ends_a_branch = self.branch_ends_ahead();
         let second = match first {
-            Ok(Some(_)) => self.bracket_inlines(),
+            Ok(Some(_)) => self.option_inlines(),
             _ => Ok(None),
         };
+        ends_a_branch |= self.branch_ends_ahead();
+        if self.option_is_closed() == Some(false) && !self.native_features {
+            // Pandoc drops the rest of an option or argument here.
+            self.recorders.discard();
+            while self.bump().is_some() {}
+            return Ok(());
+        }
         self.skip_spaces();
         let has_keys_group = self
             .peek_raw()
             .is_some_and(|tok| tok.tag() == KindTag::Open);
+        // TeX reads the `\fi` after an option as the argument of the command, so a
+        // character after the `\fi` is no key.
+        if !has_keys_group && ends_a_branch {
+            self.recorders.discard();
+            return Ok(());
+        }
         let keys = self.citation_keys_text()?;
         if !has_keys_group && keys.is_empty() {
             self.recorders.discard();
@@ -274,6 +288,15 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             Some(_) => self.paren_inlines()?,
             None => None,
         };
+        if first.is_some() {
+            let star = self
+                .peek_raw()
+                .is_some_and(|tok| tok.kind() == Kind::Other('*'));
+            if star && !self.native_features {
+                return Err(self.unexpected_word());
+            }
+            self.as_ref().check_argument_slow("cite", 0)?;
+        }
         let (global_prefix, global_suffix) = match (first, second) {
             (Some(prefix), Some(suffix)) => (Some(prefix), Some(suffix)),
             (Some(suffix), None) => (None, Some(suffix)),
@@ -284,10 +307,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         while self.key_group_ahead() {
             self.round(&mut rounds)?;
             self.skip_spaces();
-            let options = self.bracket_inlines()?;
+            let options = self.option_inlines()?;
             self.skip_spaces();
             let options = match options {
-                Some(first) => (Some(first), self.bracket_inlines()?),
+                Some(first) => (Some(first), self.option_inlines()?),
                 None => (None, None),
             };
             let keys = self.citation_keys_text()?;
@@ -464,45 +487,39 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return Ok(None);
         }
         self.bump();
-        let mut tokens = Vec::new();
-        while let Some(tok) = self.bump() {
-            if tok.kind() == Kind::Other(')') {
-                break;
+        let inlines = self.nested(|parser| parser.inlines(Until::Delimiter(')')))?;
+        match self.peek_raw().map(|tok| tok.kind()) {
+            Some(Kind::Other(')')) => {
+                self.bump();
             }
-            tokens.push(tok);
+            Some(_) if self.native_features => {}
+            Some(_) => return Err(self.unexpected_word()),
+            None => self.ends_inside("unexpected ()")?,
         }
-        let recorders = std::mem::take(&mut self.recorders);
-        let inlines = self.inlines_of(tokens);
-        self.recorders = recorders;
-        Ok(Some(inlines?))
+        Ok(Some(self.finish_inlines(inlines)))
     }
 
-    /// True when spaces, at most two `[...]` and a `{` come next. An option
-    /// longer than `MAX_OPTION_TOKENS` ends the command, so that a run of
-    /// unclosed options is linear.
+    fn branch_ends_ahead(&self) -> bool {
+        let blank = [KindTag::Space, KindTag::Newline, KindTag::Comment];
+        self.ahead()
+            .find(|tok| tok.follows_branch || !blank.contains(&tok.tag()))
+            .is_some_and(|tok| tok.follows_branch)
+    }
+
     fn key_group_ahead(&self) -> bool {
-        let mut tokens = self.scan().skip_while(|tok| {
-            matches!(
-                tok.tag(),
-                KindTag::Space | KindTag::Newline | KindTag::Comment
-            )
-        });
+        let mut tokens = self.ahead();
+        skip_option_gap(&mut tokens, usize::MAX);
+        let options = tokens.clone();
         for _ in 0..3 {
             match tokens.next().map(|tok| tok.kind()) {
                 Some(Kind::Open) => return true,
                 Some(Kind::Other('[')) => {
-                    let Some(end) = option_end(tokens.clone().take(MAX_OPTION_TOKENS)) else {
+                    let Some(end) = self.option_end_of(&tokens) else {
                         return false;
                     };
                     tokens.nth(end);
-                    let mut rest = tokens.clone().peekable();
-                    while rest
-                        .peek()
-                        .is_some_and(|tok| matches!(tok.tag(), KindTag::Space | KindTag::Newline))
-                    {
-                        rest.next();
-                        tokens.next();
-                    }
+                    self.as_ref()
+                        .skip_gap_after_option(&mut tokens, &options, true);
                 }
                 _ => return false,
             }

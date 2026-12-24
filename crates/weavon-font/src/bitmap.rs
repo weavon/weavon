@@ -36,6 +36,15 @@ struct SbixImage<'a> {
 }
 
 impl<'a> Face<'a> {
+    /// Returns true when the font draws glyphs in color layers or as PNG
+    /// images.
+    pub fn has_pictures(&self) -> bool {
+        self.find_table(tag::COLR).is_some()
+            || (self.has_bitmap_tables()
+                && (0..self.num_glyphs())
+                    .any(|glyph| self.glyph_bitmap(GlyphId(glyph), 0).is_some()))
+    }
+
     /// Returns the PNG image of `glyph` for a font size in pixels.
     ///
     /// The result is the smallest image that is large enough, or else the

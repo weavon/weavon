@@ -5,19 +5,24 @@
 //! each file with the index, and reads only the files that changed. So a
 //! client that sends no file events still gets current results.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
+use std::ffi::OsStr;
+use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
 
-use weavon::{CancelToken, Context, FormatId, formats};
+use weavon::{CancelToken, Context, FormatId, PinnedRoot, formats};
+use weavon_core::OpenFolder;
 
 use super::document::{Doc, key_char, line_start, path_uri};
+use super::folder::{Entry, Listed, Stamp, entries, open_child, regular_file};
 use super::references::bib_entries;
 use super::requests::include;
 use super::scan::{Kind, Mark, with_id};
-use super::{Fail, Lsp, MAX_BIB_BYTES, json_str};
+use super::{Fail, Lsp, MAX_BIB_BYTES, Roots, json_str};
 
 /// The largest number of files in the index, and of their bytes.
 const MAX_FILES: usize = 10_000;
@@ -28,15 +33,78 @@ const MAX_ENTRIES: usize = 200_000;
 const MAX_SYMBOLS: usize = 500;
 /// The LSP range of the start of a file.
 const TOP: &str = r#"{"start":{"line":0,"character":0},"end":{"line":0,"character":0}}"#;
+const MOVED: &str = "a folder of the workspace was moved or replaced";
+const LATE: &str = "a folder did not exist when the client opened it";
 /// The LSP error code for a request with valid parameters that failed.
 const REQUEST_FAILED: i64 = -32803;
 
 /// A folder in which the server reads files.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug)]
 pub(super) struct Root {
-    pub(super) canonical: PathBuf,
+    pub(super) pinned: PinnedRoot,
     /// The path that the client uses for the folder.
-    pub(super) shown: PathBuf,
+    shown: PathBuf,
+}
+
+impl Root {
+    pub(super) fn new(shown: PathBuf) -> Option<Rc<Self>> {
+        let pinned = PinnedRoot::new(&shown).ok()?;
+        Some(Rc::new(Root { pinned, shown }))
+    }
+
+    pub(super) fn open_parent<'p>(&self, path: &'p Path) -> Option<(OpenFolder, &'p OsStr)> {
+        let folder = self.pinned.open_folder(path.parent()?).ok()?;
+        Some((folder, path.file_name()?))
+    }
+
+    fn open_to_list(&self, path: &Path, parent: &mut Option<OpenFolder>) -> io::Result<Listed> {
+        let below = path.parent().zip(path.file_name());
+        let below = below.filter(|_| path != self.pinned.path());
+        if below.is_none() && !self.is_in_place() {
+            return Err(io::Error::other(MOVED));
+        }
+        let (folder, name) = below.unwrap_or((path, OsStr::new(".")));
+        let open = match parent.take() {
+            Some(open) if open.path() == folder => open,
+            _ => self.pinned.open_folder(folder)?,
+        };
+        open_child(&self.pinned, parent.insert(open), name)
+    }
+
+    fn is_in_place(&self) -> bool {
+        let is_pinned = |now: PinnedRoot| {
+            now.path() == self.pinned.path() && now.identity() == self.pinned.identity()
+        };
+        self.pinned.open_folder(self.pinned.path()).is_ok()
+            && PinnedRoot::new(&self.shown).is_ok_and(is_pinned)
+    }
+
+    fn uri(&self, path: &Path) -> String {
+        let below = path.strip_prefix(self.pinned.path()).unwrap_or(path);
+        path_uri(&self.shown.join(below))
+    }
+}
+
+/// A folder that the client named, and its root when the folder existed then.
+#[derive(Debug)]
+pub(super) struct Named {
+    path: PathBuf,
+    pub(super) root: Option<Rc<Root>>,
+}
+
+impl Named {
+    pub(super) fn new(path: PathBuf) -> Self {
+        let root = Root::new(path.clone());
+        Named { path, root }
+    }
+
+    /// Returns why the index does not have the files that the folder has now.
+    fn left_out(&self) -> Option<&'static str> {
+        match &self.root {
+            Some(root) => (!root.is_in_place()).then_some(MOVED),
+            None => Root::new(self.path.clone()).map(|_| LATE),
+        }
+    }
 }
 
 /// What a [`Target`] is.
@@ -62,19 +130,17 @@ struct Target<'d> {
 
 type Place<'d> = (&'d Doc, &'d Mark);
 
-/// A file for the index that the server did not read yet.
-struct Found {
-    path: PathBuf,
-    /// The path that the client uses.
-    shown: PathBuf,
-    stamp: Option<(SystemTime, u64)>,
+pub(super) struct Found {
+    pub(super) root: Rc<Root>,
+    pub(super) path: PathBuf,
+    stamp: Stamp,
 }
 
 impl Found {
-    fn new(path: PathBuf, shown: PathBuf) -> Self {
-        let meta = std::fs::symlink_metadata(&path).ok();
-        let stamp = meta.and_then(|meta| Some((meta.modified().ok()?, meta.len())));
-        Found { path, shown, stamp }
+    pub(super) fn new(root: Rc<Root>, path: PathBuf) -> Option<Self> {
+        let (folder, name) = root.open_parent(&path)?;
+        let stamp = regular_file(&folder, name)?;
+        root.is_in_place().then_some(Found { root, path, stamp })
     }
 }
 
@@ -99,45 +165,74 @@ fn indexed(name: &str) -> Option<&'static str> {
     .then_some(format)
 }
 
+/// Returns why the index has no file of a folder that gave an error. A folder
+/// that the user cannot read gives no reason.
+fn left_out(error: &io::Error) -> Option<&'static str> {
+    // The system refuses a folder of a different user with an error code.
+    let is_unreadable =
+        error.kind() == io::ErrorKind::PermissionDenied && error.raw_os_error().is_some();
+    (!is_unreadable).then_some(MOVED)
+}
+
 /// Finds the files of the index in some folders, with no symbolic link. It
 /// reads a folder once, also when a root is equal to or in a different root.
-/// Returns `false` when it stops early.
-fn walk(mut folders: Vec<Root>, deep: bool, cancel: &CancelToken, out: &mut Vec<Found>) -> bool {
-    let (mut next, mut entries) = (0, 0);
+fn walk(
+    roots: Vec<Rc<Root>>,
+    deep: bool,
+    cancel: &CancelToken,
+    out: &mut Vec<Found>,
+) -> Option<&'static str> {
+    let mut partial = None;
+    let mut parent = None;
+    let mut count = 0;
     let mut seen = BTreeSet::new();
+    let start = |root: Rc<Root>| (root.pinned.path().to_path_buf(), root);
+    let mut folders: VecDeque<_> = roots.into_iter().map(start).collect();
     // The nearest folders come first, so a limit cuts the deepest files.
-    while let Some(folder) = folders.get_mut(next).map(std::mem::take) {
-        next += 1;
-        if !seen.insert(folder.canonical.clone()) {
+    while let Some((folder, root)) = folders.pop_front() {
+        if seen.contains(&folder) {
             continue;
         }
-        let Ok(list) = std::fs::read_dir(&folder.canonical) else {
-            continue;
-        };
-        for entry in list.flatten() {
-            entries += 1;
-            if entries > MAX_ENTRIES || out.len() >= MAX_FILES || cancel.is_cancelled() {
-                return false;
+        let open = match root.open_to_list(&folder, &mut parent) {
+            Ok(open) => open,
+            Err(error) => {
+                partial = partial.or(left_out(&error));
+                continue;
             }
-            let name = entry.file_name();
-            let (Some(name), Ok(kind)) = (name.to_str(), entry.file_type()) else {
+        };
+        seen.insert(folder.clone());
+        let list = match entries(&open) {
+            Ok(list) => list,
+            Err(error) => {
+                partial = partial.or(left_out(&error));
+                continue;
+            }
+        };
+        for Entry { name, is_folder } in list {
+            count += 1;
+            if count > MAX_ENTRIES || out.len() >= MAX_FILES || cancel.is_cancelled() {
+                return Some("the workspace has too many files");
+            }
+            let Some(name) = name.to_str() else {
                 continue;
             };
             if name.starts_with('.') || name == "node_modules" {
                 continue;
             }
-            let shown = folder.shown.join(name);
-            if kind.is_dir() && deep {
-                folders.push(Root {
-                    canonical: entry.path(),
-                    shown,
-                });
-            } else if kind.is_file() && indexed(name).is_some() {
-                out.push(Found::new(entry.path(), shown));
+            let path = folder.join(name);
+            if is_folder {
+                if deep {
+                    folders.push_back((path, Rc::clone(&root)));
+                }
+            } else if indexed(name).is_some()
+                && let Some(stamp) = regular_file(&open, OsStr::new(name))
+            {
+                let root = Rc::clone(&root);
+                out.push(Found { root, path, stamp });
             }
         }
     }
-    true
+    partial
 }
 
 /// Returns the path that a link target `file` of a document names. It does
@@ -214,23 +309,31 @@ impl Lsp<'_> {
         })
     }
 
+    fn left_out_folder(&self) -> Option<&'static str> {
+        match &self.roots {
+            Roots::Workspace(folders) => folders.iter().find_map(Named::left_out),
+            Roots::PerDocument => self
+                .docs
+                .iter()
+                .find_map(|doc| doc.folder_at_open.as_ref()?.left_out()),
+        }
+    }
+
     /// Reads the files of the workspace that changed after the last call.
     /// Without workspace roots, the index has the folder of the document
     /// `uri`, and no folder below it.
     pub(super) fn refresh(&mut self, uri: &str, cancel: &CancelToken) {
         let mut found = Vec::new();
-        let complete = walk(self.roots(uri), !self.roots.is_empty(), cancel, &mut found);
+        let deep = matches!(self.roots, Roots::Workspace(_));
+        let partial = walk(self.roots(uri), deep, cancel, &mut found);
         if cancel.is_cancelled() {
             return;
         }
-        self.partial = (!complete).then(|| "the workspace has too many files".to_owned());
         for doc in &self.docs {
-            for name in &doc.parsed.bibliography {
-                if let Some((path, shown)) = self.jail(&doc.uri, name) {
-                    found.push(Found::new(path, shown));
-                }
-            }
+            let names = doc.parsed.bibliography.iter();
+            found.extend(names.filter_map(|name| self.jail(&doc.uri, name)));
         }
+        self.partial = self.left_out_folder().or(partial).map(str::to_owned);
         found.sort_cold_by(|a, b| b.path.as_os_str().cmp(a.path.as_os_str()));
         let mut cx = self.context(Some(cancel), uri);
         cx.set_show_messages(false);
@@ -238,7 +341,7 @@ impl Lsp<'_> {
         // `found`.
         let mut old = std::mem::take(&mut self.files);
         let mut last = None;
-        let mut bytes = 0;
+        let mut bytes = 0_u64;
         for file in found {
             let path = Some(file.path.as_os_str());
             if last.as_deref() == path || self.docs.iter().any(|doc| doc.path() == path) {
@@ -247,9 +350,8 @@ impl Lsp<'_> {
             while old.last().is_some_and(|doc| doc.path() > path) {
                 old.pop();
             }
-            let same =
-                |doc: &Doc| doc.path() == path && doc.stamp.is_some() && doc.stamp == file.stamp;
-            bytes += file.stamp.map_or(0, |(_, len)| len);
+            let same = |doc: &Doc| doc.path() == path && doc.stamp == Some(file.stamp);
+            bytes = bytes.saturating_add(file.stamp.len);
             let doc = if old.last().is_some_and(same) {
                 old.pop()
             } else if bytes > MAX_BYTES || cx.check_deadline().is_err() {
@@ -262,7 +364,7 @@ impl Lsp<'_> {
                 None => {
                     self.partial = Some(weavon_data::concat2(
                         "the index does not have ",
-                        &path_uri(&file.shown),
+                        &file.root.uri(&file.path),
                     ));
                 }
             }
@@ -364,7 +466,7 @@ impl Lsp<'_> {
                 .doc(uri)
                 .map_or(&[][..], |doc| &doc.parsed.bibliography)
             {
-                let path = self.jail(uri, name).map(|(path, _)| path);
+                let path = self.jail(uri, name).map(|file| file.path);
                 let own = |place: &Place<'_>| {
                     path.is_some() && place.0.path() == path.as_deref().map(Path::as_os_str)
                 };
@@ -386,10 +488,10 @@ impl Lsp<'_> {
         let link = mark_at(doc, at).filter(|mark| mark.name.is_empty());
         let file = include(&doc.text, at).or(link.map(|mark| mark.file.as_str()));
         if let Some(file) = file {
-            let path = self.jail(uri, file);
-            return path
+            let file = self.jail(uri, file);
+            return file
                 .iter()
-                .map(|(_, shown)| location(&path_uri(shown), TOP))
+                .map(|file| location(&file.root.uri(&file.path), TOP))
                 .collect();
         }
         let mut out = Vec::new();
@@ -481,8 +583,10 @@ impl Lsp<'_> {
             mark.kind.defines()
                 && (mark.kind != Kind::Heading || doc.format() == Some(FormatId::Markdown))
         };
+        let note = target.space == Space::Note;
+        let partial = self.partial.as_deref().filter(|_| !note);
         if mark.name.is_empty() || !found.iter().any(is_source) {
-            return fail("no source defines this identifier");
+            return fail(partial.unwrap_or("no source defines this identifier"));
         }
         let Some(new_name) = new_name else {
             let doc = docs.iter().find(|doc| doc.uri == uri);
@@ -512,7 +616,6 @@ impl Lsp<'_> {
         {
             return fail("the new name is not a valid identifier");
         }
-        let note = target.space == Space::Note;
         for doc in &docs {
             let user =
                 target.space == Space::Key || found.iter().any(|(user, _)| user.uri == doc.uri);
@@ -526,7 +629,7 @@ impl Lsp<'_> {
                 }
             }
         }
-        if let Some(cause) = self.partial.as_deref().filter(|_| !note) {
+        if let Some(cause) = partial {
             return fail(cause);
         }
         let mut changes = String::new();
@@ -605,27 +708,55 @@ fn location(uri: &str, range: &str) -> String {
     weavon_data::concat5("{\"uri\":", &json_str(uri), ",\"range\":", range, "}")
 }
 
-/// Reads a file of the workspace. The path check refuses a folder that
-/// became a symbolic link after the walk.
 fn load(file: &Found, cx: &mut Context) -> Option<Doc> {
-    let path = std::fs::canonicalize(&file.path).ok()?;
-    if path.as_os_str() != file.path.as_os_str() {
-        return None;
-    }
-    let bytes = weavon_core::read_regular_nofollow_file(&path, Some(MAX_BIB_BYTES)).ok()?;
-    let from = indexed(path.file_name()?.to_str()?).unwrap_or(FormatId::Biblatex.as_str());
+    let (folder, name) = file.root.open_parent(&file.path)?;
+    let bytes = folder.read_file(name, MAX_BIB_BYTES).ok()?;
+    let from = indexed(name.to_str()?).unwrap_or(FormatId::Biblatex.as_str());
     let mut doc = Doc::new(
-        &path_uri(&file.shown),
+        &file.root.uri(&file.path),
         String::from_utf8(bytes).ok()?,
         Some(from),
     );
     // After a read error, the document has the marks of the text scan.
     let _ = doc.parse(cx);
     doc.parsed.nodes = Vec::new();
-    doc.path = Some(path);
+    doc.path = Some(file.path.clone());
     // A change can keep the length and the change time when the clock of the
     // file system is coarse. So a file that changed just now gets no stamp.
     let settled = SystemTime::now().checked_sub(Duration::from_secs(2));
-    doc.stamp = file.stamp.filter(|(time, _)| Some(*time) < settled);
+    doc.stamp = Some(file.stamp).filter(|stamp| Some(stamp.modified) < settled);
     Some(doc)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_walk_does_not_list_the_folder_that_replaced_a_root() {
+        let base = std::env::temp_dir().join(format!("weavon-lsp-walk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for name in ["work/inside.md", "other/outside.md"] {
+            let path = base.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "# A\n").unwrap();
+        }
+        let root = Root::new(base.join("work")).unwrap();
+        let names = || {
+            let mut found = Vec::new();
+            walk(
+                vec![Rc::clone(&root)],
+                true,
+                &CancelToken::new(),
+                &mut found,
+            );
+            let names = found.iter().map(|file| file.path.file_name().unwrap());
+            names.map(OsStr::to_os_string).collect::<Vec<_>>()
+        };
+        assert_eq!(names(), ["inside.md"]);
+        std::fs::rename(base.join("work"), base.join("moved")).unwrap();
+        std::fs::rename(base.join("other"), base.join("work")).unwrap();
+        assert!(names().is_empty(), "{:?}", names());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 }

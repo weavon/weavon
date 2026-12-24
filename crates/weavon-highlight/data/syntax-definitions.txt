@@ -9656,13 +9656,13 @@ sed -E '
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE language [
   <!-- same as logfile-advanced.xml -->
-  <!ENTITY critical "crit|critical|fatal|QFATAL">
+  <!ENTITY critical "crit(?:ical)?|fatal|QFATAL">
   <!ENTITY debug "debug|QDEBUG">
-  <!ENTITY error "err|error|fail|failure|QCRITICAL">
-  <!ENTITY info "info|information|QINFO">
-  <!ENTITY warn "warn|warning|QWARN">
+  <!ENTITY error "err(?:or)?|fail(?:ure)?|QCRITICAL">
+  <!ENTITY info "info(?:rmation)?|QINFO">
+  <!ENTITY warn "warn(?:ing)?|QWARN">
   <!ENTITY firstchars "cdefiqw">
-  <!ENTITY search "^([^&firstchars;]*+((?!\b(&critical;|&debug;|&error;|&info;|&warn;)\b)[&firstchars;])?)*+">
+  <!ENTITY search "^(?:[^&firstchars;]|(?!\b(?:&critical;|&debug;|&error;|&info;|&warn;)\b)[&firstchars;])*+">
 ]>
 <language name="Log File (simplified)" section="Other" version="3" kateversion="5.62" extensions="*.log;*.log.*;syslog;syslog.*" priority="-10" author="Jonathan Poelen (jonathan.poelen@gmail.com)" license="MIT">
   <highlighting>

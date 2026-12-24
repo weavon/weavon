@@ -1,43 +1,8 @@
 use super::*;
-use weavon_core::shared::{IntoText, text_from};
+use weavon_core::shared::IntoText;
 
-/// Splits the text of a bracketed citation at each `;` that does not end an
-/// HTML character reference.
-pub fn split_citations(label: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut start = 0;
-    for (i, c) in label.char_indices() {
-        if c != ';' {
-            continue;
-        }
-        let before = label.get(start..i).unwrap_or("");
-        let is_entity = before.rfind('&').is_some_and(|amp| {
-            let name = before.get(amp + 1..).unwrap_or("");
-            !name.is_empty()
-                && name.len() <= 32
-                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '#')
-                && entity_at(&weavon_ast::join_text!("&", name, ";")).is_some()
-        });
-        if !is_entity {
-            parts.push(before);
-            start = i + 1;
-        }
-    }
-    parts.push(label.get(start..).unwrap_or(""));
-    parts
-}
-
-/// Returns the citation key at the start of `s` (which starts with `@`) and the byte length used.
-pub fn cite_key(s: &str) -> Option<(Text, usize)> {
+fn bare_key(s: &str) -> Option<(Text, usize)> {
     let rest = s.strip_prefix('@')?;
-    if let Some(inner) = rest.strip_prefix('{') {
-        let close = inner.find('}')?;
-        let key = inner.get(..close)?;
-        if key.is_empty() || key.contains(char::is_whitespace) {
-            return None;
-        }
-        return Some((text_from(key), close + 3));
-    }
     let bytes = rest.as_bytes();
     let &b0 = bytes.first()?;
     if b0 < 0x80 {
@@ -120,34 +85,34 @@ fn cite_key_unicode(rest: &str) -> Option<(Text, usize)> {
     Some((rest.get(..len)?.into_text(), len + 1))
 }
 
-/// Tells whether `text` has a `[` that no later `]` closes, outside escapes.
-fn opens_bracket(text: &str) -> bool {
+const NESTED_KEY_WINDOW: usize = 1024;
+
+/// Returns the length of a braced key up to its closing brace, where `s` is
+/// the text after the opening brace. The braces in a key come in pairs.
+fn braced_key_len(s: &str) -> Option<usize> {
     let mut depth = 0usize;
-    let mut escaped = false;
-    for c in text.chars() {
+    for (at, c) in s.bytes().enumerate() {
         match c {
-            _ if escaped => escaped = false,
-            '\\' => escaped = true,
-            '[' => depth += 1,
-            ']' => depth = depth.saturating_sub(1),
+            b'{' => depth += 1,
+            b'}' if depth == 0 => return Some(at),
+            b'}' => depth -= 1,
             _ => {}
         }
     }
-    depth > 0
+    None
 }
 
-/// Finds the citation key in one part of a bracketed citation.
-/// Returns the byte index of `@` (or of `-@`), the key and the byte length from that index to the end of the key.
-pub fn find_cite_key(part: &str) -> Option<(usize, Text, usize)> {
-    let mut prev: Option<char> = None;
-    for (i, c) in part.char_indices() {
-        if c == '@' && !is_alnum(prev) {
-            let (key, len) = cite_key(part.get(i..)?)?;
-            return Some((i, key, len));
-        }
-        prev = Some(c);
-    }
-    None
+pub struct CiteGroup {
+    /// The text before the first `;` when that text has no key. It is the
+    /// locator of the author-in-text citation before the brackets.
+    pub locator: Option<Vec<Inline>>,
+    pub cites: Vec<Citation>,
+}
+
+enum PartEnd {
+    Key(CitationMode, Text),
+    Separator,
+    Close,
 }
 
 impl Inl<'_, '_> {
@@ -158,129 +123,192 @@ impl Inl<'_, '_> {
         self.p.note_number
     }
 
-    pub fn citations(&mut self, parts: &[&str]) -> Option<Vec<Citation>> {
-        // Fast path for a single citation part (the common case, e.g. `[@key]`).
-        if let [part] = parts {
-            let at = find_cite_key(part)?;
-            let (raw_prefix, rest) = part.split_at(at.0);
-            if opens_bracket(raw_prefix) {
-                return None;
+    pub fn cite_key(&mut self, at: usize) -> Option<(Text, usize)> {
+        if self.s.byte(at + 1) == Some(b'{') {
+            let open = at + 2;
+            let mut close = self.find(Find::Char('}'), open)?;
+            if self
+                .find(Find::Char('{'), open)
+                .is_some_and(|nested| nested < close)
+            {
+                let end = self.s.ceil_char_boundary(open + NESTED_KEY_WINDOW);
+                close = open + braced_key_len(self.slice(open, end))?;
             }
-            let saved_note_number = self.p.note_number;
-            let note_num = self.cite_note_num();
-            let failures = self.p.emphasis_failures;
-            let (prefix_str, mode) = match raw_prefix.strip_suffix('-') {
-                Some(stripped) => (stripped, CitationMode::SuppressAuthor),
-                None => (raw_prefix, CitationMode::NormalCitation),
-            };
-            let suffix_text = rest.get(at.2..).unwrap_or("");
-            let prefix_trimmed = prefix_str.trim_start_matches(SPACE);
-            let prefix = if prefix_trimmed.is_empty() {
-                Vec::new()
-            } else {
-                trim_inlines(self.sub(prefix_trimmed, false))
-            };
-            let suffix = self.suffix(suffix_text);
-            for text in [prefix_str, suffix_text] {
-                if text.contains(['*', '_']) {
-                    let number = self.p.note_number;
-                    let _ = self.sub(&weavon_ast::join_text!(text, "]"), false);
-                    self.p.note_number = number;
-                }
+            let key = self.s.slice(open..close)?;
+            return (!key.contains(char::is_whitespace))
+                .then(|| (self.text(open, close), close + 1));
+        }
+        let mut end = at + 1;
+        if self.s.byte(end) == Some(b'*') {
+            end += 1;
+        }
+        while let Some(c) = self.s.char_at(end) {
+            if !(c.is_alphanumeric() || c == '_' || ":.#$%&-+?<>~/".contains(c)) {
+                break;
             }
-            if self.p.emphasis_failures != failures {
-                self.p.note_number = saved_note_number;
-                return None;
-            }
-            let final_note_num = if !self.p.in_note {
-                self.p.note_number
-            } else {
-                note_num
-            };
-            return Some(vec![Citation {
-                id: at.1,
-                prefix,
-                suffix,
-                mode,
-                note_num: final_note_num,
-                hash: 0,
-            }]);
+            end += c.len_utf8();
         }
-        let keys = parts
-            .iter()
-            .map(|part| find_cite_key(part))
-            .collect::<Option<Vec<_>>>()?;
-        // Oracle: in `[[@a]]` the key is in an inner bracket, so the
-        // outer bracket is no citation.
-        if parts
-            .iter()
-            .zip(&keys)
-            .any(|(part, at)| opens_bracket(part.get(..at.0).unwrap_or("")))
-        {
-            return None;
-        }
-        let saved_note_number = self.p.note_number;
-        let note_num = self.cite_note_num();
-        let failures = self.p.emphasis_failures;
-        let mut cites = Vec::with_capacity(parts.len());
-        for (part, at) in parts.iter().zip(keys) {
-            let (raw_prefix, rest) = part.split_at(at.0);
-            let (prefix_str, mode) = match raw_prefix.strip_suffix('-') {
-                Some(stripped) => (stripped, CitationMode::SuppressAuthor),
-                None => (raw_prefix, CitationMode::NormalCitation),
-            };
-            let key = at.1;
-            let suffix_text = rest.get(at.2..).unwrap_or("");
-            let prefix_trimmed = prefix_str.trim_start_matches(SPACE);
-            let prefix = if prefix_trimmed.is_empty() {
-                Vec::new()
-            } else {
-                trim_inlines(self.sub(prefix_trimmed, false))
-            };
-            let suffix = self.suffix(suffix_text);
-            // Pandoc parses the bracket content as one text, so an emphasis
-            // opener that finds no closer takes the closing bracket.
-            for text in [prefix_str, suffix_text] {
-                if text.contains(['*', '_']) {
-                    let number = self.p.note_number;
-                    let _ = self.sub(&weavon_ast::join_text!(text, "]"), false);
-                    self.p.note_number = number;
-                }
-            }
-            cites.push(Citation {
-                id: key,
-                prefix,
-                suffix,
-                mode,
-                note_num,
-                hash: 0,
-            });
-        }
-        // An emphasis with no closer in a prefix or a suffix would take
-        // the closing bracket, so the text is not a citation.
-        if self.p.emphasis_failures != failures {
-            self.p.note_number = saved_note_number;
-            return None;
-        }
-        // Oracle: the group takes the note number after the citations in
-        // its text (`[@a, also @b]` gives 2 to both).
-        if !self.p.in_note {
-            for cite in &mut cites {
-                cite.note_num = self.p.note_number;
-            }
-        }
-        Some(cites)
+        let (key, len) = bare_key(self.slice(at, end))?;
+        Some((key, at + len))
     }
 
-    pub fn suffix(&mut self, text: &str) -> Vec<Inline> {
-        let t = text.trim_end_matches(SPACE);
-        if t.is_empty() {
-            return Vec::new();
+    /// With `after_key`, the brackets follow an author-in-text citation. They
+    /// can start with its locator, and they belong to its note.
+    pub fn cite_group(&mut self, open: usize, close: usize, after_key: bool) -> Option<CiteGroup> {
+        let miss = (open, after_key);
+        if self.p.failed_cite_budget == 0 || self.ix.tables.borrow().cite_misses.contains(&miss) {
+            return None;
         }
-        let mut out = self.sub(t, false);
-        if t.starts_with([' ', '\n']) && !matches!(out.first(), Some(Inline::Space)) {
+        let checkpoint = self.p.checkpoint();
+        let spans = self.p.inline_sink.as_ref().map(|sink| sink.entries.len());
+        let note = if after_key {
+            self.p.note_number
+        } else {
+            self.cite_note_num()
+        };
+        // The window holds the closing bracket. An emphasis opener that finds
+        // no closer takes the bracket, and the text is no citation.
+        let window = self.window(open + 1..close + 1);
+        let ix = self.shared_index();
+        let mut inner = Inl::new(&mut *self.p, window, ix, self.in_link, self.depth);
+        inner.window = Window::Content;
+        inner.p.open_cite_groups += 1;
+        let mut group = inner.read_cites(close, after_key, note);
+        inner.p.open_cite_groups -= 1;
+        inner.recycle_buffers();
+        if let (Some(len), Some(sink)) = (spans, self.p.inline_sink.as_mut()) {
+            sink.entries.truncate(len);
+        }
+        // After a locator, a bracket that can continue is no citation.
+        if self.p.checkpoint().emphasis_failures != checkpoint.emphasis_failures
+            || group.as_ref().is_some_and(|group| group.locator.is_some())
+                && (self.s.byte(open + 1) == Some(b'^')
+                    || matches!(self.s.byte(close + 1), Some(b'(' | b'[' | b'{')))
+        {
+            group = None;
+        }
+        if group.is_none() {
+            self.p.restore(checkpoint);
+            self.ix.tables.borrow_mut().cite_misses.insert(miss);
+            self.p.failed_cite_budget = self.p.failed_cite_budget.saturating_sub(close - open);
+        } else if self.p.open_cite_groups > 0 && !self.p.charge_expansion((close - open) as u64) {
+            // Each group around this group stores its source text again.
+            return None;
+        }
+        group
+    }
+
+    /// Tells whether an open citation group fails because the failed groups
+    /// used the budget. The rest of its text then needs no parse.
+    pub fn drops_cite_group(&self) -> bool {
+        self.p.open_cite_groups > 0 && self.p.failed_cite_budget == 0
+    }
+
+    fn read_cites(&mut self, close: usize, after_key: bool, note: i64) -> Option<CiteGroup> {
+        let mut locator = None;
+        let mut cites = Vec::new();
+        loop {
+            let spaced = self.skip_white_space();
+            let (text, end) = self.cite_part(close, true)?;
+            let (mode, id) = match end {
+                PartEnd::Key(mode, id) => (mode, id),
+                _ if !after_key || locator.is_some() || !cites.is_empty() => return None,
+                PartEnd::Separator => {
+                    locator = Some(self.suffix(spaced, text));
+                    continue;
+                }
+                PartEnd::Close => {
+                    locator = Some(self.suffix(spaced, text));
+                    break;
+                }
+            };
+            let prefix = self.p.finish_inlines(text, Window::Text, true, true);
+            let spaced = self.skip_white_space();
+            let (text, end) = self.cite_part(close, false)?;
+            cites.push(Citation {
+                id,
+                prefix,
+                suffix: self.suffix(spaced, text),
+                mode,
+                note_num: if self.p.in_note {
+                    note
+                } else {
+                    self.p.note_number
+                },
+                hash: 0,
+            });
+            if matches!(end, PartEnd::Close) {
+                break;
+            }
+        }
+        Some(CiteGroup { locator, cites })
+    }
+
+    fn cite_part(&mut self, close: usize, keys: bool) -> Option<(Vec<Inline>, PartEnd)> {
+        let mut out = Vec::new();
+        loop {
+            if self.drops_cite_group() || !self.p.can_read() {
+                return None;
+            }
+            if self.i == close {
+                return Some((out, PartEnd::Close));
+            }
+            let start = self.i;
+            match self.cur_byte()? {
+                b';' => {
+                    self.i += 1;
+                    return Some((out, PartEnd::Separator));
+                }
+                first @ (b'@' | b'-') => {
+                    let suppress = first == b'-';
+                    let at = start + usize::from(suppress);
+                    // Oracle: `[[x]@a]` is no citation group, `[[x](u)@a]`,
+                    // `[[^1]@a]` and `[\]@a]` are.
+                    let after_bracket = self.prev() == Some(']')
+                        && self.word_end.0 != start
+                        && !self.escaped(start - 1)
+                        && matches!(out.last(), Some(Inline::Str(_) | Inline::Cite(_)));
+                    if (keys || after_bracket)
+                        && self.s.byte(at) == Some(b'@')
+                        && !self.after_word()
+                        && let Some((key, end)) = self.cite_key(at)
+                    {
+                        if after_bracket {
+                            return None;
+                        }
+                        self.i = end;
+                        self.word_end = (end, false);
+                        let mode = if suppress {
+                            CitationMode::SuppressAuthor
+                        } else {
+                            CitationMode::NormalCitation
+                        };
+                        return Some((out, PartEnd::Key(mode, key)));
+                    }
+                }
+                _ => {}
+            }
+            self.inline(InlineDestination::Result, &mut out);
+            if self.i == start {
+                self.i = self.s.next_pos(start);
+            }
+        }
+    }
+
+    fn suffix(&mut self, spaced: bool, text: Vec<Inline>) -> Vec<Inline> {
+        // A trailing abbreviation keeps its space as a no-break space.
+        let mut out = trim_inlines(self.p.finish_inlines(text, Window::Content, true, true));
+        if spaced && !out.is_empty() {
             out.insert_at(0, Inline::Space);
         }
         out
+    }
+
+    fn skip_white_space(&mut self) -> bool {
+        let start = self.i;
+        while matches!(self.cur_byte(), Some(b' ' | b'\t' | b'\n')) {
+            self.i += 1;
+        }
+        self.i > start
     }
 }

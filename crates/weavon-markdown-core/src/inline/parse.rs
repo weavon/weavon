@@ -11,20 +11,12 @@ impl Parser {
             return false;
         }
         let depth = self.depth;
+        let text = weavon_ast::join_text!("[", label, "]");
         self.count_only(|p| {
-            let empty = Slice::full("");
-            let mut inl = Inl::new(p, empty, Index::default(), false, depth);
-            let single = [label];
-            let owned;
-            let parts: &[&str] = if label.contains(';') {
-                owned = split_citations(label);
-                &owned
-            } else {
-                &single
-            };
-            let ok = inl.citations(parts).is_some();
+            let mut inl = Inl::new(p, Slice::full(&text), Index::default(), false, depth);
+            let found = inl.cite_group(0, label.len() + 1, false).is_some();
             inl.recycle_buffers();
-            ok
+            found
         })
     }
 
@@ -292,8 +284,18 @@ impl Parser {
         let cap = ((len * 2) / 5 + 4).max(4);
         let mut inl = Inl::new(self, slice, ix, in_link, depth);
         inl.window = kind;
-        let (mut out, needs_join, maybe_abbrev) = inl.seq_into_tracked(Vec::with_capacity(cap));
+        let (out, needs_join, maybe_abbrev) = inl.seq_into_tracked(Vec::with_capacity(cap));
         inl.recycle_buffers();
+        self.finish_inlines(out, kind, needs_join, maybe_abbrev)
+    }
+
+    pub(super) fn finish_inlines(
+        &mut self,
+        mut out: Vec<Inline>,
+        kind: Window,
+        needs_join: bool,
+        maybe_abbrev: bool,
+    ) -> Vec<Inline> {
         if needs_join {
             join_in_place(&mut out);
         }

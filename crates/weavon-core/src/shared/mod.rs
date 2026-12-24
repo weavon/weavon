@@ -77,7 +77,7 @@ pub use escape::{
     Quotes, escape_html, escape_html_into, image_file_name, percent_decode, percent_encode,
 };
 pub use fast_identifiers::{FastIdentifierSet, ascii_auto_identifier_into};
-pub use flatten::blocks_to_inlines;
+pub use flatten::{blocks_into_inlines, blocks_to_inlines};
 pub use fx_hash::{FastHashMap, FastHashSet, FxHasher};
 pub use html_attributes::is_html5_attribute;
 pub use identifiers::{

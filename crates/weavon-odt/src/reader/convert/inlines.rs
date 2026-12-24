@@ -832,7 +832,10 @@ mod tests {
                     Inline::Str("formula".into()),
                     Inline::Math(MathType::DisplayMath, "x".into()),
                 ]),
-                Block::Para(vec![Inline::Str("empty".into())]),
+                Block::Para(vec![
+                    Inline::Str("empty".into()),
+                    Inline::Math(MathType::DisplayMath, "".into()),
+                ]),
                 Block::Para(vec![
                     Inline::Str("other".into()),
                     Inline::image(Attr::default(), Vec::new(), Target::new("fallback.png", "")),

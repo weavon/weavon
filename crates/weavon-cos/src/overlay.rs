@@ -6,7 +6,7 @@
 //! rewrite writes only the objects that the catalog reaches
 //! (`WholeDocument`).
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::sync::Arc;
 
@@ -148,6 +148,18 @@ impl<'d, 's> Overlay<'d, 's> {
         })
     }
 
+    pub(crate) fn dict_at(&self, r: ObjRef) -> Result<Dict> {
+        Ok(self.dict(Some(&Object::Ref(r)))?.unwrap_or_default())
+    }
+
+    pub(crate) fn set_entry(&mut self, r: ObjRef, key: &str, value: Object) -> Result<()> {
+        if let Some(mut dict) = self.dict(Some(&Object::Ref(r)))? {
+            dict.insert(key, value);
+            self.set_object(r, Object::Dict(dict));
+        }
+        Ok(())
+    }
+
     pub(crate) fn array(&self, value: Option<&Object>) -> Result<Option<Vec<Object>>> {
         Ok(match self.object(value)? {
             Some(Object::Array(items)) => Some(items),
@@ -246,26 +258,32 @@ impl<'d, 's> Overlay<'d, 's> {
     }
 
     pub(crate) fn reachable(&self) -> Result<BTreeSet<ObjRef>> {
+        self.visit_reachable(&mut |_| {})
+    }
+
+    pub(crate) fn visit_reachable(
+        &self,
+        visit: &mut dyn FnMut(&Object),
+    ) -> Result<BTreeSet<ObjRef>> {
         let mut seen = BTreeSet::new();
-        let mut queue = VecDeque::from([Object::Ref(self.root()?)]);
-        queue.extend(self.info.iter().cloned());
-        let mut refs = Vec::new();
-        while let Some(object) = queue.pop_front() {
+        let mut refs = vec![self.root()?];
+        if let Some(info) = &self.info {
+            collect_refs(info, &mut refs);
+        }
+        while let Some(r) = refs.pop() {
             self.limits().check()?;
-            refs.clear();
-            collect_refs(&object, &mut refs);
-            for r in refs.drain(..) {
-                if !seen.insert(r) {
-                    continue;
-                }
-                if seen.len() > self.limits().max_objects as usize {
-                    return Err(CosError::Limit(Limit::Objects));
-                }
-                match self.get(r)? {
-                    Node::Object(object) => queue.push_back(object),
-                    Node::Stream(stream) => queue.push_back(Object::Dict(stream.dict)),
-                }
+            if !seen.insert(r) {
+                continue;
             }
+            if seen.len() > self.limits().max_objects as usize {
+                return Err(CosError::Limit(Limit::Objects));
+            }
+            let object = match self.get(r)? {
+                Node::Object(object) => object,
+                Node::Stream(stream) => Object::Dict(stream.dict),
+            };
+            visit(&object);
+            collect_refs(&object, &mut refs);
         }
         Ok(seen)
     }

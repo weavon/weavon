@@ -8,8 +8,11 @@ use weavon_ast::Text;
 
 use crate::SceneError;
 use crate::ids::{DrawingId, SectionId};
-use crate::para::{Border, Shading};
-use crate::units::{ColorRef, Extent, Length, PctThousandths, SignedLength, Width};
+use crate::para::{Align, Border, Shading};
+use crate::shape::{ShapeFormat, ShapePath, TextBoxFormat};
+use crate::sheet::{ColIx, RowIx};
+use crate::slide::Placeholder;
+use crate::units::{Extent, Length, Offset, PctThousandths, SignedLength, Width};
 
 /// A table with a normalized grid. The reader resolves `w:gridBefore`,
 /// `w:gridAfter` and `w:vMerge` as Word draws them before it calls
@@ -152,7 +155,11 @@ impl Cell {
 pub struct TableFormat {
     /// The preferred width.
     pub width: Width,
-    /// The indent from the margin.
+    /// The place between the margins (`w:jc`): [`Align::Start`],
+    /// [`Align::Center`] or [`Align::End`].
+    pub align: Align,
+    /// The distance from the margin to the start edge of a table that is at
+    /// the start.
     pub indent: SignedLength,
     /// The borders of the table (`w:tblBorders`).
     pub borders: TableBorders,
@@ -237,6 +244,11 @@ pub struct Drawing {
     pub flip: Flip,
     /// The picture, the text box, the shape or the group.
     pub content: DrawingContent,
+    /// The point of a group from which its children measure their offset. A
+    /// child can be outside the box of its group, so the point can be negative.
+    pub child_origin: Offset,
+    /// The placeholder that the drawing fills (`p:ph`).
+    pub placeholder: Option<Placeholder>,
 }
 
 impl Drawing {
@@ -248,7 +260,23 @@ impl Drawing {
             rotation: Rotation::default(),
             flip: Flip::default(),
             content,
+            child_origin: Offset::default(),
+            placeholder: None,
         }
+    }
+
+    pub(crate) fn heap_bytes(&self) -> usize {
+        let outline = match &self.placement {
+            DrawingPlacement::Floating { floating } => floating.outline.as_ref(),
+            _ => None,
+        };
+        let content = match &self.content {
+            DrawingContent::Picture { src } => src.len(),
+            DrawingContent::TextBox { format } => format.shape.heap_bytes(),
+            DrawingContent::Shape { format } => format.heap_bytes(),
+            DrawingContent::Group => 0,
+        };
+        content + outline.map_or(0, ShapePath::heap_bytes)
     }
 }
 
@@ -268,7 +296,8 @@ pub enum DrawingPlacement {
     InGroup {
         /// The group drawing that holds this drawing.
         group: DrawingId,
-        /// The offset in the group.
+        /// The offset from [`Drawing::child_origin`] of the group. The reader
+        /// applies the scale of the group (`a:chExt`).
         offset: Extent,
     },
 }
@@ -283,12 +312,28 @@ pub struct Floating {
     pub position: Position,
     /// The text wrap.
     pub wrap: Wrap,
+    /// The sides that get text, for a wrap with text beside the drawing
+    /// (`wrapText`).
+    pub side: WrapSide,
+    /// The space between the drawing and the text (`distT`, `distB`, `distL`
+    /// and `distR`). `start` is the left side and `end` the right side.
+    pub distance: Insets,
+    /// The outline of a tight or through wrap (`wp:wrapPolygon`), or `None`
+    /// for the outline of the drawing.
+    pub outline: Option<ShapePath>,
     /// The paint order.
     pub z: ZOrder,
     /// The drawing can overlap other drawings.
     pub allow_overlap: bool,
     /// The position is relative to the table cell that holds the anchor.
     pub in_cell: bool,
+}
+
+impl Floating {
+    /// The drawing paints behind the text (`wp:anchor/@behindDoc`).
+    pub fn is_behind_text(&self) -> bool {
+        self.z.behind_text || matches!(self.wrap, Wrap::None { behind: true })
+    }
 }
 
 /// What a floating drawing is anchored to.
@@ -298,7 +343,8 @@ pub enum FloatAnchor {
     /// The run that holds it.
     #[default]
     Run,
-    /// A section, for a drawing of a header or a slide.
+    /// A section, for a drawing of a header, a slide or a sheet. The builder
+    /// sets this value on each drawing that a slide or a sheet lists.
     Section {
         /// The section that the drawing belongs to.
         section: SectionId,
@@ -340,6 +386,13 @@ pub enum HPos {
         /// The part.
         pct: PctThousandths,
     },
+    /// An offset from the start of a sheet column.
+    SheetColumn {
+        /// The column.
+        column: ColIx,
+        /// The offset.
+        by: SignedLength,
+    },
 }
 
 impl Default for HPos {
@@ -375,6 +428,13 @@ pub enum VPos {
         from: VRef,
         /// The part.
         pct: PctThousandths,
+    },
+    /// An offset from the top of a sheet row.
+    SheetRow {
+        /// The row.
+        row: RowIx,
+        /// The offset.
+        by: SignedLength,
     },
 }
 
@@ -487,12 +547,31 @@ pub enum Wrap {
     },
 }
 
+/// The sides of a floating drawing that get text (`ST_WrapText`).
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum WrapSide {
+    /// Both sides (`bothSides`).
+    #[default]
+    Both,
+    /// The left side (`left`).
+    Left,
+    /// The right side (`right`).
+    Right,
+    /// The side with more space (`largest`).
+    Largest,
+}
+
 /// The paint order of a floating drawing (`wp:anchor/@relativeHeight`).
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ZOrder {
     /// The relative height. A higher value paints later.
     pub relative_height: u32,
+    /// The drawing paints behind the text, for a drawing with a wrap.
+    /// [`Wrap::None`] has its own value. [`Floating::is_behind_text`] reads
+    /// both.
+    pub behind_text: bool,
 }
 
 /// The rotation of a drawing, in 60,000ths of a degree.
@@ -517,12 +596,15 @@ pub struct Flip {
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub enum DrawingContent {
-    /// A picture (`pic:pic`).
+    /// A full picture (`pic:pic`). A picture with a crop, an outline or a
+    /// different geometry is a [`DrawingContent::Shape`] with a
+    /// [`Fill::Image`](crate::Fill::Image).
     Picture {
         /// The path of the media file, as the tree `Image` shows it.
         src: Text,
     },
-    /// A text box. The content is the story of the drawing.
+    /// A text box. The content is the story of the drawing. A table of a slide
+    /// (`p:graphicFrame`) is a text box whose story holds the table.
     TextBox {
         /// The format of the box.
         format: TextBoxFormat,
@@ -536,48 +618,16 @@ pub enum DrawingContent {
     Group,
 }
 
-/// The format of a text box.
-#[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct TextBoxFormat {
-    /// The inner margins.
-    pub insets: Insets,
-    /// The background of the box, or `None` for no fill.
-    pub fill: Option<Fill>,
-    /// The outline.
-    pub line: Option<Line>,
-    /// The text runs from top to bottom.
-    pub vertical: bool,
-}
-
-/// The format of a shape.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct ShapeFormat {
-    /// The preset geometry, for example `rect`.
-    pub geometry: Text,
-    /// The inside colour of the shape, or `None` for no fill.
-    pub fill: Option<Fill>,
-    /// The outline.
-    pub line: Option<Line>,
-}
-
-/// A fill of one colour.
-#[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Fill {
-    /// The colour.
-    pub color: ColorRef,
-}
-
-/// An outline.
-#[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Line {
-    /// The thickness of the outline.
-    pub width: Length,
-    /// The colour.
-    pub color: ColorRef,
+impl DrawingContent {
+    /// The path of the media file, for a picture and for a shape with an
+    /// image fill.
+    pub fn image_src(&self) -> Option<&Text> {
+        match self {
+            Self::Picture { src } => Some(src),
+            Self::Shape { format } => format.image_src(),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]

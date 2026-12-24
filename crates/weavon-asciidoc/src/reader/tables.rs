@@ -1,15 +1,19 @@
 use std::path::Path;
+use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
+use weavon_ast::source::NodeKind;
 use weavon_ast::{Alignment, Block, Cell, ColSpec, ColWidth, Inline, Row, Table, TableBody};
 
+use super::blocks::lines::interrupt;
 use super::{
     State, attrs,
-    blocks::{Sections, caption},
+    blocks::Sections,
     inlines::{block_cost, monospace},
 };
 use crate::limit;
+use weavon_core::CompatMode;
 
 #[derive(Default)]
 struct Column {
@@ -75,7 +79,15 @@ impl State<'_> {
                 },
             })
             .collect();
+        // The copies of a cell have no text of their own.
+        let copied = entries.iter().any(|entry| entry.copies > 1);
+        let trace = self.trace.take_if(|_| copied);
+        self.join(&body, lines);
         let rows = self.place_cells(entries, &columns, &mut generated, path, depth)?;
+        self.unjoin();
+        if copied {
+            self.trace = trace;
+        }
         self.assemble_table(lines, attributes, specs, rows, depth)
     }
 
@@ -88,9 +100,21 @@ impl State<'_> {
         depth: usize,
     ) -> Result<Vec<Row>> {
         let width = columns.len();
-        let loose = entries
-            .iter()
-            .any(|entry| entry.value.trim().contains("\n\n"));
+        // Pandoc makes the text of all cells paragraphs when one cell holds
+        // a block or a blank line.
+        let default = columns.iter().find_map(|column| column.style);
+        let loose = entries.iter().any(|entry| {
+            let value = entry.value.trim();
+            let first = value.lines().next();
+            value.contains("\n\n")
+                || match column_style(entry.spec).or(default) {
+                    Some('l') => first.is_some(),
+                    Some('a') => {
+                        first.is_some_and(|line| interrupt(line, Some(true), CompatMode::Native))
+                    }
+                    _ => false,
+                }
+        });
         let mut rows = Vec::new();
         let mut row = Row::default();
         let mut col = 0;
@@ -148,7 +172,7 @@ impl State<'_> {
                         copy
                     } else {
                         let before = self.headings.len();
-                        let content = self.table_cell(item.value, mode, loose, path, depth)?;
+                        let content = self.table_cell(item.value, style, loose, path, depth)?;
                         if copy != 0 {
                             self.charge(block_cost(&content))?;
                         }
@@ -205,9 +229,12 @@ impl State<'_> {
             col_specs: specs,
             ..Table::default()
         };
-        if let Some(title) = attributes.title {
-            table.caption = caption(self.inlines(title, depth + 1)?);
-        }
+        table.caption = self.caption(attributes.title, depth)?;
+        table.attr = attributes.attr.clone();
+        table.attr.attributes.retain(|(key, _)| {
+            !weavon_ast::is_name!(key.as_str(), "cols" | "format" | "separator")
+        });
+        table.attr.attributes.sort_cold();
         if footer
             && !rows.is_empty()
             && let Some(row) = rows.pop()
@@ -243,23 +270,26 @@ impl State<'_> {
     fn table_cell(
         &mut self,
         raw: &str,
-        mode: Option<char>,
+        style: Option<char>,
         loose: bool,
         path: &Path,
         depth: usize,
     ) -> Result<Vec<Block>> {
         let value = raw.trim();
-        let content = match mode {
+        let content = match style {
             Some('a') => self.blocks(
                 &value.lines().collect::<Vec<_>>(),
                 path,
                 depth + 1,
-                Sections::Cell,
+                Sections::Cell { loose },
             )?,
-            Some('l') => vec![Block::code_block(
-                Default::default(),
-                weavon_core::shared::text_from(raw.trim_start()),
-            )],
+            Some('l') => {
+                self.mark(NodeKind::CodeBlock, value);
+                vec![Block::code_block(
+                    Default::default(),
+                    weavon_core::shared::text_from(raw.trim_start()),
+                )]
+            }
             _ if value.is_empty() => Vec::new(),
             _ => {
                 let mut contents = Vec::new();
@@ -268,14 +298,33 @@ impl State<'_> {
                     let comment =
                         |line: &str| line.trim_start().starts_with("//") && line.trim() != "//";
                     let trailing_comment = text.lines().last().is_some_and(comment);
-                    let text = text
+                    let lines = text
                         .lines()
                         .filter(|line| {
                             !comment(line) && !(line.starts_with('[') && line.ends_with(']'))
                         })
-                        .collect::<Vec<_>>()
-                        .join("\n");
+                        .collect::<Vec<_>>();
+                    let text = lines.join("\n");
+                    self.join(&text, &lines);
+                    let mono = (style == Some('m')).then(|| self.start_mono());
                     let mut inline = self.inlines(&text, depth + 1)?;
+                    if let Some(mono) = mono {
+                        self.end_mono(mono, None);
+                    }
+                    if !inline.is_empty() {
+                        let kind = if loose {
+                            NodeKind::Para
+                        } else {
+                            NodeKind::Plain
+                        };
+                        self.mark(kind, &text);
+                        match style {
+                            Some('e') => self.mark_nested(NodeKind::Emph, &text),
+                            Some('s') => self.mark_nested(NodeKind::Strong, &text),
+                            _ => {}
+                        }
+                    }
+                    self.unjoin();
                     if trailing_comment && !inline.is_empty() {
                         inline.push(Inline::SoftBreak);
                     }
@@ -307,10 +356,9 @@ fn column_specs(attributes: &attrs::Attributes<'_>, generated: &mut usize) -> Re
             for _ in 0..repeat {
                 columns.push(Column {
                     align: alignment(spec),
-                    weight: spec
-                        .trim_matches(|ch: char| !ch.is_ascii_digit() && ch != '.')
-                        .parse::<f64>()
-                        .ok(),
+                    weight: weavon_data::parse_f64(
+                        spec.trim_matches(|ch: char| !ch.is_ascii_digit() && ch != '.'),
+                    ),
                     style: column_style(spec),
                 });
             }
@@ -352,12 +400,13 @@ fn cell_entries<'a>(
             .enumerate()
         {
             let mut quoted = false;
-            for value in line.split(|ch| {
+            let values = line.split(|ch| {
                 if format == "csv" && ch == '"' {
                     quoted = !quoted;
                 }
                 ch == separator && !quoted
-            }) {
+            });
+            for value in values {
                 if index == 0 {
                     first_columns += 1;
                 }
@@ -396,7 +445,7 @@ fn cell_entries<'a>(
                     first_columns = first_columns.saturating_add(slots);
                     inferred_extra = inferred_extra.saturating_add(slots - 1);
                     if inferred_extra > generated {
-                        return Err(crate::BoxError::from(limit("table cells")));
+                        return Err(limit("table cells"));
                     }
                 }
                 token = index + ch.len_utf8();
@@ -462,7 +511,7 @@ fn number(value: &str) -> Result<usize> {
     if value.is_empty() {
         return Ok(1);
     }
-    let number = value.parse::<usize>().map_err(|_| limit("table cells"))?;
+    let number = weavon_data::parse_usize(value).ok_or_else(|| limit("table cells"))?;
     Ok(number.max(1))
 }
 
@@ -473,7 +522,7 @@ fn entry<'a>(spec: &'a str, value: &'a str, cap: usize) -> Result<Entry<'a>> {
         col = number(horizontal)?;
         row = number(vertical)?;
         if row.saturating_mul(col) - 1 > cap || row > i64::MAX as usize {
-            return Err(crate::BoxError::from(limit("table cells")));
+            return Err(limit("table cells"));
         }
     } else if let Some((count, _)) = spec.split_once('*') {
         copies = number(count)?;

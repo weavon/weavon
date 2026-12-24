@@ -95,7 +95,11 @@ impl Parser {
             }
             match quote_start(line.t()) {
                 Some(text) => inner.push(line.tail(text, line.n)),
-                None if self.ends_lazy_quote(line.t()) => break,
+                None if line.t().trim_start_matches(SPACE).starts_with('>')
+                    || self.ends_lazy_quote(line.t()) =>
+                {
+                    break;
+                }
                 None if self.in_list && self.def_marker(line.t()).is_some() => break,
                 // In a list item, a list marker ends the quote as it ends a
                 // paragraph of the item.
@@ -119,14 +123,7 @@ impl Parser {
                 {
                     break;
                 }
-                None if !self.ext(Extension::BlankBeforeHeader)
-                    && line.indent() <= 3
-                    && self.atx(line.t().trim_start_matches(SPACE)).is_some() =>
-                {
-                    inner.push(line.dedent(line.indent()));
-                }
-                None if j == 1 && blank(text) => inner.push(line.dedent(line.indent())),
-                None => inner.push(line.clone()),
+                None => inner.push(line.dedent(line.indent())),
             }
             j += 1;
         }

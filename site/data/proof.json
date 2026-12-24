@@ -8,22 +8,22 @@
       "pointer": "/version"
     },
     {
-      "text": "67,041",
+      "text": "67,143",
       "file": "spec/capabilities.json",
       "pointer": "/summary/units/passing"
     },
     {
-      "text": "67,041",
+      "text": "67,143",
       "file": "spec/capabilities.json",
       "pointer": "/summary/units/total"
     },
     {
-      "text": "66,908",
+      "text": "67,010",
       "file": "spec/capabilities.json",
       "pointer": "/summary/units/byte_identical"
     },
     {
-      "text": "67,041",
+      "text": "67,143",
       "file": "spec/capabilities.json",
       "pointer": "/summary/units/total"
     },

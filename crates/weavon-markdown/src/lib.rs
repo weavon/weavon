@@ -19,6 +19,8 @@ mod cache_tests;
 #[cfg(test)]
 mod conformance_tests;
 #[cfg(test)]
+mod cut_tests;
+#[cfg(test)]
 mod depth_tests;
 mod inline;
 mod native;
@@ -126,17 +128,20 @@ fn parse(text: &str, mut parser: block::Parser, context: &mut Context) -> Result
     parser.cancel = context.cancel_token().cloned();
     parser.max_table_cells = context.limits.max_table_cells;
     parser.track_spans = context.track_source_spans();
-    let result = parser.parse_document(text);
+    block::Cold(&mut parser).cold_state_mut().macros =
+        weavon_latex_reader::Macros::with_limits_of(context);
+    let mut result = parser.parse_document(text);
     let texts = std::mem::take(&mut block::Cold(&mut parser).cold_state_mut().graphicspath_texts);
-    if !texts.is_empty() {
-        let macros = parser.ext(Extension::LatexMacros);
-        context
-            .state
-            .resource_path
-            .extend(weavon_latex_reader::graphicspath_folders(
-                texts.iter().map(|text| &**text),
-                macros,
-            ));
+    if result.is_ok() && !texts.is_empty() {
+        let folders = weavon_latex_reader::graphicspath_folders_within(
+            texts.iter().map(|(text, raw_use)| (&**text, *raw_use)),
+            parser.ext(Extension::LatexMacros),
+            context,
+        );
+        context.state.resource_path.extend(folders);
+        if let Err(error) = context.check_deadline() {
+            result = Err(error);
+        }
     }
     if let Ok(doc) = &result {
         context.store_spans(parser.take_span_recorder(), &doc.blocks);
@@ -151,6 +156,38 @@ fn parse(text: &str, mut parser: block::Parser, context: &mut Context) -> Result
 mod tests {
     use super::*;
     use weavon_core::{Error, Extensions, default_extensions};
+
+    #[test]
+    fn raw_tex_has_the_macro_limit_of_the_caller() {
+        let mut definitions = String::from("\\def\\a{xx}\n");
+        for (inner, outer) in ('a'..'m').zip('b'..='m') {
+            definitions.push_str(&format!("\\def\\{outer}{{\\{inner}\\{inner}}}\n"));
+        }
+        let input = format!(
+            "{definitions}\n$\\m$\n\n\\begin{{center}}\n{definitions}\\m\n\\graphicspath{{{{sub/}}}}\n\\end{{center}}\n"
+        );
+        let mut options = ReaderOptions::default();
+        options.extensions = default_extensions("markdown");
+        for (limit, expanded) in [(None, true), (Some(0), false)] {
+            let mut context = Context::pure();
+            if let Some(limit) = limit {
+                context.limits.max_macro_expansions = limit;
+            }
+            let start = context.state.resource_path.len();
+            let doc = read_markdown(&input, "", &options, &mut context).expect("valid input");
+            let json = weavon_ast::json::to_json(&doc);
+            assert_eq!(
+                json.contains(r#"{"t":"InlineMath"},"\\m""#),
+                !expanded,
+                "{limit:?}"
+            );
+            assert_eq!(
+                context.state.resource_path.len() > start,
+                expanded,
+                "{limit:?}"
+            );
+        }
+    }
 
     #[test]
     fn repeated_footnotes_charge_the_read_budget() {
@@ -628,6 +665,37 @@ mod tests {
             read_markdown(&input, "", &options, &mut context),
             Err(Error::App(_))
         ));
+    }
+
+    #[test]
+    fn the_text_of_nested_citations_counts_as_expansion() {
+        let mut options = ReaderOptions::default();
+        options.extensions = default_extensions("markdown");
+        for (open, close) in [
+            ("[@a ", "]"),
+            ("@a [@b ", "]"),
+            ("@a [x; @b ", "]"),
+            ("-@a [@b ", "]"),
+            ("@a [x ", "]"),
+        ] {
+            for (depth, inner) in [(12, 1), (120, 25_000)] {
+                let text = format!(
+                    "{}{}{}",
+                    open.repeat(depth),
+                    "x ".repeat(inner),
+                    close.repeat(depth)
+                );
+                let result = read_markdown(&text, "", &options, &mut Context::pure());
+                if depth == 12 {
+                    assert!(result.is_ok(), "{open:?}: {result:?}");
+                } else {
+                    assert!(
+                        matches!(result, Err(Error::App(_))),
+                        "{open:?} has no error"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

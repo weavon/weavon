@@ -132,3 +132,4 @@
 ! 84: The end of a group does not match its start
 ! 85: Missing left brace
 ! 86: The end of a group does not match its start
+page [6, 5, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000

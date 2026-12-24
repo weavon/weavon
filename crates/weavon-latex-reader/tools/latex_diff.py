@@ -61,6 +61,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools"))
+from oracle import declared_number  # noqa: E402
 from paths import cargo_binary  # noqa: E402
 PROBES = ROOT / "conformance/cases/latex-reader/probes.toml"
 WEAVON = cargo_binary("weavon", "debug", root=ROOT)
@@ -921,7 +922,7 @@ def oracle_identity(oracle_path):
 def open_oracle_cache():
     cache_dir = Path(os.environ.get("TMPDIR", "/tmp"))
     cache_dir.mkdir(parents=True, exist_ok=True)
-    db_path = cache_dir / "weavon-latex-oracle-3.14.sqlite"
+    db_path = cache_dir / f"weavon-latex-oracle-{declared_number()}.sqlite"
     conn = sqlite3.connect(str(db_path))
     conn.execute(
         """
@@ -998,7 +999,7 @@ def run_oracle_batch(requests):
         else:
             missing.append((req, fmt, standalone, verbose, files, files_json, text))
     if missing:
-        sys.stderr.write(f"Querying Pandoc 3.14 oracle for {len(missing)} uncached cases...\n")
+        sys.stderr.write(f"Querying Pandoc {declared_number()} oracle for {len(missing)} uncached cases...\n")
         def worker(item):
             req, fmt, standalone, verbose, files, files_json, text = item
             res = run_oracle_one(oracle, text, fmt, standalone=standalone, verbose=verbose, files=files or None)
@@ -1165,9 +1166,9 @@ def cmd_table_live(contexts):
     out = [
         "# Work list of the LaTeX reader",
         "",
-        "Made by `tools/latex_diff.py table-live` from the Pandoc 3.14 oracle results. Do not edit.",
+        f"Made by `tools/latex_diff.py table-live` from the Pandoc {declared_number()} oracle results. Do not edit.",
         "The order is the estimated frequency in real documents. A state",
-        "counts the probe contexts that give the bytes of Pandoc 3.14:",
+        f"counts the probe contexts that give the bytes of Pandoc {declared_number()}:",
         "equal (all), not started (not all, and no string in the reader sources",
         "names it), partial (some), different (none).",
         "The scope is 15 fixed contexts. Each context has the name with one",
@@ -1219,7 +1220,7 @@ def write_table():
         "",
         "Made by `tools/latex_diff.py table` from the probe results. Do not edit.",
         "The order is the estimated frequency in real documents. A state",
-        "counts the probe contexts that give the bytes of Pandoc 3.14:",
+        f"counts the probe contexts that give the bytes of Pandoc {declared_number()}:",
         "equal (all), not started (not all, and no string in the reader sources",
         "names it), partial (some), different (none).",
         "The scope is 15 fixed contexts. Each context has the name with one",

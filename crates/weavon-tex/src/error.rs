@@ -22,6 +22,8 @@ pub enum Limit {
     LiveBytes,
     /// [`Limits::output_bytes`](crate::Limits::output_bytes).
     OutputBytes,
+    /// [`Limits::box_nesting`](crate::Limits::box_nesting).
+    BoxNesting,
     /// [`Limits::problems`](crate::Limits::problems).
     Problems,
     /// [`Limits::deadline`](crate::Limits::deadline).
@@ -34,11 +36,17 @@ pub enum Limit {
 pub enum Halt {
     /// The run reached a limit.
     Limit(Limit),
+    /// The run reached a command that only writes a PDF file, for example
+    /// `\pdfximage`. pdfTeX also stops here when `\pdfoutput` is zero.
+    PdfMode,
 }
 
 impl fmt::Display for Halt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Halt::Limit(limit) = self;
+        let limit = match self {
+            Halt::Limit(limit) => limit,
+            Halt::PdfMode => return f.write_str("the TeX run needs the PDF mode of pdfTeX"),
+        };
         let name = match limit {
             Limit::Steps => "steps",
             Limit::Nesting => "nested expansions",
@@ -49,6 +57,7 @@ impl fmt::Display for Halt {
             Limit::Names => "control sequence names",
             Limit::LiveBytes => "bytes in memory",
             Limit::OutputBytes => "bytes of output",
+            Limit::BoxNesting => "boxes in boxes",
             Limit::Problems => "problems",
             Limit::Deadline => return f.write_str("the TeX run reached its deadline"),
         };
@@ -114,6 +123,43 @@ problems! {
     MissingBox "Missing box"
     MissingMathShift "Missing math shift character"
     MissingDelimiter "Missing delimiter"
+    BadFont "The metrics of a font are not correct"
+    LeadersWithoutGlue "Leaders not followed by proper glue"
+    IncompatibleList "The list of a box does not agree with the current list"
+    InsertPage "\\insert255 is not possible"
+    ImproperDiscretionary "Improper discretionary list"
+    MathDiscretionary "Illegal math \\discretionary"
+    LongDiscretionary "Discretionary list is too long"
+    InfiniteShrink "Infinite glue shrinkage"
+    BadHyphenation "Improper \\hyphenation"
+    BadPatterns "Bad \\patterns"
+    BadMatchPattern "Invalid pattern of \\pdfmatch"
+    LatePatterns "Too late for \\patterns"
+    DuplicatePattern "Duplicate pattern"
+    NotLetter "Not a letter"
+    InsertNeedsVBox "Insertions can only be added to a vbox"
+    SplitNeedsVBox "\\vsplit needs a \\vbox"
+    PageBoxNotVoid "\\box255 is not void"
+    PageBoxNotUsed "Output routine did not use all of \\box255"
+    OutputLoop "The output routine did not ship a page many times"
+    UnbalancedOutput "Unbalanced output routine"
+    HugePage "Huge page cannot be shipped out"
+    ImproperAlignment "Improper \\halign inside math"
+    MissingParameter "Missing # in alignment preamble"
+    TwoParameters "Only one # is allowed per tab"
+    InterwovenAlignment "Interwoven alignment preambles are not allowed"
+    ExtraTab "Extra alignment tab"
+    MisplacedTab "Misplaced alignment tab, \\cr or \\span"
+    MissingRowEnd "Missing \\cr"
+    DoubleSuperscript "Double superscript"
+    DoubleSubscript "Double subscript"
+    MissingMathFonts "Math formula deleted because of insufficient fonts"
+    UndefinedFamily "A math font family has no font"
+    AmbiguousFraction "Ambiguous fraction"
+    MisplacedLimits "Limit controls must follow a math operator"
+    ExtraFence "Extra \\middle or \\right"
+    BadSpecial "Incorrect \\special for a drawing, a color or a character"
+    NeedsPdfMode "The command is only for the PDF mode of pdfTeX"
     ErrorMessage "\\errmessage"
 }
 

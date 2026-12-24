@@ -1,8 +1,8 @@
 //! Page presets, archival standards and the LaTeX fallback mode.
 
-use super::hyphen::Hyphens;
-use super::layout::Align;
 use super::{EmbeddedPdfOptions, PageSize};
+use weavon_typeset::hyphen::Hyphens;
+use weavon_typeset::layout::Align;
 
 /// A named set of page and type settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

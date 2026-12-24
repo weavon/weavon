@@ -1,5 +1,8 @@
+use super::graphics::image_file;
 use super::*;
 use weavon_ast::join_text;
+use weavon_core::byte_source::SliceSource;
+use weavon_cos::{CosDoc, CosError, CosLimits, PdfAudit, audit_text};
 
 /// Extracted text, metadata, annotations, structure-tree strings, and embedded
 /// images from a PDF, used by `weavon redact --verify` to audit that zero
@@ -20,12 +23,15 @@ pub struct PdfAuditSurface {
     pub info_entries: Vec<(String, String)>,
     /// Raw XMP metadata XML from Catalog `/Metadata`, if present.
     pub xmp_metadata: Option<String>,
-    /// Additional XMP metadata streams `(location, xml)` found on Image or Form XObjects.
+    /// Each other XMP metadata stream `(location, xml)`, such as the metadata of a page.
     pub extra_xmp: Vec<(String, String)>,
     /// Link annotation `/URI` and `/Contents` entries `(location, value)`.
     pub link_uris: Vec<(String, String)>,
-    /// Raw embedded JPEG streams `(location, bytes)` found in page and nested Form XObjects.
+    /// Embedded JPEG files `(location, bytes)` found in each image stream and inline image.
     pub embedded_jpegs: Vec<(String, Vec<u8>)>,
+    /// Each text of the file that [`weavon_cos::audit_text`] finds, such as the strings, the names,
+    /// the comments, the scripts, the XFA form and the attached files.
+    pub hidden_texts: Vec<String>,
     /// Non-empty whenever any part of the PDF audit was truncated, undecodable, or hit a budget/limit.
     pub incomplete_reasons: Vec<String>,
 }
@@ -99,7 +105,7 @@ pub(super) fn scan_audit_content_stream(
     let mut text_out = String::new();
     let max_depth = doc.max_depth();
     let mut parser = Parser::new(stream, 0, max_depth);
-    parser.lexer.max_tokens = 2_000_000;
+    parser.lexer.max_tokens = MAX_CONTENT_TOKENS;
     let mut operands: Vec<Object> = Vec::new();
     let mut in_inline_dict = false;
 
@@ -287,29 +293,16 @@ pub(super) fn audit_resources_recursive(
                     .and_then(|o| o.as_name().map(str::to_owned));
                 match subtype.as_deref() {
                     Some("Image") => {
-                        let is_dct = match doc.lookup(&stream.dict, "Filter") {
-                            Ok(Object::Name(f)) => f.as_ref() == "DCTDecode",
-                            Ok(Object::Array(arr)) => arr.iter().any(|f| {
-                                matches!(doc.resolve(f), Ok(Object::Name(name)) if &*name == "DCTDecode")
-                            }),
-                            _ => false,
-                        };
-                        if is_dct {
-                            match doc.encoded_stream_bytes(&stream) {
-                                Ok(Some(data)) => surface.embedded_jpegs.push((
-                                    join_text!(loc_prefix, ":image-", name),
-                                    data.into_owned(),
-                                )),
-                                Ok(None) => surface.incomplete_reasons.push(join_text!(
-                                    xobj_loc,
-                                    ": the encrypted JPEG data is not valid"
-                                )),
-                                Err(err) => surface.incomplete_reasons.push(join_text!(
-                                    xobj_loc,
-                                    ": JPEG stream read error: ",
-                                    err
-                                )),
-                            }
+                        match image_file(doc, &stream, "DCTDecode") {
+                            Some(Ok(jpeg)) => surface
+                                .embedded_jpegs
+                                .push((join_text!(loc_prefix, ":image-", name), jpeg)),
+                            Some(Err(reason)) => surface.incomplete_reasons.push(join_text!(
+                                xobj_loc,
+                                ": the JPEG data does not decode: ",
+                                reason
+                            )),
+                            None => {}
                         }
                         extract_stream_xmp(
                             doc,
@@ -407,11 +400,11 @@ pub fn extract_pdf_audit_surface(bytes: &[u8]) -> Result<PdfAuditSurface> {
     match doc.lookup(&catalog, "Metadata") {
         Ok(Object::Null) => {}
         Ok(Object::Stream(stream)) => match doc.decode_stream(&stream) {
-            Ok(Ok(decoded)) => match String::from_utf8(decoded) {
-                Ok(xml) => surface.xmp_metadata = Some(xml),
-                Err(_) => surface
-                    .incomplete_reasons
-                    .push("pdf:xmp: catalog /Metadata stream is not valid UTF-8".to_owned()),
+            Ok(Ok(decoded)) => match decode_xmp_text(&decoded) {
+                Some(xml) => surface.xmp_metadata = Some(xml),
+                None => surface.incomplete_reasons.push(
+                    "pdf:xmp: catalog /Metadata stream is not valid UTF-8 or UTF-16".to_owned(),
+                ),
             },
             Ok(Err(msg)) => surface.incomplete_reasons.push(join_text!(
                 "pdf:xmp: catalog /Metadata decode failed: ",
@@ -590,5 +583,62 @@ pub fn extract_pdf_audit_surface(bytes: &[u8]) -> Result<PdfAuditSurface> {
         }
     }
 
+    add_hidden(&mut surface, bytes);
     Ok(surface)
+}
+
+fn hidden_audit(bytes: &[u8]) -> std::result::Result<PdfAudit, CosError> {
+    let source = SliceSource(bytes);
+    audit_text(&CosDoc::open(&source, CosLimits::default())?)
+}
+
+fn add_hidden(surface: &mut PdfAuditSurface, bytes: &[u8]) {
+    let audit = match hidden_audit(bytes) {
+        Ok(audit) => audit,
+        Err(error) => {
+            return surface.incomplete_reasons.push(join_text!(
+                "pdf:hidden: the objects of the file could not be read: ",
+                error
+            ));
+        }
+    };
+    let known: HashSet<&[u8]> = surface
+        .embedded_jpegs
+        .iter()
+        .map(|(_, jpeg)| jpeg.as_slice())
+        .collect();
+    let new: Vec<_> = audit
+        .jpegs
+        .into_iter()
+        .filter(|(_, jpeg)| !known.contains(jpeg.as_slice()))
+        .map(|(r, jpeg)| (join_text!("pdf:object-", r.num, ":image"), jpeg))
+        .collect();
+    surface.embedded_jpegs.extend(new);
+    let known = surface.extra_xmp.iter().map(|(_, xml)| xml);
+    let mut known: HashSet<String> = known.chain(&surface.xmp_metadata).cloned().collect();
+    for (r, packet) in audit.packets {
+        let location = join_text!("pdf:object-", r.num, ":xmp");
+        let Some(xml) = decode_xmp_text(&packet) else {
+            let reason = join_text!(location, ": the metadata is not valid UTF-8 or UTF-16");
+            surface.incomplete_reasons.push(reason);
+            continue;
+        };
+        if !xml.is_empty() && known.insert(xml.clone()) {
+            surface.extra_xmp.push((location, xml));
+        }
+    }
+    let text = audit.text;
+    surface.hidden_texts = text.texts;
+    for (objects, reason) in [
+        (text.unchecked, "does not decode or parse"),
+        (
+            text.binary_files,
+            "is an attached file that is not text, so its content is not checked",
+        ),
+    ] {
+        for r in objects {
+            let reason = join_text!("pdf:hidden: object ", r.num, " ", reason);
+            surface.incomplete_reasons.push(reason);
+        }
+    }
 }

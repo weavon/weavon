@@ -86,6 +86,23 @@ id!(
     ListDefId
 );
 
+id!(
+    /// A theme of a presentation.
+    ThemeId
+);
+id!(
+    /// A slide master.
+    SlideMasterId
+);
+id!(
+    /// A slide layout.
+    SlideLayoutId
+);
+id!(
+    /// A cell style of a workbook.
+    SheetStyleId
+);
+
 /// A node of the key mirror: the preorder index of a block or a meta value
 /// of the reader document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

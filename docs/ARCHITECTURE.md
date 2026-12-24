@@ -8,13 +8,13 @@ Weavon converts a document in three steps, as Pandoc does.
 
 ## Workspace crates
 
-The <!-- fact:crates -->70<!-- /fact --> workspace members are in [`Cargo.toml`](../Cargo.toml). Each crate link opens its manifest and dependency list. [`adr/0006-crates.md`](adr/0006-crates.md) gives the layer of each crate and the dependencies that each layer permits, and `tools/adr/check_crates.py` checks them. The publish workflow publishes each crate except `weavon-harness` to crates.io (<!-- fact:crates_published_of -->69 of 70<!-- /fact -->).
+The <!-- fact:crates -->71<!-- /fact --> workspace members are in [`Cargo.toml`](../Cargo.toml). Each crate link opens its manifest and dependency list. [`adr/0006-crates.md`](adr/0006-crates.md) gives the layer of each crate and the dependencies that each layer permits, and `tools/adr/check_crates.py` checks them. The publish workflow publishes each crate except `weavon-harness` to crates.io (<!-- fact:crates_published_of -->70 of 71<!-- /fact -->).
 
 ### Core and library
 
 | Crate | Role |
 | --- | --- |
-| [`weavon-alloc`](../crates/weavon-alloc/Cargo.toml) | Counting global allocator of the `weavon` program, for the memory limit. |
+| [`weavon-alloc`](../crates/weavon-alloc/Cargo.toml) | Global allocator of the `weavon` program, with the count for the memory limit and the arena for one conversion, and the check of the macOS functions that the program finds at their first call. |
 | [`weavon-ast`](../crates/weavon-ast/Cargo.toml) | Document tree, JSON codec, and tree traversal. |
 | [`weavon-buildutil`](../crates/weavon-buildutil/Cargo.toml) | Build-time compression helper for embedded data tables. |
 | [`weavon-core`](../crates/weavon-core/Cargo.toml) | Reader and writer interfaces, conversion context, host access, hosts, and limits. |
@@ -76,8 +76,9 @@ The <!-- fact:crates -->70<!-- /fact --> workspace members are in [`Cargo.toml`]
 | [`weavon-pdf`](../crates/weavon-pdf/Cargo.toml) | PDF conversion through external engines, and the embedded AST-direct PDF 1.7 engine of ADR 31 (`--pdf-engine=embedded`). |
 | [`weavon-server`](../crates/weavon-server/Cargo.toml) | HTTP/1.1 document conversion service, with the Pandoc routes and the native `/healthz`, `/metrics`, and `/v1/` routes. |
 | [`weavon-tagsoup`](../crates/weavon-tagsoup/Cargo.toml) | HTML tag tokenizer and renderer. |
-| [`weavon-tex`](../crates/weavon-tex/Cargo.toml) | TeX and e-TeX macro engine that gives the commands of a TeX file as events. No other crate uses it yet. |
+| [`weavon-tex`](../crates/weavon-tex/Cargo.toml) | TeX and e-TeX engine that builds pages with the position of each character, rule and drawing. No other crate uses it yet. |
 | [`weavon-trust`](../crates/weavon-trust/Cargo.toml) | PDF signatures, with byte ranges, CMS verification, signing through key backends, and detection of changes after signing. |
+| [`weavon-typeset`](../crates/weavon-typeset/Cargo.toml) | Page layout of the document tree, with CSS paged media, line breaking, tables, math, and fonts. It gives each page as a typed display list. |
 | [`weavon-vector`](../crates/weavon-vector/Cargo.toml) | Pure-Rust SVG subset parser, vector scene IR, PDF operator emitter, anti-aliased rasterizer, and PNG encoder. |
 | [`weavon-wasm`](../crates/weavon-wasm/Cargo.toml) | WebAssembly module for browsers, with a linear-memory ABI, a sandboxed JSON API, and the ESM wrapper `js/weavon.mjs`. |
 | [`weavon-wasm-filter`](../crates/weavon-wasm-filter/Cargo.toml) | Sandboxed pure-Rust WebAssembly filter interpreter for `--filter FILE.wasm`. |
@@ -136,34 +137,48 @@ programs, and `--compat=pandoc` serve only the Pandoc routes.
 ## Embedded PDF engine
 
 `weavon-pdf` writes PDF 1.7 directly from the AST with
-`--pdf-engine=embedded` (native mode only). The engine has four main parts.
+`--pdf-engine=embedded` (native mode only). `weavon-typeset` makes the pages,
+and `weavon-pdf` writes them as PDF. The engine has four main parts.
 
-1. `embedded/font.rs`, `embedded/system_fonts.rs`, and `weavon-font` load
-   bundled Croscore fonts plus system or user-supplied TrueType, OpenType,
-   TrueType Collection (`.ttc`), and CID CFF fonts, compute glyph metrics, and
-   embed font subsets.
-2. `embedded/layout.rs`, `embedded/knuth_plass.rs`, `embedded/hyphen.rs`,
-   `embedded/css.rs`, and `embedded/math.rs` walk the AST, apply CSS Paged
-   Media rules, break lines with Knuth-Plass and hyphenation, lay out math and
-   tables, and emit page drawing operators. Fills go to a background layer and
-   text goes to a foreground layer. `embedded/tags.rs` puts each piece of
-   content in a marked-content sequence and builds the PDF/UA structure tree.
-   `embedded/image.rs` loads JPEG, PNG, GIF, WebP, and SVG images within
-   limits on size, stored bytes, decoded bytes, and attempts.
-3. `embedded/pdf.rs` writes the objects, the page tree, the image objects
-   with their `/SMask` soft masks, the link annotations, the `/Outlines`
-   tree, the structure tree, the XMP metadata, the cross-reference table,
-   and the trailer. Content and image streams use Flate compression.
+1. In `weavon-typeset`, `font.rs`, `font_index.rs`, `system_fonts.rs`, and
+   `weavon-font` load bundled Croscore fonts plus system or user-supplied
+   TrueType, OpenType, TrueType Collection (`.ttc`), and CID CFF fonts, and
+   compute glyph metrics.
+2. In `weavon-typeset`, `layout.rs`, `knuth_plass.rs`, `hyphen.rs`, `css.rs`,
+   and `math.rs` walk the AST, apply CSS Paged Media rules, break lines with
+   Knuth-Plass and hyphenation, and lay out math and tables. Each page is a
+   list of typed drawing operations (`display.rs`). Fills go to a background
+   layer and text goes to a foreground layer. `tags.rs` puts each piece of
+   content in a marked-content sequence and builds the structure tree. The
+   layout asks for each image through the trait `Graphics` (`graphics.rs`),
+   and it reads only the size of the image.
+3. In `weavon-pdf`, `embedded/pdf.rs` writes the drawing operations as PDF
+   operators. It also writes the objects, the font subsets, the page tree,
+   the image objects with their `/SMask` soft masks, the link annotations,
+   the `/Outlines` tree, the PDF/UA structure tree, the XMP metadata, the
+   cross-reference table, and the trailer. Content and image streams use
+   Flate compression. `embedded/image.rs` loads JPEG, PNG, GIF, WebP, and SVG
+   images within limits on size, stored bytes, decoded bytes, and attempts.
    `embedded/page_import.rs` handles `--pdf-prepend` and `--pdf-append` page
-   merging.
-4. `embedded.rs` and `embedded/presets.rs` read the settings (`papersize`,
+   merging. `embedded/pdf/conformance.rs` proves the PDF/UA-1 checks of
+   `compliance.rs` from the typed state of the writer. When it cannot prove
+   them, the engine checks the finished file.
+4. In `weavon-pdf`, `embedded.rs` and `embedded/presets.rs` read the settings (`papersize`,
    `margin`, `fontsize`, `pagestyle`, and preset styles) from template
    variables and document metadata.
+5. `assembly.rs` joins the structure trees of the merged files with
+   `merge_tags` of `weavon-cos`, and it settles the PDF/UA-1 claim.
+
+A long document uses up to eight threads (`EmbeddedPdfOptions::threads`).
+While the layout draws a paragraph, workers break the next paragraphs of prose
+(`layout/prose.rs`). Then workers compress the page contents. Only the thread
+of the layout gives numbers to fonts and records glyphs, so the file has the
+same bytes for each number of threads. A short document uses one thread.
 
 The engine runs no program and reads only the host clock, so it works with
 a sandboxed host. `SOURCE_DATE_EPOCH` fixes the dates and the file
 identifier. The layout checks the deadline and the cancel token, the page
-limit, and the output limit while it runs. The crate has
+limit, and the output limit while it runs. Both crates have
 `#![forbid(unsafe_code)]`.
 
 ## Native architecture (ADRs 28 to 34)
@@ -258,7 +273,8 @@ maintainer can review its effect on all crates.
   (ADR 29). `weavon-wasm` permits audited `unsafe` code only at the
   linear-memory ABI boundary in `crates/weavon-wasm/src/abi.rs` (ADR 29).
   `weavon-alloc` permits it only in its `GlobalAlloc` implementation over
-  the system allocator (ADR 40). Each exception has a `SAFETY` comment.
+  the system allocator and in its arena (ADR 40), and in `lazy_imports.rs`,
+  which calls the C code of ADR 48. Each exception has a `SAFETY` comment.
 - **Strings.** Use `weavon_ast::Text` for strings in the tree.
 - **General logic.** Implement the rule of the format. Do not add a special
   case for one test.
@@ -451,13 +467,16 @@ These limits do not need a deadline. A used budget gives
 
 ## Python and Node bindings
 
-`bindings/python` loads `libweavon_c` with `ctypes`. `bindings/node` loads
-the WASM module. Each package also has an optional native addon that links
-the `weavon` crate. The PyO3 extension of `bindings/python/native` is
-`weavon._native`, and the Node-API addon of `bindings/node/native` is
-`weavon.node`. A package uses its addon when the addon is present, and
-otherwise uses `ctypes` or WASM. No package starts a subprocess. Each package gives the
-operations of the C ABI, a typed Pandoc AST, and a bottom-up `walk` for
+The WebAssembly module, the Node-API addon and the PyO3 extension run one
+request engine, `weavon_wasm::api`. A host gives a `Session` with its
+callbacks and its limits to `api::run`. The request is JSON, and each
+document goes next to it as bytes.
+
+The addon of `bindings/node/native` is `weavon.node`. Without the addon,
+the package loads the WASM module. The extension of `bindings/python/native`
+is `weavon._native`. Without the extension, the package loads `libweavon_c`
+with `ctypes`, which has fewer options and no callbacks. No package starts a
+subprocess. Each package gives a typed Pandoc AST, and a bottom-up `walk` for
 filters in the host language. Both packages map the C ABI status codes 5
 and 6 to their own errors. Python raises `WeavonCancelledError` and
 `WeavonTimeoutError`, and Node.js gives `ResultCode.CANCELLED` and
@@ -515,6 +534,13 @@ recipe adds linker flags for each target to the `dist` profile. It also builds
 the standard library again without the code for stack traces. That step needs
 `RUSTC_BOOTSTRAP=1`, which the recipe sets for this program only. A plain
 `cargo build --profile dist` works with stable Rust and gives a larger program.
+
+The recipe links the program for Apple silicon with
+`tools/measure/lazy_link.py`. The program then finds most macOS functions at
+their first call and not at its start. `weavon selftest` looks up each of these
+functions, and the recipe fails when the build machine does not have one.
+[ADR 48](ADR.md#adr-48-the-program-for-apple-silicon-finds-macos-functions-at-their-first-call-2026-12-22)
+records this decision.
 
 ## Licence boundary
 

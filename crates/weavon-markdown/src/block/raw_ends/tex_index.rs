@@ -374,13 +374,11 @@ pub(in super::super) fn tex_items(t: &str, from: usize) -> impl Iterator<Item = 
                         let Some(after) = rest.strip_prefix(prefix) else {
                             continue;
                         };
-                        let Some(close) = after.find('}') else {
-                            continue;
-                        };
-                        let name = after.get(..close).unwrap_or("");
-                        if name.is_empty() || name.contains(['{', '\\']) {
+                        let close = after.find(['}', '{', '\\']).unwrap_or(0);
+                        if close == 0 || after.as_bytes().get(close) != Some(&b'}') {
                             continue;
                         }
+                        let name = after.get(..close).unwrap_or("");
                         let at = i;
                         i += prefix.len() + close + 1;
                         return Some(TexItem::Mark { at, begin, name });

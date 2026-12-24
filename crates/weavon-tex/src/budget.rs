@@ -20,7 +20,8 @@ pub struct Limits {
     /// approximately 654,000,000 steps.
     pub steps: u64,
     /// The largest nesting depth of expansions that wait for a different
-    /// expansion, for example `\csname` in `\csname`.
+    /// expansion, for example `\csname` in `\csname`, and of the groups in a
+    /// pattern of `\pdfmatch`.
     pub nesting: usize,
     /// The largest number of open token lists, macro calls and files.
     pub input_depth: usize,
@@ -32,10 +33,13 @@ pub struct Limits {
     pub saved_values: usize,
     /// The largest number of open groups and of open conditionals.
     pub open_blocks: usize,
+    /// The largest number of boxes and formulas in each other.
+    pub box_nesting: usize,
     /// The largest number of control sequence names.
     pub names: usize,
     /// The largest size, in bytes, of all macros, token lists, names, open
-    /// files, fonts, registers, code tables and saved values together.
+    /// files, fonts, registers, code tables, saved values, boxes and pages
+    /// together.
     pub live_bytes: usize,
     /// The largest size, in bytes, of one input file.
     pub file_bytes: usize,
@@ -57,6 +61,7 @@ impl Default for Limits {
             pending_tokens: 4_000_000,
             saved_values: 400_000,
             open_blocks: 10_000,
+            box_nesting: 200,
             names: 600_000,
             live_bytes: 256 << 20,
             file_bytes: 32 << 20,
@@ -136,6 +141,10 @@ impl Meter {
         })
     }
 
+    pub(crate) fn check_room(&self, count: usize) -> Result<(), Halt> {
+        self.lease(count).map(drop)
+    }
+
     pub(crate) fn used(&self) -> usize {
         self.0.used.get()
     }
@@ -170,7 +179,7 @@ impl<T> MeteredVec<T> {
         }
     }
 
-    fn reserve(&mut self, len: usize) -> Result<(), Halt> {
+    pub(crate) fn reserve(&mut self, len: usize) -> Result<(), Halt> {
         let capacity = self.items.capacity();
         if len <= capacity {
             return Ok(());
@@ -189,8 +198,44 @@ impl<T> MeteredVec<T> {
         Ok(())
     }
 
+    pub(crate) fn extend_from_slice(&mut self, items: &[T]) -> Result<(), Halt>
+    where
+        T: Copy,
+    {
+        self.reserve(self.items.len().saturating_add(items.len()))?;
+        self.items.extend_from_slice(items);
+        Ok(())
+    }
+
+    pub(crate) fn into_vec(self) -> Vec<T> {
+        self.items
+    }
+
     pub(crate) fn pop(&mut self) -> Option<T> {
         self.items.pop()
+    }
+
+    pub(crate) fn truncate(&mut self, len: usize) {
+        self.items.truncate(len);
+    }
+
+    pub(crate) fn drain(
+        &mut self,
+        range: impl std::ops::RangeBounds<usize>,
+    ) -> std::vec::Drain<'_, T> {
+        self.items.drain(range)
+    }
+
+    pub(crate) fn shrink(&mut self) -> Result<(), Halt> {
+        if self.items.capacity() == self.items.len() {
+            return Ok(());
+        }
+        // The old and the new memory exist at the same time.
+        let bytes = self.items.len() * size_of::<T>();
+        let lease = self.lease.meter.lease(bytes)?;
+        self.items.shrink_to_fit();
+        self.lease = lease;
+        Ok(())
     }
 
     pub(crate) fn grow_to(&mut self, len: usize, new: impl FnMut() -> T) -> Result<(), Halt> {
@@ -346,7 +391,10 @@ mod proofs {
         let meter = Meter::new(limit, Limit::LiveBytes);
         let mut items = MeteredVec::new(&meter);
         for _ in 0..3 {
-            let added = items.push(0_u32);
+            let added = match kani::any() {
+                true => items.push(0_u32),
+                false => items.extend_from_slice(&[0; 2]),
+            };
             assert!(meter.used() == items.items.capacity() * size_of::<u32>());
             assert!(meter.used() <= limit);
             if added.is_err() {

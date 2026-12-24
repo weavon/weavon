@@ -1,7 +1,9 @@
 use super::tests::{during_swaps, exchange, scratch, text};
 use super::*;
+use std::time::{Duration, Instant};
 
 const ROUNDS: usize = 300;
+const MAX_WAIT_FOR_FIRST_ACCESS: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Side {
@@ -212,7 +214,17 @@ fn an_access_during_a_swap_above_the_root_touches_nothing_outside_the_root() {
             let mut sides = Vec::new();
             during_swaps(
                 || exchange(&above, &other_path),
-                || sides.extend((0..ROUNDS).map(|_| attempt(&mut host, &root))),
+                || {
+                    let start = Instant::now();
+                    let mut has_worked = false;
+                    while sides.len() < ROUNDS
+                        || !has_worked && start.elapsed() < MAX_WAIT_FOR_FIRST_ACCESS
+                    {
+                        let side = attempt(&mut host, &root);
+                        has_worked |= side == Side::Inside;
+                        sides.push(side);
+                    }
+                },
             );
             let count = |side| sides.iter().filter(|&&found| found == side).count();
             let (inside, outside) = (count(Side::Inside), count(Side::Outside));

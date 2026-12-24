@@ -9,10 +9,14 @@ use weavon_ast::Text;
 use crate::NonEmpty;
 use crate::ids::{
     BlockKey, CommentId, DrawingId, FontId, ListDefId, ListId, NodeIx, NoteId, ParaFormatId,
-    ParaId, RevisionId, RunFormatId, SectionId, StoryId, StyleId, TableId,
+    ParaId, RevisionId, RunFormatId, SectionId, SheetStyleId, SlideLayoutId, SlideMasterId,
+    StoryId, StyleId, TableId, ThemeId,
 };
-use crate::page::{DocDefaults, DocSettings, Section};
+use crate::page::{DocDefaults, DocSettings, Section, SectionKind};
 use crate::para::{FontFace, ParaFormat, Paragraph, RunFormat};
+use crate::shape::Fill;
+use crate::sheet::{SheetSection, SheetStyle};
+use crate::slide::{Background, SlideBase, SlideLayout, SlideMaster, SlideSection, Theme};
 use crate::style::{Comment, ListDef, ListInstance, NamedStyle, Note, Revision, Role};
 use crate::table::{Drawing, Table};
 use crate::tokens::{LeafTokens, RunToken};
@@ -76,6 +80,8 @@ pub enum StoryKind {
         /// The note that holds the content.
         note: NoteId,
     },
+    /// The speaker notes of a slide.
+    SlideNotes,
     /// The content of a comment.
     Comment {
         /// The comment that holds the content.
@@ -107,9 +113,11 @@ pub struct ParaPlace {
     pub story: StoryId,
     /// The index in the items of the story.
     pub index: u32,
-    /// The section: the section of the body item that holds the paragraph,
-    /// directly or through a table, a text box anchor or a cell. `None` for
-    /// a header, a footer, a note and a comment.
+    /// The section of the body item that holds the paragraph, directly or
+    /// through a table, a text box anchor or a cell. For a text box of a slide
+    /// or a sheet, the section that lists it. `None` for a header, a footer, a
+    /// note, a comment, speaker notes, and a text box of a slide master or a
+    /// slide layout.
     pub section: Option<SectionId>,
 }
 
@@ -133,6 +141,11 @@ pub enum Attach {
     Drawing {
         /// The source drawing of the node.
         drawing: DrawingId,
+    },
+    /// The cells of a sheet, for a `Table` node.
+    Sheet {
+        /// The section of the sheet.
+        section: SectionId,
     },
 }
 
@@ -228,6 +241,11 @@ pub struct SceneDoc {
     pub(crate) drawing_story: Vec<Option<StoryId>>,
     pub(crate) drawing_anchor: Vec<Option<ParaId>>,
     pub(crate) next_box: Vec<Option<DrawingId>>,
+    pub(crate) group_children: Vec<Vec<DrawingId>>,
+    pub(crate) themes: Vec<Theme>,
+    pub(crate) slide_masters: Vec<SlideMaster>,
+    pub(crate) slide_layouts: Vec<SlideLayout>,
+    pub(crate) sheet_styles: Vec<SheetStyle>,
     pub(crate) notes: Vec<Note>,
     pub(crate) note_stories: Vec<StoryId>,
     pub(crate) comments: Vec<Comment>,
@@ -334,7 +352,8 @@ impl SceneDoc {
         self.cell_stories[table.index()].get(cell as usize).copied()
     }
 
-    /// The Word cell of a Pandoc cell of a table node.
+    /// The source cell of a Pandoc cell of a table node, as an index in
+    /// [`Table::cells`] or in [`SheetGrid::cells`](crate::SheetGrid::cells).
     pub fn cell_source(&self, table: NodeIx, cell: PandocCell) -> Option<u32> {
         self.cells.get(&(table, cell)).copied()
     }
@@ -373,6 +392,105 @@ impl SceneDoc {
     /// The next box of a text box chain.
     pub fn next_text_box(&self, id: DrawingId) -> Option<DrawingId> {
         self.next_box.copy_at(id.index())
+    }
+
+    /// The drawings of a group, from the bottom to the top.
+    pub fn group_children(&self, id: DrawingId) -> &[DrawingId] {
+        self.group_children.at(id.index())
+    }
+
+    /// The sheet of a section. `None` when the section is not a sheet.
+    pub fn sheet(&self, id: SectionId) -> Option<&SheetSection> {
+        match &self.section(id).kind {
+            SectionKind::Sheet { sheet } => Some(sheet),
+            _ => None,
+        }
+    }
+
+    /// A cell style of a workbook.
+    pub fn sheet_style(&self, id: SheetStyleId) -> &SheetStyle {
+        self.sheet_styles.at(id.index())
+    }
+
+    /// The slide of a section. `None` when the section is not a slide.
+    pub fn slide(&self, id: SectionId) -> Option<&SlideSection> {
+        match &self.section(id).kind {
+            SectionKind::Slide { slide } => Some(slide),
+            _ => None,
+        }
+    }
+
+    /// A theme.
+    pub fn theme(&self, id: ThemeId) -> &Theme {
+        self.themes.at(id.index())
+    }
+
+    /// A slide master.
+    pub fn slide_master(&self, id: SlideMasterId) -> &SlideMaster {
+        self.slide_masters.at(id.index())
+    }
+
+    /// A slide layout.
+    pub fn slide_layout(&self, id: SlideLayoutId) -> &SlideLayout {
+        self.slide_layouts.at(id.index())
+    }
+
+    fn slide_bases(&self, base: SlideBase) -> (Option<&SlideLayout>, Option<&SlideMaster>) {
+        match base {
+            SlideBase::None => (None, None),
+            SlideBase::Master { master } => (None, Some(self.slide_master(master))),
+            SlideBase::Layout { layout } => {
+                let layout = self.slide_layout(layout);
+                (Some(layout), Some(self.slide_master(layout.master)))
+            }
+        }
+    }
+
+    /// The theme of a slide.
+    pub fn slide_theme(&self, slide: &SlideSection) -> Option<&Theme> {
+        let (_, master) = self.slide_bases(slide.base);
+        master?.theme.map(|id| self.theme(id))
+    }
+
+    /// The background of a slide, or the one that it inherits from its layout
+    /// or its master.
+    pub fn slide_background<'a>(&'a self, slide: &'a SlideSection) -> Option<&'a Fill> {
+        let (layout, master) = self.slide_bases(slide.base);
+        let chain = [
+            Some(&slide.background),
+            layout.map(|layout| &layout.background),
+            master.map(|master| &master.background),
+        ];
+        let own = chain
+            .into_iter()
+            .flatten()
+            .find(|background| **background != Background::Inherit)?;
+        match own {
+            Background::Fill { fill } => Some(fill),
+            _ => None,
+        }
+    }
+
+    /// Each shape that a slide shows, from the bottom to the top. The shapes of
+    /// its master are first, then the shapes of its layout and of the slide.
+    pub fn slide_shapes<'a>(
+        &'a self,
+        slide: &'a SlideSection,
+    ) -> impl Iterator<Item = DrawingId> + 'a {
+        let (layout, master) = match slide.hide_base_shapes {
+            true => (None, None),
+            false => self.slide_bases(slide.base),
+        };
+        let master = master.filter(|_| !layout.is_some_and(|layout| layout.hide_master_shapes));
+        [
+            master.map(|master| &master.shapes),
+            layout.map(|layout| &layout.shapes),
+            Some(&slide.shapes),
+        ]
+        .into_iter()
+        .flatten()
+        .flatten()
+        .copied()
     }
 
     /// The note of `id`.

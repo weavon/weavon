@@ -152,26 +152,13 @@ impl<'a, 'c> Parser<'a, 'c> {
                 self.skip_overlay(false);
             }
             '\\' => {
-                self.skip_spaces();
-                if self.peek_raw().is_some_and(|tok| {
-                    tok.tag() == KindTag::Par
-                        && self.tok_text(tok).bytes().filter(|&b| b == b'\n').count() > 1
-                }) {
-                    self.bump();
-                    self.skip_spaces();
-                } else {
-                    self.bracket_tokens();
+                if !self.skip_blank_line() && self.bracket_tokens().is_some() {
+                    self.skip_blank_line();
                 }
                 out.push(Inline::LineBreak);
             }
-            '(' => {
-                let text = self.math_until(Kind::Symbol(')'))?;
-                out.push(Inline::Math(MathType::InlineMath, text));
-            }
-            '[' => {
-                let text = self.math_until(Kind::Symbol(']'))?;
-                out.push(Inline::Math(MathType::DisplayMath, text));
-            }
+            '(' => out.push(self.math_until(Kind::Symbol(')'), MathType::InlineMath, None)?),
+            '[' => out.push(self.math_until(Kind::Symbol(']'), MathType::DisplayMath, None)?),
             '^' | '~'
                 if self.code_text > 0
                     && self
@@ -186,45 +173,127 @@ impl<'a, 'c> Parser<'a, 'c> {
         Ok(())
     }
 
-    pub(super) fn dollar_math(&mut self, out: &mut Inlines) -> R<()> {
-        if self
-            .peek_raw()
-            .is_some_and(|tok| tok.tag() == KindTag::Dollar)
-        {
-            if self.field.is_none()
-                && self.macros.is_empty()
-                && !self.scan().skip(1).any(|tok| tok.tag() == KindTag::Dollar)
-            {
-                self.bump();
-                out.push(Inline::Math(MathType::InlineMath, Text::default()));
-                return Ok(());
-            }
+    fn skip_blank_line(&mut self) -> bool {
+        self.skip_spaces();
+        let blank = self.peek_raw().is_some_and(|tok| {
+            tok.tag() == KindTag::Par
+                && self.tok_text(tok).bytes().filter(|&b| b == b'\n').count() > 1
+        });
+        if blank {
             self.bump();
-            let text = self.math_until(Kind::Dollar)?;
-            if !self
-                .peek_raw()
-                .is_some_and(|tok| tok.tag() == KindTag::Dollar)
-            {
-                return Err(self.unexpected());
-            }
-            self.bump();
-            out.push(Inline::Math(MathType::DisplayMath, text));
-        } else {
-            let text = self.math_until(Kind::Dollar)?;
-            out.push(Inline::Math(MathType::InlineMath, text));
+            self.skip_spaces();
         }
+        blank
+    }
+
+    pub(super) fn dollar_math(&mut self, out: &mut Inlines) -> R<()> {
+        let in_body = self.body.is_some_and(|body| self.depth <= body.depth);
+        if in_body {
+            self.commit_body();
+        }
+        let previous = self.math_mode.replace(true);
+        let result = self.dollar_math_in_mode();
+        self.math_mode = previous;
+        self.math_failed = matches!(result, Err(Stop::Unexpected(_)));
+        if in_body
+            && self.math_failed
+            && let Some(body) = &mut self.body
+        {
+            body.committed = !body.figure;
+        }
+        out.push(result?);
         Ok(())
     }
 
-    /// The source text up to a closing token, which it consumes.
-    fn math_until(&mut self, close: Kind) -> R<Text> {
-        let previous = self.math_mode.replace(true);
-        let result = self.math_tokens_until(close);
-        self.math_mode = previous;
-        result
+    fn dollar_math_in_mode(&mut self) -> R<Inline> {
+        let start = self.peek_raw().map(|tok| self.tok_origin(tok));
+        if !self.take_dollar()? {
+            return self.math_until(Kind::Dollar, MathType::InlineMath, start);
+        }
+        let ends = match self.dollar_ahead() {
+            Some(ends) => ends,
+            None => (self.cold.math_ends_in_expansion)(self)?,
+        };
+        // Pandoc reads two dollars without an end as empty math.
+        if !ends {
+            return Ok(Inline::Math(MathType::InlineMath, Text::default()));
+        }
+        let start = self.peek_raw().map(|tok| self.tok_origin(tok));
+        let math = self.math_until(Kind::Dollar, MathType::DisplayMath, start)?;
+        if !self.take_dollar()? {
+            return Err(self.unexpected_word());
+        }
+        Ok(math)
     }
 
-    fn math_tokens_until(&mut self, close: Kind) -> R<Text> {
+    fn take_dollar(&mut self) -> R<bool> {
+        self.expand()?;
+        let dollar = self
+            .peek_raw()
+            .is_some_and(|tok| tok.tag() == KindTag::Dollar);
+        if dollar {
+            self.bump();
+        }
+        Ok(dollar)
+    }
+
+    /// True when a `$` outside each group ends the math that starts at the
+    /// next token, and false when the group around the math or the input ends
+    /// first. `None` when a token before that can expand.
+    fn dollar_ahead(&self) -> Option<bool> {
+        let mut place = self.next_place();
+        let mut groups = 0usize;
+        while let Some(tok) = self.tok_at(place) {
+            let read_groups = self.count_math_scan();
+            match tok.literal_kind() {
+                Kind::Dollar if groups == 0 => return Some(true),
+                Kind::Close if groups == 0 => return Some(false),
+                Kind::Close => groups -= 1,
+                Kind::Open if read_groups => groups += 1,
+                Kind::Open => match self.group_close(place) {
+                    Some(close) => place = close,
+                    None => return Some(false),
+                },
+                _ if self.can_expand(tok) => return None,
+                _ => {}
+            }
+            place = self.place_after(place);
+        }
+        Some(false)
+    }
+
+    /// False when the lookaheads for the end of math used their budget. They
+    /// then pass over a whole group in one step, and do not see a conditional
+    /// in it that has a brace of the group in one branch only.
+    pub fn count_math_scan(&self) -> bool {
+        self.scanned.set(self.scanned.get() + 1);
+        self.rescans.set(self.rescans.get() + 1);
+        self.may_rescan()
+    }
+
+    pub fn charge_rescan(&self, scanned_before: usize) {
+        let rescans = self.rescans.get() + self.scanned.get() - scanned_before;
+        self.rescans.set(rescans);
+    }
+
+    pub fn may_rescan(&self) -> bool {
+        let tokens = self.input_tokens + self.expanded;
+        plain_scans() || self.rescans.get() <= RESCANS_PER_TOKEN * tokens + BASE_RESCANS
+    }
+
+    /// `start` is the position of the first token after the opening `$` or
+    /// `$$`. Pandoc reports a `}` without a `{` there.
+    fn math_until(&mut self, close: Kind, math: MathType, start: Option<Origin>) -> R<Inline> {
+        let previous = self.math_mode.replace(true);
+        let result = self.math_tokens_until(close, start);
+        self.math_mode = previous;
+        Ok(Inline::Math(math, result?))
+    }
+
+    fn math_tokens_until(&mut self, close: Kind, start: Option<Origin>) -> R<Text> {
+        self.expand()?;
+        let first = self.peek_raw().copied();
+        let second = self.ahead().nth(1).copied();
         let mut text = Text::default();
         let mut previous_word = false;
         let mut escaped_space_end = 0;
@@ -243,9 +312,17 @@ impl<'a, 'c> Parser<'a, 'c> {
             if groups == 0 && tok.kind() == close {
                 break;
             }
-            match tok.kind() {
-                Kind::Open => groups += 1,
-                Kind::Close => groups = groups.saturating_sub(1),
+            match tok.literal_kind() {
+                // Only the braces of `$` math must be in pairs.
+                Kind::Open if start.is_some() => groups += 1,
+                Kind::Close if groups > 0 => groups -= 1,
+                Kind::Close if !self.native_features => {
+                    if let (Some(start), Some(first)) = (start, first) {
+                        let spelling = self.diagnostic_spelling(&first, second.as_ref());
+                        let message = weavon_ast::join_text!("unexpected ", spelling);
+                        return Err(self.error_at_origin(start, &message));
+                    }
+                }
                 _ => {}
             }
             if previous_word && tok.kind() == Kind::Letters {
@@ -287,7 +364,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             .peek_raw()
             .is_some_and(|tok| tok.tag() == KindTag::Open);
         let tokens = self.argument_tokens().unwrap_or_default();
-        let tokens = (self.cold.expand_tokens)(self, tokens)?;
+        let tokens = self.unrecorded(|parser| (parser.cold.expand_tokens)(parser, tokens))?;
         let ends = match_groups(&tokens);
         let mut from = 0;
         let mut to = tokens.len();
@@ -307,7 +384,8 @@ impl<'a, 'c> Parser<'a, 'c> {
                 )
             })
         {
-            out.append(Inlines(self.inlines_of(tokens)?));
+            let inlines = self.unrecorded(|parser| parser.inlines_of(tokens))?;
+            out.append(Inlines(inlines));
             return Ok(());
         }
         let markup = |tok: &Tok| {
@@ -319,7 +397,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         if grouped && tokens.len() > 1 && tokens.iter().any(markup) {
             // The argument is read as inlines, and the accent
             // goes on the first character of a leading `Str` only.
-            let mut inlines = self.inlines_of(tokens)?;
+            let mut inlines = self.unrecorded(|parser| parser.inlines_of(tokens))?;
             if let Some(Inline::Str(text)) = inlines.first_mut() {
                 let mut chars = text.chars();
                 if let Some(base) = chars.next() {
@@ -351,11 +429,9 @@ impl<'a, 'c> Parser<'a, 'c> {
         else {
             // Pandoc gives the character of a symbol accent, and the
             // combining mark of the other accents.
-            if grouped || self.field.is_some() {
-                match accent {
-                    '~' | '\'' | '`' | '^' => out.push_char(accent),
-                    _ => out.push_char(combining),
-                }
+            match accent {
+                '~' | '\'' | '`' | '^' => out.push_char(accent),
+                _ => out.push_char(combining),
             }
             return Ok(());
         };

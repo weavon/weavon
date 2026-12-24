@@ -751,6 +751,24 @@ fn a_value_that_only_the_fill_font_can_show_draws_in_that_font_once() {
 }
 
 #[test]
+fn the_space_between_two_words_of_a_line_is_a_glyph_of_the_fill_font() {
+    let mut font = EmbeddedFont::new("Kanji Sans", b"a TrueType program".to_vec());
+    for (glyph, c) in (1..).zip("\u{65e5}\u{672c} ".chars()) {
+        font.glyphs.insert(c, (glyph, 1000.0));
+    }
+    font.ascent = 880.0;
+    font.descent = -120.0;
+    let options = FillOptions::default().with_font(font);
+    let values = [("address.city", text("\u{65e5} \u{672c}"))];
+    let (_, data) = normal_appearance(&fill(&form_pdf(&[]), &values, &options), 11);
+    assert!(
+        contains(&data, br"(\000\001\000\003\000\002) Tj"),
+        "{}",
+        String::from_utf8_lossy(&data)
+    );
+}
+
+#[test]
 fn a_fill_refuses_a_name_that_two_fields_share() {
     let base = form_pdf(&[("/T (size)", "/T (name)"), REMOVE_SIGNATURE]);
     let error = fill_error(&base, &[("name", text("x"))]);

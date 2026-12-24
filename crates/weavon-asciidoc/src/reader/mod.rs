@@ -5,12 +5,13 @@ mod attrs;
 mod blocks;
 mod inlines;
 mod tables;
+mod trace;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use crate::CrateResult as Result;
-use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target, Text};
+use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target};
 use weavon_core::{Context, Error, LogMessage, Reader, ReaderOptions, SourcePos, Sources};
 
 use crate::limit;
@@ -33,6 +34,7 @@ pub(super) fn read(
         })
         .ok_or_else(|| limit("input size"))?;
     let expansion = expansion_allowance(source_bytes, context.limits.max_input_size);
+    let context_trace = context.span_recorder().map(trace::Trace::new);
     let mut state = State {
         remaining: context
             .limits
@@ -40,6 +42,7 @@ pub(super) fn read(
             .checked_sub(source_bytes)
             .ok_or_else(|| limit("input size"))?,
         expansion,
+        verse: false,
         expansion_allowance: expansion,
         input_bytes: source_bytes,
         meta: Meta::default(),
@@ -47,18 +50,22 @@ pub(super) fn read(
         context,
         options,
         attributes: HashMap::new(),
-        labels: Vec::new(),
-        notes: Vec::new(),
+        definitions: HashMap::new(),
+        contents: Vec::new(),
         includes: Vec::new(),
         ids: HashSet::new(),
         suffixes: HashMap::new(),
         sections: Vec::new(),
         headings: Vec::new(),
         header_chars: 0,
+        trace: context_trace,
     };
     let mut document = Pandoc::default();
     for (index, source) in sources.0.iter().enumerate() {
         state.source_name = &source.name;
+        if let Some(trace) = &mut state.trace {
+            trace.next_source(index, &source.text);
+        }
         let path = Path::new(&source.name);
         let key = include_key(path);
         state.includes.push(key);
@@ -66,7 +73,14 @@ pub(super) fn read(
         if let Some(first) = lines.first_mut() {
             *first = first.trim_start_matches('\u{feff}');
         }
-        let start = if index == 0 { state.header(&lines)? } else { 0 };
+        let start = if index == 0 {
+            let trace = state.trace.take();
+            let start = state.header(&lines)?;
+            state.trace = trace;
+            start
+        } else {
+            0
+        };
         state.header_chars = lines
             .get(..start)
             .unwrap_or_default()
@@ -83,6 +97,9 @@ pub(super) fn read(
     }
     document.meta = std::mem::take(&mut state.meta);
     state.resolve(&mut document)?;
+    let recorder = state.trace.take().map(|trace| trace.recorder);
+    context.store_spans(recorder, &document.blocks);
+    crate::check_deadline(context)?;
     Ok(document)
 }
 
@@ -90,26 +107,29 @@ struct State<'a> {
     context: &'a mut Context,
     options: &'a ReaderOptions,
     attributes: HashMap<String, String>,
-    labels: Vec<(Text, (Vec<Inline>, u64))>,
-    notes: Vec<(Text, (Vec<Inline>, u64))>,
+    definitions: HashMap<String, usize>,
+    contents: Vec<Option<(Vec<Inline>, u64)>>,
     includes: Vec<PathBuf>,
     ids: HashSet<String>,
     suffixes: HashMap<String, usize>,
     sections: Vec<usize>,
     headings: Vec<(usize, String, bool, String)>,
     header_chars: usize,
+    trace: Option<trace::Trace<'a>>,
     source_name: &'a str,
     meta: Meta,
     input_bytes: u64,
     expansion_allowance: u64,
     remaining: u64,
     expansion: u64,
+    verse: bool,
 }
 
 impl State<'_> {
     fn depth(&self, depth: usize) -> Result<()> {
+        crate::check_deadline(self.context)?;
         if depth > self.context.limits.max_nesting_depth {
-            return Err(crate::BoxError::from(limit("nesting depth")));
+            return Err(limit("nesting depth"));
         }
         Ok(())
     }
@@ -225,7 +245,7 @@ impl State<'_> {
         true
     }
 
-    fn html(&mut self, text: &str, depth: usize) -> Result<Vec<Block>> {
+    fn html(&mut self, text: &str, depth: usize, inline: bool) -> Result<Vec<Block>> {
         let Some(Reader::Text(reader)) = weavon_html_reader::reader("html") else {
             return Err(crate::BoxError::from(Error::Parse(
                 weavon_core::shared::text_from("Missing HTML reader"),
@@ -245,7 +265,9 @@ impl State<'_> {
         self.context.limits.max_nesting_depth = max_depth - depth;
         let result = reader.read(&Sources::from_text(text), &options, self.context);
         self.context.limits.max_nesting_depth = max_depth;
-        Ok(result?.blocks)
+        let blocks = result?.blocks;
+        self.mark_html(text, inline);
+        Ok(blocks)
     }
 
     fn include(&mut self, target: &str, parent: &Path) -> Result<Option<(PathBuf, String)>> {
@@ -287,7 +309,7 @@ impl State<'_> {
                 if err.kind() == std::io::ErrorKind::FileTooLarge {
                     limit("input size")
                 } else {
-                    weavon_core::error::io_error(display, "withBinaryFile", &err)
+                    weavon_core::error::io_error(display, "withBinaryFile", &err).into()
                 }
             })?;
         self.remaining = self

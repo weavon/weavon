@@ -1,4 +1,4 @@
-use super::{Bail, Chars, GROUPS, Node, Pred, Slots, may_be_wide};
+use super::{Bail, Chars, GROUPS, Limit, Node, Pred, Slots, may_be_wide};
 use weavon_ast::slicing::SliceExt as _;
 
 /// Direct flat matcher for the most common capture-free regex shapes
@@ -98,54 +98,23 @@ impl Direct {
     fn scan_repeat(
         pred: &Pred,
         input: &str,
-        mut pos: usize,
+        pos: usize,
         steps: &mut usize,
-        max_steps: usize,
+        limit: &mut Limit,
     ) -> Result<usize, Bail> {
-        let bytes = input.as_bytes();
-        let ascii = pred.ascii;
-        let mut budget_left = max_steps.saturating_sub(*steps);
-        while pos < bytes.len() {
-            let b = bytes[pos];
-            if b < 128 {
-                if (ascii >> b) & 1 == 0 {
-                    break;
-                }
-                if budget_left == 0 {
-                    return Err(Bail {
-                        steps: max_steps,
-                        budget_exhausted: true,
-                    });
-                }
-                budget_left -= 1;
-                pos += 1;
-            } else {
-                let Some(c) = input.get(pos..).and_then(|s| s.chars().next()) else {
-                    break;
-                };
-                if !pred.matches(c) {
-                    break;
-                }
-                if budget_left == 0 {
-                    return Err(Bail {
-                        steps: max_steps,
-                        budget_exhausted: true,
-                    });
-                }
-                budget_left -= 1;
-                pos += c.len_utf8();
-            }
-        }
-        *steps = max_steps - budget_left;
-        Ok(pos)
+        pred.run_end(input, pos, steps, limit).map_err(|_| Bail {
+            steps: *steps,
+            budget_exhausted: true,
+        })
     }
 
     #[inline]
     pub(super) fn run(
         &self,
         input: &str,
-        max_steps: usize,
+        mut limit: Limit,
     ) -> Result<(Option<usize>, usize), Bail> {
+        let max_steps = limit.max_steps;
         if max_steps == 0 {
             return Err(Bail {
                 steps: 0,
@@ -173,7 +142,7 @@ impl Direct {
             }
             Direct::Repeat(pred) => {
                 let mut steps = 1usize;
-                let end = Self::scan_repeat(pred, input, 0, &mut steps, max_steps)?;
+                let end = Self::scan_repeat(pred, input, 0, &mut steps, &mut limit)?;
                 Ok(((end > 0).then_some(end), steps))
             }
             Direct::CharThenRepeat { first, rest } => {
@@ -187,7 +156,7 @@ impl Direct {
                         budget_exhausted: true,
                     });
                 }
-                let end = Self::scan_repeat(rest, input, pos, &mut steps, max_steps)?;
+                let end = Self::scan_repeat(rest, input, pos, &mut steps, &mut limit)?;
                 Ok((Some(end), steps))
             }
             Direct::CharRepeatOpt { first, rest, opt } => {
@@ -201,7 +170,7 @@ impl Direct {
                     });
                 }
                 let mut steps = 2usize;
-                let mut end = Self::scan_repeat(rest, input, pos, &mut steps, max_steps)?;
+                let mut end = Self::scan_repeat(rest, input, pos, &mut steps, &mut limit)?;
                 if let Some(after_opt) = Self::scan_one(opt, input, end) {
                     if steps >= max_steps {
                         return Err(Bail {
@@ -232,7 +201,7 @@ impl Direct {
                     return Ok((None, 2));
                 };
                 let mut steps = 2usize;
-                let end = Self::scan_repeat(rest, input, p2, &mut steps, max_steps)?;
+                let end = Self::scan_repeat(rest, input, p2, &mut steps, &mut limit)?;
                 Ok(((end > p2).then_some(end), steps))
             }
         }

@@ -1,10 +1,9 @@
 use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 use weavon_ast::slicing::SliceExt as _;
 
-use crate::regex;
+use crate::regex::{self, AddressMap};
 use crate::syntax::{Context, Re};
 
 /// The ranges of one match in the input. Rule attempts share the captures.
@@ -55,37 +54,6 @@ impl Captures<'_> {
         *self = Self::Empty;
     }
 }
-
-/// A hasher for keys that are addresses or characters: one multiplication
-/// instead of SipHash.
-#[derive(Default)]
-pub(super) struct AddressHasher(u64);
-
-impl Hasher for AddressHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.write_u64(u64::from(b));
-        }
-    }
-
-    fn write_u32(&mut self, n: u32) {
-        self.write_u64(u64::from(n));
-    }
-
-    fn write_u64(&mut self, n: u64) {
-        self.0 = (self.0 ^ n).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-    }
-
-    fn write_usize(&mut self, n: usize) {
-        self.write_u64(n as u64);
-    }
-
-    fn finish(&self) -> u64 {
-        self.0 ^ self.0 >> 29
-    }
-}
-
-pub(super) type AddressMap<K, V> = HashMap<K, V, BuildHasherDefault<AddressHasher>>;
 
 type DynamicCache = AddressMap<*const Re, Option<Rc<Dynamic>>>;
 

@@ -142,8 +142,8 @@ PINNED_TOOLS = {"cargo-deny": "0.22.1", "cargo-audit": "0.23.0", "cargo-semver-c
 PLUGIN_PACKS = "plugins/packs/Cargo.toml"
 # The Asciidoctor gem that ci.yml installs for the asciidoc-grid check.
 ASCIIDOCTOR_VERSION = "2.0.26"
-SEMVER_BASELINE = "0.3.1"
-SEMVER_CRATES = ("weavon", "weavon-ast", "weavon-core", "weavon-c")
+SEMVER_BASELINE = "0.3.2"
+SEMVER_CRATES = ("weavon", "weavon-ast", "weavon-ast-core", "weavon-core", "weavon-templates", "weavon-c")
 SEMVER_CHECKS = [
     "cargo",
     "semver-checks",
@@ -155,6 +155,7 @@ SEMVER_CHECKS = [
     "minor",
 ]
 SEMVER_BREAKING_EXIT = 100
+SEMVER_CONSUMER = "model_v032_api"
 
 PY_VERSION_RE = re.compile(r'^__version__\s*=\s*"([^"]+)"', re.MULTILINE)
 RELEASE_MANIFESTS = {
@@ -344,6 +345,39 @@ def cmd_check(
         return PASSED if code == 0 else failed(f"exit code {code} of {' '.join(argv)[:160]}")
 
     return _run
+
+
+# Windows accepts at most 32,767 characters in a command line. The rest of the
+# limit is for the path of rustfmt and its options.
+WINDOWS_RUSTFMT_PATHS = 24_000
+
+
+def rust_fmt_commands(metadata: dict, limit: int) -> list[list[str]]:
+    """The `cargo fmt` calls that check each package of `cargo metadata`.
+
+    `cargo fmt` gives rustfmt the path of each target in one command line.
+    """
+    batches: list[list[str]] = []
+    length = limit
+    for package in metadata["packages"]:
+        paths = sum(len(target["src_path"]) + 3 for target in package["targets"])
+        if length + paths > limit:
+            batches.append([])
+            length = 0
+        batches[-1].append(package["name"])
+        length += paths
+    return [["cargo", "fmt", *(arg for name in names for arg in ("-p", name)), "--", "--check"] for names in batches]
+
+
+def check_rust_fmt(ctx: GateContext) -> Result:
+    if host_os() != "windows":
+        return cmd_check(["cargo", "fmt", "--all", "--", "--check"])(ctx)
+    argv = ["cargo", "metadata", "--no-deps", "--format-version", "1"]
+    proc = subprocess.run(argv, cwd=ctx.root, capture_output=True, encoding="utf-8")
+    if proc.returncode != 0:
+        return failed(f"{' '.join(argv)} failed: {proc.stderr.strip()}")
+    results = [cmd_check(command)(ctx) for command in rust_fmt_commands(json.loads(proc.stdout), WINDOWS_RUSTFMT_PATHS)]
+    return next((result for result in results if result.status is not Status.PASS), PASSED)
 
 
 def check_roundtrip(ctx: GateContext) -> Result:
@@ -739,6 +773,19 @@ def check_cargo_semver_checks(ctx: GateContext) -> Result:
     if code == SEMVER_BREAKING_EXIT:
         return failed(f"cargo semver-checks found breaking API changes in {crates} against their {SEMVER_BASELINE} release")
     return failed(f"cargo semver-checks did not complete (exit {code}); its output names the build, rustdoc or crates.io error")
+
+
+def check_api_breaks(ctx: GateContext) -> Result:
+    argv = [PYTHON, "-B", "tools/same_behaviour/part_api.py", "--baseline", SEMVER_BASELINE, *SEMVER_CRATES]
+    code, _ = run_cmd(argv, ctx)
+    if code == 1:
+        return failed(f"the public API has a breaking change since {SEMVER_BASELINE} that spec/api-breaks.toml does not approve")
+    if code != 0:
+        return failed(f"tools/same_behaviour/part_api.py did not complete (exit {code})")
+    code, _ = run_cmd(["cargo", "check", "--package", "weavon", "--test", SEMVER_CONSUMER], ctx)
+    if code != 0:
+        return failed(f"a crate written against the {SEMVER_BASELINE} API does not compile (crates/weavon/tests/{SEMVER_CONSUMER}.rs)")
+    return PASSED
 
 
 def check_release_manifests(ctx: GateContext) -> Result:
@@ -1651,6 +1698,9 @@ def build_dist(ctx: GateContext, source: Path, features: str) -> int:
         program = repo_paths.cargo_binary("weavon", "dist", root=ctx.root)
         program.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(target_dir / host / "dist" / program.name, program)
+        is_base = source != ctx.root
+        if host == "aarch64-apple-darwin" and not is_base:
+            code, _ = run_cmd([str(program), "selftest"], ctx)
     return code
 
 
@@ -1697,7 +1747,7 @@ def release_binary(ctx: GateContext) -> Path:
     return repo_paths.cargo_binary("weavon", "dist", root=ctx.root)
 
 
-def build_base_binary(ctx: GateContext, head: Path, folder: Path) -> tuple[Path, list[str]] | Result:
+def build_base_binary(ctx: GateContext, head: Path, folder: Path, target: str | None) -> tuple[Path, int | None] | Result:
     saved = folder / "head"
     shutil.copy2(head, saved)
     tree = folder / "base-tree"
@@ -1705,14 +1755,14 @@ def build_base_binary(ctx: GateContext, head: Path, folder: Path) -> tuple[Path,
     if code != 0:
         return failed(f"cannot check out the base {ctx.base}: {out.strip()[-300:]}")
     try:
-        default_features = size_ledger.default_features(tree)
+        budget = size_ledger.recorded_budget(tree, target, ctx.features)
         features = ctx.features if size_ledger.declares_feature(tree, ctx.features) else "default"
         code = build_dist(ctx, tree, features)
         if code != 0:
             return failed(f"dist build of the base {ctx.base} failed (exit {code})")
         base = folder / "base"
         shutil.copy2(head, base)
-        return base, default_features
+        return base, budget
     finally:
         run_cmd(["git", "worktree", "remove", "--force", str(tree)], ctx)
         shutil.copy2(saved, head)
@@ -1730,15 +1780,13 @@ def check_binary_size(ctx: GateContext) -> Result:
         argv += ["--target", target]
     with tempfile.TemporaryDirectory(prefix="weavon-size-base-") as tmp:
         if ctx.base:
-            built = build_base_binary(ctx, binary, Path(tmp))
+            built = build_base_binary(ctx, binary, Path(tmp), target)
             if isinstance(built, Result):
                 return built
-            base, base_defaults = built
-            argv += [
-                "--base-binary", str(base),
-                "--base-default-features", ",".join(base_defaults),
-                "--head-default-features", ",".join(size_ledger.default_features(ctx.root)),
-            ]
+            base, base_budget = built
+            argv += ["--base-binary", str(base)]
+            if base_budget is not None:
+                argv += ["--base-budget", str(base_budget)]
         code, _ = run_cmd(argv, ctx)
     return PASSED if code == 0 else failed(f"binary size gate failed for {binary} ({target}, {ctx.features})")
 
@@ -2141,6 +2189,9 @@ def check_release_binary(ctx: GateContext) -> Result:
         result = _elf_checks(ctx, binary, target)
         if result.status is not Status.PASS:
             return result
+    elif target.endswith("-windows-msvc"):
+        if faults := dist_build.import_faults(binary.read_bytes()):
+            return failed("\n".join(f"{binary} {fault}" for fault in faults))
     version = _run_binary(binary, ["--version"])
     if version.returncode != 0 or not version.stdout.startswith("weavon "):
         return failed(f"{binary} --version printed {version.stdout!r} {version.stderr!r}")
@@ -2180,6 +2231,7 @@ def _missing_members(names: list[str], required: list[str]) -> list[str]:
 
 PYTHON_SMOKE = (
     "import weavon; from weavon import compat; assert weavon.__version__ == weavon.version(); "
+    "assert weavon.backend() == 'native', weavon.backend(); "
     "html = weavon.convert('**hello**', 'html', 'markdown'); "
     "assert html.strip() == '<p><strong>hello</strong></p>', repr(html); "
     "full = compat.convert_text('# Hi', 'html', extra_args=['--standalone']); "
@@ -2213,6 +2265,8 @@ def check_python_wheel(ctx: GateContext) -> Result:
     required = [f"weavon/{lib_name}", "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md"]
     for name in licences:
         required += [f"third_party/licences/{name}", f"weavon/third_party/licences/{name}"]
+    extension = "weavon/_native.pyd" if "windows" in target else "weavon/_native.so"
+    required.append(extension)
     if missing := _missing_members(names, required):
         return failed(f"{wheel.name} is missing {missing[0]}")
     library = ctx.root / "bindings/python/weavon" / lib_name
@@ -2224,14 +2278,18 @@ def check_python_wheel(ctx: GateContext) -> Result:
         tag = f"manylinux_{match.group(1)}_{match.group(2)}_{target.split('-')[0]}"
         if not wheel.name.endswith(f"-{tag}.whl"):
             return failed(f"{wheel.name} does not have the platform tag {tag} of this glibc")
-        code, out = run_cmd(["ldd", str(library)], ctx, capture=True)
-        if code != 0:
-            return failed(f"ldd {library} failed")
-        for line in filter(None, (raw.strip() for raw in out.splitlines())):
-            if "not found" in line:
-                return failed(f"missing shared library dependency: {line}")
-            if not PEP600_LIBRARY.match(os.path.basename(line.split()[0])):
-                return failed(f"non-PEP-600 shared library dependency in {library}: {line}")
+        with tempfile.TemporaryDirectory(prefix="weavon-extension-") as tmp:
+            with zipfile.ZipFile(wheel) as archive:
+                native = archive.extract(extension, tmp)
+            for path in (str(library), native):
+                code, out = run_cmd(["ldd", path], ctx, capture=True)
+                if code != 0:
+                    return failed(f"ldd {path} failed")
+                for line in filter(None, (raw.strip() for raw in out.splitlines())):
+                    if "not found" in line:
+                        return failed(f"missing shared library dependency: {line}")
+                    if not PEP600_LIBRARY.match(os.path.basename(line.split()[0])):
+                        return failed(f"non-PEP-600 shared library dependency in {path}: {line}")
     elif "-apple-darwin" in target:
         code, out = run_cmd(["otool", "-D", str(library)], ctx, capture=True)
         lines = out.strip().splitlines()
@@ -2463,7 +2521,7 @@ def check_trust_check_cost(ctx: GateContext) -> Result:
 # Single canonical check registry. Adding a check is one entry here.
 CHECKS: list[Check] = [
     Check("workflow-gate-audit", check_workflow_gate_audit, ("local", "quick", "ci", "platform", "pages", "release", "publish", "measure"), "All workflows invoke the unified gate"),
-    Check("rust-fmt", cmd_check(["cargo", "fmt", "--all", "--", "--check"]), ("local", "quick", "ci", "platform", "measure", "precheck"), "Rust formatting"),
+    Check("rust-fmt", check_rust_fmt, ("local", "quick", "ci", "platform", "measure", "precheck"), "Rust formatting"),
     Check("binding-locks", check_binding_locks, ("precheck",), "Each Cargo.lock under bindings/ is current (cargo metadata --locked --offline)"),
     Check("no-oracle-call", check_no_oracle_call, ("local", "quick", "ci", "platform", "release", "publish", "measure"), "No Pandoc oracle calls in library crates"),
     Check("msrv-metadata", check_msrv_metadata, ("local", "quick", "ci", "platform", "msrv", "release", "publish", "measure"), "Single-source MSRV metadata consistency"),
@@ -2476,6 +2534,7 @@ CHECKS: list[Check] = [
     Check("cargo-deny", check_cargo_deny, ("local", "ci", "release", "publish", "security", "measure"), "Dependency advisories, licences, bans, and sources"),
     Check("cargo-audit", check_cargo_audit, ("local", "ci", "release", "publish", "security", "measure"), "RustSec advisory audit"),
     Check("cargo-semver-checks", check_cargo_semver_checks, ("local", "release", "publish", "semver"), f"No breaking API change in {', '.join(SEMVER_CRATES)} against their {SEMVER_BASELINE} release"),
+    Check("api-breaks", check_api_breaks, ("local", "release", "publish", "semver"), f"No breaking API change since {SEMVER_BASELINE} that spec/api-breaks.toml does not approve"),
     Check("repo-hygiene", cmd_check([PYTHON, "-B", "tools/check_repo_hygiene.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "Ratcheted repository hygiene: stale Pandoc versions, old names, local paths"),
     Check("adr-records", cmd_check([PYTHON, "-B", "tools/check_adrs.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "docs/adr/ index, record status and required record sections"),
     Check("adr-crates", cmd_check([PYTHON, "-B", "tools/adr/check_crates.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "Crate rows, layers and plane arrows of docs/adr/0006 and 0005 match cargo metadata"),
@@ -2539,7 +2598,7 @@ CHECKS: list[Check] = [
     Check("neovim-plugin", check_neovim_plugin, ("local", "ci"), "Neovim plugin tests in LuaJIT"),
     Check("vim-plugin", check_vim_plugin, ("local", "ci"), "Vim plugin tests in Vim"),
     Check("c-abi-rpath", check_c_abi_rpath, ("local", "platform"), "The macOS weavon-c library has the install name @rpath/libweavon_c.dylib", hosts=("macos",), not_for=docs_only_pull_request),
-    Check("release-binary", check_release_binary, ("release-build",), "Release binary of --target: format, chained fixups, start, Lua error, conversions"),
+    Check("release-binary", check_release_binary, ("release-build",), "Release binary of --target: format, chained fixups, Windows DLLs, start, Lua error, conversions"),
     Check("c-abi-library", check_c_abi_library, ("release-build",), "Release C ABI library of --target: files, install name, exports, C program", not_for=c_abi_not_built),
     Check("python-wheel", check_python_wheel, ("publish-wheel",), "Platform wheel in dist/: tag, files, PEP 600 libraries, twine, clean install"),
     Check("python-sdist", check_python_sdist, ("publish-pypi",), "PyPI upload set in dist/: 5 wheels, the source distribution, twine"),

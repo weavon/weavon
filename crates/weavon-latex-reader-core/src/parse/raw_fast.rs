@@ -1,5 +1,6 @@
 //! Hot unknown-command raw-suffix scanning and `\texttt` inline code formatting.
 
+use super::options::is_conditional_word;
 use super::*;
 use weavon_ast::Block;
 use weavon_ast::slicing::SliceExt as _;
@@ -27,7 +28,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         // overlay after the star are not in the raw text.
         let star = !after_overlay
             && self
-                .scan()
+                .ahead()
                 .find(|tok| !(skip_spaces && tok.tag() == KindTag::Space))
                 .is_some_and(|tok| tok.kind() == Kind::Other('*'));
         let space = !after_overlay && self.space_after_expanded(source);
@@ -202,7 +203,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 pos += 1;
             }
         }
-        let Some(end) = raw_options_end(tokens, pos, &mut extra_bumps) else {
+        let Some(end) = raw_options_end(tokens, pos, self.option_source(), &mut extra_bumps) else {
             return Ok(false);
         };
         pos = end;
@@ -262,25 +263,28 @@ impl<'a, 'c> Parser<'a, 'c> {
         Ok(true)
     }
 
-    fn try_raw_inline_suffix_zero_copy(&mut self) -> R<bool> {
-        let mut rounds = Rounds::default();
-        let initial_gap = self.bracket_gap().map_or(0, |(gap, _)| gap);
-        if initial_gap > 0 && self.closed_raw_option(initial_gap) {
-            for _ in 0..initial_gap {
-                self.bump();
-            }
+    pub(super) fn option_source(&self) -> OptionSource<'_> {
+        OptionSource {
+            input: self.input,
+            pool: &self.pool,
+            macros_open: self.macros_open,
         }
-        loop {
+    }
+
+    fn try_raw_inline_suffix_zero_copy(&mut self) -> R<bool> {
+        let source = self.option_source();
+        if raw_options_end(&self.tokens, self.position, source, &mut 0).is_none() {
+            return Ok(false);
+        }
+        let mut rounds = Rounds::default();
+        while self
+            .peek_raw()
+            .is_some_and(|tok| tok.kind() == Kind::Other('['))
+            && self.closed_raw_option(0)
+        {
             self.round(&mut rounds)?;
-            match self.tokens.get(self.position).map(Tok::kind) {
-                Some(Kind::Other('<')) => return Ok(false),
-                Some(Kind::Other('[')) if self.closed_raw_option(0) => {
-                    if self.skip_bracket_tokens() {
-                        self.skip_spaces();
-                    }
-                }
-                _ => break,
-            }
+            self.skip_bracket_tokens();
+            self.skip_spaces();
         }
         if may_start_raw_dimension(&self.tokens, self.position, self.input, &self.pool) {
             return Ok(false);
@@ -340,7 +344,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     pub fn raw_dimension_tokens(&self) -> Option<usize> {
-        let mut iter = self.scan().peekable();
+        let mut iter = self.ahead();
         let mut count = 0usize;
         while iter.next_if(|tok| tok.tag() == KindTag::Space).is_some() {
             count += 1;
@@ -441,8 +445,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.option_end_ahead(offset).is_some_and(|end| {
             end < MAX_OPTION_TOKENS
                 && !self
-                    .scan()
-                    .skip(offset + 1)
+                    .ahead_from(offset + 1)
                     .take(end)
                     .any(|tok| matches!(tok.tag(), KindTag::Newline | KindTag::Par))
         })
@@ -591,13 +594,26 @@ fn is_raw_dimension_unit(unit: &str) -> bool {
     )
 }
 
+pub(super) struct OptionSource<'r> {
+    pub(super) input: &'r str,
+    pub(super) pool: &'r TextPool,
+    /// A command can be a macro that opens a conditional.
+    pub(super) macros_open: bool,
+}
+
 /// Where the options of an unknown command end, from `scan` after the
 /// spaces of its name. As in Pandoc, an option in brackets holds the spaces,
 /// the line end and the comments after it. None when a star, an overlay, a
-/// space before the first option, or an option that no `]` ends within
-/// `MAX_OPTION_TOKENS` tokens needs the full grammar. `extra` gets the bumps
-/// of the text runs in the options.
-pub(super) fn raw_options_end(tokens: &[Tok], mut scan: usize, extra: &mut usize) -> Option<usize> {
+/// space before the first option, an option with `\else`, `\fi` or a word that
+/// starts with `if`, or an option that no `]` ends within `MAX_OPTION_TOKENS`
+/// tokens needs the full grammar. `extra` gets the bumps of the text runs in
+/// the options.
+pub(super) fn raw_options_end(
+    tokens: &[Tok],
+    mut scan: usize,
+    source: OptionSource<'_>,
+    extra: &mut usize,
+) -> Option<usize> {
     let mut gap = scan;
     while tokens
         .get(gap)
@@ -629,6 +645,14 @@ pub(super) fn raw_options_end(tokens: &[Tok], mut scan: usize, extra: &mut usize
                 KindTag::Close => nesting = nesting.saturating_sub(1),
                 KindTag::Other if inner.raw_payload() == u32::from(b']') && nesting == 0 => break,
                 KindTag::TextRun => *extra += inner.raw_payload() as usize * 2 - 2,
+                KindTag::Word
+                    if source.macros_open
+                        || inner
+                            .word(source.input, source.pool)
+                            .is_some_and(is_conditional_word) =>
+                {
+                    return None;
+                }
                 _ => {}
             }
         }

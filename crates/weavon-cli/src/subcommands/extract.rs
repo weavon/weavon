@@ -427,7 +427,7 @@ impl Host for RemoteHost {
 }
 
 /// Reads the scanned pages of each later PDF read with the installed OCR
-/// pack. `extract` runs OCR itself, with its options.
+/// pack, but not in the sandbox. `extract` runs OCR itself, with its options.
 pub(crate) fn use_installed_ocr() {
     weavon::formats::set_pdf_ocr(|bytes, context| {
         Box::new(InstalledOcr {
@@ -435,7 +435,7 @@ pub(crate) fn use_installed_ocr() {
             limits: context.limits,
             deadline: context.deadline(),
             cancel: context.cancel_token().cloned(),
-            ocr: None,
+            ocr: context.is_sandboxed().then_some(None),
         })
     });
 }

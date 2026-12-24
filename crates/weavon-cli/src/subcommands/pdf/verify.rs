@@ -10,6 +10,7 @@ pub(super) fn verify(
     output: &CosDoc<'_>,
     sources: &[SliceSource<Vec<u8>>],
     saved: &[u8],
+    added_revisions: usize,
 ) -> Result<()> {
     let pages = output.pages().map_err(failed)?;
     let doc = &docs[0];
@@ -43,9 +44,9 @@ pub(super) fn verify(
     let rewritten = matches!(op, Edit::Fill { flatten: true, .. });
     if !rewritten
         && (!saved.starts_with(&sources[0].0)
-            || output.revisions().len() != doc.revisions().len() + 1)
+            || output.revisions().len() != doc.revisions().len() + added_revisions)
     {
-        return Err(invalid("it is not the input with one added revision"));
+        return Err(invalid("it is not the input with the added revisions"));
     }
     match op {
         Edit::Rotate(range, rotation) => {

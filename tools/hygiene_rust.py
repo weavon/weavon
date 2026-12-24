@@ -69,7 +69,7 @@ PROCESS_START_ALLOW = {
     ("crates/weavon-pdf/src/driver.rs", "run_process"): "calls Staging::run_process",
     ("crates/weavon-pdf/src/driver.rs", "execute"): "calls driver::run_process",
     ("crates/weavon-pdf/src/media.rs", "convert_svg"): "calls Staging::run_process",
-    ("crates/weavon-pdf/src/embedded/latex_boundary.rs", "compile_fragment"): "the host is context.host()",
+    ("crates/weavon-pdf/src/embedded/fragment.rs", "compile_fragment"): "the host is context.host()",
     ("crates/weavon-lua/src/system.rs", "call"): "pandoc.pipe of a Lua script, which starts what the script names",
 }
 STDERR_WRITE_ALLOW = {

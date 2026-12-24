@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use crate::regex;
+use crate::regex::{self, AddressMap, DEADLINE_STEPS};
 /// Trait implemented by `weavon_highlight::Registry` so the hot tokenizer
 /// can resolve cross-syntax contexts without depending on the cold registry crate.
 pub trait SyntaxLookup {
@@ -29,7 +29,7 @@ mod rule_index;
 mod rules;
 mod static_prefix;
 
-use frames::{AddressMap, Captures, Frame, FrameStack};
+use frames::{Captures, Frame, FrameStack};
 pub use static_prefix::Prefix2;
 
 /// The limit of steps without progress (skylighting `loopLimit`). After it,
@@ -90,9 +90,9 @@ const LISTED_TARGETS: usize = 16;
 /// The switch of a fallthrough without a target.
 const POP: &[ContextSwitch] = &[ContextSwitch::Pop];
 
-/// The number of lines between two checks of the deadline of
-/// [`highlight_with_deadline`].
-const DEADLINE_LINES: usize = 64;
+const LINE_STEPS: usize = DEADLINE_STEPS / 64;
+
+const TOKEN_STEPS: usize = DEADLINE_STEPS / 256;
 
 /// The reason that [`highlight_with_deadline`] gives no tokens.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,9 +114,16 @@ impl std::fmt::Display for HighlightError {
 
 impl std::error::Error for HighlightError {}
 
+impl From<String> for HighlightError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
 /// Highlights `text` as [`highlight`] does, and stops when `deadline`
 /// passes. The highlighter checks the deadline before the first line and
-/// then each 64 lines. `None` is no deadline.
+/// then after each part of the work, also in a long line. `None` is no
+/// deadline.
 ///
 /// ```ignore
 /// use std::time::Instant;
@@ -141,25 +148,28 @@ pub fn highlight_with_deadline(
     max_depth: usize,
     deadline: Option<Instant>,
 ) -> Result<Vec<SourceLine>, HighlightError> {
-    Tokenizer::new(registry, hooks, syntax, text, max_depth)
-        .map_err(HighlightError::Failed)?
-        .run_until(text, deadline)
+    let mut tokenizer = Tokenizer::new(registry, hooks, syntax, text, max_depth)?;
+    tokenizer.memory.deadline = deadline;
+    tokenizer.run_lines(text)
 }
 
 #[cold]
 #[inline(never)]
-fn err_too_many_attempts() -> String {
-    weavon_ast::join_text!(
+fn err_too_many_attempts() -> HighlightError {
+    HighlightError::Failed(weavon_ast::join_text!(
         "More than ",
         MAX_RULE_ATTEMPTS,
         " rule attempts at one position"
-    )
+    ))
 }
 
 #[cold]
 #[inline(never)]
-fn err_rule_depth(limit: usize) -> String {
-    weavon_ast::join_text!("Child rules or IncludeRules nest deeper than ", limit)
+fn err_rule_depth(limit: usize) -> HighlightError {
+    HighlightError::Failed(weavon_ast::join_text!(
+        "Child rules or IncludeRules nest deeper than ",
+        limit
+    ))
 }
 
 /// Reusable scratch state for [`SliceSessionCore::tokenize_slices`], caching
@@ -172,9 +182,10 @@ pub struct SliceSessionCore<'s> {
     targets: Vec<(*const ContextName, &'s Context)>,
     more_targets: AddressMap<*const ContextName, &'s Context>,
     including: Vec<&'s Context>,
-    dead_ends: regex::DeadEnds,
+    memory: regex::LineMemory,
     range_memo: AddressMap<char, (usize, Option<usize>)>,
     stop_masks: Vec<(*const Context, Option<(u128, usize)>)>,
+    pieces: Vec<Piece>,
 }
 
 impl<'s> SliceSessionCore<'s> {
@@ -187,9 +198,10 @@ impl<'s> SliceSessionCore<'s> {
             targets: Vec::new(),
             more_targets: AddressMap::default(),
             including: Vec::new(),
-            dead_ends: regex::DeadEnds::default(),
+            memory: regex::LineMemory::default(),
             range_memo: AddressMap::default(),
             stop_masks: Vec::new(),
+            pieces: Vec::new(),
         }
     }
 
@@ -238,40 +250,20 @@ impl<'s> SliceSessionCore<'s> {
         std::mem::swap(&mut tokenizer.targets, &mut self.targets);
         std::mem::swap(&mut tokenizer.more_targets, &mut self.more_targets);
         std::mem::swap(&mut tokenizer.including, &mut self.including);
-        std::mem::swap(&mut tokenizer.dead_ends, &mut self.dead_ends);
+        std::mem::swap(&mut tokenizer.memory, &mut self.memory);
         std::mem::swap(&mut tokenizer.range_memo, &mut self.range_memo);
         std::mem::swap(&mut tokenizer.stop_masks, &mut self.stop_masks);
         tokenizer.including.clear();
+        tokenizer.memory.deadline = deadline;
         let result = (|| {
             let mut count = 0usize;
             for (i, line) in lines(text).enumerate() {
-                if let Some(deadline) = deadline
-                    && i.is_multiple_of(DEADLINE_LINES)
-                    && Instant::now() >= deadline
-                {
-                    return Err(HighlightError::DeadlinePassed);
-                }
                 count = i + 1;
-                let mut pending: Option<Piece> = None;
-                let mut flush = |(kind, start, end)| {
+                tokenizer.scan_line(line, i + 1, &mut self.pieces)?;
+                for &(kind, start, end) in &self.pieces {
                     if let Some(slice) = line.get(start..end) {
                         emit(i, kind, slice);
                     }
-                };
-                tokenizer
-                    .scan_line(line, i + 1, |(kind, start, end)| {
-                        if let Some((previous_kind, _, previous_end)) = &mut pending
-                            && *previous_kind == kind
-                            && *previous_end == start
-                        {
-                            *previous_end = end;
-                        } else if let Some(previous) = pending.replace((kind, start, end)) {
-                            flush(previous);
-                        }
-                    })
-                    .map_err(HighlightError::Failed)?;
-                if let Some(previous) = pending {
-                    flush(previous);
                 }
             }
             Ok(count)
@@ -279,7 +271,7 @@ impl<'s> SliceSessionCore<'s> {
         std::mem::swap(&mut tokenizer.targets, &mut self.targets);
         std::mem::swap(&mut tokenizer.more_targets, &mut self.more_targets);
         std::mem::swap(&mut tokenizer.including, &mut self.including);
-        std::mem::swap(&mut tokenizer.dead_ends, &mut self.dead_ends);
+        std::mem::swap(&mut tokenizer.memory, &mut self.memory);
         std::mem::swap(&mut tokenizer.range_memo, &mut self.range_memo);
         std::mem::swap(&mut tokenizer.stop_masks, &mut self.stop_masks);
         result
@@ -330,9 +322,11 @@ pub fn worst_regex_steps_per_byte(
 ) -> Result<usize, String> {
     let mut tk = Tokenizer::new(registry, hooks, syntax, text, 128)?;
     let mut worst = 0;
+    let mut pieces = Vec::new();
     for (i, l) in lines(text).enumerate() {
         let before = tk.regex_steps;
-        tk.scan_line(l, i + 1, |_| {})?;
+        tk.scan_line(l, i + 1, &mut pieces)
+            .map_err(|e| e.to_string())?;
         worst = worst.max((tk.regex_steps - before) / (l.len() + 1));
     }
     Ok(worst)
@@ -417,7 +411,7 @@ fn join_pieces(pieces: &[Piece], mut emit: impl FnMut(TokenType, &[Piece])) {
 }
 
 /// `Ok(None)` is a failed attempt; `Err` stops tokenization.
-type Attempt<T> = Result<Option<T>, String>;
+type Attempt<T> = Result<Option<T>, HighlightError>;
 
 /// A byte range of the current line.
 pub type Span = (usize, usize);
@@ -449,6 +443,24 @@ struct Snapshot<'l> {
     captures: Captures<'l>,
 }
 
+/// Matches a pattern at the start of a text with at most the given steps.
+#[cfg(any(test, feature = "test-hooks"))]
+pub type SetSearch = fn(
+    &HashMap<usize, regex::Regex>,
+    &regex::Regex,
+    &str,
+    usize,
+) -> (Option<regex::RegexMatch>, usize);
+
+/// Compares each call of a static pattern with the set search. `diffs` counts
+/// the calls with different results.
+#[cfg(any(test, feature = "test-hooks"))]
+pub struct EngineCheck {
+    pub set_search: SetSearch,
+    pub calls: usize,
+    pub diffs: usize,
+}
+
 pub struct Tokenizer<'s, 'l> {
     registry: &'s dyn SyntaxLookup,
     hooks: RegexHooks,
@@ -457,6 +469,7 @@ pub struct Tokenizer<'s, 'l> {
     own: Option<&'s Syntax>,
     stack: FrameStack<'s, 'l>,
     max_depth: usize,
+    until_check: usize,
     line: &'l str,
     cursor: Cursor,
     line_continuation: bool,
@@ -478,17 +491,14 @@ pub struct Tokenizer<'s, 'l> {
     regex_budget: usize,
     /// The budget per byte of a line ([`REGEX_STEPS_PER_BYTE`]).
     pub regex_steps_per_byte: usize,
-    /// The memory of the regular expression probe for the current line.
-    dead_ends: regex::DeadEnds,
+    memory: regex::LineMemory,
     /// All regular expression steps of the run, for the measurements.
     #[cfg(any(test, feature = "test-hooks"))]
     pub regex_steps: usize,
     #[cfg(any(test, feature = "test-hooks"))]
     pub regex_profile: HashMap<&'s str, (usize, usize)>,
-    /// Runs the set search alone too for each call of a static pattern, and
-    /// counts the calls where the two results differ.
     #[cfg(any(test, feature = "test-hooks"))]
-    pub compare_engines: Option<(usize, usize)>,
+    pub compare_engines: Option<EngineCheck>,
     attempts: usize,
     /// For `RangeDetect`: for each end character, the position of a search
     /// and its result in the current line.
@@ -535,6 +545,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             own,
             stack: FrameStack::with_root(Frame::new(start)),
             max_depth: max_depth.max(1),
+            until_check: 0,
             line: "",
             cursor: Cursor::new(text.is_empty()),
             line_continuation: false,
@@ -546,7 +557,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             more_targets: AddressMap::default(),
             regex_budget: 0,
             regex_steps_per_byte: REGEX_STEPS_PER_BYTE,
-            dead_ends: regex::DeadEnds::default(),
+            memory: regex::LineMemory::default(),
             #[cfg(any(test, feature = "test-hooks"))]
             regex_steps: 0,
             #[cfg(any(test, feature = "test-hooks"))]
@@ -570,26 +581,37 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         let _ = n;
     }
 
-    pub fn run(&mut self, text: &'l str) -> Result<Vec<SourceLine>, String> {
-        self.run_until(text, None)
-            .map_err(|error| error.to_string())
+    #[inline(always)]
+    fn spend(&mut self, steps: usize) -> Result<(), HighlightError> {
+        match self.until_check.checked_sub(steps) {
+            Some(left) => {
+                self.until_check = left;
+                Ok(())
+            }
+            None => self.check_deadline(),
+        }
     }
 
-    fn run_until(
-        &mut self,
-        text: &'l str,
-        deadline: Option<Instant>,
-    ) -> Result<Vec<SourceLine>, HighlightError> {
+    #[cold]
+    #[inline(never)]
+    fn check_deadline(&mut self) -> Result<(), HighlightError> {
+        self.until_check = DEADLINE_STEPS;
+        match self.memory.deadline {
+            Some(deadline) if Instant::now() >= deadline => Err(HighlightError::DeadlinePassed),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn run(&mut self, text: &'l str) -> Result<Vec<SourceLine>, String> {
+        self.run_lines(text).map_err(|error| error.to_string())
+    }
+
+    fn run_lines(&mut self, text: &'l str) -> Result<Vec<SourceLine>, HighlightError> {
         let mut pieces = Vec::new();
         lines(text)
             .enumerate()
             .map(|(i, line)| {
-                if i % DEADLINE_LINES == 0 && deadline.is_some_and(|d| Instant::now() >= d) {
-                    return Err(HighlightError::DeadlinePassed);
-                }
-                pieces.clear();
-                self.scan_line(line, i + 1, |piece| pieces.push(piece))
-                    .map_err(HighlightError::Failed)?;
+                self.scan_line(line, i + 1, &mut pieces)?;
                 Ok(normalize_inner(line, &pieces))
             })
             .collect()
@@ -601,10 +623,10 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
     }
 
     #[inline(always)]
-    fn top_context(&self) -> Result<&'s Context, String> {
+    fn top_context(&self) -> Result<&'s Context, HighlightError> {
         self.top()
             .map(|f| f.context)
-            .ok_or_else(|| "Empty context stack".to_string())
+            .ok_or_else(|| "Empty context stack".to_string().into())
     }
 
     #[inline(always)]
@@ -640,8 +662,10 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         &mut self,
         line: &'l str,
         linenum: usize,
-        mut emit: impl FnMut(Piece),
-    ) -> Result<(), String> {
+        pieces: &mut Vec<Piece>,
+    ) -> Result<(), HighlightError> {
+        pieces.clear();
+        self.spend(LINE_STEPS)?;
         self.line = line;
         self.cursor = Cursor::new(line.is_empty());
         self.line_continuation = false;
@@ -650,15 +674,19 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             self.range_memo.clear();
         }
         self.word_end = None;
-        self.dead_ends.clear();
+        self.memory.clear();
         self.regex_budget = self.regex_steps_per_byte.saturating_mul(line.len() + 1);
         if line.is_empty() {
             self.switch_until_stable(|c| &c.line_empty_context)?;
             return Ok(());
         }
         while let Some(piece) = self.get_token()? {
+            self.spend(TOKEN_STEPS)?;
             if let Some(piece) = piece {
-                emit(piece);
+                match pieces.last_mut() {
+                    Some(last) if last.0 == piece.0 && last.2 == piece.1 => last.2 = piece.2,
+                    _ => pieces.push(piece),
+                }
             }
         }
         if self.cursor.endline {
@@ -670,7 +698,8 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             Err(format!(
                 "Could not match anything at line {linenum} column {}",
                 self.cursor.char_column
-            ))
+            )
+            .into())
         }
     }
 
@@ -680,7 +709,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
     fn switch_until_stable(
         &mut self,
         pick: fn(&Context) -> &Vec<ContextSwitch>,
-    ) -> Result<(), String> {
+    ) -> Result<(), HighlightError> {
         for _ in 0..LOOP_LIMIT {
             let switches = pick(self.top_context()?);
             if switches.is_empty() {
@@ -711,7 +740,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         Ok(())
     }
 
-    fn switch(&mut self, switches: &'s [ContextSwitch]) -> Result<(), String> {
+    fn switch(&mut self, switches: &'s [ContextSwitch]) -> Result<(), HighlightError> {
         for s in switches {
             match s {
                 ContextSwitch::Pop => {
@@ -728,7 +757,8 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                         return Err(format!(
                             "Context stack deeper than {} at context {name}##{syn}",
                             self.max_depth
-                        ));
+                        )
+                        .into());
                     }
                     self.stack.push(Frame::new(context));
                 }

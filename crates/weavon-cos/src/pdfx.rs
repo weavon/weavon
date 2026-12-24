@@ -1,3 +1,4 @@
+mod claims;
 mod color;
 mod content;
 mod document;
@@ -9,6 +10,7 @@ mod report;
 mod rules;
 mod sweep;
 mod xml;
+mod xmp;
 
 use std::fmt;
 
@@ -19,9 +21,13 @@ use crate::error::{CosError, Result, skip_damage};
 use crate::limits::CosLimits;
 use crate::object::{Dict, Indirect, ObjRef, Object};
 
+pub(crate) use claims::shared_packet;
+pub use claims::{PdfAClaim, StandardClaims, remove_claims, unshared_claims};
 pub use facturx::{FacturXFinding, FacturXReport, FacturXRuleId, check_facturx};
 pub use report::{CheckFinding, CheckSeverity};
 pub use rules::PdfXRuleId;
+pub use xmp::Xmp;
+pub(crate) use xmp::{Property, replaced};
 
 use report::{Findings, Place};
 

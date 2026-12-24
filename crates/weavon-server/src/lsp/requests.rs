@@ -10,8 +10,8 @@ use super::features::{TOKEN_TYPES, folding, semantic_tokens};
 use super::format::format;
 use super::references::{Heading, section_end};
 use super::scan::Kind;
-use super::workspace::Root;
-use super::{CROSSREF_PREFIXES, Fail, Lsp, diagnostic, num_at, str_at, value_at, x_options};
+use super::workspace::Named;
+use super::{CROSSREF_PREFIXES, Fail, Lsp, Roots, diagnostic, num_at, str_at, value_at, x_options};
 
 const DIV_CLASSES: &[&str] = &[
     ".callout-note",
@@ -22,29 +22,29 @@ const DIV_CLASSES: &[&str] = &[
     ".include",
 ];
 
+/// A named root always selects [`Roots::Workspace`], also when it is not a
+/// folder. The server then does not read the folder of a document instead.
+fn roots(call: Call<'_>) -> Roots {
+    let folders = call.param("workspaceFolders");
+    let folders = folders.iter().flat_map(|list| list.items());
+    let mut paths: Vec<Option<PathBuf>> = folders
+        .map(|folder| str_at(Some(folder), &["uri"]).and_then(uri_path))
+        .collect();
+    paths.extend(str_at(call.params, &["rootUri"]).map(uri_path));
+    paths.extend(str_at(call.params, &["rootPath"]).map(|path| Some(PathBuf::from(path))));
+    if paths.is_empty() {
+        return Roots::PerDocument;
+    }
+    Roots::Workspace(paths.into_iter().flatten().map(Named::new).collect())
+}
+
 impl Lsp<'_> {
     pub(super) fn request(&mut self, call: Call<'_>, cancel: &CancelToken) -> Result<String, Fail> {
         if call.method == "initialize" {
             let encodings = ["capabilities", "general", "positionEncodings"];
             self.utf8 = value_at(call.params, &encodings)
                 .is_some_and(|list| list.items().any(|e| e.as_str() == Some("utf-8")));
-            let mut add = |path: Option<PathBuf>| {
-                if let Some(shown) = path
-                    && let Ok(canonical) = std::fs::canonicalize(&shown)
-                    && canonical.is_dir()
-                {
-                    self.roots.push(Root { canonical, shown });
-                }
-            };
-            for folder in call
-                .param("workspaceFolders")
-                .iter()
-                .flat_map(|list| list.items())
-            {
-                add(str_at(Some(folder), &["uri"]).and_then(uri_path));
-            }
-            add(str_at(call.params, &["rootUri"]).and_then(uri_path));
-            add(str_at(call.params, &["rootPath"]).map(PathBuf::from));
+            self.roots = roots(call);
             let encoding = if self.utf8 { "utf-8" } else { "utf-16" };
             // The protocol permits rename options only for this client value.
             let prepare = ["capabilities", "textDocument", "rename", "prepareSupport"];

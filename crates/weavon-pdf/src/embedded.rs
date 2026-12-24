@@ -14,28 +14,13 @@
 //! claims PDF/A-2u: it has a structure tree, marked content, the document
 //! language, the sRGB output intent and XMP metadata.
 
-mod cjk;
-mod css;
-pub(crate) mod font;
-mod font_index;
-mod html;
-mod hyphen;
+mod fragment;
 mod image;
 pub(crate) mod image_decode;
-mod inline_html;
-mod knuth_plass;
-mod latex_boundary;
-mod layout;
-mod math;
-mod pack_coverage;
 mod page_import;
 mod pdf;
 mod presets;
-mod source;
-mod system_fonts;
-mod tags;
-
-use std::fmt::Write as _;
+mod svg;
 
 use weavon_ast::{Block, Inline, Meta, MetaValue, Pandoc};
 use weavon_core::shared::{stringify, stringify_blocks, stringify_meta};
@@ -45,14 +30,21 @@ use weavon_core::{
 };
 use weavon_font::{Direction, reorder_bidi};
 use weavon_highlight::{MAX_THEME_BYTES, Registry, Style as HighlightStyle};
+use weavon_scene::SceneDoc;
+use weavon_typeset::display::{Artifact, DisplayList, DrawOp, Saved};
+use weavon_typeset::font::{self, Font, FontFile, Fonts, Role, ShownText};
+use weavon_typeset::layout::{self, DocInfo};
+use weavon_typeset::page_size::{parse_length, parse_margin};
+use weavon_typeset::source::{self, SourceLayout, use_source};
+use weavon_typeset::{css, html, hyphen, inline_html, latex_boundary, render_scene_sections};
 
-pub use font_index::system_font_covering;
-pub use html::{HtmlCoverage, visit_embedded_html};
-pub use latex_boundary::FRAGMENT_ENGINES;
+pub use fragment::FRAGMENT_ENGINES;
 pub use presets::{PdfFallbackMode, PdfPreset, PdfStandard};
+pub use weavon_typeset::html::{HtmlCoverage, visit_embedded_html};
+pub use weavon_typeset::page_size::PageSize;
+pub use weavon_typeset::system_font_covering;
 
-use font::{Font, FontFile, Fonts, Role};
-use latex_boundary::Macros;
+use image::{Image, ImageLimit, ImageStore};
 
 /// Maximum cumulative indirect objects copied across all external prepended/appended PDFs.
 const MAX_ASSEMBLY_OBJECTS: usize = 65_536;
@@ -61,35 +53,32 @@ const MAX_ASSEMBLY_OBJECTS: usize = 65_536;
 pub const MAX_ASSEMBLY_BYTES: usize = 64 << 20;
 
 /// Default maximum page count of the embedded PDF engine.
-pub const DEFAULT_EMBEDDED_MAX_PAGES: usize = 1000;
+pub const DEFAULT_EMBEDDED_MAX_PAGES: usize = layout::DEFAULT_MAX_PAGES;
 
 /// Hard upper bound on the embedded PDF page limit (`-V pdf-max-pages=N`).
-pub const MAX_EMBEDDED_MAX_PAGES: usize = 10_000;
+pub const MAX_EMBEDDED_MAX_PAGES: usize = layout::MAX_PAGE_LIMIT;
 
 use crate::{PdfResult, pdf_err};
 
 mod options;
 mod render_setup;
+mod scene_pages;
 mod stamps;
 
-#[cfg(test)]
-use options::custom;
 pub use options::{
-    BatesSpec, EmbeddedPdfOptions, PDF_FALLBACK_DOCUMENT_CODE, PageSize, embedded_font_meta_text,
+    BatesSpec, EmbeddedPdfOptions, PDF_FALLBACK_DOCUMENT_CODE, embedded_font_meta_text,
 };
 use options::{
-    DocInfo, clean_texts, meta_flag, meta_texts, notes_setting, parse_length, parse_margin,
-    parse_pdf_max_image_mib_val, parse_pdf_max_pages_val, parse_points, translated_notes_title,
-    variable_flag, variable_texts, warn_help, warn_help_str,
+    clean_texts, doc_info, meta_flag, meta_texts, notes_setting, parse_pdf_max_image_mib_val,
+    parse_pdf_max_pages_val, translated_notes_title, variable_flag, variable_texts, warn_help,
+    warn_help_str,
 };
 pub use render_setup::{EMBEDDED_FONT_FIELDS, embedded_font_pack_paths, embedded_font_path};
 use render_setup::{
-    apply_heading_rules, apply_preamble_page, apply_running_texts, apply_sheet_options,
-    apply_typography, check_attachment_standards, check_preamble, css_family_names, document_css,
-    explicit_fonts, first_text, load_highlight_style, parse_bates, resolve_fallback,
-    resolve_standards, settings,
+    apply_preamble_page, apply_running_texts, apply_sheet_options, apply_source_page,
+    check_attachment_standards, check_preamble, document_css, explicit_fonts, first_text,
+    load_highlight_style, parse_bates, resolve_fallback, resolve_standards, settings,
 };
-use source::{SourceLayout, apply_source_page, use_source};
 use stamps::build_page_stamps;
 
 /// Writes a document as PDF with the embedded engine.
@@ -181,7 +170,7 @@ pub fn write_embedded_pdf(
         doc,
         &options,
         preset,
-        &DocInfo::from_meta(&doc.meta),
+        &doc_info(&doc.meta),
         &lookup,
         &flag,
         &header,
@@ -344,7 +333,7 @@ pub fn write_embedded_pdf_from_writer_options_with_assembly(
         .map(parse_pdf_max_image_mib_val)
         .transpose()?;
 
-    let mut info = DocInfo::from_meta(&doc.meta);
+    let mut info = doc_info(&doc.meta);
     for (name, field) in [
         ("title", &mut info.title),
         ("subtitle", &mut info.subtitle),
@@ -471,11 +460,12 @@ fn render(
         html::Prepared::unchanged(doc)
     };
     let doc: &Pandoc = &prepared.doc;
+    let scene = scene_pages::source_pages(context, doc, &options, &css, lookup);
     let mut sheet = css::parse_sheet(&css);
-    let source = SourceLayout::for_context(context, doc, native);
+    let mut source = SourceLayout::for_context(context, doc, native);
     let word_defaults = source.page.is_some() && preset.is_none();
     if word_defaults {
-        apply_source_page(&mut options, &mut sheet.page.default, &source, lookup);
+        apply_source_page(&mut options, &mut sheet.page.default, &mut source, lookup);
     }
     apply_sheet_options(&mut options, &sheet, lookup, flag);
     if source.page.is_some() {
@@ -487,13 +477,11 @@ fn render(
     let mut settings = settings(&options, &sheet.page.default)?;
     configure_highlighting(&mut settings, &options, context)?;
     settings.heading_break = preset.map_or(0, PdfPreset::heading_break);
-    settings.fallback = fallback;
-    settings.pdfa = standards
+    settings.compile_fragments = fallback == PdfFallbackMode::Fragment;
+    let pdfa = standards
         .iter()
         .any(|standard| matches!(standard, PdfStandard::A2b | PdfStandard::A2u));
-    settings.image_mib = image_mib;
     settings.macros = preamble.macros.clone();
-    settings.preamble = preamble.source.clone();
     settings.lang = hyphen::HyphenLang::from_bcp47(&info.lang);
     settings.notes_title = translated_notes_title(&info.lang, context);
     settings.notes = layout::note_placement(notes.as_deref(), native, context);
@@ -509,24 +497,19 @@ fn render(
     settings.expansion = default_microtype;
     use_source(&mut settings, source, word_defaults);
     settings.html = prepared.tables;
-    apply_typography(&mut settings, &sheet, flag, options.font_size_pt);
-    apply_heading_rules(&mut settings, &sheet, options.font_size_pt);
+    settings.apply_typography(&sheet, flag);
+    settings.apply_heading_rules(&sheet);
     // Native mode may load the installed font of a CSS family name, so only
     // native mode collects the names.
-    let css_families = if native {
-        css_family_names(doc, &sheet)
-    } else {
-        Vec::new()
-    };
+    let css_families = native.then(|| css::family_names(doc, &sheet));
+    let css_families = css_families.unwrap_or_default();
     settings.sheet = sheet;
     apply_running_texts(&mut settings, &options, info);
 
     // Native mode orders the optional font packs and may find an installed
     // system font for the document's CJK language. Compat mode uses the core
     // faces only, so it never scans.
-    let cjk = context
-        .compat_mode()
-        .is_native()
+    let cjk = native
         .then(|| font::document_cjk_lang(doc, &info.lang))
         .flatten();
 
@@ -543,42 +526,49 @@ fn render(
     settings.has_bates = bates.is_some();
     if has_attachments && bates.is_some() {
         settings.page_numbers = false;
-        for doc_in in &mut attachments.prepend {
-            doc_in.strip_bare_pagination_footers();
-        }
-        for doc_in in &mut attachments.append {
+        for doc_in in attachments
+            .prepend
+            .iter_mut()
+            .chain(&mut attachments.append)
+        {
             doc_in.strip_bare_pagination_footers();
         }
     }
 
-    let explicit_suppress = flag("weavon-suppress-title")
-        .as_deref()
-        .and_then(css::parse_bool_flag)
-        == Some(true);
-    let explicit_empty_title = doc.meta.0.contains_key("title") && info.title.is_none();
-    let suppress_title = explicit_suppress || explicit_empty_title;
-    let mut effective_info = info.clone();
-    if explicit_suppress {
-        effective_info.title = None;
-    }
+    let (mut effective_info, suppress_title) = shown_info(doc, info, flag);
 
     // Only native mode searches the system fonts for the text, so only
     // native mode walks the document for it.
-    let doc_text = if context.compat_mode().is_native() {
-        collect_document_text(
-            doc,
-            &effective_info,
-            &options,
-            watermark.as_deref(),
-            bates_raw.as_deref(),
-        )
-    } else {
-        String::new()
-    };
-    let mut fonts = Fonts::load_for_text(context, &explicit, cjk, &doc_text, &css_families)?;
+    let marks = [watermark.as_deref(), bates_raw.as_deref()];
+    let word = context.scene.clone();
+    let word = word.filter(|_| settings.source.page.is_some());
+    let shown = scene.as_deref().or(word.as_deref()).map(ShownText::of);
+    let mut shown = shown.unwrap_or_default();
+    if native {
+        let text = collect_document_text(doc, &effective_info, &options, marks);
+        shown.text.insert_str(0, &text);
+    }
+    if word.is_some() && !lookup("mainfont").is_empty() {
+        settings.source.use_main_font();
+        shown.fonts.clear();
+    }
+    let mut fonts = Fonts::load_for_text(context, &explicit, cjk, &shown, &css_families)?;
+    if let Some(word) = &word {
+        settings.source.use_fonts(word, &fonts, context);
+    }
     fonts.set_cjk_runs(!font::is_cjk_lang_tag(&info.lang));
 
-    let mut rendered = layout_with_font_retry(doc, &effective_info, &settings, fonts, context)?;
+    let image_limit = ImageLimit::new(image_mib, context.limits.max_output_size);
+    let new_store = || ImageStore::new(pdfa, image_limit, preamble.source.clone());
+    let content = (doc, scene.as_deref());
+    let (mut rendered, images) = layout_with_font_retry(
+        content,
+        &effective_info,
+        &settings,
+        fonts,
+        &new_store,
+        context,
+    )?;
     let total_pages = attached_pages.saturating_add(rendered.pages.len());
     if total_pages > options.max_pages {
         return Err(pdf_err(format!(
@@ -604,37 +594,55 @@ fn render(
             effective_info.title = Some(heading_title);
         }
     }
-    let bytes = pdf::assemble(
+    let file = pdf::assemble(
         &rendered,
+        &images,
         &effective_info,
         &stamp,
         profile,
         &attachments,
         &stamps,
+        settings.threads,
         context,
     )?;
 
-    let next_profile = verify_profile(
-        &bytes,
-        profile,
-        explicit_standards,
-        has_attachments,
-        context,
-    )?;
+    let next_profile =
+        verify_profile(&file, profile, explicit_standards, has_attachments, context)?;
     if next_profile != profile {
         let mut scratch = controlled_by(context);
         scratch.set_conversion_limits(context.conversion_limits());
-        return pdf::assemble(
+        let file = pdf::assemble(
             &rendered,
+            &images,
             &effective_info,
             &stamp,
             next_profile,
             &attachments,
             &stamps,
+            settings.threads,
             &mut scratch,
-        );
+        )?;
+        return Ok(file.bytes);
     }
-    Ok(bytes)
+    Ok(file.bytes)
+}
+
+fn shown_info(
+    doc: &Pandoc,
+    info: &DocInfo,
+    flag: &dyn Fn(&str) -> Option<String>,
+) -> (DocInfo, bool) {
+    let suppressed = flag("weavon-suppress-title")
+        .as_deref()
+        .and_then(css::parse_bool_flag)
+        == Some(true);
+    let empty = doc.meta.0.contains_key("title") && info.title.is_none();
+    let mut shown = info.clone();
+    if suppressed {
+        shown.title = None;
+    }
+    let hides_title = suppressed || empty;
+    (shown, hides_title)
 }
 
 fn import_attachments(
@@ -702,19 +710,46 @@ fn import_attachments(
 /// chain. The diagnostics of the earlier layout go, as the next layout
 /// gives them again.
 fn layout_with_font_retry(
-    doc: &Pandoc,
+    (doc, scene): (&Pandoc, Option<&SceneDoc>),
     effective_info: &DocInfo,
     settings: &layout::Settings,
     mut fonts: Fonts,
+    new_store: &dyn Fn() -> ImageStore,
     context: &mut Context,
-) -> PdfResult<layout::Rendered> {
+) -> PdfResult<(layout::Rendered, Vec<Image>)> {
     let before_layout = context.diagnostics().len();
     let mut unusable = Vec::new();
-    let rendered = loop {
+    let output_limit = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
+    let laid_out = loop {
         context.check_deadline()?;
-        let rendered = layout::render(doc, effective_info, settings, fonts, context)?;
+        let mut store = new_store();
+        let mut rendered = match scene {
+            Some(scene) => render_scene_sections(
+                scene,
+                doc,
+                fonts,
+                pdf::PAGE_CANVAS,
+                &mut store,
+                settings.max_pages,
+                context,
+            )?,
+            None => layout::render(
+                doc,
+                effective_info,
+                settings,
+                fonts,
+                settings.canvas(pdf::PAGE_CANVAS),
+                &mut store,
+                context,
+            )?,
+        };
+        let mut images = store.into_images();
+        let budget = rendered.pages.iter().fold(output_limit, |left, page| {
+            left.saturating_sub(page.byte_len())
+        });
+        svg::write_content_streams(&mut images, &mut rendered.fonts, budget, context)?;
         let Some((face, error)) = pdf::unusable_face(&rendered.fonts) else {
-            break rendered;
+            break (rendered, images);
         };
         context.truncate_diagnostics(before_layout);
         unusable.push(
@@ -732,20 +767,20 @@ fn layout_with_font_retry(
     unusable
         .into_iter()
         .for_each(|diagnostic| context.emit_diagnostic(diagnostic));
-    Ok(rendered)
+    Ok(laid_out)
 }
 
 fn document_stamp(context: &mut Context) -> pdf::Stamp {
     match context.source_date_epoch() {
         Some(seconds) => pdf::Stamp {
             seconds,
-            salt: seconds.to_string().into_bytes(),
+            id_seed: seconds.to_string().into_bytes(),
         },
         None => {
             let time = context.host().current_time();
             pdf::Stamp {
                 seconds: time.unix_seconds,
-                salt: format!("{}.{:09}", time.unix_seconds, time.nanoseconds).into_bytes(),
+                id_seed: format!("{}.{:09}", time.unix_seconds, time.nanoseconds).into_bytes(),
             }
         }
     }
@@ -773,16 +808,23 @@ fn controlled_by(parent: &Context) -> Context {
 }
 
 fn verify_profile(
-    bytes: &[u8],
+    file: &pdf::Assembled,
     profile: pdf::Profile,
     explicit_standards: bool,
     has_attachments: bool,
     context: &mut Context,
 ) -> PdfResult<pdf::Profile> {
     let checker = controlled_by(context);
-    let check = |standard| crate::compliance::check_pdf_compliance_in(bytes, standard, &checker);
+    let check =
+        |standard| crate::compliance::check_pdf_compliance_in(&file.bytes, standard, &checker);
     let mut next_profile = profile;
-    if profile.ua {
+    debug_assert!(
+        !file.proves_ua
+            || check(crate::ComplianceStandard::PdfUa1).is_ok_and(|report| report.passed)
+            || context.check_deadline().is_err(),
+        "the writer claims PDF/UA-1 for a file that does not pass the checks"
+    );
+    if profile.ua && !file.proves_ua {
         let report = check(crate::ComplianceStandard::PdfUa1)?;
         if !report.passed {
             next_profile.ua = false;
@@ -850,25 +892,39 @@ fn verify_profile(
 /// Collects all visible text strings from the AST, document metadata, headers,
 /// footers, watermarks, and Bates stamps so the font loader can resolve
 /// multi-script system fallback faces on demand for uncovered grapheme clusters.
+/// The font search needs each cluster and each run of CJK text one time, so an
+/// ASCII text that adds none of them is not in the result.
 fn collect_document_text(
     doc: &Pandoc,
     info: &DocInfo,
     options: &EmbeddedPdfOptions,
-    watermark: Option<&str>,
-    bates: Option<&str>,
+    [watermark, bates]: [Option<&str>; 2],
 ) -> String {
     use weavon_ast::walk::{Visitor, query};
+    #[derive(Default)]
     struct Collector {
         out: String,
+        seen_ascii: u128,
+        cjk_run_ended: bool,
     }
     impl Collector {
         fn push(&mut self, text: &str) {
-            if !text.is_empty() {
-                if !self.out.is_empty() {
-                    self.out.push(' ');
-                }
-                self.out.push_str(text);
+            if text.is_empty() {
+                return;
             }
+            let ascii = text.bytes().try_fold(0, |set: u128, byte| {
+                Some(set | 1_u128.checked_shl(byte.into())?)
+            });
+            if self.cjk_run_ended && ascii.is_some_and(|set| set & !self.seen_ascii == 0) {
+                return;
+            }
+            self.seen_ascii |= ascii.unwrap_or(0);
+            self.cjk_run_ended =
+                ascii.is_some() && (self.cjk_run_ended || text.contains(char::is_alphabetic));
+            if !self.out.is_empty() {
+                self.out.push(' ');
+            }
+            self.out.push_str(text);
         }
     }
     impl Visitor for Collector {
@@ -886,7 +942,7 @@ fn collect_document_text(
             }
         }
     }
-    let mut collector = Collector { out: String::new() };
+    let mut collector = Collector::default();
     for text in [
         info.title.as_deref(),
         info.subtitle.as_deref(),
@@ -940,25 +996,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_page_sizes_and_lengths() {
-        assert_eq!(PageSize::parse("A4paper"), Some(PageSize::A4));
-        assert_eq!(PageSize::parse(" letter "), Some(PageSize::Letter));
-        assert_eq!(PageSize::A4.dimensions(), (595.28, 841.89));
-        assert_eq!(PageSize::Letter.landscape().dimensions(), (792.0, 612.0));
-        assert_eq!(PageSize::A4.landscape().dimensions(), (841.89, 595.28));
-        assert_eq!(PageSize::parse("6in x 9in"), Some(custom(432.0, 648.0)));
-        assert_eq!(PageSize::parse("100,200"), Some(custom(100.0, 200.0)));
-        assert_eq!(PageSize::parse("tabloid"), None);
-        assert_eq!(parse_length("2.54cm"), Some(72.0));
-        assert_eq!(parse_length("-1in"), None);
-        assert_eq!(parse_length("1furlong"), None);
-        assert_eq!(parse_length("0pt"), None);
-        assert_eq!(parse_margin("0"), Some(0.0));
-        assert_eq!(parse_margin("0pt"), Some(0.0));
-        assert_eq!(parse_margin("-1pt"), None);
-    }
-
-    #[test]
     fn embedded_font_meta_text_preserves_windows_backslashes_from_yaml() {
         use weavon_ast::Format;
 
@@ -973,5 +1010,20 @@ mod tests {
             embedded_font_meta_text(&value),
             r"C:\Users\Temp\synthetic.ttf"
         );
+    }
+
+    #[test]
+    fn document_text_has_no_repeated_ascii_words_outside_cjk_runs() {
+        let words = [
+            "Text", "text", "\u{4e2d}", "1", "1", "\u{6587}", "ex", "t", "3",
+        ];
+        let inlines = words.into_iter().map(|word| Inline::Str(word.into()));
+        let doc = Pandoc {
+            blocks: vec![Block::Para(inlines.collect())],
+            ..Pandoc::default()
+        };
+        let options = EmbeddedPdfOptions::default();
+        let text = collect_document_text(&doc, &DocInfo::default(), &options, [None; 2]);
+        assert_eq!(text, "Text \u{4e2d} 1 1 \u{6587} ex 3");
     }
 }

@@ -17,16 +17,15 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from oracle import checked_oracle  # noqa: E402
+
 DATA = Path(__file__).resolve().parent.parent / "tests" / "data"
 
 
 def main() -> int:
     oracle = os.environ.get("WEAVON_ORACLE_PANDOC")
-    if not oracle:
-        print("WEAVON_ORACLE_PANDOC is not set")
-        return 1
-    version = subprocess.run([oracle, "--version"], stdin=subprocess.DEVNULL,
-                             capture_output=True, text=True).stdout.split("\n")[0]
+    version = checked_oracle(oracle)
     lines = []
     with zipfile.ZipFile(DATA / "docx-inputs.zip") as inputs, tempfile.TemporaryDirectory() as tmp:
         for name in sorted(inputs.namelist()):

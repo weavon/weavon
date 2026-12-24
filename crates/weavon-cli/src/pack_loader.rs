@@ -48,6 +48,12 @@ pub(crate) fn parse_root_keys(text: &str) -> Result<RootKeyRing, String> {
     Ok(RootKeyRing::new(keys))
 }
 
+/// Returns `true` when the environment or this build names a root key. The
+/// key of the environment can still be invalid.
+pub(crate) fn has_root_key() -> bool {
+    std::env::var_os(ROOT_KEY_VARIABLE).is_some() || !OFFICIAL_ROOT_KEYS.is_empty()
+}
+
 pub(crate) fn trusted_roots() -> Result<RootKeyRing> {
     if let Some(value) = std::env::var_os(ROOT_KEY_VARIABLE) {
         return parse_root_keys(&value.to_string_lossy())
@@ -366,7 +372,7 @@ impl Plugin {
     }
 
     pub(crate) fn read(&self, source: &dyn ByteSource, context: &mut Context) -> Result<Pandoc> {
-        let limits = PluginLimits::for_context(context);
+        let limits = plugin_limits(context);
         let json =
             run_plugin_with_context(&self.module, source, &limits, context).map_err(|error| {
                 match error {
@@ -388,6 +394,18 @@ impl Plugin {
         }]);
         reader.read(&sources, &ReaderOptions::default(), context)
     }
+}
+
+/// A plugin parses the bytes of a file, and a filter gets a document that
+/// Weavon parsed. So a plugin needs more fuel than a filter.
+const PLUGIN_FUEL: u64 = 500_000_000;
+
+fn plugin_limits(context: &Context) -> PluginLimits {
+    let mut limits = PluginLimits::for_context(context);
+    if !context.is_sandboxed() && !context.limits.is_restricted() {
+        limits.max_fuel = PLUGIN_FUEL;
+    }
+    limits
 }
 
 #[cfg(test)]

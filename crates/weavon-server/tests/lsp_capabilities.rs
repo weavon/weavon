@@ -239,7 +239,6 @@ fn lsp_capabilities_document_symbols_nest_by_heading_level() {
             .map(|(depth, name, ..)| (*depth, name.as_str()))
             .collect();
         let expected: &[(usize, &str)] = match format {
-            "asciidoc" => &[(1, "T"), (2, "A"), (3, "B"), (3, "C"), (2, "D")],
             "rst" => &[
                 (1, "A"),
                 (2, "B"),

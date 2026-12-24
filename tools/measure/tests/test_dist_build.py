@@ -48,6 +48,27 @@ def elf(*alignments: int) -> bytes:
     return head + b"".join(headers)
 
 
+def pe(at_start: tuple[str, ...], delayed: tuple[str, ...] = ()) -> bytes:
+    """A PE32+ program with only the import table and the delay import table."""
+    rva, raw = 0x2000, 0x400
+    tables = 20 * (len(at_start) + 1) + 32 * (len(delayed) + 1)
+    names, places = b"", {}
+    for name in (*at_start, *delayed):
+        places[name] = rva + tables + len(names)
+        names += name.encode() + b"\0"
+    body = b"".join(struct.pack("<5I", 1, 0, 0, places[name], 1) for name in at_start) + bytes(20)
+    body += b"".join(struct.pack("<8I", 1, places[name], 1, 1, 1, 0, 0, 0) for name in delayed) + bytes(32) + names
+    directories = [(0, 0)] * 16
+    directories[1] = (rva, 20 * (len(at_start) + 1))
+    if delayed:
+        directories[13] = (rva + 20 * (len(at_start) + 1), 32 * (len(delayed) + 1))
+    head = b"MZ".ljust(0x3C, b"\0") + struct.pack("<I", 0x40)
+    head += b"PE\0\0" + struct.pack("<HHIIIHH", 0x8664, 1, 0, 0, 0, 240, 0x22)
+    head += struct.pack("<H", 0x20B).ljust(108, b"\0") + struct.pack("<I", 16) + b"".join(struct.pack("<2I", *entry) for entry in directories)
+    head += struct.pack("<8s6I2HI", b".rdata", len(body), rva, len(body), raw, 0, 0, 0, 0, 0x40000040)
+    return head.ljust(raw, b"\0") + body
+
+
 def write_fake_cargo(folder: Path, with_bytes: int, without_bytes: int) -> None:
     script = folder / "fake_cargo.py"
     script.write_text(
@@ -156,7 +177,8 @@ class Published:
 
 
 def published(
-    run: str, target: str, program: bytes = elf(65536, 65536), *, caller: dict[str, str] | None = None, lld: bool = True
+    run: str, target: str, program: bytes | None = None, *, caller: dict[str, str] | None = None, lld: bool = True,
+    host: str = "x86_64-unknown-linux-gnu",
 ) -> Published:
     bash = shutil.which("bash")
     if bash is None:
@@ -173,9 +195,9 @@ def published(
         call_posix = to_bash_path(folder / "call")
         codesign_posix = to_bash_path(folder / "codesign")
         python_posix = to_bash_path(Path(sys.executable))
-        content = program if target.startswith("aarch64-unknown-linux-") else b"#!/bin/sh\n"
-        (folder / "program").write_bytes(content)
-        stub(bin_dir, "rustc", f'[ "$1" = -vV ] && echo "host: x86_64-unknown-linux-gnu" || echo "{sysroot_posix}"\n')
+        content = elf(65536, 65536) if target.startswith("aarch64-unknown-linux-") else b"#!/bin/sh\n"
+        (folder / "program").write_bytes(content if program is None else program)
+        stub(bin_dir, "rustc", f'[ "$1" = -vV ] && echo "host: {host}" || echo "{sysroot_posix}"\n')
         stub(bin_dir, "cargo", (
             f'{{ printf "%s\\0" "$@"; printf "\\0"; env -0; }} > "{call_posix}"\n'
             'mkdir -p "target/$TARGET/dist"\n'
@@ -300,6 +322,45 @@ class PublishedBuild(unittest.TestCase):
                 with self.subTest(target=target, step=step):
                     self.assertFalse(flags & set(dist_build.rustflags(target, without=step)))
 
+    def test_only_the_program_crate_of_apple_silicon_gets_the_inline_hint_limit(self) -> None:
+        flag = "-inlinehint-threshold=50"
+        _, targets = build_step(".github/workflows/release.yml")
+        for target in targets:
+            with self.subTest(target=target):
+                given = [arg for arg in dist_build.cargo_command(target) if flag in arg]
+                crates = [arg.split(".rustflags=")[0] for arg in given]
+                apple = target == "aarch64-apple-darwin"
+                self.assertEqual(crates, ["--config=profile.dist.package.weavon-cli"] if apple else [])
+                self.assertNotIn(flag, dist_build.build_env(ROOT, target, {})["RUSTFLAGS"])
+                self.assertNotIn(flag, " ".join(dist_build.cargo_command(target, without="lto-inline-hints")))
+
+    def test_only_apple_silicon_finds_system_functions_at_their_first_call(self) -> None:
+        _, targets = build_step(".github/workflows/release.yml")
+        for target in targets:
+            with self.subTest(target=target):
+                flags = shlex.split(dist_build.build_env(ROOT, target, {})["RUSTFLAGS"])
+                linkers = [flag.removeprefix("-Clinker=") for flag in flags if flag.startswith("-Clinker=")]
+                apple = target == "aarch64-apple-darwin"
+                self.assertEqual("--cfg=weavon_lazy_imports" in flags, apple)
+                self.assertEqual(len(linkers), int(apple))
+                self.assertTrue(all(Path(linker).is_absolute() and os.access(linker, os.X_OK) for linker in linkers))
+                self.assertFalse(set(dist_build.LAZY_IMPORTS) & set(dist_build.rustflags(target, without="lazy-imports")))
+
+    @unittest.skipIf(os.name == "nt", "Windows does not start a shell script, I-SETUP-04")
+    def test_the_build_fails_when_the_selftest_of_the_program_fails(self) -> None:
+        run, _ = build_step(".github/workflows/release.yml")
+        target = "aarch64-apple-darwin"
+        for status in (0, 1):
+            with self.subTest(status=status):
+                program = f'#!/bin/sh\n[ "$*" = selftest ] && exit {status}\nexit 2\n'.encode()
+                self.assertEqual(published(run, target, program, host=target).code, status)
+
+    def test_the_program_crate_has_no_symbols_unless_the_caller_keeps_them(self) -> None:
+        for environ, stripped in (({}, True), ({"CARGO_PROFILE_DIST_STRIP": "false"}, False)):
+            with self.subTest(environ=environ), mock.patch.dict(os.environ, environ):
+                command = " ".join(dist_build.cargo_command("aarch64-apple-darwin"))
+                self.assertEqual('weavon-cli.strip="symbols"' in command, stripped)
+
     def test_linux_x86_64_gnu_keeps_short_sequences_inline_with_frame_pointers(self) -> None:
         flags = ("-Cforce-frame-pointers=yes", "-Cllvm-args=-outliner-benefit-threshold=10")
         _, targets = build_step(".github/workflows/release.yml")
@@ -365,6 +426,40 @@ class Arm64LinuxPages(unittest.TestCase):
     def test_the_static_program_links_with_64_kib_pages(self) -> None:
         flags = shlex.split(dist_build.build_env(ROOT, "aarch64-unknown-linux-musl", {})["RUSTFLAGS"])
         self.assertEqual([flag for flag in flags if "max-page-size" in flag], ["-Clink-arg=-Wl,-z,max-page-size=65536"])
+
+
+class WindowsImports(unittest.TestCase):
+    TARGET = "x86_64-pc-windows-msvc"
+    SYSTEM = ("KERNEL32.dll", "ntdll.dll", "bcryptprimitives.dll", "api-ms-win-core-synch-l1-2-0.dll")
+
+    def test_a_static_runtime_and_a_delayed_winsock_have_no_fault(self) -> None:
+        self.assertEqual(dist_build.import_faults(pe(self.SYSTEM, ("WS2_32.dll",))), [])
+
+    def test_each_wrong_import_is_a_fault_with_the_name_of_the_dll(self) -> None:
+        programs = {
+            "VCRUNTIME140.dll": pe((*self.SYSTEM, "VCRUNTIME140.dll"), ("WS2_32.dll",)),
+            "vcruntime140_1.dll": pe(self.SYSTEM, ("WS2_32.dll", "vcruntime140_1.dll")),
+            "api-ms-win-crt-heap-l1-1-0.dll": pe((*self.SYSTEM, "api-ms-win-crt-heap-l1-1-0.dll"), ("WS2_32.dll",)),
+            "WS2_32.dll": pe((*self.SYSTEM, "WS2_32.dll")),
+            "ws2_32.dll": pe(self.SYSTEM),
+        }
+        for name, program in programs.items():
+            with self.subTest(name):
+                [fault] = dist_build.import_faults(program)
+                self.assertIn(name, fault)
+
+    def test_a_file_that_is_not_a_windows_program_is_a_fault(self) -> None:
+        for program in (b"", elf(65536), pe(self.SYSTEM, ("WS2_32.dll",))[:0x410]):
+            with self.subTest(size=len(program)):
+                self.assertRegex("".join(dist_build.import_faults(program)), "no import tables")
+
+    def test_only_the_windows_recipe_links_the_static_runtime_and_delays_winsock(self) -> None:
+        wanted = {"-Clink-arg=/DELAYLOAD:ws2_32.dll", "-Clink-arg=delayimp.lib"}
+        for target in build_step(".github/workflows/release.yml")[1]:
+            with self.subTest(target=target):
+                flags = set(shlex.split(dist_build.build_env(ROOT, target, {})["RUSTFLAGS"]))
+                self.assertEqual("-Ctarget-feature=+crt-static" in flags, target == self.TARGET or target.endswith("-linux-musl"))
+                self.assertEqual(wanted & flags, wanted if target == self.TARGET else set())
 
 
 class StandardLibrary(unittest.TestCase):

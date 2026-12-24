@@ -311,6 +311,46 @@ fn math_fallbacks(context: &Context) -> Vec<(Vec<u32>, Option<weavon_core::ByteS
 }
 
 #[test]
+fn an_equation_tag_that_the_pdf_does_not_show_gives_one_warning() {
+    let formula = |tex: &str| math(weavon_ast::MathType::DisplayMath, tex);
+    let document = doc(
+        &[],
+        vec![
+            Block::Para(vec![formula(r"a=b \tag{3}")]),
+            Block::Para(vec![formula(r"a=b \label{e} \nonumber")]),
+            table_of(
+                vec![],
+                vec![vec![vec![Block::Plain(vec![formula(r"x \tag*{A}")])]]],
+            ),
+        ],
+    );
+    let mut context = Context::pure();
+    let pdf = write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut context).unwrap();
+    check_structure(&pdf);
+    assert_eq!(text(&pdf).matches("/S /Formula").count(), 3);
+    let warnings: Vec<(&str, &str)> = context
+        .diagnostics()
+        .iter()
+        .map(|diagnostic| (diagnostic.code.as_str(), diagnostic.message.as_str()))
+        .collect();
+    assert_eq!(
+        warnings,
+        [
+            (
+                "W_PDF_MATH_TAG_IGNORED",
+                r"The embedded PDF engine does not show the equation tag `3` of the formula `a=b \tag{3}`."
+            ),
+            (
+                "W_PDF_MATH_TAG_IGNORED",
+                r"The embedded PDF engine does not show the equation tag `A` of the formula `x \tag*{A}`."
+            ),
+        ]
+    );
+    let node = context.diagnostic_node(0).expect("the node of the formula");
+    assert_eq!(node.indices(), [0, 0]);
+}
+
+#[test]
 fn each_math_fallback_points_at_the_source_of_its_own_formula() {
     use weavon_core::{ByteSpan, FileId, NodeKind, NodePath, SourceSpan};
 
@@ -485,7 +525,7 @@ fn embeds_svg_images_as_vector_forms() {
     assert!(body.contains(" /Im1 Do"));
     assert!(body.contains("/S /Figure") && body.contains(&utf16_hex("A chart")));
     assert_eq!(codes(&context), ["W_SVG_FEATURE_UNSUPPORTED"]);
-    assert!(context.diagnostics()[0].message.contains("filter"));
+    assert!(context.diagnostics()[0].message.contains("foreignObject"));
 }
 
 #[test]

@@ -58,6 +58,47 @@ pub(super) fn is_valid_tounicode_stream(
     }
 }
 
+/// Returns the resources of each normal appearance on the pages. The
+/// `/N` entry is one form, or one form for each state (ISO 32000-1, 12.5.5).
+fn appearance_resources(doc: &mut Document<'_>, pages: &[Page]) -> Vec<Rc<Dict>> {
+    let mut found = Vec::new();
+    for page in pages {
+        let Ok(annots) = doc.lookup(&page.dict, "Annots") else {
+            continue;
+        };
+        for annot in annots.as_array().unwrap_or_default() {
+            if !doc.visit(1) {
+                return found;
+            }
+            let Ok(annot) = doc.resolve(annot) else {
+                continue;
+            };
+            let Some(Ok(appearances)) = annot.as_dict().map(|annot| doc.lookup(annot, "AP")) else {
+                continue;
+            };
+            let Some(Ok(normal)) = appearances.as_dict().map(|ap| doc.lookup(ap, "N")) else {
+                continue;
+            };
+            let forms: Vec<Object> = match normal {
+                Object::Dict(states) if doc.visit(states.len()) => states
+                    .values()
+                    .filter_map(|state| doc.resolve(state).ok())
+                    .collect(),
+                form => vec![form],
+            };
+            for form in forms {
+                if let Object::Stream(form) = form
+                    && let Ok(resources) = doc.lookup(&form.dict, "Resources")
+                    && let Some(resources) = resources.shared_dict()
+                {
+                    found.push(Rc::clone(resources));
+                }
+            }
+        }
+    }
+    found
+}
+
 pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> (bool, String, bool, String) {
     let mut visited_resources: HashSet<u32> = HashSet::new();
     let mut visited_fonts: HashSet<u32> = HashSet::new();
@@ -66,7 +107,8 @@ pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> (bool, Stri
     let mut missing_to_unicode: Vec<String> = Vec::new();
     let mut truncated = false;
 
-    let mut queue: Vec<Rc<Dict>> = pages.iter().map(|p| Rc::clone(&p.resources)).collect();
+    let mut queue = appearance_resources(doc, pages);
+    queue.extend(pages.iter().map(|p| Rc::clone(&p.resources)));
     let mut res_count = 0usize;
 
     while let Some(resources) = queue.pop() {

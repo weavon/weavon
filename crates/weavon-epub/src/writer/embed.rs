@@ -14,6 +14,7 @@ use weavon_html::EpubVersion;
 use weavon_html::shared::url_encode;
 use weavon_tagsoup::{PANDOC, TokenKind, render, tokenize};
 
+use super::figure::leave_text_to_caption;
 use super::resources::Resources;
 use crate::CrateResult as Result;
 
@@ -36,6 +37,9 @@ pub(super) fn embed_media(
             && is_html(&raw.0, version)
         {
             status = raw_html(&raw.1, resources, context).map(|text| raw.1 = text);
+        }
+        if context.compat_mode().is_native() {
+            leave_text_to_caption(block, |url| resources.is_missing(url));
         }
     });
     status

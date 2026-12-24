@@ -1,19 +1,22 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
-use crate::content::{self, Item};
+use crate::content::{self, Item, Unused};
+use crate::doc::CosDoc;
 use crate::error::{CosError, Result, skip_damage};
 use crate::filters::flate_encode;
 use crate::geometry::{Bounds, Matrix, number};
-use crate::limits::{FormWork, Limit};
+use crate::limits::{CosLimits, FormWork, Limit};
 use crate::object::{Dict, Name, ObjRef, Object, PdfString};
 use crate::overlay::{Node, Overlay, Stream};
 use crate::redact::names::Names;
 use crate::redact::pattern::{self, Pattern};
 use crate::redact::structure::{Span, TEXT_KEYS};
 use crate::redact::walk::{Fonts, Glyph, Mark, reading_order, walk};
-use crate::redact::{RedactStats, image_text, inline_image};
-use crate::serialize::write_dict;
+use crate::redact::{RedactStats, image, inline_image};
+use crate::serialize::{write_dict, write_object};
+use crate::sort::insert_all;
+use crate::syntax::is_one_of;
 use crate::text;
 
 pub(crate) struct Outcome {
@@ -47,7 +50,7 @@ impl Invoked {
     }
 }
 
-/// A property list of marked content that lost its text.
+/// A property list of marked content that lost its content.
 enum Stripped {
     /// The `BDC` operation with the new property list in the content.
     Inline(Item),
@@ -76,11 +79,11 @@ struct FormSource {
     dict: Dict,
     own: Option<Dict>,
     data: Option<Vec<u8>>,
-    holds: bool,
 }
 
 pub(crate) struct Redactor<'p> {
     patterns: &'p [Pattern],
+    strips_images: bool,
     fonts: Fonts,
     forms: HashMap<FormKey, (FormResult, FormWork)>,
     sources: HashMap<ObjRef, Option<Rc<FormSource>>>,
@@ -97,22 +100,20 @@ pub(crate) struct Redactor<'p> {
 
 /// The operators that build, clip or paint a path (ISO 32000-1, Table 59
 /// and Table 60).
-const PATH_OPERATORS: [&[u8]; 19] = [
-    b"m", b"l", b"c", b"v", b"y", b"h", b"re", b"W", b"W*", b"S", b"s", b"f", b"F", b"f*", b"B",
-    b"B*", b"b", b"b*", b"n",
-];
+const PATH_OPERATORS: &str = "m l c v y h re W W* S s f F f* B B* b b* n";
 
 impl<'p> Redactor<'p> {
-    pub(crate) fn new(patterns: &'p [Pattern]) -> Self {
+    pub(crate) fn new(patterns: &'p [Pattern], strips_images: bool, limits: &'p CosLimits) -> Self {
         Redactor {
             patterns,
+            strips_images,
             fonts: Fonts::default(),
             forms: HashMap::new(),
             sources: HashMap::new(),
             stack: Vec::new(),
             page: None,
             work: FormWork::default(),
-            names: Names::new(patterns),
+            names: Names::new(patterns, limits),
             stats: RedactStats::default(),
             redacted: BTreeSet::new(),
             walked: BTreeSet::new(),
@@ -134,10 +135,23 @@ impl<'p> Redactor<'p> {
             .any(|pattern| pattern::in_bytes(pattern, data))
     }
 
+    /// Returns `true` when the bytes or an unused operand hold a match.
+    pub(crate) fn is_stale(&mut self, data: &[u8], unused: &Unused) -> Result<bool> {
+        if self.holds_pattern(data) {
+            return Ok(true);
+        }
+        for operand in &unused.operands {
+            if self.names.clean(operand)?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub(crate) fn redact(
         &mut self,
         overlay: &mut Overlay<'_, '_>,
-        items: Vec<Item>,
+        mut items: Vec<Item>,
         mut resources: Dict,
         ctm: Matrix,
         regions: &[Bounds],
@@ -147,6 +161,7 @@ impl<'p> Redactor<'p> {
                 .limits()
                 .run_forms(&mut self.work, items.len() as u64, 0)?;
         }
+        let (held, is_stripped) = self.inline_images(&mut items, overlay.doc())?;
         let found = walk(overlay, &items, &resources, ctm, &mut self.fonts)?;
         if !self.stack.is_empty() {
             overlay
@@ -162,31 +177,11 @@ impl<'p> Redactor<'p> {
         let mut boxes = Vec::new();
         let mut invoked = Invoked::none();
         let mut properties_changed = false;
-        if !self.patterns.is_empty() {
-            let mut images = Vec::new();
-            for (index, item) in items.iter().enumerate() {
-                if let Item::Image { dict, data } = item {
-                    images.push((index, inline_image(dict, data, overlay.doc())?));
-                }
-            }
-            for (index, image) in images {
-                let Some((data, codec)) = image else {
-                    self.stats.unchecked += 1;
-                    continue;
-                };
-                let holds = match image_text(&codec, &data) {
-                    Some(parts) => parts
-                        .iter()
-                        .any(|part| self.holds_pattern(&data[part.clone()])),
-                    None => self.holds_pattern(&data),
-                };
-                if holds {
-                    self.stats.images += 1;
-                    drop.insert(index);
-                    if let Some(Mark::Image(bounds)) = found.marks.get(&index) {
-                        boxes.push(*bounds);
-                    }
-                }
+        for index in held {
+            self.stats.images += 1;
+            drop.insert(index);
+            if let Some(Mark::Image(bounds)) = found.marks.get(&index) {
+                boxes.push(*bounds);
             }
         }
         for (&index, mark) in &found.marks {
@@ -234,24 +229,33 @@ impl<'p> Redactor<'p> {
                         }
                     }
                 }
-                Mark::Marked(glyphs) => {
-                    let lost = removed[glyphs.clone()].iter().any(|&gone| gone);
-                    match self.marked_content(overlay, &items[index], lost, &resources)? {
-                        Some(Stripped::Inline(item)) => {
-                            replace.insert(index, vec![item]);
-                        }
-                        Some(Stripped::Named(name, kept)) => {
-                            let mut named = overlay
-                                .dict(resources.get(b"Properties"))?
-                                .unwrap_or_default();
-                            named.insert(name, Object::Dict(kept));
-                            resources.insert("Properties", Object::Dict(named));
-                            properties_changed = true;
-                        }
-                        None => {}
-                    }
-                }
                 _ => {}
+            }
+        }
+        let gone: BTreeSet<usize> = insert_all(drop.iter().chain(replace.keys()).copied());
+        for (&index, mark) in &found.marks {
+            let Mark::Marked {
+                glyphs,
+                items: held,
+            } = mark
+            else {
+                continue;
+            };
+            let lost = removed[glyphs.clone()].contains(&true)
+                || gone.range(held.clone()).next().is_some();
+            match self.marked_content(overlay, &items[index], lost, &resources)? {
+                Some(Stripped::Inline(item)) => {
+                    replace.insert(index, vec![item]);
+                }
+                Some(Stripped::Named(name, kept)) => {
+                    let mut named = overlay
+                        .dict(resources.get(b"Properties"))?
+                        .unwrap_or_default();
+                    named.insert(name, Object::Dict(kept));
+                    resources.insert("Properties", Object::Dict(named));
+                    properties_changed = true;
+                }
+                None => {}
             }
         }
         let mut start = 0;
@@ -278,7 +282,7 @@ impl<'p> Redactor<'p> {
             }
             start = end;
         }
-        let changed = !drop.is_empty() || !replace.is_empty() || properties_changed;
+        let changed = is_stripped || !drop.is_empty() || !replace.is_empty() || properties_changed;
         let mut out = Vec::with_capacity(items.len());
         for (index, item) in items.into_iter().enumerate() {
             if drop.contains(&index) {
@@ -310,6 +314,63 @@ impl<'p> Redactor<'p> {
             boxes,
             invoked,
         })
+    }
+
+    /// Removes the metadata of the inline images. Returns the images that
+    /// hold a match, and `true` when an image changed.
+    fn inline_images(
+        &mut self,
+        items: &mut [Item],
+        doc: &CosDoc<'_>,
+    ) -> Result<(Vec<usize>, bool)> {
+        let mut held = Vec::new();
+        let mut is_stripped = false;
+        if self.patterns.is_empty() && !self.strips_images {
+            return Ok((held, is_stripped));
+        }
+        let images = items.iter_mut().enumerate().filter_map(|(index, item)| {
+            let Item::Image { dict, data } = item else {
+                return None;
+            };
+            Some((index, dict, data))
+        });
+        for (index, dict, data) in images {
+            let Some((mut decoded, codec)) = inline_image(dict, data, doc)? else {
+                if self.holds_pattern(data) {
+                    held.push(index);
+                } else {
+                    self.stats.unchecked += 1;
+                }
+                continue;
+            };
+            let format = image::format(&codec);
+            let mut is_read = true;
+            if let Some(format) = format.filter(|_| self.strips_images) {
+                let clean = format.without(&decoded, &|_| true);
+                is_read = clean.is_some();
+                if let Some(clean) = clean.filter(|clean| *clean != decoded) {
+                    for key in [&b"F"[..], b"DP", b"L"] {
+                        dict.remove(key);
+                    }
+                    // The samples can hold `EI`, which ends the data of the image.
+                    let filter = ("ASCIIHexDecode".into(), None);
+                    *dict = image::with_codec(dict, &[&[filter], &codec[..]].concat());
+                    let mut string = Vec::new();
+                    let samples = Object::String(PdfString::hex(clean.as_slice()));
+                    write_object(&samples, &mut string);
+                    // The data has the `>` of a hexadecimal string and not the `<`.
+                    *data = string.split_off(1);
+                    decoded = clean;
+                    is_stripped = true;
+                }
+            }
+            if image::holds(&decoded, format, &|data| self.holds_pattern(data)) {
+                held.push(index);
+            } else if !is_read {
+                self.stats.unchecked += 1;
+            }
+        }
+        Ok((held, is_stripped))
     }
 
     fn removed_glyphs(&self, glyphs: &[Glyph], regions: &[Bounds]) -> Vec<bool> {
@@ -370,12 +431,13 @@ impl<'p> Redactor<'p> {
             self.lost.insert(Span { owner, mcid });
         }
         let mut kept = properties.clone();
-        for key in TEXT_KEYS {
-            let Some(Object::String(value)) = overlay.object(properties.get(key))? else {
+        for key in TEXT_KEYS.split(' ') {
+            let Some(Object::String(value)) = overlay.object(properties.get(key.as_bytes()))?
+            else {
                 continue;
             };
             if lost || pattern::scrub(self.patterns, &text::decode(&value.bytes)).is_some() {
-                kept.remove(key);
+                kept.remove(key.as_bytes());
                 self.stats.strings += 1;
             }
         }
@@ -435,7 +497,8 @@ impl<'p> Redactor<'p> {
             };
             return Ok(FormResult::Same { inherits });
         };
-        let items = content::parse(data, overlay.limits())?;
+        let (items, unused) = content::parse_all(data, overlay.limits())?;
+        let is_stale = self.is_stale(data, &unused)?;
         let resources = own.clone().unwrap_or_else(|| parent_resources.clone());
         let before = self.work;
         self.stack.push(r);
@@ -446,8 +509,8 @@ impl<'p> Redactor<'p> {
             ops: self.work.ops - before.ops,
             glyphs: self.work.glyphs - before.glyphs,
         };
-        let renamed = self.names.rename_items(&mut outcome.items);
-        let result = if outcome.changed || renamed || source.holds {
+        let renamed = self.names.clean_items(&mut outcome.items)?;
+        let result = if outcome.changed || renamed || is_stale {
             let mut dict = source.dict.clone();
             let inherits = if own.is_some() || outcome.resources != *parent_resources {
                 dict.insert("Resources", Object::Dict(outcome.resources));
@@ -485,7 +548,6 @@ impl<'p> Redactor<'p> {
             let data = skip_damage(overlay.decode(&stream))?;
             source = Some(Rc::new(FormSource {
                 own: overlay.dict(stream.dict.get(b"Resources"))?,
-                holds: data.as_deref().is_some_and(|data| self.holds_pattern(data)),
                 data,
                 dict: stream.dict,
             }));
@@ -494,11 +556,16 @@ impl<'p> Redactor<'p> {
         Ok(source)
     }
 
-    pub(crate) fn appearance(&mut self, overlay: &mut Overlay<'_, '_>, r: ObjRef) -> Result<()> {
+    pub(crate) fn appearance(
+        &mut self,
+        overlay: &mut Overlay<'_, '_>,
+        r: ObjRef,
+        resources: &Dict,
+    ) -> Result<()> {
         self.work = FormWork::default();
         self.sources.clear();
         if let FormResult::Changed { copy, .. } =
-            self.redacted_form(overlay, r, Matrix::IDENTITY, &Dict::new(), &[])?
+            self.redacted_form(overlay, r, Matrix::IDENTITY, resources, &[])?
         {
             let node = overlay.get(copy)?;
             overlay.set(r, node);
@@ -540,12 +607,12 @@ pub(crate) fn encoded(mut dict: Dict, items: &[Item]) -> Result<Stream> {
     for key in [&b"Filter"[..], b"DecodeParms", b"Length", b"DL"] {
         dict.remove(key);
     }
-    dict.insert("Filter", Object::Name(Name::from("FlateDecode")));
+    dict.insert_name("Filter", "FlateDecode");
     Ok(Stream::owned(dict, flate_encode(&data)?))
 }
 
 fn is_path_op(item: &Item) -> bool {
-    matches!(item, Item::Op { operator, .. } if PATH_OPERATORS.contains(&operator.as_slice()))
+    matches!(item, Item::Op { operator, .. } if is_one_of(operator, PATH_OPERATORS))
 }
 
 fn fresh_name(overlay: &Overlay<'_, '_>, resources: &Dict, name: &Name) -> Result<Name> {

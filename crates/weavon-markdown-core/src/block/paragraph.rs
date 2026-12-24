@@ -206,7 +206,7 @@ impl Parser {
             } else if para_lines.len() == 1 {
                 first_tag
             } else {
-                (self.cold.inline_block_tag)(self, text)
+                (self.cold.inline_block_tag)(self, text, 1)
             };
             if let Some(k) = tag_pos
                 && let Some(n) = (self.cold.paragraph_before_tag)(self, lines, text, k, out)?
@@ -237,7 +237,7 @@ impl Parser {
                 }
                 scratch.push_str(line.t());
             }
-            if !skip_whole_tag && let Some(k) = (self.cold.inline_block_tag)(self, &scratch) {
+            if !skip_whole_tag && let Some(k) = (self.cold.inline_block_tag)(self, &scratch, 1) {
                 let owned = scratch.clone();
                 self.scratch = scratch;
                 if let Some(n) = (self.cold.paragraph_before_tag)(self, lines, &owned, k, out)? {
@@ -287,9 +287,9 @@ impl Parser {
         let mut boundary = ParagraphBoundary::Continue;
         // The paragraph text ends at the first line with a block tag after
         // text, so that the text after the tag is not read again.
-        let find_tag = |p: &Self, line: &Ln| -> Option<usize> {
+        let find_tag = |p: &mut Self, line: &Ln| -> Option<usize> {
             if line.has_lt() || line.has_bslash() {
-                (p.cold.inline_block_tag)(p, line.t())
+                (p.cold.inline_block_tag)(p, line.t(), 1)
             } else {
                 None
             }

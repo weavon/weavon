@@ -16,7 +16,7 @@ pub(crate) use crate::token::Token;
 pub use weavon_highlight_core::tokenizer::HighlightError;
 #[cfg(test)]
 pub(crate) use weavon_highlight_core::tokenizer::{
-    REGEX_STEPS_PER_BYTE, Tokenizer, lines, lookup_context, normalize,
+    EngineCheck, REGEX_STEPS_PER_BYTE, Tokenizer, lines, lookup_context, normalize,
 };
 
 /// Highlights `text` with `syntax`. `registry` supplies the contexts of
@@ -57,7 +57,8 @@ pub fn highlight(
 
 /// Highlights `text` as [`highlight`] does, and stops when `deadline`
 /// passes. The highlighter checks the deadline before the first line and
-/// then each 64 lines. `None` is no deadline.
+/// then after each part of the work, also in a long line. `None` is no
+/// deadline.
 ///
 /// ```
 /// use std::time::Instant;

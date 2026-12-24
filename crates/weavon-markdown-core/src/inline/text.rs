@@ -8,7 +8,7 @@ use weavon_core::shared::PushCold as _;
 /// stops inside a multi-byte UTF-8 sequence.
 pub(super) const SPECIAL_BYTE: [bool; 256] = {
     let mut table = [false; 256];
-    let special = b" \t\n\\*_`[]!^~<$&@\"'-.=:";
+    let special = b" \t\n\\*_`[]!^~<$&@\"'-.=:;";
     let mut i = 0;
     while i < special.len() {
         table[special[i] as usize] = true;
@@ -69,7 +69,11 @@ impl Inl<'_, '_> {
         }
         self.i = i;
         let slice = self.s.all.get(start..i).unwrap_or("");
-        if let Some(Inline::Str(prev)) = out.last_mut() {
+        // For a bracket, `out` is the shared buffer. A merge would move the
+        // start of the bracket out of the quotation, strikeout or mark around it.
+        if !slice.starts_with(['[', '!'])
+            && let Some(Inline::Str(prev)) = out.last_mut()
+        {
             prev.push_str(slice);
         } else {
             out.push(Inline::Str(Text::new(slice)));
@@ -650,6 +654,7 @@ pub(crate) fn inline_merge_kind(item: &Inline) -> u8 {
 /// formatting wrappers (`Emph`, `Strong`, `Underline`, `Strikeout`,
 /// `Superscript`, `Subscript`) in place.
 pub(super) fn join_in_place(xs: &mut Vec<Inline>) {
+    crate::step(xs.len());
     // Fast scan: if no empty `Str`, no adjacent `Str`s, no adjacent
     // whitespace items, and no adjacent matching formatting wrappers exist,
     // nothing needs merging.

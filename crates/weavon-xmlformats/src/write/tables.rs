@@ -1,36 +1,21 @@
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_ast::{Alignment, Block, Cell, ColWidth, Row, Table};
+use weavon_ast::{Alignment, Attr, Block, Cell, ColWidth, Row, Table};
 use weavon_layout::{Doc, hcat, vcat};
 
 use crate::table::align_name;
 
-use super::{Dialect, Write, compact_tag, container, empty_tag, tagged};
+use super::{Dialect, Write, blocks_to_inlines, compact_tag, container, empty_tag, tagged};
 
 impl Write<'_> {
     pub(super) fn table(&mut self, table: &Table, level: usize) -> Result<Doc> {
         let db = self.dialect.docbook();
         let jats = self.dialect.jats();
+        // Pandoc writes these tables with one header row and one body, and with
+        // the alignment of the columns.
+        let simple = self.compat && !jats;
         let fb = self.fb();
         let cols = table.col_specs.len();
-        let caption = if db {
-            if table.caption.long.is_empty() {
-                Doc::default()
-            } else {
-                tagged("title", "", self.caption(&table.caption.long)?)
-            }
-        } else if jats {
-            if table.caption.long.is_empty() {
-                Doc::default()
-            } else {
-                container("caption", "", self.blocks(&table.caption.long, level)?)
-            }
-        } else if fb {
-            let contents = self.caption(&table.caption.long)?;
-            tagged("p", "", compact_tag("emphasis", "", contents))
-        } else {
-            Doc::default()
-        };
         let mut columns = Vec::new();
         let has_width = table
             .col_specs
@@ -45,10 +30,10 @@ impl Write<'_> {
                     } else {
                         format!("{:.0}%", 100.0 * width)
                     };
-                    attrs.push_str(&self.attr(if db { "colwidth" } else { "width" }, &width));
+                    self.push_attr(&mut attrs, if db { "colwidth" } else { "width" }, &width);
                 }
                 if db {
-                    attrs.push_str(&self.attr("align", alignment_or_left(col.align)));
+                    self.push_attr(&mut attrs, "align", alignment_or_left(col.align));
                 }
                 columns.push(empty_tag(if db { "colspec" } else { "col" }, &attrs));
             }
@@ -59,22 +44,41 @@ impl Write<'_> {
         } else if !columns.is_empty() {
             parts.push(container("colgroup", "", vcat(columns)));
         }
-        if !table.head.rows.is_empty() {
-            let head = self.rows(table, &table.head.rows, table.head.rows.len(), 0, level)?;
+        let headers = if simple { 1 } else { table.head.rows.len() };
+        let mut head = self.rows(table, &table.head.rows, headers, 0, level)?;
+        let mut body_rows = Vec::new();
+        if simple && !head.is_empty() {
+            body_rows = head.split_off(1);
+            if cols == 0 || db && !table.head.rows.iter().take(1).any(has_content) {
+                head.clear();
+            }
+        }
+        if !head.is_empty() && (!jats || cols > 0 && has_cells(&table.head.rows)) {
+            let head = self.lines(head);
             parts.push(if db || jats {
                 container("thead", "", head)
             } else {
                 head
             });
         }
-        if jats && !table.foot.rows.is_empty() {
+        if jats && has_cells(&table.foot.rows) {
             let foot = self.rows(table, &table.foot.rows, 0, 0, level)?;
-            parts.push(container("tfoot", "", foot));
+            parts.push(container("tfoot", "", vcat(foot)));
         }
         for body in &table.bodies {
             let rows: Vec<_> = body.head.iter().chain(&body.body).cloned().collect();
-            let head_cols = usize::try_from(body.row_head_columns).unwrap_or_default();
-            let content = self.rows(table, &rows, body.head.len(), head_cols, level)?;
+            let (headers, columns) = if simple {
+                (0, 0)
+            } else {
+                (body.head.len(), body.row_head_columns)
+            };
+            let columns = usize::try_from(columns).unwrap_or_default();
+            let content = self.rows(table, &rows, headers, columns, level)?;
+            if simple {
+                body_rows.extend(content);
+                continue;
+            }
+            let content = self.lines(content);
             parts.push(if db || jats {
                 container("tbody", "", content)
             } else {
@@ -83,24 +87,73 @@ impl Write<'_> {
         }
         if !jats && !table.foot.rows.is_empty() {
             let foot = self.rows(table, &table.foot.rows, 0, 0, level)?;
-            parts.push(if db {
-                container("tfoot", "", foot)
+            if simple {
+                body_rows.extend(foot);
             } else {
-                foot
+                let foot = self.lines(foot);
+                parts.push(if db {
+                    container("tfoot", "", foot)
+                } else {
+                    foot
+                });
+            }
+        }
+        if simple {
+            let content = self.lines(body_rows);
+            parts.push(if db {
+                container("tbody", "", content)
+            } else {
+                content
             });
         }
+        // Pandoc numbers the notes of the caption after the notes of the cells.
+        let caption = if db {
+            let caption = blocks_to_inlines(&table.caption.long, self.depth);
+            if caption.is_some_and(|text| text.is_empty()) {
+                Doc::default()
+            } else {
+                tagged("title", "", self.caption(&table.caption.long)?)
+            }
+        } else if jats {
+            if table.caption.long.is_empty() {
+                Doc::default()
+            } else {
+                let caption =
+                    self.jats_blocks(&table.caption.long, level, super::jats::is_paragraph)?;
+                container("caption", "", caption)
+            }
+        } else if fb {
+            let contents = self.caption(&table.caption.long)?;
+            tagged("p", "", compact_tag("emphasis", "", contents))
+        } else {
+            Doc::default()
+        };
         let mut attrs = if jats {
-            self.id(&table.attr.id)
+            self.table_attributes(&table.attr, |key| {
+                weavon_ast::is_name!(
+                    key,
+                    "border"
+                        | "cellpadding"
+                        | "cellspacing"
+                        | "content-type"
+                        | "frame"
+                        | "rules"
+                        | "specific-use"
+                        | "style"
+                        | "summary"
+                        | "width"
+                )
+            })
         } else {
             String::new()
         };
         if db {
-            if !table.attr.classes.is_empty() {
-                attrs.push_str(&self.attr("class", &table.attr.classes.join(" ")));
+            if !self.compat && !table.attr.classes.is_empty() {
+                self.push_attr(&mut attrs, "class", &table.attr.classes.join(" "));
             }
-            for (key, field) in [("role", "role"), ("custom-style", "tabstyle")] {
-                if let Some(value) = table.attr.get(key) {
-                    attrs.push_str(&self.attr(field, value));
+            for &(key, field) in &[("role", "role"), ("custom-style", "tabstyle")] {
+                if let Some(value) = table.attr.get(key).filter(|_| !self.compat) {
+                    self.push_attr(&mut attrs, field, value);
                 }
             }
             let group = container("tgroup", &self.attr("cols", &cols.to_string()), vcat(parts));
@@ -120,10 +173,28 @@ impl Write<'_> {
                 vcat([caption, container("table", &attrs, vcat(parts))]),
             ))
         } else if fb {
-            Ok(tagged("table", &attrs, hcat(parts)) + caption)
+            Ok(compact_tag("table", &attrs, hcat(parts)) + caption)
         } else {
             Ok(container("table", &attrs, vcat(parts)))
         }
+    }
+
+    /// Pandoc writes these attributes only in JATS.
+    fn table_attributes(&self, attr: &Attr, known: fn(&str) -> bool) -> String {
+        if !self.dialect.jats() {
+            return if self.compat {
+                String::new()
+            } else {
+                self.id(&attr.id)
+            };
+        }
+        let mut attrs = self.id(&attr.id);
+        for (key, value) in &attr.attributes {
+            if known(key) {
+                self.push_attr(&mut attrs, key, value);
+            }
+        }
+        attrs
     }
 
     fn rows(
@@ -133,7 +204,7 @@ impl Write<'_> {
         header_rows: usize,
         head_cols: usize,
         level: usize,
-    ) -> Result<Doc> {
+    ) -> Result<Vec<Doc>> {
         let db = self.dialect.docbook();
         let jats = self.dialect.jats();
         let fb = self.fb();
@@ -198,7 +269,12 @@ impl Write<'_> {
                 }
                 col += span;
             }
-            let mut attrs = self.id(&row.attr.id);
+            let mut attrs = self.table_attributes(&row.attr, |key| {
+                weavon_ast::is_name!(
+                    key,
+                    "align" | "char" | "charoff" | "content-type" | "style" | "valign"
+                )
+            });
             if self.dialect == Dialect::Tei && header {
                 attrs.insert_str(0, " role=\"label\"");
             }
@@ -208,12 +284,12 @@ impl Write<'_> {
                 "tr"
             };
             docs.push(if fb {
-                tagged(tag, &attrs, hcat(contents))
+                compact_tag(tag, &attrs, hcat(contents))
             } else {
                 container(tag, &attrs, vcat(contents))
             });
         }
-        Ok(self.lines(docs))
+        Ok(docs)
     }
 
     fn cell(&mut self, cell: &Cell, column: Alignment, head: bool, level: usize) -> Result<Doc> {
@@ -221,24 +297,38 @@ impl Write<'_> {
         let jats = self.dialect.jats();
         let fb = self.fb();
         let mut attrs = String::new();
-        let align = if cell.align == Alignment::AlignDefault {
+        let align = if cell.align == Alignment::AlignDefault || self.compat && !jats {
             column
         } else {
             cell.align
         };
         if jats && align != Alignment::AlignDefault {
-            attrs.push_str(&self.attr("align", align_name(align)));
+            self.push_attr(&mut attrs, "align", align_name(align));
         } else if fb {
-            attrs.push_str(&self.attr("align", alignment_or_left(align)));
+            self.push_attr(&mut attrs, "align", alignment_or_left(align));
         }
         if jats {
             for (key, span) in [("rowspan", cell.row_span), ("colspan", cell.col_span)] {
                 if span > 1 {
-                    attrs.push_str(&self.attr(key, &span.to_string()));
+                    self.push_attr(&mut attrs, key, &span.to_string());
                 }
             }
         }
-        attrs.push_str(&self.id(&cell.attr.id));
+        attrs.push_str(&self.table_attributes(&cell.attr, |key| {
+            weavon_ast::is_name!(
+                key,
+                "abbr"
+                    | "align"
+                    | "axis"
+                    | "char"
+                    | "charoff"
+                    | "content-type"
+                    | "headers"
+                    | "scope"
+                    | "style"
+                    | "valign"
+            )
+        }));
         let tag = if db {
             "entry"
         } else if !fb && !jats {
@@ -248,16 +338,13 @@ impl Write<'_> {
         } else {
             "td"
         };
-        let contents = if !db && !fb && !jats {
+        let contents = if !db && !jats {
             self.blocks(&cell.content, level)?
         } else if let [Block::Plain(lines)] = cell.content.as_slice() {
             self.inlines_with_breaks(lines, true)?
-        } else if fb {
-            self.blocks(&cell.content, level)?
         } else if jats {
-            let mut blocks = Vec::new();
-            for block in &cell.content {
-                let content = if matches!(
+            self.jats_blocks(&cell.content, level, |block| {
+                matches!(
                     block,
                     Block::Plain(_)
                         | Block::Para(_)
@@ -265,14 +352,10 @@ impl Write<'_> {
                         | Block::OrderedList(..)
                         | Block::DefinitionList(_)
                         | Block::CodeBlock(_)
-                ) {
-                    self.block(block, level)?
-                } else {
-                    self.wrapper_paragraphs(std::slice::from_ref(block), level)?
-                };
-                blocks.push(content);
-            }
-            vcat(blocks)
+                        | Block::RawBlock(_)
+                        | Block::HorizontalRule
+                )
+            })?
         } else {
             self.blocks(&cell.content, level)?
         };
@@ -284,6 +367,14 @@ impl Write<'_> {
             tagged(tag, &attrs, contents)
         })
     }
+}
+
+fn has_cells(rows: &[Row]) -> bool {
+    rows.iter().any(|row| !row.cells.is_empty())
+}
+
+fn has_content(row: &Row) -> bool {
+    row.cells.iter().any(|cell| !cell.content.is_empty())
 }
 
 fn alignment_or_left(alignment: Alignment) -> &'static str {

@@ -92,16 +92,16 @@ fn each_spelling_installs_reports_and_removes_the_ocr_pack() {
         &ocr_pack("ocr", &target(std::env::consts::ARCH)),
     );
     let not_installed =
-        "  Plugins       weavon setup plugin list\n  Install OCR   weavon setup ocr --from DIR";
+        "  Plugins       weavon setup plugin list\n  Install OCR   weavon setup ocr";
     assert_eq!(ocr_status(&work), not_installed);
-    let with_address = work
+    let wrong_address = work
         .command()
         .arg("setup")
         .env("WEAVON_PACK_PATH", work.packs())
-        .env("WEAVON_PACK_URL", "https://example.org/packs")
+        .env("WEAVON_PACK_URL", "http://example.org/packs")
         .output()
         .unwrap();
-    assert!(stdout(&with_address).contains("  Install OCR   weavon setup ocr\n"));
+    assert!(stdout(&wrong_address).contains("  Install OCR   weavon setup ocr --from DIR\n"));
     for install in INSTALLS {
         for state in ["installed", "already installed"] {
             let output = work.weavon(install);

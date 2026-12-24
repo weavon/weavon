@@ -8,12 +8,15 @@
 //! diagnostics after each change. For a request about the workspace, the
 //! server also reads the files that no client opened.
 //!
-//! The server reads files only in the workspace roots of `initialize`, or
-//! without roots, in the folder of the document.
+//! The server reads files only in the workspace roots of `initialize`. When
+//! `initialize` names no root, it reads files only in the folder that a
+//! document had when the client opened it. On Unix, a different folder that
+//! later takes the path of such a folder gives no file.
 
 use std::collections::VecDeque;
 use std::io::{self, BufReader, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use weavon_ast::slicing::SliceExt as _;
@@ -33,6 +36,7 @@ use crate::rpc::{
 mod attributes;
 mod document;
 mod features;
+mod folder;
 mod format;
 pub(crate) mod references;
 mod requests;
@@ -45,7 +49,7 @@ use document::{path_uri, token};
 use references::{BibEntry, BibReader};
 #[cfg(test)]
 use references::{bib_entries, headings};
-use workspace::Root;
+use workspace::{Found, Named, Root};
 
 /// The largest number of bytes of all bibliography files of a document, and of
 /// one file of the index.
@@ -108,6 +112,11 @@ fn scan(frame: &[u8]) -> (Option<String>, Vec<String>) {
 
 type Fail = (i64, String);
 
+enum Roots {
+    PerDocument,
+    Workspace(Vec<Named>),
+}
+
 struct Lsp<'p> {
     /// The documents that the client opened.
     docs: Vec<Doc>,
@@ -118,8 +127,7 @@ struct Lsp<'p> {
     utf8: bool,
     shutdown: bool,
     preview: Option<&'p PreviewHandle>,
-    /// The workspace roots of `initialize`.
-    roots: Vec<Root>,
+    roots: Roots,
 }
 
 /// Serves LSP on a byte stream with `Content-Length` framing until `exit`
@@ -180,7 +188,7 @@ pub fn serve_lsp(
         utf8: false,
         shutdown: false,
         preview,
-        roots: Vec::new(),
+        roots: Roots::PerDocument,
     };
     let (state, ready) = &*shared;
     loop {
@@ -279,44 +287,43 @@ impl Lsp<'_> {
     }
 
     /// Returns the folders in which the server reads files for a document:
-    /// the workspace roots, or else the canonical folder of the document.
-    fn roots(&self, uri: &str) -> Vec<Root> {
-        let mut roots = self.roots.clone();
-        if roots.is_empty()
-            && let Some(mut shown) = uri_path(uri)
-            && shown.pop()
-            && let Ok(canonical) = std::fs::canonicalize(&shown)
-        {
-            roots.push(Root { canonical, shown });
+    /// the workspace roots, or else the folder of the document.
+    fn roots(&self, uri: &str) -> Vec<Rc<Root>> {
+        match &self.roots {
+            Roots::PerDocument => {
+                let folder = self.doc(uri).and_then(|doc| doc.folder_at_open.as_ref());
+                folder
+                    .and_then(|folder| folder.root.clone())
+                    .into_iter()
+                    .collect()
+            }
+            Roots::Workspace(folders) => folders
+                .iter()
+                .filter_map(|folder| folder.root.clone())
+                .collect(),
         }
-        roots
     }
 
-    /// Returns the canonical path of the regular file `name`, relative to
-    /// the folder of the document `uri`, when the file is in a root of
-    /// [`Lsp::roots`], and the path of the file below [`Root::shown`]. A
-    /// symbolic link that points out of the roots, `..` and an absolute path
-    /// out of the roots give `None`.
-    fn jail(&self, uri: &str, name: &str) -> Option<(PathBuf, PathBuf)> {
+    /// Finds the regular file `name`, relative to the folder of the document
+    /// `uri`, in one of the [`Lsp::roots`]. A symbolic link that points out of
+    /// the roots, `..` and an absolute path out of the roots give `None`. A
+    /// folder, a FIFO, a socket and a device also give `None`.
+    fn jail(&self, uri: &str, name: &str) -> Option<Found> {
         let dir = uri_path(uri)?.parent()?.to_path_buf();
         let path = std::fs::canonicalize(dir.join(name)).ok()?;
-        let shown = self.roots(uri).iter().find_map(|root| {
-            let below = path.strip_prefix(&root.canonical).ok()?;
-            Some(root.shown.join(below))
-        })?;
-        std::fs::metadata(&path)
-            .is_ok_and(|meta| meta.is_file())
-            .then_some((path, shown))
+        self.roots(uri)
+            .into_iter()
+            .find_map(|root| Found::new(root, path.clone()))
     }
 
     /// Returns a context whose host reads files only in [`Lsp::roots`].
     fn context(&self, token: Option<&CancelToken>, uri: &str) -> Context {
         let mut policy = CapabilityPolicy::deny_all();
         policy.sandboxed = false;
+        let mut host = PolicyHost::new(ConfiguredNativeHost::new(NetworkPolicy::Disabled), policy);
         for root in self.roots(uri) {
-            policy = policy.allow_read_root(root.canonical.to_string_lossy());
+            host = host.allow_pinned_read_root(&root.pinned);
         }
-        let host = PolicyHost::new(ConfiguredNativeHost::new(NetworkPolicy::Disabled), policy);
         let mut context = Context::new(Box::new(host));
         context.set_compat_mode(CompatMode::Native);
         context.set_cancel_token(token.cloned());
@@ -355,7 +362,7 @@ impl Lsp<'_> {
                             _ if uri.ends_with(".md") => Some("markdown"),
                             _ => None,
                         };
-                        let doc = Doc::new(uri, text.to_owned(), from);
+                        let doc = Doc::open(uri, text.to_owned(), from);
                         self.docs.retain(|doc| doc.uri != uri);
                         self.docs.push(doc);
                     },
@@ -397,16 +404,16 @@ impl Lsp<'_> {
             if budget == 0 || cancel.is_some_and(CancelToken::is_cancelled) {
                 break;
             }
-            let Some((path, _)) = self.jail(uri, name) else {
+            let Some(file) = self.jail(uri, name) else {
+                continue;
+            };
+            let Some((folder, name)) = file.root.open_parent(&file.path) else {
                 continue;
             };
             let mut bytes = Vec::new();
-            let read = std::fs::File::open(&path).and_then(|file| {
-                if !file.metadata()?.is_file() {
-                    return Err(io::ErrorKind::InvalidInput.into());
-                }
-                file.take(budget as u64).read_to_end(&mut bytes)
-            });
+            let read = folder
+                .open_file(name)
+                .and_then(|file| file.take(budget as u64).read_to_end(&mut bytes));
             if read.is_ok() {
                 budget -= bytes.len();
                 let text = String::from_utf8_lossy(&bytes);
@@ -521,6 +528,7 @@ fn diagnostic(d: &Diagnostic, lines: &Lines<'_>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
 
     use super::*;
 
@@ -551,13 +559,13 @@ mod tests {
 
     fn lsp_with(uri: &str, text: &str) -> Lsp<'static> {
         let mut lsp = Lsp {
-            docs: vec![Doc::new(uri, text.to_owned(), Some("markdown"))],
+            docs: vec![Doc::open(uri, text.to_owned(), Some("markdown"))],
             files: Vec::new(),
             partial: None,
             utf8: false,
             shutdown: false,
             preview: None,
-            roots: Vec::new(),
+            roots: Roots::PerDocument,
         };
         let mut cx = lsp.context(None, uri);
         lsp.docs[0].parse(&mut cx).unwrap();
@@ -601,10 +609,7 @@ mod tests {
         };
         assert_eq!(keys(&lsp), ["mine"]);
         // A workspace root above the document permits its files.
-        lsp.roots = vec![Root {
-            canonical: base.join("work"),
-            shown: base.join("work"),
-        }];
+        lsp.roots = Roots::Workspace(vec![Named::new(base.join("work"))]);
         assert_eq!(keys(&lsp), ["mine", "shared"]);
         // A cancelled request reads no file.
         let cancelled = CancelToken::new();

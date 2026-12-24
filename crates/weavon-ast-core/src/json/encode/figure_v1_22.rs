@@ -1,5 +1,5 @@
 use super::task::Task;
-use super::{Encode, write_string_bytes};
+use super::{Encode, Out, write_string_bytes};
 use crate::{Attr, Block, Caption, Inline, Target};
 
 const FIGURE_BLOCKS_ATTR: &str = "weavon-figure-blocks";
@@ -119,13 +119,13 @@ pub(super) fn encode_figure_v1_22<'a>(
     caption: &'a Caption,
     body: &'a [Block],
     stack: &mut Vec<Task<'a>>,
-    out: &mut Vec<u8>,
+    out: &mut Out,
 ) {
     if let Some(simple) = simple_figure_v1_22(fig_attr, caption, body) {
         out.extend_from_slice(b"{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[");
         write_string_bytes(out, &fig_attr.id);
         out.push(b',');
-        simple.img_attr.classes.encode(out);
+        simple.img_attr.classes.write_to(out);
         out.extend_from_slice(b",[");
         let mut first_kv = true;
         for (k, v) in &simple.img_attr.attributes {
@@ -201,7 +201,7 @@ pub(super) fn encode_figure_v1_22<'a>(
             out.extend_from_slice(b"\"figure\"");
         }
         out.extend_from_slice(b"],");
-        fig_attr.attributes.encode(out);
+        fig_attr.attributes.write_to(out);
         out.extend_from_slice(b"],[");
         let has_body = !body.is_empty();
         let has_long = !caption.long.is_empty();

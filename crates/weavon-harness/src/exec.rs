@@ -279,6 +279,15 @@ fn read_in_thread<R: Read + Send + 'static>(pipe: Option<R>) -> mpsc::Receiver<V
     receiver
 }
 
+/// What a run adds to the work directory and to the environment.
+struct Setup<'a> {
+    files: &'a BTreeMap<String, Vec<u8>>,
+    env: &'a BTreeMap<String, String>,
+    capture: Option<&'a CaptureFiles>,
+    /// The folder that holds the fixtures that the arguments name.
+    repo_root: Option<&'a Path>,
+}
+
 impl Program {
     /// Runs the program under the name `pandoc` in `work_dir` and returns the outcome.
     ///
@@ -296,7 +305,13 @@ impl Program {
         files: &BTreeMap<String, Vec<u8>>,
         work_dir: &Path,
     ) -> Result<Outcome, String> {
-        self.run_captured(args, stdin, files, work_dir, None, None)
+        let setup = Setup {
+            files,
+            env: &BTreeMap::new(),
+            capture: None,
+            repo_root: None,
+        };
+        self.run_captured(args, stdin, work_dir, setup)
     }
 
     pub(crate) fn run_unit(
@@ -326,25 +341,28 @@ impl Program {
         } else {
             &unit.args
         };
-        self.run_captured(
-            args,
-            stdin,
-            &unit.files,
-            work_dir,
-            unit.capture_files.as_ref(),
-            Some(repo_root),
-        )
+        let setup = Setup {
+            files: &unit.files,
+            env: &unit.env,
+            capture: unit.capture_files.as_ref(),
+            repo_root: Some(repo_root),
+        };
+        self.run_captured(args, stdin, work_dir, setup)
     }
 
     fn run_captured(
         &self,
         args: &[String],
         stdin: &[u8],
-        files: &BTreeMap<String, Vec<u8>>,
         work_dir: &Path,
-        capture: Option<&CaptureFiles>,
-        repo_root: Option<&Path>,
+        setup: Setup<'_>,
     ) -> Result<Outcome, String> {
+        let Setup {
+            files,
+            env,
+            capture,
+            repo_root,
+        } = setup;
         let isolated = capture.map(|_| {
             static RUN: AtomicUsize = AtomicUsize::new(0);
             work_dir.with_extension(format!("files-{}", RUN.fetch_add(1, Ordering::Relaxed)))
@@ -405,8 +423,9 @@ impl Program {
             .env("LC_ALL", "en_US.UTF-8")
             .env("TZ", "UTC")
             .env("SOURCE_DATE_EPOCH", SOURCE_DATE_EPOCH)
-            // ADR 28: Weavon runs in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> compat mode. Pandoc ignores the variable.
-            .env("WEAVON_COMPAT", "pandoc-3.14")
+            // ADR 28: Weavon runs in Pandoc compat mode. Pandoc ignores the variable.
+            .env("WEAVON_COMPAT", "pandoc")
+            .envs(env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -767,7 +786,7 @@ sys.exit(7)";
                 format!("PATH={path}"),
                 "SOURCE_DATE_EPOCH=1700000000".to_owned(),
                 "TZ=UTC".to_owned(),
-                "WEAVON_COMPAT=pandoc-3.14".to_owned(),
+                "WEAVON_COMPAT=pandoc".to_owned(),
             ]
         );
         fs::remove_dir_all(&dir).unwrap();

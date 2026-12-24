@@ -1,6 +1,6 @@
-use super::flow::is_flow_indicator;
+use super::flow::{is_blank, is_flow_indicator};
 use super::{
-    LineIndex, Marker, Parsed, Parser, Props, Raw, RawKind, Result, YamlError, marker, shown,
+    LineIndex, Marker, Parsed, Parser, Props, Raw, RawKind, Result, Style, YamlError, marker, shown,
 };
 
 /// Reads the directive lines at `pos` and the `---` marker after them.
@@ -95,7 +95,7 @@ pub(super) fn directives(
                     }
                     if let Some(extra) = words.next() {
                         let at = pos + content.rfind(extra).unwrap_or(0);
-                        return Err(lines.error(at, "unexpected text after the directive"));
+                        return Err(lines.error(at, "unexpected content after the tag prefix"));
                     }
                     if handles.iter().any(|(h, _)| h == handle) {
                         return Err(
@@ -172,6 +172,13 @@ fn decode_tag(text: &str) -> Option<std::result::Result<String, ()>> {
     Some(String::from_utf8(bytes).map_err(|_| ()))
 }
 
+pub(crate) fn node_name(text: &str) -> &str {
+    let end = text
+        .find(|c: char| is_blank(c) || is_flow_indicator(c))
+        .unwrap_or(text.len());
+    text.get(..end).unwrap_or(text)
+}
+
 /// The number of characters of the full form of a short tag. The tag `!`
 /// of a non-specific node has no characters.
 pub(crate) fn full_tag_size(short: &str) -> usize {
@@ -221,6 +228,7 @@ impl<'a, 'b> Parser<'a, 'b> {
     /// Reads the anchor and the tag in front of a node. In a flow collection,
     /// `flow` is the error text for a token that cannot follow the node.
     pub(super) fn properties(&mut self, flow: Option<&'static str>) -> Result<Props> {
+        let entry = self.pos;
         let mut props = Props::default();
         loop {
             match self.peek() {
@@ -229,37 +237,40 @@ impl<'a, 'b> Parser<'a, 'b> {
                         .rest()
                         .chars()
                         .nth(1)
-                        .is_some_and(|c| !c.is_whitespace() && !is_flow_indicator(c));
+                        .is_some_and(|c| !is_blank(c) && !is_flow_indicator(c));
                     if props.anchor.is_some() && named {
-                        return Err(self.duplicate_property(flow));
+                        return Err(self.duplicate_property(flow, entry));
                     }
                     self.bump();
                     let name = self.take_name();
                     if name.is_empty() {
-                        let at = if flow.is_some() {
+                        let at = if flow.is_some() || props.anchor.is_some() {
                             self.pos - 1
                         } else {
                             self.pos
                         };
+                        if flow.is_none() && self.lone_on_line(entry) {
+                            return Err(self.lone_properties_error(entry));
+                        }
                         return Err(self.error(at, "expected an anchor name after '&'"));
                     }
-                    let id = self.anchor_name_lengths.len();
-                    self.anchor_name_lengths.push(name.chars().count());
-                    self.anchors.insert(name.to_string(), id);
+                    let id = self.define_anchor(name);
                     props.anchor = Some((name.to_string(), id));
+                    props.end = self.pos;
                 }
                 Some('!') => {
                     if props.tag.is_some() {
-                        return Err(self.duplicate_property(flow));
+                        return Err(self.duplicate_property(flow, entry));
                     }
                     let verbatim = self.rest().starts_with("!<");
                     props.tag = Some(self.tag()?);
+                    props.end = self.pos;
                     // A verbatim tag ends at '>', so a ':' right after it
                     // follows an empty node.
                     if verbatim && self.peek() == Some(':') {
                         let plain = self
                             .peek_second()
-                            .is_some_and(|c| !c.is_whitespace() && !is_flow_indicator(c));
+                            .is_some_and(|c| !is_blank(c) && !is_flow_indicator(c));
                         return match flow {
                             Some(expected) if plain => Err(self.error(self.pos, expected)),
                             _ => Ok(props),
@@ -280,6 +291,9 @@ impl<'a, 'b> Parser<'a, 'b> {
                         ),
                     ));
                 }
+                Some('`' | '@' | '%') if flow.is_none() && self.lone_on_line(entry) => {
+                    return Err(self.lone_properties_error(entry));
+                }
                 Some('`' | '@' | '%') => return Ok(props),
                 Some(c) => {
                     return Err(match flow {
@@ -288,21 +302,27 @@ impl<'a, 'b> Parser<'a, 'b> {
                             "unexpected '*', an alias cannot have an anchor or a tag",
                         ),
                         Some(expected) => self.error(self.pos, expected),
+                        None if !matches!(c, '|' | '>') && self.lone_on_line(entry) => {
+                            self.lone_properties_error(entry)
+                        }
                         None => self.unexpected_here(),
                     });
                 }
             }
             if self.peek() == Some('*') {
-                return Err(self.error(
-                    self.pos,
-                    "unexpected '*', an alias cannot have an anchor or a tag",
-                ));
+                return Err(self.token_error().unwrap_or_else(|| {
+                    self.error(
+                        self.pos,
+                        "unexpected '*', an alias cannot have an anchor or a tag",
+                    )
+                }));
             }
         }
     }
 
-    fn duplicate_property(&self, flow: Option<&'static str>) -> YamlError {
+    fn duplicate_property(&self, flow: Option<&'static str>, entry: usize) -> YamlError {
         match flow {
+            None if self.lone_on_line(entry) => self.lone_properties_error(entry),
             Some(expected) => self.error(self.pos, expected),
             None => self.unexpected_here(),
         }
@@ -394,14 +414,10 @@ impl<'a, 'b> Parser<'a, 'b> {
     }
 
     pub(super) fn take_name(&mut self) -> &'a str {
-        let start = self.pos;
-        while let Some(c) = self.peek() {
-            if c.is_whitespace() || is_flow_indicator(c) {
-                break;
-            }
-            self.bump();
-        }
-        self.slice(start, self.pos)
+        let name = node_name(self.rest());
+        crate::steps::add(name.len());
+        self.pos += name.len();
+        name
     }
 
     pub(super) fn finish_node(&mut self, parsed: Parsed, props: Props) -> Raw {
@@ -415,7 +431,11 @@ impl<'a, 'b> Parser<'a, 'b> {
             }
             Parsed::Node(kind, pos) => (pos, kind),
             Parsed::Scalar(s) => (
-                s.pos,
+                if s.text.is_empty() && s.style == Style::Plain && !props.is_empty() {
+                    props.end
+                } else {
+                    s.pos
+                },
                 RawKind::Scalar {
                     text: s.text,
                     style: s.style,

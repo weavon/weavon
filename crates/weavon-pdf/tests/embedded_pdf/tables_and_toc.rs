@@ -393,6 +393,76 @@ fn honors_toc_number_sections_offset_abstract_caption_below_lof_and_lot() {
 }
 
 #[test]
+fn each_contents_list_has_a_caption_and_entries_only() {
+    let caption = |text| Caption {
+        short: None,
+        long: vec![para(text)],
+    };
+    let cell = Cell {
+        content: vec![Block::Plain(words("12ms"))],
+        ..Cell::default()
+    };
+    let row = Row {
+        attr: Attr::default(),
+        cells: vec![cell],
+    };
+    let table = Block::Table(Box::new(Table {
+        attr: Attr::default(),
+        caption: caption("Latency"),
+        col_specs: vec![ColSpec::default()],
+        head: TableHead::default(),
+        bodies: vec![TableBody {
+            body: vec![row],
+            ..TableBody::default()
+        }],
+        foot: TableFoot::default(),
+    }));
+    let picture = Block::Plain(vec![image("diagram.png", "Diagram", &[])]);
+    let source = doc(
+        &[("title", meta_text("Contract"))],
+        vec![
+            header(1, "terms", "Terms"),
+            header(2, "delivery", "Delivery"),
+            Block::figure(Attr::default(), caption("Architecture"), vec![picture]),
+            table,
+        ],
+    );
+    let lists: [fn(&mut WriterOptions); 4] = [
+        |options| options.table_of_contents = true,
+        |options| {
+            options.table_of_contents = true;
+            options.number_sections = true;
+        },
+        |options| options.list_of_figures = true,
+        |options| options.list_of_tables = true,
+    ];
+    let failed = |pdf: &[u8]| -> Vec<String> {
+        let report = weavon_pdf::check_pdf_compliance(pdf, weavon_pdf::ComplianceStandard::All);
+        let failed = report.checks.iter().filter(|check| !check.passed);
+        failed.map(|check| check.id.clone()).collect()
+    };
+    for (index, select) in lists.into_iter().enumerate() {
+        let mut options = WriterOptions::default();
+        select(&mut options);
+        let mut context = Context::pure();
+        let contents = png(1, 1, 8, 2, &[0, 20, 120, 200], &[]);
+        let mime_type = "image/png".into();
+        let item = MediaItem {
+            mime_type,
+            contents,
+        };
+        context.media.insert("diagram.png", item);
+        let mut pdf =
+            write_embedded_pdf_from_writer_options(&source, &options, &mut context).unwrap();
+        assert_eq!(failed(&pdf), [""; 0], "list {index}");
+
+        let entry = find(&pdf, b"/S /TOCI", 0).unwrap();
+        pdf[entry..entry + 8].copy_from_slice(b"/S /P   ");
+        assert_eq!(failed(&pdf), ["pdfua.contents_list"], "list {index}");
+    }
+}
+
+#[test]
 fn css_display_none_geometry_landscape_invalid_papersize_assembly_warning_and_scrubbed_title() {
     // 1. CSS `display: none` omits hidden divs, spans, inline styles, and raw HTML spans.
     let hidden_doc = doc(
@@ -472,8 +542,14 @@ fn css_display_none_geometry_landscape_invalid_papersize_assembly_warning_and_sc
         codes(&bad_ctx)
     );
 
-    // 3. `--pdf-prepend` without explicit `ua-1` preserves body /Info /Title and emits W_PDF_ASSEMBLY_UNTAGGED.
-    let cover = render(&doc(&[], vec![para("Cover Page")]));
+    // 3. `--pdf-prepend` without explicit `ua-1` preserves body /Info /Title and emits
+    // W_PDF_ASSEMBLY_UNTAGGED for a cover without the PDF/UA-1 claim.
+    let no_claim = EmbeddedPdfOptions {
+        standards: Some(Vec::new()),
+        ..EmbeddedPdfOptions::default()
+    };
+    let cover = doc(&[], vec![para("Cover Page")]);
+    let cover = write_embedded_pdf(&cover, &no_claim, &mut Context::pure()).unwrap();
     let body_doc = doc(
         &[(
             "title",

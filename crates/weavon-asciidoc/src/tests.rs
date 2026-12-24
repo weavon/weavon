@@ -545,7 +545,7 @@ fn psv_table_uses_the_configured_separator() -> weavon_core::Result<()> {
 #[test]
 fn caption_and_table_occupancy() -> weavon_core::Result<()> {
     let doc = read(
-        ".Caption\n[cols=\"2,>1\",%header]\n|===\n|Left |Right\n.2+|Both rows |First\n|Second\n|===",
+        ".Caption\n[%header,cols=\"2,>1\"]\n|===\n|Left |Right\n.2+|Both rows |First\n|Second\n|===",
         &mut Context::pure(),
     )?;
     let [Block::Table(table)] = doc.blocks.as_slice() else {

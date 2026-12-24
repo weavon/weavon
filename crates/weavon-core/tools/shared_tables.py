@@ -202,12 +202,6 @@ def main():
         out.write("//! compresses them. `tools/shared_tables.py` writes this file. Do not edit it.\n\n")
         out.write("use super::packed::Span;\n\n")
         write_emoji(out, by_alias, by_emoji)
-        starts = sorted({emoji[0] for emoji, _ in by_emoji})
-        out.write("/// The first character of each emoji in `ALIAS_BY_EMOJI`, sorted.\n")
-        out.write("pub(super) static EMOJI_STARTS: [char; %d] = [\n" % len(starts))
-        for c in starts:
-            out.write("    '\\u{%X}',\n" % ord(c))
-        out.write("];\n")
     with open(CLASSES_OUTPUT, "w", encoding="utf-8") as out:
         out.write("//! The identifier classes of Unicode 15.1.0, from `UnicodeData.txt`. Only the\n")
         out.write("//! tests use this table: they check that `weavon_ast::ucd` gives the same classes.\n")

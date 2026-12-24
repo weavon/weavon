@@ -17,7 +17,7 @@ use weavon::memory::MemoryLimit;
 use weavon::parts::is_ods_format;
 use weavon::{
     CapabilityPolicy, CompatMode, ConfiguredNativeHost, Context, ConversionLimits,
-    LOCAL_SERVER_INPUT, NetworkPolicy, PinnedRoot, PolicyHost, Reader, formats,
+    LOCAL_SERVER_INPUT, NetworkPolicy, PinnedRoot, PolicyHost, PureHost, Reader, formats,
 };
 
 use crate::rpc::{
@@ -404,7 +404,7 @@ impl McpServer {
 
     fn context(&self, deadline: Option<Instant>, tool: &Tool) -> Context {
         let mut context = match &self.pinned_root {
-            None => Context::pure(),
+            None => Context::new(PureHost::sandboxed().boxed()),
             Some(root) => {
                 let mut policy = CapabilityPolicy::deny_all();
                 let mut network = NetworkPolicy::Disabled;
@@ -572,6 +572,16 @@ mod tests {
             assert_eq!(offered(params), "2025-06-18", "{params}");
         }
         assert_eq!(PROTOCOL_VERSION, "2025-06-18");
+    }
+
+    #[test]
+    fn a_server_with_no_root_gives_each_tool_a_sandbox() {
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        assert!(server.root.is_none());
+        for name in ["convert", "edit", "extract", "lint"] {
+            let tool = tools::find(name).unwrap();
+            assert!(server.context(None, tool).is_sandboxed(), "{name}");
+        }
     }
 
     #[test]

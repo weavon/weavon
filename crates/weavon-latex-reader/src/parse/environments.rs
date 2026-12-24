@@ -1,28 +1,8 @@
+use super::enumerate::{Counter, list_label};
 use super::*;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_core::shared::read_as_int as decimal_wrapping;
 use weavon_core::shared::{IntoText, text_from};
-
-/// The longest pending macro expansion that an environment with a
-/// fallback copies, so that the copies stay linear in the input.
-const MAX_SNAPSHOT_PENDING: usize = 4096;
-
-/// The parser state before a rule with a fallback, such as an environment
-/// or an attempt to read raw blocks.
-#[derive(Clone)]
-pub(super) struct Snapshot {
-    pub(super) position: usize,
-    pub(super) pending: Vec<Tok>,
-    pub(super) pending_origins: Vec<(usize, Origin)>,
-    pub(super) last_origin: Option<Origin>,
-    pub(super) recorders: RecordMark,
-    pub(super) quote_kinds: usize,
-    pub(super) sections: SectionCounter,
-    /// The source span key of the `\begin`; `None` for a token of a
-    /// macro expansion. Copies of tokens keep the source spans.
-    source_position: Option<(u32, u32)>,
-}
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// The tokens up to the `\end{NAME}` that closes the environment, which
@@ -212,39 +192,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(())
     }
 
-    /// The state that a failed environment must give back, or `None` when
-    /// it is too large to copy (a long macro expansion is pending).
-    pub(super) fn snapshot(&self) -> Option<Snapshot> {
-        if self.pending.len() > MAX_SNAPSHOT_PENDING {
-            return None;
-        }
-        Some(Snapshot {
-            position: self.position,
-            pending: self.pending.clone(),
-            pending_origins: self.pending_origins.clone(),
-            last_origin: self.last_origin,
-            recorders: self.recorders.mark(),
-            quote_kinds: self.quote_kinds.len(),
-            sections: self.sections,
-            source_position: self
-                .peek_raw()
-                .filter(|tok| tok.depth == 0)
-                .map(|tok| (tok.span.raw_start(), tok.span.len() as u32)),
-        })
-    }
-
-    pub(super) fn restore(&mut self, snapshot: Snapshot) {
-        self.position = snapshot.position;
-        self.pending = snapshot.pending;
-        self.pending_origins = snapshot.pending_origins;
-        self.last_origin = snapshot.last_origin;
-        self.expansion_call = None;
-        self.profile_valid = 0;
-        self.recorders.truncate(snapshot.recorders);
-        self.quote_kinds.truncate(snapshot.quote_kinds);
-        self.sections = snapshot.sections;
-    }
-
     pub(super) fn classify_environment(&self, name: &str) -> Environment {
         let class = environment_class(
             name,
@@ -284,6 +231,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             bumps: self.bumps,
             depth: self.depth,
             committed: false,
+            figure: kind == EnvironmentKind::Figure && name != "subfigure",
         };
         let outer = self.body.replace(body);
         let result = self.environment_content(name, kind, blocks, in_item);
@@ -326,6 +274,18 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 blocks.push(Block::BlockQuote(self.blocks(End::Environment(name))?));
             }
             EnvironmentKind::FileContents => self.store_file_contents(),
+            // Pandoc reads this as an unknown environment when no `]` ends
+            // the option.
+            EnvironmentKind::Figure
+                if name != "subfigure"
+                    && self.option_is_closed() == Some(false)
+                    && !self.native_features =>
+            {
+                if self.raw_tex() {
+                    return Err(self.unexpected_word());
+                }
+                return self.unknown_environment(name, blocks);
+            }
             EnvironmentKind::Verbatim => {
                 if let Some(block) = self.verbatim(name) {
                     blocks.push(block);
@@ -367,7 +327,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 // document.
                 match self.peek_raw().map(|tok| tok.kind()) {
                     Some(Kind::Open) => {}
-                    Some(Kind::Other('[')) => {
+                    Some(Kind::Other('[')) if self.option_is_closed() == Some(true) => {
                         self.skip_options()?;
                         self.commit_body();
                         self.skip_blank();
@@ -379,7 +339,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         }
                     }
                     _ if self.raw_tex() => return Err(self.unexpected()),
-                    _ => return self.div_body(name, blocks),
+                    _ => return self.unknown_environment(name, blocks),
                 }
                 let language = babel_language(&self.argument_text()?, self.native_features);
                 let content = self.blocks(End::Environment(name))?;
@@ -463,10 +423,20 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.div_body(name, blocks)
     }
 
+    /// An environment of a known name that Pandoc reads as one that it does
+    /// not know. A failure in its body then does not stop the document.
+    fn unknown_environment(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<()> {
+        let result = self.div_body(name, blocks);
+        if let Some(body) = &mut self.body {
+            body.committed = false;
+        }
+        result
+    }
+
     pub(super) fn div_body(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<()> {
         if name == "minipage" {
             let comments = self
-                .scan()
+                .ahead()
                 .take_while(|tok| {
                     matches!(
                         tok.tag(),
@@ -534,7 +504,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.skip_spaces();
         if name == "enumerate"
             && self
-                .scan()
+                .ahead()
                 .find(|tok| {
                     !matches!(
                         tok.tag(),
@@ -545,8 +515,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         {
             self.skip_blank();
         }
+        let mut valid = name != "enumerate" || self.option_is_closed() != Some(false);
         let option = self.bracket_tokens();
-        let mut valid = true;
         match &option {
             Some(_) if name == "description" => valid = false,
             Some(label) => {
@@ -610,7 +580,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 self.scope(|parser| parser.bracket_inlines())?
             };
             if name == "description" && term.is_none() && in_item {
-                let mut gap = self.scan().peekable();
+                let mut gap = self.ahead();
                 skip_option_gap(&mut gap, usize::MAX);
                 if gap.peek().is_some_and(|tok| tok.tag() == KindTag::Par) {
                     return Err(Stop::Unexpected("Expected description term".into_text()));
@@ -659,43 +629,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     .collect(),
             ),
         })
-    }
-
-    /// The counter command at the start of an `enumerate`:
-    /// `\setcounter{enumN}{VALUE}` gives the start VALUE + 1. Pandoc examines only the first
-    /// command of the list, and only a counter name of `enum` and the
-    /// letters `i` and `v`, and only a decimal VALUE (64-bit wrap).
-    fn counter_start(&mut self) -> R<Counter> {
-        if self.peek_kind()? != Some(Kind::Word)
-            || !self
-                .peek_raw()
-                .is_some_and(|tok| self.is_word(tok, "setcounter"))
-            || self.next_is_other_after('*')
-        {
-            return Ok(Counter::Absent);
-        }
-        self.bump();
-        let mut texts = Vec::new();
-        for _ in 0..2 {
-            self.skip_spaces();
-            if !self
-                .peek_raw()
-                .is_some_and(|tok| tok.tag() == KindTag::Open)
-            {
-                return Ok(Counter::Other);
-            }
-            texts.push(self.argument_text()?);
-        }
-        let counter_ok = texts
-            .at(0)
-            .strip_prefix("enum")
-            .is_some_and(|rest| rest.chars().all(|c| matches!(c, 'i' | 'v')));
-        if !counter_ok {
-            return Ok(Counter::Other);
-        }
-        Ok(Counter::Enum(
-            decimal_wrapping(texts.at(1).trim()).map(|value| value.wrapping_add(1)),
-        ))
     }
 
     /// A block environment inside inline content: its paragraphs become inlines.
@@ -755,42 +688,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 }
 
-/// The number style and the delimiter of an `enumerate` label such as `(a)`.
-fn list_label(label: &str) -> (ListNumberStyle, ListNumberDelim) {
-    let default = (ListNumberStyle::DefaultStyle, ListNumberDelim::DefaultDelim);
-    let (number, delim) = if let Some(inner) = label
-        .strip_prefix('(')
-        .and_then(|rest| rest.strip_suffix(')'))
-    {
-        (inner, ListNumberDelim::TwoParens)
-    } else if let Some(inner) = label.strip_suffix(')') {
-        (inner, ListNumberDelim::OneParen)
-    } else if let Some(inner) = label.strip_suffix('.') {
-        (inner, ListNumberDelim::Period)
-    } else {
-        return default;
-    };
-    let style = weavon_ast::match_name! { number,
-        "1" => ListNumberStyle::Decimal,
-        "a" => ListNumberStyle::LowerAlpha,
-        "A" => ListNumberStyle::UpperAlpha,
-        "i" => ListNumberStyle::LowerRoman,
-        "I" => ListNumberStyle::UpperRoman,
-        _ => return default,
-    };
-    (style, delim)
-}
-
-/// The first command of an `enumerate`, as its start number reads it.
-enum Counter {
-    /// No `\setcounter` comes first.
-    Absent,
-    /// `\setcounter` of an `enum` counter, with VALUE + 1 when VALUE is
-    /// decimal. It is a part of the list, also without items.
-    Enum(Option<i64>),
-    /// `\setcounter` of another counter, or without its two groups.
-    Other,
-}
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EnvironmentKind {
     Math,
@@ -964,12 +861,12 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                 let ends = self.group_ends.get_or_init(|| match_groups(&self.tokens));
                 return match ends.get(&base) {
                     Some(&end) => (next_block as usize) < end,
-                    None if self.native_features => self.tokens_hold_block(self.scan()),
+                    None if self.native_features => self.tokens_hold_block(self.ahead()),
                     None => next_block != u32::MAX,
                 };
             }
         }
-        self.tokens_hold_block(self.scan())
+        self.tokens_hold_block(self.ahead())
     }
 
     /// For each input token, the index of the first token at or after it
@@ -1028,13 +925,13 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
     }
 
     pub(super) fn color_holds_block(&self) -> bool {
-        let mut tokens = self.scan().skip(1).peekable();
+        let mut tokens = self.ahead_from(1);
         skip_option_gap(&mut tokens, usize::MAX);
         while tokens
             .next_if(|tok| tok.kind() == Kind::Other('['))
             .is_some()
         {
-            let Some(end) = option_end(tokens.clone()) else {
+            let Some(end) = self.option_end_of(&tokens) else {
                 return false;
             };
             tokens.nth(end);

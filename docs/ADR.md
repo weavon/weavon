@@ -1471,8 +1471,8 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   1. The crate `weavon-alloc` (`crates/weavon-alloc/src/lib.rs`) is the
      global allocator of the `weavon` program
      (`crates/weavon-cli/src/memory.rs`). It gives each request to the
-     system allocator. Before the first limit it does one relaxed atomic
-     load for each request and counts nothing. After the first limit it
+     system allocator or to the arena of decision 6. Before the first limit
+     it counts nothing. After the first limit it
      counts the bytes that were allocated and not released since that
      limit, with a compare-and-swap loop, and it refuses a request that
      takes the count above the ceiling. A child of a command-line
@@ -1496,13 +1496,25 @@ and the [local licence](../third_party/licences/typst-codex.txt).
      allocation that is faster than the watcher, and the child aborts. The
      parent gives the same error for the mark and for the abort.
   5. The limit is 32 times the input limit, or the value of `--max-memory`.
+  6. When the command line can only be one conversion that ends the process,
+     `crates/weavon-cli/src/main.rs` opens the arena of
+     `crates/weavon-alloc/src/arena.rs`. Without a limit, a small request
+     (`LARGEST`) then gets a block from one region of a fixed size
+     (`REGION`), and each thread keeps its free blocks. When the region is
+     full, the system allocator serves the next requests. The region stays
+     until the process ends. So a server, a watcher, a worker, a batch and a
+     Lua script on the command line never open it, and a limit stops its
+     use. A batch or a Lua filter that only a settings file names can run
+     with an open arena, and the fixed size of the region bounds its memory.
 - **Why.** A limit in the server process stops the whole process, because
   an allocation failure aborts a Rust program. The memory limits of the
   operating system do not work on macOS (`RLIMIT_AS`, `RLIMIT_DATA` and
   `RLIMIT_RSS` give `EINVAL`). A counting allocator needs
   `unsafe impl GlobalAlloc`. `weavon-alloc` keeps that code in one small
-  file with a `SAFETY` comment on each `unsafe` block, and each method only
-  gives its layout and pointer to the system allocator without a change.
+  crate with a `SAFETY` comment on each `unsafe` block. A request that the
+  arena does not serve goes to the system allocator without a change. A pair
+  of a request and a release takes about 400 instructions in the system
+  allocator of macOS, and most requests of a conversion are small.
 - **Rejected option.** The crate `cap` 0.1.2 is a counting allocator, and
   the first version of this record used it. It counts each allocation with
   two atomic writes also when no limit is set, and when it refuses a
@@ -1671,12 +1683,14 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   pinned by URL and SHA-256. Liberation and Selawik exist only as release
   archives, so the installer reads one file from a `.tar.gz` or `.zip`
   archive, and follows one redirect from `github.com` to the release file
-  host of GitHub. A Word to PDF conversion uses the Regular and Bold faces
-  of the open font of the body font as `mainfont` when they are installed.
-  A matching open font causes no warning. Other substitutions give
-  `W_FONT_SUBSTITUTED`. If the page count differs from the value in
-  `docProps/app.xml`, Weavon gives `W_PAGE_COUNT_DRIFT` as information.
-  Aptos has no entry.
+  host of GitHub. In a Word to PDF conversion, each paragraph takes the font
+  that the file names when it is installed, then the open font. Without
+  both, the core font takes the size that gives the text the width of the
+  named font, from a table of 16 rows in `weavon-typeset`. `mainfont` and a
+  style sheet come first. A matching open font causes no warning. Other
+  substitutions give `W_FONT_SUBSTITUTED`. If the page count differs from
+  the value in `docProps/app.xml`, Weavon gives `W_PAGE_COUNT_DRIFT` as
+  information. Aptos has no entry.
 - **Rejected options.** The compatifont, Intos and open-metric-fonts
   projects have equal widths for more fonts, but two of them copy layout
   values from the Microsoft font files, so Weavon only measures them
@@ -1764,33 +1778,79 @@ and the [local licence](../third_party/licences/typst-codex.txt).
 
   `unicode-ident`, a build dependency of all versions, has the licence
   (MIT OR Apache-2.0) AND Unicode-3.0. Weavon already builds with it.
-- **Decision.** `weavon-font` has the optional feature `shaper-harfrust`.
-  It is off by default, and no Weavon program uses it. The feature adds
+- **Decision.** `weavon-font` has the optional feature `shaper-harfrust`,
+  and `weavon-typeset` and `weavon-pdf` pass it on. It is off by default,
+  and no Weavon program uses it. The feature adds
   `shape_harfrust`, which selects a font for each grapheme cluster, splits
   the run at each change of font or script, and shapes each part with
-  `harfrust` 0.13.3. No type of `harfrust` is in the public interface.
+  `harfrust` 0.16.2. No type of `harfrust` is in the public interface.
 - **Why.** `harfrust` is a Rust port of HarfBuzz, so a test can compare it
   with `hb-shape`. Weavon needs no `unsafe` code to call it. `harfrust`
   0.13.3 is the last release whose dependencies all have the licence MIT or
-  Apache-2.0.
-- **Licence.** MIT. No code is copied. The licence text is in
-  `third_party/licences/harfrust.txt`.
+  Apache-2.0, but it does not build some conjuncts of the current Noto Sans
+  Bengali and Noto Sans Oriya. `deny.toml` permits the licences of the other
+  dependencies.
+- **Licence.** MIT. No code is copied. The licence texts are in
+  `harfrust.txt`, `foldhash.txt` and `icu4x.txt` of `third_party/licences/`.
 - **Consequences.** `tests/harfbuzz_parity.rs` compares the glyphs, the
   clusters and the distances with `hb-shape` on the fonts of the system.
-  `harfrust` 0.13.3 has these differences from HarfBuzz, and `harfrust`
-  0.16.2 has only the third and the last one:
-  - The current Noto Sans Bengali and Noto Sans Oriya do not build some
-    conjuncts.
-  - A variable font does not use the glyphs that its `GSUB` table selects
-    for the default instance.
+  `harfrust` 0.16.2 has these differences from HarfBuzz:
   - A font with the Apple tables `morx` or `kerx` can place glyphs at other
     positions.
-  - A font with CFF outlines and no `GPOS` table does not move marks to
-    their bases.
   - A distance of a variable font can differ by one unit.
 
-  `harfrust` 0.13.3 also stores data for each subtable of a font, so
-  `shape_harfrust` returns an error for a font with too many subtables.
+  `harfrust` can store data for each subtable of a font, so `shape_harfrust`
+  returns an error for a font with too many subtables.
 
   A program must not use the feature by default before these differences
   are gone or accepted.
+
+## ADR 48: The program for Apple silicon finds macOS functions at their first call (2026-12-22)
+
+- **Context.** At the start of a program, dyld looks up each function that the
+  program imports. The current program format of macOS has no lazy binding.
+  The `weavon` program imports 267 symbols, and `weavon --version` calls few
+  of them.
+- **Decision.** The `dist` recipe links the program for Apple silicon with
+  `tools/measure/lazy_link.py`. The linker step reads the imports of the
+  program and links it again with a stub for each function that can wait. The
+  first call of a stub finds the function with `dlsym` and keeps its address.
+  These imports do not get a stub:
+  - A data symbol, because the program reads it without a call.
+  - A weak import, because the program tests its address.
+  - A function that each conversion calls many times, such as `memcpy` and
+    `malloc`.
+  - A function that `lazy_imports.c` calls to find a function or to report a
+    missing one.
+  - A function that uses the stack frame or the registers of its caller, such
+    as `setjmp`.
+  - A function that a signal handler or the check of the stack can call, such
+    as `sigaction`, `_exit`, and `__stack_chk_fail`. A signal can stop a thread
+    that holds the lock of dyld, and `dlopen` in the handler then stops the
+    program.
+  - A function that the Rust standard library calls between `fork` and the start
+    of the new program, such as `execvp` and `chdir`. POSIX permits only
+    async-signal-safe functions there, and `dlopen` is not one of them.
+- **Programs.** The linker step reads the output path and the image type from
+  the linker command that `cc -###` prints. It gives stubs only to the `weavon`
+  program, and not to a library or a build script. It links into a temporary
+  folder next to the program, and moves the program into place after both links
+  pass.
+- **Lookup.** The table has the library in `/usr/lib/system` of each function.
+  The first lookup in a library opens it with
+  `RTLD_LAZY | RTLD_NOLOAD | RTLD_FIRST`. When macOS does not have the library,
+  or the library does not have the function, the lookup uses
+  `/usr/lib/libSystem.B.dylib`, which includes each library of
+  `/usr/lib/system`. So a macOS version can move a function to a different
+  library, and a different library of the process cannot replace a function.
+- **Security.** The stubs are constant code in `__TEXT`, and the addresses are
+  data in `__DATA`. The program writes no code and needs no entitlement. The
+  library paths are constants in `/usr/lib`, and `RTLD_NOLOAD` loads no file.
+- **Check.** An import that is missing stops a program at its start. A stub
+  whose function is missing stops the program at the first call, with the name
+  of the function. `weavon selftest` looks up each function and names each
+  missing one. The recipe and `scripts/gate.py` run it on each program that they
+  build for the build machine.
+- **Consequences.** A build without the recipe, a debug build, and the program
+  of each other platform do not change. `weavon-alloc` has `unsafe` code for
+  the call of the check from Rust.

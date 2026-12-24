@@ -1,3 +1,5 @@
+use std::ops::RangeInclusive;
+
 use super::*;
 
 pub(super) struct DelimitedMatch {
@@ -8,7 +10,9 @@ pub(super) struct DelimitedMatch {
 
 enum DelimiterMiss {
     Mismatch,
-    End(usize),
+    /// The places where each other call of the macro has no match too. `None`
+    /// when a group holds the delimiter.
+    End(Option<RangeInclusive<usize>>),
     Paragraph,
 }
 
@@ -22,23 +26,20 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         &mut self,
         delimiters: &Delimiters,
     ) -> R<Option<DelimitedMatch>> {
-        if self.has_text_runs {
-            self.materialize_all_text_runs();
-        }
-        let in_input = self.pending.is_empty() && self.skips.is_empty() && !plain_scans();
-        let start = self.raw_position();
-        let key = (delimiters.id, self.restricted_inlines);
-        if in_input
-            && let Some(&(from, to)) = self.failed_delimiters.get(&key)
-            && from <= start
-            && start < to
-        {
+        self.split_text_runs();
+        let place = self.next_place();
+        let failed = self.failed_delimiters.get(&delimiters.id);
+        if failed.is_some_and(|places| places.contains(&place)) && !plain_scans() {
             return Ok(None);
         }
         match self.match_delimited(&delimiters.chunks) {
             Ok(found) => Ok(Some(found)),
-            Err(DelimiterMiss::End(used)) => {
-                self.remember_failed_delimiter(in_input, key, start, used);
+            Err(DelimiterMiss::End(places)) => {
+                if let Some(places) = places {
+                    let last = self.tokens.len().min(*places.end());
+                    self.failed_delimiters
+                        .insert(delimiters.id, *places.start()..=last);
+                }
                 Ok(None)
             }
             Err(DelimiterMiss::Mismatch) => Ok(None),
@@ -51,10 +52,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
     }
 
-    /// The plain match of `delimited_arguments`. The error holds the
-    /// number of tokens examined when the input ends before a delimiter.
     fn match_delimited(&self, delimiters: &[Delimiter]) -> Result<DelimitedMatch, DelimiterMiss> {
-        let mut tokens = self.scan().skip(1).peekable();
+        let mut tokens = self.ahead_from(1);
         let mut used = 0usize;
         while tokens.next_if(|tok| tok.tag() == KindTag::Space).is_some() {
             used += 1;
@@ -71,6 +70,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         let mut carry: Option<Tok> = None;
         let mut arguments = Vec::new();
+        let mut from = self.next_place();
         for delimiter in rest {
             let mut argument = Vec::new();
             if delimiter.tokens.is_empty() {
@@ -91,14 +91,18 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         let mut nesting = 0usize;
                         loop {
                             used += 1;
-                            let inner = *tokens.next().ok_or(DelimiterMiss::Mismatch)?;
+                            let place = tokens.place;
+                            let inner = tokens.next().ok_or(DelimiterMiss::Mismatch)?;
                             match inner.literal_kind() {
                                 Kind::Open => nesting += 1,
-                                Kind::Close if nesting == 0 => break,
+                                Kind::Close if nesting == 0 => {
+                                    from = place;
+                                    break;
+                                }
                                 Kind::Close => nesting -= 1,
                                 _ => {}
                             }
-                            argument.push(inner);
+                            argument.push(*inner);
                         }
                     }
                     Kind::Close => return Err(DelimiterMiss::Mismatch),
@@ -129,21 +133,28 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 }
             } else {
                 let mut nesting = 0usize;
+                let mut paragraph = false;
+                let mut in_group = false;
                 if let Some(tok) = carry.take() {
                     argument.push(tok);
                 }
                 let mut matched = 0;
                 loop {
                     used += 1;
-                    let Some(&tok) = tokens.next() else {
-                        return Err(DelimiterMiss::End(used));
+                    let place = tokens.place;
+                    let failed =
+                        |end: usize| DelimiterMiss::End((!in_group).then(|| end + 1..=from));
+                    let Some(tok) = tokens.next() else {
+                        return Err(failed(0));
                     };
-                    if self.restricted_inlines && tok.tag() == KindTag::Par {
-                        return Err(DelimiterMiss::Paragraph);
-                    }
-                    if nesting == 0 {
-                        matched =
-                            delimiter.advance(matched, tok.literal_kind(), self.tok_text(&tok));
+                    paragraph |= tok.tag() == KindTag::Par;
+                    matched = delimiter.advance(matched, tok.literal_kind(), self.tok_text(tok));
+                    let found = matched == delimiter.tokens.len();
+                    if found && nesting > 0 {
+                        in_group = true;
+                        matched = 0;
+                    } else if !found && nesting == 0 && self.ends_note(tok) {
+                        return Err(failed(place));
                     }
                     match tok.literal_kind() {
                         Kind::Open => nesting += 1,
@@ -151,8 +162,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         Kind::Close => nesting -= 1,
                         _ => {}
                     }
-                    argument.push(tok);
+                    argument.push(*tok);
                     if matched == delimiter.tokens.len() {
+                        if in_group {
+                            from = place;
+                        }
+                        if paragraph && self.restricted_inlines {
+                            return Err(DelimiterMiss::Paragraph);
+                        }
                         argument.truncate(argument.len() - matched);
                         break;
                     }
@@ -181,23 +198,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         })
     }
 
-    /// Remembers that a delimiter does not follow `start` up to the end of
-    /// the input, when no group is in that range: a later search from a
-    /// position in it fails too.
-    fn remember_failed_delimiter(
-        &mut self,
-        in_input: bool,
-        key: (usize, bool),
-        start: usize,
-        used: usize,
-    ) {
-        let grouped = self
-            .tokens
-            .get(start..start + used)
-            .is_none_or(|range| range.iter().any(|tok| tok.tag() == KindTag::Open));
-        if in_input && !grouped {
-            self.failed_delimiters.insert(key, (start, start + used));
-        }
+    fn ends_note(&self, tok: &Tok) -> bool {
+        self.note_copies == Some(self.copies) && tok.kind() == Kind::Other(')')
     }
 
     /// True when `count` required arguments follow the macro name. Pandoc
@@ -206,7 +208,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// is none.
     pub(in super::super) fn arguments_ahead(&mut self, count: usize) -> bool {
         if plain_scans() {
-            return self.count_arguments(count).0;
+            return self.count_arguments(1, count).0;
         }
         let in_input = self.pending.is_empty() && self.skips.is_empty();
         let start = self.raw_position();
@@ -218,7 +220,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         {
             return false;
         }
-        let (ahead, found, examined) = self.count_arguments(count);
+        let (ahead, found, examined) = self.count_arguments(1, count);
         // Without a group in the range, a search from a later position in
         // it sees a part of the same tokens, so it finds fewer arguments.
         let grouped = self
@@ -231,13 +233,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         ahead
     }
 
-    /// The plain search of `arguments_ahead`: whether `count` arguments
-    /// follow, the arguments found, and the number of tokens examined.
-    fn count_arguments(&self, count: usize) -> (bool, usize, usize) {
+    pub(in super::super) fn count_arguments(
+        &self,
+        skip: usize,
+        count: usize,
+    ) -> (bool, usize, usize) {
         let examined = std::cell::Cell::new(1usize);
         let mut tokens = self
-            .scan()
-            .skip(1)
+            .ahead_from(skip)
             .inspect(|_| examined.set(examined.get() + 1));
         let mut found = 0usize;
         while found < count {

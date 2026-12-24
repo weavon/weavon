@@ -1,20 +1,30 @@
+use crate::CrateResult as Result;
 use weavon_archive::media::{base64_encode, decode_data_uri, mime_from_extension};
 use weavon_ast::slicing::EditExt as _;
-use weavon_ast::{Block, ListAttributes, MetaValue, Pandoc, Target};
-use weavon_core::{LogMessage, Result, shared::stringify_meta};
-use weavon_layout::{Doc, hcat, literal};
+use weavon_ast::{Block, ListAttributes, MetaValue, Pandoc, Target, Text};
+use weavon_core::{LogMessage, shared::stringify_meta};
+use weavon_layout::{Doc, after_break, cr, hcat, literal};
 
-use super::{Write, compact_tag, empty_tag, limit_error, marker, meta_items, tagged};
+use super::{Write, compact_tag, empty_tag, limit_error, meta_items, number_marker, tagged};
+
+pub(super) const INDENT: &str = "\u{a0}\u{a0}\u{a0}\u{a0}";
 
 impl Write<'_> {
     pub(super) fn fb2_image(&mut self, target: &Target, alt: &str, block: bool) -> Result<Doc> {
+        self.fb2_images += 1;
+        let key = weavon_data::prefix_u64("image", self.fb2_images as u64);
         let limit = self.remaining_media;
         let fallback = |writer: &mut Self| {
-            Ok(if block {
-                compact_tag("p", "", writer.esc(alt))
+            // Pandoc replaces a missing image only outside the notes.
+            if writer.in_note && writer.compat {
+                return Ok(writer.fb2_image_tag(&key, target, alt, block));
+            }
+            let text = if alt.is_empty() {
+                after_break("")
             } else {
                 writer.esc(alt)
-            })
+            };
+            Ok(if block { tagged("p", "", text) } else { text })
         };
         let mut missing_name = None;
         let resource = if let Some(item) = self.context.media.get(&target.url) {
@@ -100,14 +110,17 @@ impl Write<'_> {
             .ok_or_else(|| limit_error("FB2 encoded media size", self.remaining_encoded_media))?;
         self.remaining_media -= bytes.len();
         self.remaining_encoded_media -= encoded_size;
-        let key = weavon_data::prefix_u64("image", (self.binaries.len() + 1) as u64);
         let binary_attrs = self.attr("id", &key) + &self.attr("content-type", &mime);
         self.binaries.push(compact_tag(
             "binary",
             &binary_attrs,
             literal(base64_encode(&bytes)),
         ));
-        let mut attrs = self.attr("l:href", &weavon_data::concat2("#", &key))
+        Ok(self.fb2_image_tag(&key, target, alt, block))
+    }
+
+    fn fb2_image_tag(&self, key: &str, target: &Target, alt: &str, block: bool) -> Doc {
+        let mut attrs = self.attr("l:href", &weavon_data::concat2("#", key))
             + &self.attr(
                 "l:type",
                 if block {
@@ -116,16 +129,16 @@ impl Write<'_> {
                     "inlineImageType"
                 },
             );
-        if !alt.is_empty() {
-            attrs.push_str(&self.attr("alt", alt));
+        if !alt.is_empty() || self.compat {
+            self.push_attr(&mut attrs, "alt", alt);
         }
         if !target.title.is_empty() {
-            attrs.push_str(&self.attr("title", &target.title));
+            self.push_attr(&mut attrs, "title", &target.title);
         }
-        Ok(empty_tag("image", &attrs))
+        empty_tag("image", &attrs)
     }
 
-    pub(super) fn fb2(&mut self, doc: &Pandoc, blocks: &[Block]) -> Result<String> {
+    pub(super) fn fb2(&mut self, doc: &Pandoc, blocks: &[Block]) -> Result<Text> {
         let mut info = Vec::new();
         let genre = doc
             .meta
@@ -183,7 +196,7 @@ impl Write<'_> {
                 info.push(compact_tag("keywords", "", self.esc(&keywords)));
             }
         }
-        for key in ["date", "lang"] {
+        for &key in &["date", "lang"] {
             if let Some(value) = doc.meta.get(key) {
                 info.push(compact_tag(key, "", self.esc(&stringify_meta(value))));
             }
@@ -202,7 +215,7 @@ impl Write<'_> {
         let intro = if intro.is_empty() {
             Doc::default()
         } else {
-            tagged("section", "", self.blocks(intro, 0)?)
+            compact_tag("section", "", self.blocks(intro, 0)?)
         };
         let body = tagged(
             "body",
@@ -224,9 +237,7 @@ impl Write<'_> {
             " xmlns=\"http://www.gribuser.ru/xml/fictionbook/2.0\" xmlns:l=\"http://www.w3.org/1999/xlink\"",
             description + body + notes + binaries,
         );
-        let mut xml = (literal("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n") + root).render(None);
-        xml.push('\n');
-        Ok(xml)
+        self.render(&(literal("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n") + root + cr()))
     }
 
     fn charge_fb2_layout(&mut self, bytes: usize) -> Result<()> {
@@ -239,58 +250,69 @@ impl Write<'_> {
         Ok(())
     }
 
-    pub(super) fn fb2_prefix(&mut self, spaces: usize) -> Result<Doc> {
-        self.charge_fb2_layout(spaces.saturating_mul('\u{a0}'.len_utf8()))?;
-        Ok(literal("\u{a0}".repeat(spaces)))
+    pub(super) fn fb2_code(&mut self, code: &str, prefix: &str) -> Result<Doc> {
+        let mut lines = vec![empty_tag("empty-line", "")];
+        for line in code.split_terminator('\n') {
+            self.charge_fb2_layout(prefix.len())?;
+            let line = self.esc(&weavon_data::concat2(prefix, line));
+            lines.push(tagged("p", "", tagged("code", "", line)));
+        }
+        lines.push(empty_tag("empty-line", ""));
+        Ok(hcat(lines))
+    }
+
+    pub(super) fn fb2_indented(
+        &mut self,
+        blocks: &[Block],
+        first: &str,
+        rest: &str,
+        quote: bool,
+    ) -> Result<Doc> {
+        let mut result = Vec::new();
+        for (index, block) in blocks.iter().enumerate() {
+            let prefix = if index == 0 { first } else { rest };
+            result.push(match block {
+                Block::Plain(lines) | Block::Para(lines) => {
+                    self.charge_fb2_layout(prefix.len())?;
+                    let text = literal(prefix) + self.inlines(lines)?;
+                    if quote && matches!(block, Block::Plain(_)) {
+                        text
+                    } else {
+                        tagged("p", "", text)
+                    }
+                }
+                Block::CodeBlock(b) => self.fb2_code(&b.1, prefix)?,
+                Block::BlockQuote(blocks) => {
+                    let content = self.fb2_indented(blocks, INDENT, INDENT, true)?;
+                    compact_tag("cite", "", content)
+                }
+                _ => self.block(block, 0)?,
+            });
+            if !quote && matches!(block, Block::Para(_)) {
+                result.push(empty_tag("empty-line", ""));
+            }
+        }
+        Ok(hcat(result))
     }
 
     pub(super) fn fb2_list(
         &mut self,
         attrs: Option<ListAttributes>,
         items: &[Vec<Block>],
-        level: usize,
-        marker_path: &mut String,
     ) -> Result<Doc> {
-        let mut result = Vec::new();
-        let loose = items
-            .iter()
-            .flatten()
-            .any(|block| matches!(block, Block::Para(_)));
+        let mut result = Vec::with_capacity(items.len());
         for (i, blocks) in items.iter().enumerate() {
+            let outer = self.fb2_markers.len();
             let prefix = attrs.map_or_else(
                 || "•".into(),
-                |a| marker(a.start.saturating_add(i as i64), a),
+                |a| number_marker(a, a.start.saturating_add(i as i64)),
             );
-            let parent_len = marker_path.len();
-            marker_path.push_str(&prefix);
-            marker_path.push('\u{a0}');
-            for (index, block) in blocks.iter().enumerate() {
-                if index > 0 && loose {
-                    result.push(empty_tag("empty-line", ""));
-                }
-                let rendered = match block {
-                    Block::Plain(lines) | Block::Para(lines) => {
-                        let leading = if index == 0 {
-                            self.charge_fb2_layout(marker_path.len())?;
-                            literal(marker_path.as_str())
-                        } else {
-                            self.fb2_prefix(marker_path.chars().count())?
-                        };
-                        tagged("p", "", leading + self.inlines(lines)?)
-                    }
-                    Block::BulletList(items) => self.fb2_list(None, items, level, marker_path)?,
-                    Block::OrderedList(b) => {
-                        let (a, items) = &**b;
-                        self.fb2_list(Some(*a), items, level, marker_path)?
-                    }
-                    _ => self.block(block, level)?,
-                };
-                result.push(rendered);
-            }
-            marker_path.truncate_at(parent_len);
-            if loose && matches!(blocks.last(), Some(Block::Para(_))) {
-                result.push(empty_tag("empty-line", ""));
-            }
+            self.fb2_markers.push_str(&prefix);
+            self.fb2_markers.push('\u{a0}');
+            let first = self.fb2_markers.clone();
+            let rest = "\u{a0}".repeat(first.chars().count());
+            result.push(self.fb2_indented(blocks, &first, &rest, false)?);
+            self.fb2_markers.truncate_at(outer);
         }
         Ok(hcat(result))
     }

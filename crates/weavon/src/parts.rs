@@ -134,7 +134,8 @@ pub fn pdf_blocks(
     let pages = pdf.page_blocks().collect::<weavon_core::Result<Vec<_>>>()?;
     let mut warnings = pdf.diagnostics().to_vec();
     let (mut parts, mut found) = (Vec::new(), Vec::new());
-    let mut one_page = weavon_core::Context::pure();
+    let host = weavon_core::PureHost::default().with_sandboxed(context.is_sandboxed());
+    let mut one_page = weavon_core::Context::new(host.boxed());
     one_page.limits = context.limits;
     one_page.set_deadline(context.deadline());
     one_page.set_cancel_token(context.cancel_token().cloned());

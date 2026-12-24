@@ -1,0 +1,11 @@
+\input setup.inc
+\def\all#1#2{\say{#1{#2}}\say{#1{\detokenize{#2}}}}
+\count1=1 \catcode`\*=12
+\def\each#1{\count1=1 \loopover#1}
+\def\loopover#1{\begingroup\lccode`*=\count1 \lowercase{\endgroup\def\x{*}}\say{\the\count1:#1{\x}_}\advance\count1 1 \ifnum\count1<256 \expandafter\loopover\expandafter#1\fi}
+\each\pdfescapestring \each\pdfescapename \each\pdfescapehex
+\all\pdfescapestring{a (b) \x[c] {d} é}
+\all\pdfescapename{a (b) <c>/#1#a}
+\all\pdfescapehex{a (b) \x}
+\say{\pdfunescapehex{4142434}\pdfunescapehex{41 4x2,47}\pdfunescapehex{}\pdfunescapehex{6a6B}}
+\end

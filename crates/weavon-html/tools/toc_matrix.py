@@ -14,10 +14,15 @@ Usage:
   python3 tools/toc_matrix.py record
 """
 import json, os, subprocess, sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from oracle import checked_oracle  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "..", "src", "toc.jsonl")
 P = os.environ["WEAVON_ORACLE_PANDOC"]
+checked_oracle(P)
 TEMPLATE = "$toc$|$body$"
 
 

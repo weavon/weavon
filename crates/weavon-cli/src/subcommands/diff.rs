@@ -1,5 +1,7 @@
 //! `weavon diff`: a semantic diff of two documents (ADR 34 item 7).
 
+mod matrix;
+
 use std::collections::HashMap;
 use std::io::IsTerminal;
 use weavon::shared::IntoText;
@@ -16,11 +18,18 @@ use weavon_archive::media::{hashed_media_path, sha1_hex};
 
 use super::args::{Arg, Args};
 use super::document::{
-    LoadOptions, load, native_context, note, refuse_output_over_input, write_regular_output,
+    LoadOptions, is_stdin, load_bytes, note, note_diagnostics, read_input,
+    refuse_output_over_input, refuse_outside_current_folder, run_context, write_regular_output,
 };
 
-const KNOWN: &str =
-    "from from-old from-new to author date no-word-level stats standalone output exit-code help";
+const KNOWN: &str = "from from-old from-new to author date no-word-level stats standalone output exit-code matrix sandbox help";
+
+pub(super) const OPTIONS: &str = "\
+\x20     --matrix            Put the clauses of two or more documents side by side, and
+                          compare the pages of PDF files. The first document that
+                          has a clause is the reference. json gives the texts.
+      --sandbox           Read only the inputs, and only from the current folder.
+";
 
 /// The output forms of a diff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +68,25 @@ impl DiffFormat {
             _ => Self::CriticMarkup,
         }
     }
+
+    fn binary_name(self) -> Option<&'static str> {
+        match self {
+            DiffFormat::Docx => Some("docx"),
+            DiffFormat::Pdf => Some("pdf"),
+            _ => None,
+        }
+    }
+}
+
+fn refuse_binary_terminal(format: DiffFormat, output: Option<&str>) -> Result<()> {
+    match format.binary_name() {
+        Some(name) if output.is_none() && std::io::stdout().is_terminal() => {
+            Err(crate::app_err_fmt(format_args!(
+                "Cannot write {name} output to terminal.\nSpecify an output file using the -o option."
+            )))
+        }
+        _ => Ok(()),
+    }
 }
 
 #[inline(never)]
@@ -68,6 +96,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let mut to = None;
     let mut options = DiffOptions::default();
     let (mut stats, mut standalone, mut exit_code) = (false, false, false);
+    let (mut matrix, mut sandbox) = (false, false);
     let mut output = None;
     let mut inputs = Vec::new();
     while let Some(arg) = args.next_arg() {
@@ -102,12 +131,53 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                     args.flag(name, value)?;
                     exit_code = true;
                 },
+                "--matrix" => {
+                    args.flag(name, value)?;
+                    matrix = true;
+                },
+                "--sandbox" => {
+                    args.flag(name, value)?;
+                    sandbox = true;
+                },
                 "-o" | "--output" => output = Some(args.value(name, value)?),
                 _ => return Err(args.unknown(name)),
             },
-            Arg::Positional(path) if inputs.len() < 2 => inputs.push(path),
-            Arg::Positional(path) => return Err(args.extra(&path)),
+            Arg::Positional(path) => inputs.push(path),
         }
+    }
+    if matrix {
+        let is_diff = options != DiffOptions::default() || stats;
+        if is_diff || from_old.is_some() || from_new.is_some() || inputs.len() < 2 {
+            return Err(crate::opt_err(
+                "weavon diff: --matrix needs two or more documents, and accepts only -f, -t, -s, -o, --exit-code and --sandbox.",
+            ));
+        }
+        let format = match to {
+            None if json == crate::JsonMode::Output && output.is_none() => DiffFormat::Json,
+            None => match DiffFormat::for_output(output.as_deref()) {
+                DiffFormat::CriticMarkup => DiffFormat::Markdown,
+                format => format,
+            },
+            Some(DiffFormat::CriticMarkup) => {
+                return Err(crate::opt_err(
+                    "weavon diff: the output formats of --matrix are html, markdown, docx, json and pdf.",
+                ));
+            }
+            Some(format) => format,
+        };
+        refuse_binary_terminal(format, output.as_deref())?;
+        let differs = matrix::run(matrix::Request {
+            inputs: &inputs,
+            from,
+            format,
+            standalone,
+            output: output.as_deref(),
+            sandbox,
+        })?;
+        return Ok(i32::from(exit_code && differs));
+    }
+    if let Some(extra) = inputs.get(2) {
+        return Err(args.extra(extra));
     }
     let [old_path, new_path] = inputs.as_slice() else {
         return Err(crate::opt_err(
@@ -115,34 +185,27 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         ));
     };
     for input in [old_path, new_path] {
+        if sandbox && !is_stdin(Some(input)) {
+            refuse_outside_current_folder(input)?;
+        }
         refuse_output_over_input(input, output.as_deref())?;
     }
-    // A binary output to a terminal fails before any read or render.
     let format = to.unwrap_or_else(|| match output.as_deref() {
         None if json == crate::JsonMode::Output => DiffFormat::Json,
         path => DiffFormat::for_output(path),
     });
-    let binary = match format {
-        DiffFormat::Docx => Some("docx"),
-        DiffFormat::Pdf => Some("pdf"),
-        _ => None,
-    };
-    if let Some(name) = binary
-        && output.is_none()
-        && std::io::stdout().is_terminal()
-    {
-        return Err(crate::app_err_fmt(format_args!(
-            "Cannot write {name} output to terminal.\nSpecify an output file using the -o option."
-        )));
-    }
-    let mut media = MediaNames::new(binary.is_some());
+    refuse_binary_terminal(format, output.as_deref())?;
+    let mut media = MediaNames::new(format.binary_name().is_some());
     let mut read = |path: &str, format: Option<String>| -> Result<Pandoc> {
         let options = LoadOptions {
             from: format,
             ..LoadOptions::default()
         };
-        let mut context = native_context();
-        let mut doc = load(Some(path), &options, &mut context)?.doc;
+        let bytes = read_input(path, sandbox)?;
+        let mut context = run_context(sandbox);
+        let name = if path == "-" { "" } else { path };
+        let mut doc = load_bytes(&bytes, name, &options, &mut context)?.doc;
+        note_diagnostics(&context);
         walk_mut(
             &mut doc,
             &mut NameMedia {
@@ -158,7 +221,9 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     if stats {
         note(&stats_line(&result.stats));
     }
-    let bytes = render(&result.document, format, standalone, media.bag)?;
+    let mut context = run_context(sandbox);
+    context.media = media.bag;
+    let bytes = render(&result.document, format, standalone, context)?;
     write_regular_output(output.as_deref(), &bytes, "-o takes")?;
     let differs = old.meta != new.meta
         || result.stats.blocks_added > 0
@@ -174,14 +239,14 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
 /// name is no change. A package output names each image by its content hash.
 /// A text output keeps the input path, and a path that the other input uses
 /// for different bytes becomes the hash name.
-struct MediaNames {
+pub(super) struct MediaNames {
     hashed: bool,
     by_digest: HashMap<String, Text>,
-    bag: MediaBag,
+    pub(super) bag: MediaBag,
 }
 
 impl MediaNames {
-    fn new(hashed: bool) -> Self {
+    pub(super) fn new(hashed: bool) -> Self {
         Self {
             hashed,
             by_digest: HashMap::new(),
@@ -205,9 +270,9 @@ impl MediaNames {
     }
 }
 
-struct NameMedia<'a> {
-    from: &'a MediaBag,
-    names: &'a mut MediaNames,
+pub(super) struct NameMedia<'a> {
+    pub(super) from: &'a MediaBag,
+    pub(super) names: &'a mut MediaNames,
 }
 
 impl VisitorMut for NameMedia<'_> {
@@ -234,9 +299,12 @@ fn stats_line(stats: &DiffStats) -> String {
     )
 }
 
-fn render(doc: &Pandoc, format: DiffFormat, standalone: bool, media: MediaBag) -> Result<Vec<u8>> {
-    let mut context = native_context();
-    context.media = media;
+fn render(
+    doc: &Pandoc,
+    format: DiffFormat,
+    standalone: bool,
+    mut context: Context,
+) -> Result<Vec<u8>> {
     let (writer, extra) = match format {
         DiffFormat::CriticMarkup => {
             let mut text = render_criticmarkup_diff(doc);
@@ -307,7 +375,7 @@ mod tests {
     use weavon::ast::diff::{DiffOptions, diff_documents};
     use weavon::ast::{Block, Inline, Meta, Pandoc};
 
-    use super::{DiffFormat, render};
+    use super::{DiffFormat, render, run_context};
 
     fn para(text: &str) -> Block {
         Block::Para(vec![Inline::Str(text.into())])
@@ -324,12 +392,7 @@ mod tests {
             blocks: vec![para("Kept."), para("Added."), para("Extra.")],
         };
         let diff = diff_documents(&old, &new, &DiffOptions::default());
-        let rendered = render(
-            &diff.document,
-            DiffFormat::Html,
-            true,
-            weavon::MediaBag::default(),
-        );
+        let rendered = render(&diff.document, DiffFormat::Html, true, run_context(true));
         let html = String::from_utf8(rendered.unwrap()).unwrap();
         assert!(html.contains("<div class=\"insertion\">"), "{html}");
         assert!(html.contains("<div class=\"deletion\">"), "{html}");

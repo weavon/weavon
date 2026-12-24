@@ -1,9 +1,11 @@
 //! Pure-Rust vector graphics IR, SVG subset parser, PDF vector emitter,
-//! signed-area anti-aliased rasterizer, and PNG encoder for Weavon.
+//! signed-area anti-aliased rasterizer, PNG encoder, and barcode encoders for Weavon.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+pub mod barcode;
+mod decode;
 pub mod font_bridge;
 pub mod pdf;
 pub mod png;
@@ -17,19 +19,22 @@ mod tests;
 
 use std::fmt;
 
+pub use decode::{JpegSamples, decode_jpeg};
 pub use font_bridge::FontOutliner;
 pub use pdf::{
-    MAX_PDF_OPS_BYTES, PdfExtGState, PdfPattern, PdfResources, PdfTextEmitter, emit_pdf,
+    MAX_PDF_OPS_BYTES, PdfDirectResource, PdfExtGState, PdfPattern, PdfResources, PdfSoftMask,
+    PdfTextEmitter, PdfXObject, PdfXObjectData, emit_pdf, emit_pdf_with_effects,
     emit_pdf_with_resources,
 };
 pub use png::encode_png;
 pub use raster::{GlyphOutliner, Rgba8, render};
 pub use scene::{
-    ClipPath, Color, Fill, FillRule, GradientStop, GradientUnits, Item, LineCap, LineJoin,
-    LinearGradient, Paint, PathSeg, Pattern, RadialGradient, Scene, SpreadMethod, Stroke,
+    ClipPath, Color, CompositeOperator, Fill, FillRule, Filter, FilterEffect, FilterInput,
+    FilterPrimitive, GradientStop, GradientUnits, Group, Item, LineCap, LineJoin, LinearGradient,
+    Mask, MaskKind, Paint, PathSeg, Pattern, RadialGradient, Scene, SpreadMethod, Stroke,
     TextAnchor, TextChunk, TextItem, TextSpan, Transform, sample_gradient_stops,
 };
-pub use svg::parse_svg;
+pub use svg::{parse_svg, parse_svg_with_effects};
 
 /// Resource limits enforced on untrusted SVG input and raster outputs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,8 +138,8 @@ impl From<BoxVecErr> for VectorError {
 ///
 /// # Errors
 ///
-/// Propagates any [`VectorError`] from [`parse_svg`], [`render`], or
-/// [`encode_png`].
+/// Propagates any [`VectorError`] from [`parse_svg_with_effects`], [`render`],
+/// or [`encode_png`].
 pub fn svg_to_png(
     svg_bytes: &[u8],
     scale: f64,
@@ -150,15 +155,15 @@ pub fn svg_to_png(
 ///
 /// # Errors
 ///
-/// Propagates any [`VectorError`] from [`parse_svg`], [`render`], or
-/// [`encode_png`].
+/// Propagates any [`VectorError`] from [`parse_svg_with_effects`], [`render`],
+/// or [`encode_png`].
 pub fn svg_to_png_with_outliner(
     svg_bytes: &[u8],
     scale: f64,
     limits: &SvgLimits,
     outliner: Option<&dyn GlyphOutliner>,
 ) -> Result<(Vec<u8>, u32, u32, Vec<UnsupportedFeature>), VectorError> {
-    let (scene, unsupported) = parse_svg(svg_bytes, limits)?;
+    let (scene, unsupported) = parse_svg_with_effects(svg_bytes, limits)?;
     let rgba = render(&scene, scale, limits, outliner)?;
     let png = encode_png(&rgba)?;
     Ok((png, rgba.width, rgba.height, unsupported))

@@ -14,6 +14,8 @@ mod raw;
 #[cfg(test)]
 mod span_tests;
 #[cfg(test)]
+mod step_tests;
+#[cfg(test)]
 mod stress;
 
 pub use weavon_latex_reader_core::FieldOptions;
@@ -30,8 +32,9 @@ use weavon_core::{
 use crate::parse::{Cold, Stop, new_parser};
 
 pub use crate::raw::{
-    CommandClass, Macros, RawKind, RawTex, command_class, graphicspath_folders, raw_tex_block,
-    raw_tex_inline,
+    CommandClass, Macros, RawKind, RawTex, RawUse, command_class, graphicspath_folders,
+    graphicspath_folders_by_use, graphicspath_folders_within, raw_tex_block, raw_tex_block_until,
+    raw_tex_inline, raw_tex_inline_until,
 };
 
 /// Returns the reader when the format name is `latex`.
@@ -47,7 +50,9 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
     if let [source] = sources.0.as_slice() {
         parser.source_name.clone_from(&source.name);
     }
-    let blocks = Cold(&mut parser).document().map_err(|stop| {
+    let blocks = Cold(&mut parser).document();
+    parser.context.check_deadline()?;
+    let blocks = blocks.map_err(|stop| {
         if matches!(stop, Stop::Loop(_)) && parser.budget_spent.get() {
             report_macro_limit(parser.context);
         }
@@ -113,6 +118,7 @@ fn parse_error(stop: Stop) -> Error {
         Stop::Loop(name) => Error::MacroLoop(name),
         Stop::Unexpected(message) => Error::Parse(message),
         Stop::Stuck(message) => Error::ShouldNeverHappen(message),
+        Stop::Late => Error::Timeout,
     }
 }
 
@@ -219,7 +225,7 @@ mod tests {
         assert!(parse_field_inlines("é", options, &limits).is_err());
     }
 
-    fn options(format: &str) -> ReaderOptions {
+    pub(crate) fn options(format: &str) -> ReaderOptions {
         let mut options = ReaderOptions::default();
         options.extensions = FormatSpec::parse(format).extensions().expect("format");
         options
@@ -1120,6 +1126,53 @@ mod tests {
         assert!(codes.is_empty());
     }
 
+    #[test]
+    fn the_reader_stops_at_the_deadline_and_at_a_cancel() {
+        let mut doubling = String::from("\\def\\aa{xx}");
+        for level in 1..16 {
+            let (inner, outer) = (letter_name(level - 1), letter_name(level));
+            doubling.push_str(&format!("\\def\\{outer}{{\\{inner}\\{inner}}}"));
+        }
+        doubling.push_str(&format!("\\{}", letter_name(15)));
+        let list = "\\item a\n".repeat(5_000);
+        let table = "a & b \\\\\n".repeat(5_000);
+        for input in [
+            doubling,
+            "word\n\n".repeat(10_000),
+            "$x$ ".repeat(10_000),
+            "{\\bf x} ".repeat(10_000),
+            "\\section{x} ".repeat(10_000),
+            format!("\\begin{{itemize}}\n{list}\\end{{itemize}}"),
+            format!("\\begin{{tabular}}{{ll}}\n{table}\\end{{tabular}}"),
+        ] {
+            let start = input.get(..20).unwrap_or(&input);
+            let options = options("latex");
+            let steps = |context: &mut Context| {
+                let mut parser = new_parser(&input, options.extensions, context)
+                    .expect("the input has no limit error");
+                let _ = Cold(&mut parser).document();
+                Cold(&mut parser).steps()
+            };
+            let all = steps(&mut Context::pure());
+
+            let mut late = Context::pure();
+            late.set_deadline(Some(std::time::Instant::now()));
+            let result = read(&Sources::from_text(&*input), &options, &mut late);
+            assert!(matches!(result, Err(Error::Timeout)), "{start}");
+            let done = steps(&mut late);
+            assert!(done < all / 4, "{start}: {done} of {all} steps");
+
+            let mut cancelled = Context::pure();
+            let token = weavon_core::CancelToken::new();
+            token.cancel();
+            cancelled.set_cancel_token(Some(token));
+            let result = read(&Sources::from_text(&*input), &options, &mut cancelled);
+            assert!(matches!(result, Err(Error::Cancelled)), "{start}");
+            let done = steps(&mut cancelled);
+            assert!(done < all / 4, "{start}: {done} of {all} steps");
+        }
+    }
+
     fn letter_name(level: usize) -> String {
         let letter = |n: usize| char::from(b'a' + u8::try_from(n % 26).unwrap_or(0));
         format!("{}{}", letter(level / 26), letter(level))
@@ -1129,167 +1182,6 @@ mod tests {
     fn without_latex_macros_a_definition_is_not_expanded() {
         let tree = convert("\\newcommand{\\x}{y}\\x", "latex-latex_macros").expect("tree");
         assert!(!format!("{:?}", tree.blocks).contains("\"y\""));
-    }
-
-    /// The parser steps for each construct repeated: four times the input
-    /// takes at most five times the steps.
-    #[test]
-    fn repeated_constructs_take_linear_steps() {
-        for unit in LINEAR_UNITS {
-            let steps = |n: usize| {
-                let mut context = Context::pure();
-                let input = wrap_unit(unit, n);
-                let mut parser =
-                    new_parser(&input, options("latex+raw_tex").extensions, &mut context)
-                        .expect("parser");
-                let _ = Cold(&mut parser).document();
-                Cold(&mut parser).steps()
-            };
-            let (small, large) = (steps(1_000).max(1), steps(4_000));
-            assert!(large <= small * 5, "{unit:?}: {small} steps, then {large}");
-        }
-    }
-
-    const LINEAR_UNITS: &[&str] = &[
-        "\\emph{x} ",
-        "{a}",
-        "\\item x\n",
-        "a & b \\\\\n",
-        "\\verb|x| ",
-        "\\verb|x ",
-        "$x$ ",
-        "\\begin{quote}x\\end{quote}\n",
-        "\\begin{zz",
-        "\\section{x}\n",
-        "\\label{x} ",
-        "`` x ",
-        "\\cite[p]{k} ",
-        "\\newcommand{\\x}{y}\\x ",
-        "\\foo{a}[b] ",
-        "\\begin{verbatim}",
-        "x\n\n",
-        "{\\begin{quote}x\\end{quote}} y ",
-        "{a\n\n",
-        "{x ",
-        "\\emph{{x}} ",
-        "\\cites{a}[p]{b} ",
-        "\\cites[",
-        "\\cites{a}[",
-        "\\mbox{x y} ",
-        "\\iffalse ",
-        "\\iftrue a\\fi ",
-        "\\iffalse a\\else b\\fi ",
-        "\\newif\\iffoo \\footrue\\iffoo y\\fi ",
-        "\\enquote{x} ",
-        "\\char65 ",
-        "\\begin{itemize}\\item x}\\end{itemize}\n",
-        "\\begin{tabular}{l}a & b\\end{tabular}\n",
-        "\\begin{tabular}{l}a \\end{x} b\\\\\\end{tabular}\n",
-        "\\begin{zz} & x \\\\\n",
-        "\\documentclass{a}",
-        "MISSING ARGUMENTS",
-        "LETTER ARGUMENTS",
-        "VERB DELIMITERS",
-        "IF WITHOUT FI",
-        "SCOPED FLAGS",
-        "\\texttt{a--b} ",
-        "\\footnote [x] [y]{z} ",
-        "\\begin{enumerate}\\setcounter{enumi}{3}\\item x\\end{enumerate}\n",
-        "\\begin{itemize}\n\\end{itemize}\n",
-        "{{x}} ",
-        "{\\def\\x{a}}\\x ",
-        "\\'{\\emph{e}} ",
-        "a\\newline b ",
-        "\\section{x",
-        "\\foo[unclosed ",
-        "\\mintinline{c}|unclosed ",
-        "\\MakeUppercase{\\MakeLowercase{Two words}} ",
-        "\\begin{alltt}a b\\end{alltt}",
-        "MISSING DELIMITER",
-    ];
-
-    fn wrap_unit(unit: &str, n: usize) -> String {
-        match unit {
-            "\\item x\n" => format!("\\begin{{itemize}}{}\\end{{itemize}}", unit.repeat(n)),
-            "a & b \\\\\n" | "\\begin{zz} & x \\\\\n" => {
-                format!("\\begin{{tabular}}{{ll}}{}\\end{{tabular}}", unit.repeat(n))
-            }
-            "MISSING ARGUMENTS" => format!("\\newcommand{{\\x}}[100000]{{a}}{}", "\\x ".repeat(n)),
-            "MISSING DELIMITER" => format!("\\def\\x#1:::::!{{#1}}{}", "\\x :::::".repeat(n)),
-            "LETTER ARGUMENTS" => format!("\\newcommand{{\\x}}[{n}]{{#1}}\\x {}", "a".repeat(n)),
-            "VERB DELIMITERS" => (0..n)
-                .filter_map(|i| char::from_u32(0xe000 + u32::try_from(i).unwrap_or(0)))
-                .map(|delimiter| format!("\\verb{delimiter}x "))
-                .collect(),
-            "IF WITHOUT FI" => format!("\\def\\a{{{}}}\\a", "\\iftrue ".repeat(n)),
-            "SCOPED FLAGS" => format!("\\newif\\iffoo{}", "{\\footrue}".repeat(n)),
-            _ => unit.repeat(n),
-        }
-    }
-
-    /// Nested whole groups in an argument: four times the depth takes at
-    /// most five times the steps (the group ends are found once).
-    #[test]
-    fn nested_whole_groups_take_linear_steps() {
-        std::thread::Builder::new()
-            .stack_size(512 * 1024 * 1024)
-            .spawn(|| {
-                let steps = |n: usize| {
-                    let mut context = Context::pure();
-                    context.limits.max_nesting_depth = 100_000;
-                    let input = format!("\\emph{{{}x{}}}", "{".repeat(n), "}".repeat(n));
-                    let mut parser = new_parser(&input, options("latex").extensions, &mut context)
-                        .expect("parser");
-                    let _ = Cold(&mut parser).document();
-                    Cold(&mut parser).steps()
-                };
-                let (small, large) = (steps(500).max(1), steps(2_000));
-                assert!(large <= small * 5, "{small} steps, then {large}");
-            })
-            .expect("thread")
-            .join()
-            .expect("no stack overflow");
-    }
-
-    /// A paragraph of links whose macro opens a group that an inner macro
-    /// closes: each link gives its text, and four times the links takes at
-    /// most five times the steps.
-    #[test]
-    fn links_with_macro_closed_groups_take_linear_steps() {
-        const MACROS: &str = "\\providecommand\\href[0]{\\begingroup \\hrefa}\\providecommand\\hrefa[1]{\\hrefb}\\providecommand\\hrefb[1]{\\endgroup#1}\n";
-        for native in [false, true] {
-            let steps = |n: usize| {
-                let links: Vec<String> = (0..n)
-                    .map(|i| format!("a \\href{{u{i}}}{{t{i}}} b"))
-                    .collect();
-                let input = format!("{MACROS}{}\n", links.join(" "));
-                let mut context = Context::pure();
-                let mut parser =
-                    new_parser(&input, options("latex").extensions, &mut context).expect("parser");
-                parser.native_features = native;
-                let blocks = Cold(&mut parser).document().expect("document");
-                let mut text = Vec::new();
-                for i in 0..n {
-                    if i > 0 {
-                        text.push(Inline::Space);
-                    }
-                    text.extend([
-                        Inline::Str("a".into()),
-                        Inline::Space,
-                        Inline::Str(format!("t{i}").into()),
-                        Inline::Space,
-                        Inline::Str("b".into()),
-                    ]);
-                }
-                assert_eq!(blocks, vec![Block::Para(text)], "native={native} n={n}");
-                Cold(&mut parser).steps()
-            };
-            let (small, large) = (steps(1_000).max(1), steps(4_000));
-            assert!(
-                large <= small * 5,
-                "native={native}: {small} steps, then {large}"
-            );
-        }
     }
 
     /// Rule 15: each cache and index gives the result of its plain scan,
@@ -1326,6 +1218,26 @@ mod tests {
             "\\eg ",
             "\\begingroup ",
             "\\endgroup ",
+            "[",
+            "]",
+            "\\par",
+            "\\\\",
+            "\\linebreak",
+            "\\cite[{f] g}",
+            "\\def\\o{\\linebreak[h {\\par[i] \\linebreak}[}",
+            "\\o ",
+            "$",
+            "$$",
+            "\\else ",
+            "\\iftrue t[",
+            "\\newif\\ifq ",
+            "\\ifq ",
+            "{\\qtrue ",
+            "\\global\\qtrue ",
+            "\\foo[a \\ifq ]\\fi ",
+            "\\ifpdf ",
+            "\\newcommand{\\m}[1]{$#1}",
+            "\\m",
         ];
         let mut state = 12_345u64;
         let mut next = |bound: usize| {
@@ -1334,7 +1246,7 @@ mod tests {
                 .wrapping_add(1_442_695_040_888_963_407);
             usize::try_from(state >> 33).unwrap_or(0) % bound
         };
-        for _ in 0..3_000 {
+        for _ in 0..6_000 {
             let length = 1 + next(12);
             let input: String = (0..length).map(|_| PARTS[next(PARTS.len())]).collect();
             let with_caches = format!("{:?}", convert(&input, "latex"));
@@ -1400,6 +1312,21 @@ mod tests {
             matches!(err, Error::Parse(ref msg) if msg.contains("size limit")),
             "unexpected error: {err:?}"
         );
+    }
+
+    #[test]
+    fn cites_reads_an_option_of_each_length() {
+        for length in [3, 300] {
+            let input = format!("\\cites{{a}}[{}]{{b}}", "x~".repeat(length));
+            let doc = convert(&input, "latex").expect("convert");
+            let [Block::Para(inlines)] = &doc.blocks[..] else {
+                panic!("{:?}", doc.blocks);
+            };
+            let [Inline::Cite(cite)] = &inlines[..] else {
+                panic!("{inlines:?}");
+            };
+            assert_eq!(cite.0.len(), 2);
+        }
     }
 
     #[test]

@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_core::shared::{IntoText, text_from};
+use weavon_core::shared::{IntoText, blocks_into_inlines, text_from};
 
 use crate::Result;
 use weavon_archive::media::{OCTET_STREAM, image_size_and_mime};
@@ -22,12 +22,14 @@ use super::{
 };
 use crate::ns::DocxNs;
 use crate::xml::{
-    CompactDoc, ElemId, ElemRef, FULL_PARSE_COST_PER_BYTE, KnownTag, MAX_INDEX, SVG_NS_ID,
-    decode_owned_utf8, first_invalid_xml_char, prolog_has_doctype, swar_eq_mask,
+    CompactDoc, ElemId, ElemRef, FULL_PARSE_COST_PER_BYTE, KnownTag, MAX_INDEX, decode_owned_utf8,
+    first_invalid_xml_char, prolog_has_doctype, swar_eq_mask,
 };
 
+mod find;
 mod rels;
 
+pub(super) use self::find::{find_blip_rids, find_in, find_txbx_content};
 pub(super) use self::rels::{RelRef, RelsIndex};
 
 #[derive(Clone, Copy)]
@@ -334,6 +336,17 @@ impl<'a, 'b> Converter<'a, 'b> {
             || !self.active_comments.is_empty()
     }
 
+    pub(super) fn nesting_error(&self) -> Error {
+        Error::Parse(
+            weavon_ast::join_text!(
+                "DOCX nesting exceeded limit of ",
+                self.context.limits.max_nesting_depth,
+                " levels"
+            )
+            .into_text(),
+        )
+    }
+
     pub(super) fn charge_expanded_node(&mut self) -> Result<()> {
         self.expanded_nodes_used = self.expanded_nodes_used.saturating_add(1);
         if self.expanded_nodes_used > self.max_expanded_nodes {
@@ -631,19 +644,11 @@ impl<'a, 'b> Converter<'a, 'b> {
         self.active_comments.remove(id);
         let items = res?;
 
-        let mut blocks = self.build_blocks(items, false, true)?;
+        let mut blocks = self.build_blocks(items, false, false)?;
         trim_all_block_edges(&mut blocks, self.keep_heading_edges());
-        let mut out = Vec::new();
-        for (idx, block) in blocks.into_iter().enumerate() {
-            if idx > 0 && !out.is_empty() {
-                out.push(Inline::LineBreak);
-            }
-            match block {
-                Block::Para(inlines) | Block::Plain(inlines) => out.extend(inlines),
-                _ => {}
-            }
-        }
-        Ok(out)
+        self.context.check_deadline()?;
+        blocks_into_inlines(blocks, self.context.limits.max_nesting_depth)
+            .ok_or_else(|| self.nesting_error().into())
     }
 
     pub(super) fn parse_drawing(
@@ -842,33 +847,40 @@ impl<'a, 'b> Converter<'a, 'b> {
         let Some(resolved) = resolve_target(part_path, rel.target) else {
             return Ok(None);
         };
-        if let Some(cached) = self.media_cache.get(&resolved) {
-            return Ok(cached.as_ref().map(|key| {
-                Inline::image(
-                    Attr::new("", vec![], kvs),
-                    alt,
-                    Target::new(key.clone(), title),
-                )
-            }));
+        let Some(key) = self.load_media(resolved)? else {
+            return Ok(None);
+        };
+        if matches!(scope.rels, PartRels::Loaded(_)) && self.context.capture_scene() {
+            self.body_images.insert(rid.to_owned(), key.clone());
         }
-        let bytes = match self.archive.read(&resolved) {
+        let target = Target::new(key, title);
+        Ok(Some(Inline::image(Attr::new("", vec![], kvs), alt, target)))
+    }
+
+    /// Returns the name of `part` in the media bag. `None` means that the package
+    /// has no such part, or that the part is not readable.
+    fn load_media(&mut self, part: String) -> Result<Option<Text>> {
+        if let Some(cached) = self.media_cache.get(&part) {
+            return Ok(cached.clone());
+        }
+        let bytes = match self.archive.read(&part) {
             Ok(Some(bytes)) => bytes,
             Ok(None) | Err(ArchiveError::Corrupt { .. }) => {
-                self.media_cache.insert(resolved, None);
+                self.media_cache.insert(part, None);
                 return Ok(None);
             }
             Err(err) => {
-                self.media_cache.insert(resolved, None);
+                self.media_cache.insert(part, None);
                 return Err(map_read_error(err).into());
             }
         };
         // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> names the type from the extension of the part.
         let mime = if self.context.compat_mode().is_native() {
-            image_size_and_mime(&bytes, Some(&resolved)).1
+            image_size_and_mime(&bytes, Some(&part)).1
         } else {
-            mime::by_path(&resolved)
+            mime::by_path(&part)
         };
-        let key = media_name(&resolved, "word/", &bytes);
+        let key = media_name(&part, "word/", &bytes);
         let mime_type = text_from(mime.unwrap_or(OCTET_STREAM));
         self.context.media.insert(
             key.clone(),
@@ -877,12 +889,43 @@ impl<'a, 'b> Converter<'a, 'b> {
                 contents: bytes,
             },
         );
-        self.media_cache.insert(resolved, Some(key.clone()));
-        Ok(Some(Inline::image(
-            Attr::new("", vec![], kvs),
-            alt,
-            Target::new(key, title),
-        )))
+        self.media_cache.insert(part, Some(key.clone()));
+        Ok(Some(key))
+    }
+
+    /// The media name of each picture of the header or footer `part`, by
+    /// relationship identifier. An external or missing picture has no entry.
+    pub(super) fn part_images(
+        &mut self,
+        ns: &DocxNs,
+        root: ElemRef<'_>,
+        part: &str,
+        limits: &XmlBudget,
+    ) -> Result<HashMap<String, Text>> {
+        let mut images = HashMap::new();
+        let mut rels = None;
+        let mut stack = vec![root];
+        while let Some(el) = stack.pop() {
+            stack.extend(el.elements());
+            let vml = ns.is_v(el, "imagedata").then(|| ns.r_attr(el, "id"));
+            let Some(rid) = ns.r_attr(el, "embed").or(vml.flatten()) else {
+                continue;
+            };
+            let rels = match &mut rels {
+                Some(rels) => rels,
+                None => rels.insert(load_part_rels(self.archive, part, limits)?),
+            };
+            let target = rels
+                .get(rid)
+                .filter(|rel| !rel.external)
+                .and_then(|rel| resolve_target(part, rel.target));
+            if let Some(target) = target
+                && let Some(name) = self.load_media(target)?
+            {
+                images.insert(rid.to_owned(), name);
+            }
+        }
+        Ok(images)
     }
 }
 
@@ -907,49 +950,6 @@ pub(super) fn choose_alternate_content<'a>(el: ElemRef<'a>, ns: &DocxNs) -> Opti
     el.elements()
         .find(|&c| ns.is_mc(c, "Choice"))
         .or_else(|| el.elements().find(|&c| ns.is_mc(c, "Fallback")))
-}
-
-fn find_blip_rids<'a>(el: ElemRef<'a>, ns: &DocxNs) -> [Option<&'a str>; 2] {
-    let mut stack = vec![el];
-    while let Some(cur) = stack.pop() {
-        if ns.is_a(cur, "blip") {
-            let svg = cur
-                .elements()
-                .filter(|&c| ns.is_a(c, "extLst"))
-                .flat_map(ElemRef::elements)
-                .filter(|&c| ns.is_a(c, "ext"))
-                .flat_map(ElemRef::elements)
-                .find_map(|c| {
-                    (c.ns_id() == SVG_NS_ID && c.local_is("svgBlip"))
-                        .then(|| ns.r_attr(c, "embed"))
-                        .flatten()
-                });
-            let fallback = ns.r_attr(cur, "embed").or_else(|| ns.r_attr(cur, "link"));
-            if svg.is_some() || fallback.is_some() {
-                return [svg, fallback];
-            }
-        }
-        let start = stack.len();
-        stack.extend(cur.elements().filter(|&c| !ns.is_wps(c, "txbx")));
-        stack.at_mut(start..).reverse();
-    }
-    [None, None]
-}
-
-fn find_txbx_content<'a>(el: ElemRef<'a>, ns: &DocxNs) -> Option<ElemRef<'a>> {
-    let mut stack = vec![el];
-    while let Some(cur) = stack.pop() {
-        if ns.is_w(cur, "txbxContent") {
-            return Some(cur);
-        }
-        if ns.is_pic(cur, "pic") {
-            continue;
-        }
-        let start = stack.len();
-        stack.extend(cur.elements());
-        stack.at_mut(start..).reverse();
-    }
-    None
 }
 
 fn emu_to_inches(emu: f64) -> Text {

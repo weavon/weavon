@@ -4,7 +4,7 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use weavon_core::{Host, Timestamp};
-use weavon_tex::{Config, Engine, Halt, Limit, Limits};
+use weavon_tex::{Config, Drawing, Engine, Halt, Item, Limit, Limits, Segment};
 
 const CATEGORIES: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 ";
 
@@ -15,9 +15,13 @@ struct EmptyHost {
 }
 
 impl Host for EmptyHost {
-    fn read_regular_file(&mut self, _: &str, _: Option<usize>) -> io::Result<Vec<u8>> {
+    fn read_regular_file(&mut self, path: &str, _: Option<usize>) -> io::Result<Vec<u8>> {
         self.reads += 1;
-        Err(io::ErrorKind::NotFound.into())
+        match path {
+            "ex.tfm" => Ok(include_bytes!("cases/wvextend.tfm").into()),
+            path if path.ends_with(".tfm") => Ok(include_bytes!("cases/wvtext.tfm").into()),
+            _ => Err(io::ErrorKind::NotFound.into()),
+        }
     }
 
     fn current_time(&mut self) -> Timestamp {
@@ -273,9 +277,9 @@ fn each_command_that_saves_a_value_obeys_the_limit() {
     };
     let paragraph = r"\hangindent=1pt \looseness=1 \hangafter=2 \parshape 1 0pt 1pt ";
     for (program, saved) in [
-        (format!("{{{boxes}}}"), 400),
-        (format!("{{{}}}", copies(r"\copy")), 400),
-        (format!("{{{}}}", copies(r"\box")), 400),
+        (format!("{{{boxes}}}"), 100),
+        (format!("{{{}}}", copies(r"\copy")), 100),
+        (format!("{{{}}}", copies(r"\box")), 100),
         (format!(r"{paragraph}{{\par}}"), 4),
         (r"\def\a{\csname\number\count1\endcsname}{\a}".to_owned(), 1),
         (r"{\chardef\x=1 }".to_owned(), 1),
@@ -387,5 +391,293 @@ fn the_creation_date_has_a_year_of_four_digits() {
     ] {
         let found = creation_date(unix_seconds, utc_offset_minutes);
         assert_eq!(found.as_deref(), Ok(date));
+    }
+}
+
+/// Returns the steps that `program` needs more after a setup of 1,200 items than
+/// after a setup of 200 items.
+fn steps_for_1_000_items(setup: impl Fn(usize) -> String, program: &str) -> Result<u64, Halt> {
+    let cost = |items: usize| {
+        let steps_of = |count: usize| steps(&format!("{}{}", setup(items), program.repeat(count)));
+        Ok(steps_of(2)? - steps_of(1)?)
+    };
+    Ok(cost(1_200)? - cost(200)?)
+}
+
+/// Each program must cost at least `reads` steps for each more node.
+#[test]
+fn a_command_pays_for_each_node_that_it_reads() {
+    let setup = |nodes: usize| {
+        let list = r"\penalty10000".repeat(nodes);
+        let [columns, spans, removals, marks, letters, words, moves] = [
+            "&",
+            r"\span",
+            r"\unpenalty",
+            r"\mark{}",
+            "x",
+            "x ",
+            "0 0 m ",
+        ]
+        .map(|text| text.repeat(nodes));
+        format!(
+            r"\catcode`\&=4 \catcode`\$=3 \font\f=f \f \fontdimen22\f=0pt
+            \def\sizes#1{{\textfont#1=\f \scriptfont#1=\f \scriptscriptfont#1=\f}}
+            \sizes0\sizes1\sizes2\sizes3
+            \hsize=100pt \vsize=100pt \parindent=0pt \parfillskip=0pt \tolerance=10000
+            \showboxbreadth=9999 \showboxdepth=9 \deadcycles=-9999
+            \output={{\setbox0\box255 }}
+            \setbox1\hbox{{{list}}}\setbox2\vbox{{{list}}}
+            \def\columns{{{columns}}}\def\spans{{{spans}}}\def\removals{{{removals}}}
+            \def\marks{{{marks}}}\def\letters{{{letters}}}\def\words{{{words}}}
+            \def\moves{{{moves}}}\def\thousands{{{nodes}000 }}\toks2={{{letters}}}"
+        )
+    };
+    for (program, reads) in [
+        (r"\setbox3\hbox{\unhcopy1}", 2),
+        (r"\setbox3\hbox{x\unhcopy1}", 2),
+        (r"\setbox3\vbox{\unvcopy2}", 2),
+        (r"\setbox3\vtop{\unvcopy2}", 2),
+        (r"\setbox4\copy2 \setbox3\vsplit4 to1pt", 3),
+        (r"\setbox3\vbox{\unhcopy1\par}", 7),
+        (r"\setbox3\vbox{\halign{#\cr\unhcopy1\cr}}", 3),
+        (r"\setbox3\hbox{\valign{#\cr\unvcopy2\cr}}", 3),
+        (r"\setbox3\vbox{\halign{#\cr\noalign{\unvcopy2}\cr}}", 4),
+        (r"\setbox3\vbox{\halign{&#\cr\columns\cr}}", 20),
+        (r"\setbox3\hbox{$\vcenter{\unvcopy2}$}", 2),
+        (r"\setbox3\hbox{\insert3{\unvcopy2}}", 2),
+        (r"\setbox3\hbox{\vadjust{\unvcopy2}}", 2),
+        (r"\setbox3\hbox{\discretionary{\unhcopy1}{}{}}", 2),
+        (r"\setbox3\hbox{\discretionary{\letters}{}{}}", 1),
+        (r"\setbox3\vbox{\unhcopy1$$x$$}", 8),
+        (r"\setbox3\vbox{$$\halign{#\cr\noalign{\unvcopy2}\cr}$$}", 4),
+        (r"\setbox3\hbox{\letters}", 7),
+        (r"\setbox3\hbox{$\letters$}", 6),
+        (r"\setbox3\vbox{\letters\par}", 12),
+        (r"\setbox3\vbox{\words\par}", 47),
+        (r"\setbox3\vbox{\marks}", 4),
+        (r"\marks\penalty-10000 ", 8),
+        (r"\unvcopy2 \penalty-10000 ", 3),
+        (r"\shipout\copy1 ", 1),
+        (r"\shipout\copy2 ", 1),
+        (r"\setbox3\hbox{\special{weavon:pgf:\moves}}", 6),
+        (r"\shipout\hbox{\special{unknown:\moves}}", 12),
+        (r"\shipout\hbox{\special{weavon:pgf:\moves}}", 15),
+        (r"\showbox1 ", 16),
+        (r"\leftmarginkern1 ", 1),
+        (r"\pdfprotrudechars=1 \setbox3\vbox{\unhcopy1\par}", 9),
+        (r"\pdfprotrudechars=2 \setbox3\vbox{\unhcopy1\par}", 13),
+        (r"\immediate\write16{\pdfmatch{y}{\letters}}", 10),
+        (r"\immediate\write16{\pdfmatch{\letters}{y}}", 5),
+        (r"\immediate\write16{\pdfmatch{[\letters]}{y}}", 6),
+        (r"\setbox3\vbox{\halign{&#\cr\spans\cr}}", 12),
+        (r"\setbox3\hbox{\unhcopy1\unhcopy1\removals}", 260),
+        (r"\setbox3\vbox{$$\letters$$}", 8),
+        (r"{\output\expandafter{\letters}}", 2),
+        (r"\edef\y{\expandafter\string\csname\letters\endcsname}", 3),
+        (r"\edef\y{\romannumeral\thousands}", 2),
+        (r"\edef\y{\pdfescapehex{\letters}}", 7),
+        (r"\edef\y{\the\toks2}", 1),
+        (r"\edef\y{\detokenize\expandafter{\letters}}", 3),
+        (r"\setbox3\hbox{\scantokens\expandafter{\letters}}", 11),
+    ] {
+        let extra = steps_for_1_000_items(setup, program).expect("the run ends");
+        assert!(
+            extra >= 1_000 * reads,
+            "{program}: {extra} steps for 1,000 more nodes"
+        );
+    }
+}
+
+/// Each program must cost at least `reads` steps for each more item.
+#[test]
+fn a_formula_a_word_and_a_pattern_pay_for_each_item_that_they_read() {
+    let setup = |items: usize| {
+        let [
+            letters,
+            words,
+            exceptions,
+            hyphens,
+            accents,
+            delimiters,
+            choices,
+        ] = [
+            "x",
+            "xxxxxx ",
+            "yyyyyy ",
+            r"\discretionary{}{}{xx}",
+            r"\mathaccent768 y",
+            r"\left\big y\right\big",
+            "x|",
+        ]
+        .map(|text| text.repeat(items));
+        let patterns: String = (0..items)
+            .map(|item| [item / 676 % 26, item / 26 % 26, item % 26])
+            .map(|letters| letters.map(|letter| char::from(b'a' + letter as u8)))
+            .map(|[first, second, third]| format!("{first}1{second}{third} "))
+            .collect();
+        let classes: String = (1..items)
+            .map(|class| format!(r"\marks{class}{{}}"))
+            .collect();
+        format!(
+            r"\catcode`\$=3 \font\f=f \f \fontdimen22\f=0pt \font\e=ex
+            \def\sizes#1#2{{\textfont#1=#2\scriptfont#1=#2\scriptscriptfont#1=#2}}
+            \sizes0\f\sizes1\f\sizes2\f\sizes3\e
+            \hsize=100pt \parindent=0pt \parfillskip=0pt plus1fil \tolerance=10000
+            \pretolerance=-1 \hyphenchar\f=45 \skewchar\f=94 \delimiterfactor=1000
+            \lefthyphenmin=1 \righthyphenmin=1 \output={{\setbox0\box255 }}
+            \patterns{{x1x}}\hyphenation{{yy-yy-yy}}
+            \def\big{{\delimiter768 }}
+            \setbox1\hbox{{{}}}\setbox4\vbox{{{0}}}\setbox5\vbox{{\penalty-10000 {0}}}
+            \setbox6\vbox{{{classes}}}\setbox6\vsplit6 to1pt \setbox7\copy4
+            \count7=1000 \dimen7=999pt \count8=1000 \dimen8=999pt
+            {{\pdfprotrudechars=1 \rpcode\f`x=100 \pretolerance=9999 \hsize=9999pt
+            \setbox9\vbox{{{letters}\par \global\setbox9\lastbox}}}}
+            \def\letters{{{letters}}}\def\others{{{letters}}}\def\words{{{words}}}
+            \def\exceptions{{{exceptions}}}\def\accents{{{accents}}}
+            \def\delimiters{{{delimiters}}}\def\choices{{{choices}}}
+            \def\hyphens{{{hyphens}}}
+            \dimen0={items}pt \dimen0=6\dimen0 \def\rule{{\vrule height\dimen0}}\def\ends#1{letters}!{{}}
+            \toks1={{\patterns{{{patterns}}}}}",
+            r"\penalty10000".repeat(items)
+        )
+    };
+    for (program, reads) in [
+        (r"\setbox3\hbox{$\hbox{\unhcopy1}\over x$}", 4),
+        (r"\setbox3\hbox{$\left.\letters\right.$}", 6),
+        (r"\setbox3\hbox{$\left.\letters\over x\right.$}", 7),
+        (r"\setbox3\hbox{$\mathchoice{}{\letters}{}{}$}", 6),
+        (r"\setbox3\hbox{$\accents$}", 22),
+        (r"\setbox3\hbox{$\delimiters$}", 41),
+        (r"\setbox3\hbox{$\left\big\rule\right.$}", 4),
+        (r"\setbox3\vbox{\hbox{\unhcopy1\mark{}}}", 3),
+        (r"\setbox3\vbox{\hbox{\vadjust{\unhcopy1}}}", 6),
+        (r"\setbox3\vbox{\hbox{\vadjust{\unvcopy4}}}", 4),
+        (r"\hbox{}\unvcopy5 ", 6),
+        (r"\setbox6\copy4 \setbox3\vsplit6 to1pt", 4),
+        (r"\setbox6\copy5 \setbox3\vsplit6 to1pt", 3),
+        (r"\setbox3\vsplit3 to1pt", 1),
+        (r"\insert7{}\hbox{}\penalty-10000 ", 2),
+        (r"\insert8{\unvcopy4}\hbox{}\penalty-10000 ", 6),
+        (r"\setbox3\hbox{\unhcopy9}", 3),
+        (r"\setbox3\vbox{\letters\par}", 11),
+        (r"\setbox3\vbox{\words\par}", 323),
+        (r"\setbox3\vbox{\exceptions\par}", 151),
+        (r"\setbox3\vbox{\hyphens\par}", 0),
+        (
+            r"\output={\global\output={\shipout\box255 }\setbox0\box255 \unvcopy4 }\hbox{}\penalty-10000 ",
+            5,
+        ),
+        (r"\advance\language1 \the\toks1 ", 24),
+        (r"\ifx\letters\others\fi", 1),
+        (r"\shipout\hbox{\leaders\hbox to1pt{}\hskip\dimen0}", 6),
+        (r"\expandafter\ends\letters!", 2),
+        (r"\immediate\write16{\pdfmatch{(\letters)*}{y}}", 7),
+        (r"\immediate\write16{\pdfmatch{(\letters)}{y}}", 5),
+        (r"\immediate\write16{\pdfmatch{[[:\letters:]]}{y}}", 4),
+        (r"\immediate\write16{\pdfmatch{\choices x}{y}}", 34),
+    ] {
+        let extra = steps_for_1_000_items(setup, program).expect("the run ends");
+        assert!(
+            extra >= 1_000 * reads,
+            "{program}: {extra} steps for 1,000 more items"
+        );
+    }
+}
+
+#[test]
+fn the_number_of_lines_pays_for_each_box_around_it() {
+    let cost = |boxes: usize| {
+        let steps_of = |count: usize| {
+            let inside = r"\count1=\prevgraf".repeat(count);
+            let (open, close) = (r"\hbox{".repeat(boxes), "}".repeat(boxes));
+            steps(&format!("{open}{inside}{close}")).expect("the run ends")
+        };
+        steps_of(2) - steps_of(1)
+    };
+    assert!(cost(150) - cost(50) >= 100);
+}
+
+#[test]
+fn the_width_of_a_column_pays_for_each_kind_of_span() {
+    const COLUMNS: usize = 60;
+    let rows: String = (1..COLUMNS)
+        .map(|spans| format!(r"{}\cr", r"\span".repeat(spans)))
+        .collect();
+    let program = format!(r"\catcode`\&=4 \setbox1\vbox{{\halign{{&#\cr{rows}}}}}");
+    let steps = steps(&program).expect("the run ends");
+    let compared = COLUMNS.pow(3) / 6;
+    assert!(steps >= compared as u64, "{steps} steps");
+}
+
+#[test]
+fn the_kept_faults_of_boxes_obey_the_limit() {
+    let limits = Limits {
+        problems: 3,
+        ..Limits::default()
+    };
+    let mut host = EmptyHost::default();
+    let mut engine = engine(&mut host, limits).expect("the primitives fit");
+    let program = r"\setbox0\hbox to1pt{\kern0pt}".repeat(5);
+    assert_eq!(run(&mut engine, &program), Ok(String::new()));
+    assert_eq!(engine.bad_boxes().len(), 3);
+}
+
+#[test]
+fn the_items_of_a_pattern_count_for_the_output() {
+    const LINE: &str = "0 0 m 9 9 l S ";
+    let lines = 100;
+    let path = 2 * size_of::<Segment>();
+    let limits = Limits {
+        output_bytes: lines * (LINE.len() + path + size_of::<Drawing>() + size_of::<Item>()),
+        ..Limits::default()
+    };
+    let program = |lines: usize| {
+        format!(
+            r"\setbox1\hbox{{\special{{weavon:pgf: 0 0 9 9 9 9 1 0 0 1 0 0 [ {} ]}}}}\shipout\box1",
+            LINE.repeat(lines)
+        )
+    };
+    assert_eq!(result(&program(lines - 5), limits), Ok(String::new()));
+    let stopped = Err(Halt::Limit(Limit::OutputBytes));
+    assert_eq!(result(&program(lines), limits), stopped);
+}
+
+#[test]
+fn a_command_pays_for_the_bytes_of_a_file() {
+    const BLOCK: usize = 64;
+    let setup = |blocks: usize| {
+        let line = "x".repeat(BLOCK * blocks);
+        format!(
+            r"\def\line{{{line}}}\immediate\openout1=x \immediate\write1{{\line}}\immediate\closeout1
+            \immediate\openout1=\jobname.xcp \immediate\write1{{\line}}
+            \immediate\openin1=x "
+        )
+    };
+    for (program, reads) in [
+        (r"\immediate\openin2=x ", 1),
+        (r"\edef\y{\pdffilesize{x}}", 1),
+        (r"\edef\y{\pdfmdfivesum file{x}}", 2),
+        (r"\shipout\hbox{\special{color Red}}", 1),
+        (r"\readline1to\y \immediate\openin1=x ", 65),
+    ] {
+        let extra = steps_for_1_000_items(setup, program).expect("the run ends");
+        assert!(
+            extra >= 1_000 * reads,
+            "{program}: {extra} steps for 1,000 more blocks"
+        );
+    }
+}
+
+#[test]
+fn a_font_pays_for_its_parameters_and_for_the_file_of_a_copy() {
+    let load = steps(r"\font\f=f ").expect("the font is correct");
+    let file = include_bytes!("cases/wvtext.tfm").len() as u64;
+    for (program, least) in [
+        (r"\fontdimen5000\f=0pt", 4_900),
+        (r"\pdfcopyfont\g\f", file / 4),
+        (r"\font\g=g ", file / 4),
+    ] {
+        let all = steps(&format!(r"\font\f=f {program}")).expect("the run ends");
+        assert!(all - load >= least, "{program}: {} steps", all - load);
     }
 }

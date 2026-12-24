@@ -30,7 +30,8 @@ pub fn subcommand_hint(typed: &str) -> Option<&'static str> {
 }
 
 /// Looks in the parent directory of `path` for an existing entry whose name
-/// is close to the missing file name.
+/// is close to the missing file name. The hint keeps the folder as the user
+/// typed it.
 pub fn nearby_file_hint(path: &str) -> Option<String> {
     let p = Path::new(path);
     let target = p.file_name()?.to_str()?;
@@ -44,11 +45,8 @@ pub fn nearby_file_hint(path: &str) -> Option<String> {
         .filter_map(|e| e.file_name().into_string().ok())
         .collect();
     let near = did_you_mean(target, entries.iter().map(String::as_str))?;
-    let suggested = match p.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-        Some(dir) => dir.join(near).to_string_lossy().into_owned(),
-        None => near.to_owned(),
-    };
-    Some(suggested)
+    let (folder, _) = path.rsplit_once(target)?;
+    Some(weavon_data::concat2(folder, near))
 }
 
 /// Formats an I/O error for native mode (and native subcommands) cleanly

@@ -87,7 +87,7 @@ pub(super) fn read_document(
     let WriterSetup {
         writer,
         file_metadata,
-        word_fonts,
+        word_pages,
         ..
     } = setup;
     let mut office_events = Vec::new();
@@ -159,7 +159,7 @@ pub(super) fn read_document(
             && mode.is_native()
             && let [input] = raw.as_slice()
         {
-            *word_fonts = weavon_docx::word_fonts(&input.bytes, &context.conversion_limits());
+            *word_pages = weavon_docx::stored_page_count(&input.bytes, context);
         }
         if loss.is_some() {
             for item in &raw {

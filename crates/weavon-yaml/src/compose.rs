@@ -10,8 +10,8 @@
 
 use std::collections::HashMap;
 
-use crate::error::{LineIndex, YamlError};
-use crate::parser::{Raw, RawDocument, RawKind, Segment, full_tag_size, quote_key, with_path};
+use crate::error::{LineIndex, Located, YamlError, is_printable};
+use crate::parser::{Raw, RawDocument, RawKind, full_tag_size, node_name};
 use crate::resolve::{Value, resolve};
 use crate::{Kind, Limits, Mark, Node, Style};
 
@@ -25,8 +25,7 @@ struct Entry {
     mark: Mark,
     tag: Option<String>,
     kind: EntryKind,
-    /// The YAML value of a scalar key, for the duplicate check.
-    identity: Option<Identity>,
+    identity: Option<usize>,
 }
 
 enum EntryKind {
@@ -43,7 +42,9 @@ struct Use {
     alias: Option<Mark>,
 }
 
-/// A built node, its size in nodes and characters, and its height.
+/// A built node, its size in nodes and characters, and its height. The size
+/// of an anchor leaves out the anchor names of its own node.
+#[derive(Clone, Copy)]
 struct Built {
     used: Use,
     size: usize,
@@ -55,10 +56,67 @@ struct Composer<'a, 'b> {
     limits: Limits,
     budget: usize,
     added: usize,
+    anchor_name_lengths: Vec<usize>,
     arena: Vec<Entry>,
     /// The arena node, the size and the height of each complete anchor.
     anchors: Vec<Option<Built>>,
-    path: Vec<Segment>,
+    path: Path,
+    identities: HashMap<Identity, usize>,
+}
+
+#[derive(Clone, Default)]
+struct Path {
+    parts: Vec<Segment>,
+    shown: Option<usize>,
+    rendered: String,
+    rendered_ends: Vec<usize>,
+}
+
+impl Path {
+    fn pop(&mut self) {
+        self.parts.pop();
+        self.rendered_ends.truncate(self.parts.len());
+        self.rendered
+            .truncate(self.rendered_ends.last().copied().unwrap_or(0));
+    }
+
+    fn freeze(&mut self) -> Option<usize> {
+        let outer = self.shown;
+        self.shown = outer.or(Some(self.parts.len()));
+        outer
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Segment {
+    Key(Use),
+    Index(usize),
+}
+
+#[derive(Default)]
+struct Report {
+    path: Path,
+    errors: Vec<Located>,
+    size: usize,
+}
+
+impl Report {
+    const MAX_SIZE: usize = 1 << 24;
+
+    fn is_full(&self) -> bool {
+        self.size > Self::MAX_SIZE
+    }
+
+    fn add(&mut self, error: Located) {
+        self.size = self
+            .size
+            .saturating_add(error.message.len())
+            .saturating_add(error.source.len())
+            .saturating_add(size_of::<Located>() * 2);
+        if self.errors.is_empty() || !self.is_full() {
+            self.errors.push(error);
+        }
+    }
 }
 
 pub(crate) fn compose(
@@ -74,13 +132,24 @@ pub(crate) fn compose(
         added: 0,
         arena: Vec::new(),
         anchors: Vec::new(),
-        path: Vec::new(),
+        anchor_name_lengths: document.anchor_name_lengths,
+        path: Path::default(),
+        identities: HashMap::new(),
     };
     composer
         .anchors
-        .resize_with(document.anchor_name_lengths.len(), || None);
-    let root = composer.walk(document.root, 0, false)?.used;
-    Ok(composer.build(root, None))
+        .resize_with(composer.anchor_name_lengths.len(), || None);
+    let root = composer.walk(document.root, 0)?.used;
+    let mut report = Report::default();
+    let node = composer.build(root, None, &mut report);
+    let mut errors = report.errors.into_iter();
+    match errors.next() {
+        None => Ok(node),
+        Some(error) => Err(YamlError {
+            error: Box::new(error),
+            more: errors.collect(),
+        }),
+    }
 }
 
 /// The size of a node in the text, as the oracle counts it. It is one for
@@ -107,57 +176,126 @@ fn own_size(raw: &Raw, anchor_name_lengths: &[usize]) -> usize {
     properties.saturating_add(content).saturating_add(1)
 }
 
-/// The identity of a key at the YAML level: its type and its value.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(PartialEq, Eq, Hash)]
 enum Identity {
     Null,
     Bool(bool),
     Integer(i64),
     Float(String),
-    /// Each NaN key is equal to each other NaN key, and to no other key.
+    /// Each NaN is equal to each other NaN, and to no other value.
     NaN,
     String(String),
+    Tagged(String, String),
+    Sequence(Option<String>, Vec<usize>),
+    Mapping(Option<String>, Vec<(usize, usize)>),
 }
 
-/// The identity of a scalar as a key. NaN has its own identity, and a
-/// negative zero float is not equal to a positive zero.
-fn key_identity(
-    text: &str,
-    style: Style,
-    tag: Option<&str>,
-) -> std::result::Result<Option<Identity>, String> {
-    let value = resolve(text, style, tag)?;
-    if crate::resolve::is_nan(text, style, tag) {
-        return Ok(Some(Identity::NaN));
+/// A negative zero float is not equal to a positive zero.
+fn scalar_identity(text: &str, style: Style, tag: Option<&str>) -> Identity {
+    if let Some(tag) = local_tag(tag) {
+        return Identity::Tagged(tag, text.to_string());
     }
-    Ok(match value {
-        Value::Float(f) if f == "0" && text.trim_start().starts_with('-') => {
-            Some(Identity::Float("-0".to_string()))
+    if crate::resolve::is_nan(text, style, tag) {
+        return Identity::NaN;
+    }
+    match resolve(text, style, tag) {
+        Ok(Value::Null) => Identity::Null,
+        Ok(Value::Bool(b)) => Identity::Bool(b),
+        Ok(Value::Integer(i)) => Identity::Integer(i),
+        Ok(Value::Float(f)) if f == "0" && text.trim_start().starts_with('-') => {
+            Identity::Float("-0".to_string())
         }
-        value => Identity::of(value),
-    })
+        Ok(Value::Float(f)) => Identity::Float(f),
+        _ => Identity::String(text.to_string()),
+    }
 }
 
-impl Identity {
-    fn of(value: Value<'_>) -> Option<Identity> {
-        Some(match value {
-            Value::Null => Identity::Null,
-            Value::Bool(b) => Identity::Bool(b),
-            Value::Integer(i) => Identity::Integer(i),
-            Value::Float(f) => Identity::Float(f),
-            Value::String(s) => Identity::String(s.to_string()),
-            Value::Sequence(_) | Value::Mapping(_) => return None,
-        })
+fn local_tag(tag: Option<&str>) -> Option<String> {
+    tag.filter(|t| *t != "!" && !t.starts_with("!!"))
+        .map(str::to_string)
+}
+
+/// Writes a key in double quotes, with the escapes that Pandoc uses.
+fn quote_key(key: &str) -> String {
+    let mut out = String::from("\"");
+    for c in key.chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if is_printable(c) => out.push(c),
+            c => {
+                let code = u32::from(c);
+                out.push_str(&match code {
+                    0..=0xff => format!("\\x{code:02x}"),
+                    0x100..=0xffff => format!("\\u{code:04x}"),
+                    _ => format!("\\U{code:08x}"),
+                });
+            }
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn path_key(key: &str) -> String {
+    let plain = !key.is_empty()
+        && !key.starts_with(['*', '?'])
+        && key.chars().all(|c| {
+            is_printable(c) && !c.is_whitespace() && !matches!(c, '"' | '\\' | '.' | '[' | ']')
+        });
+    if plain {
+        key.to_string()
+    } else {
+        quote_key(key)
     }
 }
 
 impl Composer<'_, '_> {
-    fn path_message(&self, message: &str) -> String {
-        with_path(&self.path, message)
+    /// Writes a message with the path of its node in front, as Pandoc does:
+    /// `a.b[0]: message`.
+    fn path_message(&self, path: &mut Path, message: &str) -> String {
+        let shown = path.shown.unwrap_or(usize::MAX).min(path.parts.len());
+        for part in path.parts.iter().take(shown).skip(path.rendered_ends.len()) {
+            self.write_part(*part, &mut path.rendered);
+            path.rendered_ends.push(path.rendered.len());
+        }
+        let end = shown
+            .checked_sub(1)
+            .and_then(|last| path.rendered_ends.get(last));
+        match end.and_then(|end| path.rendered.get(..*end)) {
+            None | Some("") => message.to_string(),
+            Some(text) => format!("{text}: {message}"),
+        }
+    }
+
+    fn write_part(&self, part: Segment, out: &mut String) {
+        let key = match part {
+            Segment::Index(i) => return out.push_str(&format!("[{i}]")),
+            Segment::Key(key) => key,
+        };
+        if !out.is_empty() {
+            out.push('.');
+        }
+        match (key.alias, self.entry(key).map(|e| &e.kind)) {
+            (Some(mark), _) => {
+                out.push('*');
+                out.push_str(self.alias_name(mark));
+            }
+            (None, Some(EntryKind::Scalar { text, .. })) => out.push_str(&path_key(text)),
+            (None, _) => out.push('?'),
+        }
+    }
+
+    fn alias_name(&self, mark: Mark) -> &str {
+        let rest = self.lines.after(mark);
+        node_name(rest.strip_prefix('*').unwrap_or(rest))
     }
 
     fn error(&self, pos: usize, message: &str) -> YamlError {
-        self.lines.error(pos, self.path_message(message))
+        let message = self.path_message(&mut self.path.clone(), message);
+        self.lines.error(pos, message)
     }
 
     fn entry(&self, used: Use) -> Option<&Entry> {
@@ -172,7 +310,7 @@ impl Composer<'_, '_> {
         }
     }
 
-    fn walk(&mut self, raw: Raw, depth: usize, key: bool) -> Result<Built> {
+    fn walk(&mut self, raw: Raw, depth: usize) -> Result<Built> {
         let Raw {
             pos,
             tag,
@@ -192,19 +330,18 @@ impl Composer<'_, '_> {
                 return Err(self.error(pos, &format!("the tag {tag} cannot be used on a {what}")));
             }
         }
-        let built = match kind {
+        let tag_size = tag.as_deref().map_or(0, full_tag_size);
+        let mut built = match kind {
             RawKind::Scalar { text, style } => {
-                let identity = match key_identity(&text, style, tag.as_deref()) {
-                    Err(message) => return Err(self.error(pos, &message)),
-                    Ok(identity) if key => identity,
-                    Ok(_) => None,
-                };
+                if let Err(message) = resolve(&text, style, tag.as_deref()) {
+                    return Err(self.error(pos, &message));
+                }
                 let size = text.chars().count().saturating_add(1);
                 let used = self.push(Entry {
                     mark,
                     tag,
                     kind: EntryKind::Scalar { text, style },
-                    identity,
+                    identity: None,
                 });
                 Built {
                     used,
@@ -217,8 +354,8 @@ impl Composer<'_, '_> {
                 let mut uses = Vec::with_capacity(items.len());
                 let (mut size, mut height) = (1usize, 0usize);
                 for (i, item) in items.into_iter().enumerate() {
-                    self.path.push(Segment::Index(i));
-                    let child = self.walk(item, depth.saturating_add(1), false)?;
+                    self.path.parts.push(Segment::Index(i));
+                    let child = self.walk(item, depth.saturating_add(1))?;
                     self.path.pop();
                     size = size.saturating_add(child.size);
                     height = height.max(child.height.saturating_add(1));
@@ -236,24 +373,11 @@ impl Composer<'_, '_> {
                 let mut pairs = Vec::with_capacity(entries.len());
                 let (mut size, mut height) = (1usize, 0usize);
                 for (key, value) in entries {
-                    let key_pos = key.pos;
-                    let key = self.walk(key, depth.saturating_add(1), true)?;
-                    let text = match self.entry(key.used).map(|e| &e.kind) {
-                        Some(EntryKind::Scalar { text, .. }) => text.clone(),
-                        Some(EntryKind::Sequence(_)) => {
-                            return Err(
-                                self.error(key_pos, "expected a scalar key, but got a list")
-                            );
-                        }
-                        Some(EntryKind::Mapping(_)) => {
-                            return Err(
-                                self.error(key_pos, "expected a scalar key, but got a mapping")
-                            );
-                        }
-                        None => String::new(),
-                    };
-                    self.path.push(Segment::Key(text));
-                    let value = self.walk(value, depth.saturating_add(1), false)?;
+                    let outer = self.path.freeze();
+                    let key = self.walk(key, depth.saturating_add(1))?;
+                    self.path.shown = outer;
+                    self.path.parts.push(Segment::Key(key.used));
+                    let value = self.walk(value, depth.saturating_add(1))?;
                     self.path.pop();
                     size = size.saturating_add(key.size).saturating_add(value.size);
                     height = height
@@ -271,14 +395,14 @@ impl Composer<'_, '_> {
                 Built { used, size, height }
             }
         };
+        built.size = built.size.saturating_add(tag_size);
+        let anchor = built;
         for id in anchors {
             if let Some(slot) = self.anchors.get_mut(id) {
-                *slot = Some(Built {
-                    used: built.used,
-                    size: built.size,
-                    height: built.height,
-                });
+                *slot = Some(anchor);
             }
+            let name = self.anchor_name_lengths.get(id).copied().unwrap_or(0);
+            built.size = built.size.saturating_add(name);
         }
         Ok(built)
     }
@@ -317,19 +441,6 @@ impl Composer<'_, '_> {
             ));
         }
         self.added = added;
-        // A key that is an alias needs the identity of its target.
-        if self.entry(target).is_some_and(|e| e.identity.is_none())
-            && let Some(Entry {
-                kind: EntryKind::Scalar { text, style },
-                tag,
-                ..
-            }) = self.entry(target)
-        {
-            let identity = key_identity(text, *style, tag.as_deref()).ok().flatten();
-            if let Some(entry) = self.arena.get_mut(target.id) {
-                entry.identity = identity;
-            }
-        }
         Ok(Built {
             used: Use {
                 id: target.id,
@@ -346,105 +457,116 @@ impl Composer<'_, '_> {
             .unwrap_or_default()
     }
 
-    fn text_of(&self, used: Use) -> &str {
-        match self.entry(used).map(|e| &e.kind) {
-            Some(EntryKind::Scalar { text, .. }) => text,
-            _ => "",
+    fn identity(&mut self, id: usize) -> usize {
+        let Some(entry) = self.arena.get(id) else {
+            return usize::MAX;
+        };
+        if let Some(known) = entry.identity {
+            return known;
         }
+        crate::steps::add(1);
+        let tag = local_tag(entry.tag.as_deref());
+        let identity = match &entry.kind {
+            EntryKind::Scalar { text, style } => {
+                scalar_identity(text, *style, entry.tag.as_deref())
+            }
+            EntryKind::Sequence(items) => {
+                let items = items.clone();
+                Identity::Sequence(tag, items.iter().map(|u| self.identity(u.id)).collect())
+            }
+            EntryKind::Mapping(pairs) => {
+                let pairs = pairs.clone();
+                let mut ids: Vec<(usize, usize)> = pairs
+                    .iter()
+                    .map(|(k, v)| (self.identity(k.id), self.identity(v.id)))
+                    .collect();
+                ids.sort_unstable();
+                Identity::Mapping(tag, ids)
+            }
+        };
+        let next = self.identities.len();
+        let number = *self.identities.entry(identity).or_insert(next);
+        if let Some(entry) = self.arena.get_mut(id) {
+            entry.identity = Some(number);
+        }
+        number
     }
 
-    /// Checks the keys of a mapping: first for equal YAML values, then for
-    /// equal texts after the conversion to strings.
-    fn check_keys(&self, pairs: &[(Use, Use)]) -> Result<()> {
-        let mut keyed: Vec<(&Identity, usize)> = pairs
-            .iter()
-            .enumerate()
-            .filter_map(|(j, (key, _))| {
-                self.entry(*key)
-                    .and_then(|e| e.identity.as_ref())
-                    .map(|id| (id, j))
-            })
-            .collect();
-        // Shell sort avoids `core::slice::sort` monomorphization bloat.
-        let mut gap = keyed.len() / 2;
-        while gap > 0 {
-            for i in gap..keyed.len() {
-                let mut j = i;
-                while j >= gap {
-                    let Some((lo, hi)) = keyed.split_at_mut_checked(j) else {
-                        break;
-                    };
-                    let (Some(prev), Some(curr)) = (lo.get_mut(j - gap), hi.first_mut()) else {
-                        break;
-                    };
-                    if (curr.0, curr.1) >= (prev.0, prev.1) {
-                        break;
-                    }
-                    std::mem::swap(prev, curr);
-                    j -= gap;
-                }
-            }
-            gap /= 2;
-        }
-        let mut earliest: Option<(usize, usize, &Identity)> = None;
-        for w in keyed.windows(2) {
-            if let [a, b] = w
-                && a.0 == b.0
-            {
-                let first_i = a.1;
-                let dup_j = b.1;
-                if earliest.is_none_or(|(best_j, _, _)| dup_j < best_j) {
-                    earliest = Some((dup_j, first_i, b.0));
-                }
-            }
-        }
-        if let Some((j, i, identity)) = earliest
-            && let Some(&(key, _)) = pairs.get(j)
-        {
-            let first = pairs.get(i).map(|(k, _)| *k);
-            let raw = self.text_of(key);
-            let message = match identity {
-                Identity::String(text) => format!("duplicate key {}", quote_key(text)),
-                _ if first.map(|f| self.text_of(f)) == Some(raw) => {
-                    format!("duplicate key {raw}")
-                }
-                _ => format!("duplicate key {raw}, the same value as the first key"),
+    fn check_keys(&mut self, pairs: &[(Use, Use)]) -> Result<()> {
+        let mut seen: HashMap<usize, Use> = HashMap::new();
+        for &(key, _) in pairs {
+            let Some(first) = seen.insert(self.identity(key.id), key) else {
+                continue;
             };
-            return Err(self.duplicate(key, first, &message));
-        }
-        let mut texts: HashMap<&str, usize> = HashMap::new();
-        for (j, (key, _)) in pairs.iter().enumerate() {
-            let text = self.text_of(*key);
-            if let Some(&i) = texts.get(text) {
-                let first = pairs.get(i).map(|(k, _)| *k);
-                let message = format!("duplicate key {} after conversion", quote_key(text));
-                return Err(self.duplicate(*key, first, &message));
-            }
-            texts.insert(text, j);
+            let (shown, first_shown) = (self.shown_key(key), self.shown_key(first));
+            let message = if self.is_merge_key(key) {
+                "duplicate key \"<<\", merge keys are not supported".to_string()
+            } else if shown.is_empty() || first_shown.is_empty() || shown == first_shown {
+                named("duplicate key", &shown)
+            } else {
+                format!("duplicate key {shown}, the same value as the first key")
+            };
+            let marks = (self.mark_of(key), self.mark_of(first));
+            let [error, note] =
+                self.duplicate(&mut self.path.clone(), marks, &message, &first_shown);
+            return Err(YamlError {
+                error: Box::new(error),
+                more: vec![note],
+            });
         }
         Ok(())
     }
 
-    fn duplicate(&self, key: Use, first: Option<Use>, message: &str) -> YamlError {
-        let mut error = self.located(key, message);
-        if let Some(first) = first {
-            let shown = match self.entry(first).and_then(|e| e.identity.as_ref()) {
-                Some(Identity::String(text)) => quote_key(text),
-                _ => self.text_of(first).to_string(),
-            };
-            error.note = Some(self.located(first, &format!("the first key {shown}")).error);
+    fn is_merge_key(&self, key: Use) -> bool {
+        self.entry(key).is_some_and(|entry| {
+            matches!(&entry.kind, EntryKind::Scalar { text, .. } if text == "<<")
+                && local_tag(entry.tag.as_deref()).is_none()
+        })
+    }
+
+    fn shown_key(&self, key: Use) -> String {
+        match key.alias {
+            Some(mark) => format!("*{}", self.alias_name(mark)),
+            None => self.shown_scalar(key),
         }
-        error
     }
 
-    fn located(&self, used: Use, message: &str) -> YamlError {
-        let pos = self.lines.position(self.mark_of(used));
-        self.lines.error(pos, self.path_message(message))
+    fn shown_scalar(&self, key: Use) -> String {
+        let Some(entry) = self.entry(key) else {
+            return String::new();
+        };
+        let EntryKind::Scalar { text, style } = &entry.kind else {
+            return String::new();
+        };
+        match resolve(text, *style, entry.tag.as_deref()) {
+            Ok(Value::String(_)) => quote_key(text),
+            _ => text.clone(),
+        }
     }
 
-    /// Builds the tree of a use. Each node of an alias copy has the position
-    /// of the alias. The depth checks of the walk bound the recursion.
-    fn build(&self, used: Use, alias: Option<Mark>) -> Node {
+    fn duplicate(
+        &self,
+        path: &mut Path,
+        (key, first): (Mark, Mark),
+        message: &str,
+        first_shown: &str,
+    ) -> [Located; 2] {
+        [
+            self.located(path, key, message),
+            self.located(path, first, &named("the first key", first_shown)),
+        ]
+    }
+
+    fn located(&self, path: &mut Path, mark: Mark, message: &str) -> Located {
+        self.lines
+            .located(self.lines.position(mark), self.path_message(path, message))
+    }
+
+    fn build(&self, used: Use, alias: Option<Mark>, report: &mut Report) -> Node {
+        let outer = report.path.shown;
+        if used.alias.is_some() {
+            report.path.freeze();
+        }
         let alias = alias.or(used.alias);
         let Some(entry) = self.entry(used) else {
             return Node {
@@ -466,22 +588,88 @@ impl Composer<'_, '_> {
             }
             EntryKind::Sequence(items) => {
                 crate::steps::add(1);
-                Kind::Sequence(items.iter().map(|i| self.build(*i, alias)).collect())
+                let mut nodes = Vec::with_capacity(items.len());
+                for (i, item) in items.iter().enumerate() {
+                    report.path.parts.push(Segment::Index(i));
+                    nodes.push(self.build(*item, alias, report));
+                    report.path.pop();
+                }
+                Kind::Sequence(nodes)
             }
             EntryKind::Mapping(pairs) => {
                 crate::steps::add(1);
-                Kind::Mapping(
-                    pairs
-                        .iter()
-                        .map(|(k, v)| (self.build(*k, alias), self.build(*v, alias)))
-                        .collect(),
-                )
+                let mut texts = HashMap::new();
+                let mut nodes = Vec::with_capacity(pairs.len());
+                for (key, value) in pairs {
+                    let errors = report.errors.len();
+                    let scalar = self.report_collection_key(*key, alias, report);
+                    report.path.parts.push(Segment::Key(*key));
+                    let value = self.build(*value, alias, report);
+                    report.path.pop();
+                    if report.errors.len() == errors {
+                        self.report_same_text(*key, alias, &mut texts, report);
+                    }
+                    // Pandoc does not convert a collection key.
+                    if scalar {
+                        nodes.push((self.build(*key, alias, report), value));
+                    }
+                }
+                Kind::Mapping(nodes)
             }
         };
+        report.path.shown = outer;
         Node {
             mark: alias.unwrap_or(entry.mark),
             tag: entry.tag.clone(),
             kind,
         }
+    }
+
+    fn report_collection_key(&self, key: Use, alias: Option<Mark>, report: &mut Report) -> bool {
+        let kind = match self.entry(key).map(|e| &e.kind) {
+            Some(EntryKind::Sequence(_)) => "list",
+            Some(EntryKind::Mapping(_)) => "mapping",
+            Some(EntryKind::Scalar { .. }) | None => return true,
+        };
+        if !report.is_full() {
+            let mark = alias.unwrap_or(self.mark_of(key));
+            let message = format!("expected a scalar key, but got a {kind}");
+            let error = self.located(&mut report.path, mark, &message);
+            report.add(error);
+        }
+        false
+    }
+
+    fn report_same_text<'s>(
+        &'s self,
+        key: Use,
+        alias: Option<Mark>,
+        texts: &mut HashMap<&'s str, Use>,
+        report: &mut Report,
+    ) {
+        let Some(EntryKind::Scalar { text, .. }) = self.entry(key).map(|e| &e.kind) else {
+            return;
+        };
+        let Some(&first) = texts.get(text.as_str()) else {
+            texts.insert(text, key);
+            return;
+        };
+        if !report.is_full() {
+            let message = named("duplicate key", &self.shown_scalar(key));
+            let message = format!("{message} after conversion");
+            let marks = [key, first].map(|used| alias.unwrap_or(self.mark_of(used)));
+            let first_shown = self.shown_scalar(first);
+            for error in self.duplicate(&mut report.path, marks.into(), &message, &first_shown) {
+                report.add(error);
+            }
+        }
+    }
+}
+
+fn named(label: &str, shown: &str) -> String {
+    if shown.is_empty() {
+        label.to_string()
+    } else {
+        format!("{label} {shown}")
     }
 }

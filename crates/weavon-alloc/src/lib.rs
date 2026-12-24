@@ -2,10 +2,17 @@
 //!
 //! [`CountingAllocator`] gives each request to [`System`]. It counts the live
 //! heap only after the first call of [`CountingAllocator::limit`], so a
-//! process with no memory limit does one relaxed load for each request.
+//! process with no memory limit does not count. A process that calls
+//! [`arena::open`] and has no limit gets its small blocks from an [`arena`].
 
 #![deny(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
+mod lazy_imports;
+
+pub use lazy_imports::lazy_imports;
+
+pub mod arena;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::num::NonZeroUsize;
@@ -94,6 +101,56 @@ impl CountingAllocator {
     fn release(&self, bytes: usize) {
         self.net_bytes.fetch_sub(bytes.cast_signed(), Relaxed);
     }
+
+    /// Serves a request with `System`. It is a separate function, so a block
+    /// of the arena does not pay for the registers that `System` needs.
+    ///
+    /// # Safety
+    ///
+    /// The contract is that of [`GlobalAlloc::alloc`].
+    #[inline(never)]
+    #[allow(unsafe_code, reason = "a request that the arena does not serve")]
+    unsafe fn allocate_from_system(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: The caller keeps the contract of `GlobalAlloc::alloc`.
+        self.allocate(layout.size(), move || unsafe { System.alloc(layout) })
+    }
+
+    /// Changes the size of a block that the arena holds.
+    ///
+    /// # Safety
+    ///
+    /// The contract is that of [`GlobalAlloc::realloc`].
+    #[allow(unsafe_code, reason = "a block of the arena moves")]
+    unsafe fn reallocate_in_arena(&self, block: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        if self.counting() {
+            if let Some(less) = layout.size().checked_sub(size) {
+                self.release(less);
+                return block;
+            }
+        } else if arena::resize_in_place(block, layout.size(), size) {
+            return block;
+        }
+        // SAFETY: The caller keeps the contract of `GlobalAlloc::realloc`, so
+        // `size` is valid for the alignment of `layout`. The two blocks are
+        // different, and each one has the bytes of the smaller size.
+        unsafe {
+            let moved = self.alloc(Layout::from_size_align_unchecked(size, layout.align()));
+            if !moved.is_null() {
+                ptr::copy_nonoverlapping(block, moved, layout.size().min(size));
+                self.dealloc(block, layout);
+            }
+            moved
+        }
+    }
+
+    #[inline(always)]
+    fn arena_block(&self, layout: Layout) -> *mut u8 {
+        if self.counting() {
+            ptr::null_mut()
+        } else {
+            arena::allocate(layout)
+        }
+    }
 }
 
 impl Default for CountingAllocator {
@@ -102,21 +159,33 @@ impl Default for CountingAllocator {
     }
 }
 
-// SAFETY: Each method gives its layout and pointer to `System` without a
-// change, so `System` keeps the contract of `GlobalAlloc`. The count only
+// SAFETY: A block comes from the arena or from `System`, and its address
+// tells which one, so each method gives a block back to its owner. A block of
+// the arena has the size of its layout or more and an alignment of 16, and
+// `System` gets its layout and pointer without a change. The count only
 // decides whether a request goes to `System`, and a refused request returns
 // null, which the contract permits. A layout size, a `realloc` size and the
 // ceiling are at most `isize::MAX`, so `cast_signed` keeps each value.
-#[allow(unsafe_code, reason = "GlobalAlloc wrapper over System")]
+#[allow(unsafe_code, reason = "GlobalAlloc wrapper over the arena and System")]
 unsafe impl GlobalAlloc for CountingAllocator {
     #[inline(never)]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let block = self.arena_block(layout);
+        if !block.is_null() {
+            return block;
+        }
         // SAFETY: The caller keeps the contract of `GlobalAlloc::alloc`.
-        self.allocate(layout.size(), move || unsafe { System.alloc(layout) })
+        unsafe { self.allocate_from_system(layout) }
     }
 
     #[inline(never)]
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        let block = self.arena_block(layout);
+        if !block.is_null() {
+            // SAFETY: The block has the size of `layout` or more.
+            unsafe { block.write_bytes(0, layout.size()) };
+            return block;
+        }
         // SAFETY: The caller keeps the contract of `GlobalAlloc::alloc_zeroed`.
         self.allocate(layout.size(), move || unsafe {
             System.alloc_zeroed(layout)
@@ -125,6 +194,14 @@ unsafe impl GlobalAlloc for CountingAllocator {
 
     #[inline(never)]
     unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
+        if arena::holds(block) {
+            // SAFETY: The arena holds the block, and the caller releases it with its layout.
+            unsafe { arena::release(block, layout.size()) };
+            if self.counting() {
+                self.release(layout.size());
+            }
+            return;
+        }
         // SAFETY: The caller keeps the contract of `GlobalAlloc::dealloc`.
         let system = move || unsafe { System.dealloc(block, layout) };
         if self.counting() {
@@ -136,6 +213,10 @@ unsafe impl GlobalAlloc for CountingAllocator {
 
     #[inline(never)]
     unsafe fn realloc(&self, block: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        if arena::holds(block) {
+            // SAFETY: The caller keeps the contract of `GlobalAlloc::realloc`.
+            return unsafe { self.reallocate_in_arena(block, layout, size) };
+        }
         let Some(growth) = size.checked_sub(layout.size()) else {
             // SAFETY: The caller keeps the contract of `GlobalAlloc::realloc`.
             let moved = unsafe { System.realloc(block, layout, size) };

@@ -14,6 +14,10 @@ import random
 import re
 import subprocess
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from oracle import checked_oracle  # noqa: E402
 
 CLASSES = {
     "control": [chr(c) for c in range(0, 32)],
@@ -43,6 +47,7 @@ def strings():
 
 
 def main():
+    checked_oracle(os.environ.get("WEAVON_ORACLE_PANDOC"))
     table = strings()
     doc = {
         "pandoc-api-version": [1, 23, 1],

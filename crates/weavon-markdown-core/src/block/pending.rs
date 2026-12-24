@@ -5,6 +5,10 @@ use weavon_core::shared::text_from;
 /// The format name of a placeholder inline that indexes `Parser::pending_inlines`.
 pub const PLACEHOLDER: &str = "\u{0}markdown";
 
+/// A text with more bytes than this gets its own look at the time. `can_read`
+/// looks at each 256th call only, and 256 long texts take too long.
+const LONG_TEXT: usize = 1 << 14;
+
 /// Encodes a pending inline index as a compact ASCII decimal `Text` (inline in
 /// `CompactString`, zero heap allocation).
 #[inline]
@@ -70,6 +74,8 @@ pub struct PendingInline {
     pub skip_plain: bool,
     pub no_trailing_newline: bool,
     pub trailing_space_break: bool,
+    /// A pipe table cell keeps the space before the block tag that ends it.
+    pub space_after: bool,
 }
 
 impl Parser {
@@ -88,6 +94,7 @@ impl Parser {
             skip_plain,
             no_trailing_newline: self.no_trailing_newline,
             trailing_space_break: self.trailing_space_break,
+            space_after: false,
         });
         Inline::raw_inline(Format::new(PLACEHOLDER), encode_placeholder_index(idx))
     }
@@ -158,6 +165,29 @@ impl Parser {
         self.resolve_or_defer_text(text, None, true)
     }
 
+    /// Returns `text` up to its first block tag or raw TeX block. Where no
+    /// block can follow, as in a table cell, the text after it is lost.
+    pub fn before_block_tag<'t>(&mut self, text: &'t str) -> &'t str {
+        (self.cold.line_cut)(self, text)
+            .and_then(|end| text.get(..end))
+            .unwrap_or(text)
+    }
+
+    /// Parses the inlines of a text that ends with its line and that no
+    /// block can follow. A backslash at its end is text and not an escaped
+    /// line break.
+    pub fn line_inlines(&mut self, text: &str) -> Vec<Inline> {
+        let text = trim_end_unescaped(self.before_block_tag(text), &SPACE);
+        let text = Self::trim_start_space(text);
+        if text.is_empty() {
+            Vec::new()
+        } else if ends_with_escape(text) {
+            vec![self.placeholder(&weavon_ast::join_text!(text, "\\"))]
+        } else {
+            self.inline_or_placeholder(text)
+        }
+    }
+
     /// Unified eager/deferred inline decision for both paragraphs and cells.
     /// When `shared` is `Some((src, start, end))` covering `text`, deferral
     /// borrows `src` directly with zero copy.
@@ -167,6 +197,9 @@ impl Parser {
         shared: Option<(&Rc<str>, usize, usize)>,
         may_block_eager: bool,
     ) -> Vec<Inline> {
+        if text.len() > LONG_TEXT && !self.can_read_now() {
+            return Vec::new();
+        }
         if self.depth + 8 < self.max_depth && !self.ext(Extension::RebaseRelativePaths) {
             // When the line-scanner already flagged a potential eager blocker
             // (`[@\$<^{`) on a contiguous paragraph slice, check for it first

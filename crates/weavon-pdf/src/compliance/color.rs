@@ -131,7 +131,7 @@ pub(super) fn scan_content_device_color(
     usage: &mut DeviceColorUsage,
 ) {
     let mut lexer = Lexer::new(stream, 0);
-    lexer.max_tokens = 2_000_000;
+    lexer.max_tokens = MAX_CONTENT_TOKENS;
     let mut in_inline_dict = false;
     let mut prev_name: Option<String> = None;
     loop {

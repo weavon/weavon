@@ -92,7 +92,7 @@ def build_v2_articles(helpers: dict) -> dict[str, dict]:
             ("Is Weavon a port of Pandoc's Haskell source code?", f"No. Weavon was built with AI coding tools from the Pandoc manual, documented interfaces, and black-box Pandoc {P} tests, with companion library notices in `THIRD_PARTY_NOTICES.md`."),
             (f"How compatible is Weavon with Pandoc {P}?", f"[[units_pass]] of [[units_total]] conformance units match Pandoc {P} output, warnings, and exit codes ([[units_pct]]). {D.CONFORMANCE['deliberate']} units differ on purpose because of GPL data files or oracle crashes."),
             ("How much smaller is the Rust binary than Pandoc?", f"The stripped ARM64 Weavon {D.RELEASE_BINARY_VERSION} binary is [[weavon_mb]] ([[weavon_mib]]), which is [[size_ratio]] times smaller than the [[pandoc_mb]] Pandoc {P} release binary."),
-            ("Does Weavon use unsafe Rust?", "[[crates_forbid]] of [[crates]] workspace crates set `#![forbid(unsafe_code)]`. Only `weavon-c`, `weavon-lua`, and `weavon-wasm` at FFI and WebAssembly boundaries, and `weavon-alloc` in the global allocator, use audited `unsafe` blocks."),
+            ("Does Weavon use unsafe Rust?", "[[crates_forbid]] of [[crates]] workspace crates set `#![forbid(unsafe_code)]`. Only `weavon-alloc`, `weavon-c`, `weavon-lua`, and `weavon-wasm` use audited `unsafe` blocks, at FFI and WebAssembly boundaries and in the global allocator."),
         ],
     }
 

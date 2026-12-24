@@ -110,7 +110,7 @@ macro_rules! definitions {
 definitions! {
     ABC: extra_docs::abc, "ABC", "abc", &["*.abc"];
     ACTIONSCRIPT: extra_scripting::actionscript, "ActionScript", "actionscript", &["*.as"];
-    ADA: extra_systems::ada, "Ada", "ada", &["*.adb", "*.ads", "*.ada"];
+    ADA: extra_systems::ada, "Ada", "ada", &["*.adb", "*.ads", "*.ada", "*.a"];
     AGDA: extra_functional::agda, "Agda", "agda", &["*.agda"];
     APACHE: apache::syntax, "Apache Configuration", "apache", &[];
     ASN1: extra_formats::asn1, "ASN.1", "asn1", &["*.asn", "*.asn1"];
@@ -132,52 +132,52 @@ definitions! {
     C: c::syntax, "C", "c", &["*.c", "*.h"];
     CPP: cpp::syntax, "C++",
             "cpp",
-            &["*.cpp", "*.hpp", "*.cc", "*.hh", "*.cxx", "*.hxx"];
+            &["*.cpp", "*.hpp", "*.cc", "*.hh", "*.cxx", "*.hxx", "*.H", "*.h++", "*.ccm", "*.cppm", "*.cxxm", "*.hcc", "*.inl", "*.ixx", "*.moc", "*.mpp", "*.pde"];
     CLOJURE: clojure::syntax, "Clojure", "clojure", &["*.clj", "*.cljs", "*.cljc"];
     CMAKE: cmake::syntax, "CMake", "cmake", &["*.cmake"];
-    COLDFUSION: extra_web_xml::coldfusion, "ColdFusion", "coldfusion", &["*.cfm", "*.cfc", "*.cfml"];
-    CONTEXT: extra_docs::context_tex, "ConTeXt", "context", &["*.mkii", "*.mkiv", "*.mkxl", "*.ctx"];
+    COLDFUSION: extra_web_xml::coldfusion, "ColdFusion", "coldfusion", &["*.cfm", "*.cfc", "*.cfml", "*.dbm"];
+    CONTEXT: extra_docs::context_tex, "ConTeXt", "context", &["*.mkiv", "*.mkxl", "*.ctx", "*.mklx", "*.mkvi"];
     CRYSTAL: extra_scripting::crystal, "Crystal", "crystal", &["*.cr"];
     CURRY: extra_functional::curry, "Curry", "curry", &["*.curry"];
     GCC: cpp::gcc_extensions, "GCCExtensions", "gcc", &[];
-    ISO_CPP: cpp::iso_cpp, "ISO C++", "isocpp", &[];
-    CS: cs::syntax, "C#", "cs", &["*.cs", "*.ascx"];
+    ISO_CPP: cpp::iso_cpp, "ISO C++", "isocpp", &["*.cu", "*.cuh", "*.ino"];
+    CS: cs::syntax, "C#", "cs", &["*.cs", "*.ashx"];
     CSS: css::syntax, "CSS", "css", &["*.css"];
-    D: d::syntax, "D", "d", &["*.d", "*.di"];
+    D: d::syntax, "D", "d", &["*.d", "*.di", "*.DI"];
     DEBIAN_CONTROL: extra_formats::debian_control, "Debian Control", "debiancontrol", &[];
     DESKTOP: extra_formats::desktop, "desktop", "desktop", &["*.desktop", "*.kdelnk"];
-    DIFF: diff::syntax, "Diff", "diff", &["*.diff", "*.patch"];
-    DJANGO_TEMPLATE: extra_web_xml::django_template, "Django HTML Template", "djangotemplate", &[];
+    DIFF: diff::syntax, "Diff", "diff", &["*.diff", "*.patch", "*.rej", "*patch"];
+    DJANGO_TEMPLATE: extra_web_xml::django_template, "Django HTML Template", "djangotemplate", &["*.htm"];
     DOSBAT: dosbat::syntax, "MS-DOS Batch", "dosbat", &["*.bat", "*.cmd"];
     DOT: dot::syntax, "dot", "dot", &["*.dot"];
     DTD: dtd::syntax, "DTD", "dtd", &["*.dtd"];
     EIFFEL: extra_systems::eiffel, "Eiffel", "eiffel", &["*.e"];
     ELIXIR: elixir::syntax, "Elixir", "elixir", &["*.ex", "*.exs"];
     ERLANG: erlang::syntax, "Erlang", "erlang", &["*.erl"];
-    FASM: asm::fasm, "Intel x86 (FASM)", "fasm", &["*.fasm", "*.asm"];
+    FASM: asm::fasm, "Intel x86 (FASM)", "fasm", &["*.fasm", "*.asm", "*.inc"];
     FSHARP: fsharp::syntax, "FSharp", "fsharp", &["*.fs", "*.fsi", "*.fsx"];
-    GAP: extra_array_math::gap, "GAP", "gap", &["*.g", "*.gi", "*.gap"];
-    GDSCRIPT: extra_scripting::gdscript, "GDScript", "gdscript", &["*.gd"];
-    GLSL: glsl::syntax, "GLSL", "glsl", &["*.glsl", "*.vert", "*.frag", "*.geom"];
+    GAP: extra_array_math::gap, "GAP", "gap", &["*.g", "*.gi", "*.gap", "*.gd"];
+    GDSCRIPT: extra_scripting::gdscript, "GDScript", "gdscript", &["*.godot", "*.GODOT"];
+    GLSL: glsl::syntax, "GLSL", "glsl", &["*.glsl", "*.vert", "*.frag", "*.geom", "*.gs", "*.tcs", "*.tes", "*.vs"];
     GNUASSEMBLER: asm::gnu_assembler, "GNU Assembler", "gnuassembler", &["*.s", "*.S"];
     GO: go::syntax, "Go", "go", &["*.go"];
     GROOVY: groovy::syntax, "Groovy", "groovy", &["*.groovy", "*.gradle", "*.gvy"];
     HAML: haml::syntax, "Haml", "haml", &["*.haml"];
     HAMLET: hamlet::syntax, "Hamlet", "hamlet", &["*.hamlet"];
-    HASKELL: haskell::syntax, "Haskell", "haskell", &["*.hs"];
-    HTML: html::syntax, "HTML", "html", &["*.html", "*.shtml", "*.shtm"];
+    HASKELL: haskell::syntax, "Haskell", "haskell", &["*.hs", "*.chs"];
+    HTML: html::syntax, "HTML", "html", &["*.html", "*.shtml", "*.shtm", "*.aspx"];
     IDL: extra_systems::idl, "IDL", "idl", &["*.idl"];
-    IDRIS: extra_functional::idris, "Idris", "idris", &["*.idr", "*.lidr"];
+    IDRIS: extra_functional::idris, "Idris", "idris", &["*.idr"];
     INI: ini::syntax, "INI Files", "ini", &["*.ini", "*.cfg", "*.pls", "*.kcfgc"];
-    J: extra_array_math::j_lang, "J", "j", &["*.ijs"];
+    J: extra_array_math::j_lang, "J", "j", &["*.ijs", "*.ijt", "*.ijx"];
     JAVA: java::syntax, "Java", "java", &["*.java"];
     JAVADOC: javadoc::syntax, "Javadoc", "javadoc", &[];
     JAVASCRIPT: javascript::syntax, "JavaScript", "javascript", javascript::EXTENSIONS;
     JIRA: extra_docs::jira, "Jira", "jira", &["*.jira"];
     JSON: json::syntax, "JSON",
         "json",
-        &["*.json", "*.geojson", "*.gltf", "*.jsonl", "*.ndjson"];
-    JSP: extra_web_xml::jsp, "JSP", "jsp", &["*.jsp", "*.jspf"];
+        &["*.json", "*.geojson", "*.gltf", "*.jsonl", "*.ndjson", "*.cast", "*.theme"];
+    JSP: extra_web_xml::jsp, "JSP", "jsp", &["*.jsp"];
     K: extra_array_math::k_lang, "K", "k", &["*.k"];
     KOTLIN: kotlin::syntax, "Kotlin", "kotlin", &["*.kt", "*.kts"];
     LATEX: latex::syntax, "LaTeX",
@@ -187,23 +187,23 @@ definitions! {
             "*.pgf",
         ];
     LEX: extra_systems::lex, "Lex/Flex", "lex", &["*.l", "*.lex", "*.flex"];
-    LILYPOND: extra_docs::lilypond, "LilyPond", "lilypond", &["*.ly", "*.ily"];
+    LILYPOND: extra_docs::lilypond, "LilyPond", "lilypond", &["*.ly", "*.ily", "*.ILY", "*.LY", "*.LYI", "*.lyi"];
     LITERATE_CURRY: extra_functional::literate_curry, "Literate Curry", "literatecurry", &["*.lcurry"];
     LITERATE_HASKELL: literate_haskell::syntax, "Literate Haskell", "literatehaskell", &["*.lhs"];
     LUA: lua::syntax, "Lua", "lua", &["*.lua", "*.rockspec"];
     MAKEFILE: makefile::syntax, "Makefile", "makefile", &["*.mk"];
-    MANDOC: extra_formats::mandoc, "mandoc", "mandoc", &["*.mdoc"];
+    MANDOC: extra_formats::mandoc, "mandoc", "mandoc", &["*.1", "*.1m", "*.2", "*.3", "*.3x", "*.4", "*.5", "*.6", "*.7", "*.8", "*.tmac"];
     MARKDOWN: markdown::syntax, "Markdown", "markdown", &["*.md", "*.markdown", "*.mmd"];
-    MATHEMATICA: extra_array_math::mathematica, "Mathematica", "mathematica", &["*.nb", "*.wl", "*.wls"];
-    MATLAB: matlab::syntax, "Matlab", "matlab", &["*.m"];
-    MAXIMA: extra_array_math::maxima, "Maxima", "maxima", &["*.mac", "*.wxm", "*.mc"];
-    MEDIAWIKI: extra_docs::mediawiki, "MediaWiki", "mediawiki", &["*.wiki", "*.mediawiki"];
+    MATHEMATICA: extra_array_math::mathematica, "Mathematica", "mathematica", &["*.nb"];
+    MATLAB: matlab::syntax, "Matlab", "matlab", &["*.m", "*.M"];
+    MAXIMA: extra_array_math::maxima, "Maxima", "maxima", &["*.mac", "*.DEM", "*.MAC", "*.dem"];
+    MEDIAWIKI: extra_docs::mediawiki, "MediaWiki", "mediawiki", &["*.mediawiki"];
     MESON: extra_scripting::meson, "Meson", "meson", &["meson.build", "meson_options.txt"];
-    METAFONT: extra_docs::metafont, "Metafont", "metafont", &["*.mf", "*.mp"];
+    METAFONT: extra_docs::metafont, "Metafont", "metafont", &["*.mf", "*.mp", "*.mps"];
     MODULA3: extra_systems::modula3, "Modula-3", "modula3", &["*.m3", "*.i3", "*.mg", "*.ig"];
     MONOBASIC: extra_systems::monobasic, "MonoBasic", "monobasic", &["*.vb"];
     NASM: asm::nasm, "Intel x86 (NASM)", "nasm", &["*.nasm"];
-    NOWEB: extra_docs::noweb, "noweb", "noweb", &["*.nw"];
+    NOWEB: extra_docs::noweb, "noweb", "noweb", &["*.nw", "*.w"];
     OBJECTIVEC: objectivec::syntax, "Objective-C", "objectivec", &["*.m"];
     OBJECTIVECPP: objectivecpp::syntax, "Objective-C++", "objectivecpp", &["*.mm"];
     OCAML: ocaml::syntax, "Objective Caml", "ocaml", &["*.ml", "*.mli"];
@@ -211,30 +211,28 @@ definitions! {
     OCAMLYACC: extra_functional::ocamlyacc, "Objective Caml Ocamlyacc", "ocamlyacc", &["*.mly"];
     OCTAVE: octave::syntax, "Octave", "octave", &["*.octave", "*.m"];
     OPENCL: opencl::syntax, "OpenCL", "opencl", &["*.cl"];
-    PASCAL: extra_systems::pascal, "Pascal", "pascal", &["*.p", "*.pas", "*.pp", "*.dpr", "*.lpr"];
+    PASCAL: extra_systems::pascal, "Pascal", "pascal", &["*.p", "*.pas", "*.pp"];
     PERL: perl::syntax, "Perl", "perl", &["*.pl", "*.PL", "*.pm"];
     PHP: php::syntax, "PHP/PHP",
         "php",
-        &[
-            "*.php", "*.php3", "*.wml", "*.phtml", "*.phtm", "*.inc", "*.ctp",
-        ];
-    PIKE: extra_scripting::pike, "Pike", "pike", &["*.pike", "*.pmod"];
+        &["*.php"];
+    PIKE: extra_scripting::pike, "Pike", "pike", &["*.pike"];
     POSTSCRIPT: extra_scripting::postscript, "PostScript", "postscript", &["*.ps", "*.eps", "*.ai"];
     POVRAY: extra_scripting::povray, "POV-Ray", "povray", &["*.pov"];
-    PROLOG: prolog::syntax, "Prolog", "prolog", &["*.prolog", "*.pro"];
+    PROLOG: prolog::syntax, "Prolog", "prolog", &["*.prolog", "*.pro", "*.dcg"];
     PROTOBUF: protobuf::syntax, "Protobuf", "protobuf", &["*.proto"];
     PURE: extra_functional::pure, "Pure", "pure", &["*.pure"];
     PUREBASIC: extra_systems::purebasic, "PureBasic", "purebasic", &["*.pb", "*.pbi"];
-    PYTHON: python::syntax, "Python", "python", &["*.py", "*.pyi", "*.pyw"];
+    PYTHON: python::syntax, "Python", "python", &["*.py", "*.pyi", "*.pyw", "*.sage"];
     Q: extra_array_math::q_lang, "Q", "q", &["*.q"];
-    QUARTO: notebook::quarto, "Quarto", "quarto", &["*.qmd"];
+    QUARTO: notebook::quarto, "Quarto", "quarto", &["*.qmd", "*.QMD", "*.Qmd"];
     R: r::syntax, "R Script", "r", &["*.r", "*.R"];
-    RELAXNG: extra_web_xml::relaxng, "RELAX NG", "relaxng", &["*.rng"];
+    RELAXNG: extra_web_xml::relaxng, "RELAX NG", "relaxng", &["*.rng", "*.RNG"];
     RELAXNG_COMPACT: extra_web_xml::relaxng_compact, "RelaxNG-Compact", "relaxngcompact", &["*.rnc"];
     REST: rest::syntax, "reStructuredText", "rest", &["*.rst", "*.rest"];
     RHTML: rhtml::syntax, "Ruby/Rails/RHTML", "rhtml", &["*.rhtml", "*.erb"];
-    RMARKDOWN: notebook::rmarkdown, "R Markdown", "rmarkdown", &["*.Rmd", "*.rmd"];
-    ROFF: extra_formats::roff, "Roff", "roff", &["*.1", "*.2", "*.3", "*.4", "*.5", "*.6", "*.7", "*.8", "*.man", "*.roff", "*.tr", "*.nr"];
+    RMARKDOWN: notebook::rmarkdown, "R Markdown", "rmarkdown", &["*.Rmd", "*.rmd", "*.RMD"];
+    ROFF: extra_formats::roff, "Roff", "roff", &["*.roff"];
     RTF: extra_formats::rtf, "RTF", "rtf", &["*.rtf"];
     RUBY: ruby::syntax, "Ruby",
         "ruby",
@@ -243,43 +241,28 @@ definitions! {
     SCI: extra_array_math::scilab, "scilab", "sci", &["*.sci", "*.sce"];
     SCSS: scss::syntax, "SCSS", "scss", &["*.scss"];
     SED: sed::syntax, "sed", "sed", &["*.sed"];
-    SGML: extra_web_xml::sgml, "SGML", "sgml", &["*.sgml", "*.sgm"];
+    SGML: extra_web_xml::sgml, "SGML", "sgml", &["*.sgml"];
     SQL: sql::sql, "SQL", "sql", sql::EXTENSIONS;
     MYSQL: sql::mysql, "SQL (MySQL)", "sqlmysql", sql::EXTENSIONS;
     POSTGRESQL: sql::postgresql, "SQL (PostgreSQL)", "sqlpostgresql", sql::EXTENSIONS;
-    STATA: extra_array_math::stata, "Stata", "stata", &["*.do", "*.ado", "*.mata"];
+    STATA: extra_array_math::stata, "Stata", "stata", &["*.do", "*.ado", "*.ADO", "*.DO", "*.DOH", "*.doh"];
     SYSTEMVERILOG: systemverilog::syntax, "SystemVerilog", "systemverilog", &["*.sv", "*.svh"];
     TCL: tcl::syntax, "Tcl/Tk", "tcl", &["*.tcl", "*.tk"];
     TCSH: tcsh::syntax, "Tcsh", "tcsh", &["*.tcsh", "*.csh"];
-    TEXINFO: extra_docs::texinfo, "Texinfo", "texinfo", &["*.texi", "*.texinfo", "*.txi"];
+    TEXINFO: extra_docs::texinfo, "Texinfo", "texinfo", &["*.texi", "*.texinfo"];
     TEXTILE: extra_docs::textile, "Textile", "textile", &["*.textile"];
     TLAPLUS: extra_functional::tlaplus, "TLA+", "tlaplus", &["*.tla"];
-    TOML: toml::syntax, "TOML", "toml", &["*.toml", "*.conf", "*.cnf", "*.rc"];
-    VERILOG: verilog::syntax, "Verilog", "verilog", &["*.v", "*.vl"];
+    TOML: toml::syntax, "TOML", "toml", &["*.toml", "*.conf", "*.cnf", "*.rc", "*.cf"];
+    VERILOG: verilog::syntax, "Verilog", "verilog", &["*.v", "*.vl", "*.V"];
     VHDL: vhdl::syntax, "VHDL", "vhdl", &["*.vhd", "*.vhdl"];
     VUE: vue::syntax, "Vue", "vue", &["*.vue"];
     XML: xml::syntax, "XML",
         "xml",
-        &[
-            "*.xml",
-            "*.xsd",
-            "*.svg",
-            "*.rss",
-            "*.xbel",
-            "*.xspf",
-            "*.wsdl",
-            "*.ui",
-            "*.rdf",
-            "*.docbook",
-            "*.kcfg",
-            "*.qrc",
-            "*.page",
-            "*.sch",
-        ];
+        &["*.xml", "*.xsd", "*.svg", "*.rss", "*.xbel", "*.xspf", "*.wsdl", "*.ui", "*.rdf", "*.docbook", "*.kcfg", "*.qrc", "*.page", "*.sch", "*.brd", "*.dae", "*.daml", "*.fb2"];
     XORG: extra_formats::xorg, "xorg.conf", "xorg", &["xorg.conf"];
     XSLT: xslt::syntax, "xslt", "xslt", &["*.xsl", "*.xslt"];
-    XUL: extra_web_xml::xul, "XUL", "xul", &["*.xul"];
-    YACC: extra_systems::yacc, "Yacc/Bison", "yacc", &["*.y", "*.yy", "*.yacc"];
+    XUL: extra_web_xml::xul, "XUL", "xul", &["*.xul", "*.xbl"];
+    YACC: extra_systems::yacc, "Yacc/Bison", "yacc", &["*.y", "*.yy", "*.yacc", "*.ypp"];
     YAML: yaml::syntax, "YAML", "yaml", &["*.yaml", "*.yml", "*.ksy"];
 }
 
@@ -518,27 +501,26 @@ impl Ctx {
         self
     }
 
-    pub(crate) fn rule_pattern(mut self, pattern: String, attr: TokenType, then: Switch) -> Ctx {
-        self.0.rules.push(CleanRule::Match {
-            matcher: CleanMatcher::Re(pattern),
-            attr,
-            then: then.into(),
-            opts: opts(),
-        });
-        self
+    pub(crate) fn rule_pattern(self, pattern: String, attr: TokenType, then: Switch) -> Ctx {
+        self.rule_pattern_with(pattern, attr, then, opts())
     }
 
-    pub(crate) fn lookahead_pattern(
+    pub(crate) fn lookahead_pattern(self, pattern: String, attr: TokenType, then: Switch) -> Ctx {
+        self.rule_pattern_with(pattern, attr, then, opts().lookahead())
+    }
+
+    pub(crate) fn rule_pattern_with(
         mut self,
         pattern: String,
         attr: TokenType,
         then: Switch,
+        opts: RuleOpts,
     ) -> Ctx {
         self.0.rules.push(CleanRule::Match {
             matcher: CleanMatcher::Re(pattern),
             attr,
             then: then.into(),
-            opts: opts().lookahead(),
+            opts,
         });
         self
     }

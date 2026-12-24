@@ -1,9 +1,11 @@
+mod remaining;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 use weavon_core::byte_source::ByteSource;
 
-use crate::content::{self, Item};
+use crate::content::{self, Item, Unused};
 use crate::cursor::read_range;
 use crate::doc::CosDoc;
 use crate::encoding::BaseEncoding;
@@ -15,15 +17,16 @@ use crate::objstm::ObjStm;
 use crate::overlay::{Data, Overlay, Stream, collect_refs};
 use crate::page_edit::{content_refs, join_content};
 use crate::pages::Page;
+use crate::redact::names::is_shown_text;
 use crate::redact::pattern::{self, Pattern};
 use crate::redact::walk::{Fonts, Glyph, Mark, reading_order, walk};
-use crate::redact::{
-    GlyphData, RedactTarget, cmap_text, glyph_data, image_text, inline_image, readable,
-};
+use crate::redact::{RedactTarget, Uses, cmap_text, font_file, image, inline_image, readable};
 use crate::repair;
 use crate::stream::Codec;
 use crate::text;
 use crate::xref::XrefEntry;
+
+pub use remaining::{PdfAudit, RemainingText, audit_text, remaining_text};
 
 /// The result of [`verify_redaction`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -49,6 +52,12 @@ pub struct RedactionReport {
     /// draws it, because the check cannot find its fonts. The catalog of an
     /// earlier revision is here when its page tree does not parse.
     pub unchecked: Vec<ObjRef>,
+    /// `true` when a page shows text. The space of a removed text can keep
+    /// its width, and the check does not look for such a space.
+    pub shows_text: bool,
+    /// `true` when a page draws an image. The check does not read the text
+    /// that the pixels of an image show.
+    pub draws_images: bool,
 }
 
 /// One place that holds a target of the list.
@@ -110,7 +119,7 @@ const MAX_OFFSETS: usize = 32;
 /// In an image, the check reads the data that the filters before the image
 /// codec give. In a JPEG image, it reads the application and comment
 /// segments and the data after the image. In a character map, it ignores
-/// the words of the syntax.
+/// the words of the syntax. In a font file, it ignores the table directory.
 ///
 /// For a region target, the check reads the content of the page with its
 /// form XObjects, and finds each glyph, image, shading and annotation that
@@ -158,17 +167,7 @@ pub fn verify_redaction(
         patterns: &compiled,
         texts,
         areas,
-        leaks: BTreeSet::new(),
-        unchecked: BTreeSet::new(),
-        reachable: None,
-        glyph_data: GlyphData::default(),
-        fonts: Fonts::default(),
-        page: 0,
-        earlier: false,
-        newest: BTreeMap::new(),
-        walked: BTreeSet::new(),
-        work: FormWork::default(),
-        forms: HashMap::new(),
+        ..Check::default()
     };
     let doc = CosDoc::open(source, limits)?;
     check.pages(&doc)?;
@@ -213,6 +212,8 @@ pub fn verify_redaction(
         clean: leaks.is_empty() && unchecked.is_empty(),
         leaks,
         unchecked,
+        shows_text: check.shows_text,
+        draws_images: check.draws_images,
     })
 }
 
@@ -248,14 +249,16 @@ struct Shown {
     painted: Vec<Bounds>,
 }
 
+#[derive(Default)]
 struct Check<'p> {
     patterns: &'p [Pattern],
+    reader: Option<remaining::Reader<'p>>,
     texts: Vec<usize>,
     areas: BTreeMap<usize, Vec<(usize, Bounds)>>,
     leaks: BTreeSet<RedactionLeak>,
     unchecked: BTreeSet<ObjRef>,
     reachable: Option<BTreeSet<ObjRef>>,
-    glyph_data: GlyphData,
+    uses: Uses,
     fonts: Fonts,
     page: usize,
     earlier: bool,
@@ -263,6 +266,8 @@ struct Check<'p> {
     walked: BTreeSet<u64>,
     work: FormWork,
     forms: HashMap<ObjRef, Option<Form>>,
+    shows_text: bool,
+    draws_images: bool,
 }
 
 type Form = (Rc<[u8]>, Option<Dict>);
@@ -315,6 +320,9 @@ impl Check<'_> {
     }
 
     fn object(&mut self, r: ObjRef, object: &Object) {
+        if let Some(reader) = &mut self.reader {
+            return reader.object(object);
+        }
         for (index, pattern) in self.patterns.iter().enumerate() {
             if holds_text(pattern, object) {
                 self.leak(index, LeakPlace::Object(r));
@@ -344,13 +352,17 @@ impl Check<'_> {
             self.unchecked.insert(r);
             return Ok(());
         }
-        let program = live && self.glyph_data.programs.contains(&r);
-        let is_map = live && self.glyph_data.maps.contains(&r);
+        let program = live && self.uses.programs.contains(&r);
+        let is_map = live && self.uses.maps.contains(&r);
         let Some((data, codec)) = readable(doc.decode_to_codec(stream))? else {
             self.unchecked.insert(r);
             return Ok(());
         };
-        self.data(r, &data, &codec, is_map);
+        let text = match program {
+            true => font_file::searchable(&data),
+            false => &data,
+        };
+        self.data(r, text, &codec, is_map);
         if codec.is_empty()
             && !program
             && !attached
@@ -391,17 +403,13 @@ impl Check<'_> {
     }
 
     fn data(&mut self, r: ObjRef, data: &[u8], codec: &Codec, is_map: bool) {
-        let parts = image_text(codec, data);
+        let format = image::format(codec);
         let holds = match is_map {
             true => cmap_text::holds,
             false => pattern::in_bytes,
         };
         for (index, pattern) in self.patterns.iter().enumerate() {
-            let found = match &parts {
-                Some(parts) => parts.iter().any(|part| holds(pattern, &data[part.clone()])),
-                None => holds(pattern, data),
-            };
-            if found {
+            if image::holds(data, format, &|data| holds(pattern, data)) {
                 self.leak(index, LeakPlace::Stream(r));
             }
         }
@@ -411,7 +419,7 @@ impl Check<'_> {
         if self.reachable.is_none() {
             let overlay = Overlay::new(doc);
             let mut found = skip_damage(overlay.reachable())?.unwrap_or_default();
-            self.glyph_data = skip_damage(glyph_data(&overlay, &found))?.unwrap_or_default();
+            self.uses = skip_damage(Uses::read(&overlay, &found))?.unwrap_or_default();
             let holders: Vec<ObjRef> = found
                 .iter()
                 .filter_map(|r| match doc.xref_entry(r.num) {
@@ -616,6 +624,9 @@ impl Check<'_> {
     }
 
     fn page_text(&mut self, glyphs: &[Glyph], owners: &[ObjRef]) {
+        if let Some(reader) = &mut self.reader {
+            reader.glyphs(glyphs);
+        }
         let place = self.shown_at(owners);
         let order = reading_order(glyphs);
         for (index, pattern) in self.patterns.iter().enumerate() {
@@ -639,7 +650,7 @@ impl Check<'_> {
         ctm: Matrix,
         stack: &mut Vec<ObjRef>,
     ) -> Result<Shown> {
-        let Some(items) = skip_damage(content::parse(data, overlay.limits()))? else {
+        let Some((items, unused)) = skip_damage(content::parse_all(data, overlay.limits()))? else {
             self.unchecked.extend(owners);
             return Ok(Shown::default());
         };
@@ -648,9 +659,11 @@ impl Check<'_> {
                 .limits()
                 .run_forms(&mut self.work, items.len() as u64, 0)?;
         }
-        self.marked_content(&items, owners);
+        self.operands(&items, &unused, data, owners);
         self.inline_images(&items, owners, overlay.doc())?;
         let found = walk(overlay, &items, resources, ctm, &mut self.fonts)?;
+        self.shows_text |= !found.glyphs.is_empty();
+        self.draws_images |= (found.marks.values()).any(|mark| matches!(mark, Mark::Image(_)));
         if !stack.is_empty() {
             overlay
                 .limits()
@@ -698,9 +711,12 @@ impl Check<'_> {
     }
 
     fn inline_images(&mut self, items: &[Item], owners: &[ObjRef], doc: &CosDoc<'_>) -> Result<()> {
-        let Some(&r) = owners.first().filter(|_| !self.patterns.is_empty()) else {
+        let Some(&r) = owners.first() else {
             return Ok(());
         };
+        if self.patterns.is_empty() && self.reader.is_none() {
+            return Ok(());
+        }
         let mut images = Vec::new();
         for item in items {
             if let Item::Image { dict, data } = item {
@@ -709,7 +725,10 @@ impl Check<'_> {
         }
         for image in images {
             match image {
-                Some((data, codec)) => self.data(r, &data, &codec, false),
+                Some((data, codec)) => {
+                    self.data(r, &data, &codec, false);
+                    self.image(r, &data, &codec);
+                }
                 None => {
                     self.unchecked.insert(r);
                 }
@@ -718,19 +737,22 @@ impl Check<'_> {
         Ok(())
     }
 
-    fn marked_content(&mut self, items: &[Item], owners: &[ObjRef]) {
-        for item in items {
-            let Item::Op { operator, operands } = item else {
-                continue;
-            };
-            let Some(properties @ Object::Dict(_)) = operands.get(1) else {
-                continue;
-            };
-            if !matches!(operator.as_slice(), b"BDC" | b"DP") {
-                continue;
+    /// Reads the operands that show no text. The check of the bytes finds
+    /// each other text of the content.
+    fn operands(&mut self, items: &[Item], unused: &Unused, data: &[u8], owners: &[ObjRef]) {
+        if let Some(reader) = &mut self.reader {
+            return reader.content(items, unused, data);
+        }
+        let own = items.iter().flat_map(|item| match item {
+            Item::Op { operands, operator } => {
+                let operands = operands.iter();
+                Some(operands.filter(|operand| !is_shown_text(operator, operand)))
             }
+            Item::Image { .. } => None,
+        });
+        for operand in own.flatten().chain(&unused.operands) {
             for (index, pattern) in self.patterns.iter().enumerate() {
-                if holds_text(pattern, properties) {
+                if holds_text(pattern, operand) {
                     self.leak(index, self.shown_at(owners));
                 }
             }

@@ -5,43 +5,19 @@ use std::collections::HashSet;
 use super::{Check, Generation, PdfXRuleId, Place, follow, list_of, show, value_of};
 use crate::error::{Result, skip_damage};
 use crate::object::{Dict, Indirect, ObjRef, Object, StreamRef};
+use crate::syntax::is_one_of;
 
 /// The action types of ISO 32000-2, Table 201.
-const ACTIONS: [&[u8]; 20] = [
-    b"GoTo",
-    b"GoToR",
-    b"GoToE",
-    b"GoToDp",
-    b"Launch",
-    b"Thread",
-    b"URI",
-    b"Sound",
-    b"Movie",
-    b"Hide",
-    b"Named",
-    b"SubmitForm",
-    b"ResetForm",
-    b"ImportData",
-    b"SetOCGState",
-    b"Rendition",
-    b"Trans",
-    b"GoTo3DView",
-    b"JavaScript",
-    b"RichMediaExecute",
-];
+const ACTIONS: &str = "\
+    GoTo GoToR GoToE GoToDp Launch Thread URI Sound Movie Hide Named \
+    SubmitForm ResetForm ImportData SetOCGState Rendition Trans GoTo3DView \
+    JavaScript RichMediaExecute";
 
 /// PDF/X-6 does not permit these actions (APTech application notes for
 /// PDF/X-6, 3.5).
-const ACTIONS_THAT_CHANGE_A_PAGE: [&[u8]; 8] = [
-    b"Movie",
-    b"Hide",
-    b"ResetForm",
-    b"ImportData",
-    b"SetOCGState",
-    b"Rendition",
-    b"GoTo3DView",
-    b"RichMediaExecute",
-];
+const ACTIONS_THAT_CHANGE_A_PAGE: &str = "\
+    Movie Hide ResetForm ImportData SetOCGState Rendition GoTo3DView \
+    RichMediaExecute";
 
 pub(super) fn check(check: &mut Check<'_, '_>) -> Result<()> {
     let mut seen = HashSet::new();
@@ -93,7 +69,7 @@ fn dict(
     next: &mut Vec<ObjRef>,
 ) -> Result<()> {
     if let Some(name) = dict.get_name(b"S").map(|name| name.as_bytes())
-        && ACTIONS.contains(&name)
+        && is_one_of(name, ACTIONS)
         && !is_structure_element(dict)
     {
         action(check, name, place);
@@ -119,7 +95,7 @@ fn action(check: &mut Check<'_, '_>, name: &[u8], place: Place) {
         let message = "the file has a JavaScript action";
         check.report(PdfXRuleId::JavaScript, place, message);
     } else if check.profile.generation() != Generation::Interactive
-        || ACTIONS_THAT_CHANGE_A_PAGE.contains(&name)
+        || is_one_of(name, ACTIONS_THAT_CHANGE_A_PAGE)
     {
         let message = format!(
             "{} does not permit the action {}",

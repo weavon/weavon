@@ -1,10 +1,11 @@
 use crate::CrateResult as Result;
 use weavon_archive::media::{base64_decode_lenient, media_key};
+use weavon_ast::source::NodeKind;
 use weavon_ast::{Attr, Block, Inline, MetaValue, Target};
 use weavon_core::{LogMessage, MediaItem};
 
 use super::metadata::name_parts;
-use super::{Element, Node, Read, attr, class, id, limit_error, name, words};
+use super::{Dialect, Element, Node, Read, attr, class, id, limit_error, name, str, words};
 
 impl<'a> Read<'a, '_> {
     pub(super) fn fb2_block(
@@ -16,7 +17,7 @@ impl<'a> Read<'a, '_> {
     ) -> Result<()> {
         let tag = name(el);
         let block = match tag {
-            "FictionBook" | "body" | "poem" => {
+            "FictionBook" | "body" | "poem" | "annotation" => {
                 if tag != "body" || attr(el, "name") != "notes" {
                     out.extend(self.blocks(&el.children, level, depth)?);
                 }
@@ -24,14 +25,11 @@ impl<'a> Read<'a, '_> {
             }
             "description" => {
                 if let Some(info) = el.child_local("title-info") {
+                    let trace = self.trace.take();
                     self.fb2_meta(info, depth)?;
+                    self.trace = trace;
                 }
                 return Ok(());
-            }
-            "section" => {
-                let mut a = id(el);
-                a.classes.push(weavon_core::shared::text_from("section"));
-                Block::div(a, self.blocks(&el.children, level + 1, depth)?)
             }
             "title" => Block::header(
                 level,
@@ -44,7 +42,14 @@ impl<'a> Read<'a, '_> {
                 self.inlines(&el.children, depth)?,
             ),
             "p" | "text-author" | "date" => Block::Para(self.inlines(&el.children, depth)?),
-            "cite" => Block::BlockQuote(self.blocks(&el.children, level, depth)?),
+            "cite" => {
+                let skip: &[&str] = if self.context.compat_mode().is_compat() {
+                    &["cite", "image"]
+                } else {
+                    &[]
+                };
+                Block::BlockQuote(self.blocks_skipping(&el.children, level, depth, skip)?)
+            }
             "epigraph" => Block::div(class("epigraph"), self.blocks(&el.children, level, depth)?),
             "stanza" => {
                 out.extend(self.blocks_skipping(&el.children, level, depth, &["v"])?);
@@ -55,7 +60,10 @@ impl<'a> Read<'a, '_> {
                 Block::LineBlock(lines)
             }
             "empty-line" => Block::HorizontalRule,
-            "image" => Block::Para(vec![image(el, true)]),
+            "image" => {
+                self.mark(NodeKind::Image, el);
+                Block::Para(vec![image(el, true)])
+            }
             "table" if self.context.compat_mode().is_native() => {
                 crate::table::read_fb2(self, el, level, depth)?
             }
@@ -68,12 +76,38 @@ impl<'a> Read<'a, '_> {
                 return Ok(());
             }
         };
+        self.mark(NodeKind::of_block(&block), el);
         out.push(block);
         Ok(())
     }
 
+    /// Pandoc passes over an element that is not in this list, and over a link
+    /// that is a direct child of a link.
+    pub(super) fn skips_fb2_inline(&mut self, el: &Element, in_link: bool) -> bool {
+        let tag = name(el);
+        let skips = self.dialect == Dialect::Fb2
+            && self.context.compat_mode().is_compat()
+            && (in_link && tag == "a"
+                || !weavon_ast::is_name!(
+                    tag,
+                    "strong"
+                        | "emphasis"
+                        | "strikethrough"
+                        | "sub"
+                        | "sup"
+                        | "code"
+                        | "image"
+                        | "a"
+                        | "style"
+                ));
+        if skips {
+            self.context.report(LogMessage::IgnoredElement(tag.into()));
+        }
+        skips
+    }
+
     fn fb2_meta(&mut self, info: &'a Element, depth: usize) -> Result<()> {
-        for (tag, key) in [("book-title", "title"), ("date", "date")] {
+        for &(tag, key) in &[("book-title", "title"), ("date", "date")] {
             if let Some(child) = info.child_local(tag) {
                 self.meta_inlines(key, child, depth)?;
             }
@@ -155,9 +189,7 @@ impl<'a> Read<'a, '_> {
 
 pub(super) fn image(el: &Element, block: bool) -> Inline {
     let href = attr(el, "href");
-    let alt = el
-        .attr_local("alt")
-        .map(|text| Inline::Str(weavon_core::shared::text_from(text)));
+    let alt = el.attr_local("alt").map(str);
     let (attributes, title) = if block {
         (id(el), attr(el, "title"))
     } else {

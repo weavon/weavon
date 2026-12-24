@@ -61,7 +61,7 @@ pub(crate) fn feature_lookups(table: &[u8], feature: [u8; 4]) -> Vec<u16> {
 /// Maximum combined subtables inspected per shaping/kerning lookup call.
 const MAX_SUBTABLES_PER_CALL: usize = 64;
 /// Maximum ligature candidates inspected per ligature set.
-const MAX_LIGATURES_PER_SET: usize = 256;
+const MAX_LIGATURES_PER_SET: usize = 1024;
 
 /// Visits the subtables of lookup `index` with their lookup types, stopping
 /// early once `remaining` reaches 0 or `f` returns `true`. An extension

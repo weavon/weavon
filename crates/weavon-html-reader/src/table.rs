@@ -70,23 +70,16 @@ pub(crate) fn table(parser: &mut Parser<'_>, out: &mut Vec<Block>) -> Parse<()> 
         let mut pending: Option<ReadRow> = None;
         if at_open(parser, "thead") {
             head = section(parser, "thead")?;
-        } else {
-            while at_open(parser, "tr") {
-                let first = row(parser, 4)?;
-                skip_blank(parser);
-                if first.1.is_empty() {
-                    continue;
-                }
-                if first
-                    .1
-                    .iter()
-                    .all(|cell| cell.is_header && !cell.spans_to_group_end)
-                {
-                    head.1.push(first);
-                } else {
-                    pending = Some(first);
-                }
-                break;
+        } else if at_open(parser, "tr") {
+            let first = row(parser, 4)?;
+            if first
+                .1
+                .iter()
+                .any(|cell| !cell.is_header || cell.spans_to_group_end)
+            {
+                pending = Some(first);
+            } else if !first.1.is_empty() {
+                head.1.push(first);
             }
         }
         skip_blank(parser);
@@ -124,8 +117,9 @@ pub(crate) fn table(parser: &mut Parser<'_>, out: &mut Vec<Block>) -> Parse<()> 
             }
             skip_blank(parser);
         }
-        if foot.is_none() && at_open(parser, "tfoot") {
-            foot = Some(section(parser, "tfoot")?);
+        if at_open(parser, "tfoot") {
+            let last = section(parser, "tfoot")?;
+            foot.get_or_insert(last);
             skip_blank(parser);
         }
         // A table needs its close tag.

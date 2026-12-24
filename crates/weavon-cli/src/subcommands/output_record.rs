@@ -30,7 +30,9 @@ use super::document::note;
 
 pub(super) const RECORD_FILE: &str = ".weavon-generated";
 const PENDING_FILE: &str = ".weavon-generated.pending";
-const LEGACY_MARKER: &str = ".weavon-output";
+pub(super) const MARKER_FILE: &str = ".weavon-output";
+pub(super) const MARKER_TEXT: &str = "weavon-output .weavon-generated\n";
+const OLD_MARKER_TEXT: &str = "weavon-output\n";
 const MAX_RECORD_BYTES: u64 = 16 << 20;
 const LISTED_NAMES: usize = 5;
 
@@ -124,11 +126,14 @@ impl OutputRecord {
         self.found
     }
 
-    /// True when the folder has the marker of Weavon 0.3.0 and no record.
-    fn is_legacy_folder(&self) -> bool {
+    /// The last versions with the old marker also wrote a record. So this is
+    /// true for a folder of these versions that lost its record.
+    fn has_old_marker_and_no_record(&self) -> bool {
+        let marker = self.root.join(MARKER_FILE);
         !self.found
-            && std::fs::symlink_metadata(self.root.join(LEGACY_MARKER))
-                .is_ok_and(|meta| meta.is_file())
+            && std::fs::symlink_metadata(&marker)
+                .is_ok_and(|meta| meta.is_file() && meta.len() == OLD_MARKER_TEXT.len() as u64)
+            && std::fs::read_to_string(&marker).is_ok_and(|text| text == OLD_MARKER_TEXT)
     }
 
     /// Returns the state of `path`, which must be in the output folder.
@@ -180,7 +185,7 @@ impl OutputRecord {
                 .unwrap_or_else(|_| input.clone())
                 .starts_with(&self.root)
         });
-        let can_adopt_legacy = !holds_source && self.is_legacy_folder();
+        let can_adopt_legacy = !holds_source && self.has_old_marker_and_no_record();
         let mut adopted = false;
         let mut refused: Vec<(&Path, Existing)> = Vec::new();
         for path in planned {
@@ -331,7 +336,6 @@ impl OutputRecord {
         Ok(())
     }
 
-    /// Lists the planned outputs in the pending file before the first write.
     /// Lists the planned outputs in the pending file before the first write,
     /// and opens the file for the hash lines of the writes.
     pub(super) fn begin(&self, planned: &[PathBuf]) -> CliResult<Journal> {
@@ -442,15 +446,20 @@ pub(super) struct Journal {
 impl Journal {
     /// Records the hash of `path` directly after its write. The line is
     /// synced before the build continues.
-    pub(super) fn written(&self, path: &Path, source: Option<&Path>, hash: Option<String>) {
+    pub(super) fn written(
+        &self,
+        path: &Path,
+        source: Option<&Path>,
+        hash: Option<String>,
+    ) -> weavon::Result<()> {
         if hash.is_some() && !std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file()) {
-            return;
+            return Ok(());
         }
         let Some(rel) = relative_in(&self.root, path) else {
-            return;
+            return Ok(());
         };
         let Some(hash) = hash.or_else(|| hash_output(path)) else {
-            return;
+            return Ok(());
         };
         let source = source_field(&self.root, source);
         let line = format!(
@@ -463,14 +472,17 @@ impl Journal {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (file, entries) = &mut *writes;
-        let _ = file
-            .write_all(line.as_bytes())
-            .and_then(|()| file.sync_data());
         entries.push(Entry {
             path: rel,
             hash,
             source,
         });
+        file.write_all(line.as_bytes())
+            .and_then(|()| sync(file))
+            .map_err(|error| {
+                let pending = self.root.join(PENDING_FILE);
+                weavon::error::io_error(&pending.to_string_lossy(), "withFile", &error)
+            })
     }
 
     pub(super) fn finish(self, record: &mut OutputRecord) {
@@ -486,6 +498,27 @@ impl Journal {
         }
         record.finish();
     }
+}
+
+fn sync(file: &std::fs::File) -> std::io::Result<()> {
+    match file.sync_data() {
+        Err(error) if has_no_sync(&error) => Ok(()),
+        result => result,
+    }
+}
+
+/// Some network folders have no sync operation. macOS then gives `ENOTSUP`,
+/// which has no [`std::io::ErrorKind`].
+fn has_no_sync(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(nix::errno::Errno::ENOTSUP as i32) {
+        return true;
+    }
+    matches!(
+        error.kind(),
+        ErrorKind::Unsupported | ErrorKind::InvalidInput
+    )
 }
 
 /// Returns the path of `path` below `root`, with `/` between the parts, or
@@ -732,7 +765,7 @@ mod tests {
         let line = format!("{hash}\tpage.html\t\n");
         std::fs::write(&path, bytes).unwrap();
         std::fs::write(&path, b"edit before journal").unwrap();
-        journal.written(&path, None, Some(hash));
+        journal.written(&path, None, Some(hash)).unwrap();
         assert_eq!(
             std::fs::read_to_string(root.join(PENDING_FILE)).unwrap(),
             format!("page.html\n{line}")
@@ -746,6 +779,39 @@ mod tests {
         assert_eq!(
             OutputRecord::load(&root).state_of(&path).unwrap(),
             Existing::Changed
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_with_no_sync_operation_is_no_error() {
+        use nix::errno::Errno;
+        let is_ignored = |code: Errno| super::has_no_sync(&std::io::Error::from(code));
+        assert!([Errno::ENOTSUP, Errno::EINVAL].into_iter().all(is_ignored));
+        assert!(![Errno::EIO, Errno::ENOSPC].into_iter().any(is_ignored));
+    }
+
+    #[test]
+    fn a_hash_line_that_cannot_be_written_is_an_error_and_the_record_keeps_the_hash() {
+        use super::{Existing, OutputRecord, PENDING_FILE};
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("weavon-hash-line-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("page.html");
+        let mut record = OutputRecord::load(&root);
+        let journal = record.begin(std::slice::from_ref(&path)).unwrap();
+        journal.writes.lock().unwrap().0 = std::fs::File::open(root.join(PENDING_FILE)).unwrap();
+        std::fs::write(&path, b"output").unwrap();
+        let hash = weavon::shared::sha256_hex(b"output");
+        let error = journal.written(&path, None, Some(hash)).unwrap_err();
+        assert!(error.to_string().contains(PENDING_FILE), "{error}");
+        journal.finish(&mut record);
+        assert_eq!(
+            OutputRecord::load(&root).state_of(&path).unwrap(),
+            Existing::Unchanged
         );
         std::fs::remove_dir_all(root).unwrap();
     }

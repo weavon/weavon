@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 use weavon_core::shared::IntoText;
 
+use crate::{BoxError, CrateResult as Result};
 use weavon_ast::sort::SortCold;
 use weavon_ast::{
     MetaValue,
     json::{JsonItems, JsonKind, JsonValue},
 };
-use weavon_core::{Error, Result};
+use weavon_core::{Context, Error};
 
 /// JSON object fields in key order.
 #[derive(Default)]
@@ -59,11 +60,11 @@ impl<'a> IntoIterator for Object<'a> {
     }
 }
 
-pub(crate) fn decoding(message: &str) -> Error {
-    Error::IpynbDecoding(message.into_text())
+pub(crate) fn decoding(message: &str) -> BoxError {
+    Error::IpynbDecoding(message.into_text()).into()
 }
 
-pub(crate) fn invalid() -> Error {
+pub(crate) fn invalid() -> BoxError {
     decoding("Error in $: expected nbformat <= 3")
 }
 
@@ -71,19 +72,25 @@ pub(crate) fn invalid() -> Error {
 pub(crate) enum Fault {
     Field(&'static str),
     CellNotObject,
-    Explained(Error),
+    Explained(BoxError),
+}
+
+impl From<BoxError> for Fault {
+    fn from(error: BoxError) -> Self {
+        Self::Explained(error)
+    }
 }
 
 impl From<Error> for Fault {
     fn from(error: Error) -> Self {
-        Self::Explained(error)
+        Self::Explained(error.into())
     }
 }
 
 impl Fault {
     /// Returns the error for a fault in `part` of the notebook. Compat mode
     /// has one message for all faults.
-    pub(crate) fn explain(self, part: &str, native: bool) -> Error {
+    pub(crate) fn explain(self, part: &str, native: bool) -> BoxError {
         match self {
             Self::Explained(error) => error,
             _ if !native => invalid(),
@@ -98,7 +105,7 @@ impl Fault {
     }
 }
 
-pub(crate) fn budget_error() -> Error {
+pub(crate) fn budget_error() -> BoxError {
     decoding("Notebook exceeds the conversion size limit")
 }
 
@@ -163,7 +170,11 @@ impl<'a> Iterator for Children<'a> {
     }
 }
 
-pub(crate) fn metadata(root: JsonValue<'_>, budget: &mut usize) -> Result<MetaValue> {
+pub(crate) fn metadata(
+    root: JsonValue<'_>,
+    budget: &mut usize,
+    context: &Context,
+) -> Result<MetaValue> {
     enum Container {
         Object(BTreeMap<weavon_ast::Text, MetaValue>),
         Array(Vec<MetaValue>),
@@ -172,6 +183,7 @@ pub(crate) fn metadata(root: JsonValue<'_>, budget: &mut usize) -> Result<MetaVa
     let mut next = Some((None, root));
     loop {
         let (key, built) = if let Some((key, value)) = next {
+            crate::check_deadline(context)?;
             charge(budget, 1 + key.map_or(0, str::len))?;
             let built = match value.kind() {
                 JsonKind::Object => {
@@ -329,7 +341,6 @@ fn number(source: &str, mode: NumberFormat, budget: &mut usize) -> Result<String
     }
     if !force_exponent && (0..=7).contains(&point) {
         let point = point as usize;
-        charge(budget, count.max(point).saturating_add(sign.len() + 2))?;
         let mut result = String::from(sign);
         if point == 0 {
             result.push_str("0.");
@@ -344,15 +355,15 @@ fn number(source: &str, mode: NumberFormat, budget: &mut usize) -> Result<String
             result.extend(std::iter::repeat_n('0', point - count));
             result.push_str(".0");
         }
+        charge(budget, result.len())?;
         Ok(result)
     } else {
-        charge(budget, count.saturating_add(24))?;
         let (first, rest) = significant.split_at(1);
         let rest = if rest.is_empty() { "0" } else { rest };
-        Ok(format!(
-            "{sign}{first}.{rest}e{}",
-            point.checked_sub(1).ok_or_else(budget_error)?
-        ))
+        let exponent = point.checked_sub(1).ok_or_else(budget_error)?;
+        let result = format!("{sign}{first}.{rest}e{exponent}");
+        charge(budget, result.len())?;
+        Ok(result)
     }
 }
 

@@ -107,6 +107,13 @@ impl<'a> Scanner<'a> {
         self.at
     }
 
+    /// Moves to byte offset `at`, or to the end of the input when `at` is past
+    /// it, after a caller read an event itself. When the caller slices a `str`
+    /// with the ranges of the next tokens, `at` must be a character boundary.
+    pub fn seek(&mut self, at: usize) {
+        self.at = at.min(self.bytes.len());
+    }
+
     /// Reads one event. Offsets are valid string boundaries for UTF-8 input.
     pub fn read(&mut self) -> Result<Token, Error> {
         let start = self.at;
@@ -565,7 +572,7 @@ impl<'a> AttributeNames<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BadReference, predefined_or_char_reference};
+    use super::{BadReference, Kind, Scanner, predefined_or_char_reference};
 
     #[test]
     fn resolves_predefined_entities_and_character_references() {
@@ -588,5 +595,13 @@ mod tests {
         for (name, expected) in cases {
             assert_eq!(predefined_or_char_reference(name), expected, "&{name};");
         }
+    }
+
+    #[test]
+    fn a_seek_past_the_end_reads_the_end() {
+        let mut scanner = Scanner::new(b"<a/>");
+        scanner.seek(100);
+        assert_eq!(scanner.position(), 4);
+        assert!(matches!(scanner.read(), Ok(token) if token.kind == Kind::Eof));
     }
 }

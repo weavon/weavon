@@ -338,8 +338,6 @@ pub(crate) struct W<'a> {
     pub in_heading: bool,
     /// `true` inside a CommonMark heading that contains a `LineBreak`.
     pub heading_has_breaks: bool,
-    /// `true` inside `math_fallback` (suppresses `plain+gutenberg` `_` on `Emph`).
-    pub in_math: bool,
     /// The number of images written so far.
     pub images: usize,
     /// The number of Markdown `[...]` links written so far.
@@ -421,7 +419,6 @@ impl<'a> W<'a> {
             in_table: false,
             in_heading: false,
             heading_has_breaks: false,
-            in_math: false,
             in_toc: false,
             images: 0,
             links: 0,

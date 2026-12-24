@@ -147,52 +147,22 @@ impl TokenIndex {
         while self.blanks.last().is_none_or(|&b| b <= at.0) && self.read_line(view) {}
         let outer = view.advance(at, 1);
         let mut p = self.skip_space(view, view.advance(at, 2))?;
-        if view.byte(p) != Some(b'<') && !self.parens.contains(&view.stored(outer)) {
-            return None;
-        }
         if view.byte(p) == Some(b'<') {
             let end = self.next(view, view.advance(p, 1), Mark::Byte(b'>'), true)?;
             if end.0 != p.0 {
                 return None;
             }
-            p = view.advance(end, 1);
+            p = self.skip_space(view, view.advance(end, 1))?;
         } else {
-            let mut depth = 0usize;
-            loop {
-                let Some(c) = view.byte(p) else {
-                    let next = self.skip_space(view, (p.0 + 1, 0))?;
-                    if matches!(view.byte(next), Some(b'"' | b'\'' | b')')) {
-                        p = next;
-                        break;
-                    }
-                    p = next;
-                    continue;
-                };
-                crate::step(1);
-                match c {
-                    b'\\' => p.1 += 2,
-                    b'(' => {
-                        depth += 1;
-                        p.1 += 1;
-                    }
-                    b')' if depth == 0 => break,
-                    b')' => {
-                        depth -= 1;
-                        p.1 += 1;
-                    }
-                    b' ' => {
-                        let next = self.skip_space(view, p)?;
-                        if matches!(view.byte(next), Some(b'"' | b'\'' | b')')) {
-                            p = next;
-                            break;
-                        }
-                        p = next;
-                    }
-                    _ => p.1 += 1,
-                }
+            let close = *self.parens.get(&view.stored(outer))?;
+            if close.0 >= view.end() {
+                return None;
             }
+            let close = view.position(close);
+            p = self
+                .next(view, view.advance(p, 1), Mark::UrlStop, true)
+                .map_or(close, |stop| stop.min(close));
         }
-        p = self.skip_space(view, p)?;
         if let Some(q @ (b'"' | b'\'')) = view.byte(p) {
             let end = self.next(view, view.advance(p, 1), Mark::TitleEnd(q), true)?;
             p = self.skip_space(view, view.advance(end, 1))?;

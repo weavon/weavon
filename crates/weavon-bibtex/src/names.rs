@@ -66,7 +66,7 @@ fn bib_name(text: &str, use_prefix: bool, limits: &Limits) -> Result<Option<Fiel
     let mut name = Fields::new();
     if text == "others" || whole_group(text) {
         return Ok(plain(text, limits)?.map(|value| {
-            string(&mut name, "literal", value);
+            string(&mut name, "literal", &value);
             name
         }));
     }
@@ -93,7 +93,7 @@ fn bib_name(text: &str, use_prefix: bool, limits: &Limits) -> Result<Option<Fiel
             let Some(value) = plain(value.trim(), limits)? else {
                 return Ok(None);
             };
-            string(&mut name, key, value);
+            string(&mut name, key, &value);
         }
         return Ok(Some(name));
     }
@@ -105,7 +105,7 @@ fn bib_name(text: &str, use_prefix: bool, limits: &Limits) -> Result<Option<Fiel
             if key == "given" {
                 value = space_initials(&value);
             }
-            string(&mut name, key, value);
+            string(&mut name, key, &value);
         }
     }
     Ok(Some(name))
@@ -214,7 +214,7 @@ pub(crate) fn ris(text: &str) -> MetaValue {
     let text = normalized(text);
     for (key, value) in name_parts(&split(&text, ","), false) {
         if !value.is_empty() {
-            string(&mut name, key, value);
+            string(&mut name, key, &value);
         }
     }
     MetaValue::MetaMap(name)

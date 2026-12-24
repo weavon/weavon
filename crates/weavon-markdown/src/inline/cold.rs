@@ -7,13 +7,14 @@
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
-    Attr, Block, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target, Text,
+    Attr, Block, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target, Text, ucd,
 };
 use weavon_core::Extension;
 use weavon_core::FormatId;
 use weavon_core::options::Abbreviations;
 use weavon_core::shared::{IntoText, text_from};
 use weavon_latex_reader::{CommandClass, RawKind};
+use weavon_markdown_core::block::lists::example_label_len;
 
 use crate::block::{SPACE, escape_uri};
 
@@ -153,110 +154,86 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
     }
 
     pub(crate) fn at_sign(&mut self, out: &mut Vec<Inline>) -> bool {
-        if is_alnum(self.prev()) || self.prev() == Some('.') {
-            return false;
-        }
-        // The key ends at the first character that cannot be in a key.
-        let end = if self.s.byte(self.i + 1) == Some(b'{') {
-            let from = self.i + 1;
-            self.find(Find::Char('}'), from)
-                .map_or(self.s.len(), |k| k + 1)
-        } else {
-            let mut k = self.i + 1;
-            if self.s.byte(k) == Some(b'*') {
-                k += 1;
-            }
-            while let Some(c) = self.s.char_at(k) {
-                if !(c.is_alphanumeric() || c == '_' || ":.#$%&-+?<>~/".contains(c)) {
-                    break;
-                }
-                k += c.len_utf8();
-            }
-            k
-        };
-        let raw_slice = self.slice(self.i, end);
-        let Some((key, len)) = cite_key(raw_slice) else {
-            return false;
-        };
-        if self.ext(Extension::ExampleLists)
-            && let Some((number, defined_on)) = self.p.examples.get(&key).copied()
-        {
-            if defined_on > self.p.source_line && self.ext(Extension::Citations) {
-                self.cite_note_num();
-            }
-            self.i += len;
-            let mut num = Text::default();
-            let _ = std::fmt::Write::write_fmt(&mut num, format_args!("{number}"));
-            out.push(Inline::Str(num));
-            return true;
-        }
-        if !self.ext(Extension::Citations) {
-            return false;
-        }
-        let suppress = false;
         let start = self.i;
-        self.i += len;
+        let key = if self.ext(Extension::Citations) && !self.after_word() {
+            self.cite_key(start)
+        } else {
+            None
+        };
+        let Some((key, end)) = key.filter(|(key, _)| !self.p.examples.contains_key(key)) else {
+            return self.example_reference(out);
+        };
+        self.i = end;
         let note_num = self.cite_note_num();
-        let mut more: Vec<Citation> = Vec::new();
-        let mut suffix = Vec::new();
-        let mut k = self.i;
-        while self.s.byte(k) == Some(b' ') {
-            k += 1;
-        }
-        if self.s.byte(k) == Some(b'[')
-            && let Some(end) = self.matching_bracket(k)
-        {
-            let inner = self.slice(k + 1, end);
-            let parts = split_citations(inner);
-            let Some((first, rest)) = parts.split_first() else {
-                return false;
-            };
-            let (suffix_text, remaining) = if find_cite_key(first).is_some() {
-                (None, parts.as_slice())
-            } else {
-                (Some(*first), rest)
-            };
-            let after = self.s.byte(end + 1);
-            if !matches!(after, Some(b'(' | b'{')) && !remaining.is_empty() {
-                let saved = self.p.note_number;
-                if !self.p.in_note {
-                    self.p.note_number = note_num - 1;
-                }
-                if let Some(cites) = self.citations(remaining) {
-                    more = cites;
-                    if let Some(text) = suffix_text {
-                        suffix = self.suffix(text);
-                    }
-                    self.i = end + 1;
-                }
-                self.p.note_number = saved;
-            } else if parts.len() == 1
-                && suffix_text.is_some()
-                && !inner.starts_with('^')
-                && !matches!(after, Some(b'(' | b'[' | b'{'))
-            {
-                suffix = self.suffix(inner);
-                self.i = end + 1;
+        let mut open = end;
+        let mut gap = ' ';
+        while let Some(b @ (b' ' | b'\t' | b'\n')) = self.s.byte(open) {
+            if b == b'\n' {
+                gap = '\n';
             }
+            open += 1;
         }
+        let mut suffix = Vec::new();
+        let mut more = Vec::new();
         // Oracle: the text of `@{key}` leaves out the braces.
-        let raw = format!("@{key}{}", self.slice(start + len, self.i));
-        let cite = Citation {
+        let mut raw = format!("@{key}");
+        if self.s.byte(open) == Some(b'[')
+            && let Some(close) = self.matching_bracket(open)
+            && !self.bracket_continues(close)
+            && let Some(group) = self.cite_group(open, close, true)
+        {
+            suffix = group.locator.unwrap_or_default();
+            more = group.cites;
+            self.i = close + 1;
+            raw.push(gap);
+            raw.push_str(self.slice(open, self.i));
+        }
+        self.p.note_number = note_num;
+        // Oracle: a key after the locator of `@a [p. 3]` ends a group, a key
+        // after `@a` or `@a [@b]` does not.
+        if self.i == end || !more.is_empty() {
+            self.word_end = (self.i, false);
+        }
+        let mut all = Vec::with_capacity(1 + more.len());
+        all.push(Citation {
             id: key,
             prefix: Vec::new(),
             suffix,
-            mode: if suppress {
-                CitationMode::SuppressAuthor
-            } else {
-                CitationMode::AuthorInText
-            },
+            mode: CitationMode::AuthorInText,
             note_num,
             hash: 0,
-        };
-        let mut all = Vec::with_capacity(1 + more.len());
-        all.push(cite);
+        });
         all.extend(more);
         out.push(Inline::cite(all, raw_content(&raw)));
+        true
+    }
+
+    /// Reads `@label` as the number of an example. A label with no example is
+    /// text (oracle: `a@_b_` has no emphasis).
+    fn example_reference(&mut self, out: &mut Vec<Inline>) -> bool {
+        if !self.ext(Extension::ExampleLists) {
+            return false;
+        }
+        let from = self.i + 1;
+        let len = example_label_len(self.s.slice(from..self.s.len()).unwrap_or(""));
+        if len == 0 {
+            return false;
+        }
+        let label = self.slice(from, from + len);
+        let text = match self.p.examples.get(label).copied() {
+            Some((number, defined_on)) => {
+                if defined_on > self.p.source_line && self.ext(Extension::Citations) {
+                    self.cite_note_num();
+                }
+                let mut text = Text::default();
+                let _ = std::fmt::Write::write_fmt(&mut text, format_args!("{number}"));
+                text
+            }
+            None => self.text(self.i, from + len),
+        };
+        self.i = from + len;
+        self.word_end = (self.i, false);
+        out.push(Inline::Str(text));
         true
     }
 
@@ -264,17 +241,19 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
         let start = self.i;
         self.i += 1;
         let mark = out.len();
-        if !self.at_sign(out) {
-            self.i = start;
-            return false;
-        }
+        let note_number = self.p.note_number;
+        self.at_sign(out);
         // The citation text leaves out the `-`.
         if let Some(Inline::Cite(b)) = out.get_mut(mark)
             && let Some(first) = b.0.first_mut()
         {
             first.mode = CitationMode::SuppressAuthor;
+            return true;
         }
-        true
+        out.truncate(mark);
+        self.p.note_number = note_number;
+        self.i = start;
+        false
     }
 
     pub(crate) fn bare_uri(&mut self, out: &mut Vec<Inline>) -> bool {
@@ -287,7 +266,7 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
             return false;
         }
         let cur_i = self.i;
-        let space = self.find(Find::Space, cur_i).unwrap_or(self.s.len());
+        let space = self.find(Find::Space, cur_i).unwrap_or(self.s.hi);
         let has_at = self.find(Find::Char('@'), cur_i).is_some_and(|k| k < space);
         let mut scheme_end = self.i;
         while scheme_end < space
@@ -303,14 +282,13 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
         if !has_at && !has_scheme {
             return false;
         }
-        let mut end = self.i;
-        while let Some(c) = self.s.char_at(end) {
-            if c.is_whitespace() || c == '<' || c == '>' {
-                break;
-            }
-            end += c.len_utf8();
+        let mut end = space;
+        for tag in ['<', '>'] {
+            end = self
+                .find(Find::Char(tag), cur_i)
+                .map_or(end, |at| at.min(end));
         }
-        let rest = self.slice(self.i, end);
+        let rest = self.s.slice(cur_i..end).unwrap_or("");
         if let Some(len) = bare_email_len(rest) {
             let Some(email_slice) = rest.get(..len) else {
                 return false;
@@ -325,40 +303,22 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
             out.push(Inline::link(attr, vec![Inline::Str(email)], target));
             return true;
         }
-        let Some(scheme_len) = rest.find(':') else {
-            return false;
-        };
-        let Some(scheme) = rest.get(..scheme_len) else {
-            return false;
-        };
-        if !weavon_ast::is_name!(
-            scheme.to_ascii_lowercase().as_str(),
-            "http" | "https" | "ftp" | "mailto" | "file" | "data" | "irc" | "tel"
-        ) {
+        let scheme_len = scheme_end - cur_i;
+        let scheme = rest.get(..scheme_len).unwrap_or("");
+        if !has_scheme
+            || !weavon_ast::is_name!(
+                scheme.to_ascii_lowercase().as_str(),
+                "http" | "https" | "ftp" | "mailto" | "file" | "data" | "irc" | "tel"
+            )
+        {
             return false;
         }
-        let mut end = rest
-            .find(|c: char| c.is_whitespace() || c == '<' || c == '>')
-            .unwrap_or(rest.len());
-        let Some(url_part) = rest.get(..end) else {
-            return false;
-        };
-        let mut trimmed = url_part.trim_end_matches(['.', ',', ';', ':', '!', '?', '"', '\'']);
-        // Trimming removes no `(`, so one count of each serves each step.
-        let opens = trimmed.matches('(').count();
-        let mut closes = trimmed.matches(')').count();
-        while trimmed.ends_with(')') && closes > opens {
-            closes -= 1;
-            trimmed = trimmed.get(..trimmed.len() - 1).unwrap_or("");
-            trimmed = trimmed.trim_end_matches(['.', ',', ';', ':', '!', '?', '"', '\'']);
-        }
-        end = trimmed.len();
-        if end <= scheme_len + 1 {
+        let len = uri_len(rest.get(scheme_len + 1..).unwrap_or(""));
+        if len == 0 {
             return false;
         }
-        let Some(url_slice) = rest.get(..end) else {
-            return false;
-        };
+        let end = scheme_len + 1 + len;
+        let url_slice = rest.get(..end).unwrap_or("");
         let url = text_from(url_slice);
         self.i += end;
         let attr = Attr::new("", vec!["uri".into_text()], vec![]);
@@ -410,18 +370,20 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
             };
             (text, raw)
         };
-        crate::block::Cold(self.p).keep_graphicspath(&raw.text, false);
-        if matches!(
+        let is_block = matches!(
             raw.kind,
             RawKind::Environment { math: false } | RawKind::Command(CommandClass::Block)
-        ) && self.window != Window::Text
-        {
+        );
+        if is_block && self.window != Window::Text {
             // The inline text of a link, a span or a note ends at raw TeX
             // that is a block, as at a block tag.
+            let dropped = self.s.slice(start..self.s.hi).unwrap_or("");
+            crate::block::Cold(self.p).keep_dropped_graphicspath(dropped);
             self.s.hi = self.i;
             self.p.block_tag_cuts += 1;
             return true;
         }
+        crate::block::Cold(self.p).keep_graphicspath(&raw.text, false);
         let content = if raw.kind == RawKind::Definition {
             (self.p.cold.define_macros)(self.p, &raw.text);
             raw.text
@@ -706,4 +668,39 @@ pub(crate) fn strip_comments(xs: Vec<Inline>) -> Vec<Inline> {
         }
     }
     joined
+}
+
+/// Returns the length of the part of a bare URI after `scheme:` in `text`.
+/// Oracle: that part does not start with `*`, `_` or `]`. A mark is a run of
+/// commas, one of the ASCII signs below, or a character past ASCII that is no
+/// letter and no number. It belongs to the URI when a character that is no
+/// mark comes next, or when it closes an ASCII bracket around such characters
+/// only.
+fn uri_len(text: &str) -> usize {
+    if text.starts_with(['*', '_', ']']) {
+        return 0;
+    }
+    let is_mark = |c: char| {
+        if c.is_ascii() {
+            ".,;:!?\"'()[]{}*^`|~".contains(c)
+        } else {
+            !ucd::general_category_15_1(c).is_alphanumeric()
+        }
+    };
+    let mut last_mark = None;
+    let mut chars = text.char_indices().peekable();
+    while let Some((start, c)) = chars.next() {
+        if !is_mark(c) {
+            continue;
+        }
+        while c == ',' && chars.next_if(|&(_, next)| next == c).is_some() {}
+        let closes = last_mark.is_some_and(|(at, open)| {
+            matches!((open, c), ('(', ')') | ('[', ']') | ('{', '}')) && start > at + 1
+        });
+        if !closes && chars.peek().is_none_or(|&(_, next)| is_mark(next)) {
+            return start;
+        }
+        last_mark = Some((start, c));
+    }
+    text.len()
 }

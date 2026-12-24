@@ -1,5 +1,7 @@
 //! The internal subset of a document type declaration.
 
+use std::collections::HashSet;
+
 use super::{is_name_char, skip_space};
 
 #[cfg(test)]
@@ -14,124 +16,114 @@ fn step(_bytes: usize) {
     SUBSET_STEPS.with(|steps| steps.set(steps.get() + _bytes));
 }
 
-/// The place and the contexts of an error in a document type declaration.
+/// The byte offset and the contexts of an error in a document type declaration.
 pub(super) type SubsetError = (usize, &'static [&'static str]);
 
-/// Reads the internal subset of a document type declaration from byte `at`
-/// of `body` (the text between `<!DOCTYPE` and the final `>`). The
-/// grammar comes from oracle matrices (`tests/replay/parse-errors.txt`, cases `dtd-*`):
+/// Returns the text after `PUBLIC "ID" "URI"` or `SYSTEM "URI"`.
+pub(super) fn after_external_id(text: &str) -> Option<&str> {
+    let (literals, mut rest) = match text.strip_prefix("PUBLIC") {
+        Some(rest) => (2, rest),
+        None => (1, text.strip_prefix("SYSTEM")?),
+    };
+    for _ in 0..literals {
+        rest = skip_space(rest);
+        let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        rest = rest.get(1..)?.split_once(quote)?.1;
+    }
+    Some(rest)
+}
+
+/// Reads the internal subset of a document type declaration, which starts at
+/// byte `start` of `text`. Returns its entities and the offset after its `]`.
+/// The grammar comes from oracle matrices (`tests/replay/parse-errors.txt`,
+/// cases `dtd-*`):
 ///
-/// - `<!ENTITY NAME "VALUE">` defines an entity. After the name, another
-///   form is skipped as markup and defines nothing. A missing name is an
-///   error.
-/// - `<!--` skips through the next `-->`; with no `-->`, it is markup.
+/// - `<!ENTITY NAME "VALUE">` defines an entity. Another form is markup that
+///   defines nothing.
+/// - `<!--` skips through the next `-->`. When the rest of the subset is an
+///   error on this path, it is markup.
 /// - Other markup `<...>` skips to its `>`, over quoted strings. A `<` or a
 ///   `]` before that `>` is an error.
-/// - Other text skips to the next `<` or `]`; a `>` in it is an error.
+/// - Other text skips to the next `<` or `]`. A `>` in it is an error.
 ///
-/// The upstream parser is recursive, so each error shows the position of
-/// the first markup item of the subset, or the place of the error when text
-/// comes before any markup. Text after the closing `]` shows its own position.
-pub(super) fn parse_subset(body: &str, start: usize) -> Result<Vec<(String, String)>, SubsetError> {
-    const DOCTYPE: &[&str] = &["DOCTYPE"];
-    let mut first_markup: Option<usize> = None;
-    let mut at = start;
+/// Oracle: each error shows the position of the first item of the subset.
+pub(super) fn parse_subset(
+    text: &str,
+    start: usize,
+) -> Result<(Vec<(String, String)>, usize), SubsetError> {
     let mut entities = Vec::new();
-    // A search for `-->` that failed once fails at each later position too.
-    let mut no_comment_end = false;
+    // The comments that can still be markup, with the number of entities
+    // before each.
+    let mut comments: Vec<(usize, usize)> = Vec::new();
+    // A second path to an item fails as the first path did.
+    let mut seen = HashSet::new();
+    // The start and the result of the last search for `-->`.
+    let mut search: Option<(usize, Option<usize>)> = None;
+    let mut first_item = None;
+    let mut at = start;
     loop {
-        let rest = body.get(at..).unwrap_or("");
-        let fail = (first_markup.unwrap_or(at), DOCTYPE);
-        match rest.as_bytes().first() {
-            None => return Err(fail),
-            Some(b']') => {
-                let tail = rest.get(1..).unwrap_or("");
-                let after = at + 1 + (tail.len() - tail.trim_start().len());
-                return if after == body.len() {
-                    Ok(entities)
-                } else {
-                    Err((after, &["DOCTYPE", "'>'"]))
-                };
+        let found = text.get(at..).and_then(|rest| rest.find(['<', ']', '>']));
+        step(found.unwrap_or(text.len() - at));
+        let first = *first_item.get_or_insert(found.map_or(start, |found| at + found));
+        let item = found.map_or(text.len(), |found| at + found);
+        let rest = text.get(item..).unwrap_or("");
+        let mut end = if rest.is_empty() || !seen.insert(item) {
+            None
+        } else if rest.starts_with(']') {
+            return Ok((entities, item + 1));
+        } else if let Some(comment) = rest.strip_prefix("<!--") {
+            let from = item + "<!--".len();
+            if search.is_none_or(|(start, end)| from < start || end.is_some_and(|end| end < from)) {
+                let found = comment.find("-->");
+                step(found.unwrap_or(comment.len()));
+                search = Some((from, found.map(|found| from + found)));
             }
-            Some(b'<') => {
-                first_markup.get_or_insert(at);
-                let fail = (first_markup.unwrap_or(at), DOCTYPE);
-                let comment_end = match rest.strip_prefix("<!--") {
-                    Some(comment) if !no_comment_end => {
-                        let end = comment.find("-->");
-                        no_comment_end = end.is_none();
-                        step(end.unwrap_or(comment.len()));
-                        end.map(|end| 4 + end + 3)
-                    }
-                    _ => None,
-                };
-                let length = match (comment_end, rest.strip_prefix("<!ENTITY")) {
-                    (Some(length), _) => length,
-                    (None, Some(declaration)) => {
-                        let (entity, length) = entity_declaration(declaration).ok_or(fail)?;
-                        if entity.is_some() {
-                            entities.extend(entity);
-                            length
-                        } else {
-                            length + skip_markup(rest.get(length..).unwrap_or("")).ok_or(fail)?
-                        }
-                    }
-                    (None, None) => 1 + skip_markup(rest.get(1..).unwrap_or("")).ok_or(fail)?,
-                };
-                step(length);
-                at += length;
+            comments.push((item, entities.len()));
+            search.and_then(|(_, end)| Some(end? + "-->".len()))
+        } else if rest.starts_with('<') {
+            entities.extend(entity(rest));
+            markup_end(text, item + 1)
+        } else {
+            None
+        };
+        at = loop {
+            if let Some(end) = end {
+                break end;
             }
-            Some(_) => {
-                let length = rest.find(['<', ']', '>']).unwrap_or(rest.len());
-                if rest.get(length..).is_some_and(|s| s.starts_with('>')) {
-                    return Err((first_markup.unwrap_or(at + length), DOCTYPE));
-                }
-                step(length);
-                at += length;
-            }
-        }
+            let (comment, known) = comments.pop().ok_or((first, &["DOCTYPE"][..]))?;
+            entities.truncate(known);
+            end = markup_end(text, comment + 1);
+        };
     }
 }
 
-/// The length of markup up to and including its `>`, over quoted strings.
-/// `None` for a `<` or a `]` before the `>`, an unclosed quote, or no `>`.
-fn skip_markup(text: &str) -> Option<usize> {
-    let mut at = 0;
-    while let Some(found) = text.get(at..)?.find(['"', '\'', '>', '<', ']']) {
-        let index = at + found;
+/// The offset after the `>` that ends the markup around `at`, over quoted
+/// strings. `None` for a `<` or a `]` before the `>`, an unclosed quote, or
+/// no `>`.
+fn markup_end(text: &str, mut at: usize) -> Option<usize> {
+    loop {
+        let index = at + text.get(at..)?.find(['"', '\'', '>', '<', ']'])?;
+        step(index + 1 - at);
+        at = index + 1;
         match text.as_bytes().get(index) {
-            Some(b'>') => return Some(index + 1),
+            Some(b'>') => return Some(at),
             Some(&quote @ (b'"' | b'\'')) => {
-                let close = text.get(index + 1..)?.find(char::from(quote))?;
-                at = index + 1 + close + 1;
+                let close = text.get(at..)?.find(char::from(quote))? + 1;
+                step(close);
+                at += close;
             }
             _ => return None,
         }
     }
-    None
 }
 
-/// The rest of `<!ENTITY`: the entity, if the declaration has the form
-/// `NAME "VALUE" >`, and the length that was read including `<!ENTITY`.
-/// `None` means that the name is missing.
-fn entity_declaration(text: &str) -> Option<(Option<(String, String)>, usize)> {
-    let read = |rest: &str| "<!ENTITY".len() + text.len() - rest.len();
-    let rest = skip_space(text);
-    let name_length = rest.find(|c: char| !is_name_char(c)).unwrap_or(rest.len());
-    if name_length == 0 {
-        return None;
-    }
-    let (name, rest) = rest.split_at_checked(name_length)?;
+/// Reads the entity of `<!ENTITY NAME "VALUE" >` at the start of `text`.
+fn entity(text: &str) -> Option<(String, String)> {
+    let rest = skip_space(text.strip_prefix("<!ENTITY")?);
+    let (name, rest) = rest.split_at(rest.find(|c| !is_name_char(c))?);
     let rest = skip_space(rest);
-    let Some(quote) = rest.chars().next().filter(|q| matches!(q, '"' | '\'')) else {
-        return Some((None, read(rest)));
-    };
-    let Some((value, tail)) = rest.get(1..).and_then(|s| s.split_once(quote)) else {
-        return Some((None, read(rest)));
-    };
-    let after = skip_space(tail);
-    match after.strip_prefix('>') {
-        Some(end) => Some((Some((name.to_owned(), value.to_owned())), read(end))),
-        None => Some((None, read(after))),
-    }
+    let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let (value, tail) = rest.get(1..)?.split_once(quote)?;
+    (!name.is_empty() && skip_space(tail).starts_with('>'))
+        .then(|| (name.to_owned(), value.to_owned()))
 }

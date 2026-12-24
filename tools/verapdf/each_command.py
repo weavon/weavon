@@ -7,10 +7,12 @@ reason. A name in `weavon --help --json` that is in neither table fails the
 run, so a person must put each new name in one of them.
 
 Each PDF must pass PDF/A-2u and PDF/UA-1, also after an edit. A
-`--pdf-standard` output must pass that standard and PDF/UA-1. The run fails (exit 1) when a command writes no PDF, when a
-PDF fails its profile, or when a command or an input format has fewer than
-MIN_FILES files. An input that the reader refuses (exit 64) counts as no file.
-A missing or different veraPDF gives exit 77.
+`--pdf-standard` output must pass that standard and PDF/UA-1. The output of
+`redact --profile all` must pass PDF/A-2u only, because the command removes the
+title that PDF/UA-1 needs. The run fails (exit 1) when a command writes no PDF,
+when a PDF fails its profile, or when a command or an input format has fewer
+than MIN_FILES files. An input that the reader refuses (exit 64) counts as no
+file. A missing or different veraPDF gives exit 77.
 
     python3 -B tools/verapdf/each_command.py [--list] [--weavon CMD]
         [--verapdf CMD] [--only TEXT] [--out DIR]
@@ -343,6 +345,9 @@ def redact_jobs(bench: Bench) -> Iterator[Job]:
         for args in [("--profile", "pii"), ("--profile", "pii", "--term", "the")]:
             for path in inputs:
                 yield Job("redact", f"{kind}, {' '.join(args)}", path.name, bench.call("redact", path, *args, "-o", "out.pdf"))
+        for path in inputs:
+            make = bench.call("redact", path, "--term", "the", "-o", "out.pdf")
+            yield Job("redact", f"{kind}, --profile all --term the", path.name, make, (A2U,))
 
 
 def watch_jobs(bench: Bench) -> Iterator[Job]:
@@ -620,6 +625,8 @@ def main(argv: list[str] | None = None) -> int:
             print(table(results))
             if not args.only:
                 problems += count_problems(results, commands, bench.input_formats)
+            if not commands:
+                problems.append(f"no command contains {args.only}")
             bad = [result for result in results if result.verdict != "pass"]
             if bad:
                 problems.append(f"checks: {len(results)}, failures: {len(bad)}")

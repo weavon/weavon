@@ -82,8 +82,6 @@ pub(super) fn split_glob(input: &str) -> (String, String) {
     (base, parts.at(first..).join("/"))
 }
 
-const OUTPUT_MARKER: &str = ".weavon-output";
-
 /// Marks a generated output directory so subsequent `weavon build .` walks
 /// skip it instead of re-converting generated outputs. Never marks the
 /// current working directory or project root.
@@ -95,7 +93,7 @@ pub(super) fn mark_weavon_output_dir(output_root: &Path, project_root: Option<&P
         return;
     }
     if output_root.is_dir() {
-        let _ = write_bytes_atomic(&output_root.join(OUTPUT_MARKER), b"weavon-output\n");
+        let _ = write_bytes_atomic(&output_root.join(MARKER_FILE), MARKER_TEXT.as_bytes());
     }
 }
 
@@ -135,7 +133,7 @@ pub(super) fn walk(dir: &Path, prefix: &str, skip: Option<&Path>, found: &mut Ve
             }
         } else if kind.is_dir() {
             let is_output = is_default_build_dir
-                || path.join(OUTPUT_MARKER).is_file()
+                || path.join(MARKER_FILE).is_file()
                 || skip.is_some_and(|skip| {
                     std::fs::canonicalize(&path).is_ok_and(|path| path == skip)
                 });

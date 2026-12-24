@@ -13,10 +13,15 @@ Usage:
   python3 tools/standalone.py record
 """
 import itertools, json, os, subprocess, sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from oracle import checked_oracle  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "..", "src", "standalone.jsonl")
 P = os.environ["WEAVON_ORACLE_PANDOC"]
+checked_oracle(P)
 
 NAMES = ["body", "toc", "table-of-contents", "title", "pagetitle", "author", "date", "date-meta",
          "lang", "dir", "math", "mathjax", "quotes", "abstract", "abstract-title", "keywords",

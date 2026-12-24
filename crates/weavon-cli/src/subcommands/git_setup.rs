@@ -1,6 +1,9 @@
-//! Installs the Git text conversion and Markdown check.
+//! Installs the Git text conversion, the document merge and the Markdown
+//! check.
 
 #![forbid(unsafe_code)]
+
+mod merge;
 
 use crate::CliResult;
 use std::fs;
@@ -15,46 +18,81 @@ use super::args::{Arg, Args};
 
 const START: &str = "# weavon git-setup";
 const END: &str = "# end weavon git-setup";
-const PATTERNS: &[&str] = &["*.docx", "*.pptx", "*.xlsx", "*.pdf", "*.odt", "*.epub"];
+/// The Git attribute that each file pattern gets.
+const RULES: &[(&str, &str)] = &[
+    ("*.docx", "diff"),
+    ("*.docx", "merge"),
+    ("*.pptx", "diff"),
+    ("*.xlsx", "diff"),
+    ("*.pdf", "diff"),
+    ("*.odt", "diff"),
+    ("*.epub", "diff"),
+];
 const TEXTCONV_KEY: &str = "diff.weavon.textconv";
 const CACHE_KEY: &str = "diff.weavon.cachetextconv";
+const MERGE_NAME_KEY: &str = "merge.weavon.name";
+const MERGE_DRIVER_KEY: &str = "merge.weavon.driver";
+
+pub(super) const OPTIONS: &str = "\
+\x20     --merge BASE OURS THEIRS PATH
+                      The command that Git runs to merge a .docx file. Writes the
+                      result to OURS. A conflict gives exit code 1, and the document
+                      then has the texts of both sides as tracked changes.
+";
+pub(super) const SETUP_COMMAND: &str = "\
+\x20 git              Let Git show the changes of documents, and merge Word files.
+                   See weavon setup git --help.
+";
+
 fn check_script() -> &'static str {
     crate::cold_text::get(crate::cold_text::GIT_SETUP_CHECK)
 }
 const ORIGINAL: &str = "pre-commit.weavon-original";
 
-fn resolved_textconv() -> String {
+/// Returns the shell word that starts this program.
+fn program() -> String {
     let path_var = std::env::var_os("PATH").unwrap_or_default();
-    if super::doctor::find_program("weavon", &path_var).is_some() {
-        "weavon extract --format markdown --".to_owned()
-    } else if let Ok(exe) = std::env::current_exe() {
-        weavon::ast::join_text!(super::setup::quote(&exe), " extract --format markdown --")
-    } else {
-        "weavon extract --format markdown --".to_owned()
+    match std::env::current_exe() {
+        Ok(exe) if super::doctor::find_program("weavon", &path_var).is_none() => {
+            super::setup::quote(&exe)
+        }
+        _ => "weavon".to_owned(),
     }
 }
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
-    let mut args = Args::new("git-setup", "global pre-commit dry-run dir", arguments);
-    let (mut global, mut hook, mut dry) = (false, false, false);
+    let mut args = Args::new(
+        "git-setup",
+        "global pre-commit dry-run dir merge help",
+        arguments,
+    );
+    let (mut global, mut hook, mut dry, mut merges) = (false, false, false, false);
+    let mut files = Vec::new();
     let mut dir = PathBuf::from(".");
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Positional(path) => return Err(args.extra(&path)),
+            Arg::Positional(path) => files.push(path),
             Arg::Option(name, value) => weavon::ast::match_name! { name,
                 "--dir" => dir = PathBuf::from(args.text(name, value)?),
-                "--global" | "--pre-commit" | "--dry-run" => {
+                "--global" | "--pre-commit" | "--dry-run" | "--merge" => {
                     args.flag(name, value)?;
                     match name {
                         "--global" => global = true,
                         "--pre-commit" => hook = true,
+                        "--merge" => merges = true,
                         _ => dry = true,
                     }
                 },
                 _ => return Err(args.unknown(name)),
             },
         }
+    }
+    if merges {
+        return merge::run(&files);
+    }
+    if let Some(extra) = files.first() {
+        return Err(args.extra(extra));
     }
     let scope = if global { "--global" } else { "--local" };
     let attributes = if global {
@@ -76,8 +114,19 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         None
     };
     let attributes_changed = attributes_file(&attributes, dry)?;
-    let textconv = resolved_textconv();
-    let settings = [(TEXTCONV_KEY, textconv.as_str()), (CACHE_KEY, "true")];
+    let program = program();
+    let textconv = weavon_data::concat2(&program, " extract --format markdown --");
+    // Git reads `%%` in the command of a merge driver as `%`.
+    let driver = weavon_data::concat2(
+        &program.replace('%', "%%"),
+        " git-setup --merge -- %O %A %B %P",
+    );
+    let settings = [
+        (TEXTCONV_KEY, textconv.as_str()),
+        (CACHE_KEY, "true"),
+        (MERGE_NAME_KEY, "Weavon document merge"),
+        (MERGE_DRIVER_KEY, &driver),
+    ];
     let mut config_changed = false;
     for (key, value) in settings {
         if git_text(&dir, &["config", scope, "--get", key], true)?.as_deref() != Some(value) {
@@ -99,15 +148,17 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     if !dry {
         let mut details = vec![format!("attributes: {}", attributes.display())];
         if config_changed {
-            details.push(format!("git config {scope} ({TEXTCONV_KEY}={textconv})"));
+            details.push(format!(
+                "git config {scope} ({TEXTCONV_KEY}={textconv}, {MERGE_DRIVER_KEY}={driver})"
+            ));
         }
         if hook_installed {
             details.push("pre-commit hook installed".to_owned());
         }
         let status = if attributes_changed || config_changed || hook_installed {
-            "Configured Git diff integration"
+            "Configured Git diffs and merges"
         } else {
-            "Git diff integration is already configured"
+            "Git diffs and merges are already configured"
         };
         report(&format!("{status} ({}).\n", details.join(", ")))?;
     }
@@ -178,42 +229,45 @@ fn read_existing(path: &Path) -> CliResult<String> {
 
 fn attributes_file(path: &Path, dry: bool) -> CliResult<bool> {
     let text = read_existing(path)?;
-    let missing = PATTERNS
+    let missing = RULES
         .iter()
-        .filter(|&&pattern| !text.lines().any(|line| diff_attr(line, pattern).is_some()))
-        .map(|p| weavon_data::concat2(p, " diff=weavon\n"))
+        .filter(|(pattern, name)| !text.lines().any(|line| sets(line, pattern, name)))
+        .map(|(pattern, name)| weavon_data::concat4(pattern, " ", name, "=weavon\n"))
         .collect::<String>();
     if missing.is_empty() {
         return Ok(false);
     }
-    let block = weavon_data::concat5(START, "\n", &missing, END, "\n");
+    let start = weavon_data::concat2(START, "\n");
+    // Later rules can override these defaults for specific files and directories.
+    let updated = match text.split_once(&start) {
+        Some((before, after)) if after.contains(END) => {
+            weavon_data::concat4(before, &start, &missing, after)
+        }
+        _ => weavon_data::concat5(&start, &missing, END, "\n", &text),
+    };
     if dry {
         report(&format!(
-            "Add default rules at the start of {}\n{block}",
+            "Add default rules at the start of {}\n{start}{missing}{END}\n",
             path.display()
         ))?;
         return Ok(true);
     }
-    // Later rules can override these defaults for specific files and directories.
     let permissions = fs::metadata(path).ok().map(|meta| meta.permissions());
-    replace(path, &(block + &text), permissions)?;
+    replace(path, &updated, permissions)?;
     Ok(true)
 }
 
-fn diff_attr<'a>(line: &'a str, pattern: &str) -> Option<&'a str> {
+/// Returns whether a line of an attributes file gives a value to the
+/// attribute `name` for the files of `pattern`.
+fn sets(line: &str, pattern: &str, name: &str) -> bool {
     let mut fields = line.split_whitespace();
-    let field = fields.next()?;
-    if field
-        .strip_prefix('"')
-        .and_then(|f| f.strip_suffix('"'))
-        .unwrap_or(field)
-        != pattern
-    {
-        return None;
-    }
-    fields.rev().find(|attr| {
-        attr.starts_with("diff=") || weavon::ast::is_name!(*attr, "diff" | "-diff" | "!diff")
-    })
+    let field = fields.next().unwrap_or_default();
+    let unquoted = field.strip_prefix('"').and_then(|f| f.strip_suffix('"'));
+    unquoted.unwrap_or(field) == pattern
+        && fields.any(|attr| {
+            let attr = attr.strip_prefix(['-', '!']).unwrap_or(attr);
+            attr.split('=').next() == Some(name)
+        })
 }
 
 fn pre_commit(path: &Path, dry: bool) -> CliResult<()> {

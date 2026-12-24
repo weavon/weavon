@@ -25,6 +25,10 @@ pub struct WordFonts {
 /// A style that no text uses adds nothing. A theme font reference gives the
 /// typeface of the first theme. Returns `None` for a file that is not a ZIP
 /// archive. A part that does not parse adds nothing.
+#[deprecated(
+    since = "0.4.0",
+    note = "the reader puts the font of each run in the scene model; use `stored_page_count` for the page count"
+)]
 pub fn word_fonts(bytes: &[u8], limits: &ConversionLimits) -> Option<WordFonts> {
     let mut archive = Archive::open(bytes, ArchiveLimits::from_limits(&limits.limits)).ok()?;
     let xml_budget = XmlBudget::new(XmlLimits::from_conversion_limits(limits));
@@ -259,6 +263,7 @@ fn descendants(root: &XmlElement) -> impl Iterator<Item = &XmlElement> {
 }
 
 #[cfg(test)]
+#[expect(deprecated, reason = "the tests cover the deprecated function")]
 mod tests {
     use weavon_archive::zip::ArchiveWriter;
 

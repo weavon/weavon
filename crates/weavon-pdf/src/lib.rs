@@ -4,8 +4,13 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use weavon_core::shared::IntoText;
+mod assembly;
 pub mod compliance;
 mod driver;
+#[expect(
+    unreachable_pub,
+    reason = "assembly.rs wraps three functions of the engine"
+)]
 mod embedded;
 mod media;
 mod plan;
@@ -17,32 +22,6 @@ pub(crate) mod cold_tables {
     use std::sync::OnceLock;
 
     include!(concat!(env!("OUT_DIR"), "/cold_tables.rs"));
-
-    pub(crate) struct FontList(Range<usize>);
-
-    impl FontList {
-        pub(crate) fn names(self) -> &'static [&'static str] {
-            static NAMES: OnceLock<Vec<&str>> = OnceLock::new();
-            NAMES
-                .get_or_init(|| text(FONT_NAMES).split_terminator('\0').collect())
-                .get(self.0)
-                .unwrap_or_default()
-        }
-    }
-
-    #[cfg(test)]
-    #[test]
-    fn font_names_retain_the_order_of_each_list() {
-        mod source {
-            include!("../data/font_names.rs");
-        }
-        let mut start = 0;
-        for &(key, names) in source::LISTS {
-            let end = start + names.len();
-            assert_eq!(FontList(start..end).names(), names, "{key}");
-            start = end;
-        }
-    }
 
     const BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cold_tables.zlib"));
 
@@ -66,15 +45,12 @@ use weavon_ast::Pandoc;
 use weavon_core::{Context, Error, Output, Reader, Result, Text, Writer, WriterOptions};
 
 pub(crate) use weavon_core::error::BoxError;
+pub(crate) use weavon_typeset::{PdfResult, pdf_err};
 
-pub(crate) type PdfResult<T> = std::result::Result<T, BoxError>;
-
-#[cold]
-#[inline(never)]
-pub(crate) fn pdf_err(message: impl Into<Text>) -> BoxError {
-    BoxError(Box::new(Error::Pdf(message.into())))
-}
-
+pub use assembly::{
+    write_embedded_pdf, write_embedded_pdf_from_writer_options,
+    write_embedded_pdf_from_writer_options_with_assembly,
+};
 pub use compliance::{
     ComplianceCheck, ComplianceReport, ComplianceStandard, PdfAuditSurface, check_pdf_compliance,
     extract_pdf_audit_surface, pdf_page_count,
@@ -84,8 +60,7 @@ pub use embedded::{
     FRAGMENT_ENGINES, HtmlCoverage, MAX_ASSEMBLY_BYTES, MAX_EMBEDDED_MAX_PAGES,
     PDF_FALLBACK_DOCUMENT_CODE, PageSize, PdfFallbackMode, PdfPreset, PdfStandard,
     embedded_font_meta_text, embedded_font_pack_paths, embedded_font_path, system_font_covering,
-    visit_embedded_html, write_embedded_pdf, write_embedded_pdf_from_writer_options,
-    write_embedded_pdf_from_writer_options_with_assembly,
+    visit_embedded_html,
 };
 pub use plan::{PDF_ENGINES, PdfPlan, resolve_pdf_plan, validate_pdf_engine};
 pub use reader::{

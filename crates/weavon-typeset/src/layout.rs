@@ -1,0 +1,886 @@
+//! The page layout.
+//!
+//! The layout walks the AST one time. It wraps text at the line break
+//! opportunities of UAX #14 with the shaped widths of the embedded fonts,
+//! orders each line with the bidirectional algorithm, and makes a list of
+//! typed drawing operations for each page. Each run style is interned once in
+//! a style table, and the text pieces hold a compact `StyleId`. Each
+//! page has a background layer and a foreground layer: fills such as code
+//! boxes and callouts go to the background, and text goes to the
+//! foreground, so text is always on top.
+//!
+//! Each piece of foreground content goes into a marked-content sequence of
+//! a structure element (see the `tags` module). The background layer is
+//! artifact content.
+
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use std::slice;
+use weavon_ast::SortCold as _;
+
+use weavon_ast::callout::{Callout, CalloutKind};
+use weavon_ast::diff::{DELETION_CLASS, INSERTION_CLASS};
+use weavon_ast::{
+    Alignment, Attr, Block, ColWidth, Inline, ListAttributes, ListNumberDelim, ListNumberStyle,
+    MathType, MetaValue, QuoteType, Row, Table, Target, Text,
+};
+use weavon_core::shared::{
+    str_from, str_range, str_to, stringify, stringify_blocks, stringify_meta, text_owned,
+};
+use weavon_core::{CaptionPosition, Context, Diagnostic, NodePath};
+
+use crate::{PdfResult as Result, pdf_err};
+use weavon_font::{
+    Direction, LineBreakStrictness, WordBreak, line_break_opportunities_with, normalize_nfc,
+    paragraph_direction, reorder_bidi,
+};
+use weavon_highlight::{
+    Color as HlColor, HighlightError, Registry as HighlightRegistry, SourceLine,
+    Style as HighlightStyle, TokenType,
+};
+use weavon_scene::FontId;
+
+use super::cjk::tategaki::UprightGraphics;
+use super::cjk::{self, EmphasisPosition, EmphasisStyle, TextAutospace, TextSpacingTrim};
+use super::css::{
+    self, AlignItems, BoxRule, BreakAfter, BreakBefore, BreakInside, ContentItem, CounterStyle,
+    Display, FlexBasis, FlexDirection, FlexWrap, FontFamily, JustifyContent, LeaderKind,
+    LinkPseudoPos, MarginBoxPos, MarginBoxRule, PageGroup, PageRules, Sheet, Size, StringPolicy,
+    StringSet, VerticalAlign,
+};
+use super::display::{Canvas, DisplayList, DrawOp};
+use super::font::{FamilyId, Font, Fonts, Rgb};
+use super::graphics::{Graphics, ImageView, fit, requested_size};
+use super::html::{CellRole, HtmlTables};
+use super::hyphen::{self, HyphenLang, Hyphens};
+use super::inline_html::{self, Event, Tag};
+use super::knuth_plass::{self, BreakConfig};
+use super::latex_boundary::{self, Macros, Tex};
+use super::math::{self, tex_to_text};
+use super::page_size::{PageSize, parse_points};
+use super::source::{BlankLine, BlockFormat, Edge, Pad, SourceLayout};
+use super::tags::{Attributes, HeaderScope, Mark, StructTree, Tagger};
+use super::text::{cat_u, cat_u2, cat_us, cat2, cat3, concat_parts, push_num};
+use super::workers::serve;
+use weavon_data::push_u64;
+
+mod bidi;
+mod blocks;
+mod checkbox;
+mod code;
+mod columns;
+mod divs;
+mod finish;
+mod fit_height;
+mod flex;
+mod floats;
+mod flow;
+mod headings;
+mod inline_tex;
+mod inlines;
+mod line;
+mod line_draw;
+mod line_run;
+mod links;
+mod lists;
+mod measure;
+mod media;
+mod notes;
+mod page_setup;
+mod pages;
+mod paint;
+mod paragraph;
+mod prose;
+mod ruby;
+mod settings;
+mod story;
+mod table;
+mod table_widths;
+mod text_show;
+mod toc;
+mod word_wrap;
+
+pub(crate) use bidi::has_rtl;
+pub use bidi::is_rtl;
+use bidi::{
+    attr_direction, list_blocks_direction, paragraph_base_direction, pieces_have_rtl, visual_order,
+};
+use blocks::has_visible_piece;
+#[cfg(test)]
+use checkbox::checkbox_stroke_width;
+use checkbox::measure_text_with_checkboxes;
+pub use checkbox::{draw_text_with_checkboxes, measure_text_with_checkboxes_dir};
+use code::{
+    code_line_number_digits, code_start_from, has_number_lines, hl_color_to_rgb, is_dark_rgb,
+    token_run_style,
+};
+use columns::{column_gap, column_width_spec, resolve_column_widths};
+#[cfg(test)]
+use divs::div_style_with_base;
+use divs::{is_column_div, parse_non_negative_points};
+use headings::{heading_order, heading_plain_text, init_section_numbers};
+use inline_tex::node_key;
+pub use line::Align;
+use line::Formula;
+pub(crate) use line::{
+    Checkbox, CodeBox, ImageAlt, ImagePiece, Line, MathPiece, Piece, RubyPiece, RunStyle, Seg,
+    SegBox, SegImage, StopSignal, StyleId, Typeset,
+};
+pub(crate) use links::accepts_link;
+use links::{link_target, push_bounded};
+use lists::{indent, ordered_markers, split_task_item};
+use media::{image_alt, single_image};
+use notes::Footnotes;
+pub use notes::{NotePlacement, note_placement};
+use page_setup::PageCounter;
+pub(crate) use page_setup::{PageGeom, PageNames};
+use paint::{
+    fill, fill_rounded_rect, line_to, stroke_box_borders, stroke_cell_edges, stroke_edges,
+    stroke_rect, stroke_rect_width, stroke_rounded_rect,
+};
+pub(crate) use paragraph::push_words;
+use paragraph::push_words_with;
+use prose::{KnownProse, ProseJob, ProseQueue, quote_marks, restyled};
+pub use settings::{DEFAULT_MAX_PAGES, DocInfo, HeadingStyle, MAX_PAGE_LIMIT, Settings};
+use table_widths::{
+    BuiltTableFlows, MAX_TABLE_COLUMNS, collect_table_sections, column_widths,
+    distribute_spanned_widths, estimate_table_columns, plan_table_bands, select_table_density,
+    shared_widths_slice,
+};
+#[cfg(test)]
+use word_wrap::push_char_broken_segs;
+pub(crate) use word_wrap::{grapheme_clusters, widest_word, wrap, wrap_with_soft_hyphens};
+
+pub(crate) const TEXT: Rgb = [0.1, 0.1, 0.12];
+pub(crate) const HEADING: Rgb = [0.06, 0.08, 0.12];
+const MUTED: Rgb = [0.42, 0.45, 0.5];
+const LINK: Rgb = [0.08, 0.34, 0.68];
+const INSERTED: Rgb = [0.0, 0.47, 0.2];
+const DELETED: Rgb = [0.74, 0.07, 0.2];
+const QUOTE_BAR: Rgb = [0.75, 0.78, 0.82];
+const CODE_FILL: Rgb = [0.95, 0.96, 0.97];
+const CODE_BORDER: Rgb = [0.84, 0.86, 0.89];
+const CODE_TEXT: Rgb = [0.14, 0.16, 0.2];
+const PILL: Rgb = [0.92, 0.93, 0.95];
+const MARK: Rgb = [1.0, 0.95, 0.55];
+const TABLE_HEAD: Rgb = [0.92, 0.94, 0.97];
+const GRID: Rgb = [0.8, 0.82, 0.85];
+const RULE: Rgb = [0.78, 0.8, 0.83];
+
+/// The most raw HTML tag names in the warning.
+const MAX_SHOWN_TAGS: usize = 8;
+
+/// The narrowest content width that an indent leaves.
+const MIN_WIDTH: f64 = 72.0;
+
+/// The default horizontal gap between side-by-side fenced-div columns, in points.
+const DEFAULT_COLUMN_GAP: f64 = 14.0;
+
+/// The narrowest width of one side-by-side fenced-div column, in points.
+const MIN_COLUMN_WIDTH: f64 = 36.0;
+
+/// The narrowest item body width beside a list marker before stacking the
+/// marker above its body.
+const MIN_LIST_BODY_WIDTH: f64 = 36.0;
+
+/// The pages and the navigation data of a finished layout.
+pub struct Rendered {
+    /// The width of the first page, in points.
+    pub width: f64,
+    /// The height of the first page, in points.
+    pub height: f64,
+    /// Dimensions `(width, height)` for each page in points.
+    pub page_sizes: Vec<(f64, f64)>,
+    /// The drawing operations of each page.
+    pub pages: Vec<DisplayList>,
+    /// The link areas. [`Kid::Annot`](crate::tags::Kid::Annot) names one by
+    /// its index.
+    pub annots: Vec<Annot>,
+    /// The headings, in document order.
+    pub outlines: Vec<Outline>,
+    /// Named destinations `(name, page_index, x, y)` sorted by name for `/Names /Dests`.
+    pub named_dests: Vec<(String, usize, f64, f64)>,
+    /// The structure tree.
+    pub tree: StructTree,
+    /// The fonts with their used glyphs.
+    pub fonts: Fonts,
+}
+
+/// A link area on a page.
+pub struct Annot {
+    /// The page index.
+    pub page: usize,
+    /// The left, bottom, right and top edges, in points from the left and
+    /// bottom edges of the page.
+    pub rect: [f64; 4],
+    /// The target.
+    pub action: Action,
+    /// The text of the link, for the `/Contents` entry.
+    pub contents: String,
+    /// The `/Link` structure element of the annotation.
+    pub elem: Option<usize>,
+}
+
+/// The target of a link area.
+pub enum Action {
+    /// A location outside the document.
+    Uri(String),
+    /// A position in the document, in points from the left and bottom edges of
+    /// the page.
+    Dest {
+        /// The page index.
+        page: usize,
+        /// The distance from the left edge.
+        x: f64,
+        /// The distance from the bottom edge.
+        y: f64,
+    },
+}
+
+/// One heading in the outline.
+pub struct Outline {
+    /// The heading level, from 1.
+    pub level: usize,
+    /// The text of the heading.
+    pub title: String,
+    /// The page index.
+    pub page: usize,
+    /// The distance from the left edge of the page, in points.
+    pub x: f64,
+    /// The distance from the bottom edge of the page, in points.
+    pub y: f64,
+}
+
+enum LinkTarget {
+    Uri(String),
+    Anchor(String),
+    Note(usize),
+}
+
+#[derive(Clone, Default)]
+struct DivTextStyle {
+    color: Option<Rgb>,
+    bold: Option<bool>,
+    italic: Option<bool>,
+    family: Option<FontFamily>,
+    underline: bool,
+    strike: bool,
+    font_size: Option<Size>,
+    line_height: Option<f64>,
+    text_align: Option<Align>,
+}
+
+impl DivTextStyle {
+    /// The text declarations of `rule`.
+    fn of(rule: &BoxRule) -> Self {
+        Self {
+            color: rule.color,
+            bold: rule.bold,
+            italic: rule.italic,
+            family: rule.family.clone(),
+            underline: rule.underline,
+            strike: rule.strike,
+            font_size: rule.font_size,
+            line_height: rule.line_height,
+            text_align: rule.text_align,
+        }
+    }
+
+    fn has_any(&self) -> bool {
+        self.color.is_some()
+            || self.bold.is_some()
+            || self.italic.is_some()
+            || self.family.is_some()
+            || self.underline
+            || self.strike
+            || self.font_size.is_some()
+            || self.line_height.is_some()
+            || self.text_align.is_some()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct BoxPadding {
+    pub(crate) top: f64,
+    pub(crate) right: f64,
+    pub(crate) bottom: f64,
+    pub(crate) left: f64,
+}
+
+impl BoxPadding {
+    pub(crate) fn any_positive(self) -> bool {
+        self.top > 0.0 || self.right > 0.0 || self.bottom > 0.0 || self.left > 0.0
+    }
+
+    pub(crate) fn vertical(self) -> f64 {
+        self.top + self.bottom
+    }
+}
+
+#[derive(Clone, Default)]
+struct DivStyle {
+    fill: Option<Rgb>,
+    borders: [Option<(Rgb, f64)>; 4],
+    border_radius: f64,
+    pad_top: Option<f64>,
+    pad_right: Option<f64>,
+    pad_bottom: Option<f64>,
+    pad_left: Option<f64>,
+    margin_top: Option<f64>,
+    margin_bottom: Option<f64>,
+    text: DivTextStyle,
+    display: Option<Display>,
+    flex_direction: FlexDirection,
+    flex_wrap: FlexWrap,
+    column_gap: Option<f64>,
+    row_gap: Option<f64>,
+    justify_content: JustifyContent,
+    align_items: AlignItems,
+    flex_grow: f64,
+    flex_shrink: f64,
+    flex_basis: Option<FlexBasis>,
+    width: Option<FlexBasis>,
+    min_width: Option<f64>,
+    string_set: Option<StringSet>,
+    direction: Option<Direction>,
+    page: Option<Option<String>>,
+}
+
+impl DivStyle {
+    fn has_border(&self) -> bool {
+        self.borders.iter().any(Option::is_some)
+    }
+
+    fn resolved_padding(&self) -> BoxPadding {
+        let default = if self.fill.is_some() || self.has_border() {
+            6.0
+        } else {
+            0.0
+        };
+        let side = |value: Option<f64>| value.unwrap_or(default).max(0.0);
+        BoxPadding {
+            top: side(self.pad_top),
+            right: side(self.pad_right),
+            bottom: side(self.pad_bottom),
+            left: side(self.pad_left),
+        }
+    }
+
+    /// Resolves the padding and the inner content width for a box of outer
+    /// width `w`, scaling the horizontal insets when they leave no content.
+    fn content_padding(&self, w: f64) -> (BoxPadding, f64) {
+        let mut padding = self.resolved_padding();
+        let max_total = (w - MIN_COLUMN_WIDTH.min(w * 0.5)).max(0.0);
+        let total = padding.left + padding.right;
+        if total > max_total && total > 0.0 {
+            let scale = max_total / total;
+            padding.left *= scale;
+            padding.right *= scale;
+        }
+        (padding, (w - padding.left - padding.right).max(1.0))
+    }
+
+    fn has_box(&self) -> bool {
+        self.fill.is_some() || self.has_border() || self.resolved_padding().any_positive()
+    }
+}
+
+#[derive(Clone)]
+enum Mod {
+    Inserted,
+    Deleted,
+    Caption,
+    Style(DivTextStyle),
+}
+
+#[derive(Clone, Copy)]
+enum FrameKind {
+    Quote,
+    Callout {
+        accent: Rgb,
+        fill: Rgb,
+    },
+    Code {
+        fill: Rgb,
+        border: Rgb,
+    },
+    Box {
+        fill: Option<Rgb>,
+        borders: [Option<(Rgb, f64)>; 4],
+        pad_top: f64,
+        pad_bottom: f64,
+        radius: f64,
+    },
+    /// The fill and the side lines of a Word paragraph.
+    Word {
+        fill: Option<Rgb>,
+        start: Option<Edge>,
+        end: Option<Edge>,
+    },
+}
+
+impl FrameKind {
+    /// The vertical inset of a fixed symmetric frame, or the top padding of a
+    /// styled box.
+    fn padding(self) -> f64 {
+        match self {
+            FrameKind::Quote => 2.0,
+            FrameKind::Callout { .. } => 8.0,
+            FrameKind::Code { .. } => 6.0,
+            FrameKind::Box { pad_top, .. } => pad_top,
+            FrameKind::Word { .. } => 0.0,
+        }
+    }
+
+    /// The vertical padding above the content.
+    fn pad_top(self) -> f64 {
+        match self {
+            FrameKind::Box { pad_top, .. } => pad_top,
+            _ => self.padding(),
+        }
+    }
+
+    /// The vertical padding below the content.
+    fn pad_bottom(self) -> f64 {
+        match self {
+            FrameKind::Box { pad_bottom, .. } => pad_bottom,
+            _ => self.padding(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Frame {
+    kind: FrameKind,
+    x: f64,
+    w: f64,
+    top: f64,
+    z: usize,
+}
+
+#[derive(Clone)]
+enum MarkerKind {
+    Text(String),
+    Checkbox(Checkbox),
+}
+
+enum ListBody<'d> {
+    Blocks(&'d [Block]),
+    Task {
+        rest_str: &'d str,
+        rest_inlines: &'d [Inline],
+        is_plain: bool,
+        tail: &'d [Block],
+    },
+}
+
+#[derive(Clone, Copy)]
+enum MarkerPos {
+    /// Right-aligned to `right`, clamped so the marker never draws left of `min_x`.
+    RightAligned { right: f64, min_x: f64 },
+    /// Left-aligned starting at `x` on its own line, clamped to `max_w`.
+    LeftAligned { x: f64, max_w: f64 },
+}
+
+struct Marker {
+    kind: MarkerKind,
+    style: StyleId,
+    pos: MarkerPos,
+    /// The `/Lbl` structure element of the marker.
+    elem: usize,
+    dir: Direction,
+}
+
+/// A saved position in the page and column flow, for synchronizing sibling
+/// columns inside a `.columns` div.
+#[derive(Clone, Copy)]
+struct FlowPos {
+    page: usize,
+    col: usize,
+    col_dx: f64,
+    col_top: f64,
+    page_top: f64,
+    y: f64,
+}
+
+impl FlowPos {
+    fn is_after(self, other: Self) -> bool {
+        (self.page, self.col) > (other.page, other.col)
+            || ((self.page, self.col) == (other.page, other.col) && self.y < other.y)
+    }
+}
+
+struct PageBuf {
+    /// Background drawing, with a layer number and the column offset.
+    /// Deeper frames draw later.
+    bg: Vec<(usize, f64, DisplayList)>,
+    /// The bytes of each background entry before the last one.
+    bg_done: usize,
+    fg: DisplayList,
+}
+
+impl PageBuf {
+    fn new(canvas: Canvas) -> Self {
+        Self {
+            bg: Vec::new(),
+            bg_done: 0,
+            fg: DisplayList::new(canvas),
+        }
+    }
+
+    fn empty_like(&self) -> Self {
+        Self {
+            fg: self.fg.empty_like(),
+            ..Self::new(*self.fg.canvas())
+        }
+    }
+
+    fn byte_len(&self) -> usize {
+        let last = (self.bg.last()).map_or(0, |(_, _, ops)| ops.byte_len());
+        self.fg.byte_len() + self.bg_done + last
+    }
+}
+
+/// The borders of a Word table cell at the top, the end, the bottom and the
+/// start, or `None` for the default grid.
+type Edges = Option<[Option<Edge>; 4]>;
+
+/// A table cell before wrapping: column, column span, row span, alignment,
+/// header scope, background, borders and text.
+struct CellFlow {
+    col: usize,
+    col_span: usize,
+    row_span: usize,
+    align: Align,
+    /// `None` for a data cell.
+    header: Option<HeaderScope>,
+    fill: Option<Rgb>,
+    edges: Edges,
+    /// The [`SourceCell::valign`](super::source::SourceCell::valign) of a
+    /// Word cell, else 0.
+    valign: f64,
+    pieces: Vec<Piece>,
+    paras: Vec<table::WordPara>,
+}
+
+/// The cells of a table row that are header cells.
+#[derive(Clone, Copy)]
+enum RowHeads {
+    /// Each cell of a head row heads its column.
+    All,
+    /// Each cell of a body row that starts in the first `n` columns heads
+    /// its row.
+    Leading(usize),
+}
+
+impl RowHeads {
+    /// The scope of the cell that starts in column `col`.
+    fn scope(self, col: usize) -> Option<HeaderScope> {
+        match self {
+            Self::All => Some(HeaderScope::Column),
+            Self::Leading(columns) => (col < columns).then_some(HeaderScope::Row),
+        }
+    }
+}
+
+/// A column range occupied by a `rowspan` cell continuing from an earlier row.
+#[derive(Clone, Copy)]
+struct SpannedGap {
+    col: usize,
+    col_span: usize,
+    /// The rows that the cell spans from this row. The last row has 1 and
+    /// draws the bottom border.
+    rows_left: usize,
+    /// The background of the cell that spans the rows.
+    fill: Option<Rgb>,
+    /// The borders of the cell that spans the rows.
+    edges: Edges,
+}
+
+/// A table cell with its wrapped lines.
+struct CellLayout {
+    col: usize,
+    span: usize,
+    row_span: usize,
+    align: Align,
+    fill: Option<Rgb>,
+    edges: Edges,
+    valign: f64,
+    lines: Vec<Line>,
+    boxes: Vec<table::LineBox>,
+    /// The `/TH` or `/TD` structure element of the cell.
+    elem: usize,
+}
+
+struct RowLayout {
+    cells: Vec<CellLayout>,
+    /// Column ranges spanned from earlier rows (need side borders and bottom border on last row).
+    spanned_gaps: Vec<SpannedGap>,
+}
+
+/// A link: its target and its text.
+struct LinkInfo {
+    target: LinkTarget,
+    text: String,
+}
+
+/// Maximum layout passes when resolving `target-counter(attr(href), page)`.
+const MAX_TARGET_COUNTER_PASSES: usize = 4;
+/// Maximum UTF-8 byte length for evaluated generated text (margin boxes,
+/// `string-set`, and link `::before`/`::after` content).
+const MAX_GENERATED_TEXT_BYTES: usize = 512;
+/// Maximum number of distinct `string-set` names tracked per document.
+const MAX_PAGE_STRING_NAMES: usize = 64;
+/// Maximum allowed magnitude for `flex-grow` and `flex-shrink`.
+const MAX_FLEX_FACTOR: f64 = 1.0e6;
+
+/// Lays out a document and returns its pages.
+pub fn render(
+    doc: &weavon_ast::Pandoc,
+    info: &DocInfo,
+    settings: &Settings,
+    fonts: Fonts,
+    canvas: Canvas,
+    graphics: &mut dyn Graphics,
+    context: &mut Context,
+) -> Result<Rendered> {
+    let workers = settings.threads.saturating_sub(1);
+    let work = |ts: &mut Option<Typeset>, job: ProseJob<'_>| job.run(ts);
+    serve(workers, work, |queue| {
+        render_passes(doc, info, settings, fonts, canvas, graphics, context, queue)
+    })
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the passes of one layout share each resource"
+)]
+fn render_passes<'d>(
+    doc: &'d weavon_ast::Pandoc,
+    info: &DocInfo,
+    settings: &Settings,
+    fonts: Fonts,
+    canvas: Canvas,
+    graphics: &mut dyn Graphics,
+    context: &mut Context,
+    queue: &ProseQueue<'_, 'd>,
+) -> Result<Rendered> {
+    let mut upright = UprightGraphics(graphics);
+    let graphics = if settings.vertical {
+        &mut upright
+    } else {
+        upright.0
+    };
+    let max_depth = context.limits.max_nesting_depth.clamp(8, 96);
+    let output_limit = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
+    let mut ts = Typeset {
+        vertical: settings.vertical,
+        stop: StopSignal::of(context),
+        ..Typeset::new(fonts)
+    };
+
+    let needs_multi_pass = settings.sheet.has_target_counters()
+        || settings.table_of_contents
+        || settings.list_of_figures
+        || settings.list_of_tables;
+    if !needs_multi_pass {
+        let mut layout = Layout::new(
+            settings,
+            context,
+            ts,
+            KnownProse::default(),
+            queue,
+            graphics,
+            max_depth,
+            output_limit,
+            canvas,
+            HashMap::new(),
+            0,
+            PageNames::default(),
+            false,
+        );
+        layout.run_document(doc, info)?;
+        layout.report();
+        return Ok(layout.finish()?.on_paper(canvas.mode));
+    }
+
+    let mut anchor_pages: HashMap<String, usize> = HashMap::new();
+    let mut known_pages: usize = 0;
+    let mut known_page_names = PageNames::default();
+    let mut pass = 0usize;
+    let mut known = KnownProse::default();
+
+    loop {
+        let is_final_allowed = pass + 1 >= MAX_TARGET_COUNTER_PASSES;
+        let dry_run = pass == 0;
+        let mut layout = Layout::new(
+            settings,
+            context,
+            ts,
+            known,
+            queue,
+            graphics,
+            max_depth,
+            output_limit,
+            canvas,
+            anchor_pages.clone(),
+            known_pages,
+            known_page_names.clone(),
+            dry_run,
+        );
+        layout.run_document(doc, info)?;
+
+        let new_pages = layout.pages.len();
+        let new_anchor_pages: HashMap<String, usize> = layout
+            .anchors
+            .iter()
+            .map(|(id, (page, _, _))| (id.clone(), *page))
+            .collect();
+        let new_page_names = layout.page_names.clone();
+        let converged = !dry_run
+            && new_pages == known_pages
+            && new_page_names == known_page_names
+            && layout
+                .used_target_anchors
+                .iter()
+                .all(|id| anchor_pages.get(id) == new_anchor_pages.get(id));
+        if converged || is_final_allowed {
+            if !converged {
+                layout.defer(Diagnostic::warning(
+                    "W_PDF_TARGET_COUNTER_UNCONVERGED",
+                    cat_u(
+                        "CSS target-counter page numbers did not stabilize after ",
+                        MAX_TARGET_COUNTER_PASSES as u64,
+                        " layout passes; some page references may be approximate.",
+                    ),
+                ));
+            }
+            layout.report();
+            return Ok(layout.finish()?.on_paper(canvas.mode));
+        }
+        pass += 1;
+        anchor_pages = new_anchor_pages;
+        known_pages = new_pages;
+        known_page_names = new_page_names;
+        ts = layout.ts;
+        ts.fonts.clear_pass_usage();
+        known = layout.known;
+    }
+}
+
+struct Layout<'d, 'c> {
+    s: &'c Settings,
+    ctx: &'c mut Context,
+    pages: Vec<PageBuf>,
+    /// The index of the active page in `pages`.
+    page: usize,
+    y: f64,
+    pending_gap: f64,
+    frames: Vec<Frame>,
+    /// The number of enclosing frames detached by an active `.columns` or flex row.
+    frame_z: usize,
+    /// The top padding of detached enclosing frames on newly opened pages.
+    outer_frame_pad: f64,
+    mods: Vec<Mod>,
+    marker: Option<Marker>,
+    list_depth: usize,
+    anchors: Vec<(String, (usize, f64, f64))>,
+    note_anchors: Vec<Option<(usize, f64, f64)>>,
+    outlines: Vec<Outline>,
+    links: Vec<LinkInfo>,
+    /// Each link area: page, rectangle, link and structure element.
+    link_areas: Vec<(usize, [f64; 4], usize, Option<usize>)>,
+    /// The `/Link` structure element of each link, by link index.
+    link_elems: Vec<Option<usize>>,
+    notes: Vec<&'d [Block]>,
+    /// The notes and the floats, which have a place outside the text.
+    foot: Footnotes<'d>,
+    max_depth: usize,
+    /// The combined byte length of every page other than `self.page`.
+    content_bytes: usize,
+    output_limit: usize,
+    canvas: Canvas,
+    /// The first line position of the current page, inside the open frames.
+    page_top: f64,
+    graphics: &'c mut dyn Graphics,
+    tags: Tagger,
+    ts: Typeset,
+    known: KnownProse,
+    queue: &'c ProseQueue<'c, 'd>,
+    following: &'d [Block],
+    formulas: Vec<Formula>,
+    math_alphabet_fallback: Option<(char, char)>,
+    /// The current column and its horizontal offset.
+    col: usize,
+    col_dx: f64,
+    /// The top of the columns on the current page.
+    col_top: f64,
+    columns_on: bool,
+    /// The raw HTML tags that the PDF does not show.
+    html_ignored: Vec<String>,
+    /// Reference left margin of the page where the current top-level block started.
+    x_ref_left: f64,
+    /// Reference content-box width of the page where the current top-level block started.
+    w_ref: f64,
+    /// Active ancestor Div classes and ids for CSS selector matching.
+    ancestor_classes: Vec<String>,
+    ancestor_ids: Vec<String>,
+    /// Named running strings captured by CSS `string-set`, per string name.
+    page_strings: Vec<(String, Vec<(usize, String)>)>,
+    /// Resolved 0-based page indices for anchors from an earlier pass (`target-counter`).
+    anchor_pages: HashMap<String, usize>,
+    /// Resolved total page count from an earlier pass (`counter(pages)` in inline content).
+    known_page_count: usize,
+    /// Anchor IDs queried by `target-counter(attr(href), page)` during this pass.
+    used_target_anchors: HashSet<String>,
+    line_has_upright_text: bool,
+    /// `true` in the first pass of a layout with more than one. The pass finds
+    /// the page of each anchor, and its lines draw nothing.
+    dry_run: bool,
+    /// Only the final pass reports these diagnostics and their source nodes.
+    pending_diagnostics: Vec<(Diagnostic, Option<NodePath>)>,
+    /// Running section number counters for `--number-sections`.
+    section_numbers: Vec<i64>,
+    /// Minimum heading level seen in the document (for Pandoc-compatible section numbering).
+    min_heading_level: i64,
+    /// The address of each heading block to its index in document order. A
+    /// heading without an id takes its table of contents anchor from this
+    /// index, so the contents and the page agree.
+    heading_index: HashMap<usize, usize>,
+    /// The blocks of the document, for the path of a node.
+    blocks: &'d [Block],
+    /// The path of each math node, by the address of the node. The first
+    /// formula that does not lay out fills it.
+    math_paths: Option<HashMap<usize, NodePath>>,
+    drawn_para_format: Option<BlockFormat>,
+    /// The end of the box of the paragraph before.
+    box_end: Option<FlowPos>,
+    /// Sequential counter for figures (used to synthesize LOF anchors when `attr.id` is empty).
+    figure_counter: usize,
+    /// Sequential counter for tables (used to synthesize LOT anchors when `attr.id` is empty).
+    table_counter: usize,
+    /// True when `title_block` rendered visible content on page 1.
+    has_title_on_page_1: bool,
+    /// Stack of explicit directions from document metadata, CSS, or enclosing `Div`s.
+    dir_stack: Vec<Direction>,
+    /// The CSS `page` names that started on each page.
+    page_names: PageNames,
+    /// The page names from the layout pass before this one, used for the
+    /// geometry of pages that this pass has not reached yet.
+    known_page_names: PageNames,
+    /// The page name that the next block restores after a named box ends.
+    page_after: Option<Option<String>>,
+    /// The leader of the last emitted link `::after` content, set while
+    /// `inline_pieces` turns the following page number into a `Piece::TocPage`.
+    pending_leader: Option<LeaderKind>,
+}
+
+/// Parses box and text styling from a `Div`'s `style` and direct attributes.
+#[cfg(test)]
+fn div_style(attr: &Attr) -> DivStyle {
+    div_style_with_base(BoxRule::default(), attr, 11.0)
+}
+
+#[cfg(test)]
+mod tests;

@@ -889,12 +889,12 @@
     },
     "native": {
       "end_to_end": {
-        "passing": 1358,
-        "total": 1358
+        "passing": 1392,
+        "total": 1392
       },
       "read": {
-        "passing": 799,
-        "total": 799
+        "passing": 833,
+        "total": 833
       },
       "status": "passing"
     },
@@ -1975,13 +1975,13 @@
     },
     "csljson": {
       "end_to_end": {
-        "passing": 629,
-        "total": 629
+        "passing": 663,
+        "total": 663
       },
       "status": "passing",
       "write": {
-        "passing": 579,
-        "total": 579
+        "passing": 613,
+        "total": 613
       }
     },
     "djot": {
@@ -2650,11 +2650,11 @@
       "passing": 76
     },
     "units": {
-      "byte_identical": 66908,
-      "passing": 67041,
+      "byte_identical": 67010,
+      "passing": 67143,
       "regressions": 0,
       "skipped": 0,
-      "total": 67041
+      "total": 67143
     }
   }
 }

@@ -3,13 +3,21 @@
 //! commands that make a raw block, and the macros of `latex_macros`. The
 //! rules were found with Pandoc as a black box.
 
+mod graphicspath;
+
+pub use graphicspath::{
+    RawUse, graphicspath_folders, graphicspath_folders_by_use, graphicspath_folders_within,
+};
+
+use std::time::Instant;
+
 use weavon_ast::Text;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
-use weavon_core::{Context, Extension, Extensions};
+use weavon_core::{CancelToken, Context, Extension, Extensions, Limits};
 
 use crate::parse::translations::caption_term;
-use crate::parse::{self, Cold, MacroState, new_parser};
+use crate::parse::{self, Cold, MacroState, R, new_parser};
 
 /// The longest text that one call reads. A longer raw TeX text is no raw TeX.
 const MAX_RAW_LENGTH: usize = 1 << 20;
@@ -58,7 +66,7 @@ pub struct RawTex {
 
 /// Returns the class of the command `name` (without the backslash).
 pub fn command_class(name: &str) -> CommandClass {
-    if parse::is_block_only(name) || matches!(name, "titleformat" | "write") {
+    if parse::is_block_only(name) || matches!(name, "titleformat" | "write" | "par") {
         CommandClass::Block
     } else if weavon_ast::is_name!(
         name,
@@ -72,7 +80,7 @@ pub fn command_class(name: &str) -> CommandClass {
             | "smallskip"
     ) {
         CommandClass::BlockOrInline
-    } else if !parse::is_unknown_command(name) || matches!(name, "noindent" | "ifstrequal") {
+    } else if !parse::is_unknown_command(name) || matches!(name, "noindent" | "ifstrequal" | "hl") {
         CommandClass::Inline
     } else {
         CommandClass::Unknown
@@ -85,12 +93,29 @@ pub fn command_class(name: &str) -> CommandClass {
 /// environment without its end, `\end`, or an argument group without its
 /// closing brace.
 pub fn raw_tex_inline(text: &str) -> Option<RawTex> {
-    raw_tex_with_letters(bounded(text), false)
+    raw_tex_inline_until(text, &mut || true)
 }
 
-fn raw_tex_with_letters(text: &str, at_letter: bool) -> Option<RawTex> {
+/// Does the work of [`raw_tex_inline`] and calls `can_read` at the start of
+/// each argument group and option, and again while it reads a long one.
+/// Returns `None` when `can_read` returns `false`.
+pub fn raw_tex_inline_until(text: &str, can_read: &mut dyn FnMut() -> bool) -> Option<RawTex> {
+    let mut stopped = false;
+    let mut can_read = || {
+        stopped = stopped || !can_read();
+        !stopped
+    };
+    let raw = raw_tex_with_letters(bounded(text), false, &mut can_read);
+    raw.filter(|_| !stopped)
+}
+
+fn raw_tex_with_letters(
+    text: &str,
+    at_letter: bool,
+    can_read: &mut dyn FnMut() -> bool,
+) -> Option<RawTex> {
     let name = control_word(text, at_letter)?;
-    let mut scan = Scan::new(text, 1 + name.len());
+    let mut scan = Scan::new(text, 1 + name.len(), can_read);
     scan.at_letter = at_letter;
     let kind = match name {
         "begin" => return environment(text),
@@ -109,6 +134,10 @@ fn raw_tex_with_letters(text: &str, at_letter: bool) -> Option<RawTex> {
                 "parbox" => scan.parbox()?,
                 "write" => scan.write_stream()?,
                 "graphicspath" => scan.graphicspath()?,
+                "par" => {
+                    scan.spaces();
+                    scan.options_with_spaces();
+                }
                 _ if class == CommandClass::Inline => scan.known_arguments(name)?,
                 _ => scan.unknown_arguments()?,
             }
@@ -124,22 +153,42 @@ fn raw_tex_with_letters(text: &str, at_letter: bool) -> Option<RawTex> {
 
 /// Reads the raw TeX block of commands at the start of `text`, the lines of
 /// a paragraph. The commands are separated by spaces and single line ends.
-/// The block ends at the end of a line, or before text on the line of a
-/// command of class `Block` or `BlockOrInline`. Returns the number of bytes
-/// that the block uses and its text, without white space at the ends.
+/// The block ends at the end of a line, or before text on a line. A command
+/// of class `Unknown` with text after it on its line is no part of the block.
+/// Returns the number of bytes that the block uses and its text, without
+/// white space at the ends.
 pub fn raw_tex_block(text: &str) -> Option<(usize, Text)> {
+    raw_tex_block_until(text, &mut || true)
+}
+
+/// Does the work of [`raw_tex_block`] and calls `can_read` before each
+/// command and as [`raw_tex_inline_until`] does. Returns `None` when `can_read`
+/// returns `false`.
+pub fn raw_tex_block_until(
+    text: &str,
+    can_read: &mut dyn FnMut() -> bool,
+) -> Option<(usize, Text)> {
+    let mut stopped = false;
+    let mut can_read = || {
+        stopped = stopped || !can_read();
+        !stopped
+    };
     let text = bounded(text);
     let mut pos = 0;
     // The end of the last command in `text`, and the length of `out` there.
     let mut end = 0;
     let mut kept = 0;
     let mut out = Text::default();
-    let mut last_block = false;
+    // The last `end` and `kept` where text can follow the block on its line.
+    let mut settled = None;
+    let mut needs_line_end = false;
     let mut at_letter = false;
-    let mut complete_line = None;
     loop {
+        if !can_read() {
+            return None;
+        }
         let rest = text.get(pos..)?;
-        let (len, raw, block) = match raw_tex_with_letters(rest, at_letter) {
+        let (len, raw, block) = match raw_tex_with_letters(rest, at_letter, &mut can_read) {
             Some(RawTex {
                 len,
                 text,
@@ -150,9 +199,9 @@ pub fn raw_tex_block(text: &str) -> Option<(usize, Text)> {
                 text,
                 kind: RawKind::Definition,
             }) => (len, text, true),
-            // After the first command, a control symbol such as `\1` is a
-            // part of the block.
-            None if pos > 0 && command_name(rest).is_none() => {
+            // Pandoc reads a control symbol such as `\1` as a part of the block
+            // only after a command of class `Unknown` on the same line.
+            None if needs_line_end && command_name(rest).is_none() => {
                 let Some(symbol) = rest
                     .chars()
                     .nth(1)
@@ -175,15 +224,21 @@ pub fn raw_tex_block(text: &str) -> Option<(usize, Text)> {
         out.push_str(&raw);
         kept = out.trim_end_matches([' ', '\t']).len();
         pos += len;
-        last_block = block;
+        needs_line_end |= !block;
+        if !needs_line_end {
+            settled = Some((end, kept));
+        }
         // The gap to the next command: spaces and at most one line end.
         let after = text.get(pos..)?;
         let mut gap = after.len() - after.trim_start_matches([' ', '\t']).len();
         if after.get(gap..)?.starts_with('\n') {
-            complete_line = Some((end, kept));
+            settled = Some((end, kept));
+            needs_line_end = false;
             gap += 1;
             let next = after.get(gap..)?;
             gap += next.len() - next.trim_start_matches([' ', '\t']).len();
+        } else if needs_line_end && gap > 0 {
+            break;
         }
         if !after.get(gap..)?.starts_with('\\') {
             break;
@@ -191,13 +246,13 @@ pub fn raw_tex_block(text: &str) -> Option<(usize, Text)> {
         out.push_str(after.get(..gap)?);
         pos += gap;
     }
-    if out.is_empty() {
+    if stopped || out.is_empty() {
         return None;
     }
     out.truncate(kept);
     let line_rest = text.get(end..)?.split('\n').next().unwrap_or("");
-    if !line_rest.trim_matches([' ', '\t']).is_empty() && !last_block {
-        let (end, kept) = complete_line?;
+    if !line_rest.trim_matches([' ', '\t']).is_empty() {
+        let (end, kept) = settled?;
         out.truncate(kept);
         return Some((end, out));
     }
@@ -249,20 +304,22 @@ fn environment(text: &str) -> Option<RawTex> {
 }
 
 /// The argument reader of one command.
-struct Scan<'t> {
+struct Scan<'t, 'c> {
     text: &'t str,
     pos: usize,
     out: Text,
     at_letter: bool,
+    can_read: &'c mut dyn FnMut() -> bool,
 }
 
-impl<'t> Scan<'t> {
-    fn new(text: &'t str, pos: usize) -> Self {
+impl<'t, 'c> Scan<'t, 'c> {
+    fn new(text: &'t str, pos: usize, can_read: &'c mut dyn FnMut() -> bool) -> Self {
         Scan {
             text,
             pos,
             out: text.get(..pos).unwrap_or("").into_text(),
             at_letter: false,
+            can_read,
         }
     }
 
@@ -302,14 +359,14 @@ impl<'t> Scan<'t> {
     }
 
     /// The length of the brace group at the start, with its braces.
-    fn group_len(&self) -> Option<usize> {
-        closing(self.rest(), '{', '}', false)
+    fn group_len(&mut self) -> Option<usize> {
+        closing(self.rest(), '{', '}', false, self.can_read)
     }
 
     /// The length of the option at the start, with its brackets. An option
     /// does not span a blank line.
-    fn option_len(&self) -> Option<usize> {
-        closing(self.rest(), '[', ']', true)
+    fn option_len(&mut self) -> Option<usize> {
+        closing(self.rest(), '[', ']', true, self.can_read)
     }
 
     /// Options, a dimension if present, then adjacent argument groups.
@@ -428,7 +485,7 @@ impl<'t> Scan<'t> {
             }
             folders = match folders.strip_prefix('%') {
                 Some(comment) => comment.split_once('\n').map_or("", |(_, after)| after),
-                None => folders.get(closing(folders, '{', '}', false)?..)?,
+                None => folders.get(closing(folders, '{', '}', false, self.can_read)?..)?,
             };
         }
         self.take(len);
@@ -597,17 +654,31 @@ fn has_parameter(group: &str) -> bool {
 }
 
 /// The length of the group from `open` at the start of `text` to its
-/// closing character, with escapes and nested braces. With `option`, the
-/// group ends at no blank line.
-fn closing(text: &str, open: char, close: char, option: bool) -> Option<usize> {
+/// closing character, with escapes and nested braces. Returns `None` when the
+/// group has no end, when an option has a blank line in it, or when `can_read`
+/// returns `false`.
+fn closing(
+    text: &str,
+    open: char,
+    close: char,
+    option: bool,
+    can_read: &mut dyn FnMut() -> bool,
+) -> Option<usize> {
     if !text.starts_with(open) {
         return None;
     }
+    let mut next_look = 0;
     let mut depth = 0usize;
     let mut braces = 0usize;
     let mut chars = text.char_indices();
     let mut blank_line = false;
     while let Some((i, c)) = chars.next() {
+        if i >= next_look {
+            if !can_read() {
+                return None;
+            }
+            next_look = i + 64;
+        }
         match c {
             '\\' => {
                 chars.next();
@@ -637,32 +708,74 @@ fn closing(text: &str, open: char, close: char, option: bool) -> Option<usize> {
     None
 }
 
+#[derive(Clone, Debug, Default)]
+struct Caller {
+    deadline: Option<Instant>,
+    cancel: Option<CancelToken>,
+    limits: Limits,
+}
+
+impl Caller {
+    fn new(context: &Context) -> Self {
+        Self {
+            deadline: context.deadline(),
+            cancel: context.cancel_token().cloned(),
+            limits: context.limits,
+        }
+    }
+
+    /// Returns a context with no access to the system, or `None` after the
+    /// deadline or a cancel.
+    fn context(&self) -> Option<Context> {
+        if self.cancel.as_ref().is_some_and(CancelToken::is_cancelled) {
+            return None;
+        }
+        Context::check_deadline_at(self.deadline).ok()?;
+        let mut context = Context::pure();
+        context.limits = self.limits;
+        context.set_deadline(self.deadline);
+        context.set_cancel_token(self.cancel.clone());
+        Some(context)
+    }
+}
+
 /// The macro definitions of the raw TeX of a document, for the extension
 /// `latex_macros`. Definitions apply to the math that follows them.
 #[derive(Debug, Default)]
 pub struct Macros {
     state: MacroState,
+    caller: Caller,
 }
 
 impl Macros {
+    /// Makes an empty state with the deadline, the cancel token and the limits
+    /// of `context`. After the deadline or a cancel, no macro expands.
+    pub fn with_limits_of(context: &Context) -> Self {
+        Self {
+            state: MacroState::default(),
+            caller: Caller::new(context),
+        }
+    }
+
+    fn expand(&mut self, tex: &str, read: fn(&mut Cold) -> R<Text>) -> Option<Text> {
+        let mut context = self.caller.context()?;
+        let mut parser = new_parser(tex, macro_extensions(), &mut context).ok()?;
+        let mut cold = Cold(&mut parser);
+        cold.set_macro_state(std::mem::take(&mut self.state)).ok()?;
+        let expanded = read(&mut cold);
+        if let Ok(state) = cold.take_macro_state() {
+            self.state = state;
+        }
+        expanded.ok()
+    }
+
     /// Keeps the definitions in a raw TeX block and expands later commands.
     pub fn expand_block(&mut self, raw: &str) -> Text {
         if raw.len() > MAX_RAW_LENGTH || !raw.contains('\\') {
             return raw.into_text();
         }
-        let mut context = Context::pure();
-        let Ok(mut parser) = new_parser(raw, macro_extensions(), &mut context) else {
-            return raw.into_text();
-        };
-        let state = std::mem::take(&mut self.state);
-        if Cold(&mut parser).set_macro_state(state).is_err() {
-            return raw.into_text();
-        }
-        let expanded = Cold(&mut parser).expanded_raw_block();
-        if let Ok(state) = Cold(&mut parser).take_macro_state() {
-            self.state = state;
-        }
-        expanded.unwrap_or_else(|_| raw.into_text())
+        self.expand(raw, |cold| cold.expanded_raw_block())
+            .unwrap_or_else(|| raw.into_text())
     }
 
     /// Keeps the definitions in the raw TeX.
@@ -673,7 +786,8 @@ impl Macros {
     /// Expands one raw inline, including a string comparison.
     pub fn expand_inline(&mut self, raw: &str) -> Text {
         if control_word(raw, false) == Some("ifstrequal") {
-            let mut scan = Scan::new(raw, 1 + "ifstrequal".len());
+            let can_read = &mut || true;
+            let mut scan = Scan::new(raw, 1 + "ifstrequal".len(), can_read);
             let mut arguments = [""; 4];
             for argument in &mut arguments {
                 scan.spaces();
@@ -695,53 +809,9 @@ impl Macros {
         if self.state.is_empty() || !math.contains('\\') || math.len() > MAX_RAW_LENGTH {
             return math.into_text();
         }
-        let mut context = Context::pure();
-        let Ok(mut parser) = new_parser(math, macro_extensions(), &mut context) else {
-            return math.into_text();
-        };
-        let state = std::mem::take(&mut self.state);
-        if Cold(&mut parser).set_macro_state(state).is_err() {
-            return math.into_text();
-        }
-        let expanded = Cold(&mut parser).expanded_input();
-        if let Ok(state) = Cold(&mut parser).take_macro_state() {
-            self.state = state;
-        }
-        expanded.unwrap_or_else(|_| math.into_text())
+        self.expand(math, |cold| cold.expanded_input())
+            .unwrap_or_else(|| math.into_text())
     }
-}
-
-/// Reads raw TeX texts of a Markdown document in order with the LaTeX
-/// reader, as Pandoc does, and returns the folders that `\graphicspath` adds
-/// to the resource path. With `latex_macros`, a definition applies to the
-/// texts after it.
-pub fn graphicspath_folders<'t>(
-    texts: impl IntoIterator<Item = &'t str>,
-    latex_macros: bool,
-) -> Vec<Text> {
-    let mut extensions = Extensions::empty();
-    if latex_macros {
-        extensions.enable(Extension::LatexMacros);
-    }
-    let mut state = MacroState::default();
-    let mut folders = Vec::new();
-    for text in texts {
-        if text.len() > MAX_RAW_LENGTH {
-            continue;
-        }
-        let mut context = Context::pure();
-        let start = context.state.resource_path.len();
-        if let Ok(mut parser) = new_parser(text, extensions, &mut context)
-            && Cold(&mut parser)
-                .set_macro_state(std::mem::take(&mut state))
-                .is_ok()
-        {
-            let _ = Cold(&mut parser).document();
-            state = Cold(&mut parser).take_macro_state().unwrap_or_default();
-        }
-        folders.extend(context.state.resource_path.drain(start..));
-    }
-    folders
 }
 
 fn macro_extensions() -> Extensions {
@@ -756,6 +826,50 @@ mod tests {
 
     fn raw(text: &str) -> Option<(usize, Text, RawKind)> {
         raw_tex_inline(text).map(|r| (r.len, r.text, r.kind))
+    }
+
+    #[test]
+    fn a_block_scan_stops_between_two_commands() {
+        let text = r"\foo \foo \foo";
+        let read = |limit: usize| {
+            let mut commands = 0;
+            raw_tex_block_until(text, &mut || {
+                commands += 1;
+                commands <= limit
+            })
+        };
+        assert_eq!(read(2), None);
+        assert_eq!(read(3), raw_tex_block(text));
+        assert!(read(3).is_some());
+    }
+
+    #[test]
+    fn the_scan_of_a_long_command_stops_in_its_argument() {
+        let long = "a".repeat(10_000);
+        for text in [
+            format!(r"\section{{{long}}}"),
+            format!(r"\section[{long}]{{b}}"),
+            format!(r"\emph{{{long}}}"),
+            format!(r"\parbox{{b}}{{{long}}}"),
+            format!(r"\def\b{{{long}}}"),
+            format!(r"\graphicspath{{{{{long}}}}}"),
+            format!(r"\foo{}", "{b}".repeat(300)),
+        ] {
+            let read = |limit: usize| {
+                let mut looks = 0;
+                let raw = raw_tex_inline_until(&text, &mut || {
+                    looks += 1;
+                    looks <= limit
+                });
+                (raw, looks)
+            };
+            let (raw, looks) = read(usize::MAX);
+            assert_eq!(raw, raw_tex_inline(&text));
+            assert!(raw.is_some_and(|raw| raw.len == text.len()));
+            assert!(looks > 100, "{looks} looks");
+            assert_eq!(read(100), (None, 101));
+            assert_eq!(raw_tex_block_until(&text, &mut || false), None);
+        }
     }
 
     #[test]
@@ -840,7 +954,19 @@ mod tests {
         );
         assert_eq!(raw_tex_block("\\centering text"), None);
         assert_eq!(raw_tex_block("\\emph{x}"), None);
+        assert_eq!(raw_tex_block("\\hl{x}"), None);
         assert_eq!(raw_tex_block("\\foo\n{a} d"), Some((4, "\\foo".into())));
+        for (text, block) in [
+            (r"\section{q}\foo b", r"\section{q}"),
+            (r"\section{q} \foo \newpage b", r"\section{q}"),
+            (r"\section{q} \1", r"\section{q}"),
+            (r"\par{x}", r"\par"),
+            (r"\par [x] [y]{z}", r"\par [x] [y]"),
+            (r"\par* [x] [y]{z}", r"\par* [x] [y]"),
+        ] {
+            assert_eq!(raw_tex_block(text), Some((block.len(), block.into())));
+        }
+        assert_eq!(raw_tex_block(r"\foo{x} \newpage"), None);
     }
 
     #[test]
@@ -972,6 +1098,19 @@ mod tests {
         assert_eq!(macros.expand_math("x \\in \\R"), "x \\in \\mathbb{R}");
         assert_eq!(macros.expand_math("\\vect{x}"), "\\mathbf{x}");
         assert_eq!(macros.expand_math("\\x"), "y");
+    }
+
+    #[test]
+    fn a_macro_expansion_stops_at_a_cancel_of_the_caller() {
+        let token = CancelToken::new();
+        let mut context = Context::pure();
+        context.set_cancel_token(Some(token.clone()));
+        let mut macros = Macros::with_limits_of(&context);
+        macros.define(r"\def\a{b}");
+        assert_eq!(macros.expand_math(r"\a"), "b");
+        token.cancel();
+        assert_eq!(macros.expand_math(r"\a"), r"\a");
+        assert_eq!(macros.expand_block(r"\a"), r"\a");
     }
 
     #[test]

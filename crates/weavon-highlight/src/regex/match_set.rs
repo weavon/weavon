@@ -6,7 +6,7 @@ use std::rc::{Rc, Weak};
 use super::characters::{is_word_char, simple_lower};
 use super::compile::mconcat;
 use super::search::Cont;
-use super::{CharPred, Direction, Regex, RegexMatch, Search};
+use super::{CharPred, DEADLINE_STEPS, Direction, Limit, Regex, RegexMatch, Search, ordered};
 
 /// Maximum recursion depth of the matcher, which recurses on the syntax tree
 /// and on subroutine calls. A deeper recursion stops the call with no match.
@@ -22,6 +22,21 @@ pub(super) const MAX_EXEC_STACK: usize = 384 * 1024;
 /// skylighting does (its `sizeLimit`).
 pub(super) const SIZE_LIMIT: usize = 2000;
 
+/// The steps of the budget that one step of the set search costs after the
+/// first [`LINE_SET_STEPS`] of a line. The set search allocates sets, so its
+/// step takes the time of this many steps of the other matchers or more. A word
+/// of a short line can need hundreds of steps for each byte, so the first steps
+/// cost one.
+const SET_STEP: usize = 16;
+const LINE_SET_STEPS: usize = 1 << 20;
+
+/// After this many steps, the caller reads the clock. So a search that stops at
+/// the deadline is not a search without a match.
+const LATE_STEPS: usize = DEADLINE_STEPS + 1;
+
+const MAX_LOOP_STATES: usize = 1 << 16;
+const MAX_PATH_CHOICES: usize = 1 << 18;
+
 /// Finds a match within the work budget and returns the number of steps used.
 #[cold]
 #[inline(never)]
@@ -31,8 +46,78 @@ pub(crate) fn match_budgeted(
     input: &str,
     search: Search<'_>,
 ) -> (Option<RegexMatch>, usize) {
+    if fails_at_first_char(re, input) {
+        return (None, 1);
+    }
+    let key = std::ptr::from_ref(re) as usize;
+    let mut steps = 0;
+    if !search.memory.slow.contains(&key)
+        && let Some(cell) = search.program
+        && let Some(program) = ordered::program(cell, re)
+    {
+        let (found, used) = program.run(input, search.max_steps, search.memory, search.base);
+        steps = used.min(search.max_steps);
+        match found {
+            Ok(found) => return (found, steps),
+            Err(ordered::Bail::Unsure) => {}
+            Err(ordered::Bail::Stopped | ordered::Bail::Fork) => {
+                search.memory.slow.insert(key);
+            }
+        }
+    }
+    if search.memory.is_late() {
+        return (None, steps.max(LATE_STEPS));
+    }
+    let left = search.max_steps - steps;
+    let cheap = left.min(LINE_SET_STEPS.saturating_sub(search.memory.set_steps));
+    let max_steps = cheap + (left - cheap) / SET_STEP;
+    let memory = &mut *search.memory;
+    let (found, stats) = run_match_stats(
+        groups,
+        re,
+        input,
+        Search {
+            max_steps,
+            memory,
+            ..search
+        },
+    );
+    let used = stats.steps.min(max_steps);
+    search.memory.set_steps += used;
+    let steps = steps + used + used.saturating_sub(cheap) * (SET_STEP - 1);
+    if search.memory.is_late() {
+        return (None, steps.max(LATE_STEPS));
+    }
+    (found, steps)
+}
+
+#[cfg(test)]
+pub(crate) fn set_search(
+    groups: &HashMap<usize, Regex>,
+    re: &Regex,
+    input: &str,
+    max_steps: usize,
+) -> (Option<RegexMatch>, usize) {
+    let search = Search {
+        max_steps,
+        ordered: false,
+        probe: false,
+        program: None,
+        memory: &mut super::LineMemory::default(),
+        base: 0,
+    };
     let (found, stats) = run_match_stats(groups, re, input, search);
     (found, stats.steps)
+}
+
+fn fails_at_first_char(re: &Regex, input: &str) -> bool {
+    let mut first = re;
+    while let Regex::MatchConcat(items) = first
+        && let Some(item) = items.first()
+    {
+        first = item;
+    }
+    matches!(first, Regex::MatchChar(p) if !input.chars().next().is_some_and(|c| p.matches(c)))
 }
 
 pub(super) struct MatchStats {
@@ -51,20 +136,22 @@ pub(super) fn run_match_stats(
         max_steps,
         ordered,
         probe,
-        dead_ends,
+        memory,
         base,
+        ..
     } = search;
     let mut matcher = Matcher {
         input,
         groups,
         active: HashSet::new(),
         steps: 0,
-        max_steps,
+        limit: Limit::with_interval(DEADLINE_STEPS / SET_STEP, max_steps, memory.deadline),
         depth: 0,
+        keeps_first: true,
         stack_base: stack_address(),
         boundary_counts: HashMap::new(),
         alt_seen: HashMap::new(),
-        dead_ends: &mut dead_ends.0,
+        dead_ends: &mut memory.probe,
         base,
         probe_log: Vec::new(),
         probe_bodies: HashMap::new(),
@@ -88,6 +175,7 @@ pub(super) fn run_match_stats(
             Some(found) => found,
             None => {
                 matcher.depth = 0;
+                matcher.keeps_first = true;
                 matcher
                     .exec(Direction::Forward, re, single(start))
                     .ok()
@@ -411,6 +499,17 @@ pub(super) fn dedup(ms: MatchSet) -> MatchSet {
         .collect()
 }
 
+/// Keeps the first [`SIZE_LIMIT`] of the states of a loop. The states of a loop
+/// with one state for each pass are already in order or in reverse order.
+fn keep_first(states: &mut Vec<Match>) {
+    if states.is_sorted_by(|a, b| a > b) {
+        states.drain(..states.len() - SIZE_LIMIT);
+        return;
+    }
+    weavon_ast::SortCold::sort_cold(states.as_mut_slice());
+    states.truncate(SIZE_LIMIT);
+}
+
 fn prune(ms: MatchSet) -> MatchSet {
     if ms.len() > SIZE_LIMIT {
         ms.into_iter().take(SIZE_LIMIT).collect()
@@ -468,8 +567,10 @@ pub(super) struct Matcher<'a> {
     /// enter itself again without progress.
     active: HashSet<(usize, usize)>,
     pub(super) steps: usize,
-    pub(super) max_steps: usize,
+    pub(super) limit: Limit,
     pub(super) depth: usize,
+    /// The caller of the node keeps only the first [`SIZE_LIMIT`] states.
+    keeps_first: bool,
     /// The stack address at the start of the match call.
     pub(super) stack_base: usize,
     /// For the ordered search: the states that reached each item of a
@@ -478,7 +579,7 @@ pub(super) struct Matcher<'a> {
     /// For the ordered search: the states that left each alternation, by
     /// the address of the node.
     pub(super) alt_seen: HashMap<usize, HashSet<(usize, CaptureList)>>,
-    /// The memory of the probe (see [`super::DeadEnds`]).
+    /// The memory of the probe (see [`super::LineMemory`]).
     pub(super) dead_ends: &'a mut HashSet<(usize, usize)>,
     /// The offset of the input in its line, for the keys of `dead_ends`.
     pub(super) base: usize,
@@ -510,7 +611,8 @@ impl Matcher<'_> {
         {
             self.peak_stack = self.peak_stack.max(stack);
         }
-        if self.steps > self.max_steps || self.depth >= MAX_EXEC_DEPTH || stack > MAX_EXEC_STACK {
+        if self.limit.is_over(self.steps) || self.depth >= MAX_EXEC_DEPTH || stack > MAX_EXEC_STACK
+        {
             return Err(Abort);
         }
         self.depth += 1;
@@ -554,7 +656,8 @@ impl Matcher<'_> {
         {
             self.peak_stack = self.peak_stack.max(stack);
         }
-        if self.steps > self.max_steps || self.depth >= MAX_EXEC_DEPTH || stack > MAX_EXEC_STACK {
+        if self.limit.is_over(self.steps) || self.depth >= MAX_EXEC_DEPTH || stack > MAX_EXEC_STACK
+        {
             return Err(Abort);
         }
         let offset = match re {
@@ -620,6 +723,18 @@ impl Matcher<'_> {
         }
     }
 
+    fn first(&mut self, dir: Direction, r: &Regex, m: Match) -> Result<Option<Match>, Abort> {
+        let states = self.exec_for(true, dir, r, single(m))?;
+        Ok(states.into_iter().next())
+    }
+
+    fn exec_for(&mut self, keeps_first: bool, dir: Direction, r: &Regex, ms: MatchSet) -> Exec {
+        let before = std::mem::replace(&mut self.keeps_first, keeps_first);
+        let out = self.exec(dir, r, ms);
+        self.keeps_first = before;
+        out
+    }
+
     fn possessive(&mut self, dir: Direction, r: &Regex, ms: MatchSet) -> Exec {
         let mut out = MatchSet::new();
         for m in ms {
@@ -628,7 +743,7 @@ impl Matcher<'_> {
             // is a zero-padded prefix of another, and the path of `first`
             // would give the same order.
             let path = m.path.clone();
-            if let Some(first) = self.exec(dir, r, single(m))?.into_iter().next() {
+            if let Some(first) = self.first(dir, r, m)? {
                 out.insert(Match { path, ..first });
             }
         }
@@ -643,7 +758,7 @@ impl Matcher<'_> {
             if self.cannot_match(dir, r, &m) {
                 continue;
             }
-            if let Some(first) = self.exec(dir, r, single(m.clone()))?.into_iter().next() {
+            if let Some(first) = self.first(dir, r, m.clone())? {
                 out.insert(Match {
                     captures: first.captures,
                     ..m
@@ -656,7 +771,7 @@ impl Matcher<'_> {
     fn negative(&mut self, dir: Direction, r: &Regex, ms: MatchSet) -> Exec {
         let mut out = MatchSet::new();
         for m in ms {
-            if self.cannot_match(dir, r, &m) || self.exec(dir, r, single(m.clone()))?.is_empty() {
+            if self.cannot_match(dir, r, &m) || self.first(dir, r, m.clone())?.is_none() {
                 out.insert(m);
             }
         }
@@ -676,12 +791,13 @@ impl Matcher<'_> {
                         }
                         ms = prune(ms);
                     }
-                    ms = self.exec(dir, r, ms)?;
+                    let keeps_first = i + 1 < items.len() || self.keeps_first;
+                    ms = self.exec_for(keeps_first, dir, r, ms)?;
                 }
             }
             Direction::Backward => {
                 for r in items.iter().rev() {
-                    ms = self.exec(dir, r, ms)?;
+                    ms = self.exec_for(false, dir, r, ms)?;
                 }
             }
         }
@@ -714,13 +830,14 @@ impl Matcher<'_> {
     /// stop; a lazy loop the reverse.
     fn some_loop(&mut self, dir: Direction, r: &Regex, lazy: bool, ms: MatchSet) -> Exec {
         let (cont, stop) = (lazy, !lazy);
-        let mut ms = dedup(self.exec(dir, r, ms)?);
+        let mut ms = dedup(self.exec_for(false, dir, r, ms)?);
         let mut seen: HashSet<(usize, CaptureList)> = ms.iter().map(state_key).collect();
         // The paths of different iterations have different lengths, so the
         // results are distinct: collect them first and sort them once.
         let mut out: Vec<Match> = Vec::new();
+        let mut next_sweep = 2 * SIZE_LIMIT;
         while !ms.is_empty() {
-            let next = dedup(prune(self.exec(dir, r, add_choice(&ms, cont))?));
+            let next = dedup(prune(self.exec_for(true, dir, r, add_choice(&ms, cont))?));
             // A state seen before has no new futures; this also ends a loop
             // whose body matches the empty string. The states of `next` are
             // unique, so one insert both tests and records each state.
@@ -733,8 +850,39 @@ impl Matcher<'_> {
                 m
             }));
             ms = new;
+            if self.keeps_first && out.len() >= 2 * SIZE_LIMIT {
+                keep_first(&mut out);
+            }
+            if seen.len() > next_sweep {
+                Self::forget_passed_states(dir, &ms, &mut seen);
+                next_sweep = 2 * seen.len().max(SIZE_LIMIT);
+            }
+            let deepest = ms.iter().map(|m| m.path.depth()).max();
+            if out.len().max(seen.len()) > MAX_LOOP_STATES || deepest > Some(MAX_PATH_CHOICES) {
+                return Err(Abort);
+            }
         }
         Ok(out.into_iter().collect())
+    }
+
+    /// A later pass never goes back, so it reaches no state behind all states
+    /// of `ms`.
+    fn forget_passed_states(
+        dir: Direction,
+        ms: &MatchSet,
+        seen: &mut HashSet<(usize, CaptureList)>,
+    ) {
+        let offsets = ms.iter().map(|m| m.offset);
+        match dir {
+            Direction::Forward => {
+                let least = offsets.min().unwrap_or(0);
+                seen.retain(|(offset, _)| *offset >= least);
+            }
+            Direction::Backward => {
+                let most = offsets.max().unwrap_or(0);
+                seen.retain(|(offset, _)| *offset <= most);
+            }
+        }
     }
 
     fn capture(&mut self, dir: Direction, group: usize, r: &Regex, ms: MatchSet) -> Exec {

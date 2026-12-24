@@ -3,35 +3,20 @@
 //! Each expected native output, standalone document, error message, or log line
 //! in this file was captured from the live Pandoc 3.14 oracle.
 
+#[path = "support/asserts.rs"]
+mod asserts;
 mod support;
 
 #[cfg(test)]
 mod tests {
+    use crate::asserts::{assert_err, assert_ok};
     use crate::support::eval;
-
-    fn assert_ok(from: &str, input: &str, expected_native: &str) {
-        let (code, stdout, stderr) = eval(from, input, false, false, &[]);
-        assert_eq!(
-            (code, stderr.as_str(), stdout.as_str()),
-            (0, "", expected_native),
-            "input: {input:?}"
-        );
-    }
 
     fn assert_standalone(from: &str, input: &str, expected_native: &str) {
         let (code, stdout, stderr) = eval(from, input, true, false, &[]);
         assert_eq!(
             (code, stderr.as_str(), stdout.as_str()),
             (0, "", expected_native),
-            "input: {input:?}"
-        );
-    }
-
-    fn assert_err(from: &str, input: &str, expected_stderr: &str) {
-        let (code, stdout, stderr) = eval(from, input, false, false, &[]);
-        assert_eq!(
-            (code, stdout.as_str(), stderr.as_str()),
-            (64, "", expected_stderr),
             "input: {input:?}"
         );
     }

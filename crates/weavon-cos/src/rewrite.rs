@@ -56,6 +56,8 @@ pub(crate) struct Copier<'a, 's> {
     pages: BTreeMap<(usize, ObjRef), Option<ObjRef>>,
     parent_keys: BTreeMap<(usize, ObjRef), (&'static str, i64)>,
     dropped: BTreeSet<(usize, ObjRef)>,
+    stand_ins: BTreeMap<(usize, ObjRef), ObjRef>,
+    lender: Option<Source<'a, 's>>,
     copied: BTreeMap<(usize, ObjRef), ObjRef>,
     queue: VecDeque<(Source<'a, 's>, ObjRef, ObjRef)>,
     bodies: BTreeMap<u32, Body<'s>>,
@@ -77,6 +79,8 @@ impl<'a, 's> Copier<'a, 's> {
             pages: BTreeMap::new(),
             parent_keys: BTreeMap::new(),
             dropped: BTreeSet::new(),
+            stand_ins: BTreeMap::new(),
+            lender: None,
             copied: BTreeMap::new(),
             queue: VecDeque::new(),
             bodies: BTreeMap::new(),
@@ -135,6 +139,14 @@ impl<'a, 's> Copier<'a, 's> {
         self.pages.insert((source.index, from), to);
     }
 
+    pub(crate) fn check(&self) -> Result<()> {
+        self.limits.check()
+    }
+
+    pub(crate) fn has_page(&self, source: Source<'a, 's>, r: ObjRef) -> bool {
+        self.pages.contains_key(&(source.index, r))
+    }
+
     pub(crate) fn selected(&self, source: Source<'a, 's>, page: ObjRef) -> Result<bool> {
         self.pages
             .get(&(source.index, page))
@@ -142,8 +154,46 @@ impl<'a, 's> Copier<'a, 's> {
             .ok_or_else(|| CosError::malformed(0, "a structure element names an unknown page"))
     }
 
-    pub(crate) fn omitted(&self, source: Source<'a, 's>, annot: ObjRef) -> bool {
-        self.dropped.contains(&(source.index, annot))
+    pub(crate) fn omitted(&self, source: Source<'a, 's>, r: ObjRef) -> bool {
+        let key = (source.index, r);
+        match self.lender {
+            Some(lender) if lender.index != source.index => !self.stand_ins.contains_key(&key),
+            _ => self.dropped.contains(&key),
+        }
+    }
+
+    pub(crate) fn lend_from(&mut self, source: Source<'a, 's>) {
+        self.lender = Some(source);
+    }
+
+    pub(crate) fn stand_in(&mut self, source: Source<'a, 's>, from: ObjRef, to: ObjRef) -> bool {
+        let key = (source.index, from);
+        if self.stand_ins.contains_key(&key) {
+            return false;
+        }
+        self.stand_ins.insert(key, to);
+        true
+    }
+
+    fn stand_in_of(
+        &self,
+        source: Source<'a, 's>,
+        from: ObjRef,
+    ) -> Option<(Source<'a, 's>, ObjRef)> {
+        Some((self.lender?, *self.stand_ins.get(&(source.index, from))?))
+    }
+
+    /// Returns the stream of the new file that holds the marked content of
+    /// `page`, when the content is in a form XObject and not in the page.
+    pub(crate) fn content_form(
+        &mut self,
+        source: Source<'a, 's>,
+        page: ObjRef,
+    ) -> Result<Option<ObjRef>> {
+        match self.stand_in_of(source, page) {
+            Some((lender, to)) if !self.has_page(lender, to) => self.enqueue(lender, to).map(Some),
+            _ => Ok(None),
+        }
     }
 
     pub(crate) fn parent_key(
@@ -152,6 +202,7 @@ impl<'a, 's> Copier<'a, 's> {
         from: ObjRef,
         name: &'static str,
     ) -> Result<i64> {
+        let (source, from) = self.stand_in_of(source, from).unwrap_or((source, from));
         let next = self.parent_keys.len() as i64;
         let (kind, key) = *self
             .parent_keys
@@ -238,6 +289,7 @@ impl<'a, 's> Copier<'a, 's> {
         if self.dropped.contains(&(source.index, r)) {
             return Ok(Object::Null);
         }
+        let (source, r) = self.stand_in_of(source, r).unwrap_or((source, r));
         Ok(Object::Ref(self.enqueue(source, r)?))
     }
 
@@ -403,6 +455,20 @@ impl<'a, 's> Copier<'a, 's> {
         dict.get(b"Subtype").is_some()
             && dict.get(b"Rect").is_some()
             && dict.get_ref(b"P").is_some_and(dropped)
+    }
+
+    pub(crate) fn add_metadata(
+        &mut self,
+        source: Source<'a, 's>,
+        packet: Vec<u8>,
+    ) -> Result<Object> {
+        let r = self.reserve()?;
+        let mut dict = Dict::new();
+        dict.insert_name("Type", "Metadata");
+        dict.insert_name("Subtype", "XML");
+        let body = self.stream_body(source, r, Stream::owned(dict, packet))?;
+        self.set_body(r.num, body)?;
+        Ok(Object::Ref(r))
     }
 
     pub(crate) fn write(

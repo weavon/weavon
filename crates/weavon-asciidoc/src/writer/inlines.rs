@@ -7,8 +7,8 @@ use weavon_ast::{Attr, Block, Inline, MathType, QuoteType, Target};
 use weavon_core::FormatId;
 use weavon_core::WrapOption;
 use weavon_layout::{
-    Doc, Trailing, chomp, chomp_trailing, cr, empty, hcat, literal, space, strip_prefix,
-    strip_suffix, text,
+    Doc, Trailing, blankline, chomp_trailing, cr, empty, hcat, literal, space, split_edges,
+    strip_prefix, strip_suffix, text,
 };
 
 use super::marks::{self, Around, Body, Edge, Edges, Form, Kind};
@@ -50,27 +50,10 @@ impl Renderer<'_> {
         }
     }
 
-    /// Places display math on separate lines within a paragraph.
-    pub(super) fn paragraph(&self, mut inlines: &[Inline], in_table: bool) -> Doc {
-        let mut out = empty();
-        while let Some(index) = inlines
-            .iter()
-            .position(|node| matches!(node, Inline::Math(MathType::DisplayMath, _)))
-        {
-            out = out.above(chomp(self.lead(&inlines[..index], in_table)));
-            out = out.above_blank(self.inlines(&inlines[index..=index], false, in_table));
-            inlines = inlines.get(index + 1..).unwrap_or_default();
-            while matches!(inlines.first(), Some(Inline::Space | Inline::SoftBreak)) {
-                inlines = inlines.get(1..).unwrap_or_default();
-            }
-        }
-        out.above(self.lead(inlines, in_table))
-    }
-
     /// Asciidoctor reads a paragraph whose first line starts with a space as
     /// a literal block, so native mode writes a hard break at the start of a
     /// paragraph as `{empty} +`. Pandoc writes ` +`.
-    fn lead(&self, inlines: &[Inline], in_table: bool) -> Doc {
+    pub(super) fn lead(&self, inlines: &[Inline], in_table: bool) -> Doc {
         let doc = self.inlines(inlines, false, in_table);
         if !self.options.native_features {
             return doc;
@@ -225,11 +208,13 @@ impl Renderer<'_> {
                 } else {
                     value.to_string()
                 };
-                literal(weavon_data::concat3(
-                    "[latexmath]\n++++\n",
-                    &value,
-                    "\n++++",
-                ))
+                let start = if self.in_list {
+                    cr() + literal("+") + cr()
+                } else {
+                    blankline()
+                };
+                let formula = weavon_data::concat3("[latexmath]\n++++\n", &value, "\n++++");
+                start + literal(formula) + cr()
             }
             Inline::RawInline(b) if b.0.0.eq_ignore_ascii_case(FormatId::Asciidoc.as_str()) => {
                 let (_, value) = &**b;
@@ -397,7 +382,7 @@ impl Renderer<'_> {
                 "\"",
             ));
         }
-        for key in ["width", "height"] {
+        for &key in &["width", "height"] {
             if let Some(value) = attr
                 .get(key)
                 .and_then(|value| dimension(key, value, self.options.dpi))
@@ -440,10 +425,7 @@ fn dimension(key: &str, value: &str, dpi: i64) -> Option<String> {
         .find(|ch: char| !ch.is_ascii_digit() && ch != '.')
         .unwrap_or(value.len());
     let (number, unit) = value.split_at(boundary);
-    let number = number
-        .parse::<f64>()
-        .ok()
-        .filter(|value| value.is_finite())?;
+    let number = weavon_data::parse_f64(number).filter(|value| value.is_finite())?;
     let pixels = weavon_ast::match_name! { unit.trim_start_matches(' '),
         "%" => return Some(format!("scaled{key}={number:.1}%")),
         "" | "px" => number,
@@ -545,16 +527,16 @@ fn mark_up(form: Form, role: &str, mark: char, body: Doc, delimited: Option<bool
 }
 
 fn delimit(open: &str, body: Doc, close: &str, break_inside: bool) -> Doc {
-    let (body, trailing) = chomp_trailing(body);
-    if break_inside && trailing == Trailing::Break {
-        return hcat([literal(open), body, cr(), literal(close)]);
+    if break_inside {
+        let (body, trailing) = chomp_trailing(body);
+        return match trailing {
+            Trailing::Nothing => hcat([literal(open), body, literal(close)]),
+            Trailing::Space => hcat([literal(open), body, literal(close), space()]),
+            Trailing::Break => hcat([literal(open), body, cr(), literal(close)]),
+        };
     }
-    let after = match trailing {
-        Trailing::Nothing => empty(),
-        Trailing::Space => space(),
-        Trailing::Break => cr(),
-    };
-    hcat([literal(open), body, literal(close), after])
+    let (before, body, after) = split_edges(body);
+    hcat([before, literal(open), body, literal(close), after])
 }
 
 /// Asciidoctor cannot close a quote at the start of a line, and a quote has

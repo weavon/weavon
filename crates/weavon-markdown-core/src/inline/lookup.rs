@@ -44,7 +44,7 @@ pub struct Index {
 const FAST_FIND_SLOTS: usize = 28;
 
 #[inline]
-pub(super) fn find_slot(kind: Find) -> Option<usize> {
+fn find_slot(kind: Find) -> Option<usize> {
     Some(match kind {
         Find::Char('@') => 0,
         Find::Char('^') => 1,
@@ -78,6 +78,66 @@ pub(super) fn find_slot(kind: Find) -> Option<usize> {
     })
 }
 
+/// The text is searched in blocks of this many bytes.
+const BLOCK: usize = 64;
+
+/// The results of the searches for one pattern in the text. A search reads
+/// the rest of the block where it starts. It reads a later block only when
+/// the first match from that block is not known. Thus the time stays linear
+/// for searches in any order.
+#[derive(Default)]
+pub(super) struct Searches {
+    /// The start and the result of the last search.
+    last: Option<(usize, Option<usize>)>,
+    /// The first match at or after the start of each block, when it is known.
+    blocks: Vec<Option<Option<usize>>>,
+}
+
+impl Searches {
+    /// Returns the result of the last search when it is the result for `from`
+    /// too.
+    pub(super) fn last(&self, from: usize) -> Option<Option<usize>> {
+        self.last
+            .filter(|&(start, result)| from >= start && result.is_none_or(|at| at >= from))
+            .map(|(_, result)| result)
+    }
+
+    /// Returns the first match at or after `from` in a text of `len` bytes.
+    /// `scan` gives the first match between two positions. `boundary` moves a
+    /// position to the next start of a character.
+    pub(super) fn find(
+        &mut self,
+        from: usize,
+        len: usize,
+        boundary: &dyn Fn(usize) -> usize,
+        scan: &mut dyn FnMut(usize, usize) -> Option<usize>,
+    ) -> Option<usize> {
+        let first = from / BLOCK + 1;
+        let mut block = first;
+        let mut at = from;
+        let result = loop {
+            let end = boundary(block * BLOCK).min(len);
+            let found = scan(at, end);
+            if found.is_some() || end == len {
+                break found;
+            }
+            if let Some(&Some(known)) = self.blocks.get(block) {
+                break known;
+            }
+            at = end;
+            block += 1;
+        };
+        if block > first {
+            self.blocks.resize(self.blocks.len().max(block), None);
+            if let Some(read) = self.blocks.get_mut(first..block) {
+                read.fill(Some(result));
+            }
+        }
+        self.last = Some((from, result));
+        result
+    }
+}
+
 /// Lazily built lookup tables over the whole buffer, so that a failed opener
 /// does not scan the rest of the text again. A sub-parse window starts after
 /// a `[` or a `>` and ends before the matching `]` or `<`, so a match that
@@ -98,13 +158,13 @@ pub struct Tables {
     /// Bitmask of valid slots in `finds_fast` (cleared in O(1) on reset).
     pub(super) finds_valid: u32,
     /// Fixed-slot cache for all hot `Find` variants (zero hashing).
-    pub(super) finds_fast: [(usize, Option<usize>); FAST_FIND_SLOTS],
+    pub(super) finds_fast: [Searches; FAST_FIND_SLOTS],
     /// Fallback map for rare `Find` variants (e.g. `Ender(_, 3)`).
-    pub(super) finds_extra: FastHashMap<Find, (usize, Option<usize>)>,
+    pub(super) finds_extra: FastHashMap<Find, Searches>,
     /// The same for literal patterns.
-    pub(super) patterns: FastHashMap<Text, (usize, Option<usize>)>,
-    /// The same for the CriticMarkup closers, which skip escaped
-    /// characters and code spans.
+    pub(super) patterns: FastHashMap<Text, Searches>,
+    /// The start and the result of the last search for each CriticMarkup
+    /// closer. The search skips escaped characters and code spans.
     pub critic_closers: FastHashMap<&'static str, (usize, Option<usize>)>,
     /// The next closing dollar after the end of each TeX comment or braced group.
     pub(super) math_comments: FastHashMap<usize, Option<MathEnd>>,
@@ -119,6 +179,7 @@ pub struct Tables {
     /// The TeX environments of the text, for the environments whose content
     /// `checks_nesting` checks.
     pub environments: Option<Box<dyn std::any::Any>>,
+    pub(super) cite_misses: FastHashSet<(usize, bool)>,
     /// For each `(`, the byte index of its `)`, or `u32::MAX`.
     pub(super) parens: Vec<u32>,
     pub(super) parens_ready: bool,
@@ -134,8 +195,19 @@ pub struct Tables {
 pub(super) const MAX_RETAINED_CODE_RUN_LENGTHS: usize = 64;
 
 impl Tables {
-    /// Empties the tables for a new buffer. All collections keep their capacity,
-    /// except `code_runs_large` which is reset if it grew past the retained-key cap.
+    pub(super) fn searches(&mut self, kind: Find) -> &mut Searches {
+        let Some(slot) = find_slot(kind) else {
+            return self.finds_extra.entry(kind).or_default();
+        };
+        if self.finds_valid & (1 << slot) == 0 {
+            self.finds_valid |= 1 << slot;
+            self.finds_fast[slot] = Searches::default();
+        }
+        &mut self.finds_fast[slot]
+    }
+
+    /// Empties the tables for a new buffer. `code_runs_large` loses its
+    /// capacity when it grew past the retained-key cap.
     pub(super) fn reset(&mut self) {
         self.dirty = false;
         self.brackets_ready = false;
@@ -168,6 +240,9 @@ impl Tables {
             self.math_braces.clear();
         }
         self.math_boundaries_ready = false;
+        if !self.cite_misses.is_empty() {
+            self.cite_misses.clear();
+        }
         self.env_ends = None;
         self.environments = None;
         self.parens_ready = false;
@@ -263,3 +338,40 @@ pub(super) const SEQ_FAST_STOP: [bool; 256] = {
     }
     t
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn searches_in_any_order_give_the_first_match_and_read_the_text_once() {
+        const LEN: usize = 4_000;
+        let mut state = 20_261_222_u64;
+        let mut random = |below: usize| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) as usize % below
+        };
+        for matches in [0, 1, 3, 40, 1_000] {
+            let mut hits = [false; LEN];
+            for _ in 0..matches {
+                hits[random(LEN)] = true;
+            }
+            let first = |from: usize, end: usize| (from..end).find(|&at| hits[at]);
+            let mut searches = Searches::default();
+            let mut read = 0;
+            for _ in 0..LEN {
+                let from = random(LEN);
+                let result = searches.last(from).unwrap_or_else(|| {
+                    searches.find(from, LEN, &|at| at, &mut |at, end| {
+                        read += if at == from { 0 } else { end - at };
+                        first(at, end)
+                    })
+                });
+                assert_eq!(result, first(from, LEN), "{matches} matches from {from}");
+            }
+            assert!(read <= LEN, "{matches} matches: {read}");
+        }
+    }
+}

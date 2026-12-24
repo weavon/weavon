@@ -128,8 +128,9 @@ The versions below come from [`Cargo.lock`](../Cargo.lock).
 | `cc` | 1.11.1 | MIT OR Apache-2.0 | Build | `weavon-lua` builds Lua 5.4.8 and LPeg 1.1.0. |
 | `compact_str` | 0.10.0 | MIT | Run time | `weavon-ast-core` (`Text` small-string storage; ADR 35) |
 | `ttf-parser` | 0.25.1 | MIT OR Apache-2.0 | Tests | `weavon-font` (independent outline reader for the CFF subset tests; ADR 38) |
-| `harfrust` | 0.13.3 | MIT | Optional feature, not in the binary | `weavon-font` with the feature `shaper-harfrust` (full OpenType shaping; ADR 47) |
-| `read-fonts`, `font-types` | 0.43.3, 0.12.7 | MIT OR Apache-2.0 | Optional feature, not in the binary | Through `harfrust` (ADR 47) |
+| `harfrust` | 0.16.2 | MIT | Optional feature, not in the binary | `weavon-font` with the feature `shaper-harfrust` (full OpenType shaping; ADR 47) |
+| `read-fonts`, `font-types` | 0.47.0, 0.12.7 | MIT OR Apache-2.0 | Optional feature, not in the binary | Through `harfrust` (ADR 47) |
+| `yoke`, `zerofrom`, `foldhash` | 0.8.4, 0.1.8, 0.2.0 | Unicode-3.0, and Zlib for `foldhash` | Optional feature, not in the binary | Through `harfrust` (ADR 47) |
 | `exacl`, `uuid` | 0.13.0, see `Cargo.lock` | MIT; Apache-2.0 OR MIT | Run time on macOS | `weavon-core` reads the ACL of each entry of the path of a trusted program (ADR 39) |
 | `cpu-time`, `winapi` | 1.0.0, 0.3.9 | MIT OR Apache-2.0 | Run time on Windows | `weavon-core` reads the processor time of the process with `GetProcessTimes` (ADR 18) |
 | `getrandom` | 0.4.3 | MIT OR Apache-2.0 | Run time | `weavon-cli` fills the boundary token of `--envelope` from the random number generator of the operating system (ADR 44). `NativeHost::random_bytes` of `weavon-core` reads the same generator on Unix and Windows (ADR 45). |

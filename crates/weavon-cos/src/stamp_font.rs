@@ -180,10 +180,10 @@ impl EmbeddedFont {
         }
         let name = Name::from(self.tagged_name().as_str());
         let mut program = Dict::new();
-        program.insert("Filter", Object::Name(Name::from("FlateDecode")));
+        program.insert_name("Filter", "FlateDecode");
         let (file, cid_type) = match self.format {
             FontFormat::Cff => {
-                program.insert("Subtype", Object::Name(Name::from("CIDFontType0C")));
+                program.insert_name("Subtype", "CIDFontType0C");
                 ("FontFile3", "CIDFontType0")
             }
             FontFormat::TrueType => {
@@ -194,7 +194,7 @@ impl EmbeddedFont {
         let program = Stream::owned(program, flate_encode(&self.program)?);
         let program = overlay.add(Node::Stream(program))?;
         let mut descriptor = Dict::new();
-        descriptor.insert("Type", Object::Name(Name::from("FontDescriptor")));
+        descriptor.insert_name("Type", "FontDescriptor");
         descriptor.insert("FontName", Object::Name(name.clone()));
         descriptor.insert("Flags", Object::Int(4));
         descriptor.insert("FontBBox", Object::Array(self.bbox.map(number).to_vec()));
@@ -220,25 +220,25 @@ impl EmbeddedFont {
             })
             .collect();
         let mut cid_font = Dict::new();
-        cid_font.insert("Type", Object::Name(Name::from("Font")));
-        cid_font.insert("Subtype", Object::Name(Name::from(cid_type)));
+        cid_font.insert_name("Type", "Font");
+        cid_font.insert_name("Subtype", cid_type);
         cid_font.insert("BaseFont", Object::Name(name.clone()));
         cid_font.insert("CIDSystemInfo", Object::Dict(system));
         cid_font.insert("FontDescriptor", Object::Ref(descriptor));
         cid_font.insert("W", Object::Array(widths));
         if self.format == FontFormat::TrueType {
-            cid_font.insert("CIDToGIDMap", Object::Name(Name::from("Identity")));
+            cid_font.insert_name("CIDToGIDMap", "Identity");
         }
         let cid_font = overlay.add(Node::Object(Object::Dict(cid_font)))?;
         let mut cmap = Dict::new();
-        cmap.insert("Filter", Object::Name(Name::from("FlateDecode")));
+        cmap.insert_name("Filter", "FlateDecode");
         let cmap = Stream::owned(cmap, flate_encode(&to_unicode(&by_glyph))?);
         let to_unicode = overlay.add(Node::Stream(cmap))?;
         let mut font = Dict::new();
-        font.insert("Type", Object::Name(Name::from("Font")));
-        font.insert("Subtype", Object::Name(Name::from("Type0")));
+        font.insert_name("Type", "Font");
+        font.insert_name("Subtype", "Type0");
         font.insert("BaseFont", Object::Name(name));
-        font.insert("Encoding", Object::Name(Name::from("Identity-H")));
+        font.insert_name("Encoding", "Identity-H");
         font.insert(
             "DescendantFonts",
             Object::Array(vec![Object::Ref(cid_font)]),

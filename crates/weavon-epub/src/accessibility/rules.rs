@@ -116,6 +116,18 @@ rules! {
     GenericLinkText, Warning, "epub-a11y-generic-link-text", "WCAG 2.4.4",
         "The text of a link tells its purpose.",
         "Name the target in the text of the link, for example `the user guide`.";
+    FormLabel, Error, "epub-a11y-form-label", "WCAG 4.1.2",
+        "Each form control has a label.",
+        "Add a `label` element with the `id` of the control in `for`, or write the label in `aria-label`.";
+    VideoCaptions, Warning, "epub-a11y-video-captions", "WCAG 1.2.2",
+        "Each video has captions or a link to a transcript.",
+        "Add a `track` element with `kind=\"captions\"`, or add a link to a transcript next to the video.";
+    AudioTranscript, Warning, "epub-a11y-audio-transcript", "WCAG 1.2.1",
+        "Each audio has a link to a transcript.",
+        "Add a link to a transcript next to the audio.";
+    ColorContrast, Error, "epub-a11y-color-contrast", "WCAG 1.4.3",
+        "The text and its background have sufficient contrast when the book sets both colors.",
+        "Use a darker color and a lighter color, or let the reading system set the two colors.";
     StructureRole, Warning, "epub-a11y-structure-role", "WCAG 4.1.2",
         "An element with a structure in `epub:type` has the same structure in `role`.",
         "Add the matching `role`, for example `role=\"doc-chapter\"` for `epub:type=\"chapter\"`.";

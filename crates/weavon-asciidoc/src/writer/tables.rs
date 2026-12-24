@@ -31,9 +31,8 @@ impl Renderer<'_> {
                 .chain(&table.foot.rows)
                 .flat_map(|row| &row.cells)
                 .any(|cell| {
-                    cell.content
-                        .iter()
-                        .any(|block| matches!(block, Block::Table(_)))
+                    is_complex(cell)
+                        && (!self.options.native_features || cell.content.iter().any(is_table))
                 })
         {
             self.messages
@@ -182,13 +181,10 @@ impl Renderer<'_> {
             let rows = cell.rows;
             let cols = cell.cols;
             let (align, complex, content) = if let Some(cell) = cell.content {
-                let complex = !cell.content.is_empty()
-                    && !matches!(cell.content.as_slice(), [Block::Plain(_) | Block::Para(_)])
-                    && !(level > 0
-                        && cell
-                            .content
-                            .iter()
-                            .all(|block| matches!(block, Block::Table(_))));
+                let dropped = level > 0
+                    && is_complex(cell)
+                    && (!self.options.native_features || cell.content.iter().all(is_table));
+                let complex = is_complex(cell) && !dropped;
                 (
                     cell.align,
                     complex,
@@ -196,6 +192,7 @@ impl Renderer<'_> {
                         [Block::Plain(inlines) | Block::Para(inlines)] => {
                             self.paragraph_block(inlines, Place::Inline, list, level + 1)
                         }
+                        _ if dropped => empty(),
                         blocks => self.blocks(blocks, list, level + 1),
                     }),
                 )
@@ -217,7 +214,8 @@ impl Renderer<'_> {
                 prefix.push('a');
             }
             prefix.push(marker);
-            let cell_doc = if complex {
+            let skipped = content.is_empty() && cell.content.is_some_and(is_skipped);
+            let cell_doc = if complex && !skipped {
                 hcat([literal(prefix), cr(), content, blankline()])
             } else {
                 hcat([literal(prefix), content])
@@ -226,6 +224,25 @@ impl Renderer<'_> {
         }
         hsep(rendered)
     }
+}
+
+fn is_complex(cell: &Cell) -> bool {
+    !matches!(
+        cell.content.as_slice(),
+        [] | [Block::Plain(_) | Block::Para(_)]
+    )
+}
+
+/// In a cell with blocks, Pandoc ends the line after an empty list or paragraph,
+/// but not after a raw block or a figure.
+fn is_skipped(cell: &Cell) -> bool {
+    cell.content
+        .iter()
+        .all(|block| matches!(block, Block::RawBlock(_) | Block::Figure(_)))
+}
+
+const fn is_table(block: &Block) -> bool {
+    matches!(block, Block::Table(_))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

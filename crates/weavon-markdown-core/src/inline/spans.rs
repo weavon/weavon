@@ -338,10 +338,9 @@ impl<'s> Inl<'_, 's> {
             && let Some((_, end)) = self.attrs_at(close + 1)
         {
             self.count_label_notes(open);
-            let mut local = vec![Inline::Str("!".into())];
-            local.extend(self.bracket_text(open + 1..close));
+            out.push(Inline::Str("!".into()));
+            self.bracket_text(open + 1..close, out);
             self.i = end;
-            out.extend(merge(local));
             return true;
         }
         if (self.ext(Extension::WikilinksTitleAfterPipe)
@@ -358,7 +357,6 @@ impl<'s> Inl<'_, 's> {
             return true;
         }
         if !image
-            && (after != Some(b'[') || self.s.byte(close + 2) == Some(b']'))
             && self.ext(Extension::Citations)
             && if close - open <= 128 {
                 self.slice(open + 1, close).as_bytes().contains(&b'@')
@@ -366,20 +364,20 @@ impl<'s> Inl<'_, 's> {
                 self.find(Find::Char('@'), open + 1)
                     .is_some_and(|at| at < close)
             }
+            // Oracle: `[@a]` is a citation group in `![@a][b]`, but not in `[@a][b]`.
+            && (after == Some(b'[') && self.prev() == Some('!') && !self.escaped(self.i - 1)
+                || !self.bracket_continues(close))
+            && let Some(group) = self.cite_group(open, close, false)
         {
-            let label = self.slice(open + 1, close);
-            let cites = if label.contains(';') {
-                let parts = split_citations(label);
-                self.citations(&parts)
-            } else {
-                self.citations(&[label])
-            };
-            if let Some(cites) = cites {
-                let fallback = raw_content(self.slice(self.i, close + 1));
-                self.i = close + 1;
-                out.push(Inline::cite(cites, fallback));
-                return true;
-            }
+            let fallback = raw_content(self.slice(open, close + 1));
+            self.i = close + 1;
+            self.word_end = (self.i, false);
+            out.push(Inline::cite(group.cites, fallback));
+            return true;
+        }
+        if self.drops_cite_group() {
+            self.i = close + 1;
+            return true;
         }
         if image || self.in_link {
             return false;
@@ -445,6 +443,7 @@ impl<'s> Inl<'_, 's> {
             text.push_str(key_str);
             text.push(']');
             self.i = close + 1;
+            self.word_end = (self.i, false);
             self.p.note_number += 1;
             out.push(Inline::Str(text));
             return NoteBracket::Read;
@@ -477,7 +476,7 @@ impl<'s> Inl<'_, 's> {
     /// is text in the same way, so that `[a][b](u)` has no link.
     #[inline]
     fn plain_bracket(&mut self, open: usize, close: usize, out: &mut Vec<Inline>) {
-        let mut local = self.bracket_text(open + 1..close);
+        self.bracket_text(open + 1..close, out);
         let mut last = close;
         // An empty second label stays for the next parse when the empty
         // reference exists: `[a][]` is the text `[a]` and a link.
@@ -491,9 +490,9 @@ impl<'s> Inl<'_, 's> {
                     .slice(close + 1..start)
                     .is_some_and(|sl| sl.contains('\n'))
             {
-                local.push(Inline::Space);
+                out.push(Inline::Space);
             }
-            local.extend(self.bracket_text(start + 1..label_end));
+            self.bracket_text(start + 1..label_end, out);
             last = label_end;
         }
         // With link attributes, a reference link with no definition keeps
@@ -508,7 +507,6 @@ impl<'s> Inl<'_, 's> {
             None
         };
         self.i = end.unwrap_or(last + 1);
-        out.extend(merge(local));
     }
 
     pub fn window(&self, range: Range<usize>) -> Slice<'s> {

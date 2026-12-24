@@ -1,0 +1,144 @@
+use std::borrow::Borrow;
+use std::collections::{BTreeMap, BTreeSet};
+use std::iter::Peekable;
+use std::ops::Range;
+
+use weavon_scene::{CellPos, CellRange, GridIndex, SheetCell, SheetSection, Span};
+
+use super::cells;
+use super::work::{LINE, TEXT};
+
+pub(super) struct Contents<'a> {
+    pub(super) sheet: &'a SheetSection,
+    pub(super) texts: Vec<&'a SheetCell>,
+    max_last_rows: Vec<u32>,
+}
+
+impl<'a> Contents<'a> {
+    pub(super) fn new(sheet: &'a SheetSection) -> Self {
+        let cells = sheet.grid.cells().iter();
+        let max_last_rows = sheet.grid.merges().iter().scan(0, |last, merge| {
+            *last = merge.rows.last().get().max(*last);
+            Some(*last)
+        });
+        Self {
+            sheet,
+            texts: cells.filter(|cell| cells::has_text(cell)).collect(),
+            max_last_rows: max_last_rows.collect(),
+        }
+    }
+
+    pub(super) fn work(&self) -> usize {
+        let sheet = self.sheet;
+        let blank = sheet.grid.cells().len() - self.texts.len();
+        let bands = sheet.rows.get().len() + sheet.columns.get().len();
+        let texts = self.texts.iter().map(|cell| cells::text_work(cell));
+        (TEXT * blank + LINE * bands).saturating_add(texts.sum())
+    }
+
+    pub(super) fn has_text(&self, pos: CellPos) -> bool {
+        self.sheet.grid.cell(pos).is_some_and(cells::has_text)
+    }
+
+    fn near_merges(&self, rows: &Range<u32>) -> &'a [CellRange] {
+        let merges = self.sheet.grid.merges();
+        let from = self
+            .max_last_rows
+            .partition_point(|last| *last < rows.start);
+        let to = merges.partition_point(|merge| merge.rows.first().get() < rows.end);
+        merges.get(from..to).unwrap_or_default()
+    }
+
+    pub(super) fn merge_work(&self, rows: &Range<u32>) -> usize {
+        self.near_merges(rows).len() / 16
+    }
+
+    pub(super) fn merges_in(&self, rows: Range<u32>) -> impl Iterator<Item = &'a CellRange> {
+        let merges = self.near_merges(&rows).iter();
+        merges.filter(move |merge| merge.rows.last().get() >= rows.start)
+    }
+
+    pub(super) fn merges_by_row(&self, rows: Range<u32>) -> MergesByRow<'a> {
+        let waiting: Vec<_> = self.merges_in(rows).collect();
+        MergesByRow {
+            waiting: waiting.into_iter().peekable(),
+            by_first_col: BTreeMap::new(),
+            by_last_row: BTreeSet::new(),
+        }
+    }
+}
+
+pub(super) struct MergesByRow<'a> {
+    waiting: Peekable<std::vec::IntoIter<&'a CellRange>>,
+    by_first_col: BTreeMap<u32, &'a CellRange>,
+    by_last_row: BTreeSet<(u32, u32)>,
+}
+
+impl<'a> MergesByRow<'a> {
+    pub(super) fn go_to(&mut self, row: u32) {
+        while let Some(&end) = self.by_last_row.first()
+            && end.0 < row
+        {
+            self.by_last_row.remove(&end);
+            self.by_first_col.remove(&end.1);
+        }
+        let starts = |merge: &&CellRange| merge.rows.first().get() <= row;
+        while let Some(merge) = self.waiting.next_if(starts) {
+            let (last, col) = (merge.rows.last().get(), merge.cols.first().get());
+            if last >= row {
+                self.by_last_row.insert((last, col));
+                self.by_first_col.insert(col, merge);
+            }
+        }
+    }
+
+    fn at(&self, col: u32) -> Option<&'a CellRange> {
+        let (_, merge) = self.by_first_col.range(..=col).next_back()?;
+        (merge.cols.last().get() >= col).then_some(*merge)
+    }
+
+    pub(super) fn covers(&self, col: u32) -> bool {
+        self.at(col).is_some()
+    }
+
+    pub(super) fn in_cols(
+        &self,
+        cols: Range<u32>,
+    ) -> impl Iterator<Item = (Range<u32>, &'a CellRange)> {
+        let next = cols.start.saturating_add(1);
+        let after = self.by_first_col.range(next..cols.end.max(next));
+        let merges = self.at(cols.start).into_iter();
+        merges
+            .chain(after.map(|(_, merge)| *merge))
+            .map(move |merge| {
+                let own = indexes_of(merge.cols);
+                (own.start.max(cols.start)..own.end.min(cols.end), merge)
+            })
+    }
+}
+
+pub(super) fn indexes_of<I: GridIndex>(span: Span<I>) -> Range<u32> {
+    span.first().get()..span.last().get() + 1
+}
+
+/// The cells of each row in `rows` that has cells. `cells` must have row order.
+pub(super) fn by_row<C: Borrow<SheetCell>>(
+    cells: &[C],
+    rows: Range<u32>,
+) -> impl Iterator<Item = (u32, &[C])> {
+    let row_of = |cell: &C| cell.borrow().pos.row.get();
+    let from = cells.partition_point(|cell| row_of(cell) < rows.start);
+    let mut rest = cells.get(from..).unwrap_or_default();
+    std::iter::from_fn(move || {
+        let row = rest.first().map(row_of).filter(|row| *row < rows.end)?;
+        let (cells, after) = rest.split_at(rest.partition_point(|cell| row_of(cell) <= row));
+        rest = after;
+        Some((row, cells))
+    })
+}
+
+pub(super) fn in_cols<'c, C: Borrow<SheetCell>>(row: &'c [C], cols: &Range<u32>) -> &'c [C] {
+    let before = |end: u32| row.partition_point(|cell| cell.borrow().pos.col.get() < end);
+    row.get(before(cols.start)..before(cols.end))
+        .unwrap_or_default()
+}

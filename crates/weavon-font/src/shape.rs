@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
 
+use crate::emoji::{is_sequence_part, sequence_glyphs};
 use crate::face::{Face, GlyphId};
 use crate::facedata::FaceData;
 use crate::fallback::{
@@ -34,11 +35,19 @@ impl FontStack {
     }
 
     /// Returns the index of the first font that maps `c`, and its glyph.
+    ///
+    /// A font of images also maps characters that are only a part of a
+    /// sequence, for example a digit of a keycap. The function ignores a glyph
+    /// without an image, unless `c` is a space.
     pub fn resolve_char(&self, c: char) -> Option<(usize, GlyphId)> {
-        self.faces
-            .iter()
-            .enumerate()
-            .find_map(|(i, f)| f.face().glyph(c).map(|g| (i, g)))
+        self.faces.iter().enumerate().find_map(|(i, f)| {
+            let face = f.face();
+            let glyph = face.glyph(c)?;
+            let visible = !face.is_bitmap_only()
+                || c.is_whitespace()
+                || face.glyph_bitmap(glyph, 0).is_some();
+            visible.then_some((i, glyph))
+        })
     }
 
     /// Returns the index of the first font that covers every visible
@@ -536,16 +545,47 @@ fn itemize(
         // base letter plus combining mark or an emoji sequence), pick the first
         // face in `stack` that covers every visible code point in the cluster.
         let visible_count = group.iter().filter(|(_, c)| !ignorable(*c)).count();
-        let atomic_face = if visible_count > 1 {
-            faces.iter().position(|face| {
-                group
-                    .iter()
-                    .filter(|(_, c)| !ignorable(*c))
-                    .all(|(_, c)| face.glyph(*c).is_some())
-            })
+        // U+FE0F asks for the picture of a character, so a font with pictures
+        // comes first.
+        let wants_picture = group.iter().any(|(_, c)| *c == '\u{FE0F}');
+        let is_emoji = group.len() > 1
+            && (cluster_has_pictograph || group.iter().any(|(_, c)| is_sequence_part(*c)));
+        let atomic_face = if visible_count > 1 || is_emoji {
+            let covers = |face: &Face<'_>| {
+                let mut visible = group.iter().filter(|(_, c)| !ignorable(*c));
+                visible.all(|(_, c)| face.glyph(*c).is_some())
+            };
+            let pictures = |face: &Face<'_>| wants_picture && covers(face) && face.has_pictures();
+            let picture = faces.iter().position(pictures);
+            picture.or_else(|| faces.iter().position(covers))
         } else {
             None
         };
+
+        if is_emoji
+            && let Some(face) = atomic_face
+            && let Some(data) = faces.get(face)
+        {
+            let sequence: Vec<char> = group.iter().map(|(_, c)| *c).collect();
+            if let Some(glyphs) = sequence_glyphs(data, &sequence) {
+                char_to_item.push(Some(items.len()));
+                char_to_item.resize(char_cursor, None);
+                for (k, &(index, glyph)) in glyphs.iter().enumerate() {
+                    let next = glyphs.get(k + 1).and_then(|&(next, _)| group.get(next));
+                    let end = next.map_or(cluster_range.end, |(span, _)| span.start);
+                    items.push(Item {
+                        face,
+                        glyph,
+                        cluster: group.at(index).0.start..end,
+                        ch: group.at(index).1,
+                        ligature_group,
+                        form: None,
+                        mirrored: false,
+                    });
+                }
+                continue;
+            }
+        }
 
         let mut last_item_in_cluster: Option<usize> = None;
         for (span, c) in group {

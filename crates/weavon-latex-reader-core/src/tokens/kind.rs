@@ -118,10 +118,11 @@ pub struct Tok {
     pub span: TextSpan,
     pub(super) payload: u32,
     /// The number of macro expansions that made this token. Source tokens have 0.
-    pub depth: u16,
+    pub depth: u8,
     pub(super) tag: KindTag,
     /// A control sequence copied by `\let` before it had a macro definition.
     pub frozen: bool,
+    pub follows_branch: bool,
 }
 
 impl Tok {
@@ -133,6 +134,7 @@ impl Tok {
             depth: 0,
             tag,
             frozen: false,
+            follows_branch: false,
         }
     }
 
@@ -166,11 +168,12 @@ impl Tok {
             depth: 0,
             tag,
             frozen: false,
+            follows_branch: false,
         }
     }
 
     #[inline]
-    pub fn with_meta(kind: Kind, span: TextSpan, depth: u16, frozen: bool) -> Self {
+    pub fn with_meta(kind: Kind, span: TextSpan, depth: u8, frozen: bool) -> Self {
         let (tag, payload) = kind.encode();
         Self {
             span,
@@ -178,6 +181,7 @@ impl Tok {
             depth,
             tag,
             frozen,
+            follows_branch: false,
         }
     }
 

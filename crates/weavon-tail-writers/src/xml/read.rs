@@ -157,7 +157,7 @@ fn decode(nodes: &[XmlNode], max_depth: usize, budget: &mut usize) -> Result<Vec
                 }
                 let children = child_kind(kind, name, cat, entry.map_or(b'0', |(_, c)| c))?;
                 if matches!(name, "Str" | "MetaBool") {
-                    values.extend(build(element, Vec::new(), budget)?);
+                    build(element, Vec::new(), budget, &mut values)?;
                     continue;
                 }
                 tasks.push(Task::Finish(element, values.len()));
@@ -171,7 +171,7 @@ fn decode(nodes: &[XmlNode], max_depth: usize, budget: &mut usize) -> Result<Vec
             }
             Task::Finish(element, index) => {
                 let children = values.split_from(index);
-                values.extend(build(element, children, budget)?);
+                build(element, children, budget, &mut values)?;
             }
         }
     }
@@ -472,13 +472,24 @@ fn rows(values: Vec<Value>) -> Result<Vec<Row>> {
     })
 }
 
-fn build(element: &XmlElement, mut children: Vec<Value>, budget: &mut usize) -> Result<Vec<Value>> {
+fn build(
+    element: &XmlElement,
+    mut children: Vec<Value>,
+    budget: &mut usize,
+    values: &mut Vec<Value>,
+) -> Result<()> {
     let name = element.name.local.as_str();
     let raw = || Format::new(get(element, "format"));
     charge(budget, 1)?;
     let value = weavon_ast::match_name! { name,
-        "Plain" => Value::Block(Block::Plain(inlines(children)?)),
-        "Para" => Value::Block(Block::Para(inlines(children)?)),
+        "Plain" | "Para" => {
+            let content = inlines(children)?;
+            Value::Block(if name == "Plain" {
+                Block::Plain(content)
+            } else {
+                Block::Para(content)
+            })
+        },
         "Header" => Value::Block(Block::header(
             number(element, "level", 1),
             attrs(element, &["level"]),
@@ -583,18 +594,25 @@ fn build(element: &XmlElement, mut children: Vec<Value>, budget: &mut usize) -> 
                 1
             };
             charge(budget, count)?;
-            return Ok((0..count).map(|_| Value::Inline(inline.clone())).collect());
+            values.extend((0..count).map(|_| Value::Inline(inline.clone())));
+            return Ok(());
         },
         "Str" => Value::Inline(Inline::Str(weavon_core::shared::text_from(get(
             element, "content",
         )))),
-        "Emph" => Value::Inline(Inline::Emph(inlines(children)?)),
-        "Strong" => Value::Inline(Inline::Strong(inlines(children)?)),
-        "Underline" => Value::Inline(Inline::Underline(inlines(children)?)),
-        "Strikeout" => Value::Inline(Inline::Strikeout(inlines(children)?)),
-        "Superscript" => Value::Inline(Inline::Superscript(inlines(children)?)),
-        "Subscript" => Value::Inline(Inline::Subscript(inlines(children)?)),
-        "SmallCaps" => Value::Inline(Inline::SmallCaps(inlines(children)?)),
+        "Emph" | "Strong" | "Underline" | "Strikeout" | "Superscript" | "Subscript"
+        | "SmallCaps" => {
+            let style: fn(Vec<Inline>) -> Inline = match name {
+                "Emph" => Inline::Emph,
+                "Strong" => Inline::Strong,
+                "Underline" => Inline::Underline,
+                "Strikeout" => Inline::Strikeout,
+                "Superscript" => Inline::Superscript,
+                "Subscript" => Inline::Subscript,
+                _ => Inline::SmallCaps,
+            };
+            Value::Inline(style(inlines(children)?))
+        },
         "Quoted" => Value::Inline(Inline::Quoted(
             if get(element, "quote-type") == "SingleQuote" {
                 QuoteType::SingleQuote
@@ -629,7 +647,8 @@ fn build(element: &XmlElement, mut children: Vec<Value>, budget: &mut usize) -> 
         "Cite" => cite(children)?,
         _ => Value::Part(Box::new((name.into(), children))),
     };
-    Ok(vec![value])
+    values.push(value);
+    Ok(())
 }
 
 fn definition_list(children: Vec<Value>) -> Result<Value> {

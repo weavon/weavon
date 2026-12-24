@@ -27,7 +27,7 @@ enum Dialect {
 }
 
 /// The extensions of the SQL languages.
-pub(super) const EXTENSIONS: &[&str] = &["*.sql", "*.ddl"];
+pub(super) const EXTENSIONS: &[&str] = &["*.sql", "*.ddl", "*.DDL"];
 
 #[cold]
 pub(crate) fn sql() -> Syntax {

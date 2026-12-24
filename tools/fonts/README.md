@@ -114,7 +114,7 @@ This Mac has no Segoe UI and no Aptos Display, so the pairs for these fonts are 
 | Georgia | Gelasio 1.008 | OFL-1.1 | 783, 777, 701, 681 |
 | Segoe UI | Selawik 1.01 (Regular and Bold) | OFL-1.1 | not measured |
 
-A Word to PDF conversion uses the Regular and Bold faces of the open font of the body font. Aptos has no open font in the pack. A Word file in Aptos gets the core font of the PDF engine, and `W_FONT_SUBSTITUTED` names Aptos.
+In a Word to PDF conversion, each paragraph takes the font that the file names when it is installed, and then the open font. Aptos has no open font in the pack. Without Aptos, its text gets the core font of the PDF engine at the size that gives the width of Aptos, and `W_FONT_SUBSTITUTED` names Aptos.
 
 ## The workflow on Windows
 

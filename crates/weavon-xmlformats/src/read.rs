@@ -3,11 +3,13 @@ pub(crate) mod docbook;
 mod fb2;
 mod inlines;
 mod metadata;
+mod trace;
 
 use blocks::code_block;
 use inlines::{is_inline_element, is_math, jats_nested_block};
 
 use weavon_ast::SortCold as _;
+use weavon_core::shared::PushCold as _;
 
 use crate::CrateResult as Result;
 use weavon_archive::{
@@ -28,7 +30,7 @@ impl TextReader for XmlReader {
         options: &ReaderOptions,
         context: &mut Context,
     ) -> weavon_core::Result<Pandoc> {
-        read_xml_inner(self.0, sources, options, context).map_err(Into::into)
+        crate::unboxed(read_xml_inner(self.0, sources, options, context))
     }
 }
 
@@ -39,30 +41,16 @@ fn read_xml_inner(
     context: &mut Context,
 ) -> Result<Pandoc> {
     let max_input = usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX);
-    let size = sources
-        .0
-        .iter()
-        .enumerate()
-        .try_fold(0usize, |size, (index, source)| {
-            size.checked_add(source.text.len())?
-                .checked_add(usize::from(index > 0))
-        });
-    if size.is_none_or(|size| size > max_input) {
-        return Err(crate::BoxError::from(limit_error(
-            "XML input size",
-            max_input,
-        )));
+    let size = sources.0.iter().map(|source| source.text.len());
+    if size.sum::<usize>() > max_input {
+        return Err(limit_error("XML input size", max_input));
     }
-    let mut input = String::with_capacity(size.unwrap_or_default());
-    for (index, source) in sources.0.iter().enumerate() {
-        if index > 0 {
-            input.push('\n');
-        }
-        input.push_str(&source.text);
-    }
-    let input = input.strip_prefix('\u{feff}').unwrap_or(&input);
+    let source = sources.as_cow();
+    let recorder = context.span_recorder();
+    let input = source.strip_prefix('\u{feff}').unwrap_or(&source);
     let budget = XmlBudget::for_document(context);
     let mut raw_table_widths: Vec<(usize, f64)> = Vec::new();
+    crate::check_deadline(context)?;
     let parsed = if dialect == Dialect::Fb2 {
         budget
             .parse(input, XmlOptions::default())
@@ -77,7 +65,6 @@ fn read_xml_inner(
                 .parse_fragment_with_pi(input, options, |parent, target, content| {
                     if let Some(parent) = parent
                         && target == "dbfo"
-                        && !raw_table_widths.iter().any(|&(k, _)| k == parent)
                         && let Some(width) = docbook::parse_table_width(content)
                     {
                         raw_table_widths.push((parent, width));
@@ -91,12 +78,14 @@ fn read_xml_inner(
         }
     };
     let nodes = parsed.map_err(|error| match error.native_refusal(dialect.name()) {
-        Some(refusal) => refusal,
+        Some(refusal) => refusal.into(),
         None if dialect == Dialect::Fb2 => fb2_xml_error(error.into(), input),
         None => xml_error(error.into()),
     })?;
+    let trace = recorder.and_then(|recorder| trace::Trace::new(recorder, &source, &nodes));
     let mut state = Read {
         dialect,
+        trace,
         ids: Vec::new(),
         active: Vec::new(),
         quote_depth: 0,
@@ -105,6 +94,7 @@ fn read_xml_inner(
         work_left: MAX_WORK,
         work_limit: MAX_WORK,
         literal_layout: false,
+        in_link: false,
         expansions_left: MAX_EXPANSION_BYTES,
         note_costs: Vec::new(),
         table_cells_left: context.limits.max_table_cells,
@@ -115,19 +105,23 @@ fn read_xml_inner(
         context,
         meta: Meta::default(),
     };
+    raw_table_widths.sort_cold_by_key(|width| width.0);
+    raw_table_widths.dedup_by_key(|width| width.0);
     state.index(&nodes, &raw_table_widths);
     let blocks = state.blocks(&nodes, 1, 0)?;
     if dialect == Dialect::Fb2 {
         state.media(&nodes)?;
     }
-    Ok(Pandoc {
-        blocks,
-        meta: state.meta,
-    })
+    let meta = state.meta;
+    let recorder = state.trace.take().map(|trace| trace.recorder);
+    state.context.store_spans(recorder, &blocks);
+    crate::check_deadline(state.context)?;
+    Ok(Pandoc { blocks, meta })
 }
 
 pub(crate) struct Read<'a, 'c> {
     pub(crate) dialect: Dialect,
+    trace: Option<trace::Trace>,
     ids: Vec<(&'a str, &'a Element)>,
     active: Vec<&'a str>,
     quote_depth: usize,
@@ -136,6 +130,7 @@ pub(crate) struct Read<'a, 'c> {
     work_left: usize,
     work_limit: usize,
     literal_layout: bool,
+    in_link: bool,
     expansions_left: usize,
     note_costs: Vec<(&'a str, usize)>,
     pub(crate) table_cells_left: usize,
@@ -147,7 +142,7 @@ pub(crate) struct Read<'a, 'c> {
     meta: Meta,
 }
 
-fn fb2_xml_error(error: XmlError, input: &str) -> weavon_core::Error {
+fn fb2_xml_error(error: XmlError, input: &str) -> crate::BoxError {
     let legacy = match &error {
         XmlError::Syntax { detail, .. } if detail == "missing root element" => {
             Some("XML document has no root element")
@@ -168,7 +163,7 @@ fn fb2_xml_error(error: XmlError, input: &str) -> weavon_core::Error {
         _ => None,
     };
     let mut error = xml_error(error);
-    if let (Some(legacy), weavon_core::Error::Xml { message, .. }) = (legacy, &mut error) {
+    if let (Some(legacy), weavon_core::Error::Xml { message, .. }) = (legacy, &mut *error.0) {
         *message = weavon_core::shared::text_from(legacy);
     }
     error
@@ -220,28 +215,43 @@ pub(crate) fn id(el: &Element) -> Attr {
 }
 
 pub(crate) fn class(name: &str) -> Attr {
-    Attr::new("", vec![weavon_core::shared::text_from(name)], Vec::new())
+    let mut attr = Attr::default();
+    add_class(&mut attr, name);
+    attr
+}
+
+fn add_class(attr: &mut Attr, name: &str) {
+    attr.classes.push(weavon_core::shared::text_from(name));
+}
+
+pub(crate) fn add_classes(attr: &mut Attr, names: &str) {
+    for name in names.split_whitespace() {
+        add_class(attr, name);
+    }
+}
+
+pub(crate) fn set(attr: &mut Attr, key: &str, value: &str) {
+    attr.attributes.push((
+        weavon_core::shared::text_from(key),
+        weavon_core::shared::text_from(value),
+    ));
+}
+
+fn str(value: &str) -> Inline {
+    Inline::Str(weavon_core::shared::text_from(value))
 }
 
 fn heading_attr(el: &Element, docbook: bool) -> Attr {
     let mut result = id(el);
     if docbook {
         if let Some(role) = el.attr_local("role") {
-            result.attributes.push((
-                weavon_core::shared::text_from("role"),
-                weavon_core::shared::text_from(role),
-            ));
+            set(&mut result, "role", role);
         }
         if name(el) == "simplesect" {
-            result
-                .classes
-                .push(weavon_core::shared::text_from("unnumbered"));
+            add_class(&mut result, "unnumbered");
         }
         if let Some(abbrev) = el.child_local("titleabbrev") {
-            result.attributes.push((
-                weavon_core::shared::text_from("titleabbrev"),
-                weavon_core::shared::text_from(abbrev.all_text().trim()),
-            ));
+            set(&mut result, "titleabbrev", abbrev.all_text().trim());
         }
     }
     result
@@ -270,17 +280,25 @@ fn append(items: &mut Vec<Inline>, part: impl IntoIterator<Item = Inline>) {
 
 #[inline(never)]
 fn append_dyn(items: &mut Vec<Inline>, part: &mut dyn Iterator<Item = Inline>) {
+    use Inline::*;
     for item in part {
         match (items.last_mut(), item) {
-            (Some(Inline::Str(left)), Inline::Str(right)) => left.push_str(&right),
-            (Some(previous @ Inline::Space), Inline::SoftBreak) => *previous = Inline::SoftBreak,
-            (Some(Inline::Space | Inline::SoftBreak), Inline::Space | Inline::SoftBreak) => {}
+            (Some(Str(left)), Str(right)) => left.push_str_cold(&right),
+            (Some(previous @ Space), SoftBreak) => *previous = SoftBreak,
+            (Some(previous @ (Space | SoftBreak)), LineBreak) => *previous = LineBreak,
+            (Some(Space | SoftBreak | LineBreak), Space | SoftBreak) => {}
+            (Some(Emph(left)), Emph(right))
+            | (Some(Strong(left)), Strong(right))
+            | (Some(Underline(left)), Underline(right))
+            | (Some(Strikeout(left)), Strikeout(right))
+            | (Some(Superscript(left)), Superscript(right))
+            | (Some(Subscript(left)), Subscript(right)) => left.extend(right),
             (_, item) => items.push(item),
         }
     }
 }
 
-fn text(items: &mut Vec<Inline>, mut value: &str, soft: bool) {
+fn text(items: &mut Vec<Inline>, mut value: &str) {
     while let Some(first) = value.chars().next() {
         let whitespace = space(first);
         let end = value
@@ -288,8 +306,8 @@ fn text(items: &mut Vec<Inline>, mut value: &str, soft: bool) {
             .unwrap_or(value.len());
         let (run, rest) = value.split_at(end);
         let item = if !whitespace {
-            Inline::Str(weavon_core::shared::text_from(run))
-        } else if soft && run.contains(['\n', '\r']) {
+            str(run)
+        } else if run.contains(['\n', '\r']) {
             Inline::SoftBreak
         } else {
             Inline::Space
@@ -301,8 +319,13 @@ fn text(items: &mut Vec<Inline>, mut value: &str, soft: bool) {
 
 fn words(value: &str) -> Vec<Inline> {
     let mut result = Vec::new();
-    text(&mut result, value, false);
+    text(&mut result, value);
     trim(&mut result);
+    for item in &mut result {
+        if *item == Inline::SoftBreak {
+            *item = Inline::Space;
+        }
+    }
     result
 }
 
@@ -323,7 +346,7 @@ fn docbook_code(tag: &str) -> bool {
 }
 
 impl<'a> Read<'a, '_> {
-    fn index(&mut self, nodes: &'a [Node], raw_table_widths: &[(usize, f64)]) {
+    fn index(&mut self, nodes: &'a [Node], mut raw_table_widths: &[(usize, f64)]) {
         let mut elem_index = 0usize;
         let mut raw_ids: Vec<(&'a str, usize, &'a Element)> = Vec::new();
         let mut pending = vec![nodes.iter()];
@@ -333,10 +356,12 @@ impl<'a> Read<'a, '_> {
                     if name(el) == "ref-list" {
                         self.reference_lists += 1;
                     }
-                    if let Some(&(_, width)) =
-                        raw_table_widths.iter().find(|&&(idx, _)| idx == elem_index)
+                    if let Some(((_, width), rest)) = raw_table_widths
+                        .split_first()
+                        .filter(|(width, _)| width.0 == elem_index)
                     {
-                        self.table_widths.push((std::ptr::from_ref(el), width));
+                        self.table_widths.push((std::ptr::from_ref(el), *width));
+                        raw_table_widths = rest;
                     }
                     if let Some(key) = el.attr_local("id") {
                         raw_ids.push((key, elem_index, el));
@@ -352,6 +377,7 @@ impl<'a> Read<'a, '_> {
         }
         raw_ids.sort_cold_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.cmp(&b.1)));
         raw_ids.dedup_by(|a, b| a.0 == b.0);
+        self.table_widths.sort_cold_by_key(|width| width.0);
         self.ids = raw_ids.into_iter().map(|(k, _, el)| (k, el)).collect();
     }
 
@@ -363,11 +389,9 @@ impl<'a> Read<'a, '_> {
     }
 
     fn check(&mut self, depth: usize) -> Result<()> {
+        crate::check_deadline(self.context)?;
         if depth > self.depth {
-            return Err(crate::BoxError::from(limit_error(
-                "XML conversion depth",
-                self.depth,
-            )));
+            return Err(limit_error("XML conversion depth", self.depth));
         }
         self.work_left = self
             .work_left
@@ -377,11 +401,21 @@ impl<'a> Read<'a, '_> {
     }
 }
 
-fn flush_plain(inlines: &mut Vec<Inline>, blocks: &mut Vec<Block>) {
+pub(crate) fn plain_caption(title: Vec<Inline>) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    if !title.is_empty() {
+        blocks.push(Block::Plain(title));
+    }
+    blocks
+}
+
+fn flush_plain(inlines: &mut Vec<Inline>, blocks: &mut Vec<Block>) -> bool {
     trim(inlines);
-    if !inlines.is_empty() {
+    let content = !inlines.is_empty();
+    if content {
         blocks.push(Block::Plain(std::mem::take(inlines)));
     }
+    content
 }
 
 fn descendant<'a>(el: &'a Element, tag: &str) -> Option<&'a Element> {

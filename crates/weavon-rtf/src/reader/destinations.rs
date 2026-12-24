@@ -2,12 +2,11 @@ use crate::CrateResult as Result;
 use weavon_archive::media::sha1_hex;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline, MetaValue, Target};
+use weavon_core::MediaItem;
 use weavon_core::shared::IntoText as _;
-use weavon_core::{Error, MediaItem};
 
 use super::{
-    Level, Output, Paragraph, Parser, State, Style, destination, format_enabled, format_flag,
-    vec_map_set,
+    Level, Output, Paragraph, Parser, State, Style, Table, destination, format_enabled, format_flag,
 };
 use crate::lexer::{CodePage, Token};
 
@@ -26,38 +25,34 @@ impl Parser<'_> {
         output: &mut Output,
         link: Option<&str>,
     ) -> Result<bool> {
+        let at = self.budget.trace.at;
         weavon_ast::match_name! { name,
             "fonttbl" => self.fonts(tokens, start, end),
             "stylesheet" => self.stylesheet(tokens, start, end),
             "listtable" => {
-                for (_, start, end) in
-                    groups(tokens, start, end).filter(|(name, _, _)| *name == "list")
-                {
+                for (start, end) in named(tokens, start, end, "list") {
                     if let Some(id) = number(tokens, start, end, "listid") {
-                        let levels = groups(tokens, start, end)
-                            .filter(|(name, _, _)| *name == "listlevel")
-                            .map(|(_, start, end)| Level {
+                        let levels = named(tokens, start, end, "listlevel")
+                            .into_iter()
+                            .map(|(start, end)| Level {
                                 kind: number(tokens, start, end, "levelnfc").unwrap_or(0),
                                 start: number(tokens, start, end, "levelstartat").unwrap_or(1),
                             })
                             .collect();
-                        vec_map_set(&mut self.definitions.lists, id, levels);
+                        self.definitions.lists.set(id, levels);
                     }
                 }
             },
             "listoverridetable" => {
-                for (_, start, end) in
-                    groups(tokens, start, end).filter(|(name, _, _)| *name == "listoverride")
-                {
+                for (start, end) in named(tokens, start, end, "listoverride") {
                     if let (Some(id), Some(list)) = (
                         number(tokens, start, end, "ls"),
                         number(tokens, start, end, "listid"),
                     ) {
-                        let first =
-                            groups(tokens, start, end).find(|(name, _, _)| *name == "lfolevel");
-                        let start = first
-                            .and_then(|(_, start, end)| number(tokens, start, end, "levelstartat"));
-                        vec_map_set(&mut self.definitions.overrides, id, (list, start));
+                        let start = named(tokens, start, end, "lfolevel")
+                            .first()
+                            .and_then(|(start, end)| number(tokens, *start, *end, "levelstartat"));
+                        self.definitions.overrides.set(id, (list, start));
                     }
                 }
             },
@@ -75,20 +70,28 @@ impl Parser<'_> {
                         };
                     }
                     let start = number(tokens, start, end, "pnstart").unwrap_or(1);
-                    vec_map_set(&mut self.definitions.legacy, id, Level { kind, start });
+                    self.definitions.legacy.set(id, Level { kind, start });
                 }
             },
             "listtext" | "pntext" => {
                 self.paragraph(output, link)?;
-                output.marker = true;
+                output.marker = Some(at);
             },
             "info" => self.info(tokens, start, end, state)?,
             "generator" => self.metadata(name, tokens, start, end, state)?,
             "bkmkstart" | "bkmkend" => {
                 let id = self.destination_text(tokens, start, end, state)?;
-                if name == "bkmkstart" || output.bookmark.as_ref() == Some(&id) {
-                    output.bookmark_part(link);
-                    output.bookmark = if name == "bkmkstart" { Some(id) } else { None };
+                let compat = self.context.compat_mode().is_compat();
+                let open = if compat { &output.runs.anchor } else { &output.bookmark };
+                if name == "bkmkstart" || open.as_ref() == Some(&id) {
+                    let id = (name == "bkmkstart").then_some(id);
+                    if compat {
+                        output.runs.flush(link);
+                        output.runs.anchor = id;
+                    } else {
+                        output.bookmark_part(link);
+                        output.bookmark = id;
+                    }
                 }
             },
             "footnote" => {
@@ -118,6 +121,8 @@ impl Parser<'_> {
                 // Include the note depth when the paragraph enters that container.
                 output.inline_depth = output.inline_depth.max(note_depth + 1);
                 output.para = state.para;
+                output.runs.note_run(state.para.level, 0);
+                output.runs.at = at;
                 output.runs.inline(Inline::Note(blocks), 0, link);
             },
             "field" => {
@@ -212,9 +217,9 @@ impl Parser<'_> {
                     style.prefix = Some((prefix, prefix_end));
                 }
             }
-            vec_map_set(&mut self.definitions.styles, id, style);
+            self.definitions.styles.set(id, style);
         }
-        self.definitions.resolved.clear();
+        self.definitions.resolved = Table::default();
     }
 
     fn info(&mut self, tokens: &[Token<'_>], start: usize, end: usize, state: State) -> Result<()> {
@@ -225,9 +230,7 @@ impl Parser<'_> {
                     self.metadata(name, tokens, start, end, state)?;
                 },
                 "upr" => {
-                    if let Some((_, start, end)) =
-                        groups(tokens, start, end).find(|(name, _, _)| *name == "ud")
-                    {
+                    if let Some(&(start, end)) = named(tokens, start, end, "ud").first() {
                         let mut state = state;
                         if let Some(fallback) = number(tokens, start, end, "uc") {
                             state.fallback = usize::try_from(fallback).unwrap_or_default();
@@ -243,16 +246,18 @@ impl Parser<'_> {
 
     fn fonts(&mut self, tokens: &[Token<'_>], start: usize, end: usize) {
         let native = self.context.compat_mode().is_native();
-        for (name, start, end) in
-            groups(tokens, start, end).chain(std::iter::once(("", start, end)))
-        {
+        let mut parts = groups(tokens, start, end);
+        parts.push(("", start, end));
+        for (name, start, end) in parts {
             let mut id = match (name, tokens.get(start.wrapping_sub(1))) {
                 ("f", Some(Token::Word("f", id))) => *id,
                 _ => None,
             };
             let mut charset = None;
             let mut code_page = None;
-            for token in direct(tokens, start, end).chain([Token::Word("f", None)]) {
+            let mut words = direct(tokens, start, end);
+            words.push(Token::Word("f", None));
+            for token in words {
                 match token {
                     Token::Word("f", font) => {
                         if native
@@ -261,7 +266,7 @@ impl Parser<'_> {
                                 .or_else(|| charset.and_then(windows_charset_page))
                                 .and_then(CodePage::windows)
                         {
-                            self.definitions.font_pages.insert(id, page);
+                            self.definitions.font_pages.set(id, page);
                         }
                         id = font;
                         charset = None;
@@ -270,10 +275,8 @@ impl Parser<'_> {
                     Token::Word("fcharset", value) => charset = value,
                     Token::Word("cpg", value) => code_page = value,
                     Token::Word("fmodern", _) => {
-                        if let Some(id) = id
-                            && !self.definitions.fonts.contains(&id)
-                        {
-                            self.definitions.fonts.push(id);
+                        if let Some(id) = id {
+                            self.definitions.fonts.set(id, ());
                         }
                     }
                     _ => {}
@@ -290,10 +293,8 @@ impl Parser<'_> {
         end: usize,
         state: State,
     ) -> Result<()> {
-        let mut output = Box::<Output>::default();
-        self.walk(tokens, start, end, state, &mut output, None, false)?;
-        self.meta
-            .insert(name, MetaValue::MetaInlines(output.inlines(None)));
+        let inlines = self.content(tokens, start, end, state)?;
+        self.meta.insert(name, MetaValue::MetaInlines(inlines));
         Ok(())
     }
 
@@ -304,9 +305,23 @@ impl Parser<'_> {
         end: usize,
         state: State,
     ) -> Result<String> {
+        let inlines = self.content(tokens, start, end, state)?;
+        Ok((weavon_core::shared::stringify(&inlines)).into_string())
+    }
+
+    fn content(
+        &mut self,
+        tokens: &[Token<'_>],
+        start: usize,
+        end: usize,
+        state: State,
+    ) -> Result<Vec<Inline>> {
         let mut output = Box::<Output>::default();
-        self.walk(tokens, start, end, state, &mut output, None, false)?;
-        Ok((weavon_core::shared::stringify(&output.inlines(None))).into_string())
+        let recorder = self.budget.trace.recorder.take();
+        let result = self.walk(tokens, start, end, state, &mut output, None, false);
+        self.budget.trace.recorder = recorder;
+        result?;
+        Ok(output.inlines(None).0)
     }
 
     fn field(
@@ -337,9 +352,7 @@ impl Parser<'_> {
         };
         let url = hyperlink(instruction_tokens, grouped);
         let url = url.as_deref();
-        if let Some((_, first, close)) =
-            groups(tokens, instruction_end + 1, end).find(|(name, _, _)| *name == "fldrslt")
-        {
+        if let Some(&(first, close)) = named(tokens, instruction_end + 1, end, "fldrslt").first() {
             if url.is_some() {
                 output.runs.flush(None);
             }
@@ -424,14 +437,11 @@ impl Parser<'_> {
             }
         }
         let path = weavon_data::concat3(&sha1_hex(&media), ".", ext);
-        vec_map_set(
-            &mut self.media,
-            path.clone(),
-            MediaItem {
-                mime_type: weavon_core::shared::text_from(mime),
-                contents: media,
-            },
-        );
+        let item = MediaItem {
+            mime_type: weavon_core::shared::text_from(mime),
+            contents: media,
+        };
+        self.media.push((path.clone(), item));
         Ok(Some(Inline::image(
             attr,
             vec![Inline::Str(weavon_core::shared::text_from("image"))],
@@ -468,15 +478,15 @@ fn field_target(text: &str) -> &str {
     if let Some(quoted) = text.strip_prefix('"') {
         quoted.split('"').next().unwrap_or_default()
     } else {
-        text.split_whitespace().next().unwrap_or_default()
+        let text = text.trim_start();
+        let end = text.find(char::is_whitespace).unwrap_or(text.len());
+        weavon_core::shared::str_to(text, end)
     }
 }
 
 fn picture_byte(bytes: &mut Vec<u8>, limit: u64, byte: u8) -> Result<()> {
     if bytes.len() as u64 >= limit {
-        return Err(crate::BoxError::from(Error::App(
-            weavon_core::shared::text_from("The RTF picture size limit was exceeded."),
-        )));
+        return Err(crate::app_err("The RTF picture size limit was exceeded.").into());
     }
     bytes.push(byte);
     Ok(())
@@ -493,41 +503,37 @@ fn picture_pair(first: char, second: Option<char>) -> u8 {
     }
 }
 
-fn groups<'a, 't>(
-    tokens: &'t [Token<'a>],
-    mut start: usize,
-    end: usize,
-) -> impl Iterator<Item = (&'a str, usize, usize)> + use<'a, 't> {
-    std::iter::from_fn(move || {
-        while start < end {
-            if let Token::Open(close) = tokens.copy_at(start) {
-                let (name, first, _) = destination(tokens, start + 1, close);
-                start = close + 1;
-                return Some((name, first, close));
-            }
-            start += 1;
+fn groups<'a>(tokens: &[Token<'a>], mut start: usize, end: usize) -> Vec<(&'a str, usize, usize)> {
+    let mut groups = Vec::new();
+    while start < end {
+        if let Token::Open(close) = tokens.copy_at(start) {
+            let (name, first, _) = destination(tokens, start + 1, close);
+            groups.push((name, first, close));
+            start = close;
         }
-        None
-    })
+        start += 1;
+    }
+    groups
 }
 
-fn direct<'a, 't>(
-    tokens: &'t [Token<'a>],
-    mut start: usize,
-    end: usize,
-) -> impl Iterator<Item = Token<'a>> + use<'a, 't> {
-    std::iter::from_fn(move || {
-        while start < end {
-            let token = tokens.copy_at(start);
-            start += 1;
-            if let Token::Open(close) = token {
-                start = close + 1;
-            } else {
-                return Some(token);
-            }
+fn named(tokens: &[Token<'_>], start: usize, end: usize, wanted: &str) -> Vec<(usize, usize)> {
+    groups(tokens, start, end)
+        .into_iter()
+        .filter(|(name, _, _)| *name == wanted)
+        .map(|(_, start, end)| (start, end))
+        .collect()
+}
+
+fn direct<'a>(tokens: &[Token<'a>], mut start: usize, end: usize) -> Vec<Token<'a>> {
+    let mut direct = Vec::new();
+    while start < end {
+        match tokens.copy_at(start) {
+            Token::Open(close) => start = close,
+            token => direct.push(token),
         }
-        None
-    })
+        start += 1;
+    }
+    direct
 }
 
 fn windows_charset_page(charset: i64) -> Option<i64> {
@@ -545,8 +551,10 @@ fn windows_charset_page(charset: i64) -> Option<i64> {
 }
 
 fn number(tokens: &[Token<'_>], start: usize, end: usize, name: &str) -> Option<i64> {
-    direct(tokens, start, end).find_map(|token| match token {
-        Token::Word(word, value) if word == name => value,
-        _ => None,
-    })
+    direct(tokens, start, end)
+        .into_iter()
+        .find_map(|token| match token {
+            Token::Word(word, value) if word == name => value,
+            _ => None,
+        })
 }

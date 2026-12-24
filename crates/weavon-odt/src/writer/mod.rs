@@ -227,25 +227,7 @@ fn render(
             .0
             .entry("toc-depth".into())
             .or_insert_with(|| Val::text(options.toc_depth.to_string()));
-        let template = if let Some(template) = &options.template {
-            template.clone()
-        } else {
-            let source = weavon_data::default_template("opendocument").ok_or_else(|| {
-                Error::App(weavon_core::shared::text_from(
-                    "The OpenDocument template is missing.",
-                ))
-            })?;
-            Template::compile("default.opendocument", source, depth, &mut |path| {
-                Err(Error::App(weavon_core::shared::text_owned(
-                    weavon_ast::join_text!(
-                        "The OpenDocument template partial ",
-                        path,
-                        " is missing."
-                    ),
-                )))
-            })
-            .map_err(|error| Error::App(weavon_core::shared::text_owned(error.to_string())))?
-        };
+        let template = template(options, renderer.context)?;
         renderer
             .context
             .render_template_owned(&template, fields, width)?
@@ -253,6 +235,39 @@ fn render(
         body.render(width)
     };
     Ok((content, renderer.resources))
+}
+
+/// Pandoc's default template writes a `text:table-of-content` that ODF 1.3
+/// does not permit. Native mode adds the name and the body that the schema
+/// requires. The caller can give the default template as a template option.
+fn template(options: &WriterOptions, context: &Context) -> Result<Template> {
+    let source = weavon_data::default_template("opendocument");
+    let native = context.compat_mode().is_native();
+    if let Some(template) = &options.template
+        && !(native && source == Some(template.source()))
+    {
+        return Ok(template.clone());
+    }
+    let source = source.ok_or_else(|| {
+        Error::App(weavon_core::shared::text_from(
+            "The OpenDocument template is missing.",
+        ))
+    })?;
+    let source = if native {
+        let named = "<text:table-of-content text:name=\"Table of Contents\">";
+        let end = "</text:table-of-content>";
+        let source = source.replacen("<text:table-of-content>", named, 1);
+        Cow::Owned(source.replacen(end, &weavon_data::concat2("<text:index-body />\n", end), 1))
+    } else {
+        Cow::Borrowed(source)
+    };
+    let depth = context.limits.max_nesting_depth;
+    Template::compile("default.opendocument", &source, depth, &mut |path| {
+        Err(Error::App(weavon_core::shared::text_owned(
+            weavon_ast::join_text!("The OpenDocument template partial ", path, " is missing."),
+        )))
+    })
+    .map_err(|error| Error::App(weavon_core::shared::text_owned(error.to_string())))
 }
 
 impl Renderer<'_> {

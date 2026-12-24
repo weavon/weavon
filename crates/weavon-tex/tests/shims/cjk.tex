@@ -1,0 +1,30 @@
+\documentclass{article}
+\usepackage{CJKutf8}
+\begin{document}
+\begin{CJK}{UTF8}{gbsn}
+\section{中文 and 标题}
+中文 abc 中文,测试（中）中文。中
+中国
+人 中~人 \textbf{中文}中, {\Large 大中} {\footnotesize 小中} é “中”.
+
+\parbox{3cm}{中文，中文。中文中，文中文中文中，文中文中，中中文（中）中文中，中文中，，中，文中文中文}
+
+\CJKtilde 中~text~文，\CJKkern 中\Unicode{"4E}{"2D}\CJKchar{"65}{"87} \standardtilde 中~文
+
+\renewcommand\CJKglue{\hskip 1pt plus 1pt}
+\makebox[4cm][s]{中文中文} \CJKglue 中文中
+\end{CJK}
+
+\begin{CJK*}{UTF8}{gbsn}
+中 文 abc 中文，测 试
+中国 \ 人 \textbf{中 文} 中{\Large 中 } 中 $x$ 中\CJKspace 中 文\CJKnospace 中 文
+\begin{itemize}
+\item 中文
+\item 中 \emph{文} 中\footnote{中文 中}
+\end{itemize}
+\begin{tabular}{|l|c|}\hline 中 文 & 中\\ 中 & 文中 \\\hline\end{tabular}
+
+\CJKhangulchar 中文中文\CJKlatinchar 中文\CJKCJKchar 中文\par
+\begin{minipage}{35pt}\CJKhangulchar 中文中文中文中文\end{minipage}
+\end{CJK*}
+\end{document}

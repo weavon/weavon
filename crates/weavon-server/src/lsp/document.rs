@@ -4,7 +4,6 @@
 use std::ffi::OsStr;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon::ast::MetaValue;
@@ -14,8 +13,10 @@ use weavon::pipeline::{ReadDocument, read_bytes};
 use weavon::{Context, Diagnostic, FormatId, Result};
 use weavon_core::shared::{stringify, stringify_meta};
 
+use super::folder::Stamp;
 use super::references::{Heading, MAX_LEVEL, outline};
 use super::scan::{Mark, marks};
+use super::workspace::Named;
 use super::{json_str, num_at};
 
 /// A document text with its line index, which [`Doc`] builds once for
@@ -191,7 +192,8 @@ pub(super) struct Doc {
     pub(super) marks: Vec<Mark>,
     /// The change time and the length of a file of the workspace, when they
     /// are sufficient to find the next change.
-    pub(super) stamp: Option<(SystemTime, u64)>,
+    pub(super) stamp: Option<Stamp>,
+    pub(super) folder_at_open: Option<Named>,
 }
 
 impl Doc {
@@ -206,6 +208,15 @@ impl Doc {
             parsed: Parsed::default(),
             marks: Vec::new(),
             stamp: None,
+            folder_at_open: None,
+        }
+    }
+
+    pub(super) fn open(uri: &str, text: String, from: Option<&str>) -> Self {
+        let folder = uri_path(uri).and_then(|path| Some(path.parent()?.to_path_buf()));
+        Doc {
+            folder_at_open: folder.map(Named::new),
+            ..Doc::new(uri, text, from)
         }
     }
 

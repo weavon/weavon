@@ -5,7 +5,7 @@ publish = false
 edition = "2024"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
-description = "Zero-copy PyO3 native extension for Weavon"
+description = "PyO3 native extension for Weavon"
 repository = "https://github.com/weavon/weavon"
 homepage = "https://weavon.org/"
 authors = ["The Weavon contributors"]
@@ -20,13 +20,21 @@ serde_json = "1"
 weavon = { path = "../../../crates/weavon", features = ["reader-pdf"] }
 weavon-ast = { path = "../../../crates/weavon-ast" }
 weavon-core = { path = "../../../crates/weavon-core" }
-weavon-data = { path = "../../../crates/weavon-data" }
 weavon-pdf = { path = "../../../crates/weavon-pdf" }
+weavon-wasm = { path = "../../../crates/weavon-wasm", features = ["all-formats", "lua"] }
 
 [profile.dev]
 debug = false
 
 [profile.release]
 debug = false
+
+[profile.dist]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+strip = "symbols"
 
 [workspace]

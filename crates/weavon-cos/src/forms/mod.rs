@@ -2,6 +2,7 @@ mod appearance;
 mod fill;
 pub(crate) mod flatten;
 pub(crate) mod merge;
+mod tags;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -115,9 +116,7 @@ pub fn list_form_fields(doc: &CosDoc<'_>) -> Result<Vec<FormField>> {
         overlay.limits().check()?;
         let mut widgets = Vec::with_capacity(field.widgets.len());
         for &widget in &field.widgets {
-            let dict = overlay
-                .dict(Some(&Object::Ref(widget)))?
-                .unwrap_or_default();
+            let dict = overlay.dict_at(widget)?;
             widgets.push(Widget {
                 page: pages.get(&widget).copied(),
                 rect: overlay
@@ -159,6 +158,43 @@ pub fn list_form_fields(doc: &CosDoc<'_>) -> Result<Vec<FormField>> {
     Ok(out)
 }
 
+/// Returns each text that [`fill_form`] can draw with `values`. These are
+/// the new values, and the values and the options that the form holds. A
+/// password field gives only the `*` that the page shows.
+///
+/// # Errors
+///
+/// The errors of [`list_form_fields`].
+pub fn drawn_text(doc: &CosDoc<'_>, values: &[(&str, FillValue)]) -> Result<String> {
+    let overlay = Overlay::new(doc);
+    let mut text = String::new();
+    for field in FieldTree::read(&overlay)?
+        .iter()
+        .flat_map(|tree| &tree.fields)
+    {
+        if field.is_password() {
+            text.push('*');
+            continue;
+        }
+        for (_, value) in values.iter().filter(|(name, _)| *name == field.name) {
+            match value {
+                FillValue::Text(one) | FillValue::Select(one) => text.push_str(one),
+                FillValue::SelectMany(many) => text.extend(many.iter().map(String::as_str)),
+                FillValue::Checked(_) => {}
+            }
+        }
+        match field_value(&overlay, field)? {
+            Some(FieldValue::Text(one)) => text.push_str(&one),
+            Some(FieldValue::Choices(many)) => text.extend(many),
+            _ => {}
+        }
+        for option in choice_options(&overlay, field)? {
+            text.push_str(&option.display);
+        }
+    }
+    Ok(text)
+}
+
 pub(crate) struct TerminalField {
     pub(crate) r: ObjRef,
     pub(crate) name: String,
@@ -175,13 +211,19 @@ impl TerminalField {
         self.flags & (1 << (bit - 1)) != 0
     }
 
+    /// Tells whether the text of the field must stay out of the file (ISO
+    /// 32000-1, Table 228).
+    pub(crate) fn is_password(&self) -> bool {
+        self.kind == FieldKind::Text && self.flag(14)
+    }
+
     pub(crate) fn signed(&self) -> bool {
         self.kind == FieldKind::Signature
             && matches!(self.inherited.get(b"V"), Some(Object::Dict(_)))
     }
 }
 
-const INHERITED: [&str; 6] = ["FT", "Ff", "V", "DA", "Q", "MaxLen"];
+const INHERITED: &str = "FT Ff V DA Q MaxLen";
 
 pub(crate) struct FieldTree {
     pub(crate) form_ref: Option<ObjRef>,
@@ -192,9 +234,7 @@ pub(crate) struct FieldTree {
 
 impl FieldTree {
     pub(crate) fn read(overlay: &Overlay<'_, '_>) -> Result<Option<FieldTree>> {
-        let catalog = overlay
-            .dict(Some(&Object::Ref(overlay.root()?)))?
-            .unwrap_or_default();
+        let catalog = overlay.dict_at(overlay.root()?)?;
         let form_ref = catalog.get_ref(b"AcroForm");
         let Some(form) = overlay.dict(catalog.get(b"AcroForm"))? else {
             return Ok(None);
@@ -235,7 +275,7 @@ impl FieldTree {
         };
         self.parents.insert(r, parent);
         let mut own = inherited.clone();
-        for key in INHERITED {
+        for key in INHERITED.split(' ') {
             if let Some(value) = overlay.object(dict.get(key.as_bytes()))? {
                 own.insert(key, value);
             }
@@ -362,9 +402,7 @@ pub(crate) fn choice_options(
     overlay: &Overlay<'_, '_>,
     field: &TerminalField,
 ) -> Result<Vec<ChoiceOption>> {
-    let dict = overlay
-        .dict(Some(&Object::Ref(field.r)))?
-        .unwrap_or_default();
+    let dict = overlay.dict_at(field.r)?;
     let items = overlay.array(dict.get(b"Opt"))?.unwrap_or_default();
     let mut options = Vec::with_capacity(items.len());
     for item in &items {
@@ -423,9 +461,7 @@ pub(crate) fn has_signature(overlay: &Overlay<'_, '_>, tree: Option<&FieldTree>)
     if tree.is_some_and(|tree| tree.fields.iter().any(TerminalField::signed)) {
         return Ok(true);
     }
-    let catalog = overlay
-        .dict(Some(&Object::Ref(overlay.root()?)))?
-        .unwrap_or_default();
+    let catalog = overlay.dict_at(overlay.root()?)?;
     Ok(overlay
         .dict(catalog.get(b"Perms"))?
         .is_some_and(|perms| !perms.is_empty()))
@@ -437,7 +473,7 @@ pub(crate) fn strip_signatures(overlay: &mut Overlay<'_, '_>) -> Result<()> {
             let mut node = Some(field.r);
             while let Some(r) = node {
                 overlay.limits().check()?;
-                let dict = overlay.dict(Some(&Object::Ref(r)))?.unwrap_or_default();
+                let dict = overlay.dict_at(r)?;
                 if matches!(overlay.object(dict.get(b"V"))?, Some(Object::Dict(_))) {
                     fill::update(overlay, r, |dict| {
                         dict.remove(b"V");

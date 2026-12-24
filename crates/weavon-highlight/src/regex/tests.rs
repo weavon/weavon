@@ -27,7 +27,8 @@ pub(super) fn run_match(
                 max_steps,
                 ordered: ordered_search_applies(re),
                 probe: probe_applies(re),
-                dead_ends: &mut DeadEnds::default(),
+                program: None,
+                memory: &mut LineMemory::default(),
                 base: 0,
             },
         )
@@ -51,7 +52,8 @@ fn run_plain(
         max_steps,
         ordered,
         probe: false,
-        dead_ends: &mut DeadEnds::default(),
+        program: None,
+        memory: &mut LineMemory::default(),
         base: 0,
     };
     run_match_stats(groups, re, input, search)
@@ -637,11 +639,13 @@ fn path_order_matches_haskell() {
 
 #[test]
 fn groups_take_first_definition() {
-    let groups = compile("(?|(a)|(b))", true, false).map(|r| capturing_groups(&r));
+    let groups = compile("(?|(a)|(b))(?1)", true, false).map(|r| capturing_groups(&r));
     let first = groups.ok().and_then(|g| g.get(&1).cloned());
     assert_eq!(
         first,
-        Some(mconcat(vec![Regex::MatchChar(CharPred::is('a'))]))
+        Some(super::compile::mconcat(vec![Regex::MatchChar(
+            CharPred::is('a')
+        )]))
     );
 }
 

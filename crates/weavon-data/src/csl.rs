@@ -296,8 +296,6 @@ mod tests {
     const CORE: [&str; 7] = [
         "de-DE", "en-GB", "en-US", "es-ES", "fr-FR", "it-IT", "zh-CN",
     ];
-    /// Locales with month names, marks and page terms only.
-    const PARTIAL: [&str; 2] = ["bal-PK", "brh-PK"];
     const EXTENDED: bool = cfg!(feature = "full-csl-locales");
 
     fn has_dates(tag: &str) -> bool {
@@ -326,16 +324,15 @@ mod tests {
         // English and French give single ordinal numbers their own suffixes.
         let mut inventory = term_names("en-US");
         inventory.retain(|name| !name.starts_with("ordinal-"));
-        let mut full = 0;
-        for &tag in locale_tags() {
-            let missing: Vec<_> = inventory.difference(&term_names(tag)).copied().collect();
-            if missing.is_empty() {
-                full += 1;
-            } else {
-                assert!(!EXTENDED || PARTIAL.contains(&tag), "{tag}: {missing:?}");
-            }
-        }
-        assert_eq!(full, if EXTENDED { 58 } else { 7 });
+        let partial: Vec<_> = locale_tags()
+            .iter()
+            .filter_map(|tag| {
+                let missing: Vec<_> = inventory.difference(&term_names(tag)).copied().collect();
+                (!missing.is_empty()).then_some((tag, missing))
+            })
+            .collect();
+        let expected = if EXTENDED { 0 } else { 53 };
+        assert_eq!(partial.len(), expected, "{partial:?}");
     }
 
     #[test]

@@ -10,7 +10,7 @@ Weavon reads and writes the formats of Pandoc 3.14, and it accepts the same comm
 
 These results were measured for Weavon v0.3.2 against Pandoc 3.14 on 2026-12-21, except where a line names an earlier release. Equal means the same output, the same warnings, and the same exit code.
 
-- In the conformance harness, 67,041 of 67,041 units are equal (100.00%). 66,908 units are byte-identical, 0 units are skipped, 0 units differ on purpose, and 0 units regress. Each deliberate unit is an oracle crash or a Haskell stack trace.
+- In the conformance harness, 67,143 of 67,143 units are equal (100.00%). 67,010 units are byte-identical, 0 units are skipped, 0 units differ on purpose, and 0 units regress. Each deliberate unit is an oracle crash or a Haskell stack trace.
 - 52 of 52 input formats pass. The partial ones are none.
 - 76 of 77 output formats pass. The partial ones are none, and pdf has no oracle comparison, because PDF needs an external engine.
 - 90 of 90 extensions pass.
@@ -82,7 +82,7 @@ Weavon reads born-digital PDFs in native mode. A tagged PDF gives its blocks fro
 
 ## WebAssembly
 
-The `weavon-wasm` crate builds a browser module with an ES module wrapper in `crates/weavon-wasm/js/weavon.mjs` and zero npm dependencies. The operations are `version`, `sniffFormat`, `convert`, `convertBytes`, `convertWithLog`, `convertBytesWithLog`, `diff`, `chunk`, `lint`, `inspect`, `extract`, and `check`. With the `dist` profile, the v0.3.2 core bundle is 2,132,793 bytes (2.03 MiB) gzipped (4.89 MiB raw). In v0.3.2, adding `--features pdf` gives 2,995,835 bytes (2.86 MiB) gzipped (6.57 MiB raw). The v0.3.2 `dist` module converts 122 KB of Markdown to HTML in 5.10 ms (3.97 ms for CommonMark) in Node.js v22.14.0 on a GitHub Actions macOS ARM64 runner. The playground at https://weavon.org/playground.html runs it locally.
+The `weavon-wasm` crate builds a browser module with an ES module wrapper in `crates/weavon-wasm/js/weavon.mjs` and zero npm dependencies. The operations are `version`, `sniffFormat`, `formats`, `convert`, `convertBytes`, `convertWithLog`, `convertBytesWithLog`, `diff`, `chunk`, `lint`, `inspect`, `extract`, `read`, `check`, `edit`, and `restart`. With the `dist` profile, the v0.3.2 core bundle is 2,132,793 bytes (2.03 MiB) gzipped (4.89 MiB raw). In v0.3.2, adding `--features pdf` gives 2,995,835 bytes (2.86 MiB) gzipped (6.57 MiB raw). The v0.3.2 `dist` module converts 122 KB of Markdown to HTML in 5.10 ms (3.97 ms for CommonMark) in Node.js v22.14.0 on a GitHub Actions macOS ARM64 runner. The playground at https://weavon.org/playground.html runs it locally.
 
 ## Benchmarks
 
@@ -123,7 +123,7 @@ On a GitHub Actions macOS ARM64 runner (`tools/bench/suite.py`, measured 2026-12
 
 ## Safety
 
-Weavon treats each input as untrusted. 66 of 70 workspace crates enforce `#![forbid(unsafe_code)]`, and readers enforce strict nesting, size, table, and archive limits without panicking. The `dist` CLI and published container image use `panic = "abort"` (exit code 62 on internal error), while `dist-lib` keeps `panic = "unwind"` for the C ABI, Python bindings, and source-built containers.
+Weavon treats each input as untrusted. 67 of 71 workspace crates enforce `#![forbid(unsafe_code)]`, and readers enforce strict nesting, size, table, and archive limits without panicking. The `dist` CLI and published container image use `panic = "abort"` (exit code 62 on internal error), while `dist-lib` keeps `panic = "unwind"` for the C ABI, Python bindings, and source-built containers.
 
 ## Install
 

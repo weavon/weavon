@@ -1,11 +1,11 @@
 use super::rule_index::rule_index;
 use super::{
-    Attempt, MAX_RULE_ATTEMPTS, MAX_RULE_DEPTH, Piece, Tokenizer, err_rule_depth,
+    Attempt, HighlightError, MAX_RULE_ATTEMPTS, MAX_RULE_DEPTH, Piece, Tokenizer, err_rule_depth,
     err_too_many_attempts, is_space_byte,
 };
 use crate::regex;
 use crate::syntax::{
-    Context, ContextName, FirstCharIndex, KeywordGroup, KeywordList, Matcher, Rule,
+    Context, ContextName, FirstCharIndex, INDEXED_RULES, KeywordGroup, KeywordList, Matcher, Rule,
 };
 use crate::token::TokenType;
 
@@ -62,11 +62,9 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         if *rule_budget > MAX_RULE_ATTEMPTS {
             return None;
         }
-        let index = context
-            .index
-            .0
-            .get_or_init(|| rule_index(&context.rules, self.hooks.compile));
-        let index = index.as_deref()?;
+        let index = self
+            .index_of(context)
+            .filter(|index| index.rest.is_none())?;
         let mut mask = index.static_mask;
         let mut deferred = index.deferred_rules;
         while deferred != 0 {
@@ -129,11 +127,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
     /// rules that [`Tokenizer::cannot_match`] rejects for the next
     /// character; they count as attempts all the same.
     pub(super) fn try_rules(&mut self, context: &'s Context) -> Attempt<Option<Piece>> {
-        let index = context
-            .index
-            .0
-            .get_or_init(|| rule_index(&context.rules, self.hooks.compile));
-        let Some(index) = index.as_deref() else {
+        let Some(mut index) = self.index_of(context) else {
             for rule in &context.rules {
                 if let Some(result) = self.try_rule(rule)? {
                     return Ok(Some(result));
@@ -141,12 +135,31 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             }
             return Ok(None);
         };
-        self.try_rules_indexed(context, index)
+        let mut rules = context.rules.as_slice();
+        while let (Some(rest), Some((part, others))) =
+            (&index.rest, rules.split_at_checked(INDEXED_RULES))
+        {
+            if let Some(result) = self.try_rules_indexed(part, index)? {
+                return Ok(Some(result));
+            }
+            (index, rules) = (rest, others);
+        }
+        self.try_rules_indexed(rules, index)
+    }
+
+    #[inline(always)]
+    fn index_of(&self, context: &'s Context) -> Option<&'s FirstCharIndex> {
+        let compile = self.hooks.compile;
+        let index = context
+            .index
+            .0
+            .get_or_init(|| rule_index(&context.rules, compile));
+        index.as_deref()
     }
 
     fn try_rules_indexed(
         &mut self,
-        context: &'s Context,
+        rules: &'s [Rule],
         index: &'s FirstCharIndex,
     ) -> Attempt<Option<Piece>> {
         let bytes = self.line.as_bytes();
@@ -201,7 +214,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                     }
                 }
                 next = i + 1;
-                let rule = &context.rules[i];
+                let rule = &rules[i];
                 if (index.plain_leaf_mask >> i) & 1 != 0 {
                     match self.try_plain_leaf(rule, next_byte, limit)? {
                         LeafAttempt::Failed => continue,
@@ -213,7 +226,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                     return Ok(Some(result));
                 }
             }
-            let tail = context.rules.len() - next;
+            let tail = rules.len() - next;
             if tail > 0 {
                 self.charge(tail);
                 self.attempts += tail;
@@ -229,13 +242,13 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             candidates &= candidates - 1;
             self.skip_rules(i - next)?;
             next = i + 1;
-            if let Some(rule) = context.rules.get(i)
+            if let Some(rule) = rules.get(i)
                 && let Some(result) = self.try_rule(rule)?
             {
                 return Ok(Some(result));
             }
         }
-        self.skip_rules(context.rules.len() - next)?;
+        self.skip_rules(rules.len() - next)?;
         Ok(None)
     }
 
@@ -298,7 +311,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         rule: &'s Rule,
         next_byte: Option<u8>,
         limit: usize,
-    ) -> Result<LeafAttempt, String> {
+    ) -> Result<LeafAttempt, HighlightError> {
         match &rule.matcher {
             Matcher::IncludeRules(target) => {
                 self.attempts += 1;
@@ -310,33 +323,28 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                     && !rule.include_attribute
                     && self.rule_depth + 1 < limit
                     && let Some(sub) = self.target(target)
+                    && let Some(sub_index) = self.index_of(sub).filter(|sub| sub.rest.is_none())
                 {
-                    let sub_index = sub
-                        .index
-                        .0
-                        .get_or_init(|| rule_index(&sub.rules, self.hooks.compile));
-                    if let Some(sub_index) = sub_index.as_deref() {
-                        if let Some(b) = next_byte
-                            && b < 128
-                            && sub_index.ascii[usize::from(b)] == 0
-                            && self.attempts.saturating_add(sub.rules.len()) <= MAX_RULE_ATTEMPTS
-                        {
-                            self.charge(sub.rules.len());
-                            self.attempts += sub.rules.len();
-                            return Ok(LeafAttempt::Failed);
-                        }
-                        if !sub_index.has_includes {
-                            self.rule_depth += 1;
-                            let res = self.try_rules_indexed(sub, sub_index);
-                            self.rule_depth -= 1;
-                            if let Some(token) = res? {
-                                if !self.captures.is_empty() {
-                                    self.captures.clear();
-                                }
-                                return Ok(LeafAttempt::Matched(token));
+                    if let Some(b) = next_byte
+                        && b < 128
+                        && sub_index.ascii[usize::from(b)] == 0
+                        && self.attempts.saturating_add(sub.rules.len()) <= MAX_RULE_ATTEMPTS
+                    {
+                        self.charge(sub.rules.len());
+                        self.attempts += sub.rules.len();
+                        return Ok(LeafAttempt::Failed);
+                    }
+                    if !sub_index.has_includes {
+                        self.rule_depth += 1;
+                        let res = self.try_rules_indexed(&sub.rules, sub_index);
+                        self.rule_depth -= 1;
+                        if let Some(token) = res? {
+                            if !self.captures.is_empty() {
+                                self.captures.clear();
                             }
-                            return Ok(LeafAttempt::Failed);
+                            return Ok(LeafAttempt::Matched(token));
                         }
+                        return Ok(LeafAttempt::Failed);
                     }
                 }
                 self.rule_depth += 1;
@@ -419,12 +427,14 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                         return Ok(LeafAttempt::Failed);
                     }
                     let budget = self.regex_budget;
-                    if let Some(res) = fast.run_direct_no_captures(rest, budget) {
+                    let limit = regex::Limit::new(budget, self.memory.deadline);
+                    if let Some(res) = fast.run_direct_no_captures(rest, limit) {
                         let (found, steps) = match res {
                             Ok(pair) => pair,
                             Err(bail) => (None, bail.steps.min(budget)),
                         };
                         self.regex_budget = self.regex_budget.saturating_sub(steps);
+                        self.spend(steps)?;
                         #[cfg(any(test, feature = "test-hooks"))]
                         {
                             self.regex_steps += steps;
@@ -456,7 +466,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
 
     /// The attempts of `n` rules that the index leaves out, with the checks
     /// that [`Tokenizer::try_rule`] makes before it rejects each one.
-    fn skip_rules(&mut self, n: usize) -> Result<(), String> {
+    fn skip_rules(&mut self, n: usize) -> Result<(), HighlightError> {
         if n == 0 {
             return Ok(());
         }
@@ -667,7 +677,8 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             return Err(format!(
                 "IncludeRules in {} requires undefined context {name}##{syn}",
                 current.syntax
-            ));
+            )
+            .into());
         };
         // An include of a context whose rules are being tried at this
         // position can only repeat the same attempts.
@@ -677,10 +688,8 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         let limit = MAX_RULE_DEPTH.min(self.max_depth);
         if self.rule_depth < limit
             && self.attempts.saturating_add(context.rules.len()) <= MAX_RULE_ATTEMPTS
-            && let Some(index) = context
-                .index
-                .0
-                .get_or_init(|| rule_index(&context.rules, self.hooks.compile))
+            && let Some(index) = self.index_of(context)
+            && index.rest.is_none()
         {
             let candidates = match self.line.as_bytes().get(self.cursor.byte_pos) {
                 None => 0,

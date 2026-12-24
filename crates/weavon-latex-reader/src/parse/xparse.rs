@@ -353,7 +353,34 @@ impl Argument {
 }
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
+    /// Pandoc reads a definition without its arguments as an unknown command.
+    fn definition_arguments_ahead(&self, definition: Definition) -> bool {
+        let arguments = match definition {
+            Definition::Command(_) => 3,
+            Definition::Environment(_) => 4,
+            Definition::CopyCommand | Definition::CopyEnvironment => 2,
+        };
+        let is_name = |tok: &Tok| matches!(tok.kind(), Kind::Open | Kind::Word | Kind::Symbol(_));
+        self.ahead().find(|tok| !blank(tok)).is_some_and(is_name)
+            && self.count_arguments(0, arguments).0
+    }
+
+    fn skip_groups(&mut self) -> R<()> {
+        let mut rounds = Rounds::default();
+        while self
+            .peek_raw()
+            .is_some_and(|tok| tok.tag() == KindTag::Open)
+        {
+            self.round(&mut rounds)?;
+            self.closed_argument()?;
+        }
+        Ok(())
+    }
+
     pub(super) fn document_definition(&mut self, definition: Definition, origin: Origin) -> R<()> {
+        if !self.definition_arguments_ahead(definition) {
+            return self.skip_groups();
+        }
         let level = self.group_level;
         match definition {
             Definition::Command(mode) => {
@@ -378,7 +405,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     && let Some(signature) = Signature::read(spec, self.input, &self.pool)
                 {
                     let from_package = self.package_end.is_some();
-                    self.macros.define(
+                    self.define_macro(
                         name,
                         Macro {
                             parameters: 0,
@@ -387,6 +414,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                             body: body.into(),
                             delimiters: None,
                             from_package,
+                            facts: BodyFacts::default(),
                         },
                         level,
                         false,
@@ -435,10 +463,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                             body: vec![self.word_token(&target)?].into(),
                             delimiters: None,
                             from_package: self.package_end.is_some(),
+                            facts: BodyFacts::default(),
                         },
                     };
                     if !definitions::is_ignored_macro_def(&name) {
-                        self.macros.define(name, definition, level, false);
+                        self.define_macro(name, definition, level, false);
                     }
                 }
             }
@@ -515,9 +544,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         signature: &Signature,
         environment: Option<&str>,
     ) -> R<Option<Vec<Vec<Tok>>>> {
-        if self.has_text_runs {
-            self.materialize_all_text_runs();
-        }
+        self.split_text_runs();
         let mut entries = Vec::new();
         for parameter in &signature.0 {
             let argument = match &parameter.kind {
@@ -605,7 +632,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     fn marker_gap(&self, marker: &TokenPattern, adjacent: bool) -> Option<usize> {
         let max = if adjacent { 1 } else { MAX_OPTION_TOKENS };
-        self.scan()
+        self.ahead()
             .take(max)
             .enumerate()
             .find(|(_, tok)| {
@@ -813,6 +840,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             "IfBlankF" => ("Blank", false, true),
             _ => return self.expand_document_utility(name, depth),
         };
+        let branches = usize::from(true_branch) + usize::from(false_branch);
+        if !self.arguments_ahead(1 + branches) {
+            return Ok(false);
+        }
         self.bump();
         let test = self.argument_tokens().unwrap_or_default();
         let answer = match condition {
@@ -828,6 +859,17 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     fn expand_document_utility(&mut self, name: &str, depth: u32) -> R<bool> {
+        if matches!(name, "UseName" | "ExpandArgs")
+            && !self
+                .ahead_from(1)
+                .find(|tok| !blank(tok))
+                .is_some_and(|tok| tok.tag() == KindTag::Open)
+        {
+            return Ok(false);
+        }
+        if matches!(name, "ShowCommand" | "expandableinput") {
+            self.as_ref().check_argument_slow(name, 1)?;
+        }
         match name {
             "ShowCommand" => {
                 self.bump();
@@ -906,6 +948,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             "expandableinput" if !self.raw_tex() => {
                 self.bump();
+                self.star();
+                self.skip_options()?;
                 self.nested(|parser| parser.include_file(depth, false))?;
             }
             _ => return Ok(false),

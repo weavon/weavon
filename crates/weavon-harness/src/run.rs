@@ -524,6 +524,9 @@ pub(super) fn show(mut session: Session) -> Result<bool, String> {
         println!("harness: {error}");
     }
     println!("command: pandoc {}", unit.args.join(" "));
+    for (name, value) in &unit.env {
+        println!("environment: {name}={value}");
+    }
     if let Some(stdin) = session.stdin(unit) {
         print_block("stdin", &stdin);
     }

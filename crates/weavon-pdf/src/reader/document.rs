@@ -695,6 +695,9 @@ impl<'a> Document<'a> {
             };
             crypt = Some(match parms.as_ref().and_then(|parms| parms.get("Name")) {
                 Some(Object::Name(name)) => name.clone(),
+                Some(name) if self.crypt.is_some() && !name.is_null() => {
+                    return Err(parse_error("the /Name of a /Crypt filter is no name"));
+                }
                 _ => "Identity".into(),
             });
         }

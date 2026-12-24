@@ -253,12 +253,12 @@ targets:
   html: {}
 resume.mdSan Francisco, CA | jordan@example.com | github.com/jtaylor
 
-## Summary
+# Summary
 
 Systems engineer focused on fast Rust compilers, document tooling and
 reliable developer infrastructure.
 
-## Experience
+# Experience
 
 **Senior Systems Engineer — Northwind Labs** *(2023–Present)*
 
@@ -270,11 +270,11 @@ reliable developer infrastructure.
 - Built incremental static documentation builds for 400+ engineering docs.
 - Reduced CI artifact sizes by 45% through size-focused profiling.
 
-## Education
+# Education
 
 **B.S. Computer Science** — State University *(2016–2020)*
 
-## Skills
+# Skills
 
 Rust, TypeScript, WebAssembly, PDF/UA, Typography, Distributed Systems
 weavon.yamltitle: "Field Guide to Modern Documentation"
@@ -325,7 +325,7 @@ targets:
 <style>div.notes { display: none; }</style>
 ```
 
-## Agenda
+# Agenda
 
 Platform milestones, pipeline throughput and next-quarter roadmap.
 
@@ -333,7 +333,7 @@ Platform milestones, pipeline throughput and next-quarter roadmap.
 Welcome everyone. Keep this intro slide to one minute.
 :::
 
-## Pipeline Overview
+# Pipeline Overview
 
 ::: {.columns}
 ::: {.column width="50%"}
@@ -350,7 +350,7 @@ flowchart TD
 :::
 :::
 
-## Scaling Model
+# Scaling Model
 
 Throughput scales with worker threads $p$:
 
@@ -370,7 +370,7 @@ targets:
 **Bill To:** Acme Publishing Corp, 42 Market St\
 **Invoice Date:** 2026-12-01 | **Due Date:** 2026-12-31
 
-## Line Items
+# Line Items
 
 ::: {.include file="items.csv" caption="Services Rendered (Tax 0%)"}
 :::

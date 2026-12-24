@@ -24,7 +24,7 @@ first.
 
 | Document | Purpose |
 | --- | --- |
-| [Architecture](ARCHITECTURE.md) | Conversion pipeline, all <!-- fact:crates -->70<!-- /fact --> workspace crates, shared interfaces, and reader and writer rules |
+| [Architecture](ARCHITECTURE.md) | Conversion pipeline, all <!-- fact:crates -->71<!-- /fact --> workspace crates, shared interfaces, and reader and writer rules |
 | [`ADR.md`](ADR.md) | Architecture decision records through ADR 41 |
 | [`adr/`](adr/README.md) | Decision records for commands, locators, output stability, seams, planes, crate layers, layout input, storage modes, scope, the CSS licence, and errors |
 | [`ISSUES.md`](ISSUES.md) | Known divergences from Pandoc, deliberate safety limits, and open findings |
@@ -57,7 +57,7 @@ first.
 
 | Path | Content |
 | --- | --- |
-| [`Cargo.toml`](../Cargo.toml) | Workspace manifest for the [<!-- fact:crates -->70<!-- /fact --> crates](ARCHITECTURE.md#workspace-crates) |
+| [`Cargo.toml`](../Cargo.toml) | Workspace manifest for the [<!-- fact:crates -->71<!-- /fact --> crates](ARCHITECTURE.md#workspace-crates) |
 | [`install.sh`](../install.sh), [`install.ps1`](../install.ps1) | One-line installers for macOS and Linux, and for Windows. They download a GitHub Release and check its SHA-256 checksum. |
 | [`init.sh`](../init.sh) | Installs the commit-msg hook, builds the workspace, and runs the tests and the baseline |
 | [`action.yml`](../action.yml) | The GitHub Action that installs `weavon` on a Linux, macOS, or Windows runner and can also put a `pandoc` command on the PATH that runs Weavon |
@@ -71,7 +71,7 @@ first.
 | --- | --- |
 | [`crates/`](../crates/) | Weavon library, format support, command-line program, and test harness. [Architecture](ARCHITECTURE.md) lists each crate by family. |
 | [`conformance/`](../conformance/README.md) | Differential test cases (`cases/`), oracle results (`expected/`), and test input files (`fixtures/`) |
-| [`spec/`](../spec/) | <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> feature inventory and oracle SHA-256 (`inventory/`), the no-regression list `baseline.json`, `capabilities.json`, `corpus.json`, the size limits of the release binaries `size-budgets.json`, and the harness settings `normalizations.toml`, `unstable.json`, and `not-applicable.json`. `pandoc-testsuite.json`, `pandoc-testsuite-baseline.json`, and `commonmark-spec.json` are records of runs against <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. |
+| [`spec/`](../spec/) | <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> feature inventory and oracle SHA-256 (`inventory/`), the no-regression list `baseline.json`, `capabilities.json`, `corpus.json`, the size limits of the release binaries `size-budgets.json`, the approved API breaks `api-breaks.toml`, and the harness settings `normalizations.toml`, `unstable.json`, and `not-applicable.json`. `pandoc-testsuite.json`, `pandoc-testsuite-baseline.json`, and `commonmark-spec.json` are records of runs against <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. |
 | [`scripts/`](../scripts/) | `gate.py` (unified verification gate), `workflow_audit.py` and `workflow_yaml.py` (the audit of the workflows), `linux_packages.py` (the reader of the `.deb` and `.rpm` packages), `gate.sh`, the tests, `fuzz.sh`, `gen_inventory.py`, and the git `hooks/commit-msg` |
 | [`bindings/`](../bindings/) | The Python package (`python/`) and the Node.js package (`node/`) |
 | [`site/`](../site/) | The source and generated pages of [weavon.org](https://weavon.org/). `tools/site/build_site.py` writes the generated files. |
@@ -111,7 +111,7 @@ first.
 
 | Tool | Purpose |
 | --- | --- |
-| `tools/measure/` | Measurement runner (`measure.py`), measurement gate wrapper (`gate.py`, delegating to `scripts/gate.py`), copyleft shingle scanner (`licence_scan.py`), binary size ledger, limits, and size steps (`size_ledger.py`), the bytes of each section and crate of an executable or release archive (`size_breakdown.py`), dist build settings (`dist_build.py`), the size of two commits on one release target (`size_compare.py`, which `.github/workflows/size.yml` runs on each target), duplicated blob and static asset finder (`dup_blobs.py`), installer tests (`test_installers.py`), `bin/limit-run`, `metrics.toml`, `metrics.d/`, `suites/`, and tests |
+| `tools/measure/` | Measurement runner (`measure.py`), measurement gate wrapper (`gate.py`, delegating to `scripts/gate.py`), copyleft shingle scanner (`licence_scan.py`), binary size ledger, limits, and size steps (`size_ledger.py`), the bytes of each section and crate of an executable or release archive (`size_breakdown.py`), dist build settings (`dist_build.py`), the linker step of the program for Apple silicon (`lazy_link.py` and `lazy_imports.c`), the bytes that LLVM flags save, from the bitcode of one dist build (`bitcode_replay.py`), the size of two commits on one release target (`size_compare.py`, which `.github/workflows/size.yml` runs on each target), duplicated blob and static asset finder (`dup_blobs.py`), installer tests (`test_installers.py`), `bin/limit-run`, `metrics.toml`, `metrics.d/`, `suites/`, and tests |
 | `tools/casegen/` | Seeded deterministic differential case generator (`ext-matrix`, `json-roundtrip`, `options-cli`) |
 | `tools/pivot/` | 400-tree writer pivot set generator and writer compatibility runner |
 | `tools/readers/` | Reader compatibility suite across all <!-- fact:compat_inputs -->52<!-- /fact --> Pandoc input formats |
@@ -128,7 +128,7 @@ first.
 | `tools/bench/` | Performance benchmark runner that compares Weavon with Pandoc |
 | `tools/validate/` | Converts the corpus of `inputs.txt` (`corpus.py`), runs veraPDF and EPUBCheck on the outputs (`verapdf_check.py`), and checks the rendered PDF pages for missing glyphs and changed pages (`visual_gate.py`). The `Validate` workflow runs it. |
 | `tools/verapdf/` | Runs each command, operation and option that writes a PDF, and checks each PDF with veraPDF (`each_command.py`) |
-| `tools/offline/` | Proves that conversions start no child process and make no network call, with `sandbox-exec` on macOS and `strace` on Linux (`prove_offline.py`) |
+| `tools/offline/` | Proves that conversions start no child process, make no network call, and write no file outside the output folder other than the index of the system fonts, with `sandbox-exec` on macOS and `strace` on Linux (`prove_offline.py`) |
 | `tools/publish/` | The pinned tools of `.github/workflows/publish.yml`. `python-build-requirements.txt` pins the Python build tools with SHA-256 hashes. Its first lines name the command that writes it from `python-build-requirements.in`. `package-lock.json` pins the `vsce` program that packages and publishes the VS Code extension. |
 | `tools/nix/` | Nix definition that runs `cargo test --workspace` in a Linux Nix build sandbox, which has no `/usr/bin`. The `nix-sandbox-tests` gate check and `.github/workflows/nix.yml` run it. |
 | `tools/fonts/` | Advance-width comparison of each Office font with its open font ([`README.md`](../tools/fonts/README.md)) |

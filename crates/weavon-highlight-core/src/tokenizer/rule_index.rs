@@ -3,12 +3,10 @@ use super::static_prefix::{
     CSTRING_ESC_MASK, static_regex_prefix,
 };
 use crate::regex;
-use crate::syntax::{FirstCharIndex, KeywordGroup, KeywordList, Matcher, Rule, SecondFilter};
+use crate::syntax::{
+    FirstCharIndex, INDEXED_RULES, KeywordGroup, KeywordList, Matcher, Rule, SecondFilter,
+};
 use weavon_ast::slicing::SliceExt as _;
-
-/// The smallest and the largest number of rules of a context with an
-/// index. A context of one rule gains nothing from it.
-const INDEXED_RULES: std::ops::RangeInclusive<usize> = 2..=64;
 
 fn plain_keyword_delims(rule: &Rule) -> Option<u128> {
     if rule.column.is_some()
@@ -33,15 +31,27 @@ fn rule_has_include(rule: &Rule) -> bool {
     matches!(rule.matcher, Matcher::IncludeRules(_)) || rule.children.iter().any(rule_has_include)
 }
 
-/// The index of `rules` by the next character, or `None` for a context
-/// whose number of rules is not in [`INDEXED_RULES`].
+/// The index of `rules` by the next character, or `None` for fewer than two
+/// rules, which gain nothing from it.
 pub(super) fn rule_index(
     rules: &[Rule],
     compile: fn(&str, bool, bool) -> Result<regex::Compiled, String>,
 ) -> Option<Box<FirstCharIndex>> {
-    if !INDEXED_RULES.contains(&rules.len()) {
+    if rules.len() < 2 {
         return None;
     }
+    let mut index = None;
+    for part in rules.chunks(INDEXED_RULES).rev() {
+        index = Some(part_index(part, index, compile));
+    }
+    index
+}
+
+fn part_index(
+    rules: &[Rule],
+    rest: Option<Box<FirstCharIndex>>,
+    compile: fn(&str, bool, bool) -> Result<regex::Compiled, String>,
+) -> Box<FirstCharIndex> {
     let mut kw_groups = Vec::new();
     let mut kw_group_of = [u8::MAX; 64];
     let mut start = 0usize;
@@ -79,6 +89,7 @@ pub(super) fn rule_index(
         second_filter: Box::new([]),
         kw_groups: kw_groups.into_boxed_slice(),
         kw_group_of,
+        rest,
     });
     for (i, rule) in rules.iter().enumerate() {
         let bit = 1u64 << i;
@@ -145,7 +156,7 @@ pub(super) fn rule_index(
         }
     }
     index.second_filter = second_filter.into_boxed_slice();
-    Some(index)
+    index
 }
 
 /// 128-bit mask of ASCII bytes that `rule` may start with, plus a conservative

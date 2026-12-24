@@ -64,6 +64,12 @@ impl Resources {
         })
     }
 
+    pub(super) fn is_missing(&self, url: &str) -> bool {
+        url.strip_prefix("../")
+            .and_then(|source| self.mapped.get(source))
+            .is_some_and(String::is_empty)
+    }
+
     /// Moves a file into the package and returns its path from a page. The
     /// path is empty when the file is missing.
     pub(super) fn package(&mut self, source: &str, context: &mut Context) -> Result<String> {

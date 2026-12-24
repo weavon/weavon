@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use super::super::lower::{Flow, Item};
 use super::super::parser::{Arg, Expr, Kind};
-use super::super::{Block, limit_error};
+use super::super::{Block, Inline, limit_error};
 use super::builtins::{builtin, position};
 use super::{
     Args, Bindings, Control, EvalResult, EvaluationScope, Evaluator, Function, Interrupt, Place,
@@ -556,7 +556,18 @@ impl<'a> Evaluator<'a, '_> {
                     let flow = xs.iter().cloned().map(Item::Inline).collect();
                     self.new_content(flow, pos)?
                 }
-                _ => Value::Content(content),
+                _ => {
+                    self.spend(content.weight(), pos)?;
+                    let flow = Rc::unwrap_or_clone(content).into_innermost();
+                    self.new_content(flow, pos)?
+                }
+            },
+            Value::Content(content) if key == "text" => match content.as_slice() {
+                [Item::Inline(Inline::Code(code))] => {
+                    self.spend(content.weight(), pos)?;
+                    Value::Text((*code.1).into())
+                }
+                _ => return self.unknown("Field ", key, pos),
             },
             _ if matches!(key, "height" | "width") => Value::Number(0., "pt"),
             _ => {

@@ -1,0 +1,17 @@
+\documentclass{article}
+\usepackage[tight,nice]{units}
+\begin{document}
+\section{A length of \unit[3]{m}}
+\newcommand\samples{%
+  \unit{m} $\unit{m}$ \unit[1]{m} $\unit[1]{m}$ $\unit[a]{b}$ $\unit[]{m}$
+  \unitfrac{m}{s} $\unitfrac{m}{s}$ \unitfrac[1]{m}{s} $\unitfrac[1]{m}{s}$
+  \nicefrac{1}{2} $\nicefrac{1}{2}$ $\nicefrac{a}{b}$ $x_{\nicefrac{1}{2}}^{y_{\nicefrac{1}{2}}}$
+  \nicefrac[\texttt]{1}{2} $\nicefrac[\mathcal]{A}{B}$ $\mathbf{\nicefrac{1}{2}}$
+  $a+\unit[1]{\nicefrac{m}{s}}=b$ \unit[1]{\nicefrac{m}{s}}\par}
+\samples
+{\sffamily\bfseries\samples}
+{\footnotesize\itshape\samples}
+{\Large\samples}
+\[ \nicefrac{1}{2} + \frac{\nicefrac{1}{2}}{\nicefrac{x}{y}} \]
+\nicefrac{1}{2} starts a paragraph.
+\end{document}

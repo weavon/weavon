@@ -11,7 +11,7 @@ use weavon::{Error, Result};
 use crate::cold_text::{LOCAL_CONVERT_HELP, local};
 #[cfg(feature = "server")]
 use crate::write_native_server_help;
-use crate::{info, licenses, native, subcommands, write_stdout, write_stdout_text};
+use crate::{info, licenses, native, selftest, subcommands, write_stdout, write_stdout_text};
 
 pub(crate) fn run(arguments: &[String]) -> Result<i32> {
     let Some(topic) = arguments.first().map(String::as_str) else {
@@ -50,6 +50,10 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
         write_stdout(
             b"Usage: weavon version\n\nPrints the Weavon version, features, and default user data directory.\nIf a regular file named 'version' exists in the current directory, weavon converts that file instead.\nUse 'weavon --version' to always print the version.\n",
         )?;
+        return Ok(0);
+    }
+    if topic == "selftest" {
+        write_stdout(selftest::USAGE.as_bytes())?;
         return Ok(0);
     }
     if topic == "convert" {

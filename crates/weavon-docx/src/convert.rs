@@ -207,7 +207,7 @@ pub(crate) fn read_docx(
         loose_added = true;
     }
     if let Some(scene) = scene.as_mut() {
-        scene.fill_parts(conv.archive, &xml_budget);
+        scene.fill_parts(&mut conv, &xml_budget);
     }
     let facts = conv.take_facts();
     let needs_post_trim =
@@ -517,6 +517,7 @@ struct Converter<'a, 'b> {
     expanded_text_bytes_used: u64,
     max_expanded_text_bytes: u64,
     media_cache: HashMap<String, Option<Text>>,
+    body_images: HashMap<String, Text>,
     raw_scratch: Vec<RawInline>,
     // Runs hold indices into these buffers. A nested paragraph uses only their tails.
     run_atoms: Vec<RunAtom>,
@@ -593,6 +594,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             expanded_text_bytes_used: 0,
             max_expanded_text_bytes,
             media_cache: HashMap::new(),
+            body_images: HashMap::new(),
             raw_scratch: Vec::new(),
             run_atoms: Vec::new(),
             run_text_buf: String::with_capacity(512),
@@ -676,15 +678,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         rels: PartRels<'_>,
     ) -> Result<Vec<BodyItem>> {
         if self.depth > self.context.limits.max_nesting_depth {
-            return Err(Error::Parse(
-                weavon_ast::join_text!(
-                    "DOCX nesting exceeded limit of ",
-                    self.context.limits.max_nesting_depth,
-                    " levels"
-                )
-                .into_text(),
-            )
-            .into());
+            return Err(self.nesting_error().into());
         }
         if self.in_expanded_note_or_comment() {
             self.charge_expanded_node()?;

@@ -7,7 +7,7 @@ use crate::error::{CosError, Result};
 use crate::filters::{Checked, Filter, FilterParms, read_capped};
 use crate::limits::CosLimits;
 use crate::object::{Dict, Name, Object};
-use crate::syntax::is_whitespace;
+use crate::syntax::{is_one_of, is_whitespace};
 
 const ENDSTREAM: &[u8] = b"endstream";
 const KEYWORD_SEARCH_LEN: usize = 64;
@@ -69,14 +69,7 @@ impl Step {
 
 pub(crate) type Codec = Vec<(Name, Option<Dict>)>;
 
-const IMAGE_CODECS: [&[u8]; 6] = [
-    b"DCTDecode",
-    b"DCT",
-    b"JPXDecode",
-    b"JBIG2Decode",
-    b"CCITTFaxDecode",
-    b"CCF",
-];
+const IMAGE_CODECS: &str = "DCTDecode DCT JPXDecode JBIG2Decode CCITTFaxDecode CCF";
 
 pub(crate) fn filter_chain(
     dict: &Dict,
@@ -134,7 +127,7 @@ pub(crate) fn split_at_image_codec(
     let mut filters: Vec<(Name, Option<Dict>)> = names.into_iter().zip(parms).collect();
     let codec = filters
         .iter()
-        .position(|(name, _)| IMAGE_CODECS.contains(&name.as_bytes()))
+        .position(|(name, _)| is_one_of(name.as_bytes(), IMAGE_CODECS))
         .map_or_else(Vec::new, |at| filters.split_off(at));
     let steps = filters
         .into_iter()

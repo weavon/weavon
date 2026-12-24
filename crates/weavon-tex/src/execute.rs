@@ -1,72 +1,56 @@
 use std::fmt::Write;
 
-use crate::command::{Operand, Texts};
 use crate::engine::{Cmd, Engine, Run, Scanning};
 use crate::error::{Halt, Problem};
 use crate::expand::Place;
-use crate::list::{BoxUse, GroupKind, Mode};
-use crate::primitives::{Action, CodeTable, Command, Expand, Primitive, ToksParam};
-use crate::store::{BoxKind, Boxed, Scalars};
-use crate::token::{Cat, Spelling, Token};
-
-/// One command that the engine gives to its caller.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Event {
-    /// A character with its category.
-    Char(char, Cat),
-    /// The start of a group.
-    Begin(GroupKind),
-    /// The end of a group.
-    End(GroupKind),
-    /// The start of a paragraph. The value is `true` for a paragraph with an
-    /// indent.
-    ParagraphStart(bool),
-    /// The end of a paragraph.
-    ParagraphEnd,
-    /// A command that builds a box, a list or a page.
-    Command(Command, Operand),
-}
+use crate::list::{GroupData, GroupKind, Mode, Part};
+use crate::node::{Atom, Noad};
+use crate::primitives::{Action, CodeTable, Expand, IntParam, Primitive};
+use crate::ship::Page;
+use crate::store::Scalars;
+use crate::token::{Cat, Name, Spelling, Token};
 
 impl Engine<'_> {
-    /// Runs the input up to the next command that builds a box, a list or a
-    /// page. Returns `None` at the end of the input, at `\end` and at `\dump`.
-    /// The caller then completes the last page and calls [`Engine::finish`].
+    /// Runs the input up to the next `\shipout`, and returns the page.
+    /// Returns `None` after the last page. The end of the input acts as
+    /// `\end`. Call [`Engine::finish`] after the last page.
     ///
     /// # Errors
     ///
     /// Returns an error when the run reaches a limit. The engine cannot
     /// continue after an error.
-    pub fn next_event(&mut self) -> Result<Option<Event>, Halt> {
+    pub fn next_page(&mut self) -> Result<Option<Page>, Halt> {
         loop {
-            if let Some(event) = self.events.pop_front() {
-                return Ok(Some(event));
+            if let Some(page) = self.shipped.pop_front() {
+                return Ok(Some(page));
             }
             if self.ended {
                 return Ok(None);
             }
-            match self.next_expanded()? {
-                Some(token) => self.execute(token)?,
-                None => self.ended = true,
+            let next = match self.next_expanded.take() {
+                None => self.next_expanded()?,
+                again => again,
+            };
+            match (next, self.list.mode) {
+                (Some(token), _) => self.execute(token)?,
+                (None, Mode::Vertical) => self.run_end(None)?,
+                (None, Mode::Horizontal) => self.end_paragraph()?,
+                (None, _) => self.ended = true,
             }
         }
     }
 
-    /// Runs the input to its end and returns the characters of the
-    /// [`Event::Char`] events.
+    /// Runs the input to its end and returns the characters that the program
+    /// adds to paragraphs, boxes and formulas. The pages are lost.
     ///
     /// # Errors
     ///
     /// Returns an error when the run reaches a limit.
     pub fn run_text(&mut self) -> Result<String, Halt> {
-        let mut text = String::new();
-        while let Some(event) = self.next_event()? {
-            if let Event::Char(ch, _) = event {
-                self.add_output(ch.len_utf8())?;
-                text.push(ch);
-            }
-        }
+        self.transcript = Some(String::new());
+        while self.next_page()?.is_some() {}
         self.finish()?;
-        Ok(text)
+        Ok(self.transcript.take().unwrap_or_default())
     }
 
     /// The current mode.
@@ -93,59 +77,32 @@ impl Engine<'_> {
         self.conds.clear();
         self.frames.clear();
         self.pending.clear();
+        self.next_expanded = None;
         Ok(())
     }
 
     fn execute(&mut self, token: Token) -> Run<()> {
-        let cmd = self.cmd(token);
-        if let Some(box_use) = self.box_use
-            && !Self::starts_box(cmd, box_use)
-        {
-            self.box_use = None;
-            self.report_token(Problem::MissingBox, Some(token))?;
-            self.back(token)?;
-            return self.finish_box_use(box_use);
-        }
-        self.list.accent &= Self::can_follow_accent(cmd);
-        match cmd {
+        match self.cmd(token) {
             Cmd::Frozen => Ok(()),
-            Cmd::Char(ch, cat) => self.run_character(token, ch, cat),
-            Cmd::CharDef(ch) => self.add_character(token, ch, Cat::Other),
+            Cmd::Char(_, cat) => self.run_character(token, cat),
+            Cmd::CharDef(_) => self.add_character(token),
             Cmd::MathCharDef(code) => {
                 if self.start_missing_formula(token)? {
                     return Ok(());
                 }
-                self.emit(Command::MathChar, Operand::Int(code))
+                self.append_math_char(code)
             }
+            Cmd::EndCell if self.list.mode.is_math() => self.insert_math_shift(token),
+            Cmd::EndCell => self.end_cell(token),
             Cmd::Primitive(Primitive::Action(action)) => self.run_action(token, action),
             Cmd::Primitive(Primitive::Command(command)) => self.run_command(token, command),
-            _ if Self::starts_assignment(cmd) => self.run_assignment(token),
+            Cmd::Primitive(Primitive::PdfMode(_)) => {
+                self.report_token(Problem::NeedsPdfMode, Some(token))?;
+                Err(Halt::PdfMode)
+            }
+            cmd if Self::starts_assignment(cmd) => self.run_assignment(token),
             _ => self.report_token(Problem::NotAllowed, Some(token)),
         }
-    }
-
-    pub(crate) fn start_paragraph(&mut self, token: Option<Token>, indent: bool) -> Run<()> {
-        self.list = self.list.start(Mode::Horizontal);
-        self.events.push_back(Event::ParagraphStart(indent));
-        self.back_some(token)?;
-        self.push_list(self.vars.toks(ToksParam::EveryPar))
-    }
-
-    fn end_paragraph(&mut self) -> Run<()> {
-        if self.list.mode == Mode::Horizontal {
-            self.list = self.list.start(self.list.innermost_vertical);
-            self.list.add_box(0);
-            self.events.push_back(Event::ParagraphEnd);
-        }
-        self.reset_paragraph()
-    }
-
-    pub(crate) fn start_missing_formula(&mut self, token: Token) -> Run<bool> {
-        if self.list.is_math() {
-            return Ok(false);
-        }
-        self.insert_math_shift(token)?;
-        Ok(true)
     }
 
     pub(crate) fn insert_math_shift(&mut self, token: Token) -> Run<()> {
@@ -154,186 +111,127 @@ impl Engine<'_> {
         self.back(Token::char('$', Cat::MathShift))
     }
 
-    fn add_character(&mut self, token: Token, ch: char, cat: Cat) -> Run<()> {
-        if self.list.is_vertical() {
+    fn add_character(&mut self, token: Token) -> Run<()> {
+        if self.list.mode.is_vertical() {
             return self.start_paragraph(Some(token), true);
         }
-        if let Some(active) = self.active_in_math(ch as u32)? {
-            return self.back(active);
+        match self.cmd(token) {
+            Cmd::Char(ch, _) | Cmd::CharDef(ch) if self.list.mode.is_math() => {
+                self.append_text_character(ch)
+            }
+            _ => self.run_word(token),
         }
-        self.record_character(ch as u32);
-        self.events.push_back(Event::Char(ch, cat));
-        Ok(())
     }
 
-    pub(crate) fn record_character(&mut self, code: u32) {
-        let code = self.vars.scalar(Scalars::SpaceFactorCode, code);
-        self.list.add_character(code);
-    }
-
-    fn run_character(&mut self, token: Token, ch: char, cat: Cat) -> Run<()> {
+    fn run_character(&mut self, token: Token, cat: Cat) -> Run<()> {
         match cat {
-            Cat::BeginGroup => {
-                if self.list.is_math() {
-                    self.begin_list(GroupKind::Math, Mode::Math)
-                } else {
-                    self.begin_group(GroupKind::Simple)
-                }
+            Cat::BeginGroup if self.list.mode.is_math() => {
+                self.append_noad(Noad::new(Atom::Ord))?;
+                let data = GroupData::Part(Part::Nucleus);
+                self.push_formula(Mode::Math, GroupKind::Math, data)
             }
-            Cat::EndGroup => match self.groups.last() {
-                Some(group) if group.kind.has_braces() => self.end(),
-                _ => self.report_token(Problem::ExtraGroupEnd, Some(token)),
-            },
+            Cat::BeginGroup => self.enter_group(GroupKind::Simple, GroupData::None),
+            Cat::EndGroup => self.end_braces(token),
             Cat::MathShift => self.run_math_shift(token),
-            Cat::Space => {
-                if self.list.is_horizontal() {
-                    self.events.push_back(Event::Char(ch, cat));
-                }
-                Ok(())
-            }
+            Cat::Space if self.list.mode.is_horizontal() => self.append_space(true),
+            Cat::Space => Ok(()),
             Cat::Superscript | Cat::Subscript => {
                 if self.start_missing_formula(token)? {
                     return Ok(());
                 }
-                self.events.push_back(Event::Char(ch, cat));
-                self.begin_field()
+                self.append_script(match cat {
+                    Cat::Superscript => Part::Superscript,
+                    _ => Part::Subscript,
+                })
             }
-            Cat::AlignmentTab | Cat::Parameter => {
-                if self.list.in_alignment {
-                    self.events.push_back(Event::Char(ch, cat));
-                    return Ok(());
-                }
-                self.report_token(Problem::NotAllowed, Some(token))
-            }
-            _ => self.add_character(token, ch, cat),
+            Cat::AlignmentTab => self.report_misplaced_tab(token),
+            Cat::Parameter => self.report_token(Problem::NotAllowed, Some(token)),
+            _ => self.add_character(token),
         }
     }
 
-    pub(crate) fn begin_list(&mut self, kind: GroupKind, mode: Mode) -> Run<()> {
-        self.begin_group(kind)?;
-        self.list = self.list.start(mode);
-        self.list.in_alignment |= kind == GroupKind::Align;
-        Ok(())
-    }
-
-    fn begin_group(&mut self, kind: GroupKind) -> Run<()> {
-        self.enter_group(kind)?;
-        self.events.push_back(Event::Begin(kind));
-        Ok(())
-    }
-
-    pub(crate) fn end(&mut self) -> Run<()> {
-        if self
-            .groups
-            .last()
-            .is_some_and(|group| group.kind.has_own_list())
-            && self.list.mode == Mode::Horizontal
-        {
-            self.end_paragraph()?;
-        }
-        let mode = self.list.mode;
-        let Some(group) = self.leave_group()? else {
-            return Ok(());
+    fn end_braces(&mut self, token: Token) -> Run<()> {
+        let Some(kind) = self.innermost() else {
+            return self.report_token(Problem::ExtraGroupEnd, Some(token));
         };
-        self.events.push_back(Event::End(group.kind));
-        match group.box_use {
-            BoxUse::Register { register, global } => {
-                let kind = if group.kind == GroupKind::HBox {
-                    BoxKind::Horizontal
-                } else {
-                    BoxKind::Vertical
-                };
-                self.vars.set_box(register, Boxed::new(kind), global)?;
+        match kind {
+            GroupKind::Simple => self.leave_group().map(drop),
+            GroupKind::SemiSimple | GroupKind::MathShift | GroupKind::MathLeft => {
+                self.align_state = self.align_state.wrapping_add(1);
+                self.report_token(Problem::ExtraGroupEnd, Some(token))
             }
-            BoxUse::Append if group.kind.adds_box() => self.list.add_box(0),
-            _ => {}
+            GroupKind::HBox | GroupKind::AdjustedHBox => self.finish_box_group(kind),
+            GroupKind::VBox
+            | GroupKind::VTop
+            | GroupKind::VCenter
+            | GroupKind::Insert
+            | GroupKind::NoAlign
+            | GroupKind::Output
+                if !self.ends_last_paragraph(kind, token)? =>
+            {
+                Ok(())
+            }
+            GroupKind::VBox | GroupKind::VTop => self.finish_box_group(kind),
+            GroupKind::Insert => self.finish_insert_group(),
+            GroupKind::VCenter => self.finish_vcenter_group(),
+            GroupKind::NoAlign => {
+                self.leave_group()?;
+                self.start_row_or_end()
+            }
+            GroupKind::Align => {
+                self.report_token(Problem::MissingRowEnd, Some(token))?;
+                self.back(token)?;
+                self.push_pending(Token::name(Name::FROZEN_CR))
+            }
+            GroupKind::Output => self.finish_output_group(),
+            GroupKind::Discretionary => self.finish_discretionary_group(),
+            GroupKind::Math => self.finish_math_group(),
+            GroupKind::MathChoice => self.finish_choice_group(),
         }
-        if group.more_texts > 0 {
-            return self.begin_text(Texts {
-                kind: group.kind,
-                mode,
-                more: group.more_texts - 1,
-            });
+    }
+
+    /// Ends the paragraph that is open at the end of a group. With
+    /// `\partokencontext`, the token of `\partokenname` has to end the paragraph.
+    /// This function then puts that token before `token` and returns `false`.
+    pub(crate) fn ends_last_paragraph(&mut self, kind: GroupKind, token: Token) -> Run<bool> {
+        let least = match kind {
+            GroupKind::VBox | GroupKind::VTop | GroupKind::VCenter => 1,
+            _ => 2,
+        };
+        let context = self.vars.int(IntParam::ParTokenContext);
+        if self.list.mode == Mode::Horizontal && context >= least {
+            self.back(token)?;
+            self.push_pending(self.par_token())?;
+            return Ok(false);
         }
-        Ok(())
+        self.end_paragraph()?;
+        Ok(true)
     }
 
     /// Ends the innermost group when it does not agree with `token`, as the
     /// error recovery of TeX does, so that the engine can read `token` again.
     pub(crate) fn close_other_group(&mut self, token: Token) -> Run<()> {
-        match self.groups.last().map(|group| group.kind) {
-            Some(GroupKind::MathShift) => self.insert_math_shift(token),
-            Some(_) => {
-                self.report_token(Problem::ExtraGroupEnd, Some(token))?;
-                self.back(token)?;
-                self.end()
-            }
-            None => self.report_token(Problem::ExtraGroupEnd, Some(token)),
-        }
-    }
-
-    fn run_math_shift(&mut self, token: Token) -> Run<()> {
-        if self.list.is_vertical() {
-            return self.start_paragraph(Some(token), true);
-        }
-        if !self.list.is_math() {
-            let mut mode = Mode::Math;
-            let mut every = ToksParam::EveryMath;
-            let next = self.fetch()?;
-            match next {
-                Some(next)
-                    if self.list.mode == Mode::Horizontal
-                        && matches!(self.cmd(next), Cmd::Char(_, Cat::MathShift)) =>
-                {
-                    mode = Mode::DisplayMath;
-                    every = ToksParam::EveryDisplay;
-                }
-                Some(next) => self.back(next)?,
-                None => {}
-            }
-            self.begin_list(GroupKind::MathShift, mode)?;
-            return self.push_list(self.vars.toks(every));
-        }
-        let around = match self.groups.last() {
-            Some(group) if group.kind == GroupKind::MathShift => group.outer_list,
-            _ => return self.close_other_group(token),
+        let end: &[Token] = match self.innermost() {
+            None => return self.report_token(Problem::ExtraGroupEnd, Some(token)),
+            Some(GroupKind::MathShift) => return self.insert_math_shift(token),
+            Some(GroupKind::SemiSimple) => &[Token::name(Name::FROZEN_END_GROUP)],
+            Some(GroupKind::MathLeft) => &[Token::other('.'), Token::name(Name::FROZEN_RIGHT)],
+            Some(_) => &[Token::RIGHT_BRACE],
         };
-        // The formula of `\eqno` ends together with the display around it.
-        let is_equation_number = around.mode == Mode::DisplayMath;
-        if self.list.mode == Mode::DisplayMath || is_equation_number {
-            // The formula is complete before the engine reads the second math
-            // shift character, and a display is not in its paragraph.
-            self.list = if is_equation_number {
-                around
-            } else {
-                around.start(around.innermost_vertical)
-            };
-            let next = self.next_expanded()?;
-            if !matches!(
-                next.map(|next| self.cmd(next)),
-                Some(Cmd::Char(_, Cat::MathShift))
-            ) {
-                self.report_token(Problem::MissingMathShift, next)?;
-                self.back_some(next)?;
-            }
-            if is_equation_number {
-                self.end()?;
-            }
-            self.end()?;
-            return self.skip_space();
-        }
-        self.end()
+        self.report_token(Problem::ExtraGroupEnd, Some(token))?;
+        self.back(token)?;
+        end.iter().try_for_each(|token| self.push_pending(*token))
     }
 
     fn run_action(&mut self, token: Token, action: Action) -> Run<()> {
         match action {
             Action::Relax => {}
-            Action::BeginGroup => self.begin_group(GroupKind::SemiSimple)?,
+            Action::BeginGroup => self.enter_group(GroupKind::SemiSimple, GroupData::None)?,
             Action::EndGroup => {
-                if self.groups.last().map(|group| group.kind) != Some(GroupKind::SemiSimple) {
+                if self.innermost() != Some(GroupKind::SemiSimple) {
                     return self.close_other_group(token);
                 }
-                self.end()?;
+                self.leave_group()?;
             }
             Action::EndCsName => self.report_token(Problem::NotAllowed, Some(token))?,
             Action::AfterAssignment => self.after_assignment = self.fetch()?.map(Token::plain),
@@ -366,34 +264,38 @@ impl Engine<'_> {
                 let stream = self.scan_int()?;
                 self.read_streams.remove(&stream);
             }
-            Action::Immediate => {
-                let next = self.next_expanded()?;
-                match next.map(|next| self.cmd(next)) {
-                    Some(Cmd::Primitive(Primitive::Command(
-                        command @ (Command::Write | Command::OpenOut | Command::CloseOut),
-                    ))) => {
-                        let operand = self.scan_command_operand(command)?;
-                        self.run_deferred(command, operand)?;
-                    }
-                    _ => {
-                        self.back_some(next)?;
-                    }
+            Action::Immediate => self.run_immediate()?,
+            Action::ParTokenName => {
+                if let Some(name) = self.fetch()?.and_then(Token::as_name)
+                    && !self.names.is_font(name)
+                {
+                    self.names.par = name;
                 }
             }
             Action::Par => match self.list.mode {
                 Mode::Math | Mode::DisplayMath => self.insert_math_shift(token)?,
-                Mode::RestrictedHorizontal | Mode::Write => {}
-                _ => self.end_paragraph()?,
+                Mode::Vertical | Mode::InternalVertical => {
+                    self.reset_paragraph()?;
+                    self.build_page_after_list()?;
+                }
+                // The text of an entry has more right braces than left ones.
+                _ if self.align_state < 0 => self.close_other_group(token)?,
+                _ => {
+                    self.end_paragraph()?;
+                    self.build_page_after_list()?;
+                }
             },
             Action::End | Action::Dump => match self.list.mode {
-                Mode::Vertical | Mode::Write => self.ended = true,
+                Mode::Vertical => self.run_end(Some(token))?,
                 Mode::Horizontal => {
                     self.back(token)?;
-                    self.back(Token::PAR)?;
+                    self.push_pending(self.par_token())?;
                 }
                 Mode::Math | Mode::DisplayMath => self.insert_math_shift(token)?,
                 Mode::RestrictedHorizontal => self.close_other_group(token)?,
-                Mode::InternalVertical => self.report_token(Problem::NotAllowed, Some(token))?,
+                Mode::InternalVertical | Mode::Write => {
+                    self.report_token(Problem::NotAllowed, Some(token))?;
+                }
             },
             Action::Show => {
                 let outer = std::mem::replace(&mut self.scanning, Scanning::Normal);
@@ -429,7 +331,8 @@ impl Engine<'_> {
                 self.add_message(text.into_string())?;
             }
             Action::ShowBox => {
-                self.scan_register()?;
+                let register = self.scan_register()?;
+                self.show_box(register)?;
             }
             Action::ShowLists | Action::ShowGroups | Action::ShowIfs => {}
         }
@@ -446,7 +349,7 @@ impl Engine<'_> {
             let active = match token.as_name() {
                 Some(name) => match self.spelling(name) {
                     Spelling::Active(ch) => Some(*ch),
-                    Spelling::Control(_) => continue,
+                    Spelling::Control(_) | Spelling::Font(_) => continue,
                 },
                 None => None,
             };
@@ -465,17 +368,5 @@ impl Engine<'_> {
         }
         let list = self.take_scratch(base)?;
         self.push_list(list)
-    }
-
-    /// Returns `true` for the character of an `\accent` and for each command
-    /// that can come before it.
-    fn can_follow_accent(cmd: Cmd) -> bool {
-        matches!(
-            cmd,
-            Cmd::Char(_, Cat::Letter | Cat::Other | Cat::Space)
-                | Cmd::CharDef(_)
-                | Cmd::Primitive(Primitive::Command(Command::Char))
-        ) || cmd.is_relax()
-            || Self::starts_assignment(cmd)
     }
 }

@@ -781,51 +781,13 @@ fn open_and_read_confined_asset_fd(
     root_fd: std::os::fd::BorrowedFd<'_>,
 ) -> std::result::Result<(Vec<u8>, &'static str), u16> {
     use nix::errno::Errno;
-    use nix::fcntl::{OFlag, openat};
-    use nix::sys::stat::Mode;
-    use std::os::fd::AsFd as _;
 
     let (last, segments) = parse_confined_segments(raw_path)?;
-    let step_flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
-    let mut owned_dir: Option<std::os::fd::OwnedFd> = None;
-    for seg in segments.at(..segments.len() - 1) {
-        let parent = owned_dir.as_ref().map_or(root_fd, |fd| fd.as_fd());
-        let next =
-            openat(parent, seg.as_str(), step_flags, Mode::empty()).map_err(|err| match err {
-                Errno::ELOOP => 403u16,
-                Errno::ENOENT | Errno::ENOTDIR => 404u16,
-                _ => 403u16,
-            })?;
-        owned_dir = Some(next);
-    }
-    let parent = owned_dir.as_ref().map_or(root_fd, |fd| fd.as_fd());
-    let file_flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC;
-    let open_leaf = || openat(parent, last.as_str(), file_flags, Mode::empty());
-    let fd = match open_leaf() {
-        Ok(fd) => fd,
-        #[cfg(target_os = "macos")]
-        Err(err) if err == Errno::from_raw(93) => {
-            // Retry with O_NONBLOCK preserved so a FIFO swapped into place
-            // before open can never block the worker thread.
-            let mut result = Err(err);
-            for _ in 0..2 {
-                result = open_leaf();
-                if !matches!(result, Err(e) if e == Errno::from_raw(93)) {
-                    break;
-                }
-            }
-            match result {
-                Ok(fd) => fd,
-                Err(Errno::ELOOP) => return Err(403),
-                Err(Errno::ENOENT | Errno::ENOTDIR | Errno::EISDIR) => return Err(404),
-                Err(_) => return Err(403),
-            }
-        }
-        Err(Errno::ELOOP) => return Err(403),
-        Err(Errno::ENOENT | Errno::ENOTDIR | Errno::EISDIR) => return Err(404),
-        Err(_) => return Err(403),
-    };
-    let file = std::fs::File::from(fd);
+    let path: std::path::PathBuf = segments.iter().collect();
+    let file = super::document::open_beneath(root_fd, &path).map_err(|error| match error {
+        Errno::ENOENT | Errno::ENOTDIR | Errno::EISDIR => 404u16,
+        _ => 403u16,
+    })?;
     read_verified_asset_file(file, &last)
 }
 

@@ -39,6 +39,34 @@ fn style_urls_use_the_host_and_keep_the_query() {
     assert!(error.to_string().contains("larger than 1 bytes"));
 }
 
+#[test]
+fn a_style_url_is_fetched_over_http() {
+    use std::io::{BufRead, BufReader, Write};
+
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/style?version=1", server.local_addr().unwrap());
+    let request = std::thread::spawn(move || {
+        let (mut stream, _) = server.accept().unwrap();
+        let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+        let first = lines.next().unwrap().unwrap();
+        lines
+            .map_while(Result::ok)
+            .take_while(|line| !line.is_empty())
+            .for_each(drop);
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{PARENT}",
+            PARENT.len()
+        )
+        .unwrap();
+        first
+    });
+    let host = weavon_core::ConfiguredNativeHost::new(weavon_core::NetworkPolicy::Enabled);
+    let style = weavon_citeproc::read_style(&mut Context::new(Box::new(host)), &url);
+    assert!(style.is_ok(), "{:?}", style.err());
+    assert!(request.join().unwrap().starts_with("GET /style?version=1 "));
+}
+
 fn dependent(href: &str) -> String {
     format!(
         "<style xmlns=\"http://purl.org/net/xbiblio/csl\" class=\"in-text\" version=\"1.0\"><info><link rel=\"independent-parent\" href=\"{href}\"/></info></style>"

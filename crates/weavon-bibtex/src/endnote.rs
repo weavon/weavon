@@ -1,28 +1,20 @@
 use crate::CrateResult as Result;
+use std::ops::Range;
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlError, XmlNode, XmlOptions};
 use weavon_ast::{Inline, MetaValue, Pandoc, Text};
+use weavon_core::shared::xml_scan::{Kind, Scanner, Token, split_name};
 use weavon_core::{Context, Error, ReaderOptions, Sources};
 
-use crate::{Fields, charge, document, names, string};
+use crate::{Fields, document, joined, names, string};
 
 pub(super) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
-    let mut remaining = context.limits.max_input_size;
-    for (index, source) in sources.0.iter().enumerate() {
-        charge(&mut remaining, source.text.len())?;
-        charge(&mut remaining, usize::from(index > 0))?;
-        charge(
-            &mut remaining,
-            usize::from(!source.text.is_empty() && !source.text.ends_with('\n')),
-        )?;
-    }
-
     // Check the root after parsing all top-level nodes. This also detects text
     // before or after the root with the same error as a second root.
-    let input = sources.concat();
+    let input = joined(sources, context)?;
     let fragment = XmlBudget::for_document(context)
         .parse_fragment(&input, XmlOptions::default())
         .map_err(|error| match error.native_refusal("EndNote XML") {
-            Some(refusal) => refusal,
+            Some(refusal) => refusal.into(),
             None => invalid_xml(xml_message(&XmlError::from(error))),
         })?;
     let mut roots = fragment
@@ -52,7 +44,8 @@ pub(super) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
     while let Some(element) = pop_element(&mut pending) {
         if has_name(&element, "record") {
             if !has_extra_content {
-                references.push(reference(&element));
+                crate::check_deadline(context)?;
+                references.push((0..0, reference(&element)));
             }
             drop_nodes(element.children);
         } else {
@@ -60,11 +53,49 @@ pub(super) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
         }
     }
     if has_extra_content {
-        return Err(crate::BoxError::from(invalid_xml(
-            weavon_core::shared::text_from("unexpected content after the root XML element"),
+        return Err(invalid_xml(weavon_core::shared::text_from(
+            "unexpected content after the root XML element",
         )));
     }
-    Ok(document(references))
+    if context.track_source_spans() {
+        let places = records(&input);
+        // An XML entity can add records that the source text does not show.
+        if places.len() == references.len() {
+            for (reference, place) in references.iter_mut().zip(places) {
+                reference.0 = place;
+            }
+        }
+    }
+    Ok(document(references, context))
+}
+
+fn records(input: &str) -> Vec<Range<usize>> {
+    let mut scanner = Scanner::new(input.as_bytes());
+    let mut records = Vec::new();
+    let (mut start, mut depth) = (0, 0usize);
+    loop {
+        let at = scanner.position();
+        let Ok(Token { kind, body }) = scanner.read() else {
+            return records;
+        };
+        let opens = match kind {
+            Kind::Start => 1,
+            Kind::Empty | Kind::End => 0,
+            Kind::Eof => return records,
+            _ => continue,
+        };
+        let tag = split_name(input.get(body).unwrap_or_default()).0;
+        if tag.rsplit(':').next() != Some("record") {
+            continue;
+        }
+        if depth == 0 {
+            start = at;
+        }
+        depth = (depth + opens).saturating_sub(usize::from(kind == Kind::End));
+        if depth == 0 {
+            records.push(start..scanner.position());
+        }
+    }
 }
 
 fn pop_element(nodes: &mut Vec<XmlNode>) -> Option<XmlElement> {
@@ -82,11 +113,9 @@ fn drop_nodes(mut nodes: Vec<XmlNode>) {
     }
 }
 
-fn invalid_xml(message: Text) -> Error {
-    Error::Xml {
-        file: weavon_core::shared::text_from("'EndNote references'"),
-        message,
-    }
+fn invalid_xml(message: Text) -> crate::BoxError {
+    let file = weavon_core::shared::text_from("'EndNote references'");
+    Error::Xml { file, message }.into()
 }
 
 fn xml_message(error: &XmlError) -> Text {
@@ -114,6 +143,21 @@ fn children<'a, 'b>(
     element.children_local(name)
 }
 
+fn descendant<'a>(element: &'a XmlElement, name: &str) -> Option<&'a XmlElement> {
+    let mut pending = vec![element.children.iter()];
+    while let Some(children) = pending.last_mut() {
+        match children.next() {
+            Some(XmlNode::Element(child)) if has_name(child, name) => return Some(child),
+            Some(XmlNode::Element(child)) => pending.push(child.children.iter()),
+            Some(XmlNode::Text(_)) => {}
+            None => {
+                pending.pop();
+            }
+        }
+    }
+    None
+}
+
 fn text(element: &XmlElement) -> String {
     let mut value = String::new();
     let mut pending = vec![element.children.iter()];
@@ -131,10 +175,15 @@ fn text(element: &XmlElement) -> String {
 
 fn reference(record: &XmlElement) -> MetaValue {
     let mut fields = Fields::new();
-    let id = children(record, "rec-number")
-        .next()
-        .map(text)
-        .unwrap_or_default();
+    let id = descendant(record, "key").or_else(|| descendant(record, "rec-number"));
+    let id: String = id
+        .iter()
+        .flat_map(|element| &element.children)
+        .filter_map(|node| match node {
+            XmlNode::Text(text) => Some(text.as_str()),
+            XmlNode::Element(_) => None,
+        })
+        .collect();
     string(&mut fields, "id", id.trim());
     let kind = children(record, "ref-type")
         .next()
@@ -155,15 +204,15 @@ fn reference(record: &XmlElement) -> MetaValue {
     }
     for dates in children(record, "dates") {
         for year in children(dates, "year") {
-            string(&mut fields, "issued", issued(text(year).trim()));
+            string(&mut fields, "issued", &issued(text(year).trim()));
         }
     }
     for titles in children(record, "titles") {
-        for (tag, key) in [("title", "title"), ("secondary-title", "container-title")] {
+        for &(tag, key) in &[("title", "title"), ("secondary-title", "container-title")] {
             inline_fields(&mut fields, titles, tag, key);
         }
     }
-    for (tag, key) in [
+    for &(tag, key) in &[
         ("abstract", "abstract"),
         ("isbn", "isbn"),
         ("number", "number"),

@@ -20,22 +20,102 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             } else {
                 self.group(|parser| parser.blocks(End::Close))?
             };
+            if self.peek_raw().is_none() {
+                self.ends_inside("unexpected end of input")?;
+            }
             self.close_group()?;
             return Ok(blocks);
         }
-        let tokens = self.argument_tokens().unwrap_or_default();
+        let tokens = self
+            .unrecorded(|parser| parser.argument_tokens())
+            .unwrap_or_default();
         self.blocks_of(tokens)
     }
 }
 
-impl<'a, 'c> ColdRef<'_, 'a, 'c> {
+impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
     /// True for the line end at the end of the input.
     fn ends_input(&self, tok: &Tok) -> bool {
         tok.tag() == KindTag::Par && self.tok_text(tok) == "\n"
     }
 
+    fn check_graphics_option<'t>(&self, tokens: impl Iterator<Item = &'t Tok> + Clone) -> R<()> {
+        match graphics_option_misfit(tokens, |tok| self.ends_input(tok)) {
+            Some(Misfit::Token(tok)) => {
+                let shown = self.tok_first_text(tok);
+                Err(self.error_at(tok, &weavon_ast::join_text!("unexpected ", shown)))
+            }
+            Some(Misfit::KeyStart(tok)) => {
+                let (line, column) = self.tok_position(tok);
+                let message = weavon_ast::join_text!(
+                    "unexpected Tok (line ",
+                    line,
+                    ", column ",
+                    column,
+                    ") Symbol \"=\""
+                );
+                self.stop_at(line, column + 1, &message)
+            }
+            Some(Misfit::BlankLine(tok)) => {
+                let (line, _) = self.tok_position(tok);
+                self.stop_at(line + 2, 1, "unexpected ()")
+            }
+            Some(Misfit::End(message)) => self.ends_inside(message),
+            None => Ok(()),
+        }
+    }
+
+    /// As in Pandoc, the first line end after an option is a blank. With
+    /// `comment_lines`, a line end after a comment is one too (I-LTXR-78).
+    pub(super) fn skip_gap_after_option(
+        &self,
+        tokens: &mut Ahead<'p, 'a, 'c>,
+        options: &Ahead<'p, 'a, 'c>,
+        comment_lines: bool,
+    ) -> bool {
+        let inputs = self.tokens.len();
+        let end = tokens.place;
+        let mut chosen = None;
+        let (mut after_line_end, mut after_comment) = (false, false);
+        loop {
+            while let Some(tok) = tokens.next_if(|tok| match tok.tag() {
+                KindTag::Space | KindTag::Comment => true,
+                KindTag::Newline => !after_line_end || after_comment && comment_lines,
+                _ => false,
+            }) {
+                after_line_end |= tok.tag() == KindTag::Newline;
+                after_comment = tok.tag() == KindTag::Comment;
+            }
+            let ends_branch = |tok: &Tok| matches!(self.tok_word(tok), Some("else" | "fi"));
+            if !tokens.peek().is_some_and(ends_branch) {
+                return after_line_end && !after_comment;
+            }
+            let index = inputs.checked_sub(tokens.place);
+            if let Some(next) = index.and_then(|index| self.after_conditional_word(index)) {
+                tokens.place = inputs - self.live_position(next);
+            } else {
+                if !self.may_rescan() {
+                    return false;
+                }
+                let scanned = self.scanned.get();
+                let passes = chosen
+                    .get_or_insert_with(|| self.0.chosen_after(options, end))
+                    .pass_branch_end(tokens);
+                self.charge_rescan(scanned);
+                if !passes {
+                    return false;
+                }
+            }
+            after_comment = false;
+        }
+    }
+
     pub(super) fn check_argument_slow(&self, name: &str, skip: usize) -> R<()> {
-        if self.native_features || name == "label" && self.raw_tex() {
+        let raw_without_argument = matches!(
+            name,
+            "expandableinput" | "include" | "input" | "label" | "subfile" | "usepackage" | "vref"
+        );
+        if self.native_features || raw_without_argument && self.raw_tex() {
             return Ok(());
         }
         let Some(grammar) = argument_grammar(name) else {
@@ -44,7 +124,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         if self.in_preamble && grammar.required == ArgumentRule::Group {
             return Ok(());
         }
-        let mut tokens = self.scan().skip(skip).peekable();
+        let mut tokens = self.ahead_from(skip);
         let blank = |tok: &&Tok| {
             matches!(tok.tag(), KindTag::Space)
                 || (!grammar.spaces_only
@@ -73,33 +153,30 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         } else {
             while tokens.next_if(blank).is_some() {}
         }
-        if grammar.options == ArgumentOptions::MultiCitation {
-            for _ in 0..2 {
-                if tokens
-                    .next_if(|tok| tok.kind() == Kind::Other('('))
-                    .is_none()
-                {
-                    break;
-                }
-                if !tokens
-                    .by_ref()
-                    .take(MAX_OPTION_TOKENS)
-                    .any(|tok| tok.kind() == Kind::Other(')'))
-                {
-                    return self.ends_inside("unexpected ()");
-                }
-                while tokens.next_if(blank).is_some() {}
-            }
+        if grammar.options == ArgumentOptions::MultiCitation
+            && tokens
+                .peek()
+                .is_some_and(|tok| tok.kind() == Kind::Other('('))
+        {
+            // The rule of the command checks the arguments after its notes.
+            return Ok(());
         }
         let mut options = 0;
+        let mut after_line_end = false;
         if grammar.options != ArgumentOptions::None {
             if grammar.options == ArgumentOptions::Hyperref
                 && tokens
                     .peek()
                     .is_some_and(|tok| tok.kind() == Kind::Other('['))
             {
-                return Ok(());
+                tokens.next();
+                return if self.option_end_of(&tokens).is_some() {
+                    Ok(())
+                } else {
+                    self.ends_inside(grammar.in_option)
+                };
             }
+            let start = tokens.clone();
             while let Some(open) = tokens.next_if(|tok| tok.kind() == Kind::Other('[')) {
                 options += 1;
                 if grammar.options == ArgumentOptions::Graphics && options > 1 {
@@ -109,44 +186,15 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                     return Err(self.error_at(open, "unexpected ["));
                 }
                 if grammar.options == ArgumentOptions::Graphics && self.expansion_call.is_none() {
-                    match graphics_option_misfit(tokens.clone(), |tok| self.ends_input(tok)) {
-                        Some(Misfit::Token(tok)) => {
-                            let shown = self.tok_first_text(tok);
-                            return Err(
-                                self.error_at(tok, &weavon_ast::join_text!("unexpected ", shown))
-                            );
-                        }
-                        Some(Misfit::KeyStart(tok)) => {
-                            let (line, column) = self.tok_position(tok);
-                            let message = weavon_ast::join_text!(
-                                "unexpected Tok (line ",
-                                line,
-                                ", column ",
-                                column,
-                                ") Symbol \"=\""
-                            );
-                            return self.stop_at(line, column + 1, &message);
-                        }
-                        Some(Misfit::BlankLine(tok)) => {
-                            let (line, _) = self.tok_position(tok);
-                            return self.stop_at(line + 2, 1, "unexpected ()");
-                        }
-                        Some(Misfit::End(message)) => return self.ends_inside(message),
-                        None => {}
-                    }
+                    let option = self.chosen(&tokens, usize::MAX, Conditionals::Evaluated);
+                    self.check_graphics_option(option.map(|(_, tok)| tok))?;
                 }
-                let Some(end) = option_end(tokens.clone().take(MAX_OPTION_TOKENS)) else {
-                    if grammar.options == ArgumentOptions::MultiCitation {
-                        return self.ends_inside("unexpected end of input");
-                    }
-                    return Ok(());
+                let Some(end) = self.option_end_of(&tokens) else {
+                    return self.ends_inside(grammar.in_option);
                 };
                 tokens.nth(end);
-                if grammar.spaces_only {
-                    skip_option_gap(&mut tokens, 1);
-                } else {
-                    while tokens.next_if(blank).is_some() {}
-                }
+                after_line_end =
+                    self.skip_gap_after_option(&mut tokens, &start, !grammar.spaces_only);
             }
         }
         let Some(mut tok) = tokens.next() else {
@@ -155,9 +203,10 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
             }
             return self.ends_inside(grammar.at_end);
         };
-        if tok.tag() == KindTag::Par
-            && (!grammar.spaces_only
-                || (grammar.options == ArgumentOptions::Graphics && options > 0))
+        if tok.tag() == KindTag::Newline && after_line_end
+            || tok.tag() == KindTag::Par
+                && (!grammar.spaces_only
+                    || (grammar.options == ArgumentOptions::Graphics && options > 0))
         {
             if !self.tok_text(tok).contains("\n\n") && tokens.next().is_none() {
                 return self.ends_inside(grammar.at_end);
@@ -167,7 +216,8 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
             }
             // Pandoc stops at the line after the first blank line.
             let (line, _) = self.tok_position(tok);
-            return self.stop_at(line + 2, 1, "unexpected ()");
+            let blank_line = line + u32::from(!after_line_end);
+            return self.stop_at(blank_line + 1, 1, "unexpected ()");
         }
         let is_name = |tok: &Tok| matches!(tok.kind(), Kind::Word | Kind::Symbol(_));
         let kind = |tok: &Tok| {
@@ -239,7 +289,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         if self.in_preamble {
             return Ok(());
         }
-        let mut tokens = self.scan().peekable();
+        let mut tokens = self.ahead();
         if allow_gap {
             let blank = |tok: &&Tok| {
                 matches!(tok.tag(), KindTag::Space)
@@ -347,6 +397,7 @@ struct ArgumentGrammar {
     pub(super) options: ArgumentOptions,
     /// The error when the input ends before the argument.
     at_end: &'static str,
+    in_option: &'static str,
     /// True when Pandoc reads the argument as text. Then only a `{` opens
     /// it, and a group word such as `\begingroup` is an error.
     braced: bool,
@@ -366,6 +417,7 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
         star: true,
         options: Options::Brackets,
         at_end: "unexpected ()",
+        in_option: "unexpected end of input",
         braced: false,
     };
     let text = ArgumentGrammar {
@@ -384,6 +436,7 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
         ..no_options
     };
     Some(match name {
+        _ if is_unknown_to_pandoc(name) => return None,
         "def" | "gdef" | "edef" | "xdef" | "let" => ArgumentGrammar {
             required: ArgumentRule::Name,
             star: false,
@@ -394,7 +447,7 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
         | "providecommand"
         | "DeclareMathOperator"
         | "DeclareRobustCommand" => definition,
-        "newenvironment" => ArgumentGrammar {
+        "newenvironment" | "renewenvironment" | "provideenvironment" => ArgumentGrammar {
             required: ArgumentRule::Group,
             spaces_only: false,
             braced: true,
@@ -405,34 +458,85 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
             braced: true,
             ..no_options
         },
-        "includegraphics" => ArgumentGrammar {
+        "includegraphics" | "lstinputlisting" => ArgumentGrammar {
             spaces_only: true,
             options: Options::Graphics,
             ..text
+        },
+        "SIlist" | "qtylist" => ArgumentGrammar {
+            options: Options::Graphics,
+            ..text
+        },
+        "blockquote" => ArgumentGrammar {
+            in_option: "unexpected ()",
+            ..text
+        },
+        "ShowCommand" => ArgumentGrammar {
+            required: ArgumentRule::Name,
+            spaces_only: false,
+            star: false,
+            ..definition
         },
         "hyperref" => ArgumentGrammar {
             options: Options::Hyperref,
             ..text
         },
-        "label" | "ref" | "eqref" | "autoref" | "cref" | "Cref" | "url" | "href" | "nolinkurl"
-        | "hyperlink" | "hypertarget" | "foreignquote" | "ensuremath" => ArgumentGrammar {
+        "label"
+        | "ref"
+        | "eqref"
+        | "autoref"
+        | "cref"
+        | "Cref"
+        | "url"
+        | "href"
+        | "nolinkurl"
+        | "hyperlink"
+        | "hypertarget"
+        | "foreignquote"
+        | "ensuremath"
+        | "gls"
+        | "Gls"
+        | "glspl"
+        | "Glspl"
+        | "glsdesc"
+        | "Glsdesc"
+        | "ac"
+        | "acp"
+        | "acrshort"
+        | "Acrshort"
+        | "acrlong"
+        | "Acrlong"
+        | "acrfull"
+        | "Acrfull"
+        | "vref"
+        | "foreignlanguage"
+        | "foreignblockquote"
+        | "hyphenquote"
+        | "newtoggle"
+        | "toggletrue"
+        | "togglefalse"
+        | "iftoggle"
+        | "write"
+        | "titleformat"
+        | "pandocfootnotemark"
+        | "pandocfootnotetext"
+        | "DeclareTitlecaseExclusions" => ArgumentGrammar {
             spaces_only: true,
             braced: true,
             ..no_options
         },
-        "newtheorem" | "theoremstyle" | "gls" | "Gls" | "glspl" | "ac" | "addtocounter" => {
-            ArgumentGrammar {
-                braced: true,
-                ..no_options
-            }
-        }
+        "newtheorem" | "theoremstyle" | "addtocounter" | "epigraph" => ArgumentGrammar {
+            braced: true,
+            ..no_options
+        },
         "graphicspath" => no_options,
-        "vref" | "usepackage" | "documentclass" | "bibliography" | "addbibresource" | "input"
-        | "include" | "textcolor" | "colorbox" | "SI" | "SIrange" | "SIlist" | "qtyrange"
-        | "qtylist" | "num" | "numlist" | "numrange" | "qty" | "ang" | "parbox" => text,
+        "usepackage" | "documentclass" | "bibliography" | "addbibresource" | "input"
+        | "include" | "textcolor" | "colorbox" | "SI" | "SIrange" | "qtyrange" | "num"
+        | "numlist" | "numrange" | "qty" | "ang" | "parbox" | "setmainlanguage"
+        | "setdefaultlanguage" | "subfile" | "expandableinput" | "blockcquote" => text,
         "nocite" | "footnote" | "footnotetext" | "title" | "author" | "thanks" | "footcite"
-        | "part" | "chapter" | "section" | "subsection" | "subsubsection" | "paragraph"
-        | "subparagraph" => group,
+        | "minisec" | "part" | "chapter" | "section" | "subsection" | "subsubsection"
+        | "paragraph" | "subparagraph" => group,
         _ if multi_citation_mode(name).is_some() => ArgumentGrammar {
             options: Options::MultiCitation,
             ..group

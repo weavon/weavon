@@ -1,0 +1,2093 @@
+>>out 10000: 80.0pt: 0: 10000:[][A][A]
+>>out 10000: 80.0pt: 0: 10000:[A][A][A]
+>>out 10000: 80.0pt: 0: 10000:[A][B][B]
+>>out 10000: 80.0pt: 0: 10000:[B][B][B]
+>>out 10000: 80.0pt: 0: 10000:[B][C][C]
+>>out 10000: 68.0556pt: 0: 10000:[C][C][C]
+> \box100=
+\vbox(6.9444+0.0)x100.0
+.\hbox(6.9444+0.0)x100.0, glue set 56.10933fil
+..\rm n
+..\rm o
+..\rm t
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm o
+..\rm n
+..\rm e
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+>>out 10000: 66.1112pt: 0: 10000:[C][C][C]
+>>out 10000: 30.1112pt: 1: 10000:[C][C][C]
+> \box100=
+\vbox(42.9444+1.9444)x100.0
+.\hbox(6.9444+1.9444)x100.0, glue set - 0.151
+..\rm T
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm q
+..\rm u
+..\rm i
+..\rm c
+..\rm k
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^E (ligature |b)
+..\rm r
+..\rm o
+..\kern-0.2778
+..\rm w
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\kern0.27779
+..\rm x
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm j
+..\rm u
+..\rm m
+..\rm p
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm o
+..\rm v
+..\rm e
+..\rm r
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm l
+..\rm a
+..\rm z
+..\rm y
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^D (ligature |d)
+..\rm o
+..\rm g
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+0.0)x100.0, glue set - 1.0
+..\rm a
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm r
+..\rm u
+..\rm n
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm n
+..\rm t
+..\rm o
+..\kern0.09999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\rm r
+..\rm e
+..\rm s
+..\rm t
+..\kern0.29999
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 5.0556
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm w
+..\rm h
+..\rm e
+..\rm r
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm n
+..\rm o
+..\rm b
+..\rm o
+..\rm d
+..\rm y
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\kern0.7
+..\rm c
+..\rm a
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^L (ligature fi)
+..\rm n
+..\rm d
+..\glue(\rightskip) 0.0
+>>out 10000: 29.0556pt: 1: 10000:[C][C][C]
+> \box100=
+\vbox(44.0+1.9444)x100.0
+.\glue(\splittopskip) 1.0556
+.\hbox(6.9444+1.9444)x100.0, glue set 0.72829
+..\rm i
+..\rm t
+..\kern0.29999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm T
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm q
+..\rm u
+..\rm i
+..\rm c
+..\rm k
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^E (ligature |b)
+..\rm r
+..\rm o
+..\kern-0.2778
+..\rm w
+..\rm n
+..\rm ^^C (ligature |)
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm f
+..\rm o
+..\kern0.27779
+..\rm x
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm j
+..\rm u
+..\rm m
+..\rm p
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm o
+..\rm v
+..\rm e
+..\rm r
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm l
+..\rm a
+..\rm z
+..\rm y
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set 1.23941
+..\rm ^^D (ligature |d)
+..\rm o
+..\rm g
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm a
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm r
+..\rm u
+..\rm n
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm n
+..\rm t
+..\rm o
+..\kern0.09999
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\rm r
+..\rm e
+..\rm s
+..\rm t
+..\kern0.29999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm w
+..\rm h
+..\rm e
+..\rm r
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm n
+..\rm o
+..\rm b
+..\rm o
+..\rm d
+..\rm y
+..\glue(\rightskip) 0.0
+>>out 10000: 31.0pt: 2: 10000:[C][C][C]
+> \box100=
+\vbox(44.0+0.0)x100.0
+.\glue(\splittopskip) 1.0556
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\kern0.7
+..\rm c
+..\rm a
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^L (ligature fi)
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm t
+..\kern0.29999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm T
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm q
+..\rm u
+..\rm i
+..\rm c
+..\rm k
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set 0.58171
+..\rm ^^E (ligature |b)
+..\rm r
+..\rm o
+..\kern-0.2778
+..\rm w
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\kern0.27779
+..\rm x
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm j
+..\rm u
+..\rm m
+..\rm p
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm o
+..\rm v
+..\rm e
+..\rm r
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm l
+..\rm a
+..\rm z
+..\rm y
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^D (ligature |d)
+..\rm o
+..\rm g
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm a
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm r
+..\rm u
+..\rm n
+..\rm ^^F (ligature s|)
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+0.0)x100.0, glue set - 1.0
+..\rm i
+..\rm n
+..\rm t
+..\rm o
+..\kern0.09999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\rm r
+..\rm e
+..\rm s
+..\rm t
+..\kern0.29999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm w
+..\rm h
+..\rm e
+..\rm r
+..\rm e
+..\glue(\rightskip) 0.0
+>>out 10000: 31.0pt: 2: 10000:[C][C][C]
+> \box100=
+\vbox(44.0+0.0)x100.0
+.\glue(\splittopskip) 1.0556
+.\hbox(6.9444+1.9444)x100.0, glue set - 0.40111
+..\rm n
+..\rm o
+..\rm b
+..\rm o
+..\rm d
+..\rm y
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\kern0.7
+..\rm c
+..\rm a
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^L (ligature fi)
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm t
+..\kern0.29999
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 0.151
+..\rm T
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm q
+..\rm u
+..\rm i
+..\rm c
+..\rm k
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^E (ligature |b)
+..\rm r
+..\rm o
+..\kern-0.2778
+..\rm w
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\kern0.27779
+..\rm x
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm j
+..\rm u
+..\rm m
+..\rm p
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm o
+..\rm v
+..\rm e
+..\rm r
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm l
+..\rm a
+..\rm z
+..\rm y
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^D (ligature |d)
+..\rm o
+..\rm g
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+0.0)x100.0, glue set - 1.0
+..\rm a
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm r
+..\rm u
+..\rm n
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm n
+..\rm t
+..\rm o
+..\kern0.09999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\rm r
+..\rm e
+..\rm s
+..\rm t
+..\kern0.29999
+..\glue(\rightskip) 0.0
+>>out 10000: 50.6945pt: 0: 10000:[C][C][C]
+> \box100=
+\vbox(24.3055+0.0)x100.0
+.\glue(\splittopskip) 1.0556
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm w
+..\rm h
+..\rm e
+..\rm r
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm n
+..\rm o
+..\rm b
+..\rm o
+..\rm d
+..\rm y
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\kern0.7
+..\rm c
+..\rm a
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^L (ligature fi)
+..\rm n
+..\rm d
+..\glue(\rightskip) 0.0
+.\penalty 151
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+0.0)x100.0, glue set 86.64383fil
+..\rm i
+..\rm t
+..\kern0.29999
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\hbox(4.3055+0.0)x100.0, glue set 93.33301fil
+..\rm a
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+>>out 10000: 80.0pt: 0: 10000:[C][C][C]
+>>out -10000: 80.0pt: 0: 0:[C][C][C]
+>>out 150: 80.0pt: 0: 10000:[C][C][C]
+>>46.0pt,80.0pt,0.0pt,0.0pt,0.0pt,0.0pt
+> \box2=
+\vbox(30.0+1.9444)x100.0
+.\hbox(6.9444+1.9444)x100.0, glue set 0.09921
+..\hbox(0.0+0.0)x20.0
+..\rm T
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm q
+..\rm u
+..\rm i
+..\rm c
+..\rm k
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^E (ligature |b)
+..\rm r
+..\rm o
+..\kern-0.2778
+..\rm w
+..\rm n
+..\rm ^^C (ligature |)
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm f
+..\rm o
+..\kern0.27779
+..\rm x
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm j
+..\rm u
+..\rm m
+..\rm p
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm o
+..\rm v
+..\rm e
+..\rm r
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm l
+..\rm a
+..\rm z
+..\rm y
+..\glue(\rightskip) 0.0
+> \box1=
+\vbox(188.0+0.0)x100.0
+.\glue(\splittopskip) 1.0556
+.\hbox(6.9444+1.9444)x100.0, glue set 1.23941
+..\rm ^^D (ligature |d)
+..\rm o
+..\rm g
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm a
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm r
+..\rm u
+..\rm n
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm n
+..\rm t
+..\rm o
+..\kern0.09999
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\rm r
+..\rm e
+..\rm s
+..\rm t
+..\kern0.29999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm w
+..\rm h
+..\rm e
+..\rm r
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm n
+..\rm o
+..\rm b
+..\rm o
+..\rm d
+..\rm y
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\kern0.7
+..\rm c
+..\rm a
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^L (ligature fi)
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm t
+..\kern0.29999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm T
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm q
+..\rm u
+..\rm i
+..\rm c
+..\rm k
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set 0.58171
+..\rm ^^E (ligature |b)
+..\rm r
+..\rm o
+..\kern-0.2778
+..\rm w
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\kern0.27779
+..\rm x
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm j
+..\rm u
+..\rm m
+..\rm p
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm o
+..\rm v
+..\rm e
+..\rm r
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm l
+..\rm a
+..\rm z
+..\rm y
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^D (ligature |d)
+..\rm o
+..\rm g
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm a
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm r
+..\rm u
+..\rm n
+..\rm ^^F (ligature s|)
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+0.0)x100.0, glue set - 1.0
+..\rm i
+..\rm n
+..\rm t
+..\rm o
+..\kern0.09999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\rm r
+..\rm e
+..\rm s
+..\rm t
+..\kern0.29999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm w
+..\rm h
+..\rm e
+..\rm r
+..\rm e
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 5.0556
+.\hbox(6.9444+1.9444)x100.0, glue set - 0.40111
+..\rm n
+..\rm o
+..\rm b
+..\rm o
+..\rm d
+..\rm y
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\kern0.7
+..\rm c
+..\rm a
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^L (ligature fi)
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm t
+..\kern0.29999
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 0.151
+..\rm T
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm q
+..\rm u
+..\rm i
+..\rm c
+..\rm k
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^E (ligature |b)
+..\rm r
+..\rm o
+..\kern-0.2778
+..\rm w
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\kern0.27779
+..\rm x
+..\glue(\rightskip) 0.0
+.\mark{X}
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm j
+..\rm u
+..\rm m
+..\rm p
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm o
+..\rm v
+..\rm e
+..\rm r
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm l
+..\rm a
+..\rm z
+..\rm y
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^D (ligature |d)
+..\rm o
+..\rm g
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+0.0)x100.0, glue set - 1.0
+..\rm a
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm r
+..\rm u
+..\rm n
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm n
+..\rm t
+..\rm o
+..\kern0.09999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\rm r
+..\rm e
+..\rm s
+..\rm t
+..\kern0.29999
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 5.0556
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm w
+..\rm h
+..\rm e
+..\rm r
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm n
+..\rm o
+..\rm b
+..\rm o
+..\rm d
+..\rm y
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\kern0.7
+..\rm c
+..\rm a
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^L (ligature fi)
+..\rm n
+..\rm d
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set 0.72829
+..\rm i
+..\rm t
+..\kern0.29999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm T
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm q
+..\rm u
+..\rm i
+..\rm c
+..\rm k
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^E (ligature |b)
+..\rm r
+..\rm o
+..\kern-0.2778
+..\rm w
+..\rm n
+..\rm ^^C (ligature |)
+..\glue(\rightskip) 0.0
+.\mark{Y}
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm f
+..\rm o
+..\kern0.27779
+..\rm x
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm j
+..\rm u
+..\rm m
+..\rm p
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm o
+..\rm v
+..\rm e
+..\rm r
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm l
+..\rm a
+..\rm z
+..\rm y
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set 1.23941
+..\rm ^^D (ligature |d)
+..\rm o
+..\rm g
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm a
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm r
+..\rm u
+..\rm n
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm n
+..\rm t
+..\rm o
+..\kern0.09999
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\rm r
+..\rm e
+..\rm s
+..\rm t
+..\kern0.29999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm w
+..\rm h
+..\rm e
+..\rm r
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm n
+..\rm o
+..\rm b
+..\rm o
+..\rm d
+..\rm y
+..\glue(\rightskip) 0.0
+.\penalty 151
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+0.0)x100.0, glue set 38.94249fil
+..\kern0.7
+..\rm c
+..\rm a
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^L (ligature fi)
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm t
+..\kern0.29999
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+>>[][]
+> \box2=
+\vbox(50.0+1.9444)x100.0
+.\glue(\splittopskip) 1.0556
+.\hbox(6.9444+1.9444)x100.0, glue set 1.23941
+..\rm ^^D (ligature |d)
+..\rm o
+..\rm g
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm a
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm r
+..\rm u
+..\rm n
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm n
+..\rm t
+..\rm o
+..\kern0.09999
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\rm r
+..\rm e
+..\rm s
+..\rm t
+..\kern0.29999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm w
+..\rm h
+..\rm e
+..\rm r
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm n
+..\rm o
+..\rm b
+..\rm o
+..\rm d
+..\rm y
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\kern0.7
+..\rm c
+..\rm a
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^L (ligature fi)
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm t
+..\kern0.29999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm T
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm q
+..\rm u
+..\rm i
+..\rm c
+..\rm k
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set 0.58171
+..\rm ^^E (ligature |b)
+..\rm r
+..\rm o
+..\kern-0.2778
+..\rm w
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\kern0.27779
+..\rm x
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm j
+..\rm u
+..\rm m
+..\rm p
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm o
+..\rm v
+..\rm e
+..\rm r
+..\glue(\rightskip) 0.0
+> \box1=
+\vbox(140.0+0.0)x100.0
+.\glue(\splittopskip) 1.0556
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm l
+..\rm a
+..\rm z
+..\rm y
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^D (ligature |d)
+..\rm o
+..\rm g
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm a
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm r
+..\rm u
+..\rm n
+..\rm ^^F (ligature s|)
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+0.0)x100.0, glue set - 1.0
+..\rm i
+..\rm n
+..\rm t
+..\rm o
+..\kern0.09999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\rm r
+..\rm e
+..\rm s
+..\rm t
+..\kern0.29999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm w
+..\rm h
+..\rm e
+..\rm r
+..\rm e
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 5.0556
+.\hbox(6.9444+1.9444)x100.0, glue set - 0.40111
+..\rm n
+..\rm o
+..\rm b
+..\rm o
+..\rm d
+..\rm y
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\kern0.7
+..\rm c
+..\rm a
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^L (ligature fi)
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm t
+..\kern0.29999
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 0.151
+..\rm T
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm q
+..\rm u
+..\rm i
+..\rm c
+..\rm k
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^E (ligature |b)
+..\rm r
+..\rm o
+..\kern-0.2778
+..\rm w
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\kern0.27779
+..\rm x
+..\glue(\rightskip) 0.0
+.\mark{X}
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm j
+..\rm u
+..\rm m
+..\rm p
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm o
+..\rm v
+..\rm e
+..\rm r
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm l
+..\rm a
+..\rm z
+..\rm y
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^D (ligature |d)
+..\rm o
+..\rm g
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+0.0)x100.0, glue set - 1.0
+..\rm a
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm r
+..\rm u
+..\rm n
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm n
+..\rm t
+..\rm o
+..\kern0.09999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\rm r
+..\rm e
+..\rm s
+..\rm t
+..\kern0.29999
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 5.0556
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm w
+..\rm h
+..\rm e
+..\rm r
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm n
+..\rm o
+..\rm b
+..\rm o
+..\rm d
+..\rm y
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\kern0.7
+..\rm c
+..\rm a
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^L (ligature fi)
+..\rm n
+..\rm d
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set 0.72829
+..\rm i
+..\rm t
+..\kern0.29999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm T
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm q
+..\rm u
+..\rm i
+..\rm c
+..\rm k
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^E (ligature |b)
+..\rm r
+..\rm o
+..\kern-0.2778
+..\rm w
+..\rm n
+..\rm ^^C (ligature |)
+..\glue(\rightskip) 0.0
+.\mark{Y}
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm f
+..\rm o
+..\kern0.27779
+..\rm x
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm j
+..\rm u
+..\rm m
+..\rm p
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm o
+..\rm v
+..\rm e
+..\rm r
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm l
+..\rm a
+..\rm z
+..\rm y
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set 1.23941
+..\rm ^^D (ligature |d)
+..\rm o
+..\rm g
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm a
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm r
+..\rm u
+..\rm n
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm n
+..\rm t
+..\rm o
+..\kern0.09999
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\rm r
+..\rm e
+..\rm s
+..\rm t
+..\kern0.29999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm w
+..\rm h
+..\rm e
+..\rm r
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm n
+..\rm o
+..\rm b
+..\rm o
+..\rm d
+..\rm y
+..\glue(\rightskip) 0.0
+.\penalty 151
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+0.0)x100.0, glue set 38.94249fil
+..\kern0.7
+..\rm c
+..\rm a
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^L (ligature fi)
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm t
+..\kern0.29999
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+>>[][]
+> \box2=
+\vbox(500.0+0.0)x100.0
+.\glue(\splittopskip) 1.0556
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm l
+..\rm a
+..\rm z
+..\rm y
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^D (ligature |d)
+..\rm o
+..\rm g
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm a
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm r
+..\rm u
+..\rm n
+..\rm ^^F (ligature s|)
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+0.0)x100.0, glue set - 1.0
+..\rm i
+..\rm n
+..\rm t
+..\rm o
+..\kern0.09999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\rm r
+..\rm e
+..\rm s
+..\rm t
+..\kern0.29999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm w
+..\rm h
+..\rm e
+..\rm r
+..\rm e
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 5.0556
+.\hbox(6.9444+1.9444)x100.0, glue set - 0.40111
+..\rm n
+..\rm o
+..\rm b
+..\rm o
+..\rm d
+..\rm y
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\kern0.7
+..\rm c
+..\rm a
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^L (ligature fi)
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm t
+..\kern0.29999
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 0.151
+..\rm T
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm q
+..\rm u
+..\rm i
+..\rm c
+..\rm k
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^E (ligature |b)
+..\rm r
+..\rm o
+..\kern-0.2778
+..\rm w
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\kern0.27779
+..\rm x
+..\glue(\rightskip) 0.0
+.\mark{X}
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm j
+..\rm u
+..\rm m
+..\rm p
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm o
+..\rm v
+..\rm e
+..\rm r
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm l
+..\rm a
+..\rm z
+..\rm y
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^D (ligature |d)
+..\rm o
+..\rm g
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+0.0)x100.0, glue set - 1.0
+..\rm a
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm r
+..\rm u
+..\rm n
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm n
+..\rm t
+..\rm o
+..\kern0.09999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\rm r
+..\rm e
+..\rm s
+..\rm t
+..\kern0.29999
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 5.0556
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm w
+..\rm h
+..\rm e
+..\rm r
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm n
+..\rm o
+..\rm b
+..\rm o
+..\rm d
+..\rm y
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\kern0.7
+..\rm c
+..\rm a
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^L (ligature fi)
+..\rm n
+..\rm d
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set 0.72829
+..\rm i
+..\rm t
+..\kern0.29999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm T
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm q
+..\rm u
+..\rm i
+..\rm c
+..\rm k
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^E (ligature |b)
+..\rm r
+..\rm o
+..\kern-0.2778
+..\rm w
+..\rm n
+..\rm ^^C (ligature |)
+..\glue(\rightskip) 0.0
+.\mark{Y}
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm f
+..\rm o
+..\kern0.27779
+..\rm x
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm j
+..\rm u
+..\rm m
+..\rm p
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm o
+..\rm v
+..\rm e
+..\rm r
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm l
+..\rm a
+..\rm z
+..\rm y
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set 1.23941
+..\rm ^^D (ligature |d)
+..\rm o
+..\rm g
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm a
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm r
+..\rm u
+..\rm n
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm n
+..\rm t
+..\rm o
+..\kern0.09999
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\rm r
+..\rm e
+..\rm s
+..\rm t
+..\kern0.29999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm w
+..\rm h
+..\rm e
+..\rm r
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm n
+..\rm o
+..\rm b
+..\rm o
+..\rm d
+..\rm y
+..\glue(\rightskip) 0.0
+.\penalty 151
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+0.0)x100.0, glue set 38.94249fil
+..\kern0.7
+..\rm c
+..\rm a
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^L (ligature fi)
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm t
+..\kern0.29999
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+> \box1=void
+>>[X][Y]
+> \box2=void
+>>out 10000: 80.0pt: 0: 10000:[C][C][C]
+>>out 10000: 68.0556pt: 0: 10000:[C][C][C]
+>>out 10000: 80.0pt: 0: 10000:[C][C][C]
+>>out 150: 80.0pt: 0: 10000:[C][C][C]
+>>out 10000: 68.0556pt: 0: 10000:[C][C][C]
+> \box100=
+\vbox(6.9444+0.0)x100.0
+.\hbox(6.9444+0.0)x100.0, glue set 56.10933fil
+..\rm n
+..\rm o
+..\rm t
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm o
+..\rm n
+..\rm e
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+>>out 10000: 80.0pt: 0: 10000:[C][C][C]
+>>out 10000: 80.0pt: 0: 10000:[C][C][C]
+> \box3=
+\vbox(3.1112+0.0)x0.0
+.\glue(\baselineskip) 3.1112
+>>out 10000: 80.0pt: 0: 10000:[C][C][C]
+> \box3=
+\vbox(8.0556+0.0)x0.0
+.\glue 3.0
+.\glue(\parskip) 0.0
+.\glue(\baselineskip) 5.0556
+> \box3=
+\vbox(3.1112+0.0)x0.0
+.\glue(\baselineskip) 3.1112
+>>out 10000: 80.0pt: 0: 10000:[C][C][C]
+>>out 10000: 80.0pt: 0: 10000:[C][D][D]
+>>out 10000: 66.1112pt: 2: 10000:[D][D][D]
+> \box100=
+\vbox(6.9444+1.9444)x100.0
+.\hbox(6.9444+1.9444)x100.0, glue set 0.09921
+..\hbox(0.0+0.0)x20.0
+..\rm T
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm q
+..\rm u
+..\rm i
+..\rm c
+..\rm k
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^E (ligature |b)
+..\rm r
+..\rm o
+..\kern-0.2778
+..\rm w
+..\rm n
+..\rm ^^C (ligature |)
+..\glue(\rightskip) 0.0
+>>out 10000: 29.0556pt: 2: 10000:[D][D][D]
+> \box100=
+\vbox(44.0+1.9444)x100.0
+.\glue(\splittopskip) 1.0556
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm f
+..\rm o
+..\kern0.27779
+..\rm x
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm j
+..\rm u
+..\rm m
+..\rm p
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm o
+..\rm v
+..\rm e
+..\rm r
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm l
+..\rm a
+..\rm z
+..\rm y
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set 1.23941
+..\rm ^^D (ligature |d)
+..\rm o
+..\rm g
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm a
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm r
+..\rm u
+..\rm n
+..\rm ^^F (ligature s|)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm n
+..\rm t
+..\rm o
+..\kern0.09999
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\rm r
+..\rm e
+..\rm s
+..\rm t
+..\kern0.29999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm w
+..\rm h
+..\rm e
+..\rm r
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm n
+..\rm o
+..\rm b
+..\rm o
+..\rm d
+..\rm y
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.1112
+.\hbox(6.9444+1.9444)x100.0, glue set - 1.0
+..\kern0.7
+..\rm c
+..\rm a
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^L (ligature fi)
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm t
+..\kern0.29999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm T
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm q
+..\rm u
+..\rm i
+..\rm c
+..\rm k
+..\glue(\rightskip) 0.0
+> \box7=
+\vbox(29.0556+1.9444)x100.0
+.\glue(\topskip) 3.0556
+.\hbox(6.9444+0.0)x100.0, glue set - 1.0
+..\rm i
+..\rm n
+..\rm t
+..\rm o
+..\kern0.09999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\rm r
+..\rm e
+..\rm s
+..\rm t
+..\kern0.29999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm w
+..\rm h
+..\rm e
+..\rm r
+..\rm e
+..\glue(\rightskip) 0.0
+.\penalty 151
+.\glue(\baselineskip) 5.0556
+.\hbox(6.9444+1.9444)x100.0, glue set - 0.40111
+..\rm n
+..\rm o
+..\rm b
+..\rm o
+..\rm d
+..\rm y
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\kern0.7
+..\rm c
+..\rm a
+..\rm n
+..\rm ^^C (ligature |)
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm ^^L (ligature fi)
+..\rm n
+..\rm d
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm i
+..\rm t
+..\kern0.29999
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+>>dead1
+> \box7=
+\vbox(19.1112+0.0)x100.0
+.\glue(\topskip) 3.0556
+.\hbox(6.9444+0.0)x100.0, glue set - 1.0
+..\rm i
+..\rm n
+..\rm t
+..\rm o
+..\kern0.09999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm t
+..\rm h
+..\rm e
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm f
+..\rm o
+..\rm r
+..\rm e
+..\rm s
+..\rm t
+..\kern0.29999
+..\glue 3.3333 plus 1.6666 minus 1.11108
+..\rm w
+..\rm h
+..\rm e
+..\rm r
+..\rm e
+..\glue(\rightskip) 0.0
+>>dead2
+> \box7=
+\vbox(9.16681+0.0)x0.0
+>>dead3
+> \box7=
+\vbox(1.16681+0.0)x0.0
+>>dead4
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 84@1310720 104@1820471 101@2111752 113@2595909 117@2996425 105@3214882 99@3633604 107@3979502 5@4536483 114@4765859 111@4947904 119@5421244 110@5894584 3@6258689
+1441792 wvtext 655360: 102@0 111@382310 120@892061 106@1292565 117@1492816 109@1711273 112@1947936 6@2221011 111@2707433 118@3198979 101@3544877 114@3799746 116@4127426 104@4564354 101@4855635 108@5256139 97@5711273 122@6148201 121@6657952
+2228224 wvtext 655360: 4@0 111@393216 103@884762 97@1748335 110@2185263 100@2549368 114@3376530 117@3558575 110@3777032 6@4141137 105@4835746 110@5254468 116@5618573 111@6055501
+3014656 wvtext 655360: 116@0 104@436928 101@728209 102@1128713 111@1511023 114@2002569 101@2184614 115@2439483 116@2748970 119@3351193 104@3824533 101@4115814 114@4370683 101@4552728 110@4953232 111@5317337 98@5808883 111@6027340 100@6518886 121@6992226
+3801088 wvtext 655360: 99@45875 97@391773 110@828701 3@1192806 12@1633352 110@1997443 100@2361548 105@2980523 116@3399245 84@4001468 104@4511219 101@4802500 113@5203004 117@5603520 105@5821977 99@6240699 107@6586597
+4587520 wvtext 655360: 5@0 114@229376 111@411421 119@884761 110@1358101 3@1722206 102@2299104 111@2681414 120@3191165 106@3728022 117@3928273 109@4146730 112@4383393 6@4656468 111@5279242 118@5770788 101@6116686 114@6371555
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 116@0 104@436928 101@728209 108@1128713 97@1583847 122@2020775 121@2530526 4@3058471 111@3451687 103@3943233 97@4598619 110@5035547 100@5399652 114@6018627 117@6200672 110@6419129 6@6783234
+1441792 wvtext 655360: 105@0 110@418722 116@782827 111@1219755 116@1863489 104@2300417 101@2591698 102@2992202 111@3374512 114@3866058 101@4048103 115@4302972 116@4612459 119@5214682 104@5688022 101@5979303 114@6234172 101@6416217
+2228224 wvtext 655360: 110@0 111@364105 98@855651 111@1074108 100@1565654 121@2038994 99@2656423 97@3002321 110@3439249 3@3803354 12@4287510 110@4651601 100@5015706 105@5678290 116@6097012
+3014656 wvtext 655360: 84@1310720 104@1820471 101@2111752 113@2595909 117@2996425 105@3214882 99@3633604 107@3979502 5@4536483 114@4765859 111@4947904 119@5421244 110@5894584 3@6258689
+3801088 wvtext 655360: 102@0 111@382310 120@892061 106@1292565 117@1492816 109@1711273 112@1947936 6@2221011 111@2707433 118@3198979 101@3544877 114@3799746 116@4127426 104@4564354 101@4855635 108@5256139 97@5711273 122@6148201 121@6657952
+4587520 wvtext 655360: 4@0 111@393216 103@884762 97@1748335 110@2185263 100@2549368 114@3376530 117@3558575 110@3777032 6@4141137 105@4835746 110@5254468 116@5618573 111@6055501
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 116@0 104@436928 101@728209 102@1128713 111@1511023 114@2002569 101@2184614 115@2439483 116@2748970 119@3351193 104@3824533 101@4115814 114@4370683 101@4552728 110@4953232 111@5317337 98@5808883 111@6027340 100@6518886 121@6992226
+1441792 wvtext 655360: 99@45875 97@391773 110@828701 3@1192806 12@1706168 110@2070259 100@2434364 105@3126155 116@3544877
+2228224 wvtext 655360: 84@1310720 104@1820471 101@2111752 113@2595909 117@2996425 105@3214882 99@3633604 107@3979502 5@4536483 114@4765859 111@4947904 119@5421244 110@5894584 3@6258689
+3014656 wvtext 655360: 102@0 111@382310 120@892061 106@1292565 117@1492816 109@1711273 112@1947936 6@2221011 111@2707433 118@3198979 101@3544877 114@3799746 116@4127426 104@4564354 101@4855635 108@5256139 97@5711273 122@6148201 121@6657952
+3801088 wvtext 655360: 4@0 111@393216 103@884762 97@1748335 110@2185263 100@2549368 114@3376530 117@3558575 110@3777032 6@4141137 105@4835746 110@5254468 116@5618573 111@6055501
+4587520 wvtext 655360: 116@0 104@436928 101@728209 102@1128713 111@1511023 114@2002569 101@2184614 115@2439483 116@2748970 119@3351193 104@3824533 101@4115814 114@4370683 101@4552728 110@4953232 111@5317337 98@5808883 111@6027340 100@6518886 121@6992226
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 99@45875 97@391773 110@828701 3@1192806 12@1633352 110@1997443 100@2361548 105@2980523 116@3399245 84@4001468 104@4511219 101@4802500 113@5203004 117@5603520 105@5821977 99@6240699 107@6586597
+1441792 wvtext 655360: 5@0 114@229376 111@411421 119@884761 110@1358101 3@1722206 102@2299104 111@2681414 120@3191165 106@3728022 117@3928273 109@4146730 112@4383393 6@4656468 111@5279242 118@5770788 101@6116686 114@6371555
+2228224 wvtext 655360: 116@0 104@436928 101@728209 108@1128713 97@1583847 122@2020775 121@2530526 4@3058471 111@3451687 103@3943233 97@4598619 110@5035547 100@5399652 114@6018627 117@6200672 110@6419129 6@6783234
+3014656 wvtext 655360: 105@0 110@418722 116@782827 111@1219755 116@1863489 104@2300417 101@2591698 102@2992202 111@3374512 114@3866058 101@4048103 115@4302972 116@4612459 119@5214682 104@5688022 101@5979303 114@6234172 101@6416217
+3801088 wvtext 655360: 110@0 111@364105 98@855651 111@1074108 100@1565654 121@2038994 99@2656423 97@3002321 110@3439249 3@3803354 12@4287510 110@4651601 100@5015706 105@5678290 116@6097012
+4587520 wvtext 655360: 84@0 104@509751 101@801032 113@1263356 117@1663872 105@1882329 99@2301051 107@2646949 5@3182098 114@3411474 111@3593519 119@4066859 110@4540199 3@4904304 102@5406670 111@5788980 120@6298731
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 106@0 117@200251 109@418708 112@655371 6@928446 111@1414868 118@1906414 101@2252312 114@2507181 116@2834861 104@3271789 101@3563070 108@3963574 97@4418708 122@4855636 121@5365387 4@5893332 111@6286548 103@6778094
+1441792 wvtext 655360: 97@0 110@436928 100@801033 114@1420008 117@1602053 110@1820510 6@2184615 105@2671037 110@3089759 116@3453864 111@3890792 116@4534526 104@4971454 101@5262735 102@5663239 111@6045549 114@6537095 101@6719140 115@6974009 116@7283496
+2228224 wvtext 655360: 119@0 104@473340 101@764621 114@1019490 101@1201535 110@1602039 111@1966144 98@2457690 111@2676147 100@3167693 121@3641033 99@4214853 97@4560751 110@4997679 3@5361784 12@5802330 110@6166421 100@6530526
+3014656 wvtext 655360: 105@0 116@418722
+3801088 wvtext 655360: 84@1310720 104@1820471 101@2111752 113@2595909 117@2996425 105@3214882 99@3633604 107@3979502 5@4536483 114@4765859 111@4947904 119@5421244 110@5894584 3@6258689
+4587520 wvtext 655360: 102@0 111@382310 120@892061 106@1292565 117@1492816 109@1711273 112@1947936 6@2221011 111@2707433 118@3198979 101@3544877 114@3799746 116@4127426 104@4564354 101@4855635 108@5256139 97@5711273 122@6148201 121@6657952
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 4@0 111@393216 103@884762 97@1748335 110@2185263 100@2549368 114@3376530 117@3558575 110@3777032 6@4141137 105@4835746 110@5254468 116@5618573 111@6055501
+1441792 wvtext 655360: 116@0 104@436928 101@728209 102@1128713 111@1511023 114@2002569 101@2184614 115@2439483 116@2748970 119@3351193 104@3824533 101@4115814 114@4370683 101@4552728 110@4953232 111@5317337 98@5808883 111@6027340 100@6518886 121@6992226
+2228224 wvtext 655360: 99@45875 97@391773 110@828701 3@1192806 12@1633352 110@1997443 100@2361548 105@2980523 116@3399245 84@4001468 104@4511219 101@4802500 113@5203004 117@5603520 105@5821977 99@6240699 107@6586597
+3014656 wvtext 655360: 5@0 114@229376 111@411421 119@884761 110@1358101 3@1722206 102@2299104 111@2681414 120@3191165 106@3728022 117@3928273 109@4146730 112@4383393 6@4656468 111@5279242 118@5770788 101@6116686 114@6371555
+3801088 wvtext 655360: 116@0 104@436928 101@728209 108@1128713 97@1583847 122@2020775 121@2530526 4@3058471 111@3451687 103@3943233 97@4598619 110@5035547 100@5399652 114@6018627 117@6200672 110@6419129 6@6783234
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 105@0 110@418722 116@782827 111@1219755 116@1863489 104@2300417 101@2591698 102@2992202 111@3374512 114@3866058 101@4048103 115@4302972 116@4612459 119@5214682 104@5688022 101@5979303 114@6234172 101@6416217
+1441792 wvtext 655360: 110@0 111@364105 98@855651 111@1074108 100@1565654 121@2038994 99@2656423 97@3002321 110@3439249 3@3803354 12@4287510 110@4651601 100@5015706 105@5678290 116@6097012
+2228224 wvtext 655360: 84@0 104@509751 101@801032 113@1263356 117@1663872 105@1882329 99@2301051 107@2646949 5@3182098 114@3411474 111@3593519 119@4066859 110@4540199 3@4904304 102@5406670 111@5788980 120@6298731
+3014656 wvtext 655360: 106@0 117@200251 109@418708 112@655371 6@928446 111@1414868 118@1906414 101@2252312 114@2507181 116@2834861 104@3271789 101@3563070 108@3963574 97@4418708 122@4855636 121@5365387 4@5893332 111@6286548 103@6778094
+3801088 wvtext 655360: 97@0 110@436928 100@801033 114@1420008 117@1602053 110@1820510 6@2184615 105@2671037 110@3089759 116@3453864 111@3890792 116@4534526 104@4971454 101@5262735 102@5663239 111@6045549 114@6537095 101@6719140 115@6974009 116@7283496
+4587520 wvtext 655360: 119@0 104@473340 101@764621 114@1019490 101@1201535 110@1602039 111@1966144 98@2457690 111@2676147 100@3167693 121@3641033 99@4214853 97@4560751 110@4997679 3@5361784 12@5802330 110@6166421 100@6530526
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 105@0 116@418722 84@1173305 104@1683056 101@1974337 113@2527202 117@2927718 105@3146175 99@3564897 107@3910795 5@4536483 114@4765859 111@4947904 119@5421244 110@5894584 3@6258689
+1441792 wvtext 655360: 102@0 111@382310 120@892061 106@1292565 117@1492816 109@1711273 112@1947936 6@2221011 111@2707433 118@3198979 101@3544877 114@3799746 116@4127426 104@4564354 101@4855635 108@5256139 97@5711273 122@6148201 121@6657952
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 4@0 111@393216 103@884762 97@1748335 110@2185263 100@2549368 114@3376530 117@3558575 110@3777032 6@4141137 105@4835746 110@5254468 116@5618573 111@6055501
+1441792 wvtext 655360: 116@0 104@436928 101@728209 102@1128713 111@1511023 114@2002569 101@2184614 115@2439483 116@2748970 119@3351193 104@3824533 101@4115814 114@4370683 101@4552728 110@4953232 111@5317337 98@5808883 111@6027340 100@6518886 121@6992226
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 99@45875 97@391773 110@828701 3@1192806 12@1633352 110@1997443 100@2361548 105@2980523 116@3399245 84@4001468 104@4511219 101@4802500 113@5203004 117@5603520 105@5821977 99@6240699 107@6586597
+1441792 wvtext 655360: 5@0 114@229376 111@411421 119@884761 110@1358101 3@1722206 102@2299104 111@2681414 120@3191165 106@3728022 117@3928273 109@4146730 112@4383393 6@4656468 111@5279242 118@5770788 101@6116686 114@6371555
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 116@0 104@436928 101@728209 108@1128713 97@1583847 122@2020775 121@2530526 4@3058471 111@3451687 103@3943233 97@4598619 110@5035547 100@5399652 114@6018627 117@6200672 110@6419129 6@6783234
+1441792 wvtext 655360: 105@0 110@418722 116@782827 111@1219755 116@1863489 104@2300417 101@2591698 102@2992202 111@3374512 114@3866058 101@4048103 115@4302972 116@4612459 119@5214682 104@5688022 101@5979303 114@6234172 101@6416217
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 110@0 111@364105 98@855651 111@1074108 100@1565654 121@2038994 99@2656423 97@3002321 110@3439249 3@3803354 12@4287510 110@4651601 100@5015706 105@5678290 116@6097012
+1441792 wvtext 655360: 84@0 104@509751 101@801032 113@1263356 117@1663872 105@1882329 99@2301051 107@2646949 5@3182098 114@3411474 111@3593519 119@4066859 110@4540199 3@4904304 102@5406670 111@5788980 120@6298731
+2228224 wvtext 655360: 106@0 117@200251 109@418708 112@655371 6@928446 111@1414868 118@1906414 101@2252312 114@2507181 116@2834861 104@3271789 101@3563070 108@3963574 97@4418708 122@4855636 121@5365387 4@5893332 111@6286548 103@6778094
+3014656 wvtext 655360: 97@0 110@436928 100@801033 114@1420008 117@1602053 110@1820510 6@2184615 105@2671037 110@3089759 116@3453864 111@3890792 116@4534526 104@4971454 101@5262735 102@5663239 111@6045549 114@6537095 101@6719140 115@6974009 116@7283496
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 119@0 104@473340 101@764621 114@1019490 101@1201535 110@1602039 111@1966144 98@2457690 111@2676147 100@3167693 121@3641033 99@4214853 97@4560751 110@4997679 3@5361784 12@5802330 110@6166421 100@6530526
+1441792 wvtext 655360: 105@0 116@418722 84@1173305 104@1683056 101@1974337 113@2527202 117@2927718 105@3146175 99@3564897 107@3910795 5@4536483 114@4765859 111@4947904 119@5421244 110@5894584 3@6258689
+2228224 wvtext 655360: 102@0 111@382310 120@892061 106@1292565 117@1492816 109@1711273 112@1947936 6@2221011 111@2707433 118@3198979 101@3544877 114@3799746 116@4127426 104@4564354 101@4855635 108@5256139 97@5711273 122@6148201 121@6657952
+3014656 wvtext 655360: 4@0 111@393216 103@884762 97@1748335 110@2185263 100@2549368 114@3376530 117@3558575 110@3777032 6@4141137 105@4835746 110@5254468 116@5618573 111@6055501
+3801088 wvtext 655360: 116@0 104@436928 101@728209 102@1128713 111@1511023 114@2002569 101@2184614 115@2439483 116@2748970 119@3351193 104@3824533 101@4115814 114@4370683 101@4552728 110@4953232 111@5317337 98@5808883 111@6027340 100@6518886 121@6992226
+4587520 wvtext 655360: 99@45875 97@391773 110@828701 3@1192806 12@1706168 110@2070259 100@2434364 105@3126155 116@3544877
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 84@1310720 104@1820471 101@2111752 113@2595909 117@2996425 105@3214882 99@3633604 107@3979502 5@4536483 114@4765859 111@4947904 119@5421244 110@5894584 3@6258689
+1441792 wvtext 655360: 102@0 111@382310 120@892061 106@1292565 117@1492816 109@1711273 112@1947936 6@2221011 111@2707433 118@3198979 101@3544877 114@3799746 116@4127426 104@4564354 101@4855635 108@5256139 97@5711273 122@6148201 121@6657952
+2228224 wvtext 655360: 4@0 111@393216 103@884762 97@1748335 110@2185263 100@2549368 114@3376530 117@3558575 110@3777032 6@4141137 105@4835746 110@5254468 116@5618573 111@6055501
+3014656 wvtext 655360: 116@0 104@436928 101@728209 102@1128713 111@1511023 114@2002569 101@2184614 115@2439483 116@2748970 119@3351193 104@3824533 101@4115814 114@4370683 101@4552728 110@4953232 111@5317337 98@5808883 111@6027340 100@6518886 121@6992226
+3801088 wvtext 655360: 99@45875 97@391773 110@828701 3@1192806 12@1706168 110@2070259 100@2434364 105@3126155 116@3544877
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 84@1310720 104@1820471 101@2111752 113@2595909 117@2996425 105@3214882 99@3633604 107@3979502 5@4536483 114@4765859 111@4947904 119@5421244 110@5894584 3@6258689
+1441792 wvtext 655360: 102@0 111@382310 120@892061 106@1292565 117@1492816 109@1711273 112@1947936 6@2221011 111@2707433 118@3198979 101@3544877 114@3799746 116@4127426 104@4564354 101@4855635 108@5256139 97@5711273 122@6148201 121@6657952
+2228224 wvtext 655360: 4@0 111@393216 103@884762 97@1748335 110@2185263 100@2549368 114@3376530 117@3558575 110@3777032 6@4141137 105@4835746 110@5254468 116@5618573 111@6055501
+3014656 wvtext 655360: 116@0 104@436928 101@728209 102@1128713 111@1511023 114@2002569 101@2184614 115@2439483 116@2748970 119@3351193 104@3824533 101@4115814 114@4370683 101@4552728 110@4953232 111@5317337 98@5808883 111@6027340 100@6518886 121@6992226
+3801088 wvtext 655360: 99@45875 97@391773 110@828701 3@1192806 12@1706168 110@2070259 100@2434364 105@3126155 116@3544877
+4587520 wvtext 655360: 84@1310720 104@1820471 101@2111752 113@2595909 117@2996425 105@3214882 99@3633604 107@3979502 5@4536483 114@4765859 111@4947904 119@5421244 110@5894584 3@6258689
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 102@0 111@382310 120@892061 106@1292565 117@1492816 109@1711273 112@1947936 6@2221011 111@2707433 118@3198979 101@3544877 114@3799746 116@4127426 104@4564354 101@4855635 108@5256139 97@5711273 122@6148201 121@6657952
+1441792 wvtext 655360: 4@0 111@393216 103@884762 97@1748335 110@2185263 100@2549368 114@3376530 117@3558575 110@3777032 6@4141137 105@4835746 110@5254468 116@5618573 111@6055501
+2228224 wvtext 655360: 116@0 104@436928 101@728209 102@1128713 111@1511023 114@2002569 101@2184614 115@2439483 116@2748970 119@3351193 104@3824533 101@4115814 114@4370683 101@4552728 110@4953232 111@5317337 98@5808883 111@6027340 100@6518886 121@6992226
+3014656 wvtext 655360: 99@45875 97@391773 110@828701 3@1192806 12@1706168 110@2070259 100@2434364 105@3126155 116@3544877
+3801088 wvtext 655360: 84@1310720 104@1820471 101@2111752 113@2595909 117@2996425 105@3214882 99@3633604 107@3979502 5@4536483 114@4765859 111@4947904 119@5421244 110@5894584 3@6258689
+4587520 wvtext 655360: 102@0 111@382310 120@892061 106@1292565 117@1492816 109@1711273 112@1947936 6@2221011 111@2707433 118@3198979 101@3544877 114@3799746 116@4127426 104@4564354 101@4855635 108@5256139 97@5711273 122@6148201 121@6657952
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 4@0 111@393216 103@884762 97@1748335 110@2185263 100@2549368 114@3376530 117@3558575 110@3777032 6@4141137 105@4835746 110@5254468 116@5618573 111@6055501
+1441792 wvtext 655360: 116@0 104@436928 101@728209 102@1128713 111@1511023 114@2002569 101@2184614 115@2439483 116@2748970 119@3351193 104@3824533 101@4115814 114@4370683 101@4552728 110@4953232 111@5317337 98@5808883 111@6027340 100@6518886 121@6992226
+2228224 wvtext 655360: 99@45875 97@391773 110@828701 3@1192806 12@1633352 110@1997443 100@2361548 105@2980523 116@3399245 84@4001468 104@4511219 101@4802500 113@5203004 117@5603520 105@5821977 99@6240699 107@6586597
+3014656 wvtext 655360: 5@0 114@229376 111@411421 119@884761 110@1358101 3@1722206 102@2299104 111@2681414 120@3191165 106@3728022 117@3928273 109@4146730 112@4383393 6@4656468 111@5279242 118@5770788 101@6116686 114@6371555
+3801088 wvtext 655360: 116@0 104@436928 101@728209 108@1128713 97@1583847 122@2020775 121@2530526 4@3058471 111@3451687 103@3943233 97@4598619 110@5035547 100@5399652 114@6018627 117@6200672 110@6419129 6@6783234
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 105@0 110@418722 116@782827 111@1219755 116@1863489 104@2300417 101@2591698 102@2992202 111@3374512 114@3866058 101@4048103 115@4302972 116@4612459 119@5214682 104@5688022 101@5979303 114@6234172 101@6416217
+1441792 wvtext 655360: 110@0 111@364105 98@855651 111@1074108 100@1565654 121@2038994 99@2656423 97@3002321 110@3439249 3@3803354 12@4287510 110@4651601 100@5015706 105@5678290 116@6097012
+2228224 wvtext 655360: 84@0 104@509751 101@801032 113@1263356 117@1663872 105@1882329 99@2301051 107@2646949 5@3182098 114@3411474 111@3593519 119@4066859 110@4540199 3@4904304 102@5406670 111@5788980 120@6298731
+3014656 wvtext 655360: 106@0 117@200251 109@418708 112@655371 6@928446 111@1414868 118@1906414 101@2252312 114@2507181 116@2834861 104@3271789 101@3563070 108@3963574 97@4418708 122@4855636 121@5365387 4@5893332 111@6286548 103@6778094
+3801088 wvtext 655360: 97@0 110@436928 100@801033 114@1420008 117@1602053 110@1820510 6@2184615 105@2671037 110@3089759 116@3453864 111@3890792 116@4534526 104@4971454 101@5262735 102@5663239 111@6045549 114@6537095 101@6719140 115@6974009 116@7283496
+4587520 wvtext 655360: 119@0 104@473340 101@764621 114@1019490 101@1201535 110@1602039 111@1966144 98@2457690 111@2676147 100@3167693 121@3641033 99@4214853 97@4560751 110@4997679 3@5361784 12@5802330 110@6166421 100@6530526
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 105@0 116@418722 84@1173305 104@1683056 101@1974337 113@2527202 117@2927718 105@3146175 99@3564897 107@3910795 5@4536483 114@4765859 111@4947904 119@5421244 110@5894584 3@6258689
+1441792 wvtext 655360: 102@0 111@382310 120@892061 106@1292565 117@1492816 109@1711273 112@1947936 6@2221011 111@2707433 118@3198979 101@3544877 114@3799746 116@4127426 104@4564354 101@4855635 108@5256139 97@5711273 122@6148201 121@6657952
+2228224 wvtext 655360: 4@0 111@393216 103@884762 97@1748335 110@2185263 100@2549368 114@3376530 117@3558575 110@3777032 6@4141137 105@4835746 110@5254468 116@5618573 111@6055501
+3014656 wvtext 655360: 116@0 104@436928 101@728209 102@1128713 111@1511023 114@2002569 101@2184614 115@2439483 116@2748970 119@3351193 104@3824533 101@4115814 114@4370683 101@4552728 110@4953232 111@5317337 98@5808883 111@6027340 100@6518886 121@6992226
+3801088 wvtext 655360: 99@45875 97@391773 110@828701 3@1192806 12@1706168 110@2070259 100@2434364 105@3126155 116@3544877
+4587520 wvtext 655360: 84@1310720 104@1820471 101@2111752 113@2595909 117@2996425 105@3214882 99@3633604 107@3979502 5@4536483 114@4765859 111@4947904 119@5421244 110@5894584 3@6258689
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 102@0 111@382310 120@892061 106@1292565 117@1492816 109@1711273 112@1947936 6@2221011 111@2707433 118@3198979 101@3544877 114@3799746 116@4127426 104@4564354 101@4855635 108@5256139 97@5711273 122@6148201 121@6657952
+1441792 wvtext 655360: 4@0 111@393216 103@884762 97@1748335 110@2185263 100@2549368 114@3376530 117@3558575 110@3777032 6@4141137 105@4835746 110@5254468 116@5618573 111@6055501
+2228224 wvtext 655360: 116@0 104@436928 101@728209 102@1128713 111@1511023 114@2002569 101@2184614 115@2439483 116@2748970 119@3351193 104@3824533 101@4115814 114@4370683 101@4552728 110@4953232 111@5317337 98@5808883 111@6027340 100@6518886 121@6992226
+3014656 wvtext 655360: 99@45875 97@391773 110@828701 3@1192806 12@1633352 110@1997443 100@2361548 105@2980523 116@3399245 84@4001468 104@4511219 101@4802500 113@5203004 117@5603520 105@5821977 99@6240699 107@6586597
+3801088 wvtext 655360: 5@0 114@229376 111@411421 119@884761 110@1358101 3@1722206 102@2299104 111@2681414 120@3191165 106@3728022 117@3928273 109@4146730 112@4383393 6@4656468 111@5279242 118@5770788 101@6116686 114@6371555
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 116@0 104@436928 101@728209 108@1128713 97@1583847 122@2020775 121@2530526 4@3058471 111@3451687 103@3943233 97@4598619 110@5035547 100@5399652 114@6018627 117@6200672 110@6419129 6@6783234
+1441792 wvtext 655360: 105@0 110@418722 116@782827 111@1219755 116@1863489 104@2300417 101@2591698 102@2992202 111@3374512 114@3866058 101@4048103 115@4302972 116@4612459 119@5214682 104@5688022 101@5979303 114@6234172 101@6416217
+2228224 wvtext 655360: 110@0 111@364105 98@855651 111@1074108 100@1565654 121@2038994 99@2656423 97@3002321 110@3439249 3@3803354 12@4287510 110@4651601 100@5015706 105@5678290 116@6097012
+3014656 wvtext 655360: 84@0 104@509751 101@801032 113@1263356 117@1663872 105@1882329 99@2301051 107@2646949 5@3182098 114@3411474 111@3593519 119@4066859 110@4540199 3@4904304 102@5406670 111@5788980 120@6298731
+3801088 wvtext 655360: 106@0 117@200251 109@418708 112@655371 6@928446 111@1414868 118@1906414 101@2252312 114@2507181 116@2834861 104@3271789 101@3563070 108@3963574 97@4418708 122@4855636 121@5365387 4@5893332 111@6286548 103@6778094
+4587520 wvtext 655360: 97@0 110@436928 100@801033 114@1420008 117@1602053 110@1820510 6@2184615 105@2671037 110@3089759 116@3453864 111@3890792 116@4534526 104@4971454 101@5262735 102@5663239 111@6045549 114@6537095 101@6719140 115@6974009 116@7283496
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 119@0 104@473340 101@764621 114@1019490 101@1201535 110@1602039 111@1966144 98@2457690 111@2676147 100@3167693 121@3641033 99@4214853 97@4560751 110@4997679 3@5361784 12@5802330 110@6166421 100@6530526
+1441792 wvtext 655360: 105@0 116@418722 84@1173305 104@1683056 101@1974337 113@2527202 117@2927718 105@3146175 99@3564897 107@3910795 5@4536483 114@4765859 111@4947904 119@5421244 110@5894584 3@6258689
+2228224 wvtext 655360: 102@0 111@382310 120@892061 106@1292565 117@1492816 109@1711273 112@1947936 6@2221011 111@2707433 118@3198979 101@3544877 114@3799746 116@4127426 104@4564354 101@4855635 108@5256139 97@5711273 122@6148201 121@6657952
+3014656 wvtext 655360: 4@0 111@393216 103@884762 97@1748335 110@2185263 100@2549368 114@3376530 117@3558575 110@3777032 6@4141137 105@4835746 110@5254468 116@5618573 111@6055501
+3801088 wvtext 655360: 116@0 104@436928 101@728209 102@1128713 111@1511023 114@2002569 101@2184614 115@2439483 116@2748970 119@3351193 104@3824533 101@4115814 114@4370683 101@4552728 110@4953232 111@5317337 98@5808883 111@6027340 100@6518886 121@6992226
+4587520 wvtext 655360: 99@45875 97@391773 110@828701 3@1192806 12@1633352 110@1997443 100@2361548 105@2980523 116@3399245 84@4001468 104@4511219 101@4802500 113@5203004 117@5603520 105@5821977 99@6240699 107@6586597
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 5@0 114@229376 111@411421 119@884761 110@1358101 3@1722206 102@2299104 111@2681414 120@3191165 106@3728022 117@3928273 109@4146730 112@4383393 6@4656468 111@5279242 118@5770788 101@6116686 114@6371555
+1441792 wvtext 655360: 116@0 104@436928 101@728209 108@1128713 97@1583847 122@2020775 121@2530526 4@3058471 111@3451687 103@3943233 97@4598619 110@5035547 100@5399652 114@6018627 117@6200672 110@6419129 6@6783234
+2228224 wvtext 655360: 105@0 110@418722 116@782827 111@1219755 116@1863489 104@2300417 101@2591698 102@2992202 111@3374512 114@3866058 101@4048103 115@4302972 116@4612459 119@5214682 104@5688022 101@5979303 114@6234172 101@6416217
+3014656 wvtext 655360: 110@0 111@364105 98@855651 111@1074108 100@1565654 121@2038994 99@2656423 97@3002321 110@3439249 3@3803354 12@4287510 110@4651601 100@5015706 105@5678290 116@6097012
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 84@1310720 104@1820471 101@2111752 113@2595909 117@2996425 105@3214882 99@3633604 107@3979502 5@4536483 114@4765859 111@4947904 119@5421244 110@5894584 3@6258689
+1441792 wvtext 655360: 102@0 111@382310 120@892061 106@1292565 117@1492816 109@1711273 112@1947936 6@2221011 111@2707433 118@3198979 101@3544877 114@3799746 116@4127426 104@4564354 101@4855635 108@5256139 97@5711273 122@6148201 121@6657952
+2228224 wvtext 655360: 4@0 111@393216 103@884762 97@1748335 110@2185263 100@2549368 114@3376530 117@3558575 110@3777032 6@4141137 105@4835746 110@5254468 116@5618573 111@6055501
+3014656 wvtext 655360: 116@0 104@436928 101@728209 102@1128713 111@1511023 114@2002569 101@2184614 115@2439483 116@2748970 119@3351193 104@3824533 101@4115814 114@4370683 101@4552728 110@4953232 111@5317337 98@5808883 111@6027340 100@6518886 121@6992226
+3801088 wvtext 655360: 99@45875 97@391773 110@828701 3@1192806 12@2399106 110@2763197 100@3127302 105@4512032 116@4930754 120@6298731
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 121@0
+1441792 wvtext 655360: 84@1310720 104@1820471 101@2111752 113@2595909 117@2996425 105@3214882 99@3633604 107@3979502 5@4536483 114@4765859 111@4947904 119@5421244 110@5894584 3@6258689
+2228224 wvtext 655360: 102@0 111@382310 120@892061 106@1292565 117@1492816 109@1711273 112@1947936 6@2221011 111@2707433 118@3198979 101@3544877 114@3799746 116@4127426 104@4564354 101@4855635 108@5256139 97@5711273 122@6148201 121@6657952
+3014656 wvtext 655360: 4@0 111@393216 103@884762 97@1748335 110@2185263 100@2549368 114@3376530 117@3558575 110@3777032 6@4141137 105@4835746 110@5254468 116@5618573 111@6055501
+3801088 wvtext 655360: 116@0 104@436928 101@728209 102@1128713 111@1511023 114@2002569 101@2184614 115@2439483 116@2748970 119@3351193 104@3824533 101@4115814 114@4370683 101@4552728 110@4953232 111@5317337 98@5808883 111@6027340 100@6518886 121@6992226
+4587520 wvtext 655360: 99@45875 97@391773 110@828701 3@1192806 12@1706168 110@2070259 100@2434364 105@3126155 116@3544877
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 84@1310720 104@1820471 101@2111752 113@2595909 117@2996425 105@3214882 99@3633604 107@3979502 5@4536483 114@4765859 111@4947904 119@5421244 110@5894584 3@6258689
+1441792 wvtext 655360: 102@0 111@382310 120@892061 106@1292565 117@1492816 109@1711273 112@1947936 6@2221011 111@2707433 118@3198979 101@3544877 114@3799746 116@4127426 104@4564354 101@4855635 108@5256139 97@5711273 122@6148201 121@6657952
+2228224 wvtext 655360: 4@0 111@393216 103@884762 97@1748335 110@2185263 100@2549368 114@3376530 117@3558575 110@3777032 6@4141137 105@4835746 110@5254468 116@5618573 111@6055501
+3014656 wvtext 655360: 116@0 104@436928 101@728209 102@1128713 111@1511023 114@2002569 101@2184614 115@2439483 116@2748970 119@3351193 104@3824533 101@4115814 114@4370683 101@4552728 110@4953232 111@5317337 98@5808883 111@6027340 100@6518886 121@6992226
+3801088 wvtext 655360: 99@45875 97@391773 110@828701 3@1192806 12@1633352 110@1997443 100@2361548 105@2980523 116@3399245 84@4001468 104@4511219 101@4802500 113@5203004 117@5603520 105@5821977 99@6240699 107@6586597
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 5@0 114@229376 111@411421 119@884761 110@1358101 3@1722206 102@2299104 111@2681414 120@3191165 106@3728022 117@3928273 109@4146730 112@4383393 6@4656468 111@5279242 118@5770788 101@6116686 114@6371555
+1441792 wvtext 655360: 116@0 104@436928 101@728209 108@1128713 97@1583847 122@2020775 121@2530526 4@3058471 111@3451687 103@3943233 97@4598619 110@5035547 100@5399652 114@6018627 117@6200672 110@6419129 6@6783234
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 105@0 110@418722 116@782827 111@1219755 116@1863489 104@2300417 101@2591698 102@2992202 111@3374512 114@3866058 101@4048103 115@4302972 116@4612459 119@5214682 104@5688022 101@5979303 114@6234172 101@6416217
+1441792 wvtext 655360: 110@0 111@364105 98@855651 111@1074108 100@1565654 121@2038994 99@2656423 97@3002321 110@3439249 3@3803354 12@4287510 110@4651601 100@5015706 105@5678290 116@6097012
+2228224 wvtext 655360: 84@1310720 104@1820471 101@2111752 113@2595909 117@2996425 105@3214882 99@3633604 107@3979502 5@4536483 114@4765859 111@4947904 119@5421244 110@5894584 3@6258689
+3014656 wvtext 655360: 102@0 111@382310 120@892061 106@1292565 117@1492816 109@1711273 112@1947936 6@2221011 111@2707433 118@3198979 101@3544877 114@3799746 116@4127426 104@4564354 101@4855635 108@5256139 97@5711273 122@6148201 121@6657952
+3801088 wvtext 655360: 4@0 111@393216 103@884762 97@1748335 110@2185263 100@2549368 114@3376530 117@3558575 110@3777032 6@4141137 105@4835746 110@5254468 116@5618573 111@6055501
+4587520 wvtext 655360: 116@0 104@436928 101@728209 102@1128713 111@1511023 114@2002569 101@2184614 115@2439483 116@2748970 119@3351193 104@3824533 101@4115814 114@4370683 101@4552728 110@4953232 111@5317337 98@5808883 111@6027340 100@6518886 121@6992226
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 99@45875 97@391773 110@828701 3@1192806 12@1633352 110@1997443 100@2361548 105@2980523 116@3399245 84@4001468 104@4511219 101@4802500 113@5203004 117@5603520 105@5821977 99@6240699 107@6586597
+1441792 wvtext 655360: 5@0 114@229376 111@411421 119@884761 110@1358101 3@1722206 102@2299104 111@2681414 120@3191165 106@3728022 117@3928273 109@4146730 112@4383393 6@4656468 111@5279242 118@5770788 101@6116686 114@6371555
+2228224 wvtext 655360: 116@0 104@436928 101@728209 108@1128713 97@1583847 122@2020775 121@2530526 4@3058471 111@3451687 103@3943233 97@4598619 110@5035547 100@5399652 114@6018627 117@6200672 110@6419129 6@6783234
+3014656 wvtext 655360: 105@0 110@418722 116@782827 111@1219755 116@1863489 104@2300417 101@2591698 102@2992202 111@3374512 114@3866058 101@4048103 115@4302972 116@4612459 119@5214682 104@5688022 101@5979303 114@6234172 101@6416217
+3801088 wvtext 655360: 110@0 111@364105 98@855651 111@1074108 100@1565654 121@2038994 99@2656423 97@3002321 110@3439249 3@3803354 12@4287510 110@4651601 100@5015706 105@5678290 116@6097012
+4587520 wvtext 655360: 84@0 104@509751 101@801032 113@1263356 117@1663872 105@1882329 99@2301051 107@2646949 5@3182098 114@3411474 111@3593519 119@4066859 110@4540199 3@4904304 102@5406670 111@5788980 120@6298731
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 106@0 117@200251 109@418708 112@655371 6@928446 111@1414868 118@1906414 101@2252312 114@2507181 116@2834861 104@3271789 101@3563070 108@3963574 97@4418708 122@4855636 121@5365387 4@5893332 111@6286548 103@6778094
+1441792 wvtext 655360: 97@0 110@436928 100@801033 114@1420008 117@1602053 110@1820510 6@2184615 105@2671037 110@3089759 116@3453864 111@3890792 116@4534526 104@4971454 101@5262735 102@5663239 111@6045549 114@6537095 101@6719140 115@6974009 116@7283496
+2228224 wvtext 655360: 119@0 104@473340 101@764621 114@1019490 101@1201535 110@1602039 111@1966144 98@2457690 111@2676147 100@3167693 121@3641033 99@4214853 97@4560751 110@4997679 3@5361784 12@5802330 110@6166421 100@6530526
+3014656 wvtext 655360: 105@0 116@418722 84@1173305 104@1683056 101@1974337 113@2527202 117@2927718 105@3146175 99@3564897 107@3910795 5@4536483 114@4765859 111@4947904 119@5421244 110@5894584 3@6258689
+3801088 wvtext 655360: 102@0 111@382310 120@892061 106@1292565 117@1492816 109@1711273 112@1947936 6@2221011 111@2707433 118@3198979 101@3544877 114@3799746 116@4127426 104@4564354 101@4855635 108@5256139 97@5711273 122@6148201 121@6657952
+4587520 wvtext 655360: 4@0 111@393216 103@884762 97@1748335 110@2185263 100@2549368 114@3376530 117@3558575 110@3777032 6@4141137 105@4835746 110@5254468 116@5618573 111@6055501
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 116@0 104@436928 101@728209 102@1128713 111@1511023 114@2002569 101@2184614 115@2439483 116@2748970 119@3351193 104@3824533 101@4115814 114@4370683 101@4552728 110@4953232 111@5317337 98@5808883 111@6027340 100@6518886 121@6992226
+1441792 wvtext 655360: 99@45875 97@391773 110@828701 3@1192806 12@1633352 110@1997443 100@2361548 105@2980523 116@3399245 84@4001468 104@4511219 101@4802500 113@5203004 117@5603520 105@5821977 99@6240699 107@6586597
+2228224 wvtext 655360: 5@0 114@229376 111@411421 119@884761 110@1358101 3@1722206 102@2299104 111@2681414 120@3191165 106@3728022 117@3928273 109@4146730 112@4383393 6@4656468 111@5279242 118@5770788 101@6116686 114@6371555
+3014656 wvtext 655360: 116@0 104@436928 101@728209 108@1128713 97@1583847 122@2020775 121@2530526 4@3058471 111@3451687 103@3943233 97@4598619 110@5035547 100@5399652 114@6018627 117@6200672 110@6419129 6@6783234
+3801088 wvtext 655360: 105@0 110@418722 116@782827 111@1219755 116@1863489 104@2300417 101@2591698 102@2992202 111@3374512 114@3866058 101@4048103 115@4302972 116@4612459 119@5214682 104@5688022 101@5979303 114@6234172 101@6416217
+4587520 wvtext 655360: 110@0 111@364105 98@855651 111@1074108 100@1565654 121@2038994 99@2656423 97@3002321 110@3439249 3@3803354 12@4287510 110@4651601 100@5015706 105@5678290 116@6097012
+page [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] mag 1000
+655360 wvtext 655360: 84@1310720 104@1820471 101@2111752 113@2595909 117@2996425 105@3214882 99@3633604 107@3979502 5@4536483 114@4765859 111@4947904 119@5421244 110@5894584 3@6258689
+1441792 wvtext 655360: 102@0 111@382310 120@892061 106@1292565 117@1492816 109@1711273 112@1947936 6@2221011 111@2707433 118@3198979 101@3544877 114@3799746 116@4127426 104@4564354 101@4855635 108@5256139 97@5711273 122@6148201 121@6657952
+2228224 wvtext 655360: 4@0 111@393216 103@884762 97@1748335 110@2185263 100@2549368 114@3376530 117@3558575 110@3777032 6@4141137 105@4835746 110@5254468 116@5618573 111@6055501
+3014656 wvtext 655360: 116@0 104@436928 101@728209 102@1128713 111@1511023 114@2002569 101@2184614 115@2439483 116@2748970 119@3351193 104@3824533 101@4115814 114@4370683 101@4552728 110@4953232 111@5317337 98@5808883 111@6027340 100@6518886 121@6992226
+3801088 wvtext 655360: 99@45875 97@391773 110@828701 3@1192806 12@1706168 110@2070259 100@2434364 105@3126155 116@3544877

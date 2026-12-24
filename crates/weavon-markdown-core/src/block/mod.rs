@@ -1,6 +1,7 @@
 //! The block phase and the driver of the reader.
 
 use weavon_core::shared::{IntoText, text_from};
+mod clock;
 pub mod code;
 pub mod containers;
 pub mod headings;
@@ -13,6 +14,7 @@ mod pending;
 pub mod references;
 mod starts;
 
+pub use clock::Clock;
 pub use code::fence_open;
 pub use containers::{closes_fence, container_content, div_fence};
 pub use headings::is_setext_underline;
@@ -127,6 +129,15 @@ pub struct PendingHeader {
     pub has_lbracket: bool,
 }
 
+pub(crate) struct InlineCheckpoint {
+    note_number: i64,
+    used_notes: usize,
+    log: usize,
+    pub(crate) emphasis_failures: usize,
+    block_tag_cuts: usize,
+    crossing_closers: usize,
+}
+
 /// The parser state of both phases.
 pub struct Parser {
     pub cold: &'static ColdHooks,
@@ -214,6 +225,11 @@ pub struct Parser {
     /// The characters that the note count of the labels of failed images
     /// can still read again.
     pub label_budget: usize,
+    /// The bytes of failed citation groups that the reader can still read
+    /// again.
+    pub failed_cite_budget: usize,
+    /// The number of citation groups that the reader now tries.
+    pub open_cite_groups: usize,
     /// The inline parse runs only for a note count or a syntax check: it
     /// defines no macro and copies no note.
     pub counting: bool,
@@ -385,6 +401,8 @@ impl Parser {
             in_fenced_div: false,
             split_budget: 0,
             label_budget: 0,
+            failed_cite_budget: 0,
+            open_cite_groups: 0,
             counting: false,
             emphasis_failures: 0,
             crossing_closers: 0,
@@ -486,23 +504,6 @@ impl Parser {
         self.read_error.is_none()
     }
 
-    #[cold]
-    #[inline(never)]
-    fn check_deadline_slow(&mut self) {
-        if self.deadline_steps.is_multiple_of(256) {
-            if self
-                .cancel
-                .as_ref()
-                .is_some_and(weavon_core::CancelToken::is_cancelled)
-            {
-                self.read_error = Some(Error::Cancelled);
-            } else {
-                self.read_error = weavon_core::Context::check_deadline_at(self.deadline).err();
-            }
-        }
-        self.deadline_steps = self.deadline_steps.wrapping_add(1);
-    }
-
     /// Stops the read with an error. `can_read` then returns `false`.
     pub fn fail(&mut self, error: Error) {
         if self.read_error.is_none() {
@@ -514,6 +515,7 @@ impl Parser {
     pub fn parse_document(&mut self, text: &str) -> Result<Pandoc> {
         self.split_budget = text.len().saturating_mul(4).saturating_add(4096);
         self.label_budget = text.len().saturating_add(4096);
+        self.failed_cite_budget = text.len().saturating_mul(8).saturating_add(4096);
         let tab_stop = self.tab_stop;
         let body = text.strip_suffix('\n').unwrap_or(text);
         let mut lines: Vec<Ln> = Vec::with_capacity(body.len() / 24 + 8);
@@ -566,7 +568,9 @@ impl Parser {
         if self.has_spans {
             (self.cold.span_blocks_done)(self);
         }
-        if let Some(error) = self.read_error.take() {
+        if !self.can_read_now()
+            && let Some(error) = self.read_error.take()
+        {
             return Err(error);
         }
         // The metadata text is read after all references are known, but
@@ -583,7 +587,9 @@ impl Parser {
         }
         let top_resolve = std::mem::take(&mut self.top_resolve_blocks);
         self.resolve_document(&mut blocks, &top_resolve);
-        if let Some(error) = self.read_error.take() {
+        if !self.can_read_now()
+            && let Some(error) = self.read_error.take()
+        {
             return Err(error);
         }
         let mut doc = Pandoc { meta, blocks };
@@ -815,24 +821,30 @@ impl Parser {
     /// messages and the failure counts, so that a parse made only for an
     /// identifier leaves no trace.
     pub fn without_effects<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
-        let note_number = self.note_number;
-        let used_notes = self.used_notes.len();
-        let log = self.log.len();
-        let counts = (
-            self.emphasis_failures,
-            self.block_tag_cuts,
-            self.crossing_closers,
-        );
+        let checkpoint = self.checkpoint();
         let out = f(self);
-        self.note_number = note_number;
-        self.used_notes.truncate(used_notes);
-        self.log.truncate(log);
-        (
-            self.emphasis_failures,
-            self.block_tag_cuts,
-            self.crossing_closers,
-        ) = counts;
+        self.restore(checkpoint);
         out
+    }
+
+    pub(crate) fn checkpoint(&self) -> InlineCheckpoint {
+        InlineCheckpoint {
+            note_number: self.note_number,
+            used_notes: self.used_notes.len(),
+            log: self.log.len(),
+            emphasis_failures: self.emphasis_failures,
+            block_tag_cuts: self.block_tag_cuts,
+            crossing_closers: self.crossing_closers,
+        }
+    }
+
+    pub(crate) fn restore(&mut self, checkpoint: InlineCheckpoint) {
+        self.note_number = checkpoint.note_number;
+        self.used_notes.truncate(checkpoint.used_notes);
+        self.log.truncate(checkpoint.log);
+        self.emphasis_failures = checkpoint.emphasis_failures;
+        self.block_tag_cuts = checkpoint.block_tag_cuts;
+        self.crossing_closers = checkpoint.crossing_closers;
     }
 
     /// Returns the format of an explicit raw element (`{=html}`): a raw HTML

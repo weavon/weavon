@@ -248,7 +248,7 @@ impl RunProps {
 
 /// Returns the first `w:rFonts` element at any depth under `el`, in document
 /// order. Pandoc also finds the fonts inside `mc:AlternateContent` this way.
-fn first_fonts<'a>(el: ElemRef<'a>, ns: &DocxNs) -> Option<ElemRef<'a>> {
+pub(crate) fn first_fonts<'a>(el: ElemRef<'a>, ns: &DocxNs) -> Option<ElemRef<'a>> {
     let mut stack: Vec<ElemRef<'a>> = el.elements().collect();
     stack.reverse();
     while let Some(next) = stack.pop() {

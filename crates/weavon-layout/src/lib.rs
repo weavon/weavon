@@ -39,6 +39,7 @@ mod debug;
 mod operations;
 #[cfg(test)]
 mod oracle_tests;
+mod pattern;
 mod render;
 pub mod sink;
 mod style;
@@ -62,6 +63,7 @@ pub use operations::{
     rblock_limited, remove_final_newline, replace_top_blanklines, space, split_edges, strikeout,
     strip_prefix, strip_suffix, text, underlined, vcat, vfill, vsep,
 };
+pub use pattern::pattern;
 pub use sink::{FastLine, FastLineCheckpoint, Mark, Sink, Tape, doc_to_tape, tape_to_doc};
 pub use style::Color;
 pub use weavon_layout_core::Stop;
@@ -591,7 +593,11 @@ impl Doc {
     /// Makes a document from literal text. Each newline in the text is a
     /// forced line break. Spaces in the text are not breakable.
     pub fn literal<'a>(text: impl Into<Cow<'a, str>>) -> Self {
-        let text = text.into();
+        Doc::literal_lines(text.into())
+    }
+
+    #[inline(never)]
+    fn literal_lines(text: Cow<'_, str>) -> Self {
         if !text.contains('\n') {
             return if text.is_empty() {
                 Doc(Node::Empty)

@@ -180,6 +180,17 @@ const ROUND_3_FORMS: &[Round3Form] = &[
     ("bare URI parentheses", "markdown+autolink_bare_uris", |n| {
         format!("https://x/{}", ")".repeat(n))
     }),
+    ("bare URIs of marks", "markdown+autolink_bare_uris", |n| {
+        "http:..".repeat(n)
+    }),
+    (
+        "bare URIs with marks at the end",
+        "markdown+autolink_bare_uris",
+        |n| "http://a..".repeat(n),
+    ),
+    ("bare URI commas", "markdown+autolink_bare_uris", |n| {
+        format!("http://a{}b", ",".repeat(n))
+    }),
     (
         "unclosed backslash math",
         "markdown+tex_math_single_backslash",
@@ -223,6 +234,133 @@ const ROUND_3_FORMS: &[Round3Form] = &[
     }),
     ("nested brackets with a reference", "markdown", |n| {
         format!("{}x{}\n\n[x]: u\n", "[".repeat(n), "]".repeat(n))
+    }),
+    ("nested citations that fail", "markdown", |n| {
+        format!("{}x{}", "[@a ".repeat(n), ";]".repeat(n))
+    }),
+    ("nested citation parts with no key", "markdown", |n| {
+        format!("{}x{}", "[@a; ".repeat(n), "]".repeat(n))
+    }),
+    ("text in nested citations", "markdown", |n| {
+        format!("{}{}{}", "[@a ".repeat(50), "x ".repeat(n), "]".repeat(50))
+    }),
+    ("nested citations that fail in emphasis", "markdown", |n| {
+        format!("{}@b{}", "[a; *x* ".repeat(n), "]".repeat(n))
+    }),
+    (
+        "nested citations that fail in open emphasis",
+        "markdown",
+        |n| format!("{}@b{}", "[@a *x ".repeat(n), "]*".repeat(n)),
+    ),
+    ("nested locators with no key", "markdown", |n| {
+        format!("{}@b{}", "@c [a; ".repeat(n), "; x]".repeat(n))
+    }),
+    ("link destinations before an open title", "markdown", |n| {
+        format!("{}\"{}", "[@a](x ".repeat(n), ")".repeat(n))
+    }),
+    ("link destinations before a title", "markdown", |n| {
+        format!("{}\"t\"{}", "[@a](x ".repeat(n), ")".repeat(n))
+    }),
+    ("link destinations in a link", "markdown", |n| {
+        format!("[{}\"{}](u)", "[@a](x ".repeat(n), ")".repeat(n))
+    }),
+    ("nested link destinations in a link", "markdown", |n| {
+        format!("[{}{}](u)", "[@a](x ".repeat(n), "y)".repeat(n))
+    }),
+    ("angle link destinations in a link", "markdown", |n| {
+        format!("[{}> \"{}](u)", "[@a](<x ".repeat(n), ")".repeat(n))
+    }),
+    ("angle link destinations before spaces", "markdown", |n| {
+        format!("{}>{}x)", "[@a](<x".repeat(n), " ".repeat(n))
+    }),
+    ("open link titles", "markdown", |n| {
+        format!("{}{}", "[a](x \"".repeat(n), ")".repeat(n))
+    }),
+    ("link titles in a link", "markdown", |n| {
+        format!("[{}\")](u)", "[@a](x \"".repeat(n))
+    }),
+    ("link destinations after a citation key", "markdown", |n| {
+        format!("{}\"{}", "@b [@a](x ".repeat(n), ")".repeat(n))
+    }),
+    ("link destinations of nested brackets", "markdown", |n| {
+        format!("{}@a{} \"{}", "[".repeat(n), "](x".repeat(n), ")".repeat(n))
+    }),
+    ("links before open angle destinations", "markdown", |n| {
+        let tail = "a".repeat(20 * n);
+        format!("{}x{}{tail}", "[ [a](<x>) ".repeat(n), "](<u ".repeat(n))
+    }),
+    ("links before one far angle bracket", "markdown", |n| {
+        let tail = "a".repeat(20 * n);
+        format!("{}x{}{tail}>", "[ [a](<x>) ".repeat(n), "](<u ".repeat(n))
+    }),
+    ("links before open titles", "markdown", |n| {
+        let tail = "a".repeat(20 * n);
+        format!(
+            "{}x{}{tail}{}",
+            "[ [a](x \"t\") ".repeat(n),
+            "](u \"".repeat(n),
+            ")".repeat(n)
+        )
+    }),
+    ("links before spaces", "markdown", |n| {
+        let tail = " ".repeat(20 * n);
+        format!("{}x{}{tail}", "[ [a](<x> ) ".repeat(n), "](<x>".repeat(n))
+    }),
+    ("citation links before spaces", "markdown", |n| {
+        let tail = " ".repeat(20 * n);
+        format!(
+            "{}@b{}{tail}y",
+            "[ [@a](<x> ) ".repeat(n),
+            "](<x>".repeat(n)
+        )
+    }),
+    ("nested brackets in open emphasis", "markdown", |n| {
+        format!("{}x{}", "_[".repeat(n), "]".repeat(n))
+    }),
+    (
+        "nested brackets with words in open emphasis",
+        "markdown",
+        |n| format!("{}x{}", "_a [b ".repeat(n), "] c".repeat(n)),
+    ),
+    (
+        "nested labels of images in open emphasis",
+        "markdown",
+        |n| format!("{}x{}", "_a ![b ".repeat(n), "] c".repeat(n)),
+    ),
+    ("open emphasis with words", "markdown", |n| "_x ".repeat(n)),
+    ("nested brackets with words", "markdown", |n| {
+        format!("{}{}", "[x ".repeat(n), "]".repeat(n))
+    }),
+    ("nested citations with an empty part", "markdown", |n| {
+        format!("{}{}", "[@a ".repeat(n), ";]".repeat(n))
+    }),
+    ("nested locators with an empty part", "markdown", |n| {
+        format!("{}{}", "@a [x ".repeat(n), ";]".repeat(n))
+    }),
+    ("text in nested locators", "markdown", |n| {
+        format!(
+            "{}{}{}",
+            "@a [x ".repeat(50),
+            "x ".repeat(n),
+            "]".repeat(50)
+        )
+    }),
+    ("nested locators before parentheses", "markdown", |n| {
+        format!(
+            "{}{}{}",
+            "@a [x ".repeat(50),
+            "x ".repeat(n),
+            "](".repeat(50)
+        )
+    }),
+    ("citations with open brackets", "markdown", |n| {
+        "@a [x; [@b ".repeat(n)
+    }),
+    ("open braced keys", "markdown", |n| {
+        format!("{}}}", "@{a".repeat(n))
+    }),
+    ("citations one after the other", "markdown", |n| {
+        "@a [p. 3; @b] [@c; see @d *x*] ".repeat(n)
     }),
     (
         "closed html divs before paragraphs on one line",

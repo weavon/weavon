@@ -1,0 +1,29 @@
+\input fonts.inc
+\patterns{1fi f1fi ff1i 1ca 1cu 1ti 1ta 1na a1ff l1i 1ma e1n 1ph 1li ph1e 1sc .of2 1ce. ba1b2 2mp 1wa 1s1t}
+\lccode`\'=0
+\rm \lefthyphenmin=2 \righthyphenmin=3 \hyphenation{ta-ble of-fi-ce}\pretolerance=-1 \tolerance=10000
+\def\T{difficult hyphenation of international manuscripts with complicated terminology is supercalifragilisticexpialidocious and official-offices, baffling waffles; table tables office Office OFFICE fluffy ``quotation'' (parenthesis) well-known
+ $x$ mathematics e\accent94 cole caf\accent 94 e affiliation\/ affiliation\kern0pt affiliated \it efficient\rm effective }
+\def\W#1#2{\hsize=#1 \shipout\vbox{#2\par}}
+\W{30pt}{\T}\W{40pt}{\noindent\T}\W{50pt}{\T\T}\W{60pt}{\T\T}\W{75pt}{\T\T}\W{100pt}{\T\T\T}
+\W{30pt}{\uchyph=1\T}\W{30pt}{\uchyph=1 \noindent Difficult Official\T}
+\W{30pt}{\exhyphenpenalty=10000 \hyphenpenalty=10000 \T}
+\W{30pt}{\lefthyphenmin=5 \righthyphenmin=5 \T}
+\W{30pt}{\language=1 \T\language=0 \T\setlanguage1 \T\setlanguage0 \T}
+\W{30pt}{\hyphenchar\rm=-1 \T\hyphenchar\rm=`-}
+\W{30pt}{\hyphenchar\rm=`A \T\hyphenchar\rm=`-}
+\W{40pt}{\doublehyphendemerits=0 \finalhyphendemerits=100000000 \T}
+\W{30pt}{\noindent\hskip0pt affiliation\discretionary{a}{b}{c}affiliation\hskip0pt affiliation\-affiliation\hskip0pt affi\-liation}
+\W{30pt}{\noindent\hskip0pt\hbox{}affiliation\write1{x}\special{y}affiliation\penalty 3affiliation\hskip0pt affiliation\mark{x}\ affiliation\vadjust{x}\ affiliation\hbox{} affiliation\vrule}
+\W{30pt}{\tolerance=200 \emergencystretch=20pt \T}
+\lccode`\-=`\- \W{30pt}{\T}
+\W{30pt}{\patterns{a1b}\hyphenation{a#b}x}
+\W{10pt}{\noindent\hskip0pt fi\hskip0pt ffi\hskip0pt affine\hskip0pt shuffle\hskip0pt offprint\hskip0pt halfling}
+\hyphenation{of-f-i-ce af-f-i-ne s-h-uf-f-l-e of-fp-rint ha-l-f-l-ing f-l-u-f-f-y A-V-A-S-T}
+\lefthyphenmin=1 \righthyphenmin=1
+\W{10pt}{\noindent\hskip0pt office affine shuffle offprint halfling fluffy avast}
+\W{16pt}{\noindent\hskip0pt office affine shuffle offprint halfling fluffy \uchyph=1 AVAST}
+\W{16pt}{\it\hyphenchar\it=`-\noindent\hskip0pt office affine shuffle offprint halfling fluffy}
+\W{16pt}{\noindent\hskip0pt qaqbqcqd bobbobs dog cats obstacles on\hskip0pt}
+\setbox0\vbox{\hsize=16pt \noindent\hskip0pt bobbobs dog affine\par}\showbox0
+\end

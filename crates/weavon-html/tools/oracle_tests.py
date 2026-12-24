@@ -11,9 +11,14 @@ expects the oracle output without it.
 
 Usage: WEAVON_ORACLE_PANDOC=... python3 tools/oracle_tests.py
 """
-import json, os, subprocess
+import json, os, subprocess, sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from oracle import checked_oracle  # noqa: E402
 
 P = os.environ["WEAVON_ORACLE_PANDOC"]
+checked_oracle(P)
 A = ["", [], []]
 S = lambda t: {"t": "Str", "c": t}
 SP = {"t": "Space"}

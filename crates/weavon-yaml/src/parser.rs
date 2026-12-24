@@ -8,13 +8,14 @@ mod block;
 mod flow;
 mod properties;
 mod scalar;
+mod unexpected;
 
 use std::collections::HashMap;
 
-pub(crate) use properties::full_tag_size;
 use properties::{Handles, directives, first_content};
+pub(crate) use properties::{full_tag_size, node_name};
 
-use crate::error::{LineIndex, YamlError};
+use crate::error::{LineIndex, YamlError, is_printable};
 use crate::{Limits, Style};
 
 /// A node before alias expansion. `pos` is a byte position in the text.
@@ -77,13 +78,17 @@ pub(crate) fn parse(text: &str, lines: &LineIndex<'_>, limits: Limits) -> Result
                 .saturating_add(1)
                 .min(text.len());
         }
-        let mut parser = Parser::new(text.get(..end).unwrap_or(""), lines, pos, limits, explicit);
+        let mut parser = Parser::new(text.get(..end).unwrap_or(""), lines, pos, limits);
         parser.handles = handles;
         let root = parser.document(explicit)?;
         if let Some(root) = root {
             documents.push(RawDocument {
                 root,
-                anchor_name_lengths: std::mem::take(&mut parser.anchor_name_lengths),
+                anchor_name_lengths: parser
+                    .anchor_definitions
+                    .iter()
+                    .map(|anchor| anchor.name.chars().count())
+                    .collect(),
             });
         }
         match next {
@@ -101,7 +106,6 @@ pub(crate) fn parse(text: &str, lines: &LineIndex<'_>, limits: Limits) -> Result
                     lines,
                     at.saturating_add(3),
                     limits,
-                    false,
                 );
                 if let Err(at) = after.finish_line() {
                     return Err(
@@ -156,6 +160,7 @@ enum Parsed {
 struct Props {
     anchor: Option<(String, usize)>,
     tag: Option<String>,
+    end: usize,
 }
 
 impl Props {
@@ -169,6 +174,7 @@ impl Props {
         }
         self.anchor = self.anchor.take().or(more.anchor);
         self.tag = self.tag.take().or(more.tag);
+        self.end = more.end;
         true
     }
 
@@ -185,54 +191,14 @@ enum Stop {
     Flow,
 }
 
-/// A part of the path of a node, for error messages.
-pub(crate) enum Segment {
-    Key(String),
-    Index(usize),
-}
-
-/// Writes a message with the path of its node in front, as Pandoc does:
-/// `a.b[0]: message`.
-pub(crate) fn with_path(path: &[Segment], message: &str) -> String {
-    let mut out = String::new();
-    for part in path {
-        match part {
-            Segment::Key(key) => {
-                if !out.is_empty() {
-                    out.push('.');
-                }
-                out.push_str(key);
-            }
-            Segment::Index(i) => out.push_str(&format!("[{i}]")),
-        }
-    }
-    if out.is_empty() {
-        message.to_string()
-    } else {
-        format!("{out}: {message}")
-    }
-}
-
-/// Writes a key in double quotes, with the escapes that Pandoc uses.
-pub(crate) fn quote_key(key: &str) -> String {
-    let mut out = String::from("\"");
-    for c in key.chars() {
-        if c == '"' || c == '\\' {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out.push('"');
-    out
-}
-
 /// Writes a character in single quotes, with the escapes that Pandoc uses.
 fn shown(c: char) -> String {
     match c {
         '\'' => "'\\''".to_string(),
         '\\' => "'\\\\'".to_string(),
         '\t' => "'\\t'".to_string(),
-        c => format!("'{c}'"),
+        c if is_printable(c) => format!("'{c}'"),
+        c => format!("U+{:04X}", u32::from(c)),
     }
 }
 
@@ -245,8 +211,17 @@ enum FlowKind {
 #[derive(Default)]
 struct FlowState {
     indent: usize,
-    kinds: Vec<FlowKind>,
+    open: Vec<(FlowKind, usize)>,
     violation: Option<YamlError>,
+    /// `true` in a collection in the place of a key. Pandoc reports its errors
+    /// with the texts of the block context.
+    key: bool,
+}
+
+struct AnchorDefinition<'a> {
+    name: &'a str,
+    pos: usize,
+    shadowed: Option<usize>,
 }
 
 struct Parser<'a, 'b> {
@@ -254,15 +229,12 @@ struct Parser<'a, 'b> {
     lines: &'b LineIndex<'a>,
     pos: usize,
     max_depth: usize,
-    anchors: HashMap<String, usize>,
-    anchor_name_lengths: Vec<usize>,
-    path: Vec<Segment>,
+    anchors: HashMap<&'a str, usize>,
+    anchor_definitions: Vec<AnchorDefinition<'a>>,
     /// The properties in front of a node, for its first key when the node is
     /// a block mapping.
     key_props: Option<Props>,
     flow: FlowState,
-    /// `true` in a document that starts with `---`.
-    explicit: bool,
     handles: Handles,
 }
 
@@ -275,26 +247,38 @@ fn empty_scalar(pos: usize) -> Parsed {
 }
 
 impl<'a, 'b> Parser<'a, 'b> {
-    fn new(
-        text: &'a str,
-        lines: &'b LineIndex<'a>,
-        pos: usize,
-        limits: Limits,
-        explicit: bool,
-    ) -> Self {
+    fn new(text: &'a str, lines: &'b LineIndex<'a>, pos: usize, limits: Limits) -> Self {
         Parser {
             text,
             lines,
             pos,
             max_depth: limits.max_depth,
             anchors: HashMap::new(),
-            anchor_name_lengths: Vec::new(),
-            path: Vec::new(),
+            anchor_definitions: Vec::new(),
             key_props: None,
             flow: FlowState::default(),
-            explicit,
             handles: Handles::new(),
         }
+    }
+
+    fn define_anchor(&mut self, name: &'a str) -> usize {
+        let id = self.anchor_definitions.len();
+        self.anchor_definitions.push(AnchorDefinition {
+            name,
+            pos: self.pos,
+            shadowed: self.anchors.insert(name, id),
+        });
+        id
+    }
+
+    fn rewind(&mut self, start: usize) {
+        while let Some(anchor) = self.anchor_definitions.pop_if(|anchor| anchor.pos > start) {
+            match anchor.shadowed {
+                Some(id) => self.anchors.insert(anchor.name, id),
+                None => self.anchors.remove(anchor.name),
+            };
+        }
+        self.pos = start;
     }
 
     fn rest(&self) -> &'a str {
@@ -380,16 +364,30 @@ impl<'a, 'b> Parser<'a, 'b> {
         Ok(n)
     }
 
+    /// After enough spaces, a tab separates a scalar or a flow collection, but
+    /// a tab cannot indent a block collection.
+    fn enter_line(&mut self, parent: isize) -> Result<usize> {
+        let start = self.pos;
+        let n = self.rest().bytes().take_while(|b| *b == b' ').count();
+        self.pos += n;
+        if self.peek() == Some('\t') && n as isize > parent {
+            self.skip_spaces();
+            if !(self.at_block_collection() || self.at_comment_or_eol()) {
+                return Ok(n);
+            }
+        }
+        self.pos = start;
+        self.indent_here()?;
+        self.pos += n;
+        Ok(n)
+    }
+
     fn column(&self, pos: usize) -> usize {
         self.lines.mark(pos).column.saturating_sub(1)
     }
 
     fn error(&self, pos: usize, message: impl Into<String>) -> YamlError {
         self.lines.error(pos, message)
-    }
-
-    fn path_error(&self, pos: usize, message: &str) -> YamlError {
-        self.error(pos, with_path(&self.path, message))
     }
 
     fn check_depth(&self, depth: usize) -> Result<()> {
@@ -442,8 +440,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         if self.eof() {
             return Ok(explicit.then(|| scalar_raw(empty_scalar_at(after_marker))));
         }
-        let n = self.indent_here()?;
-        self.pos += n;
+        self.enter_line(-1)?;
         let value = self.block_node(-1, Context::Block, 0)?;
         self.end_of_document(value).map(Some)
     }
@@ -455,13 +452,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         } else {
             let n = self.indent_here()?;
             self.pos += n;
-            if n == 0 && self.at_dash_item() {
-                Err(self.error(self.pos, "unexpected list item among mapping entries"))
-            } else if n == 0 {
-                Err(self.unexpected_here())
-            } else {
-                Err(self.error(self.pos, "unexpected indentation"))
-            }
+            Err(self.unexpected_line(None))
         }
     }
 }
@@ -484,15 +475,6 @@ enum Context {
 impl Context {
     fn own_line(self) -> bool {
         matches!(self, Context::Block | Context::BelowKey)
-    }
-}
-
-impl Raw {
-    fn text(&self) -> Option<&str> {
-        match &self.kind {
-            RawKind::Scalar { text, .. } => Some(text),
-            _ => None,
-        }
     }
 }
 

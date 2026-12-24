@@ -13,19 +13,20 @@
 //!    bytes out.
 //! 5. [`weavon_wasm_result_free`] frees the result.
 //!
-//! Each operation catches each panic and returns [`CODE_PANIC`], so no
-//! unwind crosses the boundary. On `wasm32-unknown-unknown` the Rust
-//! standard library aborts on a panic. Then the module stops with a trap,
-//! and the host must make a new instance.
-//!
-//! Only this module has `unsafe` code. The work is in [`crate::api`].
+//! [`api::run`] catches each panic, so no unwind crosses the boundary. On
+//! `wasm32-unknown-unknown`, the Rust standard library aborts on a panic.
+//! Then the module gives the panic message to the host and stops with a
+//! trap, and the host must make a new instance.
 
 use std::alloc::{Layout, alloc, dealloc};
-use std::any::Any;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::ptr;
 
-use crate::api::{self, CODE_INVALID_ARG, CODE_PANIC, WasmOutput};
+use crate::api::{self, CODE_INVALID_ARG, Operation, WasmOutput};
+
+#[cfg(target_arch = "wasm32")]
+mod host;
 
 /// The largest buffer in bytes that [`weavon_wasm_alloc`] gives and that an
 /// operation reads (matches [`crate::api::MAX_REQUEST_BYTES`]).
@@ -87,6 +88,64 @@ pub unsafe extern "C" fn weavon_wasm_dealloc(ptr: *mut u8, len: usize) {
         // layout, because `buffer_layout` is a function of `len` only.
         unsafe { dealloc(ptr, layout) }
     }
+}
+
+thread_local! {
+    static PARTS: RefCell<BTreeMap<String, Vec<u8>>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+fn take_parts() -> BTreeMap<String, Vec<u8>> {
+    PARTS.take()
+}
+
+/// Gives the binary part `name` to the next operation, so the request does
+/// not need its base64 text. This module frees the two buffers. An empty
+/// `name` removes the parts that no operation took.
+///
+/// # Safety
+///
+/// Each non-null pointer came from [`weavon_wasm_alloc`] with the given
+/// length, and the caller wrote each byte and does not use the pointer again.
+#[allow(
+    unsafe_code,
+    reason = "exports an unmangled symbol that takes raw pointers into linear memory from the JavaScript host"
+)]
+// SAFETY: the symbol name is unique, and the signature matches the import
+// in `js/weavon.mjs`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn weavon_wasm_add_part(
+    name: *mut u8,
+    name_len: usize,
+    data: *mut u8,
+    data_len: usize,
+) {
+    // SAFETY: the caller keeps the contract of `owned_buffer`.
+    let (name, data) = unsafe { (owned_buffer(name, name_len), owned_buffer(data, data_len)) };
+    if name.is_empty() {
+        drop(take_parts());
+        return;
+    }
+    let name = String::from_utf8_lossy(&name).into_owned();
+    PARTS.with_borrow_mut(|parts| parts.insert(name, data));
+}
+
+/// Takes a buffer from the host. A null pointer or a length of 0 is empty.
+///
+/// # Safety
+///
+/// A non-null `ptr` came from `weavon_wasm_alloc(len)` with the same `len`,
+/// each byte has a value, and nothing else uses the buffer.
+#[allow(
+    unsafe_code,
+    reason = "is an unsafe function over a raw pointer into linear memory from the JavaScript host"
+)]
+unsafe fn owned_buffer(ptr: *mut u8, len: usize) -> Vec<u8> {
+    if ptr.is_null() || len == 0 {
+        return Vec::new();
+    }
+    // SAFETY: `weavon_wasm_alloc` gives memory of the global allocator with
+    // the size `len` and the alignment 1, which is the layout of this vector.
+    unsafe { Vec::from_raw_parts(ptr, len, len) }
 }
 
 /// Returns the code of a result: [`api::CODE_OK`] or an error code. A null
@@ -176,7 +235,7 @@ pub unsafe extern "C" fn weavon_wasm_result_free(res: *mut WasmResult) {
 // in `js/weavon.mjs`.
 #[unsafe(no_mangle)]
 pub extern "C" fn weavon_wasm_version() -> *mut WasmResult {
-    into_raw(guarded(api::version))
+    into_raw(api::version())
 }
 
 /// Returns the format of the input bytes as JSON. See [`api::sniff_format`].
@@ -194,7 +253,7 @@ pub extern "C" fn weavon_wasm_version() -> *mut WasmResult {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn weavon_wasm_sniff_format(ptr: *const u8, len: usize) -> *mut WasmResult {
     // SAFETY: the caller keeps the contract of `request_bytes`.
-    unsafe { call(ptr, len, api::sniff_format) }
+    unsafe { call(ptr, len, Operation::SniffFormat) }
 }
 
 /// Converts a document. See [`api::convert`].
@@ -212,7 +271,7 @@ pub unsafe extern "C" fn weavon_wasm_sniff_format(ptr: *const u8, len: usize) ->
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn weavon_wasm_convert(ptr: *const u8, len: usize) -> *mut WasmResult {
     // SAFETY: the caller keeps the contract of `request_bytes`.
-    unsafe { call(ptr, len, api::convert) }
+    unsafe { call(ptr, len, Operation::Convert) }
 }
 
 /// Converts a document and returns the output, Pandoc-compatible log, and
@@ -234,7 +293,7 @@ pub unsafe extern "C" fn weavon_wasm_convert_with_log(
     len: usize,
 ) -> *mut WasmResult {
     // SAFETY: the caller keeps the contract of `request_bytes`.
-    unsafe { call(ptr, len, api::convert_with_log) }
+    unsafe { call(ptr, len, Operation::ConvertWithLog) }
 }
 
 /// Compares two documents. See [`api::diff`].
@@ -252,7 +311,7 @@ pub unsafe extern "C" fn weavon_wasm_convert_with_log(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn weavon_wasm_diff(ptr: *const u8, len: usize) -> *mut WasmResult {
     // SAFETY: the caller keeps the contract of `request_bytes`.
-    unsafe { call(ptr, len, api::diff) }
+    unsafe { call(ptr, len, Operation::Diff) }
 }
 
 /// Splits a document into chunks. See [`api::chunk`].
@@ -270,7 +329,7 @@ pub unsafe extern "C" fn weavon_wasm_diff(ptr: *const u8, len: usize) -> *mut Wa
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn weavon_wasm_chunk(ptr: *const u8, len: usize) -> *mut WasmResult {
     // SAFETY: the caller keeps the contract of `request_bytes`.
-    unsafe { call(ptr, len, api::chunk) }
+    unsafe { call(ptr, len, Operation::Chunk) }
 }
 
 /// Checks a document. See [`api::lint`].
@@ -288,7 +347,7 @@ pub unsafe extern "C" fn weavon_wasm_chunk(ptr: *const u8, len: usize) -> *mut W
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn weavon_wasm_lint(ptr: *const u8, len: usize) -> *mut WasmResult {
     // SAFETY: the caller keeps the contract of `request_bytes`.
-    unsafe { call(ptr, len, api::lint) }
+    unsafe { call(ptr, len, Operation::Lint) }
 }
 
 /// Returns the format, the outline and the block addresses of a document. See
@@ -307,7 +366,7 @@ pub unsafe extern "C" fn weavon_wasm_lint(ptr: *const u8, len: usize) -> *mut Wa
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn weavon_wasm_inspect(ptr: *const u8, len: usize) -> *mut WasmResult {
     // SAFETY: the caller keeps the contract of `request_bytes`.
-    unsafe { call(ptr, len, api::inspect) }
+    unsafe { call(ptr, len, Operation::Inspect) }
 }
 
 /// Returns the text of a document or of one block. See [`api::extract`].
@@ -325,7 +384,7 @@ pub unsafe extern "C" fn weavon_wasm_inspect(ptr: *const u8, len: usize) -> *mut
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn weavon_wasm_extract(ptr: *const u8, len: usize) -> *mut WasmResult {
     // SAFETY: the caller keeps the contract of `request_bytes`.
-    unsafe { call(ptr, len, api::extract) }
+    unsafe { call(ptr, len, Operation::Extract) }
 }
 
 /// Checks a document and gives each finding its block address. See
@@ -344,7 +403,43 @@ pub unsafe extern "C" fn weavon_wasm_extract(ptr: *const u8, len: usize) -> *mut
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn weavon_wasm_check(ptr: *const u8, len: usize) -> *mut WasmResult {
     // SAFETY: the caller keeps the contract of `request_bytes`.
-    unsafe { call(ptr, len, api::check) }
+    unsafe { call(ptr, len, Operation::Check) }
+}
+
+/// Replaces text in a document. See [`api::edit`].
+///
+/// # Safety
+///
+/// `ptr` is null with `len` 0, or points to `len` readable bytes that do not
+/// change during the call.
+#[allow(
+    unsafe_code,
+    reason = "exports an unmangled symbol that takes raw pointers into linear memory from the JavaScript host"
+)]
+// SAFETY: the symbol name is unique, and the signature matches the import
+// in `js/weavon.mjs`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn weavon_wasm_edit(ptr: *const u8, len: usize) -> *mut WasmResult {
+    // SAFETY: the caller keeps the contract of `request_bytes`.
+    unsafe { call(ptr, len, Operation::Edit) }
+}
+
+/// Returns the names of the formats. See [`api::formats`].
+///
+/// # Safety
+///
+/// `ptr` is null with `len` 0, or points to `len` readable bytes that do not
+/// change during the call.
+#[allow(
+    unsafe_code,
+    reason = "exports an unmangled symbol that takes raw pointers into linear memory from the JavaScript host"
+)]
+// SAFETY: the symbol name is unique, and the signature matches the import
+// in `js/weavon.mjs`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn weavon_wasm_formats(ptr: *const u8, len: usize) -> *mut WasmResult {
+    // SAFETY: the caller keeps the contract of `request_bytes`.
+    unsafe { call(ptr, len, Operation::Formats) }
 }
 
 /// Reads the request bytes and runs an operation on them.
@@ -357,13 +452,25 @@ pub unsafe extern "C" fn weavon_wasm_check(ptr: *const u8, len: usize) -> *mut W
     unsafe_code,
     reason = "is an unsafe function over a raw pointer into linear memory from the JavaScript host"
 )]
-unsafe fn call(ptr: *const u8, len: usize, operation: fn(&[u8]) -> WasmOutput) -> *mut WasmResult {
+unsafe fn call(ptr: *const u8, len: usize, operation: Operation) -> *mut WasmResult {
+    let parts = take_parts();
     // SAFETY: the caller keeps the contract of `request_bytes`.
     let output = match unsafe { request_bytes(ptr, len) } {
-        Ok(bytes) => guarded(|| operation(bytes)),
+        Ok(bytes) => with_session(|mut session| {
+            session.parts = parts;
+            api::run(operation, bytes, session)
+        }),
         Err(output) => output,
     };
     into_raw(output)
+}
+
+#[cfg(target_arch = "wasm32")]
+use host::with_session;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn with_session(operation: impl FnOnce(crate::session::Session) -> WasmOutput) -> WasmOutput {
+    operation(crate::session::Session::wasm())
 }
 
 /// Reads a pointer and length pair. A null pointer with length 0 is empty.
@@ -396,21 +503,6 @@ unsafe fn request_bytes<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], Wasm
     // that do not change, and `len` is at most `MAX_ALLOC_BYTES`, which is
     // less than `isize::MAX`.
     Ok(unsafe { std::slice::from_raw_parts(ptr, len) })
-}
-
-/// Runs an operation and turns each panic into [`CODE_PANIC`].
-fn guarded(operation: impl FnOnce() -> WasmOutput) -> WasmOutput {
-    catch_unwind(AssertUnwindSafe(operation))
-        .unwrap_or_else(|payload| WasmOutput::error(CODE_PANIC, &panic_message(payload.as_ref())))
-}
-
-fn panic_message(payload: &(dyn Any + Send)) -> String {
-    let detail = payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("no message");
-    format!("Weavon stopped on an internal error: {detail}")
 }
 
 fn into_raw(output: WasmOutput) -> *mut WasmResult {
@@ -468,6 +560,28 @@ mod tests {
     fn error_text(bytes: &[u8]) -> String {
         let value: serde_json::Value = serde_json::from_slice(bytes).unwrap();
         value["error"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn a_part_belongs_to_the_next_operation_only() {
+        let give = |bytes: &[u8]| {
+            let ptr = weavon_wasm_alloc(bytes.len());
+            // SAFETY: `ptr` has `bytes.len()` writable bytes.
+            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len()) };
+            ptr
+        };
+        let add = |name: &[u8], data: &[u8]| {
+            // SAFETY: each buffer came from `weavon_wasm_alloc` with its length.
+            unsafe { weavon_wasm_add_part(give(name), name.len(), give(data), data.len()) }
+        };
+        let convert = || run(weavon_wasm_convert, br#"{"to": "html"}"#);
+        add(b"input", b"*a*");
+        assert_eq!(convert(), (CODE_OK, b"<p><em>a</em></p>\n".to_vec()));
+        assert_eq!(convert().0, CODE_INVALID_ARG);
+        add(b"input", b"*a*");
+        // SAFETY: a null pointer is empty.
+        unsafe { weavon_wasm_add_part(ptr::null_mut(), 0, ptr::null_mut(), 0) };
+        assert_eq!(convert().0, CODE_INVALID_ARG);
     }
 
     #[test]
@@ -544,16 +658,6 @@ mod tests {
             String::from_utf8(bytes)
                 .unwrap()
                 .contains("\"pandoc_version\":\"3.14\"")
-        );
-    }
-
-    #[test]
-    fn a_panic_becomes_a_code_and_does_not_unwind() {
-        let output = guarded(|| panic!("boom"));
-        assert_eq!(output.code, CODE_PANIC);
-        assert_eq!(
-            error_text(&output.data),
-            "Weavon stopped on an internal error: boom"
         );
     }
 }

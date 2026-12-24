@@ -37,10 +37,15 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from oracle import checked_oracle  # noqa: E402
 
 CRATE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WT = os.path.dirname(os.path.dirname(CRATE))
 ORACLE = os.environ["WEAVON_ORACLE_PANDOC"]
+checked_oracle(ORACLE)
 BASE = os.path.join(os.environ["TMPDIR"], "cli-s4b", "yaml")
 OUT = os.path.join(CRATE, "tests", "data", "yaml-texts.json")
 DOC = '{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[]}'

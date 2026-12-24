@@ -344,7 +344,7 @@ pub(crate) mod bibliography {
     use crate::filter::{BibFormat, Hooks};
     use crate::markup::Markup;
     use crate::output;
-    use crate::reference::{Reference, Val};
+    use crate::reference::{Reference, Val, raw_date_edtf};
     use crate::types::Locale;
 
     /// Reads bibliography files and inline reference metadata without a citation style.
@@ -517,7 +517,11 @@ pub(crate) mod bibliography {
                             .bib_references
                             .as_mut()
                             .ok_or_else(|| unsupported_bibliography(file))?;
-                        read(context, text, file, kind)?
+                        let mut items = read(context, text, file, kind)?;
+                        if kind != BibFormat::Ris {
+                            items.iter_mut().for_each(literal_dates);
+                        }
+                        items
                     }
                     _ => return Err(unknown_format(file).into()),
                 };
@@ -531,6 +535,24 @@ pub(crate) mod bibliography {
             }
         }
         Ok(out)
+    }
+
+    /// Stores the value of a date variable as literal text when the value is
+    /// no date. The oracle prints `year = {in press}` of a `.bib` file, but not
+    /// the same value in the `references` metadata.
+    fn literal_dates(item: &mut MetaValue) {
+        let MetaValue::MetaMap(map) = item else {
+            return;
+        };
+        for name in ["issued", "original-date", "accessed", "event-date"] {
+            if let Some(date) = map.get_mut(name)
+                && let MetaValue::MetaString(text) = &*date
+                && (text.trim().is_empty() || raw_date_edtf(text).is_none())
+            {
+                let literal = MetaValue::MetaString(text.clone());
+                *date = MetaValue::MetaMap([("literal".into(), literal)].into());
+            }
+        }
     }
 
     /// Returns the error for a bibliography format that has no reader.
@@ -720,7 +742,12 @@ mod tests {
         };
         assert_eq!(term("sv", "page"), "s.");
         assert_eq!(term("bal-PK", "page"), "تاکدیم");
-        assert_eq!(term("bal-PK", "et-al"), "et al.");
+        let et_al = if cfg!(feature = "full-csl-locales") {
+            "ءُ دگہ"
+        } else {
+            "et al."
+        };
+        assert_eq!(term("bal-PK", "et-al"), et_al);
     }
 
     #[test]

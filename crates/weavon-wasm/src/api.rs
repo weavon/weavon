@@ -7,43 +7,40 @@
 //!
 //! Each operation:
 //!
-//! - runs on [`PureHost::sandboxed`] with the limits of
-//!   [`ConversionLimits::restricted`], so it does not read or write host files, use
-//!   the network or read the environment;
-//! - sets no deadline, because `std::time::Instant::now` stops the module
-//!   on `wasm32-unknown-unknown`;
-//! - rejects an input larger than [`MAX_INPUT_BYTES`] and an output larger
-//!   than [`MAX_OUTPUT_BYTES`];
-//! - frees each document tree with [`drop_deep`](weavon_ast::drop_deep), so a deep tree does not
+//! - gets the callbacks, the limits and the cancel token of its host from a
+//!   [`Session`]. With no callback it does not read or write files, use the
+//!   network or read the environment;
+//! - rejects an input and an output that are larger than the limits of the
+//!   session ([`MAX_INPUT_BYTES`] and [`MAX_OUTPUT_BYTES`] in the module);
+//! - frees each document tree with [`drop_deep`], so a deep tree does not
 //!   overflow the small stack of a WebAssembly module.
 
 #![forbid(unsafe_code)]
 
+use std::any::Any;
 use std::collections::BTreeMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use weavon::formats;
+use weavon::document_tools::ExtractError;
 use weavon_ast::json::JsonWriter;
-use weavon_core::{
-    CompatMode, Context, ConversionLimits, Error, FormatId, PureHost, SniffConfidence,
-    templates::Val,
-};
+use weavon_ast::{Pandoc, drop_deep};
+use weavon_core::{Context, Error, SniffConfidence, WriterOptions};
 
 use crate::base64;
+use crate::session::Session;
 
 mod document;
+mod edit;
+mod filters;
+mod inventory;
 mod options;
 mod pipeline;
+mod template;
 
-pub use document::{check, chunk, diff, extract, inspect, lint};
-use options::{
-    convert_metadata_map, convert_variables_map, parse_request_options, reader_options,
-    writer_options,
-};
-use pipeline::{
-    add_media, check_pdf_request, default_template, input_bytes, run_conversion_pipeline,
-};
+use filters::FilterStep;
+use pipeline::Conversion;
 
 /// The call succeeded.
 pub const CODE_OK: i32 = 0;
@@ -55,6 +52,10 @@ pub const CODE_CONVERT: i32 = 2;
 pub const CODE_PANIC: i32 = 3;
 /// The request or a text input is not valid UTF-8.
 pub const CODE_UTF8: i32 = 4;
+/// The cancel token of the session stopped the operation.
+pub const CODE_CANCELLED: i32 = 5;
+/// The operation passed its time limit.
+pub const CODE_TIMEOUT: i32 = 6;
 
 /// The largest input in bytes: the text or decoded bytes of the document
 /// plus the decoded media files (16 MiB).
@@ -99,9 +100,33 @@ impl WasmOutput {
         }
     }
 
+    /// Returns the result of an operation that the host cancelled.
+    pub fn cancelled() -> Self {
+        Self::error(CODE_CANCELLED, &Error::Cancelled.to_string())
+    }
+
+    /// Returns the result of an operation that passed its time limit.
+    pub fn timeout() -> Self {
+        Self::error(CODE_TIMEOUT, &Error::Timeout.to_string())
+    }
+
     /// Returns `true` when the operation succeeded.
     pub fn is_ok(&self) -> bool {
         self.code == CODE_OK
+    }
+
+    /// Returns the message of a failed result.
+    pub fn message(&self) -> String {
+        serde_json::from_slice::<serde_json::Value>(&self.data)
+            .ok()
+            .and_then(|value| value.get("error")?.as_str().map(str::to_owned))
+            .unwrap_or_else(|| String::from_utf8_lossy(&self.data).into_owned())
+    }
+}
+
+impl From<Error> for WasmOutput {
+    fn from(error: Error) -> Self {
+        Failure::from(error).into()
     }
 }
 
@@ -111,6 +136,8 @@ enum Failure {
     InvalidArg(String),
     Utf8(String),
     Convert(String),
+    Cancelled,
+    Timeout,
 }
 
 impl From<Error> for Failure {
@@ -121,7 +148,30 @@ impl From<Error> for Failure {
                 offset,
                 byte,
             } => Failure::Utf8(format_utf8_error(&source, offset, byte)),
+            Error::Cancelled => Failure::Cancelled,
+            Error::Timeout => Failure::Timeout,
             _ => Failure::Convert(error.to_string()),
+        }
+    }
+}
+
+impl From<Failure> for WasmOutput {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::InvalidArg(message) => WasmOutput::error(CODE_INVALID_ARG, &message),
+            Failure::Utf8(message) => WasmOutput::error(CODE_UTF8, &message),
+            Failure::Convert(message) => WasmOutput::error(CODE_CONVERT, &message),
+            Failure::Cancelled => WasmOutput::cancelled(),
+            Failure::Timeout => WasmOutput::timeout(),
+        }
+    }
+}
+
+impl From<ExtractError> for Failure {
+    fn from(error: ExtractError) -> Self {
+        match error {
+            ExtractError::Address(message) => Failure::InvalidArg(message),
+            ExtractError::Write(error) => Failure::from(error),
         }
     }
 }
@@ -144,33 +194,28 @@ fn invalid(message: impl Into<String>) -> Failure {
     Failure::InvalidArg(message.into())
 }
 
-/// Makes the result of an operation. An output larger than
-/// [`MAX_OUTPUT_BYTES`] is a conversion error.
-fn finish(result: Result<Vec<u8>, Failure>) -> WasmOutput {
-    finish_with_limit(result, MAX_OUTPUT_BYTES)
-}
-
-fn finish_with_limit(result: Result<Vec<u8>, Failure>, max_bytes: usize) -> WasmOutput {
+fn finish(result: Result<Vec<u8>, Failure>, max_bytes: usize) -> WasmOutput {
     match result {
         Ok(bytes) if bytes.len() > max_bytes => WasmOutput::error(
             CODE_CONVERT,
             &format!("the output is larger than the limit of {max_bytes} bytes."),
         ),
         Ok(bytes) => WasmOutput::ok(bytes),
-        Err(Failure::InvalidArg(message)) => WasmOutput::error(CODE_INVALID_ARG, &message),
-        Err(Failure::Utf8(message)) => WasmOutput::error(CODE_UTF8, &message),
-        Err(Failure::Convert(message)) => WasmOutput::error(CODE_CONVERT, &message),
+        Err(failure) => failure.into(),
     }
 }
 
-/// Decodes a JSON request. An unknown field is an error, so a typing error
-/// in a field name does not go unseen.
-fn parse<T: DeserializeOwned>(request: &[u8]) -> Result<T, Failure> {
+fn check_request(request: &[u8]) -> Result<(), Failure> {
     if request.len() > MAX_REQUEST_BYTES {
         return Err(invalid(format!(
             "the request is larger than the limit of {MAX_REQUEST_BYTES} bytes."
         )));
     }
+    Ok(())
+}
+
+fn parse<T: DeserializeOwned>(request: &[u8]) -> Result<T, Failure> {
+    check_request(request)?;
     let text = std::str::from_utf8(request)
         .map_err(|_| Failure::Utf8("the request is not valid UTF-8.".to_owned()))?;
     serde_json::from_str(text).map_err(|error| {
@@ -181,42 +226,64 @@ fn parse<T: DeserializeOwned>(request: &[u8]) -> Result<T, Failure> {
     })
 }
 
-/// Rejects a text input that is larger than [`MAX_INPUT_BYTES`].
-fn check_input(name: &str, input: &[u8]) -> Result<(), Failure> {
-    if input.len() > MAX_INPUT_BYTES {
+fn check_input(name: &str, input: &[u8], max_bytes: usize) -> Result<(), Failure> {
+    if input.len() > max_bytes {
         return Err(invalid(format!(
-            "{name} is larger than the limit of {MAX_INPUT_BYTES} bytes."
+            "{name} is larger than the limit of {max_bytes} bytes."
         )));
     }
     Ok(())
 }
 
-/// The limits of each operation: [`ConversionLimits::restricted`] with the
-/// input and output limits of the module and lower limits for resources and
-/// archives.
-fn wasm_limits() -> ConversionLimits {
-    let mut conversion = ConversionLimits::restricted();
-    let limits = &mut conversion.limits;
-    limits.max_input_size = MAX_INPUT_BYTES as u64;
-    limits.max_output_size = MAX_OUTPUT_BYTES as u64;
-    limits.max_resource_size = MAX_INPUT_BYTES as u64;
-    limits.max_embedded_size = MAX_OUTPUT_BYTES as u64;
-    limits.max_archive_size = limits.max_archive_size.min((MAX_OUTPUT_BYTES * 2) as u64);
-    limits.max_nesting_depth = MAX_NESTING_DEPTH;
-    conversion
+fn too_large(max_bytes: usize) -> Failure {
+    invalid(format!(
+        "the input and the other files are larger than the limit of {max_bytes} bytes."
+    ))
 }
 
-/// Returns a context with no system access, the limits of the module and
-/// no deadline.
-fn sandboxed_context(mode: CompatMode, source_date_epoch: Option<i64>) -> Context {
-    let mut context = Context::new(PureHost::sandboxed().boxed());
-    context.set_conversion_limits(wasm_limits());
-    context.set_compat_mode(mode);
-    context.set_deadline(None);
-    if source_date_epoch.is_some() {
-        context.set_source_date_epoch(source_date_epoch);
+/// Copies a request from memory that the host owns. It returns the bytes of
+/// `request` and puts the parts into `session`. It checks each size before
+/// the first copy, so a request above the limits needs no memory.
+///
+/// # Errors
+///
+/// Returns [`CODE_INVALID_ARG`] for a request above [`MAX_REQUEST_BYTES`] or
+/// for parts above the limits of `session`.
+pub fn copy_request(
+    operation: Operation,
+    request: &[u8],
+    parts: &[(String, &[u8])],
+    session: &mut Session,
+) -> Result<Vec<u8>, WasmOutput> {
+    check_sizes(operation, request, parts, session.max_input_bytes())?;
+    session.parts = parts
+        .iter()
+        .map(|(name, bytes)| (name.clone(), bytes.to_vec()))
+        .collect();
+    Ok(request.to_vec())
+}
+
+fn check_sizes(
+    operation: Operation,
+    request: &[u8],
+    parts: &[(String, &[u8])],
+    max_bytes: usize,
+) -> Result<(), Failure> {
+    match operation {
+        Operation::SniffFormat => check_input("input", request, max_bytes)?,
+        _ => check_request(request)?,
     }
-    context
+    let documents = if operation == Operation::Diff { 2 } else { 1 };
+    let max_total = max_bytes.saturating_mul(documents);
+    let mut total = 0_usize;
+    for (name, bytes) in parts {
+        check_input(name, bytes, max_bytes)?;
+        total = total.saturating_add(bytes.len());
+    }
+    if total > max_total {
+        return Err(too_large(max_total));
+    }
+    Ok(())
 }
 
 /// Returns an optional format name. An empty name is no name.
@@ -224,8 +291,133 @@ fn format_name(from: Option<&str>) -> Option<&str> {
     from.filter(|name| !name.is_empty())
 }
 
+/// An operation of the module.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Operation {
+    /// See [`version`].
+    Version,
+    /// Returns the format names that `from` and `to` accept.
+    Formats,
+    /// See [`sniff_format`].
+    SniffFormat,
+    /// See [`convert`].
+    Convert,
+    /// See [`convert_with_log`].
+    ConvertWithLog,
+    /// See [`diff`].
+    Diff,
+    /// See [`chunk`].
+    Chunk,
+    /// See [`lint`].
+    Lint,
+    /// See [`inspect`].
+    Inspect,
+    /// See [`extract`].
+    Extract,
+    /// See [`check`].
+    Check,
+    /// See [`edit`].
+    Edit,
+}
+
+impl Operation {
+    /// Each operation and its name.
+    pub const ALL: [(&'static str, Operation); 12] = [
+        ("version", Operation::Version),
+        ("formats", Operation::Formats),
+        ("sniff_format", Operation::SniffFormat),
+        ("convert", Operation::Convert),
+        ("convert_with_log", Operation::ConvertWithLog),
+        ("diff", Operation::Diff),
+        ("chunk", Operation::Chunk),
+        ("lint", Operation::Lint),
+        ("inspect", Operation::Inspect),
+        ("extract", Operation::Extract),
+        ("check", Operation::Check),
+        ("edit", Operation::Edit),
+    ];
+
+    /// Returns the operation with this name.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .find_map(|&(known, operation)| (known == name).then_some(operation))
+    }
+}
+
+/// Runs an operation on the bytes of a request with the callbacks and the
+/// limits of `session`. A panic gives [`CODE_PANIC`].
+pub fn run(operation: Operation, request: &[u8], session: Session) -> WasmOutput {
+    catch_panic(|| Ok(run_operation(operation, request, session))).unwrap_or_else(|error| error)
+}
+
+/// Runs `work` and returns a panic in it as an error with [`CODE_PANIC`].
+pub fn catch_panic<T>(work: impl FnOnce() -> Result<T, WasmOutput>) -> Result<T, WasmOutput> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|payload| {
+        let detail = panic_detail(payload.as_ref());
+        Err(WasmOutput::error(
+            CODE_PANIC,
+            &format!("Weavon stopped on an internal error: {detail}"),
+        ))
+    })
+}
+
+pub(crate) fn panic_detail(payload: &(dyn Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("no message")
+}
+
+fn run_operation(operation: Operation, request: &[u8], mut session: Session) -> WasmOutput {
+    let max_bytes = session.max_output_bytes();
+    let max_base64_json_bytes = max_bytes.saturating_mul(2);
+    let session = &mut session;
+    let result = match operation {
+        Operation::Version => return version(),
+        Operation::Formats => parse(request).and_then(inventory::formats),
+        Operation::SniffFormat => sniff_request(request, session),
+        Operation::Convert => parse(request)
+            .and_then(|request| convert_request(request, session))
+            .map(|(output, _)| output.into_bytes()),
+        Operation::ConvertWithLog => {
+            let result =
+                parse(request).and_then(|request| convert_with_log_request(request, session));
+            return finish(result, max_base64_json_bytes);
+        }
+        Operation::Diff => parse(request).and_then(|request| document::diff(request, session)),
+        Operation::Chunk => parse(request).and_then(|request| document::chunk(request, session)),
+        Operation::Lint => parse(request).and_then(|request| document::lint(request, session)),
+        Operation::Inspect => {
+            parse(request).and_then(|request| document::inspect(request, session))
+        }
+        Operation::Extract => {
+            parse(request).and_then(|request| document::extract(request, session))
+        }
+        Operation::Check => parse(request).and_then(|request| document::check(request, session)),
+        Operation::Edit => {
+            let result = parse(request).and_then(|request| edit::edit(request, session));
+            return finish(result, max_base64_json_bytes);
+        }
+    };
+    finish(result, max_bytes)
+}
+
 // ---------------------------------------------------------------------------
 // version and sniff_format
+
+/// Returns the format names that `from` and `to` accept, as
+/// `{"input": [...], "output": [...]}`. The request has the field `compat`.
+pub fn formats(request: &[u8]) -> WasmOutput {
+    run(Operation::Formats, request, Session::wasm())
+}
+
+/// Returns the input format of `bytes` as JSON: `{"format": "docx"}`, or
+/// `{"format": null}` when no format signature matches.
+pub fn sniff_format(bytes: &[u8]) -> WasmOutput {
+    run(Operation::SniffFormat, bytes, Session::wasm())
+}
 
 /// The Cargo features of the module and whether each one is on.
 fn features() -> Vec<&'static str> {
@@ -257,16 +449,83 @@ pub fn version() -> WasmOutput {
     WasmOutput::ok(value.to_string().into_bytes())
 }
 
-/// Returns the input format of `bytes` as JSON: `{"format": "docx"}`, or
-/// `{"format": null}` when no format signature matches.
-pub fn sniff_format(bytes: &[u8]) -> WasmOutput {
-    finish(check_input("input", bytes).map(|()| {
+fn sniff_request(bytes: &[u8], session: &Session) -> Result<Vec<u8>, Failure> {
+    check_input("input", bytes, session.max_input_bytes()).map(|()| {
         let found = weavon_core::sniff_format(bytes);
         let format = (found.confidence != SniffConfidence::Fallback).then_some(found.format);
         serde_json::json!({ "format": format })
             .to_string()
             .into_bytes()
-    }))
+    })
+}
+
+/// Compares two documents in native mode.
+///
+/// The request fields are `old` or `old_base64`, `new` or `new_base64`, `from`
+/// (default: sniff each input), `old_format`, `new_format`, `to`
+/// (`criticmarkup` (the default), `html`, `markdown`, `json`, `docx` with the
+/// `office` feature, or `pdf` with the `pdf` feature), `author`, `date` and
+/// `source_date_epoch`.
+pub fn diff(request: &[u8]) -> WasmOutput {
+    run(Operation::Diff, request, Session::wasm())
+}
+
+/// Splits a document into chunks for retrieval, as JSON Lines.
+///
+/// The request fields are `input` or `input_base64`, `from`, `source` (the
+/// file name of the input), `max_tokens` (default 512, at most
+/// [`MAX_CHUNK_TOKENS`]), `overlap_tokens` (default 64, less than
+/// `max_tokens`), `main_content` and `clean`. The chunks together have at
+/// most [`MAX_OUTPUT_BYTES`] bytes.
+pub fn chunk(request: &[u8]) -> WasmOutput {
+    run(Operation::Chunk, request, Session::wasm())
+}
+
+/// Checks a document in native mode.
+///
+/// The request fields are `input` or `input_base64`, `from` and `format`
+/// (`json` (the default), `sarif` or `human`).
+pub fn lint(request: &[u8]) -> WasmOutput {
+    run(Operation::Lint, request, Session::wasm())
+}
+
+/// Returns the format, the metadata keys, the outline and the address of
+/// each top-level block, as JSON.
+///
+/// The request has the fields `input` or `input_base64`, `from`, `source`
+/// (the source name of the addresses, default `-`), `main_content` and
+/// `clean`.
+pub fn inspect(request: &[u8]) -> WasmOutput {
+    run(Operation::Inspect, request, Session::wasm())
+}
+
+/// Returns the text of the document, or of the part at `address`, as JSON.
+///
+/// The request fields are the fields of [`inspect`], `address` (for example
+/// `b2`, `notes.md#h4.2`, `p14/b3` or `Summary/A1:C4`, default the whole
+/// document), `tokens` (default 4000) and `envelope` (put the text in an
+/// untrusted-content envelope).
+pub fn extract(request: &[u8]) -> WasmOutput {
+    run(Operation::Extract, request, Session::wasm())
+}
+
+/// Checks the document and returns each finding with its address, as JSON.
+/// The checks do not read linked files.
+///
+/// The request fields are the fields of [`inspect`].
+pub fn check(request: &[u8]) -> WasmOutput {
+    run(Operation::Check, request, Session::wasm())
+}
+
+/// Replaces text in a text document or a DOCX package, and returns the new
+/// document and its receipt as JSON.
+///
+/// The request fields are `input` or `input_base64`, `from`, `source`, `old`
+/// (the text to find), `new`, `replace_all`, `address` (one block of a text
+/// document), `expect_sha256` (the digest of the input) and `track_changes`
+/// (`author` and `date` of a tracked change in a DOCX package).
+pub fn edit(request: &[u8]) -> WasmOutput {
+    run(Operation::Edit, request, Session::wasm())
 }
 
 // ---------------------------------------------------------------------------
@@ -348,6 +607,21 @@ struct ConvertRequest {
     list_tables: bool,
     figure_caption_position: Option<String>,
     table_caption_position: Option<String>,
+    template: Option<String>,
+    template_name: Option<String>,
+    reference_doc_base64: Option<String>,
+    #[serde(default)]
+    files: BTreeMap<String, String>,
+    #[serde(default)]
+    filters: Vec<FilterStep>,
+    #[serde(default)]
+    citeproc: bool,
+    #[serde(default)]
+    bibliography: Vec<String>,
+    csl: Option<String>,
+    citation_abbreviations: Option<String>,
+    #[serde(default)]
+    enable_include: bool,
 }
 
 /// Converted output before wire framing.
@@ -394,12 +668,23 @@ impl ConvertedOutput {
 /// `list_of_figures`, `list_of_tables`, `track_changes`,
 /// `indented_code_classes`, `cite_method`, `list_tables`,
 /// `figure_caption_position`, `table_caption_position`).
+///
+/// These fields run more steps:
+///
+/// - `template` is the text of a template and makes the output standalone.
+///   `template_name` gives the folder and the extension of its partials.
+/// - `reference_doc_base64` gives the styles of DOCX, ODT and PPTX output.
+/// - `files` maps a path to base64 text. The conversion can read these files,
+///   for example a bibliography, a style or a partial.
+/// - `filters` is a list of steps that run in order: `{"type": "citeproc"}`,
+///   `{"type": "wasm", "module_base64": ...}`, `{"type": "lua", "source":
+///   ...}` with the `lua` feature, and `{"type": "host"}` for the callback of
+///   the host.
+/// - `citeproc` runs the citation step after `filters`. `bibliography`, `csl`
+///   and `citation_abbreviations` set the metadata that the step reads.
+/// - `enable_include` replaces each include block with its file.
 pub fn convert(request: &[u8]) -> WasmOutput {
-    finish(
-        parse(request)
-            .and_then(convert_request_with_context)
-            .map(|(output, _)| output.into_bytes()),
-    )
+    run(Operation::Convert, request, Session::wasm())
 }
 
 /// Converts a document and returns the output, the Pandoc-compatible `log`,
@@ -408,130 +693,82 @@ pub fn convert(request: &[u8]) -> WasmOutput {
 /// The result contains `output` for text formats and `output_base64` for
 /// binary formats such as `pdf`, `docx`, and `epub`.
 pub fn convert_with_log(request: &[u8]) -> WasmOutput {
-    let result = parse(request)
-        .and_then(convert_request_with_context)
-        .and_then(|(output, context)| {
-            if output.byte_len() > MAX_OUTPUT_BYTES {
-                return Err(Failure::Convert(format!(
-                    "the output is larger than the limit of {MAX_OUTPUT_BYTES} bytes."
-                )));
-            }
-            let capacity = match &output {
-                ConvertedOutput::Text(text) => text.len() + 64,
-                ConvertedOutput::Binary(bytes) => bytes.len().div_ceil(3) * 4 + 64,
-            };
-            let mut writer = JsonWriter::with_capacity(capacity);
-            writer.object(|w| {
-                match &output {
-                    ConvertedOutput::Text(text) => {
-                        w.field_str("output", text);
-                    }
-                    ConvertedOutput::Binary(bytes) => {
-                        let encoded = base64::encode(bytes);
-                        w.field_str("output_base64", &encoded);
-                    }
-                }
-                w.field("log", |w| {
-                    weavon::log_json::write_log_array(
-                        w,
-                        context.log(),
-                        context.limits.max_nesting_depth,
-                    );
-                });
-                w.field("diagnostics", |w| {
-                    let diagnostics = weavon_core::diagnostics::render_json(
-                        context.diagnostics(),
-                        context.source_map(),
-                    );
-                    w.raw(diagnostics.trim_end());
-                });
-            });
-            Ok(writer.into_string().into_bytes())
-        });
-    // Allow base64 + JSON framing overhead above the raw `MAX_OUTPUT_BYTES` check.
-    finish_with_limit(result, MAX_OUTPUT_BYTES * 2)
+    run(Operation::ConvertWithLog, request, Session::wasm())
 }
 
-fn convert_request_with_context(
-    mut request: ConvertRequest,
-) -> Result<(ConvertedOutput, Context), Failure> {
-    let options = parse_request_options(&request)?;
-    let mode = options.mode;
-    let metadata_overrides = convert_metadata_map(&request.metadata)?;
-    let variable_overrides = convert_variables_map(&request.variables)?;
-
-    let standalone = request.standalone || request.title_prefix.is_some();
-    let pdf = formats::format_spec_with_mode(&request.to, CompatMode::Native).name == FormatId::Pdf;
-    check_pdf_request(pdf, mode, request.pdf_engine.as_deref())?;
-    let input = input_bytes(request.input.take(), request.input_base64.as_deref())?;
-    let budget = MAX_INPUT_BYTES - input.len();
-    let mut context = sandboxed_context(mode, request.source_date_epoch);
-    add_media(&request.media, budget, &mut context)?;
-
-    let from_text = match format_name(request.from.as_deref()) {
-        Some(from) => from.to_owned(),
-        None if mode.is_native() => weavon_core::sniff_format(&input).format.to_owned(),
-        None => "markdown".to_owned(),
+fn convert_with_log_request(
+    request: ConvertRequest,
+    session: &mut Session,
+) -> Result<Vec<u8>, Failure> {
+    let max_bytes = session.max_output_bytes();
+    let (output, context) = convert_request(request, session)?;
+    if output.byte_len() > max_bytes {
+        return Err(Failure::Convert(format!(
+            "the output is larger than the limit of {max_bytes} bytes."
+        )));
+    }
+    let capacity = match &output {
+        ConvertedOutput::Text(text) => text.len() + 64,
+        ConvertedOutput::Binary(bytes) => bytes.len().div_ceil(3) * 4 + 64,
     };
-    let from_spec = formats::format_spec_with_mode(&from_text, mode);
-    let to_spec = formats::format_spec_with_mode(&request.to, mode);
-
-    let reader_options = reader_options(&request, &options, &from_spec, standalone)?;
-    let mut writer_options = writer_options(&request, options, &to_spec, pdf)?;
-    for (key, value) in variable_overrides {
-        writer_options.variables.insert(key, value);
-    }
-    if let Some(title_prefix) = &request.title_prefix {
-        writer_options
-            .variables
-            .insert("title-prefix", Val::text(title_prefix.as_str()));
-    }
-    if !pdf && standalone {
-        let renders = formats::writer_with_mode(&to_spec.name, mode)
-            .is_some_and(|writer| writer.renders_template());
-        if renders {
-            writer_options.template = default_template(&to_spec.name, mode, &context)?;
-            if writer_options.variables.get("pandoc-version").is_none() {
-                writer_options
-                    .variables
-                    .insert("pandoc-version", Val::text(weavon::PANDOC_VERSION));
+    let mut writer = JsonWriter::with_capacity(capacity);
+    writer.object(|w| {
+        match &output {
+            ConvertedOutput::Text(text) => {
+                w.field_str("output", text);
+            }
+            ConvertedOutput::Binary(bytes) => {
+                let encoded = base64::encode(bytes);
+                w.field_str("output_base64", &encoded);
             }
         }
-    }
+        w.field("log", |w| {
+            weavon::log_json::write_log_array(w, context.log(), context.limits.max_nesting_depth);
+        });
+        w.field("diagnostics", |w| {
+            let diagnostics =
+                weavon_core::diagnostics::render_json(context.diagnostics(), context.source_map());
+            w.raw(diagnostics.trim_end());
+        });
+    });
+    Ok(writer.into_string().into_bytes())
+}
 
-    let previous_shadow = context.preserve_office_shadow();
-    if mode.is_native() {
-        context.set_preserve_office_shadow(
-            matches!(
-                FormatId::from_name(from_spec.name.as_str()),
-                Some(FormatId::Docx | FormatId::Pptx)
-            ) && from_spec.name == to_spec.name,
-        );
-    }
+fn convert_request(
+    request: ConvertRequest,
+    session: &mut Session,
+) -> Result<(ConvertedOutput, Context), Failure> {
+    let mut conversion = Conversion::new(request, session)?;
+    let doc = conversion.read()?;
+    let output = conversion.write(&doc, session);
+    drop_deep(doc);
+    Ok((output?, conversion.context))
+}
 
-    let result = run_conversion_pipeline(
-        &input,
-        mode,
-        &from_spec,
-        &to_spec,
-        &request.to,
-        pdf,
-        standalone,
-        request.preserve_tabs,
-        request.main_content,
-        request.clean,
-        request.base_url.as_deref(),
-        request.shift_heading_level_by.unwrap_or(0),
-        metadata_overrides,
-        reader_options,
-        &writer_options,
-        &mut context,
-    );
+/// Reads a document for a host that keeps the document tree. The request has
+/// the fields of [`convert`], and the tree is the tree that `to` gets.
+///
+/// # Errors
+///
+/// Returns the failed result that [`run`] gives for the same request.
+pub fn read_document(request: &[u8], mut session: Session) -> Result<Pandoc, WasmOutput> {
+    catch_panic(move || {
+        parse(request)
+            .and_then(|request| Conversion::new(request, &mut session)?.read())
+            .map_err(WasmOutput::from)
+    })
+}
 
-    context.office_shadow = None;
-    if mode.is_native() {
-        context.set_preserve_office_shadow(previous_shadow);
-    }
-
-    result.map(|output| (output, context))
+/// Sets the default template of the format `writer`, for a host that calls a
+/// writer on its own document tree.
+///
+/// # Errors
+///
+/// Returns [`CODE_CONVERT`] when the template does not compile.
+pub fn set_default_template(
+    options: &mut WriterOptions,
+    writer: &str,
+    context: &mut Context,
+) -> Result<(), WasmOutput> {
+    template::set_standalone(options, writer, None, context).map_err(WasmOutput::from)
 }

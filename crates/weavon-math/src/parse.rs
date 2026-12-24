@@ -116,8 +116,12 @@ thread_local! {
 }
 
 /// Parses a TeX math formula for `target`. Nesting deeper than `max_depth`
-/// is a failure.
-pub(crate) fn parse(tex: &str, max_depth: usize, target: Target) -> Parsed<Vec<Exp>> {
+/// is a failure. The second value is the text of each `\tag`.
+pub(crate) fn parse(
+    tex: &str,
+    max_depth: usize,
+    target: Target,
+) -> Parsed<(Vec<Exp>, Vec<String>)> {
     let mut parser = Parser {
         chars: macros::expand(tex),
         pos: 0,
@@ -125,8 +129,11 @@ pub(crate) fn parse(tex: &str, max_depth: usize, target: Target) -> Parsed<Vec<E
         max_depth,
         paired_bars: None,
         target,
+        tags: Vec::new(),
+        tags_end: 0,
     };
-    parser.list(Stop::End)
+    let items = parser.list(Stop::End)?;
+    Ok((items, parser.tags))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -174,6 +181,10 @@ struct Parser {
     /// The parser finds the places when it reads the first `\lVert`.
     paired_bars: Option<Vec<usize>>,
     target: Target,
+    tags: Vec<String>,
+    /// The place after the last tag of `tags`. The parser can read a place two
+    /// times.
+    tags_end: usize,
 }
 
 /// Reports whether the oracle reads `c` as white space: the line and
@@ -345,9 +356,15 @@ impl Parser {
             let letter = self.pos == after_name;
             return self.fail_at_cursor(Expect::Follow { letter, next });
         }
+        let start = self.pos + 1;
         while let Some(c) = self.peek() {
             self.pos += 1;
             if c == '}' {
+                if tag && start >= self.tags_end {
+                    let text = self.chars.get(start..self.pos - 1).unwrap_or_default();
+                    self.tags.push(text.iter().collect());
+                    self.tags_end = self.pos;
+                }
                 return Ok(());
             }
         }

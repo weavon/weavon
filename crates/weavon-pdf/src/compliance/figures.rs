@@ -56,7 +56,7 @@ pub(super) fn scan_stream_untagged_images(
     }
     let max_depth = doc.max_depth();
     let mut parser = Parser::new(stream, 0, max_depth);
-    parser.lexer.max_tokens = 2_000_000;
+    parser.lexer.max_tokens = MAX_CONTENT_TOKENS;
     let mut operands: Vec<Object> = Vec::new();
     let mut in_inline_dict = false;
     let mut mc_stack: Vec<McFrame> = Vec::new();
@@ -286,7 +286,7 @@ pub(super) fn check_figure_alt(
             "Missing /StructTreeRoot; cannot verify Figure /Alt text.".to_owned(),
         );
     };
-    let role_map = doc.lookup_dict(root, "RoleMap").unwrap_or_default();
+    let mut role_map = RoleMap::read(doc, root);
 
     let mut figure_count = 0usize;
     let mut missing_alt = 0usize;
@@ -343,16 +343,15 @@ pub(super) fn check_figure_alt(
                 }
                 let pg = dict.get("Pg").and_then(Object::ref_id).or(inherited_pg);
                 let mut child_in_figure = in_figure;
-                if let Some(tag) = dict.get("S").and_then(Object::as_name) {
-                    let mapped = resolve_role(&role_map, tag);
-                    if mapped == "Figure" {
-                        figure_count += 1;
-                        child_in_figure = true;
-                        let has_alt = has_non_empty_pdf_string(doc, &dict, "Alt")
-                            || has_non_empty_pdf_string(doc, &dict, "ActualText");
-                        if !has_alt {
-                            missing_alt += 1;
-                        }
+                if let Ok(Object::Name(tag)) = doc.lookup(&dict, "S")
+                    && role_map.role(&tag) == Some("Figure")
+                {
+                    figure_count += 1;
+                    child_in_figure = true;
+                    let has_alt = has_non_empty_pdf_string(doc, &dict, "Alt")
+                        || has_non_empty_pdf_string(doc, &dict, "ActualText");
+                    if !has_alt {
+                        missing_alt += 1;
                     }
                 }
                 if let Some(k) = dict.get("K") {

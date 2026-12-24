@@ -966,6 +966,18 @@ mod tests {
     }
 
     #[test]
+    fn a_span_with_two_strings_ends_at_its_last_string() {
+        let line = |shown: &str| {
+            let content = format!("BT /F1 10 Tf 72 700 Td {shown} (ef) Tj ET\n");
+            let runs = single_page_content(&content).runs;
+            runs.iter().map(|run| run.text.as_str()).collect::<String>()
+        };
+        assert_eq!(line("(abcd) Tj"), "abcdef");
+        let span = "/Span <</ActualText (abcd)>> BDC (abc) Tj 1 Ts (d) Tj 0 Ts EMC";
+        assert_eq!(line(span), "abcdef");
+    }
+
+    #[test]
     fn multiplies_matrices_in_pdf_order() {
         let scale = [2.0, 0.0, 0.0, 2.0, 0.0, 0.0];
         let shift = [1.0, 0.0, 0.0, 1.0, 10.0, 20.0];

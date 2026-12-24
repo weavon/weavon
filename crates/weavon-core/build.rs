@@ -121,10 +121,10 @@ fn pack_nfc() -> io::Result<Vec<u8>> {
 /// Packs the emoji tables as UTF-8 text: one line `{flag}{alias}\t{emoji}\n`
 /// for each row of `EMOJI_BY_ALIAS`, in order. The flag is `+` when the row
 /// is in `ALIAS_BY_EMOJI` and `-` when it is not. The loader sorts the `+`
-/// rows by emoji to make `ALIAS_BY_EMOJI`, and takes their first characters
-/// to make `EMOJI_STARTS`; this function checks that both come out equal.
+/// rows by emoji to make `ALIAS_BY_EMOJI`; this function checks that the order
+/// comes out equal.
 fn pack_emoji() -> io::Result<Vec<u8>> {
-    use emoji_tables::{ALIAS_BY_EMOJI, EMOJI_BY_ALIAS, EMOJI_STARTS, EMOJI_TEXT};
+    use emoji_tables::{ALIAS_BY_EMOJI, EMOJI_BY_ALIAS, EMOJI_TEXT};
     let mut rows = Vec::with_capacity(EMOJI_BY_ALIAS.len());
     for &(alias, emoji) in &EMOJI_BY_ALIAS {
         let alias = packed::text(EMOJI_TEXT, alias).ok_or_else(|| invalid("EMOJI_BY_ALIAS"))?;
@@ -148,14 +148,6 @@ fn pack_emoji() -> io::Result<Vec<u8>> {
     order.sort_by_key(|&index| rows.get(usize::from(index)).map(|row| row.1));
     if order != ALIAS_BY_EMOJI {
         return Err(invalid("ALIAS_BY_EMOJI: the order of the loader differs"));
-    }
-    let mut starts: Vec<char> = order
-        .iter()
-        .filter_map(|&index| rows.get(usize::from(index))?.1.chars().next())
-        .collect();
-    starts.dedup();
-    if starts != EMOJI_STARTS {
-        return Err(invalid("EMOJI_STARTS: the starts of the loader differ"));
     }
     let mut out = String::new();
     for (index, (alias, emoji)) in rows.iter().enumerate() {

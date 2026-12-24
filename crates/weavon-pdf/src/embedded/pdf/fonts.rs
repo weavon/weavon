@@ -1,9 +1,92 @@
 use super::*;
+use weavon_font::EmbeddingMethod;
+use weavon_typeset::font::{Codes, FontId};
 
-/// The subset glyph ID of each glyph, for each font resource name.
-pub(super) type GlyphMaps = Vec<(String, GidMap)>;
+mod layers;
+mod pictures;
 
-/// The PDF objects of one embedded font program.
+#[derive(Default)]
+pub(in super::super) struct GlyphMaps(Vec<GlyphMap>);
+
+struct GlyphMap {
+    font: FontId,
+    name: String,
+    subset_codes: Vec<u16>,
+}
+
+impl GlyphMaps {
+    pub(super) fn insert(&mut self, font: FontId, map: &GidMap) {
+        let mut name = String::new();
+        push_font_name(&mut name, font);
+        let glyphs = map.keys().last();
+        let mut subset_codes = vec![0; glyphs.map_or(0, |last| usize::from(last.0) + 1)];
+        for (glyph, &code) in map {
+            if let Some(place) = subset_codes.get_mut(usize::from(glyph.0)) {
+                *place = code;
+            }
+        }
+        self.0.retain(|known| known.font != font);
+        self.0.push(GlyphMap {
+            font,
+            name,
+            subset_codes,
+        });
+    }
+
+    pub(super) fn push_literal(&self, out: &mut Vec<u8>, font: FontId, glyphs: &[u16]) {
+        out.push(b'(');
+        if matches!(font, FontId::Pictures(_)) {
+            for &glyph in glyphs {
+                push_escaped(out, glyph as u8);
+            }
+        } else {
+            let map = self.0.iter().find(|map| map.font == font);
+            for &glyph in glyphs {
+                let [high, low] = map.map_or(glyph, |map| map.code(glyph)).to_be_bytes();
+                if needs_escape(high) || needs_escape(low) {
+                    push_escaped(out, high);
+                    push_escaped(out, low);
+                } else {
+                    out.extend_from_slice(&[high, low]);
+                }
+            }
+        }
+        out.push(b')');
+    }
+}
+
+impl GlyphMap {
+    #[inline(always)]
+    fn code(&self, glyph: u16) -> u16 {
+        self.subset_codes
+            .get(usize::from(glyph))
+            .copied()
+            .unwrap_or(0)
+    }
+}
+
+fn hex_value(digits: &[u8]) -> u16 {
+    digits.iter().fold(0, |value, digit| {
+        let digit = char::from(*digit).to_digit(16).unwrap_or(0);
+        value << 4 | digit as u16
+    })
+}
+
+#[inline(always)]
+fn needs_escape(byte: u8) -> bool {
+    matches!(byte, b'(' | b')' | b'\\' | b'\r')
+}
+
+/// Writes one byte of a literal string. A reader changes a carriage return
+/// that has no escape to a line feed.
+fn push_escaped(out: &mut Vec<u8>, byte: u8) {
+    match byte {
+        b'(' | b')' | b'\\' => out.extend([b'\\', byte]),
+        b'\r' => out.extend(b"\\r"),
+        _ => out.push(byte),
+    }
+}
+
 /// The kind of an embedded font program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Program {
@@ -16,6 +99,7 @@ pub(super) enum Program {
     OpenType,
 }
 
+/// The PDF objects of one embedded font program.
 pub(super) struct FaceObjects {
     pub(super) program: u32,
     pub(super) to_unicode: u32,
@@ -64,13 +148,23 @@ pub(super) fn write_fonts(
     context: &mut Context,
 ) -> Result<WrittenFonts> {
     let mut entries = String::new();
-    let mut maps: GlyphMaps = Vec::new();
+    let mut maps = GlyphMaps::default();
     let mut embedded: Vec<Option<FaceObjects>> = fonts.faces.iter().map(|_| None).collect();
     for variant in &fonts.variants {
         context.check_deadline()?;
         let Some(face) = fonts.faces.get(variant.face) else {
             continue;
         };
+        let mut resource = String::new();
+        push_font_name(&mut resource, variant.id);
+        if let Codes::Pictures(first) = variant.codes {
+            let font = pictures::write_picture_font(file, face, first, context)?;
+            let _ = write!(entries, " /{resource} {font} 0 R");
+            continue;
+        }
+        if face.outlined {
+            continue;
+        }
         let Some(slot) = embedded.get_mut(variant.face) else {
             continue;
         };
@@ -81,11 +175,7 @@ pub(super) fn write_fonts(
             continue;
         };
         if let Some(map) = &objects.map {
-            if let Some(slot) = maps.iter_mut().find(|(k, _)| k == &variant.name) {
-                slot.1 = map.clone();
-            } else {
-                maps.push((variant.name.clone(), map.clone()));
-            }
+            maps.insert(variant.id, map);
         }
         let mono = face.mono;
         let bold = variant.bold || face.bold;
@@ -133,14 +223,19 @@ pub(super) fn write_fonts(
                 objects.system_info, objects.widths
             ),
         )?;
+        let direction = if variant.codes == Codes::Upright {
+            'V'
+        } else {
+            'H'
+        };
         file.object_fmt(
             type0,
             format_args!(
-                "<< /Type /Font /Subtype /Type0 /BaseFont /{name} /Encoding /Identity-H /DescendantFonts [{cid} 0 R] /ToUnicode {} 0 R >>",
+                "<< /Type /Font /Subtype /Type0 /BaseFont /{name} /Encoding /Identity-{direction} /DescendantFonts [{cid} 0 R] /ToUnicode {} 0 R >>",
                 objects.to_unicode
             ),
         )?;
-        let _ = write!(entries, " /{} {type0} 0 R", variant.name);
+        let _ = write!(entries, " /{resource} {type0} 0 R");
     }
     Ok(WrittenFonts { entries, maps })
 }
@@ -156,7 +251,7 @@ pub(in super::super) fn unusable_face(fonts: &Fonts) -> Option<(Arc<FaceData>, F
     fonts
         .faces
         .iter()
-        .filter(|face| face.data.is_cff() && !face.used.is_empty())
+        .filter(|face| face.data.is_cff() && !face.outlined && !face.used.is_empty())
         .find_map(|face| {
             let data = face.data.face();
             match subset(&data, &face.used) {
@@ -180,7 +275,8 @@ pub(super) fn whole_cff_maps(data: &weavon_font::Face<'_>) -> bool {
 /// embeds whole with the warning `W_PDF_FONT_NOT_SUBSET`. A face of a
 /// collection embeds as a standalone font. The glyphs of a whole CID-keyed
 /// CFF face go into the PDF by CID, from the charset of the font. A
-/// TrueType face that cannot be subset embeds whole.
+/// TrueType face that cannot be subset embeds whole, and also a face that
+/// does not permit a subset.
 pub(super) fn embed_face(
     file: &mut PdfFile,
     face: &Face,
@@ -218,8 +314,9 @@ pub(super) fn embed_face(
         (widths, to_unicode_cmap(&text))
     };
     let cff = face.data.is_cff();
+    let whole = data.embedding_rights().method() == EmbeddingMethod::WholeFont;
     let (kind, program, map, widths, cmap) = match subset(&data, &face.used) {
-        Ok(subset) => (
+        Ok(subset) if !whole => (
             match subset.format {
                 SubsetFormat::TrueType => Program::TrueType,
                 SubsetFormat::Cff => Program::Cff,
@@ -229,17 +326,19 @@ pub(super) fn embed_face(
             subset.widths,
             subset.to_unicode_cmap,
         ),
-        Err(error @ FontError::Overflow(_)) if cff && whole_cff_maps(&data) => {
-            context.emit_diagnostic(
-                Diagnostic::warning(
-                    "W_PDF_FONT_NOT_SUBSET",
-                    format!(
-                        "The font {} cannot be subset ({error}), so the PDF embeds the whole font.",
-                        face.data.postscript_name().unwrap_or("without a name")
-                    ),
-                )
-                .with_help("Use a font with fewer or simpler glyphs to make the PDF smaller."),
-            );
+        result @ (Ok(_) | Err(FontError::Overflow(_))) if cff && whole_cff_maps(&data) => {
+            if let Err(error) = result {
+                context.emit_diagnostic(
+                    Diagnostic::warning(
+                        "W_PDF_FONT_NOT_SUBSET",
+                        format!(
+                            "The font {} cannot be subset ({error}), so the PDF embeds the whole font.",
+                            face.data.postscript_name().unwrap_or("without a name")
+                        ),
+                    )
+                    .with_help("Use a font with fewer or simpler glyphs to make the PDF smaller."),
+                );
+            }
             match data.cid_map() {
                 // The content stream selects the glyphs of a CID-keyed face by CID.
                 Some(cids) => {
@@ -266,7 +365,7 @@ pub(super) fn embed_face(
                 face.data.postscript_name().unwrap_or("without a name")
             )));
         }
-        Err(_) => {
+        _ => {
             let (widths, cmap) = coded(&|glyph| glyph.0);
             (Program::TrueType, standalone()?, None, widths, cmap)
         }
@@ -276,19 +375,7 @@ pub(super) fn embed_face(
         .iter()
         .map(|byte| char::from(b'A' + byte % 26))
         .collect();
-    let base: String = face
-        .data
-        .postscript_name()
-        .unwrap_or("Font")
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
-        .take(48)
-        .collect();
-    let base = if base.is_empty() {
-        "Font".to_owned()
-    } else {
-        base
-    };
+    let base = base_name(&face.data);
     let program_id = file.alloc();
     let to_unicode = file.alloc();
     match kind {
@@ -342,6 +429,21 @@ pub(super) fn embed_face(
     })
 }
 
+fn base_name(face: &FaceData) -> String {
+    let name: String = face
+        .postscript_name()
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .take(48)
+        .collect();
+    if name.is_empty() {
+        "Font".to_owned()
+    } else {
+        name
+    }
+}
+
 /// Returns a CIDFont `/W` array for (glyph ID, advance) pairs in order.
 pub(super) fn w_array(widths: &[(u16, u16)], upem: i64) -> String {
     let mut out = String::from("[");
@@ -369,15 +471,11 @@ pub(super) fn w_array(widths: &[(u16, u16)], upem: i64) -> String {
 /// glyph IDs of the current font. The engine writes each content stream,
 /// so the strings are hex strings with four digits for each glyph, and a
 /// `Tf` operator selects the font before them.
-pub(in super::super) fn remap_glyphs(content: &str, maps: &GlyphMaps) -> String {
-    if maps.is_empty() {
-        return content.to_owned();
-    }
+pub(in super::super) fn remap_glyphs(content: &str, maps: &GlyphMaps) -> Vec<u8> {
     let bytes = content.as_bytes();
-    let mut out = String::with_capacity(content.len());
-    let mut map: Option<&GidMap> = None;
+    let mut out = bytes.to_vec();
+    let mut map: Option<&GlyphMap> = None;
     let mut name: &str = "";
-    let mut copied = 0;
     let mut index = 0;
     // A hex string in a dictionary, for example `/ActualText`, is text.
     let mut depth = 0usize;
@@ -396,21 +494,15 @@ pub(in super::super) fn remap_glyphs(content: &str, maps: &GlyphMaps) -> String 
                     .get(index..)
                     .and_then(|s| s.find('>'))
                     .map_or(bytes.len(), |end| index + end);
-                if let Some(map) = map.filter(|_| depth == 0) {
-                    if let Some(prefix) = content.get(copied..=index) {
-                        out.push_str(prefix);
-                    }
-                    if let Some(hex_bytes) = bytes.get(index + 1..end) {
-                        for chunk in hex_bytes.chunks(4) {
-                            let glyph = std::str::from_utf8(chunk)
-                                .ok()
-                                .and_then(|hex| u16::from_str_radix(hex, 16).ok())
-                                .unwrap_or(0);
-                            let mapped = map.get(&GlyphId(glyph)).copied().unwrap_or(0);
-                            let _ = write!(out, "{mapped:04X}");
+                if let Some(map) = map.filter(|_| depth == 0)
+                    && let Some(digits) = out.get_mut(index + 1..end)
+                {
+                    for digits in digits.as_chunks_mut::<4>().0 {
+                        let code = map.code(hex_value(digits));
+                        for (digit, shift) in digits.iter_mut().rev().zip([0, 4, 8, 12]) {
+                            *digit = b"0123456789ABCDEF"[usize::from(code >> shift & 0xF)];
                         }
                     }
-                    copied = end;
                 }
                 index = end + 1;
             }
@@ -432,14 +524,11 @@ pub(in super::super) fn remap_glyphs(content: &str, maps: &GlyphMaps) -> String 
                     .get(index + 2)
                     .is_none_or(|next| matches!(next, b' ' | b'\n')) =>
             {
-                map = maps.iter().find(|(k, _)| k == name).map(|(_, v)| v);
+                map = maps.0.iter().find(|map| map.name == name);
                 index += 2;
             }
             _ => index += 1,
         }
-    }
-    if let Some(tail) = content.get(copied.min(content.len())..) {
-        out.push_str(tail);
     }
     out
 }

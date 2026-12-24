@@ -12,7 +12,7 @@ Weavon's command line converts documents between formats, runs as a drop-in `pan
 - `cli-audit` reports degraded or dropped elements before conversion.
 - `cli-chunk` splits Markdown into JSON Lines chunks with heading paths and metadata.
 - `cli-extract` turns standalone HTML back into clean Markdown.
-- `cli-redact` previews findings with `--dry-run` and confirms zero leaks with `--verify`.
+- `cli-redact` previews findings with `--dry-run` and checks the output with `--verify`.
 - `cli-build` scaffolds a book project with `weavon init --template book` and builds HTML, PDF, and DOCX targets.
 - `cli-merge` renders one output file per CSV row from a Mustache template.
 

@@ -1,5 +1,6 @@
 use weavon_ast::slicing::CellExt as _;
 
+mod containers;
 mod fb2;
 mod inlines;
 mod jats;
@@ -8,7 +9,7 @@ mod tables;
 
 use jats::{Fields, reference_index};
 
-use std::cell::RefCell;
+use std::{cell::RefCell, slice::from_ref};
 
 use weavon_archive::{
     media::mime_from_extension,
@@ -16,20 +17,20 @@ use weavon_archive::{
 };
 use weavon_ast::*;
 use weavon_core::{
-    Context, Extension, FormatId, HtmlMathMethod, LogMessage, Result, TextWriter, TopLevelDivision,
+    Context, Extension, FormatId, HtmlMathMethod, LogMessage, TextWriter, TopLevelDivision,
     WrapOption, WriterOptions,
     shared::{
-        Quotes, escape_html,
+        Quotes, blocks_to_inlines, escape_html,
         meta_context::{meta_to_context, normalize_date},
         sections::make_sections,
         stringify, stringify_meta,
     },
 };
-use weavon_layout::{Doc, flush, hcat, literal, nest, space, vcat};
+use weavon_layout::{Doc, cr, flush, hcat, hsep, literal, nest, nowrap, space, vcat};
 use weavon_math::{MathMlFlavor, to_inlines, to_mathml_flavor};
 use weavon_templates::Val;
 
-use crate::{Dialect, limit_error, validate::validate, xml_error};
+use crate::{CrateResult as Result, Dialect, limit_error, validate::validate, xml_error};
 
 impl Dialect {
     fn id_attribute(self) -> &'static str {
@@ -61,7 +62,19 @@ impl TextWriter for XmlWriter {
         doc: &Pandoc,
         opts: &WriterOptions,
         context: &mut Context,
+    ) -> weavon_core::Result<weavon_ast::Text> {
+        crate::unboxed(self.document(doc, opts, context))
+    }
+}
+
+impl XmlWriter {
+    fn document(
+        &self,
+        doc: &Pandoc,
+        opts: &WriterOptions,
+        context: &mut Context,
     ) -> Result<weavon_ast::Text> {
+        let compat = context.compat_mode().is_compat();
         let depth = context.limits.max_nesting_depth;
         let input = usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX);
         validate(doc, depth, input, context.limits.max_table_cells)?;
@@ -69,6 +82,8 @@ impl TextWriter for XmlWriter {
         let blocks = make_sections(doc.blocks.clone(), number_sections, Some(1), depth)?;
         let remaining_media =
             usize::try_from(context.limits.max_resource_size).unwrap_or(usize::MAX);
+        let figure_copies_left =
+            usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
         let mut writer = Write {
             dialect: self.0,
             opts,
@@ -86,24 +101,30 @@ impl TextWriter for XmlWriter {
             remaining_media,
             remaining_encoded_media: input,
             raw_table: false,
+            compat,
+            hard_break: false,
+            demote_headers: false,
             fb2_upper: false,
-            fb2_indent: 0,
+            fb2_markers: String::new(),
+            fb2_images: 0,
+            in_note: false,
             fb2_layout_left: input,
+            figure_copies_left,
         };
         if self.0 == Dialect::Fb2 {
-            return writer.fb2(doc, &blocks).map(weavon_ast::Text::from);
+            return writer.fb2(doc, &blocks);
         }
         let body = writer.blocks(&blocks, 0)?;
         let Some(template) = &opts.template else {
-            return Ok(writer.render(body).into());
+            return writer.render(&body);
         };
         let state = RefCell::new(&mut writer);
         let mut vars = meta_to_context(
             &doc.meta,
             &opts.variables,
             depth,
-            &mut |blocks| state.write_ref().blocks(blocks, 0),
-            &mut |inlines| state.write_ref().inlines_with_breaks(inlines, true),
+            &mut |blocks| Ok(state.write_ref().blocks(blocks, 0)?),
+            &mut |inlines| Ok(state.write_ref().inlines_with_breaks(inlines, true)?),
         )?;
         if self.0.docbook() {
             vars.insert(
@@ -115,25 +136,9 @@ impl TextWriter for XmlWriter {
                 for value in meta_items(author_meta) {
                     let text = stringify_meta(value);
                     let (first, last) = text.rsplit_once(' ').unwrap_or(("", &text));
-                    authors.push(Val::Simple(vcat([
-                        literal("<personname>"),
-                        nest(
-                            2,
-                            vcat([
-                                literal(weavon_data::concat3(
-                                    "<firstname>",
-                                    &(escape(first, false)),
-                                    "</firstname>",
-                                )),
-                                literal(weavon_data::concat3(
-                                    "<surname>",
-                                    &(escape(last, false)),
-                                    "</surname>",
-                                )),
-                            ]),
-                        ),
-                        literal("</personname>"),
-                    ])));
+                    let name = [("firstname", first), ("surname", last)]
+                        .map(|(tag, text)| tagged(tag, "", literal(escape(text, false))));
+                    authors.push(Val::Simple(container("personname", "", vcat(name))));
                 }
             }
             if !authors.is_empty() {
@@ -170,13 +175,7 @@ impl TextWriter for XmlWriter {
         let text = writer
             .context
             .render_template_owned(template, vars, writer.width())?;
-        let text = writer.escape_output(text);
-        if text.len() as u64 > writer.context.limits.max_output_size {
-            return Err(weavon_core::Error::App(weavon_core::shared::text_from(
-                "The output exceeds the output limit.",
-            )));
-        }
-        Ok(text.into())
+        writer.finish(text)
     }
 }
 
@@ -192,10 +191,25 @@ struct Write<'a> {
     remaining_media: usize,
     remaining_encoded_media: usize,
     raw_table: bool,
-    fb2_indent: usize,
+    compat: bool,
+    hard_break: bool,
+    demote_headers: bool,
+    fb2_markers: String,
+    fb2_images: usize,
+    in_note: bool,
     fb2_layout_left: usize,
+    figure_copies_left: usize,
     /// True inside small capitals of FB2: each `Str` shows in capitals.
     fb2_upper: bool,
+}
+
+fn is_tight<'a>(items: impl IntoIterator<Item = &'a Vec<Block>>) -> bool {
+    items.into_iter().all(|item| match item.as_slice() {
+        [] | [Block::Plain(_), ..] => true,
+        [Block::BulletList(items)] => is_tight(items),
+        [Block::OrderedList(b)] => is_tight(&b.1),
+        _ => false,
+    })
 }
 
 /// The `isLetter` function of GHC.
@@ -243,27 +257,37 @@ fn compact_tag(tag: &str, attrs: &str, contents: Doc) -> Doc {
 }
 
 impl Write<'_> {
-    fn render(&self, doc: Doc) -> String {
-        self.escape_output(doc.render(self.width()))
+    fn render(&self, doc: &Doc) -> Result<weavon_ast::Text> {
+        let (limit, stop) = (self.output_limit(), self.context.layout_stop());
+        let text = doc.render_limited_with_stop(self.width(), limit, stop);
+        crate::check_deadline(self.context)?;
+        self.finish(text.ok_or_else(|| limit_error("XML output size", limit))?)
     }
 
-    fn escape_output(&self, text: String) -> String {
-        if !(self.opts.prefer_ascii && (self.dialect.docbook() || self.dialect.jats()))
-            || text.is_ascii()
+    fn finish(&self, mut text: String) -> Result<weavon_ast::Text> {
+        if self.opts.prefer_ascii && !self.fb() && self.dialect != Dialect::Tei && !text.is_ascii()
         {
-            return text;
-        }
-        let mut escaped = String::with_capacity(text.len());
-        for ch in text.chars() {
-            if ch.is_ascii() {
-                escaped.push(ch);
-            } else {
-                escaped.push_str("&#x");
-                weavon_data::push_hex(&mut escaped, u64::from(u32::from(ch)), 1, true);
-                escaped.push(';');
+            let mut escaped = String::with_capacity(text.len());
+            for ch in text.chars() {
+                if ch.is_ascii() {
+                    escaped.push(ch);
+                } else {
+                    escaped.push_str("&#x");
+                    weavon_data::push_hex(&mut escaped, u64::from(u32::from(ch)), 1, true);
+                    escaped.push(';');
+                }
             }
+            text = escaped;
         }
-        escaped
+        let limit = self.output_limit();
+        if text.len() > limit {
+            return Err(limit_error("XML output size", limit));
+        }
+        Ok(text.into())
+    }
+
+    fn output_limit(&self) -> usize {
+        usize::try_from(self.context.limits.max_output_size).unwrap_or(usize::MAX)
     }
 
     fn width(&self) -> Option<usize> {
@@ -281,6 +305,10 @@ impl Write<'_> {
 
     fn attr(&self, key: &str, value: &str) -> String {
         attribute(key, value, self.fb())
+    }
+
+    fn push_attr(&self, attrs: &mut String, key: &str, value: &str) {
+        attrs.push_str(&self.attr(key, value));
     }
 
     fn id(&self, id: &str) -> String {
@@ -332,10 +360,6 @@ impl Write<'_> {
                     self.raw_table = false;
                 }
             }
-            if matches!(block, Block::HorizontalRule) && !self.fb() && self.dialect != Dialect::Tei
-            {
-                continue;
-            }
             result.push(self.block(block, level)?);
         }
         self.raw_table = previous;
@@ -343,6 +367,7 @@ impl Write<'_> {
     }
 
     fn block(&mut self, block: &Block, level: usize) -> Result<Doc> {
+        crate::check_deadline(self.context)?;
         let docbook = self.dialect.docbook();
         let jats = self.dialect.jats();
         let output = match block {
@@ -364,6 +389,12 @@ impl Write<'_> {
                     self.paragraph(inlines)?
                 }
             }
+            Block::Header(b) if jats && self.demote_headers => {
+                self.block(&Block::Para(b.2.clone()), level)?
+            }
+            Block::Header(b) if jats => tagged("title", "", self.inlines_with_breaks(&b.2, true)?),
+            // Pandoc loses a heading that starts no section.
+            Block::Header(_) if self.compat => Doc::default(),
             Block::Header(b) => {
                 let heading = &**b;
                 self.section(&heading.1, heading, &[], heading.0.unsigned_abs() as usize)?
@@ -371,6 +402,7 @@ impl Write<'_> {
             Block::Div(b) => {
                 let (a, children) = &**b;
                 if a.has_class("section")
+                    && !self.demote_headers
                     && let Some((Block::Header(b), rest)) = children.split_first()
                 {
                     return self.section(a, b, rest, level);
@@ -428,14 +460,16 @@ impl Write<'_> {
                     "quote"
                 };
                 let contents = if self.dialect == Dialect::ArticleAuthoring {
-                    self.wrapper_paragraphs(blocks, level)?
-                } else if docbook {
-                    self.docbook_child_blocks(blocks, level)?
+                    self.jats_blocks(blocks, level, jats::is_paragraph)?
+                } else if jats {
+                    self.jats_blocks(blocks, level, |block| {
+                        !matches!(block, Block::Header(_) | Block::HorizontalRule)
+                    })?
                 } else {
                     self.blocks(blocks, level)?
                 };
                 if self.fb() {
-                    tagged(tag, "", contents)
+                    compact_tag(tag, "", contents)
                 } else {
                     container(tag, "", contents)
                 }
@@ -451,31 +485,46 @@ impl Write<'_> {
             }
             Block::DefinitionList(items) => self.definitions(items, level)?,
             Block::HorizontalRule if self.fb() => empty_tag("empty-line", ""),
+            Block::HorizontalRule if docbook || jats => Doc::default(),
             Block::HorizontalRule => empty_tag(
                 "milestone",
                 " unit=\"undefined\" type=\"separator\" rend=\"line\"",
             ),
             Block::LineBlock(lines) if self.fb() => {
-                let mut verses = Vec::with_capacity(lines.len());
-                for line in lines {
-                    verses.push(compact_tag("v", "", self.inlines(line)?));
+                let mut stanzas = Vec::new();
+                let poem = lines;
+                let lines = match lines.split_last() {
+                    Some((last, lines)) if last.is_empty() => lines,
+                    _ => lines,
+                };
+                for stanza in lines.split(|line| line.is_empty()) {
+                    let mut verses = Vec::with_capacity(stanza.len());
+                    for line in stanza {
+                        verses.push(compact_tag("v", "", self.inlines(line)?));
+                    }
+                    stanzas.push(compact_tag("stanza", "", hcat(verses)));
                 }
-                compact_tag("poem", "", compact_tag("stanza", "", hcat(verses)))
+                if poem.is_empty() {
+                    stanzas.clear();
+                }
+                compact_tag("poem", "", hcat(stanzas))
+            }
+            Block::LineBlock(lines) if docbook => {
+                let mut docs = Vec::with_capacity(lines.len());
+                for line in lines {
+                    docs.push(self.inlines(line)?);
+                }
+                tagged("literallayout", "", vcat(docs))
             }
             Block::LineBlock(lines) => {
                 let mut joined = Vec::new();
                 for (index, line) in lines.iter().enumerate() {
-                    if index > 0
-                        && (self.dialect == Dialect::Tei
-                            || !matches!(joined.last(), Some(Inline::LineBreak))
-                                && !(self.dialect.jats()
-                                    && matches!(line.first(), Some(Inline::LineBreak))))
-                    {
+                    if index > 0 {
                         joined.push(Inline::LineBreak);
                     }
                     joined.extend_from_slice(line);
                 }
-                self.paragraph(&joined)?
+                self.block(&Block::Para(joined), level)?
             }
             Block::Table(table) => self.table(table, level)?,
             Block::Figure(b) => {
@@ -514,8 +563,7 @@ impl Write<'_> {
         let level = *level;
         let unnumbered = heading.has_class("unnumbered");
         if self.dialect.jats() {
-            return (self.jats_section(a, unnumbered, title, children, nesting))
-                .map_err(Into::into);
+            return self.jats_section(a, unnumbered, title, children, nesting);
         }
         let docbook = self.dialect.docbook();
         let division = self.opts.top_level_division;
@@ -526,8 +574,8 @@ impl Write<'_> {
         };
         let section = level.saturating_sub(offset);
         let mut attrs = self.id(&a.id);
-        if docbook && unnumbered {
-            attrs.push_str(" role=\"unnumbered\"");
+        if docbook {
+            attrs.push_str(&self.docbook_section_attributes(a, heading));
         }
         let tag = match self.dialect {
             Dialect::Fb2 => {
@@ -539,11 +587,21 @@ impl Write<'_> {
                 }
                 let mut paras = Vec::with_capacity(parts.len());
                 for part in parts {
-                    paras.push(compact_tag("p", "", self.inlines(part)?));
+                    let content = self.inlines(part)?;
+                    let formula = matches!(part, [Inline::Math(MathType::DisplayMath, _)]);
+                    paras.push(if formula {
+                        content
+                    } else {
+                        compact_tag("p", "", content)
+                    });
                 }
-                let title = hcat(paras);
+                let title = if title.is_empty() {
+                    Doc::default()
+                } else {
+                    tagged("title", "", hcat(paras))
+                };
                 let body = self.blocks(children, nesting + 1)?;
-                return Ok(tagged("section", &attrs, tagged("title", "", title) + body));
+                return Ok(compact_tag("section", &attrs, title + body));
             }
             Dialect::Tei => {
                 let kind = if section <= 0 {
@@ -562,7 +620,7 @@ impl Write<'_> {
             Dialect::DocBook4 => weavon_data::prefix_i64("sect", section),
             _ => "section".into(),
         };
-        if self.dialect == Dialect::DocBook5 && self.opts.template.is_none() && nesting == 0 {
+        if self.dialect == Dialect::DocBook5 && self.opts.template.is_none() && level == 1 {
             attrs = " xmlns=\"http://docbook.org/ns/docbook\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"".to_owned() + &attrs;
         }
         let title = tagged(
@@ -584,24 +642,52 @@ impl Write<'_> {
         Ok(container(&tag, &attrs, vcat([title, body])))
     }
 
+    fn docbook_section_attributes(&self, a: &Attr, heading: &Attr) -> String {
+        let unnumbered = heading.has_class("unnumbered").then_some("unnumbered");
+        let role: Vec<_> = unnumbered.into_iter().chain(heading.get("role")).collect();
+        let mut attrs = String::new();
+        if !role.is_empty() {
+            attrs = self.attr("role", &role.join(" "));
+        }
+        let version5 = self.dialect == Dialect::DocBook5;
+        let outer = a.attributes.iter();
+        let outer = outer.filter(|pair| !heading.attributes.contains(pair));
+        for (key, value) in heading.attributes.iter().chain(outer) {
+            let known = match key.as_str() {
+                "label" | "remap" | "status" | "xreflabel" => true,
+                "dir" => version5 && matches!(value.as_str(), "ltr" | "rtl"),
+                "annotations" | "linkend" | "linkends" | "version" | "xml:base" | "xml:lang" => {
+                    version5
+                }
+                "arch" | "condition" | "conformance" | "lang" | "os" | "revision" | "security"
+                | "vendor" => !version5,
+                key => version5 && key.starts_with("xlink:"),
+            };
+            if known {
+                self.push_attr(&mut attrs, key, value);
+            }
+        }
+        attrs
+    }
+
     fn paragraph(&mut self, inlines: &[Inline]) -> Result<Doc> {
         self.paragraph_with_id(inlines, "")
     }
 
     fn paragraph_with_id(&mut self, inlines: &[Inline], id: &str) -> Result<Doc> {
-        let contents = self.inlines(inlines)?;
         let attrs = self.id(id);
-        Ok(
-            if self.dialect.docbook() && inlines.contains(&Inline::LineBreak) {
-                flush(tagged("literallayout", &attrs, contents))
-            } else if self.dialect.docbook() {
-                container("para", &attrs, contents)
-            } else if self.fb() {
-                compact_tag("p", "", self.fb2_prefix(self.fb2_indent)? + contents)
-            } else {
-                tagged("p", &attrs, contents)
-            },
-        )
+        let saved = std::mem::take(&mut self.hard_break);
+        let contents = self.inlines(inlines)?;
+        let hard_break = std::mem::replace(&mut self.hard_break, saved);
+        Ok(if self.dialect.docbook() && hard_break {
+            flush(tagged("literallayout", &attrs, nowrap(contents)))
+        } else if self.dialect.docbook() {
+            container("para", &attrs, contents)
+        } else if self.fb() {
+            compact_tag("p", "", contents)
+        } else {
+            tagged("p", &attrs, contents)
+        })
     }
 
     fn caption(&mut self, blocks: &[Block]) -> Result<Doc> {
@@ -614,272 +700,12 @@ impl Write<'_> {
         }
         Ok(weavon_layout::hsep(result))
     }
-
-    fn figure(
-        &mut self,
-        a: &Attr,
-        caption: &Caption,
-        blocks: &[Block],
-        level: usize,
-    ) -> Result<Doc> {
-        if self.dialect == Dialect::Tei {
-            return Ok(vcat([
-                self.blocks(blocks, level)?,
-                self.blocks(&caption.long, level)?,
-            ]));
-        }
-        let mut children = Vec::new();
-        let mut fb_caption = true;
-        if !caption.long.is_empty() && !self.fb() {
-            children.push(if self.dialect.docbook() {
-                tagged("title", "", self.caption(&caption.long)?)
-            } else if self.dialect.jats() {
-                tagged("caption", "", self.blocks(&caption.long, level)?)
-            } else {
-                tagged("head", "", self.caption(&caption.long)?)
-            });
-        }
-        for block in blocks {
-            if let Block::Para(content) | Block::Plain(content) = block
-                && let [Inline::Image(b)] = content.as_slice()
-            {
-                let (a, alt, target) = &**b;
-                let images = self.binaries.len();
-                children.push(self.image(
-                    a,
-                    if self.dialect.jats() && matches!(&caption.long[..], [Block::Para(text) | Block::Plain(text)] if text == alt) {
-                        &[]
-                    } else {
-                        alt
-                    },
-                    target,
-                    true,
-                )?);
-                if self.fb() && (!target.title.is_empty() || self.binaries.len() == images) {
-                    fb_caption = false;
-                }
-            } else {
-                children.push(self.block(block, level)?);
-            }
-        }
-        if self.fb() {
-            if fb_caption {
-                children.push(self.blocks(&caption.long, level)?);
-            }
-            return Ok(hcat(children));
-        }
-        let tag = if self.dialect.jats() {
-            if blocks
-                .iter()
-                .any(|block| matches!(block, Block::Figure(..)))
-            {
-                "fig-group"
-            } else {
-                "fig"
-            }
-        } else {
-            "figure"
-        };
-        Ok(container(tag, &self.id(&a.id), vcat(children)))
-    }
-
-    fn list(
-        &mut self,
-        attrs: Option<ListAttributes>,
-        items: &[Vec<Block>],
-        level: usize,
-    ) -> Result<Doc> {
-        if self.fb() {
-            return self.fb2_list(attrs, items, level, &mut String::new());
-        }
-        let mut attributes = String::new();
-        let db = self.dialect.docbook();
-        let jats = self.dialect.jats();
-        let default = ListAttributes::default();
-        let a = attrs.as_ref().unwrap_or(&default);
-        let style = roman_style(a.style);
-        let tag = if db {
-            if attrs.is_some() && a.style != ListNumberStyle::DefaultStyle {
-                attributes.push_str(&self.attr("numeration", style.0));
-            }
-            if items
-                .iter()
-                .all(|blocks| !blocks.iter().any(|b| matches!(b, Block::Para(_))))
-            {
-                attributes.push_str(" spacing=\"compact\"");
-            }
-            if attrs.is_some() {
-                if a.start != 1 {
-                    attributes.push_str(&self.attr("startingnumber", &a.start.to_string()));
-                }
-                "orderedlist"
-            } else {
-                "itemizedlist"
-            }
-        } else if jats {
-            attributes.push_str(&self.attr(
-                "list-type",
-                if attrs.is_none() {
-                    "bullet"
-                } else if self.dialect == Dialect::ArticleAuthoring {
-                    "order"
-                } else {
-                    style.1
-                },
-            ));
-            "list"
-        } else {
-            let typ = if attrs.is_some() {
-                weavon_data::concat2("ordered:", style.0)
-            } else {
-                "unordered".into()
-            };
-            if attrs.is_none() || a.style != ListNumberStyle::DefaultStyle {
-                attributes.push_str(&self.attr("type", &typ));
-            }
-            "list"
-        };
-        let item_tag = if db {
-            "listitem"
-        } else if jats {
-            "list-item"
-        } else {
-            "item"
-        };
-        let mut result = Vec::new();
-        for (i, blocks) in items.iter().enumerate() {
-            let number = a.start.saturating_add(i as i64);
-            let prefix = if attrs.is_some() {
-                marker(number, *a)
-            } else {
-                "•".into()
-            };
-            let mut content = if db {
-                self.docbook_child_blocks(blocks, level)?
-            } else {
-                self.blocks(blocks, level)?
-            };
-            if jats
-                && (a.start != 1
-                    || !matches!(
-                        a.delim,
-                        ListNumberDelim::DefaultDelim | ListNumberDelim::Period
-                    ))
-            {
-                content = vcat([tagged("label", "", literal(prefix)), content]);
-            }
-            let item_attr = if self.dialect == Dialect::Tei && i == 0 && a.start != 1 {
-                self.attr("n", &a.start.to_string())
-            } else {
-                String::new()
-            };
-            result.push(container(item_tag, &item_attr, content));
-        }
-        Ok(container(tag, &attributes, vcat(result)))
-    }
-
-    /// Renders the direct children of a DocBook list item, definition or
-    /// `Div`. Pandoc writes a `Plain` child there as a `<para>`.
-    fn docbook_child_blocks(&mut self, blocks: &[Block], level: usize) -> Result<Doc> {
-        let mut item_docs = Vec::with_capacity(blocks.len());
-        for block in blocks {
-            item_docs.push(match block {
-                Block::Plain(lines) => self.paragraph(lines)?,
-                other => self.block(other, level)?,
-            });
-        }
-        Ok(vcat(item_docs))
-    }
-
-    fn definitions(
-        &mut self,
-        items: &[(Vec<Inline>, Vec<Vec<Block>>)],
-        level: usize,
-    ) -> Result<Doc> {
-        let mut output = Vec::new();
-        for (term, definitions) in items {
-            let term = self.inlines(term)?;
-            let mut content = Vec::new();
-            let loose = definitions
-                .iter()
-                .flatten()
-                .any(|block| matches!(block, Block::Para(_)));
-            for blocks in definitions {
-                let rendered = if self.fb() {
-                    let previous = self.fb2_indent;
-                    self.fb2_indent += 4;
-                    let mut items = Vec::new();
-                    for block in blocks {
-                        items.push(match block {
-                            Block::Plain(lines) => self.paragraph(lines)?,
-                            _ => self.block(block, level)?,
-                        });
-                        if loose && matches!(block, Block::Plain(_) | Block::Para(_)) {
-                            items.push(empty_tag("empty-line", ""));
-                        }
-                    }
-                    self.fb2_indent = previous;
-                    Ok(hcat(items))
-                } else if self.dialect.jats() {
-                    self.wrapper_paragraphs(blocks, level)
-                } else if self.dialect.docbook() {
-                    (self.docbook_child_blocks(blocks, level)).map_err(Into::into)
-                } else {
-                    (self.blocks(blocks, level)).map_err(Into::into)
-                };
-                content.push(rendered?);
-            }
-            if self.dialect.docbook() {
-                output.push(container(
-                    "varlistentry",
-                    "",
-                    vcat([
-                        container("term", "", term),
-                        container("listitem", "", vcat(content)),
-                    ]),
-                ));
-            } else if self.dialect.jats() {
-                output.push(container(
-                    "def-item",
-                    "",
-                    vcat([
-                        tagged("term", "", term),
-                        container("def", "", vcat(content)),
-                    ]),
-                ));
-            } else if self.fb() {
-                output.push(tagged("p", "", tagged("strong", "", term)));
-                output.extend(content);
-            } else {
-                output.push(container("label", "", term));
-                output.push(container("item", "", vcat(content)));
-            }
-        }
-        Ok(if self.dialect.docbook() {
-            let tight = items
-                .iter()
-                .flat_map(|(_, defs)| defs)
-                .flatten()
-                .all(|block| !matches!(block, Block::Para(_)));
-            container(
-                "variablelist",
-                if tight { " spacing=\"compact\"" } else { "" },
-                vcat(output),
-            )
-        } else if self.dialect.jats() {
-            container("def-list", "", vcat(output))
-        } else if self.fb() {
-            hcat(output)
-        } else {
-            container("list", " type=\"definition\"", vcat(output))
-        })
-    }
 }
 
 fn meta_items(value: &MetaValue) -> std::slice::Iter<'_, MetaValue> {
     match value {
         MetaValue::MetaList(items) => items.iter(),
-        other => std::slice::from_ref(other).iter(),
+        other => from_ref(other).iter(),
     }
 }
 
@@ -893,7 +719,8 @@ fn roman_style(style: ListNumberStyle) -> (&'static str, &'static str) {
     }
 }
 
-fn marker(number: i64, attr: ListAttributes) -> String {
+#[inline(never)]
+fn number_marker(attr: ListAttributes, number: i64) -> String {
     let label = match attr.style {
         ListNumberStyle::UpperAlpha | ListNumberStyle::LowerAlpha if (1..=26).contains(&number) => {
             let first = if attr.style == ListNumberStyle::UpperAlpha {

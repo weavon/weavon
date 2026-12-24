@@ -23,8 +23,6 @@ from paths import cargo_binary  # noqa: E402
 DATA = CRATE / "data/csl"
 NS = "{http://purl.org/net/xbiblio/csl}"
 XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
-# Locales with month names, marks and page terms only.
-PARTIAL = {"bal-PK", "brh-PK"}
 FORMS = ("long", "short")
 TERM_TYPES = frozenset("""
 accessed act ad advance-online-publication album and anonymous appendix article
@@ -88,7 +86,7 @@ def check_data(data):
         assert tag == path.stem.removeprefix("locales-"), path
         assert locale.tag == NS + "locale" and locale.attrib["version"] == "1.0"
         available = {term.attrib["name"] for term in locale.findall(f"{NS}terms/{NS}term")}
-        assert inventory <= available or tag in PARTIAL, (tag, sorted(inventory - available))
+        assert inventory <= available, (tag, sorted(inventory - available))
         dates = locale.findall(f"{NS}date")
         assert {date.attrib["form"] for date in dates} == {"text", "numeric"}, tag
         for date in dates:

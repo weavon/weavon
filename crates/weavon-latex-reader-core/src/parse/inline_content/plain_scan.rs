@@ -6,11 +6,11 @@ pub(super) fn is_plain_other_payload(
     p: u32,
     tokens: &[Tok],
     pos: usize,
-    is_bracket: bool,
+    delimiter: u32,
     is_quote: bool,
     code_text: bool,
 ) -> bool {
-    if (is_bracket && p == u32::from(b']')) || (is_quote && p == u32::from(b'\'')) {
+    if p == delimiter || (is_quote && p == u32::from(b'\'')) {
         return false;
     }
     if !code_text {
@@ -33,7 +33,7 @@ pub(super) fn coalesce_plain_text(
     tokens: &[Tok],
     mut pos: usize,
     mut end_byte: usize,
-    is_bracket: bool,
+    delimiter: u32,
     is_quote: bool,
     code_text: bool,
 ) -> (usize, usize) {
@@ -51,7 +51,7 @@ pub(super) fn coalesce_plain_text(
                     next.raw_payload(),
                     tokens,
                     pos,
-                    is_bracket,
+                    delimiter,
                     is_quote,
                     code_text,
                 ) =>
@@ -252,7 +252,7 @@ fn scan_plain_group_inlines(
                     tokens,
                     pos + 1,
                     start_byte + tok.span.len(),
-                    false,
+                    NO_DELIMITER,
                     false,
                     code_text,
                 );
@@ -273,7 +273,7 @@ fn scan_plain_group_inlines(
                         tok.raw_payload(),
                         tokens,
                         pos,
-                        false,
+                        NO_DELIMITER,
                         false,
                         code_text,
                     ) =>
@@ -283,7 +283,7 @@ fn scan_plain_group_inlines(
                     tokens,
                     pos + 1,
                     start_byte + tok.span.len(),
-                    false,
+                    NO_DELIMITER,
                     false,
                     code_text,
                 );

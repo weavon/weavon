@@ -30,7 +30,11 @@ mod table_look_tests;
 mod xml;
 
 mod fonts;
+#[expect(deprecated, reason = "callers of 0.3.2 use these names")]
 pub use fonts::{WordFonts, word_fonts};
+
+mod pages;
+pub use pages::stored_page_count;
 
 /// DOCX writer implementation.
 pub mod writer;

@@ -302,7 +302,7 @@
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "text": "| Liang/Knuth hyphenation patterns and exceptions for 11 languages (`en-us`, `en-gb`, `de-1996`, `fr`, `es`, `it`, `pt`, `nl`, `pl`, `da`, `la`), front-coded and zlib-compressed by `crates/weavon-pdf/tools/build_hyphen_patterns.py` | `hyphenation/tex-hyphen` (`https://github.com/hyphenation/tex-hyphen`, commit `5684c0f51c0b81133db2efbe60a408b4155a3ff5`) | All-permissive Kuiken/Knuth notice (`en-us`), MIT (`en-gb`, `de`, `fr`, `es`, `it`, `nl`, `pl`, `da`, `la`), BSD-3-Clause (`pt`); dual-licensed files used under MIT | `crates/weavon-pdf/src/embedded/hyphen_data/patterns.bin` | [`third_party/licences/tex-hyphen.txt`](third_party/licences/tex-hyphen.txt), [`weavon-pdf` notice](crates/weavon-pdf/NOTICE.md) |",
+      "text": "| Liang/Knuth hyphenation patterns and exceptions for 11 languages (`en-us`, `en-gb`, `de-1996`, `fr`, `es`, `it`, `pt`, `nl`, `pl`, `da`, `la`), front-coded and zlib-compressed by `crates/weavon-typeset/tools/build_hyphen_patterns.py` | `hyphenation/tex-hyphen` (`https://github.com/hyphenation/tex-hyphen`, commit `5684c0f51c0b81133db2efbe60a408b4155a3ff5`) | All-permissive Kuiken/Knuth notice (`en-us`), MIT (`en-gb`, `de`, `fr`, `es`, `it`, `nl`, `pl`, `da`, `la`), BSD-3-Clause (`pt`); dual-licensed files used under MIT | `crates/weavon-typeset/src/hyphen_data/patterns.bin` | [`third_party/licences/tex-hyphen.txt`](third_party/licences/tex-hyphen.txt), [`weavon-typeset` notice](crates/weavon-typeset/NOTICE.md) |",
       "class": "not-a-fact",
       "reason": "third-party licence attribution or upstream provenance record"
     },
@@ -403,12 +403,6 @@
       "reason": "backward-compatible --compat=pandoc-3.13 CLI/API alias string or test"
     },
     {
-      "path": "bindings/node/index.mjs",
-      "text": "// WeavonClient, createWeavon, loadWeavon (100% backward compatible!)",
-      "class": "not-a-fact",
-      "reason": "binding or editor plugin API example, limit, or dependency version"
-    },
-    {
       "path": "bindings/node/tests/test_native.mjs",
       "text": "// Oversized string exceeding the 32 MiB byte budget.",
       "class": "not-a-fact",
@@ -457,8 +451,8 @@
       "reason": "binding or editor plugin API example, limit, or dependency version"
     },
     {
-      "path": "bindings/python/weavon/__init__.py",
-      "text": "if compat_arg in (\"pandoc\", \"pandoc-3.14\", \"pandoc-3.13\"):",
+      "path": "bindings/python/weavon/_ffi.py",
+      "text": "_OLD_PANDOC_ALIAS = \"pandoc-3.13\"",
       "class": "not-a-fact",
       "reason": "backward-compatible --compat=pandoc-3.13 CLI/API alias string or test"
     },
@@ -2042,12 +2036,6 @@
     },
     {
       "path": "crates/weavon-latex-reader/tools/latex_diff.py",
-      "text": "\"counts the probe contexts that give the bytes of Pandoc 3.14:\",",
-      "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
-    },
-    {
-      "path": "crates/weavon-latex-reader/tools/latex_diff.py",
       "text": "a limit of 60 seconds. The tool sets `GHCRTS` to `-M3g` for each oracle process.",
       "class": "not-a-fact",
       "reason": "tool, binding, or test timeout, repetition count, or diagnostic wording (60 seconds)"
@@ -2533,10 +2521,16 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-pdf/NOTICE.md",
+      "path": "crates/weavon-typeset/NOTICE.md",
       "text": "and exceptions for 11 languages derived from `hyphenation/tex-hyphen`",
       "class": "not-a-fact",
       "reason": "third-party licence attribution or upstream provenance record"
+    },
+    {
+      "path": "crates/weavon-pdf/src/assembly.rs",
+      "text": "/// pixels for each side, 32 MiB of decoded data for each PNG image, 256 MiB",
+      "class": "not-a-fact",
+      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
       "path": "crates/weavon-pdf/src/embedded.rs",
@@ -2557,19 +2551,19 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/css/inline_style.rs",
+      "path": "crates/weavon-typeset/src/css/inline_style.rs",
       "text": "/// Reads a length or a relative size: `12pt`, `1.5em`, `120%`.",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/font.rs",
+      "path": "crates/weavon-typeset/src/font.rs",
       "text": "/// Helvetica widths for the bytes 32 to 126.",
       "class": "not-a-fact",
       "reason": "Rust code comment describing algorithm, limit, offset, or unit test (bytes 32)"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/font.rs",
+      "path": "crates/weavon-typeset/src/font.rs",
       "text": "/// Helvetica-Bold widths for the bytes 32 to 126.",
       "class": "not-a-fact",
       "reason": "Rust code comment describing algorithm, limit, offset, or unit test (bytes 32)"
@@ -2653,25 +2647,25 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/knuth_plass.rs",
+      "path": "crates/weavon-typeset/src/knuth_plass/tests.rs",
       "text": "// within 2% expansion tolerance, so a solver that allowed shrinking on",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/knuth_plass.rs",
+      "path": "crates/weavon-typeset/src/knuth_plass.rs",
       "text": "//!   (`Tz` strictly clamped to `98.0..=102.0`, ±2% max).",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/knuth_plass.rs",
+      "path": "crates/weavon-typeset/src/knuth_plass.rs",
       "text": "/// Maximum horizontal glyph expansion/compression ratio (±2%, i.e. `Tz` in 98..=102).",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/layout/columns.rs",
+      "path": "crates/weavon-typeset/src/layout/columns.rs",
       "text": "/// or invalid (`0%`, negative, NaN, infinite, non-numeric).",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
@@ -2791,13 +2785,13 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-pdf/tools/build_hyphen_patterns.py",
+      "path": "crates/weavon-typeset/tools/build_hyphen_patterns.py",
       "text": "# Header: \"WVHY\" (4) + version (1) + count (1) + reserved (2) = 8 bytes",
       "class": "not-a-fact",
       "reason": "source code, header, or tool constant, limit, or example"
     },
     {
-      "path": "crates/weavon-pdf/tools/build_hyphen_patterns.py",
+      "path": "crates/weavon-typeset/tools/build_hyphen_patterns.py",
       "text": "# Table: count * 20 bytes: code[8] + left_min(1) + right_min(1) + pad(2) + offset(4) + len(4)",
       "class": "not-a-fact",
       "reason": "source code, header, or tool constant, limit, or example"
@@ -3203,12 +3197,6 @@
       "text": "() => weavon.convert({ input: pdf, from: \"pdf\", to: \"markdown\", compat: \"pandoc-3.14\" }),",
       "class": "record",
       "reason": "test or example that names the Pandoc 3.14 oracle through a versioned compat value"
-    },
-    {
-      "path": "crates/weavon-wasm/tests/smoke.mjs",
-      "text": "check(\"convert in compat mode matches Pandoc 3.14\", () => {",
-      "class": "record",
-      "reason": "Pandoc 3.14 oracle compatibility note, kept as a record when branch fix/pandoc-3.14-proof merged"
     },
     {
       "path": "crates/weavon-wasm/tests/smoke.mjs",
@@ -5449,12 +5437,6 @@
       "reason": "earlier release behaviour or provenance"
     },
     {
-      "path": "crates/weavon-cli/src/subcommands/output_record.rs",
-      "text": "/// True when the folder has the marker of Weavon 0.3.0 and no record.",
-      "class": "history",
-      "reason": "earlier release behaviour or provenance"
-    },
-    {
       "path": "crates/weavon-cli/tests/first_five_minutes.rs",
       "text": "// 1. Book mode: `--clean` deletes and rebuilds outputs (v0.3.0 parity) with deprecation warning.",
       "class": "history",
@@ -5599,18 +5581,6 @@
       "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
     },
     {
-      "path": "crates/weavon-latex-reader/tools/latex_diff.py",
-      "text": "sys.stderr.write(f\"Querying Pandoc 3.14 oracle for {len(missing)} uncached cases...\\n\")",
-      "class": "record",
-      "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
-    },
-    {
-      "path": "crates/weavon-latex-reader/tools/latex_diff.py",
-      "text": "\"Made by `tools/latex_diff.py table-live` from the Pandoc 3.14 oracle results. Do not edit.\",",
-      "class": "record",
-      "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
-    },
-    {
       "path": "crates/weavon-lua/MODULES.md",
       "text": "Oracle: pandoc 3.14",
       "class": "record",
@@ -5653,25 +5623,19 @@
       "reason": "code comment, test fixture, or tool constant (50%)"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/font_index.rs",
-      "text": "/// Largest font file read during system indexing (128 MiB). Skips huge",
-      "class": "not-a-fact",
-      "reason": "code comment, test fixture, or tool constant (128 MiB)"
-    },
-    {
-      "path": "crates/weavon-pdf/src/embedded/font_index.rs",
+      "path": "crates/weavon-typeset/src/font_index.rs",
       "text": "/// Largest cached index file loaded from disk (16 MiB).",
       "class": "not-a-fact",
       "reason": "code comment, test fixture, or tool constant (16 MiB)"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/font_index.rs",
+      "path": "crates/weavon-typeset/src/font_index.rs",
       "text": "/// Largest fontconfig XML file parsed on Linux (256 KiB).",
       "class": "not-a-fact",
       "reason": "code comment, test fixture, or tool constant (256 KiB)"
     },
     {
-      "path": "crates/weavon-pdf/src/embedded/layout/table_widths.rs",
+      "path": "crates/weavon-typeset/src/layout/table_widths.rs",
       "text": "// Pull back to the nearest span-safe cut if it keeps at least 45% width.",
       "class": "not-a-fact",
       "reason": "code comment, test fixture, or tool constant (45%)"

@@ -84,39 +84,17 @@ pub(super) fn is_bare_page_number_block(
                 }
             }
             b'(' => {
-                i += 1;
-                let mut depth = 1usize;
-                let mut text = Vec::new();
-                while i < block.len() && depth > 0 {
-                    match block[i] {
-                        b'\\' if i + 1 < block.len() => {
-                            text.push(block[i + 1]);
-                            i += 2;
-                        }
-                        b'(' => {
-                            depth += 1;
-                            text.push(b'(');
-                            i += 1;
-                        }
-                        b')' => {
-                            depth -= 1;
-                            if depth > 0 {
-                                text.push(b')');
-                            }
-                            i += 1;
-                        }
-                        b => {
-                            text.push(b);
-                            i += 1;
-                        }
-                    }
-                }
+                let mut lexer = lexer(block, i);
+                let Ok(Some(Token::String(codes))) = lexer.next_token() else {
+                    return false;
+                };
+                i = lexer.pos;
                 if dict_depth == 0 {
-                    let trimmed: Vec<u8> = text
-                        .into_iter()
-                        .filter(|b| !b.is_ascii_whitespace())
-                        .collect();
-                    if trimmed.is_empty() || !trimmed.iter().all(u8::is_ascii_digit) {
+                    let decoded = (active_font.as_deref())
+                        .and_then(|font| fonts.cmap(font, resources)?.decode_bytes(&codes.bytes));
+                    let text = decoded.map_or(codes.bytes, String::into_bytes);
+                    let mut digits = text.iter().filter(|b| !b.is_ascii_whitespace()).peekable();
+                    if digits.peek().is_none() || !digits.all(u8::is_ascii_digit) {
                         return false;
                     }
                     saw_digits = true;
