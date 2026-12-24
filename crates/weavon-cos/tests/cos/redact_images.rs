@@ -3,7 +3,7 @@ use weavon_cos::RedactOptions;
 use crate::common::{contains, zlib};
 use crate::redact::{redacted, report, text_target};
 use crate::redact_channels::{
-    IMAGE, TERM, boxed, codestream, finish, jpeg, jpegs, page, remaining, with_image,
+    IMAGE, TERM, boxed, codestream, finish, jpeg, jpegs, page, remaining, shown_texts, with_image,
     with_jpeg_2000, without_image_metadata,
 };
 
@@ -192,7 +192,7 @@ fn a_comment_divides_no_term_in_the_binary_data_of_an_image() {
     ] {
         for kind in [b"colr", b"cdef"] {
             let base = with_jpeg_2000(&image_file(&boxed(kind, text), &code));
-            let texts = remaining(&base, &[]).texts;
+            let texts = shown_texts(&base);
             assert!(texts.iter().any(|text| text.contains(TERM)), "{text:?}");
             assert!(remaining(&base, &[TERM]).holds_target);
         }

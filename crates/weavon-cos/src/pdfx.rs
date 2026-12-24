@@ -24,6 +24,7 @@ use crate::object::{Dict, Indirect, ObjRef, Object};
 pub(crate) use claims::shared_packet;
 pub use claims::{PdfAClaim, StandardClaims, remove_claims, unshared_claims};
 pub use facturx::{FacturXFinding, FacturXReport, FacturXRuleId, check_facturx};
+pub(crate) use intent::{IccHeader, Process};
 pub use report::{CheckFinding, CheckSeverity};
 pub use rules::PdfXRuleId;
 pub use xmp::Xmp;

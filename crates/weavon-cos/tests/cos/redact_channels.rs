@@ -37,7 +37,7 @@ pub(crate) fn finish(mut pdf: Pdf) -> Vec<u8> {
     pdf.bytes
 }
 
-fn with_stream(catalog: &str, dict: &str, data: &[u8]) -> Vec<u8> {
+pub(crate) fn with_stream(catalog: &str, dict: &str, data: &[u8]) -> Vec<u8> {
     let mut pdf = page(catalog, b"0 0 m", "");
     pdf.stream(9, &format!("{dict} /Filter /FlateDecode"), &zlib(data));
     finish(pdf)
@@ -48,6 +48,13 @@ pub(crate) fn remaining(bytes: &[u8], terms: &[&str]) -> RemainingText {
     let doc = CosDoc::open(&source, no_repair()).unwrap();
     let targets: Vec<_> = terms.iter().map(|term| text_target(term)).collect();
     remaining_text(&doc, &targets).unwrap()
+}
+
+/// The texts of the file as a reader shows them. In [`RemainingText::texts`], a zero width
+/// space stands where a markup divides a text.
+pub(crate) fn shown_texts(bytes: &[u8]) -> Vec<String> {
+    let texts = remaining(bytes, &[]).texts.into_iter();
+    texts.map(|text| text.replace('\u{200B}', "")).collect()
 }
 
 pub(crate) fn jpeg(marker: u8, body: &[u8]) -> Vec<u8> {
@@ -226,11 +233,10 @@ fn channels() -> Vec<(&'static str, Vec<u8>)> {
 #[test]
 fn the_remaining_text_holds_the_text_of_each_hidden_place() {
     for (place, bytes) in channels() {
-        let found = remaining(&bytes, &[]);
+        let found = shown_texts(&bytes);
         assert!(
-            found.texts.iter().any(|text| text.contains(TERM)),
-            "{place}: {:?}",
-            found.texts
+            found.iter().any(|text| text.contains(TERM)),
+            "{place}: {found:?}"
         );
         assert!(remaining(&bytes, &[TERM]).holds_target, "{place}");
         assert!(!report(&bytes, &[TERM]).clean, "{place}");
@@ -566,7 +572,7 @@ fn a_style_tag_hides_no_term_of_a_rich_text() {
             with_stream("/AcroForm <</Fields [] /XFA 9 0 R>>", "", text.as_bytes()),
             finish(page(&format!("/PieceInfo <</RV ({text})>>"), b"", "")),
         ] {
-            let found = remaining(&base, &[]).texts;
+            let found = shown_texts(&base);
             assert!(found.iter().any(|text| text.contains(TERM)), "{split}");
             assert!(remaining(&base, &[TERM]).holds_target, "{split}");
             assert!(!report(&base, &[TERM]).clean, "{split}");
@@ -589,7 +595,7 @@ fn a_text_next_to_a_markup_is_also_a_word_of_the_remaining_text() {
         let found = remaining(bytes, &[]).texts;
         let mut words = found
             .iter()
-            .flat_map(|text| text.split(char::is_whitespace));
+            .flat_map(|text| text.split(|c: char| c.is_whitespace() || c == '\u{200B}'));
         words.any(|word| word == TERM)
     };
     for text in [
@@ -608,6 +614,76 @@ fn a_text_next_to_a_markup_is_also_a_word_of_the_remaining_text() {
     let styled = format!("<p>caf\u{E9}<b>{TERM}</b>caf\u{E9}</p>");
     let base = with_stream("/AcroForm <</XFA 9 0 R>>", "", styled.as_bytes());
     assert!(is_word(&base));
+}
+
+#[test]
+fn a_term_next_to_a_markup_is_in_one_text_of_the_file() {
+    let form = "/AcroForm <</XFA 9 0 R>>";
+    for split in [
+        format!("<p><!--x-->{TERM}</p>"),
+        format!("<p>{TERM}<!--x--></p>"),
+        format!("<p>a<!--x-->{TERM}<?x y?>b</p>"),
+        format!("caf\u{E9}<!--x-->{TERM}"),
+        format!("<p>see <b>{TERM}</b>, or a<i>b</i></p>"),
+        format!("<p>R&amp;D&#160;<i>a</i>{TERM} &lt;b&gt;</p>"),
+        "<p>x<!--x-->PAT_<b>SECRET</b>_101<br/>x</p>".to_owned(),
+        format!("<![CDATA[a]]>{TERM}<![CDATA[<b>]]>"),
+    ] {
+        let info = format!("<dc:source>{split}</dc:source>")
+            .replace("<p>", "")
+            .replace("</p>", "");
+        let big: Vec<u8> = split.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        let latin: Vec<u8> = split.chars().map(|c| c as u8).chain(*b" \xE9").collect();
+        let string: String = big.iter().map(|byte| format!("{byte:02X}")).collect();
+        let mut files = vec![
+            ("a stream", with_stream(form, "", split.as_bytes())),
+            ("a stream in UTF-16", with_stream(form, "", &wide(&split))),
+            ("a stream in Latin-1", with_stream(form, "", &latin)),
+            (
+                "a string",
+                finish(page(&format!("/PieceInfo <</RV <FEFF{string}>>>"), b"", "")),
+            ),
+            ("a JPEG comment", with_image(&jpeg(0xFE, split.as_bytes()))),
+        ];
+        if !split.contains("<b>") {
+            let dict = "/Type /Metadata /Subtype /XML";
+            files.push((
+                "a packet",
+                with_stream("/Metadata 9 0 R", dict, packet(&info).as_bytes()),
+            ));
+        }
+        for (place, base) in files {
+            let found = shown_texts(&base);
+            let count: usize = found.iter().map(|text| text.matches(TERM).count()).sum();
+            assert_eq!(count, 1, "{place} {split}: {found:?}");
+            let (out, _) = redacted(&base, &[text_target(TERM)], &RedactOptions::default());
+            assert!(report(&out, &[TERM]).clean, "{place} {split}");
+            assert!(!remaining(&out, &[TERM]).holds_target, "{place} {split}");
+        }
+    }
+}
+
+#[test]
+fn a_run_of_characters_is_not_a_second_text_when_the_file_shows_it() {
+    let found = |data: &[u8]| {
+        let texts = shown_texts(&with_stream("/Other 9 0 R", "", data));
+        texts
+            .iter()
+            .map(|text| text.matches(TERM).count())
+            .sum::<usize>()
+    };
+    assert_eq!(found(format!("Jo {TERM} \u{2019}").as_bytes()), 1);
+    assert_eq!(found(&wide(&format!("Jo {TERM} \u{2019} x"))), 1);
+    assert_eq!(
+        found(
+            format!("caf\u{E9} {TERM}")
+                .chars()
+                .map(|c| c as u8)
+                .collect::<Vec<_>>()
+                .as_slice()
+        ),
+        1
+    );
 }
 
 #[test]
@@ -724,7 +800,7 @@ fn the_numbers_of_a_drawing_and_the_words_of_the_syntax_are_no_text() {
     assert_eq!(shown, Vec::<&String>::new());
 }
 
-fn packet(body: &str) -> String {
+pub(crate) fn packet(body: &str) -> String {
     format!(
         "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
          <x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \

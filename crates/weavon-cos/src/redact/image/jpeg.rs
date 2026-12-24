@@ -1,4 +1,4 @@
-use super::{Part, Reader};
+use super::{Change, Part, Reader};
 
 const END: &[u8] = b"\xFF\xD9";
 /// The marker and the length before the data of a segment.
@@ -39,7 +39,7 @@ pub(super) fn parts(data: &[u8]) -> Option<Vec<Part>> {
                 return None;
             }
             parts.push(Part {
-                replacement: Some(END.to_vec()),
+                change: Change::Metadata(END.to_vec()),
                 ..removed(at, at, at)
             });
             return Some(parts);
@@ -69,7 +69,7 @@ pub(super) fn parts(data: &[u8]) -> Option<Vec<Part>> {
                 continue;
             }
             let head = data.get(start..start + SEGMENT_HEAD)?;
-            part.replacement = Some([head, &clean].concat());
+            part.change = Change::Metadata([head, &clean].concat());
         }
         parts.push(part);
     }
@@ -79,7 +79,7 @@ fn removed(start: usize, text: usize, end: usize) -> Part {
     Part {
         place: start..end,
         text: text..end,
-        replacement: Some(Vec::new()),
+        change: Change::Metadata(Vec::new()),
     }
 }
 

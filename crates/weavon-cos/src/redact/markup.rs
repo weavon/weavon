@@ -1,6 +1,7 @@
 //! The parts of XML that a reader does not show, and the text without them.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 use super::pattern::xml_units;
 
@@ -79,14 +80,18 @@ const INLINE_ELEMENTS: &str = "a abbr acronym b bdi bdo big br cite code data de
     input ins kbd mark nobr q rb rp rt rtc ruby s samp small span strike strong sub sup time tt u \
     var wbr";
 
+pub(crate) fn is_inline_element(local: &str) -> bool {
+    let mut names = INLINE_ELEMENTS.split_ascii_whitespace();
+    names.any(|known| known.eq_ignore_ascii_case(local))
+}
+
 fn inline_tag_len(text: &str) -> Option<usize> {
     let tag = text.strip_prefix('<')?;
     let name = tag.strip_prefix('/').unwrap_or(tag);
     let end = name.find(|c: char| matches!(c, '/' | '<' | '>') || c.is_whitespace())?;
     let name = cut(name, end).0;
     let local = name.split_once(':').map_or(name, |(_, local)| local);
-    let mut names = INLINE_ELEMENTS.split_ascii_whitespace();
-    if !names.any(|known| known.eq_ignore_ascii_case(local)) {
+    if !is_inline_element(local) {
         return None;
     }
     let mut quote = None;
@@ -116,54 +121,108 @@ fn cut_inline_tag(text: &str) -> Option<(&str, &str, &str)> {
     Some((before, tag, after))
 }
 
+pub(super) const MARKUP_DIVIDER: char = '\u{200B}';
+
+/// An `@` is in no word, so a divider next to it shows no new word.
+fn divides(before: Option<char>, after: Option<char>) -> bool {
+    let is_in_no_word = |c: char| c.is_whitespace() || matches!(c, '<' | '>' | '@');
+    let is_word_edge = |c: Option<char>| c.is_some_and(|c| !is_in_no_word(c));
+    is_word_edge(before) && is_word_edge(after)
+}
+
 pub(super) struct Shown<'t> {
     pub(super) text: Cow<'t, str>,
     pub(super) markup: Vec<&'t str>,
-    pub(super) spaced: Vec<String>,
 }
 
 pub(super) fn shown(text: &str) -> Shown<'_> {
+    shown_with(text, false)
+}
+
+/// A string that is no XML shows a character reference as it is, so a word can end there. A
+/// divider shows that end. A match can go across a markup and end at a reference. A string with
+/// both thus comes as two texts.
+pub(super) fn shown_in_string(text: &str) -> Vec<String> {
+    let Shown { text: read, markup } = shown(text);
+    let divided = shown_with(text, true).text;
+    let mut texts = if divided != read && read.contains(MARKUP_DIVIDER) {
+        vec![read.into_owned(), text.to_owned()]
+    } else {
+        let references = raw_references(text).map(str::to_owned);
+        std::iter::once(divided.into_owned())
+            .chain(references)
+            .collect()
+    };
+    texts.extend(markup.into_iter().map(str::to_owned));
+    texts
+}
+
+fn raw_references(text: &str) -> impl Iterator<Item = &str> {
+    let is_part = |c: char| c.is_alphanumeric() || matches!(c, '&' | '#' | ';');
+    let is_reference = |(_, unit): (char, &str)| unit.len() > 1 && unit.starts_with('&');
+    text.split(move |c| !is_part(c))
+        .filter(move |part| xml_units(part).any(is_reference))
+}
+
+fn shown_with(text: &str, divides_at_references: bool) -> Shown<'_> {
     let mut markup = Vec::new();
     if !text.contains(['<', '&']) {
         return Shown {
             text: Cow::Borrowed(text),
             markup,
-            spaced: Vec::new(),
         };
     }
     let mut out = String::with_capacity(text.len());
-    let mut spaced = String::with_capacity(text.len());
-    let mut add = |text: &mut dyn Iterator<Item = char>| {
-        let start = out.len();
-        out.extend(text);
-        let new = cut(&out, start).1;
-        let is_word = new.starts_with(|c: char| !c.is_whitespace());
-        if start > 0 && is_word && !spaced.ends_with(char::is_whitespace) {
-            spaced.push(' ');
+    let continues = |c: char| c.is_alphanumeric() || matches!(c, '-' | '.' | '_' | '+');
+    let mut add = |units: &mut dyn Iterator<Item = (char, &str)>| {
+        let mut is_edge = true;
+        for (c, unit) in units {
+            let joins = divides_at_references && unit.len() > c.len_utf8() && continues(c);
+            if (is_edge || joins) && divides(out.chars().next_back(), Some(c)) {
+                out.push(MARKUP_DIVIDER);
+            }
+            out.push(c);
+            is_edge = joins;
         }
-        spaced.push_str(new);
     };
     for piece in pieces(text) {
         match piece {
             Piece::Text(mut text) => {
                 while let Some((before, tag, after)) = cut_inline_tag(text) {
-                    add(&mut xml_units(before).map(|(c, _)| c));
+                    add(&mut xml_units(before));
                     markup.push(tag);
                     text = after;
                 }
-                add(&mut xml_units(text).map(|(c, _)| c));
+                add(&mut xml_units(text));
             }
-            Piece::Data(text) => add(&mut text.chars()),
+            Piece::Data(text) => add(&mut text.chars().map(|c| (c, ""))),
             Piece::Markup(text) => markup.push(text),
         }
     }
-    let parts = out.split(['<', '>']).zip(spaced.split(['<', '>']));
-    let spaced = parts.filter(|(whole, spaced)| whole.len() != spaced.len());
     Shown {
-        spaced: spaced.map(|(_, spaced)| spaced.to_owned()).collect(),
         text: Cow::Owned(out),
         markup,
     }
+}
+
+fn push_after_markup(text: &mut String, new: &str, markup_divider: &str) {
+    if divides(text.chars().next_back(), new.chars().next()) {
+        text.push_str(markup_divider);
+    }
+    text.push_str(new);
+}
+
+/// The places must be in the order of the text and must not overlap.
+pub(super) fn without(text: &str, places: &[Range<usize>], markup_divider: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for place in places {
+        let before = text.get(at..place.start).unwrap_or_default();
+        push_after_markup(&mut out, before, markup_divider);
+        at = place.end;
+    }
+    push_after_markup(&mut out, text.get(at..).unwrap_or_default(), markup_divider);
+    out
 }
 
 pub(super) struct Bare<'t> {
@@ -174,7 +233,11 @@ pub(super) struct Bare<'t> {
 /// Removes each comment and instruction of a packet, and writes a character
 /// data section as text. The instructions around the root element stay when
 /// `is_kept` permits them.
-pub(super) fn bare<'t>(packet: &'t str, is_kept: &dyn Fn(&str) -> bool) -> Bare<'t> {
+pub(super) fn bare<'t>(
+    packet: &'t str,
+    markup_divider: &str,
+    is_kept: &dyn Fn(&str) -> bool,
+) -> Bare<'t> {
     let pieces = pieces(packet);
     let is_inside = |piece: &Piece<'_>| match piece {
         Piece::Text(text) => !text.trim_matches(['\u{FEFF}', '\0']).trim().is_empty(),
@@ -184,12 +247,13 @@ pub(super) fn bare<'t>(packet: &'t str, is_kept: &dyn Fn(&str) -> bool) -> Bare<
     let last = pieces.iter().rposition(is_inside).unwrap_or_default();
     let mut text = String::with_capacity(packet.len());
     let mut removed = Vec::new();
+    let add = |text: &mut String, new: &str| push_after_markup(text, new, markup_divider);
     for (index, piece) in pieces.into_iter().enumerate() {
         match piece {
-            Piece::Text(raw) => text.push_str(raw),
+            Piece::Text(raw) => add(&mut text, raw),
             Piece::Data(raw) => {
                 let raw = raw.replace('&', "&amp;").replace('<', "&lt;");
-                text.push_str(&raw.replace('>', "&gt;"));
+                add(&mut text, &raw.replace('>', "&gt;"));
             }
             Piece::Markup(raw) => {
                 let is_around = !(first..=last).contains(&index);
@@ -218,7 +282,7 @@ mod tests {
     #[test]
     fn the_shown_text_has_no_markup_that_splits_a_word() {
         let found = shown("a<!--x-->b<?y z?>&#99;<![CDATA[<d&]]><e f='g'/><!-- h");
-        assert_eq!(found.text, "abc<d&<e f='g'/><!-- h");
+        assert_eq!(found.text, "a\u{200B}b\u{200B}c<d&<e f='g'/><!-- h");
         assert_eq!(found.markup, ["<!--x-->", "<?y z?>"]);
         let found = shown("<!DOCTYPE d [<!ENTITY b \"c>\">]><d/>");
         assert_eq!(found.text, "<d/>");
@@ -228,7 +292,7 @@ mod tests {
     #[test]
     fn the_shown_text_has_no_tag_of_a_style() {
         let found = shown("<p>a<b>b</b><x:span\ny='1'>c</x:span><i/>d</p> 1<2 <b>e< b>");
-        assert_eq!(found.text, "<p>abcd</p> 1<2 e< b>");
+        assert_eq!(found.text, "<p>a\u{200B}b\u{200B}c\u{200B}d</p> 1<2 e< b>");
         assert_eq!(
             found.markup,
             ["<b>", "</b>", "<x:span\ny='1'>", "</x:span>", "<i/>", "<b>"]
@@ -245,27 +309,34 @@ mod tests {
         ] {
             let text = format!("a{tag}b");
             let found = shown(&text);
-            assert_eq!((&*found.text, &found.markup[..]), ("ab", &[tag][..]));
+            assert_eq!(
+                (&*found.text, &found.markup[..]),
+                ("a\u{200B}b", &[tag][..])
+            );
         }
         assert_eq!(shown("a<b \"<c>d").text, "a<b \"<c>d");
     }
 
     #[test]
-    fn a_word_next_to_a_markup_stands_alone_in_the_spaced_text() {
-        let found = shown("<p>one <b>two</b> three</p><p>a<!--x--><i>b</i>, c</p>d");
-        assert_eq!(found.text, "<p>one two three</p><p>ab, c</p>d");
-        assert_eq!(found.spaced, ["a b , c"]);
+    fn a_divider_stands_only_between_two_characters_of_a_text() {
+        let found = shown("<p>one <b>two</b> three</p><p>a<!--x--><i>b</i>, c&amp;d</p>e");
+        assert_eq!(
+            found.text,
+            "<p>one two three</p><p>a\u{200B}b\u{200B}, c&d</p>e"
+        );
     }
 
     #[test]
     fn a_bare_packet_keeps_the_instructions_around_the_root() {
         let packet = "\u{FEFF}<?xpacket begin=\"\"?>\n<a><?xpacket b?><![CDATA[<c>]]></a><?xpacket end=\"w\"?>";
-        let found = bare(packet, &|_| true);
+        let found = bare(packet, "", &|_| true);
         assert_eq!(
             found.text,
             "\u{FEFF}<?xpacket begin=\"\"?>\n<a>&lt;c&gt;</a><?xpacket end=\"w\"?>"
         );
         assert_eq!(found.removed, ["<?xpacket b?>"]);
-        assert!(!bare(packet, &|_| false).text.contains("xpacket"));
+        assert!(!bare(packet, "", &|_| false).text.contains("xpacket"));
+        let found = bare("<a>b<!--x-->c<!--x--><d/></a>", "|", &|_| true);
+        assert_eq!(found.text, "<a>b|c<d/></a>");
     }
 }
