@@ -8,15 +8,54 @@ use super::{
     KIND_COUNT, Mark, Matches, Opener, Parser, Token, inline_attributes, markup_space, push,
     t2t_macro, trim, words,
 };
-use crate::{Format, check_depth};
+use crate::{ByteSets, Format, check_depth};
 
 struct TokenScan<'t> {
     text: &'t str,
-    look: Matches,
+    look: Matches<'t>,
     tokens: Vec<Token<'t>>,
     stack: Vec<Opener>,
     bottom: [Option<usize>; KIND_COUNT],
     closed: Option<Vec<(usize, usize)>>,
+}
+
+/// The bit of each format in which a byte can start markup, white space or a
+/// character of several bytes that is white space.
+const MARKUP: ByteSets = ByteSets::new(&[
+    (
+        Format::Textile,
+        b" \t\n\x0b\x0c\r\xc2\xe1\xe2\xe3(&.-'\"=@[!<*_?+^~%",
+    ),
+    (Format::T2t, b" \t\n\x0b\x0c\r\xc2\xe1\xe2\xe3*/_-%`\"'["),
+    (
+        Format::Haddock,
+        b" \t\n\x0b\x0c\r\xc2\xe1\xe2\xe3\\&@\"'`#_/<",
+    ),
+    (Format::Opml, b" \t\n\x0b\x0c\r\xc2\xe1\xe2\xe3&'\""),
+    (Format::Muse, b" \t\n\r#~<&=[{*"),
+]);
+
+impl TokenScan<'_> {
+    /// Whether a run can join the last text token. After a macro that gives no
+    /// text, the start of the joined text can be inside a character.
+    fn joins_text(&self, pos: usize) -> bool {
+        match self.tokens.last() {
+            Some(Token::Text(previous)) => self.text.is_char_boundary(pos - previous.len()),
+            _ => true,
+        }
+    }
+
+    /// Extends the last text token to `end`. The token keeps its length before
+    /// `pos`.
+    fn push_text(&mut self, pos: usize, end: usize) {
+        if let Some(Token::Text(previous)) = self.tokens.last_mut() {
+            *previous = weavon_core::shared::str_range(self.text, pos - previous.len(), end);
+        } else {
+            self.tokens.push(Token::Text(weavon_core::shared::str_range(
+                self.text, pos, end,
+            )));
+        }
+    }
 }
 
 impl Parser<'_> {
@@ -33,14 +72,16 @@ impl Parser<'_> {
         autolinks: bool,
     ) -> Result<Vec<Inline>> {
         check_depth(depth, self.limit)?;
-        let closed = self.closed.take();
-        if let Some(out) = self.plain_text(text) {
+        if self.scan.is_none()
+            && let Some(out) = self.plain_text(text)
+        {
             return Ok(out);
         }
+        let closed = self.closed.take();
         let mut state = TokenScan {
             text,
-            look: Matches::new(text, self.format),
-            tokens: Vec::new(),
+            look: Matches::new(text),
+            tokens: Vec::with_capacity((text.len() / 4).min(256)),
             stack: Vec::new(),
             // Each marker indexes its most recent opener. A close removes openers above it once.
             bottom: [None; KIND_COUNT],
@@ -58,6 +99,15 @@ impl Parser<'_> {
                 pos += len;
                 continue;
             }
+            let run = self.plain_run(rest, prev, autolinks && state.stack.is_empty());
+            if run > 0 && state.joins_text(pos) {
+                state.push_text(pos, pos + run);
+                pos += run;
+                prev = text
+                    .get(..pos)
+                    .and_then(|prefix| prefix.chars().next_back());
+                continue;
+            }
             let width = ch.len_utf8();
             let boundary = if self.format == Format::T2t
                 && ch == '['
@@ -69,14 +119,14 @@ impl Parser<'_> {
             } else {
                 prev
             };
-            match self.atom(
-                text,
-                pos,
-                boundary,
-                &mut state.look,
-                depth,
-                autolinks && state.stack.is_empty(),
-            )? {
+            let can_start_markup = !ch.is_ascii_whitespace();
+            let atom = if can_start_markup {
+                let top_level = autolinks && state.stack.is_empty();
+                self.atom(text, pos, boundary, &mut state.look, depth, top_level)?
+            } else {
+                None
+            };
+            match atom {
                 Some((end, x)) => {
                     if let Some(closed) = state.closed.as_mut() {
                         closed.push((pos, end));
@@ -100,7 +150,9 @@ impl Parser<'_> {
                     pos = end;
                 }
                 None => {
-                    if let Some(end) = self.delimiter_token(&mut state, rest, ch, pos, prev, depth)
+                    if can_start_markup
+                        && let Some(end) =
+                            self.delimiter_token(&mut state, rest, ch, pos, prev, depth)
                     {
                         pos = end;
                     } else if self.space(ch)
@@ -109,7 +161,7 @@ impl Parser<'_> {
                             || prev.is_some_and(|c| "|-+:*".contains(c)))
                     {
                         let end = rest.find(|c: char| !self.space(c)).unwrap_or(rest.len());
-                        let x = if rest.get(..end).is_some_and(|spaces| spaces.contains('\n')) {
+                        let x = if rest.bytes().take(end).any(|byte| byte == b'\n') {
                             if self.format == Format::Textile {
                                 Inline::LineBreak
                             } else {
@@ -135,14 +187,7 @@ impl Parser<'_> {
                         state.tokens.push(Token::Node(x));
                         pos += end;
                     } else {
-                        if let Some(Token::Text(previous)) = state.tokens.last_mut() {
-                            let start = pos - previous.len();
-                            *previous = weavon_core::shared::str_range(text, start, pos + width);
-                        } else {
-                            state
-                                .tokens
-                                .push(Token::Text(weavon_core::shared::str_to(rest, width)));
-                        }
+                        state.push_text(pos, pos + width);
                         pos += width;
                     }
                 }
@@ -165,46 +210,82 @@ impl Parser<'_> {
         Ok(out)
     }
 
+    /// Returns the words of the text, or `None` when the text can hold markup.
     fn plain_text(&self, text: &str) -> Option<Vec<Inline>> {
-        let textile = self.format == Format::Textile;
+        let space = |byte: u8| matches!(byte, b' ' | b'\t' | b'\n' | b'\r');
         let t2t = self.format == Format::T2t;
-        // These characters cannot start inline markup in these formats.
-        if (textile || t2t)
-            && text.bytes().all(|byte| {
-                byte.is_ascii_lowercase()
-                    || byte.is_ascii_digit()
-                    || matches!(byte, b' ' | b'\r' | b'\n')
-                    || textile && matches!(byte, b'|' | b'\t')
-                    || t2t && (byte.is_ascii_uppercase() || matches!(byte, b'(' | b')'))
-            })
-        {
-            let mut out = Vec::new();
-            let mut end = 0;
-            let mut offset = 0;
-            for token in text.split_inclusive(|ch: char| ch.is_ascii_whitespace()) {
-                let start = offset;
-                offset += token.len();
-                let word = token.trim_ascii_end();
-                if word.is_empty() {
-                    continue;
-                }
-                if end > 0 {
-                    out.push(
-                        if !weavon_core::shared::str_range(text, end, start).contains('\n') {
-                            Inline::Space
-                        } else if textile {
-                            Inline::LineBreak
-                        } else {
-                            Inline::SoftBreak
-                        },
-                    );
-                }
-                out.push(Inline::Str(weavon_core::shared::text_from(word)));
-                end = start + word.len();
-            }
-            return Some(out);
+        // An abbreviation and an address have a dot, so a dot needs the full scan.
+        let dot = t2t || self.smart();
+        let plain = text.bytes().all(|byte| match byte {
+            b'.' => !dot,
+            b'\t' if t2t => false,
+            _ => space(byte) || !MARKUP.has(self.format, byte),
+        });
+        if !plain {
+            return None;
         }
-        None
+        let mut out = Vec::new();
+        let mut rest = text;
+        while !rest.is_empty() {
+            let end = rest.bytes().position(space).unwrap_or(rest.len());
+            let (word, tail) = rest.split_at_checked(end)?;
+            if !word.is_empty() {
+                out.push(Inline::Str(weavon_core::shared::text_from(word)));
+            }
+            let mut newline = false;
+            let end = tail
+                .bytes()
+                .position(|byte| {
+                    newline |= byte == b'\n';
+                    !space(byte)
+                })
+                .unwrap_or(tail.len());
+            if end > 0 {
+                out.push(match self.format {
+                    _ if !newline => Inline::Space,
+                    Format::Textile => Inline::LineBreak,
+                    _ => Inline::SoftBreak,
+                });
+            }
+            rest = tail.get(end..)?;
+        }
+        trim(&mut out, self.format);
+        Some(out)
+    }
+
+    /// Returns the length of the text at the start of `rest` that starts no
+    /// markup and holds no white space.
+    fn plain_run(&self, rest: &str, prev: Option<char>, top_level: bool) -> usize {
+        let bytes = rest.as_bytes();
+        let end = bytes
+            .iter()
+            .position(|&byte| MARKUP.has(self.format, byte))
+            .unwrap_or(bytes.len());
+        let (run, tail) = bytes.split_at(end);
+        match self.format {
+            // Capital letters before a parenthesis can be an acronym.
+            Format::Textile
+                if tail.starts_with(b"(") && !prev.is_some_and(char::is_alphanumeric) =>
+            {
+                run.iter()
+                    .rposition(|byte| !byte.is_ascii_uppercase())
+                    .map_or(0, |last| last + 1)
+            }
+            // An address is found only at the start of a word, so a word that is
+            // possibly an address has no plain run.
+            Format::T2t
+                if top_level
+                    && prev.is_none_or(char::is_whitespace)
+                    && (tail.first().is_some_and(|&byte| !markup_space(byte.into()))
+                        || run.contains(&b'@')
+                        || run.get(..3).is_some_and(|host| {
+                            host.eq_ignore_ascii_case(b"www") || host.eq_ignore_ascii_case(b"ftp")
+                        })) =>
+            {
+                0
+            }
+            _ => end,
+        }
     }
 
     fn delimiter_token<'t>(
@@ -378,7 +459,7 @@ impl Parser<'_> {
 
     fn nest_tokens(&self, tokens: Vec<Token<'_>>, depth: usize) -> Result<Vec<Inline>> {
         let mut frames: Vec<(Mark, Attr, usize, Vec<Inline>)> = Vec::new();
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(tokens.len());
         for (index, token) in tokens.into_iter().enumerate() {
             let xs = frames.last_mut().map_or(&mut out, |frame| &mut frame.3);
             match token {
@@ -426,11 +507,33 @@ impl Parser<'_> {
             Inline(&'a mut Inline, usize),
             Leave(&'n str),
         }
-        let mut work = xs
-            .iter_mut()
-            .rev()
-            .map(|x| Work::Inline(x, depth))
-            .collect::<Vec<_>>();
+        fn add_note_holders<'a>(
+            work: &mut Vec<Work<'a, '_>>,
+            xs: &'a mut [Inline],
+            depth: usize,
+            limit: usize,
+        ) -> Result<()> {
+            if !xs.is_empty() {
+                check_depth(depth, limit)?;
+            }
+            let nodes = xs.iter_mut().rev().filter(|x| {
+                !matches!(
+                    x,
+                    Inline::Str(_)
+                        | Inline::Space
+                        | Inline::SoftBreak
+                        | Inline::LineBreak
+                        | Inline::Code(_)
+                        | Inline::Math(..)
+                        | Inline::RawInline(_)
+                )
+            });
+            work.extend(nodes.map(|x| Work::Inline(x, depth)));
+            Ok(())
+        }
+        let limit = self.limit;
+        let mut work = Vec::new();
+        add_note_holders(&mut work, xs, depth, limit)?;
         while let Some(event) = work.pop() {
             let (x, depth) = match event {
                 Work::Leave(id) => {
@@ -441,7 +544,6 @@ impl Parser<'_> {
                 }
                 Work::Inline(x, depth) => (x, depth),
             };
-            check_depth(depth, self.limit)?;
             let note = if let Inline::Note(blocks) = &*x
                 && let [Block::RawBlock(b)] = blocks.as_slice()
             {
@@ -495,7 +597,7 @@ impl Parser<'_> {
                 Inline::Note(blocks) => {
                     for block in blocks.iter_mut().rev() {
                         if let Block::Para(xs) = block {
-                            work.extend(xs.iter_mut().rev().map(|x| Work::Inline(x, depth + 1)));
+                            add_note_holders(&mut work, xs, depth + 1, limit)?;
                         }
                     }
                     continue;
@@ -522,7 +624,7 @@ impl Parser<'_> {
                 }
                 _ => continue,
             };
-            work.extend(xs.iter_mut().rev().map(|x| Work::Inline(x, depth + 1)));
+            add_note_holders(&mut work, xs, depth + 1, limit)?;
         }
         Ok(())
     }
@@ -577,9 +679,11 @@ impl Parser<'_> {
             Format::Opml => &[("'", Single), ("\"", Double)],
             _ => &[],
         };
+        let first = rest.as_bytes().first()?;
         markers
             .iter()
             .enumerate()
+            .filter(|(_, (prefix, _))| prefix.as_bytes().first() == Some(first))
             .find_map(|(index, (prefix, mark))| {
                 if matches!(mark, Single | Double) && !self.smart() {
                     return None;

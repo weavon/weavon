@@ -11,10 +11,9 @@ impl Parser<'_> {
             rest,
             ch,
             prev,
-            t2t,
             ..
         } = *at;
-        if t2t && matches!(ch, '*' | '/' | '_' | '-') && !prev.is_some_and(|c| c == ch) {
+        if matches!(ch, '*' | '/' | '_' | '-') && !prev.is_some_and(|c| c == ch) {
             let run = rest.bytes().take_while(|&c| c == ch as u8).count();
             if run >= 5 {
                 let mark = match ch {
@@ -99,18 +98,20 @@ impl Parser<'_> {
         Ok(Continue(()))
     }
 
-    pub(super) fn t2t_verbatim(&self, at: &Cursor<'_>, look: &mut Matches) -> ControlFlow<Atom> {
+    pub(super) fn t2t_verbatim(
+        &self,
+        at: &Cursor<'_>,
+        look: &mut Matches<'_>,
+    ) -> ControlFlow<Atom> {
         let Cursor {
             text,
             pos,
             rest,
             ch,
             prev,
-            t2t,
             ..
         } = *at;
-        if t2t
-            && prev.is_none_or(markup_space)
+        if prev.is_none_or(markup_space)
             && (rest.starts_with("``") || rest.starts_with("\"\"") || rest.starts_with("''"))
             && let Some(end) = look.raw_close(ch, pos + 3)
             && look.next('\n', pos + 2).is_none_or(|line| line > end)
@@ -133,7 +134,7 @@ impl Parser<'_> {
     pub(super) fn t2t_link(
         &mut self,
         at: &Cursor<'_>,
-        look: &mut Matches,
+        look: &mut Matches<'_>,
     ) -> Result<ControlFlow<Atom>> {
         let Cursor {
             text,
@@ -142,11 +143,9 @@ impl Parser<'_> {
             ch,
             prev,
             depth,
-            t2t,
             ..
         } = *at;
-        if t2t
-            && prev.is_none_or(markup_space)
+        if prev.is_none_or(markup_space)
             && rest.starts_with("[[")
             && let Some(end) = look.next(']', pos + 2)
             && let Some(path) = text.get(pos + 2..end).filter(|path| is_image(path))
@@ -162,8 +161,7 @@ impl Parser<'_> {
                 Inline::link(Attr::default(), vec![image], Target::new(url, "")),
             ))));
         }
-        if t2t
-            && prev.is_none_or(markup_space)
+        if prev.is_none_or(markup_space)
             && ch == '['
             && let Some(end) = look.next(']', pos + 1)
             && look.next('[', pos + 1).is_none_or(|next| next > end)
@@ -201,11 +199,9 @@ impl Parser<'_> {
             ch,
             prev,
             top_level,
-            t2t,
             ..
         } = *at;
-        if t2t
-            && top_level
+        if top_level
             && prev.is_none_or(char::is_whitespace)
             && (rest.starts_with("https://")
                 || rest.starts_with("http://")

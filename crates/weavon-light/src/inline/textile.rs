@@ -4,10 +4,14 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline, Target};
 use weavon_core::Extension;
 
-use super::{Atom, Cursor, Matches, Parser, attributes};
+use super::{Atom, Cursor, EQUALS, Matches, Parser, UNDERSCORES, attributes};
 
 impl Parser<'_> {
-    pub(super) fn textile_glyphs(&self, at: &Cursor<'_>, look: &mut Matches) -> ControlFlow<Atom> {
+    pub(super) fn textile_glyphs(
+        &self,
+        at: &Cursor<'_>,
+        look: &mut Matches<'_>,
+    ) -> ControlFlow<Atom> {
         let Cursor {
             text,
             pos,
@@ -16,93 +20,88 @@ impl Parser<'_> {
             ch,
             after_char,
             prev,
-            textile,
             ..
         } = *at;
-        if textile {
-            if rest.starts_with("__*") && look.next_underscores(pos + 2).is_none() {
-                return Break(Some((pos + 2, Inline::Emph(Vec::new()))));
-            }
-            for (pattern, symbol) in [("(tm)", "™"), ("(r)", "®"), ("(c)", "©")] {
-                if rest
-                    .get(..pattern.len())
-                    .is_some_and(|s| s.eq_ignore_ascii_case(pattern))
-                {
-                    return Break(Some((
-                        pos + pattern.len(),
-                        Inline::Str(weavon_core::shared::text_from(symbol)),
-                    )));
-                }
-            }
-            if ch.is_ascii_uppercase() && !prev.is_some_and(char::is_alphanumeric) {
-                let len = rest.bytes().take_while(u8::is_ascii_uppercase).count();
-                if len >= 2
-                    && weavon_core::shared::str_from(rest, len).starts_with('(')
-                    && let Some(end) = look.next(')', pos + len + 1)
-                    && !weavon_core::shared::str_range(text, pos + len + 1, end)
-                        .contains(['(', '\n'])
-                {
-                    return Break(Some((
-                        end + 1,
-                        Inline::Str(weavon_core::shared::text_owned(weavon_data::concat3(
-                            weavon_core::shared::str_to(rest, len),
-                            " ",
-                            text.at(pos + len..=end),
-                        ))),
-                    )));
-                }
-            }
-            if self.smart() {
-                if ch == '-'
-                    && prefix.ends_with('.')
-                    && weavon_core::shared::str_from(rest, 1)
-                        .starts_with(|c: char| c.is_ascii_digit())
-                {
-                    return Break(Some((
-                        pos + 1,
-                        Inline::Str(weavon_core::shared::text_from("–")),
-                    )));
-                }
-                if rest.starts_with("...") {
-                    return Break(Some((
-                        pos + 3,
-                        Inline::Str(weavon_core::shared::text_from("…")),
-                    )));
-                }
-                if rest.starts_with("--") {
-                    let (len, dash) = if self.options.extensions.contains(Extension::OldDashes) {
-                        (2, "—")
-                    } else if rest.starts_with("---") {
-                        (3, "—")
-                    } else {
-                        (2, "–")
-                    };
-                    return Break(Some((
-                        pos + len,
-                        Inline::Str(weavon_core::shared::text_from(dash)),
-                    )));
-                }
-                if ch == '\''
-                    && (prev.is_some_and(char::is_alphanumeric)
-                        && after_char.starts_with(char::is_alphanumeric)
-                        || rest.starts_with("'("))
-                {
-                    return Break(Some((
-                        pos + 1,
-                        Inline::Str(weavon_core::shared::text_from("’")),
-                    )));
-                }
-            }
-            if rest.starts_with("==")
-                && let Some(end) = look.next_equals(pos + 2)
+        if rest.starts_with("__*") && look.next_tag(UNDERSCORES, pos + 2).is_none() {
+            return Break(Some((pos + 2, Inline::Emph(Vec::new()))));
+        }
+        for (pattern, symbol) in [("(tm)", "™"), ("(r)", "®"), ("(c)", "©")] {
+            if rest
+                .get(..pattern.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(pattern))
             {
                 return Break(Some((
-                    end + 2,
-                    Inline::Str(weavon_core::shared::text_from(
-                        weavon_core::shared::str_range(text, pos + 2, end),
-                    )),
+                    pos + pattern.len(),
+                    Inline::Str(weavon_core::shared::text_from(symbol)),
                 )));
             }
+        }
+        if ch.is_ascii_uppercase() && !prev.is_some_and(char::is_alphanumeric) {
+            let len = rest.bytes().take_while(u8::is_ascii_uppercase).count();
+            if len >= 2
+                && weavon_core::shared::str_from(rest, len).starts_with('(')
+                && let Some(end) = look.next(')', pos + len + 1)
+                && !weavon_core::shared::str_range(text, pos + len + 1, end).contains(['(', '\n'])
+            {
+                return Break(Some((
+                    end + 1,
+                    Inline::Str(weavon_core::shared::text_owned(weavon_data::concat3(
+                        weavon_core::shared::str_to(rest, len),
+                        " ",
+                        text.at(pos + len..=end),
+                    ))),
+                )));
+            }
+        }
+        if self.smart() {
+            if ch == '-'
+                && prefix.ends_with('.')
+                && weavon_core::shared::str_from(rest, 1).starts_with(|c: char| c.is_ascii_digit())
+            {
+                return Break(Some((
+                    pos + 1,
+                    Inline::Str(weavon_core::shared::text_from("–")),
+                )));
+            }
+            if rest.starts_with("...") {
+                return Break(Some((
+                    pos + 3,
+                    Inline::Str(weavon_core::shared::text_from("…")),
+                )));
+            }
+            if rest.starts_with("--") {
+                let (len, dash) = if self.options.extensions.contains(Extension::OldDashes) {
+                    (2, "—")
+                } else if rest.starts_with("---") {
+                    (3, "—")
+                } else {
+                    (2, "–")
+                };
+                return Break(Some((
+                    pos + len,
+                    Inline::Str(weavon_core::shared::text_from(dash)),
+                )));
+            }
+            if ch == '\''
+                && (prev.is_some_and(char::is_alphanumeric)
+                    && after_char.starts_with(char::is_alphanumeric)
+                    || rest.starts_with("'("))
+            {
+                return Break(Some((
+                    pos + 1,
+                    Inline::Str(weavon_core::shared::text_from("’")),
+                )));
+            }
+        }
+        if rest.starts_with("==")
+            && let Some(end) = look.next_tag(EQUALS, pos + 2)
+        {
+            return Break(Some((
+                end + 2,
+                Inline::Str(weavon_core::shared::text_from(
+                    weavon_core::shared::str_range(text, pos + 2, end),
+                )),
+            )));
         }
         Continue(())
     }
@@ -110,7 +109,7 @@ impl Parser<'_> {
     pub(super) fn textile_link(
         &mut self,
         at: &Cursor<'_>,
-        look: &mut Matches,
+        look: &mut Matches<'_>,
     ) -> Result<ControlFlow<Atom>> {
         let Cursor {
             text,
@@ -118,12 +117,10 @@ impl Parser<'_> {
             rest,
             ch,
             depth,
-            textile,
             ..
         } = *at;
-        let bracket_link = textile && rest.starts_with("[\"");
-        if textile
-            && (ch == '"' || bracket_link)
+        let bracket_link = rest.starts_with("[\"");
+        if (ch == '"' || bracket_link)
             && let Some(start) = pos.checked_add(1 + usize::from(bracket_link))
             && let Some(end) = look.next('"', start)
             && let Some(url) = weavon_core::shared::str_from(text, end + 1).strip_prefix(':')
@@ -162,16 +159,13 @@ impl Parser<'_> {
         Ok(Continue(()))
     }
 
-    pub(super) fn textile_image(&self, at: &Cursor<'_>, look: &mut Matches) -> ControlFlow<Atom> {
-        let Cursor {
-            text,
-            pos,
-            ch,
-            textile,
-            ..
-        } = *at;
-        if textile
-            && ch == '!'
+    pub(super) fn textile_image(
+        &self,
+        at: &Cursor<'_>,
+        look: &mut Matches<'_>,
+    ) -> ControlFlow<Atom> {
+        let Cursor { text, pos, ch, .. } = *at;
+        if ch == '!'
             && let Some(end) = look.next('!', pos + 1)
             && let Some(body) = text.get(pos + 1..end)
         {
@@ -200,16 +194,11 @@ impl Parser<'_> {
         Continue(())
     }
 
-    pub(super) fn textile_tt(&self, at: &Cursor<'_>, look: &mut Matches) -> ControlFlow<Atom> {
+    pub(super) fn textile_tt(&self, at: &Cursor<'_>, look: &mut Matches<'_>) -> ControlFlow<Atom> {
         let Cursor {
-            text,
-            pos,
-            rest,
-            textile,
-            ..
+            text, pos, rest, ..
         } = *at;
-        if textile
-            && let Some(value) = rest.strip_prefix("<tt>")
+        if let Some(value) = rest.strip_prefix("<tt>")
             && let Some(end) = look.next('<', pos + "<tt>".len())
             && weavon_core::shared::str_from(text, end).starts_with("</tt>")
         {

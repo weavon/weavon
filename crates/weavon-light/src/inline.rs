@@ -1,5 +1,4 @@
 use weavon_ast::slicing::EditExt as _;
-use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline, QuoteType};
 use weavon_core::ReaderOptions;
 
@@ -89,116 +88,100 @@ struct Cursor<'t> {
     prev: Option<char>,
     depth: usize,
     top_level: bool,
-    textile: bool,
-    haddock: bool,
-    muse: bool,
-    t2t: bool,
 }
 
 type Atom = Option<(usize, Inline)>;
 
-#[derive(Default)]
-struct Matches {
-    positions: [(Vec<usize>, usize); 18],
-    equals: (Vec<usize>, usize),
-    underscores: (Vec<usize>, usize),
-    math_closers: [(Vec<usize>, usize); 2],
-    raw_closers: [(Vec<usize>, usize); 3],
-    muse_literal_closers: (Vec<usize>, usize),
-    /// The offsets of the close tags of [`MUSE_RAW_TAGS`].
-    muse_raw_closers: [(Vec<usize>, usize); 3],
+/// The characters that [`Matches::next`] finds.
+const MARKS: &[u8; 18] = b"<({[\n)}]>!@;'`\"#=~";
+
+/// The strings that [`Matches::next_tag`] finds.
+const TAGS: [&str; 8] = [
+    MUSE_RAW_TAGS[0].1,
+    MUSE_RAW_TAGS[1].1,
+    MUSE_RAW_TAGS[2].1,
+    "</literal>",
+    "__",
+    "==",
+    "\\)",
+    "\\]",
+];
+const LITERAL_CLOSE: usize = 3;
+const UNDERSCORES: usize = 4;
+const EQUALS: usize = 5;
+const INLINE_MATH_CLOSE: usize = 6;
+const DISPLAY_MATH_CLOSE: usize = 7;
+
+/// Finds the next mark or tag of a text. Each slot keeps the last offset that
+/// it found and only moves forward, so all searches for one mark read the text
+/// one time. Each search starts after offset 0, so 0 marks a slot with no result.
+struct Matches<'t> {
+    text: &'t str,
+    slots: [usize; MARKS.len() + TAGS.len()],
+    /// For each txt2tags raw mark, the last close mark that was found and the
+    /// end of the last run that was read.
+    raw_closers: [(usize, usize); 3],
 }
 
-fn pos_slot(ch: char) -> Option<usize> {
-    const CHARS: &[u8; 18] = b"<({[\n)}]>!@;'`\"#=\x7e";
-    if ch.is_ascii() {
-        let b = ch as u8;
-        CHARS.iter().position(|&c| c == b)
-    } else {
-        None
-    }
-}
-
-fn raw_closer_slot(ch: char) -> Option<usize> {
-    match ch {
-        '`' => Some(0),
-        '\'' => Some(1),
-        '"' => Some(2),
-        _ => None,
-    }
-}
-
-impl Matches {
-    fn new(input: &str, format: Format) -> Self {
-        let mut matches = Self::default();
-        let mut chars = input.char_indices();
-        let mut previous = None;
-        while let Some((offset, ch)) = chars.next() {
-            let tail = chars.as_str();
-            if ch == '=' && tail.starts_with('=') {
-                matches.equals.0.push(offset);
-            }
-            if ch == '_' && tail.starts_with('_') {
-                matches.underscores.0.push(offset);
-            }
-            if let Some(slot) = pos_slot(ch) {
-                matches.positions[slot].0.push(offset);
-            }
-            if format == Format::Muse && ch == '<' && tail.starts_with("/literal>") {
-                matches.muse_literal_closers.0.push(offset);
-            }
-            if format == Format::Muse && ch == '<' {
-                for (index, (_, close)) in MUSE_RAW_TAGS.iter().enumerate() {
-                    if close.get(1..).is_some_and(|close| tail.starts_with(close)) {
-                        matches.muse_raw_closers[index].0.push(offset);
-                    }
-                }
-            }
-            if format == Format::Haddock && ch == '\\' {
-                match input.as_bytes().get(offset + 1) {
-                    Some(b')') => matches.math_closers[0].0.push(offset),
-                    Some(b']') => matches.math_closers[1].0.push(offset),
-                    _ => {}
-                }
-            }
-            if format == Format::T2t
-                && let Some(slot) = raw_closer_slot(ch)
-                && previous != Some(ch)
-            {
-                let length = 1 + tail.bytes().take_while(|&byte| byte == ch as u8).count();
-                if length > 2 || length == 2 && previous.is_some_and(|c| !markup_space(c)) {
-                    matches.raw_closers[slot].0.push(offset + length - 2);
-                }
-            }
-            previous = Some(ch);
+impl<'t> Matches<'t> {
+    fn new(text: &'t str) -> Self {
+        Self {
+            text,
+            slots: Default::default(),
+            raw_closers: Default::default(),
         }
-        matches
     }
 
     fn next(&mut self, ch: char, start: usize) -> Option<usize> {
-        let (positions, cursor) = self.positions.at_mut(pos_slot(ch)?);
-        advance(positions, cursor, start)
+        let slot = MARKS.iter().position(|&mark| char::from(mark) == ch)?;
+        self.advance(slot, MARKS.get(slot..=slot)?, start)
     }
 
-    fn next_underscores(&mut self, start: usize) -> Option<usize> {
-        advance(&self.underscores.0, &mut self.underscores.1, start)
+    fn next_tag(&mut self, tag: usize, start: usize) -> Option<usize> {
+        self.advance(MARKS.len() + tag, TAGS.get(tag)?.as_bytes(), start)
     }
 
-    fn next_equals(&mut self, start: usize) -> Option<usize> {
-        advance(&self.equals.0, &mut self.equals.1, start)
+    fn advance(&mut self, slot: usize, needle: &[u8], start: usize) -> Option<usize> {
+        let slot = self.slots.get_mut(slot)?;
+        if *slot < start {
+            *slot = find(self.text, needle, start).unwrap_or(usize::MAX);
+        }
+        (*slot != usize::MAX).then_some(*slot)
     }
 
+    /// Returns the offset of the last two marks of the next run that can close
+    /// txt2tags raw text.
     fn raw_close(&mut self, ch: char, start: usize) -> Option<usize> {
-        let (positions, cursor) = &mut self.raw_closers[raw_closer_slot(ch)?];
-        advance(positions, cursor, start)
+        let slot = b"`'\"".iter().position(|&mark| char::from(mark) == ch)?;
+        let (close, end) = self.raw_closers.get_mut(slot)?;
+        while *close < start {
+            let Some(run) = find(self.text, &[ch as u8], *end) else {
+                *close = usize::MAX;
+                break;
+            };
+            let (before, marks) = self.text.split_at_checked(run)?;
+            let length = marks.bytes().take_while(|&byte| byte == ch as u8).count();
+            *end = run + length;
+            if length > 2
+                || length == 2 && before.chars().next_back().is_some_and(|c| !markup_space(c))
+            {
+                *close = *end - 2;
+            }
+        }
+        (*close != usize::MAX).then_some(*close)
     }
 }
 
-fn advance(positions: &[usize], cursor: &mut usize, start: usize) -> Option<usize> {
-    while positions.get(*cursor).is_some_and(|&offset| offset < start) {
-        *cursor += 1;
+fn find(text: &str, needle: &[u8], start: usize) -> Option<usize> {
+    let mut rest = text.as_bytes().get(start..)?;
+    loop {
+        let at = rest.iter().position(|byte| needle.first() == Some(byte))?;
+        rest = rest.get(at..)?;
+        if rest.starts_with(needle) {
+            return Some(text.len() - rest.len());
+        }
+        rest = rest.get(1..)?;
     }
-    positions.get(*cursor).copied()
 }
 
 #[derive(Default)]
@@ -466,7 +449,7 @@ pub(crate) fn markup_space(ch: char) -> bool {
     ch.is_whitespace() && ch != '\u{a0}'
 }
 
-fn inline_attributes<'a>(text: &'a str, start: usize, look: &mut Matches) -> (Attr, &'a str) {
+fn inline_attributes<'a>(text: &'a str, start: usize, look: &mut Matches<'_>) -> (Attr, &'a str) {
     let mut end = start;
     while let Some(ch) = weavon_core::shared::str_from(text, end).chars().next() {
         let closer = match ch {

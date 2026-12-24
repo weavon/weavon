@@ -3,7 +3,9 @@ use std::ops::ControlFlow::{self, Break, Continue};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Format as RawFormat, Inline, MathType, Target};
 
-use super::{Atom, Cursor, MUSE_RAW_TAGS, Matches, Parser, advance, is_image, muse_literal_open};
+use super::{
+    Atom, Cursor, LITERAL_CLOSE, MUSE_RAW_TAGS, Matches, Parser, is_image, muse_literal_open,
+};
 
 impl Parser<'_> {
     pub(super) fn muse_anchor(&self, at: &Cursor<'_>) -> ControlFlow<Atom> {
@@ -14,11 +16,9 @@ impl Parser<'_> {
             after_char,
             prev,
             depth,
-            muse,
             ..
         } = *at;
-        if muse && self.anchor_depth == Some(depth) && ch == '#' && (pos == 0 || prev == Some('\n'))
-        {
+        if self.anchor_depth == Some(depth) && ch == '#' && (pos == 0 || prev == Some('\n')) {
             let end = after_char
                 .find(char::is_whitespace)
                 .unwrap_or(after_char.len());
@@ -37,19 +37,15 @@ impl Parser<'_> {
 
     pub(super) fn muse_breaks(&self, at: &Cursor<'_>) -> ControlFlow<Atom> {
         let Cursor {
-            text,
-            pos,
-            rest,
-            muse,
-            ..
+            text, pos, rest, ..
         } = *at;
-        if muse && rest.starts_with("~~") {
+        if rest.starts_with("~~") {
             return Break(Some((
                 pos + 2,
                 Inline::Str(weavon_core::shared::text_from("\u{a0}")),
             )));
         }
-        if muse && let Some(after) = rest.strip_prefix("<br>") {
+        if let Some(after) = rest.strip_prefix("<br>") {
             let end = pos + 4;
             let after = after.trim_start_matches([' ', '\t', '\r']);
             let end = after
@@ -63,18 +59,16 @@ impl Parser<'_> {
     pub(super) fn muse_link(
         &mut self,
         at: &Cursor<'_>,
-        look: &mut Matches,
+        look: &mut Matches<'_>,
     ) -> Result<ControlFlow<Atom>> {
         let Cursor {
             text,
             pos,
             rest,
             depth,
-            muse,
             ..
         } = *at;
-        if muse
-            && rest.starts_with("[[")
+        if rest.starts_with("[[")
             && let Some(end) = look.next(']', pos + 2)
         {
             let source = weavon_core::shared::str_range(text, pos + 2, end);
@@ -111,7 +105,7 @@ impl Parser<'_> {
     pub(super) fn muse_raw_tag(
         &mut self,
         at: &Cursor<'_>,
-        look: &mut Matches,
+        look: &mut Matches<'_>,
     ) -> ControlFlow<Atom> {
         let Cursor {
             text,
@@ -119,19 +113,16 @@ impl Parser<'_> {
             rest,
             ch,
             depth,
-            muse,
             ..
         } = *at;
-        if muse
-            && ch == '<'
+        if ch == '<'
             && let Some((index, (open, close))) = MUSE_RAW_TAGS
                 .iter()
                 .enumerate()
                 .find(|(_, (open, _))| rest.starts_with(open))
         {
-            let (positions, cursor) = look.muse_raw_closers.at_mut(index);
             let start = pos + open.len();
-            let Some(end) = advance(positions, cursor, start) else {
+            let Some(end) = look.next_tag(index, start) else {
                 if let Some(scan) = self.scan.as_mut().filter(|_| depth == 0) {
                     scan.raw.push((pos, index));
                 }
@@ -152,34 +143,31 @@ impl Parser<'_> {
         Continue(())
     }
 
-    pub(super) fn muse_literal(&self, at: &Cursor<'_>, look: &mut Matches) -> ControlFlow<Atom> {
+    pub(super) fn muse_literal(
+        &self,
+        at: &Cursor<'_>,
+        look: &mut Matches<'_>,
+    ) -> ControlFlow<Atom> {
         let Cursor {
-            text,
-            pos,
-            rest,
-            muse,
-            ..
+            text, pos, rest, ..
         } = *at;
-        if muse
-            && rest.starts_with("<literal")
+        if rest.starts_with("<literal")
             && let Some(end) = look.next('>', pos + 8)
             && look.next('<', pos + 8).is_none_or(|next| next > end)
             && let Some((format, _)) = muse_literal_open(text.at(pos..=end))
+            && let Some(close) = look.next_tag(LITERAL_CLOSE, end + 1)
         {
-            let (positions, cursor) = &mut look.muse_literal_closers;
-            if let Some(close) = advance(positions, cursor, end + 1) {
-                return Break(Some((
-                    close + "</literal>".len(),
-                    Inline::raw_inline(
-                        RawFormat::new(format),
-                        weavon_core::shared::text_from(weavon_core::shared::str_range(
-                            text,
-                            end + 1,
-                            close,
-                        )),
-                    ),
-                )));
-            }
+            return Break(Some((
+                close + "</literal>".len(),
+                Inline::raw_inline(
+                    RawFormat::new(format),
+                    weavon_core::shared::text_from(weavon_core::shared::str_range(
+                        text,
+                        end + 1,
+                        close,
+                    )),
+                ),
+            )));
         }
         Continue(())
     }
