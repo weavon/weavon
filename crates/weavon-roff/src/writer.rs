@@ -8,14 +8,13 @@ mod uri;
 
 use crate::CrateResult as Result;
 use inline::{Breaks, Font};
-use weavon_ast::walk::{query_blocks, query_inlines};
 use weavon_ast::{
     Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MetaValue, Pandoc,
 };
 use weavon_core::shared::meta_context::check_variable_depth;
 use weavon_core::shared::{blocks_to_inlines, stringify, stringify_meta};
 use weavon_core::{Context, WrapOption, WriterOptions};
-use weavon_layout::{Doc, Parts, Stream, chomp, literal, nowrap};
+use weavon_layout::{Doc, Mark, Sink, Tape, chomp, doc_to_tape, tape_to_doc};
 use weavon_templates::{Context as Vars, Val};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -60,6 +59,10 @@ pub(crate) fn write(
         cells: ctx.limits.max_table_cells,
         cell_bytes_left: output_limit,
         limit: ctx.limits.max_nesting_depth,
+        out: Sink::recorder(),
+        nowrap: false,
+        in_line: false,
+        scratch: String::new(),
         ctx,
     };
     let width = renderer.width();
@@ -73,33 +76,21 @@ pub(crate) fn write(
         _ => &[],
     };
     // The notes of the title are the first notes, also without a template.
-    let title_doc = chomp(renderer.text(title, Breaks::Lines)?);
+    let title_doc = renderer.value(|out| out.text(title, Breaks::Lines))?;
     let Some(template) = &options.template else {
-        let mut out = Stream::limited(width, output_limit).with_stop(renderer.ctx.layout_stop());
-        renderer.document(&doc.blocks, &mut out)?;
-        let text = out.finish_limited();
+        renderer.out = Sink::with_stop(width, output_limit, renderer.ctx.layout_stop());
+        renderer.document(&doc.blocks)?;
+        let text = renderer.out.finish();
         renderer.ctx.check_deadline()?;
         return text.ok_or_else(too_long);
     };
     let mut vars = renderer.metadata(doc, title, title_doc)?;
-    let mut body = Doc::default();
-    if renderer.needs_complete_body(&doc.blocks) {
-        renderer.document(&doc.blocks, &mut body)?;
-        renderer.add_variables(&mut vars);
-    } else {
-        renderer.add_variables(&mut vars);
-        if let Some(mut parts) = renderer.ctx.template_body(template, &mut vars, width) {
-            renderer.document(&doc.blocks, &mut parts)?;
-            if let Some(text) = renderer.ctx.finish_template_body(parts)? {
-                return Ok(text);
-            }
-        } else {
-            renderer.document(&doc.blocks, &mut body)?;
-        }
-    }
-    vars.insert("body", Val::Simple(body));
+    renderer.out = Sink::recorder();
+    renderer.document(&doc.blocks)?;
+    renderer.add_variables(&mut vars);
+    let body = renderer.out.into_tape();
     (renderer.ctx)
-        .render_template_owned(template, vars, width)
+        .render_template_body(template, vars, body, width)
         .map_err(Into::into)
 }
 
@@ -124,19 +115,28 @@ struct Renderer<'a> {
     cells: usize,
     cell_bytes_left: usize,
     limit: usize,
+    out: Sink,
+    /// `true` while each breakable space is a plain space.
+    nowrap: bool,
+    /// `true` when the last event was text that did not end a line.
+    in_line: bool,
+    scratch: String,
 }
 
 impl Renderer<'_> {
-    fn document(&mut self, blocks: &[Block], out: &mut dyn Parts) -> Result<()> {
-        self.blocks(blocks, out)?;
+    fn document(&mut self, blocks: &[Block]) -> Result<()> {
+        let start = self.out.mark();
+        self.blocks(blocks, start)?;
         for index in 0..self.notes.len() {
             if index == 0 {
-                out.push_below(literal(".SH NOTES"));
+                self.line(start, ".SH NOTES");
             }
-            let number = weavon_data::wrap_u64(".SS [", index as u64 + 1, "]");
-            out.push_below(literal(number));
+            self.line(
+                start,
+                &weavon_data::wrap_u64(".SS [", index as u64 + 1, "]"),
+            );
             let note = std::mem::take(&mut self.notes[index]);
-            self.blocks(&note, out)?;
+            self.blocks(&note, start)?;
         }
         Ok(())
     }
@@ -150,32 +150,99 @@ impl Renderer<'_> {
         Ok(())
     }
 
-    fn blocks(&mut self, blocks: &[Block], out: &mut dyn Parts) -> Result<()> {
+    /// Writes text as it is. A newline in it is a forced line break.
+    fn put(&mut self, text: &str) {
+        if !text.is_empty() {
+            self.out.text(text);
+            self.in_line = !text.ends_with('\n');
+        }
+    }
+
+    fn cr(&mut self) {
+        self.out.cr();
+        self.in_line = false;
+    }
+
+    fn space(&mut self) {
+        if self.nowrap {
+            self.put(" ");
+        } else {
+            self.out.space();
+            self.in_line = false;
+        }
+    }
+
+    /// Writes text that only the start of an output line shows.
+    fn at_line_start(&mut self, text: &str) {
+        if !self.in_line {
+            self.out.after_break(text);
+        }
+    }
+
+    /// Runs `part` below the output since `start`. A part without output
+    /// adds no line.
+    fn below(&mut self, start: Mark, part: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+        let deferred = (self.out.wrote_since(start)).then(|| self.out.defer_cr());
+        self.in_line &= deferred.is_none();
+        part(self)?;
+        if let Some(deferred) = deferred {
+            self.out.end_deferred_cr(deferred);
+        }
+        Ok(())
+    }
+
+    /// Writes `text` below the output since `start`.
+    fn line(&mut self, start: Mark, text: &str) {
+        if !text.is_empty() {
+            if self.out.wrote_since(start) {
+                self.cr();
+            }
+            self.put(text);
+        }
+    }
+
+    fn unwrapped(&mut self, text: &[Inline], breaks: Breaks) -> Result<()> {
+        let outer = std::mem::replace(&mut self.nowrap, true);
+        self.text(text, breaks)?;
+        self.nowrap = outer;
+        Ok(())
+    }
+
+    /// Renders `part` as a metadata value without the breaks at its end.
+    fn value(&mut self, part: impl FnOnce(&mut Self) -> Result<()>) -> Result<Doc> {
+        Ok(chomp(tape_to_doc(&self.recorded(part)?)))
+    }
+
+    fn recorded(&mut self, part: impl FnOnce(&mut Self) -> Result<()>) -> Result<Tape> {
+        self.out.begin();
+        self.in_line = false;
+        part(self)?;
+        self.in_line = false;
+        Ok(self.out.end())
+    }
+
+    /// Writes each block below the output since `start`.
+    fn blocks(&mut self, blocks: &[Block], start: Mark) -> Result<()> {
         let mut after_header = false;
         for block in blocks {
-            out.push_below(self.block(block, after_header)?);
+            self.below(start, |out| out.block(block, after_header))?;
             after_header = matches!(block, Block::Header(_));
         }
         Ok(())
     }
 
-    fn block_doc(&mut self, blocks: &[Block]) -> Result<Doc> {
-        let mut out = Doc::default();
-        self.blocks(blocks, &mut out)?;
-        Ok(out)
-    }
-
-    fn bare_block(&mut self, block: &Block) -> Result<Doc> {
+    fn bare_block(&mut self, block: &Block) -> Result<()> {
         match block {
             Block::Para(text) => self.text(text, Breaks::Sentences),
             _ => self.block(block, false),
         }
     }
 
-    fn block(&mut self, block: &Block, after_header: bool) -> Result<Doc> {
+    fn block(&mut self, block: &Block, after_header: bool) -> Result<()> {
         self.enter()?;
         let man = self.format == Format::Man;
-        let doc = match block {
+        let start = self.out.mark();
+        match block {
             Block::Plain(text) => self.text(text, Breaks::Sentences)?,
             Block::Para(text) => {
                 let request = if std::mem::replace(&mut self.first_para, false) && !man {
@@ -185,29 +252,29 @@ impl Renderer<'_> {
                 } else {
                     ".PP"
                 };
-                literal(request).above(self.text(text, Breaks::Sentences)?)
+                self.put(request);
+                self.below(start, |out| out.text(text, Breaks::Sentences))?;
             }
             Block::Header(b) => self.header(b)?,
             Block::CodeBlock(b) => {
                 self.first_para = true;
-                self.code_block(&b.0, &b.1)
+                self.code_block(&b.0, &b.1);
             }
-            Block::RawBlock(b) if b.0 == self.format.name() => literal(&*b.1),
-            Block::RawBlock(_) => Doc::default(),
+            Block::RawBlock(b) if b.0 == self.format.name() => self.put(&b.1),
+            Block::RawBlock(_) => {}
             Block::BlockQuote(blocks) => {
-                let (start, end) = if man { (".RS", ".RE") } else { (".QS", ".QE") };
+                let (open, close) = if man { (".RS", ".RE") } else { (".QS", ".QE") };
                 self.first_para = true;
-                let body = self.block_doc(blocks)?;
+                self.put(open);
+                self.blocks(blocks, start)?;
                 self.first_para = true;
-                enclosed(literal(start), body, end)
+                self.line(start, close);
             }
             Block::BulletList(items) => {
-                let mut out = Doc::default();
                 for item in items {
-                    out.push_below(self.list_item(item, None, if man { 2 } else { 3 })?);
+                    self.list_item(item, None, if man { 2 } else { 3 }, start)?;
                 }
                 self.first_para = true;
-                out
             }
             Block::OrderedList(b) => {
                 let (attributes, items) = &**b;
@@ -216,41 +283,41 @@ impl Renderer<'_> {
                     .collect::<Vec<_>>();
                 let width = markers.iter().map(String::len).max().unwrap_or(0);
                 let edge = usize::from(!man);
-                let mut out = Doc::default();
                 for (marker, item) in markers.iter().zip(items) {
                     let tag = format!("\"{marker:>0$}\"", width + edge);
-                    out.push_below(self.list_item(item, Some(&tag), width + 1 + edge)?);
+                    self.list_item(item, Some(&tag), width + 1 + edge, start)?;
                 }
                 self.first_para = true;
-                out
             }
             Block::DefinitionList(items) => self.definition_list(items)?,
             Block::HorizontalRule => {
                 self.first_para = false;
-                literal(if man {
+                self.put(if man {
                     ".PP\n   *   *   *   *   *"
                 } else {
                     ".HLINE"
-                })
+                });
             }
             Block::LineBlock(_) => {
                 self.first_para = false;
                 let text = self.flattened(std::slice::from_ref(block))?;
-                literal(if man { ".PP" } else { ".LP" }).above(self.text(&text, Breaks::Sentences)?)
+                self.put(if man { ".PP" } else { ".LP" });
+                self.below(start, |out| out.text(&text, Breaks::Sentences))?;
             }
             Block::Div(b) => {
                 let (attr, blocks) = &**b;
                 if man {
-                    self.block_doc(blocks)?
+                    self.blocks(blocks, start)?;
                 } else if attr.has_class("csl-bib-body") {
-                    literal(csl_macros(attr)).above(self.block_doc(blocks)?)
+                    self.put(&csl_macros(attr));
+                    self.blocks(blocks, start)?;
                 } else if attr.has_class("csl-entry") {
-                    self.csl_entry(blocks)?
+                    self.csl_entry(blocks)?;
                 } else {
                     self.first_para = true;
-                    let body = self.block_doc(blocks)?;
+                    self.put(&self.anchor(&attr.id));
+                    self.blocks(blocks, start)?;
                     self.first_para = true;
-                    self.anchor(&attr.id).above(body)
                 }
             }
             Block::Figure(b) => {
@@ -263,30 +330,48 @@ impl Renderer<'_> {
                     },
                     _ => None,
                 };
-                let body = if let Some(image) = image {
-                    let caption = self.anchor(&attr.id).above(self.block_doc(&caption.long)?);
-                    let lines = caption.render(None).split('\n').count();
-                    literal(weavon_data::concat2("\\\" .IMAGE ", &self.picture(image)))
-                        .above(literal(weavon_data::prefix_u64(".ce ", lines as u64)))
-                        .above(caption)
-                        .above(literal(".sp 1"))
-                } else if man {
-                    self.block_doc(blocks)?
-                        .above(self.block_doc(&caption.long)?)
+                if let Some(image) = image {
+                    // The line count comes from the caption with breakable spaces.
+                    let nowrap = std::mem::replace(&mut self.nowrap, false);
+                    let mut caption = self.recorded(|out| {
+                        let start = out.out.mark();
+                        out.put(&out.anchor(&attr.id));
+                        out.blocks(&caption.long, start)
+                    })?;
+                    self.nowrap = nowrap;
+                    let lines = caption.height() as u64;
+                    if nowrap {
+                        let unwrapped = weavon_layout::nowrap(tape_to_doc(&caption));
+                        caption = doc_to_tape(&unwrapped).unwrap_or(caption);
+                    }
+                    self.put(&weavon_data::concat2("\\\" .IMAGE ", &self.picture(image)));
+                    self.line(start, &weavon_data::prefix_u64(".ce ", lines));
+                    self.tape_below(start, caption)?;
+                    self.line(start, ".sp 1");
                 } else {
-                    self.block_doc(blocks)?
-                };
+                    self.blocks(blocks, start)?;
+                    if man {
+                        self.blocks(&caption.long, start)?;
+                    }
+                }
                 self.first_para = true;
-                body
             }
             Block::Table(table) => {
-                let table = self.write_table(table)?;
+                self.write_table(table)?;
                 self.first_para = true;
-                table
             }
-        };
+        }
         self.level -= 1;
-        Ok(doc)
+        Ok(())
+    }
+
+    fn tape_below(&mut self, start: Mark, tape: Tape) -> Result<()> {
+        self.below(start, |out| {
+            out.out.append(&tape);
+            out.out.recycle(tape);
+            out.in_line = false;
+            Ok(())
+        })
     }
 
     fn flattened(&self, blocks: &[Block]) -> Result<Vec<Inline>> {
@@ -294,53 +379,54 @@ impl Renderer<'_> {
         blocks_to_inlines(blocks, self.limit.saturating_add(1)).ok_or_else(too_deep)
     }
 
-    fn csl_entry(&mut self, blocks: &[Block]) -> Result<Doc> {
-        let mut out = literal(".CSLENTRY");
+    fn csl_entry(&mut self, blocks: &[Block]) -> Result<()> {
+        let start = self.out.mark();
+        self.put(".CSLENTRY");
         for block in blocks {
             let Block::Para(text) = block else {
-                out.push_below(self.block(block, false)?);
+                self.below(start, |out| out.block(block, false))?;
                 continue;
             };
-            let (request, text) = match text.as_slice() {
+            let text = match text.as_slice() {
                 [Inline::Span(label), rest @ ..]
                     if label.0.has_class("csl-left-margin")
                         && matches!(rest, [Inline::Span(body), ..]
                             if body.0.has_class("csl-right-inline")) =>
                 {
-                    let label = nowrap(self.text(&label.1, Breaks::Lines)?);
-                    (literal(".IP \"") + label + literal("\" 5"), rest)
+                    self.line(start, ".IP \"");
+                    self.unwrapped(&label.1, Breaks::Lines)?;
+                    self.put("\" 5");
+                    rest
                 }
-                text => (literal(".CSLP"), text),
+                text => {
+                    self.line(start, ".CSLP");
+                    text
+                }
             };
-            out.push_below(request);
-            out.push_below(self.text(text, Breaks::Lines)?);
+            self.below(start, |out| out.text(text, Breaks::Lines))?;
         }
-        Ok(out)
+        Ok(())
     }
 
-    fn anchor(&self, id: &str) -> Doc {
+    fn anchor(&self, id: &str) -> String {
         if !self.pdf || id.is_empty() {
-            return Doc::default();
+            return String::new();
         }
-        literal(weavon_data::concat4(
+        weavon_data::concat4(
             ".pdfhref M \"",
             &self.options.identifier_prefix,
             &self.escape(id),
             "\"",
-        ))
+        )
     }
 
-    fn header(&mut self, heading: &(i64, Attr, Vec<Inline>)) -> Result<Doc> {
+    fn header(&mut self, heading: &(i64, Attr, Vec<Inline>)) -> Result<()> {
         let (n, attr, text) = heading;
         if self.format == Format::Man {
-            let title = nowrap(self.text(text, Breaks::Lines)?);
-            return Ok(literal(if *n == 1 { ".SH " } else { ".SS " }) + title);
+            self.put(if *n == 1 { ".SH " } else { ".SS " });
+            return self.unwrapped(text, Breaks::Lines);
         }
-        self.first_para = true;
-        self.heading_font = Font::BOLD;
-        let title = self.text(text, Breaks::None)?;
-        self.heading_font = Font::ROMAN;
-        self.first_para = true;
+        let start = self.out.mark();
         let request =
             if self.options.number_sections && !attr.classes.iter().any(|c| c == "unnumbered") {
                 ".NH "
@@ -348,86 +434,102 @@ impl Renderer<'_> {
                 ".SH "
             };
         let number = weavon_data::i64_str(*n);
-        let mut out = literal(weavon_data::concat2(request, &number)).above(title);
+        self.put(&weavon_data::concat2(request, &number));
+        self.first_para = true;
+        self.heading_font = Font::BOLD;
+        self.below(start, |out| out.text(text, Breaks::None))?;
+        self.heading_font = Font::ROMAN;
+        self.first_para = true;
         if self.pdf {
-            out.push_below(literal(weavon_data::concat5(
+            let title = weavon_data::concat5(
                 ".pdfhref O ",
                 &number,
                 " \"",
                 &self.escape(&stringify(text)),
                 "\"",
-            )));
-            out.push_below(self.anchor(&attr.id));
+            );
+            self.line(start, &title);
+            self.line(start, &self.anchor(&attr.id));
         }
-        Ok(out)
+        Ok(())
     }
 
-    fn definition_list(&mut self, items: &[(Vec<Inline>, Vec<Vec<Block>>)]) -> Result<Doc> {
-        let mut out = Doc::default();
+    fn definition_list(&mut self, items: &[(Vec<Inline>, Vec<Vec<Block>>)]) -> Result<()> {
+        let start = self.out.mark();
         for (term, definitions) in items {
             if self.format == Format::Man {
-                out.push_below(literal(".TP"));
-                out.push_below(nowrap(self.text(term, Breaks::Lines)?));
-                let mut blocks = definitions.iter().flatten();
+                self.line(start, ".TP");
+                self.below(start, |out| out.unwrapped(term, Breaks::Lines))?;
+                let mut blocks = definitions.iter().flatten().peekable();
                 if let Some(first) = blocks.next() {
-                    out.push_below(self.bare_block(first)?);
+                    self.below(start, |out| out.bare_block(first))?;
                 }
-                let mut rest = Doc::default();
-                let mut any = false;
-                for block in blocks {
-                    any = true;
-                    rest.push_below(self.block(block, false)?);
-                }
-                if any {
-                    out.push_below(enclosed(literal(".RS"), rest, ".RE"));
+                if blocks.peek().is_some() {
+                    self.line(start, ".RS");
+                    for block in blocks {
+                        self.below(start, |out| out.block(block, false))?;
+                    }
+                    self.line(start, ".RE");
                 }
                 continue;
             }
-            let bold = self.switch(Font::BOLD);
-            let term = nowrap(self.text(term, Breaks::None)?);
-            let term = bold + term + self.switch(Font::BOLD);
-            out.push_below(literal(".IP \"") + term + literal("\" 3"));
+            self.line(start, ".IP \"");
+            self.switch(Font::BOLD);
+            self.unwrapped(term, Breaks::None)?;
+            self.switch(Font::BOLD);
+            self.put("\" 3");
             for definition in definitions {
                 let (first, rest) = definition.split_at(definition.len().min(1));
-                let rest = self.block_doc(rest)?;
+                // The rest comes first, because it sets `first_para` for the first block.
+                let rest = self.recorded(|out| {
+                    let start = out.out.mark();
+                    out.blocks(rest, start)
+                })?;
                 for block in first {
-                    out.push_below(self.bare_block(block)?);
+                    self.below(start, |out| out.bare_block(block))?;
                 }
-                out.push_below(enclosed(literal(".RS 3"), rest, ".RE"));
+                self.line(start, ".RS 3");
+                self.tape_below(start, rest)?;
+                self.line(start, ".RE");
             }
         }
         self.first_para = true;
-        Ok(out)
+        Ok(())
     }
 
-    fn list_item(&mut self, item: &[Block], tag: Option<&str>, indent: usize) -> Result<Doc> {
+    fn list_item(
+        &mut self,
+        item: &[Block],
+        tag: Option<&str>,
+        indent: usize,
+        start: Mark,
+    ) -> Result<()> {
         let Some((first, rest)) = item.split_first() else {
-            return Ok(Doc::default());
+            return Ok(());
         };
-        let indent_text = weavon_data::usize_str(indent);
-        let paragraph = tag.is_some() || matches!(first, Block::Para(_) | Block::Plain(_));
-        let head = self.bare_block(first)?;
-        let tail = self.block_doc(rest)?;
+        let indent = weavon_data::usize_str(indent);
+        let tagged = tag.is_some();
+        let paragraph = tagged || matches!(first, Block::Para(_) | Block::Plain(_));
         if !paragraph {
-            let start = weavon_data::concat2("\\(bu .RS ", &indent_text);
-            return Ok(enclosed(literal(start), head.above(tail), ".RE"));
+            self.line(start, &weavon_data::concat2("\\(bu .RS ", &indent));
+            self.below(start, |out| out.bare_block(first))?;
+            self.blocks(rest, start)?;
+            self.line(start, ".RE");
+            return Ok(());
         }
-        let mut out = literal(weavon_data::concat4(
-            ".IP ",
-            tag.unwrap_or("\\(bu"),
-            " ",
-            &indent_text,
-        ))
-        .above(head);
+        let tag = tag.unwrap_or("\\(bu");
+        self.line(start, &weavon_data::concat4(".IP ", tag, " ", &indent));
+        self.below(start, |out| out.bare_block(first))?;
         if !rest.is_empty() {
-            let start = if tag.is_some() && self.format == Format::Man {
-                ".RS 4".to_owned()
+            if tagged && self.format == Format::Man {
+                self.line(start, ".RS 4");
             } else {
-                weavon_data::concat2(".RS ", &indent_text)
-            };
-            out.push_below(enclosed(literal(start), tail, ".RE"));
+                self.line(start, &weavon_data::concat2(".RS ", &indent));
+            }
+            self.blocks(rest, start)?;
+            self.line(start, ".RE");
         }
-        Ok(out)
+        Ok(())
     }
 
     fn width(&self) -> Option<usize> {
@@ -469,29 +571,6 @@ impl Renderer<'_> {
         Ok(vars)
     }
 
-    fn needs_complete_body(&self, blocks: &Vec<Block>) -> bool {
-        let man = self.format == Format::Man;
-        self.notes.iter().chain([blocks]).any(|blocks| {
-            if self.check_nesting(blocks).is_err() {
-                return true;
-            }
-            let mut found = false;
-            query_blocks(blocks, |block| {
-                found |= match block {
-                    Block::Table(_) => man,
-                    Block::CodeBlock(_) => !man,
-                    _ => false,
-                };
-            });
-            if !man {
-                query_inlines(blocks, |inline| {
-                    found |= matches!(inline, Inline::Code(_) | Inline::Math(..));
-                });
-            }
-            found
-        })
-    }
-
     fn add_variables(&self, vars: &mut Vars) {
         if self.format == Format::Man {
             vars.insert("has-tables", Val::Bool(self.table));
@@ -512,10 +591,15 @@ impl Renderer<'_> {
         let value = match value {
             MetaValue::MetaBool(value) => Val::Bool(*value),
             MetaValue::MetaString(value) => {
-                Val::Simple(chomp(self.text(&words(value), Breaks::Lines)?))
+                Val::Simple(self.value(|out| out.text(&words(value), Breaks::Lines))?)
             }
-            MetaValue::MetaInlines(value) => Val::Simple(chomp(self.text(value, Breaks::Lines)?)),
-            MetaValue::MetaBlocks(value) => Val::Simple(self.block_doc(value)?),
+            MetaValue::MetaInlines(value) => {
+                Val::Simple(self.value(|out| out.text(value, Breaks::Lines))?)
+            }
+            MetaValue::MetaBlocks(value) => Val::Simple(tape_to_doc(&self.recorded(|out| {
+                let start = out.out.mark();
+                out.blocks(value, start)
+            })?)),
             MetaValue::MetaList(value) => {
                 let mut out = Vec::with_capacity(value.len());
                 for item in value {
@@ -575,10 +659,6 @@ fn too_deep() -> crate::BoxError {
 
 fn too_long() -> crate::BoxError {
     crate::app_err("The roff document exceeds the output limit.").into()
-}
-
-fn enclosed(start: Doc, body: Doc, end: &'static str) -> Doc {
-    start.above(body).above(literal(end))
 }
 
 fn marker(

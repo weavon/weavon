@@ -1,22 +1,34 @@
 use weavon_ast::Attr;
+use weavon_ast::slicing::SliceExt as _;
 use weavon_core::{HighlightMethod, LogMessage};
 use weavon_highlight::{Color, Registry, Style, TokenType};
-use weavon_layout::{Doc, literal};
 
-use super::{Format, Renderer, enclosed};
+use super::{Format, Renderer};
 
 impl Renderer<'_> {
-    pub(super) fn code_block(&mut self, attr: &Attr, code: &str) -> Doc {
+    pub(super) fn code_block(&mut self, attr: &Attr, code: &str) {
         let code = self.highlighted(attr, code).unwrap_or_else(|| {
-            let lines = code.split('\n').map(|line| protect(&self.escape(line)));
-            lines.collect::<Vec<_>>().join("\n")
+            let mut out = String::with_capacity(code.len());
+            for (index, line) in code.split('\n').enumerate() {
+                if index > 0 {
+                    out.push('\n');
+                }
+                if line.starts_with('.') {
+                    out.push_str("\\&");
+                }
+                self.escape_into(line, &mut out);
+            }
+            out
         });
-        let (start, end) = if self.format == Format::Man {
+        let (open, close) = if self.format == Format::Man {
             (".IP\n.EX", ".EE")
         } else {
             (".IP\n.nf\n\\f[C]", "\\f[]\n.fi")
         };
-        enclosed(literal(start), literal(code), end)
+        let start = self.out.mark();
+        self.put(open);
+        self.line(start, &code);
+        self.line(start, close);
     }
 
     pub(super) fn highlighted(&mut self, attr: &Attr, code: &str) -> Option<String> {
@@ -35,24 +47,24 @@ impl Renderer<'_> {
                     if index > 0 {
                         out.push('\n');
                     }
-                    let mut line = String::new();
+                    let start = out.len();
                     for (kind, text) in tokens {
-                        let text = self.escape(&text);
+                        let font = man_token_font(kind);
                         if self.format == Format::Ms {
-                            weavon_data::push_slices(
-                                &mut line,
-                                &["\\*[", kind.name(), "Tok \"", &text, "\"]"],
-                            );
-                        } else if let Some(font) = man_token_font(kind) {
-                            weavon_data::push_slices(
-                                &mut line,
-                                &["\\f[", font, "]", &text, "\\f[R]"],
-                            );
+                            weavon_data::push3(&mut out, "\\*[", kind.name(), "Tok \"");
+                            self.escape_into(&text, &mut out);
+                            out.push_str("\"]");
+                        } else if let Some(font) = font {
+                            weavon_data::push3(&mut out, "\\f[", font, "]");
+                            self.escape_into(&text, &mut out);
+                            out.push_str("\\f[R]");
                         } else {
-                            line.push_str(&text);
+                            self.escape_into(&text, &mut out);
                         }
                     }
-                    out.push_str(&protect(&line));
+                    if out.at(start..).starts_with('.') {
+                        out.insert_str(start, "\\&");
+                    }
                 }
                 self.highlighting = self.format == Format::Ms;
                 Some(out)
@@ -145,11 +157,6 @@ impl Renderer<'_> {
         out.push_str(macros.trim_end_matches('\n'));
         Some(out)
     }
-}
-
-fn protect(text: &str) -> String {
-    let guard = if text.starts_with('.') { "\\&" } else { "" };
-    weavon_data::concat2(guard, text)
 }
 
 fn hex(color: Color) -> String {

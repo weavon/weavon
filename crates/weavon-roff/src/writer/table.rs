@@ -1,7 +1,6 @@
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, ColWidth, Row, Table};
-use weavon_layout::{Doc, literal};
 
 use crate::escape::charge_cells;
 
@@ -10,7 +9,8 @@ use super::{Breaks, Format, Renderer};
 const MAX_WIDTH_IN_LINES: f64 = 1e6;
 
 impl Renderer<'_> {
-    pub(super) fn write_table(&mut self, table: &Table) -> Result<Doc> {
+    pub(super) fn write_table(&mut self, table: &Table) -> Result<()> {
+        let start = self.out.mark();
         self.table = true;
         let ms = self.format == Format::Ms;
         let widths = table
@@ -40,20 +40,23 @@ impl Renderer<'_> {
         }
         columns.push('.');
         let caption = self.flattened(&table.caption.long)?;
-        let mut out = literal(".PP").above(self.text(&caption, Breaks::Lines)?);
+        self.put(".PP");
+        self.below(start, |out| out.text(&caption, Breaks::Lines))?;
         if ms {
-            out = out.above(literal(".na"));
+            self.line(start, ".na");
             if fixed {
-                out = out.above(literal(".nr LLold \\n[LL]"));
+                self.line(start, ".nr LLold \\n[LL]");
             }
         }
-        out = out
-            .above(literal(if ms {
+        self.line(
+            start,
+            if ms {
                 ".TS\ndelim(@@) tab(\t);"
             } else {
                 ".TS\ntab(@);"
-            }))
-            .above(literal(columns));
+            },
+        );
+        self.line(start, &columns);
         let bodies = table
             .bodies
             .iter()
@@ -69,29 +72,28 @@ impl Renderer<'_> {
                 let heading = part == 0 && index == 0;
                 let limits = ms && fixed && !heading;
                 let bytes_left = self.cell_bytes_left;
-                let cells = self.row(row, &widths, limits, &mut occupancy, index)?;
-                if !heading {
-                    out = out.above(cells);
-                } else if row
-                    .cells
-                    .iter()
-                    .take(widths.len())
-                    .any(|cell| !cell.content.is_empty())
+                if heading
+                    && !(row.cells.iter().take(widths.len())).any(|cell| !cell.content.is_empty())
                 {
-                    out = out.above(cells).above(literal("_"));
-                } else {
+                    self.recorded(|out| out.row(row, &widths, limits, &mut occupancy, index))?;
                     self.cell_bytes_left = bytes_left;
+                    continue;
+                }
+                self.cr();
+                self.row(row, &widths, limits, &mut occupancy, index)?;
+                if heading {
+                    self.line(start, "_");
                 }
             }
         }
-        out = out.above(literal(".TE"));
+        self.line(start, ".TE");
         if ms {
             if fixed {
-                out = out.above(literal(".nr LL \\n[LLold]"));
+                self.line(start, ".nr LL \\n[LLold]");
             }
-            out = out.above(literal(".ad"));
+            self.line(start, ".ad");
         }
-        Ok(out)
+        Ok(())
     }
 
     fn charge_cell(&mut self) -> Result<()> {
@@ -108,25 +110,26 @@ impl Renderer<'_> {
         fixed: bool,
         occupancy: &mut [usize],
         row_index: usize,
-    ) -> Result<Doc> {
+    ) -> Result<()> {
         charge_cells(
             widths.len().saturating_sub(row.cells.len()),
             &mut self.cells,
         )?;
         if widths.is_empty() {
             self.charge_cell()?;
-            return Ok(literal("T{\nT}"));
+            self.put("T{\nT}");
+            return Ok(());
         }
         let mut cells = row.cells.iter();
-        let mut out = Doc::default();
         for (index, width) in widths.iter().enumerate() {
             self.charge_cell()?;
             if index > 0 {
-                out += literal(if self.format == Format::Ms { "\t" } else { "@" });
+                self.put(if self.format == Format::Ms { "\t" } else { "@" });
             }
-            let mut cell_doc = literal("T{");
+            let start = self.out.mark();
+            self.put("T{");
             if fixed {
-                cell_doc = cell_doc.above(literal(format!(".nr LL {width:.1}n")));
+                self.line(start, &format!(".nr LL {width:.1}n"));
             }
             if occupancy.copy_at(index) <= row_index
                 && let Some(cell) = cells.next()
@@ -138,10 +141,10 @@ impl Renderer<'_> {
                     .get_mut(index..end)
                     .unwrap_or_default()
                     .fill(row_index.saturating_add(cell.row_span.max(1) as usize));
-                cell_doc = cell_doc.above(self.block_doc(&cell.content)?);
+                self.blocks(&cell.content, start)?;
             }
-            out += cell_doc.above(literal("T}"));
+            self.line(start, "T}");
         }
-        Ok(out)
+        Ok(())
     }
 }

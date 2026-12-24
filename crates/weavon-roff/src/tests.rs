@@ -903,6 +903,18 @@ fn ms_figure_center_count_ignores_caption_wrapping() {
         run(&figure(words)),
         "\\\" .IMAGE \"a.png\"\n.ce 3\naaaa bbbb cccc dddd\neeee\n.br\nx\n.sp 1"
     );
+    // The spaces of a term do not break, but `.ce` counts the lines of the
+    // caption as if they did.
+    let caption = vec![Inline::Space, Inline::LineBreak, Inline::Str("x".into())];
+    let term = vec![Inline::Note(figure(caption).blocks)];
+    let list = Pandoc {
+        blocks: vec![Block::DefinitionList(vec![(term, vec![])])],
+        ..Pandoc::default()
+    };
+    assert_eq!(
+        run(&list),
+        ".IP \"\\f[B]\\**\n.FS\n\\\" .IMAGE \"a.png\"\n.ce 2\n \n.br\nx\n.sp 1\n.FE\n\\f[R]\" 3"
+    );
 }
 
 #[test]
