@@ -120,103 +120,78 @@ impl<'a> Flat<'a> {
     }
 }
 
-/// A wrapper item whose content `flatten` is still collecting.
-enum Open<'a> {
-    Prefixed(&'a str),
-    BeforeNonBlank,
-    Flush,
-}
-
 pub(super) fn flatten<'a>(
-    mut before: Vec<Flat<'a>>,
+    mut items: Vec<Flat<'a>>,
     doc: &'a Doc,
     stop: &mut Option<Stop>,
 ) -> Option<Vec<Flat<'a>>> {
-    enum Work<'a> {
-        Doc(&'a Doc),
-        Emit(Flat<'a>),
-        Close(Open<'a>),
-    }
-    before.reserve(crate::item_count(doc));
-    let mut levels: Vec<Vec<Flat<'_>>> = vec![before];
-    let mut work = vec![Work::Doc(doc)];
-    while let Some(step) = work.pop() {
-        if stopped(stop) {
-            for level in levels {
-                dispose(level);
+    items.reserve(crate::item_count(doc));
+    let mut outer: Vec<Vec<Flat<'a>>> = Vec::new();
+    // The rest of each open list, with the node to close after it.
+    let mut open: Vec<(std::slice::Iter<'a, Doc>, Option<&'a Node>)> = vec![(one(doc), None)];
+    while let Some((rest, parent)) = open.last_mut() {
+        let Some(Doc(node)) = rest.next() else {
+            let parent = *parent;
+            open.pop();
+            match parent {
+                None => {}
+                Some(Node::Styled(..)) => items.push(Flat::StyleClose),
+                Some(Node::Linked(..)) => items.push(Flat::LinkClose),
+                Some(parent) => {
+                    let inner = std::mem::replace(&mut items, outer.pop().unwrap_or_default());
+                    if !inner.is_empty() {
+                        items.push(match parent {
+                            Node::Prefixed(prefix, _) => Flat::Prefixed(Box::new((prefix, inner))),
+                            Node::BeforeNonBlank(..) => Flat::BeforeNonBlank(inner),
+                            _ => Flat::Flush(inner),
+                        });
+                    }
+                }
             }
+            continue;
+        };
+        if stopped(stop) {
+            outer.push(items);
+            outer.into_iter().for_each(dispose);
             return None;
         }
         crate::steps::count(1);
-        match step {
-            Work::Emit(item) => push_flat(&mut levels, item),
-            Work::Close(kind) => {
-                let items = levels.pop().unwrap_or_default();
-                if !items.is_empty() {
-                    push_flat(
-                        &mut levels,
-                        match kind {
-                            Open::Prefixed(prefix) => Flat::Prefixed(Box::new((prefix, items))),
-                            Open::BeforeNonBlank => Flat::BeforeNonBlank(items),
-                            Open::Flush => Flat::Flush(items),
-                        },
-                    );
-                }
+        items.push(match node {
+            Node::Empty => continue,
+            Node::Text(width, text) => Flat::Text(*width, text.as_str()),
+            Node::Block(width, lines) => Flat::Block(*width, lines),
+            Node::VFill(width, text) => Flat::VFill(*width, text),
+            Node::BreakingSpace => Flat::BreakingSpace,
+            Node::CarriageReturn => Flat::CarriageReturn,
+            Node::NewLine => Flat::NewLine,
+            Node::BlankLines(n) => Flat::BlankLines(*n),
+            Node::AfterBreak(text) if text.is_empty() => continue,
+            Node::AfterBreak(text) => Flat::AfterBreak(literal_items(text)),
+            Node::Concat(docs, _) => {
+                open.push((docs.iter(), None));
+                continue;
             }
-            Work::Doc(d) => match &d.0 {
-                Node::Empty => {}
-                Node::Text(width, text) => {
-                    push_flat(&mut levels, Flat::Text(*width, text.as_str()));
-                }
-                Node::Block(width, lines) => push_flat(&mut levels, Flat::Block(*width, lines)),
-                Node::VFill(width, text) => push_flat(&mut levels, Flat::VFill(*width, text)),
-                Node::Prefixed(prefix, inner) => {
-                    levels.push(Vec::with_capacity(crate::item_count(inner)));
-                    work.push(Work::Close(Open::Prefixed(prefix)));
-                    work.push(Work::Doc(inner));
-                }
-                Node::BeforeNonBlank(_, inner) => {
-                    levels.push(Vec::with_capacity(crate::item_count(inner)));
-                    work.push(Work::Close(Open::BeforeNonBlank));
-                    work.push(Work::Doc(inner));
-                }
-                Node::Flush(_, inner) => {
-                    levels.push(Vec::with_capacity(crate::item_count(inner)));
-                    work.push(Work::Close(Open::Flush));
-                    work.push(Work::Doc(inner));
-                }
-                Node::BreakingSpace => push_flat(&mut levels, Flat::BreakingSpace),
-                Node::CarriageReturn => push_flat(&mut levels, Flat::CarriageReturn),
-                Node::NewLine => push_flat(&mut levels, Flat::NewLine),
-                Node::BlankLines(n) => push_flat(&mut levels, Flat::BlankLines(*n)),
-                Node::AfterBreak(text) => {
-                    let mut items = Vec::new();
-                    flatten_literal(text, &mut items);
-                    if !items.is_empty() {
-                        push_flat(&mut levels, Flat::AfterBreak(items));
-                    }
-                }
-                Node::Concat(items, _) => work.extend(items.iter().rev().map(Work::Doc)),
-                Node::Styled(style, inner) => {
-                    push_flat(&mut levels, Flat::StyleOpen(*style));
-                    work.push(Work::Emit(Flat::StyleClose));
-                    work.push(Work::Doc(inner));
-                }
-                Node::Linked(target, inner) => {
-                    push_flat(&mut levels, Flat::LinkOpen(target));
-                    work.push(Work::Emit(Flat::LinkClose));
-                    work.push(Work::Doc(inner));
-                }
-            },
-        }
+            Node::Styled(style, inner) => {
+                open.push((one(inner), Some(node)));
+                Flat::StyleOpen(*style)
+            }
+            Node::Linked(target, inner) => {
+                open.push((one(inner), Some(node)));
+                Flat::LinkOpen(target)
+            }
+            Node::Prefixed(_, inner) | Node::BeforeNonBlank(_, inner) | Node::Flush(_, inner) => {
+                let level = Vec::with_capacity(crate::item_count(inner));
+                outer.push(std::mem::replace(&mut items, level));
+                open.push((one(inner), Some(node)));
+                continue;
+            }
+        });
     }
-    Some(levels.pop().unwrap_or_default())
+    Some(items)
 }
 
-fn push_flat<'a>(levels: &mut [Vec<Flat<'a>>], item: Flat<'a>) {
-    if let Some(level) = levels.last_mut() {
-        level.push(item);
-    }
+fn one(doc: &Doc) -> std::slice::Iter<'_, Doc> {
+    std::slice::from_ref(doc).iter()
 }
 
 /// Drops nested items without recursion.
@@ -231,16 +206,18 @@ pub(super) fn dispose(items: Vec<Flat<'_>>) {
     }
 }
 
-/// Flattens the text as `literal` would make it.
-fn flatten_literal<'a>(text: &'a str, out: &mut Vec<Flat<'a>>) {
+/// Gives the items that `literal` would make from the text.
+fn literal_items(text: &str) -> Vec<Flat<'_>> {
+    let mut items = Vec::new();
     for (index, piece) in text.split('\n').enumerate() {
         if index > 0 {
-            out.push(Flat::NewLine);
+            items.push(Flat::NewLine);
         }
         if !piece.is_empty() {
-            out.push(Flat::Text(str_length(piece), piece));
+            items.push(Flat::Text(str_length(piece), piece));
         }
     }
+    items
 }
 
 /// Joins two adjacent line-break items into one, or returns `None`.
