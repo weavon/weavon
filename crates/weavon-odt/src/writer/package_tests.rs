@@ -281,7 +281,11 @@ fn native_images_keep_their_alternate_text() -> Result<()> {
         Inline::Emph(vec![Inline::Str("<&>".into())]),
     ];
     let doc = Pandoc {
-        blocks: vec![image(alt), image(Vec::new())],
+        blocks: vec![
+            image(alt),
+            image(Vec::new()),
+            image(vec![Inline::Space, Inline::Str("\t\n ".into())]),
+        ],
         ..Pandoc::default()
     };
     let options = WriterOptions::default();

@@ -3,7 +3,7 @@ use crate::font::Fonts;
 use crate::graphics::{Graphic, Graphics};
 use crate::layout::{self, DocInfo, NotePlacement, Rendered, Settings};
 use crate::tags::{DOCUMENT, Kid};
-use weavon_ast::{Attr, Block, Caption, Inline, Pandoc, Target};
+use weavon_ast::{Attr, Block, Caption, Inline, Pandoc, QuoteType, Target};
 use weavon_core::Context;
 
 struct SquareImages;
@@ -155,6 +155,11 @@ fn an_image_takes_the_nearest_text_that_describes_it() {
         (image(&[("alt", "Attribute")], "Text", "Title"), "Text"),
         (image(&[("alt", "Attribute")], "", "Title"), "Attribute"),
         (image(&[("alt", " ")], "", "fig:Title"), "Title"),
+        (
+            image(&[("alt", "\u{200b}")], "\u{200b} \u{feff}", "Title"),
+            "Title",
+        ),
+        (image(&[("alt", "a\u{200b}b")], "", "Title"), "a\u{200b}b"),
         (image(&[], "", ""), "Caption more"),
     ];
     for (image, text) in cases {
@@ -174,7 +179,8 @@ fn a_caption_describes_only_the_images_of_its_figure() {
     let bare = || Block::Para(vec![image(&[], "", "")]);
     let inner = figure(vec![Block::Plain(words("Inner"))], vec![bare()]);
     let outer = figure(vec![Block::Plain(words("Outer"))], vec![inner, bare()]);
-    let blocks = vec![outer, bare(), figure(Vec::new(), vec![bare()])];
+    let invisible = vec![Block::Plain(words("\u{200b}"))];
+    let blocks = vec![outer, bare(), figure(invisible, vec![bare()])];
     let text = |text: &str| Some(text.to_owned());
     assert_eq!(
         figure_texts(blocks),
@@ -192,4 +198,23 @@ fn a_long_caption_gives_its_start_as_the_text_of_an_image() {
         let blocks = vec![figure(vec![Block::Plain(words(&caption))], vec![bare])];
         assert_eq!(figure_texts(blocks), [Some(alt.trim_end().to_owned())]);
     }
+}
+
+#[test]
+fn a_caption_with_nested_text_gives_the_start_of_its_plain_text() {
+    let quoted = Inline::Quoted(QuoteType::DoubleQuote, words("b  c"));
+    let note = Inline::Note(vec![Block::Plain(words("note"))]);
+    let strong = Inline::Strong(vec![Inline::Str("a".into()), Inline::Space, quoted, note]);
+    let caption = vec![
+        Block::Plain(vec![Inline::Str("x".into()), strong, Inline::LineBreak]),
+        Block::BulletList(vec![vec![Block::Plain(words("d"))]]),
+        Block::Para(words(&"e ".repeat(2000))),
+    ];
+    let bare = Block::Para(vec![image(&[], "", "")]);
+    let start = "xa \u{201c}b c\u{201d} d";
+    let rest = " e".repeat((1000 - start.chars().count()) / 2);
+    assert_eq!(
+        figure_texts(vec![figure(caption, vec![bare])]),
+        [Some(format!("{start}{rest}"))]
+    );
 }
