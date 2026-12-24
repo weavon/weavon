@@ -14,9 +14,19 @@
 //! document renders only the blocks near the edit. The page stays equal to the
 //! page of a full render. A client that opens `/ws?patch` or `/events?patch`
 //! can then get a `patch` event with the new elements in place of the `reload`
-//! event. An edit that can change other parts of the page renders the full
-//! document. Examples are an edit of metadata, a macro, a heading, a note or a
-//! link definition.
+//! event.
+//!
+//! An edit renders the full document when the edit can change other parts of
+//! the page, or when other parts can change the new text. The clients then get
+//! a `reload` event. Examples are:
+//! - An edit of metadata, a definition, a heading, a note or a table caption.
+//! - An edit that adds square brackets to visible Markdown text.
+//! - An edit of LaTeX text with a command, or of Typst text, after a definition
+//!   in an earlier section of the document.
+//! - Each edit of a document whose text sets one of the line attributes.
+//!
+//! An edit of Markdown text with raw HTML renders only the blocks near the
+//! edit, but also gives a `reload` event.
 //!
 //! Bidirectional scroll sync endpoints:
 //! - `GET /sourcemap`: JSON mapping of rendered blocks to 1-based source line ranges.
@@ -211,7 +221,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 struct State {
     config: PreviewConfig,
-    page: Mutex<Page>,
+    page: Mutex<Arc<Page>>,
+    /// Keeps the order of the texts from [`State::show`].
+    updates: Mutex<()>,
     clients: Mutex<Vec<(u64, Arc<Client>)>>,
     sse_clients: Mutex<Vec<(u64, Arc<SseClient>)>>,
     cursor: Mutex<CursorState>,
@@ -243,7 +255,8 @@ pub fn start_preview(config: PreviewConfig) -> io::Result<PreviewHandle> {
     let stop = Arc::new(AtomicBool::new(false));
     let state = Arc::new(State {
         config,
-        page: Mutex::new(Page::default()),
+        page: Mutex::default(),
+        updates: Mutex::default(),
         clients: Mutex::new(Vec::new()),
         sse_clients: Mutex::new(Vec::new()),
         cursor: Mutex::new(CursorState::default()),
@@ -352,7 +365,7 @@ fn stamp(path: &PathBuf) -> Stamp {
 }
 
 fn stamps(input: Stamp, state: &State) -> Stamps {
-    let deps = lock(&state.page).deps.iter().map(stamp).collect();
+    let deps = state.shown().0.deps.iter().flatten().map(stamp).collect();
     Stamps { input, deps }
 }
 
@@ -434,6 +447,7 @@ struct Conversion {
 
 impl State {
     fn show(&self, name: &str, bytes: &[u8]) {
+        let _order = lock(&self.updates);
         let options = self.options(name);
         let is_edit = self.edit(name, bytes, |text| {
             let conversion = convert(name, text.as_bytes(), &options).ok()?;
@@ -448,14 +462,19 @@ impl State {
         let Some(text) = std::str::from_utf8(bytes).ok().map(source_text) else {
             return false;
         };
-        let mut page = lock(&self.page);
-        if page.source_name != name {
+        let before = self.shown().0;
+        if before.source_name != name {
             return false;
         }
-        let Some(edit) = Edit::find(&page, &text, convert) else {
+        let Some(edit) = Edit::find(&before, &text, convert) else {
             return false;
         };
-        let change = edit.apply(&mut page);
+        let mut page = lock(&self.page);
+        if !Arc::ptr_eq(&page, &before) {
+            return false;
+        }
+        drop(before);
+        let change = edit.apply(Arc::make_mut(&mut page));
         let version = self.next_version(&page);
         drop(page);
         self.announce(version, &change);
@@ -465,13 +484,18 @@ impl State {
     fn replace(&self, mut page: Page) {
         let version = {
             let mut current = lock(&self.page);
-            if page.pdf.is_empty() && page.deps.is_empty() {
-                page.deps = std::mem::take(&mut current.deps);
+            if page.deps.is_none() {
+                page.deps.clone_from(&current.deps);
             }
-            *current = page;
+            *current = Arc::new(page);
             self.next_version(&current)
         };
         self.announce(version, &Change::Reload);
+    }
+
+    fn shown(&self) -> (Arc<Page>, u64) {
+        let page = lock(&self.page);
+        (Arc::clone(&page), self.version.load(Ordering::Acquire))
     }
 
     fn next_version(&self, _shown: &Page) -> u64 {
@@ -515,7 +539,7 @@ impl State {
                 crate::mcp::pdf(bytes, name, &options, &mut context(host)).map(|(pdf, files)| {
                     Page {
                         pdf,
-                        deps: files.into_iter().map(PathBuf::from).collect(),
+                        deps: Some(files.into_iter().map(PathBuf::from).collect()),
                         ..Page::default()
                     }
                 })
@@ -528,7 +552,7 @@ impl State {
                         let rendered = conversion.converted.annotate(&lossy_source_text(bytes));
                         Page {
                             parts: vec![Part::whole(rendered)],
-                            deps: conversion.deps,
+                            deps: Some(conversion.deps),
                             ..Page::default()
                         }
                     })
@@ -544,7 +568,7 @@ impl State {
                 Page {
                     parts,
                     source,
-                    deps: conversion.deps,
+                    deps: Some(conversion.deps),
                     ..Page::default()
                 }
             }),
@@ -624,8 +648,7 @@ impl State {
     }
 
     fn sourcemap_json(&self) -> String {
-        let page = lock(&self.page);
-        let version = self.version.load(Ordering::Acquire);
+        let (page, version) = self.shown();
         let mut writer = JsonWriter::new();
         writer.object(|w| {
             w.field_str("file", &page.source_name)
@@ -1714,6 +1737,26 @@ mod tests {
         assert!(is_edit);
         assert_eq!(pages.into_inner(), [before.clone(), before]);
         assert!(content().contains("First new text."));
+    }
+
+    #[test]
+    fn a_page_that_changes_during_the_render_of_an_edit_stays() {
+        let handle = preview(PreviewFormat::Html);
+        handle.update("doc.md", "First text.\n\nLast text.\n");
+        let options = handle.state.options("doc.md");
+        let is_edit = handle
+            .state
+            .edit("doc.md", b"First new text.\n\nLast text.\n", |text| {
+                handle.state.replace(error_page("The file is not there."));
+                let conversion = convert("doc.md", text.as_bytes(), &options).ok()?;
+                Some(conversion.converted)
+            });
+        assert!(!is_edit);
+        let (page, version) = handle.state.shown();
+        assert_eq!(
+            (page.body(), version),
+            (error_page("The file is not there.").body(), 3)
+        );
     }
 
     #[test]
