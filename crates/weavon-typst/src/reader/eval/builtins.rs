@@ -209,6 +209,14 @@ impl<'a> Evaluator<'a, '_> {
             Value::Array(items) => self.array_method(&items, key, &args, named, depth, pos),
             Value::Text(text) => self.text_method(&text, key, &args, &named, pos),
             Value::Dict(items) => self.dictionary_method(&items, key, &args, named, pos),
+            Value::Content(content) if key == "has" => {
+                self.work(content.as_slice().len() / 16, pos)?;
+                let field = self.text(args.first().unwrap_or(&Value::None), pos)?;
+                match content.has(&field) {
+                    Some(has) => Ok(Value::Bool(has)),
+                    None => self.unknown("Method ", key, pos),
+                }
+            }
             Value::Element(element) if element.named.contains_key(key) => {
                 let function = element.named.get(key).cloned().unwrap_or(Value::None);
                 self.call(function, args, named, depth, pos)

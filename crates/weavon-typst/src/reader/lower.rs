@@ -13,6 +13,7 @@ use super::*;
 pub(super) struct Flow {
     items: Vec<Item>,
     shape: Shape,
+    is_innermost: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -43,7 +44,24 @@ impl Flow {
         &self.items
     }
 
+    /// Returns the content as the body of itself, which has no fields. So a
+    /// function that calls itself with `.body` while `has("body")` ends.
+    pub(super) fn into_innermost(mut self) -> Self {
+        self.is_innermost = true;
+        self
+    }
+
+    /// Tells if an element of the content has the field, or gives `None` for a
+    /// field that the items do not keep.
+    pub(super) fn has(&self, field: &str) -> Option<bool> {
+        if !weavon_ast::is_name!(field, "body" | "children" | "text") {
+            return None;
+        }
+        Some(!self.is_innermost && self.items.iter().any(|item| field_of(item) == Some(field)))
+    }
+
     pub(super) fn push(&mut self, item: Item) {
+        self.is_innermost = false;
         let shape = match &item {
             Item::Inline(inline) => inline_shape(inline),
             Item::Block(block) => block_shape(block),
@@ -54,6 +72,7 @@ impl Flow {
     }
 
     pub(super) fn append(&mut self, mut flow: Self) {
+        self.is_innermost = false;
         self.shape.add(flow.shape);
         self.items.append(&mut flow.items);
     }
@@ -122,6 +141,24 @@ impl Flow {
                 vec![definition],
             )])));
         }
+    }
+}
+
+/// The field that holds the content of an element.
+fn field_of(item: &Item) -> Option<&'static str> {
+    match item {
+        Item::Inline(Inline::Code(_)) | Item::Block(Block::CodeBlock(_)) => Some("text"),
+        Item::Block(
+            Block::BulletList(_)
+            | Block::OrderedList(..)
+            | Block::DefinitionList(_)
+            | Block::Table(_),
+        ) => Some("children"),
+        Item::Paragraph
+        | Item::Inline(Inline::Image(_) | Inline::LineBreak)
+        | Item::Block(Block::HorizontalRule) => None,
+        Item::Inline(Inline::Link(link)) if link.0.has_class("typst-ref") => None,
+        _ => Some("body"),
     }
 }
 
@@ -433,8 +470,8 @@ pub(super) fn wrap(flow: Flow, mut wrapper: impl FnMut(Vec<Inline>) -> Inline) -
 #[inline(never)]
 fn wrap_dyn(flow: Flow, wrapper: &mut dyn FnMut(Vec<Inline>) -> Inline) -> Flow {
     let mut out = Flow {
-        items: Vec::new(),
         shape: flow.shape,
+        ..Flow::new()
     };
     let mut wrapped = false;
     let mut wrap_run = |run: Vec<Inline>, shape: &mut Shape| {
