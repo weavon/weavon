@@ -128,7 +128,7 @@ pub(in crate::pptx) struct Placeholder {
     before_properties: String,
     properties: String,
     before_body: String,
-    after_body: String,
+    pub after_body: String,
 }
 
 impl Placeholder {
@@ -176,21 +176,21 @@ impl Placeholder {
         }
     }
 
-    pub(crate) fn draw(&self, text: &str, bounds: Option<Bounds>, inherit_bounds: bool) -> String {
-        let properties = match bounds {
-            Some(bounds) => weavon_data::concat3("<p:spPr>", &(bounds.transform("a")), "</p:spPr>"),
-            None if inherit_bounds || self.properties.is_empty() => "<p:spPr />".to_owned(),
-            None => self.properties.clone(),
-        };
-        weavon_data::concat_slices(&[
-            &self.before_properties,
-            &properties,
+    /// Writes the shape up to its paragraphs.
+    pub(crate) fn open(&self, out: &mut String, bounds: Option<Bounds>, inherit_bounds: bool) {
+        out.push_str(&self.before_properties);
+        match bounds {
+            Some(bounds) => {
+                weavon_data::push3(out, "<p:spPr>", &bounds.transform("a"), "</p:spPr>");
+            }
+            None if inherit_bounds || self.properties.is_empty() => out.push_str("<p:spPr />"),
+            None => out.push_str(&self.properties),
+        }
+        weavon_data::push2(
+            out,
             &self.before_body,
             "<p:txBody><a:bodyPr /><a:lstStyle />",
-            text,
-            "</p:txBody>",
-            &self.after_body,
-        ])
+        );
     }
 }
 

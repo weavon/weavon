@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+
 use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::IntoText as _;
 
@@ -109,22 +111,14 @@ fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> 
         )
     });
     let mut paths = slide_paths(&reference, slides.len() + 1).into_iter();
-    let mut assigned: Vec<&str> = Vec::new();
+    let mut assigned = HashSet::new();
     let mut slide_paths: Vec<_> = slides
         .iter()
         .map(|slide| {
             slide
                 .source_index()
                 .and_then(|index| reference.source_slides.get(index))
-                .filter(|path| {
-                    let s = path.as_str();
-                    if assigned.contains(&s) {
-                        false
-                    } else {
-                        assigned.push(s);
-                        true
-                    }
-                })
+                .filter(|path| assigned.insert(path.as_str()))
                 .cloned()
                 .or_else(|| paths.next())
                 .unwrap_or_default()
@@ -141,9 +135,9 @@ fn write_inner(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> 
             .map(|(id, _, _, number)| (*id, *number))
             .filter(|(id, _)| !id.is_empty())
             .collect(),
-        media_sources: Vec::new(),
+        media_sources: HashMap::new(),
         svg_without_png: Vec::new(),
-        media_hashes: Vec::new(),
+        media_hashes: HashMap::new(),
         endnotes: Vec::new(),
         highlight: None,
         table_cells: 0,
@@ -549,10 +543,11 @@ struct DocumentState<'a, 'b> {
     context: &'a mut Context,
     options: &'a WriterOptions,
     slide_paths: Vec<String>,
-    heading_slides: Vec<(&'b str, usize)>,
-    media_sources: Vec<(String, Media)>,
+    /// The last slide with each heading identifier.
+    heading_slides: HashMap<&'b str, usize>,
+    media_sources: HashMap<String, Media>,
     svg_without_png: Vec<String>,
-    media_hashes: Vec<(String, Media)>,
+    media_hashes: HashMap<String, Media>,
     endnotes: Vec<&'b [Block]>,
     table_cells: usize,
     highlight: Option<highlight::Highlight>,
@@ -571,7 +566,7 @@ impl DocumentState<'_, '_> {
     }
 
     fn media(&mut self, reference: &mut Reference, source: &str) -> Result<Media> {
-        if let Some((_, media)) = self.media_sources.iter().find(|(k, _)| k == source) {
+        if let Some(media) = self.media_sources.get(source) {
             return Ok(media.clone());
         }
         let limit = self.context.limits.max_resource_size;
@@ -640,9 +635,9 @@ impl DocumentState<'_, '_> {
             )));
         }
         let hash = sha1_hex(&bytes);
-        if let Some((_, media)) = self.media_hashes.iter().find(|(k, _)| k == &hash) {
+        if let Some(media) = self.media_hashes.get(&hash) {
             let media = media.clone();
-            self.media_sources.push((source.into(), media.clone()));
+            self.media_sources.insert(source.into(), media.clone());
             return Ok(media);
         }
         let (size, detected) =
@@ -663,8 +658,8 @@ impl DocumentState<'_, '_> {
             path,
             size: size.unwrap_or((4, 3)),
         };
-        self.media_hashes.push((hash, media.clone()));
-        self.media_sources.push((source.into(), media.clone()));
+        self.media_hashes.insert(hash, media.clone());
+        self.media_sources.insert(source.into(), media.clone());
         Ok(media)
     }
 }

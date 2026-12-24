@@ -19,7 +19,7 @@ mod shapes;
 mod table;
 
 use flatten::{Item, Notes, Paragraph, flatten, flatten_from};
-use runs::{Style, make_run};
+use runs::{Style, push_run};
 
 const SVG_RASTER_SCALE: f64 = 2.0;
 
@@ -39,6 +39,8 @@ struct Builder<'a, 'b, 'c> {
     animations: Vec<(usize, usize)>,
     suppress_notes: bool,
     used_placeholders: Vec<usize>,
+    /// The open shape has math.
+    has_math: bool,
 }
 
 pub(super) fn draw_slide<'d>(
@@ -63,92 +65,48 @@ pub(super) fn draw_slide<'d>(
         String::new()
     };
     if matches!(layout, Layout::Title) {
-        if !metadata[0].is_empty() {
-            let para = if builder.reference.imported {
-                metadata_paragraph(&metadata[0], "")
+        let imported = builder.reference.imported;
+        let [title, subtitle, authors, date] = metadata.each_ref().map(String::as_str);
+        for (kind, slot, text, authors, size) in [
+            ("ctrTitle", 0, title, "", 3200),
+            ("subTitle", 1, subtitle, authors, 2000),
+            ("dt", 10, date, "", 1600),
+        ] {
+            let no_authors = if imported {
+                authors.is_empty()
             } else {
-                builder.plain_paragraph(&metadata[0], "ctr", 3200, false)?
+                authors.split('\n').all(str::is_empty)
             };
-            shapes.push_str(&builder.placeholder_shape(Some("ctrTitle"), 0, None, &para, &[]));
-        }
-        let subtitles = if builder.reference.imported {
-            metadata_paragraph(&metadata[1], &metadata[2])
-        } else {
-            let mut subtitles = String::new();
-            for line in std::iter::once(metadata[1].as_str())
-                .chain(metadata[2].split('\n'))
-                .filter(|line| !line.is_empty())
-            {
-                subtitles.push_str(&builder.plain_paragraph(line, "ctr", 2000, false)?);
+            if text.is_empty() && no_authors {
+                continue;
             }
-            subtitles
-        };
-        if !subtitles.is_empty() {
-            shapes.push_str(&builder.placeholder_shape(Some("subTitle"), 1, None, &subtitles, &[]));
-        }
-        if !metadata[3].is_empty() {
-            let para = if builder.reference.imported {
-                metadata_paragraph(&metadata[3], "")
+            let shape = builder.open_placeholder(&mut shapes, kind, slot, None);
+            if imported {
+                metadata_paragraph(&mut shapes, text, authors);
             } else {
-                builder.plain_paragraph(&metadata[3], "ctr", 1600, false)?
-            };
-            shapes.push_str(&builder.placeholder_shape(Some("dt"), 10, None, &para, &[]));
+                for line in std::iter::once(text)
+                    .chain(authors.split('\n'))
+                    .filter(|line| !line.is_empty())
+                {
+                    builder.plain_paragraph(&mut shapes, line, "ctr", size, false);
+                }
+            }
+            builder.close_shape(&mut shapes, &shape, &[]);
         }
     } else if !slide.title.is_empty() || slide.toc {
-        let title = if slide.toc {
-            builder.plain_paragraph("Table of Contents", "", 3200, false)?
+        let shape = builder.open_placeholder(&mut shapes, "title", 0, None);
+        if slide.toc {
+            builder.plain_paragraph(&mut shapes, "Table of Contents", "", 3200, false);
         } else {
-            builder.paragraph(Paragraph::new(slide.title, 1), "", 3200)?
-        };
-        shapes.push_str(&builder.placeholder_shape(Some("title"), 0, None, &title, &[]));
+            builder.paragraph(&mut shapes, Paragraph::new(slide.title, 1), "", 3200)?;
+        }
+        builder.close_shape(&mut shapes, &shape, &[]);
     }
     if slide.toc {
-        builder.suppress_notes = true;
-        let mut paras = String::new();
-        for (_, level, text, number) in headings
-            .iter()
-            .filter(|(_, level, _, _)| *level <= builder.state.options.toc_depth)
-        {
-            let id = builder.slide_link(*number);
-            let run = builder.runs(
-                text,
-                1,
-                Style {
-                    link: Some(id),
-                    ..Style::default()
-                },
-            )?;
-            let level = level.saturating_sub(1).clamp(0, 8);
-            {
-                weavon_data::push_wrap_i64(&mut paras, "<a:p><a:pPr lvl=\"", level, "\" />");
-                paras.push_str(&run);
-                paras.push_str("</a:p>");
-            }
-            if paras.len() as u64 > super::output_limit(builder.state.context) {
-                return Err(crate::BoxError::from(crate::app_err(
-                    "PPTX exceeds the output limit",
-                )));
-            }
-        }
-        if !builder.state.endnotes.is_empty() && builder.state.options.toc_depth >= 1 {
-            let link = builder.slide_link(builder.state.endnote_slide);
-            let run = make_run(
-                "Notes",
-                Style {
-                    link: Some(link),
-                    ..Style::default()
-                },
-            );
-            weavon_data::push3(&mut paras, "<a:p><a:pPr lvl=\"0\" />", &run, "</a:p>");
-        }
-        builder.suppress_notes = false;
-        if !paras.is_empty() {
-            let bounds = builder
-                .reference
-                .placeholder(layout, 1)
-                .is_none()
-                .then(|| builder.reference.bounds(layout, 1));
-            shapes.push_str(&builder.placeholder_shape(Some(""), 1, bounds, &paras, &[]));
+        let toc_depth = builder.state.options.toc_depth;
+        let has_notes = !builder.state.endnotes.is_empty() && toc_depth >= 1;
+        if has_notes || headings.iter().any(|(_, level, ..)| *level <= toc_depth) {
+            builder.contents(&mut shapes, headings, has_notes)?;
         }
     }
     let mut notes = Vec::new();
@@ -231,34 +189,27 @@ fn split_column(frame: Bounds, index: usize, count: usize) -> Bounds {
     }
 }
 
-fn metadata_paragraph(text: &str, authors: &str) -> String {
+fn metadata_paragraph(xml: &mut String, text: &str, authors: &str) {
     let style = Style {
         compact: true,
         ..Style::default()
     };
-    let mut runs = String::new();
+    xml.push_str("<a:p><a:pPr lvl=\"0\" indent=\"0\" marL=\"0\"><a:buNone /></a:pPr>");
     if !text.is_empty() {
-        runs.push_str(&make_run(text, style));
+        push_run(xml, text, style);
     }
     if !authors.is_empty() {
         if !text.is_empty() {
-            runs.push_str("<a:br /><a:br />");
+            xml.push_str("<a:br /><a:br />");
         }
         for (index, author) in authors.split('\n').enumerate() {
             if index > 0 {
-                runs.push_str("<a:br />");
+                xml.push_str("<a:br />");
             }
-            runs.push_str(&make_run(author, style));
+            push_run(xml, author, style);
         }
     }
-    if runs.is_empty() {
-        return runs;
-    }
-    weavon_data::concat3(
-        "<a:p><a:pPr lvl=\"0\" indent=\"0\" marL=\"0\"><a:buNone /></a:pPr>",
-        &runs,
-        "</a:p>",
-    )
+    xml.push_str("</a:p>");
 }
 
 pub(super) fn draw_endnotes(
@@ -270,9 +221,12 @@ pub(super) fn draw_endnotes(
     let index = state.endnote_slide;
     let mut builder = Builder::new(state, reference, index, layout);
     builder.suppress_notes = true;
-    let title = builder.plain_paragraph("Notes", "", 3200, false)?;
-    let mut shapes = builder.placeholder_shape(Some("title"), 0, None, &title, &[]);
-    let mut paras = String::new();
+    let mut shapes = String::new();
+    let shape = builder.open_placeholder(&mut shapes, "title", 0, None);
+    builder.plain_paragraph(&mut shapes, "Notes", "", 3200, false);
+    builder.close_shape(&mut shapes, &shape, &[]);
+    let bounds = builder.free_bounds(1);
+    let shape = builder.open_placeholder(&mut shapes, "", 1, bounds);
     let depth = builder.state.context.limits.max_nesting_depth;
     for (index, note) in notes.iter().enumerate() {
         let mut speaker_notes = Vec::new();
@@ -283,20 +237,15 @@ pub(super) fn draw_endnotes(
         });
         let prefix = weavon_data::concat2(&weavon_data::usize_str(index + 1), ". ");
         if let Some(first) = paragraphs.next() {
-            paras.push_str(&builder.paragraph_with_prefix(first, "", 2000, &prefix, false)?);
+            builder.paragraph_with_prefix(&mut shapes, first, "", 2000, &prefix, false)?;
             for para in paragraphs {
-                paras.push_str(&builder.paragraph(para, "", 2000)?);
+                builder.paragraph(&mut shapes, para, "", 2000)?;
             }
         } else {
-            paras.push_str(&builder.plain_paragraph(prefix.trim_end(), "", 2000, false)?);
+            builder.plain_paragraph(&mut shapes, prefix.trim_end(), "", 2000, false);
         }
     }
-    let bounds = builder
-        .reference
-        .placeholder(layout, 1)
-        .is_none()
-        .then(|| builder.reference.bounds(layout, 1));
-    shapes.push_str(&builder.placeholder_shape(Some(""), 1, bounds, &paras, &[]));
+    builder.close_shape(&mut shapes, &shape, &[]);
     builder.finish(&shapes, "", None)
 }
 
@@ -318,7 +267,58 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             animations: Vec::new(),
             suppress_notes: false,
             used_placeholders: Vec::new(),
+            has_math: false,
         }
+    }
+
+    /// Returns the place of `slot` when the layout has no shape for it.
+    fn free_bounds(&self, slot: usize) -> Option<Bounds> {
+        self.reference
+            .placeholder(self.layout, slot)
+            .is_none()
+            .then(|| self.reference.bounds(self.layout, slot))
+    }
+
+    fn contents(
+        &mut self,
+        shapes: &mut String,
+        headings: &[Heading<'c>],
+        has_notes: bool,
+    ) -> Result<()> {
+        let bounds = self.free_bounds(1);
+        let shape = self.open_placeholder(shapes, "", 1, bounds);
+        let start = shapes.len();
+        self.suppress_notes = true;
+        for (_, level, text, number) in headings
+            .iter()
+            .filter(|(_, level, ..)| *level <= self.state.options.toc_depth)
+        {
+            let style = Style {
+                link: Some(self.slide_link(*number)),
+                ..Style::default()
+            };
+            let level = level.saturating_sub(1).clamp(0, 8);
+            weavon_data::push_wrap_i64(shapes, "<a:p><a:pPr lvl=\"", level, "\" />");
+            self.runs(shapes, text, 1, style, "")?;
+            shapes.push_str("</a:p>");
+            if (shapes.len() - start) as u64 > super::output_limit(self.state.context) {
+                return Err(crate::BoxError::from(crate::app_err(
+                    "PPTX exceeds the output limit",
+                )));
+            }
+        }
+        if has_notes {
+            let style = Style {
+                link: Some(self.slide_link(self.state.endnote_slide)),
+                ..Style::default()
+            };
+            shapes.push_str("<a:p><a:pPr lvl=\"0\" />");
+            push_run(shapes, "Notes", style);
+            shapes.push_str("</a:p>");
+        }
+        self.suppress_notes = false;
+        self.close_shape(shapes, &shape, &[]);
+        Ok(())
     }
 
     fn add_rel(&mut self, kind: &str, target: String, external: bool) -> usize {
@@ -415,12 +415,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             path: png_path,
             size: (width.max(1), height.max(1)),
         };
-        for (_, cached) in &mut self.state.media_hashes {
-            if cached.path == media.path {
-                *cached = png_media.clone();
-            }
-        }
-        for (_, cached) in &mut self.state.media_sources {
+        let hashes = self.state.media_hashes.values_mut();
+        for cached in hashes.chain(self.state.media_sources.values_mut()) {
             if cached.path == media.path {
                 *cached = png_media.clone();
             }
@@ -509,30 +505,22 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             let initial = shapes.len();
             match &items[index] {
                 Item::Paragraph(_) => {
-                    let mut paras = String::new();
+                    let free = count != 1 || self.reference.placeholder(layout, slot).is_none();
+                    let open = self.open_placeholder(shapes, "", slot, free.then_some(bounds));
                     let mut animation = Vec::new();
                     let mut paragraph = 0;
                     while let Some(Item::Paragraph(para)) = items.get(index) {
                         if para.animate {
                             animation.push(paragraph);
                         }
-                        paras.push_str(&self.paragraph(*para, "", 2000)?);
+                        self.paragraph(shapes, *para, "", 2000)?;
                         index += 1;
                         paragraph += 1;
                     }
-                    shapes.push_str(
-                        &self.placeholder_shape(
-                            Some(""),
-                            slot,
-                            (count != 1 || self.reference.placeholder(layout, slot).is_none())
-                                .then_some(bounds),
-                            &paras,
-                            &animation,
-                        ),
-                    );
+                    self.close_shape(shapes, &open, &animation);
                 }
                 Item::Table(table, depth) => {
-                    shapes.push_str(&self.table(table, *depth, bounds, slot)?);
+                    self.table(shapes, table, *depth, bounds, slot)?;
                     index += 1;
                 }
                 Item::Picture(attr, alt, target, caption, depth) => {
@@ -549,12 +537,13 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
                     if !caption.is_empty() {
                         bounds.h = (bounds.h * 4 / 5).max(1);
                     }
-                    shapes.push_str(&self.picture(attr, target, &caption, bounds, slot)?);
+                    self.picture(shapes, attr, target, &caption, bounds, slot)?;
                     if !caption.is_empty() {
-                        let para = self.plain_paragraph(&caption, "ctr", 1400, false)?;
                         bounds.y += bounds.h;
                         bounds.h = (bounds.h / 4).max(1);
-                        shapes.push_str(&self.text_shape(None, 0, Some(bounds), &para, &[]));
+                        let open = self.open_text_shape(shapes, None, 0, Some(bounds));
+                        self.plain_paragraph(shapes, &caption, "ctr", 1400, false);
+                        self.close_shape(shapes, &open, &[]);
                     }
                     index += 1;
                 }
@@ -584,18 +573,6 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             shape += 1;
         }
         Ok(())
-    }
-}
-
-fn math_shape(xml: String, has_math: bool) -> String {
-    if has_math {
-        weavon_data::concat3(
-            "<mc:AlternateContent><mc:Choice Requires=\"a14\">",
-            &xml,
-            "</mc:Choice></mc:AlternateContent>",
-        )
-    } else {
-        xml
     }
 }
 

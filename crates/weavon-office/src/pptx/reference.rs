@@ -621,7 +621,7 @@ fn canonical_xml(document: &PartXml) -> Vec<u8> {
     xml.into_bytes()
 }
 
-pub(super) fn prune_section_slides(root: &mut XmlElement, retained_ids: &[u32]) {
+pub(super) fn prune_section_slides(root: &mut XmlElement, retained_ids: &HashSet<u32>) {
     const P14: &str = "http://schemas.microsoft.com/office/powerpoint/2010/main";
     fn elem_match<'a>(node: &'a mut XmlNode, ns: &str, local: &str) -> Option<&'a mut XmlElement> {
         match node {
@@ -783,7 +783,9 @@ mod tests {
             .unwrap()
             .1;
         assert_eq!(title.id, 2);
-        assert!(title.draw("", None, false).contains("<p:spPr />"));
+        let mut shape = String::new();
+        title.open(&mut shape, None, false);
+        assert!(shape.contains("<p:spPr />"));
         assert!(layout.group.is_empty());
         let mut ids = layout.shape_ids;
         ids.sort_cold();

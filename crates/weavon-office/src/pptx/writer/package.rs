@@ -28,7 +28,7 @@ pub(super) fn finish(
         1
     };
     let mut trailing = Vec::new();
-    let mut used: Vec<weavon_ast::Text> = Vec::new();
+    let mut used = HashSet::new();
     for (index, rel) in reference.main_rels.iter().enumerate() {
         if reference.imported
             && (["presProps", "viewProps", "tableStyles"]
@@ -42,8 +42,8 @@ pub(super) fn finish(
             && number >= next
         {
             trailing.push((index, number));
-        } else if !used.contains(&rel.id) {
-            used.push(rel.id.clone());
+        } else {
+            used.insert(rel.id.clone());
         }
     }
     let mut ids = RelIds { next, used };
@@ -95,7 +95,7 @@ pub(super) fn finish(
 
 struct RelIds {
     next: usize,
-    used: Vec<weavon_ast::Text>,
+    used: HashSet<weavon_ast::Text>,
 }
 
 impl RelIds {
@@ -105,8 +105,7 @@ impl RelIds {
             self.next = self.next.checked_add(1).unwrap_or(1);
             let candidate: weavon_ast::Text =
                 weavon_core::shared::text_owned(weavon_data::prefix_u64("rId", (number) as u64));
-            if !self.used.contains(&candidate) {
-                self.used.push(candidate);
+            if self.used.insert(candidate) {
                 return number;
             }
         }
@@ -166,7 +165,7 @@ fn slide_id_list(
     ids: &mut RelIds,
     slide_rels: &[Relationship],
 ) -> Result<String> {
-    let mut source_ids: Vec<(&str, u32)> = Vec::new();
+    let mut source_ids: HashMap<&str, u32> = HashMap::new();
     if let Some(list) = reference.main.root.child(P, "sldIdLst") {
         for (path, slide) in reference
             .source_slides
@@ -174,21 +173,12 @@ fn slide_id_list(
             .zip(list.children_ns(P, "sldId"))
         {
             if let Some(id) = slide.attr_unqualified("id").and_then(|s| s.parse().ok()) {
-                if let Some((_, slot)) = source_ids.iter_mut().find(|(k, _)| *k == path.as_str()) {
-                    *slot = id;
-                } else {
-                    source_ids.push((path.as_str(), id));
-                }
+                source_ids.insert(path, id);
             }
         }
     }
-    let mut max_slide_id = source_ids
-        .iter()
-        .map(|&(_, id)| id)
-        .max()
-        .unwrap_or(255)
-        .max(255);
-    let mut retained_ids: Vec<u32> = Vec::new();
+    let mut max_slide_id = source_ids.values().copied().fold(255, u32::max);
+    let mut retained_ids = HashSet::new();
     let mut slide_xml =
         weavon_data::concat5("<p:sldIdLst xmlns:p=\"", P, "\" xmlns:r=\"", R, "\">");
     for (index, path) in slides.iter().enumerate() {
@@ -197,10 +187,8 @@ fn slide_id_list(
         } else {
             ids.relationship("slide", relative_target(&reference.main_path, path))
         };
-        let id = if let Some(&(_, id)) = source_ids.iter().find(|&&(k, _)| k == path.as_str()) {
-            if !retained_ids.contains(&id) {
-                retained_ids.push(id);
-            }
+        let id = if let Some(&id) = source_ids.get(path.as_str()) {
+            retained_ids.insert(id);
             id
         } else {
             max_slide_id = max_slide_id

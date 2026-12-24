@@ -9,8 +9,22 @@ use super::flatten::Bullet;
 use super::runs::{length, number_style};
 use super::*;
 
+/// A text shape that has no end yet.
+pub(super) struct OpenShape {
+    start: usize,
+    id: usize,
+    /// The slot of the layout that the shape copies.
+    slot: Option<usize>,
+}
+
+fn push_alignment(xml: &mut String, alignment: &str) {
+    if !alignment.is_empty() {
+        weavon_data::push3(xml, " algn=\"", alignment, "\"");
+    }
+}
+
 impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
-    fn code_runs(&mut self, attr: &Attr, code: &str) -> Result<String> {
+    fn code_runs(&mut self, xml: &mut String, attr: &Attr, code: &str) -> Result<()> {
         let base = Style {
             code_font: Some(self.code_font()),
             ..Style::default()
@@ -30,7 +44,6 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
                     .highlight_classes(&attr.classes, code, depth)
                 {
                     Some(Ok(code)) => {
-                        let mut xml = String::new();
                         for (index, line) in code.lines.into_iter().enumerate() {
                             if index != 0 {
                                 xml.push_str("<a:br />");
@@ -47,10 +60,10 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
                                     style.italic = token.italic;
                                     style.underline = token.underline;
                                 }
-                                xml.push_str(&make_run(&text, style));
+                                push_run(xml, &text, style);
                             }
                         }
-                        return Ok(xml);
+                        return Ok(());
                     }
                     Some(Err(error)) => self
                         .state
@@ -60,26 +73,29 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
                 }
             }
         }
-        Ok(make_run(code, base))
+        push_run(xml, code, base);
+        Ok(())
     }
 
     pub(super) fn paragraph(
         &mut self,
+        xml: &mut String,
         para: Paragraph<'c>,
         alignment: &str,
         size: u32,
-    ) -> Result<String> {
-        self.paragraph_with_prefix(para, alignment, size, "", false)
+    ) -> Result<()> {
+        self.paragraph_with_prefix(xml, para, alignment, size, "", false)
     }
 
     pub(super) fn paragraph_with_prefix(
         &mut self,
+        xml: &mut String,
         para: Paragraph<'c>,
         alignment: &str,
         size: u32,
         prefix: &str,
         notes: bool,
-    ) -> Result<String> {
+    ) -> Result<()> {
         let imported = self.reference.imported && !notes;
         let style = Style {
             size: if imported {
@@ -91,109 +107,86 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             compact: imported,
             ..Style::default()
         };
-        let body = if let Some((attr, text)) = para.code {
-            let code = self.code_runs(attr, text)?;
-            if prefix.is_empty() {
-                code
-            } else {
-                make_run(prefix, style) + &code
-            }
-        } else {
-            self.runs_with_prefix(para.inlines, para.depth, style, prefix)?
-        };
-        let alignment = if alignment.is_empty() {
-            String::new()
-        } else {
-            weavon_data::concat3(" algn=\"", alignment, "\"")
-        };
         let level = para.indent.min(8);
-        let space = if imported && para.heading {
-            r#"<a:spcBef><a:spcPts val="3000" /></a:spcBef>"#
-        } else {
-            ""
-        };
-        let margin = if imported && para.quote { 1_270_000 } else { 0 };
-        let properties = match para.bullet {
-            Bullet::None if para.code.is_some() => weavon_data::concat5(
-                "<a:pPr lvl=\"",
-                &weavon_data::usize_str(level),
-                "\" indent=\"0\"",
-                &alignment,
-                "><a:buNone /></a:pPr>",
-            ),
-            Bullet::None => weavon_data::concat_slices(&[
-                "<a:pPr lvl=\"",
-                &weavon_data::usize_str(level),
-                "\" indent=\"0\" marL=\"",
-                &weavon_data::i64_str((margin) as i64),
-                "\"",
-                &alignment,
-                ">",
-                space,
-                "<a:buNone /></a:pPr>",
-            ]),
-            Bullet::Unordered => weavon_data::concat5(
-                "<a:pPr lvl=\"",
-                &weavon_data::usize_str(level),
-                "\"",
-                &alignment,
-                " />",
-            ),
+        weavon_data::push_wrap_u64(xml, "<a:p><a:pPr lvl=\"", level as u64, "\"");
+        match para.bullet {
+            Bullet::None => {
+                xml.push_str(" indent=\"0\"");
+                if para.code.is_none() {
+                    xml.push_str(if imported && para.quote {
+                        " marL=\"1270000\""
+                    } else {
+                        " marL=\"0\""
+                    });
+                }
+                push_alignment(xml, alignment);
+                xml.push('>');
+                if imported && para.heading && para.code.is_none() {
+                    xml.push_str(r#"<a:spcBef><a:spcPts val="3000" /></a:spcBef>"#);
+                }
+                xml.push_str("<a:buNone /></a:pPr>");
+            }
+            Bullet::Unordered => {
+                push_alignment(xml, alignment);
+                xml.push_str(" />");
+            }
             Bullet::Ordered(list, start) => {
-                let kind = number_style(list);
+                let [kind, delimiter] = number_style(list);
                 let number = list.start.clamp(1, 32767);
                 let start = if (imported || start) && number != 1 {
                     weavon_data::wrap_i64(" startAt=\"", number, "\"")
                 } else {
                     String::new()
                 };
-                if imported {
-                    weavon_data::concat_slices(&[
-                        "<a:pPr lvl=\"",
-                        &weavon_data::usize_str(level),
-                        "\"",
-                        &alignment,
-                        "><a:buAutoNum",
-                        &start,
-                        " type=\"",
-                        &kind,
-                        "\" /></a:pPr>",
-                    ])
+                let (before, after) = if imported {
+                    (&*start, "")
                 } else {
-                    let margin = 342_900 * (level + 1);
-                    weavon_data::concat_slices(&[
-                        "<a:pPr lvl=\"",
-                        &weavon_data::usize_str(level),
-                        "\" indent=\"-342900\" marL=\"",
-                        &weavon_data::usize_str(margin),
+                    let margin = 342_900 * (level as u64 + 1);
+                    weavon_data::push_wrap_u64(xml, " indent=\"-342900\" marL=\"", margin, "\"");
+                    ("", &*start)
+                };
+                push_alignment(xml, alignment);
+                weavon_data::push_slices(
+                    xml,
+                    &[
+                        "><a:buAutoNum",
+                        before,
+                        " type=\"",
+                        kind,
+                        delimiter,
                         "\"",
-                        &alignment,
-                        "><a:buAutoNum type=\"",
-                        &kind,
-                        "\"",
-                        &start,
+                        after,
                         " /></a:pPr>",
-                    ])
-                }
+                    ],
+                );
             }
-        };
-        Ok(weavon_data::concat4("<a:p>", &properties, &body, "</a:p>"))
+        }
+        if let Some((attr, text)) = para.code {
+            if !prefix.is_empty() {
+                push_run(xml, prefix, style);
+            }
+            self.code_runs(xml, attr, text)?;
+        } else {
+            self.runs(xml, para.inlines, para.depth, style, prefix)?;
+        }
+        xml.push_str("</a:p>");
+        Ok(())
     }
 
     pub(super) fn plain_paragraph(
         &mut self,
+        xml: &mut String,
         text: &str,
         alignment: &str,
         size: u32,
         notes: bool,
-    ) -> Result<String> {
+    ) {
         let imported = self.reference.imported && !notes;
-        let alignment = if alignment.is_empty() {
-            String::new()
-        } else {
-            weavon_data::concat3(" algn=\"", alignment, "\"")
-        };
-        let run = make_run(
+        xml.push_str("<a:p><a:pPr");
+        push_alignment(xml, alignment);
+        xml.push_str("><a:buNone /></a:pPr>");
+        push_run(
+            xml,
             text,
             Style {
                 size: if imported { 0 } else { size },
@@ -201,23 +194,18 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
                 ..Style::default()
             },
         );
-        Ok(weavon_data::concat5(
-            "<a:p><a:pPr",
-            &alignment,
-            "><a:buNone /></a:pPr>",
-            &run,
-            "</a:p>",
-        ))
+        xml.push_str("</a:p>");
     }
 
-    pub(super) fn placeholder_shape(
+    /// Opens the shape of the layout slot, or a new text shape when the slot
+    /// is not free. The caller writes the paragraphs, then closes the shape.
+    pub(super) fn open_placeholder(
         &mut self,
-        kind: Option<&str>,
+        xml: &mut String,
+        kind: &str,
         slot: usize,
         bounds: Option<Bounds>,
-        paras: &str,
-        animate: &[usize],
-    ) -> String {
+    ) -> OpenShape {
         if let Some(placeholder) = self.reference.placeholder(self.layout, slot)
             && (!self.reference.native || {
                 if self.used_placeholders.contains(&slot) {
@@ -228,74 +216,97 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
                 }
             })
         {
-            // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reuses the layout ID for each text shape in the slot.
-            let id = placeholder.id;
-            let xml = placeholder.draw(paras, bounds, kind == Some(""));
-            self.animations
-                .extend(animate.iter().map(|paragraph| (id, *paragraph)));
-            math_shape(xml, paras.contains("<a14:m>"))
+            let start = xml.len();
+            placeholder.open(xml, bounds, kind.is_empty());
+            OpenShape {
+                start,
+                // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reuses the layout ID for each text shape in the slot.
+                id: placeholder.id,
+                slot: Some(slot),
+            }
         } else {
-            self.text_shape(kind, slot, bounds, paras, animate)
+            self.open_text_shape(xml, Some(kind), slot, bounds)
         }
     }
 
-    pub(super) fn text_shape(
+    pub(super) fn open_text_shape(
         &mut self,
+        xml: &mut String,
         kind: Option<&str>,
         slot: usize,
         bounds: Option<Bounds>,
-        paras: &str,
-        animate: &[usize],
-    ) -> String {
+    ) -> OpenShape {
+        let start = xml.len();
         let id = self.shape_id();
-        self.animations
-            .extend(animate.iter().map(|paragraph| (id, *paragraph)));
-        let placeholder = match (kind, slot) {
-            (Some(kind), 0) => weavon_data::concat3("<p:ph type=\"", kind, "\" />"),
-            (Some(""), _) => weavon_data::wrap_u64("<p:ph idx=\"", (slot) as u64, "\" />"),
-            (Some(kind), _) => weavon_data::concat5(
-                "<p:ph type=\"",
-                kind,
-                "\" idx=\"",
-                &weavon_data::usize_str(slot),
-                "\" />",
-            ),
-            (None, _) => String::new(),
-        };
-        let bounds = bounds.map_or_else(String::new, |bounds| bounds.transform("a"));
+        let number = weavon_data::usize_str(id);
         let box_kind = if kind.is_none() { r#" txBox="1""# } else { "" };
-        let shape = if kind.is_none() {
-            r#"<a:prstGeom prst="rect"><a:avLst /></a:prstGeom><a:noFill />"#
-        } else {
-            ""
-        };
-        let xml = weavon_data::concat_slices(&[
-            "<p:sp><p:nvSpPr><p:cNvPr id=\"",
-            &weavon_data::usize_str(id),
-            "\" name=\"Text ",
-            &weavon_data::usize_str(id),
-            "\" /><p:cNvSpPr",
-            box_kind,
-            " /><p:nvPr>",
-            &placeholder,
-            "</p:nvPr></p:nvSpPr><p:spPr>",
-            &bounds,
-            shape,
-            "</p:spPr><p:txBody><a:bodyPr /><a:lstStyle />",
-            paras,
-            "</p:txBody></p:sp>",
-        ]);
-        math_shape(xml, paras.contains("<a14:m>"))
+        weavon_data::push_slices(
+            xml,
+            &[
+                "<p:sp><p:nvSpPr><p:cNvPr id=\"",
+                &number,
+                "\" name=\"Text ",
+                &number,
+                "\" /><p:cNvSpPr",
+                box_kind,
+                " /><p:nvPr>",
+            ],
+        );
+        if let Some(kind) = kind {
+            xml.push_str("<p:ph");
+            if slot == 0 || !kind.is_empty() {
+                weavon_data::push3(xml, " type=\"", kind, "\"");
+            }
+            if slot != 0 {
+                weavon_data::push_wrap_u64(xml, " idx=\"", slot as u64, "\"");
+            }
+            xml.push_str(" />");
+        }
+        xml.push_str("</p:nvPr></p:nvSpPr><p:spPr>");
+        if let Some(bounds) = bounds {
+            xml.push_str(&bounds.transform("a"));
+        }
+        if kind.is_none() {
+            xml.push_str(r#"<a:prstGeom prst="rect"><a:avLst /></a:prstGeom><a:noFill />"#);
+        }
+        xml.push_str("</p:spPr><p:txBody><a:bodyPr /><a:lstStyle />");
+        OpenShape {
+            start,
+            id,
+            slot: None,
+        }
+    }
+
+    pub(super) fn close_shape(&mut self, xml: &mut String, shape: &OpenShape, animate: &[usize]) {
+        xml.push_str("</p:txBody>");
+        xml.push_str(
+            shape
+                .slot
+                .and_then(|slot| self.reference.placeholder(self.layout, slot))
+                .map_or("</p:sp>", |placeholder| &placeholder.after_body),
+        );
+        self.animations
+            .extend(animate.iter().map(|paragraph| (shape.id, *paragraph)));
+        self.wrap_math(xml, shape.start);
+    }
+
+    /// Marks the shape at `start` for programs without math when it has math.
+    pub(super) fn wrap_math(&mut self, xml: &mut String, start: usize) {
+        if std::mem::take(&mut self.has_math) {
+            xml.insert_str(start, "<mc:AlternateContent><mc:Choice Requires=\"a14\">");
+            xml.push_str("</mc:Choice></mc:AlternateContent>");
+        }
     }
 
     pub(super) fn picture(
         &mut self,
+        xml: &mut String,
         attributes: &Attr,
         target: &Target,
         caption: &str,
         mut area: Bounds,
         slot: usize,
-    ) -> Result<String> {
+    ) -> Result<()> {
         let media = self.resolve_media(&target.url)?;
         let path = relative_target(self.state.slide_paths.at(self.slide), &media.path);
         let rel = self.add_rel("image", path, false);
@@ -323,21 +334,25 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         } else {
             "<p:nvPr />".to_owned()
         };
-        Ok(weavon_data::concat_slices(&[
-            "<p:pic><p:nvPicPr><p:cNvPr id=\"",
-            &weavon_data::usize_str(id),
-            "\" name=\"",
-            &name,
-            "\" descr=\"",
-            &caption,
-            "\" /><p:cNvPicPr><a:picLocks noChangeAspect=\"1\" /></p:cNvPicPr>",
-            &placeholder,
-            "</p:nvPicPr><p:blipFill><a:blip r:embed=\"rId",
-            &weavon_data::usize_str(rel),
-            "\" /><a:stretch><a:fillRect /></a:stretch></p:blipFill><p:spPr>",
-            &position,
-            "<a:prstGeom prst=\"rect\"><a:avLst /></a:prstGeom></p:spPr></p:pic>",
-        ]))
+        weavon_data::push_slices(
+            xml,
+            &[
+                "<p:pic><p:nvPicPr><p:cNvPr id=\"",
+                &weavon_data::usize_str(id),
+                "\" name=\"",
+                &name,
+                "\" descr=\"",
+                &caption,
+                "\" /><p:cNvPicPr><a:picLocks noChangeAspect=\"1\" /></p:cNvPicPr>",
+                &placeholder,
+                "</p:nvPicPr><p:blipFill><a:blip r:embed=\"rId",
+                &weavon_data::usize_str(rel),
+                "\" /><a:stretch><a:fillRect /></a:stretch></p:blipFill><p:spPr>",
+                &position,
+                "<a:prstGeom prst=\"rect\"><a:avLst /></a:prstGeom></p:spPr></p:pic>",
+            ],
+        );
+        Ok(())
     }
 
     pub(super) fn speaker_notes(&mut self, notes: &Notes<'c>) -> Result<Option<String>> {
@@ -345,7 +360,8 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             return Ok(None);
         }
         self.suppress_notes = true;
-        let mut paragraphs = String::new();
+        let mut xml = weavon_data::concat4("<p:notes ", NAMESPACES, "><p:cSld><p:spTree>", TREE);
+        let body = self.open_text_shape(&mut xml, Some("body"), 1, None);
         let mut pending: Vec<_> = notes.iter().rev().copied().collect();
         let max_depth = self.state.context.limits.max_nesting_depth;
         let relationship_count = self.relationships.len();
@@ -354,26 +370,23 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             let items = flatten_from(blocks.iter(), depth, false, max_depth, &mut children)?;
             for item in items {
                 if let Item::Paragraph(para) = item {
-                    paragraphs.push_str(&self.paragraph_with_prefix(para, "", 1200, "", true)?);
+                    self.paragraph_with_prefix(&mut xml, para, "", 1200, "", true)?;
                 }
             }
             pending.extend(children.into_iter().rev());
         }
         self.relationships.truncate(relationship_count);
-        let body = self.text_shape(Some("body"), 1, None, &paragraphs, &[]);
-        let number = self.plain_paragraph(&(self.slide + 1).to_string(), "", 1200, true)?;
-        let number = self.text_shape(Some("sldNum"), 2, None, &number, &[]);
-        Ok(Some(weavon_data::concat_slices(&[
-            "<p:notes ",
-            NAMESPACES,
-            "><p:cSld><p:spTree>",
-            TREE,
-            &body,
-            &number,
+        self.close_shape(&mut xml, &body, &[]);
+        let number = self.open_text_shape(&mut xml, Some("sldNum"), 2, None);
+        self.plain_paragraph(&mut xml, &(self.slide + 1).to_string(), "", 1200, true);
+        self.close_shape(&mut xml, &number, &[]);
+        weavon_data::push3(
+            &mut xml,
             "</p:spTree></p:cSld>",
             COLOR_OVERRIDE,
             "</p:notes>",
-        ])))
+        );
+        Ok(Some(xml))
     }
 
     pub(super) fn raw(&self, raw: &str) -> Result<()> {
