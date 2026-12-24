@@ -1,5 +1,4 @@
 use super::*;
-use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::source::{NodeKind, SourceSpan};
 
 impl<'a> Read<'a, '_> {

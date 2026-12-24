@@ -8,7 +8,7 @@ mod trace;
 use blocks::code_block;
 use inlines::{is_inline_element, is_math, jats_nested_block};
 
-use weavon_ast::SortCold as _;
+use weavon_ast::{SortCold as _, slicing::SliceExt as _};
 use weavon_core::shared::PushCold as _;
 
 use crate::CrateResult as Result;
@@ -298,22 +298,32 @@ fn append_dyn(items: &mut Vec<Inline>, part: &mut dyn Iterator<Item = Inline>) {
     }
 }
 
-fn text(items: &mut Vec<Inline>, mut value: &str) {
-    while let Some(first) = value.chars().next() {
-        let whitespace = space(first);
-        let end = value
-            .find(|c| space(c) != whitespace)
-            .unwrap_or(value.len());
-        let (run, rest) = value.split_at(end);
+fn text(items: &mut Vec<Inline>, value: &str) {
+    let mut start = 0;
+    while let Some(&first) = value.as_bytes().get(start) {
+        let whitespace = space(char::from(first));
+        let mut line = false;
+        let mut end = start;
+        while let Some(&byte) = value.as_bytes().get(end)
+            && space(char::from(byte)) == whitespace
+        {
+            line |= matches!(byte, b'\n' | b'\r');
+            end += 1;
+        }
         let item = if !whitespace {
-            str(run)
-        } else if run.contains(['\n', '\r']) {
+            str(value.at(start..end))
+        } else if line {
             Inline::SoftBreak
         } else {
             Inline::Space
         };
-        append(items, [item]);
-        value = rest;
+        // Words and spaces take turns, so only the first run can join the text before it.
+        if start == 0 {
+            append(items, [item]);
+        } else {
+            items.push(item);
+        }
+        start = end;
     }
 }
 
