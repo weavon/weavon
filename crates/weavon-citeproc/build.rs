@@ -66,7 +66,7 @@ fn root_entries(mut source: legacy::Legacy) -> Vec<legacy::Entry> {
     // Equal levels and rising primary weights compress better together.
     source.entries.sort_by_cached_key(|entry| {
         let single = match entry.weights[..] {
-            [(l1, _, l3)] => Some((l1 == 0, l3)),
+            [(l1, _, l3)] => Some((l1 == 0, l3 & 0x80)),
             _ => None,
         };
         (
@@ -79,13 +79,8 @@ fn root_entries(mut source: legacy::Legacy) -> Vec<legacy::Entry> {
     source.entries
 }
 
-fn push_column(packed: &mut Vec<u8>, column: &[u8]) -> Option<()> {
-    packed.extend(u32::try_from(column.len()).ok()?.to_le_bytes());
-    packed.extend(column);
-    Some(())
-}
-
-fn push_entries(packed: &mut Vec<u8>, entries: Vec<legacy::Entry>) -> Option<()> {
+/// A zero in the column of the lengths separates two groups.
+fn push_block(packed: &mut Vec<u8>, groups: &[Vec<legacy::Entry>]) -> Option<()> {
     let mut lengths = Vec::new();
     let mut starts = Vec::new();
     let mut tails = Vec::new();
@@ -94,34 +89,40 @@ fn push_entries(packed: &mut Vec<u8>, entries: Vec<legacy::Entry>) -> Option<()>
     let mut secondary = Vec::new();
     let mut tertiary = Vec::new();
     let (mut prev_start, mut prev_primary) = (0, 0);
-    for entry in entries {
-        let (&start, tail) = entry.code_points.split_first()?;
-        let cp_count = u8::try_from(entry.code_points.len()).ok()?;
-        let weight_count = u8::try_from(entry.weights.len()).ok()?;
-        if cp_count > 7 || weight_count > 31 {
-            return None;
+    for (index, group) in groups.iter().enumerate() {
+        if index > 0 {
+            lengths.push(0);
         }
-        lengths.push((cp_count << 5) | weight_count);
-        signed_delta(&mut starts, &mut prev_start, start, 0);
-        for &cp in tail {
-            varint(&mut tails, cp);
-        }
-        for (l1, l2, l3) in entry.weights {
-            if weight_count > 1 {
-                expanded.extend(l1.to_be_bytes());
-            } else if l1 == 0 {
-                primary.push(0);
-            } else {
-                signed_delta(&mut primary, &mut prev_primary, u32::from(l1), 1);
+        for entry in group {
+            let (&start, tail) = entry.code_points.split_first()?;
+            let cp_count = u8::try_from(entry.code_points.len()).ok()?;
+            let weight_count = u8::try_from(entry.weights.len()).ok()?;
+            if cp_count > 7 || weight_count > 31 {
+                return None;
             }
-            varint(&mut secondary, u32::from(l2));
-            tertiary.push(l3);
+            lengths.push((cp_count << 5) | weight_count);
+            signed_delta(&mut starts, &mut prev_start, start, 0);
+            for &cp in tail {
+                varint(&mut tails, cp);
+            }
+            for &(l1, l2, l3) in &entry.weights {
+                if weight_count > 1 {
+                    expanded.extend(l1.to_be_bytes());
+                } else if l1 == 0 {
+                    primary.push(0);
+                } else {
+                    signed_delta(&mut primary, &mut prev_primary, u32::from(l1), 1);
+                }
+                varint(&mut secondary, u32::from(l2));
+                tertiary.push(l3);
+            }
         }
     }
     for column in [
-        lengths, starts, tails, primary, expanded, secondary, tertiary,
+        expanded, primary, starts, tails, secondary, lengths, tertiary,
     ] {
-        push_column(packed, &column)?;
+        packed.extend(u32::try_from(column.len()).ok()?.to_le_bytes());
+        packed.extend(column);
     }
     Some(())
 }
@@ -147,25 +148,37 @@ fn tailored_entry(field: &str) -> Option<legacy::Entry> {
     })
 }
 
-/// The first count is that of the root table. One count for each line of
-/// `rules` follows.
-fn pack(mut entries: Vec<legacy::Entry>, rules: &str) -> Option<Vec<u8>> {
-    let (mut tags, mut counts) = (Vec::new(), Vec::new());
-    varint(&mut counts, u32::try_from(entries.len()).ok()?);
+/// The first part of the root table, the changes of each line of `rules`, and
+/// the other parts of the root table. The second value holds the tags of each
+/// line and the end of each of these blocks.
+fn pack(root: Vec<legacy::Entry>, rules: &str) -> Option<(Vec<u8>, String)> {
+    let mut blocks = vec![vec![Vec::new()]; implicit::PARTS];
+    for entry in root {
+        let part = entry
+            .code_points
+            .iter()
+            .map(|&cp| implicit::part(cp))
+            .max()?;
+        blocks[part][0].push(entry);
+    }
+    let (mut tags, mut tailorings) = (Vec::new(), Vec::new());
     for line in rules.lines() {
         let mut fields = line.split('\t');
         tags.push(fields.next()?);
-        let before = entries.len();
-        for field in fields {
-            entries.push(tailored_entry(field)?);
-        }
-        varint(&mut counts, u32::try_from(entries.len() - before).ok()?);
+        tailorings.push(fields.map(tailored_entry).collect::<Option<_>>()?);
     }
-    let mut packed = Vec::new();
-    push_column(&mut packed, tags.join("\n").as_bytes())?;
-    push_column(&mut packed, &counts)?;
-    push_entries(&mut packed, entries)?;
-    Some(packed)
+    blocks.insert(1, tailorings);
+    let (mut packed, mut ends) = (Vec::new(), Vec::new());
+    for groups in &blocks {
+        push_block(&mut packed, groups)?;
+        ends.push(packed.len());
+    }
+    let index = format!(
+        "const TAGS: &str = {:?};\nconst ENDS: [usize; {}] = {ends:?};\n",
+        tags.join("\n"),
+        ends.len()
+    );
+    Some((packed, index))
 }
 
 fn main() -> io::Result<()> {
@@ -183,16 +196,10 @@ fn main() -> io::Result<()> {
     let source = PathBuf::from(variable("CARGO_MANIFEST_DIR")?).join("src/collate");
     let out = PathBuf::from(variable("OUT_DIR")?);
     let rules = fs::read_to_string(source.join("tailorings.tsv"))?;
-    let root = legacy::read(&fs::read(source.join("ducet.bin"))?).map(root_entries);
-    let common = root
-        .iter()
-        .flatten()
-        .filter(|entry| entry.code_points.iter().all(|&cp| implicit::is_common(cp)));
-    let common = pack(common.cloned().collect(), "");
-    let (common, tables) = common
-        .zip(root.and_then(|root| pack(root, &rules)))
+    let (tables, index) = legacy::read(&fs::read(source.join("ducet.bin"))?)
+        .and_then(|root| pack(root_entries(root), &rules))
         .ok_or_else(|| io::Error::other("Cannot pack the collation tables"))?;
-    fs::write(out.join("collation-common.bin"), common)?;
+    fs::write(out.join("collation.rs"), index)?;
     fs::write(
         out.join("collation.lzma"),
         weavon_buildutil::lzma_compress(&tables)?,
