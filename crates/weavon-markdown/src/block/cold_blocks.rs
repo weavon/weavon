@@ -400,7 +400,8 @@ impl Cold<'_> {
         self.in_list = saved;
         if !closed {
             let open = self.pos(first.n);
-            let close = self.pos(self.end_line);
+            let last = self.last_line();
+            let close = self.pos(last);
             self.warn(LogMessage::UnclosedDiv(open, close));
         }
         out.push(Block::div(attr, blocks?));

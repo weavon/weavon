@@ -32,8 +32,8 @@ pub(super) struct TexIndex {
     /// The address of the first line of the slice and its number of lines.
     base: usize,
     pub(super) len: usize,
-    /// For each line: its shared text, the address of its end and the start
-    /// of the text that the index read. The index keeps the texts alive, so
+    /// For each line: its shared text, its end there and the start of the
+    /// text that the index read. The index keeps the texts alive, so
     /// no other line gets the same name.
     names: Vec<(Arc<str>, usize, usize)>,
     pub(super) marks: Vec<TexMark>,
@@ -126,12 +126,6 @@ pub(in super::super) fn group_delta(t: &str) -> i64 {
     delta
 }
 
-/// Returns the address of the end of the text of `line`.
-fn end_address(line: &Ln) -> usize {
-    let t = line.t();
-    t.as_ptr() as usize + t.len()
-}
-
 impl TexIndex {
     pub(super) fn build(lines: &[Ln]) -> Self {
         let mut marks = Vec::new();
@@ -142,12 +136,12 @@ impl TexIndex {
         let mut group_sums = vec![0];
         let mut byte_sums = vec![0];
         for (j, line) in lines.iter().enumerate() {
-            let t = line.t();
-            crate::step(t.len().max(1));
             let off = line.off.get();
+            let t = line.peek();
+            crate::step(t.len().max(1));
             group_sums.push(group_sums.last().copied().unwrap_or(0) + group_delta(t));
             byte_sums.push(byte_sums.last().copied().unwrap_or(0) + t.len() + 1);
-            names.push((Arc::clone(&line.src), end_address(line), off));
+            names.push((Arc::clone(&line.src), line.end, off));
             for item in tex_items(t, 0) {
                 match item {
                     TexItem::Comment(k) => comments.entry(j).or_default().push(off + k),
@@ -208,7 +202,7 @@ impl TexIndex {
             let line = lines.get(k)?;
             let (src, end, off) = self.names.get(shift + k)?;
             (Arc::as_ptr(src).cast::<u8>() as usize == line.src_id()
-                && *end == end_address(line)
+                && *end == line.end
                 && line.off.get() >= *off)
                 .then_some(())
         };

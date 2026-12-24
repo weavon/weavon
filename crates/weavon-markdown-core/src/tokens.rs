@@ -7,9 +7,8 @@ use weavon_core::shared::text_from;
 
 use weavon_core::{Extension, Extensions};
 
-use weavon_ast::Text;
-
 use crate::block::{Ln, MATH_ENVIRONMENTS, starts_comment_or_pi};
+use crate::labels::Labels;
 
 mod regions;
 mod same_line;
@@ -127,7 +126,7 @@ pub struct TokenIndex {
     open_titles: Vec<(u8, Stored)>,
     /// The `\end{name}` markers of TeX, by name: all of them, and the ones
     /// with no TeX comment sign before them on their line.
-    tex_ends: HashMap<Text, (Vec<Stored>, Vec<Stored>)>,
+    tex_ends: Labels<(Vec<Stored>, Vec<Stored>)>,
     /// The positions of the TeX comment signs of each line.
     tex_signs: HashMap<usize, Vec<usize>>,
     /// The start and the end of the last white space that `skip_space` passed.
@@ -304,10 +303,14 @@ impl TokenIndex {
                         && after.as_bytes().get(close) == Some(&b'}')
                         && let Some(name) = after.get(..close)
                     {
-                        let ends = self.tex_ends.entry(text_from(name)).or_default();
-                        ends.0.push(at(i));
-                        if !commented {
-                            ends.1.push(at(i));
+                        if !self.tex_ends.contains(name) {
+                            self.tex_ends.insert(text_from(name), Default::default());
+                        }
+                        if let Some((all, plain)) = self.tex_ends.get_mut(name) {
+                            all.push(at(i));
+                            if !commented {
+                                plain.push(at(i));
+                            }
                         }
                     }
                     for n in [1, 2] {

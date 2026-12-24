@@ -2,7 +2,7 @@ use super::*;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 
-/// The format name of a placeholder inline that indexes `Parser::pending_inlines`.
+/// The format name of a placeholder inline that indexes the [`Pending`] texts.
 pub const PLACEHOLDER: &str = "\u{0}markdown";
 
 /// A text with more bytes than this gets its own look at the time. `can_read`
@@ -26,7 +26,7 @@ pub fn encode_placeholder_index(mut idx: usize) -> Text {
     text_from(std::str::from_utf8(&buf[start..]).unwrap_or("0"))
 }
 
-/// Decodes a phase-1 placeholder inline into its `Parser::pending_inlines` index.
+/// Decodes the index of a phase-1 placeholder inline.
 #[inline]
 pub fn placeholder_index(format: &Format, text: &Text) -> Option<usize> {
     if format.as_str() != PLACEHOLDER {
@@ -65,7 +65,7 @@ impl PendingText {
     }
 }
 
-/// Typed phase-1 deferred inline work item stored in `Parser::pending_inlines`.
+/// Typed phase-1 deferred inline work item stored in [`Pending::inlines`].
 #[derive(Clone)]
 pub struct PendingInline {
     pub text: PendingText,
@@ -86,8 +86,8 @@ impl Parser {
         } else {
             None
         };
-        let idx = self.pending_inlines.len();
-        self.pending_inlines.push(PendingInline {
+        let idx = self.pending_base + self.pending.inlines.len();
+        self.pending.inlines.push(PendingInline {
             text,
             source_line: self.source_line,
             directory,

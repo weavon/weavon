@@ -160,7 +160,7 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
         } else {
             None
         };
-        let Some((key, end)) = key.filter(|(key, _)| !self.p.examples.contains_key(key)) else {
+        let Some((key, end)) = key.filter(|(key, _)| !self.p.known().examples.contains(key)) else {
             return self.example_reference(out);
         };
         self.i = end;
@@ -220,7 +220,7 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
             return false;
         }
         let label = self.slice(from, from + len);
-        let text = match self.p.examples.get(label).copied() {
+        let text = match self.p.known().examples.get(label).copied() {
             Some((number, defined_on)) => {
                 if defined_on > self.p.source_line && self.ext(Extension::Citations) {
                     self.cite_note_num();

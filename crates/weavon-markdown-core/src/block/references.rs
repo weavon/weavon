@@ -43,8 +43,16 @@ impl Parser {
         }
         // Oracle probes: `[@x]: u`, `[see @x]: u` and `[\*@x]: u` are
         // citations.
-        if self.ext(Extension::Citations) && self.is_citation_label(label) {
-            return None;
+        if self.ext(Extension::Citations) && label.contains('@') {
+            let budgets = self.budgets();
+            let citation = self.is_citation_label(label);
+            // The definitions before a section can change the answer.
+            if rest.starts_with(':') || self.budgets() != budgets {
+                self.doubt();
+            }
+            if citation {
+                return None;
+            }
         }
         let rest = rest.strip_prefix(':')?;
         let text: &str = if blank(rest) {
@@ -129,19 +137,11 @@ impl Parser {
         };
         let key = normalize_key(label);
         let target = self.reference_target(url_str, title);
-        if self
-            .refs
-            .get(&key)
-            .is_some_and(|old| old.0 != target || old.1 != attr)
-        {
-            let pos = self.pos(first.n);
-            self.warn(LogMessage::DuplicateLinkReference(
-                weavon_ast::join_text!("[", label, "]").into(),
-                pos,
-            ));
-        }
-        self.longest_key = self.longest_key.max(key.chars().count());
-        self.refs.insert(key, (target, attr));
+        self.define(
+            text_from(label),
+            first.n,
+            Definition::Reference(key, target, attr),
+        );
         Some(used)
     }
 
@@ -443,16 +443,7 @@ impl Parser {
             self.put_ln_buf(inner);
             NoteBody::Blocks(blocks?)
         };
-        let key: Arc<str> = Arc::from(key);
-        if self.notes.contains_key(&key) {
-            let pos = self.pos(first.n);
-            self.warn(LogMessage::DuplicateNoteReference(
-                text_from(key.as_ref()),
-                pos,
-            ));
-        }
-        self.note_pos.push((Arc::clone(&key), self.pos(first.n)));
-        self.notes.insert(key, (note_body, bytes));
+        self.define(text_from(key), first.n, Definition::Note(note_body, bytes));
         Ok(Some(j))
     }
 }

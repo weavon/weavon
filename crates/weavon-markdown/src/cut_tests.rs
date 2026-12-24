@@ -139,7 +139,7 @@ fn the_scan_of_raw_tex_blocks_stops_at_the_deadline() {
         let mut parser = crate::block::new_parser(&options, "", 128);
         parser.deadline = Some(Instant::now());
         parser.deadline_steps = 1;
-        let result = parser.parse_document(&input);
+        let result = parser.parse_document(&input, &|| unreachable!());
         assert!(matches!(result, Err(Error::Timeout)), "{construct}");
     }
 }
@@ -153,7 +153,7 @@ fn the_read_of_long_paragraphs_stops_at_the_deadline() {
     parser.deadline_steps = 1;
     crate::STEPS.with(|steps| steps.set(0));
     let input = ("ab ".repeat(40_000) + "\n\n").repeat(3);
-    let result = parser.parse_document(&input);
+    let result = parser.parse_document(&input, &|| unreachable!());
     assert!(matches!(result, Err(Error::Timeout)));
     let steps = crate::STEPS.with(std::cell::Cell::get);
     // The search for the lines reads each byte one time.

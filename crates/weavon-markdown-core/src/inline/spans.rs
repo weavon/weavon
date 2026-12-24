@@ -1,5 +1,4 @@
 use super::*;
-use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
@@ -391,38 +390,29 @@ impl<'s> Inl<'_, 's> {
     fn note_bracket(&mut self, open: usize, close: usize, out: &mut Vec<Inline>) -> NoteBracket {
         let key_str = self.slice(open + 2, close);
         if self.p.in_note {
-            if let Some((k, _)) = self.p.notes.get_key_value(key_str) {
-                self.p.used_notes.push(Arc::clone(k));
+            if self.p.known().notes.contains(key_str) {
+                self.p.used_notes.push(text_from(key_str));
             }
             return NoteBracket::Rejected;
         }
-        if let Some((k, (body, bytes))) = self.p.notes.get_key_value(key_str) {
+        if let Some((body, bytes)) = self.p.known().notes.get(key_str) {
             let bytes = *bytes;
-            let key_rc = Arc::clone(k);
+            let copied = !self.p.counting && bytes <= self.p.expansion_left;
+            let body = copied.then(|| body.clone());
             self.i = close + 1;
-            self.p.used_notes.push(key_rc);
+            self.p.used_notes.push(text_from(key_str));
             if self.p.counting {
                 self.p.note_number += 1;
                 return NoteBracket::Read;
             }
-            if let Some(left) = self.p.expansion_left.checked_sub(bytes) {
-                self.p.expansion_left = left;
-            } else {
-                let _ = self.p.charge_expansion(bytes);
-                return NoteBracket::Read;
-            }
-            let entry = match body {
-                crate::block::NoteBody::Blocks(blocks) => Ok(blocks.clone()),
-                crate::block::NoteBody::PlainLine(src, start, end) => {
-                    Err((Arc::clone(src), *start, *end))
-                }
-            };
-            match entry {
-                Ok(blocks) => {
+            let _ = self.p.charge_expansion(bytes);
+            match body {
+                None => {}
+                Some(crate::block::NoteBody::Blocks(blocks)) => {
                     let note = self.note(blocks);
                     out.push(note);
                 }
-                Err((src, start, end)) => {
+                Some(crate::block::NoteBody::PlainLine(src, start, end)) => {
                     self.p.note_number += 1;
                     let text = src.get(start..end).unwrap_or("");
                     let saved_depth = self.p.depth;
@@ -483,7 +473,7 @@ impl<'s> Inl<'_, 's> {
         // reference exists: `[a][]` is the text `[a]` and a link.
         let second = self
             .second_label(close)
-            .filter(|&(start, end)| end > start + 1 || !self.p.refs.contains_key(""));
+            .filter(|&(start, end)| end > start + 1 || !self.p.known().refs.contains(""));
         if let Some((start, label_end)) = second {
             if start > close + 1
                 && !self

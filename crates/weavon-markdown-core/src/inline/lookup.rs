@@ -1,4 +1,5 @@
 use super::*;
+use crate::labels::Labels;
 use weavon_ast::slicing::CellExt as _;
 
 /// Shared lookup tables with a dirty flag so untouched parses reset in O(1).
@@ -94,7 +95,6 @@ pub(super) struct Searches {
 }
 
 impl Searches {
-    /// Empties the results for a new buffer and keeps the memory.
     fn clear(&mut self) {
         self.last = None;
         self.blocks.clear();
@@ -168,7 +168,7 @@ pub struct Tables {
     /// Fallback map for rare `Find` variants (e.g. `Ender(_, 3)`).
     pub(super) finds_extra: FastHashMap<Find, Searches>,
     /// The same for literal patterns.
-    pub(super) patterns: FastHashMap<Text, Searches>,
+    pub(super) patterns: Labels<Searches>,
     /// The start and the result of the last search for each CriticMarkup
     /// closer. The search skips escaped characters and code spans.
     pub critic_closers: FastHashMap<&'static str, (usize, Option<usize>)>,
@@ -185,7 +185,8 @@ pub struct Tables {
     /// The TeX environments of the text, for the environments whose content
     /// `checks_nesting` checks.
     pub environments: Option<Box<dyn std::any::Any>>,
-    pub(super) cite_misses: FastHashSet<(usize, bool)>,
+    /// The citation groups that failed. Each value is 0.
+    pub(super) cite_misses: MemoMap,
     /// For each `(`, the byte index of its `)`, or `u32::MAX`.
     pub(super) parens: Vec<u32>,
     pub(super) parens_ready: bool,

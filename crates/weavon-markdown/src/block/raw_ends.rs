@@ -202,6 +202,13 @@ fn element_tag(s: &str, name: &str) -> Option<bool> {
         .map(|(_, closing)| closing)
 }
 
+/// Records that a search in the index went past the last line of `lines`.
+fn read_last(lines: &[Ln]) {
+    if let Some(line) = lines.last() {
+        let _ = line.t();
+    }
+}
+
 impl RawEnds {
     /// Returns the end of the raw element `name` whose opening tag starts
     /// at `open` in `lines` and ends at `body`: the position after its
@@ -378,14 +385,15 @@ impl RawEnds {
                 }
             });
         }
-        if let Some(known) = known {
-            return known;
+        let found = match known {
+            Some(known) => known,
+            None if checked => self.search_checked(lines, bound, open, name, &tag),
+            None => self.search_tex_env(lines, bound, open, name, &tag),
+        };
+        if found.is_none() {
+            read_last(scoped);
         }
-        if checked {
-            self.search_checked(lines, bound, open, name, &tag)
-        } else {
-            self.search_tex_env(lines, bound, open, name, &tag)
-        }
+        found
     }
 
     /// Searches the end of the environment, as `tex_env_end` does, with the
@@ -559,20 +567,29 @@ impl RawEnds {
         let end = (shift + lines.len())
             .min(blank)
             .min(index.byte_sums.partition_point(|&b| b < limit));
-        index
+        let closes = index
             .group_mins
             .first_at_most(at, end, start_sum - depth)
-            .is_some()
+            .is_some();
+        if !closes && end == shift + lines.len() {
+            read_last(lines);
+        }
+        closes
     }
 
     /// Returns the first line at or after line `from` of `lines` with an
     /// `\end{name}`, in a TeX comment or not.
     pub(super) fn first_tex_end(&mut self, lines: &[Ln], from: usize, name: &str) -> Option<usize> {
         let (index, shift) = self.tex_index(lines)?;
-        let ends = index.end_lines.get(name)?;
-        let line = *ends.get(ends.partition_point(|&j| j < from + shift))?;
         crate::step(1);
-        Some(line - shift).filter(|&j| j < lines.len())
+        let found = index.end_lines.get(name).and_then(|ends| {
+            let line = *ends.get(ends.partition_point(|&j| j < from + shift))?;
+            Some(line - shift).filter(|&j| j < lines.len())
+        });
+        if found.is_none() {
+            read_last(lines);
+        }
+        found
     }
 
     /// Returns the marker index that holds `lines` and the index of their

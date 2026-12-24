@@ -1,0 +1,335 @@
+//! A document that more than one thread reads has the result of one thread.
+
+use std::time::{Duration, Instant};
+
+use weavon_ast::Pandoc;
+use weavon_core::{
+    CancelToken, Context, Error, Extension, LogMessage, ReaderOptions, Result, Source, Sources,
+    default_extensions,
+};
+use weavon_markdown_core::block::sections::{counts, force_threads};
+
+/// The number of threads and the fewest bytes of a section.
+const THREADS: [(usize, usize); 6] = [(2, 1), (8, 1), (4, 32), (3, 40), (8, 200), (4, 2000)];
+
+/// Blocks that change the result of blocks before or after them.
+const BLOCKS: &[&str] = &[
+    "# Same",
+    "# Same",
+    "## Same {.c}",
+    "# Same {#same-1}",
+    "Set\n===",
+    "### [r] and `code`",
+    "[Same] and [same][] and [text][SAME]",
+    "[r], [r][], [text][r], ![image][r] and [later]",
+    "[r]: /first \"title\"",
+    "[r]: /second",
+    "[later]:\n  <a b>\n  'c'\n  {.d k=v}",
+    "One[^1] and [^n] and ^[inline [^1]] and [@key, p. 3].",
+    "@key says [see @a; -@b], @key [p. 2] and [^unknown].",
+    "[^1]: A note.\n\n    More [r].\n\n    - [^n]",
+    "[^1]: A copy of the note.",
+    "[^n]: Last with [@key].",
+    "# Heading with a note[^h]",
+    "[^h]: # Heading in a note",
+    "[@key]: /no-definition",
+    "(@) First.\n(@good) Second.",
+    "(@) Third, and (@good) and @good.",
+    "(@later) Fourth.\n\nBefore (@) text.",
+    "# Label\n\n[[r]@key]: /label\n\n[[r]@key]",
+    "1. one\n2. two\n\n   more",
+    "- a\n\n- b\n    - c\n\n      d",
+    "- loose\n\n\n- [ ] task",
+    "> quote [r]\nlazy\n\n> next",
+    "Term\n\n:   Definition [^1].\n\n    More.",
+    "```\n# No heading\n\n[r]: /no\n```",
+    "~~~~ {.rust #same}\ncode\n\n# No heading\n~~~~",
+    "```\nopen",
+    "    code\n\n    more",
+    "<div class=\"x\">\n\n# Same\n\n</div>",
+    "<div>",
+    "</div>",
+    "::: note\n\nIn [r].\n\n:::",
+    "::: open",
+    "> ::: open in a quote",
+    "- <div>\n\n  open in a list",
+    "<!-- a comment\n\n# No heading\n\n-->",
+    "<!--",
+    "-->",
+    "<table>\n\n<tr><td>*a*</td></tr>\n\n</table>",
+    "<pre>\n\n# No heading\n\n</pre> after",
+    "<script>\n\n[r]: /no\n\n</script>",
+    "\\newcommand{\\foo}[1]{<#1>}",
+    "\\renewcommand{\\foo}{y}",
+    "$\\foo{x}$ and $$\\foo$$ and \\foo{z}.",
+    "\\begin{equation}\n\\foo{a}\n\n# No heading\n\\end{equation}",
+    "\\begin{equation}",
+    "\\graphicspath{{sub/}}",
+    "\\newcommand{\\folder}{\\graphicspath{{macro/}}}",
+    "# Folder\n\n\\folder",
+    "$a_{b}$, $\\text{a $b$ c}$, $\\{$, $}$, $a%b$ c$, $x\\$ y$, $5 and $6, $a $ and $b{$",
+    "| a | [r] |\n|---|:-:|\n| $x$ | [^1] |\n\n: Caption [@key]",
+    "  a    b\n ---  ---\n  c    [r]\n\nTable: Caption",
+    "-----------\n a    b\n---- -----\n c    d\n\n e    f\n-----------",
+    "+---+---+\n| a | b |\n+===+===+\n| # Same | - [r] |\n+---+---+",
+    "| line [r]\n|   block",
+    "---\ntitle: A [r]\nabstract: |\n  # Same\n---",
+    "---\nauthor: [a, '[^1]']\ntitle: Later\n...",
+    "---\ntitle: [not\n---",
+    "% Title\n% Author",
+    "*open and **nested _emphasis_ text*",
+    "[open [brackets](u) and ![image](v \"t\"){.c}",
+    "H~2~O, x^2^, ~~gone~~, \"quoted 'text'\" ... -- a@b.c <http://a.b>",
+    "Mr. Smith, e.g. this and \\* and &copy; and `a``b`",
+    "漢字 é 😀 \u{130}stanbul [漢字] \u{a0}x",
+    "# 漢字",
+    "# *Same* [link](u) 漢字 {.unnumbered}",
+    "text  \nbreak\\\nend\\",
+    "***",
+    "\ttab\n\n\ttab",
+    "text\n# Same\ntext",
+];
+
+struct Case {
+    format: &'static str,
+    extensions: &'static [Extension],
+    configure: fn(&mut Context, &mut ReaderOptions),
+}
+
+const PLAIN: Case = Case {
+    format: "markdown",
+    extensions: &[],
+    configure: |_, _| {},
+};
+
+type Outcome = (Result<Pandoc>, Vec<LogMessage>, Vec<String>);
+
+fn read(text: &str, case: &Case, (threads, bytes): (usize, usize)) -> Outcome {
+    let mut options = ReaderOptions::default();
+    options.extensions = default_extensions(case.format);
+    for extension in case.extensions {
+        options.extensions.enable(*extension);
+    }
+    let mut context = Context::pure();
+    (case.configure)(&mut context, &mut options);
+    force_threads(threads, bytes);
+    let doc = crate::read_markdown(text, "file.md", &options, &mut context);
+    force_threads(1, 0);
+    let folders = context.state.resource_path.iter().map(ToString::to_string);
+    (doc, context.log().to_vec(), folders.collect())
+}
+
+fn assert_same(text: &str, case: &Case) {
+    assert_same_with(text, case, &THREADS);
+}
+
+fn assert_same_with(text: &str, case: &Case, threads: &[(usize, usize)]) {
+    let (doc, log, folders) = read(text, case, (1, 0));
+    for &threads in threads {
+        let (other, other_log, other_folders) = read(text, case, threads);
+        let place = || format!("{threads:?} in {}: {text:?}", case.format);
+        match (&doc, &other) {
+            (Ok(doc), Ok(other)) => assert_eq!(doc, other, "{}", place()),
+            (Err(error), Err(other)) => {
+                assert_eq!(format!("{error:?}"), format!("{other:?}"), "{}", place());
+            }
+            _ => panic!("{doc:?} and {other:?}: {}", place()),
+        }
+        assert_eq!(log, other_log, "{}", place());
+        assert_eq!(folders, other_folders, "{}", place());
+    }
+}
+
+fn document(seed: usize, n: usize) -> String {
+    let mut state = seed as u64 * 2 + 1;
+    let mut out = String::new();
+    for _ in 0..n {
+        state = state.wrapping_mul(6_364_136_223_846_793_005) ^ (state >> 29);
+        let pick = (state >> 33) as usize;
+        out.push_str(BLOCKS[pick % BLOCKS.len()]);
+        out.push_str(if pick.is_multiple_of(7) { "\n" } else { "\n\n" });
+    }
+    if seed.is_multiple_of(5) {
+        out = out.replace('\n', "\r\n");
+    }
+    out
+}
+
+/// Numbered headings with a paragraph each, so that every section counts.
+fn chapters(n: usize) -> String {
+    (0..n)
+        .map(|k| format!("# Chapter {k}\n\nText [chapter 0], [r] and [^n].\n\n"))
+        .chain(["[r]: /u\n\n[^n]: Note.\n".to_owned()])
+        .collect()
+}
+
+#[test]
+fn each_pair_of_blocks_has_the_result_of_one_thread() {
+    for first in BLOCKS {
+        for second in BLOCKS {
+            let text = format!("{first}\n\n{second}\n\n# Same\n\nend [r]\n");
+            assert_same_with(&text, &PLAIN, &[(2, 1), (2, 32)]);
+        }
+    }
+}
+
+#[test]
+fn long_mixes_of_blocks_have_the_result_of_one_thread() {
+    let formats = [
+        "markdown",
+        "markdown_mmd",
+        "markdown_phpextra",
+        "markdown_strict",
+        "markdown_github",
+    ];
+    for seed in 0..600 {
+        let case = Case {
+            format: formats[seed % formats.len()],
+            ..PLAIN
+        };
+        assert_same(&document(seed, 3 + seed % 40), &case);
+    }
+}
+
+#[test]
+fn the_options_of_the_caller_apply_in_each_thread() {
+    let cases = [
+        Case {
+            extensions: &[
+                Extension::RebaseRelativePaths,
+                Extension::HardLineBreaks,
+                Extension::LatexMacros,
+            ],
+            ..PLAIN
+        },
+        Case {
+            extensions: &[
+                Extension::MmdLinkAttributes,
+                Extension::ListsWithoutPrecedingBlankline,
+                Extension::EastAsianLineBreaks,
+            ],
+            ..PLAIN
+        },
+        Case {
+            configure: |_, options| options.strip_comments = true,
+            ..PLAIN
+        },
+        Case {
+            configure: |context, _| context.set_track_source_spans(true),
+            ..PLAIN
+        },
+    ];
+    for seed in 0..200 {
+        assert_same(&document(seed, 12), &cases[seed % cases.len()]);
+    }
+}
+
+#[test]
+fn a_limit_stops_the_threads_with_the_same_error_or_text() {
+    let cases = [
+        Case {
+            configure: |context, _| context.limits.max_nesting_depth = 3,
+            ..PLAIN
+        },
+        Case {
+            configure: |context, _| context.limits.max_output_size = 60,
+            ..PLAIN
+        },
+        Case {
+            configure: |context, _| context.limits.max_table_cells = 3,
+            ..PLAIN
+        },
+        Case {
+            configure: |context, _| context.limits.max_macro_expansions = 4,
+            ..PLAIN
+        },
+    ];
+    for seed in 0..400 {
+        assert_same(&document(seed, 20), &cases[seed % cases.len()]);
+    }
+}
+
+/// Each text spends a limit on repeated work in one section or in the
+/// sections together.
+#[test]
+fn a_spent_budget_gives_the_same_text() {
+    let label = "[@".repeat(300);
+    let texts = [
+        format!("# a\n\n{label}\n\n# b\n\n{label}: x\n\n").repeat(12),
+        format!("# a\n\n{}\n\n", "[@a ".repeat(200)).repeat(12),
+        format!("# a\n\n{}\n\n", "(x [@k; ".repeat(100)).repeat(20),
+        format!("# a\n\n{}\n\n", "<b><div ".repeat(100)).repeat(20),
+        "a <div>x</div> ".repeat(200) + "\n\nb <div>y</div>\n\n# c\n",
+        "# a\n\n[^n] [^n]\n\n".repeat(200) + "[^n]: " + &"note [^n] ".repeat(300) + "\n",
+    ];
+    for text in texts {
+        assert_same(&text, &PLAIN);
+    }
+}
+
+#[test]
+fn threads_read_the_sections_of_a_document() {
+    let text = chapters(100);
+    let before = counts();
+    let (doc, ..) = read(&text, &PLAIN, (4, 100));
+    assert_eq!(doc.expect("valid input").blocks.len(), 200);
+    let [tried, counted, sections, parts] = std::array::from_fn(|k| counts()[k] - before[k]);
+    assert_eq!((tried, counted), (1, 1));
+    assert!(sections > 20 && parts > 20, "{sections} {parts}");
+}
+
+#[test]
+fn each_section_has_the_folder_of_its_file() {
+    let image = "# a\n\n![](i.png)\n\n".repeat(20);
+    let files = ["a/x.md", "b/y.md"].map(|name| Source {
+        name: name.into(),
+        text: image.as_str().into(),
+    });
+    let mut options = ReaderOptions::default();
+    options.extensions = default_extensions("markdown");
+    options.extensions.enable(Extension::RebaseRelativePaths);
+    let read = |(threads, bytes)| {
+        force_threads(threads, bytes);
+        let doc = crate::read_sources(&Sources(files.to_vec()), &options, &mut Context::pure());
+        force_threads(1, 0);
+        doc.expect("valid input")
+    };
+    let doc = read((1, 0));
+    assert_eq!(format!("{doc:?}").matches("b/i.png").count(), 20);
+    for threads in THREADS {
+        assert_eq!(doc, read(threads), "{threads:?}");
+    }
+}
+
+#[test]
+fn an_open_element_keeps_the_sections_before_it() {
+    let text = chapters(50) + "\n<div>\n\n" + &chapters(50);
+    let before = counts();
+    assert_same(&text, &PLAIN);
+    let [tried, counted, sections, _] = std::array::from_fn(|k| counts()[k] - before[k]);
+    assert_eq!(tried, counted);
+    assert!(sections > THREADS.len() * 2, "{sections}");
+}
+
+#[test]
+fn a_cancel_and_a_deadline_stop_the_threads() {
+    let text = chapters(2000);
+    let stopped = |configure: fn(&mut Context, &mut ReaderOptions)| {
+        let case = Case { configure, ..PLAIN };
+        read(&text, &case, (8, 100)).0
+    };
+    let cancelled = stopped(|context, _| {
+        let token = CancelToken::new();
+        token.cancel();
+        context.set_cancel_token(Some(token));
+    });
+    assert!(matches!(cancelled, Err(Error::Cancelled)), "{cancelled:?}");
+    let late = stopped(|context, _| {
+        context.set_deadline(Some(Instant::now() - Duration::from_millis(1)));
+    });
+    assert!(matches!(late, Err(Error::Timeout)), "{late:?}");
+    let soon = stopped(|context, _| {
+        context.set_deadline(Some(Instant::now() + Duration::from_secs(600)));
+    });
+    assert!(soon.is_ok());
+}

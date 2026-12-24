@@ -7,9 +7,6 @@ impl Parser {
     /// citations, `[*@x*]` and `[a@b.com]` are not). The check changes no
     /// state.
     pub fn is_citation_label(&mut self, label: &str) -> bool {
-        if !label.contains('@') {
-            return false;
-        }
         let depth = self.depth;
         let text = weavon_ast::join_text!("[", label, "]");
         self.count_only(|p| {

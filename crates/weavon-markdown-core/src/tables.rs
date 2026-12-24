@@ -778,7 +778,7 @@ impl CellParser for Parser {
         } else if text.len() < trimmed.len() {
             let kept = trim_end_unescaped(text, &SPACE);
             let inline = self.placeholder(kept);
-            if let Some(pending) = self.pending_inlines.last_mut() {
+            if let Some(pending) = self.pending.inlines.last_mut() {
                 pending.space_after = kept.len() < text.len();
             }
             vec![inline]

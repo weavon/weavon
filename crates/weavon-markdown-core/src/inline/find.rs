@@ -245,10 +245,11 @@ impl<'s> Inl<'_, 's> {
             crate::step(found.map_or(end.saturating_sub(from), |at| at - from + 1));
             found
         });
-        tables
-            .borrow_mut()
-            .patterns
-            .insert(text_from(pat), searches);
+        let mut tables = tables.borrow_mut();
+        match tables.patterns.get_mut(pat) {
+            Some(old) => *old = searches,
+            None => tables.patterns.insert(text_from(pat), searches),
+        }
         result
     }
 }
