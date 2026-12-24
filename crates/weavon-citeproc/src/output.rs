@@ -13,7 +13,7 @@ use weavon_ast::{Attr, Inline, QuoteType, Target};
 use crate::case_transform::add_text_case;
 use crate::csljson::Inlines;
 use crate::haskell;
-use crate::markup::{self, Markup, Quotes, Style as MarkupStyle, TooDeep};
+use crate::markup::{self, Markup, Style as MarkupStyle, TooDeep};
 use crate::reference::{Date, Name};
 use crate::types::{
     DisplayStyle, FontStyle, FontVariant, FontWeight, Formatting, ItemType, Locale, NamesFormat,
@@ -26,7 +26,7 @@ mod punctuation;
 mod quotes;
 
 pub use punctuation::fix_punct;
-use quotes::{Piece, locale_quotes, localize_quotes, move_punctuation_inside_quotes};
+use quotes::{Piece, locale_marks, localize_quotes, move_punctuation_inside_quotes};
 
 /// A part of evaluated output (`Output`).
 #[derive(Debug, Clone, PartialEq)]
@@ -107,8 +107,8 @@ impl Output {
 
 /// `formatted`: `Null` for no parts, the part itself for one part with no
 /// formatting, else the formatted parts.
-pub fn formatted(formatting: Formatting, parts: Vec<Output>) -> Output {
-    let mut parts: Vec<Output> = parts.into_iter().filter(|part| !part.is_null()).collect();
+pub fn formatted(formatting: Formatting, mut parts: Vec<Output>) -> Output {
+    parts.retain(|part| !part.is_null());
     if parts.is_empty() {
         Output::Null
     } else if parts.len() == 1 && formatting.is_empty() {
@@ -383,7 +383,15 @@ pub fn parse_csl_json(
     text: &str,
     max_depth: usize,
 ) -> Result<Vec<Inline>, TooDeep> {
-    let parsed = markup::parse_with_quotes(text, &locale_quotes(locale), max_depth)?;
+    let marks = locale_marks(locale);
+    if markup::is_plain(text, marks) {
+        return if max_depth == 0 {
+            Err(TooDeep)
+        } else {
+            Ok(from_text(&markup::narrow_spaces(text)))
+        };
+    }
+    let parsed = markup::parse_with_marks(text, marks, max_depth)?;
     markup_to_inlines(locale, &parsed, max_depth)
 }
 
