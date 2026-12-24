@@ -39,6 +39,8 @@ pub enum Halt {
     /// The run reached a command that only writes a PDF file, for example
     /// `\pdfximage`. pdfTeX also stops here when `\pdfoutput` is zero.
     PdfMode,
+    /// A thread cancelled the token of [`Config::cancel`](crate::Config::cancel).
+    Cancelled,
 }
 
 impl fmt::Display for Halt {
@@ -46,6 +48,7 @@ impl fmt::Display for Halt {
         let limit = match self {
             Halt::Limit(limit) => limit,
             Halt::PdfMode => return f.write_str("the TeX run needs the PDF mode of pdfTeX"),
+            Halt::Cancelled => return f.write_str("the TeX run is cancelled"),
         };
         let name = match limit {
             Limit::Steps => "steps",

@@ -3,7 +3,7 @@
 use std::io;
 use std::time::{Duration, Instant};
 
-use weavon_core::{Host, Timestamp};
+use weavon_core::{CancelToken, Host, Timestamp};
 use weavon_tex::{Config, Drawing, Engine, Halt, Item, Limit, Limits, Segment};
 
 const CATEGORIES: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 ";
@@ -345,6 +345,55 @@ fn a_short_run_reads_the_deadline() {
     std::thread::sleep(Duration::from_secs(2));
     let next_job = engine.start_job("next", "x");
     assert_eq!(next_job.and_then(|()| engine.run_text()), expired);
+}
+
+const WORK_STEPS: usize = 2_000_000;
+
+fn work() -> String {
+    let text = "x".repeat(WORK_STEPS);
+    format!(r"\def\b{{{text}}}\def\c{{{text}}}\def\work{{\ifx\b\c\else x\fi}}")
+}
+
+#[test]
+fn the_default_steps_are_sufficient_for_the_largest_paper() -> Result<(), Halt> {
+    const LARGEST_PAPER: u64 = 732_565_317;
+    let program = format!(
+        r"{}\def\a{{\advance\count1 1 \work\ifnum\count1<375 \expandafter\a\fi}}\a",
+        work()
+    );
+    assert!(steps(&program)? > LARGEST_PAPER);
+    Ok(())
+}
+
+#[test]
+fn a_loop_with_no_end_reaches_the_default_steps() {
+    let first = r"\work".repeat(495);
+    let program = format!(r"{}{first}\def\a{{\a}}\a", work());
+    let ended = result(&program, Limits::default());
+    assert_eq!(ended, Err(Halt::Limit(Limit::Steps)));
+}
+
+#[test]
+fn a_deadline_or_a_cancel_stops_a_loop_with_no_end() {
+    const LOOP: &str = r"\def\a{\a}\a";
+    let limits = Limits {
+        deadline: Some(Instant::now() + Duration::from_millis(20)),
+        ..Limits::default()
+    };
+    assert_eq!(result(LOOP, limits), Err(Halt::Limit(Limit::Deadline)));
+    let cancel = CancelToken::new();
+    let config = Config {
+        cancel: Some(cancel.clone()),
+        ..Config::default()
+    };
+    let other = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(20));
+        cancel.cancel();
+    });
+    let mut host = EmptyHost::default();
+    let mut engine = Engine::new(&mut host, config).expect("the primitives fit");
+    assert_eq!(run(&mut engine, LOOP), Err(Halt::Cancelled));
+    other.join().expect("the other thread ends");
 }
 
 fn creation_date(unix_seconds: i64, utc_offset_minutes: i32) -> Result<String, Halt> {

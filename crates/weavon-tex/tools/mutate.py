@@ -162,8 +162,9 @@ FAULTS = [
         "T17",
         "the engine does not read the deadline",
         "engine.rs",
-        "Context::check_deadline_at(self.config.limits.deadline).is_err()",
-        "false",
+        "        Context::check_deadline_at(self.config.limits.deadline)\n"
+        "            .map_err(|_| Halt::Limit(Limit::Deadline))\n",
+        "        Ok(())\n",
     ),
     (
         "T18",
@@ -247,14 +248,14 @@ FAULTS = [
         "T29",
         "a short run does not read the deadline",
         "engine.rs",
-        "if after <= self.next_deadline_check {",
-        "if after % (1 << 16) == 0 {",
+        "if self.budget.left() <= self.next_poll {",
+        "if self.budget.left() % (1 << 16) == 0 {",
     ),
     (
         "T30",
         "the next job does not read the deadline",
         "engine.rs",
-        "        self.next_deadline_check = u64::MAX;\n",
+        "        self.next_poll = u64::MAX;\n",
         "",
     ),
     (
@@ -346,7 +347,7 @@ FAULTS = [
         "T44",
         "the items of a pattern do not count for the output",
         "canvas.rs",
-        "self.add_output(size_of::<Tiles>() + items.len() * size_of::<Item>())?;",
+        "self.add_output(size_of::<Tiles>() + inner.len() * size_of::<Item>())?;",
         "self.add_output(size_of::<Tiles>())?;",
     ),
     (
@@ -496,6 +497,41 @@ FAULTS = [
         "execute.rs",
         "&& !self.names.is_font(name)",
         "&& true",
+    ),
+    (
+        "T66",
+        "the engine does not read the cancel token",
+        "engine.rs",
+        "if cancel.is_some_and(CancelToken::is_cancelled) {",
+        "if false {",
+    ),
+    (
+        "T67",
+        "a display page does not pay for its parts",
+        "display_list.rs",
+        "        self.engine.charge(items.len() + text)?;\n",
+        "",
+    ),
+    (
+        "T68",
+        "a display page does not count as live bytes",
+        "display_list.rs",
+        "_lease: self.engine.meter.lease(size)?,",
+        "_lease: self.engine.meter.lease(size.min(1))?,",
+    ),
+    (
+        "T69",
+        "a value of a special can have any number of values in each other",
+        "special.rs",
+        "let depth = depth.checked_sub(1)?;",
+        "let depth = depth.max(2) - 1;",
+    ),
+    (
+        "T70",
+        "a special of any length can have a meaning",
+        "special.rs",
+        "if text.len() > MAX_SPECIAL_BYTES {",
+        "if false {",
     ),
 ]
 
