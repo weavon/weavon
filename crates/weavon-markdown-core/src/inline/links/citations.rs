@@ -120,6 +120,7 @@ impl Inl<'_, '_> {
         if !self.p.in_note {
             self.p.note_number += 1;
         }
+        self.p.numbers_cites = true;
         self.p.note_number
     }
 
@@ -155,8 +156,13 @@ impl Inl<'_, '_> {
     /// With `after_key`, the brackets follow an author-in-text citation. They
     /// can start with its locator, and they belong to its note.
     pub fn cite_group(&mut self, open: usize, close: usize, after_key: bool) -> Option<CiteGroup> {
-        let miss = (open, after_key);
-        if self.p.failed_cite_budget == 0 || self.ix.tables.borrow().cite_misses.contains(&miss) {
+        let miss = MemoKey {
+            at: open,
+            construct: Construct::CiteGroup(after_key),
+            flags: 0,
+        };
+        if self.p.failed_cite_budget == 0 || self.ix.tables.borrow().cite_misses.contains_key(&miss)
+        {
             return None;
         }
         let checkpoint = self.p.checkpoint();
@@ -189,8 +195,11 @@ impl Inl<'_, '_> {
         }
         if group.is_none() {
             self.p.restore(checkpoint);
-            self.ix.tables.borrow_mut().cite_misses.insert(miss);
+            self.ix.tables.borrow_mut().cite_misses.insert(miss, 0);
             self.p.failed_cite_budget = self.p.failed_cite_budget.saturating_sub(close - open);
+            if self.p.failed_cite_budget == 0 {
+                self.p.doubt();
+            }
         } else if self.p.open_cite_groups > 0 && !self.p.charge_expansion((close - open) as u64) {
             // Each group around this group stores its source text again.
             return None;

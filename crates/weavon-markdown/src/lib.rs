@@ -32,6 +32,8 @@ mod raw_tex;
 #[cfg(test)]
 mod reader_regressions;
 #[cfg(test)]
+mod section_tests;
+#[cfg(test)]
 mod span_tests;
 mod tables;
 #[cfg(test)]
@@ -47,7 +49,8 @@ use std::sync::Arc;
 
 pub use native::{BLOCK_REF_CLASS, EMBED_CLASS, TAG_CLASS, obsidian_extensions, read_obsidian};
 
-use weavon_ast::Pandoc;
+use crate::inline::AbbreviationEnds;
+use weavon_ast::{Pandoc, Text};
 use weavon_core::{
     Context, Extension, FormatId, LogMessage, Reader, ReaderOptions, Result, Sources,
 };
@@ -95,14 +98,11 @@ fn read_sources(
         .first()
         .map(|source| source.name.clone())
         .unwrap_or_default();
-    let mut parser = block::new_parser(options, &name, context.limits.max_nesting_depth);
-    if options
+    let rebase = options
         .extensions
-        .contains(weavon_core::Extension::RebaseRelativePaths)
-    {
-        parser.set_sources(sources);
-    }
-    parse(&sources.as_cow(), parser, context)
+        .contains(weavon_core::Extension::RebaseRelativePaths);
+    let text = sources.as_cow();
+    parse(&text, &name, rebase.then_some(sources), options, context)
 }
 
 /// Reads Markdown text into a document.
@@ -114,27 +114,63 @@ pub fn read_markdown(
     options: &ReaderOptions,
     context: &mut Context,
 ) -> Result<Pandoc> {
-    let parser = block::new_parser(options, source_name, context.limits.max_nesting_depth);
-    parse(text, parser, context)
+    parse(text, source_name, None, options, context)
 }
 
-fn parse(text: &str, mut parser: block::Parser, context: &mut Context) -> Result<Pandoc> {
-    parser.expansion_left = context.limits.max_output_size.min(
-        (text.len() as u64)
-            .saturating_mul(32)
-            .saturating_add(4 << 20),
-    );
-    parser.deadline = context.deadline();
-    parser.cancel = context.cancel_token().cloned();
-    parser.max_table_cells = context.limits.max_table_cells;
+/// With `sources`, relative paths get the folder of their file.
+fn parse(
+    text: &str,
+    name: &str,
+    sources: Option<&Sources>,
+    options: &ReaderOptions,
+    context: &mut Context,
+) -> Result<Pandoc> {
+    let limits = context.limits;
+    let deadline = context.deadline();
+    let cancel = context.cancel_token().cloned();
+    let abbreviation_ends = Arc::new(AbbreviationEnds::new(&options.abbreviations));
+    let new_parser = |context: &Context, source_lines: &[(u32, Text)]| {
+        let ends = Arc::clone(&abbreviation_ends);
+        let mut parser = block::new_parser(options, ends, name, limits.max_nesting_depth);
+        parser.source_lines = source_lines.to_vec();
+        parser.expansion_left = limits.max_output_size.min(
+            (text.len() as u64)
+                .saturating_mul(32)
+                .saturating_add(4 << 20),
+        );
+        parser.deadline = deadline;
+        parser.cancel = cancel.clone();
+        parser.max_table_cells = limits.max_table_cells;
+        block::Cold(&mut parser).cold_state_mut().macros =
+            weavon_latex_reader::Macros::with_limits_of(context);
+        parser
+    };
+    let mut parser = new_parser(context, &[]);
+    if let Some(sources) = sources {
+        parser.set_sources(sources);
+    }
     parser.track_spans = context.track_source_spans();
-    block::Cold(&mut parser).cold_state_mut().macros =
-        weavon_latex_reader::Macros::with_limits_of(context);
-    let mut result = parser.parse_document(text);
-    let texts = std::mem::take(&mut block::Cold(&mut parser).cold_state_mut().graphicspath_texts);
+    let source_lines = parser.source_lines.clone();
+    // A thread cannot use the context of the caller.
+    let fork = || {
+        let mut context = Context::pure();
+        context.limits = limits;
+        context.set_deadline(deadline);
+        context.set_cancel_token(cancel.clone());
+        new_parser(&context, &source_lines)
+    };
+    let mut result = parser.parse_document(text, &fork);
+    let texts = std::mem::take(&mut parser.graphicspath_texts);
     if result.is_ok() && !texts.is_empty() {
         let folders = weavon_latex_reader::graphicspath_folders_within(
-            texts.iter().map(|(text, raw_use)| (&**text, *raw_use)),
+            texts.iter().map(|(text, kept)| {
+                let raw_use = if *kept {
+                    weavon_latex_reader::RawUse::Kept
+                } else {
+                    weavon_latex_reader::RawUse::Dropped
+                };
+                (&**text, raw_use)
+            }),
             parser.ext(Extension::LatexMacros),
             context,
         );

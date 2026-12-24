@@ -15,15 +15,16 @@ impl Parser {
         if first.indent() > 3 {
             return None;
         }
-        let s = first.t().trim_start_matches(SPACE);
+        let s = Self::trim_start_space(first.t());
+        if !s.starts_with('[') {
+            return None;
+        }
         // A label can continue on the next line.
         let owned_joined: String;
         let (label, rest, mut used): (&str, &str, usize) = match bracket_label(s) {
             Some((label, rest)) => (label, rest, 1),
             None => {
-                let next = lines
-                    .get(1)
-                    .filter(|l| s.starts_with('[') && !l.is_blank())?;
+                let next = lines.get(1).filter(|l| !l.is_blank())?;
                 owned_joined = format!("{s}\n{}", next.t());
                 let (label, rest) = bracket_label(&owned_joined)?;
                 if !label.contains('\n') {
@@ -42,8 +43,16 @@ impl Parser {
         }
         // Oracle probes: `[@x]: u`, `[see @x]: u` and `[\*@x]: u` are
         // citations.
-        if self.ext(Extension::Citations) && self.is_citation_label(label) {
-            return None;
+        if self.ext(Extension::Citations) && label.contains('@') {
+            let budgets = self.budgets();
+            let citation = self.is_citation_label(label);
+            // The definitions before a section can change the answer.
+            if rest.starts_with(':') || self.budgets() != budgets {
+                self.doubt();
+            }
+            if citation {
+                return None;
+            }
         }
         let rest = rest.strip_prefix(':')?;
         let text: &str = if blank(rest) {
@@ -128,19 +137,11 @@ impl Parser {
         };
         let key = normalize_key(label);
         let target = self.reference_target(url_str, title);
-        if self
-            .refs
-            .get(&key)
-            .is_some_and(|old| old.0 != target || old.1 != attr)
-        {
-            let pos = self.pos(first.n);
-            self.warn(LogMessage::DuplicateLinkReference(
-                weavon_ast::join_text!("[", label, "]").into(),
-                pos,
-            ));
-        }
-        self.longest_key = self.longest_key.max(key.chars().count());
-        self.refs.insert(key, (target, attr));
+        self.define(
+            text_from(label),
+            first.n,
+            Definition::Reference(key, target, attr),
+        );
         Some(used)
     }
 
@@ -425,7 +426,7 @@ impl Parser {
             if t_ptr >= src_base && t_ptr + trimmed.len() <= src_base + inner[0].src.len() {
                 let start = t_ptr - src_base;
                 let end = start + trimmed.len();
-                let src = Rc::clone(&inner[0].src);
+                let src = Arc::clone(&inner[0].src);
                 self.put_ln_buf(inner);
                 NoteBody::PlainLine(src, start, end)
             } else {
@@ -442,16 +443,7 @@ impl Parser {
             self.put_ln_buf(inner);
             NoteBody::Blocks(blocks?)
         };
-        let key: Rc<str> = Rc::from(key);
-        if self.notes.contains_key(&key) {
-            let pos = self.pos(first.n);
-            self.warn(LogMessage::DuplicateNoteReference(
-                text_from(key.as_ref()),
-                pos,
-            ));
-        }
-        self.note_pos.push((Rc::clone(&key), self.pos(first.n)));
-        self.notes.insert(key, (note_body, bytes));
+        self.define(text_from(key), first.n, Definition::Note(note_body, bytes));
         Ok(Some(j))
     }
 }

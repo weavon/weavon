@@ -38,7 +38,7 @@ use weavon_core::Extension;
 
 use crate::block::{Parser, escape_uri_cow};
 
-pub use weavon_core::shared::{FastHashMap, FastHashSet, FxHasher};
+pub use weavon_core::shared::{FastHashMap, FxHasher};
 pub type MemoMap = FastHashMap<MemoKey, usize>;
 
 /// The format of a marker inline that the parser removes after merging.
@@ -127,6 +127,8 @@ pub enum Construct {
     Opener(Stop),
     /// The contents of a delimited sequence from a position, by its stop.
     Contents(Stop),
+    /// A citation group, and whether it follows an author-in-text citation.
+    CiteGroup(bool),
 }
 
 /// The memo key: the construct, its start, and the context flags
@@ -689,6 +691,10 @@ impl<'s> Inl<'_, 's> {
             let mut t = Text::default();
             t.push(c);
             out.push(Inline::Str(t));
+            return;
+        }
+        if self.p.stop_if_too_deep(self.depth) {
+            self.i = self.s.len();
             return;
         }
         self.depth += 1;

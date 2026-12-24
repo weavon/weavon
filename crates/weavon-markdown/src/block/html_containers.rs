@@ -196,6 +196,7 @@ impl Cold<'_> {
         let again = line.t().len().saturating_sub(col);
         if again > self.split_budget {
             self.split_budget = 0;
+            self.doubt();
             return Ok(None);
         }
         self.split_budget -= again;
@@ -552,7 +553,8 @@ impl Cold<'_> {
         self.markdown_inside = saved_inside;
         let mut blocks = blocks?;
         if native_div {
-            let close = self.pos(self.end_line);
+            let last = self.last_line();
+            let close = self.pos(last);
             for (attr, column) in attrs.into_iter().rev() {
                 let mut open = self.pos(first.n);
                 open.column = u32::try_from(column).unwrap_or(1);

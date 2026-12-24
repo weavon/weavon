@@ -390,38 +390,27 @@ impl<'s> Inl<'_, 's> {
     fn note_bracket(&mut self, open: usize, close: usize, out: &mut Vec<Inline>) -> NoteBracket {
         let key_str = self.slice(open + 2, close);
         if self.p.in_note {
-            if let Some((k, _)) = self.p.notes.get_key_value(key_str) {
-                self.p.used_notes.push(Rc::clone(k));
+            if self.p.known().notes.contains(key_str) {
+                self.p.used_notes.push(text_from(key_str));
             }
             return NoteBracket::Rejected;
         }
-        if let Some((k, (body, bytes))) = self.p.notes.get_key_value(key_str) {
-            let bytes = *bytes;
-            let key_rc = Rc::clone(k);
+        if let Some(&(_, bytes)) = self.p.known().notes.get(key_str) {
             self.i = close + 1;
-            self.p.used_notes.push(key_rc);
+            self.p.used_notes.push(text_from(key_str));
             if self.p.counting {
                 self.p.note_number += 1;
                 return NoteBracket::Read;
             }
-            if let Some(left) = self.p.expansion_left.checked_sub(bytes) {
-                self.p.expansion_left = left;
-            } else {
-                let _ = self.p.charge_expansion(bytes);
-                return NoteBracket::Read;
-            }
-            let entry = match body {
-                crate::block::NoteBody::Blocks(blocks) => Ok(blocks.clone()),
-                crate::block::NoteBody::PlainLine(src, start, end) => {
-                    Err((Rc::clone(src), *start, *end))
-                }
-            };
-            match entry {
-                Ok(blocks) => {
+            let copied = self.p.charge_expansion(bytes);
+            let note = self.p.known().notes.get(key_str).filter(|_| copied);
+            match note.map(|(body, _)| body.clone()) {
+                None => {}
+                Some(crate::block::NoteBody::Blocks(blocks)) => {
                     let note = self.note(blocks);
                     out.push(note);
                 }
-                Err((src, start, end)) => {
+                Some(crate::block::NoteBody::PlainLine(src, start, end)) => {
                     self.p.note_number += 1;
                     let text = src.get(start..end).unwrap_or("");
                     let saved_depth = self.p.depth;
@@ -482,7 +471,7 @@ impl<'s> Inl<'_, 's> {
         // reference exists: `[a][]` is the text `[a]` and a link.
         let second = self
             .second_label(close)
-            .filter(|&(start, end)| end > start + 1 || !self.p.refs.contains_key(""));
+            .filter(|&(start, end)| end > start + 1 || !self.p.known().refs.contains(""));
         if let Some((start, label_end)) = second {
             if start > close + 1
                 && !self
@@ -543,6 +532,9 @@ impl<'s> Inl<'_, 's> {
         let keep_span = attr != Attr::default();
         let extra_depth = (wrappers.len() + usize::from(keep_span)).saturating_sub(1);
         self.depth += extra_depth;
+        if self.p.stop_if_too_deep(self.depth) {
+            wrappers.clear();
+        }
         let inner = self.sub_window(range, false, Window::Content);
         self.depth -= extra_depth;
         let Some(first) = wrappers.first().copied() else {

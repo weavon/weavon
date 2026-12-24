@@ -18,11 +18,12 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut, Range};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use weavon_ast::{Attr, Block, Format, Inline, Text};
 use weavon_core::{Extension, Extensions, LogMessage, ReaderOptions, Result};
 
-use crate::inline::FastHashMap;
+use crate::inline::{AbbreviationEnds, FastHashMap};
 use crate::tokens::{TokenIndex, TokenRules, View};
 
 /// Cold-only parser state stored inside `Parser::cold_state`.
@@ -31,11 +32,10 @@ pub(crate) struct ColdState {
     pub(crate) div_close: FastHashMap<(usize, usize), (Option<usize>, usize)>,
     pub(crate) html_close: FastHashMap<HtmlOpener, (Option<HtmlCloser>, usize)>,
     pub(crate) raw_ends: RawEnds,
-    pub(crate) kept_sources: Vec<Rc<str>>,
+    pub(crate) kept_sources: Vec<Arc<str>>,
     pub(crate) no_raw_end: FastHashMap<(usize, usize, bool), (usize, usize)>,
     pub(crate) no_marker_below: FastHashMap<(usize, usize, Text), (usize, usize)>,
     pub(crate) macros: weavon_latex_reader::Macros,
-    pub(crate) graphicspath_texts: Vec<(Text, weavon_latex_reader::RawUse)>,
     pub(crate) spans: Option<spans::SpanState>,
 }
 
@@ -52,7 +52,6 @@ impl ColdState {
             no_raw_end: FastHashMap::default(),
             no_marker_below: FastHashMap::default(),
             macros: weavon_latex_reader::Macros::default(),
-            graphicspath_texts: Vec::new(),
             spans: None,
         }
     }
@@ -117,14 +116,26 @@ impl ColdRef<'_> {
 }
 
 /// Constructs a `Parser` wired with cold hooks from `weavon-markdown`.
-pub(crate) fn new_parser(options: &ReaderOptions, source: &str, max_depth: usize) -> Parser {
+pub(crate) fn new_parser(
+    options: &ReaderOptions,
+    abbreviation_ends: Arc<AbbreviationEnds>,
+    source: &str,
+    max_depth: usize,
+) -> Parser {
     Parser::new(
         options,
+        abbreviation_ends,
         source,
         max_depth,
         &COLD_HOOKS,
         Box::new(ColdState::new(options)),
     )
+}
+
+#[cfg(test)]
+pub(crate) fn test_parser(options: &ReaderOptions) -> Parser {
+    let ends = AbbreviationEnds::new(&options.abbreviations);
+    new_parser(options, Arc::new(ends), "", 128)
 }
 
 fn hook_yaml_block(p: &mut Parser, lines: &[Ln]) -> Result<Option<usize>> {
@@ -242,7 +253,7 @@ fn hook_inline_critic(inl: &mut crate::inline::Inl<'_, '_>, out: &mut Vec<Inline
     crate::inline::ColdInl(inl).critic(out)
 }
 
-fn hook_span_init(p: &mut Parser, src: Rc<str>) {
+fn hook_span_init(p: &mut Parser, src: Arc<str>) {
     Cold(p).cold_state_mut().spans = Some(spans::SpanState::new(src));
 }
 

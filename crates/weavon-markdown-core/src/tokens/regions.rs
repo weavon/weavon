@@ -154,7 +154,9 @@ impl TokenIndex {
             }
             p = self.skip_space(view, view.advance(end, 1))?;
         } else {
-            let close = *self.parens.get(&view.stored(outer))?;
+            let open = view.stored(outer);
+            let k = self.parens.binary_search_by_key(&open, |p| p.0).ok()?;
+            let close = self.parens.get(k)?.1?;
             if close.0 >= view.end() {
                 return None;
             }

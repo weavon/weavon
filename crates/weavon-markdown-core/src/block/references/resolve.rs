@@ -1,8 +1,20 @@
 use super::*;
-use weavon_core::shared::text_from;
+use crate::labels::Labels;
 
 impl Parser {
-    pub fn resolve_document(&mut self, blocks: &mut Vec<Block>, top_resolve: &[usize]) {
+    pub(in crate::block) fn resolve_document(
+        &mut self,
+        blocks: &mut Vec<Block>,
+        top_resolve: &[usize],
+        threads: Option<&Threads<'_>>,
+    ) {
+        if !threads.is_some_and(|threads| threads.resolve(self, blocks, top_resolve)) {
+            self.resolve_in_order(blocks, top_resolve);
+        }
+        self.sort_log();
+    }
+
+    fn resolve_in_order(&mut self, blocks: &mut Vec<Block>, top_resolve: &[usize]) {
         if self.strip_comments || self.deadline.is_some() || self.cancel.is_some() {
             self.resolve_blocks_in_place(blocks);
         } else if self.depth < self.max_depth {
@@ -18,19 +30,24 @@ impl Parser {
             }
             self.depth -= 1;
         }
+    }
+
+    /// Adds the messages for unused notes, and puts the messages about notes
+    /// last.
+    fn sort_log(&mut self) {
         if self.note_pos.is_empty() && self.log.is_empty() {
             return;
         }
         let mut unused: Vec<(Text, SourcePos)> = Vec::new();
-        let mut used = crate::inline::FastHashSet::default();
-        used.reserve(self.used_notes.len());
-        for s in &self.used_notes {
-            used.insert(s.as_ref());
+        let mut known = Labels::default();
+        known.reserve(self.used_notes.len());
+        for key in std::mem::take(&mut self.used_notes) {
+            known.insert(key, ());
         }
-        let mut seen = crate::inline::FastHashSet::default();
         for (key, pos) in self.note_pos.iter().rev() {
-            if !used.contains(key.as_ref()) && seen.insert(key.as_ref()) {
-                unused.push((text_from(key.as_ref()), pos.clone()));
+            if !known.contains(key) {
+                known.insert(key.clone(), ());
+                unused.push((key.clone(), pos.clone()));
             }
         }
         if unused.is_empty() && self.log.is_empty() {
@@ -60,6 +77,12 @@ impl Parser {
 
     pub fn resolve_blocks_in_place(&mut self, blocks: &mut Vec<Block>) {
         if self.depth >= self.max_depth {
+            // The blocks keep their placeholders, whose indexes name the section.
+            let sections = self.pending_base > 0 || self.known().has_sections;
+            self.doubtful |= sections && !blocks.is_empty();
+            return;
+        }
+        if self.stop_if_too_deep(self.depth) {
             return;
         }
         self.depth += 1;
@@ -136,7 +159,7 @@ impl Parser {
         ))
     }
 
-    fn resolve_block_in_place(&mut self, block: &mut Block) {
+    pub(in crate::block) fn resolve_block_in_place(&mut self, block: &mut Block) {
         match block {
             Block::RawBlock(b) if b.0.as_str() == "tex" => {
                 let (_, raw) = &mut **b;
@@ -264,8 +287,24 @@ impl Parser {
         }
     }
 
-    fn resolve_placeholder(&mut self, idx: usize) -> Vec<Inline> {
-        let Some(pending) = self.pending_inlines.get(idx).cloned() else {
+    /// After the threads exceed the limit on expansions, each thread only
+    /// collects the other placeholders of its part.
+    pub(in crate::block) fn resolve_placeholder(&mut self, idx: usize) -> Vec<Inline> {
+        let expansions = self.expansions.as_mut().filter(|_| !self.in_note);
+        let can_expand = expansions.map(|all| all.add_placeholder(idx, self.depth));
+        if can_expand != Some(false) {
+            let inlines = self.read_placeholder(idx);
+            if can_expand.is_none() || !matches!(self.read_error, Some(Error::App(_))) {
+                return inlines;
+            }
+            self.read_error = None;
+        }
+        self.expansion_left = 0;
+        Vec::new()
+    }
+
+    fn read_placeholder(&mut self, idx: usize) -> Vec<Inline> {
+        let Some(pending) = self.known().pending_inline(idx).cloned() else {
             return Vec::new();
         };
         let previous_line = self.source_line;

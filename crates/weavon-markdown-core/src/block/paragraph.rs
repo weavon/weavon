@@ -16,13 +16,13 @@ pub fn ends_with_space_break(s: &str) -> bool {
 /// Returns the contiguous slice `(src, start, end)` if all `lines` come from
 /// the same shared buffer separated by single `'\n'` bytes with no modification.
 #[inline]
-pub(super) fn contiguous_lines_span(lines: &[Ln]) -> Option<(&Rc<str>, usize, usize)> {
+pub(super) fn contiguous_lines_span(lines: &[Ln]) -> Option<(&Arc<str>, usize, usize)> {
     let first = lines.first()?;
     let start = first.off.get();
     let mut prev_end = first.end;
     let src_bytes = first.src.as_bytes();
     for line in &lines[1..] {
-        if !Rc::ptr_eq(&line.src, &first.src)
+        if !Arc::ptr_eq(&line.src, &first.src)
             || line.off.get() != prev_end + 1
             || src_bytes.get(prev_end) != Some(&b'\n')
         {
