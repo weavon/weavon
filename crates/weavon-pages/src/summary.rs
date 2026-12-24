@@ -317,17 +317,19 @@ impl DocumentSummaryBuilder {
 
     fn summarize(&self, mode: AnalysisMode) -> DocumentSummary {
         let repeated = |band: &SpaceSaving<String>| {
-            band.lower_bounds()
-                .filter(|&(_, pages)| {
-                    self.page_count >= 3
-                        && pages >= 3
-                        && pages.saturating_mul(2) >= u64::from(self.page_count)
-                })
-                .map(|(text, pages)| RepeatedBand {
-                    text: text.clone(),
-                    pages: u32::try_from(pages).unwrap_or(u32::MAX),
-                })
-                .collect()
+            let mut found = Vec::new();
+            for (text, pages) in band.lower_bounds() {
+                if self.page_count >= 3
+                    && pages >= 3
+                    && pages.saturating_mul(2) >= u64::from(self.page_count)
+                {
+                    found.push(RepeatedBand {
+                        text: text.clone(),
+                        pages: u32::try_from(pages).unwrap_or(u32::MAX),
+                    });
+                }
+            }
+            found
         };
         let directions = [
             WritingDirection::HorizontalLtr,

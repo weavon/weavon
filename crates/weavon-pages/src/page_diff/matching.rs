@@ -201,19 +201,29 @@ impl Effort {
     }
 }
 
+fn free<'b>(boxes: &'b [PageBox], partners: &[Option<usize>]) -> Vec<(usize, &'b PageBox)> {
+    let mut found = Vec::new();
+    for (at, (item, partner)) in boxes.iter().zip(partners).enumerate() {
+        if partner.is_none() {
+            found.push((at, item));
+        }
+    }
+    found
+}
+
 struct Matcher<'b> {
     old: &'b [PageBox],
     new: &'b [PageBox],
     of_old: Vec<Option<usize>>,
-    used_new: Vec<bool>,
+    of_new: Vec<Option<usize>>,
 }
 
 impl Matcher<'_> {
     fn link(&mut self, old: usize, new: usize) -> bool {
-        match (self.of_old.get_mut(old), self.used_new.get_mut(new)) {
-            (Some(slot @ None), Some(used @ false)) => {
-                *slot = Some(new);
-                *used = true;
+        match (self.of_old.get_mut(old), self.of_new.get_mut(new)) {
+            (Some(of_old @ None), Some(of_new @ None)) => {
+                *of_old = Some(new);
+                *of_new = Some(old);
                 true
             }
             _ => false,
@@ -221,17 +231,11 @@ impl Matcher<'_> {
     }
 
     fn free_old(&self) -> Vec<(usize, &PageBox)> {
-        let boxes = self.old.iter().enumerate();
-        boxes
-            .filter(|(at, _)| self.of_old.get(*at) == Some(&None))
-            .collect()
+        free(self.old, &self.of_old)
     }
 
     fn free_new(&self) -> Vec<(usize, &PageBox)> {
-        let boxes = self.new.iter().enumerate();
-        boxes
-            .filter(|(at, _)| self.used_new.get(*at) == Some(&false))
-            .collect()
+        free(self.new, &self.of_new)
     }
 
     fn link_unmoved(&mut self, tolerance: f32) {
@@ -247,8 +251,8 @@ impl Matcher<'_> {
         }
         for (at, item) in self.old.iter().enumerate() {
             let (x, y) = cell(item.bbox);
-            let around = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (dx, dy)));
-            for (dx, dy) in around {
+            for around in 0..9 {
+                let (dx, dy) = (around / 3 - 1, around % 3 - 1);
                 let key = (item.content, x.saturating_add(dx), y.saturating_add(dy));
                 let Some(places) = by_place.get_mut(&key) else {
                     continue;
@@ -353,7 +357,7 @@ pub(super) fn pair_boxes(
         old,
         new,
         of_old: vec![None; old.len()],
-        used_new: vec![false; new.len()],
+        of_new: vec![None; new.len()],
     };
     matcher.link_unmoved(tolerance);
     matcher.link_moved();
