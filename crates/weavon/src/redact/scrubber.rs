@@ -29,12 +29,12 @@ impl Scrubber<'_> {
     /// Returns the sensitive spans of `text`. The detectors also read the
     /// percent-decoded text, so `alice%40example.com` in a URL is found.
     pub(super) fn hits(&mut self, text: &str) -> Vec<Hit> {
-        self.hits_except(text, |_, _| false)
+        self.hits_except(text, &|_, _| false)
     }
 
     /// Returns the spans of [`Self::hits`] without each span of the decoded
     /// text for which `skip` gives `true`.
-    fn hits_except(&mut self, text: &str, skip: impl Fn(usize, usize) -> bool) -> Vec<Hit> {
+    fn hits_except(&mut self, text: &str, skip: &dyn Fn(usize, usize) -> bool) -> Vec<Hit> {
         let mut hits = self.plain_hits(text);
         if let Some((normalized, starts, ends)) = normalize_obfuscated(text) {
             for (start, end, category) in self.plain_hits(&normalized) {
@@ -496,7 +496,7 @@ impl Scrubber<'_> {
         // `anchors` rewrites each `#fragment` of a raw link, so the decoded
         // text of a fragment such as `#alice%40example.com` stays for it.
         let fragments = raw_fragments(text);
-        let hits = self.hits_except(text, |start, end| {
+        let hits = self.hits_except(text, &|start, end| {
             fragments
                 .iter()
                 .any(|&(first, last)| first <= start && end <= last)
