@@ -17,12 +17,10 @@ use std::sync::OnceLock;
 use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
 
-use crate::runs::{Bits, Recent};
+use crate::runs::{BitReader, MoveToFront};
 
 include!(concat!(env!("OUT_DIR"), "/nfc.rs"));
 
-/// A canonical composition of the Basic Multilingual Plane: the two parts and
-/// the composed character.
 type Composition = (u16, u16, u16);
 
 struct Compositions {
@@ -30,28 +28,24 @@ struct Compositions {
     by_composed: Vec<Composition>,
 }
 
-/// Unpacks the compositions. The stream has the count of the second parts and
-/// their distances, then the count of the compositions. A composition is the
-/// distance from the last composed character, the signed distance from the
-/// last first part, and the index of the second part in [`Recent`].
 fn compositions() -> &'static Compositions {
     static COMPOSITIONS: OnceLock<Compositions> = OnceLock::new();
     COMPOSITIONS.get_or_init(|| {
-        let mut bits = Bits::new(PACKED_COMPOSITIONS);
+        let mut bits = BitReader::new(PACKED_COMPOSITIONS);
         let mut last = 0;
-        let seconds: Vec<u32> = (0..bits.number(0))
+        let seconds: Vec<u32> = (0..bits.exp_golomb(0))
             .map(|_| {
-                last += bits.number(4);
+                last += bits.exp_golomb(4);
                 last
             })
             .collect();
-        let mut recent = Recent::new();
+        let mut recent = MoveToFront::new();
         let (mut first, mut composed) = (0, 0);
-        let by_composed: Vec<Composition> = (0..bits.number(0))
+        let by_composed: Vec<Composition> = (0..bits.exp_golomb(0))
             .map(|_| {
-                composed += bits.number(0);
-                first += bits.signed(5);
-                let second = recent.take(bits.number(0) as usize);
+                composed += bits.exp_golomb(0);
+                first += bits.zigzag(5);
+                let second = recent.take(bits.exp_golomb(0) as usize);
                 let second = seconds.copy_at(usize::from(second));
                 (first as u16, second as u16, composed as u16)
             })

@@ -65,10 +65,6 @@ const MAX_SUBTABLES_PER_CALL: usize = 64;
 /// Maximum ligature candidates inspected per ligature set.
 const MAX_LIGATURES_PER_SET: usize = 1024;
 
-/// The subtables of one lookup type in the lookups of a feature.
-///
-/// An extension subtable stands for the subtable that it points to. After
-/// [`MAX_SUBTABLES_PER_CALL`] subtables of any type, no more subtables come.
 struct Subtables<'a> {
     table: &'a [u8],
     kind: u16,
@@ -86,7 +82,6 @@ impl<'a> Subtables<'a> {
         }
     }
 
-    /// Returns the offset of the lookup `index` and its number of subtables.
     fn lookup(&self, index: u16) -> Option<(usize, usize)> {
         let list = usize::from(u16_at(self.table, 8)?);
         if index >= u16_at(self.table, list)? {
@@ -97,7 +92,6 @@ impl<'a> Subtables<'a> {
         Some((lookup, usize::from(u16_at(self.table, lookup + 4)?)))
     }
 
-    /// Returns the first result of `read` for the subtables of a lookup.
     fn find<T>(&mut self, index: u16, mut read: impl FnMut(&'a [u8]) -> Option<T>) -> Option<T> {
         let (lookup, count) = self.lookup(index)?;
         let mut next = 0;
@@ -123,8 +117,6 @@ impl<'a> Subtables<'a> {
         None
     }
 
-    /// Returns the subtable, or the subtable that it points to, when it has
-    /// the type `kind`.
     fn of_kind(&self, lookup: usize, subtable: &'a [u8]) -> Option<&'a [u8]> {
         let kind = u16_at(self.table, lookup)?;
         if kind != self.extension_kind {
@@ -155,8 +147,6 @@ pub(crate) fn coverage_index(cov: &[u8], g: u16) -> Option<usize> {
     Some(usize::from(index) + usize::from(g - start))
 }
 
-/// Returns the class of glyph `g` in a class definition table, or `None` for
-/// a glyph without a class.
 fn class_of(cd: &[u8], g: u16) -> Option<u16> {
     match u16_at(cd, 0)? {
         1 => {

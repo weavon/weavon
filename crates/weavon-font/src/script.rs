@@ -1,5 +1,3 @@
-//! The script identifiers.
-
 /// Script identifier used for font indexing, fallback tiering, and diagnostics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]

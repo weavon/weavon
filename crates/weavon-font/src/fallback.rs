@@ -351,8 +351,9 @@ pub fn grapheme_clusters(text: &str) -> Vec<Range<usize>> {
         let join = if is_break(prev) || is_break(curr) {
             prev == '\r' && curr == '\n'
         } else {
-            // GB9 and GB9a: ZWJ, Extend and SpacingMark. GB11: a pictograph
-            // after a pictograph and ZWJ. GB12 and GB13: regional indicators.
+            // GB9 and GB9a cover ZWJ, Extend and SpacingMark. GB11 covers a
+            // pictograph after a pictograph and ZWJ. GB12 and GB13 cover regional
+            // indicators.
             curr == '\u{200D}'
                 || extends
                 || (prev_was_ext_pict_zwj && pictographic)

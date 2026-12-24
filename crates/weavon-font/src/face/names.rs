@@ -78,7 +78,6 @@ impl<'a> Face<'a> {
         Some(encoding.decode(bytes)).filter(|text| !text.is_empty())
     }
 
-    /// Returns the complete records of the `name` table.
     fn name_records(&self) -> impl Iterator<Item = NameRecord<'a>> + use<'a> {
         let name = self.opt_table(self.idx.name);
         let header = u16_at(name, 2).zip(u16_at(name, 4));
@@ -105,12 +104,9 @@ impl<'a> Face<'a> {
 
 struct NameRecord<'a> {
     platform: u16,
-    /// The encoding of the text, or `None` for an encoding that the reader
-    /// does not know.
     encoding: Option<Encoding>,
     language: u16,
     id: u16,
-    /// The text, or `None` when the record points outside the table.
     bytes: Option<&'a [u8]>,
 }
 

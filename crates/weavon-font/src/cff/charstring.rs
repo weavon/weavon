@@ -666,7 +666,6 @@ impl<'f, 'a> Run<'f, 'a> {
         }
     }
 
-    /// Runs a stem operator.
     fn stems(&mut self, op: u8) -> Result<()> {
         let odd = self.stack.len() % 2 == 1;
         self.first_op(odd)?;

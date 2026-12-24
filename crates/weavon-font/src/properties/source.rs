@@ -1,6 +1,3 @@
-//! The ranges of the character properties. Only `build.rs` and the tests use
-//! them. The program has a table with the same values.
-
 use super::flags;
 use crate::script::ScriptId;
 
@@ -97,7 +94,6 @@ pub(crate) fn flags_of(code: u32) -> u16 {
     .fold(0, |all, (_, flag)| all | flag)
 }
 
-/// UAX #29 `Extend` and `SpacingMark` characters.
 fn is_grapheme_extend(code: u32) -> bool {
     matches!(
         code,
@@ -230,7 +226,6 @@ fn is_grapheme_extend(code: u32) -> bool {
     )
 }
 
-/// Unicode `Extended_Pictographic` characters.
 fn is_extended_pictographic(code: u32) -> bool {
     matches!(
         code,
@@ -266,7 +261,6 @@ fn is_extended_pictographic(code: u32) -> bool {
     )
 }
 
-/// The characters that `prefers_picture` takes as a picture.
 fn is_picture(code: u32) -> bool {
     matches!(
     code,
@@ -307,7 +301,6 @@ fn is_picture(code: u32) -> bool {
     )
 }
 
-/// The CJK characters that are a word unit under `WordBreak::KeepAll`.
 fn is_keep_all_word_char(code: u32) -> bool {
     matches!(
         code,
@@ -331,7 +324,6 @@ fn is_keep_all_word_char(code: u32) -> bool {
     )
 }
 
-/// The CJK scripts and the fullwidth CJK punctuation.
 fn is_cjk_or_fullwidth(code: u32) -> bool {
     matches!(
         code,

@@ -62,7 +62,6 @@ struct FontDict<'a> {
     local: Local<'a>,
 }
 
-/// Returns the `CFF ` or `CFF2` table of a font.
 fn table<'a>(face: &Face<'a>) -> std::result::Result<(&'a [u8], Kind), FontError> {
     let cff = |tag, cff2| Kind { tag, cff2 };
     match (face.idx.cff, face.idx.cff2) {

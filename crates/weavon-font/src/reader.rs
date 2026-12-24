@@ -27,7 +27,6 @@ pub(crate) fn i16_at(data: &[u8], offset: usize) -> Option<i16> {
     u16_at(data, offset).map(|v| i16::from_be_bytes(v.to_be_bytes()))
 }
 
-/// Reads a signed number with 14 fraction bits.
 pub(crate) fn f2dot14_at(data: &[u8], offset: usize) -> Option<f32> {
     i16_at(data, offset).map(|v| f32::from(v) / 16384.0)
 }
@@ -89,16 +88,11 @@ pub(crate) fn binary_search(
     None
 }
 
-/// The place of the first and the last value of a record. The record is for
-/// all values between these two values.
 pub(crate) type Ends = [usize; 2];
 
-/// A record starts with its only value.
 pub(crate) const KEY: Ends = [0, 0];
-/// A record starts with its first value and its last value.
 pub(crate) const RANGE: Ends = [0, 2];
 
-/// Finds the record of `value` in a sorted array of fixed-size records.
 pub(crate) fn find_record(
     data: &[u8],
     start: usize,

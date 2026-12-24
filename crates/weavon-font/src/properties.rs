@@ -1,5 +1,3 @@
-//! The script and the text segmentation properties of each character.
-
 pub(crate) mod flags;
 #[cfg(test)]
 mod source;
@@ -12,9 +10,7 @@ fn value(c: char) -> u16 {
     VALUES[RUNS.runs().number(u32::from(c))]
 }
 
-/// Returns the [`flags`] of a character.
 pub(crate) fn flags(c: char) -> u16 {
-    // No character before U+00A9 has a flag.
     if c < '\u{A9}' {
         return 0;
     }

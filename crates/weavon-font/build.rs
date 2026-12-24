@@ -1,6 +1,5 @@
 //! Writes the character tables in a packed form.
 
-// The build script uses only a part of these modules, which the crate shares.
 #[path = "src/bidi/classes.rs"]
 mod classes;
 #[path = "src/nfc/ccc_table.rs"]
@@ -34,14 +33,13 @@ fn characters() -> impl Iterator<Item = char> {
     (0..=u32::from(char::MAX)).filter_map(char::from_u32)
 }
 
-/// Writes the stream that `runs::Bits` reads.
 #[derive(Default)]
-struct Bits {
+struct BitWriter {
     bytes: Vec<u8>,
     len: usize,
 }
 
-impl Bits {
+impl BitWriter {
     fn bit(&mut self, bit: bool) {
         if self.len.is_multiple_of(8) {
             self.bytes.push(0);
@@ -52,7 +50,7 @@ impl Bits {
         self.len += 1;
     }
 
-    fn number(&mut self, value: usize, low: u32) {
+    fn exp_golomb(&mut self, value: usize, low: u32) {
         let value = value + (1 << low);
         let width = value.ilog2();
         for _ in low..width {
@@ -63,9 +61,9 @@ impl Bits {
         }
     }
 
-    fn signed(&mut self, value: i32, low: u32) {
+    fn zigzag(&mut self, value: i32, low: u32) {
         let number = (value << 1) ^ (value >> 31);
-        self.number(number.unsigned_abs() as usize, low);
+        self.exp_golomb(number.unsigned_abs() as usize, low);
     }
 
     fn source(&self, name: &str) -> String {
@@ -73,10 +71,9 @@ impl Bits {
     }
 }
 
-/// Finds the indices that `runs::Recent` turns into the values again.
-struct Recent(Vec<u8>);
+struct MoveToFront(Vec<u8>);
 
-impl Recent {
+impl MoveToFront {
     fn new() -> Self {
         Self(once(u8::MAX).chain(0..u8::MAX).collect())
     }
@@ -90,7 +87,7 @@ impl Recent {
     }
 }
 
-fn pack_runs(values: impl Iterator<Item = u8>) -> io::Result<Bits> {
+fn pack_runs(values: impl Iterator<Item = u8>) -> io::Result<BitWriter> {
     let mut found: Vec<(usize, u8)> = Vec::new();
     for value in values {
         match found.last_mut() {
@@ -98,14 +95,14 @@ fn pack_runs(values: impl Iterator<Item = u8>) -> io::Result<Bits> {
             _ => found.push((1, value)),
         }
     }
-    let mut bits = Bits::default();
-    bits.number(found.len(), 0);
-    let mut recent = Recent::new();
+    let mut bits = BitWriter::default();
+    bits.exp_golomb(found.len(), 0);
+    let mut recent = MoveToFront::new();
     for &(length, value) in &found {
-        bits.number(length - 1, 1);
+        bits.exp_golomb(length - 1, 1);
         let index = recent.index(value).checked_sub(1);
         let index = index.ok_or_else(|| io::Error::other("The first run has the number 255"))?;
-        bits.number(index, 0);
+        bits.exp_golomb(index, 0);
     }
     let mut unpacked = Vec::new();
     runs::each_run(bits.bytes.clone().leak(), |length, value| {
@@ -117,8 +114,6 @@ fn pack_runs(values: impl Iterator<Item = u8>) -> io::Result<Bits> {
     Ok(bits)
 }
 
-/// Writes a `RunTable` for all code points. A surrogate has the number of the
-/// character before it.
 fn run_table(name: &str, number: impl Fn(char) -> usize) -> io::Result<String> {
     let mut last = 0;
     let mut numbers = Vec::new();
@@ -141,7 +136,6 @@ fn run_table(name: &str, number: impl Fn(char) -> usize) -> io::Result<String> {
     ))
 }
 
-/// Writes a `RunTable` of the index of each value in a list, and the list.
 fn value_table<T: Copy + Ord + std::fmt::Debug>(
     name: &str,
     list: &str,
@@ -184,22 +178,22 @@ fn nfc() -> io::Result<String> {
     let mut compositions = composition::COMP.to_vec();
     compositions.sort_by_key(|&(_, _, composed)| composed);
     let seconds: BTreeSet<u16> = compositions.iter().map(|&(_, second, _)| second).collect();
-    let mut bits = Bits::default();
-    bits.number(seconds.len(), 0);
+    let mut bits = BitWriter::default();
+    bits.exp_golomb(seconds.len(), 0);
     let mut last = 0;
     for &second in &seconds {
-        bits.number(usize::from(second - last), 4);
+        bits.exp_golomb(usize::from(second - last), 4);
         last = second;
     }
-    bits.number(compositions.len(), 0);
-    let mut recent = Recent::new();
+    bits.exp_golomb(compositions.len(), 0);
+    let mut recent = MoveToFront::new();
     let (mut last_first, mut last_composed) = (0, 0);
     for (first, second, composed) in compositions {
-        bits.number(usize::from(composed - last_composed), 0);
-        bits.signed(i32::from(first) - last_first, 5);
+        bits.exp_golomb(usize::from(composed - last_composed), 0);
+        bits.zigzag(i32::from(first) - last_first, 5);
         let second = seconds.iter().position(|&known| known == second);
         let second = u8::try_from(second.unwrap_or(usize::MAX)).map_err(io::Error::other)?;
-        bits.number(recent.index(second), 0);
+        bits.exp_golomb(recent.index(second), 0);
         (last_first, last_composed) = (i32::from(first), composed);
     }
     out += &bits.source("PACKED_COMPOSITIONS");
@@ -215,15 +209,15 @@ fn bidi() -> io::Result<String> {
     let brackets: Vec<_> = characters()
         .filter_map(|c| Some((c, HardcodedBidiData.bidi_matched_opening_bracket(c)?)))
         .collect();
-    let mut bits = Bits::default();
-    bits.number(brackets.len(), 0);
+    let mut bits = BitWriter::default();
+    bits.exp_golomb(brackets.len(), 0);
     let mut last = 0;
     for (c, pair) in brackets {
         let c = i32::from(u16::try_from(u32::from(c)).map_err(io::Error::other)?);
         let opening = i32::from(u16::try_from(u32::from(pair.opening)).map_err(io::Error::other)?);
-        bits.number((c - last).unsigned_abs() as usize, 0);
-        bits.signed(opening - c, 0);
-        bits.number(usize::from(pair.is_open), 0);
+        bits.exp_golomb((c - last).unsigned_abs() as usize, 0);
+        bits.zigzag(opening - c, 0);
+        bits.exp_golomb(usize::from(pair.is_open), 0);
         last = c;
     }
     out += &bits.source("PACKED_BRACKETS");

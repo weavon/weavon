@@ -248,12 +248,10 @@ fn put_u32s(out: &mut Vec<u8>, values: &[u32]) {
     }
 }
 
-/// Adds zero bytes up to a multiple of 4 bytes.
 fn pad(out: &mut Vec<u8>) {
     out.resize(out.len().next_multiple_of(4), 0);
 }
 
-/// Returns the first `len` bytes of a table.
 fn header(table: &[u8], len: usize, t: [u8; 4]) -> Result<Vec<u8>, FontError> {
     let header = table.get(..len).ok_or(FontError::Truncated(t))?;
     Ok(header.to_vec())
@@ -276,7 +274,6 @@ fn to_u16(n: usize, t: [u8; 4]) -> Result<u16, FontError> {
     u16::try_from(n).map_err(|_| FontError::Overflow(t))
 }
 
-/// Returns a size as `u32`, or an overflow error for `t`.
 fn to_u32(n: usize, t: [u8; 4]) -> Result<u32, FontError> {
     u32::try_from(n).map_err(|_| FontError::Overflow(t))
 }
@@ -428,7 +425,6 @@ fn cmap_format4(entries: &[(u32, u16)]) -> Option<Vec<u8>> {
     let (bmp, _) = entries.split_at(entries.partition_point(|&(c, _)| c < 0xFFFF));
     let runs = || bmp.chunk_by(|a, b| a.0 + 1 == b.0);
     let count = runs().count() + 1;
-    // The end, the start, the delta and the range offset of each segment.
     let mut segments: Vec<[u16; 4]> = Vec::with_capacity(count);
     let mut ids: Vec<u16> = Vec::new();
     for run in runs() {
@@ -466,7 +462,6 @@ fn cmap_format4(entries: &[(u32, u16)]) -> Option<Vec<u8>> {
 
 /// Builds a format 12 subtable.
 fn cmap_format12(entries: &[(u32, u16)]) -> Result<Vec<u8>, FontError> {
-    // The first character, the last character and the first glyph.
     let mut groups: Vec<[u32; 3]> = Vec::new();
     for &(c, g) in entries {
         let g = u32::from(g);

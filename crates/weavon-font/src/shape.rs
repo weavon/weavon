@@ -81,33 +81,31 @@ pub struct ShapedGlyph {
 /// parentheses, guillemets, and directional math relations in RTL runs
 /// (UAX #9 rule L4).
 pub fn mirror_bidi_char(c: char) -> Option<char> {
-    let c = u16::try_from(u32::from(c)).ok()?;
     let &[a, b] = MIRRORED.iter().find(|pair| pair.contains(&c))?;
-    char::from_u32(u32::from(if a == c { b } else { a }))
+    Some(if a == c { b } else { a })
 }
 
-/// The characters that [`mirror_bidi_char`] exchanges.
-const MIRRORED: [[u16; 2]; 20] = [
-    [0x0028, 0x0029], // ( )
-    [0x003C, 0x003E], // < >
-    [0x005B, 0x005D], // [ ]
-    [0x007B, 0x007D], // { }
-    [0x00AB, 0x00BB], // « »
-    [0x2039, 0x203A], // ‹ ›
-    [0x2208, 0x220B], // ∈ ∋
-    [0x2209, 0x220C], // ∉ ∌
-    [0x2264, 0x2265], // ≤ ≥
-    [0x226A, 0x226B], // ≪ ≫
-    [0x2282, 0x2283], // ⊂ ⊃
-    [0x2286, 0x2287], // ⊆ ⊇
-    [0x2308, 0x2309], // ⌈ ⌉
-    [0x230A, 0x230B], // ⌊ ⌋
-    [0x27E8, 0x27E9], // ⟨ ⟩
-    [0x27EA, 0x27EB], // ⟪ ⟫
-    [0xFF08, 0xFF09], // （ ）
-    [0xFF1C, 0xFF1E], // ＜ ＞
-    [0xFF3B, 0xFF3D], // ［ ］
-    [0xFF5B, 0xFF5D], // ｛ ｝
+const MIRRORED: [[char; 2]; 20] = [
+    ['(', ')'],
+    ['<', '>'],
+    ['[', ']'],
+    ['{', '}'],
+    ['«', '»'],
+    ['‹', '›'],
+    ['∈', '∋'],
+    ['∉', '∌'],
+    ['≤', '≥'],
+    ['≪', '≫'],
+    ['⊂', '⊃'],
+    ['⊆', '⊇'],
+    ['⌈', '⌉'],
+    ['⌊', '⌋'],
+    ['⟨', '⟩'],
+    ['⟪', '⟫'],
+    ['（', '）'],
+    ['＜', '＞'],
+    ['［', '］'],
+    ['｛', '｝'],
 ];
 
 /// The result of [`shape`].
@@ -293,7 +291,6 @@ fn lam_alef(alef: char, joined: bool) -> Option<char> {
 /// Computes the positional form of each character from its effective joining
 /// type (logical order).
 fn arabic_forms_from_types(types: &[Joining]) -> Vec<Option<Form>> {
-    // Whether each character joins the character before and the next one.
     let mut joins = vec![(false, false); types.len()];
     let mut last: Option<(usize, Joining)> = None;
     for (i, &joining) in types.iter().enumerate() {
@@ -344,9 +341,7 @@ fn kern_with(face: &Face<'_>, lookups: &[u16], a: GlyphId, b: GlyphId) -> i16 {
 
 /// The Arabic `GSUB` lookups of one face.
 struct ArabicLookups {
-    /// The lookups of each [`Form`].
     forms: [Vec<u16>; 4],
-    /// The lookups of `rlig` and `liga`.
     ligatures: [Vec<u16>; 2],
 }
 

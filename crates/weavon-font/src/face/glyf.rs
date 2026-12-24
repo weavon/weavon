@@ -82,7 +82,6 @@ pub(crate) fn parse_simple(data: &[u8]) -> Result<Simple, FontError> {
         .map_err(|reason| bad(tag::GLYF, reason))
 }
 
-/// Reads a simple glyph. The result is `None` when the data is too short.
 fn read_simple(data: &[u8]) -> Option<Result<Simple, &'static str>> {
     let Ok(n_contours) = usize::try_from(i16_at(data, 0)?) else {
         return Some(Err("negative contour count in simple glyph"));
@@ -247,7 +246,6 @@ struct Budget {
     points: usize,
 }
 
-/// Returns the place of a glyph in the `glyf` table.
 fn glyph_range(loca: &[u8], loca_long: bool, gid: u16) -> Option<Range<usize>> {
     let offset = |index: usize| {
         if loca_long {
@@ -274,17 +272,16 @@ pub(super) fn glyf_has_vector_outline(loca: &[u8], glyf: &[u8], loca_long: bool,
         let Ok(n_contours) = usize::try_from(i16_at(glyph, 0)?) else {
             return Some(true);
         };
-        // The number of points up to the end of the contour before.
-        let mut before = 0;
+        let mut points_before = 0;
         for k in 0..n_contours {
             let points = usize::from(u16_at(glyph, 10 + 2 * k)?) + 1;
-            if points <= before {
+            if points <= points_before {
                 return None;
             }
-            if points - before >= 3 {
+            if points - points_before >= 3 {
                 return Some(true);
             }
-            before = points;
+            points_before = points;
         }
         None
     };
@@ -368,7 +365,6 @@ impl<'a> Face<'a> {
         self.outline_rec(g, &IDENTITY, 0, &mut budget, sink)
     }
 
-    // A trait object, so that the program has one copy for all sinks.
     fn outline_rec(
         &self,
         g: GlyphId,

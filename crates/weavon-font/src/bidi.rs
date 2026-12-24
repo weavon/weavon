@@ -5,23 +5,20 @@ use std::sync::OnceLock;
 use unicode_bidi::data_source::BidiMatchedOpeningBracket;
 use unicode_bidi::{BidiClass, BidiDataSource};
 
-use crate::runs::Bits;
+use crate::runs::BitReader;
 
 include!(concat!(env!("OUT_DIR"), "/bidi.rs"));
 
-/// Returns the brackets with their opening bracket, sorted. The stream has
-/// their count, and then for each bracket its distance from the last bracket,
-/// the signed distance of its opening bracket, and 1 for an opening bracket.
 fn brackets() -> &'static [(u16, u16, bool)] {
     static BRACKETS: OnceLock<Vec<(u16, u16, bool)>> = OnceLock::new();
     BRACKETS.get_or_init(|| {
-        let mut bits = Bits::new(PACKED_BRACKETS);
+        let mut bits = BitReader::new(PACKED_BRACKETS);
         let mut bracket = 0;
-        (0..bits.number(0))
+        (0..bits.exp_golomb(0))
             .map(|_| {
-                bracket += bits.number(0).cast_signed();
-                let opening = bracket + bits.signed(0);
-                (bracket as u16, opening as u16, bits.number(0) == 1)
+                bracket += bits.exp_golomb(0).cast_signed();
+                let opening = bracket + bits.zigzag(0);
+                (bracket as u16, opening as u16, bits.exp_golomb(0) == 1)
             })
             .collect()
     })

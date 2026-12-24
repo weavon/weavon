@@ -19,14 +19,10 @@ pub(super) struct Kind {
     pub(super) cff2: bool,
 }
 
-/// Why a table cannot be read or written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Fault {
-    /// The table ends before its declared end.
     Truncated,
-    /// The output is too large.
     Overflow,
-    /// The table has a value that is not valid.
     Bad(&'static str),
 }
 

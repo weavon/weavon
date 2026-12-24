@@ -6,7 +6,6 @@ use crate::text::BreakOpportunity;
 
 include!(concat!(env!("OUT_DIR"), "/line_break.rs"));
 
-/// The next state and the break for each class and each state.
 fn steps() -> &'static [u8] {
     static STEPS: OnceLock<Vec<u8>> = OnceLock::new();
     STEPS.get_or_init(|| {
