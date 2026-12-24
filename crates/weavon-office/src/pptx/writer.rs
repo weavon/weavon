@@ -543,7 +543,6 @@ struct DocumentState<'a, 'b> {
     context: &'a mut Context,
     options: &'a WriterOptions,
     slide_paths: Vec<String>,
-    /// The last slide with each heading identifier.
     heading_slides: HashMap<&'b str, usize>,
     media_sources: HashMap<String, Media>,
     svg_without_png: Vec<String>,

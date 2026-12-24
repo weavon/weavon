@@ -9,11 +9,10 @@ use super::flatten::Bullet;
 use super::runs::{length, number_style};
 use super::*;
 
-/// A text shape that has no end yet.
+#[must_use]
 pub(super) struct OpenShape {
     start: usize,
     id: usize,
-    /// The slot of the layout that the shape copies.
     slot: Option<usize>,
 }
 
@@ -197,8 +196,6 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         xml.push_str("</a:p>");
     }
 
-    /// Opens the shape of the layout slot, or a new text shape when the slot
-    /// is not free. The caller writes the paragraphs, then closes the shape.
     pub(super) fn open_placeholder(
         &mut self,
         xml: &mut String,
@@ -277,7 +274,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         }
     }
 
-    pub(super) fn close_shape(&mut self, xml: &mut String, shape: &OpenShape, animate: &[usize]) {
+    pub(super) fn close_shape(&mut self, xml: &mut String, shape: OpenShape, animate: &[usize]) {
         xml.push_str("</p:txBody>");
         xml.push_str(
             shape
@@ -290,7 +287,6 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         self.wrap_math(xml, shape.start);
     }
 
-    /// Marks the shape at `start` for programs without math when it has math.
     pub(super) fn wrap_math(&mut self, xml: &mut String, start: usize) {
         if std::mem::take(&mut self.has_math) {
             xml.insert_str(start, "<mc:AlternateContent><mc:Choice Requires=\"a14\">");
@@ -376,10 +372,10 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             pending.extend(children.into_iter().rev());
         }
         self.relationships.truncate(relationship_count);
-        self.close_shape(&mut xml, &body, &[]);
+        self.close_shape(&mut xml, body, &[]);
         let number = self.open_text_shape(&mut xml, Some("sldNum"), 2, None);
         self.plain_paragraph(&mut xml, &(self.slide + 1).to_string(), "", 1200, true);
-        self.close_shape(&mut xml, &number, &[]);
+        self.close_shape(&mut xml, number, &[]);
         weavon_data::push3(
             &mut xml,
             "</p:spTree></p:cSld>",

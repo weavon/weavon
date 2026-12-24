@@ -4,13 +4,13 @@ use super::cells::StringItem;
 use super::text_inlines;
 
 pub(super) fn struck_inlines(item: &StringItem<'_>) -> Option<Vec<Inline>> {
-    if item.plain.is_some() || !item.runs.iter().any(|&(_, strike)| strike) {
+    if item.plain.is_some() || !item.runs.iter().any(|run| run.struck) {
         return None;
     }
     let whitespace = |inline: &Inline| matches!(inline, Inline::Space | Inline::SoftBreak);
     let mut tokens = Vec::<(bool, Inline)>::new();
-    for &(ref text, strike) in &item.runs {
-        for inline in text_inlines(text) {
+    for run in &item.runs {
+        for inline in text_inlines(&run.text) {
             if whitespace(&inline)
                 && let Some((previous_strike, previous)) = tokens.last_mut()
                 && whitespace(previous)
@@ -18,9 +18,9 @@ pub(super) fn struck_inlines(item: &StringItem<'_>) -> Option<Vec<Inline>> {
                 if matches!(inline, Inline::SoftBreak) {
                     *previous = inline;
                 }
-                *previous_strike &= strike;
+                *previous_strike &= run.struck;
             } else {
-                tokens.push((strike, inline));
+                tokens.push((run.struck, inline));
             }
         }
     }

@@ -39,7 +39,6 @@ struct Builder<'a, 'b, 'c> {
     animations: Vec<(usize, usize)>,
     suppress_notes: bool,
     used_placeholders: Vec<usize>,
-    /// The open shape has math.
     has_math: bool,
 }
 
@@ -91,7 +90,7 @@ pub(super) fn draw_slide<'d>(
                     builder.plain_paragraph(&mut shapes, line, "ctr", size, false);
                 }
             }
-            builder.close_shape(&mut shapes, &shape, &[]);
+            builder.close_shape(&mut shapes, shape, &[]);
         }
     } else if !slide.title.is_empty() || slide.toc {
         let shape = builder.open_placeholder(&mut shapes, "title", 0, None);
@@ -100,7 +99,7 @@ pub(super) fn draw_slide<'d>(
         } else {
             builder.paragraph(&mut shapes, Paragraph::new(slide.title, 1), "", 3200)?;
         }
-        builder.close_shape(&mut shapes, &shape, &[]);
+        builder.close_shape(&mut shapes, shape, &[]);
     }
     if slide.toc {
         let toc_depth = builder.state.options.toc_depth;
@@ -224,8 +223,8 @@ pub(super) fn draw_endnotes(
     let mut shapes = String::new();
     let shape = builder.open_placeholder(&mut shapes, "title", 0, None);
     builder.plain_paragraph(&mut shapes, "Notes", "", 3200, false);
-    builder.close_shape(&mut shapes, &shape, &[]);
-    let bounds = builder.free_bounds(1);
+    builder.close_shape(&mut shapes, shape, &[]);
+    let bounds = builder.bounds_without_placeholder(1);
     let shape = builder.open_placeholder(&mut shapes, "", 1, bounds);
     let depth = builder.state.context.limits.max_nesting_depth;
     for (index, note) in notes.iter().enumerate() {
@@ -245,7 +244,7 @@ pub(super) fn draw_endnotes(
             builder.plain_paragraph(&mut shapes, prefix.trim_end(), "", 2000, false);
         }
     }
-    builder.close_shape(&mut shapes, &shape, &[]);
+    builder.close_shape(&mut shapes, shape, &[]);
     builder.finish(&shapes, "", None)
 }
 
@@ -271,8 +270,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         }
     }
 
-    /// Returns the place of `slot` when the layout has no shape for it.
-    fn free_bounds(&self, slot: usize) -> Option<Bounds> {
+    fn bounds_without_placeholder(&self, slot: usize) -> Option<Bounds> {
         self.reference
             .placeholder(self.layout, slot)
             .is_none()
@@ -285,7 +283,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         headings: &[Heading<'c>],
         has_notes: bool,
     ) -> Result<()> {
-        let bounds = self.free_bounds(1);
+        let bounds = self.bounds_without_placeholder(1);
         let shape = self.open_placeholder(shapes, "", 1, bounds);
         let start = shapes.len();
         self.suppress_notes = true;
@@ -317,7 +315,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             shapes.push_str("</a:p>");
         }
         self.suppress_notes = false;
-        self.close_shape(shapes, &shape, &[]);
+        self.close_shape(shapes, shape, &[]);
         Ok(())
     }
 
@@ -517,7 +515,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
                         index += 1;
                         paragraph += 1;
                     }
-                    self.close_shape(shapes, &open, &animation);
+                    self.close_shape(shapes, open, &animation);
                 }
                 Item::Table(table, depth) => {
                     self.table(shapes, table, *depth, bounds, slot)?;
@@ -543,7 +541,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
                         bounds.h = (bounds.h / 4).max(1);
                         let open = self.open_text_shape(shapes, None, 0, Some(bounds));
                         self.plain_paragraph(shapes, &caption, "ctr", 1400, false);
-                        self.close_shape(shapes, &open, &[]);
+                        self.close_shape(shapes, open, &[]);
                     }
                     index += 1;
                 }

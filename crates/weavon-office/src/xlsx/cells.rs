@@ -1,10 +1,8 @@
-//! The cells of one worksheet and the items of the shared strings.
-
 use std::borrow::Cow;
 
 use weavon_archive::xml::{XmlBudget, XmlElement, decode_utf8};
 
-use super::stream::{NotPlain, Stream};
+use super::stream::{NeedsTree, Stream};
 use super::*;
 use crate::package::PartXml;
 
@@ -33,48 +31,43 @@ impl CellKind {
     }
 }
 
-/// One `c` element with a valid place.
 pub(super) struct SheetCell<'a> {
     pub(super) place: CellPos,
     pub(super) kind: CellKind,
     pub(super) style: Option<usize>,
-    /// The text of `v`.
     pub(super) value: Cow<'a, str>,
-    /// The `is` of a cell of the kind `Inline`.
     pub(super) item: Option<Box<StringItem<'a>>>,
 }
 
-/// A string item: `si` in the shared strings, or `is` in an inline string
+/// A string item is `si` in the shared strings, or `is` in an inline string
 /// cell. It ignores the phonetic runs `rPh`.
 #[derive(Default)]
 pub(super) struct StringItem<'a> {
-    /// The text of the item without rich-text runs.
     pub(super) plain: Option<Cow<'a, str>>,
-    /// The text of each rich-text run, and whether it is struck out.
-    pub(super) runs: Vec<(Cow<'a, str>, bool)>,
+    pub(super) runs: Vec<TextRun<'a>>,
+}
+
+pub(super) struct TextRun<'a> {
+    pub(super) text: Cow<'a, str>,
+    pub(super) struck: bool,
 }
 
 impl StringItem<'_> {
-    /// Returns the text of the item. It joins the runs with no separator, so
-    /// that `Hel` and `lo` give `Hello`.
     pub(super) fn text(&self) -> String {
         match &self.plain {
             Some(text) => text.clone().into_owned(),
-            None => self.runs.iter().map(|(text, _)| &**text).collect(),
+            None => self.runs.iter().map(|run| &*run.text).collect(),
         }
     }
 
     pub(super) fn is_empty(&self) -> bool {
         match &self.plain {
             Some(text) => text.is_empty(),
-            None => self.runs.iter().all(|(text, _)| text.is_empty()),
+            None => self.runs.iter().all(|run| run.text.is_empty()),
         }
     }
 }
 
-/// Reads a worksheet. Returns the part without its rows when the rows are
-/// plain XML, and the cells in document order. The cells are `None` when the
-/// part has no `sheetData`.
 pub(super) fn read_sheet<'a>(
     package: &Package<'_>,
     bytes: &'a [u8],
@@ -95,7 +88,6 @@ pub(super) fn read_sheet<'a>(
     Ok((part, cells))
 }
 
-/// Reads each `si` of a shared strings part.
 pub(super) fn read_strings<T>(
     package: &Package<'_>,
     bytes: &[u8],
@@ -104,7 +96,7 @@ pub(super) fn read_strings<T>(
 ) -> Result<Vec<T>> {
     let read = |stream: &mut Stream<'_>| {
         let mut items = Vec::new();
-        while let Some(name) = stream.child()? {
+        while let Some(name) = stream.next_child()? {
             if name == "si" {
                 items.push(each(plain_item(stream)?));
             } else {
@@ -133,21 +125,21 @@ fn plain_part<'a, T>(
     bytes: &'a [u8],
     container: &'static str,
     depth: usize,
-    read: impl FnOnce(&mut Stream<'a>) -> std::result::Result<T, NotPlain>,
+    read: impl FnOnce(&mut Stream<'a>) -> std::result::Result<T, NeedsTree>,
 ) -> Option<(PartXml, T)> {
     let mut stream = Stream::open(decode_utf8(bytes).ok()?, container, budget)?;
     let content = read(&mut stream).ok()?;
     Some((stream.finish(container, depth)?, content))
 }
 
-fn plain_rows<'a>(stream: &mut Stream<'a>) -> std::result::Result<Vec<SheetCell<'a>>, NotPlain> {
+fn plain_rows<'a>(stream: &mut Stream<'a>) -> std::result::Result<Vec<SheetCell<'a>>, NeedsTree> {
     let mut cells = Vec::new();
-    while let Some(name) = stream.child()? {
+    while let Some(name) = stream.next_child()? {
         if name != "row" {
             stream.skip()?;
             continue;
         }
-        while let Some(name) = stream.child()? {
+        while let Some(name) = stream.next_child()? {
             match stream.attr("r").and_then(coordinate) {
                 Some(place) if name == "c" => cells.push(plain_cell(stream, place)?),
                 _ => stream.skip()?,
@@ -160,12 +152,12 @@ fn plain_rows<'a>(stream: &mut Stream<'a>) -> std::result::Result<Vec<SheetCell<
 fn plain_cell<'a>(
     stream: &mut Stream<'a>,
     place: CellPos,
-) -> std::result::Result<SheetCell<'a>, NotPlain> {
+) -> std::result::Result<SheetCell<'a>, NeedsTree> {
     let kind = CellKind::of(stream.attr("t"));
     let style = stream.attr("s").and_then(weavon_data::parse_usize);
     let mut value = None;
     let mut item = None;
-    while let Some(name) = stream.child()? {
+    while let Some(name) = stream.next_child()? {
         match name {
             "v" if value.is_none() => value = Some(stream.text()?),
             "is" if kind == CellKind::Inline && item.is_none() => {
@@ -183,23 +175,25 @@ fn plain_cell<'a>(
     })
 }
 
-fn plain_item<'a>(stream: &mut Stream<'a>) -> std::result::Result<StringItem<'a>, NotPlain> {
+fn plain_item<'a>(stream: &mut Stream<'a>) -> std::result::Result<StringItem<'a>, NeedsTree> {
     let mut item = StringItem::default();
-    while let Some(name) = stream.child()? {
+    while let Some(name) = stream.next_child()? {
         match name {
             "t" if item.plain.is_none() => item.plain = Some(stream.text()?),
             "r" => {
                 let mut text = None;
                 let mut struck = None;
-                while let Some(name) = stream.child()? {
+                while let Some(name) = stream.next_child()? {
                     match name {
                         "t" if text.is_none() => text = Some(stream.text()?),
                         "rPr" if struck.is_none() => struck = Some(plain_strike(stream)?),
                         _ => stream.skip()?,
                     }
                 }
-                item.runs
-                    .push((text.unwrap_or_default(), struck.unwrap_or_default()));
+                item.runs.push(TextRun {
+                    text: text.unwrap_or_default(),
+                    struck: struck.unwrap_or_default(),
+                });
             }
             _ => stream.skip()?,
         }
@@ -207,9 +201,9 @@ fn plain_item<'a>(stream: &mut Stream<'a>) -> std::result::Result<StringItem<'a>
     Ok(item)
 }
 
-fn plain_strike(stream: &mut Stream<'_>) -> std::result::Result<bool, NotPlain> {
+fn plain_strike(stream: &mut Stream<'_>) -> std::result::Result<bool, NeedsTree> {
     let mut struck = None;
-    while let Some(name) = stream.child()? {
+    while let Some(name) = stream.next_child()? {
         if name == "strike" && struck.is_none() {
             struck = Some(is_struck(stream.attr("val")));
         }
@@ -241,12 +235,12 @@ fn tree_item(item: &XmlElement, ns: &str) -> StringItem<'static> {
         plain: child_text(item, ns, "t"),
         runs: item
             .children_ns(ns, "r")
-            .map(|run| {
-                let struck = run
+            .map(|run| TextRun {
+                text: child_text(run, ns, "t").unwrap_or_default(),
+                struck: run
                     .child(ns, "rPr")
                     .and_then(|props| props.child(ns, "strike"))
-                    .is_some_and(|strike| is_struck(strike.attr_unqualified("val")));
-                (child_text(run, ns, "t").unwrap_or_default(), struck)
+                    .is_some_and(|strike| is_struck(strike.attr_unqualified("val"))),
             })
             .collect(),
     }
@@ -285,7 +279,6 @@ mod tests {
 
     #[test]
     fn each_form_of_the_same_rows_gives_the_same_table_and_uses_the_same_memory() {
-        // The space in the end tag needs the tree parser.
         let tree_rows = ROWS.replacen("</row>", "</row >", 1);
         let expected = read(&tree_rows, u64::MAX).unwrap();
         for part in ["One", "0.1", "#N/A", "Strikeout", "new"] {

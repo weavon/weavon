@@ -25,7 +25,6 @@ pub(super) fn length(value: Option<&str>, area: i64, dpi: i64) -> Option<i64> {
     Some(((value * scale) as i64).clamp(1, area))
 }
 
-/// Returns the two parts of the name of a numbering scheme.
 pub(super) fn number_style(list: ListAttributes) -> [&'static str; 2] {
     let style = match list.style {
         ListNumberStyle::LowerRoman => "romanLc",
@@ -72,7 +71,6 @@ impl<'c> Builder<'_, '_, 'c> {
         }
     }
 
-    /// Writes `prefix` and the runs of `inlines` to `xml`.
     pub(super) fn runs(
         &mut self,
         xml: &mut String,
@@ -280,14 +278,11 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 }
 
-/// Joins neighbours of one style to one run.
 struct RunWriter<'x> {
     out: &'x mut String,
     start: usize,
-    /// The end of the last complete run.
     closed: usize,
-    /// The bytes of text in the open run, before the escape.
-    pending: usize,
+    open_text_bytes: usize,
     style: Style,
 }
 
@@ -297,7 +292,7 @@ impl<'x> RunWriter<'x> {
             start: out.len(),
             closed: out.len(),
             out,
-            pending: 0,
+            open_text_bytes: 0,
             style,
         }
     }
@@ -307,17 +302,17 @@ impl<'x> RunWriter<'x> {
             self.close();
             self.style = style;
         }
-        if self.pending == 0 && !text.is_empty() {
+        if self.open_text_bytes == 0 && !text.is_empty() {
             open_run(self.out, style);
         }
-        self.pending += text.len();
+        self.open_text_bytes += text.len();
         escape_content(text, self.out);
     }
 
     fn close(&mut self) {
-        if self.pending != 0 {
+        if self.open_text_bytes != 0 {
             self.out.push_str(RUN_END);
-            self.pending = 0;
+            self.open_text_bytes = 0;
         }
         self.closed = self.out.len();
     }
@@ -328,9 +323,8 @@ impl<'x> RunWriter<'x> {
         self.closed = self.out.len();
     }
 
-    /// The size of the complete runs and of the text in the open run.
     fn size(&self) -> usize {
-        (self.closed - self.start).saturating_add(self.pending)
+        (self.closed - self.start).saturating_add(self.open_text_bytes)
     }
 }
 
@@ -342,7 +336,6 @@ pub(super) fn push_run(xml: &mut String, text: &str, style: Style) {
     xml.push_str(RUN_END);
 }
 
-/// Writes a run up to its text.
 fn open_run(xml: &mut String, style: Style) {
     xml.push_str("<a:r><a:rPr");
     for (enabled, attribute) in [

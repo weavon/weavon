@@ -287,7 +287,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         } else {
             let shape = self.open_text_shape(xml, None, 0, Some(bounds));
             self.plain_paragraph(xml, &caption, "ctr", 1400, false);
-            self.close_shape(xml, &shape, &[]);
+            self.close_shape(xml, shape, &[]);
         }
     }
 
@@ -388,7 +388,6 @@ struct TableGrid<'c> {
     imported: bool,
     row_height: i64,
     covering: Vec<Merge>,
-    /// Where the table starts in the output.
     start: usize,
 }
 

@@ -2,7 +2,6 @@ use weavon_core::Error;
 
 use super::*;
 
-/// The cells of one window, in row order.
 struct SheetWindow<'a> {
     cells: Vec<SheetCell<'a>>,
     start_row: usize,
@@ -17,7 +16,6 @@ impl<'a> SheetWindow<'a> {
         self.start_row > self.end_row || self.start_col > self.end_col
     }
 
-    /// Returns the cells of `row`, in column order.
     fn row(&self, row: usize) -> &[SheetCell<'a>] {
         let start = self.cells.partition_point(|cell| cell.place.0 < row);
         let rest = self.cells.at(start..);
@@ -31,7 +29,6 @@ fn cell_at<'c, 'a>(row: &'c [SheetCell<'a>], col: usize) -> Option<&'c SheetCell
         .and_then(|at| row.get(at))
 }
 
-/// Opens the workbook and returns the path of the sheet that `sheet` names.
 fn open_sheet<'a>(
     bytes: &'a [u8],
     sheet: Option<&str>,
@@ -91,7 +88,6 @@ fn cell_has_value(cell: &SheetCell<'_>, strings: &[SharedText]) -> bool {
     }
 }
 
-/// Drops the cells after `last_row`. Returns true when one of them has a value.
 fn cap_rows(cells: &mut Vec<SheetCell<'_>>, last_row: usize, strings: &[SharedText]) -> bool {
     let mut truncated = false;
     cells.retain(|cell| {
@@ -121,7 +117,7 @@ fn sheet_window<'a>(
     } else if max_rows == Some(0) {
         truncated = cap_rows(&mut cells, 0, strings);
     }
-    keep_last(&mut cells, |cell| cell.place);
+    sort_keep_last(&mut cells, |cell| cell.place);
     let columns = cells.iter().map(|cell| cell.place.1);
     let (first_col, end_col) = (columns.clone().min(), columns.max().unwrap_or(0));
     let mut end_row = cells.last().map_or(0, |cell| cell.place.0);
@@ -190,7 +186,11 @@ where
     let Some((mut book, path)) = open_sheet(bytes, sheet, context)? else {
         return Ok(Vec::new());
     };
-    book.load(true, book.native, false)?;
+    let form = TextForm {
+        breaks: book.native,
+        strikes: false,
+    };
+    book.load(true, form)?;
     let part = book.package.read(&path)?;
     let (_, cells) = read_sheet(&book.package, &part, &book.ns)?;
     let window = sheet_window(cells, &book.strings, range, max_rows);
@@ -262,7 +262,7 @@ pub(super) fn extract_sheet_values_inner(
     let Some((mut book, path)) = open_sheet(bytes, sheet, context)? else {
         return Ok(table);
     };
-    book.load(false, false, false)?;
+    book.load(false, TextForm::default())?;
     let part = book.package.read(&path)?;
     let (_, cells) = read_sheet(&book.package, &part, &book.ns)?;
     let window = sheet_window(cells, &book.strings, range, max_rows);
@@ -332,7 +332,7 @@ fn decode_sheet_value(book: &mut Book<'_>, cell: &SheetCell<'_>) -> Result<Sheet
     Ok(match cell.kind {
         CellKind::Inline => match &cell.item {
             Some(item) => {
-                let item = SharedText::from_item(item, false, false);
+                let item = SharedText::from_item(item, TextForm::default());
                 book.charge(item.bytes, "Cell text exceeds the output limit")?;
                 text(item.text)
             }
@@ -367,7 +367,7 @@ fn decode_cell(book: &mut Book<'_>, cell: Option<&SheetCell<'_>>) -> Result<Cell
     let Some(cell) = cell else {
         return Ok(Cell::default());
     };
-    let inlines = book.value_inlines(cell, true)?;
+    let inlines = book.unformatted_inlines(cell, true)?;
     let inlines = book.styled(cell, inlines);
     Ok(Cell {
         content: if inlines.is_empty() {

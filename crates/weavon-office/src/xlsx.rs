@@ -127,7 +127,7 @@ pub(crate) fn read_without_tables(bytes: &[u8], context: &mut Context) -> weavon
 
 fn read_xlsx_inner(bytes: &[u8], context: &mut Context, tables: Tables) -> Result<Pandoc> {
     let mut book = Book::open(bytes, context)?;
-    book.load(true, book.native, book.native)?;
+    book.load(true, TextForm::native(book.native))?;
     let mut remaining_cells = context.limits.max_table_cells;
     let mut blocks = Vec::new();
     for (index, SheetRef { name, rel_id }) in
@@ -305,7 +305,7 @@ fn parse_clipped_merges(
             }
         }
     }
-    keep_last(&mut spans, |&(place, _)| place);
+    sort_keep_last(&mut spans, |&(place, _)| place);
     rects.sort_cold();
     rects.dedup();
     ClippedMerges { spans, rects }
@@ -330,8 +330,7 @@ fn coordinate(value: &str) -> Option<(usize, usize)> {
     (row > 0).then_some((row, col))
 }
 
-/// Sorts `items` by place and keeps the last item of each place.
-fn keep_last<T>(items: &mut Vec<T>, place: impl Fn(&T) -> CellPos) {
+fn sort_keep_last<T>(items: &mut Vec<T>, place: impl Fn(&T) -> CellPos) {
     if !items.is_sorted_by(|a, b| place(a) < place(b)) {
         items.reverse();
         items.sort_cold_by_key(&place);
@@ -346,7 +345,7 @@ fn sheet_table(
     links: &HashMap<CellPos, CellLink<'_>>,
     remaining_cells: &mut usize,
 ) -> Result<Option<Block>> {
-    keep_last(&mut occupied, |cell| cell.place);
+    sort_keep_last(&mut occupied, |cell| cell.place);
     let (Some(first), Some(last)) = (occupied.first(), occupied.last()) else {
         return Ok(None);
     };
@@ -375,7 +374,7 @@ fn sheet_table(
     let mut contents: Vec<(CellPos, Vec<Inline>)> = Vec::with_capacity(occupied.len());
     for cell in &occupied {
         let (row, col) = cell.place;
-        let mut inlines = book.cell_inlines(cell)?;
+        let mut inlines = book.formatted_inlines(cell)?;
         let has_text = inlines.iter().any(|inline| match inline {
             Inline::Str(_) => true,
             Inline::Strikeout(items) => items.iter().any(|item| matches!(item, Inline::Str(_))),
@@ -480,7 +479,6 @@ fn sheet_table(
     Ok(Some(table(width, rows)))
 }
 
-/// Drops the items before `place`, and takes the item at `place`.
 fn take_at<T>(
     items: &mut std::iter::Peekable<impl Iterator<Item = (CellPos, T)>>,
     place: CellPos,
@@ -606,7 +604,6 @@ fn read_double(value: &str) -> Option<f64> {
     Some(if negative { -number } else { number })
 }
 
-/// Returns the number in `value` as Pandoc shows it.
 fn shown_double(value: &str) -> Option<String> {
     let digits = value.strip_prefix('-').unwrap_or(value);
     let whole = digits.bytes().position(|byte| byte == b'.');
@@ -626,11 +623,27 @@ struct SharedText {
     struck: Option<Box<[Inline]>>,
 }
 
+#[derive(Clone, Copy, Default)]
+struct TextForm {
+    breaks: bool,
+    strikes: bool,
+}
+
+impl TextForm {
+    fn native(native: bool) -> Self {
+        Self {
+            breaks: native,
+            strikes: native,
+        }
+    }
+}
+
 impl SharedText {
-    /// `breaks` keeps each line break, and `strikes` keeps the struck-out runs.
-    fn from_item(item: &StringItem<'_>, breaks: bool, strikes: bool) -> Self {
-        let mut text = Self::new(item.text(), breaks);
-        if strikes && let Some(inlines) = rich_text::struck_inlines(item) {
+    fn from_item(item: &StringItem<'_>, form: TextForm) -> Self {
+        let mut text = Self::new(item.text(), form.breaks);
+        if form.strikes
+            && let Some(inlines) = rich_text::struck_inlines(item)
+        {
             let count = inlines.len().saturating_add(
                 inlines
                     .iter()
@@ -707,9 +720,7 @@ fn is_separator(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\r' | b'\n')
 }
 
-/// Splits `text` into words and the gaps between them. A gap with a line break
-/// gives one break, or one for each break in the text when `native` is set.
-fn split_text<'a>(mut text: &'a str, native: bool, mut emit: impl FnMut(TextPart<'a>)) {
+fn split_text<'a>(mut text: &'a str, each_break: bool, mut emit: impl FnMut(TextPart<'a>)) {
     let split = |text: &'a str, at: Option<usize>| text.split_at(at.unwrap_or(text.len()));
     while !text.is_empty() {
         let (word, rest) = split(text, text.bytes().position(is_separator));
@@ -721,14 +732,13 @@ fn split_text<'a>(mut text: &'a str, native: bool, mut emit: impl FnMut(TextPart
         let mut breaks = 0;
         let mut previous = b' ';
         for byte in gap.bytes() {
-            // CR LF is one line break.
             breaks += usize::from(byte == b'\r' || (byte == b'\n' && previous != b'\r'));
             previous = byte;
         }
         if breaks == 0 && !gap.is_empty() {
             emit(TextPart::Space);
         }
-        for _ in 0..if native { breaks } else { breaks.min(1) } {
+        for _ in 0..if each_break { breaks } else { breaks.min(1) } {
             emit(TextPart::Break);
         }
     }

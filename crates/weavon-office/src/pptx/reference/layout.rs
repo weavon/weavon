@@ -176,7 +176,6 @@ impl Placeholder {
         }
     }
 
-    /// Writes the shape up to its paragraphs.
     pub(crate) fn open(&self, out: &mut String, bounds: Option<Bounds>, inherit_bounds: bool) {
         out.push_str(&self.before_properties);
         match bounds {
