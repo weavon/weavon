@@ -11,6 +11,7 @@ mod files;
 mod matrix;
 mod oracle;
 mod ordered_json;
+mod random;
 #[cfg(test)]
 mod records;
 mod run;
@@ -34,7 +35,8 @@ const USAGE: &str = "\
 Usage: weavon-harness COMMAND [OPTIONS]
 
 Commands:
-  record          Run the oracle for each unit that has no current expected result.
+  record          Run the oracle for each unit that has no current expected result, and
+                  store the result when a second run agrees.
   run             Run Weavon for each unit and compare with the expected results.
   verify-oracle   Run the oracle again and check that the expected results are current.
   show UNIT_ID    Run one unit and print the expected result and the Weavon result.

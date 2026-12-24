@@ -372,7 +372,7 @@ fn rejects_fixture_arguments_that_escape_the_repository() {
         let error = session
             .weavon()
             .unwrap()
-            .run_unit(&unit, b"", &session.work_dir(0), &fixture.root)
+            .run_unit(&unit, b"", &session.work_dir(0), &fixture.root, false)
             .unwrap_err();
         assert!(error.contains("is not a safe relative path"), "{error}");
     }
@@ -408,7 +408,7 @@ fn stages_the_epub_writer_baseline_stylesheet() {
     let actual = session
         .weavon()
         .unwrap()
-        .run_unit(unit, &stdin, &session.work_dir(0), &root)
+        .run_unit(unit, &stdin, &session.work_dir(0), &root, false)
         .unwrap();
     assert_eq!(actual.exit, 0);
     assert_eq!(
@@ -837,7 +837,7 @@ fn at_most_two_oracle_processes_run_at_the_same_time() {
     }
     let log = fs::read_to_string(format!("{running}.log")).unwrap();
     let counts: Vec<usize> = log.lines().map(|l| l.trim().parse().unwrap()).collect();
-    assert_eq!(counts.len(), 12, "{log}");
+    assert_eq!(counts.len(), 18, "{log}");
     assert!(counts.iter().all(|&n| (1..=2).contains(&n)), "{log}");
     assert!(
         counts.contains(&2),
@@ -866,7 +866,7 @@ fn verify_oracle_runs_the_oracle_only_for_results_that_it_did_not_confirm() {
         verify_oracle(fixture.session("verify-oracle", extra, &oracle, &oracle)).unwrap()
     };
     assert!(record(fixture.session("record", &[], &oracle, &oracle)).unwrap());
-    assert_eq!(count(), 6);
+    assert_eq!(count(), 12);
 
     // A record with no change starts no conversion and does not write the expected file:
     // a write would make the compact text of the file pretty again.
@@ -876,19 +876,19 @@ fn verify_oracle_runs_the_oracle_only_for_results_that_it_did_not_confirm() {
     let compact = value.to_string();
     fs::write(&expected_file, &compact).unwrap();
     assert!(record(fixture.session("record", &[], &oracle, &oracle)).unwrap());
-    assert_eq!(count(), 6);
+    assert_eq!(count(), 12);
     assert_eq!(fs::read_to_string(&expected_file).unwrap(), compact);
 
     assert!(verify(&[]));
-    assert_eq!(count(), 12);
+    assert_eq!(count(), 18);
     assert!(verify(&[]));
     assert_eq!(
         count(),
-        12,
+        18,
         "a confirmed result that did not change runs again"
     );
     assert!(verify(&["--all"]));
-    assert_eq!(count(), 18);
+    assert_eq!(count(), 24);
 
     // A stored result that changed after the check runs again, and the check finds it. The
     // write unit of the case runs again too, because its input is the changed tree.
@@ -900,11 +900,11 @@ fn verify_oracle_runs_the_oracle_only_for_results_that_it_did_not_confirm() {
     *read = edited;
     cases::save_expected(&expected_dir, "s/f", &stored).unwrap();
     assert!(!verify(&[]));
-    assert_eq!(count(), 20);
+    assert_eq!(count(), 26);
     assert!(!verify(&[]));
     assert_eq!(
         count(),
-        22,
+        28,
         "a result that the oracle did not confirm runs again"
     );
 
@@ -914,7 +914,7 @@ fn verify_oracle_runs_the_oracle_only_for_results_that_it_did_not_confirm() {
     )
     .unwrap();
     assert!(!verify(&[]));
-    assert_eq!(count(), 28);
+    assert_eq!(count(), 34);
 }
 
 #[cfg(unix)]

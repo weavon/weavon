@@ -22,7 +22,7 @@ const ZIP_FORMATS: [&str; 7] = [
 ];
 
 /// The largest total size of the entries that the harness reads from one archive.
-const MAX_ARCHIVE_BYTES: u64 = 512 << 20;
+pub(crate) const MAX_ARCHIVE_BYTES: u64 = 512 << 20;
 
 /// The largest number of entries that the harness reads from one archive.
 const MAX_ARCHIVE_ENTRIES: usize = 100_000;

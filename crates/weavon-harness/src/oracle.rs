@@ -218,6 +218,42 @@ enum RecordUpdate {
     MissingTree,
 }
 
+/// A ZIP entry stores its time in steps of 2 s. Two runs that are so close
+/// do not show a value that changes only from day to day.
+const CLOCK_STEP: Duration = Duration::from_secs(2);
+
+fn stable_outcome(
+    session: &Session,
+    oracle: &Program,
+    worker: usize,
+    unit: &Unit,
+    stdin: &[u8],
+) -> Result<Outcome, String> {
+    let first_dir = session.work_dir(worker);
+    let second_dir = session.scratch.path().join(format!("again{worker}"));
+    let run_twice = |fix_random| -> Result<_, String> {
+        let run = |dir| oracle.run_unit(unit, stdin, dir, &session.config.root, fix_random);
+        let first = run(&first_dir)?;
+        if unit.reads_the_clock() {
+            std::thread::sleep(CLOCK_STEP);
+        }
+        Ok((first, run(&second_dir)?))
+    };
+    let (first, second) = run_twice(false)?;
+    if first.same_result(&second) {
+        return Ok(first);
+    }
+    let (mut first, second) = run_twice(true)?;
+    if !first.same_result(&second) {
+        return Err(format!(
+            "two runs of the oracle give a different {}, so the unit has no stable result",
+            first.differences(&second).join(", ")
+        ));
+    }
+    first.random_fixed = true;
+    Ok(first)
+}
+
 pub(super) fn record(mut session: Session) -> Result<bool, String> {
     let (oracle, declared) = checked_oracle(&session)?;
     let version = declared.version.clone();
@@ -251,7 +287,7 @@ pub(super) fn record(mut session: Session) -> Result<bool, String> {
             let Some(stdin) = stdin else {
                 return RecordUpdate::MissingTree;
             };
-            match oracle.run_unit(unit, stdin, &session.work_dir(worker), &session.config.root) {
+            match stable_outcome(&session, &oracle, worker, unit, stdin) {
                 Ok(mut outcome) => {
                     outcome.key = unit.fingerprint(stdin);
                     RecordUpdate::Recorded(outcome.stored_for(unit))
@@ -368,12 +404,17 @@ pub(super) fn verify_oracle(session: Session) -> Result<bool, String> {
     let unchanged = session.units.len() - todo.len();
     let fresh = parallel_map(&todo, session.oracle_jobs(), |worker, unit| {
         let stdin = session.stdin(unit)?;
-        Some(oracle.run_unit(
-            unit,
-            &stdin,
-            &session.work_dir(worker),
-            &session.config.root,
-        ))
+        Some(
+            oracle.run_unit(
+                unit,
+                &stdin,
+                &session.work_dir(worker),
+                &session.config.root,
+                session
+                    .stored(unit)
+                    .is_some_and(|stored| stored.random_fixed),
+            ),
+        )
     });
     let mut different = 0usize;
     let mut checked = 0usize;

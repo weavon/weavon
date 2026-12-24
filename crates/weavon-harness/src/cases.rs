@@ -162,6 +162,12 @@ impl Unit {
         format!("{:016x}", hash.0)
     }
 
+    pub(crate) fn reads_the_clock(&self) -> bool {
+        self.unset_env
+            .iter()
+            .any(|name| name == "SOURCE_DATE_EPOCH")
+    }
+
     /// The local identifier of the read unit of the same case.
     pub(crate) fn read_unit_id(&self) -> String {
         let case = self.local_id.split('#').next().unwrap_or(&self.local_id);
@@ -578,6 +584,8 @@ pub(crate) struct Outcome {
     /// The fingerprint of the unit input when the oracle result was recorded.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub key: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) random_fixed: bool,
     /// The exit code.
     pub exit: i32,
     #[serde(default)]
@@ -593,6 +601,7 @@ impl Outcome {
     pub(crate) fn new(exit: i32, stdout: Vec<u8>, stderr: Vec<u8>) -> Self {
         Outcome {
             key: String::new(),
+            random_fixed: false,
             exit,
             stdout: Stdout::Bytes(Captured::new(stdout)),
             stderr: Captured::new(stderr),
@@ -693,15 +702,40 @@ impl Outcome {
                 }
             }
         }
+        if self.random_fixed {
+            hash.field(b"\0random-fixed");
+        }
         format!("{:016x}", hash.0)
     }
 
-    /// Compares the exit code, both outputs and file changes. Ignores the fingerprint.
+    pub(crate) fn differences(&self, other: &Outcome) -> Vec<String> {
+        let mut parts = Vec::new();
+        let mut check = |same: bool, name: &str| {
+            if !same {
+                parts.push(name.to_owned());
+            }
+        };
+        check(self.exit == other.exit, "exit code");
+        check(self.stdout == other.stdout, "stdout");
+        check(self.stderr == other.stderr, "stderr");
+        check(
+            self.file_changes.is_some() == other.file_changes.is_some(),
+            "list of file changes",
+        );
+        let files = |outcome: &Outcome| outcome.file_changes.clone().unwrap_or_default();
+        let (mine, theirs) = (files(self), files(other));
+        for path in mine
+            .keys()
+            .chain(theirs.keys().filter(|p| !mine.contains_key(*p)))
+        {
+            check(mine.get(path) == theirs.get(path), &format!("file {path}"));
+        }
+        parts
+    }
+
+    /// Compares the exit code, both outputs and file changes. Ignores the other fields.
     pub(crate) fn same_result(&self, other: &Outcome) -> bool {
-        self.exit == other.exit
-            && self.stdout == other.stdout
-            && self.stderr == other.stderr
-            && self.file_changes == other.file_changes
+        self.differences(other).is_empty()
     }
 }
 

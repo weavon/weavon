@@ -156,6 +156,7 @@ pub(super) fn run_units<'a>(session: &'a Session, weavon: &Program) -> Vec<UnitR
             &stdin,
             &session.work_dir(worker),
             &session.config.root,
+            expected.random_fixed,
         ) {
             Ok(actual) => {
                 let verdict = compare::compare(unit, expected, &actual);
@@ -169,6 +170,7 @@ pub(super) fn run_units<'a>(session: &'a Session, weavon: &Program) -> Vec<UnitR
                             &stdin,
                             &session.work_dir(worker),
                             &session.config.root,
+                            expected.random_fixed,
                         )
                         .is_ok_and(|plain| compare::compare(unit, expected, &plain).pass)
                 {
@@ -487,7 +489,8 @@ fn print_block(title: &str, bytes: &[u8]) {
 
 /// Prints the stdout of the oracle for a unit whose stored result keeps only
 /// a digest.
-fn print_oracle_stdout(session: &Session, unit: &Unit, digest: &OutputDigest) {
+fn print_oracle_stdout(session: &Session, unit: &Unit, expected: &Outcome) {
+    let digest = expected.stdout().digest();
     println!(
         "expected stdout: {} bytes with SHA-256 {}",
         digest.bytes, digest.sha256
@@ -496,12 +499,16 @@ fn print_oracle_stdout(session: &Session, unit: &Unit, digest: &OutputDigest) {
         .stdin(unit)
         .ok_or_else(|| session.skip_cause(unit))
         .and_then(|stdin| {
-            session
-                .oracle()?
-                .run_unit(unit, &stdin, &session.work_dir(0), &session.config.root)
+            session.oracle()?.run_unit(
+                unit,
+                &stdin,
+                &session.work_dir(0),
+                &session.config.root,
+                expected.random_fixed,
+            )
         });
     match fresh.map(|outcome| outcome.stdout_bytes().unwrap_or_default()) {
-        Ok(bytes) if OutputDigest::of(&bytes) == *digest => {
+        Ok(bytes) if OutputDigest::of(&bytes) == digest => {
             print_block("expected stdout (from the oracle)", &bytes);
         }
         Ok(_) => println!("harness: the oracle stdout has a different digest now. Run record."),
@@ -537,7 +544,7 @@ pub(super) fn show(mut session: Session) -> Result<bool, String> {
         println!("expected exit code: {}", expected.exit);
         match expected.stdout_bytes() {
             Some(bytes) => print_block("expected stdout", &bytes),
-            None => print_oracle_stdout(&session, unit, &expected.stdout().digest()),
+            None => print_oracle_stdout(&session, unit, expected),
         }
         print_block("expected stderr", &expected.stderr_bytes());
         if let Some(changes) = &expected.file_changes {

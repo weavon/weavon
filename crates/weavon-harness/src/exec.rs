@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use crate::cases::{Outcome, Unit};
 use crate::files::{CaptureFiles, Snapshot};
+use crate::random;
 
 /// The time that both programs see as the current time, so that dates in the output are equal.
 pub(crate) const SOURCE_DATE_EPOCH: &str = "1700000000";
@@ -284,11 +285,13 @@ fn read_in_thread<R: Read + Send + 'static>(pipe: Option<R>) -> mpsc::Receiver<V
 /// What a run adds to the work directory and to the environment.
 struct Setup<'a> {
     files: &'a BTreeMap<String, Vec<u8>>,
+    fixtures: &'a BTreeMap<String, Vec<u8>>,
     env: &'a BTreeMap<String, String>,
     unset_env: &'a [String],
     capture: Option<&'a CaptureFiles>,
     /// The folder that holds the fixtures that the arguments name.
     repo_root: Option<&'a Path>,
+    fix_random: bool,
 }
 
 /// Gets the time since the start of the program, and returns true at the limit.
@@ -326,10 +329,12 @@ impl Program {
     ) -> Result<Outcome, String> {
         let setup = Setup {
             files,
+            fixtures: &BTreeMap::new(),
             env: &BTreeMap::new(),
             unset_env: &[],
             capture: None,
             repo_root: None,
+            fix_random: false,
         };
         self.run_captured(args, stdin, work_dir, setup, limit)
     }
@@ -340,6 +345,7 @@ impl Program {
         stdin: &[u8],
         work_dir: &Path,
         repo_root: &Path,
+        fix_random: bool,
     ) -> Result<Outcome, String> {
         // The stored conformance outputs were recorded by the Unix Pandoc
         // oracle (where `--eol=native` is LF). On Windows, ask Weavon for LF
@@ -363,10 +369,12 @@ impl Program {
         };
         let setup = Setup {
             files: &unit.files,
+            fixtures: &unit.fixtures,
             env: &unit.env,
             unset_env: &unit.unset_env,
             capture: unit.capture_files.as_ref(),
             repo_root: Some(repo_root),
+            fix_random,
         };
         self.run_captured(args, stdin, work_dir, setup, &|elapsed| {
             elapsed >= self.timeout
@@ -383,10 +391,12 @@ impl Program {
     ) -> Result<Outcome, String> {
         let Setup {
             files,
+            fixtures,
             env,
             unset_env,
             capture,
             repo_root,
+            fix_random,
         } = setup;
         let isolated = capture.map(|_| {
             static RUN: AtomicUsize = AtomicUsize::new(0);
@@ -533,6 +543,24 @@ impl Program {
                 "the oracle reached its heap limit (GHCRTS={options})"
             ));
         }
+        let stdout = if fix_random {
+            let is_input = |value: &str| {
+                random::contains(stdin, value)
+                    || args.iter().any(|arg| arg.contains(value))
+                    || files
+                        .values()
+                        .chain(fixtures.values())
+                        .any(|bytes| random::contains(bytes, value))
+            };
+            let is_output = |path: &Path| {
+                !path.starts_with(crate::cases::FIXTURE_PREFIX)
+                    && !path.to_str().is_some_and(|name| files.contains_key(name))
+            };
+            random::fix_files(work_dir, &is_output, &is_input)?;
+            random::fixed(&stdout, &is_input).unwrap_or(stdout)
+        } else {
+            stdout
+        };
         let mut outcome = Outcome::new(exit, stdout, stderr);
         if let Some((capture, before)) = capture.zip(before) {
             outcome.file_changes =
