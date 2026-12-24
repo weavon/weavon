@@ -73,6 +73,12 @@ impl<'a> ByteReader<'a> {
         Ok(head)
     }
 
+    /// Takes a record of `N` bytes. One check of the length covers each field of the record.
+    #[inline(always)]
+    pub(crate) fn record<const N: usize>(&mut self) -> Result<Self> {
+        Ok(ByteReader::new(self.take(N)?, self.section))
+    }
+
     #[inline(always)]
     pub(crate) fn u8(&mut self) -> Result<u8> {
         Ok(self.array::<1>()?[0])
