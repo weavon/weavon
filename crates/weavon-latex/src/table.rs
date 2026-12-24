@@ -267,75 +267,57 @@ impl LatexWriter<'_> {
             .iter()
             .all(|row| row.cells.iter().all(|c| c.row_span <= 1 && c.col_span <= 1));
         if simple_grid {
-            let count = columns.len();
             for (row_index, row) in rows.iter().enumerate() {
-                if row_index > 0 {
-                    self.out.cr();
-                }
-                let mut wrote_part = false;
-                for index in 0..count {
-                    if index > 0 {
-                        if wrote_part {
-                            self.out.space();
-                        }
-                        self.out.text("&");
-                        wrote_part = true;
-                    }
-                    if let Some(cell) = row.cells.get(index) {
-                        let slot = Slot {
-                            cell,
-                            column: index,
-                            span: 1,
-                            row_span: 1,
-                        };
-                        if !wrote_part {
-                            let mark = self.out.mark();
-                            self.write_cell(&slot, columns, header)?;
-                            if self.out.wrote_since(mark) {
-                                wrote_part = true;
-                            }
-                        } else {
-                            let sep = self.out.defer_space();
-                            let res = self.write_cell(&slot, columns, header);
-                            self.out.end_deferred_sep(sep);
-                            res?;
-                        }
-                    }
-                }
-                self.out.text(" \\\\");
+                let mut slots = (0..columns.len()).map(|column| {
+                    row.cells.get(column).map(|cell| Slot {
+                        cell,
+                        column,
+                        span: 1,
+                        row_span: 1,
+                    })
+                });
+                self.write_row(row_index, &mut slots, columns, header)?;
             }
             return Ok(());
         }
         for (row_index, slots) in layout(rows, columns.len()).into_iter().enumerate() {
-            if row_index > 0 {
-                self.out.cr();
-            }
-            let mut wrote_part = false;
-            for (index, slot) in slots.into_iter().enumerate() {
-                if index > 0 {
-                    if wrote_part {
-                        self.out.space();
-                    }
-                    self.out.text("&");
-                    wrote_part = true;
-                }
-                if let Some(slot) = slot {
-                    if !wrote_part {
-                        let mark = self.out.mark();
-                        self.write_cell(&slot, columns, header)?;
-                        if self.out.wrote_since(mark) {
-                            wrote_part = true;
-                        }
-                    } else {
-                        let sep = self.out.defer_space();
-                        let res = self.write_cell(&slot, columns, header);
-                        self.out.end_deferred_sep(sep);
-                        res?;
-                    }
-                }
-            }
-            self.out.text(" \\\\");
+            self.write_row(row_index, &mut slots.into_iter(), columns, header)?;
         }
+        Ok(())
+    }
+
+    fn write_row<'c>(
+        &mut self,
+        row_index: usize,
+        slots: &mut dyn Iterator<Item = Option<Slot<'c>>>,
+        columns: &[Column],
+        header: bool,
+    ) -> Result<()> {
+        if row_index > 0 {
+            self.out.cr();
+        }
+        let mut wrote_part = false;
+        for (index, slot) in slots.enumerate() {
+            if index > 0 {
+                if wrote_part {
+                    self.out.space();
+                }
+                self.out.text("&");
+                wrote_part = true;
+            }
+            let Some(slot) = slot else { continue };
+            if !wrote_part {
+                let mark = self.out.mark();
+                self.write_cell(&slot, columns, header)?;
+                wrote_part = self.out.wrote_since(mark);
+            } else {
+                let sep = self.out.defer_space();
+                let res = self.write_cell(&slot, columns, header);
+                self.out.end_deferred_sep(sep);
+                res?;
+            }
+        }
+        self.out.text(" \\\\");
         Ok(())
     }
 
