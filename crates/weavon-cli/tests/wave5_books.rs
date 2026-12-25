@@ -1979,3 +1979,21 @@ fn a_chapter_style_sheet_is_relative_to_the_project_from_each_folder() {
         }
     }
 }
+
+#[test]
+fn book_html_default_css_styles_smallcaps_and_section_numbers() {
+    let w = Work::new("book-html-default-css");
+    let y = "title: T\nchapters: [c.md]\ntargets: [html]\nnumber-sections: true\n";
+    w.write("weavon.yaml", y);
+    w.write("c.md", "# Concurrency\n\n[cpu]{.smallcaps}\n");
+    let built = run_in(&w.path(""), &["build"]);
+    assert_eq!(built.code, 0, "{}", built.stderr);
+    let html = std::fs::read_to_string(w.path("dist/index.html")).expect("html");
+    let (_, rest) = html.split_once("<style>").expect("style");
+    let (css, _) = rest.split_once("</style>").expect("style");
+    let hdr = ".header-section-number{color:var(--muted);margin-inline-end:.25rem}";
+    let sc = "span.smallcaps{font-variant:small-caps}";
+    assert!(css.contains(hdr) && css.contains(sc), "{css}");
+    assert!(html.contains(r#"class="header-section-number">1</span>"#));
+    assert!(html.contains(r#"<span class="smallcaps">cpu</span>"#));
+}
