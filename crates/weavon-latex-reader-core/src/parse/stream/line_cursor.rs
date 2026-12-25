@@ -3,9 +3,16 @@ use super::*;
 const UTF8_CHECKPOINT_SHIFT: u32 = 12;
 const UTF8_CHECKPOINT_STRIDE: usize = 1 << UTF8_CHECKPOINT_SHIFT;
 
+#[cfg(test)]
+thread_local! {
+    static BYTES_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[inline(never)]
 fn count_utf8_chars(bytes: &[u8]) -> usize {
     const HI: u64 = 0x8080_8080_8080_8080;
+    #[cfg(test)]
+    BYTES_COUNTED.set(BYTES_COUNTED.get() + bytes.len());
     let (chunks, remainder) = bytes.as_chunks::<8>();
     let mut cont = 0usize;
     for chunk in chunks {
@@ -271,10 +278,9 @@ pub fn offset_line_column_in(
 mod tests {
     use super::*;
     use std::cell::{Cell, OnceCell};
-    use std::time::{Duration, Instant};
 
     #[test]
-    fn line_cursor_backward_and_random_jumps_on_long_non_ascii_line_are_exact_and_fast() {
+    fn jumps_on_a_long_non_ascii_line_are_exact_and_count_few_bytes() {
         let unit = "é日本語😀";
         let unit_bytes = unit.len();
         let unit_chars = unit.chars().count();
@@ -288,7 +294,8 @@ mod tests {
         let last_line_idx = Cell::new(0usize);
         let context = Context::pure();
 
-        let start = Instant::now();
+        BYTES_COUNTED.set(0);
+        let mut jumps = 0;
         for i in (1..=4_000).rev() {
             let hi = (reps - 1 - (i % 50)) * unit_bytes;
             let lo = hi - 3 * unit_bytes;
@@ -312,6 +319,7 @@ mod tests {
                 &context,
             );
             assert_eq!((l2, c2), (1, ((lo / unit_bytes) * unit_chars + 1) as u32));
+            jumps += 2;
             if i % 4 == 0 {
                 let far = (i % 30) * unit_bytes;
                 let (l3, c3) = offset_line_column_in(
@@ -324,12 +332,13 @@ mod tests {
                     &context,
                 );
                 assert_eq!((l3, c3), (1, ((far / unit_bytes) * unit_chars + 1) as u32));
+                jumps += 1;
             }
         }
-        let elapsed = start.elapsed();
+        let counted = BYTES_COUNTED.get();
         assert!(
-            elapsed < Duration::from_millis(250),
-            "expected linear backward jumps on 360 KB non-ASCII line, took {elapsed:?}"
+            counted <= input.len() + jumps * 2 * UTF8_CHECKPOINT_STRIDE,
+            "{counted} bytes counted for {jumps} jumps"
         );
     }
 }
