@@ -346,19 +346,27 @@ fn kern_with(face: &Face<'_>, lookups: &[u16], a: GlyphId, b: GlyphId) -> i16 {
 struct ArabicLookups {
     forms: [Vec<u16>; 4],
     ligatures: [Vec<u16>; 2],
+    has_joined_forms: bool,
 }
 
 impl ArabicLookups {
     fn new(face: &Face<'_>) -> Option<Self> {
         let gsub = face.opt_table(face.idx.gsub);
-        let lookups = |feature: &[u8; 4]| otl::feature_lookups(gsub, *feature);
+        let filter = otl::script_feature_filter(gsub, *b"arab");
+        let lookups = |feature: &[u8; 4]| otl::feature_lookups_in(gsub, *feature, &filter);
         let forms = [b"isol", b"fina", b"init", b"medi"].map(lookups);
         let ligatures = [b"rlig", b"liga"].map(lookups);
+        let [_, joined @ ..] = &forms;
+        let has_joined_forms = joined.iter().any(|lookups| !lookups.is_empty());
         forms
             .iter()
             .chain(&ligatures)
             .any(|lookups| !lookups.is_empty())
-            .then_some(Self { forms, ligatures })
+            .then_some(Self {
+                forms,
+                ligatures,
+                has_joined_forms,
+            })
     }
 
     fn form(&self, form: Form) -> &[u16] {
@@ -369,8 +377,7 @@ impl ArabicLookups {
 const LIGATURE_WINDOW: usize = 8;
 
 /// Returns the ligature that starts at the first item of `window`, and the
-/// number of items that it replaces. `gsub` is `None` for a face that uses
-/// the presentation forms.
+/// number of items that it replaces.
 fn ligature_at(
     face: &Face<'_>,
     gsub: Option<&ArabicLookups>,
@@ -380,34 +387,36 @@ fn ligature_at(
     let first = window.first()?;
     let end = window.partition_point(|item| item.ligature_group == first.ligature_group);
     let window = &window[..end];
-    match gsub {
-        Some(lookups) => {
-            let joined = window
-                .iter()
-                .take_while(|x| x.face == first.face && x.form.is_some());
-            let mut seq = [0; LIGATURE_WINDOW];
-            let mut len = 0;
-            for (glyph, item) in seq.iter_mut().zip(joined) {
-                *glyph = item.glyph.0;
-                len += 1;
-            }
-            let table = face.opt_table(face.idx.gsub);
-            let mut ligatures = lookups.ligatures.iter();
-            ligatures
-                .find_map(|lookups| otl::ligature_subst(table, lookups, &seq[..len]))
-                .map(|(g, n)| (GlyphId(g), n))
+    if let Some(lookups) = gsub {
+        let joined = window
+            .iter()
+            .take_while(|x| x.face == first.face && x.form.is_some());
+        let mut seq = [0; LIGATURE_WINDOW];
+        let mut len = 0;
+        for (glyph, item) in seq.iter_mut().zip(joined) {
+            *glyph = item.glyph.0;
+            len += 1;
         }
-        None => {
-            let next = window.get(1).filter(|next| next.face == first.face)?;
-            if first.ch != LAM {
-                return None;
-            }
-            let joined = matches!(form, Form::Fina | Form::Medi);
-            lam_alef(next.ch, joined)
-                .and_then(|lig| face.glyph(lig))
-                .map(|g| (g, 2))
+        let table = face.opt_table(face.idx.gsub);
+        if let Some((g, n)) = lookups
+            .ligatures
+            .iter()
+            .find_map(|lookups| otl::ligature_subst(table, lookups, &seq[..len]))
+        {
+            return Some((GlyphId(g), n));
+        }
+        if lookups.has_joined_forms {
+            return None;
         }
     }
+    let next = window.get(1).filter(|next| next.face == first.face)?;
+    if first.ch != LAM {
+        return None;
+    }
+    let joined = matches!(form, Form::Fina | Form::Medi);
+    lam_alef(next.ch, joined)
+        .and_then(|lig| face.glyph(lig))
+        .map(|g| (g, 2))
 }
 
 /// Shapes one run of text with one direction.
@@ -416,10 +425,11 @@ fn ligature_at(
 /// each cluster atomically against `stack` so base letters with combining
 /// marks, emoji modifier/ZWJ sequences, and variation sequences stay in one
 /// font. It then gives Arabic letters their joining forms (`isol`, `init`,
-/// `medi`, `fina` from `GSUB`, or Arabic Presentation Forms-B when the font
-/// has no `GSUB`), makes the `rlig` and `liga` ligatures of Arabic text
-/// (lam-alef), and applies the kerning of each font. `run` is in logical
-/// order; the result is in visual order.
+/// `medi`, `fina` from `GSUB`, or Arabic presentation forms when the font has
+/// no Arabic `init`, `medi`, or `fina` lookups in `GSUB`), applies `rlig` and
+/// `liga` ligatures (or presentation lam-alef ligatures when the font has no
+/// Arabic joining lookups), and applies the kerning of each font. `run` is in
+/// logical order; the result is in visual order.
 pub fn shape(run: &str, stack: &FontStack, dir: Direction) -> ShapedRun {
     let chars = nfc_clusters(run);
     let faces: Vec<Face<'_>> = stack.faces.iter().map(|f| f.face()).collect();
@@ -431,8 +441,9 @@ pub fn shape(run: &str, stack: &FontStack, dir: Direction) -> ShapedRun {
         has_joining,
     } = itemize(run, &chars, &faces, stack, dir);
 
-    // The `GSUB` lookups of each face, read once for the run. A font uses
-    // `GSUB` for Arabic only when it has the positional features.
+    // Arabic `GSUB` lookups per face, read once for the run. Faces without
+    // `init`, `medi`, or `fina` keep presentation forms and still run `isol`,
+    // `rlig`, and `liga` lookups when present.
     let arabic: Vec<Option<ArabicLookups>> = if has_joining {
         faces.iter().map(ArabicLookups::new).collect()
     } else {
@@ -670,13 +681,17 @@ fn apply_arabic_joining(
         let (Some(form), Some(face)) = (item.form, faces.get(item.face)) else {
             continue;
         };
-        if let Some(lookups) = arabic_gsub(arabic, item.face) {
+        let lookups = arabic_gsub(arabic, item.face);
+        let use_presentation = !lookups.is_some_and(|l| l.has_joined_forms);
+        if use_presentation
+            && let Some(g) = presentation_form(item.ch, form).and_then(|pf| face.glyph(pf))
+        {
+            item.glyph = g;
+        } else if let Some(lookups) = lookups {
             let gsub = face.opt_table(face.idx.gsub);
             if let Some(g) = otl::single_subst(gsub, lookups.form(form), item.glyph.0) {
                 item.glyph = GlyphId(g);
             }
-        } else if let Some(g) = presentation_form(item.ch, form).and_then(|pf| face.glyph(pf)) {
-            item.glyph = g;
         }
     }
 }
