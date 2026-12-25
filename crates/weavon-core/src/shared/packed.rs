@@ -15,6 +15,45 @@ pub(super) fn text(text: &'static str, (start, end): Span) -> &'static str {
         .unwrap_or_default()
 }
 
+/// Reads counts, varints, and byte slices from build-packed cold blobs.
+pub(super) struct Reader<'a>(pub(super) &'a [u8]);
+
+impl<'a> Reader<'a> {
+    pub(super) fn byte(&mut self) -> Option<u8> {
+        let (&first, rest) = self.0.split_first()?;
+        self.0 = rest;
+        Some(first)
+    }
+
+    pub(super) fn bytes(&mut self, len: usize) -> Option<&'a [u8]> {
+        let (head, rest) = self.0.split_at_checked(len)?;
+        self.0 = rest;
+        Some(head)
+    }
+
+    pub(super) fn count(&mut self) -> Option<usize> {
+        let (head, rest) = self.0.split_first_chunk::<4>()?;
+        self.0 = rest;
+        usize::try_from(u32::from_le_bytes(*head)).ok()
+    }
+
+    pub(super) fn varint(&mut self) -> Option<u32> {
+        let mut value = 0u32;
+        for shift in (0..35).step_by(7) {
+            let byte = self.byte()?;
+            value |= u32::from(byte & 0x7F).checked_shl(shift)?;
+            if byte < 0x80 {
+                return Some(value);
+            }
+        }
+        None
+    }
+
+    pub(super) fn char(&mut self) -> Option<char> {
+        char::from_u32(self.varint()?)
+    }
+}
+
 /// Returns `true` when `target` is in a sorted ASCII front-coded table where
 /// each entry starts with `0x80 | prefix_len` followed by ASCII suffix bytes.
 #[inline(never)]

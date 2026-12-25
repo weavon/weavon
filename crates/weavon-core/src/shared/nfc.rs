@@ -16,6 +16,7 @@ use std::cmp::Ordering;
 use std::sync::OnceLock;
 
 use super::nfc_tables::UNSAFE;
+use super::packed::Reader;
 
 const S_BASE: u32 = 0xAC00;
 const L_BASE: u32 = 0x1100;
@@ -27,7 +28,7 @@ const T_COUNT: u32 = 28;
 const N_COUNT: u32 = V_COUNT * T_COUNT;
 const S_COUNT: u32 = L_COUNT * N_COUNT;
 
-/// The cold NFC tables. `build.rs` packs them and compresses them with zlib;
+/// The cold NFC tables. `build.rs` packs them and compresses them with LZMA;
 /// [`tables`] inflates them on the first text that is not in NFC.
 #[derive(Default)]
 struct Tables {
@@ -42,58 +43,55 @@ struct Tables {
     compositions: Vec<(char, char, char)>,
 }
 
-/// Reads the varints of a blob that `build.rs` writes.
-struct Reader<'a>(&'a [u8]);
-
-impl Reader<'_> {
-    fn byte(&mut self) -> Option<u8> {
-        let (&first, rest) = self.0.split_first()?;
-        self.0 = rest;
-        Some(first)
-    }
-
-    fn count(&mut self) -> Option<usize> {
-        let (head, rest) = self.0.split_first_chunk::<4>()?;
-        self.0 = rest;
-        usize::try_from(u32::from_le_bytes(*head)).ok()
-    }
-
-    fn varint(&mut self) -> Option<u32> {
-        let mut value = 0u32;
-        for shift in (0..35).step_by(7) {
-            let byte = self.byte()?;
-            value |= u32::from(byte & 0x7F).checked_shl(shift)?;
-            if byte < 0x80 {
-                return Some(value);
-            }
-        }
-        None
-    }
-
-    fn char(&mut self) -> Option<char> {
-        char::from_u32(self.varint()?)
-    }
-}
-
 impl Tables {
-    /// Reads the blob of `build.rs`. The documentation of `pack_nfc` there gives the format.
+    /// Reads the columnar blob of `build.rs`.
     fn parse(raw: &[u8]) -> Option<Self> {
         let mut reader = Reader(raw);
+        let n_comb = reader.count()?;
+        let n_dec = reader.count()?;
+        let mut c_gaps = Vec::with_capacity(n_comb);
+        for _ in 0..n_comb {
+            c_gaps.push(reader.varint()?);
+        }
+        let mut c_lens = Vec::with_capacity(n_comb);
+        for _ in 0..n_comb {
+            c_lens.push(reader.varint()?);
+        }
+        let c_cls = reader.bytes(n_comb)?;
+
         let mut tables = Self::default();
+        tables.combining.reserve(n_comb);
         let mut prev = 0u32;
-        for _ in 0..reader.count()? {
-            let low = prev.checked_add(reader.varint()?)?;
-            let high = low.checked_add(reader.varint()?)?;
-            tables.combining.push((low, high, reader.byte()?));
+        for i in 0..n_comb {
+            let low = prev.checked_add(c_gaps[i])?;
+            let high = low.checked_add(c_lens[i])?;
+            tables.combining.push((low, high, c_cls[i]));
             prev = high;
         }
+
+        let mut d_gaps = Vec::with_capacity(n_dec);
+        for _ in 0..n_dec {
+            d_gaps.push(reader.varint()?);
+        }
+        let d_flags = reader.bytes(n_dec)?;
+        let mut d_p0 = Vec::with_capacity(n_dec);
+        for _ in 0..n_dec {
+            d_p0.push(reader.char()?);
+        }
+
+        tables.decompositions.reserve(n_dec);
         let mut prev = 0u32;
-        for _ in 0..reader.count()? {
-            prev = prev.checked_add(reader.varint()?)?;
+        for i in 0..n_dec {
+            prev = prev.checked_add(d_gaps[i])?;
             let c = char::from_u32(prev)?;
-            let len = reader.byte()?;
+            let len = d_flags[i];
+            let count = usize::from(len & 0x7F);
+            if count == 0 {
+                return None;
+            }
             let start = tables.parts.len();
-            for _ in 0..len & 0x7F {
+            tables.parts.push(d_p0[i]);
+            for _ in 1..count {
                 tables.parts.push(reader.char()?);
             }
             if len >= 0x80 {
@@ -128,10 +126,12 @@ impl Tables {
 fn tables() -> &'static Tables {
     static TABLES: OnceLock<Tables> = OnceLock::new();
     TABLES.get_or_init(|| {
-        weavon_data::inflate_zlib(include_bytes!(concat!(env!("OUT_DIR"), "/nfc.zlib")))
-            .ok()
-            .and_then(|raw| Tables::parse(&raw))
-            .unwrap_or_default()
+        crate::lzma_decompress_prefix(
+            include_bytes!(concat!(env!("OUT_DIR"), "/nfc.lzma")),
+            usize::MAX,
+        )
+        .and_then(|raw| Tables::parse(&raw))
+        .unwrap_or_default()
     })
 }
 
@@ -646,8 +646,11 @@ mod tests {
     // A blob with a cut or a trailing byte gives no tables.
     #[test]
     fn a_damaged_blob_gives_no_tables() {
-        let raw = weavon_data::inflate_zlib(include_bytes!(concat!(env!("OUT_DIR"), "/nfc.zlib")))
-            .unwrap_or_default();
+        let raw = crate::lzma_decompress_prefix(
+            include_bytes!(concat!(env!("OUT_DIR"), "/nfc.lzma")),
+            usize::MAX,
+        )
+        .unwrap_or_default();
         assert!(Tables::parse(&raw).is_some());
         assert!(Tables::parse(raw.get(..raw.len() / 2).unwrap_or_default()).is_none());
         let mut longer = raw.clone();

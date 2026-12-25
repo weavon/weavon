@@ -66,6 +66,7 @@ mod schemes;
 #[rustfmt::skip]
 mod nfc_tables;
 #[rustfmt::skip]
+#[cfg(test)]
 mod tables;
 pub mod sections;
 mod text;

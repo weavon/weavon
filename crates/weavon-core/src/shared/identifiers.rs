@@ -17,6 +17,10 @@ use weavon_ast::ucd::{self, GeneralCategory};
 use weavon_ast::{Attr, Inline, Text};
 
 use super::emoji::replace_emoji_with_aliases;
+use std::sync::OnceLock;
+
+use super::packed::Reader;
+#[cfg(test)]
 use super::tables::PANDOC_ASCII;
 use super::text::{Purpose, identifier_text, is_html_break};
 use crate::{Extension, Extensions};
@@ -108,15 +112,46 @@ enum AsciiFold {
     Commonmark,
 }
 
+fn pandoc_ascii() -> &'static [(u16, u8)] {
+    static TABLE: OnceLock<Vec<(u16, u8)>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let Some(raw) = crate::lzma_decompress_prefix(
+            include_bytes!(concat!(env!("OUT_DIR"), "/pandoc_ascii.lzma")),
+            usize::MAX,
+        ) else {
+            return Vec::new();
+        };
+        let mut reader = Reader(&raw);
+        let Some(count) = reader.count() else {
+            return Vec::new();
+        };
+        let mut cps = Vec::with_capacity(count);
+        let mut prev = 0u32;
+        for _ in 0..count {
+            let Some(delta) = reader.varint() else {
+                return Vec::new();
+            };
+            prev = prev.saturating_add(delta);
+            let Ok(cp) = u16::try_from(prev) else {
+                return Vec::new();
+            };
+            cps.push(cp);
+        }
+        let Some(values) = reader.bytes(count) else {
+            return Vec::new();
+        };
+        cps.into_iter().zip(values.iter().copied()).collect()
+    })
+}
+
 fn ascii_form(mode: AsciiFold, c: char) -> Option<char> {
     if mode == AsciiFold::None || c.is_ascii() {
         return Some(c);
     }
     let cp = u16::try_from(u32::from(c)).ok()?;
-    let index = PANDOC_ASCII
-        .binary_search_by_key(&cp, |&[lo, hi, _]| u16::from_le_bytes([lo, hi]))
-        .ok()?;
-    let byte = PANDOC_ASCII.get(index)?[2];
+    let table = pandoc_ascii();
+    let index = table.binary_search_by_key(&cp, |&(code, _)| code).ok()?;
+    let byte = table.get(index)?.1;
     if mode == AsciiFold::Commonmark && (byte & 0x80) == 0 {
         return None;
     }
@@ -872,6 +907,12 @@ mod tests {
             PANDOC_ASCII.iter().filter(|e| (e[2] & 0x80) != 0).count(),
             381
         );
+        let unpacked = pandoc_ascii();
+        assert_eq!(unpacked.len(), PANDOC_ASCII.len());
+        for (&(cp, byte), &[lo, hi, expected]) in unpacked.iter().zip(PANDOC_ASCII.iter()) {
+            assert_eq!(cp, u16::from_le_bytes([lo, hi]));
+            assert_eq!(byte, expected);
+        }
     }
 
     // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, `-f markdown`: U+1C89 is new in Unicode 16.0 and goes; U+0131 gives `i`.

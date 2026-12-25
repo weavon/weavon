@@ -243,7 +243,10 @@ fn curl_call(
 ) -> Result<CurlCall> {
     let url = request.url;
     if http_scheme(url).is_none() {
-        return Err(http_error(url, "only http and https URLs can be fetched"));
+        return Err(http_error(
+            url,
+            cold!("only http and https URLs can be fetched"),
+        ));
     }
     let started = now();
     let pin = pin_address(url, request.addresses, resolve)?;
@@ -252,7 +255,7 @@ fn curl_call(
         let elapsed = now().map_or(Duration::ZERO, |t| t.saturating_duration_since(start));
         let left = limit.saturating_sub(elapsed);
         if left.is_zero() {
-            return Err(http_error(url, "the request timed out"));
+            return Err(http_error(url, cold!("the request timed out")));
         }
         effective_request.timeout = Some(left);
     }
@@ -272,7 +275,7 @@ fn curl_call(
     );
     let path_variable = host.environment_variable("PATH").unwrap_or_default();
     let program = crate::context::start::find_on_absolute_path("curl", &path_variable, host)
-        .ok_or_else(|| http_error(url, "the curl program is not available"))?;
+        .ok_or_else(|| http_error(url, cold!("the curl program is not available")))?;
     Ok(CurlCall {
         program,
         arguments,
