@@ -88,16 +88,14 @@ impl StyleParser {
                 Err(idx) => macros.insert(idx, (name.to_owned(), elements)),
             }
         }
-        let citation_nodes: Vec<&XmlElement> = node.children_named("citation").collect();
-        let (citation_node, citation) = match citation_nodes.as_slice() {
-            [one] => (*one, self.layout(one)?),
-            [] => return fail("No citation element present"),
+        let (citation_node, citation) = match only_child(node, "citation") {
+            (Some(one), false) => (one, self.layout(one)?),
+            (None, _) => return fail("No citation element present"),
             _ => return fail("More than one citation element present"),
         };
-        let bibliography_nodes: Vec<&XmlElement> = node.children_named("bibliography").collect();
-        let (bibliography_node, bibliography) = match bibliography_nodes.as_slice() {
-            [one] => (Some(*one), Some(self.layout(one)?)),
-            [] => (None, None),
+        let (bibliography_node, bibliography) = match only_child(node, "bibliography") {
+            (Some(one), false) => (Some(one), Some(self.layout(one)?)),
+            (None, _) => (None, None),
             _ => return fail("More than one bibliography element present"),
         };
         let cattr = |name: &str| citation_node.attr(name);
@@ -121,21 +119,11 @@ impl StyleParser {
             visited: Vec::new(),
             max_depth: self.max_depth,
         };
-        let mut uses_year_suffix_variable = false;
-        for element in &citation.elements {
-            if search.element(element, 0)? {
-                uses_year_suffix_variable = true;
-                break;
-            }
-        }
-        if !uses_year_suffix_variable && let Some(b) = &bibliography {
-            for element in &b.elements {
-                if search.element(element, 0)? {
-                    uses_year_suffix_variable = true;
-                    break;
-                }
-            }
-        }
+        let uses_year_suffix_variable = search.any(&citation.elements, 0)?
+            || match &bibliography {
+                Some(layout) => search.any(&layout.elements, 0)?,
+                None => false,
+            };
         let attr = |name: &str| node.attr(name);
         let options = StyleOptions {
             is_note_style: matches!(attr("class"), Some("note") | None),
@@ -285,20 +273,14 @@ impl StyleParser {
     }
 
     fn layout(&self, node: &XmlElement) -> CiteResult<Layout> {
-        let layouts: Vec<&XmlElement> = node.children_named("layout").collect();
-        let layout = match layouts.as_slice() {
-            [one] => *one,
-            [] => {
-                return fail(weavon_data::concat2(
-                    "No layout element present in ",
-                    &node.name.local,
-                ));
-            }
-            _ => {
-                return fail(weavon_data::concat2(
-                    "Multiple layout elements present in ",
-                    &node.name.local,
-                ));
+        let layout = match only_child(node, "layout") {
+            (Some(one), false) => one,
+            (first, _) => {
+                let problem = match first {
+                    None => "No layout element present in ",
+                    Some(_) => "Multiple layout elements present in ",
+                };
+                return fail(weavon_data::concat2(problem, &node.name.local));
             }
         };
         let layout_formatting = formatting(layout);
@@ -340,6 +322,12 @@ impl StyleParser {
 }
 
 use crate::types::Formatting;
+
+/// The first child with a name, and whether another one follows.
+fn only_child<'n>(node: &'n XmlElement, name: &'n str) -> (Option<&'n XmlElement>, bool) {
+    let mut children = node.children_named(name);
+    (children.next(), children.next().is_some())
+}
 
 /// Searches the layouts for the variable `year-suffix`, also through macros.
 /// Each macro is searched once, so a macro that calls itself ends the search.
@@ -418,14 +406,14 @@ fn conditions(node: &XmlElement) -> Vec<Condition> {
     if node.attr("disambiguate") == Some("true") {
         out.push(Condition::WouldDisambiguate);
     }
-    let vars = |name: &str| node.attr(name).map(split_vars).unwrap_or_default();
-    out.extend(vars("is-numeric").into_iter().map(Condition::IsNumeric));
-    out.extend(
-        vars("is-uncertain-date")
-            .into_iter()
-            .map(Condition::IsUncertainDate),
-    );
-    out.extend(vars("locator").into_iter().map(Condition::HasLocatorType));
+    let push_variables = |out: &mut Vec<Condition>, name, condition: fn(Variable) -> _| {
+        for word in node.attr(name).into_iter().flat_map(haskell_words) {
+            out.push(condition(Variable::new(word)));
+        }
+    };
+    push_variables(&mut out, "is-numeric", Condition::IsNumeric);
+    push_variables(&mut out, "is-uncertain-date", Condition::IsUncertainDate);
+    push_variables(&mut out, "locator", Condition::HasLocatorType);
     if let Some(positions) = node.attr("position") {
         // Upstream matches the `Variable` of each word, so letter case does not count.
         const POSITIONS: [(&str, Position); 5] = [
@@ -447,7 +435,7 @@ fn conditions(node: &XmlElement) -> Vec<Condition> {
             haskell_words(types).map(str::to_owned).collect(),
         ));
     }
-    out.extend(vars("variable").into_iter().map(Condition::HasVariable));
+    push_variables(&mut out, "variable", Condition::HasVariable);
     out
 }
 
