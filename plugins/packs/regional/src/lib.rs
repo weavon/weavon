@@ -87,7 +87,7 @@ pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
     if input.read_exact_at(0, &mut magic).is_ok() && magic == *zip::LOCAL {
         return ofd::write(input, output);
     }
-    let source = PluginSource(input);
+    let source = PluginSource::new(input);
     let container = Container::open(&source)?;
     if container.has(hwp::HEADER) {
         hwp::write(&container, output)
