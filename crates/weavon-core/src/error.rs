@@ -14,7 +14,14 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// Returns the error of Pandoc for a failed file operation.
 pub fn io_error(path: &str, operation: &str, error: &std::io::Error) -> Error {
-    let message = format!("{path}: {operation}: {}", io_detail(error)).into_text();
+    let detail = io_detail(error);
+    let mut message = String::with_capacity(path.len() + operation.len() + detail.len() + 4);
+    message.push_str(path);
+    message.push_str(": ");
+    message.push_str(operation);
+    message.push_str(": ");
+    message.push_str(&detail);
+    let message = message.into_text();
     if matches!(operation, "withFile" | "createDirectory") {
         Error::file(path, FileFailure::Output, error, message)
     } else {

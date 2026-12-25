@@ -347,11 +347,6 @@ struct ContextPrivate {
     trusted_pdf_fallback: Option<Text>,
 }
 
-impl Drop for ContextPrivate {
-    #[inline(never)]
-    fn drop(&mut self) {}
-}
-
 #[derive(Default)]
 struct MessageHold {
     messages: Vec<LogMessage>,

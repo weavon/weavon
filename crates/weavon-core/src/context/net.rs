@@ -597,10 +597,21 @@ impl Pin {
     /// The value of `curl --resolve`: `host:port:address` (used only for DNS
     /// hostnames, never for literal IP addresses).
     fn resolve_argument(&self) -> String {
-        match self.ip {
-            IpAddr::V4(ip) => format!("{}:{}:{ip}", self.host, self.port),
-            IpAddr::V6(ip) => format!("{}:{}:[{ip}]", self.host, self.port),
+        let port = self.port.to_string();
+        let ip = self.ip.to_string();
+        let mut out = String::with_capacity(self.host.len() + port.len() + ip.len() + 4);
+        out.push_str(&self.host);
+        out.push(':');
+        out.push_str(&port);
+        out.push(':');
+        if self.ip.is_ipv6() {
+            out.push('[');
+            out.push_str(&ip);
+            out.push(']');
+        } else {
+            out.push_str(&ip);
         }
+        out
     }
 }
 
@@ -909,7 +920,7 @@ pub fn resolve_redirect(base: &str, location: &str) -> Option<String> {
         return Some(location.to_owned());
     }
     if let Some(rest) = location.strip_prefix("//") {
-        return Some(format!("{scheme}://{rest}"));
+        return Some(weavon_ast::join_text!(scheme, "://", rest));
     }
     let authority_end = after_scheme
         .find(['/', '?', '#'])
@@ -918,7 +929,7 @@ pub fn resolve_redirect(base: &str, location: &str) -> Option<String> {
     let base_path_end = base_rest.find(['?', '#']).unwrap_or(base_rest.len());
     let (base_path, base_tail) = base_rest.split_at(base_path_end);
     let base_query = base_tail.split('#').next().unwrap_or_default();
-    let origin = format!("{scheme}://{authority}");
+    let origin = weavon_ast::join_text!(scheme, "://", authority);
     let (path, tail) = match location.find(['?', '#']) {
         Some(index) => location.split_at(index),
         None => (location, ""),
@@ -929,7 +940,11 @@ pub fn resolve_redirect(base: &str, location: &str) -> Option<String> {
         } else {
             tail.to_owned()
         };
-        return Some(format!("{origin}{base_path}{tail}"));
+        let mut out = String::with_capacity(origin.len() + base_path.len() + tail.len());
+        out.push_str(&origin);
+        out.push_str(base_path);
+        out.push_str(&tail);
+        return Some(out);
     } else if path.starts_with('/') {
         path.to_owned()
     } else if base_path.is_empty() {
@@ -938,7 +953,12 @@ pub fn resolve_redirect(base: &str, location: &str) -> Option<String> {
         let directory = base_path.rsplit_once('/').map_or("", |(dir, _)| dir);
         weavon_ast::join_text!(directory, "/", path)
     };
-    Some(format!("{origin}{}{tail}", remove_dot_segments(&merged)))
+    let clean = remove_dot_segments(&merged);
+    let mut out = String::with_capacity(origin.len() + clean.len() + tail.len());
+    out.push_str(&origin);
+    out.push_str(&clean);
+    out.push_str(tail);
+    Some(out)
 }
 
 /// Removes each `.` and `..` segment of an absolute path, as RFC 3986
