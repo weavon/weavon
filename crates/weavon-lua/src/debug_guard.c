@@ -48,6 +48,7 @@ static int weavon_db_setupvalue (lua_State *L) {
 #define WEAVON_SCRIPT_HOOK_UV 1
 
 typedef struct WeavonHook {
+  const void *key;
   lua_Hook host;
   int hostmask;
   int hostcount;
@@ -61,10 +62,17 @@ typedef struct WeavonHook {
 static void weavon_chain_hook (lua_State *L, lua_Debug *ar);
 
 
+static WeavonHook *weavon_new_record (lua_State *L, int uservalues) {
+  WeavonHook *h = (WeavonHook *)lua_newuserdatauv(L, sizeof(WeavonHook), uservalues);
+  memset(h, 0, sizeof(WeavonHook));
+  h->key = &weavon_hooks_key;
+  return h;
+}
+
+
 static const WeavonHook *weavon_push_host_record (lua_State *L) {
-  if (lua_rawgetp(L, LUA_REGISTRYINDEX, &weavon_host_hook_key) == LUA_TUSERDATA)
-    return (const WeavonHook *)lua_touserdata(L, -1);
-  return NULL;
+  lua_rawgetp(L, LUA_REGISTRYINDEX, &weavon_host_hook_key);
+  return (const WeavonHook *)weavon_tagged(L, -1, &weavon_hooks_key);
 }
 
 
@@ -74,7 +82,7 @@ static const WeavonHook *weavon_push_host_record (lua_State *L) {
 */
 static WeavonHook *weavon_hook_record (lua_State *L, lua_State *L1,
                                        int create) {
-  WeavonHook *h = NULL;
+  WeavonHook *h;
   int table;
   if (lua_rawgetp(L, LUA_REGISTRYINDEX, &weavon_hooks_key) != LUA_TTABLE) {
     lua_pop(L, 1);
@@ -90,12 +98,11 @@ static WeavonHook *weavon_hook_record (lua_State *L, lua_State *L1,
   checkstack(L, L1, 1);
   lua_pushthread(L1);
   lua_xmove(L1, L, 1);
-  if (lua_rawget(L, table) == LUA_TUSERDATA)
-    h = (WeavonHook *)lua_touserdata(L, -1);
-  else if (create) {
+  lua_rawget(L, table);
+  h = (WeavonHook *)weavon_tagged(L, -1, &weavon_hooks_key);
+  if (h == NULL && create) {
     lua_pop(L, 1);
-    h = (WeavonHook *)lua_newuserdatauv(L, sizeof(WeavonHook), 1);
-    memset(h, 0, sizeof(WeavonHook));
+    h = weavon_new_record(L, 1);
     if (lua_gethook(L1) == weavon_chain_hook) {
       const WeavonHook *host = weavon_push_host_record(L);
       if (host != NULL) {
@@ -117,8 +124,7 @@ static WeavonHook *weavon_hook_record (lua_State *L, lua_State *L1,
 
 
 static void weavon_save_host (lua_State *L, const WeavonHook *h) {
-  WeavonHook *host = (WeavonHook *)lua_newuserdatauv(L, sizeof(WeavonHook), 0);
-  memset(host, 0, sizeof(WeavonHook));
+  WeavonHook *host = weavon_new_record(L, 0);
   host->host = h->host;
   host->hostmask = h->hostmask;
   host->hostcount = h->hostcount;

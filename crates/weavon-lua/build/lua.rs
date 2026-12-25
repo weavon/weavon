@@ -547,6 +547,7 @@ pub(super) fn generate(lua_dir: &Path, out: &Path) -> std::io::Result<()> {
         "extern void weavon_charge_work(lua_State *L, unsigned int steps);\n",
         "extern int weavon_is_stopped(lua_State *L);\n",
         "extern int weavon_called_by_gc(lua_State *L);\n",
+        "extern void *weavon_tagged(lua_State *L, int idx, const void *key);\n",
         "extern void weavon_taint(lua_State *L);\n",
         "extern void weavon_track_file(lua_State *L);\n",
         "extern void weavon_throw_stopped(lua_State *L);\n",

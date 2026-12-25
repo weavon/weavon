@@ -1,9 +1,11 @@
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use weavon_ast::{Block, Inline, Pandoc};
 use weavon_core::{Context, Error};
 
 use super::{environment, eval, state, unlimited};
+use crate::runtime::VmControl;
 use crate::{INSTRUCTION_LIMIT_MESSAGE, LuaFilter, Mode, apply_filter};
 
 fn filter_output(source: &str) -> String {
@@ -404,4 +406,130 @@ fn an_object_with_the_metatable_of_another_type_has_no_type() {
         "#,
     );
     assert_eq!(output, "false true false false ab");
+}
+
+/// A second control block takes the place of the first one in the registry, so
+/// the value that changed is the block.
+#[test]
+fn the_control_block_is_used_only_by_its_own_type() {
+    let runtime = state(Mode::Full);
+    let control = runtime
+        .lua()
+        .app_data_ref::<Rc<VmControl>>()
+        .map(|control| Rc::clone(&control))
+        .unwrap();
+    super::run(
+        &runtime,
+        "blocks = {} for key, value in pairs(debug.getregistry()) do blocks[key] = value end",
+    )
+    .unwrap();
+    assert!(crate::bridge::install_control(runtime.lua(), control).is_ok());
+    let result = eval(
+        &runtime,
+        r#"
+        local registry, found = debug.getregistry(), 0
+        for key, value in pairs(registry) do
+          if type(key) == 'userdata' and type(value) == 'userdata' and blocks[key] ~= value then
+            found = found + 1
+            for i = 1, 20 do
+              local pattern = lpeg.P(tostring(i))
+              pattern:match('1')
+              debug.setmetatable(pattern, debug.getmetatable(value))
+            end
+            collectgarbage() collectgarbage()
+            registry[key] = lpeg.P 'a'
+          end
+        end
+        for i = 1, 10 do string.rep('a', 20000):find('b') end
+        return found
+        "#,
+    );
+    assert_eq!(result, "1");
+}
+
+/// Calls `action` in a match that has a capture list on the heap.
+const IN_A_MATCH: &str = r#"
+    local function in_a_match(action)
+      local many = lpeg.Ct((lpeg.C(1) * lpeg.Cmt(lpeg.P(true), function(_, position)
+        for i = 1, position == 200 and 20 or 0 do
+          local name, value = debug.getlocal(2, i)
+          if not name then break end
+          local mt = type(value) == 'userdata' and debug.getmetatable(value)
+          if type(mt) == 'table' and rawget(mt, '__metatable') == false then
+            local other = action(mt)
+            if other then debug.setlocal(2, i, other) end
+          end
+        end
+        return position
+      end)) ^ 0)
+      return many:match(string.rep('a', 4000))
+    end
+"#;
+
+#[test]
+fn a_capture_list_is_used_only_by_its_own_type() {
+    let output = filter_value(&format!(
+        r#"{IN_A_MATCH}
+        local found = false
+        local captures = in_a_match(function(mt)
+          found = true
+          for i = 1, 20 do debug.setmetatable(pandoc.Str 'victim', mt) end
+          collectgarbage() collectgarbage()
+        end)
+        local _, message = pcall(in_a_match, function() return pandoc.Str 'other' end)
+        return tostring(found) .. ' ' .. #captures .. ' ' .. message:match 'capture list.*'
+        "#
+    ));
+    assert_eq!(output, "true 4000 capture list expected, got userdata");
+}
+
+#[test]
+fn a_hook_record_is_used_only_by_its_own_type() {
+    let output = filter_value(
+        r#"
+        local thread, victim, found = coroutine.running(), pandoc.Str 'other', 0
+        debug.sethook(function() end, '', 1000000)
+        for key, value in pairs(debug.getregistry()) do
+          if type(key) == 'userdata' and type(value) == 'table' and getmetatable(value) == value
+              and value[thread] then
+            found = found + 1
+            value[thread] = victim
+          end
+        end
+        debug.sethook(function() end, '', 2000000)
+        local _, _, count = debug.gethook()
+        local value = type(debug.getuservalue(victim))
+        debug.sethook()
+        return found .. ' ' .. count .. ' ' .. value
+        "#,
+    );
+    assert_eq!(output, "1 2000000 nil");
+}
+
+#[test]
+fn an_object_that_a_finalizer_brings_back_has_no_type() {
+    let output = filter_value(
+        r#"
+        local results = {}
+        for _, make in ipairs {
+          function() return pandoc.Str 'a' end,
+          function() return pandoc.types.Version '1.2' end,
+          function() return pandoc.WriterOptions {} end,
+        } do
+          local back
+          local function lose()
+            local object = make()
+            setmetatable({}, { __gc = function() back = object end })
+          end
+          lose()
+          collectgarbage() collectgarbage()
+          results[#results + 1] = type(back)
+          results[#results + 1] = tostring(pcall(function() back[1] = 5 end))
+          results[#results + 1] = tostring(pcall(function() back.text = 'b' end))
+          results[#results + 1] = tostring(pcall(pandoc.utils.stringify, back))
+        end
+        return table.concat(results, ' ')
+        "#,
+    );
+    assert_eq!(output, ["userdata false false false"; 3].join(" "));
 }

@@ -106,10 +106,19 @@ static int weavon_raise(lua_State *L) {
   return lua_error(L);
 }
 
+/* Gives the full userdata at `idx` when its first word is `key`. Only the code
+ * that owns `key` writes that word and a script cannot write into a userdata,
+ * so the block always has the layout of its owner. */
+void *weavon_tagged(lua_State *L, int idx, const void *key) {
+  const void **block = (const void **)lua_touserdata(L, idx);
+  return lua_type(L, idx) == LUA_TUSERDATA && lua_rawlen(L, idx) >= sizeof(*block) &&
+                 *block == key
+             ? (void *)block
+             : NULL;
+}
+
 /* A value of the `pandoc` module is a userdata with this header, then the Rust
- * value of `src/typed.rs`. Only `weavon_new_value` writes the address of
- * `weavon_types_key` into a block. A script cannot write the first word of a
- * userdata, so a block with this address always holds a Rust value. */
+ * value of `src/typed.rs`. */
 typedef struct {
   const void *key;
   const void *metatable;
@@ -126,19 +135,10 @@ static const char weavon_types_key = 0;
 
 extern void weavon_drop_value_rs(void *value);
 
-static weavon_value_header *weavon_header(lua_State *L, int idx) {
-  weavon_value_header *header = (weavon_value_header *)lua_touserdata(L, idx);
-  if (lua_type(L, idx) == LUA_TUSERDATA && lua_rawlen(L, idx) > sizeof(*header) &&
-      header->key == &weavon_types_key) {
-    return header;
-  }
-  return NULL;
-}
-
 /* Gives NULL when a script gave the userdata a different metatable with
  * `debug.setmetatable`. Needs one free stack slot. */
 void *weavon_value(lua_State *L, int idx) {
-  weavon_value_header *header = weavon_header(L, idx);
+  weavon_value_header *header = (weavon_value_header *)weavon_tagged(L, idx, &weavon_types_key);
   const void *metatable = NULL;
   if (header != NULL && lua_getmetatable(L, idx)) {
     metatable = lua_topointer(L, -1);
@@ -148,11 +148,13 @@ void *weavon_value(lua_State *L, int idx) {
 }
 
 /* A script can get this function with `debug.getmetatable`. The value can
- * still be in use when a script calls it, so that call does nothing. */
+ * still be in use when a script calls it, so that call does nothing. A
+ * finalizer of a script can bring the userdata back, so it has no type then. */
 static int weavon_value_gc(lua_State *L) {
   if (weavon_called_by_gc(L)) {
-    weavon_value_header *header = weavon_header(L, 1);
+    weavon_value_header *header = (weavon_value_header *)weavon_tagged(L, 1, &weavon_types_key);
     if (header != NULL) {
+      header->metatable = NULL;
       weavon_drop_value_rs(header + 1);
     }
   }
@@ -627,23 +629,24 @@ extern void weavon_ctrl_drop_rs(void *ctrl);
 extern void weavon_taint_rs(void *ctrl);
 
 static int weavon_ctrl_key = 0;
-static int weavon_ctrl_mt_key = 0;
 static int weavon_files_key = 0;
 
-static void weavon_check_finalizer_call(lua_State *L, int idx, const void *key) {
-  int same = 0;
-  if (weavon_called_by_gc(L) && lua_getmetatable(L, idx)) {
-    lua_rawgetp(L, LUA_REGISTRYINDEX, key);
-    same = lua_rawequal(L, -1, -2);
-    lua_pop(L, 2);
-  }
-  if (!same) {
+typedef struct {
+  const void *key;
+  void *ctrl;
+} weavon_ctrl_block;
+
+/* Gives the block that the collector finalizes, or NULL when a script gave the
+ * metatable of the block to a different userdata. */
+static void *weavon_finalized(lua_State *L, const void *key) {
+  if (!weavon_called_by_gc(L)) {
     luaL_error(L, "only the garbage collector calls this finalizer");
   }
+  return weavon_tagged(L, 1, key);
 }
 
 static void *weavon_get_ctrl(lua_State *L) {
-  void **slot;
+  weavon_ctrl_block *block;
   void *ctrl = NULL;
   if (weavon_in_poll) {
     return NULL;
@@ -651,9 +654,9 @@ static void *weavon_get_ctrl(lua_State *L) {
   weavon_in_poll = 1;
   if (lua_checkstack(L, 2)) {
     lua_rawgetp(L, LUA_REGISTRYINDEX, &weavon_ctrl_key);
-    slot = (void **)lua_touserdata(L, -1);
-    if (slot != NULL) {
-      ctrl = *slot;
+    block = (weavon_ctrl_block *)weavon_tagged(L, -1, &weavon_ctrl_key);
+    if (block != NULL) {
+      ctrl = block->ctrl;
     }
     lua_pop(L, 1);
     /* 'debug.getlocal' reads a free slot below the next frame
@@ -666,13 +669,11 @@ static void *weavon_get_ctrl(lua_State *L) {
 }
 
 static int weavon_ctrl_gc(lua_State *L) {
-  void **slot;
-  weavon_check_finalizer_call(L, 1, &weavon_ctrl_mt_key);
-  slot = (void **)lua_touserdata(L, 1);
-  if (slot != NULL && *slot != NULL) {
-    void *ptr = *slot;
-    *slot = NULL;
-    weavon_ctrl_drop_rs(ptr);
+  weavon_ctrl_block *block = (weavon_ctrl_block *)weavon_finalized(L, &weavon_ctrl_key);
+  if (block != NULL && block->ctrl != NULL) {
+    void *ctrl = block->ctrl;
+    block->ctrl = NULL;
+    weavon_ctrl_drop_rs(ctrl);
   }
   return 0;
 }
@@ -682,21 +683,20 @@ static int weavon_ctrl_gc(lua_State *L) {
  * transfers only after all fallible Lua allocations succeed. */
 int weavon_install_ctrl(lua_State *L) {
   void *ctrl = lua_touserdata(L, 1);
-  void **slot;
+  weavon_ctrl_block *block;
   lua_createtable(L, 0, 2);
   lua_pushcfunction(L, weavon_ctrl_gc);
   lua_setfield(L, -2, "__gc");
   lua_pushboolean(L, 0);
   lua_setfield(L, -2, "__metatable");
-  lua_pushvalue(L, -1);
-  lua_rawsetp(L, LUA_REGISTRYINDEX, &weavon_ctrl_mt_key);
-  slot = (void **)lua_newuserdatauv(L, sizeof(void *), 0);
-  *slot = NULL;
+  block = (weavon_ctrl_block *)lua_newuserdatauv(L, sizeof(*block), 0);
+  block->key = &weavon_ctrl_key;
+  block->ctrl = NULL;
   lua_insert(L, -2);
   lua_setmetatable(L, -2);
   lua_pushvalue(L, -1);
   lua_rawsetp(L, LUA_REGISTRYINDEX, &weavon_ctrl_key);
-  *slot = ctrl;
+  block->ctrl = ctrl;
   lua_pop(L, 1);
   return 0;
 }
@@ -788,6 +788,7 @@ void weavon_poll_interrupt(lua_State *L) {
  * bounding peak realloc memory (`lua_gc_bytes + old_bytes + new_bytes + host_used`)
  * against `RuntimeLimits::max_memory`. */
 typedef struct WeavonCapBox {
+  const void *key;
   void *ptr;
   size_t bytes;
 } WeavonCapBox;
@@ -806,10 +807,7 @@ static size_t weavon_lua_gc_bytes(lua_State *L) {
   return (size_t)kb * 1024u + (size_t)b;
 }
 
-static int weavon_capbox_gc(lua_State *L) {
-  WeavonCapBox *box;
-  weavon_check_finalizer_call(L, 1, &weavon_capbox_mt_key);
-  box = (WeavonCapBox *)lua_touserdata(L, 1);
+static void weavon_free_capbox(lua_State *L, WeavonCapBox *box) {
   if (box != NULL && box->ptr != NULL) {
     void *ud = NULL;
     lua_Alloc allocf = lua_getallocf(L, &ud);
@@ -819,7 +817,24 @@ static int weavon_capbox_gc(lua_State *L) {
     box->ptr = NULL;
     box->bytes = 0;
   }
+}
+
+static int weavon_capbox_gc(lua_State *L) {
+  weavon_free_capbox(L, (WeavonCapBox *)weavon_finalized(L, &weavon_capbox_mt_key));
   return 0;
+}
+
+/* The capture list of LPeg starts as a light userdata for an array on the C
+ * stack. NULL stands for that array. */
+static WeavonCapBox *weavon_capbox(lua_State *L, int idx) {
+  WeavonCapBox *box = NULL;
+  if (!lua_islightuserdata(L, idx)) {
+    box = (WeavonCapBox *)weavon_tagged(L, idx, &weavon_capbox_mt_key);
+    if (box == NULL) {
+      luaL_error(L, "capture list expected, got %s", luaL_typename(L, idx));
+    }
+  }
+  return box;
 }
 
 static void weavon_push_capbox_mt(lua_State *L) {
@@ -845,8 +860,7 @@ void *weavon_lpeg_growcap(
   void *ctrl = weavon_get_ctrl(L);
   void *ud = NULL;
   lua_Alloc allocf = lua_getallocf(L, &ud);
-  int is_box = (lua_type(L, caplist_idx) == LUA_TUSERDATA);
-  WeavonCapBox *box = is_box ? (WeavonCapBox *)lua_touserdata(L, caplist_idx) : NULL;
+  WeavonCapBox *box = weavon_capbox(L, caplist_idx);
   size_t old_box_bytes = (box != NULL) ? box->bytes : 0u;
   void *new_ptr = NULL;
 
@@ -886,6 +900,7 @@ void *weavon_lpeg_growcap(
 
   luaL_checkstack(L, 4, "stack overflow");
   box = (WeavonCapBox *)lua_newuserdatauv(L, sizeof(WeavonCapBox), 0);
+  box->key = &weavon_capbox_mt_key;
   box->ptr = NULL;
   box->bytes = 0;
   weavon_push_capbox_mt(L);
@@ -913,24 +928,10 @@ void *weavon_lpeg_growcap(
 }
 
 void *weavon_lpeg_caplist(lua_State *L, int caplist_idx) {
-  if (lua_type(L, caplist_idx) == LUA_TUSERDATA) {
-    WeavonCapBox *box = (WeavonCapBox *)lua_touserdata(L, caplist_idx);
-    return (box != NULL) ? box->ptr : NULL;
-  }
-  return lua_touserdata(L, caplist_idx);
+  WeavonCapBox *box = weavon_capbox(L, caplist_idx);
+  return box != NULL ? box->ptr : lua_touserdata(L, caplist_idx);
 }
 
 void weavon_lpeg_caplist_free(lua_State *L, int caplist_idx) {
-  if (lua_type(L, caplist_idx) == LUA_TUSERDATA) {
-    WeavonCapBox *box = (WeavonCapBox *)lua_touserdata(L, caplist_idx);
-    if (box != NULL && box->ptr != NULL) {
-      void *ud = NULL;
-      lua_Alloc allocf = lua_getallocf(L, &ud);
-      if (allocf != NULL) {
-        allocf(ud, box->ptr, box->bytes, 0);
-      }
-      box->ptr = NULL;
-      box->bytes = 0;
-    }
-  }
+  weavon_free_capbox(L, weavon_capbox(L, caplist_idx));
 }
