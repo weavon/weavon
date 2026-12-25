@@ -551,7 +551,7 @@ pub(super) fn valid_uri_component(value: &str, extra: &[u8]) -> bool {
 }
 
 fn image_density(bytes: &[u8]) -> Option<(f64, f64)> {
-    let (x, y, scale) = match bytes {
+    match bytes {
         [
             0xff,
             0xd8,
@@ -573,16 +573,14 @@ fn image_density(bytes: &[u8]) -> Option<(f64, f64)> {
             y2,
             ..,
         ] => {
-            let scale = match unit {
+            let (numerator, denominator) = match unit {
                 1 => (1, 1),
                 2 => (254, 100),
                 _ => return None,
             };
-            (
-                u32::from(u16::from_be_bytes([*x1, *x2])),
-                u32::from(u16::from_be_bytes([*y1, *y2])),
-                scale,
-            )
+            let x = u64::from(u16::from_be_bytes([*x1, *x2])) * numerator / denominator;
+            let y = u64::from(u16::from_be_bytes([*y1, *y2])) * numerator / denominator;
+            (x > 0 && y > 0).then_some((x as f64, y as f64))
         }
         [137, b'P', b'N', b'G', 13, 10, 26, 10, chunks @ ..] => {
             let mut chunks = chunks;
@@ -609,11 +607,9 @@ fn image_density(bytes: &[u8]) -> Option<(f64, f64)> {
                 ] = kind
                     && length == 9
                 {
-                    break (
-                        u32::from_be_bytes([*x1, *x2, *x3, *x4]),
-                        u32::from_be_bytes([*y1, *y2, *y3, *y4]),
-                        (254, 10_000),
-                    );
+                    let x = png_dpi_from_ppm(u32::from_be_bytes([*x1, *x2, *x3, *x4]));
+                    let y = png_dpi_from_ppm(u32::from_be_bytes([*y1, *y2, *y3, *y4]));
+                    return (x > 0 && y > 0).then_some((x as f64, y as f64));
                 }
                 if kind.starts_with(b"IDAT") {
                     return None;
@@ -621,13 +617,19 @@ fn image_density(bytes: &[u8]) -> Option<(f64, f64)> {
                 chunks = chunks.get(length.checked_add(12)?..)?;
             }
         }
-        _ => return None,
-    };
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> drops the fraction of the dots per inch: 3780 dots per metre give 96, not 96.012.
-    let (numerator, denominator) = scale;
-    let dpi = |dots: u32| u64::from(dots) * numerator / denominator;
-    let (x, y) = (dpi(x), dpi(y));
-    (x > 0 && y > 0).then_some((x as f64, y as f64))
+        _ => None,
+    }
+}
+
+fn png_dpi_from_ppm(ppm: u32) -> u64 {
+    let scaled = u64::from(ppm) * 254;
+    let q = scaled / 10_000;
+    let r = scaled % 10_000;
+    if r > 5_000 || (r == 5_000 && q % 2 == 1) {
+        q + 1
+    } else {
+        q
+    }
 }
 
 enum FetchOutcome {

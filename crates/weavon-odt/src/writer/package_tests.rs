@@ -789,6 +789,9 @@ fn frames_in(
         ("c.png", Some((5000, 5000))),
         ("d.png", Some((3770, 3770))),
         ("e.png", Some((3780, 7560))),
+        ("f.png", Some((2834, 2834))),
+        ("g.png", Some((3937, 3937))),
+        ("h.png", Some((2500, 7500))),
     ] {
         context.media.insert(
             name,
@@ -934,12 +937,15 @@ fn image_frame_sizes_match_pandoc() -> Result<()> {
             &[],
             r#"svg:width="56.69291338582677pt" svg:height="28.346456692913385pt""#,
         ),
-        (
-            "d.png",
-            &[],
-            r#"svg:width="75.78947368421052pt" svg:height="37.89473684210526pt""#,
-        ),
+        ("d.png", &[], r#"svg:width="75.0pt" svg:height="37.5pt""#),
         ("e.png", &[], r#"svg:width="75.0pt" svg:height="18.75pt""#),
+        ("f.png", &[], r#"svg:width="100.0pt" svg:height="50.0pt""#),
+        ("g.png", &[], r#"svg:width="72.0pt" svg:height="36.0pt""#),
+        (
+            "h.png",
+            &[],
+            r#"svg:width="112.5pt" svg:height="18.94736842105263pt""#,
+        ),
         (
             "e.png",
             &[("width", "1in")],
