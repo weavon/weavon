@@ -737,8 +737,7 @@ fn email_obfuscation(arg: &str) -> Result<ObfuscationMethod> {
 }
 
 fn apply_title_prefix(s: &mut Settings, arg: &str) {
-    s.variables
-        .push(("title-prefix".to_owned(), VarValue::Text(arg.to_owned())));
+    s.title_prefix = Some(arg.to_owned());
     s.standalone = true;
 }
 

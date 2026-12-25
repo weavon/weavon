@@ -362,6 +362,8 @@ pub struct Includes {
 /// `-V` adds a value to the earlier values of the same name; `--variable-json`
 /// and the `variables` key of a defaults file replace them. The options
 /// `--css` and the include files add their values after the `-V` values.
+/// `--epub-cover-image` and `--title-prefix` apply only when no variable of
+/// that name is set.
 /// `sourcefile` adds each input file; `outputfile`, `curdir` and
 /// `pandoc-version` apply only when no `-V` sets them. A JSON value with
 /// more than `max_depth` levels is an error.
@@ -388,8 +390,15 @@ pub fn variables(
             }
         }
     }
-    if let Some(path) = &settings.epub_cover_image {
-        vars.insert("epub-cover-image", Val::text(path.as_str()));
+    for (name, option) in [
+        ("epub-cover-image", &settings.epub_cover_image),
+        ("title-prefix", &settings.title_prefix),
+    ] {
+        if let Some(value) = option
+            && vars.get(name).is_none()
+        {
+            vars.insert(name, Val::text(value.as_str()));
+        }
     }
     let lists: [(&str, &Vec<String>); 4] = [
         ("css", &settings.css),
@@ -947,7 +956,7 @@ mod tests {
                 ],
                 &includes
             ),
-            "css=[z;a.css;] h=[V;H;] b=[V;B;] a=[V;A;] tp=[O;V;]"
+            "css=[z;a.css;] h=[V;H;] b=[V;B;] a=[V;A;] tp=[V;]"
         );
         assert_eq!(
             render(
@@ -955,7 +964,15 @@ mod tests {
                 &["-V", "title-prefix=V", "--title-prefix=O"],
                 &Includes::default()
             ),
-            "css=[] h=[] b=[] a=[] tp=[V;O;]"
+            "css=[] h=[] b=[] a=[] tp=[V;]"
+        );
+        assert_eq!(
+            render(
+                source,
+                &["--title-prefix=A", "--title-prefix=B"],
+                &Includes::default()
+            ),
+            "css=[] h=[] b=[] a=[] tp=[B;]"
         );
     }
 

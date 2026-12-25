@@ -168,6 +168,8 @@ pub struct Settings {
     pub css: Vec<String>,
     pub epub_subdirectory: String,
     pub epub_cover_image: Option<String>,
+    /// `--title-prefix`. A `title-prefix` variable replaces it.
+    pub title_prefix: Option<String>,
     pub epub_title_page: bool,
     pub epub_metadata: Option<String>,
     /// In the read order of Pandoc, as `syntax_definitions`.
@@ -290,6 +292,7 @@ impl Default for Settings {
             css: Vec::new(),
             epub_subdirectory: "EPUB".to_owned(),
             epub_cover_image: None,
+            title_prefix: None,
             epub_title_page: true,
             epub_metadata: None,
             epub_fonts: std::collections::VecDeque::new(),

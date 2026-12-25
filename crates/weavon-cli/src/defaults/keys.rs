@@ -402,10 +402,7 @@ fn email_obfuscation(decoded: &Decoded) -> ObfuscationMethod {
 
 fn set_title_prefix(s: &mut Settings, decoded: Decoded) {
     // The key sets standalone output also when the value is null.
-    if let Some(text) = text_value(decoded) {
-        s.variables
-            .push(("title-prefix".to_owned(), VarValue::Text(text)));
-    }
+    s.title_prefix = text_value(decoded);
     s.standalone = true;
 }
 
