@@ -1,7 +1,7 @@
 //! Builds a document tree from XML events.
 //! The parser uses the error text of `xml-conduit` in `tests/replay/parse-errors.txt`.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{HashMap, HashSet};
 
 use weavon_ast::SortCold as _;
 use weavon_core::shared::show_string;
@@ -134,7 +134,7 @@ struct Parser<'a> {
     /// The entities that are expanding now.
     expanding: Vec<String>,
     /// The oracle reports all unresolved entities after the other errors.
-    unresolved: BTreeSet<String>,
+    unresolved: HashSet<String>,
 }
 
 /// Why the replacement text of an entity does not expand.
@@ -157,7 +157,7 @@ impl<'a> Parser<'a> {
             entity_bytes: 0,
             seen_doctype: false,
             expanding: Vec::new(),
-            unresolved: BTreeSet::new(),
+            unresolved: HashSet::new(),
         }
     }
 
@@ -233,11 +233,9 @@ impl<'a> Parser<'a> {
         if self.unresolved.is_empty() {
             return Ok(root);
         }
-        let names: Vec<String> = self
-            .unresolved
-            .iter()
-            .map(|name| show_string(name))
-            .collect();
+        let mut names: Vec<String> = self.unresolved.into_iter().collect();
+        names.sort_cold();
+        let names: Vec<String> = names.iter().map(|name| show_string(name)).collect();
         Err(XmlError::new(weavon_data::concat3(
             "UnresolvedEntityException (fromList [",
             &names.join(","),

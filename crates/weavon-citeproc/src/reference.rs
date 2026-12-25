@@ -135,14 +135,22 @@ pub fn read_reference(value: &Json, max_depth: usize) -> Result<Reference<Vec<Ma
     raw.sort_cold_by(|a, b| a.0.cmp(&b.0));
     raw.dedup_by(|a, b| a.0 == b.0);
     let mut reference = Reference::default();
+    let mut fields = Vec::with_capacity(raw.len());
     for (variable, value) in raw {
-        add_field(&mut reference, variable, value, max_depth)?;
+        add_field(&mut reference, &mut fields, variable, value, max_depth)?;
+    }
+    // `M.insert`: the last field with a name wins, also with its key.
+    for (variable, value) in fields.into_iter().rev() {
+        reference.variables.entry(variable).or_insert(value);
     }
     Ok(reference)
 }
 
+type Fields = Vec<(Variable, Val<Vec<Markup>>)>;
+
 fn add_field(
     reference: &mut Reference<Vec<Markup>>,
+    fields: &mut Fields,
     variable: Variable,
     value: &Json,
     max_depth: usize,
@@ -153,6 +161,7 @@ fn add_field(
         "journalabbreviation" | "shorttitle" => {
             add_field(
                 reference,
+                fields,
                 Variable::new("container-title-short"),
                 value,
                 max_depth,
@@ -166,7 +175,7 @@ fn add_field(
                 no_newline: false,
                 no_brace: false,
             };
-            add_note(reference, text, all, max_depth)?;
+            add_note(reference, fields, text, all, max_depth)?;
         },
         _ => {
             let parsed = match variable.kind() {
@@ -193,11 +202,7 @@ fn add_field(
                     _ => None,
                 },
             };
-            if let Some(parsed) = parsed {
-                // `M.insert`: the new key replaces the old one.
-                reference.variables.remove(&variable);
-                reference.variables.insert(variable, parsed);
-            }
+            fields.extend(parsed.map(|parsed| (variable, parsed)));
         }
     }
     Ok(())
@@ -227,25 +232,24 @@ struct NoteRange {
 /// work is linear in the text length.
 fn add_note(
     reference: &mut Reference<Vec<Markup>>,
+    fields: &mut Fields,
     text: &str,
     range: NoteRange,
     max_depth: usize,
 ) -> Result<(), ReadError> {
-    let (fields, rest) = parse_note(text, range);
+    let (note_fields, rest) = parse_note(text, range);
     let inner = max_depth.checked_sub(1).ok_or(ReadError::TooDeep)?;
-    for field in consolidate_names(text, fields) {
+    for field in consolidate_names(text, note_fields) {
         match field {
-            NoteField::Note(range) => add_note(reference, text, range, inner)?,
+            NoteField::Note(range) => add_note(reference, fields, text, range, inner)?,
             NoteField::Other(name, value) => {
-                add_field(reference, Variable::new(name), &value, inner)?;
+                add_field(reference, fields, Variable::new(name), &value, inner)?;
             }
         }
     }
     let rest = text.get(rest..range.end).unwrap_or("");
     if !rest.is_empty() {
-        reference
-            .variables
-            .insert(Variable::new("note"), Val::Text(rest.to_owned()));
+        fields.push((Variable::new("note"), Val::Text(rest.to_owned())));
     }
     Ok(())
 }
