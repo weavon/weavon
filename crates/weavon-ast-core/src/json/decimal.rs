@@ -19,6 +19,35 @@ pub fn small_int(text: &str) -> Option<i64> {
     })
 }
 
+/// Returns the index of the first byte after the JSON number that starts at
+/// `pos`, with the rules of the tape parser.
+pub fn number_end(bytes: &[u8], mut pos: usize) -> Option<usize> {
+    let digits = |start: usize| {
+        let rest = bytes.get(start..)?;
+        let count = rest.iter().take_while(|byte| byte.is_ascii_digit()).count();
+        (count > 0).then_some(start + count)
+    };
+    if bytes.get(pos) == Some(&b'-') {
+        pos += 1;
+    }
+    let end = digits(pos)?;
+    if bytes[pos] == b'0' && end > pos + 1 {
+        return None;
+    }
+    pos = end;
+    if bytes.get(pos) == Some(&b'.') {
+        pos = digits(pos + 1)?;
+    }
+    if let Some(b'e' | b'E') = bytes.get(pos) {
+        pos += 1;
+        if let Some(b'+' | b'-') = bytes.get(pos) {
+            pos += 1;
+        }
+        pos = digits(pos)?;
+    }
+    Some(pos)
+}
+
 /// Exact decimal representation of a valid JSON number, matching `aeson`'s
 /// `Scientific` conversion and wrapping exponent rules.
 #[derive(Debug, Clone, PartialEq, Eq)]

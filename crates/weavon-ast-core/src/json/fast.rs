@@ -15,7 +15,7 @@
 mod block;
 mod inline;
 
-use super::decimal::{Decimal, small_int};
+use super::decimal::{Decimal, number_end, small_int};
 use super::swar::{find_special, starts_with_5, starts_with_6, starts_with_10, starts_with_12};
 use super::unescape::unescape;
 use crate::{Attr, Block, Inline, MetaValue, OrderedMap, Pandoc, Target, Text};
@@ -271,39 +271,8 @@ impl<'a> Decoder<'a> {
     fn number(&mut self) -> Option<&'a str> {
         self.skip_space();
         let start = self.pos;
-        if self.peek() == Some(b'-') {
-            self.pos += 1;
-        }
-        match self.peek()? {
-            b'0' => {
-                self.pos += 1;
-                if self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
-                    return None;
-                }
-            }
-            _ => self.digits()?,
-        }
-        if self.peek() == Some(b'.') {
-            self.pos += 1;
-            self.digits()?;
-        }
-        if let Some(b'e' | b'E') = self.peek() {
-            self.pos += 1;
-            if let Some(b'+' | b'-') = self.peek() {
-                self.pos += 1;
-            }
-            self.digits()?;
-        }
+        self.pos = number_end(self.bytes, start)?;
         self.text.get(start..self.pos)
-    }
-
-    /// Reads one digit or more.
-    fn digits(&mut self) -> Option<()> {
-        let start = self.pos;
-        while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
-            self.pos += 1;
-        }
-        (self.pos > start).then_some(())
     }
 
     fn int(&mut self, out: &mut i64) -> Option<()> {
