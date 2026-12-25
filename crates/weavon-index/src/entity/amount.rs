@@ -32,11 +32,11 @@ struct Number {
     span: Range<usize>,
 }
 
-/// The spans of the amounts found so far, which never overlap. `run` holds
-/// the latest spans in the order of their starts, and `settled` holds the
-/// earlier spans sorted by start. A span that starts before the last span
-/// of `run`, as at the start of a new pass over the text, first moves `run`
-/// into `settled`.
+/// The spans of the amounts found so far, which never overlap, in two lists
+/// sorted by start. `run` holds the spans of the current pass over the text,
+/// so a new span can overlap only the last one. `settled` holds the spans of
+/// the earlier passes. A span that starts before the last span of `run`
+/// begins a new pass.
 #[derive(Default)]
 struct Taken {
     settled: Vec<Range<usize>>,
@@ -48,11 +48,14 @@ impl Taken {
         if self.run.last().is_some_and(|last| span.start < last.start) {
             self.settle();
         }
-        let overlaps = |spans: &[Range<usize>]| {
-            let after = spans.partition_point(|taken| taken.end <= span.start);
-            spans.get(after).is_some_and(|taken| taken.start < span.end)
-        };
-        if overlaps(&self.settled) || overlaps(&self.run) {
+        let after = self
+            .settled
+            .partition_point(|taken| taken.end <= span.start);
+        let in_settled = self
+            .settled
+            .get(after)
+            .is_some_and(|taken| taken.start < span.end);
+        if in_settled || self.run.last().is_some_and(|last| span.start < last.end) {
             return false;
         }
         self.run.push(span.clone());
@@ -60,16 +63,22 @@ impl Taken {
     }
 
     fn settle(&mut self) {
-        let earlier = std::mem::take(&mut self.settled);
-        let mut run = std::mem::take(&mut self.run).into_iter().peekable();
-        self.settled.reserve_exact(earlier.len() + run.len());
-        for span in earlier {
-            while let Some(next) = run.next_if(|next| next.start < span.start) {
-                self.settled.push(next);
-            }
-            self.settled.push(span);
+        let (mut earlier, mut later) = (self.settled.len(), self.run.len());
+        self.settled.resize(earlier + later, 0..0);
+        while let Some(last) = later.checked_sub(1) {
+            let span = match earlier.checked_sub(1) {
+                Some(before) if self.settled[before].start > self.run[last].start => {
+                    earlier = before;
+                    self.settled[before].clone()
+                }
+                _ => {
+                    later = last;
+                    self.run[last].clone()
+                }
+            };
+            self.settled[earlier + later] = span;
         }
-        self.settled.extend(run);
+        self.run.clear();
     }
 }
 
