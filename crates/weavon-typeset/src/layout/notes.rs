@@ -50,11 +50,7 @@ pub fn note_placement(value: Option<&str>, native: bool, context: &mut Context) 
             context.emit_diagnostic(
                 Diagnostic::warning(
                     "W_PDF_NOTES_INVALID",
-                    concat_parts(&[
-                        "The embedded PDF engine does not recognize the pdf-notes value '",
-                        name,
-                        "' and puts the notes at the foot of each page.",
-                    ]),
+                    message(cold_tables::NOTES_INVALID, &[name]),
                 )
                 .with_help("Use footnotes or endnotes."),
             );
@@ -468,13 +464,9 @@ impl<'d> Layout<'d, '_> {
         self.defer(
             Diagnostic::warning(
                 "W_PDF_FOOTNOTE_MOVED",
-                concat_parts(&[
-                    "The page is too small for the start of footnote ",
-                    &numbers.join(", "),
-                    " under its call, so the note starts on a later page.",
-                ]),
+                message(cold_tables::FOOTNOTE_MOVED, &[&numbers.join(", ")]),
             )
-            .with_help("Use a larger page, smaller margins or -V pdf-notes=endnotes."),
+            .with_help(cold_tables::text(cold_tables::FOOTNOTE_HELP)),
         );
     }
 }

@@ -115,6 +115,8 @@ pub(crate) struct Filters {
     pub(crate) crypt: Option<Rc<str>>,
 }
 
+type PageVisitor<'v, 'a> = dyn FnMut(&mut Document<'a>, PageNode, Rc<Dict>) -> Result<()> + 'v;
+
 /// An open PDF file.
 pub(crate) struct Document<'a> {
     input: Input<'a>,
@@ -223,15 +225,16 @@ impl<'a> Document<'a> {
     fn open_raw_input(input: Input<'a>, context: &'a Context) -> Result<Self> {
         let len = input.len();
         if len as u64 > context.limits.max_input_size || len > MAX_INPUT {
-            return Err(parse_error(weavon_ast::join_text!(
-                "the input exceeds ",
-                context.limits.max_input_size.min(MAX_INPUT as u64),
-                " bytes"
+            return Err(parse_error(say!(
+                "the input exceeds {} bytes",
+                context.limits.max_input_size.min(MAX_INPUT as u64)
             )));
         }
         let head = input.window(0, 1024)?;
         let Some(header_offset) = find(&head[..head.len().min(1024)], b"%PDF-", 0) else {
-            return Err(parse_error("the input is not a PDF file: no %PDF- header"));
+            return Err(parse_error(note!(
+                "the input is not a PDF file: no %PDF- header"
+            )));
         };
         let mut document = Document {
             input,
@@ -262,7 +265,7 @@ impl<'a> Document<'a> {
             document.reconstruct()?;
         }
         if !document.trailer.contains_key("Root") {
-            return Err(parse_error("the file has no document catalog"));
+            return Err(parse_error(note!("the file has no document catalog")));
         }
         Ok(document)
     }
@@ -348,11 +351,7 @@ impl<'a> Document<'a> {
 
     fn load(&mut self, id: u32, mut parts: Option<&mut ObjectParts>) -> Result<Object> {
         if self.resolving.contains(&id) {
-            return Err(parse_error(weavon_ast::join_text!(
-                "object ",
-                id,
-                " refers to itself"
-            )));
+            return Err(parse_error(say!("object {} refers to itself", id)));
         }
         let Some(entry) = self.entries.get(id) else {
             return Ok(Object::Null);
@@ -362,7 +361,7 @@ impl<'a> Document<'a> {
             return Err(self.object_limit());
         }
         if self.resolving.len() >= 32 {
-            return Err(parse_error("indirect objects nest too deeply"));
+            return Err(parse_error(note!("indirect objects nest too deeply")));
         }
         self.resolving.push(id);
         let result = match entry {
@@ -424,7 +423,7 @@ impl<'a> Document<'a> {
         mut parts: Option<&mut ObjectParts>,
     ) -> Result<Object> {
         if offset >= self.input.len() {
-            return Err(parse_error("an object offset is outside the file"));
+            return Err(parse_error(note!("an object offset is outside the file")));
         }
         self.check_lexed()?;
         let mut size = FIRST_WINDOW;
@@ -445,7 +444,7 @@ impl<'a> Document<'a> {
                     let generation = u16::try_from(generation).unwrap_or_default();
                     if expect.is_some_and(|expect| i64::from(expect) != id) {
                         (
-                            Err(parse_error("an object number does not match")),
+                            Err(parse_error(note!("an object number does not match"))),
                             generation,
                         )
                     } else {
@@ -453,7 +452,7 @@ impl<'a> Document<'a> {
                         (object, generation)
                     }
                 }
-                _ => (Err(parse_error("an object header is not valid")), 0),
+                _ => (Err(parse_error(note!("an object header is not valid"))), 0),
             };
             let end = parser.lexer.pos;
             let mut read = end;
@@ -515,7 +514,7 @@ impl<'a> Document<'a> {
             Some(end) if self.endstream_at(end)? => end,
             _ => {
                 let Some(end) = self.endstream_after(start)? else {
-                    return Err(parse_error("a stream has no endstream"));
+                    return Err(parse_error(note!("a stream has no endstream")));
                 };
                 let eol = self.input.bytes(end.saturating_sub(2).max(start)..end)?;
                 let eol = eol.as_deref().unwrap_or_default();
@@ -558,7 +557,7 @@ impl<'a> Document<'a> {
             return Ok(Rc::clone(stream));
         }
         let Object::Stream(stream) = self.get(id)? else {
-            return Err(parse_error("an object stream is not a stream"));
+            return Err(parse_error(note!("an object stream is not a stream")));
         };
         let count = stream.dict.get("N").and_then(Object::as_i64).unwrap_or(0);
         let first = stream
@@ -569,13 +568,13 @@ impl<'a> Document<'a> {
         let mut data = self.decode_strict(&stream)?;
         data.shrink_to_fit();
         let (Ok(count), Ok(first)) = (usize::try_from(count), usize::try_from(first)) else {
-            return Err(parse_error("an object stream header is not valid"));
+            return Err(parse_error(note!("an object stream header is not valid")));
         };
         if first > data.len() || count > data.len() / 2 + 1 {
-            return Err(parse_error("an object stream header is not valid"));
+            return Err(parse_error(note!("an object stream header is not valid")));
         }
         let Some(head) = data.get(..first) else {
-            return Err(parse_error("an object stream header is not valid"));
+            return Err(parse_error(note!("an object stream header is not valid")));
         };
         let mut parser = Parser::new(head, 0, 1);
         let mut objects = Vec::new();
@@ -631,7 +630,7 @@ impl<'a> Document<'a> {
         };
         let start = stream.first.saturating_add(offset as usize);
         if start >= stream.data.len() {
-            return Err(parse_error("an object stream offset is not valid"));
+            return Err(parse_error(note!("an object stream offset is not valid")));
         }
         self.check_lexed()?;
         let mut parser = self.object_parser(&stream.data, start);
@@ -661,7 +660,7 @@ impl<'a> Document<'a> {
             return Err(self.decode_limit());
         }
         let Some(raw) = self.decrypted(stream, crypt.as_deref())? else {
-            return Ok(Err("the encrypted stream data is not valid".into()));
+            return Ok(Err(cold!("the encrypted stream data is not valid").into()));
         };
         match filters::decode(&raw, &filters, &parms, MAX_STREAM, &mut self.decode_budget) {
             Ok(data) => Ok(Ok(data)),
@@ -715,7 +714,9 @@ impl<'a> Document<'a> {
             crypt = Some(match parms.as_ref().and_then(|parms| parms.get("Name")) {
                 Some(Object::Name(name)) => name.clone(),
                 Some(name) if self.crypt.is_some() && !name.is_null() => {
-                    return Err(parse_error("the /Name of a /Crypt filter is no name"));
+                    return Err(parse_error(note!(
+                        "the /Name of a /Crypt filter is no name"
+                    )));
                 }
                 _ => "Identity".into(),
             });
@@ -748,7 +749,9 @@ impl<'a> Document<'a> {
         let root = self.trailer.get("Root").cloned().unwrap_or(Object::Null);
         match self.resolve(&root)? {
             Object::Dict(dict) => Ok(dict),
-            _ => Err(parse_error("the document catalog is not a dictionary")),
+            _ => Err(parse_error(note!(
+                "the document catalog is not a dictionary"
+            ))),
         }
     }
 
@@ -767,7 +770,7 @@ impl<'a> Document<'a> {
         let left = self.tokens_left;
         let cap = left.min(MAX_PAGE_TREE_TOKENS);
         self.tokens_left = cap;
-        let walked = self.walk_pages(|document, node, dict| {
+        let walked = self.walk_pages(&mut |document, node, dict| {
             pages.push(document.page_of(&node, dict)?);
             Ok(())
         });
@@ -777,7 +780,7 @@ impl<'a> Document<'a> {
 
     pub(crate) fn page_nodes(&mut self) -> Result<Vec<PageNode>> {
         let mut nodes = Vec::new();
-        self.walk_pages(|document, node, _| {
+        self.walk_pages(&mut |document, node, _| {
             nodes.push(node);
             document.trim_cache();
             Ok(())
@@ -787,7 +790,7 @@ impl<'a> Document<'a> {
 
     pub(crate) fn page(&mut self, node: &PageNode) -> Result<Page> {
         let Some(dict) = self.resolve(&node.object)?.shared_dict().cloned() else {
-            return Err(parse_error("a page is not a dictionary"));
+            return Err(parse_error(note!("a page is not a dictionary")));
         };
         self.page_of(node, dict)
     }
@@ -807,13 +810,12 @@ impl<'a> Document<'a> {
     /// applies before the kids of a node go on the stack. The inherited
     /// attributes are shared objects, so a node with many kids copies
     /// pointers only.
-    fn walk_pages(
-        &mut self,
-        mut leaf: impl FnMut(&mut Self, PageNode, Rc<Dict>) -> Result<()>,
-    ) -> Result<()> {
+    fn walk_pages(&mut self, leaf: &mut PageVisitor<'_, 'a>) -> Result<()> {
         let catalog = self.catalog()?;
         let Some(root) = catalog.get("Pages").cloned() else {
-            return Err(parse_error("the document catalog has no /Pages tree"));
+            return Err(parse_error(note!(
+                "the document catalog has no /Pages tree"
+            )));
         };
         let mut leaves = 0usize;
         let mut visited = HashSet::new();
@@ -825,23 +827,22 @@ impl<'a> Document<'a> {
             self.check_deadline()?;
             nodes += 1;
             if depth > MAX_PAGE_DEPTH {
-                return Err(parse_error(weavon_ast::join_text!(
-                    "the page tree is deeper than ",
-                    MAX_PAGE_DEPTH,
-                    " levels"
+                return Err(parse_error(say!(
+                    "the page tree is deeper than {} levels",
+                    MAX_PAGE_DEPTH
                 )));
             }
             let id = node.ref_id();
             if let Some(id) = id
                 && !visited.insert(id)
             {
-                return Err(parse_error("the /Pages tree has a cycle"));
+                return Err(parse_error(note!("the /Pages tree has a cycle")));
             }
             let Some(dict) = self.resolve(&node)?.shared_dict().cloned() else {
                 if depth == 0 {
-                    return Err(parse_error(
-                        "the /Pages root object is missing or not a dictionary",
-                    ));
+                    return Err(parse_error(note!(
+                        "the /Pages root object is missing or not a dictionary"
+                    )));
                 }
                 continue;
             };
@@ -849,9 +850,9 @@ impl<'a> Document<'a> {
             let kids = dict.get("Kids").cloned();
             if depth == 0 {
                 if kind != Some("Pages") && kind != Some("Page") && kids.is_none() {
-                    return Err(parse_error(
-                        "the /Pages root is not a valid page tree dictionary",
-                    ));
+                    return Err(parse_error(note!(
+                        "the /Pages root is not a valid page tree dictionary"
+                    )));
                 }
                 saw_valid_root = true;
                 declared_count = dict.get("Count").and_then(Object::as_i64).unwrap_or(0);
@@ -861,9 +862,9 @@ impl<'a> Document<'a> {
                     Some(kids) => self.resolve(&kids)?,
                     None => {
                         if depth == 0 && declared_count > 0 {
-                            return Err(parse_error(
-                                "the /Pages root declares pages but has no /Kids array",
-                            ));
+                            return Err(parse_error(note!(
+                                "the /Pages root declares pages but has no /Kids array"
+                            )));
                         }
                         Object::Null
                     }
@@ -872,14 +873,13 @@ impl<'a> Document<'a> {
                     Some(arr) => arr,
                     None if kids.is_null() => &[],
                     None => {
-                        return Err(parse_error("the /Pages /Kids entry is not an array"));
+                        return Err(parse_error(note!("the /Pages /Kids entry is not an array")));
                     }
                 };
                 if nodes + stack.len() + kids.len() > MAX_PAGE_NODES {
-                    return Err(parse_error(weavon_ast::join_text!(
-                        "the page tree has more than ",
-                        MAX_PAGE_NODES,
-                        " nodes"
+                    return Err(parse_error(say!(
+                        "the page tree has more than {} nodes",
+                        MAX_PAGE_NODES
                     )));
                 }
                 let mut inherited = inherited;
@@ -890,10 +890,9 @@ impl<'a> Document<'a> {
                 continue;
             }
             if leaves >= MAX_PAGES {
-                return Err(parse_error(weavon_ast::join_text!(
-                    "the document has more than ",
-                    MAX_PAGES,
-                    " pages"
+                return Err(parse_error(say!(
+                    "the document has more than {} pages",
+                    MAX_PAGES
                 )));
             }
             leaves += 1;
@@ -907,7 +906,7 @@ impl<'a> Document<'a> {
             )?;
         }
         if !saw_valid_root {
-            return Err(parse_error("the /Pages tree is missing or invalid"));
+            return Err(parse_error(note!("the /Pages tree is missing or invalid")));
         }
         Ok(())
     }

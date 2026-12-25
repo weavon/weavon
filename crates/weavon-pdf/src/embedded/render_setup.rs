@@ -77,13 +77,15 @@ pub(super) fn settings(
     let in_range =
         |value: f64, low: f64, high: f64| value.is_finite() && (low..=high).contains(&value);
     if !in_range(width, 72.0, 14_400.0) || !in_range(height, 72.0, 14_400.0) {
-        return invalid("The page width and height must be from 72 to 14400 points.");
+        return invalid(cold!(
+            "The page width and height must be from 72 to 14400 points."
+        ));
     }
     let margin = options.margin_pt;
     if !margin.is_finite() || margin < 0.0 {
-        return invalid(
-            "The margins must leave at least 72 points of width and height for the content.",
-        );
+        return invalid(cold!(
+            "The margins must leave at least 72 points of width and height for the content."
+        ));
     }
     let top = default_page.margin_top.unwrap_or(margin);
     let right = default_page.margin_right.unwrap_or(margin);
@@ -100,25 +102,24 @@ pub(super) fn settings(
         || width - left - right < 72.0
         || height - top - bottom < 72.0
     {
-        return invalid(
-            "The margins must leave at least 72 points of width and height for the content.",
-        );
+        return invalid(cold!(
+            "The margins must leave at least 72 points of width and height for the content."
+        ));
     }
     if !in_range(options.font_size_pt, 4.0, 96.0) {
-        return invalid("The font size must be from 4 to 96 points.");
+        return invalid(cold!("The font size must be from 4 to 96 points."));
     }
     if !in_range(options.line_height, 1.0, 3.0) {
-        return invalid("The line height must be from 1.0 to 3.0.");
+        return invalid(cold!("The line height must be from 1.0 to 3.0."));
     }
     if !(1..=MAX_EMBEDDED_MAX_PAGES).contains(&options.max_pages) {
-        return Err(pdf_err(weavon_ast::join_text!(
-            "The page limit must be from 1 to ",
-            MAX_EMBEDDED_MAX_PAGES,
-            "."
+        return Err(pdf_err(say!(
+            "The page limit must be from 1 to {}.",
+            MAX_EMBEDDED_MAX_PAGES
         )));
     }
     if !(1..=2).contains(&options.columns) {
-        return invalid("The column count must be 1 or 2.");
+        return invalid(cold!("The column count must be 1 or 2."));
     }
     Ok(layout::Settings {
         width,
@@ -170,29 +171,14 @@ pub(super) fn load_highlight_style(
     } else {
         owned = context
             .read_file_limited(trimmed, MAX_THEME_BYTES)
-            .map_err(|_| {
-                pdf_err(weavon_ast::join_text!(
-                    "Could not read highlighting theme ",
-                    trimmed,
-                    "."
-                ))
-            })?;
+            .map_err(|_| pdf_err(say!("Could not read highlighting theme {}.", trimmed)))?;
         &owned
     };
-    let text = std::str::from_utf8(bytes).map_err(|_| {
-        pdf_err(weavon_ast::join_text!(
-            "Could not read highlighting theme ",
-            trimmed,
-            "."
-        ))
-    })?;
-    HighlightStyle::from_json(text).map(Some).map_err(|_| {
-        pdf_err(weavon_ast::join_text!(
-            "Could not read highlighting theme ",
-            trimmed,
-            "."
-        ))
-    })
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| pdf_err(say!("Could not read highlighting theme {}.", trimmed)))?;
+    HighlightStyle::from_json(text)
+        .map(Some)
+        .map_err(|_| pdf_err(say!("Could not read highlighting theme {}.", trimmed)))
 }
 
 pub(super) fn resolve_standards(
@@ -218,12 +204,11 @@ pub(super) fn resolve_standards(
                         warn_help(
                             context,
                             "W_PDF_STANDARD_UNSUPPORTED",
-                            weavon_ast::join_text!(
-                                "The embedded PDF engine does not support the standard ",
-                                name,
-                                "."
+                            say!(
+                                "The embedded PDF engine does not support the standard {}.",
+                                name
                             ),
-                            "Use pdfa-2b, pdfa-2u or pdfua-1.",
+                            cold!("Use pdfa-2b, pdfa-2u or pdfua-1."),
                         );
                     }
                     standard
@@ -244,9 +229,9 @@ pub(super) fn check_attachment_standards(
     context: &mut Context,
 ) -> PdfResult<()> {
     if explicit_standards && standards.contains(&PdfStandard::Ua1) {
-        return Err(pdf_err(
-            "PDF/UA-1 (--pdf-standard=pdfua-1) cannot be combined with --pdf-prepend or --pdf-append because imported pages do not preserve full /StructTreeRoot and /ParentTree remapping.",
-        ));
+        return Err(pdf_err(cold!(
+            "PDF/UA-1 (--pdf-standard=pdfua-1) cannot be combined with --pdf-prepend or --pdf-append because imported pages do not preserve full /StructTreeRoot and /ParentTree remapping."
+        )));
     }
     if !explicit_standards {
         // Do not emit an invalid PDF/UA-1 claim when external pages are assembled.
@@ -255,8 +240,10 @@ pub(super) fn check_attachment_standards(
     warn_help_str(
         context,
         "W_PDF_ASSEMBLY_UNTAGGED",
-        "PDF/UA-1 structure tags are omitted on assembled PDFs (--pdf-prepend/--pdf-append) because imported pages do not preserve full /StructTreeRoot remapping.",
-        "Remove --pdf-prepend/--pdf-append when a tagged PDF/UA-1 document is required.",
+        cold!(
+            "PDF/UA-1 structure tags are omitted on assembled PDFs (--pdf-prepend/--pdf-append) because imported pages do not preserve full /StructTreeRoot remapping."
+        ),
+        cold!("Remove --pdf-prepend/--pdf-append when a tagged PDF/UA-1 document is required."),
     );
     Ok(())
 }
@@ -278,8 +265,8 @@ pub(super) fn resolve_fallback(
                 warn_help_str(
                     context,
                     "W_PDF_FALLBACK_UNTRUSTED",
-                    "Document metadata cannot enable the external LaTeX fallback, so the engine ignores pdf-fallback.",
-                    "Use --pdf-fallback=fragment or --pdf-fallback=document, or set pdf-fallback in a weavon.yaml that you trust with 'weavon trust'.",
+                    cold!("Document metadata cannot enable the external LaTeX fallback, so the engine ignores pdf-fallback."),
+                    cold!("Use --pdf-fallback=fragment or --pdf-fallback=document, or set pdf-fallback in a weavon.yaml that you trust with 'weavon trust'."),
                 );
             }
             PdfFallbackMode::Off
@@ -296,24 +283,27 @@ pub(super) fn check_preamble(
         warn_help(
             context,
             "W_PDF_LATEX_PACKAGE_UNSUPPORTED",
-            weavon_ast::join_text!(
-                "The embedded PDF engine does not support the LaTeX package ",
-                name,
-                " and skips it."
+            say!(
+                "The embedded PDF engine does not support the LaTeX package {} and skips it.",
+                name
             ),
-            "Use --pdf-fallback=document or an external engine, for example --pdf-engine=lualatex.",
+            cold!(
+                "Use --pdf-fallback=document or an external engine, for example --pdf-engine=lualatex."
+            ),
         );
     }
     if fallback == PdfFallbackMode::Document && latex_boundary::needs_engine(doc, preamble) {
         warn_help_str(
             context,
             "W_PDF_FALLBACK_DOCUMENT",
-            "The document has raw LaTeX that the embedded PDF engine cannot typeset, so it needs an external LaTeX engine.",
-            "Convert the document with --pdf-engine=lualatex, xelatex or pdflatex.",
+            cold!(
+                "The document has raw LaTeX that the embedded PDF engine cannot typeset, so it needs an external LaTeX engine."
+            ),
+            cold!("Convert the document with --pdf-engine=lualatex, xelatex or pdflatex."),
         );
-        return Err(pdf_err(weavon_ast::join_text!(
-            PDF_FALLBACK_DOCUMENT_CODE,
-            ": the document needs an external LaTeX engine."
+        return Err(pdf_err(say!(
+            "{}: the document needs an external LaTeX engine.",
+            PDF_FALLBACK_DOCUMENT_CODE
         )));
     }
     Ok(())
@@ -435,10 +425,9 @@ pub(super) fn document_css(
             None => {
                 context.emit_diagnostic(Diagnostic::warning(
                     "W_PDF_CSS_UNAVAILABLE",
-                    weavon_ast::join_text!(
-                        "The embedded PDF engine cannot read the style sheet ",
-                        path,
-                        "."
+                    say!(
+                        "The embedded PDF engine cannot read the style sheet {}.",
+                        path
                     ),
                 ));
                 String::new()
@@ -555,19 +544,21 @@ pub(super) fn explicit_fonts(
                 explicit.push((role, resolved));
             } else if native {
                 let help = if context.host().is_sandboxed() {
-                    "With --sandbox, pass a TrueType or OpenType font file path (for example `-V mainfont=/path/font.ttf`)."
+                    cold!(
+                        "With --sandbox, pass a TrueType or OpenType font file path (for example `-V mainfont=/path/font.ttf`)."
+                    )
                 } else {
-                    "Install the font or pass a TrueType/OpenType font file path (.ttf, .otf, .ttc, .otc)."
+                    cold!(
+                        "Install the font or pass a TrueType/OpenType font file path (.ttf, .otf, .ttc, .otc)."
+                    )
                 };
                 warn_help(
                     context,
                     "W_PDF_FONT_UNAVAILABLE",
-                    weavon_ast::join_text!(
-                        "The embedded PDF engine cannot resolve ",
+                    say!(
+                        "The embedded PDF engine cannot resolve {}='{}'. It uses the core fonts.",
                         name,
-                        "='",
-                        value,
-                        "'. It uses the core fonts."
+                        value
                     ),
                     help,
                 );
@@ -592,11 +583,7 @@ pub(super) fn first_text(
 pub(super) fn parse_bates(bates_raw: Option<&str>) -> PdfResult<Option<BatesSpec>> {
     Ok(match bates_raw {
         Some(raw) => Some(BatesSpec::parse(raw).ok_or_else(|| {
-            pdf_err(weavon_ast::join_text!(
-                "Invalid pdf-bates specification '",
-                raw,
-                "': expected a trailing integer such as CASE-000001."
-            ))
+            pdf_err(say!("Invalid pdf-bates specification '{}': expected a trailing integer such as CASE-000001.", raw))
         })?),
         None => None,
     })

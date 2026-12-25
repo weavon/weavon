@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use weavon_scene::{
     CellHAlign, CellPos, CellRotation, CellText, CellVAlign, CellValue, ColIx, GridIndex,
     RowHeight, RowIx, SheetCell, SheetSection, SheetStyle, Span,
@@ -126,14 +124,15 @@ fn is_merged(sheet: &SheetSection, pos: CellPos) -> bool {
         .is_ok()
 }
 
+/// The heights of the rows whose text needs more than one line, in row order.
 pub(super) fn row_heights(
     stage: &mut Stage,
     sheet: &SheetSection,
     styles: &Styles,
     span: Span<RowIx>,
-) -> Result<BTreeMap<u32, f64>> {
+) -> Result<Vec<(u32, f64)>> {
     let scene = stage.scene;
-    let mut out: BTreeMap<u32, f64> = BTreeMap::new();
+    let mut out: Vec<(u32, f64)> = Vec::new();
     let cells = sheet.grid.cells();
     let first = cells.partition_point(|cell| cell.pos.row < span.first());
     for cell in cells.get(first..).unwrap_or_default() {
@@ -158,8 +157,11 @@ pub(super) fn row_heights(
         let laid = text::lay_out(stage, &[para], width, shape.wrap);
         let need = laid.height + ROW_GAP;
         if laid.line_count() > 1 || !matches!(height, Some(RowHeight::AtLeast { .. })) {
-            let height = out.entry(cell.pos.row.get()).or_default();
-            *height = height.max(need);
+            let row = cell.pos.row.get();
+            match out.last_mut() {
+                Some((last, height)) if *last == row => *height = height.max(need),
+                _ => out.push((row, need)),
+            }
         }
     }
     Ok(out)

@@ -5,25 +5,17 @@ use super::*;
 const FIRST_DESTINATION: usize = 2 * cmap::MAX_CMAP_DESTINATION;
 
 pub(super) fn has_permitted_standard_encoding(doc: &mut Document<'_>, fdict: &Dict) -> bool {
-    let Ok(enc) = doc.lookup(fdict, "Encoding") else {
-        return false;
-    };
     let is_standard = |name: &str| {
         weavon_ast::is_name!(
             name,
             "WinAnsiEncoding" | "MacRomanEncoding" | "MacExpertEncoding"
         )
     };
-    match enc {
+    match doc.entry(fdict, "Encoding") {
         Object::Name(name) => is_standard(&name),
         Object::Dict(enc_dict) => {
-            let base_ok = doc
-                .lookup(&enc_dict, "BaseEncoding")
-                .ok()
-                .and_then(|o| o.as_name().map(str::to_owned))
-                .is_some_and(|name| is_standard(&name));
-            let has_differences = enc_dict.contains_key("Differences");
-            base_ok && !has_differences
+            let base = doc.entry(&enc_dict, "BaseEncoding");
+            base.as_name().is_some_and(is_standard) && !enc_dict.contains_key("Differences")
         }
         _ => false,
     }
@@ -38,23 +30,20 @@ pub(super) fn is_valid_tounicode_stream(
         Ok(Object::Stream(stream)) => {
             let decoded = match doc.decode_stream(&stream) {
                 Ok(Ok(bytes)) => bytes,
-                Ok(Err(msg)) => return Err(weavon_ast::join_text!("decode failed: ", msg)),
-                Err(err) => return Err(weavon_ast::join_text!("stream error: ", err)),
+                Ok(Err(msg)) => return Err(say!("decode failed: {}", msg)),
+                Err(err) => return Err(say!("stream error: {}", err)),
             };
             let mut steps = doc.font_steps(cmap::MAX_CMAP_ENTRIES);
             let parsed = cmap::parse_cmap(&decoded, &mut steps, FIRST_DESTINATION)
-                .map_err(|err| weavon_ast::join_text!("CMap parse failed: ", err))?;
+                .map_err(|err| say!("CMap parse failed: {}", err))?;
             doc.spend_font_steps(&steps);
             if parsed.is_empty() {
-                return Err("empty CMap with no beginbfchar/beginbfrange mappings".to_owned());
+                return Err(say!("empty CMap with no beginbfchar/beginbfrange mappings"));
             }
             Ok(true)
         }
         Ok(_) => Err("/ToUnicode is not a stream".to_owned()),
-        Err(err) => Err(weavon_ast::join_text!(
-            "could not resolve /ToUnicode: ",
-            err
-        )),
+        Err(err) => Err(say!("could not resolve /ToUnicode: {}", err)),
     }
 }
 
@@ -63,35 +52,27 @@ pub(super) fn is_valid_tounicode_stream(
 fn appearance_resources(doc: &mut Document<'_>, pages: &[Page]) -> Vec<Rc<Dict>> {
     let mut found = Vec::new();
     for page in pages {
-        let Ok(annots) = doc.lookup(&page.dict, "Annots") else {
-            continue;
-        };
+        let annots = doc.entry(&page.dict, "Annots");
         for annot in annots.as_array().unwrap_or_default() {
             if !doc.visit(1) {
                 return found;
             }
-            let Ok(annot) = doc.resolve(annot) else {
+            let annot = doc.value(annot);
+            let Some(appearances) = annot
+                .as_dict()
+                .and_then(|annot| doc.entry_dict(annot, "AP"))
+            else {
                 continue;
             };
-            let Some(Ok(appearances)) = annot.as_dict().map(|annot| doc.lookup(annot, "AP")) else {
-                continue;
-            };
-            let Some(Ok(normal)) = appearances.as_dict().map(|ap| doc.lookup(ap, "N")) else {
-                continue;
-            };
-            let forms: Vec<Object> = match normal {
-                Object::Dict(states) if doc.visit(states.len()) => states
-                    .values()
-                    .filter_map(|state| doc.resolve(state).ok())
-                    .collect(),
+            let forms: Vec<Object> = match doc.entry(&appearances, "N") {
+                Object::Dict(states) if doc.visit(states.len()) => {
+                    states.values().map(|state| doc.value(state)).collect()
+                }
                 form => vec![form],
             };
             for form in forms {
-                if let Object::Stream(form) = form
-                    && let Ok(resources) = doc.lookup(&form.dict, "Resources")
-                    && let Some(resources) = resources.shared_dict()
-                {
-                    found.push(Rc::clone(resources));
+                if let Object::Stream(form) = form {
+                    found.extend(doc.entry_dict(&form.dict, "Resources"));
                 }
             }
         }
@@ -99,7 +80,7 @@ fn appearance_resources(doc: &mut Document<'_>, pages: &[Page]) -> Vec<Rc<Dict>>
     found
 }
 
-pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> (bool, String, bool, String) {
+pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> [Verdict; 2] {
     let mut visited_resources: HashSet<u32> = HashSet::new();
     let mut visited_fonts: HashSet<u32> = HashSet::new();
     let mut total_fonts = 0usize;
@@ -117,14 +98,12 @@ pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> (bool, Stri
             truncated = true;
             break;
         }
-        if let Ok(font_obj) = doc.lookup(&resources, "Font")
-            && let Some(font_dict) = font_obj.as_dict()
-        {
+        if let Some(font_dict) = doc.entry_dict(&resources, "Font") {
             if !doc.visit(font_dict.len()) {
                 truncated = true;
                 break;
             }
-            for (font_key, font_val) in font_dict {
+            for (font_key, font_val) in &*font_dict {
                 if let Some(id) = font_val.ref_id()
                     && !visited_fonts.insert(id)
                 {
@@ -140,37 +119,27 @@ pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> (bool, Stri
                     continue;
                 };
                 total_fonts += 1;
-                let base_name = doc
-                    .lookup(fdict, "BaseFont")
-                    .ok()
-                    .and_then(|o| o.as_name().map(str::to_owned))
-                    .unwrap_or_else(|| font_key.clone());
-                let subtype = doc
-                    .lookup(fdict, "Subtype")
-                    .ok()
-                    .and_then(|o| o.as_name().map(str::to_owned))
-                    .unwrap_or_default();
+                let base_name = doc.entry(fdict, "BaseFont");
+                let base_name = base_name.as_name().unwrap_or(font_key);
+                let subtype = doc.entry(fdict, "Subtype");
+                let subtype = subtype.as_name().unwrap_or_default();
 
-                let embedded = match subtype.as_str() {
-                    "Type3" => doc
-                        .lookup(fdict, "CharProcs")
-                        .ok()
-                        .and_then(|o| o.as_dict().map(|_| ()))
-                        .is_some(),
+                let embedded = match subtype {
+                    "Type3" => doc.entry_dict(fdict, "CharProcs").is_some(),
                     "Type0" => check_type0_embedded(doc, fdict),
                     _ => check_descriptor_embedded(doc, fdict),
                 };
                 if !embedded {
-                    list(&mut unembedded, base_name.clone());
+                    list(&mut unembedded, base_name.to_owned());
                 }
 
                 let is_simple_font =
-                    weavon_ast::is_name!(subtype.as_str(), "Type1" | "MMType1" | "TrueType");
+                    weavon_ast::is_name!(subtype, "Type1" | "MMType1" | "TrueType");
                 match is_valid_tounicode_stream(doc, fdict) {
                     Ok(true) => {}
                     Ok(false) => {
                         if !(is_simple_font && has_permitted_standard_encoding(doc, fdict)) {
-                            list(&mut missing_to_unicode, base_name);
+                            list(&mut missing_to_unicode, base_name.to_owned());
                         }
                     }
                     Err(reason) => {
@@ -183,9 +152,7 @@ pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> (bool, Stri
             }
         }
 
-        if let Ok(xobj_obj) = doc.lookup(&resources, "XObject")
-            && let Some(xobj_dict) = xobj_obj.as_dict()
-        {
+        if let Some(xobj_dict) = doc.entry_dict(&resources, "XObject") {
             if !doc.visit(xobj_dict.len()) {
                 truncated = true;
                 break;
@@ -196,17 +163,10 @@ pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> (bool, Stri
                 {
                     continue;
                 }
-                if let Ok(Object::Stream(stream)) = doc.resolve(xval)
-                    && doc
-                        .lookup(&stream.dict, "Subtype")
-                        .ok()
-                        .and_then(|o| o.as_name().map(str::to_owned))
-                        .as_deref()
-                        == Some("Form")
-                    && let Ok(sub_res) = doc.lookup(&stream.dict, "Resources")
-                    && let Some(sub_dict) = sub_res.shared_dict()
+                if let Object::Stream(stream) = doc.value(xval)
+                    && doc.has_name(&stream.dict, "Subtype", "Form")
                 {
-                    queue.push(Rc::clone(sub_dict));
+                    queue.extend(doc.entry_dict(&stream.dict, "Resources"));
                 }
             }
         }
@@ -214,70 +174,51 @@ pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> (bool, Stri
 
     if truncated {
         doc.limited = true;
-        let msg = weavon_ast::join_text!(
-            "Resource traversal exceeded ",
-            MAX_RESOURCE_NODES,
-            "-node limit; font compliance audit is incomplete."
+        let msg = say!(
+            "Resource traversal exceeded {}-node limit; font compliance audit is incomplete.",
+            MAX_RESOURCE_NODES
         );
-        return (false, msg.clone(), false, msg);
+        return [(false, msg.clone()), (false, msg)];
     }
 
     let embed_ok = unembedded.is_empty();
     let embed_msg = if embed_ok {
-        weavon_ast::join_text!("All ", total_fonts, " font(s) have embedded font programs.")
+        say!("All {} font(s) have embedded font programs.", total_fonts)
     } else {
-        weavon_ast::join_text!("Unembedded font(s) found: ", unembedded.join(", "), ".")
+        say!("Unembedded font(s) found: {}.", unembedded.join(", "))
     };
     let tu_ok = missing_to_unicode.is_empty();
     let tu_msg = if tu_ok {
-        weavon_ast::join_text!(
-            "All ",
-            total_fonts,
-            " font(s) have valid Unicode mappings (/ToUnicode CMap or permitted standard encoding)."
+        say!(
+            "All {} font(s) have valid Unicode mappings (/ToUnicode CMap or permitted standard encoding).",
+            total_fonts
         )
     } else {
-        weavon_ast::join_text!(
-            "Font(s) missing valid /ToUnicode CMap: ",
-            missing_to_unicode.join(", "),
-            "."
+        say!(
+            "Font(s) missing valid /ToUnicode CMap: {}.",
+            missing_to_unicode.join(", ")
         )
     };
-    (embed_ok, embed_msg, tu_ok, tu_msg)
+    [(embed_ok, embed_msg), (tu_ok, tu_msg)]
 }
 
 pub(super) fn check_type0_embedded(doc: &mut Document<'_>, fdict: &Dict) -> bool {
-    let Ok(desc_obj) = doc.lookup(fdict, "DescendantFonts") else {
-        return false;
+    let descendants = doc.entry(fdict, "DescendantFonts");
+    let descendants = descendants.as_array().unwrap_or_default();
+    let mut is_embedded = |font: &Object| {
+        let font = doc.value(font);
+        font.as_dict()
+            .is_some_and(|font| check_descriptor_embedded(doc, font))
     };
-    let Some(descendants) = desc_obj.as_array() else {
-        return false;
-    };
-    if descendants.is_empty() {
-        return false;
-    }
-    for desc in descendants {
-        let Ok(resolved) = doc.resolve(desc) else {
-            return false;
-        };
-        let Some(cid_dict) = resolved.as_dict() else {
-            return false;
-        };
-        if !check_descriptor_embedded(doc, cid_dict) {
-            return false;
-        }
-    }
-    true
+    !descendants.is_empty() && descendants.iter().all(&mut is_embedded)
 }
 
 pub(super) fn check_descriptor_embedded(doc: &mut Document<'_>, fdict: &Dict) -> bool {
-    let Ok(fd_obj) = doc.lookup(fdict, "FontDescriptor") else {
-        return false;
-    };
-    let Some(fd) = fd_obj.as_dict() else {
+    let Some(fd) = doc.entry_dict(fdict, "FontDescriptor") else {
         return false;
     };
     for key in ["FontFile", "FontFile2", "FontFile3"] {
-        if let Ok(Object::Stream(stream)) = doc.lookup(fd, key)
+        if let Object::Stream(stream) = doc.entry(&fd, key)
             && doc
                 .encoded_stream_bytes(&stream)
                 .is_ok_and(|data| data.is_some_and(|data| !data.is_empty()))

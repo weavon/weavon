@@ -147,21 +147,12 @@ impl<'d> Layout<'d, '_> {
 
         if truncated_columns || bands.len() > 1 || too_narrow || finite_overflow {
             self.defer(
-                Diagnostic::warning(
-                    "W_PDF_TABLE_OVERFLOW",
-                    {
-                        let mut nw = String::new();
-                        push_num(&mut nw, w);
-                        cat_us(
-                            "Table with ",
-                            columns as u64,
-                            " columns exceeds the available width (",
-                            &nw,
-                            "pt); columns were wrapped or split across horizontal bands.",
-                        )
-                    },
-                )
-                .with_help("Use landscape orientation (-V geometry:landscape) or fewer columns for wide tables."),
+                Diagnostic::warning("W_PDF_TABLE_OVERFLOW", {
+                    let mut nw = String::new();
+                    push_num(&mut nw, w);
+                    message(cold_tables::TABLE_OVERFLOW, &[&columns.to_string(), &nw])
+                })
+                .with_help(cold_tables::text(cold_tables::TABLE_OVERFLOW_HELP)),
             );
         }
 
@@ -591,7 +582,9 @@ impl<'d> Layout<'d, '_> {
                 measure,
                 (&mut pieces, &mut paras),
             )?,
-            None => self.flow_into(blocks, style, depth, &mut pieces, measure)?,
+            None => {
+                self.flow_into(blocks, style, depth, &mut pieces, measure)?;
+            }
         }
         Ok((pieces, paras))
     }
@@ -614,6 +607,7 @@ impl<'d> Layout<'d, '_> {
             let first = item.first();
             first.is_some_and(|first| source.label(first).is_some())
         };
+        let mut pending_anchors = Vec::new();
         for block in blocks {
             let parts: Vec<&[Block]> = match block {
                 Block::BlockQuote(blocks) if blocks.iter().any(|b| source.block(b).is_some()) => {
@@ -650,10 +644,21 @@ impl<'d> Layout<'d, '_> {
                 pieces.push(Piece::Space(self.ts.intern(style)?));
             }
             let start = pieces.len();
-            self.flow_into(slice::from_ref(block), style, depth, pieces, measure)?;
-            free_pictures(block, pieces.get_mut(start..).unwrap_or_default());
-            if pieces.len() == start {
-                pieces.truncate(mark);
+            pieces.append(&mut pending_anchors);
+            let block_start = pieces.len();
+            let block_emitted =
+                self.flow_into(slice::from_ref(block), style, depth, pieces, measure)?;
+            free_pictures(block, pieces.get_mut(block_start..).unwrap_or_default());
+            if !block_emitted || pieces.len() == block_start {
+                if let Some(prev) = paras.last_mut()
+                    && prev.pieces.end == mark
+                {
+                    pieces.drain(mark..start);
+                    prev.pieces.end = pieces.len();
+                } else {
+                    pending_anchors.extend(pieces.drain(start..));
+                    pieces.truncate(mark);
+                }
                 continue;
             }
             let mut line = format.map_or(plain, |f| LineBox {
@@ -675,6 +680,24 @@ impl<'d> Layout<'d, '_> {
                 pieces: start..pieces.len(),
                 line,
             });
+        }
+        if !pending_anchors.is_empty() {
+            if let Some(prev) = paras.last_mut()
+                && prev.pieces.end == pieces.len()
+            {
+                pieces.append(&mut pending_anchors);
+                prev.pieces.end = pieces.len();
+            } else {
+                let start = pieces.len();
+                pieces.append(&mut pending_anchors);
+                paras.push(WordPara {
+                    label: start..start,
+                    label_at: 0.0,
+                    first: 0.0,
+                    pieces: start..pieces.len(),
+                    line: plain,
+                });
+            }
         }
         Ok(())
     }

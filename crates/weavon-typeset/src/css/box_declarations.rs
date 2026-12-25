@@ -1,3 +1,4 @@
+use super::box_rule::BorderEdge;
 use super::*;
 
 /// Parses a CSS or HTML `direction` value (`rtl` or `ltr`).
@@ -212,126 +213,69 @@ fn flex_factor(value: &str) -> Option<f64> {
 }
 
 fn apply_border_property(name: &str, value: &str, lower: &str, out: &mut BoxRule) {
-    const ALL: [usize; 4] = [0, 1, 2, 3];
-    const TOP: [usize; 1] = [0];
-    const RIGHT: [usize; 1] = [1];
-    const BOTTOM: [usize; 1] = [2];
-    const LEFT: [usize; 1] = [3];
-    weavon_ast::match_name! { name,
-        "border" => {
-            if let Some(parsed) = parse_border_value(value) {
-                match parsed {
-                    Some((color, width)) => {
-                        for side in ALL {
-                            out.borders[side].style = Some(true);
-                            out.borders[side].color = Some(color);
-                            out.borders[side].width = Some(width);
-                        }
-                    }
-                    None => {
-                        for side in ALL {
-                            out.borders[side].style = Some(false);
-                            out.borders[side].color = Some(None);
-                            out.borders[side].width = Some(0.75);
-                        }
-                    }
-                }
-            }
-        },
-        "border-top" | "border-right" | "border-bottom" | "border-left" => {
-            let side = match name {
-                "border-top" => TOP[0],
-                "border-right" => RIGHT[0],
-                "border-bottom" => BOTTOM[0],
-                _ => LEFT[0],
+    let name = name.strip_prefix("border").unwrap_or_default();
+    let of_side = ["-top", "-right", "-bottom", "-left"]
+        .iter()
+        .zip(&mut out.borders)
+        .find_map(|(side, edge)| Some((name.strip_prefix(side)?, edge)));
+    let (part, edges) = match of_side {
+        Some((part, edge)) => (part, std::slice::from_mut(edge)),
+        None => (name, &mut out.borders[..]),
+    };
+    let mut change = BorderEdge::default();
+    weavon_ast::match_name! { part,
+        "" => {
+            change = match parse_border_value(value) {
+                Some(Some((color, width))) => BorderEdge {
+                    style: Some(true),
+                    color: Some(color),
+                    width: Some(width),
+                },
+                Some(None) => BorderEdge {
+                    style: Some(false),
+                    color: Some(None),
+                    width: Some(0.75),
+                },
+                None => return,
             };
-            if let Some(parsed) = parse_border_value(value) {
-                match parsed {
-                    Some((color, width)) => {
-                        out.borders[side].style = Some(true);
-                        out.borders[side].color = Some(color);
-                        out.borders[side].width = Some(width);
-                    }
-                    None => {
-                        out.borders[side].style = Some(false);
-                        out.borders[side].color = Some(None);
-                        out.borders[side].width = Some(0.75);
-                    }
-                }
-            }
         },
-        "border-color" | "border-top-color" | "border-right-color" | "border-bottom-color"
-        | "border-left-color" => {
-            if let Some(color) = parse_color(value) {
-                let sides: &[usize] = match name {
-                    "border-color" => &ALL,
-                    "border-top-color" => &TOP,
-                    "border-right-color" => &RIGHT,
-                    "border-bottom-color" => &BOTTOM,
-                    _ => &LEFT,
-                };
-                for &side in sides {
-                    out.borders[side].color = Some(Some(color));
-                }
-            }
-        },
-        "border-width" | "border-top-width" | "border-right-width" | "border-bottom-width"
-        | "border-left-width" => {
-            if name == "border-width" {
-                if let Some(widths) = parse_four_values(value, parse_non_neg_pts) {
-                    for (side, pts) in ALL.into_iter().zip(widths) {
-                        out.borders[side].width = Some(if pts == 0.0 {
-                            0.0
-                        } else {
-                            pts.clamp(0.25, 6.0)
-                        });
-                    }
-                }
-            } else if let Some(pts) = parse_non_neg_pts(value) {
-                let side = match name {
-                    "border-top-width" => TOP[0],
-                    "border-right-width" => RIGHT[0],
-                    "border-bottom-width" => BOTTOM[0],
-                    _ => LEFT[0],
-                };
-                out.borders[side].width = Some(if pts == 0.0 {
+        "-color" => change.color = parse_color(value).map(Some),
+        "-width" => {
+            let widths = if edges.len() == 1 {
+                parse_non_neg_pts(value).map(|width| [width; 4])
+            } else {
+                parse_four_values(value, parse_non_neg_pts)
+            };
+            for (edge, width) in edges.iter_mut().zip(widths.into_iter().flatten()) {
+                edge.width = Some(if width == 0.0 {
                     0.0
                 } else {
-                    pts.clamp(0.25, 6.0)
+                    width.clamp(0.25, 6.0)
                 });
             }
         },
-        "border-style" | "border-top-style" | "border-right-style" | "border-bottom-style"
-        | "border-left-style" => {
-            let state = if matches!(lower, "none" | "hidden") {
+        "-style" => {
+            change.style = if matches!(lower, "none" | "hidden") {
                 Some(false)
-            } else if weavon_ast::is_name!(
-                lower,
-                "solid" | "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset" | "outset"
-            ) {
-                Some(true)
             } else {
-                None
+                weavon_ast::is_name!(
+                    lower,
+                    "solid" | "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset"
+                        | "outset"
+                )
+                .then_some(true)
             };
-            if state.is_some() {
-                let sides: &[usize] = match name {
-                    "border-style" => &ALL,
-                    "border-top-style" => &TOP,
-                    "border-right-style" => &RIGHT,
-                    "border-bottom-style" => &BOTTOM,
-                    _ => &LEFT,
-                };
-                for &side in sides {
-                    out.borders[side].style = state;
-                }
-            }
         },
-        "border-radius" => {
+        "-radius" => {
             if let Some(pts) = value.split_whitespace().next().and_then(parse_non_neg_pts) {
                 out.border_radius = Some(pts.clamp(0.0, 36.0));
             }
+            return;
         },
         _ => {}
+    }
+    for edge in edges {
+        edge.merge(&change);
     }
 }
 

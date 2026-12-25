@@ -139,7 +139,7 @@ pub(super) fn build_page_stamps(
         if let Some(spec) = bates {
             let label = spec
                 .format_page(global_idx)
-                .ok_or_else(|| pdf_err("The Bates page counter overflowed u64."))?;
+                .ok_or_else(|| pdf_err(cold!("The Bates page counter overflowed u64.")))?;
             let unit_w = measure_stamp_text(&mut rendered.fonts, &label, Font::MONO);
             let margin_l = 18.0_f64.min(disp_w * 0.05);
             let margin_r = 36.0_f64.min(disp_w * 0.1);
@@ -151,10 +151,9 @@ pub(super) fn build_page_stamps(
             };
             let text_w = unit_w * size;
             if text_w * 0.1 > max_w {
-                return Err(pdf_err(weavon_ast::join_text!(
-                    "The Bates label `",
-                    label,
-                    "` is too wide to fit on the page."
+                return Err(pdf_err(say!(
+                    "The Bates label `{}` is too wide to fit on the page.",
+                    label
                 )));
             }
             let scale_x = if text_w > max_w && text_w > 0.01 {

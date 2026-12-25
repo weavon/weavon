@@ -131,14 +131,14 @@ pub(super) fn parse_object(lexer: &mut Lexer<'_>, depth: usize) -> IResult<Obj> 
     let start = lexer.pos;
     match next_token(lexer)? {
         Some(token) => parse_value(lexer, token, start, depth),
-        None => Err("the file ends in an object".into()),
+        None => Err(cold!("the file ends in an object").into()),
     }
 }
 
 pub(super) fn next_token<'a>(lexer: &mut Lexer<'a>) -> IResult<Option<Token<'a>>> {
     lexer
         .next_token()
-        .map_err(|_| "the file ends in a string".into())
+        .map_err(|_| cold!("the file ends in a string").into())
 }
 
 fn parse_value(
@@ -148,7 +148,7 @@ fn parse_value(
     depth: usize,
 ) -> IResult<Obj> {
     if depth > MAX_DEPTH {
-        return Err("the objects nest too deeply".into());
+        return Err(cold!("the objects nest too deeply").into());
     }
     Ok(match token {
         Token::Name(name) => Obj::Name(name.into_bytes()),
@@ -161,7 +161,7 @@ fn parse_value(
                     Some(Token::Name(key)) => {
                         entries.push((key.into_bytes(), parse_object(lexer, depth + 1)?));
                     }
-                    _ => return Err("a dictionary key is not a name".into()),
+                    _ => return Err(cold!("a dictionary key is not a name").into()),
                 }
             }
         }
@@ -173,7 +173,7 @@ fn parse_value(
                 match next_token(lexer)? {
                     Some(Token::ArrayClose) => break Obj::Array(items),
                     Some(token) => items.push(parse_value(lexer, token, start, depth + 1)?),
-                    None => return Err("the file ends in an array".into()),
+                    None => return Err(cold!("the file ends in an array").into()),
                 }
             }
         }
@@ -182,7 +182,7 @@ fn parse_value(
             let word = lexer.data.get(start..lexer.pos).unwrap_or_default();
             let text = std::str::from_utf8(word).map_err(|_| "a bad number")?;
             if text.parse::<f64>().is_err() {
-                return Err(weavon_ast::join_text!("a bad number at byte ", start).into());
+                return Err(say!("a bad number at byte {}", start).into());
             }
             if let Ok(number) = text.parse::<u32>() {
                 let mut ahead = lexer.clone();
@@ -199,7 +199,7 @@ fn parse_value(
         Token::Keyword(b"false") => Obj::Bool(false),
         Token::Keyword(b"null") => Obj::Null,
         Token::Keyword(_) | Token::ArrayClose | Token::DictClose => {
-            return Err(weavon_ast::join_text!("an unexpected token at byte ", start).into());
+            return Err(say!("an unexpected token at byte {}", start).into());
         }
     })
 }

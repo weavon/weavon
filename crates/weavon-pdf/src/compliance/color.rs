@@ -32,24 +32,24 @@ pub(super) fn validate_icc_profile(
     doc: &mut Document<'_>,
 ) -> std::result::Result<IccColorSpace, String> {
     if decoded.len() < 128 {
-        return Err(weavon_ast::join_text!(
-            "ICC profile is too short (",
-            decoded.len(),
-            " bytes; minimum ICC header is 128 bytes)"
+        return Err(say!(
+            "ICC profile is too short ({} bytes; minimum ICC header is 128 bytes)",
+            decoded.len()
         ));
     }
     let declared_size =
         u32::from_be_bytes([decoded[0], decoded[1], decoded[2], decoded[3]]) as usize;
     if declared_size < 128 || declared_size > decoded.len() {
-        return Err(format!(
-            "ICC header profile size ({declared_size}) is invalid for {}-byte stream",
+        return Err(say!(
+            "ICC header profile size ({}) is invalid for {}-byte stream",
+            declared_size,
             decoded.len()
         ));
     }
     if &decoded[36..40] != b"acsp" {
-        return Err(
-            "ICC profile header is missing required 'acsp' signature at offset 36".to_owned(),
-        );
+        return Err(say!(
+            "ICC profile header is missing required 'acsp' signature at offset 36"
+        ));
     }
     let space = match &decoded[16..20] {
         b"RGB " => IccColorSpace::Rgb,
@@ -57,18 +57,18 @@ pub(super) fn validate_icc_profile(
         b"GRAY" => IccColorSpace::Gray,
         other => {
             let tag = String::from_utf8_lossy(other);
-            return Err(weavon_ast::join_text!(
-                "ICC profile color space '",
-                tag,
-                "' is not supported for PDF/A-2u OutputIntent (expected RGB, CMYK, or GRAY)"
+            return Err(say!(
+                "ICC profile color space '{}' is not supported for PDF/A-2u OutputIntent (expected RGB, CMYK, or GRAY)",
+                tag
             ));
         }
     };
-    if let Ok(Object::Int(n)) = doc.lookup(stream_dict, "N")
+    if let Object::Int(n) = doc.entry(stream_dict, "N")
         && n != space.expected_components()
     {
-        return Err(format!(
-            "ICC profile stream /N {n} does not match ICC {} color space ({} components)",
+        return Err(say!(
+            "ICC profile stream /N {} does not match ICC {} color space ({} components)",
+            n,
             space.label(),
             space.expected_components()
         ));
@@ -98,10 +98,7 @@ pub(super) fn scan_object_device_color(
     let resolved = match doc.resolve(obj) {
         Ok(val) => val,
         Err(err) => {
-            usage.incomplete = Some(weavon_ast::join_text!(
-                "could not resolve ColorSpace object: ",
-                err
-            ));
+            usage.incomplete = Some(say!("could not resolve ColorSpace object: {}", err));
             return;
         }
     };
@@ -169,7 +166,7 @@ pub(super) fn scan_content_device_color(
             Err(_) => {
                 doc.limited |= lexer.at_token_limit();
                 usage.incomplete =
-                    Some("content stream color-space scan exceeded lexer limit".to_owned());
+                    Some(say!("content stream color-space scan exceeded lexer limit"));
                 break;
             }
         }
@@ -186,7 +183,7 @@ pub(super) fn scan_device_color_spaces(doc: &mut Document<'_>, pages: &[Page]) -
         match page_content_bytes(doc, page) {
             Ok(stream) => scan_content_device_color(doc, &stream, &mut usage),
             Err(reason) => {
-                usage.incomplete = Some(format!("page {}: {reason}", idx + 1));
+                usage.incomplete = Some(say!("page {}: {}", idx + 1, reason));
                 return usage;
             }
         }
@@ -199,31 +196,26 @@ pub(super) fn scan_device_color_spaces(doc: &mut Document<'_>, pages: &[Page]) -
     while let Some((res_dict, depth)) = resource_queue.pop() {
         res_nodes += 1;
         if res_nodes > MAX_RESOURCE_NODES {
-            usage.incomplete = Some(weavon_ast::join_text!(
-                "resource traversal exceeded ",
-                MAX_RESOURCE_NODES,
-                "-node limit during color-space audit"
+            usage.incomplete = Some(say!(
+                "resource traversal exceeded {}-node limit during color-space audit",
+                MAX_RESOURCE_NODES
             ));
             return usage;
         }
         if depth > MAX_XOBJECT_DEPTH {
             doc.limited = true;
-            usage.incomplete = Some(weavon_ast::join_text!(
-                "Form XObject nesting exceeded ",
-                MAX_XOBJECT_DEPTH,
-                "-level limit during color-space audit"
+            usage.incomplete = Some(say!(
+                "Form XObject nesting exceeded {}-level limit during color-space audit",
+                MAX_XOBJECT_DEPTH
             ));
             return usage;
         }
-        if let Ok(cs_obj) = doc.lookup(&res_dict, "ColorSpace") {
-            scan_object_device_color(doc, &cs_obj, 0, &mut usage);
-            if usage.incomplete.is_some() {
-                return usage;
-            }
+        let spaces = doc.entry(&res_dict, "ColorSpace");
+        scan_object_device_color(doc, &spaces, 0, &mut usage);
+        if usage.incomplete.is_some() {
+            return usage;
         }
-        if let Ok(xobj_obj) = doc.lookup(&res_dict, "XObject")
-            && let Some(xobj_dict) = xobj_obj.as_dict()
-        {
+        if let Some(xobj_dict) = doc.entry_dict(&res_dict, "XObject") {
             for xval in xobj_dict.values() {
                 if !doc.visit(1) {
                     return usage;
@@ -233,50 +225,30 @@ pub(super) fn scan_device_color_spaces(doc: &mut Document<'_>, pages: &[Page]) -
                 {
                     continue;
                 }
-                let Ok(Object::Stream(stream)) = doc.resolve(xval) else {
+                let Object::Stream(stream) = doc.value(xval) else {
                     continue;
                 };
-                let subtype = doc
-                    .lookup(&stream.dict, "Subtype")
-                    .ok()
-                    .and_then(|o| o.as_name().map(str::to_owned));
-                match subtype.as_deref() {
+                let subtype = doc.entry(&stream.dict, "Subtype");
+                match subtype.as_name() {
                     Some("Image") => {
-                        if let Ok(cs) = doc.lookup(&stream.dict, "ColorSpace") {
-                            scan_object_device_color(doc, &cs, 0, &mut usage);
-                            if usage.incomplete.is_some() {
-                                return usage;
-                            }
-                        }
+                        let space = doc.entry(&stream.dict, "ColorSpace");
+                        scan_object_device_color(doc, &space, 0, &mut usage);
                     }
                     Some("Form") => {
-                        match doc.decode_stream(&stream) {
-                            Ok(Ok(bytes)) => scan_content_device_color(doc, &bytes, &mut usage),
-                            Ok(Err(msg)) => {
-                                usage.incomplete = Some(weavon_ast::join_text!(
-                                    "Form XObject decode failed: ",
-                                    msg
-                                ));
-                                return usage;
-                            }
-                            Err(err) => {
-                                usage.incomplete = Some(weavon_ast::join_text!(
-                                    "Form XObject budget error: ",
-                                    err
-                                ));
-                                return usage;
-                            }
+                        match doc.data(&stream, "Form XObject ") {
+                            Ok(bytes) => scan_content_device_color(doc, &bytes, &mut usage),
+                            Err(reason) => usage.incomplete = Some(reason),
                         }
-                        if usage.incomplete.is_some() {
-                            return usage;
-                        }
-                        if let Ok(sub_res) = doc.lookup(&stream.dict, "Resources")
-                            && let Some(sub_dict) = sub_res.shared_dict()
+                        if usage.incomplete.is_none()
+                            && let Some(resources) = doc.entry_dict(&stream.dict, "Resources")
                         {
-                            resource_queue.push((Rc::clone(sub_dict), depth + 1));
+                            resource_queue.push((resources, depth + 1));
                         }
                     }
                     _ => {}
+                }
+                if usage.incomplete.is_some() {
+                    return usage;
                 }
             }
         }
@@ -289,37 +261,28 @@ pub(super) fn check_output_intents(
     doc: &mut Document<'_>,
     catalog: &Dict,
     pages: &[Page],
-) -> (bool, String) {
+) -> Verdict {
     let Ok(intents) = doc.lookup(catalog, "OutputIntents") else {
-        return (
-            false,
-            "Catalog /OutputIntents could not be resolved.".to_owned(),
-        );
+        return (false, say!("Catalog /OutputIntents could not be resolved."));
     };
     let Some(items) = intents.as_array() else {
         return (
             false,
-            "Catalog is missing /OutputIntents array required for PDF/A-2u.".to_owned(),
+            say!("Catalog is missing /OutputIntents array required for PDF/A-2u."),
         );
     };
     let mut profile_space: Option<IccColorSpace> = None;
     let mut profile_errors: Vec<String> = Vec::new();
     for item in items {
-        let Ok(resolved) = doc.resolve(item) else {
-            continue;
-        };
+        let resolved = doc.value(item);
         let Some(dict) = resolved.as_dict() else {
             continue;
         };
-        let subtype = doc
-            .lookup(dict, "S")
-            .ok()
-            .and_then(|o| o.as_name().map(str::to_owned));
-        if subtype.as_deref() != Some("GTS_PDFA1") {
+        if !doc.has_name(dict, "S", "GTS_PDFA1") {
             continue;
         }
-        let reason = match doc.lookup(dict, "DestOutputProfile") {
-            Ok(Object::Stream(icc)) => match doc.decode_stream(&icc) {
+        let reason = match doc.entry(dict, "DestOutputProfile") {
+            Object::Stream(icc) => match doc.decode_stream(&icc) {
                 Ok(Ok(decoded)) => match validate_icc_profile(&decoded, &icc.dict, doc) {
                     Ok(space) => {
                         profile_space = Some(space);
@@ -327,22 +290,22 @@ pub(super) fn check_output_intents(
                     }
                     Err(reason) => reason,
                 },
-                Ok(Err(msg)) => weavon_ast::join_text!("ICC stream decode failed: ", msg),
-                Err(err) => weavon_ast::join_text!("ICC stream error: ", err),
+                Ok(Err(msg)) => say!("ICC stream decode failed: {}", msg),
+                Err(err) => say!("ICC stream error: {}", err),
             },
-            _ => "missing /DestOutputProfile stream".to_owned(),
+            _ => say!("missing /DestOutputProfile stream"),
         };
         list(&mut profile_errors, reason);
     }
     let Some(space) = profile_space else {
         let detail = if profile_errors.is_empty() {
-            "Catalog /OutputIntents has no /GTS_PDFA1 entry with a valid /DestOutputProfile ICC profile."
-                .to_owned()
+            say!(
+                "Catalog /OutputIntents has no /GTS_PDFA1 entry with a valid /DestOutputProfile ICC profile."
+            )
         } else {
-            weavon_ast::join_text!(
-                "Invalid /GTS_PDFA1 OutputIntent ICC profile: ",
-                profile_errors.join("; "),
-                "."
+            say!(
+                "Invalid /GTS_PDFA1 OutputIntent ICC profile: {}.",
+                profile_errors.join("; ")
             )
         };
         return (false, detail);
@@ -352,39 +315,35 @@ pub(super) fn check_output_intents(
     if let Some(reason) = usage.incomplete {
         return (
             false,
-            weavon_ast::join_text!(
-                "Could not verify color space compatibility with OutputIntent: ",
-                reason,
-                "."
+            say!(
+                "Could not verify color space compatibility with OutputIntent: {}.",
+                reason
             ),
         );
     }
     if usage.rgb && space != IccColorSpace::Rgb {
         return (
             false,
-            weavon_ast::join_text!(
-                "PDF uses DeviceRGB color space but /GTS_PDFA1 OutputIntent ICC profile is ",
-                space.label(),
-                " (expected RGB)."
+            say!(
+                "PDF uses DeviceRGB color space but /GTS_PDFA1 OutputIntent ICC profile is {} (expected RGB).",
+                space.label()
             ),
         );
     }
     if usage.cmyk && space != IccColorSpace::Cmyk {
         return (
             false,
-            weavon_ast::join_text!(
-                "PDF uses DeviceCMYK color space but /GTS_PDFA1 OutputIntent ICC profile is ",
-                space.label(),
-                " (expected CMYK)."
+            say!(
+                "PDF uses DeviceCMYK color space but /GTS_PDFA1 OutputIntent ICC profile is {} (expected CMYK).",
+                space.label()
             ),
         );
     }
     (
         true,
-        weavon_ast::join_text!(
-            "Catalog has /OutputIntents with /S /GTS_PDFA1 and valid ",
-            space.label(),
-            " ICC /DestOutputProfile matching device color space usage."
+        say!(
+            "Catalog has /OutputIntents with /S /GTS_PDFA1 and valid {} ICC /DestOutputProfile matching device color space usage.",
+            space.label()
         ),
     )
 }

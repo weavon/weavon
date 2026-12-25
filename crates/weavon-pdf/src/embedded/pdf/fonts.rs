@@ -287,10 +287,9 @@ pub(super) fn embed_face(
         data.standalone_sfnt()
             .map(std::borrow::Cow::into_owned)
             .map_err(|error| {
-                pdf_err(weavon_ast::join_text!(
-                    "The embedded PDF engine cannot extract a font face: ",
-                    error,
-                    "."
+                pdf_err(say!(
+                    "The embedded PDF engine cannot extract a font face: {}.",
+                    error
                 ))
             })
     };
@@ -331,12 +330,17 @@ pub(super) fn embed_face(
                 context.emit_diagnostic(
                     Diagnostic::warning(
                         "W_PDF_FONT_NOT_SUBSET",
-                        format!(
-                            "The font {} cannot be subset ({error}), so the PDF embeds the whole font.",
-                            face.data.postscript_name().unwrap_or("without a name")
+                        say!(
+                            "The font {} cannot be subset ({}), so the PDF embeds the whole font.",
+                            face.data
+                                .postscript_name()
+                                .unwrap_or_else(|| cold!("without a name")),
+                            error
                         ),
                     )
-                    .with_help("Use a font with fewer or simpler glyphs to make the PDF smaller."),
+                    .with_help(cold!(
+                        "Use a font with fewer or simpler glyphs to make the PDF smaller."
+                    )),
                 );
             }
             match data.cid_map() {
@@ -360,9 +364,12 @@ pub(super) fn embed_face(
         }
         // `unusable_face` removed each such face before the writer started.
         Err(error) if cff => {
-            return Err(pdf_err(format!(
-                "the font {} cannot be subset ({error})",
-                face.data.postscript_name().unwrap_or("without a name")
+            return Err(pdf_err(say!(
+                "the font {} cannot be subset ({})",
+                face.data
+                    .postscript_name()
+                    .unwrap_or_else(|| cold!("without a name")),
+                error
             )));
         }
         _ => {

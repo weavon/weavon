@@ -60,23 +60,13 @@ impl<'d> Layout<'d, '_> {
                 };
                 if !measure {
                     if !list.tags.is_empty() {
-                        let noun = if list.tags.len() == 1 {
-                            "tag "
-                        } else {
-                            "tags "
-                        };
-                        let message = concat_parts(&[
-                            "The embedded PDF engine does not show the equation ",
-                            noun,
-                            &short(&list.tags.join(", ")),
-                            " of the formula ",
-                            &short(tex),
-                            ".",
-                        ]);
+                        let noun = if list.tags.len() == 1 { "tag" } else { "tags" };
+                        let message = message(
+                            cold_tables::MATH_TAG_IGNORED,
+                            &[noun, &short(&list.tags.join(", ")), &short(tex)],
+                        );
                         let warning = Diagnostic::warning("W_PDF_MATH_TAG_IGNORED", message)
-                            .with_help(
-                                "Write the number as a part of the formula, for example \\qquad (1), or use an external engine, for example --pdf-engine=lualatex.",
-                            );
+                            .with_help(cold_tables::text(cold_tables::MATH_TAG_HELP));
                         self.math_warning(warning, node);
                     }
                     self.formulas.push(Formula {
@@ -92,13 +82,10 @@ impl<'d> Layout<'d, '_> {
             Err(error) => {
                 let warning = Diagnostic::warning(
                     "W_PDF_MATH_FALLBACK",
-                    concat_parts(&[
-                        "The embedded PDF engine cannot typeset the formula ",
-                        &short(tex),
-                        ": ",
-                        &error.detail(&expanded),
-                        ". The PDF shows its text form.",
-                    ]),
+                    message(
+                        cold_tables::MATH_FALLBACK,
+                        &[&short(tex), &error.detail(&expanded)],
+                    ),
                 )
                 .with_help("Check the TeX syntax of the formula.");
                 self.math_warning(warning, node);
@@ -181,21 +168,19 @@ impl<'d> Layout<'d, '_> {
         let shown: Vec<String> = shown.iter().map(|name| cat2("\\", name)).collect();
         let more = if more { ", ..." } else { "" };
         let help = if self.s.compile_fragments {
-            "Use --pdf-fallback=document or an external engine, for example --pdf-engine=lualatex, to typeset the whole document."
+            cold_tables::RAW_LATEX_FRAGMENTS_HELP
         } else {
-            "Use --pdf-fallback=fragment to compile it with an external LaTeX engine, --pdf-fallback=document or --pdf-engine=lualatex to typeset the whole document with one."
+            cold_tables::RAW_LATEX_HELP
         };
         self.defer(
             Diagnostic::warning(
                 "W_PDF_UNSUPPORTED_RAW_LATEX",
-                concat_parts(&[
-                    "The embedded PDF engine does not support this raw LaTeX and skips it: ",
-                    &shown.join(", "),
-                    more,
-                    ".",
-                ]),
+                message(
+                    cold_tables::RAW_LATEX_UNSUPPORTED,
+                    &[&shown.join(", "), more],
+                ),
             )
-            .with_help(help),
+            .with_help(cold_tables::text(help)),
         );
     }
 }

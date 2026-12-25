@@ -412,15 +412,9 @@ impl<'d> Layout<'d, '_> {
                 Some(reason) => self.defer(
                     Diagnostic::warning(
                         "W_PDF_FRAGMENT_FAILED",
-                        cat3(
-                            "The raw LaTeX fragment did not compile, so the PDF skips it: ",
-                            &reason,
-                            ".",
-                        ),
+                        message(cold_tables::FRAGMENT_FAILED, &[&reason]),
                     )
-                    .with_help(
-                        "Install lualatex, xelatex, or pdflatex, or fix the LaTeX of the fragment.",
-                    ),
+                    .with_help(cold_tables::text(cold_tables::FRAGMENT_HELP)),
                 ),
             }
         }
@@ -458,21 +452,17 @@ impl<'d> Layout<'d, '_> {
                 }
                 Tex::Package { name, .. } => {
                     if !latex_boundary::is_supported_package(&name) {
-                        let help = if self.s.compile_fragments {
-                            "Use --pdf-fallback=document or an external engine, for example --pdf-engine=lualatex."
+                        let fallback = if self.s.compile_fragments {
+                            "document"
                         } else {
-                            "Use --pdf-fallback=fragment or an external engine, for example --pdf-engine=lualatex."
+                            "fragment"
                         };
                         self.defer(
                             Diagnostic::warning(
                                 "W_PDF_LATEX_PACKAGE_UNSUPPORTED",
-                                cat3(
-                                    "The embedded PDF engine does not support the LaTeX package ",
-                                    &name,
-                                    " and skips it.",
-                                ),
+                                message(cold_tables::PACKAGE_UNSUPPORTED, &[&name]),
                             )
-                            .with_help(help),
+                            .with_help(message(cold_tables::PACKAGE_HELP, &[fallback])),
                         );
                     }
                 }

@@ -202,6 +202,7 @@ impl Tagger {
         }
     }
 
+    #[inline(never)]
     pub(crate) fn set_attributes(&mut self, id: usize, attributes: Attributes) {
         if let Some(elem) = self.elems.get_mut(id) {
             elem.attributes = Some(attributes);

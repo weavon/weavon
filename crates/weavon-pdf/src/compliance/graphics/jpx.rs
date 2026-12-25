@@ -1,5 +1,7 @@
 //! The rules of PDF/A-2 for the header of a JPEG 2000 image (ISO 19005-2, 6.2.8.3).
 
+use crate::messages::Message;
+
 const ENUMERATED: u8 = 1;
 const CMYK: u32 = 12;
 const CIE_JAB: u32 = 19;
@@ -36,12 +38,12 @@ fn is_permitted_color(specification: &[u8]) -> bool {
 
 /// The color of an image with a `/ColorSpace` comes from that entry, so the header can have
 /// any color specification.
-pub(super) fn defect(data: &[u8], has_color_space: bool) -> Option<&'static str> {
+pub(super) fn defect(data: &[u8], has_color_space: bool) -> Option<Message> {
     let header = boxes(data).find(|(kind, _)| kind == b"jp2h");
     let header = header.map_or(&[][..], |(_, header)| header);
     let size = boxes(header).find(|(kind, _)| kind == b"ihdr");
     let Some((_, [_, _, _, _, _, _, _, _, 0, 1 | 3 | 4, 0..=37, ..])) = size else {
-        return Some("has a JPEG 2000 image with no permitted header");
+        return Some(note!("has a JPEG 2000 image with no permitted header"));
     };
     let colors = || {
         let boxes = boxes(header).filter(|(kind, _)| kind == b"colr");
@@ -56,6 +58,7 @@ pub(super) fn defect(data: &[u8], has_color_space: bool) -> Option<&'static str>
         ),
     };
     let is_permitted = others == 0 && best.is_some_and(is_permitted_color);
-    (!has_color_space && !is_permitted)
-        .then_some("has a JPEG 2000 image with no permitted color specification")
+    (!has_color_space && !is_permitted).then_some(note!(
+        "has a JPEG 2000 image with no permitted color specification"
+    ))
 }

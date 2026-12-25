@@ -213,7 +213,7 @@ fn each_cjk_script_points_to_the_cjk_group() {
         let script = Script::of(c);
         assert_eq!(script.pack_for(c), Some("cjk"), "U+{:04X}", u32::from(c));
     }
-    assert_eq!(Script::of('\u{AC00}'), Script::Hangul);
+    assert_eq!(Script::of('\u{AC00}').name(), "Korean (Hangul)");
     assert_eq!(Script::of('A').pack_for('A'), None);
 }
 
@@ -277,8 +277,12 @@ fn uncovered_codepoints_inside_script_blocks_get_no_pack_hint() {
 fn conjoining_jamo_get_no_font_pack_hint() {
     for c in ['\u{1100}', '\u{A960}', '\u{D7B0}', '\u{FFA1}', '\u{3164}'] {
         let script = Script::of(c);
-        assert_eq!(script, Script::HangulJamo, "U+{:04X}", u32::from(c));
-        assert_eq!(script.name(), "Korean (Hangul Jamo)");
+        assert_eq!(
+            script.name(),
+            "Korean (Hangul Jamo)",
+            "U+{:04X}",
+            u32::from(c)
+        );
         assert_eq!(script.pack_for(c), None);
         let help = script.help_for(script.pack_for(c));
         assert!(!help.contains("--fonts"), "{help}");
@@ -293,13 +297,19 @@ fn conjoining_jamo_get_no_font_pack_hint() {
 fn symbols_next_to_cjk_blocks_are_not_cjk() {
     // Yijing Hexagram Symbols come between Extension A and the unified
     // ideographs.
-    assert_eq!(Script::of('\u{4DC0}'), Script::Other);
-    assert_eq!(Script::of('\u{4DFF}'), Script::Other);
-    assert_eq!(Script::of('\u{4DBF}'), Script::Han);
-    assert_eq!(Script::of('\u{4E00}'), Script::Han);
+    let han = "Chinese/Japanese (CJK)";
+    let other = "other script or Unicode symbol";
+    for (c, name) in [
+        ('\u{4DC0}', other),
+        ('\u{4DFF}', other),
+        ('\u{4DBF}', han),
+        ('\u{4E00}', han),
+        ('\u{20000}', "rare CJK ideograph"),
+    ] {
+        assert_eq!(Script::of(c).name(), name);
+    }
     // Kana Supplement and Extension B: the packs do not cover them.
     assert_eq!(Script::of('\u{1B001}').pack_for('\u{1B001}'), None);
-    assert_eq!(Script::of('\u{20000}'), Script::RareHan);
     assert_eq!(Script::of('\u{20000}').pack_for('\u{20000}'), None);
 }
 

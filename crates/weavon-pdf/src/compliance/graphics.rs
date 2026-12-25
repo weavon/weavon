@@ -3,6 +3,7 @@ use weavon_ast::join_text;
 use super::xmp::metadata_defect;
 use super::*;
 use crate::PdfResult;
+use crate::messages::Message;
 use crate::reader::parser::Stream;
 
 mod jpx;
@@ -48,7 +49,7 @@ struct Walk<'w, 'd> {
     defects: Vec<String>,
 }
 
-pub(super) fn check_graphics(doc: &mut Document<'_>, pages: &[Page]) -> (bool, String) {
+pub(super) fn check_graphics(doc: &mut Document<'_>, pages: &[Page]) -> Verdict {
     let mut walk = Walk {
         doc,
         page: None,
@@ -68,16 +69,17 @@ pub(super) fn check_graphics(doc: &mut Document<'_>, pages: &[Page]) -> (bool, S
         }
     }
     if walk.defects.is_empty() {
-        let message = "Each graphics state, image, form and object satisfies the rules.";
+        let message = cold!("Each graphics state, image, form and object satisfies the rules.");
         return (true, message.to_owned());
     }
     let defects = shown(&walk.defects, "; ");
-    let message = join_text!("PDF/A-2 does not permit the content: ", defects, ".");
+    let message = say!("PDF/A-2 does not permit the content: {}.", defects);
     (false, message)
 }
 
 impl Walk<'_, '_> {
-    fn refuse(&mut self, defect: &str) {
+    fn refuse(&mut self, defect: Message) {
+        let defect = defect.text();
         self.add(match self.page {
             None => join_text!("the document ", defect),
             Some(page) => join_text!("page ", page, " ", defect),
@@ -94,12 +96,12 @@ impl Walk<'_, '_> {
 
     fn entry(&mut self, dict: &Dict, key: &str) -> Object {
         self.doc.lookup(dict, key).unwrap_or_else(|_| {
-            self.refuse("has an entry that cannot be read");
+            self.refuse(note!("has an entry that cannot be read"));
             Object::Null
         })
     }
 
-    fn forbid(&mut self, dict: &Dict, key: &str, defect: &str) {
+    fn forbid(&mut self, dict: &Dict, key: &str, defect: Message) {
         if !self.entry(dict, key).is_null() {
             self.refuse(defect);
         }
@@ -132,9 +134,9 @@ impl Walk<'_, '_> {
     fn page(&mut self, page: &Page) {
         match page_content_bytes(self.doc, page) {
             Ok(content) => self.content(&content),
-            Err(_) => self.refuse("has content that cannot be read"),
+            Err(_) => self.refuse(note!("has content that cannot be read")),
         }
-        self.forbid(&page.dict, "PresSteps", "has /PresSteps");
+        self.forbid(&page.dict, "PresSteps", note!("has /PresSteps"));
         self.resources(&page.resources);
         let annots = self.entry(&page.dict, "Annots");
         for annot in annots.as_array().unwrap_or_default() {
@@ -149,7 +151,7 @@ impl Walk<'_, '_> {
 
     fn node(&mut self, node: Node) {
         let Ok(object) = self.doc.resolve(&node.object) else {
-            return self.refuse("has an object that cannot be read");
+            return self.refuse(note!("has an object that cannot be read"));
         };
         let Some(dict) = object.as_dict() else {
             return;
@@ -187,19 +189,23 @@ impl Walk<'_, '_> {
     }
 
     fn state(&mut self, dict: &Dict) {
-        self.forbid(dict, "TR", "has a graphics state with /TR");
+        self.forbid(dict, "TR", note!("has a graphics state with /TR"));
         let transfer = self.entry(dict, "TR2");
         if !transfer.is_null() && transfer.as_name() != Some("Default") {
-            self.refuse("has a graphics state with a /TR2 that is not /Default");
+            self.refuse(note!(
+                "has a graphics state with a /TR2 that is not /Default"
+            ));
         }
-        self.forbid(dict, "HTP", "has a graphics state with /HTP");
+        self.forbid(dict, "HTP", note!("has a graphics state with /HTP"));
         let blend = self.entry(dict, "BM");
         let is_known = match blend.as_array() {
             Some(modes) => modes.iter().all(|mode| self.is_blend_mode(mode)),
             None => blend.is_null() || self.is_blend_mode(&blend),
         };
         if !is_known {
-            self.refuse("has a graphics state with a /BM that PDF does not define");
+            self.refuse(note!(
+                "has a graphics state with a /BM that PDF does not define"
+            ));
         }
         self.intent(dict, "RI");
         match self.entry(dict, "HT") {
@@ -207,7 +213,9 @@ impl Walk<'_, '_> {
             Object::Name(name) if &*name == "Default" => {}
             halftone => match halftone.as_dict() {
                 Some(halftone) => self.halftone(halftone, None),
-                None => self.refuse("has a graphics state with an /HT that is not /Default"),
+                None => self.refuse(note!(
+                    "has a graphics state with an /HT that is not /Default"
+                )),
             },
         }
         if let Some(mask) = self.entry(dict, "SMask").as_dict() {
@@ -224,7 +232,11 @@ impl Walk<'_, '_> {
     /// Checks a halftone, or the halftone of `colorant` in a halftone of type
     /// 5 (ISO 19005-2, 6.2.5).
     fn halftone(&mut self, dict: &Dict, colorant: Option<&str>) {
-        self.forbid(dict, "HalftoneName", "has a halftone with /HalftoneName");
+        self.forbid(
+            dict,
+            "HalftoneName",
+            note!("has a halftone with /HalftoneName"),
+        );
         let has_transfer = !self.entry(dict, "TransferFunction").is_null();
         let needs_transfer = match colorant {
             Some("Default") => has_transfer,
@@ -232,7 +244,9 @@ impl Walk<'_, '_> {
             None => false,
         };
         if has_transfer != needs_transfer {
-            self.refuse("has a halftone with a /TransferFunction that is not permitted or missing");
+            self.refuse(note!(
+                "has a halftone with a /TransferFunction that is not permitted or missing"
+            ));
         }
         match (self.entry(dict, "HalftoneType").as_f64(), colorant) {
             (Some(1.0), _) => {}
@@ -244,7 +258,7 @@ impl Walk<'_, '_> {
                     }
                 }
             }
-            _ => self.refuse("has a halftone whose type is not 1 or 5"),
+            _ => self.refuse(note!("has a halftone whose type is not 1 or 5")),
         }
     }
 
@@ -255,22 +269,24 @@ impl Walk<'_, '_> {
                 .as_name()
                 .is_some_and(|name| is_one_of(name, INTENTS))
         {
-            self.refuse("has a rendering intent that PDF does not define");
+            self.refuse(note!("has a rendering intent that PDF does not define"));
         }
     }
 
     fn x_object(&mut self, object: &Object, dict: &Dict) {
-        self.forbid(dict, "OPI", "has an image or a form with /OPI");
+        self.forbid(dict, "OPI", note!("has an image or a form with /OPI"));
         let subtype = self.entry(dict, "Subtype");
         match subtype.as_name() {
             Some("Image") => {
-                self.forbid(dict, "Alternates", "has an image with /Alternates");
+                self.forbid(dict, "Alternates", note!("has an image with /Alternates"));
                 if matches!(self.entry(dict, "Interpolate"), Object::Bool(true)) {
-                    self.refuse("has an image with /Interpolate true");
+                    self.refuse(note!("has an image with /Interpolate true"));
                 }
                 let depth = self.entry(dict, "BitsPerComponent");
                 if !depth.is_null() && !matches!(depth.as_i64(), Some(1 | 2 | 4 | 8 | 16)) {
-                    self.refuse("has an image with a /BitsPerComponent that PDF does not define");
+                    self.refuse(note!(
+                        "has an image with a /BitsPerComponent that PDF does not define"
+                    ));
                 }
                 if let Object::Stream(image) = object {
                     self.jpeg_2000(image);
@@ -280,13 +296,13 @@ impl Walk<'_, '_> {
                     self.push(Kind::XObject, dict.get(key));
                 }
             }
-            Some("PS") => self.refuse("has a PostScript object"),
+            Some("PS") => self.refuse(note!("has a PostScript object")),
             _ => {
                 if self.entry(dict, "Subtype2").as_name() == Some("PS") {
-                    self.refuse("has a form with PostScript");
+                    self.refuse(note!("has a form with PostScript"));
                 }
-                self.forbid(dict, "PS", "has a form with PostScript");
-                self.forbid(dict, "Ref", "has a form with /Ref");
+                self.forbid(dict, "PS", note!("has a form with PostScript"));
+                self.forbid(dict, "Ref", note!("has a form with /Ref"));
                 self.stream_content(object, dict);
             }
         }
@@ -297,7 +313,7 @@ impl Walk<'_, '_> {
         if let Object::Stream(stream) = object {
             match self.doc.decode_stream(stream) {
                 Ok(Ok(content)) => self.content(&content),
-                _ => self.refuse("has content that cannot be read"),
+                _ => self.refuse(note!("has content that cannot be read")),
             }
         }
     }
@@ -337,17 +353,19 @@ impl Walk<'_, '_> {
         let is_one_of = |names| value.as_name().is_some_and(|name| is_one_of(name, names));
         match key {
             "Intent" if !is_one_of(INTENTS) => {
-                self.refuse("has a rendering intent that PDF does not define");
+                self.refuse(note!("has a rendering intent that PDF does not define"));
             }
             "I" | "Interpolate" if matches!(value, Object::Bool(true)) => {
-                self.refuse("has an image with /Interpolate true");
+                self.refuse(note!("has an image with /Interpolate true"));
             }
             "F" | "Filter" => match value.as_array() {
                 Some(filters) => filters
                     .iter()
                     .for_each(|filter| self.inline_entry(key, filter)),
                 None if !is_one_of(INLINE_FILTERS) => {
-                    self.refuse("has an inline image with a filter that PDF/A-2 does not permit");
+                    self.refuse(note!(
+                        "has an inline image with a filter that PDF/A-2 does not permit"
+                    ));
                 }
                 None => {}
             },
@@ -368,7 +386,7 @@ impl Walk<'_, '_> {
                 }
                 Ok(Some(Token::Keyword(b"ri"))) => {
                     if intent.is_some_and(|name| !is_one_of(&name, INTENTS)) {
-                        self.refuse("has a rendering intent that PDF does not define");
+                        self.refuse(note!("has a rendering intent that PDF does not define"));
                     }
                     Ok(())
                 }
@@ -379,7 +397,7 @@ impl Walk<'_, '_> {
             intent = None;
             if read.is_err() {
                 self.doc.limited |= parser.lexer.at_token_limit();
-                return self.refuse("has content that cannot be read");
+                return self.refuse(note!("has content that cannot be read"));
             }
         }
     }

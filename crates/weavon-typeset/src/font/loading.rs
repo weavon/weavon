@@ -59,30 +59,25 @@ impl Fonts {
                 Err(error) if error.bitmap_only => {
                     context.emit_diagnostic(
                         Diagnostic::error("E_PDF_FONT_BITMAP_ONLY", error.reason.clone())
-                            .with_help(
-                                "Use a TrueType (`glyf`) or OpenType (`CFF`) vector font, or render with an external engine such as `--pdf-engine=lualatex` or `--pdf-engine=weasyprint`.",
-                            ),
+                            .with_help(cold_tables::text(cold_tables::FONT_BITMAP_ONLY_HELP)),
                     );
                     return Err(pdf_err(error.reason));
                 }
                 Err(error) => {
                     let help = if error.missing && context.host().is_sandboxed() {
-                        "With --sandbox, only the font files that the command line names with -V or -M load, for example `-V mainfont=/path/font.ttc`."
+                        cold_tables::FONT_SANDBOX_HELP
                     } else {
-                        "Give the path of a TrueType or OpenType font file or collection (.ttf, .otf, .ttc, .otc). Add `#N` to select face N of a collection."
+                        cold_tables::FONT_FILE_HELP
                     };
                     context.emit_diagnostic(
                         Diagnostic::warning(
                             "W_PDF_FONT_UNAVAILABLE",
-                            weavon_ast::join_text!(
-                                "The embedded PDF engine cannot load the font file ",
-                                file.path,
-                                " (",
-                                error.reason,
-                                "). It uses the core fonts."
+                            message(
+                                cold_tables::FONT_FILE_UNAVAILABLE,
+                                &[&file.path, &error.reason],
                             ),
                         )
-                        .with_help(help),
+                        .with_help(cold_tables::text(help)),
                     );
                 }
             }
@@ -169,11 +164,12 @@ impl Fonts {
                     context.emit_diagnostic(
                         Diagnostic::warning(
                             "W_PDF_FONT_UNAVAILABLE",
-                            weavon_ast::join_text!("The embedded PDF engine cannot load the font pack ", file.path, " (", error.reason, ")."),
+                            message(
+                                cold_tables::FONT_PACK_UNAVAILABLE,
+                                &[&file.path, &error.reason],
+                            ),
                         )
-                        .with_help(
-                            "Check the file permissions or reinstall the font pack with `weavon setup --fonts`.",
-                        ),
+                        .with_help(cold_tables::text(cold_tables::FONT_PACK_HELP)),
                     );
                 }
             }
@@ -270,11 +266,7 @@ impl Fonts {
                     .postscript_name()
                     .or_else(|| data.family_name())
                     .unwrap_or("font");
-                return Err(pdf_err(weavon_ast::join_text!(
-                    "The font '",
-                    label,
-                    "' is bitmap-only (sbix/CBDT/CBLC) without embeddable vector outlines (glyf/CFF) and cannot be embedded in PDF."
-                )));
+                return Err(pdf_err(message(cold_tables::FONT_NOT_EMBEDDABLE, &[label])));
             }
             let name = data.postscript_name().unwrap_or("").to_ascii_lowercase();
             let bold = data.face().style().is_bold() || name.contains("bold");
@@ -318,36 +310,22 @@ impl Fonts {
         }
         let named = faces.len();
         let mut families = office::place(&sources, &mut faces);
-        let chain = |first: &[Option<usize>],
-                     pre_core: &[usize],
-                     core: &[usize],
-                     extra_fb: &[usize]|
-         -> Vec<usize> {
-            first
-                .iter()
-                .flatten()
-                .copied()
-                .chain(pre_core.iter().copied())
-                .chain(core.iter().copied())
-                .chain(extra_fb.iter().copied())
-                .chain(fallbacks.iter().copied())
-                .chain(css_only.iter().copied())
-                .collect()
-        };
-        let styled_bold_chain: Vec<usize> = styled_fallbacks_bold
-            .iter()
-            .copied()
-            .chain(styled_fallbacks.iter().copied())
-            .collect();
+        let (main, mono) = (main.as_slice(), mono.as_slice());
+        let main_bold = [main_bold.as_slice(), main].concat();
+        let styled = styled_fallbacks.as_slice();
+        let styled_bold = [styled_fallbacks_bold.as_slice(), styled].concat();
         let orders = [
-            chain(&[main], &styled_fallbacks, &[0], &[]),
-            chain(
-                &[main_bold, main],
-                &styled_bold_chain,
+            [main, styled, &[0], &fallbacks, &css_only].concat(),
+            [
+                main_bold.as_slice(),
+                &styled_bold,
                 &[1, 0],
                 &fallbacks_bold,
-            ),
-            chain(&[mono], &[], &[2, 0], &[]),
+                &fallbacks,
+                &css_only,
+            ]
+            .concat(),
+            [mono, &[2, 0], &fallbacks, &css_only].concat(),
         ];
         let build_stack = |order: Vec<usize>| {
             let mut stack = FontStack::new();
@@ -380,30 +358,18 @@ impl Fonts {
         {
             None
         } else {
-            let cjk_chain = |extra_fb: &[usize],
-                             styled: &[usize],
-                             first: &[Option<usize>],
-                             core: &[usize]|
-             -> Vec<usize> {
-                extra_fb
-                    .iter()
-                    .copied()
-                    .chain(fallbacks.iter().copied())
-                    .chain(styled.iter().copied())
-                    .chain(first.iter().flatten().copied())
-                    .chain(core.iter().copied())
-                    .chain(css_only.iter().copied())
-                    .collect()
-            };
             let cjk_orders = [
-                cjk_chain(&[], &styled_fallbacks, &[main], &[0]),
-                cjk_chain(
-                    &fallbacks_bold,
-                    &styled_bold_chain,
-                    &[main_bold, main],
+                [fallbacks.as_slice(), styled, main, &[0], &css_only].concat(),
+                [
+                    fallbacks_bold.as_slice(),
+                    &fallbacks,
+                    &styled_bold,
+                    &main_bold,
                     &[1, 0],
-                ),
-                cjk_chain(&[], &[], &[mono], &[2, 0]),
+                    &css_only,
+                ]
+                .concat(),
+                [fallbacks.as_slice(), mono, &[2, 0], &css_only].concat(),
             ];
             Some(cjk_orders.map(&build_stack))
         };

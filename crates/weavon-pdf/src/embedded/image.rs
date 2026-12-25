@@ -293,10 +293,9 @@ impl Budget {
     /// least `color` bytes of color samples.
     fn decode(self, work: u64, color: u64) -> std::result::Result<(), Failure> {
         if work > self.work {
-            return Err(over_budget(weavon_ast::join_text!(
-                "the images of the document tried to decode more than ",
-                mib(self.limit.work),
-                " MiB"
+            return Err(over_budget(say!(
+                "the images of the document tried to decode more than {} MiB",
+                mib(self.limit.work)
             )));
         }
         // Deflate makes data at most 1032 times smaller, and zlib adds 6 bytes.
@@ -306,10 +305,9 @@ impl Budget {
     /// Fails when the PDF cannot store `stored` more bytes.
     fn store(self, stored: u64) -> std::result::Result<(), Failure> {
         if stored > self.document {
-            return Err(over_budget(weavon_ast::join_text!(
-                "the images of the document need more than ",
-                mib(self.limit.document),
-                " MiB in the PDF"
+            return Err(over_budget(say!(
+                "the images of the document need more than {} MiB in the PDF",
+                mib(self.limit.document)
             )));
         }
         Ok(())
@@ -385,17 +383,13 @@ impl ImageStore {
             if !self.stopped {
                 self.stopped = true;
                 let limit = if self.failed_sources >= MAX_FAILED_SOURCES {
-                    weavon_ast::join_text!(MAX_FAILED_SOURCES, " image sources that fail")
+                    say!("{} image sources that fail", MAX_FAILED_SOURCES)
                 } else {
                     weavon_ast::join_text!(MAX_IMAGES, " images")
                 };
                 context.emit_diagnostic(Diagnostic::warning(
                     "W_PDF_IMAGE_FALLBACK",
-                    weavon_ast::join_text!(
-                        "The document has more than ",
-                        limit,
-                        ". The PDF shows the alt text for each later image."
-                    ),
+                    say!("The document has more than {}. The PDF shows the alt text for each later image.", limit),
                 ));
             }
             return Ok(None);
@@ -408,9 +402,9 @@ impl ImageStore {
                     context.emit_diagnostic(
                         Diagnostic::warning(
                             "W_PDF_PDFA_CMYK_IMAGE",
-                            weavon_ast::join_text!("The image ", short_url(url), " is a CMYK JPEG, and PDF/A with an sRGB output intent cannot show CMYK colors. The PDF shows the alt text."),
+                            say!("The image {} is a CMYK JPEG, and PDF/A with an sRGB output intent cannot show CMYK colors. The PDF shows the alt text.", short_url(url)),
                         )
-                        .with_help("Convert the image to RGB, or use --pdf-standard=none or pdfua-1 for a PDF without PDF/A."),
+                        .with_help(cold!("Convert the image to RGB, or use --pdf-standard=none or pdfua-1 for a PDF without PDF/A.")),
                     );
                     None
                 }
@@ -419,27 +413,31 @@ impl ImageStore {
                     sandbox_network,
                 } => {
                     let help = if sandbox_network {
-                        "Pass a local image file or embed the image as a data URI, or run without --sandbox."
+                        cold!(
+                            "Pass a local image file or embed the image as a data URI, or run without --sandbox."
+                        )
                     } else {
-                        "Check that the image path exists and is readable, or pass --resource-path."
+                        cold!(
+                            "Check that the image path exists and is readable, or pass --resource-path."
+                        )
                     };
                     warn_fallback(context, url, alt, &reason, help.to_owned());
                     None
                 }
                 FailureKind::Skip(reason) => {
-                    let help = "Use a JPEG, PNG, GIF, WebP or SVG image within the size limits.";
+                    let help =
+                        cold!("Use a JPEG, PNG, GIF, WebP or SVG image within the size limits.");
                     warn_fallback(context, url, alt, &reason, help.to_owned());
                     None
                 }
                 FailureKind::Budget(reason) => {
                     let help = if self.limit.can_raise {
-                        weavon_ast::join_text!(
-                            "Raise the limit with -V pdf-max-image-mib=N (up to ",
-                            MAX_IMAGE_MIB,
-                            ")."
+                        say!(
+                            "Raise the limit with -V pdf-max-image-mib=N (up to {}).",
+                            MAX_IMAGE_MIB
                         )
                     } else {
-                        "Use smaller or fewer images.".to_owned()
+                        say!("Use smaller or fewer images.")
                     };
                     warn_fallback(context, url, alt, &reason, help);
                     None
@@ -472,7 +470,7 @@ impl ImageStore {
             || lower.starts_with("https:")
             || lower.starts_with("ftp:");
         if remote && context.host().is_sandboxed() {
-            return fetch_fail("the sandbox does not allow network access", true);
+            return fetch_fail(cold!("the sandbox does not allow network access"), true);
         }
         let resource_path = context.state.resource_path.clone();
         let limit = context.limits.max_resource_size;
@@ -486,11 +484,7 @@ impl ImageStore {
             return Ok(index);
         }
         if self.images.len() >= MAX_IMAGES {
-            return skip(weavon_ast::join_text!(
-                "the document has more than ",
-                MAX_IMAGES,
-                " images"
-            ));
+            return skip(say!("the document has more than {} images", MAX_IMAGES));
         }
         let budget = Budget {
             document: self.limit.document.saturating_sub(self.stored),
@@ -507,10 +501,7 @@ impl ImageStore {
             let (scene, unsupported) = match parse_svg_with_effects(&bytes, &limits) {
                 Ok(parsed) => parsed,
                 Err(error) => {
-                    return skip(weavon_ast::join_text!(
-                        "the SVG image does not parse: ",
-                        error
-                    ));
+                    return skip(say!("the SVG image does not parse: {}", error));
                 }
             };
             let mut seen: Vec<&str> = Vec::new();
@@ -524,20 +515,14 @@ impl ImageStore {
                 context.emit_diagnostic(
                     Diagnostic::warning(
                         "W_SVG_FEATURE_UNSUPPORTED",
-                        weavon_ast::join_text!(
-                            "The SVG image ",
-                            short_url(url),
-                            " uses features that the embedded PDF engine does not draw: ",
-                            seen.join(", "),
-                            "."
-                        ),
+                        say!("The SVG image {} uses features that the embedded PDF engine does not draw: {}.", short_url(url), seen.join(", ")),
                     )
-                    .with_help("Simplify the SVG image, or convert it to PNG."),
+                    .with_help(cold!("Simplify the SVG image, or convert it to PNG.")),
                 );
             }
             let (w, h) = (scene.width, scene.height);
             if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
-                return skip("the SVG image has no size");
+                return skip(note!("the SVG image has no size"));
             }
             // One CSS pixel is 0.75 points.
             let natural = (
@@ -576,7 +561,7 @@ impl ImageStore {
         let [x1, y1, x2, y2] = page.bbox;
         let natural = (x2 - x1, y2 - y1);
         if self.images.len() >= MAX_IMAGES {
-            return Err("the document has too many images".to_owned());
+            return Err(say!("the document has too many images"));
         }
         self.images
             .push(Image::form(Form::Page(Box::new(page)), natural));
@@ -726,8 +711,11 @@ fn decode(
                     Err(err)
                 }
                 Err(_) if convert_cmyk => Err(Failure(Box::new(FailureKind::PdfaCmyk))),
-                Err(_) if oversized => skip(format!(
-                    "the image is {orig_w} x {orig_h} pixels, and the limit is {MAX_DIMENSION} pixels for each side"
+                Err(_) if oversized => skip(say!(
+                    "the image is {} x {} pixels, and the limit is {} pixels for each side",
+                    orig_w,
+                    orig_h,
+                    MAX_DIMENSION
                 )),
                 Err(err) => Err(err),
             };
@@ -759,7 +747,7 @@ fn decode(
     }
     if image_decode::is_webp(&bytes) {
         let Ok(size) = image_size(&bytes, 72) else {
-            return skip("the WebP file has no valid size");
+            return skip(note!("the WebP file has no valid size"));
         };
         return decode_raster(
             &bytes,
@@ -770,7 +758,7 @@ fn decode(
             image_decode::decode_webp,
         );
     }
-    skip("the image is not a JPEG, PNG, GIF, or WebP file")
+    skip(note!("the image is not a JPEG, PNG, GIF, or WebP file"))
 }
 
 /// Gives the warning `W_PDF_IMAGE_FALLBACK` for the image at `url`.
@@ -778,8 +766,10 @@ fn warn_fallback(context: &mut Context, url: &str, alt: &str, reason: &str, help
     let url = short_url(url);
     let mut diagnostic = Diagnostic::warning(
         "W_PDF_IMAGE_FALLBACK",
-        format!(
-            "The embedded PDF engine cannot show the image {url}: {reason}. The PDF shows the alt text."
+        say!(
+            "The embedded PDF engine cannot show the image {}: {}. The PDF shows the alt text.",
+            url,
+            reason
         ),
     )
     .with_help(help);
@@ -835,7 +825,7 @@ fn be32(bytes: &[u8], at: usize) -> Option<u32> {
 
 /// Compresses bytes with zlib. The output depends on the input only.
 fn zlib(bytes: &[u8]) -> std::result::Result<Vec<u8>, Failure> {
-    deflate(bytes).map_or_else(|_| skip("the image data did not compress"), Ok)
+    deflate(bytes).map_or_else(|_| skip(note!("the image data did not compress")), Ok)
 }
 
 /// Compresses bytes with zlib at the default level. The output depends on

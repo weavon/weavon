@@ -112,25 +112,73 @@ impl<'d> Layout<'d, '_> {
         }
     }
 
+    pub(super) fn code_block_metrics(&self, attr: &Attr) -> (BoxRule, f64, f64) {
+        let rule = self.resolve_element_box_rule("pre", attr);
+        let size = match rule.font_size {
+            Some(sz) => sz
+                .resolve(self.inherited_font_size(self.s.font_size))
+                .clamp(1.0, 144.0),
+            None => self.s.font_size * 0.86,
+        };
+        let lh = size * rule.line_height.map_or(1.38, |h| h.clamp(0.5, 4.0));
+        (rule, size, lh)
+    }
+
+    pub(super) fn apply_code_rule_text(&mut self, rule: &BoxRule, style: &mut RunStyle) {
+        if let Some(bold) = rule.bold {
+            style.bold = bold;
+        }
+        if let Some(italic) = rule.italic {
+            style.italic = italic;
+        }
+        style.underline |= rule.underline;
+        style.strike |= rule.strike;
+        if let Some(family) = &rule.family {
+            style.set_family(self.ts.fonts_mut(), family);
+        }
+    }
+
     pub(super) fn code_block(&mut self, attr: &Attr, text: &str, x: f64, w: f64) -> Result<()> {
-        let size = self.s.font_size * 0.86;
-        let lh = size * 1.38;
+        let (rule, size, lh) = self.code_block_metrics(attr);
+        if rule.display == Some(Display::None) {
+            return Ok(());
+        }
         let highlighted = self.highlight_code_lines(attr, text)?;
-        let (frame_fill, frame_border, default_fg, line_num_fg, active_hl) =
+        let (default_fill, default_border, default_fg, line_num_fg, active_hl) =
             code_frame_colors(highlighted.is_some(), self.s.highlight_style.as_ref());
+        let frame_fill = match rule.fill {
+            Some(fill) => fill,
+            None => Some(default_fill),
+        };
+        let frame_borders = if rule.has_border() {
+            rule.resolved_borders(default_border)
+        } else {
+            [Some((default_border, 0.5)); 4]
+        };
         let frame_kind = FrameKind::Code {
             fill: frame_fill,
-            border: frame_border,
+            borders: frame_borders,
         };
         let pad = frame_kind.padding();
         self.begin_frame(frame_kind, x, w, 2.0 * pad + lh)?;
+        let anchor_y = self.frames.last().map_or(self.y, |frame| frame.top);
+        let sx = self.shift_x(x);
+        self.anchor_at(&attr.id, sx, anchor_y);
 
         let mut base_style = self.style(size);
         base_style.mono = true;
-        if self.mods.is_empty() {
+        if let Some(color) = rule.color {
+            base_style.color = color;
+        } else if self.mods.is_empty() {
             base_style.color = default_fg;
         }
-        let char_width = self.ts.fonts.measure(" ", Font::MONO) * size;
+        self.apply_code_rule_text(&rule, &mut base_style);
+        let char_font = if rule.family.is_some() {
+            base_style.font()
+        } else {
+            Font::MONO
+        };
+        let char_width = self.ts.fonts.measure(" ", char_font) * size;
         let base_id = self.ts.intern(&base_style)?;
 
         let logical_lines =

@@ -200,12 +200,7 @@ impl<'d> Layout<'d, '_> {
         let gap = column_gap(attr);
         let style = self.resolve_div_style(attr);
         let pushed = self.push_div_mods(attr, &style, true);
-        let (padding, cw_est, has_box) = if style.has_box() {
-            let (padding, cw) = style.content_padding(w);
-            (padding, cw, true)
-        } else {
-            (BoxPadding::default(), w, false)
-        };
+        let (padding, cw_est) = style.content_padding(w);
         let (initial_h, force_break) =
             match self.columns_first_unit_fit_height(children, gap, cw_est, padding.top, depth + 1)
             {
@@ -222,7 +217,7 @@ impl<'d> Layout<'d, '_> {
             }
             self.pending_gap = 0.0;
         }
-        let min_override = if has_box {
+        let min_override = if style.has_box() {
             Some((padding.vertical() + initial_h).max(padding.vertical() + self.body_lh()) + 0.05)
         } else {
             if initial_h > 0.0

@@ -33,6 +33,7 @@ const HALF_EMU_PER_POINT: f64 = 25_400.0;
 const MAX_FONT_SIZE: f64 = 4000.0;
 const SCRIPT_SIZE: f64 = 0.66;
 
+#[inline(never)]
 pub(crate) fn points(length: Length) -> f64 {
     length.half_emu() as f64 / HALF_EMU_PER_POINT
 }
@@ -212,6 +213,7 @@ impl<'a> Stage<'a> {
         self.pages.len()
     }
 
+    #[inline(never)]
     fn page_height(&self) -> f64 {
         self.sizes.last().map_or(792.0, |(_, height)| *height)
     }

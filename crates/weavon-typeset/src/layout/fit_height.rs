@@ -136,18 +136,13 @@ impl<'d> Layout<'d, '_> {
             return Ok((2.0 * pad + 2.0 * lh, false));
         }
         let style = self.resolve_div_style(attr);
-        let pushed = if style.text.has_any() {
-            self.mods.push(Mod::Style(style.text.clone()));
-            1
-        } else {
-            0
-        };
+        let pushed = self.push_div_mods(attr, &style, false);
         let result = (|| -> Result<(f64, bool)> {
-            let (padding, cw, box_min) = if style.has_box() {
-                let (padding, cw) = style.content_padding(w);
-                (padding, cw, padding.vertical() + lh)
+            let (padding, cw) = style.content_padding(w);
+            let box_min = if style.has_box() {
+                padding.vertical() + lh
             } else {
-                (BoxPadding::default(), w, 0.0)
+                0.0
             };
             let mut child_h = 0.0;
             let mut force_break = false;
@@ -166,6 +161,21 @@ impl<'d> Layout<'d, '_> {
         result
     }
 
+    /// The fit height of the first of `blocks`, or `empty` without a block.
+    fn first_fit_height(
+        &mut self,
+        blocks: &'d [Block],
+        w: f64,
+        extra_pad: f64,
+        depth: usize,
+        empty: f64,
+    ) -> Result<(f64, bool)> {
+        match blocks.first() {
+            Some(first) => self.block_initial_fit_height(first, w, extra_pad, depth + 1),
+            None => Ok((empty, false)),
+        }
+    }
+
     /// Side-effect-free estimate of the initial unbreakable fit height of
     /// `block` at width `w` when `extra_pad` of vertical frame padding will be
     /// opened around it.
@@ -176,6 +186,9 @@ impl<'d> Layout<'d, '_> {
         extra_pad: f64,
         depth: usize,
     ) -> Result<(f64, bool)> {
+        if self.is_hidden_block(block) {
+            return Ok((0.0, false));
+        }
         let lh = self.body_lh();
         if depth > self.max_depth {
             return Ok((lh, false));
@@ -209,30 +222,17 @@ impl<'d> Layout<'d, '_> {
             }
             Block::Figure(b) => {
                 let (_, _, children) = &**b;
-                match children.first() {
-                    Some(first) => self.block_initial_fit_height(first, w, extra_pad, depth + 1),
-                    None => Ok((0.0, false)),
-                }
+                self.first_fit_height(children, w, extra_pad, depth, 0.0)
             }
-            Block::CodeBlock(_) => {
-                let size = self.s.font_size * 0.86;
-                let code_lh = size * 1.38;
-                let pad = FrameKind::Code {
-                    fill: CODE_FILL,
-                    border: CODE_BORDER,
-                }
-                .padding();
-                Ok((2.0 * pad + code_lh, false))
+            Block::CodeBlock(b) => {
+                let (_, _, code_lh) = self.code_block_metrics(&b.0);
+                Ok((2.0 * FrameKind::CODE_PADDING + code_lh, false))
             }
             Block::BlockQuote(children) => {
                 let pad = FrameKind::Quote.padding();
                 let (_, cw) = indent(0.0, w, 14.0);
-                let (child_h, fb) = match children.first() {
-                    Some(first) => {
-                        self.block_initial_fit_height(first, cw, extra_pad + pad, depth + 1)?
-                    }
-                    None => (0.0, false),
-                };
+                let (child_h, fb) =
+                    self.first_fit_height(children, cw, extra_pad + pad, depth, 0.0)?;
                 Ok(((2.0 * pad + child_h).max(2.0 * lh), fb))
             }
             Block::BulletList(items) => self.bullet_list_fit_height(items, w, extra_pad, depth, lh),
@@ -253,12 +253,7 @@ impl<'d> Layout<'d, '_> {
             }
             Block::Table(table) => {
                 if !table.caption.long.is_empty() {
-                    return match table.caption.long.first() {
-                        Some(first) => {
-                            self.block_initial_fit_height(first, w, extra_pad, depth + 1)
-                        }
-                        None => Ok((lh, false)),
-                    };
+                    return self.first_fit_height(&table.caption.long, w, extra_pad, depth, lh);
                 }
                 Ok((
                     self.measure_table_first_row_height(table, w, extra_pad, depth)?,
@@ -343,18 +338,12 @@ impl<'d> Layout<'d, '_> {
                     false,
                 )
             } else {
-                match first_item.get(1) {
-                    Some(first) => {
-                        self.block_initial_fit_height(first, cw, extra_pad, depth + 1)?
-                    }
-                    None => (0.0, false),
-                }
+                let rest = first_item.get(1..).unwrap_or_default();
+                self.first_fit_height(rest, cw, extra_pad, depth, 0.0)?
             }
         } else {
-            match first_item.first() {
-                Some(first) => self.block_initial_fit_height(first, cw, extra_pad, depth + 1)?,
-                None => (if stacked { 0.0 } else { lh }, false),
-            }
+            let empty = if stacked { 0.0 } else { lh };
+            self.first_fit_height(first_item, cw, extra_pad, depth, empty)?
         };
         if stacked {
             Ok((lh + body_h, fb))
@@ -384,10 +373,8 @@ impl<'d> Layout<'d, '_> {
         let gutter = (widest + 8.0).max(18.0);
         let stacked = w - gutter < MIN_LIST_BODY_WIDTH;
         let cw = if stacked { w } else { w - gutter };
-        let (body_h, fb) = match first_item.first() {
-            Some(first) => self.block_initial_fit_height(first, cw, extra_pad, depth + 1)?,
-            None => (if stacked { 0.0 } else { lh }, false),
-        };
+        let empty = if stacked { 0.0 } else { lh };
+        let (body_h, fb) = self.first_fit_height(first_item, cw, extra_pad, depth, empty)?;
         if stacked {
             Ok((lh + body_h, fb))
         } else {
@@ -406,11 +393,11 @@ impl<'d> Layout<'d, '_> {
         let (attr, children) = b;
         if attr.classes.iter().any(|c| c == "columns") {
             let style = self.resolve_div_style(attr);
-            let (padding, cw, box_min) = if style.has_box() {
-                let (padding, cw) = style.content_padding(w);
-                (padding, cw, padding.vertical() + lh)
+            let (padding, cw) = style.content_padding(w);
+            let box_min = if style.has_box() {
+                padding.vertical() + lh
             } else {
-                (BoxPadding::default(), w, 0.0)
+                0.0
             };
             let (child_h, fb) = self.columns_first_unit_fit_height(
                 children,
@@ -453,19 +440,13 @@ impl<'d> Layout<'d, '_> {
                 Tex::Break => pieces.push(Piece::Break),
                 Tex::PageBreak => {
                     if has_visible_piece(&pieces) {
-                        let lines = self
-                            .wrap_prose(&pieces, w, self.s.font_size, Align::Left)?
-                            .len();
-                        return Ok((if lines >= 2 { 2.0 * lh } else { lh }, false));
+                        break;
                     }
                     return Ok((0.0, true));
                 }
                 Tex::VSpace(pts) => {
                     if has_visible_piece(&pieces) {
-                        let lines = self
-                            .wrap_prose(&pieces, w, self.s.font_size, Align::Left)?
-                            .len();
-                        return Ok((if lines >= 2 { 2.0 * lh } else { lh }, false));
+                        break;
                     }
                     if pts > 0.0 {
                         return Ok((pts, false));

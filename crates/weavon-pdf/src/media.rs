@@ -9,14 +9,13 @@ use weavon_ast::walk::walk_inlines_mut;
 use weavon_ast::{Attr, Inline, Pandoc};
 use weavon_core::shared::{text_from, text_owned, text_words};
 use weavon_core::{
-    CommonState, CompatMode, Context, Error, Host, LogMessage, MediaItem, ProcessRequest, Result,
-    Text,
+    CommonState, CompatMode, Context, Host, LogMessage, MediaItem, ProcessRequest, Text,
 };
 
 use crate::driver::check_process_output;
 use crate::plan::Engine;
 use crate::staging::{Staging, join};
-use crate::{PdfOptions, PdfPlan, check_size, file_error};
+use crate::{BoxError, PdfOptions, PdfPlan, PdfResult as Result, check_size, file_error, pdf_err};
 
 pub(crate) fn prepare<'a>(
     doc: &'a Pandoc,
@@ -82,9 +81,7 @@ impl Media<'_, '_> {
             i
         } else {
             if self.urls.len() >= self.context.limits.max_archive_entries {
-                return Err(Error::Pdf(text_from(
-                    "The document has too many image resources.",
-                )));
+                return Err(pdf_err(cold!("The document has too many image resources.")));
             }
             let replacement = self.resolve(&target.url, options)?;
             self.urls.push((target.url.clone(), replacement));
@@ -95,14 +92,18 @@ impl Media<'_, '_> {
             return Ok(());
         }
         if let Some(replacement) = self.urls.get(idx).and_then(|u| u.1.as_ref()) {
-            check_size(replacement.len(), self.url_bytes_left, "Image references")?;
+            check_size(
+                replacement.len(),
+                self.url_bytes_left,
+                cold!("Image references"),
+            )?;
             self.url_bytes_left -= replacement.len() as u64;
             target.url.clone_from(replacement);
         } else {
             *inline = Inline::span(
                 Attr::new(
                     "",
-                    text_words("image placeholder"),
+                    text_words(cold!("image placeholder")),
                     vec![
                         (
                             text_from("original-image-src"),
@@ -138,14 +139,14 @@ impl Media<'_, '_> {
                 let Some(item) = loaded.as_ref() else {
                     self.context.report(LogMessage::CouldNotFetchResource(
                         text_from(url),
-                        text_from("replacing image with description"),
+                        text_from(cold!("replacing image with description")),
                     ));
                     return Ok(None);
                 };
                 item
             }
         };
-        check_size(item.contents.len(), limit, "Image resource")?;
+        check_size(item.contents.len(), limit, cold!("Image resource"))?;
         self.bytes_left -= item.contents.len() as u64;
 
         let replacement = match self.engine {
@@ -154,7 +155,7 @@ impl Media<'_, '_> {
                 let size = encoded_size
                     .saturating_add(item.mime_type.len())
                     .saturating_add(13);
-                check_size(size, self.url_bytes_left, "Image references")?;
+                check_size(size, self.url_bytes_left, cold!("Image references"))?;
                 text_owned(weavon_ast::join_text!(
                     "data:",
                     item.mime_type,
@@ -205,10 +206,7 @@ impl Media<'_, '_> {
             Err(error) => {
                 self.context.report(LogMessage::CouldNotConvertImage(
                     source.clone(),
-                    text_owned(weavon_ast::join_text!(
-                        "conversion from SVG failed: ",
-                        error
-                    )),
+                    text_owned(say!("conversion from SVG failed: {}", error)),
                 ));
                 return Ok(source);
             }
@@ -237,7 +235,7 @@ impl Media<'_, '_> {
         }
 
         let dpi = text_owned(self.dpi.to_string());
-        let mut rsvg_args = text_words("-f pdf -a --dpi-x");
+        let mut rsvg_args = text_words(cold!("-f pdf -a --dpi-x"));
         rsvg_args.push(dpi.clone());
         rsvg_args.push(text_from("--dpi-y"));
         rsvg_args.push(dpi);
@@ -262,13 +260,10 @@ impl Media<'_, '_> {
                     return Ok(pdf);
                 }
                 let _ = self.staging.host.remove_file(&pdf);
-                text_from("conversion from SVG failed")
+                text_from(cold!("conversion from SVG failed"))
             }
             Err(error) if error.kind() == std::io::ErrorKind::FileTooLarge => {
-                return Err(Error::Pdf(text_owned(weavon_ast::join_text!(
-                    "rsvg-convert: ",
-                    error
-                ))));
+                return Err(file_error("rsvg-convert", error));
             }
             Err(error) => text_owned(weavon_ast::join_text!(
                 "check that rsvg-convert is in path.\n  rsvg-convert: ",
@@ -309,12 +304,8 @@ fn stage_item(
     Ok(path)
 }
 
-fn staging_collision(path: &str) -> Error {
-    Error::Pdf(text_owned(weavon_ast::join_text!(
-        "Image resources use the same staging path ",
-        path,
-        "."
-    )))
+fn staging_collision(path: &str) -> BoxError {
+    pdf_err(say!("Image resources use the same staging path {}.", path))
 }
 
 fn load(
@@ -335,7 +326,7 @@ fn load(
     if url.starts_with("http://") || url.starts_with("https://") {
         return match host.fetch_url(url, &state.request_headers) {
             Ok((contents, mime)) => {
-                check_size(contents.len(), limit, "Image resource")?;
+                check_size(contents.len(), limit, cold!("Image resource"))?;
                 Ok(Some(MediaItem {
                     mime_type: mime.unwrap_or_else(|| mime_for(url, &contents)),
                     contents,
@@ -347,7 +338,7 @@ fn load(
     if let Some(resolved) = weavon_core::resolve_resource_url(state.source_url.as_deref(), url) {
         return match host.fetch_url(&resolved, &state.request_headers) {
             Ok((contents, mime)) => {
-                check_size(contents.len(), limit, "Image resource")?;
+                check_size(contents.len(), limit, cold!("Image resource"))?;
                 Ok(Some(MediaItem {
                     mime_type: mime.unwrap_or_else(|| mime_for(&resolved, &contents)),
                     contents,

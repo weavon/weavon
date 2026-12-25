@@ -12,6 +12,7 @@ use weavon_cos::{
 
 use crate::compliance::{ComplianceReport, ComplianceStandard, check_pdf_compliance_in};
 use crate::embedded::{self, EmbeddedPdfOptions, MAX_ASSEMBLY_BYTES, PdfStandard};
+use crate::{BoxError, PdfResult, pdf_err};
 
 const UNTAGGED: &str = "W_PDF_ASSEMBLY_UNTAGGED";
 const NOT_ARCHIVE: &str = "W_PDF_ASSEMBLY_NON_PDFA";
@@ -126,7 +127,7 @@ pub fn write_embedded_pdf(
         request.claim.settle(start, context);
         return Ok(pdf);
     }
-    attached.finish(pdf, &request, start, context)
+    Ok(attached.finish(pdf, &request, start, context)?)
 }
 
 /// Writes a document as PDF with the embedded engine and settings from the
@@ -198,7 +199,7 @@ pub fn write_embedded_pdf_from_writer_options_with_assembly(
         append_pdfs.clone(),
         context,
     )?;
-    attached.finish(pdf, &request, start, context)
+    Ok(attached.finish(pdf, &request, start, context)?)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -368,22 +369,20 @@ fn refuse(
     is_asked: bool,
     reason: &str,
     context: &mut Context,
-) -> Result<()> {
+) -> PdfResult<()> {
     if is_asked {
-        return Err(crate::pdf_err(join_text!(
+        return Err(pdf_err(say!(
+            "{} (--pdf-standard) is not possible with these --pdf-prepend and --pdf-append files, because {}.",
             standard,
-            " (--pdf-standard) is not possible with these --pdf-prepend and --pdf-append files, because ",
-            reason,
-            "."
-        ))
-        .into());
+            reason
+        )));
     }
     context.emit_diagnostic(
         Diagnostic::warning(
             code,
-            join_text!("The PDF does not claim ", standard, ", because ", reason, "."),
+            say!("The PDF does not claim {}, because {}.", standard, reason),
         )
-        .with_help("Run --pdf-check on each file of --pdf-prepend and --pdf-append, and make the files that fail again with the standard. For PDF/A, each file also needs an output intent for the same color space."),
+        .with_help(cold!("Run --pdf-check on each file of --pdf-prepend and --pdf-append, and make the files that fail again with the standard. For PDF/A, each file also needs an output intent for the same color space.")),
     );
     Ok(())
 }
@@ -399,7 +398,7 @@ impl Attached<'_> {
         request: &Request,
         start: usize,
         context: &mut Context,
-    ) -> Result<Vec<u8>> {
+    ) -> PdfResult<Vec<u8>> {
         drop_diagnostics(UNTAGGED, start, context);
         let limits = CosLimits {
             policy: ParsePolicy::Repair,
@@ -418,10 +417,9 @@ impl Attached<'_> {
             Ok(merged) => merged,
             Err(error) => {
                 context.check_deadline()?;
-                let reason = join_text!(
-                    "the structure tags of the files cannot be joined (",
-                    error,
-                    ")"
+                let reason = say!(
+                    "the structure tags of the files cannot be joined ({})",
+                    error
                 );
                 (pdf, Some(Gap::Files(reason)))
             }
@@ -436,13 +434,9 @@ impl Attached<'_> {
             (UaClaim::Asked, Some(Gap::Checks(reasons))) => context.emit_diagnostic(
                 Diagnostic::warning(
                     NONCOMPLIANT,
-                    join_text!(
-                        "The document does not satisfy PDF/UA-1 checks (",
-                        reasons,
-                        "); omitting the PDF/UA-1 claim from XMP metadata."
-                    ),
+                    say!("The document does not satisfy PDF/UA-1 checks ({}); omitting the PDF/UA-1 claim from XMP metadata.", reasons),
                 )
-                .with_help("Start headings at H1 without skipping levels, provide alt text for figures, and verify with --pdf-check=pdfua-1."),
+                .with_help(cold!("Start headings at H1 without skipping levels, provide alt text for figures, and verify with --pdf-check=pdfua-1.")),
             ),
         }
         Ok(pdf)
@@ -471,7 +465,7 @@ impl Attached<'_> {
         is_asked: bool,
         limits: &CosLimits,
         context: &mut Context,
-    ) -> Result<Vec<u8>> {
+    ) -> PdfResult<Vec<u8>> {
         let source = SliceSource(&pdf[..]);
         let main = CosDoc::open(&source, limits.clone()).map_err(cos_err)?;
         let claims = StandardClaims::of(&main).map_err(cos_err)?;
@@ -489,7 +483,7 @@ impl Attached<'_> {
             return Ok(pdf);
         };
         context.check_deadline()?;
-        let reason = join_text!(name, " does not claim ", standard);
+        let reason = say!("{} does not claim {}", name, standard);
         refuse(&standard, NOT_ARCHIVE, is_asked, &reason, context)?;
         let mut settled = Vec::with_capacity(pdf.len());
         remove_claims(&main, &claims, &mut settled).map_err(cos_err)?;
@@ -521,7 +515,7 @@ impl Attached<'_> {
         let gap = if claim == UaClaim::Refused {
             None
         } else if let Some(file) = self.first_without(&claims_ua, limits) {
-            Some(Gap::Files(join_text!(file, " does not claim PDF/UA-1")))
+            Some(Gap::Files(say!("{} does not claim PDF/UA-1", file)))
         } else {
             let packet = ua_packet(&main)?;
             let tagged = write(packet.as_deref().map(str::as_bytes))?;
@@ -539,8 +533,8 @@ impl Attached<'_> {
     }
 }
 
-fn cos_err(error: CosError) -> weavon_core::Error {
-    crate::pdf_err(error.to_string()).into()
+fn cos_err(error: CosError) -> BoxError {
+    pdf_err(error.to_string())
 }
 
 fn sources(files: &[Vec<u8>]) -> Vec<SliceSource<&[u8]>> {
