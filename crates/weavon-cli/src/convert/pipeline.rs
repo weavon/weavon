@@ -570,7 +570,8 @@ fn prepare_writer(
             let text = TemplateText {
                 path: to_spec.name.to_string(),
                 text,
-                is_file: true,
+                // Pandoc looks for a partial of this text in the data folders only.
+                is_file: false,
             };
             Some(crate::template::compile_with_refs(&text, &files, context)?)
         }
