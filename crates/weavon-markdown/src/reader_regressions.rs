@@ -546,3 +546,31 @@ fn raw_tex_commands_accept_multiline_definition_and_parbox_arguments() {
         );
     }
 }
+
+#[test]
+fn unclosed_raw_tex_brace_keeps_command_and_remainder_as_text() {
+    assert_eq!(
+        blocks("Broken $\\frac{1$ math.\n"),
+        [Block::Para(vec![
+            Inline::Str("Broken".into()),
+            Inline::Space,
+            Inline::Str("$".into()),
+            Inline::raw_inline(Format::new("tex"), "\\frac".into()),
+            Inline::Str("{1$".into()),
+            Inline::Space,
+            Inline::Str("math.".into()),
+        ])]
+    );
+    assert_eq!(
+        blocks("Broken $\\frac{1}{2$ math.\n"),
+        [Block::Para(vec![
+            Inline::Str("Broken".into()),
+            Inline::Space,
+            Inline::Str("$".into()),
+            Inline::raw_inline(Format::new("tex"), "\\frac{1}".into()),
+            Inline::Str("{2$".into()),
+            Inline::Space,
+            Inline::Str("math.".into()),
+        ])]
+    );
+}

@@ -167,6 +167,16 @@ fn webtex() {
 }
 
 #[test]
+fn webtex_trims_outer_whitespace() {
+    let mut options = WriterOptions::default();
+    options.html_math_method =
+        HtmlMathMethod::WebTex("https://latex.codecogs.com/png.latex?".into());
+    let doc = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Para", "c": [{"t": "Math", "c": [{"t": "DisplayMath"}, "\na + b\n= c\n"]}]}]}"###;
+    let expected = "<p><img style=\"vertical-align:middle\"\nsrc=\"https://latex.codecogs.com/png.latex?%5Cdisplaystyle%20a%20%2B%20b%0A%3D%20c\"\nalt=\"a + b\n= c\" title=\"a + b\n= c\" class=\"math display\" /></p>\n";
+    check(doc, &options, Version::Html5, expected, &[]);
+}
+
+#[test]
 fn gladtex() {
     let mut options = WriterOptions::default();
     options.html_math_method = HtmlMathMethod::GladTex;

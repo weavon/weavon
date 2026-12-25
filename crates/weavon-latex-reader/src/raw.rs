@@ -877,7 +877,19 @@ mod tests {
         assert_eq!(raw("\\foo{a}[b]{c}"), Some((7, "\\foo{a}".into(), unknown)));
         assert_eq!(raw("\\foo[a] y"), Some((8, "\\foo[a] ".into(), unknown)));
         assert_eq!(raw("\\foo[a y"), Some((4, "\\foo".into(), unknown)));
-        assert_eq!(raw("\\foo{a y"), None);
+        assert_eq!(raw("\\foo{a y"), Some((4, "\\foo".into(), unknown)));
+        assert_eq!(raw("\\frac{1$"), Some((5, "\\frac".into(), unknown)));
+        assert_eq!(raw("\\frac{1}{2$"), Some((8, "\\frac{1}".into(), unknown)));
+        let block = RawKind::Command(CommandClass::Block);
+        assert_eq!(raw("\\section{open"), None);
+        assert_eq!(
+            raw("\\section{a}{open"),
+            Some((11, "\\section{a}".into(), block))
+        );
+        assert_eq!(
+            raw("\\usepackage{open"),
+            Some((11, "\\usepackage".into(), block))
+        );
         let inline = RawKind::Command(CommandClass::Inline);
         assert_eq!(raw("\\b  c d"), Some((5, "\\b  c".into(), inline)));
         assert_eq!(

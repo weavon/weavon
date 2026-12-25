@@ -303,3 +303,29 @@ fn math_fallback_trims_outer_whitespace_for_texmath_only() {
         );
     }
 }
+
+#[test]
+fn math_fallback_preserves_trailing_escaped_space_for_display_math() {
+    use weavon_ast::MathType::DisplayMath;
+    for format in ["plain", "markdown_strict", "commonmark"] {
+        for (tex, want_caret) in [
+            ("\\text{\\ ", "  \\text{\\ \n          ^\n"),
+            ("\\text{a\\ ", "  \\text{a\\ \n           ^\n"),
+        ] {
+            let (_out, logs) = render_with_logs(
+                format,
+                document(vec![Block::Para(vec![Inline::Math(
+                    DisplayMath,
+                    tex.into(),
+                )])]),
+                WriterOptions::default(),
+            );
+            assert_eq!(logs.len(), 1, "{format} {tex:?}");
+            assert!(
+                logs[0].contains(want_caret),
+                "{format} {tex:?}: {}",
+                logs[0]
+            );
+        }
+    }
+}
