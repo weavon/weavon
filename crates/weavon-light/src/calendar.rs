@@ -26,28 +26,50 @@ enum Kind {
     Link,
 }
 
-const FIELDS: [(&str, &str, Kind); 21] = [
-    ("DTSTART", "Start", Kind::Date),
-    ("DTEND", "End", Kind::End),
-    ("DUE", "Due", Kind::Date),
-    ("DURATION", "Duration", Kind::Duration),
-    ("COMPLETED", "Completed", Kind::Date),
-    ("RRULE", "Repeats", Kind::Code),
-    ("RDATE", "Also on", Kind::Date),
-    ("EXDATE", "Not on", Kind::Date),
-    ("RECURRENCE-ID", "Replaces", Kind::Date),
-    ("LOCATION", "Location", Kind::Text),
-    ("ORGANIZER", "Organizer", Kind::Person),
-    ("ATTENDEE", "Attendees", Kind::Person),
-    ("STATUS", "Status", Kind::Words),
-    ("PRIORITY", "Priority", Kind::Text),
-    ("PERCENT-COMPLETE", "Complete", Kind::Percent),
-    ("CATEGORIES", "Categories", Kind::List),
-    ("RESOURCES", "Resources", Kind::List),
-    ("CONTACT", "Contact", Kind::Text),
-    ("URL", "URL", Kind::Link),
-    ("ATTACH", "Attachments", Kind::Link),
-    ("COMMENT", "Comment", Kind::Text),
+const FIELD_NAMES: &str = "DTSTART\0Start\0\
+DTEND\0End\0\
+DUE\0Due\0\
+DURATION\0Duration\0\
+COMPLETED\0Completed\0\
+RRULE\0Repeats\0\
+RDATE\0Also on\0\
+EXDATE\0Not on\0\
+RECURRENCE-ID\0Replaces\0\
+LOCATION\0Location\0\
+ORGANIZER\0Organizer\0\
+ATTENDEE\0Attendees\0\
+STATUS\0Status\0\
+PRIORITY\0Priority\0\
+PERCENT-COMPLETE\0Complete\0\
+CATEGORIES\0Categories\0\
+RESOURCES\0Resources\0\
+CONTACT\0Contact\0\
+URL\0URL\0\
+ATTACH\0Attachments\0\
+COMMENT\0Comment";
+
+const FIELD_KINDS: [Kind; 21] = [
+    Kind::Date,
+    Kind::End,
+    Kind::Date,
+    Kind::Duration,
+    Kind::Date,
+    Kind::Code,
+    Kind::Date,
+    Kind::Date,
+    Kind::Date,
+    Kind::Text,
+    Kind::Person,
+    Kind::Person,
+    Kind::Words,
+    Kind::Text,
+    Kind::Percent,
+    Kind::List,
+    Kind::List,
+    Kind::Text,
+    Kind::Link,
+    Kind::Link,
+    Kind::Text,
 ];
 
 pub(crate) fn read(sources: &Sources, context: &mut Context) -> Result<Pandoc> {
@@ -165,16 +187,19 @@ fn property(line: &ContentLine<'_>, record: &mut Record) {
         weavon_data::push2(&mut record.text, &unescape(line.value), "\n\n");
         return;
     }
-    let field = FIELDS
-        .iter()
-        .zip(0..)
-        .find(|((name, ..), _)| line.name.eq_ignore_ascii_case(name));
-    if let Some((&(_, label, kind), order)) = field {
-        record.fields.push(Field {
-            order,
-            label: label.to_owned(),
-            value: value(line, kind),
-        });
+    let mut parts = FIELD_NAMES.split('\0');
+    for (order, &kind) in FIELD_KINDS.iter().enumerate() {
+        let (Some(name), Some(label)) = (parts.next(), parts.next()) else {
+            break;
+        };
+        if line.name.eq_ignore_ascii_case(name) {
+            record.fields.push(Field {
+                order,
+                label: label.to_owned(),
+                value: value(line, kind),
+            });
+            break;
+        }
     }
 }
 
@@ -191,10 +216,18 @@ fn value(line: &ContentLine<'_>, kind: Kind) -> Vec<Inline> {
         Kind::Date | Kind::End => {
             let zone = line.parameter("TZID").unwrap_or_default();
             let is_end = matches!(kind, Kind::End);
-            let dates = line.value.split(',').map(|value| {
-                date(value.trim(), &zone, is_end).unwrap_or_else(|| value.trim().to_owned())
-            });
-            dates.collect::<Vec<_>>().join(", ")
+            let mut out = String::new();
+            for (index, item) in line.value.split(',').enumerate() {
+                if index > 0 {
+                    out.push_str(", ");
+                }
+                let trimmed = item.trim();
+                match date(trimmed, &zone, is_end) {
+                    Some(formatted) => out.push_str(&formatted),
+                    None => out.push_str(trimmed),
+                }
+            }
+            out
         }
         Kind::Duration => {
             duration(line.value.trim()).unwrap_or_else(|| line.value.trim().to_owned())

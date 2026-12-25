@@ -254,14 +254,18 @@ impl State<'_> {
             } else {
                 paragraph_end(format, lines, i + 1)
             };
-            let text = lines
-                .get(start..i)
-                .unwrap_or_default()
-                .iter()
-                .filter(|line| format != Format::T2t || !t2t_comment(line))
-                .map(|line| muse_indent_mark(format, line))
-                .collect::<Vec<_>>()
-                .join("\n");
+            let mut text = String::new();
+            let mut first = true;
+            for line in lines.get(start..i).unwrap_or_default() {
+                if format == Format::T2t && t2t_comment(line) {
+                    continue;
+                }
+                if !first {
+                    text.push('\n');
+                }
+                first = false;
+                text.push_str(muse_indent_mark(format, line));
+            }
             let xs = self.muse_text(&text, depth)?;
             if format == Format::Textile {
                 split_textile_html(xs, &mut out);
@@ -345,10 +349,14 @@ fn strip_shared_margin(text: &str) -> String {
         .map(|line| line.len() - line.trim_start_matches(' ').len())
         .min()
         .unwrap_or(0);
-    text.lines()
-        .map(|line| line.get(margin..).unwrap_or(""))
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut out = String::with_capacity(text.len());
+    for (index, line) in text.lines().enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        out.push_str(line.get(margin..).unwrap_or(""));
+    }
+    out
 }
 
 fn close_quote(frames: &mut Vec<Vec<Block>>) {

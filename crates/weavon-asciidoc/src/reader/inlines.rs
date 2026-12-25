@@ -5,7 +5,7 @@ use weavon_ast::slicing::SliceExt as _;
 use crate::CrateResult as Result;
 use weavon_ast::source::NodeKind;
 use weavon_ast::{Attr, Block, Inline, Pandoc, QuoteType, Target};
-use weavon_core::{Extension, shared};
+use weavon_core::Extension;
 
 use super::{State, attrs};
 use weavon_core::shared::{PushCold as _, ascii_words_to_inlines as plain_text};
@@ -16,8 +16,8 @@ mod macros;
 use super::trace::Word;
 pub(super) use cost::block_cost;
 use cost::inline_cost;
-use macros::MACROS;
 pub(super) use macros::image;
+use macros::{MACROS, angle_link, auto_link, email, email_char, entity, has_scheme};
 
 pub(super) const REFERENCE: &str = "asciidoc-reference";
 pub(super) const NOTE: &str = "asciidoc-note";
@@ -70,8 +70,9 @@ const INDEXED: u8 = 4;
 
 static CLASSES: [u8; 256] = {
     let mut classes = [0; 256];
-    let groups: [(&[u8], u8); 3] = [
-        (b" \t\n\x0c\r[{", ENDS_RUN | INDEXED),
+    let groups: [(&[u8], u8); 4] = [
+        (b" \t\n\x0c\r", ENDS_RUN),
+        (b"[{", ENDS_RUN | INDEXED),
         (b"\\&(=-.", ENDS_RUN),
         (b":@]}", INDEXED),
     ];
@@ -125,21 +126,30 @@ impl Index {
         let mut next = [[None; 4]; DELIMITERS.len()];
         let mut bracket_stack = Vec::new();
         let mut attribute_end = None;
-        let mut macro_end = text.len();
-        for (offset, &byte) in text.as_bytes().iter().enumerate().rev() {
+        let bytes = text.as_bytes();
+        let (mut scan_from, mut macro_end) = (bytes.len(), bytes.len());
+        for (offset, &byte) in bytes.iter().enumerate().rev() {
             if !is(byte, DELIMITER | INDEXED) {
                 continue;
             }
             match byte {
                 b':' => {
-                    let macros = MACROS.iter().find_map(|&name| {
+                    if let Some((start, name)) = MACROS.iter().find_map(|&name| {
                         let start = (offset + 1).checked_sub(name.trim_end_matches('/').len())?;
-                        let tail = weavon_core::shared::str_from(text, start);
-                        tail.starts_with(name).then_some((start, name))
-                    });
-                    if let Some((start, name)) = macros {
+                        weavon_core::shared::str_from(text, start)
+                            .starts_with(name)
+                            .then_some((start, name))
+                    }) {
                         index.macro_or_address_starts.push(start);
-                        if text.as_bytes().get(macro_end) == Some(&b'[') {
+                        if let Some(slice) = bytes.get(offset + 1..scan_from)
+                            && let Some(rel) = slice.iter().position(|&b| {
+                                matches!(b, b' ' | b'\t' | b'\n' | b'\x0c' | b'\r' | b'[')
+                            })
+                        {
+                            macro_end = offset + 1 + rel;
+                        }
+                        scan_from = offset + 1;
+                        if bytes.get(macro_end) == Some(&b'[') {
                             index.macros.push(start, (name, macro_end));
                         }
                     }
@@ -160,15 +170,12 @@ impl Index {
                         index.attribute_ends.push(offset, end);
                     }
                 }
-                _ if is(byte, DELIMITER) => index.delimiter(text, offset, &mut next),
-                _ => {
-                    macro_end = offset;
-                    if byte == b'['
-                        && let Some(end) = bracket_stack.pop()
-                    {
+                b'[' => {
+                    if let Some(end) = bracket_stack.pop() {
                         index.brackets.push(offset, end);
                     }
                 }
+                _ => index.delimiter(text, offset, byte, &mut next),
             }
         }
         index
@@ -178,6 +185,7 @@ impl Index {
         &mut self,
         text: &str,
         offset: usize,
+        byte: u8,
         next: &mut [[Option<usize>; 4]; DELIMITERS.len()],
     ) {
         let (head, tail) = text.split_at(offset);
@@ -186,7 +194,13 @@ impl Index {
         }
         let before = head.chars().next_back();
         for (kind, &(opener, delimiter)) in DELIMITERS.iter().enumerate() {
-            if begins(tail, opener)
+            let match_open = opener.as_bytes()[0] == byte;
+            let match_close = delimiter.as_bytes()[0] == byte;
+            if !match_open && !match_close {
+                continue;
+            }
+            if match_open
+                && tail.starts_with(opener)
                 && let Some(end) = next
                     .copy_at(kind)
                     .iter()
@@ -196,7 +210,7 @@ impl Index {
             {
                 self.closing[kind].push(offset, end);
             }
-            if !begins(tail, delimiter) {
+            if !match_close || !tail.starts_with(delimiter) {
                 continue;
             }
             let has_boundary = !weavon_core::shared::str_from(tail, delimiter.len())
@@ -245,7 +259,7 @@ impl State<'_> {
         hard: bool,
     ) -> Result<Vec<Inline>> {
         self.depth(depth)?;
-        let mut output = Vec::new();
+        let mut output = Vec::with_capacity(((end - start) / 5).min(128));
         let mut i = start;
         let mut word = Word {
             step: start,
@@ -643,6 +657,18 @@ impl State<'_> {
         hard: bool,
     ) -> Result<Vec<Inline>> {
         let text = text.trim();
+        if !hard
+            && !self.verse
+            && self.trace.is_none()
+            && !self
+                .options
+                .extensions
+                .contains(Extension::EastAsianLineBreaks)
+            && let Some(inlines) = plain_paragraph(text)
+        {
+            self.depth(depth)?;
+            return Ok(inlines);
+        }
         self.inline_range(text, &Index::new(text), 0, text.len(), depth, hard)
     }
 
@@ -740,18 +766,61 @@ impl State<'_> {
     }
 
     fn unique_id(&mut self, base: &str, separator: &str) -> String {
-        if self.ids.insert(base.into()) {
+        if !self.ids.contains_key(base) {
+            self.ids.insert(base.into(), 2);
             return base.into();
         }
-        let count = self.suffixes.entry(base.into()).or_insert(2);
+        let mut count = self.ids.get(base).copied().unwrap_or(2);
         loop {
-            let id = format!("{base}{separator}{count}");
-            *count += 1;
-            if self.ids.insert(id.clone()) {
+            let id = weavon_data::concat3(base, separator, &weavon_data::usize_str(count));
+            count += 1;
+            if !self.ids.contains_key(&id) {
+                self.ids.insert(base.into(), count);
+                self.ids.insert(id.clone(), 2);
                 return id;
             }
         }
     }
+}
+
+fn plain_paragraph(text: &str) -> Option<Vec<Inline>> {
+    let bytes = text.as_bytes();
+    if bytes.iter().any(|&b| {
+        is(b, ENDS_RUN | DELIMITER | INDEXED)
+            && !matches!(b, b' ' | b'\t' | b'\n' | b'\x0c' | b'\r')
+    }) {
+        return None;
+    }
+    let mut output = Vec::with_capacity((bytes.len() / 5).min(128));
+    let mut i = 0;
+    while i < bytes.len() {
+        let start = i;
+        while i < bytes.len() && !matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\x0c' | b'\r') {
+            i += 1;
+        }
+        if i > start {
+            output.push(Inline::Str(weavon_core::shared::text_from(
+                weavon_core::shared::str_range(text, start, i),
+            )));
+            continue;
+        }
+        if bytes[i] == b'\n' {
+            if matches!(output.last(), Some(Inline::Space)) {
+                output.pop();
+            }
+            output.push(Inline::SoftBreak);
+        } else if !matches!(
+            output.last(),
+            None | Some(Inline::Space | Inline::SoftBreak | Inline::LineBreak)
+        ) {
+            output.push(Inline::Space);
+        }
+        i += 1;
+    }
+    if matches!(output.last(), Some(Inline::Space | Inline::SoftBreak)) {
+        output.pop();
+    }
+    Some(output)
 }
 
 fn link(key: &str, label: Vec<Inline>) -> Inline {
@@ -870,36 +939,6 @@ fn html_inlines(blocks: Vec<Block>) -> Vec<Inline> {
         .collect()
 }
 
-fn entity(text: &str) -> Option<(char, usize)> {
-    let end = text.as_bytes().iter().take(35).position(|ch| *ch == b';')?;
-    let name = weavon_core::shared::str_range(text, 1, end);
-    let value = if let Some(number) = name.strip_prefix('#') {
-        let (number, radix) = number
-            .strip_prefix(['x', 'X'])
-            .map_or((number, 10), |value| (value, 16));
-        char::from_u32(u32::from_str_radix(number, radix).ok()?)?
-    } else {
-        shared::named_entity(name)?.chars().next()?
-    };
-    Some((value, end + 1))
-}
-
-fn email_char(ch: char) -> bool {
-    ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '+' | '-')
-}
-
-fn email(text: &str) -> Option<&str> {
-    let local = text.find(|ch| !email_char(ch))?;
-    let domain = weavon_core::shared::str_from(text, local).strip_prefix('@')?;
-    let end = domain
-        .find(|ch: char| !ch.is_ascii_alphanumeric() && !matches!(ch, '.' | '-'))
-        .unwrap_or(domain.len());
-    let domain = weavon_core::shared::str_to(domain, end).trim_end_matches('.');
-    let (host, top) = domain.rsplit_once('.')?;
-    (!host.is_empty() && top.len() >= 2)
-        .then(|| weavon_core::shared::str_to(text, local + 1 + domain.len()))
-}
-
 fn wide(ch: char) -> bool {
     matches!(ch as u32, 0x2e80..=0x9fff | 0xac00..=0xd7af | 0xf900..=0xfaff | 0x20000..=0x3ffff)
 }
@@ -909,27 +948,6 @@ fn strong_span(class: &str, text: String) -> Inline {
         attrs::classed(class),
         vec![Inline::Strong(vec![Inline::Str(text.into())])],
     )
-}
-
-fn angle_link(text: &str) -> Option<(&str, usize)> {
-    let value = text.strip_prefix('<')?;
-    let end = value.find(|ch: char| ch.is_ascii_whitespace() || matches!(ch, '<' | '>'))?;
-    if value.as_bytes().get(end).copied().unwrap_or(0) != b'>' {
-        return None;
-    }
-    let value = weavon_core::shared::str_to(value, end);
-    has_scheme(value).then_some((value, end + 2))
-}
-
-fn has_scheme(text: &str) -> bool {
-    ["http://", "https://", "ftp://"]
-        .iter()
-        .any(|prefix| text.starts_with(prefix))
-}
-
-fn auto_link(url: &str) -> Inline {
-    let label = vec![Inline::Str(weavon_core::shared::text_from(url))];
-    Inline::link(Attr::default(), label, Target::new(url, ""))
 }
 
 pub(super) fn monospace(mut inlines: Vec<Inline>) -> Vec<Inline> {

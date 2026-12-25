@@ -707,25 +707,27 @@ pub(super) fn textile_native_code(code: &str) -> bool {
 }
 
 pub(super) fn indent_text(text: &str, width: usize) -> String {
-    let prefix = " ".repeat(width);
-    text.split('\n')
-        .map(|line| {
-            if line.is_empty() {
-                String::new()
-            } else {
-                weavon_data::concat2(&prefix, line)
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut out = String::with_capacity(text.len());
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        if !line.is_empty() {
+            out.extend(std::iter::repeat_n(' ', width));
+            out.push_str(line);
+        }
+    }
+    out
 }
 
 pub(super) fn section_number(sections: &[i64]) -> String {
-    let mut out = sections
-        .iter()
-        .map(i64::to_string)
-        .collect::<Vec<_>>()
-        .join(".");
+    let mut out = String::new();
+    for (index, &n) in sections.iter().enumerate() {
+        if index > 0 {
+            out.push('.');
+        }
+        out.push_str(&weavon_data::i64_str(n));
+    }
     if sections.len() == 1 {
         out.push('.');
     }

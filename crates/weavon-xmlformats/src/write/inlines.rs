@@ -423,15 +423,15 @@ impl Write<'_> {
     fn note(&mut self, blocks: &[Block]) -> Result<()> {
         if self.dialect.docbook() {
             let saved = self.hard_break;
-            self.container("footnote", "", |writer| writer.blocks(blocks, 0))?;
+            self.container("footnote", "", &mut |writer| writer.blocks(blocks, 0))?;
             self.hard_break = saved;
             return Ok(());
         }
         if self.dialect == Dialect::Tei {
-            return self.container("note", "", |writer| writer.blocks(blocks, 0));
+            return self.container("note", "", &mut |writer| writer.blocks(blocks, 0));
         }
         if self.dialect == Dialect::ArticleAuthoring {
-            return self.container("fn", "", |writer| {
+            return self.container("fn", "", &mut |writer| {
                 writer.jats_blocks(blocks, 0, jats::is_paragraph)
             });
         }

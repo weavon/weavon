@@ -23,21 +23,36 @@ enum Kind {
     Date,
 }
 
-const FIELDS: [(&str, &str, Kind); 14] = [
-    ("NICKNAME", "Nickname", Kind::List),
-    ("ORG", "Organization", Kind::Parts),
-    ("TITLE", "Title", Kind::Text),
-    ("ROLE", "Role", Kind::Text),
-    ("EMAIL", "Email", Kind::Email),
-    ("TEL", "Phone", Kind::Phone),
-    ("ADR", "Address", Kind::Parts),
-    ("URL", "URL", Kind::Link),
-    ("IMPP", "Messaging", Kind::Text),
-    ("X-SOCIALPROFILE", "Profile", Kind::Link),
-    ("BDAY", "Birthday", Kind::Date),
-    ("ANNIVERSARY", "Anniversary", Kind::Date),
-    ("LANG", "Language", Kind::Text),
-    ("CATEGORIES", "Categories", Kind::List),
+const FIELD_NAMES: &str = "NICKNAME\0Nickname\0\
+ORG\0Organization\0\
+TITLE\0Title\0\
+ROLE\0Role\0\
+EMAIL\0Email\0\
+TEL\0Phone\0\
+ADR\0Address\0\
+URL\0URL\0\
+IMPP\0Messaging\0\
+X-SOCIALPROFILE\0Profile\0\
+BDAY\0Birthday\0\
+ANNIVERSARY\0Anniversary\0\
+LANG\0Language\0\
+CATEGORIES\0Categories";
+
+const FIELD_KINDS: [Kind; 14] = [
+    Kind::List,
+    Kind::Parts,
+    Kind::Text,
+    Kind::Text,
+    Kind::Email,
+    Kind::Phone,
+    Kind::Parts,
+    Kind::Link,
+    Kind::Text,
+    Kind::Link,
+    Kind::Date,
+    Kind::Date,
+    Kind::Text,
+    Kind::List,
 ];
 
 pub(crate) fn read(sources: &Sources, context: &mut Context) -> Result<Pandoc> {
@@ -131,13 +146,19 @@ fn property(line: &ContentLine<'_>, value: &str, card: &mut Record) {
         weavon_data::push2(&mut card.text, &unescape(value), "\n\n");
         return;
     }
-    let field = FIELDS.iter().zip(0..).find(|((name, ..), _)| is(name));
-    if let Some((&(_, label, kind), order)) = field {
-        card.fields.push(Field {
-            order,
-            label: weavon_data::concat2(label, &types(line)),
-            value: field_value(value, kind),
-        });
+    let mut parts = FIELD_NAMES.split('\0');
+    for (order, &kind) in FIELD_KINDS.iter().enumerate() {
+        let (Some(name), Some(label)) = (parts.next(), parts.next()) else {
+            break;
+        };
+        if is(name) {
+            card.fields.push(Field {
+                order,
+                label: weavon_data::concat2(label, &types(line)),
+                value: field_value(value, kind),
+            });
+            break;
+        }
     }
 }
 
@@ -162,9 +183,16 @@ fn field_value(value: &str, kind: Kind) -> Vec<Inline> {
 fn full_name(value: &str) -> String {
     let parts = components(value, ';');
     let part = |index: usize| parts.get(index).map_or("", |part| part.trim());
-    let words = [part(3), part(1), part(2), part(0), part(4)];
-    let words: Vec<&str> = words.into_iter().filter(|word| !word.is_empty()).collect();
-    words.join(" ")
+    let mut out = String::new();
+    for word in [part(3), part(1), part(2), part(0), part(4)] {
+        if !word.is_empty() {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(word);
+        }
+    }
+    out
 }
 
 fn types(line: &ContentLine<'_>) -> String {

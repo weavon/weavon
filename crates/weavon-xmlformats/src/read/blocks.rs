@@ -20,103 +20,55 @@ impl<'a> Read<'a, '_> {
         depth: usize,
         skip: &[&str],
     ) -> Result<Vec<Block>> {
-        struct Frame<'a, 's> {
-            nodes: std::slice::Iter<'a, Node>,
-            level: i64,
-            depth: usize,
-            skip: &'s [&'s str],
-            previous_base: i64,
-            section: Option<Attr>,
-            plain: Vec<Inline>,
-            plain_span: Option<SourceSpan>,
-            element: Option<&'a Element>,
-            out: Vec<Block>,
-        }
-        let mut stack = vec![Frame {
-            nodes: nodes.iter(),
-            level,
-            depth,
-            skip,
-            previous_base: self.section_base,
-            section: None,
-            plain: Vec::new(),
-            plain_span: None,
-            element: None,
-            out: Vec::new(),
-        }];
-        while let Some(frame) = stack.last_mut() {
-            let Some(node) = frame.nodes.next() else {
-                let Some(mut finished) = stack.pop() else {
-                    break;
-                };
-                if flush_plain(&mut finished.plain, &mut finished.out) {
-                    self.mark_span(NodeKind::Plain, finished.plain_span);
-                }
-                self.section_base = finished.previous_base;
-                if let Some(parent) = stack.last_mut() {
-                    if let Some(section) = finished.section {
-                        if let Some(element) = finished.element {
-                            self.mark(NodeKind::Div, element);
-                        }
-                        parent.out.push(Block::div(section, finished.out));
-                    } else {
-                        parent.out.extend(finished.out);
-                    }
-                } else {
-                    return Ok(finished.out);
-                }
-                continue;
-            };
-            self.check(frame.depth)?;
+        let mut plain = Vec::new();
+        let mut plain_span = None;
+        let mut out = Vec::new();
+        for node in nodes {
+            self.check(depth)?;
             let Node::Element(el) = node else {
                 if let Node::Text(value) = node
                     && (self.dialect != Dialect::Fb2 || self.context.compat_mode().is_native())
                 {
-                    text(&mut frame.plain, value);
+                    text(&mut plain, value);
                     let span = self
                         .trace
                         .as_ref()
                         .and_then(|trace| trace.span(std::slice::from_ref(node)));
-                    frame.plain_span = frame.plain_span.or(span);
+                    plain_span = plain_span.or(span);
                 }
                 continue;
             };
             let tag = name(el);
-            if frame.skip.contains(&tag) {
+            if skip.contains(&tag) {
                 continue;
             }
-            let span = frame.plain_span.take();
-            if flush_plain(&mut frame.plain, &mut frame.out) {
+            let span = plain_span.take();
+            if flush_plain(&mut plain, &mut out) {
                 self.mark_span(NodeKind::Plain, span);
             }
-            let depth = frame.depth + 1;
-            let level = frame.level;
+            let next_depth = depth + 1;
             let previous_base = self.section_base;
-            let (section, inner_level, skip) = if self.dialect == Dialect::Fb2 && tag == "section" {
+            if self.dialect == Dialect::Fb2 && tag == "section" {
                 let mut a = id(el);
                 add_class(&mut a, "section");
-                (Some(a), level + 1, &[][..])
+                let children = self.blocks_skipping(&el.children, level + 1, next_depth, &[])?;
+                self.section_base = previous_base;
+                self.mark(NodeKind::Div, el);
+                out.push(Block::div(a, children));
             } else if self.dialect != Dialect::Fb2 && self.is_section(tag) {
-                let (_, level) = self.section_start(el, level, depth, &mut frame.out)?;
-                (None, level, SECTION_SKIP)
+                let (_, inner_level) = self.section_start(el, level, next_depth, &mut out)?;
+                let children =
+                    self.blocks_skipping(&el.children, inner_level, next_depth, SECTION_SKIP)?;
+                self.section_base = previous_base;
+                out.extend(children);
             } else {
-                self.block(el, level, depth, &mut frame.out)?;
-                continue;
-            };
-            stack.push(Frame {
-                nodes: el.children.iter(),
-                level: inner_level,
-                depth,
-                skip,
-                previous_base,
-                section,
-                plain: Vec::new(),
-                plain_span: None,
-                element: Some(el),
-                out: Vec::new(),
-            });
+                self.block(el, level, next_depth, &mut out)?;
+            }
         }
-        Ok(Vec::new())
+        if flush_plain(&mut plain, &mut out) {
+            self.mark_span(NodeKind::Plain, plain_span);
+        }
+        Ok(out)
     }
 
     pub(super) fn enter(&mut self) -> Result<()> {

@@ -93,7 +93,8 @@ impl<'a, 'd> State<'a, 'd> {
                     let n = attr.start.saturating_add(index as i64);
                     let marker = list_marker(attr, n, self.format);
                     if self.format == Haddock {
-                        format!("{marker:4}")
+                        let gap = 4usize.saturating_sub(marker.chars().count());
+                        weavon_data::concat2(&marker, &" ".repeat(gap))
                     } else {
                         weavon_data::concat3(pad, &marker, " ")
                     }
@@ -107,7 +108,7 @@ impl<'a, 'd> State<'a, 'd> {
                 let indent = 2 * (self.list.len() - 1);
                 self.charge_generated(indent + 2)?;
                 let marker = if ordered.is_some() { "+ " } else { "- " };
-                format!("{:indent$}{marker}", "")
+                weavon_data::concat2(&" ".repeat(indent), marker)
             }
             Opml => "- ".into(),
         })
@@ -428,22 +429,26 @@ impl<'a, 'd> State<'a, 'd> {
                 );
             }
         });
-        let html = self
-            .html(&block)?
-            .lines()
-            .map(|line| {
-                let line = line.trim_start();
-                if !line.starts_with("<ol ") {
-                    return line.to_owned();
-                }
-                line.replace("type=\"1\"", "style=\"list-style-type: decimal;\"")
-                    .replace("type=\"i\"", "style=\"list-style-type: lower-roman;\"")
-                    .replace("type=\"I\"", "style=\"list-style-type: upper-roman;\"")
-                    .replace("type=\"a\"", "style=\"list-style-type: lower-alpha;\"")
-                    .replace("type=\"A\"", "style=\"list-style-type: upper-alpha;\"")
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        let raw_html = self.html(&block)?;
+        let mut html = String::with_capacity(raw_html.len());
+        for (index, line) in raw_html.lines().enumerate() {
+            if index > 0 {
+                html.push('\n');
+            }
+            let line = line.trim_start();
+            if line.starts_with("<ol ") {
+                html.push_str(
+                    &line
+                        .replace("type=\"1\"", "style=\"list-style-type: decimal;\"")
+                        .replace("type=\"i\"", "style=\"list-style-type: lower-roman;\"")
+                        .replace("type=\"I\"", "style=\"list-style-type: upper-roman;\"")
+                        .replace("type=\"a\"", "style=\"list-style-type: lower-alpha;\"")
+                        .replace("type=\"A\"", "style=\"list-style-type: upper-alpha;\""),
+                );
+            } else {
+                html.push_str(line);
+            }
+        }
         let html = html
             .replace("</ol></li>", "</ol>\n</li>")
             .replace("</ul></li>", "</ul>\n</li>");
@@ -480,40 +485,27 @@ fn list_marker(attr: weavon_ast::ListAttributes, value: i64, format: Format) -> 
             } else {
                 b'A'
             };
-            char::from(first + value as u8 - 1).to_string()
+            String::from(char::from(first + value as u8 - 1))
         }
         (Format::Muse | Format::Vimdoc, Style::LowerRoman | Style::UpperRoman)
             if (1..=3999).contains(&value) =>
         {
+            const VALS: [i64; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
+            const DIGITS: &str = "M\0CM\0D\0CD\0C\0XC\0L\0XL\0X\0IX\0V\0IV\0I";
             let mut value = value;
             let mut roman = String::new();
-            for (number, letters) in [
-                (1000, "M"),
-                (900, "CM"),
-                (500, "D"),
-                (400, "CD"),
-                (100, "C"),
-                (90, "XC"),
-                (50, "L"),
-                (40, "XL"),
-                (10, "X"),
-                (9, "IX"),
-                (5, "V"),
-                (4, "IV"),
-                (1, "I"),
-            ] {
+            for (&number, letters) in VALS.iter().zip(DIGITS.split('\0')) {
                 while value >= number {
                     roman.push_str(letters);
                     value -= number;
                 }
             }
             if attr.style == Style::LowerRoman {
-                roman.to_ascii_lowercase()
-            } else {
-                roman
+                roman.make_ascii_lowercase();
             }
+            roman
         }
-        _ => value.to_string(),
+        _ => weavon_data::i64_str(value),
     };
     match (format, attr.delim) {
         (Format::Muse, _) => weavon_data::concat2(&label, "."),

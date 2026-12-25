@@ -117,14 +117,14 @@ impl State<'_> {
                 return Ok(Some((close + 1, nodes)));
             }
             "btn:" => strong_span("button", weavon_data::concat3("[", value, "]")),
-            "menu:" => strong_span(
-                "menu",
-                std::iter::once(target)
-                    .chain(value.split('>'))
-                    .map(str::trim)
-                    .collect::<Vec<_>>()
-                    .join("\u{a0}›\u{a0}"),
-            ),
+            "menu:" => {
+                let mut label = String::from(target.trim());
+                for part in value.split('>') {
+                    label.push_str("\u{a0}›\u{a0}");
+                    label.push_str(part.trim());
+                }
+                strong_span("menu", label)
+            }
             "icon:" => {
                 let mut parsed = attrs::Attributes::default();
                 parsed.parse(value, mode);
@@ -203,4 +203,55 @@ pub(in crate::reader) fn image(path: &str, position: &[String], mut attr: Attr) 
         text.extend(super::plain_text(line));
     }
     Inline::image(attr, text, Target::new(path, ""))
+}
+
+pub(super) fn entity(text: &str) -> Option<(char, usize)> {
+    let end = text.as_bytes().iter().take(35).position(|ch| *ch == b';')?;
+    let name = weavon_core::shared::str_range(text, 1, end);
+    let value = if let Some(number) = name.strip_prefix('#') {
+        let (number, radix) = number
+            .strip_prefix(['x', 'X'])
+            .map_or((number, 10), |value| (value, 16));
+        char::from_u32(u32::from_str_radix(number, radix).ok()?)?
+    } else {
+        weavon_core::shared::named_entity(name)?.chars().next()?
+    };
+    Some((value, end + 1))
+}
+
+pub(super) fn email_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '+' | '-')
+}
+
+pub(super) fn email(text: &str) -> Option<&str> {
+    let local = text.find(|ch| !email_char(ch))?;
+    let domain = weavon_core::shared::str_from(text, local).strip_prefix('@')?;
+    let end = domain
+        .find(|ch: char| !ch.is_ascii_alphanumeric() && !matches!(ch, '.' | '-'))
+        .unwrap_or(domain.len());
+    let domain = weavon_core::shared::str_to(domain, end).trim_end_matches('.');
+    let (host, top) = domain.rsplit_once('.')?;
+    (!host.is_empty() && top.len() >= 2)
+        .then(|| weavon_core::shared::str_to(text, local + 1 + domain.len()))
+}
+
+pub(super) fn angle_link(text: &str) -> Option<(&str, usize)> {
+    let value = text.strip_prefix('<')?;
+    let end = value.find(|ch: char| ch.is_ascii_whitespace() || matches!(ch, '<' | '>'))?;
+    if value.as_bytes().get(end).copied().unwrap_or(0) != b'>' {
+        return None;
+    }
+    let value = weavon_core::shared::str_to(value, end);
+    has_scheme(value).then_some((value, end + 2))
+}
+
+pub(super) fn has_scheme(text: &str) -> bool {
+    ["http://", "https://", "ftp://"]
+        .iter()
+        .any(|prefix| text.starts_with(prefix))
+}
+
+pub(super) fn auto_link(url: &str) -> Inline {
+    let label = vec![Inline::Str(weavon_core::shared::text_from(url))];
+    Inline::link(Attr::default(), label, Target::new(url, ""))
 }

@@ -172,7 +172,7 @@ impl Write<'_> {
         self.compact_tape("p", "", &title);
         self.close("title");
         if !intro.is_empty() {
-            self.compact("section", "", |writer| writer.blocks(intro, 0))?;
+            self.compact("section", "", &mut |writer| writer.blocks(intro, 0))?;
         }
         self.blocks(sections, 0)?;
         self.close("body");
@@ -236,7 +236,7 @@ impl Write<'_> {
             self.close("book-title");
         }
         if let Some(MetaValue::MetaBlocks(abstract_)) = doc.meta.get("abstract") {
-            self.compact("annotation", "", |writer| writer.blocks(abstract_, 0))?;
+            self.compact("annotation", "", &mut |writer| writer.blocks(abstract_, 0))?;
         }
         // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes no keywords. Native mode writes the items of a
         // list with a comma between them, the usual form in FB2 files.
@@ -244,12 +244,20 @@ impl Write<'_> {
             && let Some(value) = doc.meta.get("keywords")
         {
             let keywords = match value {
-                MetaValue::MetaList(items) => items
-                    .iter()
-                    .map(|item| stringify_meta(item).trim().to_owned())
-                    .filter(|item| !item.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                MetaValue::MetaList(items) => {
+                    let mut out = String::new();
+                    for item in items {
+                        let text = stringify_meta(item);
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty() {
+                            if !out.is_empty() {
+                                out.push_str(", ");
+                            }
+                            out.push_str(trimmed);
+                        }
+                    }
+                    out
+                }
                 other => stringify_meta(other).to_string(),
             };
             if !keywords.is_empty() {
@@ -315,9 +323,11 @@ impl Write<'_> {
     }
 
     pub(super) fn fb2_table(&mut self, table: &Table, level: usize) -> Result<()> {
-        self.compact("table", "", |writer| writer.table_parts(table, level))?;
+        self.compact("table", "", &mut |writer| writer.table_parts(table, level))?;
         self.open("p", "");
-        self.compact("emphasis", "", |writer| writer.caption(&table.caption.long))?;
+        self.compact("emphasis", "", &mut |writer| {
+            writer.caption(&table.caption.long)
+        })?;
         self.close("p");
         Ok(())
     }
@@ -400,7 +410,7 @@ impl Write<'_> {
                     }
                 }
                 Block::CodeBlock(b) => self.fb2_code(&b.1, prefix)?,
-                Block::BlockQuote(blocks) => self.compact("cite", "", |writer| {
+                Block::BlockQuote(blocks) => self.compact("cite", "", &mut |writer| {
                     writer.fb2_indented(blocks, INDENT, INDENT, true)
                 })?,
                 _ => self.block(block, 0)?,

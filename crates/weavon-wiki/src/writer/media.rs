@@ -760,7 +760,7 @@ fn alignment_style(align: Alignment) -> &'static str {
 
 fn span_value(span: i64) -> String {
     if span > 1 {
-        span.to_string()
+        weavon_data::i64_str(span)
     } else {
         String::new()
     }

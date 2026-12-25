@@ -6,13 +6,14 @@ use weavon_ast::ucd::{GeneralCategory, general_category_15_1};
 use weavon_ast::{Attr, Block, Inline, MathType, QuoteType, Target};
 use weavon_core::FormatId;
 use weavon_core::WrapOption;
+use weavon_layout::sink::TapeEvent;
 use weavon_layout::{
-    Doc, Trailing, blankline, chomp_trailing, cr, empty, hcat, literal, space, split_edges,
-    strip_prefix, strip_suffix, text,
+    Doc, Sink, Tape, Trailing, chomp_trailing, cr, empty, hcat, literal, space, split_edges,
+    strip_suffix, tape_to_doc,
 };
 
 use super::marks::{self, Around, Body, Edge, Edges, Form, Kind};
-use super::{Dialect, Renderer};
+use super::{Dialect, Renderer, append_doc};
 
 /// How the writer selects the mark of a format.
 #[derive(Clone, Copy)]
@@ -23,21 +24,40 @@ enum Marks {
     Native(Around),
 }
 
+struct SpanMark<'a> {
+    kind: Kind,
+    role: &'a str,
+    chomp: bool,
+}
+
 impl Renderer<'_> {
-    pub(super) fn inlines(&self, inlines: &[Inline], in_link: bool, in_table: bool) -> Doc {
-        self.inlines_in(inlines, in_link, in_table, Around::default())
+    pub(super) fn inlines_into(
+        &self,
+        inlines: &[Inline],
+        in_link: bool,
+        in_table: bool,
+        out: &mut Sink,
+    ) {
+        self.inlines_in(inlines, in_link, in_table, Around::default(), out);
     }
 
-    fn inlines_in(&self, inlines: &[Inline], in_link: bool, in_table: bool, outer: Around) -> Doc {
+    fn inlines_in(
+        &self,
+        inlines: &[Inline],
+        in_link: bool,
+        in_table: bool,
+        outer: Around,
+        out: &mut Sink,
+    ) {
         if self.options.native_features {
             let edges = Edges { in_link, in_table }.around(inlines, outer);
-            hcat(inlines.iter().zip(edges).map(|(inline, around)| {
-                self.inline(inline, in_link, in_table, Marks::Native(around))
-            }))
+            for (inline, around) in inlines.iter().zip(edges) {
+                self.inline_into(inline, in_link, in_table, Marks::Native(around), out);
+            }
         } else {
-            hcat(paired_inlines(inlines).map(|(inline, adjacent)| {
-                self.inline(inline, in_link, in_table, Marks::Pandoc(adjacent))
-            }))
+            for (inline, adjacent) in paired_inlines(inlines) {
+                self.inline_into(inline, in_link, in_table, Marks::Pandoc(adjacent), out);
+            }
         }
     }
 
@@ -53,106 +73,141 @@ impl Renderer<'_> {
     /// Asciidoctor reads a paragraph whose first line starts with a space as
     /// a literal block, so native mode writes a hard break at the start of a
     /// paragraph as `{empty} +`. Pandoc writes ` +`.
-    pub(super) fn lead(&self, inlines: &[Inline], in_table: bool) -> Doc {
-        let doc = self.inlines(inlines, false, in_table);
+    pub(super) fn lead_into(&self, inlines: &[Inline], in_table: bool, out: &mut Sink) {
         if !self.options.native_features {
-            return doc;
+            self.inlines_into(inlines, false, in_table, out);
+            return;
         }
-        match strip_prefix(doc, " +") {
-            (doc, true) => literal("{empty} +") + doc,
-            (doc, false) => doc,
+        out.begin();
+        self.inlines_into(inlines, false, in_table, out);
+        let tape = out.end();
+        if tape_starts_with(&tape, " +") {
+            out.text("{empty}");
         }
+        out.append(&tape);
+        out.recycle(tape);
     }
 
-    fn inline(&self, inline: &Inline, in_link: bool, in_table: bool, marks: Marks) -> Doc {
+    fn marked_into(
+        &self,
+        spec: SpanMark<'_>,
+        body: &[Inline],
+        marks: Marks,
+        edges: Edges,
+        out: &mut Sink,
+    ) {
+        let native = self.options.native_features;
+        let form = self.form(marks, spec.kind, edges.of(body, spec.chomp));
+        let inside = inside(marks, spec.kind.order, spec.kind.mark, form);
+        if !spec.chomp && !matches!(form, Form::Fenced { .. }) {
+            let mark = mark_str(spec.kind.mark, form);
+            let (before, after) = form.guards();
+            out.text_parts(&[before, spec.role, mark]);
+            self.inlines_in(body, edges.in_link, edges.in_table, inside, out);
+            out.text_parts(&[mark, after]);
+            return;
+        }
+        out.begin();
+        self.inlines_in(body, edges.in_link, edges.in_table, inside, out);
+        let tape = out.end();
+        let doc = mark_up(
+            form,
+            spec.role,
+            spec.kind.mark,
+            tape_to_doc(&tape),
+            spec.chomp.then_some(native),
+        );
+        out.recycle(tape);
+        append_doc(out, &doc);
+    }
+
+    fn roled_into(&self, role: &str, body: &[Inline], marks: Marks, edges: Edges, out: &mut Sink) {
+        let native = self.options.native_features;
+        let kind = Kind {
+            order: marks::MARK,
+            mark: '#',
+            role: true,
+        };
+        let marks = if native { marks } else { Marks::Pandoc(false) };
+        self.marked_into(
+            SpanMark {
+                kind,
+                role,
+                chomp: true,
+            },
+            body,
+            marks,
+            edges,
+            out,
+        );
+    }
+
+    fn inline_into(
+        &self,
+        inline: &Inline,
+        in_link: bool,
+        in_table: bool,
+        marks: Marks,
+        out: &mut Sink,
+    ) {
         let native = self.options.native_features;
         let edges = Edges { in_link, in_table };
-        let wrap = |open: &str, body: &[Inline], close: &str| {
-            hcat([
-                literal(open),
-                self.inlines(body, in_link, in_table),
-                literal(close),
-            ])
-        };
-        // Writes a format with mark `mark` (`*`) and an optional `role`
-        // (`[line-through]`). With `chomp`, trailing spaces move out.
-        let marked = |kind: Kind, role: &str, body: &[Inline], chomp: bool| {
-            let form = self.form(marks, kind, edges.of(body, chomp));
-            let inside = inside(marks, kind.order, kind.mark, form);
-            let body = self.inlines_in(body, in_link, in_table, inside);
-            mark_up(form, role, kind.mark, body, chomp.then_some(native))
-        };
-        // Pandoc writes these formats with the constrained mark only.
-        let roled = |role: &str, body: &[Inline]| {
-            let kind = Kind {
-                order: marks::MARK,
-                mark: '#',
-                role: true,
-            };
-            let marks = if native { marks } else { Marks::Pandoc(false) };
-            let form = self.form(marks, kind, edges.of(body, true));
-            let inside = inside(marks, kind.order, '#', form);
-            let body = self.inlines_in(body, in_link, in_table, inside);
-            mark_up(form, role, '#', body, Some(native))
-        };
         match inline {
             Inline::Str(value) => {
                 let escaped = escape(value, in_link, in_table);
-                let words = escaped.split(' ').enumerate().flat_map(|(index, word)| {
+                for (index, word) in escaped.split(' ').enumerate() {
+                    if index > 0 {
+                        out.space();
+                    }
                     // Asciidoctor reads a line with `::`, `:::`, `::::` or `;;`
                     // and a blank after it as a description list item.
-                    let word = if native && (word.ends_with("::") || word.ends_with(";;")) {
-                        text(weavon_data::concat2(word, "{empty}"))
+                    if native && (word.ends_with("::") || word.ends_with(";;")) {
+                        out.text_parts(&[word, "{empty}"]);
                     } else {
-                        text(word)
-                    };
-                    (index > 0).then(space).into_iter().chain([word])
-                });
-                hcat(words)
+                        out.text(word);
+                    }
+                }
             }
-            Inline::Space => space(),
-            Inline::SoftBreak if self.options.wrap_text == WrapOption::WrapPreserve => cr(),
-            Inline::SoftBreak => space(),
-            Inline::LineBreak => hcat([literal(" +"), cr()]),
-            Inline::Strong(body) => marked(STRONG, "", &self.flatten(body, Nested::Strong), true),
-            Inline::Emph(body) => self.emph(body, marks, in_link, in_table),
-            Inline::Strikeout(body) => roled("[line-through]", body),
-            Inline::Underline(body) => roled("[.underline]", body),
+            Inline::Space => out.space(),
+            Inline::SoftBreak if self.options.wrap_text == WrapOption::WrapPreserve => out.cr(),
+            Inline::SoftBreak => out.space(),
+            Inline::LineBreak => {
+                out.text(" +");
+                out.cr();
+            }
+            Inline::Strong(body) => {
+                self.marked_into(
+                    SpanMark {
+                        kind: STRONG,
+                        role: "",
+                        chomp: true,
+                    },
+                    &self.flatten(body, Nested::Strong),
+                    marks,
+                    edges,
+                    out,
+                );
+            }
+            Inline::Emph(body) => self.emph_into(body, marks, in_link, in_table, out),
+            Inline::Strikeout(body) => {
+                self.roled_into("[line-through]", body, marks, edges, out);
+            }
+            Inline::Underline(body) => {
+                self.roled_into("[.underline]", body, marks, edges, out);
+            }
             Inline::Superscript(body) | Inline::Subscript(body) => {
                 let mark = if matches!(inline, Inline::Superscript(_)) {
                     "^"
                 } else {
                     "~"
                 };
-                let inside = inside(marks, marks::SCRIPT, '^', Form::Constrained);
-                let body = self.inlines_in(body, in_link, in_table, inside);
-                // Asciidoctor does not see `^a b^` as a superscript, but it
-                // does see `^a<U+00A0>b^`. Pandoc keeps the plain spaces, so
-                // the substitution is native-only.
-                if let Marks::Native(around) = marks {
-                    let (body, hard_break) = match split_hard_breaks(body) {
-                        Ok((body, hard_break)) if body.is_empty() => return hard_break,
-                        Ok(split) => split,
-                        Err(body) => (body, empty()),
-                    };
-                    let body = non_breaking(&body.render(None));
-                    let empty = if marks::after_bracket(around) {
-                        "{empty}"
-                    } else {
-                        ""
-                    };
-                    hcat([
-                        literal(weavon_data::concat4(empty, mark, &body, mark)),
-                        hard_break,
-                    ])
-                } else {
-                    delimit(mark, body, mark, false)
-                }
+                self.script_into(mark, body, marks, edges, out);
             }
-            Inline::SmallCaps(body) => roled("[smallcaps]", body),
+            Inline::SmallCaps(body) => {
+                self.roled_into("[smallcaps]", body, marks, edges, out);
+            }
             Inline::Cite(b) => {
-                let (_, body) = &**b;
-                self.through(body, in_link, in_table, marks)
+                self.through_into(&b.1, in_link, in_table, marks, out);
             }
             Inline::Quoted(kind, body) => {
                 let (open, close) = match (self.dialect == Dialect::Legacy, kind) {
@@ -162,11 +217,17 @@ impl Renderer<'_> {
                     (false, QuoteType::SingleQuote) => ("'`", "`'"),
                 };
                 let inside = inside(marks, marks::QUOTE, '"', Form::Constrained);
-                let body = self.inlines_in(body, in_link, in_table, inside);
                 if native {
-                    quote_before_breaks(open, body, close)
+                    out.begin();
+                    self.inlines_in(body, in_link, in_table, inside, out);
+                    let tape = out.end();
+                    let doc = quote_before_breaks(open, tape_to_doc(&tape), close);
+                    out.recycle(tape);
+                    append_doc(out, &doc);
                 } else {
-                    hcat([literal(open), body, literal(close)])
+                    out.text(open);
+                    self.inlines_in(body, in_link, in_table, inside, out);
+                    out.text(close);
                 }
             }
             Inline::Code(b) => {
@@ -194,81 +255,146 @@ impl Renderer<'_> {
                     Form::Unconstrained | Form::Separated => "``",
                 };
                 let (open, close) = form.guards();
-                literal(weavon_data::concat5(open, mark, &value, mark, close))
+                out.text_parts(&[open, mark, &value, mark, close]);
             }
             Inline::Math(MathType::InlineMath, value) if self.dialect == Dialect::Legacy => {
-                literal(weavon_data::concat3("latexmath:[$", value, "$]"))
+                out.text_parts(&["latexmath:[$", value, "$]"]);
             }
             Inline::Math(MathType::InlineMath, value) => {
-                literal(weavon_data::concat3("latexmath:[", value, "]"))
+                out.text_parts(&["latexmath:[", value, "]"]);
             }
             Inline::Math(MathType::DisplayMath, value) => {
-                let value = if self.dialect == Dialect::Legacy {
-                    weavon_data::concat3("\\[", value, "\\]")
+                if self.in_list {
+                    out.cr();
+                    out.text("+");
+                    out.cr();
                 } else {
-                    value.to_string()
-                };
-                let start = if self.in_list {
-                    cr() + literal("+") + cr()
+                    out.blankline();
+                }
+                if self.dialect == Dialect::Legacy {
+                    out.text_parts(&["[latexmath]\n++++\n\\[", value, "\\]\n++++"]);
                 } else {
-                    blankline()
-                };
-                let formula = weavon_data::concat3("[latexmath]\n++++\n", &value, "\n++++");
-                start + literal(formula) + cr()
+                    out.text_parts(&["[latexmath]\n++++\n", value, "\n++++"]);
+                }
+                out.cr();
             }
             Inline::RawInline(b) if b.0.0.eq_ignore_ascii_case(FormatId::Asciidoc.as_str()) => {
-                let (_, value) = &**b;
-                literal(value)
+                out.text(&b.1);
             }
-            Inline::RawInline(..) => empty(),
+            Inline::RawInline(..) => {}
             Inline::Link(b) => {
                 let (_, body, target) = &**b;
-                self.link(body, target, in_table)
+                self.link_into(body, target, in_table, out);
             }
             Inline::Image(b) => {
                 let (attr, body, target) = &**b;
-                self.image(attr, body, target, false, in_link, in_table)
+                self.image_into(attr, body, target, false, edges, out);
             }
             Inline::Note(blocks) => match blocks.as_slice() {
-                [Block::Para(body) | Block::Plain(body)] => wrap("footnote:[", body, "]"),
-                _ => literal("[multiblock footnote omitted]"),
+                [Block::Para(body) | Block::Plain(body)] => {
+                    out.text("footnote:[");
+                    self.inlines_into(body, in_link, in_table, out);
+                    out.text("]");
+                }
+                _ => out.text("[multiblock footnote omitted]"),
             },
             Inline::Span(b) => {
                 let (attr, body) = &**b;
-                if attr.id.is_empty() && attr.classes.is_empty() {
-                    return self.through(body, in_link, in_table, marks);
-                }
-                if body.is_empty() && !attr.id.is_empty() && self.options.native_features {
-                    return literal(weavon_data::concat3("[[", &(attr.id), "]]"));
-                }
-                let mut styles = Vec::new();
-                if !attr.id.is_empty() {
-                    styles.push(weavon_data::concat2("#", &(attr.id)));
-                }
-                styles.extend(
-                    attr.classes
-                        .iter()
-                        .map(|class| weavon_data::concat2(".", class)),
-                );
-                let role = if attr.id.is_empty() && attr.classes == ["mark"] {
-                    String::new()
-                } else {
-                    weavon_data::concat3("[", &(styles.join(" ")), "]")
-                };
-                let kind = Kind {
-                    order: marks::MARK,
-                    mark: '#',
-                    role: !role.is_empty(),
-                };
-                marked(kind, &role, body, false)
+                self.span_into(attr, body, marks, edges, out);
             }
         }
+    }
+
+    fn script_into(&self, mark: &str, body: &[Inline], marks: Marks, edges: Edges, out: &mut Sink) {
+        let inside = inside(marks, marks::SCRIPT, '^', Form::Constrained);
+        out.begin();
+        self.inlines_in(body, edges.in_link, edges.in_table, inside, out);
+        let tape = out.end();
+        let body_doc = tape_to_doc(&tape);
+        out.recycle(tape);
+        // Asciidoctor does not see `^a b^` as a superscript, but it
+        // does see `^a<U+00A0>b^`. Pandoc keeps the plain spaces, so
+        // the substitution is native-only.
+        if let Marks::Native(around) = marks {
+            let (body_doc, hard_break) = match split_hard_breaks(body_doc) {
+                Ok((body_doc, hard_break)) if body_doc.is_empty() => {
+                    append_doc(out, &hard_break);
+                    return;
+                }
+                Ok(split) => split,
+                Err(body_doc) => (body_doc, empty()),
+            };
+            let body = non_breaking(&body_doc.render(None));
+            let guard = if marks::after_bracket(around) {
+                "{empty}"
+            } else {
+                ""
+            };
+            out.text_parts(&[guard, mark, &body, mark]);
+            append_doc(out, &hard_break);
+        } else {
+            let doc = delimit(mark, body_doc, mark, false);
+            append_doc(out, &doc);
+        }
+    }
+
+    fn span_into(&self, attr: &Attr, body: &[Inline], marks: Marks, edges: Edges, out: &mut Sink) {
+        if attr.id.is_empty() && attr.classes.is_empty() {
+            self.through_into(body, edges.in_link, edges.in_table, marks, out);
+            return;
+        }
+        if body.is_empty() && !attr.id.is_empty() && self.options.native_features {
+            out.text_parts(&["[[", &attr.id, "]]"]);
+            return;
+        }
+        let mut role = String::new();
+        if !(attr.id.is_empty() && attr.classes == ["mark"]) {
+            role.push('[');
+            let mut first = true;
+            if !attr.id.is_empty() {
+                role.push('#');
+                role.push_str(&attr.id);
+                first = false;
+            }
+            for class in &attr.classes {
+                if !first {
+                    role.push(' ');
+                }
+                role.push('.');
+                role.push_str(class);
+                first = false;
+            }
+            role.push(']');
+        }
+        let kind = Kind {
+            order: marks::MARK,
+            mark: '#',
+            role: !role.is_empty(),
+        };
+        self.marked_into(
+            SpanMark {
+                kind,
+                role: &role,
+                chomp: false,
+            },
+            body,
+            marks,
+            edges,
+            out,
+        );
     }
 
     /// Writes emphasis around strong as strong around emphasis, because
     /// Asciidoctor cannot open a constrained `*` right after `_`. The new
     /// emphasis is written the same way, so the swap repeats at every level.
-    fn emph(&self, body: &[Inline], marks: Marks, in_link: bool, in_table: bool) -> Doc {
+    fn emph_into(
+        &self,
+        body: &[Inline],
+        marks: Marks,
+        in_link: bool,
+        in_table: bool,
+        out: &mut Sink,
+    ) {
         let native = Some(self.options.native_features);
         match &*self.flatten(body, Nested::Emph) {
             [Inline::Strong(inner)] => {
@@ -287,24 +413,39 @@ impl Renderer<'_> {
                     Marks::Pandoc(_) => Marks::Pandoc(false),
                     Marks::Native(around) => Marks::Native(around.inside(marks::STRONG, '*', form)),
                 };
-                let inner = self.emph(&inner, inside, in_link, in_table);
-                mark_up(form, "", '*', inner, native)
+                out.begin();
+                self.emph_into(&inner, inside, in_link, in_table, out);
+                let tape = out.end();
+                let doc = mark_up(form, "", '*', tape_to_doc(&tape), native);
+                out.recycle(tape);
+                append_doc(out, &doc);
             }
             body => {
                 let edges = Edges { in_link, in_table }.of(body, true);
                 let form = self.form(marks, EMPH, edges);
                 let inside = inside(marks, marks::EMPH, '_', form);
-                let body = self.inlines_in(body, in_link, in_table, inside);
-                mark_up(form, "", '_', body, native)
+                out.begin();
+                self.inlines_in(body, in_link, in_table, inside, out);
+                let tape = out.end();
+                let doc = mark_up(form, "", '_', tape_to_doc(&tape), native);
+                out.recycle(tape);
+                append_doc(out, &doc);
             }
         }
     }
 
     /// Writes the body of a format that adds no mark, with its edges.
-    fn through(&self, body: &[Inline], in_link: bool, in_table: bool, marks: Marks) -> Doc {
+    fn through_into(
+        &self,
+        body: &[Inline],
+        in_link: bool,
+        in_table: bool,
+        marks: Marks,
+        out: &mut Sink,
+    ) {
         match marks {
-            Marks::Native(around) => self.inlines_in(body, in_link, in_table, around),
-            Marks::Pandoc(_) => self.inlines(body, in_link, in_table),
+            Marks::Native(around) => self.inlines_in(body, in_link, in_table, around, out),
+            Marks::Pandoc(_) => self.inlines_into(body, in_link, in_table, out),
         }
     }
 
@@ -333,7 +474,7 @@ impl Renderer<'_> {
         Cow::Owned(out)
     }
 
-    fn link(&self, body: &[Inline], target: &Target, in_table: bool) -> Doc {
+    fn link_into(&self, body: &[Inline], target: &Target, in_table: bool, out: &mut Sink) {
         let url = &target.url;
         let autolink = body.len() == 1
             && matches!(&body[0], Inline::Str(label)
@@ -341,69 +482,68 @@ impl Renderer<'_> {
         let explicit =
             url.contains("--") || url.contains("__") || url.contains('[') || url.contains(']');
         if autolink && !explicit {
-            return literal(url.strip_prefix("mailto:").unwrap_or(url));
+            out.text(url.strip_prefix("mailto:").unwrap_or(url));
+            return;
         }
-        let prefix = if explicit {
-            weavon_data::concat3("link:++", url, "++[")
+        if explicit {
+            out.text_parts(&["link:++", url, "++["]);
         } else if ["http://", "https://", "ftp://", "mailto:"]
             .iter()
             .any(|prefix| url.starts_with(prefix))
         {
-            weavon_data::concat2(url, "[")
+            out.text_parts(&[url, "["]);
         } else {
-            weavon_data::concat3("link:", url, "[")
-        };
-        hcat([
-            literal(prefix),
-            if autolink {
-                empty()
-            } else {
-                self.inlines(body, true, in_table)
-            },
-            literal("]"),
-        ])
+            out.text_parts(&["link:", url, "["]);
+        }
+        if !autolink {
+            self.inlines_into(body, true, in_table, out);
+        }
+        out.text("]");
     }
 
-    pub(super) fn image(
+    pub(super) fn image_into(
         &self,
         attr: &Attr,
         body: &[Inline],
         target: &Target,
         figure: bool,
-        in_link: bool,
-        in_table: bool,
-    ) -> Doc {
+        edges: Edges,
+        out: &mut Sink,
+    ) {
         let prefix = if figure { "image::" } else { "image:" };
-        let mut options = Vec::new();
+        out.text_parts(&[prefix, &target.url, "["]);
+        if body.is_empty() || matches!(body, [Inline::Str(value)] if value.is_empty()) {
+            self.inlines_into(&[url_alt(&target.url)], edges.in_link, edges.in_table, out);
+        } else {
+            self.inlines_into(body, edges.in_link, edges.in_table, out);
+        }
         if !target.title.is_empty() {
-            options.push(weavon_data::concat3(
-                "title=\"",
-                &(target.title.replace('"', "&quot;")),
-                "\"",
-            ));
+            out.text_parts(&[",title=\"", &target.title.replace('"', "&quot;"), "\""]);
         }
         for &key in &["width", "height"] {
             if let Some(value) = attr
                 .get(key)
                 .and_then(|value| dimension(key, value, self.options.dpi))
             {
-                options.push(value);
+                out.text_parts(&[",", &value]);
             }
         }
-        let alt = if body.is_empty() || matches!(body, [Inline::Str(value)] if value.is_empty()) {
-            self.inlines(&[url_alt(&target.url)], in_link, in_table)
-        } else {
-            self.inlines(body, in_link, in_table)
-        };
-        let options = if options.is_empty() {
-            String::new()
-        } else {
-            weavon_data::concat2(",", &(options.join(",")))
-        };
-        literal(weavon_data::concat3(prefix, &(target.url), "["))
-            + alt
-            + literal(weavon_data::concat2(&options, "]"))
+        out.text("]");
     }
+}
+
+fn tape_starts_with(tape: &Tape, prefix: &str) -> bool {
+    let mut checked = false;
+    let mut matched = false;
+    tape.for_each_event(|ev| {
+        if !checked {
+            checked = true;
+            if let TapeEvent::Text(text, _) = ev {
+                matched = text.starts_with(prefix);
+            }
+        }
+    });
+    matched
 }
 
 /// Pandoc writes the source of an image with no alt text, without the
@@ -470,9 +610,6 @@ impl Nested {
     }
 }
 
-/// Closes formatting before trailing whitespace: `**a** y`. Pandoc does the
-/// same with a trailing hard break, `**a +**`, but Asciidoctor only sees
-/// ` +` at the end of a line, so native mode keeps the break inside.
 /// The edges of the body of a format with mark `mark` in the form `form`.
 fn inside(marks: Marks, order: u8, mark: char, form: Form) -> Around {
     match marks {
@@ -492,18 +629,22 @@ const EMPH: Kind = Kind {
     role: false,
 };
 
-/// Writes `body` in the marks of `form`. With `delimited`, trailing spaces
-/// move out as [`delimit`] does; the value is its `break_inside`.
-fn mark_up(form: Form, role: &str, mark: char, body: Doc, delimited: Option<bool>) -> Doc {
+fn mark_str(mark: char, form: Form) -> &'static str {
     let single = matches!(form, Form::Constrained | Form::Fenced { .. });
-    let mark = match (mark, single) {
+    match (mark, single) {
         ('*', true) => "*",
         ('*', false) => "**",
         ('_', true) => "_",
         ('_', false) => "__",
         (_, true) => "#",
         (_, false) => "##",
-    };
+    }
+}
+
+/// Writes `body` in the marks of `form`. With `delimited`, trailing spaces
+/// move out as [`delimit`] does; the value is its `break_inside`.
+fn mark_up(form: Form, role: &str, mark: char, body: Doc, delimited: Option<bool>) -> Doc {
+    let mark = mark_str(mark, form);
     let (before, after) = form.guards();
     let open = weavon_data::concat3(before, role, mark);
     let close = weavon_data::concat2(mark, after);
@@ -581,11 +722,20 @@ fn split_hard_breaks(body: Doc) -> Result<(Doc, Doc), Doc> {
 /// Replaces spaces with U+00A0, except the space of a ` +` hard break,
 /// which Asciidoctor needs to see the break.
 fn non_breaking(text: &str) -> String {
-    let lines = text.split('\n').map(|line| match line.strip_suffix(" +") {
-        Some(words) => weavon_data::concat2(&words.replace(' ', "\u{a0}"), " +"),
-        None => line.replace(' ', "\u{a0}"),
-    });
-    lines.collect::<Vec<_>>().join("\n")
+    let mut out = String::with_capacity(text.len());
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        match line.strip_suffix(" +") {
+            Some(words) => {
+                out.push_str(&words.replace(' ', "\u{a0}"));
+                out.push_str(" +");
+            }
+            None => out.push_str(&line.replace(' ', "\u{a0}")),
+        }
+    }
+    out
 }
 
 /// Pandoc's rule: neighbours pair up from left to right. A pair whose left

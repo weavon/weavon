@@ -212,11 +212,10 @@ impl Parser<'_> {
                             .chars()
                             .next()
                             .unwrap_or('\n');
-                        return Err(crate::BoxError::from(self.unexpected(
-                            scan.text,
-                            offset,
-                            &format!("{token:?}"),
-                        )));
+                        let quoted = quote_token(token);
+                        return Err(crate::BoxError::from(
+                            self.unexpected(scan.text, offset, &quoted),
+                        ));
                     }
                     extend_cell(&mut cells, stop);
                     at = stop.saturating_add(1).min(close);
@@ -636,10 +635,7 @@ fn cell_attributes(text: &str) -> Option<&str> {
 }
 
 fn percent_width(value: Option<&str>) -> Option<f64> {
-    value?
-        .strip_suffix('%')?
-        .parse::<f64>()
-        .ok()
+    weavon_data::parse_f64(value?.strip_suffix('%')?)
         .filter(|width| width.is_finite() && *width >= 0.0)
         .map(|width| width / 100.0)
 }
@@ -676,5 +672,34 @@ fn span(value: Option<&str>) -> Result<usize> {
     else {
         return Ok(1);
     };
-    Ok(value.parse::<usize>().map_err(|_| cell_error())?.max(1))
+    Ok(weavon_data::parse_usize(value)
+        .ok_or_else(cell_error)?
+        .max(1))
+}
+
+fn quote_token(token: char) -> String {
+    let mut quoted = String::with_capacity(6);
+    quoted.push('\'');
+    if token == '"' {
+        quoted.push('"');
+    } else {
+        quoted.extend(token.escape_debug());
+    }
+    quoted.push('\'');
+    quoted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quote_token;
+
+    #[test]
+    fn quote_token_matches_char_debug_for_all_unicode_scalars() {
+        for sample in ['"', '\'', '\\', '\n', '\t', 'a', 'é'] {
+            assert_eq!(quote_token(sample), format!("{sample:?}"));
+        }
+        for scalar in '\0'..=char::MAX {
+            assert_eq!(quote_token(scalar), format!("{scalar:?}"));
+        }
+    }
 }

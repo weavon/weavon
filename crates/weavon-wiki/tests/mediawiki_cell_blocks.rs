@@ -85,3 +85,32 @@ fn block_tags_in_cells_read_like_pandoc() {
         .collect();
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+#[test]
+fn mediawiki_table_unexpected_token_formats_quotes_like_pandoc() {
+    let Some(Reader::Text(reader)) = weavon_wiki::reader("mediawiki") else {
+        panic!("missing wiki reader");
+    };
+    let cases = [
+        ("{|\n| a=b \"x\n|}\n", "unexpected '\"'"),
+        ("{|\n| a=b 'x\n|}\n", "unexpected '\\''"),
+        ("{|\n| a=b \\x\n|}\n", "unexpected '\\\\'"),
+        ("{|\n| a=b \n|}\n", "unexpected '\\n'"),
+        ("{|\n| a=b ax\n|}\n", "unexpected 'a'"),
+        ("{|\n| a=b éx\n|}\n", "unexpected 'é'"),
+    ];
+    for (input, expected) in cases {
+        let error = reader
+            .read(
+                &Sources::from_text(input),
+                &ReaderOptions::default(),
+                &mut Context::pure(),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(expected),
+            "input {input:?}: expected {expected:?} in {error:?}"
+        );
+    }
+}

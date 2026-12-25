@@ -65,14 +65,14 @@ impl Write<'_> {
                 } else {
                     alt
                 };
-                self.line(start, |writer| writer.image(a, alt, target, true))?;
+                self.line(start, &mut |writer| writer.image(a, alt, target, true))?;
                 if self.fb() && (!target.title.is_empty() || self.binaries.len() == images) {
                     fb_caption = false;
                 }
             } else if self.fb() || group {
-                self.line(start, |writer| writer.block(block, level))?;
+                self.line(start, &mut |writer| writer.block(block, level))?;
             } else {
-                self.line(start, |writer| {
+                self.line(start, &mut |writer| {
                     writer.jats_blocks(from_ref(block), level, |block| {
                         matches!(
                             block,
@@ -114,7 +114,7 @@ impl Write<'_> {
                 }
                 self.image(&b.0, &b.1, &b.2, true)?;
             } else if !self.compat {
-                self.line(start, |writer| writer.block(block, level))?;
+                self.line(start, &mut |writer| writer.block(block, level))?;
             } else if self.dialect == Dialect::DocBook5 {
                 // Pandoc writes the full body for each block without an image.
                 if copy.is_none() {
@@ -190,7 +190,11 @@ impl Write<'_> {
             }
             if attrs.is_some() {
                 if a.start != 1 {
-                    self.push_attr(&mut attributes, "startingnumber", &a.start.to_string());
+                    self.push_attr(
+                        &mut attributes,
+                        "startingnumber",
+                        &weavon_data::i64_str(a.start),
+                    );
                 }
                 "orderedlist"
             } else {
@@ -236,7 +240,7 @@ impl Write<'_> {
         self.open_container(tag, &attributes);
         for (i, blocks) in items.iter().enumerate() {
             let item_attr = if self.dialect == Dialect::Tei && i == 0 && a.start != 1 {
-                self.attr("n", &a.start.to_string())
+                self.attr("n", &weavon_data::i64_str(a.start))
             } else {
                 String::new()
             };
@@ -275,7 +279,7 @@ impl Write<'_> {
     pub(super) fn docbook_child_blocks(&mut self, blocks: &[Block], level: usize) -> Result<()> {
         let start = self.out.mark();
         for block in blocks {
-            self.line(start, |writer| match block {
+            self.line(start, &mut |writer| match block {
                 Block::Plain(lines) => writer.paragraph(lines),
                 other => writer.block(other, level),
             })?;
@@ -312,12 +316,12 @@ impl Write<'_> {
                 self.inlines(term)?;
                 self.close(term_tag);
             } else {
-                self.container(term_tag, "", |writer| writer.inlines(term))?;
+                self.container(term_tag, "", &mut |writer| writer.inlines(term))?;
             }
             self.out.cr();
             let start = self.open_container(item, "");
             for blocks in definitions {
-                self.line(start, |writer| {
+                self.line(start, &mut |writer| {
                     if jats {
                         writer.jats_item(blocks, level, jats::is_paragraph)
                     } else if docbook {
@@ -357,28 +361,16 @@ pub(super) fn number_marker(attr: ListAttributes, number: i64) -> String {
             } else {
                 b'a'
             };
-            char::from(first + (number as u8 - 1)).to_string()
+            String::from(char::from(first + (number as u8 - 1)))
         }
         ListNumberStyle::UpperRoman | ListNumberStyle::LowerRoman
             if (1..=3999).contains(&number) =>
         {
+            const VALS: [i64; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
+            const DIGITS: &str = "M\0CM\0D\0CD\0C\0XC\0L\0XL\0X\0IX\0V\0IV\0I";
             let mut current = number;
             let mut text = String::new();
-            for (n, ch) in [
-                (1000, "M"),
-                (900, "CM"),
-                (500, "D"),
-                (400, "CD"),
-                (100, "C"),
-                (90, "XC"),
-                (50, "L"),
-                (40, "XL"),
-                (10, "X"),
-                (9, "IX"),
-                (5, "V"),
-                (4, "IV"),
-                (1, "I"),
-            ] {
+            for (&n, ch) in VALS.iter().zip(DIGITS.split('\0')) {
                 while current >= n {
                     current -= n;
                     text.push_str(ch);
@@ -389,7 +381,7 @@ pub(super) fn number_marker(attr: ListAttributes, number: i64) -> String {
             }
             text
         }
-        _ => number.to_string(),
+        _ => weavon_data::i64_str(number),
     };
     match attr.delim {
         ListNumberDelim::OneParen => weavon_data::concat2(&label, ")"),

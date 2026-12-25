@@ -402,10 +402,14 @@ fn panel_args(attr: &Attr) -> String {
     if attr.attributes.is_empty() {
         return String::new();
     }
-    let args: Vec<_> = (attr.attributes.iter())
-        .map(|(key, value)| weavon_data::concat3(key, "=", value))
-        .collect();
-    weavon_data::concat2(":", &args.join("|"))
+    let mut out = String::from(":");
+    for (index, (key, value)) in attr.attributes.iter().enumerate() {
+        if index > 0 {
+            out.push('|');
+        }
+        weavon_data::push3(&mut out, key, "=", value);
+    }
+    out
 }
 
 fn link(attr: &Attr, plain: &str, label: &[Token], url: &str) -> String {
@@ -432,45 +436,29 @@ fn image(attr: &Attr, alt: &[Inline], target: &weavon_ast::Target) -> String {
     if attr.has_class("thumbnail") {
         return weavon_data::concat3("!", &target.url, "|thumbnail!");
     }
-    let mut args = Vec::new();
+    let mut out = weavon_data::concat2("!", &target.url);
+    let mut sep = "|";
+    let mut push = |out: &mut String, key: &str, value: &str| {
+        weavon_data::push3(out, sep, key, "=");
+        out.push_str(value);
+        sep = ", ";
+    };
     if !target.title.is_empty() {
-        args.push(weavon_data::concat2("title=", &target.title));
+        push(&mut out, "title", &target.title);
     }
     let alt = stringify(alt);
     if !alt.is_empty() {
-        args.push(weavon_data::concat2("alt=", &alt));
+        push(&mut out, "alt", &alt);
     }
-    args.extend((attr.attributes.iter()).map(|(key, value)| weavon_data::concat3(key, "=", value)));
-    let separator = if args.is_empty() { "" } else { "|" };
-    weavon_data::concat5("!", &target.url, separator, &args.join(", "), "!")
+    for (key, value) in &attr.attributes {
+        push(&mut out, key, value);
+    }
+    out.push('!');
+    out
 }
 
 /// The emoticons that Pandoc escapes.
-const FACES: [&str; 23] = [
-    ":P",
-    ":D",
-    ":)",
-    ":(",
-    ";)",
-    "(/)",
-    "(x)",
-    "(y)",
-    "(n)",
-    "(i)",
-    "(off)",
-    "(on)",
-    "(!)",
-    "(?)",
-    "(+)",
-    "(-)",
-    "(*)",
-    "(*r)",
-    "(*g)",
-    "(*b)",
-    "(*y)",
-    "(flag)",
-    "(flagoff)",
-];
+const FACES: &str = ":P :D :) :( ;) (/) (x) (y) (n) (i) (off) (on) (!) (?) (+) (-) (*) (*r) (*g) (*b) (*y) (flag) (flagoff)";
 
 fn is_special(ch: char) -> bool {
     "!&(*+-:;?[\\]^_{|}~".contains(ch)
@@ -482,8 +470,8 @@ fn text_tokens(text: &str, out: &mut Vec<Token>) {
     let mut at = 0;
     while let Some(ch) = weavon_core::shared::str_from(text, at).chars().next() {
         let rest = weavon_core::shared::str_from(text, at);
-        let face = FACES.iter().find(|face| {
-            rest.strip_prefix(**face)
+        let face = FACES.split(' ').find(|face| {
+            rest.strip_prefix(*face)
                 .is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
         });
         if let Some(face) = face {
@@ -538,9 +526,11 @@ fn print_tokens(tokens: &[Token]) -> String {
                 };
                 let after_word = matches!(before, Some(Token::Word(_)));
                 if after_word || word.is_some() {
-                    for part in ["{", mark.encode_utf8(&mut [0; 4]), "}", text, "{"] {
-                        out.push_str(part);
-                    }
+                    out.push('{');
+                    out.push(*mark);
+                    out.push('}');
+                    out.push_str(text);
+                    out.push('{');
                     out.push(*mark);
                     out.push('}');
                 } else {
@@ -592,12 +582,8 @@ fn escape_math(tex: &str) -> String {
             continue;
         }
         let mark = matches!(ch, '_' | '+' | '-' | '^' | '*' | '~' | '!' | '&' | '|');
-        let emoticon = [
-            "()", "(x)", "(X)", "(/)", "(y)", "(n)", "(i)", "(a)", "(-)", "(+)", "(!)", "(?)",
-            ":P", ":D", ":)", ":(", ";)",
-        ]
-        .iter()
-        .any(|face| rest.starts_with(face));
+        const MATH_FACES: &str = "() (x) (X) (/) (y) (n) (i) (a) (-) (+) (!) (?) :P :D :) :( ;)";
+        let emoticon = MATH_FACES.split(' ').any(|face| rest.starts_with(face));
         let next = weavon_core::shared::str_from(rest, ch.len_utf8())
             .chars()
             .next();

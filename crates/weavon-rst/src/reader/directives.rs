@@ -123,21 +123,24 @@ fn code(arg: &str, fields: &Options, body: String) -> Block {
 
 fn unicode(arg: &str) -> String {
     let arg = arg.split_once(" ..").map_or(arg, |(value, _)| value);
-    arg.split_whitespace()
-        .map(|word| {
-            let hex = ["0x", "0X", "x", "U+", "u+", "\\x", "&#x"]
-                .iter()
-                .find_map(|p| word.strip_prefix(p));
-            let number = match hex {
-                Some(digits) => u32::from_str_radix(digits.trim_end_matches(';'), 16).ok(),
-                None => word.parse().ok(),
-            };
-            number
-                .and_then(char::from_u32)
-                .map_or_else(|| word.to_owned(), |c| c.to_string())
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut out = String::new();
+    for (index, word) in arg.split_whitespace().enumerate() {
+        if index > 0 {
+            out.push(' ');
+        }
+        let hex = ["0x", "0X", "x", "U+", "u+", "\\x", "&#x"]
+            .iter()
+            .find_map(|p| word.strip_prefix(p));
+        let number = match hex {
+            Some(digits) => u32::from_str_radix(digits.trim_end_matches(';'), 16).ok(),
+            None => word.parse().ok(),
+        };
+        match number.and_then(char::from_u32) {
+            Some(c) => out.push(c),
+            None => out.push_str(word),
+        }
+    }
+    out
 }
 
 fn alignment_classes(class: &str, fields: &Options) -> impl Iterator<Item = Text> {
@@ -159,10 +162,14 @@ fn code_body(body: &[Line<'_>]) -> String {
         .map(|line| line.indent())
         .min()
         .unwrap_or(0);
-    body.iter()
-        .map(|line| line.cut(line.indent().min(margin)).text)
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut out = String::new();
+    for (index, line) in body.iter().enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        out.push_str(line.cut(line.indent().min(margin)).text);
+    }
+    out
 }
 
 fn image(arg: &str, fields: &Options, alt: Vec<Inline>, figure: bool) -> Inline {
@@ -323,21 +330,29 @@ fn math(arg: &str, fields: &Options, body: &[Line<'_>]) -> Block {
         .map(|line| line.indent())
         .min()
         .unwrap_or(0);
-    let argument = arg.lines().map(str::trim).collect::<Vec<_>>().join("\n");
+    let mut argument = String::new();
+    for (index, line) in arg.lines().enumerate() {
+        if index > 0 {
+            argument.push('\n');
+        }
+        argument.push_str(line.trim());
+    }
     let mut eqs = Vec::new();
     if !argument.is_empty() {
         eqs.push(argument);
     }
     for part in body.split(|line| line.blank()) {
         if !part.is_empty() {
-            let s = part
-                .iter()
-                .map(|line| line.cut(margin.min(line.indent())).text.trim_end())
-                .collect::<Vec<_>>()
-                .join("\n");
-            let s = s.trim_start();
-            if !s.is_empty() {
-                eqs.push(s.to_owned());
+            let mut s = String::new();
+            for (index, line) in part.iter().enumerate() {
+                if index > 0 {
+                    s.push('\n');
+                }
+                s.push_str(line.cut(margin.min(line.indent())).text.trim_end());
+            }
+            let trimmed = s.trim_start();
+            if !trimmed.is_empty() {
+                eqs.push(trimmed.to_owned());
             }
         }
     }

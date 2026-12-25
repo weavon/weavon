@@ -155,3 +155,13 @@ fn citation_words_without_a_colon_scale_with_input_size() -> Result<()> {
     // The large input is "cite ".repeat(200_000).
     assert_scales(|size| "cite ".repeat(size * 50))
 }
+
+#[test]
+fn affiliated_keywords_in_one_list_item_scale_with_input_size() -> Result<()> {
+    assert_scales(|size| {
+        format!(
+            "- a\n{}",
+            "  #+name: x\n#+begin_quote\nq\n#+end_quote\n".repeat(size * 4)
+        )
+    })
+}
