@@ -840,3 +840,130 @@ fn css_pre_per_side_borders_draw_configured_sides() {
         "pre mixed shorthand and per-side override must draw all configured sides: {mixed_ops}"
     );
 }
+
+#[test]
+fn empty_paragraphs_and_empty_blocks_in_table_cells_keep_lines() {
+    let cell_table = |blocks: Vec<Block>| test_table(vec![vec![blocks]]);
+    let base_ops = render_with_css(
+        vec![cell_table(vec![
+            Block::Para(vec![Inline::Str("x".into())]),
+            Block::Para(vec![Inline::Str("z".into())]),
+        ])],
+        "",
+    )
+    .pages[0]
+        .drawn()
+        .text
+        .clone();
+    let empty_para = render_with_css(
+        vec![cell_table(vec![
+            Block::Para(vec![Inline::Str("x".into())]),
+            Block::Para(vec![]),
+            Block::Para(vec![Inline::Str("z".into())]),
+        ])],
+        "",
+    );
+    let empty_para_ops = &empty_para.pages[0].drawn().text;
+    assert_ne!(
+        empty_para_ops, &base_ops,
+        "empty Para between x and z in a cell must keep its blank line"
+    );
+
+    let span_anchor = render_with_css(
+        vec![cell_table(vec![
+            Block::Para(vec![Inline::Str("x".into())]),
+            Block::Para(vec![Inline::span(
+                Attr::new("k", vec![], vec![]),
+                Vec::new(),
+            )]),
+            Block::Para(vec![Inline::Str("z".into())]),
+        ])],
+        "",
+    );
+    assert_eq!(
+        &span_anchor.pages[0].drawn().text,
+        empty_para_ops,
+        "inline-anchor-only Para between x and z must match empty Para geometry"
+    );
+    assert!(
+        span_anchor
+            .named_dests
+            .iter()
+            .any(|(name, _, _, _)| name == "k"),
+        "missing inline anchor destination k: {:?}",
+        span_anchor.named_dests
+    );
+
+    for (label, mid) in [
+        (
+            "empty code block",
+            Block::code_block(Attr::default(), String::new().into()),
+        ),
+        (
+            "empty header",
+            Block::header(2, Attr::new("h", vec![], vec![]), Vec::new()),
+        ),
+        ("empty line block", Block::LineBlock(vec![Vec::new()])),
+    ] {
+        let rendered = render_with_css(
+            vec![cell_table(vec![
+                Block::Para(vec![Inline::Str("x".into())]),
+                mid,
+                Block::Para(vec![Inline::Str("z".into())]),
+            ])],
+            "",
+        );
+        assert_eq!(
+            &rendered.pages[0].drawn().text,
+            empty_para_ops,
+            "{label} between x and z must preserve its blank line"
+        );
+    }
+
+    let empty_div = render_with_css(
+        vec![cell_table(vec![
+            Block::Para(vec![Inline::Str("x".into())]),
+            Block::div(Attr::new("d1", vec![], vec![]), Vec::new()),
+            Block::Para(vec![Inline::Str("z".into())]),
+        ])],
+        "",
+    );
+    assert_eq!(
+        empty_div.pages[0].drawn().text,
+        base_ops,
+        "empty anchored Div between x and z must not add a blank line"
+    );
+    assert!(
+        empty_div
+            .named_dests
+            .iter()
+            .any(|(name, _, _, _)| name == "d1")
+    );
+
+    let nested_div = render_with_css(
+        vec![cell_table(vec![
+            Block::Para(vec![Inline::Str("x".into())]),
+            Block::div(
+                Attr::new("outer", vec![], vec![]),
+                vec![Block::div(Attr::new("inner", vec![], vec![]), Vec::new())],
+            ),
+            Block::Para(vec![Inline::Str("z".into())]),
+        ])],
+        "",
+    );
+    assert_eq!(
+        nested_div.pages[0].drawn().text,
+        base_ops,
+        "nested empty anchored Divs between x and z must not add a blank line"
+    );
+    for id in ["outer", "inner"] {
+        assert!(
+            nested_div
+                .named_dests
+                .iter()
+                .any(|(name, _, _, _)| name == id),
+            "missing nested div destination {id}: {:?}",
+            nested_div.named_dests
+        );
+    }
+}
