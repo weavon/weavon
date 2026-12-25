@@ -936,3 +936,118 @@ fn hebrew_ltr_paragraph_with_number_and_english_round_trips_in_logical_order() {
         );
     }
 }
+
+#[test]
+fn code_block_id_produces_clickable_pdf_link_destination_and_honors_pre_css() {
+    let mut blocks = vec![
+        Block::Para(vec![link("#code-top", "Jump top")]),
+        Block::Para(vec![link("#code-p2", "Jump page2")]),
+        Block::Para(vec![link("#cell-code", "Jump cell")]),
+        Block::code_block(
+            Attr::new("code-top", vec!["c".into()], vec![]),
+            "int top_val = 42;".into(),
+        ),
+        table_of(
+            vec![vec![para("Col A")], vec![para("Col B")]],
+            vec![vec![
+                vec![Block::code_block(
+                    Attr::new("cell-code", vec![], vec![]),
+                    "cell_call();".into(),
+                )],
+                vec![para("info")],
+            ]],
+        ),
+    ];
+    for i in 0..28 {
+        blocks.push(para(&format!("Filler paragraph {i}")));
+    }
+    let p2_src: String = (0..12)
+        .map(|i| format!("int p2_{i} = {i};"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    blocks.push(Block::code_block(
+        Attr::new("code-p2", vec!["c".into()], vec![]),
+        p2_src.into(),
+    ));
+
+    let document = doc(
+        &[(
+            "pdf-css",
+            meta_text(
+                "body { font-size: 10pt; }\n\
+                 pre, pre code { font-size: 8pt; line-height: 1.2; break-inside: avoid; }",
+            ),
+        )],
+        blocks,
+    );
+    let mut ctx = Context::pure();
+    let pdf = write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut ctx).unwrap();
+    check_structure(&pdf);
+    assert!(ctx.diagnostics().is_empty(), "{:?}", codes(&ctx));
+
+    let streams = content_streams(&pdf);
+    assert!(streams.len() >= 2, "expected at least 2 pages");
+    // Code blocks must use 8pt (`/F5 8 Tf`), not the unstyled 8.6pt (`/F5 8.6 Tf`) or 8.28pt.
+    assert!(
+        streams[0].contains("/F5 8 Tf ")
+            && !streams[0].contains("/F5 8.6 Tf ")
+            && !streams[0].contains("/F5 8.28 Tf "),
+        "expected /F5 8 Tf for CSS pre code blocks, got stream 0:\n{}",
+        streams[0]
+    );
+    assert!(
+        streams[1].contains("/F5 8 Tf ") && !streams[1].contains("/F5 8.6 Tf "),
+        "expected /F5 8 Tf on page 2 code block, got stream 1:\n{}",
+        streams[1]
+    );
+
+    let raw = String::from_utf8_lossy(&inflate_streams(&pdf)).into_owned();
+    let objects = parse_pdf_objects(&raw);
+    let catalog = parse_pdf_values(&objects[&1].0);
+    let pages_id = catalog[0].dict_get("Pages").and_then(pdf_ref_id).unwrap();
+    let pages_vals = parse_pdf_values(&objects[&pages_id].0);
+    let PdfVal::Arr(kids) = pages_vals[0].dict_get("Kids").unwrap() else {
+        panic!("Pages /Kids");
+    };
+    let page_objs = parse_indirect_ref_list(kids);
+
+    let mut found_top = false;
+    let mut found_p2 = false;
+    let mut found_cell = false;
+    for (body, _) in objects.values() {
+        if !body.contains("/Subtype /Link") {
+            continue;
+        }
+        let vals = parse_pdf_values(body);
+        let Some(PdfVal::Arr(dest)) = vals[0].dict_get("Dest") else {
+            continue;
+        };
+        let dest_page_obj = dest[0].as_u32().unwrap();
+        assert_eq!(dest[3].as_name(), Some("XYZ"));
+        let dest_x = dest[4].as_f64().unwrap();
+        let dest_y = dest[5].as_f64().unwrap();
+        if body.contains(&utf16_hex("Jump top")) {
+            found_top = true;
+            assert_eq!(dest_page_obj, page_objs[0]);
+            assert!((dest_x - 72.0).abs() < 0.5, "top dest_x={dest_x}");
+        }
+        if body.contains(&utf16_hex("Jump page2")) {
+            found_p2 = true;
+            assert_eq!(
+                dest_page_obj, page_objs[1],
+                "page-2 code block link must point to page 2 ({}), got {dest_page_obj}",
+                page_objs[1]
+            );
+            assert!((dest_x - 72.0).abs() < 0.5, "p2 dest_x={dest_x}");
+            assert!((dest_y - 720.0).abs() < 1.5, "p2 dest_y={dest_y}");
+        }
+        if body.contains(&utf16_hex("Jump cell")) {
+            found_cell = true;
+            assert_eq!(dest_page_obj, page_objs[0]);
+        }
+    }
+    assert!(
+        found_top && found_p2 && found_cell,
+        "expected all 3 link destinations: top={found_top}, p2={found_p2}, cell={found_cell}"
+    );
+}

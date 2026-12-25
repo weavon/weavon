@@ -289,3 +289,393 @@ fn a_long_paragraph_stops_at_the_deadline_and_at_a_cancel() {
         assert_eq!(stopped.err().map(|error| *error.0), Some(expected));
     }
 }
+
+struct EmptyGraphics;
+
+impl crate::graphics::Graphics for EmptyGraphics {
+    fn image(
+        &mut self,
+        _: &mut weavon_core::Context,
+        _: &str,
+        _: &str,
+    ) -> crate::PdfResult<Option<crate::graphics::Graphic>> {
+        Ok(None)
+    }
+
+    fn data_uri(&mut self, _: &mut weavon_core::Context, _: &str) -> Option<String> {
+        None
+    }
+
+    fn fragment(
+        &mut self,
+        _: &mut weavon_core::Context,
+        _: &str,
+    ) -> std::result::Result<crate::graphics::Graphic, String> {
+        Err("no engine".to_owned())
+    }
+}
+
+fn render_with_css(blocks: Vec<Block>, css_text: &str) -> Rendered {
+    let mut settings = Settings {
+        page_numbers: false,
+        ..Settings::default()
+    };
+    if !css_text.is_empty() {
+        let sheet = css::parse_sheet(css_text);
+        if let Some(size) = sheet.body.font_size {
+            settings.font_size = size.resolve(settings.font_size);
+        }
+        settings.sheet = sheet;
+    }
+    let doc = weavon_ast::Pandoc {
+        blocks,
+        ..Default::default()
+    };
+    render(
+        &doc,
+        &DocInfo::default(),
+        &settings,
+        Fonts::core().unwrap(),
+        crate::display::TEST_CANVAS,
+        &mut EmptyGraphics,
+        &mut weavon_core::Context::pure(),
+    )
+    .unwrap()
+}
+
+fn test_cell(blocks: Vec<Block>) -> weavon_ast::Cell {
+    weavon_ast::Cell {
+        attr: Attr::default(),
+        align: weavon_ast::Alignment::AlignDefault,
+        row_span: 1,
+        col_span: 1,
+        content: blocks,
+    }
+}
+
+fn test_table(rows: Vec<Vec<Vec<Block>>>) -> Block {
+    let cols = rows.first().map_or(0, Vec::len);
+    let col_specs = (0..cols)
+        .map(|_| weavon_ast::ColSpec {
+            align: weavon_ast::Alignment::AlignDefault,
+            width: weavon_ast::ColWidth::ColWidthDefault,
+        })
+        .collect();
+    let table_rows = rows
+        .into_iter()
+        .map(|cells| weavon_ast::Row {
+            attr: Attr::default(),
+            cells: cells.into_iter().map(test_cell).collect(),
+        })
+        .collect();
+    Block::Table(Box::new(weavon_ast::Table {
+        attr: Attr::default(),
+        caption: weavon_ast::Caption {
+            short: None,
+            long: Vec::new(),
+        },
+        col_specs,
+        head: weavon_ast::TableHead {
+            attr: Attr::default(),
+            rows: Vec::new(),
+        },
+        bodies: vec![weavon_ast::TableBody {
+            attr: Attr::default(),
+            row_head_columns: 0,
+            head: Vec::new(),
+            body: table_rows,
+        }],
+        foot: weavon_ast::TableFoot {
+            attr: Attr::default(),
+            rows: Vec::new(),
+        },
+    }))
+}
+
+#[test]
+fn code_block_anchors_land_at_frame_top_across_pages_columns_and_table_cells() {
+    let jump = |id: &str, label: &str| {
+        Block::Para(vec![Inline::link(
+            Attr::default(),
+            vec![Inline::Str(label.into())],
+            weavon_ast::Target::new(format!("#{id}"), ""),
+        )])
+    };
+
+    // Top-level code block + code block inside right column of .columns.
+    let top_code = Block::code_block(
+        Attr::new("code-top", vec!["c".into()], vec![]),
+        "int a = 1;".into(),
+    );
+    let cols = Block::div(
+        Attr::new("", vec!["columns".into()], vec![]),
+        vec![
+            Block::div(
+                Attr::new("", vec!["column".into()], vec![]),
+                vec![Block::Para(vec![Inline::Str("Left".into())])],
+            ),
+            Block::div(
+                Attr::new("", vec!["column".into()], vec![]),
+                vec![Block::code_block(
+                    Attr::new("code-col", vec!["c".into()], vec![]),
+                    "int b = 2;".into(),
+                )],
+            ),
+        ],
+    );
+
+    // Table with 2 columns so build_table_flows runs a `measure: true` density probe first.
+    let nested_table = Block::Table(Box::new(weavon_ast::Table {
+        attr: Attr::new("cell-tbl", vec![], vec![]),
+        caption: weavon_ast::Caption {
+            short: None,
+            long: Vec::new(),
+        },
+        col_specs: vec![weavon_ast::ColSpec {
+            align: weavon_ast::Alignment::AlignDefault,
+            width: weavon_ast::ColWidth::ColWidthDefault,
+        }],
+        head: weavon_ast::TableHead {
+            attr: Attr::default(),
+            rows: Vec::new(),
+        },
+        bodies: vec![weavon_ast::TableBody {
+            attr: Attr::default(),
+            row_head_columns: 0,
+            head: Vec::new(),
+            body: vec![weavon_ast::Row {
+                attr: Attr::default(),
+                cells: vec![test_cell(vec![Block::Plain(vec![Inline::Str(
+                    "nested".into(),
+                )])])],
+            }],
+        }],
+        foot: weavon_ast::TableFoot {
+            attr: Attr::default(),
+            rows: Vec::new(),
+        },
+    }));
+    let tbl = test_table(vec![vec![
+        vec![
+            Block::code_block(Attr::new("cell-code", vec![], vec![]), "cell_fn();".into()),
+            Block::header(
+                3,
+                Attr::new("cell-hdr", vec![], vec![]),
+                vec![Inline::Str("CellHead".into())],
+            ),
+        ],
+        vec![
+            Block::div(
+                Attr::new("cell-div", vec![], vec![]),
+                vec![Block::Plain(vec![Inline::Str("CellDiv".into())])],
+            ),
+            Block::figure(
+                Attr::new("cell-fig", vec![], vec![]),
+                weavon_ast::Caption {
+                    short: None,
+                    long: Vec::new(),
+                },
+                vec![Block::Plain(vec![Inline::Str("CellFig".into())])],
+            ),
+            nested_table,
+        ],
+    ]]);
+
+    // Fill almost all of page 1 so the trailing break-inside: avoid code block moves to page 2.
+    let mut blocks = vec![
+        jump("code-top", "Top"),
+        jump("code-col", "Col"),
+        jump("code-p2", "P2"),
+        jump("cell-code", "CellCode"),
+        jump("cell-hdr", "CellHdr"),
+        jump("cell-div", "CellDiv"),
+        jump("cell-fig", "CellFig"),
+        jump("cell-tbl", "CellTbl"),
+        top_code,
+        cols,
+        tbl,
+    ];
+    for i in 0..24 {
+        blocks.push(Block::Para(vec![Inline::Str(
+            format!("Spacer line {i}").into(),
+        )]));
+    }
+    let p2_lines: String = (0..12)
+        .map(|i| format!("int line_{i} = {i};"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    blocks.push(Block::code_block(
+        Attr::new("code-p2", vec!["c".into()], vec![]),
+        p2_lines.into(),
+    ));
+
+    let rendered = render_with_css(blocks, "pre { break-inside: avoid; }");
+    assert!(rendered.pages.len() >= 2, "expected page 2 spill");
+
+    let dest = |name: &str| {
+        rendered
+            .named_dests
+            .iter()
+            .find(|(id, _, _, _)| id == name)
+            .map(|(id, p, x, y)| (id.as_str(), *p, *x, *y))
+    };
+
+    let (_, top_page, top_x, _) = dest("code-top").expect("code-top anchor");
+    assert_eq!(top_page, 0);
+    assert!((top_x - 72.0).abs() < 0.5, "top_x={top_x}");
+
+    let (_, col_page, col_x, _) = dest("code-col").expect("code-col anchor");
+    assert_eq!(col_page, 0);
+    assert!(col_x > 250.0, "right-column code block x={col_x}");
+
+    let (_, p2_page, p2_x, p2_y) = dest("code-p2").expect("code-p2 anchor");
+    assert_eq!(p2_page, 1, "pushed code block must anchor on page 2");
+    assert!((p2_x - 72.0).abs() < 0.5, "p2_x={p2_x}");
+    assert!(
+        (p2_y - (792.0 - 72.0)).abs() < 1.0,
+        "page-2 code block anchor must sit at frame top, got {p2_y}"
+    );
+
+    for id in ["cell-code", "cell-hdr", "cell-div", "cell-fig", "cell-tbl"] {
+        assert!(dest(id).is_some(), "missing table-cell anchor {id}");
+        let count = rendered
+            .named_dests
+            .iter()
+            .filter(|(name, _, _, _)| name == id)
+            .count();
+        assert_eq!(count, 1, "table-cell anchor {id} must not duplicate");
+    }
+
+    assert_eq!(
+        rendered.annots.len(),
+        8,
+        "all 8 internal links must resolve to annotations"
+    );
+}
+
+#[test]
+fn css_pre_rules_control_code_block_size_line_height_colors_and_display() {
+    let code_text = "int x = 1;\nint y = 2;\nint z = 3;\nint w = 4;";
+    let block = Block::code_block(Attr::new("styled-code", vec![], vec![]), code_text.into());
+
+    // 1. font-size + line-height + color + background + border
+    let default_render = render_with_css(vec![block.clone()], "body { font-size: 10pt; }");
+    let styled_render = render_with_css(
+        vec![block.clone()],
+        "body { font-size: 10pt; }\n\
+         pre { font-size: 8pt; line-height: 1.2; color: #112233; background-color: #eeeeee; border: 1.5pt solid #445566; }",
+    );
+    let default_ops = &default_render.pages[0].drawn().text;
+    let styled_ops = &styled_render.pages[0].drawn().text;
+    assert!(
+        default_ops.contains("size: 8.6,"),
+        "default 10pt body code block should use 8.6pt: {default_ops}"
+    );
+    assert!(
+        styled_ops.contains("size: 8.0,"),
+        "CSS pre font-size: 8pt must apply: {styled_ops}"
+    );
+    assert!(
+        !styled_ops.contains("size: 8.6,"),
+        "styled code block must not retain 8.6pt: {styled_ops}"
+    );
+    assert!(
+        styled_ops.contains("width: 1.5"),
+        "CSS pre border width must apply: {styled_ops}"
+    );
+
+    // Height measurement (`measure.rs` via `break-inside: avoid`):
+    // With 34 body paragraphs before a 10-line code block, default 8.6pt*1.38
+    // spills to page 2 under `break-inside: avoid`, whereas 6pt*1.0 fits on page 1.
+    let mut spill_blocks = Vec::new();
+    for i in 0..27 {
+        spill_blocks.push(Block::Para(vec![Inline::Str(format!("Row {i}").into())]));
+    }
+    let ten_lines = (0..10)
+        .map(|i| format!("int v{i} = {i};"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    spill_blocks.push(Block::code_block(
+        Attr::new("measure-code", vec![], vec![]),
+        ten_lines.into(),
+    ));
+    let def_spill = render_with_css(
+        spill_blocks.clone(),
+        "body { font-size: 10pt; } pre { break-inside: avoid; }",
+    );
+    let compact_fit = render_with_css(
+        spill_blocks,
+        "body { font-size: 10pt; } pre { font-size: 6pt; line-height: 1.0; break-inside: avoid; }",
+    );
+    assert_eq!(
+        def_spill.pages.len(),
+        2,
+        "default code block height must spill to page 2 under break-inside: avoid"
+    );
+    assert_eq!(
+        compact_fit.pages.len(),
+        1,
+        "compact pre font-size/line-height must fit on page 1 via measure_block_height"
+    );
+
+    // Initial fit height (`fit_height.rs` via `p { break-after: avoid; }` keep-with-next):
+    // Near the bottom of page 1, default 1-line code block fits with the preceding paragraph,
+    // whereas `pre { font-size: 40pt; line-height: 2.0; }` pushes the pair onto page 2.
+    let mut keep_blocks = Vec::new();
+    for i in 0..30 {
+        keep_blocks.push(Block::Para(vec![Inline::Str(format!("Lead {i}").into())]));
+    }
+    keep_blocks.push(Block::code_block(
+        Attr::new("fit-code", vec![], vec![]),
+        "x = 1;".into(),
+    ));
+    let keep_default = render_with_css(
+        keep_blocks.clone(),
+        "body { font-size: 10pt; } p { break-after: avoid; }",
+    );
+    let keep_tall = render_with_css(
+        keep_blocks,
+        "body { font-size: 10pt; } p { break-after: avoid; } pre { font-size: 40pt; line-height: 2.0; }",
+    );
+    assert!(
+        keep_tall.pages.len() > keep_default.pages.len(),
+        "tall CSS pre initial fit height must push kept pair to next page (default={}, tall={})",
+        keep_default.pages.len(),
+        keep_tall.pages.len()
+    );
+
+    // 2. background: transparent and border: none omit fill/stroke.
+    let plain_render = render_with_css(
+        vec![block.clone()],
+        "pre { background-color: transparent; border: none; }",
+    );
+    let plain_ops = &plain_render.pages[0].drawn().text;
+    assert!(
+        !plain_ops.contains("PaintOp::Fill") && !plain_ops.contains("PaintOp::Stroke"),
+        "transparent background and border: none must omit code frame fill/stroke: {plain_ops}"
+    );
+
+    // 3. display: none hides the code block, omits its anchor, and contributes 0 fit height.
+    let hidden_render = render_with_css(vec![block.clone()], "pre { display: none; }");
+    assert!(
+        hidden_render.named_dests.is_empty(),
+        "hidden code block must not emit anchor: {:?}",
+        hidden_render.named_dests
+    );
+    assert!(
+        !hidden_render.pages[0].drawn().text.contains("int x = 1;"),
+        "hidden code block must not draw text"
+    );
+
+    // 4. Table-cell code block (flow_code_block) honors pre font-size.
+    let cell_table = test_table(vec![vec![vec![block]]]);
+    let cell_render = render_with_css(
+        vec![cell_table],
+        "body { font-size: 10pt; } pre { font-size: 7pt; }",
+    );
+    let cell_ops = &cell_render.pages[0].drawn().text;
+    assert!(
+        cell_ops.contains("size: 7.0,"),
+        "table-cell code block must honor pre font-size: {cell_ops}"
+    );
+}
