@@ -329,7 +329,7 @@ fn xml_close_tag_span() {
     for format in ["docbook", "jats", "bits", "fb2"] {
         let error = read(format, "<broken><p>X</broken>", &mut Context::pure()).unwrap_err();
         assert!(matches!(error, Error::Xml { file, message }
-            if file.is_empty() && message == "1:13 (12)-1:22 (21): Unexpected close tag broken"));
+            if file.is_empty() && message == "1:15: mismatched end tag: expected </p>, found </broken>"));
     }
 }
 
