@@ -32,17 +32,14 @@
       "stderr": ""
     },
     "sandbox-epub-cover-image#cmd": {
-      "key": "3ae468f16acb1cd6",
+      "key": "54188c7460c14f26",
       "exit": 0,
-      "stdout": {
-        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "bytes": 0
-      },
+      "stdout": "",
       "stderr": "",
       "file_changes": {
         "result.epub": {
           "kind": "zip",
-          "sha256": "5fde31c2461eacecef8c7144d6a7fea052e959dd1a9341fa3f082efa3a6fc0fd",
+          "sha256": "0d570be247a59d1bae8045c932650284227997572d3ef5af8c63a6808659d3ea",
           "first_stored_mimetype": true
         }
       }

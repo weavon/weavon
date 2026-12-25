@@ -763,6 +763,44 @@ fn reads_stylesheets_as_plain_files_as_pandoc_does() {
     }
 }
 
+/// Oracle: `--sandbox --css=CSS --epub-embed-font=FONT`.
+#[test]
+fn the_sandbox_reads_a_stylesheet_only_when_a_font_option_names_the_file() {
+    let sheet = b"p { color: red; }";
+    for (css, font, found) in [
+        ("sub/real.css", "sub/real.css", true),
+        ("./sub//real.css", "sub/real.css", true),
+        ("sub/x/../real.css", "sub/real.css", true),
+        ("/sub/real.css", "sub/real.css", false),
+        ("sub/real.css", "/sub/real.css", false),
+        ("sub/other.css", "sub/real.css", false),
+    ] {
+        let mut host = PureHost::sandboxed();
+        for path in ["sub/real.css", "/sub/real.css", "sub/other.css"] {
+            host.files.insert(path.into(), sheet.to_vec());
+        }
+        let mut options = WriterOptions::default();
+        options
+            .variables
+            .insert("css", weavon_templates::Val::List(vec![css.into()]));
+        options.epub_fonts = vec![font.into()];
+        let written = super::writer("epub3").unwrap().write(
+            &Pandoc::default(),
+            &options,
+            &mut Context::new(Box::new(host)),
+        );
+        if found {
+            let bytes = written.unwrap().into_bytes();
+            let mut zip = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
+            let style = zip.read("EPUB/styles/stylesheet1.css").unwrap().unwrap();
+            assert_eq!(style, sheet, "{css} {font}");
+        } else {
+            let error = written.unwrap_err();
+            assert_eq!(error, Error::ResourceNotFound(css.into()), "{font}");
+        }
+    }
+}
+
 #[test]
 fn source_date_epoch_gives_byte_identical_epubs() {
     use weavon_core::{CompatMode, Host, Timestamp};

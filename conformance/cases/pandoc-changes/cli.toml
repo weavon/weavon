@@ -72,11 +72,11 @@ to: rst
 
 [[case]]
 id = "sandbox-epub-cover-image"
-cmd = ["-f", "markdown", "-t", "epub", "--sandbox", "--epub-cover-image=conformance/fixtures/pandoc-changes/cover.png", "-M", "title=T", "-M", "identifier=i", "-o", "result.epub"]
+cmd = ["-f", "markdown", "-t", "epub", "--sandbox", "--epub-cover-image=conformance/fixtures/pandoc-changes/cover.png", "--epub-embed-font=style.css", "--css=style.css", "-M", "title=T", "-M", "identifier=i", "-o", "result.epub"]
 input = '''
 # a
 '''
-oracle_data = ["epub.css"]
+files = { "style.css" = "p { margin: 0 }\n" }
 capture_files = { zip = ["result.epub"] }
 
 [[case]]

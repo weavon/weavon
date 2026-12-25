@@ -58,6 +58,11 @@ pub(crate) fn normalize_relative(path: &str) -> String {
     normalize_parts(path.split('/')).join("/")
 }
 
+/// Compares two file names without a look at the file system.
+pub(crate) fn is_same_file(a: &str, b: &str) -> bool {
+    a.starts_with('/') == b.starts_with('/') && normalize_relative(a) == normalize_relative(b)
+}
+
 fn normalize_parts<'a>(parts: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     let mut output = Vec::new();
     for part in parts {

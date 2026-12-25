@@ -320,7 +320,7 @@ pub(super) fn styles(
             first_file(&dirs, &source, context)?
                 .unwrap_or_else(|| weavon_data::cold::get(css).as_bytes().to_vec())
         } else {
-            let bytes = stylesheet(&source, context)?;
+            let bytes = stylesheet(&source, fonts, context)?;
             match std::str::from_utf8(&bytes) {
                 Ok(text) if context.compat_mode().is_native() => {
                     super::css::package(text, &source, fonts, resources, context)?.into_bytes()
@@ -341,16 +341,21 @@ pub(super) fn styles(
 }
 
 /// Reads a stylesheet as Pandoc does: a plain file path, without the resource
-/// path, URLs or data URIs. Under `--sandbox` Pandoc reads no stylesheet, also
-/// when the command line names the file.
-fn stylesheet(source: &str, context: &mut Context) -> Result<Vec<u8>> {
-    if context.host().is_sandboxed() {
-        return Err(missing(source));
-    }
+/// path, URLs or data URIs. Under `--sandbox` Pandoc finds a stylesheet only
+/// when a different option, such as `--epub-embed-font`, names the same file.
+fn stylesheet(source: &str, fonts: &[weavon_ast::Text], context: &mut Context) -> Result<Vec<u8>> {
+    let file = if context.host().is_sandboxed() {
+        fonts
+            .iter()
+            .find(|font| path::is_same_file(font, source))
+            .ok_or_else(|| missing(source))?
+    } else {
+        source
+    };
     let limit = usize::try_from(context.limits.max_resource_size).unwrap_or(usize::MAX);
     context
         .host()
-        .read_file_limited(source, limit)
+        .read_file_limited(file, limit)
         .map_err(|error| match error.kind() {
             ErrorKind::FileTooLarge => super::app_error(&error),
             _ => io_error(source, "openBinaryFile", &error).into(),
