@@ -1,10 +1,10 @@
 {
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "units": {
     "biblatex#cmd": {
       "key": "09cdd3cd74aee82a",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "biblatex-with-argument#cmd": {
@@ -28,13 +28,13 @@
     "bibliography-without-citeproc#cmd": {
       "key": "dde8371579dbdd97",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"bibliography\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"refs.json\"}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"item1\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":1,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@item1]\"}]]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"bibliography\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"refs.json\"}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"item1\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":1,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@item1]\"}]]}]}]}\n",
       "stderr": ""
     },
     "chunk-template#cmd": {
       "key": "b1611001642c6fd3",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "chunk-template-missing-argument#cmd": {
@@ -46,7 +46,7 @@
     "citation-abbreviations-existing#cmd": {
       "key": "5b9e35d7d43f1b45",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"citation-abbreviations\":{\"t\":\"MetaString\",\"c\":\"abbr.json\"}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"citation-abbreviations\":{\"t\":\"MetaString\",\"c\":\"abbr.json\"}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "citation-abbreviations-missing#cmd": {
@@ -58,7 +58,7 @@
     "citeproc-bibliography#cmd": {
       "key": "289640c4780c41d0",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"bibliography\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"refs.json\"}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"item1\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":1,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"(Doe\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"2020)\"}]]}]},{\"t\":\"Div\",\"c\":[[\"refs\",[\"references\",\"csl-bib-body\",\"hanging-indent\"],[]],[{\"t\":\"Div\",\"c\":[[\"ref-item1\",[\"csl-entry\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Doe,\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"Jane.\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"2020.\"},{\"t\":\"Space\"},{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"Book\"}]},{\"t\":\"Str\",\"c\":\".\"}]}]]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"bibliography\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"refs.json\"}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"item1\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":1,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"(Doe\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"2020)\"}]]}]},{\"t\":\"Div\",\"c\":[[\"refs\",[\"references\",\"csl-bib-body\",\"hanging-indent\"],[]],[{\"t\":\"Div\",\"c\":[[\"ref-item1\",[\"csl-entry\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Doe,\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"Jane.\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"2020.\"},{\"t\":\"Space\"},{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"Book\"}]},{\"t\":\"Str\",\"c\":\".\"}]}]]}]]}]}\n",
       "stderr": ""
     },
     "citeproc-csl-before-bibliography#cmd": {
@@ -70,19 +70,19 @@
     "citeproc-missing-reference#cmd": {
       "key": "4ca209032dfe1d66",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"item1\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":1,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"(\"},{\"t\":\"Strong\",\"c\":[{\"t\":\"Str\",\"c\":\"item1?\"}]},{\"t\":\"Str\",\"c\":\")\"}]]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"item1\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":1,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"(\"},{\"t\":\"Strong\",\"c\":[{\"t\":\"Str\",\"c\":\"item1?\"}]},{\"t\":\"Str\",\"c\":\")\"}]]}]}]}\n",
       "stderr": "[WARNING] Citeproc: citation item1 not found\n"
     },
     "citeproc-no-citations#cmd": {
       "key": "affa9e763570224a",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "citeproc-short#cmd": {
       "key": "5ed23e03ab56cc2d",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "citeproc-with-argument#cmd": {
@@ -100,7 +100,7 @@
     "csl-without-citeproc#cmd": {
       "key": "57ca30ccf90831e6",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"csl\":{\"t\":\"MetaString\",\"c\":\"nosuch.csl\"}},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"csl\":{\"t\":\"MetaString\",\"c\":\"nosuch.csl\"}},\"blocks\":[]}\n",
       "stderr": ""
     },
     "epub-chapter-level--1#cmd": {
@@ -118,13 +118,13 @@
     "epub-chapter-level-1#cmd": {
       "key": "d21c2638473f04d2",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": "[WARNING] Deprecated: --epub-chapter-level. Use --split-level instead.\n"
     },
     "epub-chapter-level-3#cmd": {
       "key": "3bb9cb703b2aaf08",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": "[WARNING] Deprecated: --epub-chapter-level. Use --split-level instead.\n"
     },
     "epub-chapter-level-x#cmd": {
@@ -136,31 +136,31 @@
     "epub-cover-image-existing#cmd": {
       "key": "c34483f501d8c74c",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "epub-cover-image-missing#cmd": {
       "key": "bec36996dc64e410",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "epub-embed-font-existing#cmd": {
       "key": "c75f9f0bf8ea6e51",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "epub-embed-font-missing#cmd": {
       "key": "25f56c06db4355ac",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "epub-metadata-existing#cmd": {
       "key": "f4f05ef11682bd76",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "epub-metadata-missing#cmd": {
@@ -172,13 +172,13 @@
     "epub-subdirectory#cmd": {
       "key": "c6e1dd283f298990",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "epub-subdirectory-empty#cmd": {
       "key": "4ee58d9a509b4e44",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "epub-subdirectory-missing-argument#cmd": {
@@ -196,19 +196,19 @@
     "epub-title-page-bare#cmd": {
       "key": "52965743abb790e3",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "epub-title-page-false#cmd": {
       "key": "a614196e4e26ee3f",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "epub-title-page-true#cmd": {
       "key": "13dbb1891bdbe675",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "filter-missing#cmd": {
@@ -232,7 +232,7 @@
     "filter-order-with-citeproc#cmd": {
       "key": "27a0e4e09f22d239",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"bibliography\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"refs.json\"}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"item1\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":1,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"(Doe\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"2020)\"}]]}]},{\"t\":\"Div\",\"c\":[[\"refs\",[\"references\",\"csl-bib-body\",\"hanging-indent\"],[]],[{\"t\":\"Div\",\"c\":[[\"ref-item1\",[\"csl-entry\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Doe,\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"Jane.\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"2020.\"},{\"t\":\"Space\"},{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"Book\"}]},{\"t\":\"Str\",\"c\":\".\"}]}]]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"bibliography\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"refs.json\"}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"item1\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":1,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"(Doe\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"2020)\"}]]}]},{\"t\":\"Div\",\"c\":[[\"refs\",[\"references\",\"csl-bib-body\",\"hanging-indent\"],[]],[{\"t\":\"Div\",\"c\":[[\"ref-item1\",[\"csl-entry\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Doe,\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"Jane.\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"2020.\"},{\"t\":\"Space\"},{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"Book\"}]},{\"t\":\"Str\",\"c\":\".\"}]}]]}]]}]}\n",
       "stderr": ""
     },
     "filter-short-missing#cmd": {
@@ -244,7 +244,7 @@
     "gladtex#cmd": {
       "key": "cc16c156a7abdd5e",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
       "stderr": "[WARNING] Deprecated: --gladtex. Use --math-method=gladtex[:URL] instead.\n"
     },
     "gladtex-with-argument#cmd": {
@@ -262,7 +262,7 @@
     "ipynb-output-all#cmd": {
       "key": "21d5f4c70b4c8f3b",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "ipynb-output-bad#cmd": {
@@ -274,37 +274,37 @@
     "ipynb-output-best#cmd": {
       "key": "c8ed32068a4b907d",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "ipynb-output-none#cmd": {
       "key": "25da90bbcc441ecd",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "katex#cmd": {
       "key": "7a90a3f91cb87f76",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
       "stderr": "[WARNING] Deprecated: --katex. Use --math-method=katex[:URL] instead.\n"
     },
     "katex-url#cmd": {
       "key": "a38521ff4db308ab",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
       "stderr": "[WARNING] Deprecated: --katex. Use --math-method=katex[:URL] instead.\n"
     },
     "lua-filter#cmd": {
       "key": "a87d0a120293268c",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"intro\",[],[]],[{\"t\":\"Str\",\"c\":\"INTRO\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"HELLO\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"WORLD.\"}]},{\"t\":\"Header\",\"c\":[2,[\"sub\",[],[]],[{\"t\":\"Str\",\"c\":\"SUB\"}]]},{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"a\\tb\"]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"intro\",[],[]],[{\"t\":\"Str\",\"c\":\"INTRO\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"HELLO\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"WORLD.\"}]},{\"t\":\"Header\",\"c\":[2,[\"sub\",[],[]],[{\"t\":\"Str\",\"c\":\"SUB\"}]]},{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"a\\tb\"]}]}\n",
       "stderr": ""
     },
     "lua-filter-from-data-dir#cmd": {
       "key": "75046434394eb768",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"intro\",[],[]],[{\"t\":\"Str\",\"c\":\"INTRO\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"HELLO\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"WORLD.\"}]},{\"t\":\"Header\",\"c\":[2,[\"sub\",[],[]],[{\"t\":\"Str\",\"c\":\"SUB\"}]]},{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"a\\tb\"]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"intro\",[],[]],[{\"t\":\"Str\",\"c\":\"INTRO\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"HELLO\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"WORLD.\"}]},{\"t\":\"Header\",\"c\":[2,[\"sub\",[],[]],[{\"t\":\"Str\",\"c\":\"SUB\"}]]},{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"a\\tb\"]}]}\n",
       "stderr": ""
     },
     "lua-filter-missing#cmd": {
@@ -322,7 +322,7 @@
     "lua-filter-short#cmd": {
       "key": "b2b29f3db81b73d6",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"intro\",[],[]],[{\"t\":\"Str\",\"c\":\"INTRO\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"HELLO\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"WORLD.\"}]},{\"t\":\"Header\",\"c\":[2,[\"sub\",[],[]],[{\"t\":\"Str\",\"c\":\"SUB\"}]]},{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"a\\tb\"]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"intro\",[],[]],[{\"t\":\"Str\",\"c\":\"INTRO\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"HELLO\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"WORLD.\"}]},{\"t\":\"Header\",\"c\":[2,[\"sub\",[],[]],[{\"t\":\"Str\",\"c\":\"SUB\"}]]},{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"a\\tb\"]}]}\n",
       "stderr": ""
     },
     "lua-filter-syntax-error#cmd": {
@@ -340,31 +340,31 @@
     "math-method-gladtex#cmd": {
       "key": "72ca0bd7edd0f575",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
       "stderr": ""
     },
     "math-method-katex#cmd": {
       "key": "1750dcb22702c5dd",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
       "stderr": ""
     },
     "math-method-mathjax#cmd": {
       "key": "10a6501af97880fb",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
       "stderr": ""
     },
     "math-method-mathjax-url#cmd": {
       "key": "bfae1e43a05028bb",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
       "stderr": ""
     },
     "math-method-mathml#cmd": {
       "key": "8842b6d72fb3f188",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
       "stderr": ""
     },
     "math-method-nosuch#cmd": {
@@ -376,31 +376,31 @@
     "math-method-plain#cmd": {
       "key": "73a76cad4ee9ecea",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
       "stderr": ""
     },
     "math-method-webtex#cmd": {
       "key": "6c0b8fd920f15fbc",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
       "stderr": ""
     },
     "mathjax#cmd": {
       "key": "14d3b6699718e8b0",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
       "stderr": "[WARNING] Deprecated: --mathjax. Use --math-method=mathjax[:URL] instead.\n"
     },
     "mathjax-url#cmd": {
       "key": "2ee4588c02fb29c1",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
       "stderr": "[WARNING] Deprecated: --mathjax. Use --math-method=mathjax[:URL] instead.\n"
     },
     "mathml#cmd": {
       "key": "8730f9e0e670d769",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
       "stderr": "[WARNING] Deprecated: --mathml. Use --math-method=mathml instead.\n"
     },
     "mathml-with-argument#cmd": {
@@ -412,19 +412,19 @@
     "natbib#cmd": {
       "key": "68184f0cc6824b41",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "natbib-and-biblatex#cmd": {
       "key": "bb8938ee9530c714",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "pdf-engine-known#cmd": {
       "key": "148db6c52efe71b6",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "pdf-engine-missing-argument#cmd": {
@@ -436,7 +436,7 @@
     "pdf-engine-opt#cmd": {
       "key": "9437d1a9b6ad6f5a",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "pdf-engine-opt-missing-argument#cmd": {
@@ -448,13 +448,13 @@
     "pdf-engine-path#cmd": {
       "key": "fb217c2ee46b2251",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "pdf-engine-typst#cmd": {
       "key": "431fe5443b72da87",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "pdf-engine-unknown#cmd": {
@@ -466,13 +466,13 @@
     "reference-doc-existing#cmd": {
       "key": "7ba08a77758f8f0b",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "reference-doc-missing#cmd": {
       "key": "ad60807705b9fead",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "split-level--1#cmd": {
@@ -490,13 +490,13 @@
     "split-level-1#cmd": {
       "key": "dcbb03c3ba029353",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "split-level-3#cmd": {
       "key": "2686fd6e79cab5c9",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "split-level-x#cmd": {
@@ -682,13 +682,13 @@
     "webtex#cmd": {
       "key": "7f4a5644a28a28a5",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
       "stderr": "[WARNING] Deprecated: --webtex. Use --math-method=webtex[:URL] instead.\n"
     },
     "webtex-url#cmd": {
       "key": "896fe66b3dd1c338",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Math\",\"c\":[{\"t\":\"InlineMath\"},\"x^2\"]}]}]}\n",
       "stderr": "[WARNING] Deprecated: --webtex. Use --math-method=webtex[:URL] instead.\n"
     }
   }

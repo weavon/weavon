@@ -1,46 +1,46 @@
 {
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "units": {
     "bbcode-blank-lines-in-line-blocks#cmd": {
       "key": "b397a0f45f1435ff",
       "exit": 0,
-      "stdout": "a\nb\nc\n",
+      "stdout": "a\n\nb\n\n\nc\n",
       "stderr": ""
     },
     "citeproc-default-csl-all-types#cmd": {
       "key": "c66c5dba077796ff",
       "exit": 0,
-      "stdout": "(Doe and Roe 2020; van Gogh 2019; Li 2018; “Web,” n.d.; NYT 2017; Z\n2016; Org 2015; A v. B 1999) Doe and Roe (2020, 3) (2019)\n\nA v. B, 1 F.2d 5 (S.D.N.Y. 1999).\n\nDoe, Jane, and R. S. Roe. 2020. “Title One.” J 3 (2): 1–10.\nhttps://doi.org/10.1/x.\n\nLi, X. 2018. “Chap.” In Coll, edited by E Ed. Q.\n\nNYT. 2017. “News.” May 6.\n\nOrg. 2015. Rep. No. 7.\n\nvan Gogh, V. 2019. Book: Sub. P.\n\n“Web.” n.d. Accessed February 3, 2021. http://x.org.\n\nZ, Y. 2016. “Th.” PhD, U.\n",
+      "stdout": "(Doe and Roe 2020; van Gogh 2019; Li 2018; “Web,” n.d.; NYT 2017; Z\n2016; Org 2015; A v. B 1999) Doe and Roe (2020, 3) (2019)\n\nA v. B, 1 F.2d 5 (S.D.N.Y. 1999).\n\nDoe, Jane, and R. S. Roe. 2020. “Title One.” J 3 (2): 1–10.\nhttps://doi.org/10.1/x.\n\nLi, X. 2018. “Chap.” In Coll, edited by E. Ed. Q.\n\nNYT. 2017. “News.” May 6.\n\nOrg. 2015. Rep. No. 7.\n\nvan Gogh, V. 2019. Book: Sub. P.\n\n“Web.” n.d. Accessed February 3, 2021. http://x.org.\n\nZ, Y. 2016. “Th.” PhD, U.\n",
       "stderr": ""
     },
     "citeproc-default-csl-en-gb#cmd": {
       "key": "ae43512f81ff7dd0",
       "exit": 0,
-      "stdout": "(Doe and Roe 2020; van Gogh 2019; Li 2018; ‘Web’, n.d.; NYT 2017; Z\n2016; Org 2015; A v. B 1999)\n\nA v. B, 1 F.2d 5 (S.D.N.Y. 1999).\n\nDoe, Jane, and R. S. Roe. 2020. ‘Title One’. J 3 (2): 1–10.\nhttps://doi.org/10.1/x.\n\nLi, X. 2018. ‘Chap’. In Coll, edited by E Ed. Q.\n\nNYT. 2017. ‘News’. May 6.\n\nOrg. 2015. Rep. No. 7.\n\nvan Gogh, V. 2019. Book: Sub. P.\n\n‘Web’. n.d. Accessed 3 February 2021. http://x.org.\n\nZ, Y. 2016. ‘Th’. PhD, U.\n",
+      "stdout": "(Doe and Roe 2020; van Gogh 2019; Li 2018; ‘Web’, n.d.; NYT 2017; Z\n2016; Org 2015; A v. B 1999)\n\nA v. B, 1 F.2d 5 (S.D.N.Y. 1999).\n\nDoe, Jane, and R. S. Roe. 2020. ‘Title One’. J 3 (2): 1–10.\nhttps://doi.org/10.1/x.\n\nLi, X. 2018. ‘Chap’. In Coll, edited by E. Ed. Q.\n\nNYT. 2017. ‘News’. May 6.\n\nOrg. 2015. Rep. No. 7.\n\nvan Gogh, V. 2019. Book: Sub. P.\n\n‘Web’. n.d. Accessed 3 February 2021. http://x.org.\n\nZ, Y. 2016. ‘Th’. PhD, U.\n",
       "stderr": ""
     },
     "commonmark-line-break-in-a-level-3-heading#cmd": {
       "key": "6feaccc42a636583",
       "exit": 0,
-      "stdout": "### a\\\nb\n",
+      "stdout": "### a b\n",
       "stderr": ""
     },
     "commonmark-line-break-in-a-level-3-heading-gfm#cmd": {
       "key": "3ead361ce04475d6",
       "exit": 0,
-      "stdout": "### a\\\nb\n",
+      "stdout": "### a b\n",
       "stderr": ""
     },
     "equation-environment-to-html#cmd": {
       "key": "4334f9bf0b380db5",
       "exit": 0,
-      "stdout": "<p>a<math display=\"block\" xmlns=\"http://www.w3.org/1998/Math/MathML\"><semantics><mi>x</mi><annotation encoding=\"application/x-tex\">\\begin{equation}\nx\n\\end{equation}</annotation></semantics></math>b</p>\n",
+      "stdout": "<p>a<math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mi>x</mi><annotation encoding=\"application/x-tex\">\\begin{equation}\nx\n\\end{equation}</annotation></semantics></math>b</p>\n",
       "stderr": ""
     },
     "equation-environment-to-latex#cmd": {
       "key": "106ffd97c5f84cb3",
       "exit": 0,
-      "stdout": "a\\begin{equation}\nx\n\\end{equation}b\n",
+      "stdout": "a\n\\begin{equation}\nx\n\\end{equation}\nb\n",
       "stderr": ""
     },
     "html-chunkedhtml-id-prefix#cmd": {
@@ -51,7 +51,7 @@
       "file_changes": {
         "result.zip": {
           "kind": "zip",
-          "sha256": "2471508eca6455e3a5df51bd65a40b672c8cc6df8ce4816472a5bba364009391",
+          "sha256": "1cf54b79dfe6fe68d4f1e535cd2486622ecb9077f7fdd63232fc35389688f92f",
           "first_stored_mimetype": false
         }
       }
@@ -67,7 +67,7 @@
       "file_changes": {
         "result.docx": {
           "kind": "zip",
-          "sha256": "d11665b4e153a44e275fb29a2411944e0bd142f844a45be7e001aa968615e946",
+          "sha256": "670010086fee027097a01fdf417b442ce283ac6375306e38fd79c73ab36e21af",
           "first_stored_mimetype": false
         }
       }
@@ -75,7 +75,7 @@
     "image-size-png-with-2834-dots-per-metre-icml#cmd": {
       "key": "b23159f310f072e0",
       "exit": 0,
-      "stdout": "<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Paragraph\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Rectangle Self=\"uec\" StrokeWeight=\"0\" ItemTransform=\"1 0 0 1 50.70423 -25.35211\">\n      <Properties>\n        <PathGeometry>\n          <GeometryPathType PathOpen=\"false\">\n            <PathPointArray>\n              <PathPointType Anchor=\"-50.70423 -25.35211\" LeftDirection=\"-50.70423 -25.35211\" RightDirection=\"-50.70423 -25.35211\" />\n              <PathPointType Anchor=\"-50.70423 25.35211\" LeftDirection=\"-50.70423 25.35211\" RightDirection=\"-50.70423 25.35211\" />\n              <PathPointType Anchor=\"50.70423 25.35211\" LeftDirection=\"50.70423 25.35211\" RightDirection=\"50.70423 25.35211\" />\n              <PathPointType Anchor=\"50.70423 -25.35211\" LeftDirection=\"50.70423 -25.35211\" RightDirection=\"50.70423 -25.35211\" />\n            </PathPointArray>\n          </GeometryPathType>\n        </PathGeometry>\n      </Properties>\n      <Image Self=\"ue6\" ItemTransform=\"1 0 0 1 -50.70423 -25.35211\">\n        <Properties>\n          <Profile type=\"string\">\n            $ID/Embedded\n          </Profile>\n          <GraphicBounds Left=\"0\" Top=\"0\" Right=\"101.40845\" Bottom=\"50.70423\" />\n          <Contents>\n            <![CDATA[iVBORw0KGgoAAAANSUhEUgAAAGQAAAAyCAAAAACPXiFiAAAACXBIWXMAAAsSAAALEgHS3X78AAAAHElEQVR4nO3BMQEAAADCoPVPbQ0PoAAAAACAPwMTugABBRqJhwAAAABJRU5ErkJggg==]]>\n          </Contents>\n        </Properties>\n      </Image>\n    </Rectangle>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n",
+      "stdout": "<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Paragraph\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Rectangle Self=\"uec\" StrokeWeight=\"0\" ItemTransform=\"1 0 0 1 50 -25\">\n      <Properties>\n        <PathGeometry>\n          <GeometryPathType PathOpen=\"false\">\n            <PathPointArray>\n              <PathPointType Anchor=\"-50 -25\" LeftDirection=\"-50 -25\" RightDirection=\"-50 -25\" />\n              <PathPointType Anchor=\"-50 25\" LeftDirection=\"-50 25\" RightDirection=\"-50 25\" />\n              <PathPointType Anchor=\"50 25\" LeftDirection=\"50 25\" RightDirection=\"50 25\" />\n              <PathPointType Anchor=\"50 -25\" LeftDirection=\"50 -25\" RightDirection=\"50 -25\" />\n            </PathPointArray>\n          </GeometryPathType>\n        </PathGeometry>\n      </Properties>\n      <Image Self=\"ue6\" ItemTransform=\"1 0 0 1 -50 -25\">\n        <Properties>\n          <Profile type=\"string\">\n            $ID/Embedded\n          </Profile>\n          <GraphicBounds Left=\"0\" Top=\"0\" Right=\"100\" Bottom=\"50\" />\n          <Contents>\n            <![CDATA[iVBORw0KGgoAAAANSUhEUgAAAGQAAAAyCAAAAACPXiFiAAAACXBIWXMAAAsSAAALEgHS3X78AAAAHElEQVR4nO3BMQEAAADCoPVPbQ0PoAAAAACAPwMTugABBRqJhwAAAABJRU5ErkJggg==]]>\n          </Contents>\n        </Properties>\n      </Image>\n    </Rectangle>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n",
       "stderr": ""
     },
     "image-size-png-with-3937-dots-per-metre#cmd": {
@@ -89,7 +89,7 @@
       "file_changes": {
         "result.docx": {
           "kind": "zip",
-          "sha256": "78039c5e33e44832258c94f814e7d64160fe37669028f863febbcfa4957d9c0e",
+          "sha256": "9a4a564cb8ab6bd62a4987e00b0d116a9584df43d70a6e42ab83a72b7e1a6afb",
           "first_stored_mimetype": false
         }
       }
@@ -97,62 +97,62 @@
     "image-size-png-with-3937-dots-per-metre-icml#cmd": {
       "key": "4d4343fdc798d204",
       "exit": 0,
-      "stdout": "<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Paragraph\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Rectangle Self=\"uec\" StrokeWeight=\"0\" ItemTransform=\"1 0 0 1 36.36364 -18.18182\">\n      <Properties>\n        <PathGeometry>\n          <GeometryPathType PathOpen=\"false\">\n            <PathPointArray>\n              <PathPointType Anchor=\"-36.36364 -18.18182\" LeftDirection=\"-36.36364 -18.18182\" RightDirection=\"-36.36364 -18.18182\" />\n              <PathPointType Anchor=\"-36.36364 18.18182\" LeftDirection=\"-36.36364 18.18182\" RightDirection=\"-36.36364 18.18182\" />\n              <PathPointType Anchor=\"36.36364 18.18182\" LeftDirection=\"36.36364 18.18182\" RightDirection=\"36.36364 18.18182\" />\n              <PathPointType Anchor=\"36.36364 -18.18182\" LeftDirection=\"36.36364 -18.18182\" RightDirection=\"36.36364 -18.18182\" />\n            </PathPointArray>\n          </GeometryPathType>\n        </PathGeometry>\n      </Properties>\n      <Image Self=\"ue6\" ItemTransform=\"1 0 0 1 -36.36364 -18.18182\">\n        <Properties>\n          <Profile type=\"string\">\n            $ID/Embedded\n          </Profile>\n          <GraphicBounds Left=\"0\" Top=\"0\" Right=\"72.72727\" Bottom=\"36.36364\" />\n          <Contents>\n            <![CDATA[iVBORw0KGgoAAAANSUhEUgAAAGQAAAAyCAAAAACPXiFiAAAACXBIWXMAAA9hAAAPYQGoP6dpAAAAHElEQVR4nO3BMQEAAADCoPVPbQ0PoAAAAACAPwMTugABBRqJhwAAAABJRU5ErkJggg==]]>\n          </Contents>\n        </Properties>\n      </Image>\n    </Rectangle>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n",
+      "stdout": "<ParagraphStyleRange AppliedParagraphStyle=\"ParagraphStyle/Paragraph\">\n  <CharacterStyleRange AppliedCharacterStyle=\"$ID/NormalCharacterStyle\">\n    <Rectangle Self=\"uec\" StrokeWeight=\"0\" ItemTransform=\"1 0 0 1 36 -18\">\n      <Properties>\n        <PathGeometry>\n          <GeometryPathType PathOpen=\"false\">\n            <PathPointArray>\n              <PathPointType Anchor=\"-36 -18\" LeftDirection=\"-36 -18\" RightDirection=\"-36 -18\" />\n              <PathPointType Anchor=\"-36 18\" LeftDirection=\"-36 18\" RightDirection=\"-36 18\" />\n              <PathPointType Anchor=\"36 18\" LeftDirection=\"36 18\" RightDirection=\"36 18\" />\n              <PathPointType Anchor=\"36 -18\" LeftDirection=\"36 -18\" RightDirection=\"36 -18\" />\n            </PathPointArray>\n          </GeometryPathType>\n        </PathGeometry>\n      </Properties>\n      <Image Self=\"ue6\" ItemTransform=\"1 0 0 1 -36 -18\">\n        <Properties>\n          <Profile type=\"string\">\n            $ID/Embedded\n          </Profile>\n          <GraphicBounds Left=\"0\" Top=\"0\" Right=\"72\" Bottom=\"36\" />\n          <Contents>\n            <![CDATA[iVBORw0KGgoAAAANSUhEUgAAAGQAAAAyCAAAAACPXiFiAAAACXBIWXMAAA9hAAAPYQGoP6dpAAAAHElEQVR4nO3BMQEAAADCoPVPbQ0PoAAAAACAPwMTugABBRqJhwAAAABJRU5ErkJggg==]]>\n          </Contents>\n        </Properties>\n      </Image>\n    </Rectangle>\n  </CharacterStyleRange>\n</ParagraphStyleRange>\n",
       "stderr": ""
     },
     "inline-math-ends-with-a-comment-to-commonmark-x#cmd": {
       "key": "bb2f77960434a629",
       "exit": 0,
-      "stdout": "a$x % c$b\n",
+      "stdout": "a$x % c\n$b\n",
       "stderr": ""
     },
     "inline-math-ends-with-a-comment-to-gfm#cmd": {
       "key": "7efc66ad4737e1ab",
       "exit": 0,
-      "stdout": "a$`x % c`$b\n",
+      "stdout": "a$`x % c\n`$b\n",
       "stderr": ""
     },
     "inline-math-ends-with-a-comment-to-html#cmd": {
       "key": "4b9c30e3e0103c83",
       "exit": 0,
-      "stdout": "<p>a<math display=\"inline\" xmlns=\"http://www.w3.org/1998/Math/MathML\"><semantics><mi>x</mi><annotation encoding=\"application/x-tex\">x % c</annotation></semantics></math>b</p>\n",
+      "stdout": "<p>a<math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"inline\"><semantics><mi>x</mi><annotation encoding=\"application/x-tex\">x % c</annotation></semantics></math>b</p>\n",
       "stderr": ""
     },
     "inline-math-ends-with-a-comment-to-markdown#cmd": {
       "key": "9749c07d66169ff7",
       "exit": 0,
-      "stdout": "a$x % c$b\n",
+      "stdout": "a$x % c\n$b\n",
       "stderr": ""
     },
     "latex-math-environments#cmd": {
       "key": "473f4804d0e2f779",
       "exit": 0,
-      "stdout": "a \\begin{equation}x\\end{equation} b\n\n\\begin{align*} a &= b \\end{align*}\n\nq \\begin{equation}y\\end{equation} r\n",
+      "stdout": "a\n\\begin{equation}x\\end{equation}\nb\n\n\\begin{align*} a &= b \\end{align*}\n\nq\n\\begin{equation}y\\end{equation}\nr\n",
       "stderr": ""
     },
     "opml-xml-escape-of-metadata#cmd": {
       "key": "a78da68233e4e330",
       "exit": 0,
-      "stdout": "a & `<b>`{=html} \"c\"|x \\< y & z|\n<outline text=\"h\">\n</outline>\n",
+      "stdout": "a &amp; `&lt;b&gt;`{=html} &quot;c&quot;|x \\&lt; y &amp; z|\n<outline text=\"h\">\n</outline>\n",
       "stderr": ""
     },
     "outer-newlines-to-html#cmd": {
       "key": "3e3facba9f94808d",
       "exit": 0,
-      "stdout": "<p>a<math display=\"block\" xmlns=\"http://www.w3.org/1998/Math/MathML\"><semantics><mi>x</mi><annotation encoding=\"application/x-tex\">\n\nx\n\n</annotation></semantics></math>b</p>\n",
+      "stdout": "<p>a<math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics><mi>x</mi><annotation encoding=\"application/x-tex\">\n\nx\n\n</annotation></semantics></math>b</p>\n",
       "stderr": ""
     },
     "typst-citation-prefix#cmd": {
       "key": "1180567055441c75",
       "exit": 0,
       "stdout": "@a[p.~3]@b\n",
-      "stderr": ""
+      "stderr": "[INFO] Not rendering citation prefix: see\n"
     },
     "typst-citation-prefix-verbose#cmd": {
       "key": "810d2400cde426f0",
       "exit": 0,
       "stdout": "@a[p.~3]\n",
-      "stderr": ""
+      "stderr": "[INFO] Not rendering citation prefix: see\n"
     }
   }
 }

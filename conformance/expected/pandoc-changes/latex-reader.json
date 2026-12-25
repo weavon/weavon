@@ -1,220 +1,220 @@
 {
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "units": {
     "active-characters#cmd": {
       "key": "2fb241454dfe8c24",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "Error at (line 1, column 20):\nunexpected ~\n\\catcode`\\~=13 \\def~{x} a\n                   ^\n"
+      "exit": 0,
+      "stdout": "[ Para [ Str \"\\8216=\\771\\&13\" , Space , Str \"a\" ] ]\n",
+      "stderr": ""
     },
     "algnewcommand#cmd": {
       "key": "3823e053ec1f94e5",
       "exit": 0,
-      "stdout": "[ Para [ Str \"a\" ] ]\n",
+      "stdout": "[ Para [ Str \"a\" , Space , Str \"Y\" ] ]\n",
       "stderr": ""
     },
     "ampersand-and-percent-in-urls-in-cells#cmd": {
       "key": "27f15ecbfbafa92b",
       "exit": 0,
-      "stdout": "[ Div\n    ( \"\" , [ \"tabular\" ] , [] )\n    [ Para\n        [ Span ( \"\" , [] , [] ) [ Str \"ll\" ]\n        , Link\n            ( \"\" , [ \"uri\" ] , [] )\n            [ Str \"http://a.b/?x=1&y=2%20\" ]\n            ( \"http://a.b/?x=1&y=2%20\" , \"\" )\n        , Space\n        , Str \"&\"\n        , Space\n        , Str \"b\"\n        , LineBreak\n        , Link ( \"\" , [] , [] ) [ Str \"t\" ] ( \"http://a/?p&q\" , \"\" )\n        , Space\n        , Str \"&\"\n        , Space\n        , Str \"c\"\n        ]\n    ]\n]\n",
+      "stdout": "[ Table\n    ( \"\" , [] , [] )\n    (Caption Nothing [])\n    [ ( AlignLeft , ColWidthDefault )\n    , ( AlignLeft , ColWidthDefault )\n    ]\n    (TableHead ( \"\" , [] , [] ) [])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain\n                    [ Link\n                        ( \"\" , [ \"uri\" ] , [] )\n                        [ Str \"http://a.b/?x=1&y=2%20\" ]\n                        ( \"http://a.b/?x=1&y=2%20\" , \"\" )\n                    , Space\n                    , Str \"&\"\n                    , Space\n                    , Str \"b\"\n                    ]\n                ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"b\" ] ]\n            ]\n        , Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain\n                    [ Link\n                        ( \"\" , [] , [] )\n                        [ Str \"t\" ]\n                        ( \"http://a/?p&q\" , \"\" )\n                    ]\n                ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"c\" ] ]\n            ]\n        ]\n    ]\n    (TableFoot ( \"\" , [] , [] ) [])\n]\n",
       "stderr": ""
     },
     "and-between-author-blocks-2#cmd": {
       "key": "238bb65781af5d46",
       "exit": 64,
       "stdout": "",
-      "stderr": "Error at (line 1, column 12):\nunexpected Tok (line 1, column 12) (CtrlSeq \"and\") \"\\\\and \"\nexpecting end of input\n\\author{A} \\and \\author{B}\\begin{document}x\\end{document}\n           ^\n"
+      "stderr": "Error at (line 1, column 27):\nunexpected \\begin\n\\author{A} \\and \\author{B}\\begin{document}x\\end{document}\n                          ^\n"
     },
     "and-between-author-blocks-amsart#cmd": {
       "key": "7a09525deb4991f3",
       "exit": 0,
-      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"address\" , MetaInlines [ Str \"Q\" ] )\n          , ( \"author\"\n            , MetaList\n                [ MetaInlines [ Str \"A\" ] , MetaInlines [ Str \"B\" ] ]\n            )\n          ]\n    }\n  [ Para [ Str \"x\" ] ]\n",
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"author\"\n            , MetaList\n                [ MetaInlines [ Str \"A\" ] , MetaInlines [ Str \"B\" ] ]\n            )\n          , ( \"address\" , MetaInlines [ Str \"Q\" ] )\n          ]\n    }\n  [ Para [ Str \"x\" ] ]\n",
       "stderr": ""
     },
     "apacite-cite-p-s-k#cmd": {
       "key": "2637f4023f851529",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "Error at (line 1, column 6):\nunexpected <\n\\cite<see>[p.~3]{knuth} \\citeA<cf.>{b}\n     ^\n"
+      "exit": 0,
+      "stdout": "[ Para\n    [ Cite\n        [ Citation\n            { citationId = \"knuth\"\n            , citationPrefix = [ Str \"see\" ]\n            , citationSuffix = [ Str \"p.\\160\\&3\" ]\n            , citationMode = NormalCitation\n            , citationNoteNum = 0\n            , citationHash = 0\n            }\n        ]\n        [ RawInline (Format \"latex\") \"\\\\cite<see>[p.~3]{knuth}\" ]\n    , Space\n    , Str \"<cf.>\"\n    , Span ( \"\" , [] , [] ) [ Str \"b\" ]\n    ]\n]\n",
+      "stderr": ""
     },
     "begingroup-pairs#cmd": {
       "key": "ebf3e05ab1f88ba5",
       "exit": 0,
-      "stdout": "[ Para\n    [ Span\n        ( \"\" , [] , [] )\n        [ Str \"a\"\n        , Space\n        , Span ( \"\" , [] , [] ) [ Str \"b\" , Space ]\n        , Str \"c\"\n        , Space\n        ]\n    , Str \"d\"\n    , Space\n    , Str \"e\"\n    ]\n]\n",
+      "stdout": "[ Para\n    [ Span\n        ( \"\" , [] , [] )\n        [ Str \"a\"\n        , Space\n        , Span ( \"\" , [] , [] ) [ Str \"b\" , Space ]\n        , Str \"c\"\n        , Space\n        ]\n    , Str \"d\"\n    ]\n, Para [ Str \"e\" ]\n]\n",
       "stderr": ""
     },
     "bgroup-egroup#cmd": {
       "key": "c10160453bcb018f",
       "exit": 0,
-      "stdout": "[ Para\n    [ Span ( \"\" , [] , [] ) [ Str \"a\" ]\n    , Str \"b\"\n    , Space\n    , Span ( \"\" , [] , [] ) [ Str \"c\" , Space ]\n    , Str \"d\"\n    , Space\n    , Str \"e\"\n    ]\n]\n",
+      "stdout": "[ Para\n    [ Span ( \"\" , [] , [] ) [ Str \"a\" ]\n    , Str \"b\"\n    , Space\n    , Span ( \"\" , [] , [] ) [ Str \"c\" , Space ]\n    , Str \"d\"\n    ]\n, Para [ Str \"e\" ]\n]\n",
       "stderr": ""
     },
     "block-content-in-caption#cmd": {
       "key": "60187e34d82e1fe3",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "Error at (line 3, column 1):\nunexpected ()\nB}\\end{figure}\n^\n"
+      "exit": 0,
+      "stdout": "[ Figure\n    ( \"\" , [] , [] )\n    (Caption Nothing [ Para [ Str \"A\" ] , Para [ Str \"B\" ] ])\n    [ Plain [ Image ( \"\" , [] , [] ) [] ( \"a\" , \"\" ) ] ]\n]\n",
+      "stderr": ""
     },
     "block-content-in-centerline#cmd": {
       "key": "4b22f826091c1269",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "Error at (line 3, column 1):\nunexpected ()\nb} c\n^\n"
+      "exit": 0,
+      "stdout": "[ Div\n    ( \"\" , [ \"center\" ] , [] )\n    [ Para [ Str \"a\" ] , Para [ Str \"b\" ] ]\n, Para [ Str \"c\" ]\n]\n",
+      "stderr": ""
     },
     "characters-in-a-cite-key#cmd": {
       "key": "bfda6a5d8a968924",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "Error at (line 1, column 8):\nunexpected #\n\\cite{a#b;c~d/e:f} x\n       ^\n"
+      "exit": 0,
+      "stdout": "[ Para\n    [ Cite\n        [ Citation\n            { citationId = \"a#b;c~d/e:f\"\n            , citationPrefix = []\n            , citationSuffix = []\n            , citationMode = NormalCitation\n            , citationNoteNum = 0\n            , citationHash = 0\n            }\n        ]\n        [ RawInline (Format \"latex\") \"\\\\cite{a#b;c~d/e:f}\" ]\n    , Space\n    , Str \"x\"\n    ]\n]\n",
+      "stderr": ""
     },
     "cleveref-label#cmd": {
       "key": "5487d7078608cea8",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "Error at (line 1, column 18):\nunexpected [\n\\section{A}\\label[section]{x} t \\label[eq]{y} z\n                 ^\n"
+      "exit": 0,
+      "stdout": "[ Header 1 ( \"x\" , [] , [] ) [ Str \"A\" ]\n, Para\n    [ Str \"t\"\n    , Space\n    , Span ( \"y\" , [] , [ ( \"label\" , \"y\" ) ] ) []\n    , Space\n    , Str \"z\"\n    ]\n]\n",
+      "stderr": ""
     },
     "cleveref-label-argument#cmd": {
       "key": "190c51b08a74f565",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "Error at (line 1, column 18):\nunexpected [\n\\section{S}\\label[appendix]{x} \\ref{x}\n                 ^\n"
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta { unMeta = fromList [] }\n  [ Header 1 ( \"x\" , [] , [] ) [ Str \"S\" ]\n  , Para\n      [ Link\n          ( \"\"\n          , []\n          , [ ( \"reference-type\" , \"ref\" ) , ( \"reference\" , \"x\" ) ]\n          )\n          [ Str \"1\" ]\n          ( \"#x\" , \"\" )\n      ]\n  ]\n",
+      "stderr": ""
     },
     "def-delimiters#cmd": {
       "key": "0ea1c597a1c9cac0",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "Error at (line 1, column 9):\nunexpected  \n\\def\\a#1 #2\\stop{[#1|#2]} \\a x y\\stop z\n        ^\n"
+      "exit": 0,
+      "stdout": "[ Para [ Str \"[x|y]z\" ] ]\n",
+      "stderr": ""
     },
     "empty-key-values#cmd": {
       "key": "366e1136a4c58a5b",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "Error at (line 1, column 24):\nunexpected ,\n\\includegraphics[width=,height=2cm,,]{a.png}\n                       ^\n"
+      "exit": 0,
+      "stdout": "[ Para\n    [ Image\n        ( \"\" , [] , [ ( \"width\" , \"\" ) , ( \"height\" , \"2cm\" ) ] )\n        [ Str \"image\" ]\n        ( \"a.png\" , \"\" )\n    ]\n]\n",
+      "stderr": ""
     },
     "graphicx-and-adjustbox-boxes#cmd": {
       "key": "33c2ebfe2e1007f3",
       "exit": 0,
-      "stdout": "[ Div\n    ( \"\" , [ \"adjustbox\" ] , [] )\n    [ Para\n        [ Span ( \"\" , [] , [] ) [ Str \"width=1cm\" ] , Str \"e\" ]\n    ]\n]\n",
+      "stdout": "[ Para\n    [ Str \"a\"\n    , Space\n    , Str \"b\"\n    , Space\n    , Str \"c\"\n    , Space\n    , Str \"d\"\n    ]\n, Div ( \"\" , [ \"adjustbox\" ] , [] ) [ Para [ Str \"e\" ] ]\n, Para [ Str \"f\" ]\n]\n",
       "stderr": ""
     },
     "group-open-at-end-document#cmd": {
       "key": "57ee397b057f0fe8",
       "exit": 0,
-      "stdout": "[]\n",
+      "stdout": "[ Para [ Strong [ Str \"a\" ] ] ]\n",
       "stderr": ""
     },
     "institute#cmd": {
       "key": "fd3a360226e2331d",
       "exit": 0,
-      "stdout": "Pandoc\n  Meta { unMeta = fromList [] }\n  [ Header 1 ( \"s\" , [] , [] ) [ Str \"S\" ] ]\n",
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"institute\"\n            , MetaList\n                [ MetaInlines [ Str \"I\" ] , MetaInlines [ Str \"J\" ] ]\n            )\n          ]\n    }\n  [ Header 1 ( \"s\" , [] , [] ) [ Str \"S\" ] ]\n",
       "stderr": ""
     },
     "length-register-in-a-skip#cmd": {
       "key": "d98121859627f611",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "Error at (line 1, column 8):\nunexpected \\baselineskip \na\\vskip\\baselineskip b \\hskip\\parindent c \\vspace{\\topsep} d\n       ^\n"
+      "exit": 0,
+      "stdout": "[ Para [ Str \"ab\" , Space , Str \"c\" , Space , Str \"d\" ] ]\n",
+      "stderr": ""
     },
     "longtable-head-and-foot#cmd": {
       "key": "3b290e9940535c09",
       "exit": 0,
-      "stdout": "[ Table\n    ( \"\" , [] , [] )\n    (Caption Nothing [ Plain [ Str \"C\" ] ])\n    [ ( AlignLeft , ColWidthDefault )\n    , ( AlignLeft , ColWidthDefault )\n    ]\n    (TableHead\n       ( \"\" , [] , [] )\n       [ Row\n           ( \"\" , [] , [] )\n           [ Cell\n               ( \"\" , [] , [] )\n               AlignDefault\n               (RowSpan 1)\n               (ColSpan 1)\n               [ Plain [ Str \"H\" ] ]\n           , Cell\n               ( \"\" , [] , [] )\n               AlignDefault\n               (RowSpan 1)\n               (ColSpan 1)\n               [ Plain [ Str \"I\" ] ]\n           ]\n       ])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"h\" ] ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"i\" ] ]\n            ]\n        , Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"f\" ] ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"g\" ] ]\n            ]\n        , Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"l\" ] ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"m\" ] ]\n            ]\n        , Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"a\" ] ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"b\" ] ]\n            ]\n        , Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"c\" ] ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"d\" ] ]\n            ]\n        ]\n    ]\n    (TableFoot ( \"\" , [] , [] ) [])\n]\n",
+      "stdout": "[ Table\n    ( \"\" , [] , [] )\n    (Caption Nothing [ Plain [ Str \"C\" ] ])\n    [ ( AlignLeft , ColWidthDefault )\n    , ( AlignLeft , ColWidthDefault )\n    ]\n    (TableHead\n       ( \"\" , [] , [] )\n       [ Row\n           ( \"\" , [] , [] )\n           [ Cell\n               ( \"\" , [] , [] )\n               AlignDefault\n               (RowSpan 1)\n               (ColSpan 1)\n               [ Plain [ Str \"H\" ] ]\n           , Cell\n               ( \"\" , [] , [] )\n               AlignDefault\n               (RowSpan 1)\n               (ColSpan 1)\n               [ Plain [ Str \"I\" ] ]\n           ]\n       ])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"a\" ] ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"b\" ] ]\n            ]\n        , Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"c\" ] ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"d\" ] ]\n            ]\n        ]\n    ]\n    (TableFoot\n       ( \"\" , [] , [] )\n       [ Row\n           ( \"\" , [] , [] )\n           [ Cell\n               ( \"\" , [] , [] )\n               AlignDefault\n               (RowSpan 1)\n               (ColSpan 1)\n               [ Plain [ Str \"l\" ] ]\n           , Cell\n               ( \"\" , [] , [] )\n               AlignDefault\n               (RowSpan 1)\n               (ColSpan 1)\n               [ Plain [ Str \"m\" ] ]\n           ]\n       ])\n]\n",
       "stderr": ""
     },
     "newcolumntype-in-body#cmd": {
       "key": "0077d57192f5bd3b",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "Error at (line 1, column 55):\nunexpected #1\n\\begin{document}\\newcolumntype{L}[1]{>{\\raggedright}p{#1}} a\\end{document}\n                                                      ^\n"
+      "exit": 0,
+      "stdout": "[ Para [ Str \"a\" ] ]\n",
+      "stderr": ""
     },
     "newcommand-name-in-two-braces#cmd": {
       "key": "a62eddad33067755",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "Error at (line 1, column 13):\nunexpected {\n\\newcommand{{\\x}}{Z} \\x\n            ^\n"
+      "exit": 0,
+      "stdout": "[ Para [ Str \"Z\" ] ]\n",
+      "stderr": ""
     },
     "newline-in-def#cmd": {
       "key": "d0bdf8f2e75a489f",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "Error at (line 1, column 5):\nunexpected \n\n\\def\n    ^\n"
+      "exit": 0,
+      "stdout": "[ Para [ Str \"Z\" ] ]\n",
+      "stderr": ""
     },
     "path#cmd": {
       "key": "a2ec3ec4b498bffe",
-      "exit": 0,
-      "stdout": "[ Para\n    [ Str \"see\"\n    , Space\n    , Str \"and\"\n    , Space\n    , Str \"|a_b|\"\n    , Space\n    , Str \"end\"\n    ]\n]\n",
-      "stderr": ""
+      "exit": 64,
+      "stdout": "",
+      "stderr": "Error at (line 1, column 34):\nunexpected |\nsee \\path{/usr/bin/x_y} and \\path|a_b| end\n                                 ^\n"
     },
     "path-2#cmd": {
       "key": "c5d1a848bf40a173",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n"
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta { unMeta = fromList [] }\n  [ Para\n      [ Code ( \"\" , [] , [] ) \"/a/b_c%d\" , Space , Str \"x\" ]\n  ]\n",
+      "stderr": ""
     },
     "plain-tex-font-declarations#cmd": {
       "key": "1a10bafdb0a3058e",
       "exit": 0,
-      "stdout": "[ Para\n    [ Str \"=cmr10\"\n    , Space\n    , Str \"scaled\"\n    , Space\n    , Str \"1200\"\n    , Space\n    , Str \"a\"\n    , Space\n    , Span ( \"\" , [] , [] ) [ Str \"b\" ]\n    ]\n]\n",
+      "stdout": "[ Para\n    [ Str \"a\" , Space , Span ( \"\" , [] , [] ) [ Str \"b\" ] ]\n]\n",
       "stderr": ""
     },
     "rule-and-centerline-inline#cmd": {
       "key": "c206df44dc80bc9b",
       "exit": 0,
-      "stdout": "[ Para [ Str \"a\" ]\n, HorizontalRule\n, Para [ Str \"b\" ]\n, Para [ Str \"c\" ]\n, Para [ Str \"d\" ]\n]\n",
+      "stdout": "[ Para\n    [ Str \"a\"\n    , Space\n    , Str \"b\"\n    , Space\n    , Str \"c\"\n    , Space\n    , Str \"d\"\n    ]\n]\n",
       "stderr": ""
     },
     "signs-and-spaces-before-a-dimension#cmd": {
       "key": "941f5d1de7a10a29",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "Error at (line 1, column 10):\nunexpected  \na\\hskip - 2pt b \\hspace{+ 1em}c \\vskip -  1cm d \\kern -1pt e\n         ^\n"
+      "exit": 0,
+      "stdout": "[ Para\n    [ Str \"a\"\n    , Space\n    , Str \"b\"\n    , Space\n    , Str \"c\"\n    , Space\n    , Str \"d\"\n    , Space\n    , Str \"e\"\n    ]\n]\n",
+      "stderr": ""
     },
     "signs-before-a-dimension#cmd": {
       "key": "d3212aee9448bd17",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "Error at (line 1, column 23):\nunexpected  \na\\vskip -1cm b\\hskip - 2pt c\\kern+-3pt d\n                      ^\n"
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta { unMeta = fromList [] }\n  [ Para\n      [ Str \"a\"\n      , Space\n      , Str \"b\"\n      , Space\n      , Str \"c\"\n      , Space\n      , Str \"d\"\n      ]\n  ]\n",
+      "stderr": ""
     },
     "tcolorbox-definitions-in-body#cmd": {
       "key": "345c90d24e67f345",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "Error at (line 1, column 47):\nunexpected #1\n\\begin{document}\\newtcolorbox{mybox}[1]{title=#1} \\tcbset{a=b} \\tcbuselibrary{skins} a\\end{document}\n                                              ^\n"
+      "exit": 0,
+      "stdout": "[ Para [ Str \"a\" ] ]\n",
+      "stderr": ""
     },
     "titleformat#cmd": {
       "key": "f212d182e1fe09ed",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "Error at (line 1, column 34):\nunexpected  \n\\titleformat*{\\section}{\\itshape} \\titleformat{\\section}[block]{\\bf}{\\thesection}{1em}{}[\\rule{1cm}{1pt}] a\n                                 ^\n"
+      "exit": 0,
+      "stdout": "[ Para [ Str \"a\" ] ]\n",
+      "stderr": ""
     },
     "titleformat-with-last-argument#cmd": {
       "key": "47521c146c7d4402",
-      "exit": 64,
-      "stdout": "",
-      "stderr": "Error at (line 1, column 92):\nunexpected  \n\\titleformat{\\section}[hang]{\\bf}{\\thesection}{1em}{\\x}[\\hrule]\\titleformat*{\\section}{\\bf} a\n                                                                                           ^\n"
+      "exit": 0,
+      "stdout": "Pandoc Meta { unMeta = fromList [] } [ Para [ Str \"a\" ] ]\n",
+      "stderr": ""
     },
     "tokens-after-a-macro-name-in-braces#cmd": {
       "key": "04d2855626647f04",
       "exit": 64,
       "stdout": "",
-      "stderr": "Error at (line 1, column 16):\nunexpected y\n\\newcommand{\\x y}{Z} \\x\n               ^\n"
+      "stderr": "Error at (line 1, column 18):unknown parse error\n\\newcommand{\\x y}{Z} \\x\n                 ^\n"
     },
     "true-dimension#cmd": {
       "key": "6b1884ac2d03a632",
       "exit": 0,
-      "stdout": "[ Para\n    [ Str \"a\"\n    , Space\n    , Str \"true\"\n    , Space\n    , Str \"cm\"\n    , Space\n    , Str \"b\"\n    , Space\n    , Str \"c\"\n    ]\n]\n",
+      "stdout": "[ Para [ Str \"a\" , Space , Str \"b\" , Space , Str \"c\" ] ]\n",
       "stderr": ""
     },
     "url-in-a-cell#cmd": {
       "key": "cfdee845195a1e35",
       "exit": 0,
-      "stdout": "Pandoc\n  Meta { unMeta = fromList [] }\n  [ Div\n      ( \"\" , [ \"tabular\" ] , [] )\n      [ Para\n          [ Span ( \"\" , [] , [] ) [ Str \"ll\" ]\n          , Link\n              ( \"\" , [ \"uri\" ] , [] )\n              [ Str \"http://x.org/?a=1&b=2%20c\" ]\n              ( \"http://x.org/?a=1&b=2%20c\" , \"\" )\n          , Space\n          , Str \"&\"\n          , Space\n          , Link\n              ( \"\" , [] , [] )\n              [ Str \"t\" ]\n              ( \"http://y.org/?a=1&b=2%203\" , \"\" )\n          , LineBreak\n          ]\n      ]\n  ]\n",
+      "stdout": "Pandoc\n  Meta { unMeta = fromList [] }\n  [ Table\n      ( \"\" , [] , [] )\n      (Caption Nothing [])\n      [ ( AlignLeft , ColWidthDefault )\n      , ( AlignLeft , ColWidthDefault )\n      ]\n      (TableHead ( \"\" , [] , [] ) [])\n      [ TableBody\n          ( \"\" , [] , [] )\n          (RowHeadColumns 0)\n          []\n          [ Row\n              ( \"\" , [] , [] )\n              [ Cell\n                  ( \"\" , [] , [] )\n                  AlignDefault\n                  (RowSpan 1)\n                  (ColSpan 1)\n                  [ Plain\n                      [ Link\n                          ( \"\" , [ \"uri\" ] , [] )\n                          [ Str \"http://x.org/?a=1&b=2%20c\" ]\n                          ( \"http://x.org/?a=1&b=2%20c\" , \"\" )\n                      , Space\n                      , Str \"&\"\n                      , Space\n                      , Link\n                          ( \"\" , [] , [] )\n                          [ Str \"t\" ]\n                          ( \"http://y.org/?a=1&b=2%203\" , \"\" )\n                      ]\n                  ]\n              , Cell\n                  ( \"\" , [] , [] )\n                  AlignDefault\n                  (RowSpan 1)\n                  (ColSpan 1)\n                  [ Plain\n                      [ Link\n                          ( \"\" , [] , [] )\n                          [ Str \"t\" ]\n                          ( \"http://y.org/?a=1&b=2%203\" , \"\" )\n                      ]\n                  ]\n              ]\n          ]\n      ]\n      (TableFoot ( \"\" , [] , [] ) [])\n  ]\n",
       "stderr": ""
     },
     "xltabular#cmd": {
       "key": "854bfa67b77f4d12",
       "exit": 0,
-      "stdout": "[ Div\n    ( \"\" , [ \"xltabular\" ] , [] )\n    [ Para\n        [ Span ( \"\" , [] , [] ) [ Str \"lX\" ]\n        , Space\n        , Str \"a\"\n        , Space\n        , Str \"&\"\n        , Space\n        , Str \"b\"\n        , LineBreak\n        , Str \"c\"\n        , Space\n        , Str \"&\"\n        , Space\n        , Str \"d\"\n        ]\n    ]\n]\n",
+      "stdout": "[ Table\n    ( \"\" , [] , [] )\n    (Caption Nothing [])\n    [ ( AlignLeft , ColWidthDefault )\n    , ( AlignLeft , ColWidthDefault )\n    ]\n    (TableHead ( \"\" , [] , [] ) [])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"a\" ] ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"b\" ] ]\n            ]\n        , Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"c\" ] ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"d\" ] ]\n            ]\n        ]\n    ]\n    (TableFoot ( \"\" , [] , [] ) [])\n]\n",
       "stderr": ""
     }
   }

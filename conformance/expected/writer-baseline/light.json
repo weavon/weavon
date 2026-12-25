@@ -1,5 +1,5 @@
 {
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "units": {
     "bullet-list#e2e:haddock": {
       "key": "422c5f28c5eef5bf",
@@ -40,41 +40,41 @@
     "bullet-list#read": {
       "key": "ce328fb408742d90",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"bolt.\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Log\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"11.\"}]}]]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plate.\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"bolt.\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Log\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"11.\"}]}]]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plate.\"}]}]]}]}\n",
       "stderr": ""
     },
     "bullet-list#write:haddock": {
-      "key": "17476a550079d394",
+      "key": "5fb5a16dd71f8d24",
       "exit": 0,
       "stdout": "-   Check bolt.\n    -   Log 11.\n-   Check plate.\n",
       "stderr": ""
     },
     "bullet-list#write:muse": {
-      "key": "8875334e13bc853f",
+      "key": "7fc8611d607aea1f",
       "exit": 0,
       "stdout": " - Check bolt.\n   - Log 11.\n - Check plate.\n",
       "stderr": ""
     },
     "bullet-list#write:opml": {
-      "key": "7dbac32115022fbf",
+      "key": "b7a294e6bca52c9f",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
     },
     "bullet-list#write:t2t": {
-      "key": "ebbe9e9ceed90e98",
+      "key": "97ebc1aebac50bd8",
       "exit": 0,
       "stdout": "- Check bolt.\n  - Log 11.\n- Check plate.\n",
       "stderr": ""
     },
     "bullet-list#write:textile": {
-      "key": "c981065f7c776c1b",
+      "key": "b148d68e97bb8dab",
       "exit": 0,
       "stdout": "* Check bolt.\n** Log 11.\n* Check plate.\n",
       "stderr": ""
     },
     "bullet-list#write:vimdoc": {
-      "key": "5405d5a77360a94d",
+      "key": "4bb0a74fb5ad1e8d",
       "exit": 0,
       "stdout": "- Check bolt.\n  - Log 11.\n- Check plate.\n",
       "stderr": ""
@@ -118,41 +118,41 @@
     "captioned-table#read": {
       "key": "a9090c2440c62fd3",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"check-table\",[],[]],[null,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Rail\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"values\"}]}]],[[{\"t\":\"AlignLeft\"},{\"t\":\"ColWidthDefault\"}],[{\"t\":\"AlignRight\"},{\"t\":\"ColWidthDefault\"}]],[[\"\",[],[]],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Item\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Value\"}]}]]]]]],[[[\"\",[],[]],0,[],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"bolt\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"11\"}]}]]]]]]],[[\"\",[],[]],[]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"check-table\",[],[]],[null,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Rail\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"values\"}]}]],[[{\"t\":\"AlignLeft\"},{\"t\":\"ColWidthDefault\"}],[{\"t\":\"AlignRight\"},{\"t\":\"ColWidthDefault\"}]],[[\"\",[],[]],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Item\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Value\"}]}]]]]]],[[[\"\",[],[]],0,[],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"bolt\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"11\"}]}]]]]]]],[[\"\",[],[]],[]]]}]}\n",
       "stderr": ""
     },
     "captioned-table#write:haddock": {
-      "key": "d5621731a08e65a0",
+      "key": "ccc51d38246db128",
       "exit": 0,
       "stdout": "+------+-------+\n| Item | Value |\n+:=====+======:+\n| bolt | 11    |\n+------+-------+\n\nRail check values\n",
       "stderr": ""
     },
     "captioned-table#write:muse": {
-      "key": "504baab84a0353d5",
+      "key": "da713ba5c0a6c555",
       "exit": 0,
       "stdout": " Item || Value\n bolt |  11\n |+ Rail check values +|\n",
       "stderr": ""
     },
     "captioned-table#write:opml": {
-      "key": "cad6afc4f63a4655",
+      "key": "24f1f2da2271cfd5",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
     },
     "captioned-table#write:t2t": {
-      "key": "4a75a3938533ad34",
+      "key": "aaec84724d7937bc",
       "exit": 0,
       "stdout": "Rail check values\n|Item  |  Value|\n|bolt  |     11|\n",
       "stderr": ""
     },
     "captioned-table#write:textile": {
-      "key": "8b56133b71934aa1",
+      "key": "995ea0713d24ed71",
       "exit": 0,
       "stdout": "<table>\n<caption>Rail check values</caption>\n<thead>\n<tr>\n<th align=\"left\">Item</th>\n<th align=\"right\">Value</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td align=\"left\">bolt</td>\n<td align=\"right\">11</td>\n</tr>\n</tbody>\n</table>\n",
       "stderr": ""
     },
     "captioned-table#write:vimdoc": {
-      "key": "b042d48bc305f0d3",
+      "key": "d7653f0a7fc8d4db",
       "exit": 0,
       "stdout": "    Item     Value ~\n    bolt        11\n\n    Rail check values\n",
       "stderr": ""
@@ -196,41 +196,41 @@
     "code-block#read": {
       "key": "41db2345b02eb06c",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"CodeBlock\",\"c\":[[\"sample-code\",[\"python\"],[]],\"value = 11\\nprint(value < 25)\"]},{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"bolt\\n  plate\\n\"]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"CodeBlock\",\"c\":[[\"sample-code\",[\"python\"],[]],\"value = 11\\nprint(value < 25)\"]},{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"bolt\\n  plate\\n\"]}]}\n",
       "stderr": ""
     },
     "code-block#write:haddock": {
-      "key": "adda97bfe30536e4",
+      "key": "e9718188a48a4d0c",
       "exit": 0,
       "stdout": "> value = 11\n> print(value < 25)\n\n> bolt\n>   plate\n",
       "stderr": ""
     },
     "code-block#write:muse": {
-      "key": "f35ba1b68691294f",
+      "key": "489179958f6f35f7",
       "exit": 0,
       "stdout": "<example>\nvalue = 11\nprint(value < 25)\n</example>\n\n<example>\nbolt\n  plate\n</example>\n",
       "stderr": ""
     },
     "code-block#write:opml": {
-      "key": "523a7bd39b29dccf",
+      "key": "9dd6522be8e47177",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
     },
     "code-block#write:t2t": {
-      "key": "71379f6604b64e38",
+      "key": "4dd12ba24267a1b0",
       "exit": 0,
       "stdout": "```\nvalue = 11\nprint(value < 25)\n```\n\n```\nbolt\n  plate\n```\n",
       "stderr": ""
     },
     "code-block#write:textile": {
-      "key": "f094c6c51fcfb39b",
+      "key": "f5107455a33e1193",
       "exit": 0,
       "stdout": "bc(python). value = 11\nprint(value < 25)\n\n\nbc. bolt\n  plate\n\n\n",
       "stderr": ""
     },
     "code-block#write:vimdoc": {
-      "key": "fd1abc56d9fa0009",
+      "key": "2ad30b8508749349",
       "exit": 0,
       "stdout": ">python\n    value = 11\n    print(value < 25)\n<\n>\n    bolt\n      plate\n<\n",
       "stderr": ""
@@ -274,41 +274,41 @@
     "definition-list#read": {
       "key": "0bb1f54c4f679098",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"Limit\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Highest\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"permitted\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"11.\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"See\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log.\"}]}]]],[[{\"t\":\"Str\",\"c\":\"Zero\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Start\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"value.\"}]}]]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"Limit\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Highest\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"permitted\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"11.\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"See\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log.\"}]}]]],[[{\"t\":\"Str\",\"c\":\"Zero\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"Start\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"value.\"}]}]]]]}]}\n",
       "stderr": ""
     },
     "definition-list#write:haddock": {
-      "key": "db60672549b2826a",
+      "key": "655a416cc81e3342",
       "exit": 0,
       "stdout": "[Limit]\n    Highest permitted 11.\n    See the log.\n[Zero]\n    Start value.\n",
       "stderr": ""
     },
     "definition-list#write:muse": {
-      "key": "ce08d2d429b15223",
+      "key": "d968e0c1417dd91b",
       "exit": 0,
       "stdout": " Limit :: Highest permitted 11.\n       :: See the log.\n Zero :: Start value.\n",
       "stderr": ""
     },
     "definition-list#write:opml": {
-      "key": "076a17f2f0d25ca3",
+      "key": "dbcb0037f0fd7b9b",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
     },
     "definition-list#write:t2t": {
-      "key": "d5e1aa9f29224266",
+      "key": "883846b0cc15620e",
       "exit": 0,
       "stdout": ": **Limit**\n  Highest permitted 11.\n  See the log.\n: **Zero**\n  Start value.\n",
       "stderr": ""
     },
     "definition-list#write:textile": {
-      "key": "5392c47fe4576237",
+      "key": "e6851bc2b2d080af",
       "exit": 0,
       "stdout": "<dl>\n<dt>Limit</dt>\n<dd>Highest permitted 11.</dd>\n<dd>See the log.</dd>\n<dt>Zero</dt>\n<dd>Start value.</dd>\n</dl>\n",
       "stderr": ""
     },
     "definition-list#write:vimdoc": {
-      "key": "185298bee1a253d5",
+      "key": "fae3c4025867dd7d",
       "exit": 0,
       "stdout": "Limit\n    Highest permitted 11.\n    See the log.\nZero\n    Start value.\n",
       "stderr": ""
@@ -352,41 +352,41 @@
     "div-and-span#read": {
       "key": "aa368619593b665a",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"check-panel\",[\"inspection\"],[[\"lang\",\"en\"]]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Span\",\"c\":[[\"check-step\",[\"label\"],[[\"title\",\"Check location\"]]],[{\"t\":\"Str\",\"c\":\"Rail\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"}]]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"bolt\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"check-panel\",[\"inspection\"],[[\"lang\",\"en\"]]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Span\",\"c\":[[\"check-step\",[\"label\"],[[\"title\",\"Check location\"]]],[{\"t\":\"Str\",\"c\":\"Rail\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"}]]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"bolt\"}]}]]}]}\n",
       "stderr": ""
     },
     "div-and-span#write:haddock": {
-      "key": "3f868df76a90e205",
+      "key": "5a87bff5e8b4cb15",
       "exit": 0,
       "stdout": "Rail check bolt\n",
       "stderr": ""
     },
     "div-and-span#write:muse": {
-      "key": "81c5cb87a324d066",
+      "key": "ffdd222d451ecf26",
       "exit": 0,
       "stdout": "#check-step <class name=\"label\">Rail check</class> bolt\n",
       "stderr": ""
     },
     "div-and-span#write:opml": {
-      "key": "8f059800d4e8eae6",
+      "key": "e800d64bead881a6",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
     },
     "div-and-span#write:t2t": {
-      "key": "f88c1a6f72b0ae89",
+      "key": "d936841666b2cb89",
       "exit": 0,
       "stdout": "Rail check bolt\n\n",
       "stderr": ""
     },
     "div-and-span#write:textile": {
-      "key": "f4cfaabbd6dbb9c2",
+      "key": "3dbd42d3228441f2",
       "exit": 0,
       "stdout": "<div id=\"check-panel\" class=\"inspection\" lang=\"en\">\n\nRail check bolt\n\n\n</div>\n",
       "stderr": ""
     },
     "div-and-span#write:vimdoc": {
-      "key": "e8d935a4d4c38660",
+      "key": "0e4f85e1ea185fe0",
       "exit": 0,
       "stdout": "Rail check bolt\n",
       "stderr": ""
@@ -430,41 +430,41 @@
     "headings#read": {
       "key": "e06695319f81fced",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"bolt\",[],[]],[{\"t\":\"Str\",\"c\":\"Rail\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Start\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"here.\"}]},{\"t\":\"Header\",\"c\":[2,[\"details\",[\"unnumbered\"],[]],[{\"t\":\"Str\",\"c\":\"Readings\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plate.\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"bolt\",[],[]],[{\"t\":\"Str\",\"c\":\"Rail\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Start\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"here.\"}]},{\"t\":\"Header\",\"c\":[2,[\"details\",[\"unnumbered\"],[]],[{\"t\":\"Str\",\"c\":\"Readings\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plate.\"}]}]}\n",
       "stderr": ""
     },
     "headings#write:haddock": {
-      "key": "c7bee27da73b25c5",
+      "key": "fc6beb3376d77de5",
       "exit": 0,
       "stdout": "= Rail check\n#bolt#\n\nStart here.\n\n== Readings\n#details#\n\nCheck plate.\n",
       "stderr": ""
     },
     "headings#write:muse": {
-      "key": "c99aa09ac06c4290",
+      "key": "b3df50556a81dfa0",
       "exit": 0,
       "stdout": "#bolt\n* Rail check\n\nStart here.\n\n#details\n** Readings\n\nCheck plate.\n",
       "stderr": ""
     },
     "headings#write:opml": {
-      "key": "a374503a27cb2110",
+      "key": "af959a503a9c1620",
       "exit": 0,
       "stdout": "<outline text=\"Rail check\" _note=\"Start here.\">\n  <outline text=\"Readings\" _note=\"Check plate.\">\n  </outline>\n</outline>\n",
       "stderr": ""
     },
     "headings#write:t2t": {
-      "key": "aecf4c95090cdb99",
+      "key": "fef949c520904e99",
       "exit": 0,
       "stdout": "= Rail check =\n\nStart here.\n\n== Readings ==\n\nCheck plate.\n",
       "stderr": ""
     },
     "headings#write:textile": {
-      "key": "40e36f4b684d544c",
+      "key": "274a81ee2ca789fc",
       "exit": 0,
       "stdout": "h1(#bolt). Rail check\n\nStart here.\n\nh2(unnumbered#details). Readings\n\nCheck plate.\n",
       "stderr": ""
     },
     "headings#write:vimdoc": {
-      "key": "348e37d6c8defbee",
+      "key": "88d46ff4a86b79ee",
       "exit": 0,
       "stdout": "========================================================================\nRail check                                                          *bolt*\n\nStart here.\n\n------------------------------------------------------------------------\nReadings                                                         *details*\n\nCheck plate.\n",
       "stderr": ""
@@ -508,41 +508,41 @@
     "horizontal-rule#read": {
       "key": "03acc7b9e92903ab",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"bolt\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check.\"}]},{\"t\":\"HorizontalRule\"},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"After\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plate\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check.\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Before\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"bolt\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check.\"}]},{\"t\":\"HorizontalRule\"},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"After\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plate\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check.\"}]}]}\n",
       "stderr": ""
     },
     "horizontal-rule#write:haddock": {
-      "key": "e0647c3b2b9732a4",
+      "key": "bd18fae421e9d9bc",
       "exit": 0,
       "stdout": "Before the bolt check.\n\n________________________________________________________________________\n\nAfter the plate check.\n",
       "stderr": ""
     },
     "horizontal-rule#write:muse": {
-      "key": "e4f509c9a084d5df",
+      "key": "448a974768696ad7",
       "exit": 0,
       "stdout": "Before the bolt check.\n\n----\n\nAfter the plate check.\n",
       "stderr": ""
     },
     "horizontal-rule#write:opml": {
-      "key": "af746bdbf9b7015f",
+      "key": "a5cdb39dc37c9e57",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
     },
     "horizontal-rule#write:t2t": {
-      "key": "a466b06933b6a688",
+      "key": "2f8156b3d7539090",
       "exit": 0,
       "stdout": "Before the bolt check.\n\n\n--------------------\n\nAfter the plate check.\n",
       "stderr": ""
     },
     "horizontal-rule#write:textile": {
-      "key": "9388c03dc8db563b",
+      "key": "3efe52bdcedf39f3",
       "exit": 0,
       "stdout": "Before the bolt check.\n\n<hr />\n\nAfter the plate check.\n",
       "stderr": ""
     },
     "horizontal-rule#write:vimdoc": {
-      "key": "952051230394ec5d",
+      "key": "11cf602b88362265",
       "exit": 0,
       "stdout": "Before the bolt check.\n\n * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *\n\nAfter the plate check.\n",
       "stderr": ""
@@ -586,41 +586,41 @@
     "image#read": {
       "key": "8ebdf68cd1a2373b",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"sample\",[],[[\"width\",\"24px\"]]],[{\"t\":\"Str\",\"c\":\"Rail\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sample\"}],[\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC\",\"Blue pixel\"]]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Image\",\"c\":[[\"sample\",[],[[\"width\",\"24px\"]]],[{\"t\":\"Str\",\"c\":\"Rail\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sample\"}],[\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC\",\"Blue pixel\"]]}]}]}\n",
       "stderr": ""
     },
     "image#write:haddock": {
-      "key": "f1302c6f6ea777fa",
+      "key": "70d0a0d87b14217a",
       "exit": 0,
       "stdout": "<<data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC Rail check sample>>\n",
       "stderr": ""
     },
     "image#write:muse": {
-      "key": "edff11adfd44bc6b",
+      "key": "1460fb1f84756c1b",
       "exit": 0,
       "stdout": "[[data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC][Blue pixel]]\n",
       "stderr": ""
     },
     "image#write:opml": {
-      "key": "6446b299413a97eb",
+      "key": "096224db56a94f9b",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
     },
     "image#write:t2t": {
-      "key": "7f6855203de3ad9e",
+      "key": "15c6bcd5d02b73fe",
       "exit": 0,
       "stdout": "[data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC?24|Blue pixel]\n",
       "stderr": ""
     },
     "image#write:textile": {
-      "key": "9a5684432bf1da87",
+      "key": "357820f0e2b06b97",
       "exit": 0,
       "stdout": "!{width:24px;height:auto;}data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQjqwHAAGeAPzT8N5xAAAAAElFTkSuQmCC(Blue pixel)!\n",
       "stderr": ""
     },
     "image#write:vimdoc": {
-      "key": "eb8a017495b93ff9",
+      "key": "0c004c3b24d34dd9",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
@@ -664,41 +664,41 @@
     "inline-styles#read": {
       "key": "e4ce86177ac258b0",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"bolt\"}]},{\"t\":\"Space\"},{\"t\":\"Strong\",\"c\":[{\"t\":\"Str\",\"c\":\"plate\"}]},{\"t\":\"Space\"},{\"t\":\"Code\",\"c\":[[\"\",[],[]],\"a_b + 2\"]},{\"t\":\"Space\"},{\"t\":\"Strikeout\",\"c\":[{\"t\":\"Str\",\"c\":\"retired\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"H\"},{\"t\":\"Subscript\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]},{\"t\":\"Str\",\"c\":\"O\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"m\"},{\"t\":\"Superscript\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"bolt\"}]},{\"t\":\"Space\"},{\"t\":\"Strong\",\"c\":[{\"t\":\"Str\",\"c\":\"plate\"}]},{\"t\":\"Space\"},{\"t\":\"Code\",\"c\":[[\"\",[],[]],\"a_b + 2\"]},{\"t\":\"Space\"},{\"t\":\"Strikeout\",\"c\":[{\"t\":\"Str\",\"c\":\"retired\"}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"H\"},{\"t\":\"Subscript\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]},{\"t\":\"Str\",\"c\":\"O\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"m\"},{\"t\":\"Superscript\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]}]}]}\n",
       "stderr": ""
     },
     "inline-styles#write:haddock": {
-      "key": "b467cc88a75aed98",
+      "key": "8109c16e17644720",
       "exit": 0,
       "stdout": "/bolt/ __plate__ @a_b + 2@ ~~retired~~ H2O m2\n",
       "stderr": ""
     },
     "inline-styles#write:muse": {
-      "key": "3967bb23608e5199",
+      "key": "3094b78344aacf61",
       "exit": 0,
       "stdout": "*bolt* **plate** =a_b + 2= <del>retired</del> H<sub>2</sub>O\nm<sup>2</sup>\n",
       "stderr": ""
     },
     "inline-styles#write:opml": {
-      "key": "72c9004227af5c19",
+      "key": "32f6d6f9f42a71e1",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
     },
     "inline-styles#write:t2t": {
-      "key": "82648159a34031ec",
+      "key": "68138ff4a5dd4fc4",
       "exit": 0,
       "stdout": "//bolt// **plate** ``a_b + 2`` --retired-- H<sub>2</sub>O m<sup>2</sup>\n",
       "stderr": ""
     },
     "inline-styles#write:textile": {
-      "key": "10a1031ebde91eb5",
+      "key": "07d3c614d60e241d",
       "exit": 0,
       "stdout": "_bolt_ *plate* @a_b + 2@ -retired- H[~2~]O m[^2^]\n",
       "stderr": ""
     },
     "inline-styles#write:vimdoc": {
-      "key": "929b03e1ebe2b6bf",
+      "key": "574607bc41b60657",
       "exit": 0,
       "stdout": "bolt plate `a_b + 2` retired H2O m2\n",
       "stderr": ""
@@ -742,41 +742,41 @@
     "links#read": {
       "key": "1afdb2ff066c867d",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"Read\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"bolt\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log\"}],[\"https://example.invalid/log?mode=day&view=full\",\"Open log\"]]},{\"t\":\"Space\"},{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"section\"}],[\"#plate\",\"\"]]}]},{\"t\":\"Header\",\"c\":[2,[\"plate\",[],[]],[{\"t\":\"Str\",\"c\":\"Log\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"entry\"}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"Read\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"bolt\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log\"}],[\"https://example.invalid/log?mode=day&view=full\",\"Open log\"]]},{\"t\":\"Space\"},{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"section\"}],[\"#plate\",\"\"]]}]},{\"t\":\"Header\",\"c\":[2,[\"plate\",[],[]],[{\"t\":\"Str\",\"c\":\"Log\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"entry\"}]]}]}\n",
       "stderr": ""
     },
     "links#write:haddock": {
-      "key": "44fb38f95371c0bb",
+      "key": "4b115652c23e85f3",
       "exit": 0,
       "stdout": "<https://example.invalid/log?mode=day&view=full Read the bolt log>\n<#plate section>\n\n== Log entry\n#plate#\n",
       "stderr": ""
     },
     "links#write:muse": {
-      "key": "46a27247c4921462",
+      "key": "ea5d13e6b6c1d2da",
       "exit": 0,
       "stdout": "[[https://example.invalid/log?mode=day&view=full][Read the bolt log]]\n[[#plate][section]]\n\n#plate\n** Log entry\n",
       "stderr": ""
     },
     "links#write:opml": {
-      "key": "9dca5f40c971bee2",
+      "key": "eb08840511e6155a",
       "exit": 0,
       "stdout": "<outline text=\"Log entry\">\n</outline>\n",
       "stderr": ""
     },
     "links#write:t2t": {
-      "key": "e9cc459d9484158f",
+      "key": "263bb8d9bd6bfd97",
       "exit": 0,
       "stdout": "[Read the bolt log https://example.invalid/log?mode=day&view=full] [section #plate]\n\n== Log entry ==\n",
       "stderr": ""
     },
     "links#write:textile": {
-      "key": "d146f5750fb6296e",
+      "key": "9aad055f83ff2f46",
       "exit": 0,
       "stdout": "\"Read the bolt log\":https://example.invalid/log?mode=day&view=full \"section\":#plate\n\nh2(#plate). Log entry\n",
       "stderr": ""
     },
     "links#write:vimdoc": {
-      "key": "e05602b5616203f0",
+      "key": "2a2a5631f7057db8",
       "exit": 0,
       "stdout": "Read the bolt log https://example.invalid/log?mode=day&view=full section\n#plate\n\n------------------------------------------------------------------------\nLog entry                                                          *plate*\n",
       "stderr": ""
@@ -820,41 +820,41 @@
     "notes#read": {
       "key": "4f4ddd0a868a9152",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"bolt\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Use\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lower\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"mark.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"scale.\"}]}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plate\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Use\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"upper\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"mark.\"}]}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"bolt\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Use\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lower\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"mark.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"scale.\"}]}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plate\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Use\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"upper\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"mark.\"}]}]}]}]}\n",
       "stderr": ""
     },
     "notes#write:haddock": {
-      "key": "6911a9bd62f8ebdd",
+      "key": "699e399f29788d9d",
       "exit": 0,
       "stdout": "bolt<#notes [1]> plate<#notes [2]>\n\n#notes#\n\n1.  Use the lower mark.\n\n    /Check the scale./\n\n2.  Use the upper mark.\n",
       "stderr": ""
     },
     "notes#write:muse": {
-      "key": "798da6a9ffa582e6",
+      "key": "75b021ca31366f2e",
       "exit": 0,
       "stdout": "bolt[1] plate[2]\n\n[1] Use the lower mark.\n\n    *Check the scale.*\n\n[2] Use the upper mark.\n",
       "stderr": ""
     },
     "notes#write:opml": {
-      "key": "673a71a256e17966",
+      "key": "5019ed7f9a483dae",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
     },
     "notes#write:t2t": {
-      "key": "34d15be2d1979c71",
+      "key": "8010c57fc8b83591",
       "exit": 0,
       "stdout": "bolt(Use the lower mark.\n\n//Check the scale.//) plate(Use the upper mark.)\n",
       "stderr": ""
     },
     "notes#write:textile": {
-      "key": "92bfa3a32b43d542",
+      "key": "24b670f7709b68da",
       "exit": 0,
       "stdout": "bolt[1] plate[2]\n\n\nfn1. Use the lower mark.\n\n_Check the scale._\n\n\nfn2. Use the upper mark.\n\n\n",
       "stderr": ""
     },
     "notes#write:vimdoc": {
-      "key": "897f45f74cb2e690",
+      "key": "08c505dcbb22b6f0",
       "exit": 0,
       "stdout": "bolt |footnote1| plate |footnote2|\n\n * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *\n\n                                                               *footnote1*\nUse the lower mark.\n\nCheck the scale.\n\n                                                               *footnote2*\nUse the upper mark.\n",
       "stderr": ""
@@ -898,41 +898,41 @@
     "ordered-list#read": {
       "key": "bf59fae4f0e4bc98",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[4,{\"t\":\"UpperRoman\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Open\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"bolt.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Wait\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"for\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"signal.\"}]}],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Close\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plate.\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[4,{\"t\":\"UpperRoman\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Open\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"bolt.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Wait\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"for\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"signal.\"}]}],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Close\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"plate.\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-list#write:haddock": {
-      "key": "b9d2efdc7c64eb55",
+      "key": "31abade4830ed805",
       "exit": 0,
       "stdout": "4)  Open bolt.\n\n    Wait for the signal.\n\n5)  Close plate.\n",
       "stderr": ""
     },
     "ordered-list#write:muse": {
-      "key": "afa0164143da2128",
+      "key": "be4d64f1da3a07e8",
       "exit": 0,
       "stdout": " IV. Open bolt.\n\n     Wait for the signal.\n V. Close plate.\n",
       "stderr": ""
     },
     "ordered-list#write:opml": {
-      "key": "20000c44d04dd3a8",
+      "key": "93e7b61849d5d268",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
     },
     "ordered-list#write:t2t": {
-      "key": "2c0b6825204e1211",
+      "key": "e709051b2efcde91",
       "exit": 0,
       "stdout": "+ Open bolt.\nWait for the signal.\n+ Close plate.\n",
       "stderr": ""
     },
     "ordered-list#write:textile": {
-      "key": "e278cdf0a618364c",
+      "key": "c64d1db49d0210dc",
       "exit": 0,
       "stdout": "<ol start=\"4\" style=\"list-style-type: upper-roman;\">\n<li><p>Open bolt.</p>\n<p>Wait for the signal.</p></li>\n<li><p>Close plate.</p></li>\n</ol>\n",
       "stderr": ""
     },
     "ordered-list#write:vimdoc": {
-      "key": "e8bb1c3ab9fc09ba",
+      "key": "0f76b95caa4248ba",
       "exit": 0,
       "stdout": "IV) Open bolt.\n\n    Wait for the signal.\n\nV) Close plate.\n",
       "stderr": ""
@@ -976,41 +976,41 @@
     "paragraphs#read": {
       "key": "d096efed3cee570a",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Rail\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Read\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"slowly.\"},{\"t\":\"SoftBreak\"},{\"t\":\"Str\",\"c\":\"Stop.\"},{\"t\":\"LineBreak\"},{\"t\":\"Str\",\"c\":\"Café & <check>\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Rail\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"log.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Read\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"slowly.\"},{\"t\":\"SoftBreak\"},{\"t\":\"Str\",\"c\":\"Stop.\"},{\"t\":\"LineBreak\"},{\"t\":\"Str\",\"c\":\"Café & <check>\"}]}]}\n",
       "stderr": ""
     },
     "paragraphs#write:haddock": {
-      "key": "f32bbef0bc645158",
+      "key": "16af126a52b263a0",
       "exit": 0,
       "stdout": "Rail check log.\n\nRead slowly. Stop.\nCafé & \\<check>\n",
       "stderr": ""
     },
     "paragraphs#write:muse": {
-      "key": "afced3ff1a4df157",
+      "key": "4d9e7a46b311cd9f",
       "exit": 0,
       "stdout": "Rail check log.\n\nRead slowly. Stop.<br>\n<verbatim>Café & <check></verbatim>\n",
       "stderr": ""
     },
     "paragraphs#write:opml": {
-      "key": "5bab2618d0ebc3d7",
+      "key": "22a6b53d800b501f",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
     },
     "paragraphs#write:t2t": {
-      "key": "857a5b275d60646c",
+      "key": "4b94a3eef09ef8f4",
       "exit": 0,
       "stdout": "Rail check log.\n\nRead slowly. Stop.\\\\\nCafé & <check>\n",
       "stderr": ""
     },
     "paragraphs#write:textile": {
-      "key": "8dc4da150bbbb913",
+      "key": "2b35eaa5c896034b",
       "exit": 0,
       "stdout": "Rail check log.\n\nRead slowly. Stop.\nCafé &amp; &lt;check&gt;\n",
       "stderr": ""
     },
     "paragraphs#write:vimdoc": {
-      "key": "7469aa91388f09dd",
+      "key": "f9e4f9b9b26ac325",
       "exit": 0,
       "stdout": "Rail check log.\n\nRead slowly. Stop.\nCafé & <check>\n",
       "stderr": ""
@@ -1054,41 +1054,41 @@
     "quote#read": {
       "key": "b0a3ebef0a235dac",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Quoted\",\"c\":[{\"t\":\"DoubleQuote\"},[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"bolt.\"}]]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Record\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"result.\"}]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Continue\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"test.\"}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Quoted\",\"c\":[{\"t\":\"DoubleQuote\"},[{\"t\":\"Str\",\"c\":\"Check\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"bolt.\"}]]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Record\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"result.\"}]}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Continue\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"the\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"test.\"}]}]}\n",
       "stderr": ""
     },
     "quote#write:haddock": {
-      "key": "84674786cbe5005b",
+      "key": "e95be8559efbb1b3",
       "exit": 0,
       "stdout": "“Check bolt.”\n\nRecord the result.\n\nContinue the test.\n",
       "stderr": ""
     },
     "quote#write:muse": {
-      "key": "30ed8ed36df64fcc",
+      "key": "55fa985b874cc624",
       "exit": 0,
       "stdout": "<quote>\n“Check bolt.”\n\nRecord the result.\n</quote>\n\nContinue the test.\n",
       "stderr": ""
     },
     "quote#write:opml": {
-      "key": "97af16db168e9f4c",
+      "key": "e6fcfcab2d05dda4",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
     },
     "quote#write:t2t": {
-      "key": "b23748075cedea97",
+      "key": "6d90b130c720184f",
       "exit": 0,
       "stdout": "“Check bolt.”\n\nRecord the result.\n\nContinue the test.\n",
       "stderr": ""
     },
     "quote#write:textile": {
-      "key": "db895ef43e5c9770",
+      "key": "5b655a3410de08f8",
       "exit": 0,
       "stdout": "<blockquote>\n\n\"Check bolt.\"\n\nRecord the result.\n\n</blockquote>\n\nContinue the test.\n",
       "stderr": ""
     },
     "quote#write:vimdoc": {
-      "key": "0f2cb93608f6a9da",
+      "key": "e3b7e841a52e30f2",
       "exit": 0,
       "stdout": "  \"Check bolt.\"\n\n  Record the result.\n\nContinue the test.\n",
       "stderr": ""

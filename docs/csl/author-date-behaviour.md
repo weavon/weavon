@@ -1,6 +1,6 @@
 # Pandoc default author-date behaviour
 
-Oracle: pandoc 3.14
+Oracle: pandoc 3.15
 
 The tables give observed output from `--citeproc` with no style argument.
 All references and citation text are synthetic. Source IDs identify rows in
@@ -125,7 +125,7 @@ Additional baseline fields <code>{&quot;publisher&quot;:&quot;Map House&quot;,&q
 | Status with date | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> In <em>The Atlas of River Lands</em>. Map House, in press. | `M02.14` |
 | Original date | (Reed [1913] 2031) | `x` Reed, Ada J. (1913) 2031. <span>“The Map of a River: A Field Guide.”</span> In <em>The Atlas of River Lands</em>. Map House. | `M02.15` |
 | Edition | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> In <em>The Atlas of River Lands</em>, 3rd ed. Map House. | `M02.16` |
-| Number of volumes | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> In <em>The Atlas of River Lands</em>, 4 vols. Map House. | `M02.17` |
+| Number of volumes | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> In <em>The Atlas of River Lands</em>. Map House. | `M02.17` |
 | Collection | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> In <em>The Atlas of River Lands</em>. Survey Series 2. Map House. | `M02.18` |
 | DOI | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> In <em>The Atlas of River Lands</em>. Map House. <a href="https://doi.org/10.1234/river">https://doi.org/10.1234/river</a>. | `M02.19` |
 | URL and accessed | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> In <em>The Atlas of River Lands</em>. Map House. <a href="https://example.org/maps">https://example.org/maps</a>. | `M02.20` |
@@ -165,27 +165,27 @@ Additional baseline fields <code>{&quot;container-title&quot;:&quot;the survey q
 
 | Input change | Citation | Bibliography entry | Source |
 | --- | --- | --- | --- |
-| 1 author | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em> 12 (3): 101–29. | `M04.01` |
-| 2 authors | (Reed and Lake 2031) | `x` Reed, Ada J., and Bo Lake. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em> 12 (3): 101–29. | `M04.02` |
-| 3 authors | (Reed et al. 2031) | `x` Reed, Ada J., Bo Lake, and Cy Baker. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em> 12 (3): 101–29. | `M04.03` |
-| 4 authors | (Reed et al. 2031) | `x` Reed, Ada J., Bo Lake, Cy Baker, and Di Moor. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em> 12 (3): 101–29. | `M04.04` |
-| 11 authors | (Reed et al. 2031) | `x` Reed, Ada J., Bo Lake, Cy Baker, et al. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em> 12 (3): 101–29. | `M04.05` |
-| Editor only | (Holt 2031) | `x` Holt, Eve, ed. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em> 12 (3): 101–29. | `M04.06` |
-| Translator | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Translated by Tam Vale. <em>The Survey Quarterly</em> 12 (3): 101–29. | `M04.07` |
-| Translator only | (Vale 2031) | `x` Vale, Tam, trans. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em> 12 (3): 101–29. | `M04.08` |
-| No author | (<em>The Survey Quarterly</em> 2031) | `x` <em>The Survey Quarterly</em>. 2031. <span>“The Map of a River: A Field Guide.”</span> Vol. 12 (3): 101–29. | `M04.09` |
-| No date | (Reed, n.d.) | `x` Reed, Ada J. n.d. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em> 12 (3): 101–29. | `M04.10` |
-| Date range | (Reed 2030–2031) | `x` Reed, Ada J. 2030–2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em> 12 (3): 101–29. | `M04.11` |
-| Season | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em> 12 (3): 101–29. | `M04.12` |
-| Status without date | (Reed, forthcoming) | `x` Reed, Ada J. Forthcoming. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em> 12 (3): 101–29. | `M04.13` |
-| Status with date | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em> 12 (3): 101–29. | `M04.14` |
-| Original date | (Reed [1913] 2031) | `x` Reed, Ada J. (1913) 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em> 12 (3): 101–29. | `M04.15` |
-| Edition | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em> 12 (3): 101–29. | `M04.16` |
-| Number of volumes | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em> 12 (3): 101–29. | `M04.17` |
-| Collection | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em>, Survey series, vol. 12 (3): 101–29. | `M04.18` |
-| DOI | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em> 12 (3): 101–29. <a href="https://doi.org/10.1234/river">https://doi.org/10.1234/river</a>. | `M04.19` |
-| URL and accessed | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em> 12 (3): 101–29. <a href="https://example.org/maps">https://example.org/maps</a>. | `M04.20` |
-| Short container title | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em> 12 (3): 101–29. | `M04.21` |
+| 1 author | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em>, September 24. | `M04.01` |
+| 2 authors | (Reed and Lake 2031) | `x` Reed, Ada J., and Bo Lake. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em>, September 24. | `M04.02` |
+| 3 authors | (Reed et al. 2031) | `x` Reed, Ada J., Bo Lake, and Cy Baker. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em>, September 24. | `M04.03` |
+| 4 authors | (Reed et al. 2031) | `x` Reed, Ada J., Bo Lake, Cy Baker, and Di Moor. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em>, September 24. | `M04.04` |
+| 11 authors | (Reed et al. 2031) | `x` Reed, Ada J., Bo Lake, Cy Baker, et al. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em>, September 24. | `M04.05` |
+| Editor only | (Holt 2031) | `x` Holt, Eve, ed. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em>, September 24. | `M04.06` |
+| Translator | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Translated by Tam Vale. <em>The Survey Quarterly</em>, September 24. | `M04.07` |
+| Translator only | (Vale 2031) | `x` Vale, Tam, trans. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em>, September 24. | `M04.08` |
+| No author | (<em>The Survey Quarterly</em> 2031) | `x` <em>The Survey Quarterly</em>. 2031. <span>“The Map of a River: A Field Guide.”</span> September 24. | `M04.09` |
+| No date | (Reed, n.d.) | `x` Reed, Ada J. n.d. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em>. | `M04.10` |
+| Date range | (Reed 2030–2031) | `x` Reed, Ada J. 2030–2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em>, December 29–January 2. | `M04.11` |
+| Season | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em>, Summer. | `M04.12` |
+| Status without date | (Reed, forthcoming) | `x` Reed, Ada J. Forthcoming. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em>. | `M04.13` |
+| Status with date | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em>, In press September 24. | `M04.14` |
+| Original date | (Reed [1913] 2031) | `x` Reed, Ada J. (1913) 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em>, September 24. | `M04.15` |
+| Edition | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em>, September 24. 3rd ed. | `M04.16` |
+| Number of volumes | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em>, September 24. | `M04.17` |
+| Collection | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em>, Survey series, September 24. | `M04.18` |
+| DOI | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em>, September 24. <a href="https://doi.org/10.1234/river">https://doi.org/10.1234/river</a>. | `M04.19` |
+| URL and accessed | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em>, September 24. <a href="https://example.org/maps">https://example.org/maps</a>. | `M04.20` |
+| Short container title | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>The Survey Quarterly</em>, September 24. | `M04.21` |
 
 ### `article-newspaper`
 
@@ -193,27 +193,27 @@ Additional baseline fields <code>{&quot;container-title&quot;:&quot;the survey q
 
 | Input change | Citation | Bibliography entry | Source |
 | --- | --- | --- | --- |
-| 1 author | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. | `M05.01` |
-| 2 authors | (Reed and Lake 2031) | `x` Reed, Ada J., and Bo Lake. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. | `M05.02` |
-| 3 authors | (Reed et al. 2031) | `x` Reed, Ada J., Bo Lake, and Cy Baker. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. | `M05.03` |
-| 4 authors | (Reed et al. 2031) | `x` Reed, Ada J., Bo Lake, Cy Baker, and Di Moor. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. | `M05.04` |
-| 11 authors | (Reed et al. 2031) | `x` Reed, Ada J., Bo Lake, Cy Baker, et al. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. | `M05.05` |
-| Editor only | (Holt 2031) | `x` Holt, Eve, ed. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. | `M05.06` |
-| Translator | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. Translated by Tam Vale. <em>The Survey Quarterly</em>, September 24. | `M05.07` |
-| Translator only | (Vale 2031) | `x` Vale, Tam, trans. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. | `M05.08` |
-| No author | (<em>The Survey Quarterly</em> 2031) | `x` <em>The Survey Quarterly</em>. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. September 24. | `M05.09` |
-| No date | (Reed, n.d.) | `x` Reed, Ada J. n.d. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>. | `M05.10` |
-| Date range | (Reed 2030–2031) | `x` Reed, Ada J. 2030–2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, December 29–January 2. | `M05.11` |
-| Season | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, Summer. | `M05.12` |
-| Status without date | (Reed, forthcoming) | `x` Reed, Ada J. Forthcoming. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>. | `M05.13` |
-| Status with date | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, In press September 24. | `M05.14` |
-| Original date | (Reed [1913] 2031) | `x` Reed, Ada J. (1913) 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. | `M05.15` |
-| Edition | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. | `M05.16` |
-| Number of volumes | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. | `M05.17` |
-| Collection | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, Survey series, September 24. | `M05.18` |
-| DOI | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. <a href="https://doi.org/10.1234/river">https://doi.org/10.1234/river</a>. | `M05.19` |
-| URL and accessed | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. <a href="https://example.org/maps">https://example.org/maps</a>. | `M05.20` |
-| Short container title | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. | `M05.21` |
+| 1 author | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. Evening Edition. | `M05.01` |
+| 2 authors | (Reed and Lake 2031) | `x` Reed, Ada J., and Bo Lake. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. Evening Edition. | `M05.02` |
+| 3 authors | (Reed et al. 2031) | `x` Reed, Ada J., Bo Lake, and Cy Baker. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. Evening Edition. | `M05.03` |
+| 4 authors | (Reed et al. 2031) | `x` Reed, Ada J., Bo Lake, Cy Baker, and Di Moor. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. Evening Edition. | `M05.04` |
+| 11 authors | (Reed et al. 2031) | `x` Reed, Ada J., Bo Lake, Cy Baker, et al. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. Evening Edition. | `M05.05` |
+| Editor only | (Holt 2031) | `x` Holt, Eve, ed. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. Evening Edition. | `M05.06` |
+| Translator | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. Translated by Tam Vale. <em>The Survey Quarterly</em>, September 24. Evening Edition. | `M05.07` |
+| Translator only | (Vale 2031) | `x` Vale, Tam, trans. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. Evening Edition. | `M05.08` |
+| No author | (<em>The Survey Quarterly</em> 2031) | `x` <em>The Survey Quarterly</em>. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. September 24. Evening Edition. | `M05.09` |
+| No date | (Reed, n.d.) | `x` Reed, Ada J. n.d. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, Evening Edition. | `M05.10` |
+| Date range | (Reed 2030–2031) | `x` Reed, Ada J. 2030–2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, December 29–January 2. Evening Edition. | `M05.11` |
+| Season | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, Summer. Evening Edition. | `M05.12` |
+| Status without date | (Reed, forthcoming) | `x` Reed, Ada J. Forthcoming. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, Evening Edition. | `M05.13` |
+| Status with date | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, In press September 24. Evening Edition. | `M05.14` |
+| Original date | (Reed [1913] 2031) | `x` Reed, Ada J. (1913) 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. Evening Edition. | `M05.15` |
+| Edition | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. 3rd ed. | `M05.16` |
+| Number of volumes | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. Evening Edition. | `M05.17` |
+| Collection | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, Survey series, September 24. Evening Edition. | `M05.18` |
+| DOI | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. Evening Edition. <a href="https://doi.org/10.1234/river">https://doi.org/10.1234/river</a>. | `M05.19` |
+| URL and accessed | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. Evening Edition. <a href="https://example.org/maps">https://example.org/maps</a>. | `M05.20` |
+| Short container title | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Science. <em>The Survey Quarterly</em>, September 24. Evening Edition. | `M05.21` |
 
 ### `paper-conference`
 
@@ -229,14 +229,14 @@ Additional baseline fields <code>{&quot;publisher&quot;:&quot;Map House&quot;,&q
 | Editor only | (Holt 2031) | `x` Holt, Eve, ed. 2031. <span>“The Map of a River: A Field Guide.”</span> In <em>Proceedings of the Survey Congress</em>. Map House. | `M06.06` |
 | Translator | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Translated by Tam Vale. <em>Proceedings of the Survey Congress</em>, September 24, 101–29. | `M06.07` |
 | Translator only | (Vale 2031) | `x` Vale, Tam, trans. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>Proceedings of the Survey Congress</em>, September 24, 101–29. | `M06.08` |
-| No author | (<em>Proceedings of the Survey Congress</em> 2031) | `x` <em>Proceedings of the Survey Congress</em>. 2031. <span>“The Map of a River: A Field Guide.”</span> September 24, 101–29. | `M06.09` |
+| No author | (<span>“The Map of a River: A Field Guide”</span> 2031) | `x` <span>“The Map of a River: A Field Guide.”</span> 2031. <em>Proceedings of the Survey Congress</em>, September 24, 101–29. | `M06.09` |
 | No date | (Reed, n.d.) | `x` Reed, Ada J. n.d. <span>“The Map of a River: A Field Guide.”</span> <em>Proceedings of the Survey Congress</em>, 101–29. | `M06.10` |
 | Date range | (Reed 2030–2031) | `x` Reed, Ada J. 2030–2031. <span>“The Map of a River: A Field Guide.”</span> <em>Proceedings of the Survey Congress</em>, December 29–January 2, 101–29. | `M06.11` |
 | Season | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>Proceedings of the Survey Congress</em>, Summer, 101–29. | `M06.12` |
 | Status without date | (Reed, forthcoming) | `x` Reed, Ada J. Forthcoming. <span>“The Map of a River: A Field Guide.”</span> <em>Proceedings of the Survey Congress</em>, 101–29. | `M06.13` |
 | Status with date | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>Proceedings of the Survey Congress</em>, in press September 24, 101–29. | `M06.14` |
 | Original date | (Reed [1913] 2031) | `x` Reed, Ada J. (1913) 2031. <span>“The Map of a River: A Field Guide.”</span> <em>Proceedings of the Survey Congress</em>, September 24, 101–29. | `M06.15` |
-| Edition | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>Proceedings of the Survey Congress</em>, September 24. 3rd ed., 101–29. | `M06.16` |
+| Edition | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>Proceedings of the Survey Congress</em>, September 24, 101–29. | `M06.16` |
 | Number of volumes | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>Proceedings of the Survey Congress</em>, September 24, 101–29. | `M06.17` |
 | Collection | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>Proceedings of the Survey Congress</em>, Survey series, September 24, 101–29. | `M06.18` |
 | DOI | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>Proceedings of the Survey Congress</em>, September 24, 101–29. <a href="https://doi.org/10.1234/river">https://doi.org/10.1234/river</a>. | `M06.19` |
@@ -318,14 +318,14 @@ Additional baseline fields <code>{&quot;container-title&quot;:&quot;River Survey
 | Date range | (Reed 2030–2031) | `x` Reed, Ada J. 2030–2031. <span>“The Map of a River: A Field Guide.”</span> River Survey Online, December 29–January 2. | `M09.11` |
 | Season | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> River Survey Online, Summer. | `M09.12` |
 | Status without date | (Reed, forthcoming) | `x` Reed, Ada J. Forthcoming. <span>“The Map of a River: A Field Guide.”</span> River Survey Online. | `M09.13` |
-| Status with date | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> River Survey Online, In press September 24. | `M09.14` |
+| Status with date | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> River Survey Online, in press September 24. | `M09.14` |
 | Original date | (Reed [1913] 2031) | `x` Reed, Ada J. (1913) 2031. <span>“The Map of a River: A Field Guide.”</span> River Survey Online, September 24. | `M09.15` |
 | Edition | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> 3rd ed. River Survey Online, September 24. | `M09.16` |
-| Number of volumes | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> 4 vols. River Survey Online, September 24. | `M09.17` |
+| Number of volumes | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> River Survey Online, September 24. | `M09.17` |
 | Collection | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> River Survey Online, September 24. | `M09.18` |
 | DOI | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> River Survey Online, September 24. <a href="https://doi.org/10.1234/river">https://doi.org/10.1234/river</a>. | `M09.19` |
 | URL and accessed | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> River Survey Online, September 24. <a href="https://example.org/maps">https://example.org/maps</a>. | `M09.20` |
-| Short container title | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> River Survey Online, September 24. | `M09.21` |
+| Short container title | (Reed 2031) | `x` Reed, Ada J. (River Survey Online). 2031. <span>“The Map of a River: A Field Guide.”</span> September 24. | `M09.21` |
 
 ### `post-weblog`
 
@@ -348,7 +348,7 @@ Additional baseline fields <code>{&quot;container-title&quot;:&quot;River Survey
 | Status without date | (Reed, forthcoming) | `x` Reed, Ada J. Forthcoming. <span>“The Map of a River: A Field Guide.”</span> Field blog. <em>River Survey Online</em>. | `M10.13` |
 | Status with date | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Field blog. <em>River Survey Online</em>, In press September 24. | `M10.14` |
 | Original date | (Reed [1913] 2031) | `x` Reed, Ada J. (1913) 2031. <span>“The Map of a River: A Field Guide.”</span> Field blog. <em>River Survey Online</em>, September 24. | `M10.15` |
-| Edition | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Field blog. <em>River Survey Online</em>, September 24. 3rd ed. | `M10.16` |
+| Edition | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Field blog. <em>River Survey Online</em>, September 24. | `M10.16` |
 | Number of volumes | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Field blog. <em>River Survey Online</em>, September 24. | `M10.17` |
 | Collection | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Field blog. <em>River Survey Online</em>, Survey series, September 24. | `M10.18` |
 | DOI | (Reed 2031) | `x` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> Field blog. <em>River Survey Online</em>, September 24. <a href="https://doi.org/10.1234/river">https://doi.org/10.1234/river</a>. | `M10.19` |
@@ -631,7 +631,7 @@ minimal style that renders only the terms listed in the input.
 | `6951.md#1` | No author and no date. Mixed with an authored work<br><code>[@b; @a]</code> | (<em>Banks and Streams</em>, n.d.; Reed 2031) | `b` <em>Banks and Streams</em>. n.d. In <em>River Studies</em>, vol. 3.<br>`a` Reed, Ada J. 2031. <em>The Map of a River: A Field Guide</em>. | `S04` |
 | `7042.md#1` | Cite all. Partial dates, name particles, literal East Asian names, DOI and journal fields | — | `b` Lake, Bo. 2031. <span>“Banks and Streams.”</span> <em>River Studies</em> 3 (September): 125–39.<br>`p` Meer, Jan van, and Lea de Noor. 2031. <em>The Map of a River: A Field Guide</em>. September 24.<br>`d` <span class="nocase">Reed, Ada J. et al.</span> 2031. <em>The Map of a River: A Field Guide</em>. September 24. <a href="https://doi.org/10.1234/maps">https://doi.org/10.1234/maps</a>.<br>`e` 青木 葵, and 中村 雪. 2031. <em>The Map of a River: A Field Guide</em>. | `S05` |
 | `7219.md#1` | Suppress author. Journal series before volume<br><code>-@b</code> | (2031) | `b` Lake, Bo. 2031. <span>“Banks and Streams.”</span> <em>River Studies</em>, New series, vol. 3 (September): 125–39. | `S06` |
-| `7321.md#1` | Math in a citation suffix<br><code>[@b, $x^2+y^2=z^2$]</code> | (Lake 2031, <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>x</mi><mn>2</mn></msup><mo>+</mo><msup><mi>y</mi><mn>2</mn></msup><mo>=</mo><msup><mi>z</mi><mn>2</mn></msup></mrow><annotation encoding="application/x-tex">x^2+y^2=z^2</annotation></semantics></math>) | `b` Lake, Bo. 2031. <span>“Banks and Streams.”</span> <em>River Studies</em> 3 (September): 125–39. | `S07` |
+| `7321.md#1` | Math in a citation suffix<br><code>[@b, $x^2+y^2=z^2$]</code> | (Lake 2031, <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics><mrow><msup><mi>x</mi><mn>2</mn></msup><mo>+</mo><msup><mi>y</mi><mn>2</mn></msup><mo>=</mo><msup><mi>z</mi><mn>2</mn></msup></mrow><annotation encoding="application/x-tex">x^2+y^2=z^2</annotation></semantics></math>) | `b` Lake, Bo. 2031. <span>“Banks and Streams.”</span> <em>River Studies</em> 3 (September): 125–39. | `S07` |
 | `7323.md#1` | Chapter label variants<br><code>@a [chap. 6]<br><br>@a [chapter 6]<br><br>@a [Chap. 6]<br><br>@a [Chapter 6]</code> | Reed (2031, chap. 6)<br>Reed (2031, chap. 6)<br>Reed (2031, chap. 6)<br>Reed (2031, chap. 6) | `a` Reed, Ada J. 2031. <em>The Map of a River: A Field Guide</em>. | `S08` |
 | `7324.md#1` | Textual suffix with comma, leading space or neither<br><code>@a [, and others]<br><br>@a [ and others]<br><br>@a [and others]</code> | Reed (2031, and others)<br>Reed (2031 and others)<br>Reed (2031, and others) | `a` Reed, Ada J. 2031. <em>The Map of a River: A Field Guide</em>. | `S09` |
 | `7329.md#2` | Textual, suppress-author, prefixes, suffixes and clusters<br><code>@a<br><br>@a [p. 33]<br><br>@a [p.33; see also @b]<br><br>[see @a p. 33]<br><br>[see @a, p. 33]<br><br>[see @a, p. 33 and *nearby*]<br><br>[@b; @a]<br><br>[see @b; @a]<br><br>[-@a]</code> | Reed (2031)<br>Reed (2031, 33)<br>Reed (2031, 33; see also Lake 2031)<br>(see Reed 2031, 33)<br>(see Reed 2031, 33)<br>(see Reed 2031, 33 and <em>nearby</em>)<br>(Lake 2031; Reed 2031)<br>(see Lake 2031; Reed 2031)<br>(2031) | `b` Lake, Bo. 2031. <span>“Banks and Streams.”</span> <em>River Studies</em> 3 (September): 125–39.<br>`a` Reed, Ada J. 2031. <em>The Map of a River: A Field Guide</em>. | `S10` |
@@ -656,7 +656,7 @@ minimal style that renders only the terms listed in the input.
 | `pandoc-citeproc-87.md#1` | Web and newspaper dates. Same month, different months and different years<br><code>@0<br><br>@1<br><br>@2<br><br>@3<br><br>@4<br><br>@5</code> | Reed (2031a)<br>Reed (2031c)<br>Reed (2031b)<br>Reed (2031–2032)<br>Reed (2031e)<br>Reed (2031d) | `0` Reed, Ada J. 2031a. <span>“The Map of a River: A Field Guide.”</span> Survey Online, September 24. <a href="https://example.org/w">https://example.org/w</a>.<br>`2` Reed, Ada J. 2031b. <span>“The Map of a River: A Field Guide.”</span> Survey Online, September–October. <a href="https://example.org/w">https://example.org/w</a>.<br>`1` Reed, Ada J. 2031c. <span>“The Map of a River: A Field Guide.”</span> Survey Online, September 24–October 25. <a href="https://example.org/w">https://example.org/w</a>.<br>`5` Reed, Ada J. 2031d. <span>“The Map of a River: A Field Guide.”</span> <em>Survey Online</em>, September–October. <a href="https://example.org/w">https://example.org/w</a>.<br>`4` Reed, Ada J. 2031e. <span>“The Map of a River: A Field Guide.”</span> <em>Survey Online</em>, September 24–October 25. <a href="https://example.org/w">https://example.org/w</a>.<br>`3` Reed, Ada J. 2031–2032. <span>“The Map of a River: A Field Guide.”</span> Survey Online, December 31–January 1. <a href="https://example.org/w">https://example.org/w</a>. | `S29` |
 | `pandoc-citeproc-118.md#1` | Director when there is no author<br><code>[@x]</code> | (Wood 2031) | `x` Wood, Dee, dir. 2031. <em>The Map of a River: A Field Guide</em>. Documentary. Map House. DVD. | `S30` |
 | `pandoc-citeproc-136.md#1` | Anonymous Italian title and publisher place alone<br><code>@a</code> | <em>la carta di un fiume</em> (2031) | `a` <em>la carta di un fiume</em>. 2031. Torino. | `S31` |
-| `pandoc-citeproc-175.md#1` | Magazine month-only range and pages<br><code>[@a]</code> | (Reed 2031) | `a` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>Survey Quarterly</em>, January–February, 33–44. | `S32` |
+| `pandoc-citeproc-175.md#1` | Magazine month-only range and pages<br><code>[@a]</code> | (Reed 2031) | `a` Reed, Ada J. 2031. <span>“The Map of a River: A Field Guide.”</span> <em>Survey Quarterly</em>, January–February. | `S32` |
 | `pandoc-citeproc-250.md#1` | Author-in-text citation links and no date<br><code>@a</code> | Reed (<a href="#ref-a" role="doc-biblioref">n.d.</a>) | `a` Reed, Ada J. n.d. <em>The Map of a River: A Field Guide</em>. | `S33` |
 | `pandoc-citeproc-301.md#1` | Anonymous default-type titles with punctuation and emphasis<br><code>@a; @b</code> | <em>Maps for N.R. Wood (on Rivers)</em> (n.d.)<br><em><em>Trial:</em> A Survey: An Abridgement</em> (n.d.) | `a` <em>Maps for N.R. Wood (on Rivers)</em>. n.d.<br>`b` <em><em>Trial:</em> A Survey: An Abridgement</em>. n.d. | `S34` |
 | `pandoc-citeproc-307.md#1` | French document, adjacent citation and punctuation<br><code>Bonjour[@b] !</code> | (Lake 2031) | `b` Lake, Bo. 2031. <span>« La carte du fleuve »</span>. <em>river studies</em> 3 (septembre): 125‑39. | `S35` |
@@ -672,7 +672,7 @@ minimal style that renders only the terms listed in the input.
 | `pandoc-citeproc-number-of-volumes.md#1` | Book with total volumes and a publisher<br><code>@a</code> | Reed (2031) | `a` Reed, Ada J. 2031. <em>The Map of a River: A Field Guide</em>. 2 vols. Map House. | `S45` |
 | `unicode-collation.md#3` | Cite all with French backward accent collation | — | `0` <span class="nocase">cote</span>. s. d.<br>`3` <span class="nocase">côte</span>. s. d.<br>`2` <span class="nocase">coté</span>. s. d.<br>`1` <span class="nocase">côté</span>. s. d. | `S46` |
 | `extra` | Locator types and ranges<br><code>[@a, 33]<br><br>[@a, pp. 101-129]<br><br>[@a, 2:33]<br><br>[@a, chap. 3]<br><br>[@a, sec. 3]<br><br>[@a, para. 4]<br><br>[@a, fig. 5]</code> | (Reed 2031, 33)<br>(Reed 2031, 101–29)<br>(Reed 2031, 2:33)<br>(Reed 2031, chap. 3)<br>(Reed 2031, sec. 3)<br>(Reed 2031, para. 4)<br>(Reed 2031, fig. 5) | `a` Reed, Ada J. 2031. <em>The Map of a River: A Field Guide</em>. | `S47` |
-| `extra` | Year suffix, collapse, reversed cluster and same family name across years<br><code>[@a; @b]<br><br>[@b; @a]<br><br>[@a; @c; @d]</code> | (A. J. Reed 2031b, 2031a)<br>(A. J. Reed 2031a, 2031b)<br>(A. J. Reed 2031b; Reed 2032; C. Reed 2031) | `b` Reed, Ada J. 2031a. <em>An Atlas of Lakes</em>.<br>`a` Reed, Ada J. 2031b. <em>The Map of a River: A Field Guide</em>.<br>`c` Reed, Bea. 2032. <em>The Map of a River: A Field Guide</em>.<br>`d` Reed, Cai. 2031. <em>The Map of a River: A Field Guide</em>. | `S48` |
+| `extra` | Year suffix, collapse, reversed cluster and same family name across years<br><code>[@a; @b]<br><br>[@b; @a]<br><br>[@a; @c; @d]</code> | (A. J. Reed 2031b, 2031a)<br>(A. J. Reed 2031a, 2031b)<br>(A. J. Reed 2031b; B. Reed 2032; C. Reed 2031) | `b` Reed, Ada J. 2031a. <em>An Atlas of Lakes</em>.<br>`a` Reed, Ada J. 2031b. <em>The Map of a River: A Field Guide</em>.<br>`c` Reed, Bea. 2032. <em>The Map of a River: A Field Guide</em>.<br>`d` Reed, Cai. 2031. <em>The Map of a River: A Field Guide</em>. | `S48` |
 | `extra` | Citations retain input order across authors. Bibliography sorts authors<br><code>[@a; @b]<br><br>[@b; @a]</code> | (Reed 2031; Lake 2031)<br>(Lake 2031; Reed 2031) | `b` Lake, Bo. 2031. <span>“Banks and Streams.”</span> <em>River Studies</em> 3 (September): 125–39.<br>`a` Reed, Ada J. 2031. <em>The Map of a River: A Field Guide</em>. | `S49` |
 | `extra` | DOI versus URL, undated web access, and an explicit year suffix<br><code>[@a; @d]</code> | (Reed, n.d., 2031) | `d` Reed, Ada J. 2031. <em>The Map of a River: A Field Guide</em>. September 24. <a href="https://doi.org/10.1234/river">https://doi.org/10.1234/river</a>.<br>`a` Reed, Ada J. n.d. <span>“The Map of a River: A Field Guide.”</span> Accessed January 4, 2032. <a href="https://example.org/maps">https://example.org/maps</a>. | `S50` |
 | `extra` | Unpublished conference paper, with and without an event date<br><code>[@a; @b]</code> | (Reed 2031a, 2031b) | `a` Reed, Ada J. 2031a. <span>“The Map of a River: A Field Guide.”</span> Paper presented at River Congress, April 4, 2032, North Port. September 24.<br>`b` Reed, Ada J. 2031b. <span>“The Map of a River: A Field Guide.”</span> Paper presented at Survey Congress, East Port. September 24. | `S51` |

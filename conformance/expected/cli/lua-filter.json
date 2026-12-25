@@ -1,5 +1,5 @@
 {
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "units": {
     "json-then-lua#cmd": {
       "key": "e55288c92cb99e57",
@@ -256,7 +256,7 @@
     "lua-state-request-headers#cmd": {
       "key": "d1b144e93f61695a",
       "exit": 0,
-      "stdout": "[ Para [ Str \"a\" ]\n, Para [ Str \"A=b,User-Agent=pandoc/3.14\" ]\n]\n",
+      "stdout": "[ Para [ Str \"a\" ]\n, Para [ Str \"A=b,User-Agent=pandoc/3.15\" ]\n]\n",
       "stderr": ""
     },
     "lua-state-standard-input#cmd": {
@@ -298,7 +298,7 @@
     "lua-versions#cmd": {
       "key": "b27f835726dd4eca",
       "exit": 0,
-      "stdout": "[ Para [ Str \"a\" ] , Para [ Str \"3.14 1.23.1.2 userdata\" ] ]\n",
+      "stdout": "[ Para [ Str \"a\" ] , Para [ Str \"3.15 1.24 userdata\" ] ]\n",
       "stderr": ""
     },
     "lua-warn-quiet#cmd": {
@@ -322,19 +322,19 @@
     "request-headers-1#cmd": {
       "key": "3f710d6879b69f7d",
       "exit": 0,
-      "stdout": "[ Para [ Str \"user-agent=x;User-Agent=pandoc/3.14\" ] ]\n",
+      "stdout": "[ Para [ Str \"user-agent=x;User-Agent=pandoc/3.15\" ] ]\n",
       "stderr": ""
     },
     "request-headers-2#cmd": {
       "key": "7a737ee1f9dd537c",
       "exit": 0,
-      "stdout": "[ Para [ Str \"A=1;User-Agent=pandoc/3.14\" ] ]\n",
+      "stdout": "[ Para [ Str \"A=1;User-Agent=pandoc/3.15\" ] ]\n",
       "stderr": ""
     },
     "request-headers-3#cmd": {
       "key": "87bcf655109920e8",
       "exit": 0,
-      "stdout": "[ Para [ Str \"B=1;A=1;User-Agent=pandoc/3.14\" ] ]\n",
+      "stdout": "[ Para [ Str \"B=1;A=1;User-Agent=pandoc/3.15\" ] ]\n",
       "stderr": ""
     },
     "request-headers-4#cmd": {
@@ -346,13 +346,13 @@
     "request-headers-5#cmd": {
       "key": "01a83d2bd4edcc5c",
       "exit": 0,
-      "stdout": "[ Para [ Str \"a=1;A=2;User-Agent=pandoc/3.14\" ] ]\n",
+      "stdout": "[ Para [ Str \"a=1;A=2;User-Agent=pandoc/3.15\" ] ]\n",
       "stderr": ""
     },
     "request-headers-6#cmd": {
       "key": "aa2c19b6989271a7",
       "exit": 0,
-      "stdout": "[ Para [ Str \"A=1;B=2;User-Agent=pandoc/3.14\" ] ]\n",
+      "stdout": "[ Para [ Str \"A=1;B=2;User-Agent=pandoc/3.15\" ] ]\n",
       "stderr": ""
     }
   }
