@@ -122,7 +122,7 @@ impl Parser {
             && t.starts_with("p.")
             && spaces == 1
             && rest_text.starts_with(|c: char| c.is_ascii_digit())
-            && self.abbreviations.contains("p.")
+            && self.abbreviation_ends.contains("p.")
         {
             return None;
         }
@@ -429,10 +429,11 @@ impl Parser {
         let known = m
             .label
             .as_ref()
-            .and_then(|label| self.examples.get(label).map(|&(number, _)| number));
+            .and_then(|label| self.defs.examples.get(label).map(|&(number, _)| number));
         match known {
             Some(n) => n,
             None => {
+                self.doubt();
                 self.example_count = if m.numbered {
                     m.start
                 } else {
@@ -446,7 +447,8 @@ impl Parser {
                     } else {
                         start_line
                     };
-                    self.examples
+                    self.defs
+                        .examples
                         .insert(label.clone(), (self.example_count, defined_on));
                 }
                 self.example_count
@@ -702,7 +704,7 @@ impl Parser {
         let Some(idx) = placeholder_index(&b.0, &b.1) else {
             return;
         };
-        let Some(pending) = self.pending_inlines.get_mut(idx) else {
+        let Some(pending) = self.own_pending(idx) else {
             return;
         };
         let text = pending.text.as_str();

@@ -332,27 +332,34 @@ fn analyse_page(
     let (_, height) = frame.size();
     let runs = runs::text_runs(page, &frame);
     let split = margins::split(runs, height, summary, options, context)?;
-    let upright: Vec<_> = split.body.into_iter().filter(|run| run.upright).collect();
+    let mut upright = split.body;
+    upright.retain(|run| run.upright);
     let body_font_size = summary
         .and_then(DocumentSummary::dominant_body_font_size)
         .or_else(|| runs::modal_size(&upright));
     let em = body_font_size.unwrap_or(FALLBACK_BODY_SIZE);
     let lexicon = Lexicon::new(&upright);
-    let (vertical, body): (Vec<_>, Vec<_>) = upright.into_iter().partition(TextRun::is_vertical);
+    let (mut vertical, mut body) = (Vec::new(), Vec::new());
+    for run in upright {
+        if run.is_vertical() {
+            vertical.push(run);
+        } else {
+            body.push(run);
+        }
+    }
     let (grid_tables, free) = tables::ruled(page, &frame, body, budget, context)?;
     context.check_deadline()?;
-    let elements = segments::segments(free)?
-        .into_iter()
-        .map(Element::Text)
-        .chain(page.items.iter().filter_map(|item| match item {
-            weavon_pages::PageItem::Image(image) => Some(Element::Image {
-                image,
-                bbox: frame.from_display().transform_rect(image.bbox)?,
-            }),
-            _ => None,
-        }))
-        .chain(grid_tables.into_iter().map(Element::Table))
-        .collect();
+    let mut elements = text_elements(free)?;
+    for item in &page.items {
+        if let weavon_pages::PageItem::Image(image) = item
+            && let Some(bbox) = frame.from_display().transform_rect(image.bbox)
+        {
+            elements.push(Element::Image { image, bbox });
+        }
+    }
+    for table in grid_tables {
+        elements.push(Element::Table(table));
+    }
     let facts = PageFacts {
         body: em,
         summary,
@@ -366,46 +373,48 @@ fn analyse_page(
     let mut drafts = flow_drafts(elements, &facts, budget)?;
     for direction in [WritingDirection::VerticalRl, WritingDirection::VerticalLr] {
         let lines = vertical_drafts(&vertical, direction, &facts, budget)?;
-        let top = lines
-            .iter()
-            .map(|draft| draft.bbox.y0())
-            .fold(f32::INFINITY, f32::min);
+        let mut top = f32::INFINITY;
+        for draft in &lines {
+            top = top.min(draft.bbox.y0());
+        }
         let at = drafts
             .iter()
             .position(|draft| draft.bbox.y0() >= top)
             .unwrap_or(drafts.len());
-        drafts.splice(at..at, lines);
+        let below = drafts.split_off(at);
+        drafts.extend(lines);
+        drafts.extend(below);
     }
     let drafts = figures::attach_captions(equations::join_parts(drafts, em)?, em)?;
-    let (headers, footers): (Vec<_>, Vec<_>) = if options.keep_headers_footers {
-        split
-            .running
-            .into_iter()
-            .map(|line| running_draft(line, &lexicon))
-            .partition(|draft| draft.kind == BlockKind::RunningHeader)
-    } else {
-        (Vec::new(), Vec::new())
-    };
-    let blocks = headers
-        .into_iter()
-        .chain(drafts)
-        .chain(footers)
-        .map(|mut draft| {
-            draft.map_boxes(|bbox| {
-                let shown = frame.to_display().transform_rect(bbox);
-                shown.ok_or_else(runs::too_large)
-            })?;
-            Ok(PositionedBlock {
-                block: draft.block,
-                source: BlockSource {
-                    page: page.number,
-                    kind: draft.kind,
-                    bbox: draft.bbox,
-                },
-                table: draft.table,
-            })
-        })
-        .collect::<Result<_>>()?;
+    let (mut ordered, mut footers) = (Vec::new(), Vec::new());
+    if options.keep_headers_footers {
+        for line in split.running {
+            let draft = running_draft(line, &lexicon);
+            if draft.kind == BlockKind::RunningHeader {
+                ordered.push(draft);
+            } else {
+                footers.push(draft);
+            }
+        }
+    }
+    ordered.extend(drafts);
+    ordered.extend(footers);
+    let mut blocks = Vec::with_capacity(ordered.len());
+    for mut draft in ordered {
+        draft.map_boxes(&|bbox| {
+            let shown = frame.to_display().transform_rect(bbox);
+            shown.ok_or_else(runs::too_large)
+        })?;
+        blocks.push(PositionedBlock {
+            block: draft.block,
+            source: BlockSource {
+                page: page.number,
+                kind: draft.kind,
+                bbox: draft.bbox,
+            },
+            table: draft.table,
+        });
+    }
     context.check_deadline()?;
     Ok(PageUnderstanding {
         page: page.number,
@@ -456,24 +465,30 @@ fn flow_drafts(
     Ok(drafts)
 }
 
+fn text_elements(runs: Vec<TextRun<'_>>) -> Result<Vec<Element<'_>>> {
+    let mut elements = Vec::new();
+    for line in segments::segments(runs)? {
+        elements.push(Element::Text(line));
+    }
+    Ok(elements)
+}
+
 fn vertical_drafts(
     vertical: &[TextRun<'_>],
     direction: WritingDirection,
     facts: &PageFacts<'_>,
     budget: &mut CellBudget,
 ) -> Result<Vec<Draft>> {
-    let turned = vertical
-        .iter()
-        .filter(|run| run.direction == direction)
-        .map(|run| run.into_line_frame())
-        .collect::<Result<Vec<_>>>()?;
-    let elements = segments::segments(turned)?
-        .into_iter()
-        .map(Element::Text)
-        .collect();
+    let mut turned = Vec::new();
+    for run in vertical {
+        if run.direction == direction {
+            turned.push(run.into_line_frame()?);
+        }
+    }
+    let elements = text_elements(turned)?;
     let mut drafts = flow_drafts(elements, facts, budget)?;
     for draft in &mut drafts {
-        draft.map_boxes(|bbox| runs::from_line_frame(direction, bbox))?;
+        draft.map_boxes(&|bbox| runs::from_line_frame(direction, bbox))?;
     }
     Ok(drafts)
 }

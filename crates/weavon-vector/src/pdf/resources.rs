@@ -1,13 +1,12 @@
 //! The graphics states and tiling patterns that the PDF operators name.
 
-use std::fmt::Write as _;
 use std::sync::Arc;
 
 use crate::raster::{Drawn, FlattenBudget};
 use crate::scene::{Bounds, Item, PathSeg, Pattern, Scene, Transform, rect_bounds};
 use crate::svg_path::path_bounds;
 
-use super::{Content, emit_items, is_valid_pdf_cm, scaled_pdf_num, write_cm, write_nums};
+use super::{Content, emit_items, is_valid_pdf_cm, push_array, push_num, scaled_pdf_num, write_cm};
 
 /// A PDF graphics-state resource entry referenced by `/GSn gs` operators
 /// emitted by [`emit_pdf_with_resources`](crate::emit_pdf_with_resources).
@@ -202,7 +201,7 @@ impl Content<'_, '_> {
             });
             index
         });
-        let _ = writeln!(self, "/GS{} gs", index + 1);
+        self.use_resource("/GS", index + 1, " gs\n");
     }
 
     /// Returns the number `n` of the resource `/Pn`, a tiling pattern that
@@ -225,13 +224,15 @@ impl Content<'_, '_> {
         {
             return None;
         }
-        let mut entries = String::new();
-        let mut dict = Content::new(&mut entries, usize::MAX, None, None);
-        dict.push_str(" /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [");
-        write_nums(&mut dict, &[x, y, x + w, y + h], "] /XStep ");
-        write_nums(&mut dict, &[w], " /YStep ");
-        write_nums(&mut dict, &[h], " /Matrix [");
-        write_nums(&mut dict, &matrix.0, "]");
+        let mut entries =
+            String::from(" /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox ");
+        push_array(&mut entries, &[x, y, x + w, y + h]);
+        entries.push_str(" /XStep ");
+        push_num(&mut entries, w);
+        entries.push_str(" /YStep ");
+        push_num(&mut entries, h);
+        entries.push_str(" /Matrix ");
+        push_array(&mut entries, &matrix.0);
         let table = self.table.as_ref()?;
         let mut known = table.pattern_keys.iter().zip(&table.resources.patterns);
         if let Some(index) = known.position(|((items, transform), known)| {
@@ -243,7 +244,7 @@ impl Content<'_, '_> {
             .inverse()
             .and_then(|inverse| rect_bounds([x, y, w, h], inverse));
         let canvas = self.replace_canvas(tile);
-        let cell = self.nested(|inner| {
+        let cell = self.nested(&mut |inner| {
             write_cm(inner, content);
             emit_items(inner, &pattern.items, content);
         });
@@ -262,7 +263,7 @@ impl Content<'_, '_> {
         Some(number)
     }
 
-    pub(super) fn nested(&mut self, write: impl FnOnce(&mut Content<'_, '_>)) -> Option<String> {
+    pub(super) fn nested(&mut self, write: &mut dyn FnMut(&mut Content<'_, '_>)) -> Option<String> {
         let mut stream = String::new();
         let budget = self.end - self.out.len();
         let mut inner = Content::new(&mut stream, budget, self.text.take(), self.table.take());

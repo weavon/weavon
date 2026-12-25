@@ -4,6 +4,9 @@
 //! content sniffing. The native steps of the conversion run after the
 //! reader: `x_include`, `x_crossref`, and the clean tree of `--clean`.
 
+use crate::BoxError;
+use crate::Result;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::path::{Component, Path, PathBuf};
 
 use weavon::ast::Pandoc;
@@ -13,7 +16,7 @@ use weavon::rag::{clean_ast_for_llm, resolve_relative_urls};
 use weavon::shared::IntoText;
 use weavon::{
     CompatMode, Context, Error, Extension, Extensions, FormatId, FormatSpec, Reader, ReaderOptions,
-    Result, SniffedFormat, Source, SourceMap, Sources, formats,
+    SniffedFormat, Source, SourceMap, Sources, formats,
 };
 
 use crate::convert::decode;
@@ -22,15 +25,15 @@ const MAX_LINKS: u8 = 40;
 
 /// How to read a document.
 #[derive(Debug, Clone, Default)]
-pub(super) struct LoadOptions {
+pub(super) struct LoadOptions<'a> {
     /// The input format with extension changes, for example `markdown+x_include`.
-    pub(super) from: Option<String>,
+    pub(super) from: Option<&'a str>,
     /// HTML input keeps only the main article.
     pub(super) main_content: bool,
     /// Cleans the tree for a language model.
     pub(super) clean: bool,
     /// The base URL of relative links and images.
-    pub(super) base_url: Option<String>,
+    pub(super) base_url: Option<&'a str>,
     pub(super) password: weavon::Password,
     pub(super) quiet: bool,
     pub(super) preserve_yaml_types: bool,
@@ -81,7 +84,7 @@ pub(super) fn refuse_output_over_input(input: &str, output: Option<&str>) -> Res
     if output.is_some_and(|path| {
         input != "-" && path != "-" && crate::convert::same_file(input.as_ref(), path.as_ref())
     }) {
-        return Err(crate::opt_err("The output would replace the input."));
+        return Err(opt_err!("The output would replace the input."));
     }
     Ok(())
 }
@@ -91,10 +94,10 @@ pub(super) fn refuse_output_over_input(input: &str, output: Option<&str>) -> Res
 pub(super) fn read_bytes(path: Option<&str>, context: &mut Context) -> Result<Vec<u8>> {
     let limit = usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX);
     match path.filter(|_| !is_stdin(path)) {
-        Some(path) => context
+        Some(path) => Ok(context
             .host()
             .read_file_limited(path, limit)
-            .map_err(|error| crate::native::hints::native_io_error(path, &error)),
+            .map_err(|error| crate::native::hints::native_io_error(path, &error))?),
         None => crate::convert::read_stdin_limited(context.limits.max_input_size),
     }
 }
@@ -115,7 +118,7 @@ pub(crate) fn read_in_folder(path: &str, limit: u64) -> Result<Vec<u8>> {
     match read_beneath_current_folder(path, limit) {
         Ok(CurrentFolder::Inside(bytes)) => Ok(bytes),
         Ok(CurrentFolder::Outside) => Err(outside_current_folder(path)),
-        Err(error) => Err(crate::native::hints::native_io_error(path, &error)),
+        Err(error) => Err(crate::native::hints::native_io_error(path, &error).into()),
     }
 }
 
@@ -142,7 +145,7 @@ pub(super) fn refuse_outside_current_folder(path: &str) -> Result<()> {
     match path_beneath_current_folder(path) {
         Ok(CurrentFolder::Inside(_)) => Ok(()),
         Ok(CurrentFolder::Outside) => Err(outside_current_folder(path)),
-        Err(error) => Err(crate::native::hints::native_io_error(path, &error)),
+        Err(error) => Err(crate::native::hints::native_io_error(path, &error).into()),
     }
 }
 
@@ -217,32 +220,29 @@ fn strip_current_folder<'a>(folder: &Path, path: &'a Path) -> Option<&'a Path> {
     }
 }
 
-fn outside_current_folder(path: &str) -> Error {
+fn outside_current_folder(path: &str) -> BoxError {
     Error::file(
         path,
         weavon::error::FileFailure::Permission,
         &std::io::ErrorKind::PermissionDenied.into(),
-        weavon::ast::join_text!(
-            "error: cannot read ",
-            path,
-            ": it is outside the current folder. --sandbox reads only files in that folder."
-        )
+        say!("error: cannot read {}: it is outside the current folder. --sandbox reads only files in that folder.", path)
         .into_text(),
     )
+    .into()
 }
 
-fn read_regular(file: std::fs::File, limit: u64) -> std::io::Result<Vec<u8>> {
-    use std::io::{Error, ErrorKind, Read as _};
+fn read_regular(mut file: std::fs::File, limit: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::{Error, ErrorKind};
 
     let data = file.metadata()?;
     if data.is_dir() {
         return Err(ErrorKind::IsADirectory.into());
     }
     if !data.is_file() {
-        return Err(Error::other("it is not a regular file"));
+        return Err(Error::other(cold!("it is not a regular file")));
     }
     let mut bytes = Vec::new();
-    file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+    crate::read_at_most(&mut file, limit.saturating_add(1), &mut bytes)?;
     if bytes.len() as u64 > limit {
         return Err(ErrorKind::FileTooLarge.into());
     }
@@ -288,7 +288,7 @@ pub(super) fn open_beneath(
 /// Reads a document from a file or from standard input.
 pub(super) fn load(
     path: Option<&str>,
-    options: &LoadOptions,
+    options: &LoadOptions<'_>,
     context: &mut Context,
 ) -> Result<Loaded> {
     let bytes = read_bytes(path, context)?;
@@ -305,7 +305,7 @@ pub(super) fn load(
 pub(super) fn load_bytes(
     bytes: &[u8],
     name: &str,
-    options: &LoadOptions,
+    options: &LoadOptions<'_>,
     context: &mut Context,
 ) -> Result<Loaded> {
     if options.from.is_none() && weavon::parts::is_ods_file(name) {
@@ -313,8 +313,8 @@ pub(super) fn load_bytes(
     }
     let mode = CompatMode::Native;
     let mut sniffed = None;
-    let spec = match &options.from {
-        Some(spec) => spec.clone(),
+    let spec = match options.from {
+        Some(spec) => spec.to_owned(),
         None => match formats::native_extension_format(name) {
             Some(format) => format.to_owned(),
             None => {
@@ -373,8 +373,8 @@ pub(super) fn load_bytes(
         resolve_crossrefs(&mut doc, &crossref, context)?;
     }
     if options.clean {
-        clean_ast_for_llm(&mut doc, options.base_url.as_deref());
-    } else if let Some(base) = &options.base_url {
+        clean_ast_for_llm(&mut doc, options.base_url);
+    } else if let Some(base) = options.base_url {
         resolve_relative_urls(&mut doc, base);
     }
     if let Some(read_blocks) = read_blocks {
@@ -391,18 +391,18 @@ pub(super) fn load_bytes(
 
 #[cold]
 #[inline(never)]
-fn include_error(error: Error, context: &mut Context) -> Error {
+fn include_error(error: Error, context: &mut Context) -> BoxError {
     let note = match context.host().is_sandboxed() {
-        true => "\n  = help: --sandbox reads no included file",
+        true => cold!("\n  = help: --sandbox reads no included file"),
         false => "",
     };
     match (&error, context.diagnostics().last()) {
         (Error::App(text), Some(diagnostic)) if *text == diagnostic.message => {
             let one = std::slice::from_ref(diagnostic);
             let text = weavon::render_human(one, context.source_map(), false);
-            Error::App(weavon_data::concat2(text.trim_end(), note).into_text())
+            crate::app_err(&weavon_data::concat2(text.trim_end(), note))
         }
-        _ => error,
+        _ => error.into(),
     }
 }
 
@@ -425,7 +425,7 @@ fn load_ods(bytes: &[u8], context: &Context) -> Result<Loaded> {
 
 pub(super) fn write_regular_output(path: Option<&str>, bytes: &[u8], needs: &str) -> Result<()> {
     let Some(path) = path.filter(|path| *path != "-") else {
-        return crate::write_stdout(bytes);
+        return Ok(crate::write_stdout(bytes)?);
     };
     let mut outputs = StagedOutputs::default();
     outputs.stage(path, bytes, needs)?;
@@ -453,15 +453,14 @@ impl StagedOutputs {
                     !folder.as_os_str().is_empty() && std::fs::symlink_metadata(folder).is_err()
                 })
                 .map(std::path::Path::to_path_buf)
-                .collect();
-            self.folders.extend(missing.into_iter().rev());
+                .collect_vec();
+            self.folders.push_all(missing.into_iter().rev());
             std::fs::create_dir_all(parent).map_err(|error| {
-                weavon::error::io_error(&parent.to_string_lossy(), "createDirectory", &error)
+                crate::io_error(&parent.to_string_lossy(), "createDirectory", &error)
             })?;
         }
-        let failed = |error: std::io::Error| weavon::error::io_error(path, "withFile", &error);
-        let temporary =
-            temp_path(target).map_err(|error| Error::Io(error.to_string().into_text()))?;
+        let failed = |error: std::io::Error| crate::io_error(path, "withFile", &error);
+        let temporary = temp_path(target).map_err(|error| crate::io_err(&error.to_string()))?;
         let mut file = create_output(&temporary, permissions).map_err(failed)?;
         self.files.push((temporary, target.to_path_buf()));
         file.write_all(bytes)
@@ -474,7 +473,7 @@ impl StagedOutputs {
         while let Some((temporary, target)) = self.files.pop() {
             if let Err(error) = std::fs::rename(&temporary, &target) {
                 let _ = std::fs::remove_file(&temporary);
-                return Err(weavon::error::io_error(
+                return Err(crate::io_error(
                     &target.to_string_lossy(),
                     "withFile",
                     &error,
@@ -523,11 +522,7 @@ pub(super) fn temp_path(
 }
 
 pub(super) fn check_output_file(path: &str, needs: &str) -> Result<Option<std::fs::Permissions>> {
-    let not_a_file = || {
-        crate::opt_err_fmt(format_args!(
-            "{needs} a new file or a regular file, not '{path}'."
-        ))
-    };
+    let not_a_file = || opt_err!("{} a new file or a regular file, not '{}'.", needs, path);
     let target = std::path::Path::new(path);
     let last = path
         .rsplit(std::path::is_separator)
@@ -537,19 +532,21 @@ pub(super) fn check_output_file(path: &str, needs: &str) -> Result<Option<std::f
         return Err(not_a_file());
     }
     let link = |place: &std::path::Path| {
-        crate::opt_err_fmt(format_args!(
-            "{needs} a new file or a regular file, but {} is a symbolic link.",
+        opt_err!(
+            "{} a new file or a regular file, but {} is a symbolic link.",
+            display: needs,
             place.display()
-        ))
+        )
     };
     if let Some((folder, metadata)) = first_non_folder(target.parent())? {
         return Err(if metadata.is_symlink() {
             link(&folder)
         } else {
-            crate::opt_err_fmt(format_args!(
-                "{needs} a new file or a regular file, but {} is not a folder.",
+            opt_err!(
+                "{} a new file or a regular file, but {} is not a folder.",
+                display: needs,
                 folder.display()
-            ))
+            )
         });
     }
     match std::fs::symlink_metadata(path) {
@@ -557,7 +554,7 @@ pub(super) fn check_output_file(path: &str, needs: &str) -> Result<Option<std::f
         Ok(metadata) if !metadata.is_file() => Err(not_a_file()),
         Ok(metadata) if metadata.permissions().readonly() => {
             let denied = std::io::ErrorKind::PermissionDenied.into();
-            Err(weavon::error::io_error(path, "withFile", &denied))
+            Err(crate::io_error(path, "withFile", &denied))
         }
         Ok(metadata) => Ok(Some(metadata.permissions())),
         Err(_) => Ok(None),
@@ -582,15 +579,15 @@ pub(super) fn first_non_folder(
             Ok(metadata) => return Ok(Some((walked, metadata))),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 if components.any(|later| later == std::path::Component::ParentDir) {
-                    return Err(crate::opt_err_fmt(format_args!(
+                    return Err(opt_err!(
                         "{} does not exist. Give a path without '..' after a missing folder.",
-                        walked.display()
-                    )));
+                        display: walked.display()
+                    ));
                 }
                 return Ok(None);
             }
             Err(error) => {
-                return Err(weavon::error::io_error(
+                return Err(crate::io_error(
                     &walked.to_string_lossy(),
                     "createDirectory",
                     &error,

@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 
 use weavon_core::shared::sha256;
 use weavon_core::{Host, PureHost, Timestamp};
-use weavon_tex::{Config, Encoding, Engine, FormatError, Halt, Item, Limits, Paint, Segment};
+use weavon_tex::{
+    Config, DisplayItem, Encoding, Engine, FormatError, Graphic, Halt, Limits, Paint, Segment,
+};
 
 const LIVE_BYTES: usize = 4 << 20;
 const STEPS: u64 = 1_000_000;
@@ -101,29 +103,36 @@ fn saved(name: &str) -> Tested<Vec<u8>> {
 
 fn run(engine: &mut Engine, program: &[u8]) -> Result<(), Halt> {
     engine.start_job("job", program)?;
-    while let Some(page) = engine.next_page()? {
-        check_items(page.items());
+    for page in engine.display_pages() {
+        let page = page?;
+        check_graphics(page.items.iter().filter_map(|item| match item {
+            DisplayItem::Graphic(graphic) => Some(graphic),
+            DisplayItem::Text(_) | DisplayItem::Special { .. } => None,
+        }));
+        for area in page.links.iter().flat_map(|link| &link.areas) {
+            assert!(area.width.0 >= 0 && area.height.0 >= 0);
+        }
     }
     engine.finish()
 }
 
-fn check_items(items: &[Item]) {
+fn check_graphics<'a>(graphics: impl Iterator<Item = &'a Graphic>) {
     let check_path = |path: &[Segment]| {
         assert!(matches!(path.first(), Some(Segment::Move(_))));
     };
     let mut open = 0_usize;
-    for item in items {
-        match item {
-            Item::Save => open += 1,
-            Item::Restore => {
+    for graphic in graphics {
+        match graphic {
+            Graphic::Save => open += 1,
+            Graphic::Restore => {
                 assert!(open > 0);
                 open -= 1;
             }
-            Item::Transform(matrix) => {
+            Graphic::Transform(matrix) => {
                 assert!(matrix.values.iter().all(|value| value.is_finite()));
             }
-            Item::Clip { path, .. } => check_path(path),
-            Item::Drawing(drawing) => {
+            Graphic::Clip { path, .. } => check_path(path),
+            Graphic::Drawing(drawing) => {
                 check_path(&drawing.path);
                 assert!(drawing.fill.is_some() || drawing.stroke.is_some());
                 let stroke = drawing.stroke.iter();
@@ -135,19 +144,15 @@ fn check_items(items: &[Item]) {
                     drawing.fill.as_ref().map(|fill| &fill.paint)
                 {
                     assert!(tiles.step.x.0 > 0 && tiles.step.y.0 > 0);
-                    check_items(&tiles.items);
+                    check_graphics(&mut tiles.items.iter());
                 }
             }
-            Item::Shading(shading) => {
+            Graphic::Shading(shading) => {
                 let places: Vec<f32> = shading.stops.iter().map(|stop| stop.0).collect();
                 assert!(places.len() > 1 && places.is_sorted());
                 assert_eq!(places.last(), Some(&1.0));
             }
-            Item::Glyph { .. }
-            | Item::Character { .. }
-            | Item::Rule { .. }
-            | Item::Special { .. }
-            | Item::Ink(_) => {}
+            Graphic::Character { .. } | Graphic::Rule { .. } | Graphic::Ink(_) => {}
         }
     }
     assert_eq!(open, 0);
@@ -390,6 +395,84 @@ fn a_random_drawing_does_not_stop_the_process() -> Tested<()> {
     });
     println!("{complete} runs complete");
     assert!(complete > 0, "some drawings are complete");
+    Ok(())
+}
+
+#[test]
+fn a_link_with_random_parts_does_not_stop_the_process() -> Tested<()> {
+    const PARTS: [&str; 36] = [
+        "pdf:bann ",
+        "pdf:ann width 9pt height 5pt depth 2pt ",
+        "pdf:eann",
+        "pdf:dest (a) ",
+        "ps:SDict begin ",
+        " end",
+        "H.S",
+        "H.R",
+        "12 H.L",
+        "1e300 H.A",
+        " H.B /ANN pdfmark",
+        "/DEST pdfmark",
+        "papersize=",
+        "8.5in,11in",
+        "-1e99pt,",
+        "<</Subtype/Link",
+        "/A<</S/URI/URI(a)>>",
+        "/Dest(a)",
+        "/Border[0 0 1]",
+        "/C[1 0 0]",
+        "<<",
+        ">>",
+        "[",
+        "]",
+        "(",
+        ")",
+        "<",
+        ">",
+        "/",
+        "\\string\\",
+        "\\string\\351",
+        "\u{e9}",
+        "61",
+        " ",
+        "weavon:pgf:q 0 1e300 -1 0 65536 0 cm",
+        "weavon:pgf:Q",
+    ];
+    const LINKS: [&str; 6] = [
+        "\\special{pdf:bann <</Subtype/Link/Dest(a)>>}",
+        "\\special{pdf:eann}",
+        "\\special{ps:SDict begin H.S end}",
+        "\\special{ps:SDict begin H.R end}",
+        "\\special{ps:SDict begin [/Subtype /Link/Dest (a) cvn H.B /ANN pdfmark end}",
+        "\\special{weavon:pgf:q 1e5 1 -1 1e5 0 0 cm}",
+    ];
+    let format = saved("fonts.inc")?;
+    let mut complete = 0;
+    each_input(|random| {
+        let mut text = String::new();
+        for _ in 0..=random.below(3) {
+            text += "\\shipout\\hbox{";
+            for _ in 0..random.below(12) {
+                match random.below(4) {
+                    0 => {
+                        text += "\\special{";
+                        for _ in 0..random.below(12) {
+                            text += random.one_of(&PARTS);
+                        }
+                        text += "}";
+                    }
+                    1 => text += random.one_of(&LINKS),
+                    _ => fill(random.one_of(&HORIZONTAL), 2, random, &mut text),
+                }
+            }
+            text += "}";
+        }
+        text += "\\end";
+        let result = run_after(&format, text.as_bytes());
+        complete += u32::from(result == Some(Ok(())));
+    });
+    println!("{complete} runs complete");
+    assert!(complete > 0, "some pages are complete");
     Ok(())
 }
 

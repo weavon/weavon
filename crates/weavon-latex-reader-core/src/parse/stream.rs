@@ -73,11 +73,8 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     pub fn line_offsets(&self) -> &[usize] {
-        self.line_offsets.get_or_init(|| {
-            std::iter::once(0)
-                .chain(self.input.match_indices('\n').map(|(index, _)| index + 1))
-                .collect()
-        })
+        self.line_offsets
+            .get_or_init(|| line_starts(self.input, &|line| self.must_stop_at(line)))
     }
 
     /// Computes the 1-based `(line, column)` of a byte offset in `self.input`.
@@ -184,7 +181,7 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     #[inline]
     pub fn truncate_pending_tables(&mut self, len: usize) {
-        self.fi_profile.truncate(len);
+        self.fi_profile.sums.truncate(len);
         self.closes.truncate_pending(len);
     }
 
@@ -221,6 +218,9 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.expansion_call = None;
         self.last_depth = tok.depth;
         self.bumps += 1;
+        if self.must_stop_at(self.bumps) {
+            self.finished = true;
+        }
         if self.spans.is_some() && tok.depth == 0 && tok.span.is_source() {
             self.source_end = tok.span.byte_start() + tok.span.len();
         }
@@ -264,6 +264,11 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
+    fn forget_jumps_past_the_cut(&mut self) {
+        self.skips = Default::default();
+        self.branches = Default::default();
+    }
+
     #[cold]
     #[inline(never)]
     fn split_text_runs_slow(&mut self) {
@@ -272,7 +277,11 @@ impl<'a, 'c> Parser<'a, 'c> {
         let rest = self.tokens.split_from(from.min(self.tokens.len()));
         let moves = !self.skips.is_empty() || !self.branches.is_empty();
         let mut indexes = Vec::new();
-        for tok in rest {
+        for (index, tok) in rest.into_iter().enumerate() {
+            if self.must_stop_at(index) {
+                self.forget_jumps_past_the_cut();
+                break;
+            }
             if moves {
                 indexes.push(self.tokens.len());
             }
@@ -316,7 +325,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.closes.truncate(0);
         self.truncate_pending_tables(0);
         self.next_block_tokens = std::cell::OnceCell::new();
-        self.closed_begins = std::cell::OnceCell::new();
+        self.environment_marks = std::cell::OnceCell::new();
         self.conditionals = std::cell::OnceCell::new();
         self.failed_arguments = None;
         self.failed_delimiters.clear();
@@ -345,10 +354,52 @@ impl<'a, 'c> Parser<'a, 'c> {
         if self.rounds > budget {
             return Err(self.stuck("used its step budget"));
         }
-        if self.rounds % DEADLINE_ROUNDS == 1 && self.context.check_deadline().is_err() {
+        if self.late.get() || self.rounds % DEADLINE_ROUNDS == 1 && self.is_late() {
             return Err(Stop::Late);
         }
         Ok(())
+    }
+
+    /// True when a loop must end because the deadline passed. The loop must pass
+    /// each value of `step`, because most values make no check. Its result has
+    /// no meaning after a stop, and the next [`Parser::round`] gives the error.
+    #[inline]
+    pub fn must_stop_at(&self, step: usize) -> bool {
+        step % DEADLINE_STEPS == DEADLINE_STEPS - 1 && self.is_late()
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub fn is_late(&self) -> bool {
+        self.late.set(self.context.check_deadline().is_err());
+        self.late.get()
+    }
+
+    #[inline]
+    pub(super) fn scan_window(&self) -> &[Tok] {
+        let end = self.position + MAX_FAST_SCAN_TOKENS;
+        self.tokens.at(..end.min(self.tokens.len()))
+    }
+
+    #[inline]
+    pub(super) fn scan_token(&self, index: usize) -> Option<&Tok> {
+        if self.must_stop_at(index) {
+            return None;
+        }
+        self.tokens.get(index)
+    }
+
+    /// The input tokens and their indexes, up to the deadline.
+    pub fn scan_tokens(&self) -> impl Iterator<Item = (usize, &Tok)> {
+        let tokens = self.tokens.iter().enumerate();
+        tokens.take_while(|&(index, _)| !self.must_stop_at(index))
+    }
+
+    #[inline]
+    pub(super) fn count_scan(&self) -> bool {
+        let scanned = self.scanned.get() + 1;
+        self.scanned.set(scanned);
+        self.must_stop_at(scanned)
     }
 
     /// Runs `count` rounds of one loop that consumes nothing.
@@ -385,6 +436,14 @@ impl<'a, 'c> Parser<'a, 'c> {
         {
             body.committed = true;
         }
+    }
+
+    /// The start of the next token in the source, or `None` for a token of a
+    /// macro.
+    pub fn source_position(&self) -> Option<usize> {
+        self.peek_raw()
+            .filter(|tok| tok.depth == 0)
+            .map(|tok| tok.span.raw_start() as usize)
     }
 
     /// Marks the body of the innermost environment as committed at the start
@@ -440,6 +499,49 @@ impl<'a, 'c> Parser<'a, 'c> {
         None
     }
 
+    fn match_environments(&self) -> EnvironmentMarks {
+        let mut marks = EnvironmentMarks {
+            closed: vec![false; self.tokens.len()],
+            ..EnvironmentMarks::default()
+        };
+        for (index, tok) in self.scan_tokens() {
+            let begins = self.is_word(tok, "begin");
+            if !begins && !self.is_word(tok, "end") {
+                continue;
+            }
+            let after = self.tokens.at(index + 1..).iter().take(64);
+            let Some(name) = name_in(after, self.input, &self.pool) else {
+                continue;
+            };
+            let id = match marks.names.get(&name) {
+                Some(&id) => id,
+                None => {
+                    marks.names.insert(name, marks.named.len());
+                    marks.named.push(NamedMarks::default());
+                    marks.named.len() - 1
+                }
+            };
+            let Some(named) = marks.named.get_mut(id) else {
+                continue;
+            };
+            if begins {
+                named.open_begins.push(index);
+                continue;
+            }
+            let begin = named.open_begins.pop();
+            if let Some(closed) = begin.and_then(|begin| marks.closed.get_mut(begin)) {
+                *closed = true;
+            }
+            named.ends.push(index);
+        }
+        marks
+    }
+
+    pub fn environment_marks(&self) -> &EnvironmentMarks {
+        self.environment_marks
+            .get_or_init(|| self.match_environments())
+    }
+
     /// The position of the next input token after the jumps of `skips`.
     #[inline]
     pub fn raw_position(&self) -> usize {
@@ -484,7 +586,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
         });
         self.flag_changes += usize::from(flags_end);
-        self.forget_conditionals_of(before);
+        self.forget_flags_since(before);
         self.toggles.end_groups(level);
     }
 
@@ -508,6 +610,10 @@ impl<'a, 'c> Parser<'a, 'c> {
         result
     }
 
+    pub fn may_copy(&self, size: usize) -> bool {
+        self.copied + size <= COPIES_PER_TOKEN * (self.input_tokens + self.expanded) + BASE_COPIES
+    }
+
     /// Runs a rule on a token list instead of the input.
     pub fn with_tokens<T>(
         &mut self,
@@ -515,8 +621,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         run: impl FnOnce(&mut Self) -> R<T>,
     ) -> R<T> {
         let size = tokens.len();
-        if self.copied + size > COPIES_PER_TOKEN * (self.input_tokens + self.expanded) + BASE_COPIES
-        {
+        if !self.may_copy(size) {
             return Err(Stop::TooDeep);
         }
         self.copied += size;
@@ -539,7 +644,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             let saved_conditionals = std::mem::take(&mut parser.conditionals);
             let saved_skips = std::mem::take(&mut parser.skips);
             let saved_branches = std::mem::take(&mut parser.branches);
-            let saved_begins = std::mem::take(&mut parser.closed_begins);
+            let saved_marks = std::mem::take(&mut parser.environment_marks);
             let saved_groups = std::mem::take(&mut parser.group_ends);
             let saved_depths = std::mem::take(&mut parser.group_depths);
             let saved_closes = std::mem::take(&mut parser.closes);
@@ -553,7 +658,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             parser.conditionals = saved_conditionals;
             parser.skips = saved_skips;
             parser.branches = saved_branches;
-            parser.closed_begins = saved_begins;
+            parser.environment_marks = saved_marks;
             parser.group_ends = saved_groups;
             parser.group_depths = saved_depths;
             parser.closes = saved_closes;
@@ -569,7 +674,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             parser.expansion_call = saved_expansion_call;
             parser.fi_profile = saved_profile;
             parser.finished = saved_finished;
-            parser.forget_conditionals_of(saved_state);
+            parser.forget_flags_since(saved_state);
             result
         })
     }
@@ -589,129 +694,49 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// end is one column of its own line, so a token that ends with a line
     /// end ends on that line.
     pub fn position_after(&self, tok: &Tok) -> SourcePos {
-        let SourcePos {
-            source,
-            mut line,
-            mut column,
-        } = self.tok_source_pos(tok);
-        let mut chars = self.tok_text(tok).chars().peekable();
-        while let Some(ch) = chars.next() {
-            if ch == '\n' && chars.peek().is_some() {
-                line = line.saturating_add(1);
-                column = 1;
-            } else {
-                column = column.saturating_add(1);
-            }
+        let mut pos = self.tok_source_pos(tok);
+        let text = self.tok_text(tok);
+        let lines = text.strip_suffix('\n').unwrap_or(text);
+        let mut last_line = text;
+        if let Some(last) = lines.rfind('\n') {
+            let ends = lines.bytes().filter(|&byte| byte == b'\n').count();
+            pos.line = pos.line.saturating_add(ends as u32);
+            pos.column = 1;
+            last_line = text.at(last + 1..);
         }
-        SourcePos::new(source, line, column)
+        pos.column = pos.column.saturating_add(last_line.chars().count() as u32);
+        pos
     }
 }
 
-/// The group depth before each input token, in one pass. With it, a scan
-/// for the close of open groups is one lookup. See
-/// [`Parser::group_word_unclosed_in_input`].
-pub struct GroupDepths {
-    /// The depth before each token, and after the last token.
-    before: Vec<i64>,
-    /// For each depth, the last close after which the depth is that depth.
-    last_close: HashMap<i64, usize>,
-    /// The position of each open, in order.
-    opens: Vec<usize>,
+/// The `\begin{NAME}` and the `\end{NAME}` tokens of the input.
+#[derive(Default)]
+pub struct EnvironmentMarks {
+    /// True at the index of each `\begin` that has an `\end`.
+    closed: Vec<bool>,
+    /// The index in `named` of each name.
+    names: HashMap<Text, usize>,
+    named: Vec<NamedMarks>,
 }
 
-impl GroupDepths {
-    /// Counts the opens and the closes of `tokens` as `kind` gives them.
-    pub fn new(tokens: &[Tok], kind: impl Fn(&Tok) -> Kind) -> Self {
-        let mut before = Vec::with_capacity(tokens.len() + 1);
-        let mut last_close = HashMap::new();
-        let mut opens = Vec::new();
-        let mut depth = 0i64;
-        for (at, tok) in tokens.iter().enumerate() {
-            before.push(depth);
-            match kind(tok) {
-                Kind::Open => {
-                    depth += 1;
-                    opens.push(at);
-                }
-                Kind::Close => {
-                    depth -= 1;
-                    last_close.insert(depth, at);
-                }
-                _ => {}
-            }
-        }
-        before.push(depth);
-        Self {
-            before,
-            last_close,
-            opens,
-        }
-    }
-
-    /// True when the tokens from `position` close `nesting` open groups. A
-    /// close with no open group is not counted, so with `nesting` zero the
-    /// count starts after the next open.
-    pub fn closes(&self, position: usize, nesting: usize) -> bool {
-        let (position, nesting) = if nesting == 0 {
-            let next = self.opens.partition_point(|&open| open < position);
-            match self.opens.get(next) {
-                Some(&open) => (open + 1, 1),
-                None => return false,
-            }
-        } else {
-            (position, nesting)
-        };
-        let Some(&depth) = self.before.get(position) else {
-            return false;
-        };
-        let target = depth - i64::try_from(nesting).unwrap_or(i64::MAX);
-        self.last_close
-            .get(&target)
-            .is_some_and(|&close| close >= position)
-    }
+/// The token indexes of one name, in the order of the input.
+#[derive(Default)]
+struct NamedMarks {
+    open_begins: Vec<usize>,
+    ends: Vec<usize>,
 }
 
-/// The position of the `}` of each `{` of the input, in one pass.
-pub fn match_groups(tokens: &[Tok]) -> HashMap<usize, usize> {
-    let mut open = Vec::new();
-    let mut ends = HashMap::new();
-    for (index, tok) in tokens.iter().enumerate() {
-        match tok.kind() {
-            Kind::Open => open.push(index),
-            Kind::Close => {
-                if let Some(start) = open.pop() {
-                    ends.insert(start, index);
-                }
-            }
-            _ => {}
-        }
+impl EnvironmentMarks {
+    /// The first `\end{NAME}` from `index` on.
+    pub fn next_end(&self, name: &str, index: usize) -> Option<usize> {
+        let ends = &self.named.get(*self.names.get(name)?)?.ends;
+        ends.get(ends.partition_point(|&end| end < index)).copied()
     }
-    ends
-}
 
-/// The positions of the `\begin{NAME}` tokens that have their `\end{NAME}`.
-pub fn match_environments(tokens: &[Tok], input: &str, pool: &TextPool) -> HashSet<usize> {
-    let mut open: HashMap<Text, Vec<usize>> = HashMap::new();
-    let mut closed = HashSet::new();
-    for (index, tok) in tokens.iter().enumerate() {
-        if tok.tag() != KindTag::Word {
-            continue;
-        }
-        let begins = tok.is_word("begin", input, pool);
-        if !begins && !tok.is_word("end", input, pool) {
-            continue;
-        }
-        let Some(name) = name_in(tokens.at(index + 1..).iter().take(64), input, pool) else {
-            continue;
-        };
-        let stack = open.entry(name).or_default();
-        if begins {
-            stack.push(index);
-        } else if let Some(begin) = stack.pop() {
-            closed.insert(begin);
-        }
+    /// True when the token at `index` is a `\begin` that has an `\end`.
+    pub fn is_closed_begin(&self, index: usize) -> bool {
+        self.closed.get(index) == Some(&true)
     }
-    closed
 }
 
 #[inline]
@@ -781,6 +806,18 @@ pub fn advance_line_cursor(
     )
 }
 
+#[inline(never)]
+fn line_starts(input: &str, must_stop_at: &dyn Fn(usize) -> bool) -> Vec<usize> {
+    let mut starts = vec![0];
+    for (index, _) in input.match_indices('\n') {
+        if must_stop_at(starts.len()) {
+            break;
+        }
+        starts.push(index + 1);
+    }
+    starts
+}
+
 #[cold]
 #[inline(never)]
 fn offset_line_column_slow(
@@ -792,11 +829,7 @@ fn offset_line_column_slow(
     clamped: usize,
 ) -> (u32, u32) {
     let (cur_off, line, line_start) = cursor;
-    let offsets = line_offsets.get_or_init(|| {
-        std::iter::once(0)
-            .chain(input.match_indices('\n').map(|(index, _)| index + 1))
-            .collect()
-    });
+    let offsets = line_offsets.get_or_init(|| line_starts(input, &|_| false));
     let cached = last_line_idx.get();
     let line_idx = if let Some(&start) = offsets.get(cached)
         && clamped >= start
@@ -862,54 +895,5 @@ pub fn after_document(tokens: &[Tok], input: &str, pool: &TextPool) -> Option<us
             Some(first + 3)
         }
         _ => None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::tokens::tokenize;
-
-    /// The forward scan that [`GroupDepths::closes`] answers with one
-    /// lookup.
-    fn scan_closes(tokens: &[Tok], position: usize, mut nesting: usize) -> bool {
-        for tok in &tokens[position..] {
-            match tok.kind() {
-                Kind::Open => nesting += 1,
-                Kind::Close if nesting == 1 => return true,
-                Kind::Close => nesting = nesting.saturating_sub(1),
-                _ => {}
-            }
-        }
-        false
-    }
-
-    /// At each position and for each count of open groups, the depths give
-    /// the answer of the forward scan.
-    #[test]
-    fn group_depths_give_the_answer_of_the_scan() {
-        const PARTS: [&str; 6] = ["{", "}", "a", "\\begingroup ", "\\endgroup ", "\n\n"];
-        let mut state = 12_345u64;
-        let mut next = |bound: usize| {
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            usize::try_from(state >> 33).unwrap_or(0) % bound
-        };
-        for _ in 0..2_000 {
-            let input: String = (0..next(24)).map(|_| PARTS[next(PARTS.len())]).collect();
-            let mut pool = TextPool::default();
-            let tokens = tokenize(&input, &mut pool, false).expect("tokens").tokens;
-            let depths = GroupDepths::new(&tokens, Tok::kind);
-            for position in 0..=tokens.len() {
-                for nesting in 0..4 {
-                    assert_eq!(
-                        depths.closes(position, nesting),
-                        scan_closes(&tokens, position, nesting),
-                        "{input:?} at {position} with {nesting} open"
-                    );
-                }
-            }
-        }
     }
 }

@@ -26,7 +26,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             {
                 let mut pos = self.position;
                 let input_bytes = self.input.as_bytes();
-                while let Some(&tok) = self.tokens.get(pos) {
+                let tokens = self.scan_window();
+                while let Some(&tok) = tokens.get(pos) {
                     match tok.tag() {
                         KindTag::Space | KindTag::Newline | KindTag::Comment => pos += 1,
                         KindTag::Par
@@ -54,20 +55,20 @@ impl<'a, 'c> Parser<'a, 'c> {
                     .map(|(start, mark)| (start, blocks.len(), mark));
             }
             self.block_start = true;
-            let peeked = self.peek_kind();
+            let peeked = self.peek_tag();
             self.block_start = false;
-            let Some(kind) = peeked? else {
+            let Some(tag) = peeked? else {
                 break;
             };
             self.round(&mut rounds)?;
-            if kind == Kind::Word {
+            if tag == KindTag::Word {
                 match self.block_word(blocks, end)? {
                     LoopStep::Break => break,
                     LoopStep::Continue | LoopStep::Fallback => continue,
                 }
             }
-            match kind {
-                Kind::Par
+            match tag {
+                KindTag::Par
                     if self
                         .peek_raw()
                         .is_some_and(|tok| self.tok_text(tok) == "\\par") =>
@@ -76,21 +77,21 @@ impl<'a, 'c> Parser<'a, 'c> {
                     self.star();
                     self.skip_options()?;
                 }
-                Kind::Par | Kind::Space | Kind::Newline | Kind::Comment => {
+                KindTag::Par | KindTag::Space | KindTag::Newline | KindTag::Comment => {
                     self.bump();
                 }
                 // Pandoc reads a group word such as `\bgroup` at the start of
                 // a block as a command, and not as a group.
-                Kind::Open | Kind::Close
+                KindTag::Open | KindTag::Close
                     if !self.native_features
-                        && (kind == Kind::Open || end != End::Close)
+                        && (tag == KindTag::Open || end != End::Close)
                         && self.peek_raw().is_some_and(Tok::is_group_word) =>
                 {
                     if !(self.cold.raw_block_command)(self, blocks)? {
                         self.paragraph(blocks)?;
                     }
                 }
-                Kind::Close => match end {
+                KindTag::Close => match end {
                     End::Close => break,
                     // LaTeX goes on after a `}` that closes no group.
                     _ if self.native_features => {
@@ -113,10 +114,10 @@ impl<'a, 'c> Parser<'a, 'c> {
                         self.bump();
                     }
                 },
-                Kind::Open if self.unclosed_group_word_ahead() => {
+                KindTag::Open if self.unclosed_group_word_ahead() => {
                     self.bump();
                 }
-                Kind::Open if (self.cold.group_holds_block)(self) => {
+                KindTag::Open if (self.cold.group_holds_block)(self) => {
                     let control_group = self
                         .bump()
                         .is_some_and(|tok| self.tok_text(&tok).starts_with("\\begingroup"));
@@ -163,8 +164,13 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
             return Err(self.stray_end(end));
         }
-        if word == "item" && matches!(end, End::Item(_)) {
-            return Ok(LoopStep::Break);
+        if word == "item" {
+            if matches!(end, End::Item(_)) {
+                return Ok(LoopStep::Break);
+            }
+            if self.in_list && !self.native_features {
+                return Err(self.unexpected());
+            }
         }
         if word == "begin" {
             let environment = self.environment_name_ahead_cow().unwrap_or_default();
@@ -187,7 +193,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 let saved_pos = self.position;
                 let saved_bumps = self.bumps;
                 let saved_quotes = self.quote_kinds.len();
-                let saved_sections = self.sections;
+                let numbers = self.number_mark();
                 let prev_len = blocks.len();
                 let res = self.group(|parser| match parser.fast_list(&environment, blocks) {
                     Ok(handled) => Ok(handled),
@@ -201,9 +207,15 @@ impl<'a, 'c> Parser<'a, 'c> {
                         parser.truncate_pending_tables(0);
                         parser.math_failed = false;
                         parser.quote_kinds.truncate(saved_quotes);
-                        parser.sections = saved_sections;
-                        parser.skip_raw_environment(&environment)?;
-                        Ok(true)
+                        parser.restore_numbers(numbers);
+                        if parser.native_features {
+                            parser.skip_raw_environment(&environment, RawEnd::Own)?;
+                            return Ok(true);
+                        }
+                        if let Some(position) = parser.source_position() {
+                            parser.div_rule.failed.insert(position, ());
+                        }
+                        Ok(false)
                     }
                     Err(err) => Err(err),
                 });
@@ -220,7 +232,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                         self.expansion_call = None;
                         self.truncate_pending_tables(0);
                         self.quote_kinds.truncate(saved_quotes);
-                        self.sections = saved_sections;
+                        self.restore_numbers(numbers);
                     }
                     Err(err) => {
                         blocks.truncate(prev_len);
@@ -240,7 +252,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             {
                 let saved_pos = self.position;
                 let saved_quotes = self.quote_kinds.len();
-                let saved_sections = self.sections;
+                let numbers = self.number_mark();
                 let prev_len = blocks.len();
                 let res = self.group(|parser| {
                     let body_res: R<()> = (|| {
@@ -272,8 +284,13 @@ impl<'a, 'c> Parser<'a, 'c> {
                             parser.truncate_pending_tables(0);
                             parser.math_failed = false;
                             parser.quote_kinds.truncate(saved_quotes);
-                            parser.sections = saved_sections;
-                            parser.skip_raw_environment(&environment)
+                            parser.restore_numbers(numbers);
+                            let end = if parser.native_features {
+                                RawEnd::Own
+                            } else {
+                                RawEnd::First
+                            };
+                            parser.skip_raw_environment(&environment, end)
                         }
                         Err(err) => Err(err),
                     }
@@ -284,13 +301,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 }
                 return Ok(LoopStep::Continue);
             }
-            let is_math = (self.cold.begin_environment)(
-                self,
-                &environment,
-                blocks,
-                matches!(end, End::Item(_)),
-            )?;
-            if is_math {
+            if (self.cold.begin_environment)(self, &environment, blocks)? {
                 self.paragraph(blocks)?;
             }
             return Ok(LoopStep::Continue);
@@ -422,7 +433,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 spaces += 1;
             }
         }
-        tokens.next_if(|tok| tok.kind() == Kind::Other('<'))?;
+        tokens.next_if(|tok| tok.is_other('<'))?;
         let mut inside = 0;
         let mut only_letters = true;
         let mut mode = false;

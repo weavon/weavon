@@ -137,6 +137,12 @@ pub(crate) fn select_switches(input: &str, max_depth: usize) -> Result<Cow<'_, s
     Ok(Cow::Owned(output))
 }
 
+/// Tells whether an attribute of the text can have the value `titlepage` or
+/// `halftitlepage`. A character reference can also give a letter of these words.
+pub(crate) fn may_have_title_page(text: &str) -> bool {
+    text.contains("titlepage") || text.contains("&#")
+}
+
 fn apply_edits(
     input: &str,
     range: Range<usize>,

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use weavon_core::{Host, PureHost, Timestamp};
 use weavon_tex::{
-    Config, Diagnostic, Encoding, Engine, Item, Limits, Point, Problem, Scaled, Segment,
+    Config, Diagnostic, Encoding, Engine, Graphic, Item, Point, Problem, Scaled, Segment,
 };
 
 type Tested<T> = Result<T, Box<dyn Error>>;
@@ -95,18 +95,18 @@ fn show_with(script: &'static str, packages: &str, text: &str) -> Tested<Shown> 
                 let info = engine.font_info(*font).ok_or("the font is known")?;
                 (char::from(*code), at, info.name, info.size)
             }
-            Item::Character {
+            Item::Graphic(Graphic::Character {
                 character,
                 size,
                 at,
-            } => (*character, at, "", *size),
+            }) => (*character, at, "".into(), *size),
             _ => continue,
         };
         shown.letters.push(Letter {
             character,
             x: points(at.x),
             y: -points(at.y),
-            font: font.to_owned(),
+            font: font.to_string(),
             size: points(size),
         });
     }
@@ -266,7 +266,7 @@ fn end(point: Point) -> [f64; 2] {
 fn lines(shown: &Shown) -> (Vec<Line>, Vec<[f64; 2]>) {
     let (mut lines, mut curves) = (Vec::new(), Vec::new());
     for item in &shown.items {
-        let Item::Drawing(drawing) = item else {
+        let Item::Graphic(Graphic::Drawing(drawing)) = item else {
             continue;
         };
         let dashes = drawing
@@ -327,7 +327,7 @@ fn a_blank_text_after_the_last_row_of_a_matrix_is_not_a_row() -> Tested<()> {
         );
         let (shown, ..) = diagram(&text)?;
         match &shown.items[..] {
-            [Item::Rule { height, .. }] => Ok(points(*height)),
+            [Item::Graphic(Graphic::Rule { height, .. })] => Ok(points(*height)),
             items => Err(format!("not one rule: {items:?}").into()),
         }
     };
@@ -415,7 +415,7 @@ fn a_picture_has_objects_at_its_places() -> Tested<()> {
     };
     assert_near(&[line.ends[2]], &[b.0 - 3.0]);
     let frames = shown.items.iter().filter(|item| {
-        matches!(item, Item::Drawing(drawing) if drawing.path.last() == Some(&Segment::Close))
+        matches!(item, Item::Graphic(Graphic::Drawing(drawing)) if drawing.path.last() == Some(&Segment::Close))
     });
     assert_eq!(frames.count(), 1);
     Ok(())
@@ -496,10 +496,6 @@ fn each_document_runs_with_latex() -> Tested<()> {
     }
     let config = Config {
         encoding: Encoding::Bytes,
-        limits: Limits {
-            steps: 2_000_000_000,
-            ..Limits::default()
-        },
         ..Config::default()
     };
     let format = {

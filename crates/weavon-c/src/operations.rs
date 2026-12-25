@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use weavon::WEAVON_VERSION;
@@ -15,11 +16,13 @@ use weavon_ast::diff::{DiffOptions, diff_documents_with_check, render_criticmark
 use weavon_ast::drop_deep;
 use weavon_core::{
     CancelToken, CompatMode, Context, DiagnosticFormat, Error, Extension, FORMAT_EXTENSIONS,
-    FormatId, HtmlMathMethod, Output, PANDOC_VERSION, SourceMap, WriterOptions,
-    compile_default_template, render_human, render_json, render_sarif, templates::Val,
+    FormatId, HtmlMathMethod, Output, PANDOC_VERSION, ProgressEvent, ProgressSink, SourceMap,
+    Stage, WriterOptions, compile_default_template, render_human, render_json, render_sarif,
+    templates::Val,
 };
 
 use crate::call::{Failure, sandboxed_context};
+use crate::diagnostics::Report;
 
 /// Returns the supported input format names for `mode` as newline-terminated
 /// UTF-8 lines, derived dynamically from the authoritative format registry.
@@ -142,15 +145,31 @@ fn parse_math_method(name: &str, mode: CompatMode) -> Result<HtmlMathMethod, Fai
     }
 }
 
-pub(super) fn convert(input: &[u8], request: &ConvertRequest<'_>) -> Result<Vec<u8>, Failure> {
+/// Converts `input` and sends each stage to `progress`. The report has the
+/// diagnostics, also when the conversion failed.
+pub(super) fn convert(
+    input: &[u8],
+    request: &ConvertRequest<'_>,
+    progress: Option<Arc<dyn ProgressSink>>,
+) -> (Result<Vec<u8>, Failure>, Report) {
+    let mut context = request.control.context(request.mode);
+    context.set_progress_sink(progress);
+    let output = convert_in(input, request, &mut context);
+    (output, Report::take(&mut context))
+}
+
+fn convert_in(
+    input: &[u8],
+    request: &ConvertRequest<'_>,
+    context: &mut Context,
+) -> Result<Vec<u8>, Failure> {
+    check_control(context)?;
     // PDF is a native output. In compat mode, `pdf` is an unknown writer.
     if request.mode.is_native()
         && formats::format_spec_with_mode(request.to, CompatMode::Native).name == FormatId::Pdf
     {
-        return convert_pdf(input, request);
+        return convert_pdf(input, request, context);
     }
-    let mut context = request.control.context(request.mode);
-    check_control(&context)?;
     let mut options = PipelineOptions::new(request.mode, request.to);
     options.from = request.from.map(str::to_owned);
     options.main_content = request.main_content;
@@ -186,7 +205,7 @@ pub(super) fn convert(input: &[u8], request: &ConvertRequest<'_>) -> Result<Vec<
             };
             options.writer_options.template =
                 compile_default_template(template_fmt, context.limits.max_nesting_depth)
-                    .map_err(|error| map_convert_error(error, &context))?;
+                    .map_err(|error| map_convert_error(error, context))?;
             if options
                 .writer_options
                 .variables
@@ -207,10 +226,10 @@ pub(super) fn convert(input: &[u8], request: &ConvertRequest<'_>) -> Result<Vec<
     }
     let PipelineResult {
         output, document, ..
-    } = convert_bytes(input, None, &options, &mut context)
-        .map_err(|error| map_convert_error(error, &context))?;
+    } = convert_bytes(input, None, &options, context)
+        .map_err(|error| map_convert_error(error, context))?;
     drop_deep(document);
-    check_control(&context)?;
+    check_control(context)?;
     Ok(match output {
         Output::Binary(bytes) => bytes,
         Output::Text(text) => {
@@ -231,32 +250,41 @@ pub(super) fn convert(input: &[u8], request: &ConvertRequest<'_>) -> Result<Vec<
 }
 
 /// Reads the input in native mode and writes PDF with the embedded engine.
-fn convert_pdf(input: &[u8], request: &ConvertRequest<'_>) -> Result<Vec<u8>, Failure> {
-    let mut context = request.control.context(CompatMode::Native);
-    check_control(&context)?;
+fn convert_pdf(
+    input: &[u8],
+    request: &ConvertRequest<'_>,
+    context: &mut Context,
+) -> Result<Vec<u8>, Failure> {
+    start(Stage::Read, context)?;
     let document = Document {
         input,
         from: request.from,
     };
-    let mut document = read(&document, None, request.main_content, false, &mut context)
-        .map_err(|error| map_convert_error(error, &context))?
+    let mut document = read(&document, None, request.main_content, false, context)
+        .map_err(|error| map_convert_error(error, context))?
         .document;
     let pdf: Result<Vec<u8>, Failure> = (|| {
-        check_control(&context)?;
+        check_control(context)?;
         if request.clean {
             clean_ast_for_llm(&mut document, request.base_url);
         } else if let Some(base) = request.base_url {
             resolve_relative_urls(&mut document, base);
         }
-        check_control(&context)?;
-        let bytes = write_pdf(&document, request.table_of_contents, &mut context)
-            .map_err(|error| map_convert_error(error, &context))?;
+        start(Stage::Write, context)?;
+        let bytes = write_pdf(&document, request.table_of_contents, context)
+            .map_err(|error| map_convert_error(error, context))?;
         Ok(bytes)
     })();
     drop_deep(document);
     let bytes = pdf?;
-    check_control(&context)?;
+    check_control(context)?;
     Ok(bytes)
+}
+
+/// Reports the start of `stage`. The receiver of the event can cancel the call.
+fn start(stage: Stage, context: &Context) -> Result<(), Failure> {
+    context.report_progress(&ProgressEvent::new(stage));
+    check_control(context)
 }
 
 /// Writes PDF 1.7 with the embedded engine. It runs no program.

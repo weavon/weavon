@@ -299,14 +299,45 @@ impl Tagger {
         }
     }
 
-    /// Returns the finished tree.
-    pub(crate) fn finish(self, pages: usize) -> StructTree {
-        let mut parents = self.parents;
-        parents.resize_with(pages, Vec::new);
-        StructTree {
-            elems: self.elems,
-            parents,
+    pub(crate) fn finish(self, pages: &mut [DisplayList]) -> StructTree {
+        let Self {
+            mut elems,
+            mut parents,
+            ..
+        } = self;
+        close_heading_gaps(&mut elems);
+        parents.resize_with(pages.len(), Vec::new);
+        for (page, owners) in pages.iter_mut().zip(&parents) {
+            page.retag_headings(|mcid| Some(elems.get(*owners.get(mcid)?)?.tag));
         }
+        StructTree { elems, parents }
+    }
+}
+
+pub(crate) const HEADINGS: [&str; 6] = ["H1", "H2", "H3", "H4", "H5", "H6"];
+
+/// Gives the headings, in reading order, levels that start at 1 and skip no
+/// level (ISO 14289-1, 7.4.2).
+fn close_heading_gaps(elems: &mut [Elem]) {
+    let mut outer = Vec::new();
+    let mut stack = vec![DOCUMENT];
+    while let Some(id) = stack.pop() {
+        let Some(elem) = elems.get_mut(id) else {
+            continue;
+        };
+        if let Some(level) = HEADINGS.iter().position(|tag| *tag == elem.tag)
+            && !elem.kids.is_empty()
+        {
+            while outer.pop_if(|above| *above >= level).is_some() {}
+            if let Some(tag) = HEADINGS.get(outer.len()) {
+                elem.tag = tag;
+            }
+            outer.push(level);
+        }
+        stack.extend(elem.kids.iter().rev().filter_map(|kid| match kid {
+            Kid::Elem(child) => Some(*child),
+            _ => None,
+        }));
     }
 }
 
@@ -347,7 +378,7 @@ mod tests {
                 DrawOp::End,
             ]
         ));
-        let tree = tagger.finish(2);
+        let tree = tagger.finish(&mut [out, DisplayList::new(TEST_CANVAS)]);
         assert_eq!(tree.parents, [vec![para, para], vec![]]);
         assert_eq!(
             tree.elems[para].kids,

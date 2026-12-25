@@ -62,7 +62,7 @@ pub(super) fn metadata_defect(doc: &mut Document<'_>, dict: &Dict) -> Option<Str
     }
 }
 
-pub(super) fn check_pdfa_xmp(xmp: &Packet, level: char) -> (bool, String) {
+pub(super) fn check_pdfa_xmp(xmp: &Packet, level: ArchiveLevel) -> (bool, String) {
     let xmp = match xmp {
         Ok(xmp) => xmp,
         Err(reason) => return (false, reason.clone()),
@@ -71,10 +71,16 @@ pub(super) fn check_pdfa_xmp(xmp: &Packet, level: char) -> (bool, String) {
     if !claims("part", "2") {
         return (false, "XMP metadata is missing pdfaid:part=2.".to_owned());
     }
-    let is_level_b = level == 'B' && claims("conformance", "B");
-    if !is_level_b && !claims("conformance", "U") && !claims("conformance", "A") {
-        let message =
-            weavon_ast::join_text!("XMP metadata is missing pdfaid:conformance=", level, ".");
+    let conformances = level.conformances();
+    if !conformances
+        .iter()
+        .any(|value| claims("conformance", value))
+    {
+        let message = weavon_ast::join_text!(
+            "XMP metadata is missing pdfaid:conformance=",
+            conformances[0],
+            "."
+        );
         return (false, message);
     }
     if let Some(defect) = xmp.archive_defect() {
@@ -85,7 +91,7 @@ pub(super) fn check_pdfa_xmp(xmp: &Packet, level: char) -> (bool, String) {
     }
     let message = weavon_ast::join_text!(
         "XMP metadata declares pdfaid:part=2 and pdfaid:conformance satisfying ",
-        level,
+        conformances[0],
         "."
     );
     (true, message)

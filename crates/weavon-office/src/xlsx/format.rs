@@ -110,10 +110,7 @@ fn classify_format_code(code: &str) -> NumFmtKind {
     }
 }
 
-fn classify_num_fmt_id(id: usize, custom: &[(usize, String)]) -> NumFmtKind {
-    if let Some((_, code)) = custom.iter().find(|&&(k, _)| k == id) {
-        return classify_format_code(code);
-    }
+fn built_in_format(id: usize) -> NumFmtKind {
     match id {
         9 => NumFmtKind::Percent { decimals: 0 },
         10 => NumFmtKind::Percent { decimals: 2 },
@@ -131,20 +128,18 @@ fn classify_num_fmt_id(id: usize, custom: &[(usize, String)]) -> NumFmtKind {
 }
 
 pub(super) fn font_styles(root: &XmlElement, ns: &str) -> Vec<Font> {
-    let mut custom_fmts: Vec<(usize, String)> = Vec::new();
-    if let Some(fmts) = root.child(ns, "numFmts") {
-        for fmt in fmts.children_ns(ns, "numFmt") {
-            if let (Some(id), Some(code)) =
-                (index(fmt, "numFmtId"), fmt.attr_unqualified("formatCode"))
-            {
-                if let Some((_, slot)) = custom_fmts.iter_mut().find(|(k, _)| *k == id) {
-                    *slot = code.to_owned();
-                } else {
-                    custom_fmts.push((id, code.to_owned()));
-                }
+    let mut custom_formats: Vec<(usize, NumFmtKind)> = Vec::new();
+    if let Some(formats) = root.child(ns, "numFmts") {
+        for format in formats.children_ns(ns, "numFmt") {
+            if let (Some(id), Some(code)) = (
+                index(format, "numFmtId"),
+                format.attr_unqualified("formatCode"),
+            ) {
+                custom_formats.push((id, classify_format_code(code)));
             }
         }
     }
+    custom_formats.sort_cold_by_key(|&(id, _)| id);
     let mut fonts: Vec<(bool, bool)> = Vec::new();
     if let Some(font_list) = root.child(ns, "fonts") {
         for font in font_list.children_ns(ns, "font") {
@@ -164,8 +159,14 @@ pub(super) fn font_styles(root: &XmlElement, ns: &str) -> Vec<Font> {
                 .and_then(|id| fonts.get(id).copied())
                 .unwrap_or((false, false));
             let num_fmt = index(xf, "numFmtId")
-                .map(|id| classify_num_fmt_id(id, &custom_fmts))
-                .unwrap_or(NumFmtKind::General);
+                .map(|id| {
+                    let end = custom_formats.partition_point(|&(other, _)| other <= id);
+                    match custom_formats.at(..end).last() {
+                        Some(&(last, kind)) if last == id => kind,
+                        _ => built_in_format(id),
+                    }
+                })
+                .unwrap_or_default();
             xfs.push(Font {
                 bold,
                 italic,

@@ -1,10 +1,11 @@
-use std::io::Read as _;
+use crate::BoxError;
+use crate::Result;
+use crate::lists::PushAll as _;
 use std::path::Path;
 
 use weavon::ast::json::{DEFAULT_MAX_DEPTH, JsonKind, JsonWriter, parse_value};
-use weavon::{Error, Result};
 
-use super::USAGE;
+use super::usage_text;
 use crate::subcommands::publish::{Destination, read};
 
 const MAX_SPEC_BYTES: usize = 16 << 20;
@@ -22,8 +23,8 @@ pub(super) struct Job<'a> {
     pub(super) spec: String,
 }
 
-fn usage() -> Error {
-    Error::Option(USAGE.into())
+fn usage() -> BoxError {
+    crate::opt_err(usage_text())
 }
 
 fn set<'a>(slot: &mut Option<&'a str>, value: &'a str) -> Result<()> {
@@ -40,7 +41,7 @@ pub(super) fn parse(args: &[String]) -> Result<Job<'_>> {
     let (mut output, mut expected, mut ops, mut replace) = (None, None, None, false);
     while let Some(arg) = args.next() {
         if arg == "--" {
-            positional.extend(args.by_ref());
+            positional.push_all(args.by_ref());
             break;
         }
         let (key, inline) = arg
@@ -55,9 +56,10 @@ pub(super) fn parse(args: &[String]) -> Result<Job<'_>> {
             "--in-place" => return Err(usage()),
             _ => match key.strip_prefix("--").filter(|name| !name.is_empty()) {
                 Some(name) if FLAGS.contains(&name) => {
-                    let enabled = inline.unwrap_or("true").parse::<bool>().map_err(|_| {
-                        Error::Option(format!("Use true or false for --{name}.").into())
-                    })?;
+                    let enabled = inline
+                        .unwrap_or("true")
+                        .parse::<bool>()
+                        .map_err(|_| opt_err!("Use true or false for --{}.", name))?;
                     fields.push((name, Field::Flag(enabled)));
                 }
                 Some(name) => fields.push((name, Field::Text(value()?))),
@@ -74,8 +76,8 @@ pub(super) fn parse(args: &[String]) -> Result<Job<'_>> {
     let dest = match (replace, output, expected) {
         (true, None, Some(hash)) => Destination::Replace(hash),
         (true, _, _) => {
-            return Err(Error::Option(
-                "Use --in-place with --expect-sha256 and without -o.".into(),
+            return Err(opt_err!(
+                "Use --in-place with --expect-sha256 and without -o."
             ));
         }
         (false, Some(out), _) => Destination::Copy(out.into()),
@@ -119,17 +121,15 @@ fn fields_json(op: &str, fields: &[(&str, Field<'_>)]) -> String {
 fn read_spec(source: &str) -> Result<String> {
     let bytes = if source == "-" {
         let mut bytes = Vec::new();
-        std::io::stdin()
-            .lock()
-            .take(MAX_SPEC_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|error| weavon::error::io_error("-", "readFile", &error))?;
+        let mut input = std::io::stdin().lock();
+        crate::read_at_most(&mut input, MAX_SPEC_BYTES as u64 + 1, &mut bytes)
+            .map_err(|error| crate::io_error("-", "readFile", &error))?;
         if bytes.len() > MAX_SPEC_BYTES {
-            return Err(Error::Option("The SPEC is larger than 16 MiB.".into()));
+            return Err(opt_err!("The SPEC is larger than 16 MiB."));
         }
         bytes
     } else {
         read(Path::new(source), MAX_SPEC_BYTES)?
     };
-    String::from_utf8(bytes).map_err(|_| Error::Option("The SPEC is not UTF-8 text.".into()))
+    String::from_utf8(bytes).map_err(|_| opt_err!("The SPEC is not UTF-8 text."))
 }

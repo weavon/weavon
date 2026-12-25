@@ -114,6 +114,32 @@ fn check_input_size(sources: &Sources, context: &Context) -> Result<()> {
     Ok(())
 }
 
+/// A set of bytes for each format. Each byte has one bit for each format.
+struct ByteSets([u8; 256]);
+
+impl ByteSets {
+    const fn new(sets: &[(Format, &[u8])]) -> Self {
+        let mut table = [0; 256];
+        let mut set = 0;
+        while set < sets.len() {
+            let (format, bytes) = sets[set];
+            let mut index = 0;
+            while index < bytes.len() {
+                table[bytes[index] as usize] |= 1 << format as u8;
+                index += 1;
+            }
+            set += 1;
+        }
+        Self(table)
+    }
+
+    fn has(&self, format: Format, byte: u8) -> bool {
+        self.0
+            .get(usize::from(byte))
+            .is_some_and(|bits| bits & (1 << format as u8) != 0)
+    }
+}
+
 /// Returns the reader for a supported input format.
 ///
 /// The readers for iCalendar (`ics`, `icalendar`), vCard (`vcf`, `vcard`),

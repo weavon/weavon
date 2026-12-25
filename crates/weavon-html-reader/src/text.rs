@@ -3,6 +3,7 @@
 
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline, QuoteType, Text};
+use weavon_core::shared::text_from;
 use weavon_core::{Extension, Extensions};
 pub(crate) use weavon_html_reader_cold::special::{TextMode, read_integer, style_property};
 use weavon_tagsoup::BorrowedAttr;
@@ -126,11 +127,9 @@ impl Inlines {
 /// Returns true when the text has only white space.
 #[inline]
 pub(crate) fn is_blank(text: &str) -> bool {
-    text.bytes()
-        .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+    text.bytes().all(is_space_byte)
 }
 
-/// How a text token becomes inlines.
 /// Converts a text token to inlines.
 pub(crate) fn text_inlines(text: &str, mode: TextMode, extensions: Extensions, out: &mut Inlines) {
     quoted_text_inlines(text, mode, extensions, None, out);
@@ -145,276 +144,217 @@ pub(crate) fn quoted_text_inlines(
     context: Option<QuoteType>,
     out: &mut Inlines,
 ) {
-    if mode != TextMode::Pre && plain_words(text, mode, extensions, out) == PlainWords::Converted {
-        return;
+    if mode != TextMode::Pre && !text.is_empty() && is_blank(text) {
+        out.push(space_inline(text.as_bytes()));
+    } else if plain_gaps(text, mode, extensions).is_none() {
+        weavon_html_reader_cold::special::convert_text_cold(
+            text, mode, extensions, context, &mut out.0,
+        );
+    } else if mode == TextMode::Pre {
+        push_preserved(text, out);
+    } else {
+        let bytes = text.as_bytes();
+        let first = space_end(bytes, 0);
+        if first > 0 {
+            out.push(space_inline(bytes.at(..first)));
+            push_words(text, first, &mut out.0);
+        } else if !text.is_empty() {
+            let end = word_end(bytes, 0);
+            out.push(Inline::Str(Text::new(text.at(..end))));
+            push_words(text, end, &mut out.0);
+        }
     }
-    weavon_html_reader_cold::special::convert_text_cold(
-        text, mode, extensions, context, &mut out.0,
-    );
 }
-/// The bytes that can make a text special for `plain_words`.
-const MAYBE_SPECIAL: [bool; 256] = {
-    let mut table = [false; 256];
-    let bytes = *b"$\\-.'\"";
-    let mut i = 0;
-    while i < bytes.len() {
-        table[bytes[i] as usize] = true;
-        i += 1;
+
+pub(crate) fn is_plain_word(text: &str, extensions: Extensions) -> bool {
+    !text.is_empty() && plain_gaps(text, TextMode::Normal, extensions) == Some(0)
+}
+
+fn plain_gaps(text: &str, mode: TextMode, extensions: Extensions) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let (chunks, tail) = bytes.as_chunks::<8>();
+    let (mut gaps, mut c2, mut last) = (0, 0, 0);
+    for chunk in chunks {
+        let lanes = u64::from_le_bytes(*chunk);
+        let spaces = bytes_below(lanes, b' ' + 1);
+        let starts = spaces & !(spaces << 8 | last >> 56);
+        last = spaces;
+        gaps += ((starts >> 7).wrapping_mul(LANES) >> 56) as usize;
+        c2 |= bytes_below(lanes ^ (0xC2 * LANES), 1);
     }
-    table[0xC2] = true;
-    table
-};
+    for &byte in tail {
+        gaps += usize::from(byte <= b' ');
+        c2 |= u64::from(byte == 0xC2);
+    }
+    // The encoding of U+0080 to U+009F starts with C2.
+    let is_legacy = |pair: &[u8]| matches!(pair, [0xC2, 0x80..=0x9F]);
+    if c2 != 0 && mode != TextMode::Attribute && bytes.windows(2).any(is_legacy) {
+        return None;
+    }
+    let smart = extensions.contains(Extension::Smart);
+    let dollars = extensions.contains(Extension::TexMathDollars);
+    let backslash = extensions.contains(Extension::TexMathSingleBackslash)
+        || extensions.contains(Extension::TexMathDoubleBackslash)
+        || extensions.contains(Extension::RawTex);
+    let is_special = |index: usize, byte: u8| match byte {
+        b'$' => dollars,
+        b'\\' => backslash,
+        b'\'' | b'"' => smart,
+        b'-' => smart && bytes.get(index + 1) == Some(&b'-'),
+        b'.' => smart && bytes.get(index + 1..index + 3) == Some(b".."),
+        _ => false,
+    };
+    if (smart || dollars || backslash) && bytes.iter().enumerate().any(|(i, &b)| is_special(i, b)) {
+        return None;
+    }
+    Some(gaps)
+}
+
+const LANES: u64 = 0x0101_0101_0101_0101;
 
 #[inline(always)]
-fn is_space_byte(b: u8) -> bool {
-    const MASK: u64 = (1u64 << b' ') | (1u64 << b'\t') | (1u64 << b'\n') | (1u64 << b'\r');
-    b <= b' ' && ((1u64 << b) & MASK) != 0
+fn bytes_below(lanes: u64, limit: u8) -> u64 {
+    let high_bits = LANES << 7;
+    let not_below = (lanes & !high_bits) + LANES * u64::from(0x80 - limit);
+    !(not_below | lanes) & high_bits
 }
 
-/// Single-pass direct splitter for standalone `<tag>text</tag>` elements when
-/// `mode != TextMode::Pre` and no special text extensions (`Smart`, TeX math,
-/// `RawTex`) are enabled.
-///
-/// Returns `Some((leading_edge, trimmed_inlines, trailing_edge))` allocated
-/// directly into an exact-sized `Vec<Inline>` (zero scratch-pool bounce and
-/// zero `drain_trimmed_exact` element copy), or `None` when the full
-/// `quoted_text_inlines` path is required.
+#[inline]
+pub(crate) fn find_any<const N: usize>(
+    bytes: &[u8],
+    needles: [u8; N],
+    accepts: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    let (chunks, tail) = bytes.as_chunks::<8>();
+    for (chunk, start) in chunks.iter().zip((0..).step_by(8)) {
+        let lanes = u64::from_le_bytes(*chunk);
+        let equal = needles.map(|needle| bytes_below(lanes ^ (LANES * u64::from(needle)), 1));
+        let mut found = equal.iter().fold(0, |all, lanes| all | lanes);
+        while found != 0 {
+            let index = start + found.trailing_zeros() as usize / 8;
+            if accepts(index) {
+                return Some(index);
+            }
+            found &= found - 1;
+        }
+    }
+    (bytes.len() - tail.len()..)
+        .zip(tail)
+        .find(|&(index, byte)| needles.contains(byte) && accepts(index))
+        .map(|(index, _)| index)
+}
+
+#[inline(always)]
+fn is_space_byte(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r')
+}
+
+#[inline(always)]
+fn word_end(bytes: &[u8], mut index: usize) -> usize {
+    while let Some(chunk) = bytes.get(index..).and_then(<[u8]>::first_chunk) {
+        let low = bytes_below(u64::from_le_bytes(*chunk), b' ' + 1);
+        if low == 0 {
+            index += 8;
+            continue;
+        }
+        index += low.trailing_zeros() as usize / 8;
+        if bytes.get(index).copied().is_some_and(is_space_byte) {
+            return index;
+        }
+        index += 1;
+    }
+    while bytes.get(index).is_some_and(|&byte| !is_space_byte(byte)) {
+        index += 1;
+    }
+    index
+}
+
+#[inline(always)]
+fn space_end(bytes: &[u8], mut index: usize) -> usize {
+    while bytes.get(index).copied().is_some_and(is_space_byte) {
+        index += 1;
+    }
+    index
+}
+
+#[inline(always)]
+fn space_inline(run: &[u8]) -> Inline {
+    if run.iter().any(|byte| matches!(byte, b'\n' | b'\r')) {
+        Inline::SoftBreak
+    } else {
+        Inline::Space
+    }
+}
+
+fn push_words(text: &str, mut index: usize, out: &mut Vec<Inline>) {
+    let bytes = text.as_bytes();
+    loop {
+        if let Some([b' ', b'!'..=0xFF]) = bytes.get(index..index + 2) {
+            out.push(Inline::Space);
+            index += 1;
+        } else {
+            let start = index;
+            index = space_end(bytes, start);
+            if index > start {
+                out.push(space_inline(bytes.at(start..index)));
+            }
+        }
+        let end = word_end(bytes, index);
+        match text.get(index..end) {
+            Some(word) if !word.is_empty() => out.push(Inline::Str(Text::new(word))),
+            _ => return,
+        }
+        index = end;
+    }
+}
+
+fn push_preserved(text: &str, out: &mut Inlines) {
+    let mut lines = text.split('\n');
+    let mut line = lines.next();
+    while let Some(words) = line {
+        if !words.is_empty() {
+            let mut word = Text::with_capacity(words.len());
+            for (index, part) in words.split(' ').enumerate() {
+                if index > 0 {
+                    word.push('\u{a0}');
+                }
+                word.push_str(part);
+            }
+            out.push(Inline::Str(word));
+        }
+        line = lines.next();
+        if line.is_some() {
+            out.push(Inline::LineBreak);
+        }
+    }
+}
+
 pub(crate) fn plain_words_trimmed_edges(
     text: &str,
     mode: TextMode,
     extensions: Extensions,
 ) -> Option<(Option<Inline>, Vec<Inline>, Option<Inline>)> {
-    if mode == TextMode::Pre
-        || extensions.contains(Extension::Smart)
-        || extensions.contains(Extension::TexMathDollars)
-        || extensions.contains(Extension::TexMathSingleBackslash)
-        || extensions.contains(Extension::TexMathDoubleBackslash)
-        || extensions.contains(Extension::RawTex)
-    {
+    if mode == TextMode::Pre {
         return None;
     }
+    let gaps = plain_gaps(text, mode, extensions)?;
+    if gaps == 0 && !text.is_empty() {
+        return Some((None, vec![Inline::Str(Text::new(text))], None));
+    }
     let bytes = text.as_bytes();
-    let len = bytes.len();
-    if len == 0 {
-        return Some((None, Vec::new(), None));
+    let start = space_end(bytes, 0);
+    let mut end = bytes.len();
+    while end > start && is_space_byte(bytes.copy_at(end - 1)) {
+        end -= 1;
     }
-    if has_special_byte(bytes, false, false, false, mode != TextMode::Attribute) {
-        return None;
+    let edge = |run: &[u8]| (!run.is_empty()).then(|| space_inline(run));
+    let left = edge(bytes.at(..start));
+    if start == end {
+        return Some((left.clone(), Vec::new(), left));
     }
-    let mut lo = 0usize;
-    let mut left_nl = false;
-    while lo < len && is_space_byte(bytes[lo]) {
-        left_nl |= matches!(bytes[lo], b'\n' | b'\r');
-        lo += 1;
-    }
-    let left_edge = (lo > 0).then_some(if left_nl {
-        Inline::SoftBreak
-    } else {
-        Inline::Space
-    });
-    if lo == len {
-        return Some((left_edge.clone(), Vec::new(), left_edge));
-    }
-    let mut hi = len;
-    let mut right_nl = false;
-    while hi > lo && is_space_byte(bytes[hi - 1]) {
-        right_nl |= matches!(bytes[hi - 1], b'\n' | b'\r');
-        hi -= 1;
-    }
-    let right_edge = (hi < len).then_some(if right_nl {
-        Inline::SoftBreak
-    } else {
-        Inline::Space
-    });
-    let trimmed = &text[lo..hi];
-    let tb = trimmed.as_bytes();
-    let tlen = tb.len();
-    // Scan first word directly without pre-scanning for whitespace count.
-    let mut i = 0usize;
-    while i < tlen && !is_space_byte(tb[i]) {
-        i += 1;
-    }
-    let first_word = Inline::Str(Text::new(&trimmed[..i]));
-    if i == tlen {
-        return Some((left_edge, vec![first_word], right_edge));
-    }
-    let cap = if tlen <= 24 {
-        tlen.max(4)
-    } else {
-        tlen / 2 + 4
-    };
-    let mut out = Vec::with_capacity(cap);
-    out.push(first_word);
-    // Emit separator after first word, then loop over remaining words.
-    loop {
-        let sep = tb[i];
-        if (sep == b' ' || sep == b'\n') && i + 1 < tlen && (tb[i + 1] as i8) > 0x20 {
-            out.push(if sep == b'\n' {
-                Inline::SoftBreak
-            } else {
-                Inline::Space
-            });
-            i += 1;
-        } else {
-            let mut has_nl = matches!(sep, b'\n' | b'\r');
-            i += 1;
-            while i < tlen && is_space_byte(tb[i]) {
-                has_nl |= matches!(tb[i], b'\n' | b'\r');
-                i += 1;
-            }
-            out.push(if has_nl {
-                Inline::SoftBreak
-            } else {
-                Inline::Space
-            });
-            if i >= tlen {
-                break;
-            }
-        }
-        let start = i;
-        while i < tlen && !is_space_byte(tb[i]) {
-            i += 1;
-        }
-        out.push(Inline::Str(Text::new(&trimmed[start..i])));
-        if i >= tlen {
-            break;
-        }
-    }
-    Some((left_edge, out, right_edge))
-}
-
-/// Converts a text with no special character and no character that
-/// `legacy_character` changes, as `convert` does, without a character list.
-/// Returns `PlainWords::Special` and appends nothing for another text.
-fn plain_words(
-    text: &str,
-    mode: TextMode,
-    extensions: Extensions,
-    out: &mut Inlines,
-) -> PlainWords {
-    let bytes = text.as_bytes();
-    if bytes.is_empty() {
-        return PlainWords::Converted;
-    }
-    let dollars = extensions.contains(Extension::TexMathDollars);
-    let backslash = extensions.contains(Extension::TexMathSingleBackslash)
-        || extensions.contains(Extension::TexMathDoubleBackslash)
-        || extensions.contains(Extension::RawTex);
-    let smart = extensions.contains(Extension::Smart);
-    let legacy = mode != TextMode::Attribute;
-    if has_special_byte(bytes, dollars, backslash, smart, legacy) {
-        return PlainWords::Special;
-    }
-    split_words(text, out);
-    PlainWords::Converted
-}
-
-#[derive(PartialEq, Eq)]
-enum PlainWords {
-    Converted,
-    Special,
-}
-
-#[inline(always)]
-fn has_special_byte(
-    bytes: &[u8],
-    dollars: bool,
-    backslash: bool,
-    smart: bool,
-    legacy: bool,
-) -> bool {
-    if !dollars && !backslash && !smart && !(legacy && bytes.contains(&0xC2)) {
-        return false;
-    }
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if MAYBE_SPECIAL[usize::from(b)] {
-            let is_special = match b {
-                b'$' => dollars,
-                b'\\' => backslash,
-                b'-' => smart && bytes.get(i + 1) == Some(&b'-'),
-                b'.' => smart && bytes.get(i + 1) == Some(&b'.') && bytes.get(i + 2) == Some(&b'.'),
-                b'\'' | b'"' => smart,
-                0xC2 => {
-                    legacy
-                        && bytes
-                            .get(i + 1)
-                            .is_some_and(|next| (0x80..=0x9F).contains(next))
-                }
-                _ => false,
-            };
-            if is_special {
-                return true;
-            }
-        }
-        i += 1;
-    }
-    false
-}
-
-#[inline(always)]
-fn split_words(text: &str, out: &mut Inlines) {
-    let bytes = text.as_bytes();
-    // The white space characters are ASCII, so each run ends at a character boundary.
-    // Only the first piece can join the previous inline in `out`; all following
-    // pieces alternate between words and whitespace runs and never merge.
-    let len = bytes.len();
-    let mut i = 0;
-    if !out.0.is_empty() {
-        let b = bytes[0];
-        let first = if is_space_byte(b) {
-            let mut has_nl = matches!(b, b'\n' | b'\r');
-            i = 1;
-            while i < len {
-                let c = bytes[i];
-                if !is_space_byte(c) {
-                    break;
-                }
-                has_nl |= matches!(c, b'\n' | b'\r');
-                i += 1;
-            }
-            if has_nl {
-                Inline::SoftBreak
-            } else {
-                Inline::Space
-            }
-        } else {
-            i = 1;
-            while i < len && !is_space_byte(bytes[i]) {
-                i += 1;
-            }
-            Inline::Str(weavon_ast::Text::new(&text[..i]))
-        };
-        out.push(first);
-    }
-    while i < len {
-        let b = bytes[i];
-        if is_space_byte(b) {
-            let mut has_nl = matches!(b, b'\n' | b'\r');
-            i += 1;
-            while i < len {
-                let c = bytes[i];
-                if !is_space_byte(c) {
-                    break;
-                }
-                has_nl |= matches!(c, b'\n' | b'\r');
-                i += 1;
-            }
-            out.0.push(if has_nl {
-                Inline::SoftBreak
-            } else {
-                Inline::Space
-            });
-        } else {
-            let start = i;
-            i += 1;
-            while i < len && !is_space_byte(bytes[i]) {
-                i += 1;
-            }
-            out.0.push(Inline::Str(Text::new(&text[start..i])));
-        }
-    }
+    let mut words = Vec::with_capacity(2 * gaps + 1);
+    push_words(text.at(..end), start, &mut words);
+    Some((left, words, edge(bytes.at(end..))))
 }
 
 /// The attribute names of HTML that keep a `data-` prefix: Pandoc removes the
@@ -507,7 +447,7 @@ impl<'a> std::ops::Deref for CleanAttrs<'a> {
 fn clean_attr_key(key: &str) -> &str {
     match key.strip_prefix("data-") {
         Some(rest) if !weavon_ast::is_name!(rest, in HTML_ATTRIBUTES) => rest,
-        _ if key == "xml:lang" => "lang",
+        None if key == "xml:lang" => "lang",
         _ => key,
     }
 }
@@ -564,29 +504,28 @@ pub(crate) fn clean_attributes_iter<'a>(
     raw: impl Iterator<Item = (&'a str, &'a str)>,
 ) -> CleanAttrs<'a> {
     let mut out = CleanAttrs::new();
+    let mut seen_bits = 0u64;
     let mut seen: Option<std::collections::HashSet<&'a str>> = None;
     for (key, value) in raw {
         let name = clean_attr_key(key);
+        let first = name.bytes().next().unwrap_or_default();
+        let bit = 1u64 << ((usize::from(first) + name.len() * 7) % 64);
         let is_new = match &mut seen {
             Some(set) => set.insert(name),
             None => {
-                let slice = out.as_slice();
-                if slice.iter().any(|(existing, _)| *existing == name) {
-                    false
-                } else {
-                    if slice.len() >= 8 {
-                        let mut set = std::collections::HashSet::with_capacity(16);
-                        for &(existing, _) in slice {
-                            set.insert(existing);
-                        }
-                        set.insert(name);
-                        seen = Some(set);
-                    }
-                    true
+                let known = out.as_slice();
+                let is_new = seen_bits & bit == 0 || known.iter().all(|(known, _)| *known != name);
+                if is_new && known.len() >= 8 {
+                    let mut set: std::collections::HashSet<_> =
+                        known.iter().map(|(known, _)| *known).collect();
+                    set.insert(name);
+                    seen = Some(set);
                 }
+                is_new
             }
         };
         if is_new {
+            seen_bits |= bit;
             out.push((name, value));
         }
     }
@@ -647,20 +586,20 @@ pub(crate) fn to_attr_excluding(attributes: &[(&str, &str)], exclude: &[&str]) -
     let mut classes: Vec<Text> = Vec::new();
     let mut epub_types: Option<&str> = None;
     let mut rest = Vec::new();
-    for &(key, value) in attributes {
-        weavon_ast::match_name! { key,
+    for (index, &(key, value)) in attributes.iter().enumerate() {
+        match key {
             "id" => id = Some(value),
             "name" => name = Some(value),
             "class" => classes = class_list(value),
-            "epub:type" => {
-                epub_types = Some(value);
-                if !exclude.contains(&key) {
-                    rest.push((weavon_core::shared::text_from(key), weavon_core::shared::text_from(value)));
-                }
-            },
             _ => {
+                if key == "epub:type" {
+                    epub_types = Some(value);
+                }
                 if !exclude.contains(&key) {
-                    rest.push((weavon_core::shared::text_from(key), weavon_core::shared::text_from(value)));
+                    if rest.is_empty() {
+                        rest = Vec::with_capacity(attributes.len() - index);
+                    }
+                    rest.push((text_from(key), text_from(value)));
                 }
             }
         }
@@ -677,12 +616,7 @@ pub(crate) fn to_heading_attr(attributes: &[(&str, &str)]) -> Attr {
     let rest = attributes
         .iter()
         .filter(|(key, _)| !weavon_ast::is_name!(*key, "id" | "class"))
-        .map(|(key, value)| {
-            (
-                weavon_core::shared::text_from(key),
-                weavon_core::shared::text_from(value),
-            )
-        });
+        .map(|(key, value)| (text_from(key), text_from(value)));
     Attr::new(
         attribute(attributes, "id").unwrap_or_default(),
         class_list(attribute(attributes, "class").unwrap_or_default()),
@@ -691,28 +625,48 @@ pub(crate) fn to_heading_attr(attributes: &[(&str, &str)]) -> Attr {
 }
 
 fn class_list(value: &str) -> Vec<Text> {
+    if !value.is_ascii() {
+        return value.split_whitespace().map(Text::new).collect();
+    }
     if value.is_empty() {
-        Vec::new()
-    } else if value.bytes().any(|b| b <= b' ' || b >= 0x80) {
-        value.split_whitespace().map(Text::new).collect()
-    } else {
-        vec![weavon_core::shared::text_from(value)]
+        return Vec::new();
+    }
+    let mut classes = Vec::with_capacity(4);
+    let mut rest = value;
+    loop {
+        // The white space characters of ASCII, as `char::is_whitespace` has them.
+        let end = rest.bytes().position(|b| matches!(b, b'\t'..=b'\r' | b' '));
+        let (class, after) = rest.split_at(end.unwrap_or(rest.len()));
+        if !class.is_empty() {
+            classes.push(text_from(class));
+        }
+        match after.get(1..) {
+            Some(after) => rest = after,
+            None => return classes,
+        }
     }
 }
 
+const URL_BYTES: [u64; 4] = {
+    let mut kept = [0; 4];
+    let mut byte = 0x21;
+    while byte < 0x80 {
+        if !matches!(
+            byte as u8,
+            b'<' | b'>' | b'|' | b'"' | b'{' | b'}' | b'[' | b']' | b'^' | b'`'
+        ) {
+            kept[byte / 64] |= 1 << (byte % 64);
+        }
+        byte += 1;
+    }
+    kept
+};
+
 /// Escapes the characters that Pandoc escapes in a URL.
-#[inline]
 pub(crate) fn escape_uri(url: &str) -> Text {
-    let needs_escape = |b: u8| {
-        b <= 0x20
-            || b >= 0x80
-            || matches!(
-                b,
-                b'<' | b'>' | b'|' | b'"' | b'{' | b'}' | b'[' | b']' | b'^' | b'`'
-            )
-    };
-    if !url.bytes().any(needs_escape) {
-        return weavon_core::shared::text_from(url);
+    let is_kept = |byte: u8| URL_BYTES.copy_at(usize::from(byte / 64)) >> (byte % 64) & 1 != 0;
+    if url.bytes().all(is_kept) {
+        return text_from(url);
     }
     weavon_html_reader_cold::special::escape_uri_cold(url)
 }
@@ -735,6 +689,87 @@ mod tests {
     fn word(text: &str) -> Inline {
         Inline::Str(weavon_ast::Text::new(text))
     }
+
+    fn short_texts() -> Vec<String> {
+        let pieces = [
+            "a", "é", " ", "\t", "\n", "\r", "\u{1}", "\u{a0}", "\u{85}", "\"", "--", "...", "$",
+            "\\",
+        ];
+        let add = |text: &String| pieces.map(|piece| format!("{text}{piece}"));
+        let mut layer = vec![String::new()];
+        let mut texts = layer.clone();
+        for _ in 0..4 {
+            layer = layer.iter().flat_map(add).collect();
+            texts.extend_from_slice(&layer);
+        }
+        let long: Vec<String> = texts.iter().map(|text| format!("abcdefgh{text}")).collect();
+        texts.extend(long);
+        texts
+    }
+
+    const MODES: [TextMode; 3] = [TextMode::Normal, TextMode::Pre, TextMode::Attribute];
+
+    fn extension_sets() -> [Extensions; 4] {
+        let set = Extensions::from_list;
+        [
+            set(&[]),
+            set(&[Extension::Smart]),
+            set(&[Extension::TexMathDollars]),
+            set(&[Extension::RawTex]),
+        ]
+    }
+
+    /// Pandoc reads a carriage return as a soft break in a plain text and as a
+    /// space in a text that the general conversion must read.
+    #[test]
+    fn plain_text_gives_the_inlines_of_the_general_conversion() {
+        for text in short_texts() {
+            for mode in MODES {
+                if mode != TextMode::Pre && text.contains('\r') {
+                    continue;
+                }
+                for extensions in extension_sets() {
+                    let mut out = Inlines::new();
+                    text_inlines(&text, mode, extensions, &mut out);
+                    let mut general = Vec::new();
+                    weavon_html_reader_cold::special::convert_text_cold(
+                        &text,
+                        mode,
+                        extensions,
+                        None,
+                        &mut general,
+                    );
+                    assert_eq!(out.0, general, "{text:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_text_of_an_element_keeps_the_space_at_each_end_apart() {
+        for text in short_texts() {
+            for mode in MODES {
+                for extensions in extension_sets() {
+                    let Some((left, words, right)) =
+                        plain_words_trimmed_edges(&text, mode, extensions)
+                    else {
+                        continue;
+                    };
+                    let mut whole = Inlines::new();
+                    text_inlines(&text, mode, extensions, &mut whole);
+                    let mut expected = Inlines::new();
+                    whole.push_wrapped_from(&mut expected, Inline::Emph);
+                    let found: Vec<Inline> = left
+                        .into_iter()
+                        .chain([Inline::Emph(words)])
+                        .chain(right)
+                        .collect();
+                    assert_eq!(found, expected.0, "{text:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn splits_text_at_spaces_and_newlines() {
         assert_eq!(

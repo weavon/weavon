@@ -12,7 +12,7 @@ const SOURCE_MAP: SearchLimits = SearchLimits {
 };
 
 impl SceneBuilder {
-    pub(super) fn leaf_sources(&mut self, nodes: &[tree::TreeNode<'_>]) -> Result<(), SceneError> {
+    pub(super) fn leaf_sources(&mut self, nodes: &[tree::TreeNode<'_>]) -> Result<(), Fault> {
         for (i, node) in nodes.iter().enumerate() {
             let Some(Attach::Paras { pieces }) = &self.doc.mirror[i].attach else {
                 continue;
@@ -45,7 +45,7 @@ impl SceneBuilder {
             self.charge(bytes)?;
             self.doc
                 .leaves
-                .insert(NodeIx(i as u32), LeafSource { tokens, runs, map });
+                .push((NodeIx(i as u32), LeafSource { tokens, runs, map }));
         }
         Ok(())
     }

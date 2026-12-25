@@ -36,14 +36,57 @@ pub(super) fn control_character(node: &Node, is_key: bool) -> Option<(usize, cha
     }
 }
 
+#[cold]
+#[inline(never)]
+fn at_line(path: &str, node: &Node, text: &str) -> String {
+    format!("{path}: line {}: {text}", node.mark.line)
+}
+
+fn line_error(path: &str, node: &Node, text: &str) -> BoxError {
+    Error::Option(at_line(path, node, text).into_text()).into()
+}
+
 pub(super) fn type_error(path: &str, key: &str, node: &Node, expected: &str) -> BoxError {
-    BoxError(Box::new(Error::Option(
-        format!(
-            "{path}: line {}: `{key}` must be {expected}",
-            node.mark.line
-        )
-        .into_text(),
-    )))
+    line_error(
+        path,
+        node,
+        &weavon_ast::join_text!("`", key, "` must be ", expected),
+    )
+}
+
+fn unknown_key(path: &str, name: &str, key: &str, node: &Node, known: &str) -> String {
+    let mut warning = at_line(
+        path,
+        node,
+        &weavon_ast::join_text!("unknown key `", name, "`"),
+    );
+    if let Some(near) = did_you_mean(key, known.split(' ')) {
+        warning.push_str(&weavon_ast::join_text!(". Did you mean `", near, "`?"));
+    }
+    warning
+}
+
+enum Slot<'a> {
+    Text(&'a mut Option<String>),
+    CommaList(&'a mut Option<String>),
+    Texts(&'a mut Vec<String>),
+    Flag(&'a mut Option<bool>),
+    Count(&'a mut Option<usize>),
+    Stored,
+}
+
+impl Slot<'_> {
+    fn read(self, path: &str, key: &str, node: &Node) -> Result<()> {
+        match self {
+            Slot::Text(slot) => *slot = Some(text(path, key, node)?),
+            Slot::CommaList(slot) => *slot = Some(texts(path, key, node)?.join(",")),
+            Slot::Texts(slot) => *slot = texts(path, key, node)?,
+            Slot::Flag(slot) => *slot = Some(flag(path, key, node)?),
+            Slot::Count(slot) => *slot = Some(count(path, key, node)?),
+            Slot::Stored => {}
+        }
+        Ok(())
+    }
 }
 
 fn text(path: &str, key: &str, node: &Node) -> Result<String> {
@@ -60,12 +103,11 @@ fn flag(path: &str, key: &str, node: &Node) -> Result<bool> {
 }
 
 fn count(path: &str, key: &str, node: &Node) -> Result<usize> {
-    match node.value() {
-        Ok(Value::Integer(value)) => {
-            usize::try_from(value).map_err(|_| type_error(path, key, node, "a whole number"))
-        }
-        _ => Err(type_error(path, key, node, "a whole number")),
-    }
+    let value = match node.value() {
+        Ok(Value::Integer(value)) => usize::try_from(value).ok(),
+        _ => None,
+    };
+    value.ok_or_else(|| type_error(path, key, node, "a whole number"))
 }
 
 /// Returns a text value or the items of a list of text values.
@@ -83,32 +125,12 @@ fn texts(path: &str, key: &str, node: &Node) -> Result<Vec<String>> {
     }
 }
 
-/// Returns the entries of a map of text values. A list value gives its
-/// items joined with `, `.
-fn text_map(path: &str, key: &str, node: &Node) -> Result<Vec<(String, String)>> {
-    let Kind::Mapping(entries) = &node.kind else {
-        return Err(type_error(path, key, node, "a mapping"));
-    };
-    entries
-        .iter()
-        .map(|(name, value)| {
-            let name = name.scalar_text().unwrap_or_default().to_owned();
-            let entry_key = weavon_ast::join_text!(key, ".", name);
-            let value = match &value.kind {
-                Kind::Sequence(_) => texts(path, &entry_key, value)?.join(", "),
-                _ => text(path, &entry_key, value)?,
-            };
-            Ok((name, value))
-        })
-        .collect()
-}
-
 /// Returns the JSON and Lua filter paths of a `filters` value. An entry is
 /// a path or a map with `path` and `type`.
 fn filter_paths(path: &str, node: &Node) -> Result<(Vec<String>, Vec<String>)> {
-    let items: Vec<&Node> = match &node.kind {
-        Kind::Sequence(items) => items.iter().collect(),
-        _ => vec![node],
+    let items = match &node.kind {
+        Kind::Sequence(items) => items,
+        _ => std::slice::from_ref(node),
     };
     let (mut json, mut lua) = (Vec::new(), Vec::new());
     for item in items {
@@ -141,128 +163,101 @@ fn filter_paths(path: &str, node: &Node) -> Result<(Vec<String>, Vec<String>)> {
 }
 
 /// Known keys inside a `targets.<format>` mapping.
-const TARGET_KEYS: &[&str] = &[
-    "output-file",
-    "preset",
-    "standard",
-    "css",
-    "search",
-    "template",
-    "reference-doc",
-    "toc",
-    "number-sections",
-    "syntax-definitions",
-];
+const TARGET_KEYS: &str = "output-file preset standard css search template reference-doc toc number-sections syntax-definitions";
 
 /// Parses `targets` as either a list (`[pdf, epub, docx, html]`) or a map
 /// (`pdf: { preset: book, standard: "a-2u,ua-1" }`).
 fn parse_targets(path: &str, node: &Node, warnings: &mut Vec<String>) -> Result<Vec<TargetConfig>> {
+    let mut targets = Vec::new();
+    let mut add = |key: &str, name: &Node, body: Option<&Node>| {
+        let format = text(path, key, name)?;
+        targets.push(parse_target_body(path, format, body, warnings)?);
+        Ok::<(), BoxError>(())
+    };
     match &node.kind {
         Kind::Sequence(items) => {
-            let mut targets = Vec::with_capacity(items.len());
             for item in items {
                 match &item.kind {
-                    Kind::Mapping(entries) if entries.len() == 1 => {
-                        let (name, body) = &entries[0];
-                        let format = text(path, "targets", name)?;
-                        targets.push(parse_target_body(path, format, body, warnings)?);
-                    }
-                    Kind::Mapping(_) => {
-                        let fmt_node = item.get("format").ok_or_else(|| {
-                            type_error(
-                                path,
-                                "targets",
-                                item,
-                                "a target format name or a map with `format`",
-                            )
-                        })?;
-                        let format = text(path, "targets.format", fmt_node)?;
-                        targets.push(parse_target_body(path, format, item, warnings)?);
-                    }
-                    _ => {
-                        let format = text(path, "targets", item)?;
-                        targets.push(TargetConfig {
-                            format,
-                            ..TargetConfig::default()
-                        });
-                    }
+                    Kind::Mapping(entries) => match entries.as_slice() {
+                        [(name, body)] => add("targets", name, Some(body))?,
+                        _ => {
+                            let format = item.get("format").ok_or_else(|| {
+                                type_error(
+                                    path,
+                                    "targets",
+                                    item,
+                                    "a target format name or a map with `format`",
+                                )
+                            })?;
+                            add("targets.format", format, Some(item))?;
+                        }
+                    },
+                    _ => add("targets", item, None)?,
                 }
             }
-            Ok(targets)
         }
         Kind::Mapping(entries) => {
-            let mut targets = Vec::with_capacity(entries.len());
             for (name, body) in entries {
-                let format = text(path, "targets", name)?;
-                targets.push(parse_target_body(path, format, body, warnings)?);
+                add("targets", name, Some(body))?;
             }
-            Ok(targets)
         }
-        Kind::Scalar { text: value, .. } if value.trim().is_empty() => Ok(Vec::new()),
-        _ => Err(type_error(
-            path,
-            "targets",
-            node,
-            "a list of target names or a mapping",
-        )),
+        Kind::Scalar { text: value, .. } if value.trim().is_empty() => {}
+        _ => {
+            return Err(type_error(
+                path,
+                "targets",
+                node,
+                "a list of target names or a mapping",
+            ));
+        }
     }
+    Ok(targets)
 }
 
 fn parse_target_body(
     path: &str,
     format: String,
-    node: &Node,
+    body: Option<&Node>,
     warnings: &mut Vec<String>,
 ) -> Result<TargetConfig> {
+    let prefix = weavon_ast::join_text!("targets.", format);
     let mut cfg = TargetConfig {
-        format: format.clone(),
+        format,
         ..TargetConfig::default()
+    };
+    let Some(node) = body else {
+        return Ok(cfg);
     };
     let entries = match &node.kind {
         Kind::Mapping(entries) => entries,
-        Kind::Scalar { text: value, .. } if value.trim().is_empty() || value.trim() == "null" => {
+        Kind::Scalar { text: value, .. } if matches!(value.trim(), "" | "null") => {
             return Ok(cfg);
         }
-        _ => {
-            return Err(type_error(
-                path,
-                &weavon_ast::join_text!("targets.", format),
-                node,
-                "a mapping",
-            ));
-        }
+        _ => return Err(type_error(path, &prefix, node, "a mapping")),
     };
-    for (k_node, v_node) in entries {
-        let key = k_node.scalar_text().unwrap_or_default();
-        let full_key = weavon_ast::join_text!("targets.", format, ".", key);
-        weavon_ast::match_name! { key,
-            "format" => {},
-            "output-file" => cfg.output_file = Some(text(path, &full_key, v_node)?),
-            "preset" | "pdf-preset" => cfg.preset = Some(text(path, &full_key, v_node)?),
-            "standard" | "pdf-standard" => {
-                let items = texts(path, &full_key, v_node)?;
-                cfg.standard = Some(items.join(","));
-            },
-            "css" => cfg.css = texts(path, &full_key, v_node)?,
-            "search" => cfg.search = Some(flag(path, &full_key, v_node)?),
-            "template" => cfg.template = Some(text(path, &full_key, v_node)?),
-            "reference-doc" => cfg.reference_doc = Some(text(path, &full_key, v_node)?),
-            "toc" | "table-of-contents" => cfg.toc = Some(flag(path, &full_key, v_node)?),
-            "number-sections" => cfg.number_sections = Some(flag(path, &full_key, v_node)?),
+    for (name, value) in entries {
+        let key = name.scalar_text().unwrap_or_default();
+        let full_key = weavon_ast::join_text!(prefix, ".", key);
+        let slot = weavon_ast::match_name! { key,
+            "format" => Slot::Stored,
+            "output-file" => Slot::Text(&mut cfg.output_file),
+            "preset" | "pdf-preset" => Slot::Text(&mut cfg.preset),
+            "standard" | "pdf-standard" => Slot::CommaList(&mut cfg.standard),
+            "css" => Slot::Texts(&mut cfg.css),
+            "search" => Slot::Flag(&mut cfg.search),
+            "template" => Slot::Text(&mut cfg.template),
+            "reference-doc" => Slot::Text(&mut cfg.reference_doc),
+            "toc" | "table-of-contents" => Slot::Flag(&mut cfg.toc),
+            "number-sections" => Slot::Flag(&mut cfg.number_sections),
             "syntax-definitions" | "syntax_definitions" | "syntax-definition" => {
-                cfg.syntax_definitions = texts(path, &full_key, v_node)?;
+                Slot::Texts(&mut cfg.syntax_definitions)
             },
             _ => {
-                let mut warning = format!(
-                    "{path}: line {}: unknown key `{full_key}`",
-                    v_node.mark.line
-                );
-                if let Some(near) = did_you_mean(key, TARGET_KEYS.iter().copied()) {
-                    warning.push_str(&format!(". Did you mean `{near}`?"));
-                }
-                warnings.push(warning);
+                warnings.push(unknown_key(path, &full_key, key, value, TARGET_KEYS));
+                Slot::Stored
             }
-        }
+        };
+        slot.read(path, &full_key, value)?;
     }
     Ok(cfg)
 }
@@ -276,169 +271,106 @@ pub(super) fn apply(
     origin: &ConfigOrigin,
     path: &str,
 ) -> Result<()> {
-    weavon_ast::match_name! { key,
-        "pdf-preset" => config.pdf_preset = Some(text(path, key, node)?),
-        "pdf-standard" => config.pdf_standard = Some(texts(path, key, node)?.join(",")),
-        "pdf-fallback" => config.pdf_fallback = Some(pdf_fallback(path, key, node)?),
-        "docx-live-fields" => config.docx_live_fields = Some(flag(path, key, node)?),
-        "lint" => config.lint_rules = lint_rules(path, key, node)?,
-        _ => return apply_base(&mut config.base, key, node, origin, path),
-    }
-    config.base.origins.insert(key.to_owned(), origin.clone());
-    Ok(())
-}
-
-fn apply_base(
-    config: &mut ResolvedConfig,
-    key: &str,
-    node: &Node,
-    origin: &ConfigOrigin,
-    path: &str,
-) -> Result<()> {
-    let name = weavon_ast::match_name! { key,
-        "from" | "reader" => {
-            config.from = Some(text(path, key, node)?);
-            "from"
+    let base = &mut config.base;
+    let (name, slot) = weavon_ast::match_name! { key,
+        "pdf-preset" => (key, Slot::Text(&mut config.pdf_preset)),
+        "pdf-standard" => (key, Slot::CommaList(&mut config.pdf_standard)),
+        "pdf-fallback" => {
+            config.pdf_fallback = Some(pdf_fallback(path, key, node)?);
+            (key, Slot::Stored)
         },
-        "to" | "writer" => {
-            config.to = Some(text(path, key, node)?);
-            "to"
+        "docx-live-fields" => (key, Slot::Flag(&mut config.docx_live_fields)),
+        "lint" => {
+            config.lint_rules = lint_rules(path, key, node)?;
+            (key, Slot::Stored)
         },
-        "standalone" => {
-            config.standalone = Some(flag(path, key, node)?);
-            key
-        },
-        "output-file" => {
-            config.output_file = Some(text(path, key, node)?);
-            key
-        },
-        "output-dir" => {
-            config.output_dir = Some(text(path, key, node)?);
-            key
-        },
-        "title" => {
-            config.title = Some(text(path, key, node)?);
-            key
-        },
-        "author" => {
-            config.author = texts(path, key, node)?;
-            key
-        },
-        "chapters" => {
-            config.chapters = texts(path, key, node)?;
-            key
-        },
+        "from" | "reader" => ("from", Slot::Text(&mut base.from)),
+        "to" | "writer" => ("to", Slot::Text(&mut base.to)),
+        "standalone" => (key, Slot::Flag(&mut base.standalone)),
+        "output-file" => (key, Slot::Text(&mut base.output_file)),
+        "output-dir" => (key, Slot::Text(&mut base.output_dir)),
+        "title" => (key, Slot::Text(&mut base.title)),
+        "author" => (key, Slot::Texts(&mut base.author)),
+        "chapters" => (key, Slot::Texts(&mut base.chapters)),
         "targets" => {
-            config.targets = parse_targets(path, node, &mut config.unknown_key_warnings)?;
-            key
+            base.targets = parse_targets(path, node, &mut base.unknown_key_warnings)?;
+            (key, Slot::Stored)
         },
-        "search" => {
-            config.search = Some(flag(path, key, node)?);
-            key
-        },
-        "citeproc" => {
-            config.citeproc = Some(flag(path, key, node)?);
-            key
-        },
-        "toc" | "table-of-contents" => {
-            config.toc = Some(flag(path, key, node)?);
-            "toc"
-        },
-        "number-sections" => {
-            config.number_sections = Some(flag(path, key, node)?);
-            key
-        },
-        "pdf-engine" => {
-            config.pdf_engine = Some(text(path, key, node)?);
-            key
-        },
-        "include-in-header" => {
-            config.include_in_header = texts(path, key, node)?;
-            key
-        },
-        "css" => {
-            config.css = texts(path, key, node)?;
-            key
-        },
-        "template" => {
-            config.template = Some(text(path, key, node)?);
-            key
-        },
+        "search" => (key, Slot::Flag(&mut base.search)),
+        "citeproc" => (key, Slot::Flag(&mut base.citeproc)),
+        "toc" | "table-of-contents" => ("toc", Slot::Flag(&mut base.toc)),
+        "number-sections" => (key, Slot::Flag(&mut base.number_sections)),
+        "pdf-engine" => (key, Slot::Text(&mut base.pdf_engine)),
+        "include-in-header" => (key, Slot::Texts(&mut base.include_in_header)),
+        "css" => (key, Slot::Texts(&mut base.css)),
+        "template" => (key, Slot::Text(&mut base.template)),
         "syntax-definitions" | "syntax_definitions" | "syntax-definition" => {
-            config.syntax_definitions = texts(path, key, node)?;
-            "syntax-definitions"
+            ("syntax-definitions", Slot::Texts(&mut base.syntax_definitions))
         },
-        "columns" => {
-            config.columns = Some(count(path, key, node)?);
-            key
-        },
-        "wrap" => {
-            config.wrap = Some(text(path, key, node)?);
-            key
-        },
-        "clean" => {
-            config.clean = Some(flag(path, key, node)?);
-            key
-        },
-        "main-content" => {
-            config.main_content = Some(flag(path, key, node)?);
-            key
-        },
-        "base-url" => {
-            config.base_url = Some(text(path, key, node)?);
-            key
-        },
-        "diagnostics" => {
-            config.diagnostics = Some(text(path, key, node)?);
-            key
-        },
+        "columns" => (key, Slot::Count(&mut base.columns)),
+        "wrap" => (key, Slot::Text(&mut base.wrap)),
+        "clean" => (key, Slot::Flag(&mut base.clean)),
+        "main-content" => (key, Slot::Flag(&mut base.main_content)),
+        "base-url" => (key, Slot::Text(&mut base.base_url)),
+        "diagnostics" => (key, Slot::Text(&mut base.diagnostics)),
         "filter-api" => {
-            config.filter_api = Some(filter_api(path, key, node)?);
-            key
+            base.filter_api = Some(filter_api(path, key, node)?);
+            (key, Slot::Stored)
         },
-        "compat" => return Err(compat_error(path, node)),
-        "jobs" => {
-            config.jobs = Some(count(path, key, node)?);
-            key
-        },
-        "keep-going" => {
-            config.keep_going = Some(flag(path, key, node)?);
-            key
-        },
-        "emit-llms-txt" => {
-            config.emit_llms_txt = Some(flag(path, key, node)?);
-            key
-        },
+        "compat" => return Err(line_error(
+            path,
+            node,
+            "`compat` is not permitted in a project file. The program selects the mode before it reads the file, so use --compat or WEAVON_COMPAT.",
+        )),
+        "jobs" => (key, Slot::Count(&mut base.jobs)),
+        "keep-going" => (key, Slot::Flag(&mut base.keep_going)),
+        "emit-llms-txt" => (key, Slot::Flag(&mut base.emit_llms_txt)),
         "optimize-assets" | "optimize_assets" => {
-            config.optimize_assets = Some(flag(path, key, node)?);
-            "optimize-assets"
+            ("optimize-assets", Slot::Flag(&mut base.optimize_assets))
         },
         "max-image-width" | "max_image_width" => {
-            config.max_image_width = Some(max_image_width(path, key, node)?);
-            "max-image-width"
+            base.max_image_width = Some(max_image_width(path, key, node)?);
+            ("max-image-width", Slot::Stored)
         },
-        "csl" => {
-            config.csl = Some(text(path, key, node)?);
-            key
+        "csl" => (key, Slot::Text(&mut base.csl)),
+        "reference-doc" => (key, Slot::Text(&mut base.reference_doc)),
+        "bibliography" => (key, Slot::Texts(&mut base.bibliography)),
+        "filters" => {
+            (base.filters, base.lua_filters) = filter_paths(path, node)?;
+            base.origins.remove("lua-filters");
+            if base.filters.is_empty() && base.lua_filters.is_empty() {
+                base.origins.remove(key);
+                return Ok(());
+            }
+            (key, Slot::Stored)
         },
-        "reference-doc" => {
-            config.reference_doc = Some(text(path, key, node)?);
-            key
+        "lua-filters" => {
+            base.lua_filters = texts(path, key, node)?;
+            if base.filters.is_empty() {
+                base.origins.remove("filters");
+            }
+            if base.lua_filters.is_empty() {
+                base.origins.remove(key);
+                return Ok(());
+            }
+            (key, Slot::Stored)
         },
-        "bibliography" => {
-            config.bibliography = texts(path, key, node)?;
-            key
-        },
-        "filters" => return apply_filters(config, node, origin, path),
-        "lua-filters" => return apply_lua_filters(config, key, node, origin, path),
-        "metadata" | "variables" => return apply_text_map(config, key, node, origin, path),
+        "metadata" | "variables" => return apply_text_map(base, key, node, origin, path),
         _ => {
-            warn_unknown_key(config, key, node, path);
+            if !KNOWN_KEYS.split(' ').any(|known| known == key) {
+                let warning = unknown_key(path, key, key, node, KNOWN_KEYS);
+                base.unknown_key_warnings.push(warning);
+            }
             return Ok(());
         }
     };
-    config.origins.insert(name.to_owned(), origin.clone());
+    slot.read(path, key, node)?;
+    set_origin(base, name.to_owned(), origin);
     Ok(())
+}
+
+fn set_origin(config: &mut ResolvedConfig, key: String, origin: &ConfigOrigin) {
+    config.origins.insert(key, origin.clone());
 }
 
 fn lint_rules(path: &str, key: &str, node: &Node) -> Result<Vec<(String, RuleLevel)>> {
@@ -484,40 +416,26 @@ fn lint_rules(path: &str, key: &str, node: &Node) -> Result<Vec<(String, RuleLev
     Ok(levels)
 }
 
+fn value_error(path: &str, key: &str, node: &Node, value: &str, values: &str) -> BoxError {
+    line_error(
+        path,
+        node,
+        &format!("unknown `{key}` value '{value}'. The values are {values}."),
+    )
+}
+
 fn pdf_fallback(path: &str, key: &str, node: &Node) -> Result<PdfFallback> {
     let value = text(path, key, node)?;
-    PdfFallback::parse(&value).ok_or_else(|| {
-        BoxError(Box::new(Error::Option(
-            format!(
-                "{path}: line {}: unknown `pdf-fallback` value '{value}'. The values are off, fragment and document.",
-                node.mark.line
-            )
-            .into_text(),
-        )))
-    })
+    PdfFallback::parse(&value)
+        .ok_or_else(|| value_error(path, key, node, &value, "off, fragment and document"))
 }
 
 fn filter_api(path: &str, key: &str, node: &Node) -> Result<String> {
     let value = text(path, key, node)?;
-    let normalized = value.trim();
-    if !matches!(normalized, "1.22" | "1.23") {
-        return Err(Error::Option(
-            format!(
-                "{path}: line {}: unknown `filter-api` value '{value}'. The values are 1.22 and 1.23.",
-                node.mark.line
-            )
-            .into_text(),
-        )
-        .into());
+    match value.trim() {
+        version @ ("1.22" | "1.23") => Ok(version.to_owned()),
+        _ => Err(value_error(path, key, node, &value, "1.22 and 1.23")),
     }
-    Ok(normalized.to_owned())
-}
-
-fn compat_error(path: &str, node: &Node) -> BoxError {
-    Error::Option(format!(
-        "{path}: line {}: `compat` is not permitted in a project file. The program selects the mode before it reads the file, so use --compat or WEAVON_COMPAT.",
-        node.mark.line
-    ).into_text()).into()
 }
 
 fn max_image_width(path: &str, key: &str, node: &Node) -> Result<u32> {
@@ -528,43 +446,6 @@ fn max_image_width(path: &str, key: &str, node: &Node) -> Result<u32> {
         .ok_or_else(|| type_error(path, key, node, "a whole number between 1 and 16384"))
 }
 
-fn apply_filters(
-    config: &mut ResolvedConfig,
-    node: &Node,
-    origin: &ConfigOrigin,
-    path: &str,
-) -> Result<()> {
-    let (json, lua) = filter_paths(path, node)?;
-    config.filters = json;
-    config.lua_filters = lua;
-    config.origins.remove("lua-filters");
-    if config.filters.is_empty() && config.lua_filters.is_empty() {
-        config.origins.remove("filters");
-        return Ok(());
-    }
-    config.origins.insert("filters".to_owned(), origin.clone());
-    Ok(())
-}
-
-fn apply_lua_filters(
-    config: &mut ResolvedConfig,
-    key: &str,
-    node: &Node,
-    origin: &ConfigOrigin,
-    path: &str,
-) -> Result<()> {
-    config.lua_filters = texts(path, key, node)?;
-    if config.filters.is_empty() {
-        config.origins.remove("filters");
-    }
-    if config.lua_filters.is_empty() {
-        config.origins.remove("lua-filters");
-        return Ok(());
-    }
-    config.origins.insert(key.to_owned(), origin.clone());
-    Ok(())
-}
-
 fn apply_text_map(
     config: &mut ResolvedConfig,
     key: &str,
@@ -572,26 +453,23 @@ fn apply_text_map(
     origin: &ConfigOrigin,
     path: &str,
 ) -> Result<()> {
-    for (name, value) in text_map(path, key, node)? {
-        config
-            .origins
-            .insert(weavon_ast::join_text!(key, ".", name), origin.clone());
+    let Kind::Mapping(entries) = &node.kind else {
+        return Err(type_error(path, key, node, "a mapping"));
+    };
+    for (name, value) in entries {
+        let name = name.scalar_text().unwrap_or_default();
+        let entry_key = weavon_ast::join_text!(key, ".", name);
+        let value = match &value.kind {
+            Kind::Sequence(_) => texts(path, &entry_key, value)?.join(", "),
+            _ => text(path, &entry_key, value)?,
+        };
+        set_origin(config, entry_key, origin);
         let map = if key == "metadata" {
             &mut config.metadata
         } else {
             &mut config.variables
         };
-        map.insert(name, value);
+        map.insert(name.to_owned(), value);
     }
     Ok(())
-}
-
-fn warn_unknown_key(config: &mut ResolvedConfig, key: &str, node: &Node, path: &str) {
-    if !KNOWN_KEYS.split(' ').any(|k| k == key) {
-        let mut warning = format!("{path}: line {}: unknown key `{key}`", node.mark.line);
-        if let Some(near) = did_you_mean(key, KNOWN_KEYS.split(' ')) {
-            warning.push_str(&weavon_ast::join_text!(". Did you mean `", near, "`?"));
-        }
-        config.unknown_key_warnings.push(warning);
-    }
 }

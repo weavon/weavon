@@ -1,6 +1,8 @@
 //! Tables. The grammar was found with <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> as a black box.
 //! Cold grid construction and normalization live in `weavon-html-reader-cold::table`.
 
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::walk::query_inlines;
 use weavon_ast::{
     Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, Inline, Row, Table, TableBody,
     TableFoot, TableHead,
@@ -10,106 +12,145 @@ use weavon_html_reader_cold::table::{
     ReadCell, ReadRow, TableBuildError, Width, build, build_cell, parse_col_width,
 };
 
-use crate::parse::{Parse, Parser, Stop};
+use crate::parse::{Node, Parse, Parser, Stop};
+use crate::tag::Tag;
 use crate::text::{CleanAttrs, attribute, is_blank, to_attr, to_attr_excluding};
-use weavon_tagsoup::CompactTokenView;
-
-fn at_open(parser: &Parser<'_>, tag: &str) -> bool {
-    matches!(parser.peek(), Some(CompactTokenView::Open(name, _)) if name == tag)
-}
 
 #[inline(always)]
 fn open_attr(parser: &Parser<'_>) -> Attr {
     match parser.peek() {
-        Some(CompactTokenView::Open(_, attr_range)) if !attr_range.is_empty() => {
+        Some(Node::Open(_, attr_range)) if !attr_range.is_empty() => {
             to_attr(&parser.clean_attrs(attr_range))
         }
         _ => Attr::default(),
     }
 }
 
-/// Moves over white space and comments between the parts of a table and returns
-/// the first non-blank token view.
-#[inline(always)]
-fn skip_blank_peek<'a>(parser: &mut Parser<'a>) -> Option<CompactTokenView<'a>> {
-    loop {
-        let kind = parser.peek()?;
-        match kind {
-            CompactTokenView::Text(text) if is_blank(text) => parser.advance(),
-            CompactTokenView::Comment(_) => parser.advance(),
-            other => return Some(other),
-        }
-    }
-}
-
 /// Moves over white space and comments between the parts of a table.
-#[inline(always)]
 fn skip_blank(parser: &mut Parser<'_>) {
-    let _ = skip_blank_peek(parser);
+    while match parser.peek() {
+        Some(Node::Text(text)) => is_blank(text),
+        Some(Node::Comment) => true,
+        _ => false,
+    } {
+        parser.advance();
+    }
 }
 
 /// Cap on per-row `Vec::with_capacity` hints so ragged tables cannot reserve
 /// quadratic memory before the cell budget fires.
 const MAX_ROW_COL_HINT: usize = 32;
 
+#[derive(Clone, Copy, Default)]
+struct CellKind {
+    is_header: bool,
+    spans_to_group_end: bool,
+}
+
+#[derive(Default)]
+struct Section {
+    attr: Attr,
+    rows: Vec<Row>,
+    kinds: Vec<CellKind>,
+    has_spans: bool,
+}
+
+impl Section {
+    fn into_read_rows(self) -> (Attr, Vec<ReadRow>) {
+        let mut kinds = self.kinds.into_iter();
+        let mut read = |cell: Cell| {
+            let kind = kinds.next().unwrap_or_default();
+            ReadCell {
+                is_header: kind.is_header,
+                spans_to_group_end: kind.spans_to_group_end,
+                cell,
+            }
+        };
+        let rows = self.rows.into_iter();
+        let rows = rows.map(|row| (row.attr, row.cells.into_iter().map(&mut read).collect()));
+        (self.attr, rows.collect())
+    }
+
+    fn into_grid_body(mut self, cols: usize) -> TableBody {
+        let mut body = TableBody {
+            attr: self.attr,
+            row_head_columns: 0,
+            head: Vec::new(),
+            body: Vec::new(),
+        };
+        if self.kinds.iter().any(|kind| kind.is_header) {
+            // The first rows with only header cells are the head of the body.
+            // The other rows have header columns when they agree on the count.
+            let headers = |row: &[CellKind]| row.iter().take_while(|kind| kind.is_header).count();
+            let mut counts = self.kinds.chunks(cols).map(headers).peekable();
+            let mut head_rows = 0;
+            while counts.next_if_eq(&cols).is_some() {
+                head_rows += 1;
+            }
+            let count = counts.next().unwrap_or(0);
+            if counts.all(|other| other == count) {
+                body.row_head_columns = i64::try_from(count).unwrap_or(0);
+            }
+            let rows = self.rows.split_from(head_rows);
+            body.head = std::mem::replace(&mut self.rows, rows);
+        }
+        body.body = self.rows;
+        body
+    }
+}
+
 /// Reads the `table` element at the current token.
 pub(crate) fn table(parser: &mut Parser<'_>, out: &mut Vec<Block>) -> Parse<()> {
     let attr = open_attr(parser);
-    let table = parser.nested(|parser| {
+    parser.nested(|parser| {
         parser.advance();
         skip_blank(parser);
-        let caption = if at_open(parser, "caption") {
-            parser.blocks_in("caption")?
+        let caption = if parser.at_open(Tag::Caption) {
+            parser.blocks_in()?
         } else {
             Vec::new()
         };
         skip_blank(parser);
         let widths = columns(parser)?;
         skip_blank(parser);
-        let mut head = (Attr::default(), Vec::new());
-        let mut pending: Option<ReadRow> = None;
-        if at_open(parser, "thead") {
-            head = section(parser, "thead")?;
-        } else if at_open(parser, "tr") {
-            let first = row(parser, 4)?;
+        let mut head = Section::default();
+        let mut pending: Option<Section> = None;
+        if parser.at_open(Tag::Thead) {
+            head = section(parser)?;
+        } else if parser.at_open(Tag::Tr) {
+            let mut first = Section::default();
+            row(parser, &mut first)?;
             if first
-                .1
+                .kinds
                 .iter()
-                .any(|cell| !cell.is_header || cell.spans_to_group_end)
+                .any(|kind| !kind.is_header || kind.spans_to_group_end)
             {
                 pending = Some(first);
-            } else if !first.1.is_empty() {
-                head.1.push(first);
+            } else if !first.kinds.is_empty() {
+                head = first;
             }
         }
         skip_blank(parser);
-        let mut foot: Option<(Attr, Vec<ReadRow>)> = None;
-        if pending.is_none() && at_open(parser, "tfoot") {
-            foot = Some(section(parser, "tfoot")?);
+        let mut foot: Option<Section> = None;
+        if pending.is_none() && parser.at_open(Tag::Tfoot) {
+            foot = Some(section(parser)?);
             skip_blank(parser);
         }
-        let mut bodies: Vec<(Attr, Vec<ReadRow>)> = Vec::with_capacity(1);
+        let mut bodies: Vec<Section> = Vec::with_capacity(1);
         loop {
             parser.step()?;
-            if pending.is_none() && at_open(parser, "tbody") {
-                bodies.push(section(parser, "tbody")?);
-            } else if pending.is_some() || at_open(parser, "tr") {
-                let mut rows: Vec<ReadRow> = Vec::with_capacity(4);
-                let mut col_hint = 4usize;
-                if let Some(first) = pending.take() {
-                    col_hint = first.1.len().min(MAX_ROW_COL_HINT);
-                    rows.push(first);
-                }
+            if pending.is_none() && parser.at_open(Tag::Tbody) {
+                bodies.push(section(parser)?);
+            } else if pending.is_some() || parser.at_open(Tag::Tr) {
+                let mut body = pending.take().unwrap_or_default();
                 skip_blank(parser);
-                while at_open(parser, "tr") {
-                    let r = row(parser, col_hint)?;
-                    col_hint = r.1.len().min(MAX_ROW_COL_HINT);
-                    rows.push(r);
+                while parser.at_open(Tag::Tr) {
+                    row(parser, &mut body)?;
                     skip_blank(parser);
                 }
-                bodies.push((Attr::default(), rows));
+                bodies.push(body);
                 // Rows without an open `tbody` tag can end with its close tag.
-                if matches!(parser.peek(), Some(CompactTokenView::Close("tbody"))) {
+                if matches!(parser.peek(), Some(Node::Close(Tag::Tbody))) {
                     parser.advance();
                 }
             } else {
@@ -117,169 +158,140 @@ pub(crate) fn table(parser: &mut Parser<'_>, out: &mut Vec<Block>) -> Parse<()> 
             }
             skip_blank(parser);
         }
-        if at_open(parser, "tfoot") {
-            let last = section(parser, "tfoot")?;
+        if parser.at_open(Tag::Tfoot) {
+            let last = section(parser)?;
             foot.get_or_insert(last);
             skip_blank(parser);
         }
         // A table needs its close tag.
         match parser.peek() {
-            Some(CompactTokenView::Close("table")) => parser.advance(),
+            Some(Node::Close(Tag::Table)) => parser.advance(),
             _ => return Err(Stop::Fail),
         }
-        if let Some(cols) = fast_simple_table_cols(&widths, &head, &bodies, &foot) {
+        let foot = foot.unwrap_or_default();
+        let table = if let Some(cols) = grid_columns(&widths, &head, &bodies, &foot) {
             if !parser.cell_budget.take(cols) {
                 return Err(Stop::TooLarge);
             }
-            return Ok(build_simple_table(attr, caption, cols, head, bodies));
-        }
-        build(
-            attr,
-            caption,
-            &widths,
-            head,
-            bodies,
-            foot.unwrap_or_default(),
-            &mut parser.cell_budget,
-        )
-        .map_err(|err| match err {
-            TableBuildError::Empty => Stop::Fail,
-            TableBuildError::TooLarge => Stop::TooLarge,
-        })
-    })?;
-    out.push(Block::Table(Box::new(table)));
-    Ok(())
+            grid_table(attr, caption, cols, head, bodies, foot)
+        } else {
+            build(
+                attr,
+                caption,
+                &widths,
+                head.into_read_rows(),
+                bodies.into_iter().map(Section::into_read_rows).collect(),
+                foot.into_read_rows(),
+                &mut parser.cell_budget,
+            )
+            .map_err(|err| match err {
+                TableBuildError::Empty => Stop::Fail,
+                TableBuildError::TooLarge => Stop::TooLarge,
+            })?
+        };
+        out.push(Block::Table(Box::new(table)));
+        Ok(())
+    })
 }
 
-#[inline]
-fn is_fast_simple_cell(cell: &Cell) -> bool {
+fn all_rows<'t>(
+    head: &'t Section,
+    bodies: &'t [Section],
+    foot: &'t Section,
+) -> impl Iterator<Item = &'t Row> {
+    let sections = std::iter::once(head).chain(bodies).chain([foot]);
+    sections.flat_map(|section| &section.rows)
+}
+
+fn grid_columns(
+    widths: &[Width],
+    head: &Section,
+    bodies: &[Section],
+    foot: &Section,
+) -> Option<usize> {
+    let has_spans = head.has_spans || foot.has_spans || bodies.iter().any(|body| body.has_spans);
+    if !widths.is_empty() || has_spans {
+        return None;
+    }
+    let mut lengths = all_rows(head, bodies, foot).map(|row| row.cells.len());
+    let cols = lengths.next().filter(|&cols| cols > 0)?;
+    lengths.all(|len| len == cols).then_some(cols)
+}
+
+fn is_simple_cell(cell: &Cell) -> bool {
     match cell.content.as_slice() {
         [] => true,
-        [Block::Plain(inlines) | Block::Para(inlines)] => inlines
-            .iter()
-            .all(|inline| matches!(inline, Inline::Str(_) | Inline::Space | Inline::SoftBreak)),
+        [block @ (Block::Plain(inlines) | Block::Para(inlines))] => {
+            let is_text = |inline: &Inline| {
+                matches!(inline, Inline::Str(_) | Inline::Space | Inline::SoftBreak)
+            };
+            let mut has_break = false;
+            if !inlines.iter().all(is_text) {
+                query_inlines(block, |inline| has_break |= *inline == Inline::LineBreak);
+            }
+            !has_break
+        }
         _ => false,
     }
 }
 
-/// Returns `Some(column_count)` when the parsed table is a regular grid with no
-/// explicit widths, no foot, at most one body, unit spans, no body header cells,
-/// and simple single-block cells without `LineBreak`.
-fn fast_simple_table_cols(
-    widths: &[Width],
-    head: &(Attr, Vec<ReadRow>),
-    bodies: &[(Attr, Vec<ReadRow>)],
-    foot: &Option<(Attr, Vec<ReadRow>)>,
-) -> Option<usize> {
-    if !widths.is_empty() || foot.is_some() || bodies.len() > 1 {
-        return None;
-    }
-    let body_rows = bodies.first().map_or(&[][..], |(_, rows)| rows.as_slice());
-    let first = head.1.first().or_else(|| body_rows.first())?;
-    let cols = first.1.len();
-    if cols == 0 {
-        return None;
-    }
-    for row in &head.1 {
-        if row.1.len() != cols {
-            return None;
-        }
-        for c in &row.1 {
-            if c.cell.row_span != 1 || c.cell.col_span != 1 || !is_fast_simple_cell(&c.cell) {
-                return None;
-            }
-        }
-    }
-    for row in body_rows {
-        if row.1.len() != cols {
-            return None;
-        }
-        for c in &row.1 {
-            if c.is_header
-                || c.cell.row_span != 1
-                || c.cell.col_span != 1
-                || !is_fast_simple_cell(&c.cell)
-            {
-                return None;
-            }
-        }
-    }
-    Some(cols)
-}
-
-fn build_simple_table(
+fn grid_table(
     attr: Attr,
     caption: Vec<Block>,
     cols: usize,
-    head: (Attr, Vec<ReadRow>),
-    bodies: Vec<(Attr, Vec<ReadRow>)>,
+    head: Section,
+    bodies: Vec<Section>,
+    foot: Section,
 ) -> Table {
-    let mut col_specs = Vec::with_capacity(cols);
-    if let Some(first_body_row) = bodies.first().and_then(|(_, rows)| rows.first()) {
-        for c in &first_body_row.1 {
-            col_specs.push(ColSpec {
-                align: c.cell.align,
-                width: ColWidth::ColWidthDefault,
-            });
-        }
+    let is_simple = all_rows(&head, &bodies, &foot).all(|row| row.cells.iter().all(is_simple_cell));
+    let width = if is_simple {
+        ColWidth::ColWidthDefault
     } else {
-        col_specs.resize_with(cols, || ColSpec {
-            align: Alignment::AlignDefault,
-            width: ColWidth::ColWidthDefault,
-        });
-    }
-    let to_rows = |rows: Vec<ReadRow>| -> Vec<Row> {
-        let mut out = Vec::with_capacity(rows.len());
-        for (row_attr, cells) in rows {
-            let mut plain_cells = Vec::with_capacity(cells.len());
-            for c in cells {
-                plain_cells.push(c.cell);
-            }
-            out.push(Row {
-                attr: row_attr,
-                cells: plain_cells,
-            });
-        }
-        out
+        ColWidth::ColWidth(1.0 / cols as f64)
     };
-    let head_rows = to_rows(head.1);
-    let mut table_bodies = Vec::with_capacity(bodies.len());
-    for (body_attr, rows) in bodies {
-        table_bodies.push(TableBody {
-            attr: body_attr,
-            row_head_columns: 0,
-            head: Vec::new(),
-            body: to_rows(rows),
-        });
-    }
+    // The alignment of a column is the alignment of its cell in the first body row.
+    let first = bodies.iter().flat_map(|body| &body.rows).next();
+    let col_specs = (0..cols).map(|index| ColSpec {
+        align: first
+            .and_then(|row| row.cells.get(index))
+            .map_or(Alignment::AlignDefault, |cell| cell.align),
+        width,
+    });
     Table {
         attr,
         caption: Caption {
             short: None,
             long: caption,
         },
-        col_specs,
+        col_specs: col_specs.collect(),
         head: TableHead {
-            attr: head.0,
-            rows: head_rows,
+            attr: head.attr,
+            rows: head.rows,
         },
-        bodies: table_bodies,
-        foot: TableFoot::default(),
+        bodies: bodies
+            .into_iter()
+            .map(|body| body.into_grid_body(cols))
+            .collect(),
+        foot: TableFoot {
+            attr: foot.attr,
+            rows: foot.rows,
+        },
     }
 }
 
 fn columns(parser: &mut Parser<'_>) -> Parse<Vec<Width>> {
     let mut widths = Vec::new();
-    if at_open(parser, "colgroup") {
-        while at_open(parser, "colgroup") {
+    if parser.at_open(Tag::Colgroup) {
+        while parser.at_open(Tag::Colgroup) {
             parser.step()?;
+            let group = parser.element();
             parser.advance();
             loop {
                 skip_blank(parser);
-                if parser.ends("colgroup") {
+                if parser.ends(group) {
                     break;
                 }
-                if !at_open(parser, "col") {
+                if !parser.at_open(Tag::Col) {
                     return Err(Stop::Fail);
                 }
                 column(parser, &mut widths);
@@ -287,7 +299,7 @@ fn columns(parser: &mut Parser<'_>) -> Parse<Vec<Width>> {
             skip_blank(parser);
         }
     } else {
-        while at_open(parser, "col") {
+        while parser.at_open(Tag::Col) {
             parser.step()?;
             column(parser, &mut widths);
             skip_blank(parser);
@@ -298,11 +310,11 @@ fn columns(parser: &mut Parser<'_>) -> Parse<Vec<Width>> {
 
 fn column(parser: &mut Parser<'_>, widths: &mut Vec<Width>) {
     let clean = match parser.peek() {
-        Some(CompactTokenView::Open(_, attr_range)) => parser.clean_attrs(attr_range),
+        Some(Node::Open(_, attr_range)) => parser.clean_attrs(attr_range),
         _ => CleanAttrs::new(),
     };
     parser.advance();
-    if matches!(parser.peek(), Some(CompactTokenView::Close("col"))) {
+    if matches!(parser.peek(), Some(Node::Close(Tag::Col))) {
         parser.advance();
     }
     widths.push(parse_col_width(
@@ -312,94 +324,72 @@ fn column(parser: &mut Parser<'_>, widths: &mut Vec<Width>) {
 }
 
 /// Reads `thead`, `tbody` or `tfoot`: the attributes and the rows.
-fn section(parser: &mut Parser<'_>, tag: &str) -> Parse<(Attr, Vec<ReadRow>)> {
-    let attr = open_attr(parser);
-    Ok((attr, section_rows(parser, tag)?))
-}
-
-fn section_rows(parser: &mut Parser<'_>, tag: &str) -> Parse<Vec<ReadRow>> {
+fn section(parser: &mut Parser<'_>) -> Parse<Section> {
+    let mut section = Section {
+        attr: open_attr(parser),
+        ..Section::default()
+    };
+    let element = parser.element();
     parser.nested(|parser| {
         parser.advance();
-        let mut rows = Vec::with_capacity(if tag == "thead" { 1 } else { 4 });
-        let mut col_hint = 4usize;
         loop {
             parser.step()?;
-            match skip_blank_peek(parser) {
-                Some(CompactTokenView::Open("tr", _)) => {
-                    let r = row(parser, col_hint)?;
-                    col_hint = r.1.len().min(MAX_ROW_COL_HINT);
-                    rows.push(r);
-                }
-                _ => {
-                    if parser.ends(tag) {
-                        break;
-                    }
-                    return Err(Stop::Fail);
-                }
+            skip_blank(parser);
+            if parser.at_open(Tag::Tr) {
+                row(parser, &mut section)?;
+            } else if parser.ends(element) {
+                return Ok(section);
+            } else {
+                return Err(Stop::Fail);
             }
         }
-        Ok(rows)
     })
 }
 
-fn row(parser: &mut Parser<'_>, col_hint: usize) -> Parse<ReadRow> {
+fn row(parser: &mut Parser<'_>, section: &mut Section) -> Parse<()> {
     let attr = open_attr(parser);
-    let cells = parser.nested(|parser| {
+    let element = parser.element();
+    let hint = section.rows.last().map_or(4, |row| row.cells.len());
+    let hint = hint.min(MAX_ROW_COL_HINT);
+    let mut cells = Vec::with_capacity(hint);
+    section.kinds.reserve(hint);
+    parser.nested(|parser| {
         parser.advance();
-        let mut cells = Vec::with_capacity(col_hint.min(MAX_ROW_COL_HINT));
         loop {
             parser.step()?;
-            match skip_blank_peek(parser) {
-                Some(CompactTokenView::Open(name @ ("td" | "th"), attr_range)) => {
-                    let is_header = name == "th";
-                    if let Some(align) = parser.simple_cell_alignment(attr_range) {
-                        if let Some(content) = parser.try_plain_cell_content()? {
-                            cells.push(ReadCell {
-                                is_header,
-                                spans_to_group_end: false,
-                                cell: Cell {
-                                    attr: Attr::default(),
-                                    align,
-                                    row_span: 1,
-                                    col_span: 1,
-                                    content,
-                                },
-                            });
-                            continue;
-                        }
-                        let content = parser.blocks_in(name)?;
-                        cells.push(ReadCell {
-                            is_header,
-                            spans_to_group_end: false,
-                            cell: Cell {
-                                attr: Attr::default(),
-                                align,
-                                row_span: 1,
-                                col_span: 1,
-                                content,
-                            },
-                        });
-                        continue;
-                    }
-                    let clean = parser.clean_attrs(attr_range);
-                    let content = parser.blocks_in(name)?;
-                    let attr = to_attr_excluding(&clean, &["align", "rowspan", "colspan"]);
-                    let cell = build_cell(&clean, attr, content);
-                    cells.push(ReadCell {
-                        is_header,
-                        spans_to_group_end: parser.native && cell.row_span == 0,
-                        cell,
-                    });
+            skip_blank(parser);
+            let Some(Node::Open(tag @ (Tag::Td | Tag::Th), attr_range)) = parser.peek() else {
+                return if parser.ends(element) {
+                    Ok(())
+                } else {
+                    Err(Stop::Fail)
+                };
+            };
+            let cell = if let Some(align) = parser.simple_cell_alignment(attr_range) {
+                Cell {
+                    attr: Attr::default(),
+                    align,
+                    row_span: 1,
+                    col_span: 1,
+                    content: match parser.try_plain_cell_content()? {
+                        Some(content) => content,
+                        None => parser.blocks_in()?,
+                    },
                 }
-                _ => {
-                    if parser.ends("tr") {
-                        break;
-                    }
-                    return Err(Stop::Fail);
-                }
-            }
+            } else {
+                let clean = parser.clean_attrs(attr_range);
+                let content = parser.blocks_in()?;
+                let attr = to_attr_excluding(&clean, &["align", "rowspan", "colspan"]);
+                build_cell(&clean, attr, content)
+            };
+            section.has_spans |= (cell.row_span, cell.col_span) != (1, 1);
+            section.kinds.push(CellKind {
+                is_header: tag == Tag::Th,
+                spans_to_group_end: parser.native && cell.row_span == 0,
+            });
+            cells.push(cell);
         }
-        Ok(cells)
     })?;
-    Ok((attr, cells))
+    section.rows.push(Row { attr, cells });
+    Ok(())
 }

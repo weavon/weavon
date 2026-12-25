@@ -55,12 +55,6 @@
       "reason": "verification skill script constant or timeout"
     },
     {
-      "path": ".claude/skills/verify/features/http-server-and-preview.md",
-      "text": "- `weavon preview` polls file modification times every 100 ms. Wait briefly after writing the seed file before modifying it so mtime and size changes register reliably on filesystems with coarse timestamps.",
-      "class": "not-a-fact",
-      "reason": "verification skill script constant or timeout"
-    },
-    {
       "path": ".claude/skills/verify/scripts/suites_cli.py",
       "text": "and \"98.50%\" in doc_xml",
       "class": "not-a-fact",
@@ -1682,19 +1676,7 @@
     },
     {
       "path": "crates/weavon-harness/src/exec.rs",
-      "text": "/// Far below the 20 s bound and the 30 s sleep, and far above the start time of a shell.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-harness/src/exec.rs",
       "text": "/// run used 22 GB and filled the swap space of the machine.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-harness/src/tests.rs",
-      "text": "// `record` also applies to its `--version` call, which took at most 0.15 s in 200 runs",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
@@ -1703,12 +1685,6 @@
       "text": "// did not) and be relabeled `pandoc <!-- fact:pandoc_version_num -->3.14<!-- /fact -->`, while untouched `s/f` MUST keep `pandoc 3.13`.",
       "class": "not-a-fact",
       "reason": "non-fact quantity (pandoc 3.13) on line whose Pandoc 3.14 span is bound or structurally checked"
-    },
-    {
-      "path": "crates/weavon-highlight-core/src/syntax.rs",
-      "text": "// The resolver limits the words to 32 MiB.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
       "path": "crates/weavon-highlight-core/src/syntax.rs",
@@ -1723,28 +1699,10 @@
       "reason": "syntax highlighter writer context stack limit constant in doc comment"
     },
     {
-      "path": "crates/weavon-highlight/build.rs",
-      "text": "/// early-stop prefix decompression decodes them in <1 ms.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
       "path": "crates/weavon-highlight/fuzz/fuzz_targets/tokenize.rs",
       "text": "//! Highlights arbitrary text in one of five embedded languages. The first",
       "class": "not-a-fact",
       "reason": "Rust code comment describing single item or test/algorithm property (five embedded languages)"
-    },
-    {
-      "path": "crates/weavon-highlight/src/clean/mod.rs",
-      "text": "// Each encoded keyword list needs at least two bytes.",
-      "class": "not-a-fact",
-      "reason": "Rust code comment describing algorithm, limit, offset, or unit test (two bytes)"
-    },
-    {
-      "path": "crates/weavon-highlight/src/clean/mod.rs",
-      "text": "// Every encoded rule consumes at least two bytes (tag plus payload/attribute).",
-      "class": "not-a-fact",
-      "reason": "Rust code comment describing algorithm, limit, offset, or unit test (two bytes)"
     },
     {
       "path": "crates/weavon-highlight/src/clean/mod.rs",
@@ -2823,12 +2781,6 @@
     {
       "path": "crates/weavon-server/src/lsp.rs",
       "text": "// selection range ends after the label (28 UTF-16 units).",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-server/src/preview.rs",
-      "text": "//! and of its `x_include` files every 100 ms. After a change, the server",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
@@ -3986,18 +3938,6 @@
     },
     {
       "path": "docs/ISSUES.md",
-      "text": "| H-001 | The harness has no rule for output with random values. A test with the oracle on 76 writers (not `pdf`) showed: with `SOURCE_DATE_EPOCH` set, which the harness does, only two kinds of output change from run to run: the `urn:uuid` identifier of `epub`, `epub2` and `epub3`, and the `id` of each `ipynb` cell. | Open. Add a rule that replaces these two values with a fixed text before the comparison, and make `record` run the oracle two times to find output that is not stable. EPUB writer tests compare archive entries and check stable fields. |",
-      "class": "not-a-fact",
-      "reason": "known-issue specification, parser limit, or deliberate difference breakdown"
-    },
-    {
-      "path": "docs/ISSUES.md",
-      "text": "| H-005 | A test of `weavon-harness` still depends on the speed of the machine. In the helper `assert_no_result_is_never_recorded_and_never_passes` (`lib.rs`), the call `record(fixture.session(\"record\", &[], &oracle, &oracle))` runs each unit with the `cat` fixture and the 2 s limit `PIPE_GRACE` of `exec.rs`. In the first merge check of harness-flaky (18:47 UTC, high load), it gave \"the output pipes stayed open after the program ended\" for `s/f/a#e2e:html`, and the signal test panicked at `lib.rs:1171`. The second run passed. | Open. Remove the wall-clock dependence of this fixture call, for example with a `--filter` for one unit or a larger pipe limit in tests. |",
-      "class": "not-a-fact",
-      "reason": "known-issue specification, parser limit, or deliberate difference breakdown"
-    },
-    {
-      "path": "docs/ISSUES.md",
       "text": "| I-CITE-02 | CSL styles | A macro that calls itself (`<macro name=\"m\"><text macro=\"m\"/></macro>` used in a layout): the oracle did not end in 60 seconds (`pandoc lua` probe, 50 s of CPU time). Weavon parses the style; the search for `year-suffix` visits each macro once. A chain of macros deeper than `max_nesting_depth` gives `CiteprocParseError: macros are nested deeper than N levels (a Weavon limit)`, where the oracle parses the style. | Open. Deliberate, as D-002. Unit 3 (evaluation) must stop a macro cycle with a depth error. |",
       "class": "not-a-fact",
       "reason": "known-issue specification, parser limit, or deliberate difference breakdown"
@@ -4137,12 +4077,6 @@
     {
       "path": "docs/ISSUES.md",
       "text": "| I-SERVER-04 | The server reads each request with the nesting limit 64 of `Limits::restricted()`. The CLI uses 16,384 levels, and Pandoc has no limit. Two conformance cases differ in the server matrix, over HTTP and CGI, for the `json` and `text` responses (8 units). The cases are `e2e/csljson/rules/note-deep` (100 levels of `note: `, error `the CSL JSON input is nested too deeply`) and `e2e/html-writer/trees/tree-9000-nested-block-quotes` (9,000 levels, error `JSON parse error: the document is nested too deeply`). | Deliberate. The server reads input from the network. See D-002 and I-SERVER-01. |",
-      "class": "not-a-fact",
-      "reason": "known-issue specification, parser limit, or deliberate difference breakdown"
-    },
-    {
-      "path": "docs/ISSUES.md",
-      "text": "| I-TPL-03 | Templates | Template compilation fails with `CompileError::TooDeep` (\"the template is nested too deeply\") when directives (`if`, `elseif`, `for`, `$^$`, partials) nest more deeply than `max_nesting_depth`. Pandoc has no limit. Each `$^$` takes the rest of the template as its body, so 128 lines `$^$$x$` one after another also give `TooDeep`, where the oracle renders them; a loop in place of the recursion in `pNested` is a larger change of the parser. The check comes before each deeper call. Compilation needs about 10 KB of stack for each level in a debug build, so the default limit 128 runs on a 2 MB thread (tests `default_depth_fits_a_small_stack` and `excess_depth_gives_too_deep_on_a_small_stack`). | Open. Intended limit against stack overflow. |",
       "class": "not-a-fact",
       "reason": "known-issue specification, parser limit, or deliberate difference breakdown"
     },

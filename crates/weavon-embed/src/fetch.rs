@@ -1,19 +1,23 @@
 use crate::Result;
+use std::cell::OnceCell;
 use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::rc::Rc;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
-use flate2::read::GzDecoder;
+use flate2::bufread::GzDecoder;
 use weavon_archive::media::{base64_decode_lenient, decode_percent_bytes};
 use weavon_archive::mime;
 use weavon_core::error::{BoxError, io_error};
 use weavon_core::{Context, Error, Host, LogMessage, Text};
 
 use crate::css::Base;
+use crate::index::Index;
 
 const MAX_CSS_EXPANSIONS: usize = 16_384;
+pub(crate) const DEADLINE_CHECK_BYTES: usize = 1 << 16;
+pub(crate) const DEADLINE_CHECK_TOKENS: usize = 64;
 const SIZE_LIMIT: &str = "the resource exceeds the size limit";
 const GZIP_ERROR: &str = "could not decompress: Codec.Compression.Zlib: compressed data stream format error (incorrect header check)";
 
@@ -30,14 +34,17 @@ pub(crate) struct Resource {
     pub(crate) bytes: Vec<u8>,
     pub(crate) base: Base,
     pub(crate) import_key: Text,
+    pub(crate) digest: OnceCell<String>,
 }
 
 pub(crate) struct Fetcher<'a> {
     context: &'a mut Context,
     host: Option<&'a mut dyn Host>,
-    cache: Vec<((Option<Text>, Text), Fetched)>,
+    index: Index,
+    fetched: Vec<Fetched>,
     remaining: u64,
     cache_remaining: u64,
+    discarded_remaining: u64,
     css_bytes_remaining: u64,
     css_expansions_remaining: usize,
 }
@@ -47,11 +54,13 @@ impl<'a> Fetcher<'a> {
         Self {
             remaining: context.limits.max_embedded_size,
             cache_remaining: context.limits.max_embedded_size,
+            discarded_remaining: context.limits.max_embedded_size,
             css_bytes_remaining: context.limits.max_embedded_size,
             css_expansions_remaining: MAX_CSS_EXPANSIONS,
             context,
             host,
-            cache: Vec::new(),
+            index: Index::default(),
+            fetched: Vec::new(),
         }
     }
 
@@ -67,19 +76,21 @@ impl<'a> Fetcher<'a> {
         if url.starts_with('#') {
             return Ok(Fetched::Unchanged);
         }
-        let hint = hint.filter(|value| !value.is_empty());
-        let key = (hint.map(Text::new), text_from(url));
-        if let Some((_, result)) = self.cache.iter().find(|(k, _)| k == &key) {
-            return Ok(result.clone());
+        let hint = hint.unwrap_or_default();
+        let mut key = Text::from(":");
+        if !hint.is_empty() {
+            key = format!("{}:{hint}", hint.len()).into_text();
         }
-        let result = self.load(url, hint)?;
+        key.push_str(url);
+        if let Some(found) = self.index.position_or_insert(key) {
+            return Ok(self.fetched.at(found).clone());
+        }
+        let result = self.load(url, (!hint.is_empty()).then_some(hint))?;
+        self.check_deadline()?;
         if let Fetched::Item(item) = &result {
-            self.cache_remaining = self
-                .cache_remaining
-                .checked_sub(item.bytes.len() as u64)
-                .ok_or_else(embed_size_error)?;
+            take(&mut self.cache_remaining, item.bytes.len() as u64)?;
         }
-        self.cache.push((key, result.clone()));
+        self.fetched.push(result.clone());
         Ok(result)
     }
 
@@ -111,11 +122,11 @@ impl<'a> Fetcher<'a> {
             .css_expansions_remaining
             .checked_sub(1)
             .ok_or_else(embed_size_error)?;
-        self.css_bytes_remaining = self
-            .css_bytes_remaining
-            .checked_sub(bytes as u64)
-            .ok_or_else(embed_size_error)?;
-        Ok(())
+        self.charge_css_bytes(bytes)
+    }
+
+    pub(crate) fn charge_css_bytes(&mut self, bytes: usize) -> Result<()> {
+        take(&mut self.css_bytes_remaining, bytes as u64)
     }
 
     pub(crate) fn check_budget(&self, bytes: usize) -> Result<()> {
@@ -126,9 +137,11 @@ impl<'a> Fetcher<'a> {
     }
 
     pub(crate) fn charge(&mut self, bytes: usize) -> Result<()> {
-        self.check_budget(bytes)?;
-        self.remaining -= bytes as u64;
-        Ok(())
+        take(&mut self.remaining, bytes as u64)
+    }
+
+    pub(crate) fn embedded_bytes(&self) -> usize {
+        (self.context.limits.max_embedded_size - self.remaining) as usize
     }
 
     fn load(&mut self, url: &str, hint: Option<&str>) -> Result<Fetched> {
@@ -236,6 +249,7 @@ impl<'a> Fetcher<'a> {
             bytes,
             base: Base::Document,
             import_key: url.into_text(),
+            digest: OnceCell::new(),
         })))
     }
 
@@ -314,32 +328,24 @@ impl<'a> Fetcher<'a> {
         fatal_on_absolute: bool,
     ) -> Result<Option<Fetched>> {
         let absolute = path.starts_with('/') || Path::new(path).is_absolute();
-        let candidates = if absolute {
-            vec![path.to_owned()]
-        } else {
-            self.context
-                .state
-                .resource_path
-                .iter()
-                .map(|dir| {
-                    if dir == "." || dir.is_empty() {
-                        path.to_owned()
-                    } else {
-                        let dir = dir.trim_end_matches('/');
-                        weavon_ast::join_text!(dir, "/", path)
-                    }
-                })
-                .collect()
-        };
         let limit = self.read_limit(path);
-        for candidate in candidates {
+        let count = if absolute {
+            1
+        } else {
+            self.context.state.resource_path.len()
+        };
+        for index in 0..count {
+            let candidate = match self.context.state.resource_path.get(index) {
+                Some(dir) if !absolute && dir != "." && !dir.is_empty() => {
+                    join_segments("", &[dir.trim_end_matches('/'), path])
+                }
+                _ => text_from(path),
+            };
             self.check_deadline()?;
             match self.host().read_file_limited(&candidate, limit) {
                 Ok(bytes) => {
-                    self.context.report(LogMessage::LoadedResource(
-                        text_from(path),
-                        text_from(&candidate),
-                    ));
+                    self.context
+                        .report(LogMessage::LoadedResource(text_from(path), candidate));
                     return self.local_item(url, path, hint, bytes).map(Some);
                 }
                 Err(error) if error.kind() == ErrorKind::FileTooLarge => {
@@ -406,33 +412,57 @@ impl<'a> Fetcher<'a> {
         if bytes.len() > self.read_limit(path) {
             return self.failed(url, SIZE_LIMIT);
         }
+        let mut valid = true;
         if is_gzip(path) {
-            let mut decoded = Vec::new();
-            let limit = self
-                .context
-                .limits
-                .max_resource_size
-                .min(self.cache_remaining)
-                .saturating_add(1);
-            if GzDecoder::new(bytes.as_slice())
-                .take(limit)
-                .read_to_end(&mut decoded)
-                .is_err()
-            {
-                return self.failed(url, GZIP_ERROR);
-            }
-            bytes = decoded;
+            let compressed = std::mem::take(&mut bytes);
+            valid = self.decode_gzip(&compressed, &mut bytes)?;
         }
-        if !self.within_limit(bytes.len()) {
-            return self.failed(url, SIZE_LIMIT);
-        }
-        Ok(Fetched::Item(Rc::new(Resource {
-            mime,
-            bytes,
-            base,
-            import_key,
-        })))
+        let detail = if !valid {
+            GZIP_ERROR
+        } else if !self.within_limit(bytes.len()) {
+            SIZE_LIMIT
+        } else {
+            return Ok(Fetched::Item(Rc::new(Resource {
+                mime,
+                bytes,
+                base,
+                import_key,
+                digest: OnceCell::new(),
+            })));
+        };
+        self.warning(url, detail);
+        let limit = self.context.limits.max_resource_size;
+        take(&mut self.discarded_remaining, limit.min(bytes.len() as u64))?;
+        Ok(Fetched::Failed)
     }
+
+    fn decode_gzip(&self, compressed: &[u8], decoded: &mut Vec<u8>) -> Result<bool> {
+        let limit = self
+            .context
+            .limits
+            .max_resource_size
+            .min(self.cache_remaining)
+            .saturating_add(1);
+        let mut decoder = GzDecoder::new(compressed);
+        loop {
+            self.check_deadline()?;
+            let start = decoded.len();
+            let room = (limit - start as u64).min(DEADLINE_CHECK_BYTES as u64) as usize;
+            decoded.resize(start + room, 0);
+            let read = decoder.read(decoded.at_mut(start..));
+            decoded.truncate(start + read.as_ref().map_or(0, |count| *count));
+            match read {
+                Ok(0) => return Ok(true),
+                Ok(_) => {}
+                Err(_) => return Ok(false),
+            }
+        }
+    }
+}
+
+fn take(remaining: &mut u64, bytes: u64) -> Result<()> {
+    *remaining = remaining.checked_sub(bytes).ok_or_else(embed_size_error)?;
+    Ok(())
 }
 
 fn embed_size_error() -> BoxError {
@@ -493,9 +523,17 @@ fn path_key(path: &str) -> Text {
             _ => keys.push(part),
         }
     }
-    if path.starts_with('/') {
-        weavon_ast::join_text!("/", keys.join("/")).into_text()
-    } else {
-        keys.join("/").into_text()
+    let root = if path.starts_with('/') { "/" } else { "" };
+    join_segments(root, &keys)
+}
+
+pub(crate) fn join_segments(start: &str, segments: &[&str]) -> Text {
+    let mut path = Text::from(start);
+    for (index, segment) in segments.iter().enumerate() {
+        if index > 0 {
+            path.push('/');
+        }
+        path.push_str(segment);
     }
+    path
 }

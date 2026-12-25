@@ -16,6 +16,7 @@ use weavon_core::{Error, MediaItem, TrackChanges};
 use super::blocks::is_caption_style;
 use super::document::trim_all_block_edges;
 use super::formatting::tokenize_plain_inlines;
+use super::join::Parts;
 use super::runs::RunAtom;
 use super::{
     BodyItem, Converter, ParaExtra, ParsedPara, PartSource, map_read_error, optional_part,
@@ -576,7 +577,7 @@ impl<'a, 'b> Converter<'a, 'b> {
     /// Returns the `comment-start` span of a `w:commentRangeStart`, with the
     /// comment text. Only `--track-changes=all` keeps comments, and only a
     /// comment that `word/comments.xml` has gives a span.
-    pub(super) fn comment_start(&mut self, el: ElemRef<'_>, ns: &DocxNs) -> Result<Option<Inline>> {
+    pub(super) fn comment_start(&mut self, el: ElemRef<'_>, ns: &DocxNs) -> Result<Option<Parts>> {
         let Some(id) = ns.w_attr(el, "id") else {
             return Ok(None);
         };
@@ -588,7 +589,9 @@ impl<'a, 'b> Converter<'a, 'b> {
         }
         let author = comment.author.clone();
         let date = comment.date.clone();
-        let content = self.expand_comment(id)?;
+        let depth_around = std::mem::take(&mut self.max_inline_depth);
+        let content = Parts::plain(self.expand_comment(id)?, self.max_inline_depth);
+        self.max_inline_depth = self.max_inline_depth.max(depth_around);
         let mut pairs = vec![("comment-id".into_text(), text_from(id))];
         if !author.is_empty() {
             pairs.push(("author".into_text(), author));
@@ -596,10 +599,9 @@ impl<'a, 'b> Converter<'a, 'b> {
         if !date.is_empty() {
             pairs.push(("date".into_text(), date));
         }
-        Ok(Some(Inline::span(
-            Attr::new("", vec!["comment-start".into_text()], pairs),
-            content,
-        )))
+        let attr = Attr::new("", vec!["comment-start".into_text()], pairs);
+        let start = Inline::span(attr, Vec::new());
+        Ok(Some(self.joiner().wrap(start, content)))
     }
 
     /// Returns the empty `comment-end` span of a `w:commentRangeEnd`, with

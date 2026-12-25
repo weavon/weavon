@@ -268,6 +268,18 @@ fn root_table() -> &'static Table {
     TABLE.get_or_init(|| tables().and_then(Tables::root).unwrap_or_default())
 }
 
+/// Gives a text of common code points the weights of the root table, with no
+/// decompression.
+fn common_table() -> &'static Table {
+    static TABLE: OnceLock<Table> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let packed = include_bytes!(concat!(env!("OUT_DIR"), "/collation-common.bin"));
+        Tables::read(packed)
+            .and_then(Tables::root)
+            .unwrap_or_default()
+    })
+}
+
 /// The tertiary weights of a usual and of a full width character.
 const COMMON: u16 = 2;
 const WIDE: u16 = 3;
@@ -379,7 +391,6 @@ impl Collator {
 
     /// `sortKey`: the weights of the four levels, with a zero between levels.
     pub fn sort_key(&self, text: &str) -> Vec<u16> {
-        let table = self.tailoring.map_or_else(root_table, Tailoring::table);
         let mut cps = if self.normalize {
             nfd(text)
         } else {
@@ -388,6 +399,11 @@ impl Collator {
         if self.ignores_kana {
             remove_kana(&mut cps);
         }
+        let table = match self.tailoring {
+            Some(tailoring) => tailoring.table(),
+            None if cps.iter().all(|&cp| implicit::is_common(cp)) => common_table(),
+            None => root_table(),
+        };
         let mut elements = table.collation_elements(cps);
         if self.ignores_kana {
             for element in elements.iter_mut().filter(|e| e.l3 == WIDE) {
@@ -398,32 +414,31 @@ impl Collator {
         if shifted {
             shift_variables(&mut elements);
         }
-        let mut key: Vec<u16> = elements.iter().map(|e| e.l1).filter(|w| *w != 0).collect();
-        key.push(0);
-        let secondary = elements.iter().map(|e| e.l2).filter(|w| *w != 0);
-        if self.french_accents {
-            let mut secondary: Vec<u16> = secondary.collect();
-            secondary.reverse();
-            key.extend(secondary);
-        } else {
-            key.extend(secondary);
-        }
-        key.push(0);
-        key.extend(
-            elements
-                .iter()
-                .map(|e| match e.l3 {
-                    0x0002 if self.upper_first => 0x0008,
-                    0x0008 if self.upper_first => 0x0002,
+        if self.upper_first {
+            for element in &mut elements {
+                element.l3 = match element.l3 {
+                    0x0002 => 0x0008,
+                    0x0008 => 0x0002,
                     w => w,
-                })
-                .filter(|w| *w != 0),
-        );
-        if shifted {
-            let quaternary: Vec<u16> = elements.iter().map(|e| e.l4).filter(|w| *w != 0).collect();
-            if !quaternary.is_empty() {
+                };
+            }
+        }
+        let levels: [fn(&Element) -> u16; 4] = [|e| e.l1, |e| e.l2, |e| e.l3, |e| e.l4];
+        let mut key = Vec::with_capacity(4 * elements.len() + 3);
+        for (level, weight) in (1..).zip(levels) {
+            if level == 4 && !shifted {
+                break;
+            }
+            if level > 1 {
                 key.push(0);
-                key.extend(quaternary);
+            }
+            let start = key.len();
+            key.extend(elements.iter().map(weight).filter(|w| *w != 0));
+            if level == 2 && self.french_accents {
+                key.get_mut(start..).unwrap_or_default().reverse();
+            }
+            if level == 4 && key.len() == start {
+                key.pop();
             }
         }
         key
@@ -595,6 +610,13 @@ mod tests {
         assert_eq!(order(&root, &["b", "B", "a"]), ["a", "b", "B"]);
         assert_eq!(order(&root, &["\u{e9}", "e\u{301}"]).len(), 2);
         assert_eq!(root.compare("\u{e9}", "e\u{301}"), Ordering::Equal);
+    }
+
+    #[test]
+    fn english_has_the_root_order() {
+        let tags = tables().unwrap().tags;
+        let mut tags = tags.lines().flat_map(|line| line.split(' '));
+        assert!(!tags.any(|tag| tag.is_empty() || tag.starts_with("en")));
     }
 
     #[test]

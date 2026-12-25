@@ -1,29 +1,25 @@
 use crate::CrateResult as Result;
+use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Attr, Block, ColWidth, Inline};
 use weavon_core::FormatId;
 use weavon_core::WrapOption;
 use weavon_core::shared::stringify;
-use weavon_layout as layout;
-use weavon_layout::{Doc, Parts, literal};
+use weavon_layout::Sink;
 
+use super::inlines::EMPTY_VERBATIM;
 use super::lists::{complex_list, textile_list_style};
 use super::vimdoc::vim_heading_case;
-use super::{State, html_attribute, textile_attributes};
+use super::{Gap, Note, State, html_attribute, textile_attributes};
 use crate::Format;
 
 impl<'a, 'd> State<'a, 'd> {
-    pub(super) fn blocks(&mut self, blocks: &'d [Block]) -> Result<Doc> {
-        let mut out = Doc::default();
-        self.blocks_into(blocks, &mut out)?;
-        Ok(out)
-    }
-
-    pub(super) fn blocks_into(&mut self, blocks: &'d [Block], out: &mut impl Parts) -> Result<()> {
+    pub(super) fn blocks(&mut self, blocks: &'d [Block], out: &mut Sink) -> Result<()> {
+        let start = out.mark();
         let mut previous: Option<&Block> = None;
         let mut skipped_tex = false;
         let mut blocks = blocks.iter().peekable();
         while let Some(block) = blocks.next() {
-            let next = if self.format == Format::T2t
+            let raw = if self.format == Format::T2t
                 && let Block::RawBlock(b) = block
                 && b.0.as_str() == FormatId::Html
             {
@@ -37,19 +33,23 @@ impl<'a, 'd> State<'a, 'd> {
                     raw.push_str(extra.trim_end_matches('\n'));
                     blocks.next();
                 }
-                literal(weavon_data::concat3("\"\"\"\n", &raw, "\n\"\"\""))
+                Some(raw)
             } else {
-                self.block(block)?
+                None
             };
-            if next.is_empty() {
-                skipped_tex |= matches!(self.format, Format::Textile | Format::T2t)
-                    && matches!(block, Block::RawBlock(b) if b.0.as_str() == FormatId::Latex || b.0.as_str() == "tex");
-                continue;
-            }
-            let next = if self.format == Format::Muse && muse_blank_before(block) {
-                layout::blankline() + next
+            let part = if raw.is_some() || self.writes(block) {
+                None
             } else {
-                next
+                out.begin();
+                self.block(block, out)?;
+                let part = out.end();
+                if part.is_empty() {
+                    out.recycle(part);
+                    skipped_tex |= matches!(self.format, Format::Textile | Format::T2t)
+                        && matches!(block, Block::RawBlock(b) if b.0.as_str() == FormatId::Latex || b.0.as_str() == "tex");
+                    continue;
+                }
+                Some(part)
             };
             let extra_blank = usize::from(std::mem::take(&mut skipped_tex));
             let plain = match self.format {
@@ -73,8 +73,10 @@ impl<'a, 'd> State<'a, 'd> {
                             | Block::HorizontalRule
                     )
             {
-                out.push_below(next);
-            } else {
+                if out.wrote_since(start) {
+                    out.cr();
+                }
+            } else if out.wrote_since(start) {
                 let blanks = match (self.format, previous, block) {
                     (Format::Textile, Some(Block::Para(_)), _) if self.textile_definition => 0,
                     (Format::Textile, Some(Block::CodeBlock(b)), _)
@@ -119,154 +121,172 @@ impl<'a, 'd> State<'a, 'd> {
                     }
                     _ => 1,
                 };
-                if out.is_empty() {
-                    out.push(next);
-                } else {
-                    out.push(layout::blanklines(blanks + extra_blank) + next);
-                }
+                out.blanklines(blanks + extra_blank);
+            }
+            if self.format == Format::Muse && muse_blank_before(block) {
+                out.blankline();
+            }
+            if let Some(raw) = raw {
+                out.text_parts(&["\"\"\"\n", &raw, "\n\"\"\""]);
+            } else if let Some(part) = part {
+                out.append(&part);
+                out.recycle(part);
+            } else {
+                self.block(block, out)?;
             }
             previous = Some(block);
         }
         Ok(())
     }
 
-    pub(super) fn block(&mut self, b: &'d Block) -> Result<Doc> {
+    /// Whether the block writes content for certain. A block that possibly
+    /// writes nothing gives `false`.
+    pub(super) fn writes(&self, block: &Block) -> bool {
+        use Format::*;
+        let f = self.format;
+        match block {
+            Block::Plain(xs) | Block::Para(xs) => inlines_write(xs) || f == Muse && muse_empty(xs),
+            Block::Header(_) => f != Muse,
+            Block::HorizontalRule => f != Vimdoc,
+            Block::CodeBlock(b) => !b.1.is_empty(),
+            Block::BlockQuote(blocks) => {
+                matches!(f, Textile | Muse) || blocks.iter().any(|block| self.writes(block))
+            }
+            Block::Div(b) => f == Textile || b.1.iter().any(|block| self.writes(block)),
+            Block::BulletList(items) => !items.is_empty(),
+            Block::OrderedList(b) => !b.1.is_empty(),
+            Block::DefinitionList(items) => {
+                f == Textile
+                    || items
+                        .first()
+                        .is_some_and(|(term, _)| f != Vimdoc || inlines_write(term))
+            }
+            Block::Figure(b) => f == Textile || b.2.iter().any(|block| self.writes(block)),
+            Block::LineBlock(lines) => match f {
+                Muse => !lines.is_empty(),
+                _ => lines.iter().any(|xs| inlines_write(xs)),
+            },
+            Block::RawBlock(_) => f == Muse,
+            Block::Table(_) => false,
+        }
+    }
+
+    pub(super) fn block(&mut self, b: &'d Block, out: &mut Sink) -> Result<()> {
         use Format::*;
         let f = self.format;
         if matches!(b, Block::HorizontalRule) && matches!(f, Vimdoc | Haddock) {
             self.charge_generated(self.columns)?;
         }
-        Ok(match b {
+        match b {
             Block::Para(xs) if f == Textile && self.textile_definition => {
-                literal("<p>") + self.inlines(xs)? + literal("</p>")
+                out.text("<p>");
+                self.inlines(xs, out)?;
+                out.text("</p>");
             }
             Block::Plain(xs) | Block::Para(xs) if f == Muse && muse_empty(xs) => {
-                literal("<verbatim></verbatim>")
+                out.text(EMPTY_VERBATIM);
             }
-            Block::Plain(xs) | Block::Para(xs) => self.inlines(xs)?,
+            Block::Plain(xs) | Block::Para(xs) => self.inlines(xs, out)?,
             Block::Header(b) => {
                 let (level, attr, xs) = &**b;
-                self.header(*level, attr, xs)?
+                self.header(*level, attr, xs, out)?;
             }
-            // Pandoc puts a blank line before a Haddock rule.
-            Block::HorizontalRule => literal(match f {
-                Textile => "<hr />".into(),
-                Muse => "----".into(),
-                T2t => "--------------------".into(),
-                Haddock => return Ok(layout::blankline() + literal("_".repeat(self.columns))),
-                Vimdoc => self.vim_rule(),
-                Opml => String::new(),
-            }),
+            Block::HorizontalRule => match f {
+                Textile => out.text("<hr />"),
+                Muse => out.text("----"),
+                T2t => out.text("--------------------"),
+                Haddock => {
+                    // Pandoc puts a blank line before a Haddock rule.
+                    out.blankline();
+                    out.text(&"_".repeat(self.columns));
+                }
+                Vimdoc => out.text(&self.vim_rule()),
+                Opml => {}
+            },
             Block::CodeBlock(b) => {
                 let (attr, code) = &**b;
-                self.code_block(attr, code)
+                self.code_block(attr, code, out);
             }
             Block::RawBlock(b) => {
                 let (format, text) = &**b;
-                raw_block(f, format.as_str(), text)
+                raw_block(f, format.as_str(), text, out);
             }
-            Block::LineBlock(lines) => {
-                if f == Muse {
-                    let prev = std::mem::replace(&mut self.muse_single_line, true);
-                    let prev_line_block = std::mem::replace(&mut self.muse_line_block, true);
-                    let mut docs = Vec::new();
-                    for xs in lines {
-                        let line = if muse_empty(xs) {
-                            literal("<verbatim></verbatim>")
-                        } else {
-                            self.inlines(xs)?
-                        };
-                        docs.push(literal("> ") + layout::nowrap(line));
-                    }
-                    self.muse_single_line = prev;
-                    self.muse_line_block = prev_line_block;
-                    layout::vcat(docs)
-                } else if matches!(f, Textile | T2t) {
-                    let sep = if f == T2t { "\\\\\n" } else { "\n" };
-                    let mut out = Doc::default();
-                    for (index, xs) in lines.iter().enumerate() {
-                        if index > 0 {
-                            out += literal(sep);
-                        }
-                        out += self.inlines(xs)?;
-                    }
-                    out
-                } else {
-                    let mut docs = Vec::new();
-                    for xs in lines {
-                        docs.push(self.inlines(xs)?);
-                    }
-                    layout::vcat(docs)
+            Block::LineBlock(lines) => self.line_block(lines, out)?,
+            Block::BlockQuote(blocks) => match f {
+                Textile if matches!(blocks.as_slice(), [Block::Para(_)] | [Block::Plain(_)]) => {
+                    out.text("bq. ");
+                    self.blocks(blocks, out)?;
                 }
-            }
-            Block::BlockQuote(blocks) => {
-                let body = self.blocks(blocks)?;
-                match f {
-                    Textile
-                        if matches!(blocks.as_slice(), [Block::Para(_)] | [Block::Plain(_)]) =>
+                Textile => {
+                    let close = if matches!(blocks.last(), Some(Block::BlockQuote(quote)) if matches!(quote.as_slice(), [Block::Para(_)] | [Block::Plain(_)]))
                     {
-                        literal("bq. ") + body
-                    }
-                    Textile => {
-                        let close = if matches!(blocks.last(), Some(Block::BlockQuote(quote)) if matches!(quote.as_slice(), [Block::Para(_)] | [Block::Plain(_)]))
-                        {
-                            3
-                        } else {
-                            1
-                        };
-                        literal("<blockquote>").above_blank(body)
-                            + layout::blanklines(close)
-                            + literal("</blockquote>")
-                    }
-                    Muse => literal("<quote>").above(body).above(literal("</quote>")),
-                    Vimdoc => {
-                        self.charge_generated(2)?;
-                        layout::nest(2, body)
-                    }
-                    _ => body,
+                        3
+                    } else {
+                        1
+                    };
+                    out.text("<blockquote>");
+                    self.blocks_below(blocks, Gap::Blank(1), None, out)?;
+                    out.blanklines(close);
+                    out.text("</blockquote>");
                 }
-            }
+                Muse => {
+                    out.text("<quote>");
+                    self.blocks_below(blocks, Gap::Line, None, out)?;
+                    out.cr();
+                    out.text("</quote>");
+                }
+                Vimdoc => {
+                    out.open_nest(2);
+                    self.blocks(blocks, out)?;
+                    out.close();
+                    self.charge_generated(2)?;
+                }
+                _ => self.blocks(blocks, out)?,
+            },
             Block::OrderedList(bx)
                 if f == Textile
                     && (self.textile_definition
                         || complex_list(&bx.1)
                         || !textile_list_style(bx.0)) =>
             {
-                self.html_list(b)?
+                self.html_list(b, out)?;
             }
-            Block::BulletList(items) if f == Textile && complex_list(items) => self.html_list(b)?,
-            Block::BulletList(items) => self.list(items, None)?,
+            Block::BulletList(items) if f == Textile && complex_list(items) => {
+                self.html_list(b, out)?;
+            }
+            Block::BulletList(items) => self.list(items, None, out)?,
             Block::OrderedList(b) => {
                 let (attr, items) = &**b;
-                self.list(items, Some(*attr))?
+                self.list(items, Some(*attr), out)?;
             }
-            Block::DefinitionList(items) => self.definitions(items)?,
-            Block::Table(table) => self.table(table)?,
+            Block::DefinitionList(items) => self.definitions(items, out)?,
+            Block::Table(table) => self.table(table, out)?,
             Block::Figure(bx) if f == Textile => {
                 let (_, caption, contents) = &**bx;
-                let doc = self.html(b)?;
-                let html = self.render_unwrapped(&doc)?;
-                let start = html.lines().next().unwrap_or("<figure>");
-                let mut figure = literal(start);
+                let html = self.html(b)?;
+                out.text(html.lines().next().unwrap_or("<figure>"));
                 if !caption.long.is_empty() {
-                    figure = figure.above_blank(literal("<figcaption>"))
-                        + literal("\n\n")
-                        + self.blocks(&caption.long)?
-                        + literal("\n\n")
-                        + literal("</figcaption>");
+                    out.blankline();
+                    out.text("<figcaption>");
+                    out.text("\n\n");
+                    self.blocks(&caption.long, out)?;
+                    out.text("\n\n");
+                    out.text("</figcaption>");
                 }
-                let blanks = if matches!(contents.last(), Some(Block::Plain(_))) {
+                self.blocks_below(contents, Gap::Blank(1), None, out)?;
+                out.blanklines(if matches!(contents.last(), Some(Block::Plain(_))) {
                     1
                 } else {
                     2
-                };
-                figure.above_blank(self.blocks(contents)?)
-                    + layout::blanklines(blanks)
-                    + literal("</figure>")
+                });
+                out.text("</figure>");
             }
             Block::Figure(b) if matches!(f, Haddock | Muse | T2t) => {
                 let (_, caption, blocks) = &**b;
-                self.blocks(blocks)?.above(self.blocks(&caption.long)?)
+                let start = out.mark();
+                self.blocks(blocks, out)?;
+                let gap = Gap::after(start, false, out);
+                self.blocks_below(&caption.long, gap, None, out)?;
             }
             Block::Div(b) if f == Textile => {
                 let (attr, blocks) = &**b;
@@ -286,27 +306,80 @@ impl<'a, 'd> State<'a, 'd> {
                     }
                 }
                 opening.push('>');
-                let blanks = if matches!(blocks.as_slice(), [Block::Plain(_)]) {
+                out.text(&opening);
+                self.blocks_below(blocks, Gap::Blank(1), None, out)?;
+                out.blanklines(if matches!(blocks.as_slice(), [Block::Plain(_)]) {
                     1
                 } else {
                     2
-                };
-                literal(opening).above_blank(self.blocks(blocks)?)
-                    + layout::blanklines(blanks)
-                    + literal("</div>")
+                });
+                out.text("</div>");
             }
-            Block::Figure(b) => {
-                let (_, _, blocks) = &**b;
-                self.blocks(blocks)?
-            }
-            Block::Div(b) => {
-                let (_, blocks) = &**b;
-                self.blocks(blocks)?
-            }
+            Block::Figure(b) => self.blocks(&b.2, out)?,
+            Block::Div(b) => self.blocks(&b.1, out)?,
+        }
+        Ok(())
+    }
+
+    pub(super) fn blocks_below(
+        &mut self,
+        blocks: &'d [Block],
+        gap: Gap,
+        indent: Option<usize>,
+        out: &mut Sink,
+    ) -> Result<bool> {
+        let certain = blocks.iter().any(|block| self.writes(block));
+        self.below(out, gap, indent, certain, &mut |state, out| {
+            state.blocks(blocks, out)
         })
     }
 
-    fn header(&mut self, level: i64, attr: &Attr, xs: &'d [Inline]) -> Result<Doc> {
+    fn line_block(&mut self, lines: &'d [Vec<Inline>], out: &mut Sink) -> Result<()> {
+        use Format::*;
+        let f = self.format;
+        let single_line = self.muse_single_line;
+        let line_block = self.muse_line_block;
+        if f == Muse {
+            self.muse_single_line = true;
+            self.muse_line_block = true;
+        }
+        let nowrap = self.nowrap;
+        self.nowrap |= f == Muse;
+        let start = out.mark();
+        for (index, xs) in lines.iter().enumerate() {
+            match f {
+                Muse => {
+                    if index > 0 {
+                        out.cr();
+                    }
+                    out.text("> ");
+                    if muse_empty(xs) {
+                        out.text(EMPTY_VERBATIM);
+                    } else {
+                        self.inlines(xs, out)?;
+                    }
+                }
+                Textile | T2t => {
+                    if index > 0 {
+                        out.text(if f == T2t { "\\\\\n" } else { "\n" });
+                    }
+                    self.inlines(xs, out)?;
+                }
+                _ => {
+                    let gap = Gap::after(start, false, out);
+                    self.below(out, gap, None, inlines_write(xs), &mut |state, out| {
+                        state.inlines(xs, out)
+                    })?;
+                }
+            }
+        }
+        self.nowrap = nowrap;
+        self.muse_single_line = single_line;
+        self.muse_line_block = line_block;
+        Ok(())
+    }
+
+    fn header(&mut self, level: i64, attr: &Attr, xs: &'d [Inline], out: &mut Sink) -> Result<()> {
         let clamped_level = usize::try_from(level.clamp(1, 6)).unwrap_or(1);
         let markers = usize::try_from(level.max(0)).unwrap_or(usize::MAX);
         if matches!(self.format, Format::Haddock | Format::Muse) {
@@ -314,29 +387,25 @@ impl<'a, 'd> State<'a, 'd> {
         } else if self.format == Format::T2t {
             self.charge_generated(markers.saturating_mul(2))?;
         }
-        let prev = std::mem::replace(&mut self.muse_single_line, self.format == Format::Muse);
-        let doc = if self.format == Format::Muse && muse_empty(xs) {
-            literal("<verbatim></verbatim>")
-        } else {
-            self.inlines(xs)?
-        };
-        self.muse_single_line = prev;
-        let title = if matches!(self.format, Format::Haddock | Format::Muse) {
-            let mut rendered = self.render_unwrapped(&layout::nowrap(doc))?;
-            if self.format == Format::Haddock {
-                if matches!(xs.first(), Some(Inline::LineBreak)) {
-                    rendered.insert(0, '\n');
-                }
-                while rendered.ends_with('\n') {
-                    rendered.pop();
-                }
+        let muse = self.format == Format::Muse;
+        let prev = std::mem::replace(&mut self.muse_single_line, muse);
+        let mut title = self.rendered(self.budget, &mut |state, out| {
+            state.nowrap = matches!(state.format, Format::Haddock | Format::Muse);
+            if muse && muse_empty(xs) {
+                out.text(EMPTY_VERBATIM);
+                return Ok(());
             }
-            rendered
-        } else {
-            self.render_unwrapped(&doc)?
-        };
+            state.inlines(xs, out)
+        })?;
+        self.muse_single_line = prev;
+        if self.format == Format::Haddock {
+            if matches!(xs.first(), Some(Inline::LineBreak)) {
+                title.insert(0, '\n');
+            }
+            title.truncate_at(title.trim_end_matches('\n').len());
+        }
         let id = &attr.id;
-        let doc = literal(match self.format {
+        let text = match self.format {
             Format::Textile => weavon_data::concat5(
                 "h",
                 &weavon_data::i64_str(level),
@@ -387,24 +456,26 @@ impl<'a, 'd> State<'a, 'd> {
                 // A header below level one gets no rule, like a deep header.
                 let level = if level < 1 { 0 } else { clamped_level };
                 let title = if level == 3 {
-                    let mut title = Doc::default();
-                    for x in xs {
-                        let part = self.inline(x)?;
-                        let part = match x {
-                            Inline::Link(b) => {
-                                let (_, label, target) = &**b;
-                                let label = {
-                                    let doc = self.inlines(label)?;
-                                    vim_heading_case(&self.render_unwrapped(&doc)?)
-                                };
-                                literal(weavon_data::concat3(&label, " ", &(target.url)))
+                    self.rendered(self.budget, &mut |state, out| {
+                        for x in xs {
+                            if matches!(x, Inline::Space | Inline::SoftBreak | Inline::LineBreak) {
+                                state.inline(x, out)?;
+                                continue;
                             }
-                            Inline::Space | Inline::SoftBreak | Inline::LineBreak => part,
-                            _ => literal(vim_heading_case(&self.render_unwrapped(&part)?)),
-                        };
-                        title += part;
-                    }
-                    self.render_unwrapped(&title)?
+                            let part = state
+                                .rendered(state.budget, &mut |state, out| state.inline(x, out))?;
+                            if let Inline::Link(b) = x {
+                                let (_, label, target) = &**b;
+                                let label = state.rendered(state.budget, &mut |state, out| {
+                                    state.inlines(label, out)
+                                })?;
+                                out.text_parts(&[&vim_heading_case(&label), " ", &target.url]);
+                            } else {
+                                out.text(&vim_heading_case(&part));
+                            }
+                        }
+                        Ok(())
+                    })?
                 } else {
                     title
                 };
@@ -423,150 +494,153 @@ impl<'a, 'd> State<'a, 'd> {
                 }
             }
             Format::Opml => title,
-        });
+        };
         // A Vimdoc header always has an empty line above it, even after a
         // plain block.
-        Ok(if self.format == Format::Vimdoc {
-            layout::blankline() + doc
-        } else {
-            doc
-        })
+        if self.format == Format::Vimdoc {
+            out.blankline();
+        }
+        out.text(&text);
+        Ok(())
     }
 
-    pub(super) fn code_block(&self, attr: &Attr, code: &str) -> Doc {
+    pub(super) fn code_block(&self, attr: &Attr, code: &str, out: &mut Sink) {
         let lang = attr.classes.first().map_or("", weavon_ast::Text::as_str);
-        literal(match self.format {
+        match self.format {
             Format::Textile if !textile_native_code(code) => {
-                let class = if lang.is_empty() {
-                    String::new()
-                } else {
-                    weavon_data::concat3(
-                        " class=\"",
-                        &(weavon_html::shared::escape_attribute(&attr.classes.join(" "), false)),
-                        "\"",
-                    )
-                };
+                out.text("<pre");
+                if !lang.is_empty() {
+                    let classes =
+                        weavon_html::shared::escape_attribute(&attr.classes.join(" "), false);
+                    out.text_parts(&[" class=\"", &classes, "\""]);
+                }
                 let body = weavon_html::shared::escape_attribute(code, false);
-                weavon_data::concat5("<pre", &class, ">\n", &body, "\n</pre>")
+                out.text_parts(&[">\n", &body, "\n</pre>"]);
             }
             Format::Textile => {
-                let class = if lang.is_empty() {
-                    String::new()
-                } else {
-                    weavon_data::concat3("(", &(attr.classes.join(" ")), ")")
-                };
-                weavon_data::concat4("bc", &class, ". ", code)
+                out.text("bc");
+                if !lang.is_empty() {
+                    out.text_parts(&["(", &attr.classes.join(" "), ")"]);
+                }
+                out.text_parts(&[". ", code]);
             }
             Format::Muse | Format::T2t => {
-                let (open, close) = if self.format == Format::Muse {
-                    ("<example>", "</example>")
-                } else {
-                    ("```", "```")
-                };
-                let newline =
-                    if code.ends_with('\n') || code.is_empty() && self.format == Format::Muse {
-                        ""
-                    } else {
-                        "\n"
-                    };
-                weavon_data::concat5(open, "\n", code, newline, close)
+                let muse = self.format == Format::Muse;
+                out.text(if muse { "<example>\n" } else { "```\n" });
+                out.text(code);
+                if !(code.ends_with('\n') || code.is_empty() && muse) {
+                    out.newline();
+                }
+                out.text(if muse { "</example>" } else { "```" });
             }
             Format::Haddock => {
-                return layout::prefixed("> ", literal(code));
+                out.open_prefix("> ");
+                out.text(code);
+                out.close();
             }
             Format::Vimdoc => {
                 // One final line break belongs to the code, not to the block.
                 let code = code.strip_suffix('\n').unwrap_or(code);
-                return literal(weavon_data::concat4(
-                    ">",
-                    lang,
-                    "\n",
-                    &(indent_text(code, 4)),
-                ))
-                .above(layout::flush(literal("<")));
+                out.text_parts(&[">", lang, "\n", &indent_text(code, 4)]);
+                out.cr();
+                out.open_flush();
+                out.text("<");
+                out.close();
             }
-            _ => code.into(),
-        })
+            Format::Opml => out.text(code),
+        }
     }
 
-    pub(super) fn footnotes(&mut self, last_block: Option<&Block>) -> Result<Doc> {
-        let mut out = Doc::default();
+    pub(super) fn footnotes(&mut self, last_block: Option<&Block>, out: &mut Sink) -> Result<()> {
+        if self.notes.is_empty() {
+            return Ok(());
+        }
+        match self.format {
+            Format::Textile => {}
+            Format::Haddock => {
+                out.blankline();
+                out.text("#notes#");
+                out.blankline();
+            }
+            Format::Vimdoc => {
+                out.blankline();
+                let start = out.mark();
+                out.text(&self.vim_rule());
+                if out.wrote_since(start) {
+                    out.blankline();
+                }
+            }
+            _ => out.blankline(),
+        }
         let mut index = 0;
         let mut textile_spacing = textile_note_spacing(last_block, false);
         while let Some(&note) = self.notes.get(index) {
-            // Like a definition, a Muse note body is nested.
-            if self.format == Format::Muse {
-                self.list.push("");
+            if self.format == Format::Textile {
+                out.blanklines(textile_spacing);
+                textile_spacing = textile_note_spacing(note.blocks.last(), note.compact);
+            } else if index > 0 {
+                out.blankline();
             }
-            let text = if note.compact {
-                let mut doc = Doc::default();
-                for block in note.blocks {
-                    doc = doc.above(self.block(block)?);
+            index += 1;
+            let number = weavon_data::usize_str(index);
+            match self.format {
+                Format::Textile => {
+                    out.text_parts(&["fn", &number, ". "]);
+                    self.note_body(note, out)?;
                 }
-                doc
-            } else {
-                self.blocks(note.blocks)?
-            };
-            if self.format == Format::Muse {
-                self.list.pop();
-            }
-            let n = index + 1;
-            let entry = match self.format {
-                Format::Textile => literal(weavon_data::wrap_u64("fn", (n) as u64, ". ")) + text,
                 Format::Muse => {
-                    let marker = weavon_data::wrap_u64("[", (n) as u64, "] ");
-                    self.charge_generated(marker.len())?;
-                    layout::hang(marker.len(), literal(marker), text)
+                    let indent = number.len() + 3;
+                    self.charge_generated(indent)?;
+                    out.text_parts(&["[", &number, "] "]);
+                    out.open_nest(indent);
+                    // Like a definition, a Muse note body is nested.
+                    self.list.push("");
+                    self.note_body(note, out)?;
+                    self.list.pop();
+                    out.close();
                 }
                 Format::Haddock => {
                     self.charge_generated(4)?;
-                    layout::hang(
-                        4,
-                        literal(weavon_data::concat2(&weavon_data::usize_str(n), ".  ")),
-                        text,
-                    )
+                    out.text_parts(&[&number, ".  "]);
+                    out.open_nest(4);
+                    self.note_body(note, out)?;
+                    out.close();
                 }
                 Format::Vimdoc => {
                     self.charge_generated(self.columns)?;
-                    literal(self.vim_tag(
-                        "",
-                        &weavon_data::prefix_u64("footnote", (n) as u64),
-                        false,
-                    ))
-                    .above(text)
+                    out.text(&self.vim_tag("", &weavon_data::concat2("footnote", &number), false));
+                    self.blocks_below(note.blocks, Gap::Line, None, out)?;
                 }
-                _ => text,
-            };
-            out = if self.format == Format::Textile {
-                let doc = out + layout::blanklines(textile_spacing) + entry;
-                textile_spacing = textile_note_spacing(note.blocks.last(), note.compact);
-                doc
-            } else {
-                out.above_blank(entry)
-            };
-            index += 1;
-        }
-        Ok(if out.is_empty() {
-            out
-        } else {
-            match self.format {
-                Format::Textile => out,
-                Format::Haddock => layout::blankline() + literal("#notes#").above_blank(out),
-                Format::Vimdoc => layout::blankline() + literal(self.vim_rule()).above_blank(out),
-                _ => layout::blankline() + out,
+                _ => self.note_body(note, out)?,
             }
-        })
+        }
+        Ok(())
     }
 
-    pub(super) fn html(&mut self, block: &Block) -> Result<Doc> {
+    fn note_body(&mut self, note: Note<'d>, out: &mut Sink) -> Result<()> {
+        if !note.compact {
+            return self.blocks(note.blocks, out);
+        }
+        let start = out.mark();
+        for block in note.blocks {
+            let gap = Gap::after(start, false, out);
+            let certain = self.writes(block);
+            self.below(out, gap, None, certain, &mut |state, out| {
+                state.block(block, out)
+            })?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn html(&mut self, block: &Block) -> Result<String> {
         let mut options = self.options.clone();
         options.template = None;
         options.wrap_text = WrapOption::WrapNone;
-        Ok(literal(weavon_html::render_blocks(
-            std::slice::from_ref(block),
-            &options,
-            self.context,
-        )?))
+        let html = weavon_html::render_blocks(std::slice::from_ref(block), &options, self.context)?;
+        self.rendered(self.budget, &mut |_, out| {
+            out.text(&html);
+            Ok(())
+        })
     }
 }
 
@@ -584,33 +658,45 @@ pub(super) fn textile_note_spacing(last: Option<&Block>, compact: bool) -> usize
     }
 }
 
-/// Tells whether Muse inlines write nothing, so Pandoc marks the line with an
-/// empty `<verbatim>` tag.
-fn raw_block(f: Format, format: &str, text: &str) -> Doc {
+fn raw_block(f: Format, format: &str, text: &str, out: &mut Sink) {
     if f == Format::Muse {
-        let end = if text.is_empty() || text.ends_with('\n') {
-            "</literal>"
-        } else {
-            "\n</literal>"
-        };
-        literal(weavon_data::concat5(
-            "<literal style=\"",
-            format,
-            "\">\n",
-            text,
-            end,
-        ))
+        out.text_parts(&["<literal style=\"", format, "\">\n", text]);
+        if !(text.is_empty() || text.ends_with('\n')) {
+            out.newline();
+        }
+        out.text("</literal>");
     } else if f == Format::T2t && format.eq_ignore_ascii_case(FormatId::Html.as_str()) {
         // Lists and definitions write their blocks one at a time, so a raw
         // HTML block there is tagged here, with its text as is.
-        literal(weavon_data::concat3("\"\"\"\n", text, "\n\"\"\""))
+        out.text_parts(&["\"\"\"\n", text, "\n\"\"\""]);
     } else if format == FormatId::Html && f == Format::Textile || Format::get(format) == Some(f) {
-        literal(text)
-    } else {
-        Doc::default()
+        out.text(text);
     }
 }
 
+/// Whether the inlines write content for certain.
+fn inlines_write(xs: &[Inline]) -> bool {
+    xs.iter().any(|x| match x {
+        Inline::Str(text) => !text.is_empty(),
+        Inline::Space
+        | Inline::SoftBreak
+        | Inline::Quoted(..)
+        | Inline::Code(_)
+        | Inline::Note(_) => true,
+        Inline::Emph(xs)
+        | Inline::Strong(xs)
+        | Inline::Underline(xs)
+        | Inline::Strikeout(xs)
+        | Inline::Superscript(xs)
+        | Inline::Subscript(xs)
+        | Inline::SmallCaps(xs) => inlines_write(xs),
+        Inline::Link(b) => !b.2.url.is_empty() && inlines_write(&b.1),
+        _ => false,
+    })
+}
+
+/// Tells whether Muse inlines write nothing, so Pandoc marks the line with an
+/// empty `<verbatim>` tag.
 fn muse_empty(xs: &[Inline]) -> bool {
     xs.iter()
         .all(|x| matches!(x, Inline::Str(text) if text.is_empty()))

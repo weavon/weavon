@@ -1,6 +1,7 @@
 //! The trust records on the disk: their text form, their folder, and the
 //! permissions that keep other users from changing them.
 
+use crate::lists::CollectVec as _;
 use weavon::Host;
 use weavon::ast::SortCold as _;
 use weavon::config::ProjectFile;
@@ -175,10 +176,9 @@ impl Store {
             } else {
                 "HOME"
             };
-            weavon::ast::join_text!(
-                "Weavon cannot find the folder for trust records. Set ",
-                name,
-                "."
+            say!(
+                "Weavon cannot find the folder for trust records. Set {}.",
+                name
             )
         })
     }
@@ -207,19 +207,14 @@ impl Store {
         let opened = weavon::open_regular_nofollow(std::path::Path::new(&file))
             .map_err(|_| Unread::Missing)?;
         rule::check(&file, weavon::NativeHost.as_dyn()).map_err(|refusal| {
-            Unread::Ignored(format!(
-                "the trust record {file} is not safe, because {}, so Weavon ignores the record. Run 'weavon trust' to write it again.",
-                refusal.fact()
-            ))
+            Unread::Ignored(say!("the trust record {} is not safe, because {}, so Weavon ignores the record. Run 'weavon trust' to write it again.", file, refusal.fact()))
         })?;
         let mut bytes = Vec::new();
         let limit = u64::try_from(MAX_RECORD_BYTES).unwrap_or(u64::MAX);
         opened
             .take(limit)
             .read_to_end(&mut bytes)
-            .map_err(|error| {
-                Unread::Ignored(weavon::ast::join_text!("cannot read ", file, ": ", error))
-            })?;
+            .map_err(|error| Unread::Ignored(say!("cannot read {}: {}", display: file, error)))?;
         Record::parse(&bytes).ok_or_else(|| Unread::Ignored(damaged(&file)))
     }
 
@@ -231,11 +226,10 @@ impl Store {
     /// A folder or a file that cannot be written gives an error message.
     pub fn put(&self, record: &Record, host: &mut dyn Host) -> Result<String, String> {
         let file = self.file(&record.config.path);
-        let failed =
-            |error: std::io::Error| weavon::ast::join_text!("cannot write ", file, ": ", error);
+        let failed = |error: std::io::Error| say!("cannot write {}: {}", display: file, error);
         owner_only::create_folder(&self.dir, host).map_err(failed)?;
         rule::check(&self.dir, host)
-            .map_err(|refusal| format!("cannot write {file}, because {}", refusal.fact()))?;
+            .map_err(|refusal| say!("cannot write {}, because {}", file, refusal.fact()))?;
         let suffix: String = host
             .random_bytes(8)
             .iter()
@@ -280,7 +274,7 @@ impl Store {
         }
         host.remove_file(&file)
             .map(|()| true)
-            .map_err(|error| weavon::ast::join_text!("cannot remove ", file, ": ", error))
+            .map_err(|error| say!("cannot remove {}: {}", display: file, error))
     }
 
     /// Returns each record, by the path of the project file. A record file
@@ -299,7 +293,7 @@ impl Store {
                     Unread::Ignored(message) => message,
                 })
             })
-            .collect();
+            .collect_vec();
         records.sort_cold_by(|a, b| match (a, b) {
             (Ok(a), Ok(b)) => a.config.path.cmp(&b.config.path),
             (Ok(_), Err(_)) => std::cmp::Ordering::Less,
@@ -331,25 +325,28 @@ fn unsafe_record(
     match &refusal.cause {
         rule::Cause::Acl(account) if is_written => {
             let example = if cfg!(target_os = "macos") {
-                weavon::ast::join_text!(", for example with 'chmod -N ", dir, "',")
+                say!(", for example with 'chmod -N {}',", dir)
             } else if cfg!(target_os = "linux") {
-                weavon::ast::join_text!(", for example with 'setfacl -k ", dir, "',")
+                say!(", for example with 'setfacl -k {}',", dir)
             } else {
                 String::new()
             };
-            format!(
-                "cannot write {file}, because the trust folder {dir} gives each new file an entry of its access control list that lets {account} write the file. Remove that entry from the folder{example} and run 'weavon trust' again."
+            say!(
+                "cannot write {}, because the trust folder {} gives each new file an entry of its access control list that lets {} write the file. Remove that entry from the folder{} and run 'weavon trust' again.",
+                file,
+                dir,
+                account,
+                example
             )
         }
-        _ => format!("cannot write {file}, because {}", refusal.fact()),
+        _ => say!("cannot write {}, because {}", file, refusal.fact()),
     }
 }
 
 fn damaged(file: &str) -> String {
-    weavon::ast::join_text!(
-        "the trust record ",
-        file,
-        " is damaged, so Weavon ignores it. Run 'weavon trust' to write it again."
+    say!(
+        "the trust record {} is damaged, so Weavon ignores it. Run 'weavon trust' to write it again.",
+        file
     )
 }
 

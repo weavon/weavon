@@ -802,3 +802,35 @@ fn a_logbook_drawer_is_hidden_unless_the_drawer_option_names_it() -> Result<()> 
         ("#+options: d:(not \"FOO\")\n:LOGBOOK:\nx\n:END:", logbook),
     ])
 }
+
+#[test]
+fn a_tall_table_row_after_a_term_starts_each_line_in_the_same_column() -> Result<()> {
+    let Some(Reader::Text(native)) = weavon_native::reader("native") else {
+        return Err(Error::App("Missing native reader.".into()));
+    };
+    let row = |cell: &str| {
+        format!(
+            "Row (\"\",[],[]) [Cell (\"\",[],[]) AlignDefault (RowSpan 1) (ColSpan 1) [{cell}]]"
+        )
+    };
+    let table = format!(
+        "Table (\"\",[],[]) (Caption Nothing []) [(AlignDefault,ColWidthDefault)] (TableHead (\"\",[],[]) []) [TableBody (\"\",[],[]) (RowHeadColumns 0) [] [{},{}]] (TableFoot (\"\",[],[]) [])",
+        row("Para [Str \"a\"],Para [Str \"b\"]"),
+        row("Plain [Str \"c\"]"),
+    );
+    let doc = native.read(
+        &Sources::from_text(format!(
+            "[DefinitionList [([Str \"term\"],[[{table}]])],Para [Str \"x\",Note [Para []]]]"
+        )),
+        &ReaderOptions::default(),
+        &mut Context::pure(),
+    )?;
+    let expected =
+        "- term :: | a |\n          |   |\n          | b |\n  | c |\n\nx[fn:1]\n\n[fn:1] \n";
+    let mut options = WriterOptions::default();
+    options.extensions = default_extensions("org");
+    assert_eq!(write(&doc, &options, &mut Context::pure())?, expected);
+    options.template = weavon_core::compile_default_template("org", 64)?;
+    assert_eq!(write(&doc, &options, &mut Context::pure())?, expected);
+    Ok(())
+}

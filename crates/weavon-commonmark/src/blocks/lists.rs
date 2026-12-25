@@ -1,6 +1,5 @@
-use super::{Content, Kind, ListData, ListKind, Node, NumStyle, Parser, Start};
+use super::{Content, Kind, Link, ListData, ListKind, NumStyle, Parser, Start};
 use crate::scan::{is_space_or_tab, normalize_label};
-use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 impl Parser<'_> {
@@ -216,41 +215,13 @@ impl Parser<'_> {
 
     /// Turns a paragraph into a definition list item and puts it into a definition list.
     fn make_def_item(&mut self, para: usize, tight: bool) {
-        let parent = self.parent(para);
-        let (position, prev_child) = self
-            .nodes
-            .get(parent)
-            .map(|n| {
-                let pos = n.children.iter().rposition(|&c| c == para);
-                let prev = pos
-                    .and_then(|p| p.checked_sub(1))
-                    .and_then(|p| n.children.get(p).copied());
-                (pos, prev)
-            })
-            .unwrap_or((None, None));
-        let previous = prev_child.filter(|&p| matches!(self.kind(p), Kind::DefList));
+        let previous = self.nodes.at(para).previous.map(Link::index);
         let list = match previous {
-            Some(list) => {
-                if let Some(node) = self.nodes.get_mut(parent)
-                    && let Some(p) = position
-                {
-                    node.children.remove_at(p);
-                }
+            Some(list) if matches!(self.kind(list), Kind::DefList) => {
+                self.unlink(para);
                 list
             }
-            None => {
-                let list = self.nodes.len();
-                let depth = self.nodes.get(para).map_or(1, |n| n.depth);
-                self.nodes
-                    .push(Node::new(Kind::DefList, parent, self.line_number, depth));
-                if let Some(node) = self.nodes.get_mut(parent)
-                    && let Some(p) = position
-                    && let Some(slot) = node.children.get_mut(p)
-                {
-                    *slot = list;
-                }
-                list
-            }
+            _ => self.replace(para, Kind::DefList),
         };
         let term_source = self
             .config
@@ -258,14 +229,14 @@ impl Parser<'_> {
             .then(|| self.nodes.at(para).source.clone())
             .flatten();
         if let Some(node) = self.nodes.get_mut(list) {
-            if node.children.is_empty()
+            if node.child_count == 0
                 && let Some(source) = term_source
             {
                 node.source = Some(source);
             }
             node.open = true;
-            node.children.push(para);
         }
+        self.link(list, para);
         if let Some(node) = self.nodes.get_mut(para) {
             node.kind = Kind::DefItem { tight };
             node.parent = list;
@@ -284,51 +255,45 @@ impl Parser<'_> {
             return;
         };
         let task_item = matches!(node.kind, Kind::Item(ListData { task: Some(_), .. }));
-        let mut has_child_blanks = false;
-        for &child in &node.children {
-            if let Some(list) = self.nodes.get(child)
-                && let Kind::List(data) = list.kind
+        let mut child_blanks = Vec::new();
+        let mut child = node.first_child;
+        while let Some(index) = child.map(Link::index)
+            && let Some(list) = self.nodes.get(index)
+        {
+            if let Kind::List(data) = list.kind
                 && (task_item || data.task.is_none())
-                && !list.blanks_slice().is_empty()
             {
-                has_child_blanks = true;
-                break;
+                child_blanks.extend(self.blanks_newest_first(index));
             }
+            child = list.next;
         }
-        if node.blanks_slice().is_empty() && !has_child_blanks {
-            if let Some(node) = self.nodes.get_mut(item) {
-                node.blank_end = false;
-                node.blank_inside = false;
-            }
-            return;
-        }
-        let mut all = node.blanks_slice().to_vec();
-        if has_child_blanks {
-            for &child in &node.children {
-                if let Some(list) = self.nodes.get(child)
-                    && let Kind::List(data) = list.kind
-                    && (task_item || data.task.is_none())
-                {
-                    all.extend_from_slice(list.blanks_slice());
-                }
-            }
-        }
-        weavon_ast::SortCold::sort_cold_by(all.as_mut_slice(), |a, b| b.cmp(a));
-        let at_end = all
-            .first()
-            .is_some_and(|&last| last + 1 >= self.current_line());
-        // `removeConsecutive` joins only the run of lines at the end of the item.
-        let mut groups = all.len();
-        for pair in all.windows(2) {
-            match pair {
-                [later, earlier] if *later == *earlier + 1 => groups -= 1,
-                _ => break,
-            }
-        }
+        let (at_end, groups) = if child_blanks.is_empty() {
+            self.blank_groups(self.blanks_newest_first(item))
+        } else {
+            child_blanks.extend(self.blanks_newest_first(item));
+            weavon_ast::SortCold::sort_cold_by(child_blanks.as_mut_slice(), |a, b| b.cmp(a));
+            self.blank_groups(child_blanks.into_iter())
+        };
         if let Some(node) = self.nodes.get_mut(item) {
             node.blank_end = at_end;
             node.blank_inside = groups > 1 || (groups == 1 && !at_end);
         }
+    }
+
+    /// `removeConsecutive` joins only the run of lines at the end of the item.
+    fn blank_groups(&self, mut lines: impl Iterator<Item = usize>) -> (bool, usize) {
+        let Some(mut later) = lines.next() else {
+            return (false, 0);
+        };
+        let at_end = later + 1 >= self.current_line();
+        let mut groups = 1;
+        let mut joined = true;
+        for earlier in lines {
+            joined &= later == earlier + 1;
+            groups += usize::from(!joined);
+            later = earlier;
+        }
+        (at_end, groups)
     }
 
     /// The finalizer of `listSpec` in `Commonmark/Blocks.hs`. Returns true for a tight list.
@@ -336,24 +301,19 @@ impl Parser<'_> {
         let Some(node) = self.nodes.get(list) else {
             return true;
         };
-        let mut last_end = false;
         let mut loose = false;
         let mut prev_end = false;
-        for &item in &node.children {
-            if let Some(n) = self.nodes.get(item) {
-                if prev_end || n.blank_inside {
-                    loose = true;
-                }
-                prev_end = n.blank_end;
-                last_end = n.blank_end;
-            }
+        let mut item = node.first_child;
+        while let Some(index) = item.map(Link::index)
+            && let Some(n) = self.nodes.get(index)
+        {
+            loose |= prev_end || n.blank_inside;
+            prev_end = n.blank_end;
+            item = n.next;
         }
         let line = self.current_line().saturating_sub(1);
-        if last_end
-            && let Some(node) = self.nodes.get_mut(list)
-            && node.blanks_slice().last() != Some(&line)
-        {
-            node.push_blank(line);
+        if prev_end && self.blanks_newest_first(list).next() != Some(line) {
+            self.push_blank(list, line);
         }
         !loose
     }

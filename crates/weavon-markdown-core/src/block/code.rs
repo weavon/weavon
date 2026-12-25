@@ -143,7 +143,7 @@ impl Parser {
         match raw_format {
             Some(format) => {
                 if format.as_str() == "tex" {
-                    self.phase2_extra += 1;
+                    self.defer_raw_tex(&text);
                 }
                 out.push(Block::raw_block(self.raw_format(&format, &text), text));
             }

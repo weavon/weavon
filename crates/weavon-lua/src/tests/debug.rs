@@ -364,3 +364,44 @@ fn a_script_hook_that_changes_the_locals_of_its_function_keeps_working() {
     );
     assert_eq!(output, "1 2001000 true");
 }
+
+#[test]
+fn a_script_that_calls_the_finalizer_of_an_object_does_not_end_its_value() {
+    let output = filter_value(
+        r#"
+        local str = pandoc.Str 'kept'
+        local finalize = debug.getmetatable(str).__gc
+        local results = { tostring(finalize(str)), tostring(finalize(io.stdout)) }
+        setmetatable({}, { __gc = function() return finalize(str) end })
+        setmetatable({}, { __gc = finalize })
+        collectgarbage() collectgarbage()
+        results[#results + 1] = str.text
+        results[#results + 1] = tostring(pcall(finalize))
+        return table.concat(results, ' ')
+        "#,
+    );
+    assert_eq!(output, "true true kept true");
+}
+
+#[test]
+fn an_object_with_the_metatable_of_another_type_has_no_type() {
+    let output = filter_value(
+        r#"
+        local str, doc = pandoc.Str 'a', pandoc.layout.literal 'b'
+        local str_mt, doc_mt = debug.getmetatable(str), debug.getmetatable(doc)
+        debug.setmetatable(str, doc_mt)
+        debug.setmetatable(doc, str_mt)
+        local results = {
+          tostring(pcall(pandoc.Para, { str })),
+          tostring(pcall(function() return doc.text end)),
+          tostring(pcall(function() doc.text = 'c' end)),
+          tostring(pcall(pandoc.layout.render, doc)),
+        }
+        debug.setmetatable(str, str_mt)
+        debug.setmetatable(doc, doc_mt)
+        results[#results + 1] = str.text .. pandoc.layout.render(doc)
+        return table.concat(results, ' ')
+        "#,
+    );
+    assert_eq!(output, "false true false false ab");
+}

@@ -678,3 +678,54 @@ fn gfm_math_removes_the_doubled_backslash_before_a_brace() {
         ["\\\\{x\\\\}"]
     );
 }
+
+#[test]
+fn the_length_of_the_text_before_markup_changes_no_result() {
+    for (format, markup, expected) in [
+        ("commonmark", "*b*", "Emph"),
+        ("commonmark", "`c`", "Code"),
+        ("commonmark", "[d](e)", "Link"),
+        ("commonmark", "f  \ng", "LineBreak"),
+        ("commonmark", "h\ti", "Space"),
+        ("commonmark", "&copy;", "\u{a9}"),
+        ("commonmark_x", "j...", "j\u{2026}"),
+        ("commonmark_x", "k--l", "k\u{2013}l"),
+        ("commonmark_x", "\"m\"", "DoubleQuote"),
+        ("commonmark_x", "n{.o}", "Span"),
+        ("commonmark_x", "$p$", "Math"),
+        ("gfm", "www.q.com", "http://www.q.com"),
+        ("gfm", "(https://r.com)", "Link"),
+        ("gfm", "s@t.com", "mailto:s@t.com"),
+        ("gfm", "\u{e9}\u{a0}ftp://u.com", "Link"),
+        ("gfm", ":smile:", "Span"),
+    ] {
+        let tail = |length: usize| {
+            let input = format!("{} {markup} z.", "x".repeat(length));
+            let json = read_json(format, &input).unwrap();
+            let end = json.find("{\"t\":\"Space\"").unwrap();
+            json[end..].to_owned()
+        };
+        let first = tail(1);
+        assert!(first.contains(expected), "{format} {markup:?}: {first}");
+        for length in 2..=24 {
+            assert_eq!(tail(length), first, "{format} {markup:?} after {length}");
+        }
+    }
+}
+
+#[test]
+fn a_run_with_an_element_after_it_matches_no_later_closer() {
+    for (input, expected) in [
+        (
+            "a****b**c***d*z",
+            r#"[{"t":"Str","c":"a***"},{"t":"Emph","c":[{"t":"Str","c":"b"},{"t":"Strong","c":[{"t":"Str","c":"c"}]}]},{"t":"Str","c":"d*z"}]"#,
+        ),
+        (
+            "a*****b*c***d**z",
+            r#"[{"t":"Str","c":"a***"},{"t":"Strong","c":[{"t":"Str","c":"b"},{"t":"Emph","c":[{"t":"Str","c":"c"}]}]},{"t":"Str","c":"d**z"}]"#,
+        ),
+    ] {
+        let json = read_json("commonmark", input).unwrap();
+        assert!(json.contains(expected), "{input}: {json}");
+    }
+}

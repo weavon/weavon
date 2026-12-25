@@ -655,7 +655,7 @@ pub(super) fn prune_section_slides(root: &mut XmlElement, retained_ids: &[u32]) 
                             !matches!(node, XmlNode::Element(el)
                                 if el.name.ns.as_deref() == Some(P14) && el.name.local == "sldId"
                                     && el.attr_unqualified("id").and_then(|id| id.parse().ok())
-                                        .is_none_or(|id| !retained_ids.contains(&id)))
+                                        .is_none_or(|id| retained_ids.binary_search(&id).is_err()))
                         });
                     }
                 }
@@ -783,7 +783,9 @@ mod tests {
             .unwrap()
             .1;
         assert_eq!(title.id, 2);
-        assert!(title.draw("", None, false).contains("<p:spPr />"));
+        let mut shape = String::new();
+        title.open(&mut shape, None, false);
+        assert!(shape.contains("<p:spPr />"));
         assert!(layout.group.is_empty());
         let mut ids = layout.shape_ids;
         ids.sort_cold();

@@ -164,6 +164,9 @@ impl<'a> Tables<'a> {
             };
             table.nodes.get_mut(node)?.value = Some(entry.value);
         }
+        if !sorted {
+            table.children.sort_cold_by_key(|&(key, _)| key);
+        }
         Some(table)
     }
 

@@ -21,6 +21,7 @@ mod readability;
 #[cfg(test)]
 mod span_tests;
 mod table;
+mod tag;
 mod text;
 
 use std::sync::Arc;
@@ -32,6 +33,8 @@ use weavon_core::shared::FastIdentifierSet;
 use weavon_core::{
     Context, Error, FormatId, LogMessage, Reader, ReaderOptions, Result, SourcePos, Sources,
 };
+
+use weavon_tagsoup::{CompactTokens, tokenize_compact};
 
 pub use crate::gdocs::{is_google_docs_html, normalize_google_docs_html, unwrap_google_redirect};
 use crate::parse::{Parser, Stop};
@@ -72,23 +75,26 @@ fn read_html(
     let limits = context.conversion_limits();
     let track = context.track_source_spans();
     let native = context.compat_mode().is_native();
-    let normalized = (native && gdocs::is_google_docs_html(input))
-        .then(|| gdocs::normalize_google_docs_html(input));
-    let blanked = (native && normalized.is_none())
-        .then(|| blank_doctype_subset(input))
-        .flatten();
-    let effective = normalized
-        .as_deref()
-        .or(blanked.as_deref())
-        .unwrap_or(input);
+    let mut page = Page::new(input);
+    let is_google_docs = native && gdocs::is_google_docs_page(input, &page.tokens);
+    let rewritten = if is_google_docs {
+        Some(gdocs::normalize_google_docs_html(input))
+    } else if native {
+        blank_doctype_subset(input)
+    } else {
+        None
+    };
+    if let Some(text) = &rewritten {
+        page = Page::new(text);
+    }
     let mut iframes = iframe::Iframes::new(context);
     let (doc, logs, spans) = read_document(
-        effective,
+        page,
         source,
         options,
         limits,
         &mut iframes,
-        track && normalized.is_none(),
+        track && !is_google_docs,
         native,
     )?;
     for message in logs {
@@ -104,9 +110,11 @@ fn read_html(
 /// read the rest as text. The newlines stay, so the positions do not move.
 fn blank_doctype_subset(input: &str) -> Option<String> {
     let bytes = input.as_bytes();
-    let start = bytes
-        .windows(9)
-        .position(|window| window.eq_ignore_ascii_case(b"<!DOCTYPE"))?;
+    let start = text::find_any(bytes, *b"<", |index| {
+        bytes
+            .get(index..index + 9)
+            .is_some_and(|start| start.eq_ignore_ascii_case(b"<!DOCTYPE"))
+    })?;
     let subset = weavon_core::shared::xml_scan::doctype_subset(bytes.at(start..))?;
     let mut blanked = bytes.to_vec();
     for byte in blanked.at_mut(start + subset.start..start + subset.end) {
@@ -117,8 +125,25 @@ fn blank_doctype_subset(input: &str) -> Option<String> {
     String::from_utf8(blanked).ok()
 }
 
+struct Page<'a> {
+    text: &'a str,
+    tokens: CompactTokens,
+    all_canonical: bool,
+}
+
+impl<'a> Page<'a> {
+    fn new(text: &'a str) -> Self {
+        let (tokens, all_canonical) = tokenize_compact(text);
+        Page {
+            text,
+            tokens,
+            all_canonical,
+        }
+    }
+}
+
 fn read_document(
-    input: &str,
+    page: Page<'_>,
     source: &str,
     options: &ReaderOptions,
     limits: weavon_core::ConversionLimits,
@@ -126,7 +151,11 @@ fn read_document(
     track: bool,
     native: bool,
 ) -> Result<(Pandoc, Vec<LogMessage>, Option<weavon_core::SpanRecorder>)> {
-    let (mut tokens, all_canonical) = weavon_tagsoup::tokenize_compact(input);
+    let Page {
+        text: input,
+        mut tokens,
+        all_canonical,
+    } = page;
     if !all_canonical {
         canonicalize_compact(input, &mut tokens);
     }
@@ -141,7 +170,7 @@ fn read_document(
             depth,
             SOURCE_NAME,
             |input, source, opts, lim, ifr| {
-                read_document(input, source, opts, lim, ifr, false, false)
+                read_document(Page::new(input), source, opts, lim, ifr, false, false)
                     .map(|(doc, msgs, _)| (doc, msgs))
             },
         )

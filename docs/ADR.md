@@ -781,7 +781,9 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   rules and for the permissively licensed definitions in the crate.
 - **Licence.** `MIT OR Apache-2.0` for the original Rust definitions.
 - **Consequences.** Check token output against the oracle. The crate has
-  132 original Rust definitions embedded in `clean-syntaxes.zlib`. With the
+  132 original Rust definitions embedded in the program. `build.rs` packs
+  all definitions in groups, with zlib for the common languages and LZMA for
+  the others. With the
   62 KDE language definitions (plus the shared Alerts helper), all 194 of 194
   Pandoc 3.14 built-in languages highlight, the registry has 0 unresolved
   embedded targets, and the replay has 0 differences across 13,986 cases. The
@@ -1448,7 +1450,12 @@ and the [local licence](../third_party/licences/typst-codex.txt).
 - **Why.** `exacl` on macOS and `rustix` on Linux give each fact through a
   safe interface, so the workspace keeps `#![forbid(unsafe_code)]`. The
   Linux format of the extended attribute is small and stable (version 2,
-  8-byte entries), and its parser has a unit test.
+  8-byte entries), and its parser has a unit test. All facts of an entry on
+  Linux come from one open file, and Weavon reads its list through
+  `/proc/self/fd`. For an entry of an open folder on macOS, `exacl` reads the
+  path `/.vol/DEVICE/INODE`, which names the file itself. A second file that
+  takes the place of the entry during the check then gives no mix of the
+  facts of two files.
 - **Licence.** `exacl` is MIT and brings `uuid` (Apache-2.0 OR MIT) on
   macOS. `rustix` and `linux-raw-sys` are Apache-2.0 WITH LLVM-exception OR
   Apache-2.0 OR MIT; Weavon uses them under MIT. No code is copied.

@@ -24,7 +24,7 @@ pub(super) fn grid_span_lines(
         .fold(1usize, |total, width| total.saturating_add(width + 3))
         > output_limit
     {
-        return Err(crate::table_size_error().into());
+        return Err(crate::output_limit_error().into());
     }
     let texts: Vec<Vec<Text>> = l
         .cells
@@ -335,7 +335,7 @@ fn span_rows(
     let mut push_line = |text: Text| -> Result<()> {
         remaining = remaining
             .checked_sub(text.len() + usize::from(!lines.is_empty()))
-            .ok_or_else(crate::table_size_error)?;
+            .ok_or_else(crate::output_limit_error)?;
         lines.push(text);
         Ok(())
     };
@@ -394,7 +394,7 @@ impl W<'_> {
             crate::run_length(self.opts.columns),
             no_wrap,
             true,
-            usize::MAX,
+            self.out.limit(),
         )
     }
 
@@ -497,6 +497,11 @@ impl W<'_> {
             widths
         });
         let (head, body) = Self::rows_lines(&docs, Some(&widths), true);
+        let height = |row: &RowLines| 1 + row.iter().map(Vec::len).max().unwrap_or(0);
+        self.check_table_size(
+            widths.iter().sum(),
+            head.iter().chain(&body).map(height).sum(),
+        )?;
         let border = |fill: char, aligns: bool| -> Text {
             let mut out = text_from("+");
             for (index, width) in widths.iter().enumerate() {

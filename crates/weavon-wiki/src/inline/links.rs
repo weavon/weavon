@@ -109,17 +109,14 @@ impl Parser<'_> {
                 label
             }
         } else {
-            name.split_whitespace()
-                .enumerate()
-                .flat_map(|(index, word)| {
-                    (index != 0)
-                        .then_some(Inline::Space)
-                        .into_iter()
-                        .chain(std::iter::once(Inline::Str(
-                            weavon_core::shared::text_from(word),
-                        )))
-                })
-                .collect()
+            let mut label = Vec::new();
+            for word in name.split_whitespace() {
+                if !label.is_empty() {
+                    label.push(Inline::Space);
+                }
+                label.push(Inline::Str(weavon_core::shared::text_from(word)));
+            }
+            label
         };
         let suffix: usize = weavon_core::shared::str_range(scan.text, r.end, end)
             .chars()

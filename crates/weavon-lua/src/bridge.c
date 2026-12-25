@@ -2,8 +2,7 @@
  * - true C closures (`weavon_c_wrap`, `weavon_c_slot_wrap`) that preserve Lua
  *   caller frames across tail calls and throw arbitrary Lua error values
  *   (strings or `PandocError` userdata) directly via `lua_error`
- * - `weavon_make_pcall_traced` with exact Pandoc/HsLua traceback filtering
- * - `weavon_make_getmetatable` preserving Lua argument-error locations on tail calls
+ * - `weavon_make_msgh` with exact Pandoc/HsLua traceback filtering
  * - `weavon_make_getenv` preserving Lua `os.getenv` error names inside `with_environment`
  *
  * Licensed under MIT OR Apache-2.0 (original Weavon code).
@@ -107,32 +106,118 @@ static int weavon_raise(lua_State *L) {
   return lua_error(L);
 }
 
-/* `mlua` keeps the user values of a userdata in a table in slot 1, and the
- * caching table is the first of them (see `cache_of`). */
-static int weavon_push_cache(lua_State *L, int object) {
-  int top = lua_gettop(L);
-  if (lua_type(L, object) == LUA_TUSERDATA && lua_getiuservalue(L, object, 1) == LUA_TTABLE &&
-      lua_rawgeti(L, -1, 1) == LUA_TTABLE) {
-    lua_remove(L, -2);
-    return 1;
+/* A value of the `pandoc` module is a userdata with this header, then the Rust
+ * value of `src/typed.rs`. Only `weavon_new_value` writes the address of
+ * `weavon_types_key` into a block. A script cannot write the first word of a
+ * userdata, so a block with this address always holds a Rust value. */
+typedef struct {
+  const void *key;
+  const void *metatable;
+} weavon_value_header;
+
+typedef struct {
+  const char *type_name;
+  size_t type_name_len;
+  const void *value;
+  size_t size;
+} weavon_value_source;
+
+static const char weavon_types_key = 0;
+
+extern void weavon_drop_value_rs(void *value);
+
+static weavon_value_header *weavon_header(lua_State *L, int idx) {
+  weavon_value_header *header = (weavon_value_header *)lua_touserdata(L, idx);
+  if (lua_type(L, idx) == LUA_TUSERDATA && lua_rawlen(L, idx) > sizeof(*header) &&
+      header->key == &weavon_types_key) {
+    return header;
   }
-  lua_settop(L, top);
+  return NULL;
+}
+
+/* Gives NULL when a script gave the userdata a different metatable with
+ * `debug.setmetatable`. Needs one free stack slot. */
+void *weavon_value(lua_State *L, int idx) {
+  weavon_value_header *header = weavon_header(L, idx);
+  const void *metatable = NULL;
+  if (header != NULL && lua_getmetatable(L, idx)) {
+    metatable = lua_topointer(L, -1);
+    lua_pop(L, 1);
+  }
+  return metatable != NULL && metatable == header->metatable ? header + 1 : NULL;
+}
+
+/* A script can get this function with `debug.getmetatable`. The value can
+ * still be in use when a script calls it, so that call does nothing. */
+static int weavon_value_gc(lua_State *L) {
+  if (weavon_called_by_gc(L)) {
+    weavon_value_header *header = weavon_header(L, 1);
+    if (header != NULL) {
+      weavon_drop_value_rs(header + 1);
+    }
+  }
+  lua_pushboolean(L, 1);
+  return 1;
+}
+
+/* The table at index 1 has the type names as keys and the metatables as values. */
+int weavon_seal_types(lua_State *L) {
+  luaL_checktype(L, 1, LUA_TTABLE);
+  lua_settop(L, 1);
+  lua_pushnil(L);
+  while (lua_next(L, 1) != 0) {
+    lua_pushcfunction(L, weavon_value_gc);
+    lua_setfield(L, 3, "__gc");
+    lua_pushboolean(L, 1);
+    lua_setfield(L, 3, "__metatable");
+    lua_pushvalue(L, 2);
+    lua_setfield(L, 3, "__name");
+    lua_settop(L, 2);
+  }
+  lua_rawsetp(L, LUA_REGISTRYINDEX, &weavon_types_key);
   return 0;
+}
+
+/* Moves the Rust value of the `weavon_value_source` at index 1 into a new
+ * userdata. No error can occur after the copy, so the caller still owns the
+ * value when this function raises an error. */
+int weavon_new_value(lua_State *L) {
+  const weavon_value_source *source = (const weavon_value_source *)lua_touserdata(L, 1);
+  weavon_value_header *header;
+  if (lua_rawgetp(L, LUA_REGISTRYINDEX, &weavon_types_key) == LUA_TTABLE) {
+    lua_pushlstring(L, source->type_name, source->type_name_len);
+    lua_rawget(L, 2);
+  }
+  if (lua_type(L, -1) != LUA_TTABLE) {
+    return luaL_error(L, "internal error: no type of an object");
+  }
+  header = (weavon_value_header *)lua_newuserdatauv(L, sizeof(*header) + source->size, 1);
+  memcpy(header + 1, source->value, source->size);
+  header->metatable = lua_topointer(L, -2);
+  header->key = &weavon_types_key;
+  lua_insert(L, -2);
+  lua_setmetatable(L, -2);
+  return 1;
+}
+
+static int weavon_push_cache(lua_State *L, int object) {
+  if (weavon_value(L, object) == NULL) {
+    return 0;
+  }
+  if (lua_getiuservalue(L, object, 1) != LUA_TTABLE) {
+    lua_pop(L, 1);
+    return 0;
+  }
+  return 1;
 }
 
 static void weavon_ensure_cache(lua_State *L) {
   if (!weavon_push_cache(L, 1)) {
-    luaL_checktype(L, 1, LUA_TUSERDATA);
     lua_createtable(L, 0, 1);
-    if (lua_getiuservalue(L, 1, 1) != LUA_TTABLE) {
-      lua_pop(L, 1);
-      lua_createtable(L, 1, 0);
-      lua_pushvalue(L, -1);
-      lua_setiuservalue(L, 1, 1);
+    lua_pushvalue(L, -1);
+    if (weavon_value(L, 1) == NULL || !lua_setiuservalue(L, 1, 1)) {
+      luaL_typeerror(L, 1, "pandoc object");
     }
-    lua_pushvalue(L, -2);
-    lua_rawseti(L, -2, 1);
-    lua_pop(L, 1);
   }
 }
 
@@ -484,38 +569,6 @@ int weavon_make_msgh(lua_State *L) {
   luaL_checktype(L, 1, LUA_TFUNCTION);
   lua_pushvalue(L, 1);
   lua_pushcclosure(L, weavon_msgh, 1);
-  return 1;
-}
-
-static int weavon_getmetatable_impl(lua_State *L) {
-  luaL_checkany(L, 1);
-  if (!lua_getmetatable(L, 1)) {
-    lua_pushnil(L);
-    return 1;
-  }
-  if (lua_type(L, 1) == LUA_TUSERDATA) {
-    lua_pushliteral(L, "__name");
-    if (lua_rawget(L, -2) == LUA_TSTRING) {
-      lua_rawget(L, lua_upvalueindex(1));
-      if (lua_toboolean(L, -1)) {
-        lua_pushboolean(L, 1);
-        return 1;
-      }
-      lua_pop(L, 1);
-    } else {
-      lua_pop(L, 1);
-    }
-  }
-  if (luaL_getmetafield(L, 1, "__metatable") != LUA_TNIL) {
-    return 1;
-  }
-  return 1;
-}
-
-int weavon_make_getmetatable(lua_State *L) {
-  luaL_checktype(L, 1, LUA_TTABLE);
-  lua_pushvalue(L, 1);
-  lua_pushcclosure(L, weavon_getmetatable_impl, 1);
   return 1;
 }
 

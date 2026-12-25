@@ -1,5 +1,7 @@
 //! Bounds-checked big-endian reads from untrusted bytes.
 
+use std::cmp::Ordering;
+
 /// Returns `len` bytes of `data` that start at `offset`.
 pub(crate) fn slice(data: &[u8], offset: usize, len: usize) -> Option<&[u8]> {
     data.get(offset..offset.checked_add(len)?)
@@ -23,6 +25,10 @@ pub(crate) fn u16_at(data: &[u8], offset: usize) -> Option<u16> {
 /// Reads a big-endian `i16` at `offset`.
 pub(crate) fn i16_at(data: &[u8], offset: usize) -> Option<i16> {
     u16_at(data, offset).map(|v| i16::from_be_bytes(v.to_be_bytes()))
+}
+
+pub(crate) fn f2dot14_at(data: &[u8], offset: usize) -> Option<f32> {
+    i16_at(data, offset).map(|v| f32::from(v) / 16384.0)
 }
 
 pub(crate) fn u24_at(data: &[u8], offset: usize) -> Option<usize> {
@@ -65,38 +71,48 @@ pub(crate) fn binary_search(
     start: usize,
     count: usize,
     size: usize,
-    mut cmp: impl FnMut(usize) -> Option<std::cmp::Ordering>,
+    mut cmp: impl FnMut(usize) -> Option<Ordering>,
 ) -> Option<usize> {
+    let available = data.len().checked_sub(start)? / size;
     let mut lo = 0usize;
     let mut hi = count;
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
-        let offset = start.checked_add(mid.checked_mul(size)?)?;
-        slice(data, offset, size)?;
+        if mid >= available {
+            return None;
+        }
+        let offset = start + mid * size;
         match cmp(offset)? {
-            std::cmp::Ordering::Less => lo = mid + 1,
-            std::cmp::Ordering::Greater => hi = mid,
-            std::cmp::Ordering::Equal => return Some(offset),
+            Ordering::Less => lo = mid + 1,
+            Ordering::Greater => hi = mid,
+            Ordering::Equal => return Some(offset),
         }
     }
     None
 }
 
-pub(crate) fn find_range(
+pub(crate) type Ends = [usize; 2];
+
+pub(crate) const KEY: Ends = [0, 0];
+pub(crate) const RANGE: Ends = [0, 2];
+
+pub(crate) fn find_record(
     data: &[u8],
     start: usize,
     count: usize,
     size: usize,
+    [first, last]: Ends,
     value: u16,
 ) -> Option<usize> {
+    let value_at = |at: usize| Some(u16::from_be_bytes(*data.get(at..)?.first_chunk()?));
     binary_search(data, start, count, size, |at| {
-        let (first, last) = (u16_at(data, at)?, u16_at(data, at + 2)?);
-        Some(if last < value {
-            std::cmp::Ordering::Less
-        } else if first > value {
-            std::cmp::Ordering::Greater
+        let order = value_at(at + last)?.cmp(&value);
+        Some(if first == last || order.is_lt() {
+            order
+        } else if value_at(at + first)? > value {
+            Ordering::Greater
         } else {
-            std::cmp::Ordering::Equal
+            Ordering::Equal
         })
     })
 }

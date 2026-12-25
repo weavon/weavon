@@ -220,27 +220,31 @@ impl<'a> Bindings<'a> {
         self.levels.iter().flatten().find_map(|map| map.get(name))
     }
 
-    fn insert(&mut self, name: &str, value: Value<'a>, fuel: &mut usize) -> Option<()> {
-        let merge_cost = self
-            .levels
-            .iter()
-            .map_while(Option::as_ref)
-            .map(|map| map.len())
-            .sum();
-        *fuel = fuel.checked_sub(merge_cost)?;
+    /// The entries that the next write moves, and those that it copies.
+    fn merge_cost(&self) -> (usize, usize) {
+        let full = self.levels.iter().map_while(Option::as_ref);
+        full.fold((0, 0), |(moved, copied), map| {
+            let shared = Rc::strong_count(map) > 1;
+            (
+                moved + map.len(),
+                copied + if shared { map.len() } else { 0 },
+            )
+        })
+    }
+
+    fn insert(&mut self, name: &str, value: Value<'a>) {
         let mut pending = Scope::new();
         pending.insert(Rc::from(name), value);
         for level in &mut self.levels {
             let Some(older) = level.take() else {
                 *level = Some(Rc::new(pending));
-                return Some(());
+                return;
             };
             let mut older = Rc::unwrap_or_clone(older);
             older.extend(pending);
             pending = older;
         }
         self.levels.push(Some(Rc::new(pending)));
-        Some(())
     }
 }
 
@@ -366,8 +370,38 @@ struct Rule<'a> {
 
 struct Budget {
     active: Vec<String>,
+    source_weight: usize,
+    /// The steps that the evaluation can still take.
     fuel: usize,
+    /// The bytes that the evaluation can still copy or make.
     expansion: usize,
+    /// The bytes that can still go to texts, arrays and dictionaries that the
+    /// evaluation makes. Markup, string literals and included files take only
+    /// from `expansion`.
+    values: usize,
+    /// The steps that can still go to copies of arrays, dictionaries, scopes
+    /// and settings. A copy takes much more memory than another step, so this
+    /// part of the budget does not depend on the source.
+    copies: usize,
+}
+
+impl Budget {
+    /// Adds the share of a source. The bytes depend on the weight of all
+    /// sources together, up to a fixed limit, so a comment adds no bytes. The
+    /// share of `expansion` permits two copies of the markup, because a template
+    /// copies the document that it gets. A source adds at most one step for each
+    /// of its bytes.
+    fn add_source(&mut self, source: &str, weight: usize) {
+        let before = self.source_weight;
+        self.source_weight = before.saturating_add(weight);
+        let added = |most| {
+            let share = |weight: usize| weight.saturating_mul(2).min(most);
+            share(self.source_weight) - share(before)
+        };
+        self.expansion += added(512 << 20);
+        self.values += added(48 << 20);
+        self.fuel = self.fuel.saturating_add(source.len().min(weight / 8));
+    }
 }
 
 pub(super) struct Evaluator<'a, 'c> {
@@ -404,7 +438,7 @@ impl Drop for EvaluationScope<'_, '_, '_> {
 pub(super) fn evaluate<'a>(
     source: &'a str,
     path: &'a str,
-    marks: &'a [Mark<'a>],
+    (marks, weight): (&'a [Mark<'a>], usize),
     files: &'a File<'a>,
     depth: usize,
     options: &ReaderOptions,
@@ -412,9 +446,13 @@ pub(super) fn evaluate<'a>(
 ) -> Result<Pandoc> {
     let mut budget = Budget {
         active: vec![path.to_owned()],
+        source_weight: 0,
         fuel: 1_000_000,
-        expansion: (16 * 1024 * 1024).max(source.len().saturating_mul(16)),
+        expansion: 16 << 20,
+        values: 16 << 20,
+        copies: 1_000_000,
     };
+    budget.add_source(source, weight);
     let mut eval = Evaluator {
         files,
         source,
@@ -560,7 +598,7 @@ impl<'a> Evaluator<'a, '_> {
     pub(super) fn shown(&mut self, value: &Value<'a>, pos: usize) -> Result<String> {
         let mut text = String::new();
         value
-            .repr(&mut text, self.budget.expansion)
+            .repr(&mut text, self.budget.values)
             .ok_or_else(|| limit_error(pos, self.source))?;
         self.spend(text.len(), pos)?;
         self.work(text.len() / 64, pos)?;
@@ -568,12 +606,19 @@ impl<'a> Evaluator<'a, '_> {
     }
 
     pub(super) fn work(&mut self, cost: usize, pos: usize) -> Result<()> {
-        self.budget.fuel = self
-            .budget
-            .fuel
-            .checked_sub(cost)
-            .ok_or_else(|| limit_error(pos, self.source))?;
+        let left =
+            (self.budget.fuel.checked_sub(cost)).ok_or_else(|| limit_error(pos, self.source))?;
+        let checks = |fuel| fuel / 4096;
+        if checks(std::mem::replace(&mut self.budget.fuel, left)) != checks(left) {
+            self.context.check_deadline()?;
+        }
         Ok(())
+    }
+
+    fn copy(&mut self, cost: usize, pos: usize) -> Result<()> {
+        self.budget.copies =
+            (self.budget.copies.checked_sub(cost)).ok_or_else(|| limit_error(pos, self.source))?;
+        self.work(cost, pos)
     }
 
     fn rule(
@@ -603,18 +648,22 @@ impl<'a> Evaluator<'a, '_> {
     }
 
     fn step(&mut self, pos: usize, depth: usize) -> Result<()> {
-        if self.budget.fuel == 0 || depth == 0 {
+        if depth == 0 {
             return Err(crate::BoxError::from(limit_error(pos, self.source)));
         }
-        self.budget.fuel -= 1;
-        Ok(())
+        self.work(1, pos)
     }
 
-    pub(super) fn spend(&mut self, value: usize, pos: usize) -> Result<()> {
-        self.budget.expansion = self
-            .budget
-            .expansion
-            .checked_sub(value)
+    /// Takes the bytes of a text, an array or a dictionary that the evaluation
+    /// makes.
+    pub(super) fn spend(&mut self, bytes: usize, pos: usize) -> Result<()> {
+        self.budget.values =
+            (self.budget.values.checked_sub(bytes)).ok_or_else(|| limit_error(pos, self.source))?;
+        self.spend_markup(bytes, pos)
+    }
+
+    pub(super) fn spend_markup(&mut self, bytes: usize, pos: usize) -> Result<()> {
+        self.budget.expansion = (self.budget.expansion.checked_sub(bytes))
             .ok_or_else(|| limit_error(pos, self.source))?;
         Ok(())
     }
@@ -632,10 +681,15 @@ impl<'a> Evaluator<'a, '_> {
 
     fn define(&mut self, name: &str, value: Value<'a>, pos: usize) -> Result<()> {
         self.work(name.len().div_ceil(64), pos)?;
-        if let Some(scope) = self.scopes.last_mut() {
-            scope
-                .insert(name, value, &mut self.budget.fuel)
-                .ok_or_else(|| limit_error(pos, self.source))?;
+        self.write(self.scopes.len().wrapping_sub(1), name, value, pos)
+    }
+
+    /// Writes a variable in the scope at `index`.
+    fn write(&mut self, index: usize, name: &str, value: Value<'a>, pos: usize) -> Result<()> {
+        if let Some((moved, copied)) = self.scopes.get(index).map(Bindings::merge_cost) {
+            self.copy(copied, pos)?;
+            self.work(moved - copied, pos)?;
+            self.scopes.at_mut(index).insert(name, value);
         }
         Ok(())
     }
@@ -662,15 +716,18 @@ impl<'a> Evaluator<'a, '_> {
     }
 
     fn set(&mut self, name: String, named: Scope<'a>, pos: usize) -> Result<()> {
+        let mut copied = 0;
         let shared = Rc::strong_count(&self.settings) > 1;
         if shared {
-            self.work(self.settings.len(), pos)?;
+            copied += self.settings.len();
         }
         if let Some(settings) = self.settings.get(name.as_str())
             && (shared || Rc::strong_count(settings) > 1)
         {
-            self.work(settings.len(), pos)?;
+            copied += settings.len();
         }
+        self.work(copied, pos)?;
+        self.copy(copied / 8, pos)?;
         let settings = Rc::make_mut(&mut self.settings).entry_or_default(name.into());
         Rc::make_mut(settings).extend(named);
         Ok(())

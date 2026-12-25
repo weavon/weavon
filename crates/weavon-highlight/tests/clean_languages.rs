@@ -1,4 +1,4 @@
-//! Regression cases of the clean-room languages: inputs written for the
+//! Regression cases of the clean-room languages and of CSV: inputs written for the
 //! black-box runs, with the tokens of the oracle (<!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->). Each case
 //! is the name, the classes, the inline flag, the code and the token dump:
 //! one `class<TAB>text` line for each token (`--` for `Normal`, a tab as
@@ -43,6 +43,8 @@ mod unit_c_family_2;
 mod unit_c_family_3;
 #[path = "clean_languages/unit_css.rs"]
 mod unit_css;
+#[path = "clean_languages/unit_csv.rs"]
+mod unit_csv;
 #[path = "clean_languages/unit_d_1.rs"]
 mod unit_d_1;
 #[path = "clean_languages/unit_d_2.rs"]
@@ -161,6 +163,11 @@ fn unit_c_gives_the_tokens_of_the_oracle() {
         &[unit_c_1::CASES, unit_c_2::CASES],
         Comparison::IgnoreTrailingSpace,
     );
+}
+
+#[test]
+fn csv_gives_the_exact_tokens_of_the_oracle() {
+    assert_cases(&[unit_csv::CASES], Comparison::Exact);
 }
 
 #[test]

@@ -340,14 +340,7 @@ impl Html<'_> {
             && self.options.identifier_prefix.is_empty()
             && depth + 3 < self.max_depth
         {
-            let cfg = weavon_html_core::FastInlineConfig {
-                wraps: self.wraps(),
-                can_nest: true,
-                html5: true,
-                in_link: self.in_link,
-                in_cite: self.in_cite,
-                plain_fragment_ok: true,
-            };
+            let cfg = self.inline_config(depth);
             match weavon_html_core::render_simple_note_content_fast(
                 &mut self.out,
                 blocks,

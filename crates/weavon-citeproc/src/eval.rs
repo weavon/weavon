@@ -6,6 +6,8 @@
 //! of disambiguation. [`crate::citeproc`] evaluates a whole document;
 //! [`eval_citation`] evaluates one citation alone.
 
+use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::HashSet;
 use weavon_ast::slicing::EditExt as _;
 
@@ -18,13 +20,13 @@ mod variables;
 
 pub use citation_output::eval_citation;
 pub(crate) use citation_output::{
-    add_citation_affixes, children_mut, citation_label, handle_author_only,
+    add_citation_affixes, children_mut, citation_label, first_names, handle_author_only,
     move_suffix_inside_display, remove_names_if_suppress_author, wrap_item,
 };
 pub(crate) use names::initialize_name;
 pub use variables::format_page_range;
 pub(crate) use variables::{identifier_url, lookup_variable, val_to_text};
-use variables::{is_nonempty, is_numeric, is_sep_punct, lookup_reference_variable, same};
+use variables::{is_nonempty, is_numeric, is_sep_punct, same};
 
 use crate::case_transform::{to_lower, to_upper};
 use crate::lang::{Lang, parse_lang};
@@ -34,7 +36,7 @@ use crate::reference::{self, DateParts, Name, Reference, Val};
 use crate::types::{
     Condition, DatePart, DatePartForm, DatePartName, DateType, DelimiterPrecedes,
     DemoteNonDroppingParticle, Element, ElementType, Formatting, ItemType, Locale, Match,
-    NameAsSortOrder, NameForm, NameFormat, NamesFormat, NumberForm, PageRangeFormat, Pluralize,
+    NameAsSortOrder, NameForm, NameOptions, NamesFormat, NumberForm, PageRangeFormat, Pluralize,
     Position, ShowDateParts, Style, Term, TermForm, TermGender, TermMatch, TermNumber, TextCase,
     TextType, Variable, VariableForm,
 };
@@ -73,6 +75,19 @@ impl EvalBudget {
         {
             return Err(EvalError::Deadline);
         }
+        Ok(())
+    }
+
+    /// Counts the steps of a cached evaluation, as if it ran again.
+    pub(crate) fn charge(&mut self, steps: usize) -> Result<(), EvalError> {
+        let used = MAX_EVALUATION_STEPS - self.remaining;
+        if used / 256 != (used + steps) / 256 {
+            self.check_deadline()?;
+        }
+        self.remaining = self
+            .remaining
+            .checked_sub(steps)
+            .ok_or(EvalError::WorkLimit)?;
         Ok(())
     }
 
@@ -162,11 +177,7 @@ pub struct Citation<'a> {
 }
 
 pub(crate) fn reference_lang(reference: &Reference<Vec<Inline>>) -> Option<Lang> {
-    let text = val_to_text(
-        reference
-            .variables
-            .get(&reference::Variable::new("language"))?,
-    )?;
+    let text = val_to_text(reference.variables.get("language")?)?;
     parse_lang(&text).ok()
 }
 
@@ -195,9 +206,9 @@ struct VarCount {
 
 /// A variable of the reference as the evaluation sees it. A variable that a
 /// `substitute` element has used is `SubstitutedVal` upstream.
-enum Found {
+enum Found<'a> {
     Substituted,
-    Value(Val<Vec<Inline>>),
+    Value(Cow<'a, Val<Vec<Inline>>>),
 }
 
 /// The year, the month and the day of one date (`bindDateParts`).
@@ -255,20 +266,25 @@ pub(crate) struct ItemContext<'a> {
     pub reference: &'a Reference<Vec<Inline>>,
     pub disamb: Option<&'a DisambiguationData>,
     pub abbreviations: Option<&'a crate::abbreviations::Abbreviations>,
-    pub name_format: NameFormat,
+    pub name_format: NameOptions<'a>,
     pub locator: Option<&'a str>,
     pub label: Option<&'a str>,
-    pub positions: Vec<Position>,
+    pub positions: &'a [Position],
     pub in_sort_key: bool,
     pub in_bibliography: bool,
 }
 
-/// What the evaluation of an item used (`stateUsedIdentifier`, `stateUsedTitle`).
-#[derive(Debug, Clone, Copy, Default)]
+/// What the evaluation of an item used (`stateUsedIdentifier`, `stateUsedTitle`),
+/// and what it read of the state that changes from cite to cite.
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Used {
     pub identifier: bool,
     pub title: bool,
+    pub positions: Cell<bool>,
+    pub first_note: Cell<bool>,
 }
+
+pub(crate) const FIRST_NOTE: &str = "first-reference-note-number";
 
 /// `eElements` for one item: the outputs, with the language of the item on
 /// each formatted part.
@@ -318,13 +334,13 @@ struct Eval<'a, 'w> {
     reference_lang: Option<Lang>,
     locator: Option<&'a str>,
     label: Option<&'a str>,
-    positions: Vec<Position>,
+    positions: &'a [Position],
     var_count: VarCount,
     /// The name options of the active substitution.
     substitute_names_form: Option<NamesFormat>,
-    name_format: NameFormat,
-    /// The variables that a `substitute` element has used.
-    substituted: Vec<reference::Variable>,
+    name_format: NameOptions<'a>,
+    /// The folded names of the variables that a `substitute` element has used.
+    substituted: Vec<String>,
     warnings: &'w mut Vec<String>,
     in_sort_key: bool,
     in_bibliography: bool,
@@ -341,65 +357,74 @@ impl<'a> Eval<'a, '_> {
     }
 
     fn elements(&mut self, elements: &[Element], depth: usize) -> Result<Vec<Output>, EvalError> {
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(elements.len());
         for element in elements {
-            out.extend(self.element(element, depth)?);
+            self.element(element, depth, &mut out)?;
         }
         Ok(out)
     }
 
-    fn element(&mut self, element: &Element, depth: usize) -> Result<Vec<Output>, EvalError> {
+    fn element(
+        &mut self,
+        element: &Element,
+        depth: usize,
+        out: &mut Vec<Output>,
+    ) -> Result<(), EvalError> {
         self.budget.step()?;
         let depth = depth.checked_sub(1).ok_or(EvalError::TooDeep)?;
         let formatting = &element.formatting;
-        Ok(match &element.kind {
+        out.push(match &element.kind {
             ElementType::Text(TextType::Macro(name)) => match self.style.macro_elements(name) {
                 None => {
                     self.warnings
                         .push(weavon_ast::join_text!("undefined macro ", name));
-                    Vec::new()
+                    return Ok(());
                 }
-                Some(elements) => vec![self.group(true, formatting, elements, depth)?],
+                Some(elements) => self.group(true, formatting, elements, depth)?,
             },
             ElementType::Text(text) => {
                 let output = self.text(text, depth)?;
-                vec![self.with_formatting(formatting, output)]
+                self.with_formatting(formatting, output)
             }
             ElementType::Group(is_macro, elements) => {
-                vec![self.group(*is_macro, formatting, elements, depth)?]
+                self.group(*is_macro, formatting, elements, depth)?
             }
             ElementType::Choose(branches) => {
                 for branch in branches {
                     if self.matches(branch.matching, &branch.conditions) {
-                        return self.elements(&branch.elements, depth);
+                        for element in &branch.elements {
+                            self.element(element, depth, out)?;
+                        }
+                        break;
                     }
                 }
-                Vec::new()
+                return Ok(());
             }
             ElementType::Number(variable, form) => {
-                let output = self.number(variable.as_str(), *form, depth)?;
-                vec![self.with_formatting(formatting, output)]
+                let output = self.number(variable, *form, depth)?;
+                self.with_formatting(formatting, output)
             }
             ElementType::Label(variable, form, pluralize) => {
-                vec![self.label(variable.as_str(), *form, *pluralize, formatting, depth)?]
+                self.label(variable.into(), *form, *pluralize, formatting, depth)?
             }
             ElementType::Date {
                 variable,
                 date_type,
                 show_date_parts,
                 parts,
-            } => vec![self.date(
-                variable.as_str(),
+            } => self.date(
+                variable,
                 *date_type,
                 *show_date_parts,
                 parts,
                 formatting,
                 depth,
-            )?],
+            )?,
             ElementType::Names(variables, names_format, substitute) => {
-                vec![self.names(variables, names_format, substitute, formatting, depth)?]
+                self.names(variables, names_format, substitute, formatting, depth)?
             }
-        })
+        });
+        Ok(())
     }
 
     /// `eGroup`: a group that calls variables, all of them empty, gives nothing.
@@ -426,7 +451,7 @@ impl<'a> Eval<'a, '_> {
 
     /// `withFormatting`: title case applies only to English items.
     fn with_formatting(&self, formatting: &Formatting, output: Output) -> Output {
-        if *formatting == Formatting::default() {
+        if output.is_null() || formatting.is_empty() {
             return output;
         }
         let is_english = match &self.reference_lang {
@@ -445,17 +470,17 @@ impl<'a> Eval<'a, '_> {
     }
 
     /// `askVariable`: the value of a variable, counted for the group rule.
-    fn ask_variable(&mut self, name: &str) -> Option<Val<Vec<Inline>>> {
-        if same(name, "page-first") {
+    fn ask_variable(&mut self, folded: &str) -> Option<Cow<'a, Val<Vec<Inline>>>> {
+        if folded == "page-first" {
             let first = |text: &str| text.chars().take_while(|c| !is_sep_punct(*c)).collect();
-            return match self.ask_variable("page")? {
-                Val::Text(t) => Some(Val::Text(first(&t))),
-                Val::Fancy(x) => Some(Val::Text(first(&output::stringify(&x)))),
-                Val::Num(n) => Some(Val::Num(n)),
+            return match &*self.ask_variable("page")? {
+                Val::Text(t) => Some(Cow::Owned(Val::Text(first(t)))),
+                Val::Fancy(x) => Some(Cow::Owned(Val::Text(first(&output::stringify(x))))),
+                Val::Num(n) => Some(Cow::Owned(Val::Num(*n))),
                 Val::Names(_) | Val::Date(_) => None,
             };
         }
-        match self.find(name) {
+        match self.find(folded) {
             Some(Found::Value(value)) if is_nonempty(&value) => {
                 self.update_var_count(1, 1);
                 Some(value)
@@ -468,23 +493,26 @@ impl<'a> Eval<'a, '_> {
     }
 
     /// `lookupVariable` on the reference of the state.
-    fn find(&self, name: &str) -> Option<Found> {
-        let variable = reference::Variable::new(name);
-        if !matches!(variable.folded_name(), "id" | "type") && self.substituted.contains(&variable)
+    fn find(&self, folded: &str) -> Option<Found<'a>> {
+        if !self.substituted.is_empty()
+            && !matches!(folded, "id" | "type")
+            && self.substituted.iter().any(|name| name == folded)
         {
             return Some(Found::Substituted);
         }
-        lookup_reference_variable(self.reference, &variable).map(Found::Value)
+        if folded == FIRST_NOTE {
+            self.used.first_note.set(true);
+        }
+        lookup_variable(self.reference, folded).map(Found::Value)
     }
 
     /// `deleteSubstitutedVariables`: inside `substitute`, a variable that
     /// gave output is not used again.
-    fn delete_substituted(&mut self, name: &str) {
-        if self.substitute_names_form.is_some() {
-            let var = reference::Variable::new(name);
-            if !self.substituted.contains(&var) {
-                self.substituted.push(var);
-            }
+    fn delete_substituted(&mut self, folded: &str) {
+        if self.substitute_names_form.is_some()
+            && !self.substituted.iter().any(|name| name == folded)
+        {
+            self.substituted.push(folded.to_owned());
         }
     }
 
@@ -508,7 +536,7 @@ impl<'a> Eval<'a, '_> {
                 Output::Literal(output::parse_csl_json(self.locale, value, depth)?)
             }
             TextType::Term(term) => {
-                let mut output = self.term(term, depth)?;
+                let mut output = self.term(term.into(), depth)?;
                 if term.name == "no date"
                     && let Some(suffix) = self.year_suffix()
                 {
@@ -533,17 +561,16 @@ impl<'a> Eval<'a, '_> {
     }
 
     /// `lookupTerm`: the text of the first matching term of the locale.
-    fn lookup_term(&self, term: &Term) -> Option<&'a str> {
+    fn lookup_term(&self, term: TermKey) -> Option<&'a str> {
         lookup_term_entries(self.locale, term)
             .next()
             .map(|(_, text)| text.as_str())
     }
 
     /// `lookupTerm'`: a missing form falls back to another form.
-    fn term(&self, term: &Term, depth: usize) -> Result<Output, EvalError> {
-        let mut term = term.clone();
+    fn term(&self, mut term: TermKey, depth: usize) -> Result<Output, EvalError> {
         loop {
-            match self.lookup_term(&term).into_iter().next() {
+            match self.lookup_term(term) {
                 Some("") => return Ok(Output::Null),
                 Some(text) => {
                     return Ok(Output::Literal(output::parse_csl_json(
@@ -567,8 +594,8 @@ impl<'a> Eval<'a, '_> {
     /// The test of a `choose` branch.
     fn matches(&self, matching: Match, conditions: &[Condition]) -> bool {
         let test = |condition: &Condition| match condition {
-            Condition::HasVariable(v) if same(v.as_str(), "locator") => self.locator.is_some(),
-            Condition::HasVariable(v) => match self.find(v.as_str()) {
+            Condition::HasVariable(v) if v.folded_name() == "locator" => self.locator.is_some(),
+            Condition::HasVariable(v) => match self.find(v.folded_name()) {
                 Some(Found::Value(x)) => is_nonempty(&x),
                 Some(Found::Substituted) => true,
                 None => false,
@@ -576,25 +603,31 @@ impl<'a> Eval<'a, '_> {
             Condition::HasType(types) => {
                 !self.reference.kind.is_empty() && types.contains(&self.reference.kind)
             }
-            Condition::IsUncertainDate(v) => matches!(
-                self.find(v.as_str()),
-                Some(Found::Value(Val::Date(date))) if date.circa
-            ),
-            Condition::IsNumeric(v) if same(v.as_str(), "locator") => {
+            Condition::IsUncertainDate(v) => match self.find(v.folded_name()) {
+                Some(Found::Value(value)) => matches!(&*value, Val::Date(date) if date.circa),
+                _ => false,
+            },
+            Condition::IsNumeric(v) if v.folded_name() == "locator" => {
                 self.locator.is_some_and(is_numeric)
             }
-            Condition::IsNumeric(v) => match self.find(v.as_str()) {
-                Some(Found::Value(Val::Num(_))) => true,
-                Some(Found::Value(Val::Text(x))) => is_numeric(&x),
-                Some(Found::Value(Val::Fancy(x))) => is_numeric(&output::stringify(&x)),
+            Condition::IsNumeric(v) => match self.find(v.folded_name()) {
+                Some(Found::Value(value)) => match &*value {
+                    Val::Num(_) => true,
+                    Val::Text(x) => is_numeric(x),
+                    Val::Fancy(x) => is_numeric(&output::stringify(x)),
+                    Val::Names(_) | Val::Date(_) => false,
+                },
                 _ => false,
             },
             Condition::HasLocatorType(t) => match self.label {
-                Some("sub verbo") => same(t.as_str(), "sub-verbo"),
-                Some(label) => crate::types::Variable::new(label) == *t,
-                None => same(t.as_str(), "page") && self.locator.is_some(),
+                Some("sub verbo") => t.folded_name() == "sub-verbo",
+                Some(label) => same(label, t.folded_name()),
+                None => t.folded_name() == "page" && self.locator.is_some(),
             },
-            Condition::HasPosition(position) => self.positions.contains(position),
+            Condition::HasPosition(position) => {
+                self.used.positions.set(true);
+                self.positions.contains(position)
+            }
             Condition::WouldDisambiguate => self.disamb.is_some_and(|d| d.condition),
         };
         match matching {
@@ -621,30 +654,62 @@ pub(crate) fn show_year_suffix(n: i64) -> String {
 /// copying the rest.
 fn lookup_term_entries<'l>(
     locale: &'l Locale,
-    term: &Term,
-) -> impl Iterator<Item = &'l (Term, String)> + use<'l> {
-    let name = if term.name == "sub verbo" {
-        "sub-verbo"
-    } else {
-        term.name.as_str()
-    };
-    let wanted = Term {
-        name: name.to_owned(),
-        ..term.clone()
-    };
+    mut term: TermKey,
+) -> impl Iterator<Item = &'l (Term, String)> {
+    if term.name == "sub verbo" {
+        term.name = "sub-verbo";
+    }
     locale
-        .term_list(name)
+        .term_list(term.name)
         .into_iter()
         .flatten()
         .filter(move |(found, _)| {
             step();
-            term_matches(&wanted, found)
+            term.matches(found)
         })
 }
 
-fn term_named(name: &str) -> Term {
-    Term {
-        name: name.to_owned(),
+#[derive(Clone, Copy)]
+struct VariableName<'n> {
+    original: &'n str,
+    folded: &'n str,
+}
+
+impl<'n> From<&'n Variable> for VariableName<'n> {
+    fn from(variable: &'n Variable) -> VariableName<'n> {
+        VariableName {
+            original: variable.as_str(),
+            folded: variable.folded_name(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct TermKey<'n> {
+    name: &'n str,
+    form: TermForm,
+    number: Option<TermNumber>,
+    gender: Option<TermGender>,
+    gender_form: Option<TermGender>,
+    matching: Option<TermMatch>,
+}
+
+impl<'n> From<&'n Term> for TermKey<'n> {
+    fn from(term: &'n Term) -> TermKey<'n> {
+        TermKey {
+            name: &term.name,
+            form: term.form,
+            number: term.number,
+            gender: term.gender,
+            gender_form: term.gender_form,
+            matching: term.matching,
+        }
+    }
+}
+
+fn term_named(name: &str) -> TermKey<'_> {
+    TermKey {
+        name,
         form: TermForm::Long,
         number: None,
         gender: None,
@@ -653,18 +718,20 @@ fn term_named(name: &str) -> Term {
     }
 }
 
-/// `termMatches`: equal names and forms; each other field matches when one
-/// side has no value.
-fn term_matches(a: &Term, b: &Term) -> bool {
-    fn optional<T: PartialEq>(x: &Option<T>, y: &Option<T>) -> bool {
-        x.is_none() || y.is_none() || x == y
+impl TermKey<'_> {
+    /// `termMatches`: equal names and forms; each other field matches when
+    /// one side has no value.
+    fn matches(&self, found: &Term) -> bool {
+        fn optional<T: PartialEq>(x: Option<T>, y: Option<T>) -> bool {
+            x.is_none() || y.is_none() || x == y
+        }
+        self.name == found.name
+            && self.form == found.form
+            && optional(self.number, found.number)
+            && optional(self.gender, found.gender)
+            && optional(self.gender_form, found.gender_form)
+            && optional(self.matching, found.matching)
     }
-    a.name == b.name
-        && a.form == b.form
-        && optional(&a.number, &b.number)
-        && optional(&a.gender, &b.gender)
-        && optional(&a.gender_form, &b.gender_form)
-        && optional(&a.matching, &b.matching)
 }
 
 #[cfg(test)]

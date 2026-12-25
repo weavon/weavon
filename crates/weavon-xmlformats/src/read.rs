@@ -8,7 +8,7 @@ mod trace;
 use blocks::code_block;
 use inlines::{is_inline_element, is_math, jats_nested_block};
 
-use weavon_ast::SortCold as _;
+use weavon_ast::{SortCold as _, slicing::SliceExt as _};
 use weavon_core::shared::PushCold as _;
 
 use crate::CrateResult as Result;
@@ -96,10 +96,8 @@ fn read_xml_inner(
         literal_layout: false,
         in_link: false,
         expansions_left: MAX_EXPANSION_BYTES,
-        note_costs: Vec::new(),
         table_cells_left: context.limits.max_table_cells,
         table_widths: Vec::new(),
-        reference_labels: Vec::new(),
         reference_lists: 0,
         depth: budget.limits.max_depth,
         context,
@@ -119,10 +117,18 @@ fn read_xml_inner(
     Ok(Pandoc { blocks, meta })
 }
 
+struct Named<'a> {
+    key: &'a str,
+    el: &'a Element,
+    title: Option<String>,
+    text: Option<String>,
+    note_cost: Option<usize>,
+}
+
 pub(crate) struct Read<'a, 'c> {
     pub(crate) dialect: Dialect,
     trace: Option<trace::Trace>,
-    ids: Vec<(&'a str, &'a Element)>,
+    ids: Vec<Named<'a>>,
     active: Vec<&'a str>,
     quote_depth: usize,
     section_base: i64,
@@ -132,10 +138,8 @@ pub(crate) struct Read<'a, 'c> {
     literal_layout: bool,
     in_link: bool,
     expansions_left: usize,
-    note_costs: Vec<(&'a str, usize)>,
     pub(crate) table_cells_left: usize,
     pub(crate) table_widths: Vec<(*const Element, f64)>,
-    reference_labels: Vec<((&'a str, bool), String)>,
     reference_lists: usize,
     depth: usize,
     pub(crate) context: &'c mut Context,
@@ -171,6 +175,11 @@ fn fb2_xml_error(error: XmlError, input: &str) -> crate::BoxError {
 
 const MAX_WORK: usize = 1_000_000;
 const MAX_EXPANSION_BYTES: usize = 64 << 20;
+
+fn find_named<'s, 'a>(ids: &'s mut [Named<'a>], key: &str) -> Option<&'s mut Named<'a>> {
+    let place = ids.binary_search_by_key(&key, |named| named.key);
+    ids.get_mut(place.ok()?)
+}
 
 fn consume_expansion(remaining: &mut usize, cost: usize) -> Result<()> {
     *remaining = remaining
@@ -298,22 +307,33 @@ fn append_dyn(items: &mut Vec<Inline>, part: &mut dyn Iterator<Item = Inline>) {
     }
 }
 
-fn text(items: &mut Vec<Inline>, mut value: &str) {
-    while let Some(first) = value.chars().next() {
-        let whitespace = space(first);
-        let end = value
-            .find(|c| space(c) != whitespace)
-            .unwrap_or(value.len());
-        let (run, rest) = value.split_at(end);
+fn text(items: &mut Vec<Inline>, value: &str) {
+    items.reserve(2 * value.bytes().filter(|&byte| byte == b' ').count());
+    let mut start = 0;
+    while let Some(&first) = value.as_bytes().get(start) {
+        let whitespace = space(char::from(first));
+        let mut line = false;
+        let mut end = start;
+        while let Some(&byte) = value.as_bytes().get(end)
+            && space(char::from(byte)) == whitespace
+        {
+            line |= matches!(byte, b'\n' | b'\r');
+            end += 1;
+        }
         let item = if !whitespace {
-            str(run)
-        } else if run.contains(['\n', '\r']) {
+            str(value.at(start..end))
+        } else if line {
             Inline::SoftBreak
         } else {
             Inline::Space
         };
-        append(items, [item]);
-        value = rest;
+        // Words and spaces take turns, so only the first run can join the text before it.
+        if start == 0 {
+            append(items, [item]);
+        } else {
+            items.push(item);
+        }
+        start = end;
     }
 }
 
@@ -378,14 +398,14 @@ impl<'a> Read<'a, '_> {
         raw_ids.sort_cold_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.cmp(&b.1)));
         raw_ids.dedup_by(|a, b| a.0 == b.0);
         self.table_widths.sort_cold_by_key(|width| width.0);
-        self.ids = raw_ids.into_iter().map(|(k, _, el)| (k, el)).collect();
-    }
-
-    pub(crate) fn id_element(&self, key: &str) -> Option<&'a Element> {
-        self.ids
-            .binary_search_by_key(&key, |&(k, _)| k)
-            .ok()
-            .map(|i| self.ids[i].1)
+        let named = |(key, _, el)| Named {
+            key,
+            el,
+            title: None,
+            text: None,
+            note_cost: None,
+        };
+        self.ids = raw_ids.into_iter().map(named).collect();
     }
 
     fn check(&mut self, depth: usize) -> Result<()> {

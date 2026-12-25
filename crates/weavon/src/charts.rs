@@ -131,24 +131,12 @@ pub fn render_chart_svg(
             " bytes (the source limit)"
         ));
     }
-    let parsed = parse::parse_spec(source, options)?;
-    let (labels, series) = match &parsed.source {
-        Some(src) => data::load_external_source(src, parsed.kind, options, context)?,
-        None => (parsed.labels, parsed.series),
-    };
-    let resolved = ResolvedChart {
-        kind: parsed.kind,
-        title: parsed.title,
-        x_label: parsed.x_label,
-        y_label: parsed.y_label,
-        width: parsed.width,
-        height: parsed.height,
-        show_grid: parsed.show_grid,
-        show_legend: parsed.show_legend,
-        labels,
-        series,
-    };
-    Ok(render::render_chart(&resolved)?)
+    let parse::ParsedChartSpec { mut chart, source } = parse::parse_spec(source, options)?;
+    if let Some(source) = &source {
+        (chart.labels, chart.series) =
+            data::load_external_source(source, chart.kind, options, context)?;
+    }
+    Ok(render::render_chart(&chart)?)
 }
 
 /// Returns the media bag path for a rendered chart SVG.

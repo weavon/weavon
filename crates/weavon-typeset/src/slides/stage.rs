@@ -193,12 +193,12 @@ impl<'a> Stage<'a> {
         Ok(())
     }
 
-    pub(crate) fn finish(self) -> Rendered {
+    pub(crate) fn finish(mut self) -> Rendered {
         let (width, height) = self.sizes.first().copied().unwrap_or((612.0, 792.0));
         Rendered {
             width,
             height,
-            tree: self.tags.finish(self.pages.len()),
+            tree: self.tags.finish(&mut self.pages),
             page_sizes: self.sizes,
             pages: self.pages,
             annots: self.annots,
@@ -248,6 +248,16 @@ impl<'a> Stage<'a> {
         self.running = false;
         self.out.push(DrawOp::End);
         result
+    }
+
+    pub(crate) fn record(&mut self, body: impl FnOnce(&mut Self)) -> DisplayList {
+        let page = std::mem::replace(&mut self.out, DisplayList::new(self.canvas));
+        body(self);
+        std::mem::replace(&mut self.out, page)
+    }
+
+    pub(crate) fn place(&mut self, drawn: DisplayList) {
+        self.out.append(drawn);
     }
 
     fn rect(&self, area: Area) -> Rect {

@@ -63,9 +63,7 @@ pub fn writer(format: &str) -> Option<Writer> {
         move |doc: &Pandoc, options: &WriterOptions, context: &mut Context| {
             validate(doc, context)?;
             let output = render(doc, options, context).map_err(weavon_core::Error::from)?;
-            if output.len() as u64 > context.limits.max_input_size {
-                return Err(output_limit_error());
-            }
+            check_output(output.len(), output_limit(context))?;
             Ok(weavon_core::shared::text_owned(output))
         },
     ))))
@@ -84,6 +82,11 @@ fn columns(options: &WriterOptions) -> Option<usize> {
     (options.wrap_text == weavon_core::WrapOption::WrapAuto)
         .then(|| usize::try_from(options.columns).ok())
         .flatten()
+}
+
+fn output_limit(context: &Context) -> u64 {
+    let limits = &context.limits;
+    limits.max_input_size.min(limits.max_output_size)
 }
 
 fn output_limit_error() -> Error {
@@ -228,7 +231,7 @@ fn render_template_with(
 fn fragment_stream(context: &Context, width: Option<usize>) -> Stream {
     Stream::limited(
         width,
-        usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX),
+        usize::try_from(output_limit(context)).unwrap_or(usize::MAX),
     )
 }
 
@@ -250,7 +253,7 @@ fn render_template_width(
     width: Option<usize>,
     set_fields: impl FnOnce(&mut weavon_templates::Context),
 ) -> Result<String> {
-    let limit = usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX);
+    let limit = usize::try_from(output_limit(context)).unwrap_or(usize::MAX);
     let Some(template) = &options.template else {
         return if width.is_none() {
             body.render_limited(limit).ok_or_else(output_limit_error)

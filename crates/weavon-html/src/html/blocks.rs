@@ -210,7 +210,7 @@ impl Html<'_> {
         })
     }
 
-    fn block(&mut self, block: &Block, depth: usize) -> Result<()> {
+    pub(super) fn block(&mut self, block: &Block, depth: usize) -> Result<()> {
         self.block_with(block, depth, Attrs::new())
     }
 
@@ -320,7 +320,7 @@ impl Html<'_> {
         })
     }
 
-    fn raw_accepted(&self, format: &Format) -> bool {
+    pub(super) fn raw_accepted(&self, format: &Format) -> bool {
         format == FormatId::Html
             || format == FormatId::Html4
             || (self.html5() && format == FormatId::Html5)

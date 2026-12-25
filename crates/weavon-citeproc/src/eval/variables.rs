@@ -7,7 +7,6 @@ impl<'a> Eval<'a, '_> {
         variable: &Variable,
         depth: usize,
     ) -> Result<Output, EvalError> {
-        let name = variable.as_str();
         let special = variable.folded_name();
         Ok(weavon_ast::match_name! { special,
             "id" => {
@@ -26,7 +25,7 @@ impl<'a> Eval<'a, '_> {
                 Some(locator) => {
                     let mut locator = locator.to_owned();
                     if locator.contains('&')
-                        && let Some(and) = self.lookup_term(&Term {
+                        && let Some(and) = self.lookup_term(TermKey {
                             form: TermForm::Symbol,
                             ..term_named("and")
                         })
@@ -55,7 +54,7 @@ impl<'a> Eval<'a, '_> {
                 None => Output::Null,
             },
             "citation-number" | "citation-label" => {
-                let value = self.ask_variable(name);
+                let value = self.ask_variable(special);
                 let suffix = if special == "citation-label" {
                     self.year_suffix()
                 } else {
@@ -69,13 +68,13 @@ impl<'a> Eval<'a, '_> {
                         Box::new(output::formatted(Formatting::default(), parts)),
                     )
                 };
-                match (special, value) {
+                match (special, value.as_deref()) {
                     ("citation-number", Some(Val::Num(n))) => Output::Tagged(
-                        Tag::CitationNumber(n),
+                        Tag::CitationNumber(*n),
                         Box::new(Output::Literal(output::from_text(&n.to_string()))),
                     ),
-                    ("citation-label", Some(Val::Text(t))) => label(output::from_text(&t), suffix),
-                    ("citation-label", Some(Val::Fancy(x))) => label(x, suffix),
+                    ("citation-label", Some(Val::Text(t))) => label(output::from_text(t), suffix),
+                    ("citation-label", Some(Val::Fancy(x))) => label(x.clone(), suffix),
                     _ => {
                         let what = if special == "citation-number" {
                             "citation-number not defined for "
@@ -89,9 +88,9 @@ impl<'a> Eval<'a, '_> {
                 }
             },
             "doi" | "pmcid" | "pmid" | "url" => {
-                let value = self.ask_variable(name);
-                self.delete_substituted(name);
-                match value.as_ref().and_then(val_to_text) {
+                let value = self.ask_variable(special);
+                self.delete_substituted(special);
+                match value.as_deref().and_then(val_to_text) {
                     None => Output::Null,
                     Some(text) => {
                         self.used.identifier = true;
@@ -104,31 +103,31 @@ impl<'a> Eval<'a, '_> {
             },
             _ => {
                 let value = if form == VariableForm::Short {
-                    let short = self.ask_variable(&weavon_data::concat2(name, "-short"));
-                    let long = self.ask_variable(name);
+                    let short = self.ask_variable(&weavon_data::concat2(special, "-short"));
+                    let long = self.ask_variable(special);
                     short.or(long).map(|value| {
                         self.abbreviations
-                            .and_then(|a| a.lookup(name, &value))
-                            .unwrap_or(value)
+                            .and_then(|a| a.lookup(special, &value))
+                            .map_or(value, Cow::Owned)
                     })
                 } else {
-                    self.ask_variable(name)
+                    self.ask_variable(special)
                 };
                 if value.is_some() {
-                    self.delete_substituted(name);
+                    self.delete_substituted(special);
                     if form == VariableForm::Short {
-                        self.delete_substituted(&weavon_data::concat2(name, "-short"));
+                        self.delete_substituted(&weavon_data::concat2(special, "-short"));
                     }
                 }
-                let result = match value {
-                    Some(Val::Text(x)) if special == "page" => self.page_range(&x, depth)?,
-                    Some(Val::Text(x)) => Output::Literal(output::from_text(&x)),
+                let result = match value.as_deref() {
+                    Some(Val::Text(x)) if special == "page" => self.page_range(x, depth)?,
+                    Some(Val::Text(x)) => Output::Literal(output::from_text(x)),
                     Some(Val::Fancy(x)) if special == "page" => {
-                        self.page_range(&output::stringify(&x), depth)?
+                        self.page_range(&output::stringify(x), depth)?
                     }
-                    Some(Val::Fancy(x)) => Output::Literal(x),
+                    Some(Val::Fancy(x)) => Output::Literal(x.clone()),
                     Some(Val::Num(n)) => {
-                        Output::Literal(output::from_text(&weavon_data::i64_str(n)))
+                        Output::Literal(output::from_text(&weavon_data::i64_str(*n)))
                     }
                     _ => Output::Null,
                 };
@@ -145,23 +144,23 @@ impl<'a> Eval<'a, '_> {
     /// `eNumber`: each number part of the value in the form.
     pub(super) fn number(
         &mut self,
-        name: &str,
+        variable: &Variable,
         form: NumberForm,
         depth: usize,
     ) -> Result<Output, EvalError> {
-        let value = self.ask_variable(name);
+        let value = self.ask_variable(variable.folded_name());
         let value_given = value.is_some();
-        let gender = lookup_term_entries(self.locale, &term_named(name))
+        let gender = lookup_term_entries(self.locale, term_named(variable.as_str()))
             .next()
             .and_then(|(term, _)| term.gender);
-        let parts = match value {
-            Some(Val::Num(n)) => vec![Val::Num(n)],
-            Some(Val::Fancy(x)) => split_nums(&output::stringify(&x)),
-            Some(Val::Text(t)) => split_nums(&t),
+        let parts = match value.as_deref() {
+            Some(Val::Num(n)) => vec![Val::Num(*n)],
+            Some(Val::Fancy(x)) => split_nums(&output::stringify(x)),
+            Some(Val::Text(t)) => split_nums(t),
             _ => Vec::new(),
         };
         if value_given {
-            self.delete_substituted(name);
+            self.delete_substituted(variable.folded_name());
         }
         let mut outputs = Vec::with_capacity(parts.len());
         for part in parts {
@@ -183,9 +182,9 @@ impl<'a> Eval<'a, '_> {
             Val::Fancy(x) => return Ok(Output::Literal(x.clone())),
             Val::Names(_) | Val::Date(_) => return Ok(Output::Null),
         };
-        let numbered = |name: String| Term {
+        let numbered = |name| TermKey {
             gender_form: gender,
-            ..term_named(&name)
+            ..term_named(name)
         };
         let decimal = i.to_string();
         let with_suffix = |this: &Self, suffix: &str| -> Result<Output, EvalError> {
@@ -199,47 +198,29 @@ impl<'a> Eval<'a, '_> {
             NumberForm::Numeric => Ok(Output::Literal(output::from_text(&decimal))),
             NumberForm::Roman => Ok(Output::Literal(output::from_text(&roman(i)))),
             NumberForm::LongOrdinal if (1..=10).contains(&i) => {
-                match self
-                    .lookup_term(&numbered(weavon_data::prefix_i64_padded(
-                        "long-ordinal-",
-                        i,
-                        2,
-                    )))
-                    .into_iter()
-                    .next()
-                {
+                let name = weavon_data::prefix_i64_padded("long-ordinal-", i, 2);
+                match self.lookup_term(numbered(&name)) {
                     Some(text) => Ok(Output::Literal(output::from_text(text))),
                     None => self.eval_number(NumberForm::Ordinal, gender, value, depth),
                 }
             }
             NumberForm::LongOrdinal | NumberForm::Ordinal => {
-                let two = numbered(weavon_data::prefix_i64_padded(
-                    "ordinal-",
-                    i.rem_euclid(100),
-                    2,
-                ));
-                let found = lookup_term_entries(self.locale, &two)
-                    .into_iter()
+                let two = weavon_data::prefix_i64_padded("ordinal-", i.rem_euclid(100), 2);
+                let found = lookup_term_entries(self.locale, numbered(&two))
                     .find(|(term, _)| i <= 99 || term.matching != Some(TermMatch::WholeNumber));
                 if let Some((_, suffix)) = found {
                     return with_suffix(self, suffix);
                 }
-                let one = numbered(weavon_data::prefix_i64_padded(
-                    "ordinal-",
-                    i.rem_euclid(10),
-                    2,
-                ));
-                let found = lookup_term_entries(self.locale, &one)
-                    .into_iter()
-                    .find(|(term, _)| {
-                        i <= 10
-                            || term.matching.is_none()
-                            || term.matching == Some(TermMatch::LastDigit)
-                    });
+                let one = weavon_data::prefix_i64_padded("ordinal-", i.rem_euclid(10), 2);
+                let found = lookup_term_entries(self.locale, numbered(&one)).find(|(term, _)| {
+                    i <= 10
+                        || term.matching.is_none()
+                        || term.matching == Some(TermMatch::LastDigit)
+                });
                 if let Some((_, suffix)) = found {
                     return with_suffix(self, suffix);
                 }
-                if let Some(suffix) = self.lookup_term(&term_named("ordinal")).into_iter().next() {
+                if let Some(suffix) = self.lookup_term(term_named("ordinal")) {
                     return with_suffix(self, suffix);
                 }
                 self.warnings.push(weavon_data::concat2(
@@ -255,30 +236,27 @@ impl<'a> Eval<'a, '_> {
     /// number that its value asks for.
     pub(super) fn label(
         &mut self,
-        name: &str,
+        variable: VariableName,
         form: TermForm,
         pluralize: Pluralize,
         formatting: &Formatting,
         depth: usize,
     ) -> Result<Output, EvalError> {
-        let lookup_name = if same(name, "editortranslator") {
-            "editor"
-        } else {
-            name
+        let name = variable.original;
+        let lookup_name = match variable.folded {
+            "editortranslator" => "editor",
+            folded => folded,
         };
+        let locator_value = |text: &str| Found::Value(Cow::Owned(Val::Text(text.to_owned())));
         let (term_name, found) = match (name, self.locator, self.label) {
-            ("locator", Some(locator), Some(label)) => {
-                (label, Some(Found::Value(Val::Text(locator.to_owned()))))
-            }
+            ("locator", Some(locator), Some(label)) => (label, Some(locator_value(locator))),
             ("locator", Some(locator), None)
                 if begins_with_space(locator)
                     || locator.trim_start_matches(is_letter).starts_with(". ") =>
             {
                 (name, None)
             }
-            ("locator", Some(locator), None) => {
-                ("page", Some(Found::Value(Val::Text(locator.to_owned()))))
-            }
+            ("locator", Some(locator), None) => ("page", Some(locator_value(locator))),
             _ => (name, self.find(lookup_name)),
         };
         let term = match found {
@@ -287,21 +265,21 @@ impl<'a> Eval<'a, '_> {
                 let number = match (pluralize, found) {
                     (Pluralize::Always, _) => TermNumber::Plural,
                     (Pluralize::Never, _) => TermNumber::Singular,
-                    (Pluralize::Contextual, Found::Value(value)) => match &value {
-                        Val::Text(t) => determine_plural(name, t),
-                        Val::Num(n) => determine_plural(name, &n.to_string()),
-                        Val::Fancy(x) => determine_plural(name, &output::stringify(x)),
+                    (Pluralize::Contextual, Found::Value(value)) => match &*value {
+                        Val::Text(t) => determine_plural(variable.folded, t),
+                        Val::Num(n) => determine_plural(variable.folded, &n.to_string()),
+                        Val::Fancy(x) => determine_plural(variable.folded, &output::stringify(x)),
                         Val::Names(names) if names.len() > 1 => TermNumber::Plural,
                         _ => TermNumber::Singular,
                     },
                     (Pluralize::Contextual, Found::Substituted) => TermNumber::Singular,
                 };
-                let term = Term {
+                let term = TermKey {
                     form,
                     number: Some(number),
                     ..term_named(term_name)
                 };
-                self.term(&term, depth)?
+                self.term(term, depth)?
             }
         };
         if let Some(suffix) = &formatting.suffix
@@ -320,9 +298,7 @@ impl<'a> Eval<'a, '_> {
 
     fn page_range(&self, text: &str, depth: usize) -> Result<Output, EvalError> {
         let delimiter = self
-            .lookup_term(&term_named("page-range-delimiter"))
-            .into_iter()
-            .next()
+            .lookup_term(term_named("page-range-delimiter"))
             .unwrap_or_default();
         let format = self.style.options.page_range_format;
         let mut parts = Vec::new();
@@ -345,35 +321,26 @@ impl<'a> Eval<'a, '_> {
 }
 
 /// `lookupVariable`: `id` and `type` come from the reference fields, and
-/// `page-first` from the digits at the start of `page`.
-pub(crate) fn lookup_variable(
-    reference: &Reference<Vec<Inline>>,
-    name: &str,
-) -> Option<Val<Vec<Inline>>> {
-    lookup_reference_variable(reference, &reference::Variable::new(name))
-}
-
-pub(super) fn lookup_reference_variable(
-    reference: &Reference<Vec<Inline>>,
-    variable: &reference::Variable,
-) -> Option<Val<Vec<Inline>>> {
-    match variable.folded_name() {
-        "id" => (!reference.id.is_empty()).then(|| Val::Text(reference.id.clone())),
-        "type" => (!reference.kind.is_empty()).then(|| Val::Text(reference.kind.clone())),
+/// `page-first` from the digits at the start of `pages`.
+pub(crate) fn lookup_variable<'r>(
+    reference: &'r Reference<Vec<Inline>>,
+    folded: &str,
+) -> Option<Cow<'r, Val<Vec<Inline>>>> {
+    let field = |text: &str| (!text.is_empty()).then(|| Cow::Owned(Val::Text(text.to_owned())));
+    match folded {
+        "id" => field(&reference.id),
+        "type" => field(&reference.kind),
         _ => {
-            let found = reference.variables.get(variable).cloned();
-            if variable.folded_name() != "page-first" || found.is_some() {
-                return found;
+            let found = reference.variables.get(folded);
+            if folded != "page-first" || found.is_some() {
+                return found.map(Cow::Borrowed);
             }
-            let digits = |text: &str| -> Option<Val<Vec<Inline>>> {
+            let digits = |text: &str| {
                 let digits: String = text.chars().take_while(char::is_ascii_digit).collect();
-                weavon_data::parse_i64(&digits).map(Val::Num)
+                weavon_data::parse_i64(&digits).map(|n| Cow::Owned(Val::Num(n)))
             };
-            match reference
-                .variables
-                .get(&reference::Variable::new("pages"))?
-            {
-                Val::Num(n) => Some(Val::Num(*n)),
+            match reference.variables.get("pages")? {
+                Val::Num(n) => Some(Cow::Owned(Val::Num(*n))),
                 Val::Text(t) => digits(t),
                 Val::Fancy(x) => digits(&output::stringify(x)),
                 _ => None,
@@ -383,14 +350,14 @@ pub(super) fn lookup_reference_variable(
 }
 
 /// The number of a label term for a value (`determinePlural`).
-fn determine_plural(variable: &str, text: &str) -> TermNumber {
-    if same(variable, "number-of-volumes") && text != "1" && text != "0" {
+fn determine_plural(folded: &str, text: &str) -> TermNumber {
+    if folded == "number-of-volumes" && text != "1" && text != "0" {
         return TermNumber::Plural;
     }
     if text.contains("\\-") {
         return TermNumber::Singular;
     }
-    let ungrouped = if same(variable, "page") || same(variable, "locator") {
+    let ungrouped = if matches!(folded, "page" | "locator") {
         text.to_owned()
     } else {
         drop_digit_grouping(text)

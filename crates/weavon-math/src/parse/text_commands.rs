@@ -276,7 +276,7 @@ pub(super) enum Skipped {
     EmptyGroup,
 }
 
-impl Parser {
+impl Parser<'_> {
     pub(super) fn skip_text_command_end(&mut self) -> Skipped {
         let start = self.pos;
         self.skip_plain_space();

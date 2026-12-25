@@ -1,3 +1,4 @@
+use weavon_archive::xml::escape_xml_text_apos;
 use weavon_ast::{
     Format, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, QuoteType, Text,
 };
@@ -24,7 +25,7 @@ pub(super) fn length(value: Option<&str>, area: i64, dpi: i64) -> Option<i64> {
     Some(((value * scale) as i64).clamp(1, area))
 }
 
-pub(super) fn number_style(list: ListAttributes) -> String {
+pub(super) fn number_style(list: ListAttributes) -> [&'static str; 2] {
     let style = match list.style {
         ListNumberStyle::LowerRoman => "romanLc",
         ListNumberStyle::UpperRoman => "romanUc",
@@ -37,7 +38,7 @@ pub(super) fn number_style(list: ListAttributes) -> String {
         ListNumberDelim::TwoParens => "ParenBoth",
         _ => "Period",
     };
-    weavon_data::concat2(style, delim)
+    [style, delim]
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -72,32 +73,23 @@ impl<'c> Builder<'_, '_, 'c> {
 
     pub(super) fn runs(
         &mut self,
-        inlines: &'c [Inline],
-        depth: usize,
-        base: Style,
-    ) -> Result<String> {
-        self.runs_with_prefix(inlines, depth, base, "")
-    }
-
-    pub(super) fn runs_with_prefix(
-        &mut self,
+        xml: &mut String,
         inlines: &'c [Inline],
         depth: usize,
         base: Style,
         prefix: &str,
-    ) -> Result<String> {
+    ) -> Result<()> {
         let mut work: Vec<_> = inlines
             .iter()
             .rev()
             .map(|inline| Run::Inline(inline, depth, base))
             .collect();
-        let mut xml = String::new();
-        let mut run = prefix.to_owned();
-        let mut previous = base;
+        let mut out = RunWriter::new(xml, base);
+        out.text(prefix, base);
         let limit = super::super::output_limit(self.state.context);
         let max_depth = self.state.context.limits.max_nesting_depth;
         while let Some(item) = work.pop() {
-            if xml.len().saturating_add(run.len()) as u64 > limit {
+            if out.size() as u64 > limit {
                 return Err(crate::BoxError::from(crate::app_err(
                     "PPTX exceeds the output limit",
                 )));
@@ -108,22 +100,21 @@ impl<'c> Builder<'_, '_, 'c> {
                     check_depth(level, max_depth)?;
                     let children = match inline {
                         Inline::Str(text) => {
-                            push_text(&mut xml, &mut run, &mut previous, text, style);
+                            out.text(text, style);
                             continue;
                         }
                         Inline::Code(b) => {
                             let (_, text) = &**b;
                             style.code_font = Some(self.code_font());
-                            push_text(&mut xml, &mut run, &mut previous, text, style);
+                            out.text(text, style);
                             continue;
                         }
                         Inline::Space | Inline::SoftBreak => {
-                            push_text(&mut xml, &mut run, &mut previous, " ", style);
+                            out.text(" ", style);
                             continue;
                         }
                         Inline::LineBreak => {
-                            flush_run(&mut xml, &mut run, previous);
-                            xml.push_str("<a:br />");
+                            out.xml("<a:br />");
                             continue;
                         }
                         Inline::Emph(children) => {
@@ -170,12 +161,7 @@ impl<'c> Builder<'_, '_, 'c> {
                             let (_, children, target) = &**b;
                             if !self.suppress_notes {
                                 style.link = if let Some(name) = target.url.strip_prefix('#') {
-                                    let slide = self
-                                        .state
-                                        .heading_slides
-                                        .iter()
-                                        .rfind(|&&(k, _)| k == name)
-                                        .map(|&(_, slide)| slide);
+                                    let slide = self.state.heading_slides.get(name).copied();
                                     slide.map(|slide| self.slide_link(slide))
                                 } else {
                                     Some((
@@ -198,11 +184,11 @@ impl<'c> Builder<'_, '_, 'c> {
                                     .rev()
                                     .map(|child| Run::Inline(child, level + 1, style)),
                             );
-                            push_text(&mut xml, &mut run, &mut previous, left, style);
+                            out.text(left, style);
                             continue;
                         }
                         Inline::Math(kind, text) => {
-                            self.push_math(&mut xml, &mut run, &mut previous, style, *kind, text);
+                            self.push_math(&mut out, style, *kind, text);
                             continue;
                         }
                         Inline::Note(blocks) => {
@@ -211,7 +197,7 @@ impl<'c> Builder<'_, '_, 'c> {
                                 let number = self.state.endnotes.len().to_string();
                                 style.baseline = 30000;
                                 style.link = Some(self.slide_link(self.state.endnote_slide));
-                                push_text(&mut xml, &mut run, &mut previous, &number, style);
+                                out.text(&number, style);
                             }
                             continue;
                         }
@@ -219,8 +205,8 @@ impl<'c> Builder<'_, '_, 'c> {
                             let (Format(format), raw) = &**b;
                             if format == "openxml" {
                                 self.raw(raw)?;
-                                flush_run(&mut xml, &mut run, previous);
-                                xml.push_str(raw);
+                                self.has_math |= raw.contains("<a14:m>");
+                                out.xml(raw);
                             }
                             continue;
                         }
@@ -234,47 +220,43 @@ impl<'c> Builder<'_, '_, 'c> {
                     continue;
                 }
             };
-            push_text(&mut xml, &mut run, &mut previous, text, style);
+            out.text(text, style);
         }
-        flush_run(&mut xml, &mut run, previous);
-        if xml.len() as u64 > limit {
+        out.close();
+        if out.size() as u64 > limit {
             return Err(crate::BoxError::from(crate::app_err(
                 "PPTX exceeds the output limit",
             )));
         }
-        Ok(xml)
+        Ok(())
     }
 
-    fn push_math(
-        &mut self,
-        xml: &mut String,
-        run: &mut String,
-        previous: &mut Style,
-        style: Style,
-        kind: MathType,
-        text: &Text,
-    ) {
+    fn push_math(&mut self, out: &mut RunWriter<'_>, style: Style, kind: MathType, text: &Text) {
         match weavon_math::to_omml(kind, text, self.state.context.limits.max_nesting_depth) {
             Ok(math) => {
-                flush_run(xml, run, *previous);
-                xml.push_str("<a14:m>");
+                self.has_math = true;
+                out.xml("<a14:m>");
                 // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> declares the math namespace on the outer math element.
                 let namespace =
                     r#" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">"#;
                 if kind == MathType::DisplayMath {
-                    xml.push_str("<m:oMathPara");
-                    xml.push_str(namespace);
-                    xml.push_str(r#"<m:oMathParaPr><m:jc m:val="center" /></m:oMathParaPr>"#);
-                    xml.push_str(&math);
-                    xml.push_str("</m:oMathPara>");
+                    for part in [
+                        "<m:oMathPara",
+                        namespace,
+                        r#"<m:oMathParaPr><m:jc m:val="center" /></m:oMathParaPr>"#,
+                        &math,
+                        "</m:oMathPara>",
+                    ] {
+                        out.xml(part);
+                    }
                 } else if let Some(rest) = math.strip_prefix("<m:oMath>") {
-                    xml.push_str("<m:oMath");
-                    xml.push_str(namespace);
-                    xml.push_str(rest);
+                    for part in ["<m:oMath", namespace, rest] {
+                        out.xml(part);
+                    }
                 } else {
-                    xml.push_str(&math);
+                    out.xml(&math);
                 }
-                xml.push_str("</a14:m>");
+                out.xml("</a14:m>");
             }
             Err(error) => {
                 self.state
@@ -288,37 +270,74 @@ impl<'c> Builder<'_, '_, 'c> {
                 } else {
                     "$"
                 };
-                flush_run(xml, run, *previous);
-                push_text(
-                    xml,
-                    run,
-                    previous,
-                    &weavon_data::concat3(delimiter, text, delimiter),
-                    style,
-                );
-                flush_run(xml, run, *previous);
+                out.close();
+                out.text(&weavon_data::concat3(delimiter, text, delimiter), style);
+                out.close();
             }
         }
     }
 }
 
-fn push_text(xml: &mut String, run: &mut String, previous: &mut Style, text: &str, style: Style) {
-    if *previous != style {
-        flush_run(xml, run, *previous);
-        *previous = style;
-    }
-    run.push_str(text);
+struct RunWriter<'x> {
+    out: &'x mut String,
+    start: usize,
+    closed: usize,
+    open_text_bytes: usize,
+    style: Style,
 }
 
-fn flush_run(xml: &mut String, run: &mut String, style: Style) {
-    if !run.is_empty() {
-        xml.push_str(&make_run(run, style));
-        run.clear();
+impl<'x> RunWriter<'x> {
+    fn new(out: &'x mut String, style: Style) -> Self {
+        Self {
+            start: out.len(),
+            closed: out.len(),
+            out,
+            open_text_bytes: 0,
+            style,
+        }
+    }
+
+    fn text(&mut self, text: &str, style: Style) {
+        if self.style != style {
+            self.close();
+            self.style = style;
+        }
+        if self.open_text_bytes == 0 && !text.is_empty() {
+            open_run(self.out, style);
+        }
+        self.open_text_bytes += text.len();
+        escape_content(text, self.out);
+    }
+
+    fn close(&mut self) {
+        if self.open_text_bytes != 0 {
+            self.out.push_str(RUN_END);
+            self.open_text_bytes = 0;
+        }
+        self.closed = self.out.len();
+    }
+
+    fn xml(&mut self, xml: &str) {
+        self.close();
+        self.out.push_str(xml);
+        self.closed = self.out.len();
+    }
+
+    fn size(&self) -> usize {
+        (self.closed - self.start).saturating_add(self.open_text_bytes)
     }
 }
 
-pub(super) fn make_run(text: &str, style: Style) -> String {
-    let mut xml = String::from("<a:r><a:rPr");
+const RUN_END: &str = "</a:t></a:r>";
+
+pub(super) fn push_run(xml: &mut String, text: &str, style: Style) {
+    open_run(xml, style);
+    escape_content(text, xml);
+    xml.push_str(RUN_END);
+}
+
+fn open_run(xml: &mut String, style: Style) {
+    xml.push_str("<a:r><a:rPr");
     for (enabled, attribute) in [
         (style.bold, r#" b="1""#),
         (style.italic, r#" i="1""#),
@@ -331,26 +350,24 @@ pub(super) fn make_run(text: &str, style: Style) -> String {
         }
     }
     if style.baseline != 0 {
-        weavon_data::push_wrap_i64(&mut xml, " baseline=\"", i64::from(style.baseline), "\"");
+        weavon_data::push_wrap_i64(xml, " baseline=\"", i64::from(style.baseline), "\"");
     }
     if style.size != 0 {
-        weavon_data::push_wrap_u64(&mut xml, " sz=\"", u64::from(style.size), "\"");
+        weavon_data::push_wrap_u64(xml, " sz=\"", u64::from(style.size), "\"");
     }
     if style.compact && style.color.is_none() && style.code_font.is_none() && style.link.is_none() {
         xml.push_str(" /><a:t>");
-        escape_content(text, &mut xml);
-        xml.push_str("</a:t></a:r>");
-        return xml;
+        return;
     }
     xml.push('>');
     if let Some(color) = style.color {
         let weavon_highlight::Color { r, g, b } = color;
         xml.push_str("<a:solidFill><a:srgbClr val=\"");
-        weavon_data::push_rgb_hex(&mut xml, r, g, b, true);
+        weavon_data::push_rgb_hex(xml, r, g, b, true);
         xml.push_str("\" /></a:solidFill>");
     }
     if let Some(font) = style.code_font {
-        weavon_data::push3(&mut xml, "<a:latin typeface=\"", font, "\" />");
+        weavon_data::push3(xml, "<a:latin typeface=\"", font, "\" />");
     }
     if let Some((id, slide)) = style.link {
         let action = if slide {
@@ -358,32 +375,22 @@ pub(super) fn make_run(text: &str, style: Style) -> String {
         } else {
             ""
         };
-        {
-            weavon_data::push_wrap_u64(&mut xml, "<a:hlinkClick r:id=\"rId", (id) as u64, "\"");
-            xml.push_str(action);
-            xml.push_str(" />");
-        }
+        weavon_data::push_wrap_u64(xml, "<a:hlinkClick r:id=\"rId", id as u64, "\"");
+        weavon_data::push2(xml, action, " />");
     }
     xml.push_str("</a:rPr><a:t>");
-    escape_content(text, &mut xml);
-    xml.push_str("</a:t></a:r>");
-    xml
 }
 
-pub(in crate::pptx::writer) fn escape_content(text: &str, xml: &mut String) {
-    for ch in text.chars() {
-        match ch {
-            '&' => xml.push_str("&amp;"),
-            '<' => xml.push_str("&lt;"),
-            '>' => xml.push_str("&gt;"),
-            '"' => xml.push_str("&quot;"),
-            '\'' => xml.push_str("&#39;"),
-            ch if invalid_xml_char(ch) => {}
-            ch => xml.push(ch),
-        }
+pub(in crate::pptx::writer) fn escape_content(mut text: &str, xml: &mut String) {
+    // U+FFFE and U+FFFF start with the byte 0xEF.
+    let special = |byte| matches!(byte, b'&' | b'<' | b'>' | b'"' | b'\'' | 0..=0x1f | 0xef);
+    while let Some(at) = text.bytes().position(special) {
+        let (plain, rest) = text.split_at(at);
+        let length = rest.chars().next().map_or(0, char::len_utf8);
+        let (escaped, rest) = rest.split_at(length);
+        xml.push_str(plain);
+        escape_xml_text_apos(escaped, xml);
+        text = rest;
     }
-}
-
-fn invalid_xml_char(ch: char) -> bool {
-    matches!(ch, '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')
+    xml.push_str(text);
 }

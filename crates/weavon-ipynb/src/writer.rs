@@ -2,7 +2,7 @@ use std::{borrow::Cow, collections::HashSet, path::Path};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 
-use weavon_archive::media::{base64_encode, decode_data_uri, mime_from_extension};
+use weavon_archive::media::{decode_data_uri, mime_from_extension};
 use weavon_ast::sort::SortCold;
 use weavon_ast::{
     Attr, Block, Inline, Meta, MetaValue, Pandoc, Text,
@@ -14,6 +14,7 @@ use weavon_core::{
     shared::{is_haskell_space, stringify_meta},
 };
 
+use crate::base64;
 use crate::schema::{NumberFormat, budget_error, charge, encode};
 use crate::{BoxError, CrateResult as Result};
 
@@ -576,15 +577,18 @@ impl NotebookWriter<'_> {
             if media.contents.len() as u64 > limit {
                 return Err(budget_error());
             }
-            (media.mime_type.to_string(), media.contents.clone())
-        } else if let Some(media) = decode_data_uri(url, limit) {
-            media
+            (
+                media.mime_type.to_string(),
+                Cow::Borrowed(media.contents.as_slice()),
+            )
+        } else if let Some((mime, bytes)) = decode_data_uri(url, limit) {
+            (mime, bytes.into())
         } else if url.starts_with("http://") || url.starts_with("https://") {
             let (bytes, mime) = self.context.host().fetch_url(url, &[])?;
             (
                 mime.map(|m| m.into_string())
                     .unwrap_or_else(|| guess_mime(url).into()),
-                bytes,
+                bytes.into(),
             )
         } else {
             let mode = self.context.compat_mode();
@@ -604,32 +608,24 @@ impl NotebookWriter<'_> {
                 }
             };
             let max_bytes = usize::try_from(limit).unwrap_or(usize::MAX);
-            let mut contents = None;
-            if path.starts_with('/')
-                || Path::new(path).is_absolute()
-                || self.context.state.resource_path.is_empty()
-            {
-                if let Ok(bytes) = self.context.read_file_limited(path, max_bytes) {
-                    contents = Some(bytes);
-                }
-            } else {
-                for folder in self.context.state.resource_path.clone() {
-                    let candidate = if folder == "." || folder.is_empty() {
-                        path.to_owned()
-                    } else {
-                        Path::new(folder.as_str())
-                            .join(path)
-                            .to_string_lossy()
-                            .into_owned()
-                    };
-                    if let Ok(bytes) = self.context.read_file_limited(&candidate, max_bytes) {
-                        contents = Some(bytes);
-                        break;
-                    }
-                }
+            let mut folders = self.context.state.resource_path.clone();
+            if path.starts_with('/') || Path::new(path).is_absolute() || folders.is_empty() {
+                folders = vec![Default::default()];
             }
+            let contents = folders.iter().find_map(|folder| {
+                let file = if folder == "." || folder.is_empty() {
+                    path.into()
+                } else {
+                    Path::new(folder.as_str()).join(path)
+                };
+                let file = file.to_string_lossy();
+                self.context.read_file_limited(&file, max_bytes).ok()
+            });
             let contents = contents.ok_or_else(|| Error::ResourceNotFound(path.into_text()))?;
-            (guess_mime(resource.mime_source(url, mode)).into(), contents)
+            (
+                guess_mime(resource.mime_source(url, mode)).into(),
+                contents.into(),
+            )
         };
         if contents.len() as u64 > limit {
             return Err(budget_error());
@@ -637,13 +633,7 @@ impl NotebookWriter<'_> {
         let size = contents.len().div_ceil(3).saturating_mul(4);
         charge(&mut self.budget, size)?;
         charge(room, size)?;
-        let encoded = base64_encode(&contents);
-        let mut payload = String::new();
-        for chunk in encoded.as_bytes().chunks(76) {
-            payload.push_str(&String::from_utf8_lossy(chunk));
-            payload.push('\n');
-        }
-        Ok((mime, payload))
+        Ok((mime, base64::encode_lines(&contents)))
     }
 }
 

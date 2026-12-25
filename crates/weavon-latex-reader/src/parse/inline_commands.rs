@@ -24,10 +24,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         out: &mut Inlines,
         until: Until,
     ) -> R<()> {
-        if self
-            .peek_raw()
-            .is_some_and(|tok| tok.kind() == Kind::Other('*'))
-        {
+        if self.peek_raw().is_some_and(|tok| tok.is_other('*')) {
             let star_is_a_mode = citation_mode(name).is_some()
                 || multi_citation_mode(name).is_some()
                 || weavon_ast::is_name!(name, "enquote" | "foreignquote" | "hyphenquote")
@@ -350,7 +347,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 out.push(Inline::span(attr, vec![Inline::Str(display)]));
             }
             "MakeUppercase" | "uppercase" | "MakeLowercase" | "lowercase" | "MakeTitlecase" => {
-                let options = self.bracket_tokens().unwrap_or_default();
+                let options = self.bracket_tokens()?.unwrap_or_default();
                 self.case_depth += 1;
                 let content = self.argument_inlines_untrimmed();
                 self.case_depth -= 1;
@@ -478,7 +475,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     fn footnotemark_command(&mut self, out: &mut Inlines) -> R<()> {
-        let option = self.bracket_tokens();
+        let option = self.bracket_tokens()?;
         if option.is_none() && self.bracket_gap().is_some() {
             self.ends_inside("unexpected end of input")?;
         }
@@ -498,7 +495,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     fn footnotetext_command(&mut self) -> R<()> {
         let key = self
-            .bracket_tokens()
+            .bracket_tokens()?
             .map_or_else(Text::default, |tokens| self.tokens_text(&tokens));
         let content = self.argument_blocks()?;
         if let Some(&index) = self.footnote_marks.get(&key) {
@@ -591,11 +588,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn nocite_command(&mut self, source: &str) -> R<()> {
         // LaTeX has no `\nocite*`. LaTeX reads the star as the argument, as
         // in `\nocite{*}`. Pandoc reads a star and then an argument.
-        if self.native_features
-            && self
-                .peek_raw()
-                .is_some_and(|tok| tok.kind() == Kind::Other('*'))
-        {
+        if self.native_features && self.peek_raw().is_some_and(|tok| tok.is_other('*')) {
             let open = self.synthetic(Kind::Open, "{")?;
             let close = self.synthetic(Kind::Close, "}")?;
             if let Some(star) = self.bump() {
@@ -678,9 +671,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.skip_word_spaces();
             out.push_str(text);
         } else if let Some(mode) = citation_mode(name) {
-            let starred = self
-                .peek_raw()
-                .is_some_and(|tok| tok.kind() == Kind::Other('*'));
+            let starred = self.peek_raw().is_some_and(|tok| tok.is_other('*'));
             let star = citation_star(name);
             let mode = if starred && star == Star::SuppressAuthor {
                 CitationMode::SuppressAuthor
@@ -709,14 +700,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 self.skip_word_spaces();
                 saw_newline = true;
             }
-            if self
-                .peek_raw()
-                .is_some_and(|tok| tok.kind() == Kind::Other('['))
-            {
+            if self.peek_raw().is_some_and(|tok| tok.is_other('[')) {
                 self.bump();
                 let mut closed = false;
                 while let Some(tok) = self.bump() {
-                    if tok.kind() == Kind::Other(']') {
+                    if tok.is_other(']') {
                         closed = true;
                         break;
                     }
@@ -738,14 +726,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     }
                 };
             }
-        } else if self
-            .peek_raw()
-            .is_some_and(|tok| tok.kind() == Kind::Other('['))
-        {
+        } else if self.peek_raw().is_some_and(|tok| tok.is_other('[')) {
             self.bump();
             let mut closed = false;
             while let Some(tok) = self.bump() {
-                if tok.kind() == Kind::Other(']') {
+                if tok.is_other(']') {
                     closed = true;
                     break;
                 }

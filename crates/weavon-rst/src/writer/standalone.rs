@@ -10,6 +10,7 @@ use weavon_templates::Val;
 
 use super::Writer;
 use super::nesting::meta_nests_within;
+use super::page::Page;
 
 impl Writer<'_> {
     pub(super) fn titleblock(&mut self, doc: &Pandoc) -> Result<Doc> {
@@ -34,11 +35,15 @@ impl Writer<'_> {
             &doc.meta,
             &options.variables,
             max_depth,
-            &mut |blocks| (shared.write_ref().blocks(blocks, 1)).map_err(Into::into),
+            &mut |blocks| {
+                let mut out = Page::recorder();
+                shared.write_ref().blocks(&mut out, blocks, 1)?;
+                Ok(out.into_doc())
+            },
             &mut |inlines| {
-                (shared.write_ref().inlines(inlines, 0))
-                    .map(chomp)
-                    .map_err(Into::into)
+                let mut out = Page::recorder();
+                shared.write_ref().inlines(&mut out, inlines, 0)?;
+                Ok(chomp(out.into_doc()))
             },
         )?;
         if !titleblock.is_empty() {
@@ -55,39 +60,21 @@ impl Writer<'_> {
             return Ok(String::new());
         };
         fields.0.remove("body");
-        if !has_raw_tex(&doc.blocks) && !self.notes.iter().any(|note| has_raw_tex(&note.blocks)) {
-            if self.raw_tex {
-                fields.insert("rawtex", Val::Bool(true));
-            }
-            if let Some(mut out) = self
-                .context
-                .template_body(template, &mut fields, self.width())
-            {
-                self.document(&doc.blocks, true, &mut out)?;
-                if let Some(text) = self.context.finish_template_body(out)? {
-                    return Ok(text);
-                }
-                fields.insert("body", Val::Simple(Doc::default()));
-                return (self
-                    .context
-                    .render_template_owned(template, fields, self.width()))
-                .map_err(Into::into);
-            }
-        }
-        let mut body = Doc::default();
-        self.document(&doc.blocks, true, &mut body)?;
-        fields.insert("body", Val::Simple(body));
+        let mut body = Page::body(super::output_limit(self.context));
+        self.document(&mut body, &doc.blocks, true)?;
+        let body = body.into_tape().ok_or_else(super::too_long)?;
         if self.raw_tex {
             fields.insert("rawtex", Val::Bool(true));
         }
-        (self
-            .context
-            .render_template_owned(template, fields, self.width()))
-        .map_err(Into::into)
+        (self.context)
+            .render_template_body(template, fields, body, self.width())
+            .map_err(Into::into)
     }
 
     fn title(&mut self, text: &[Inline], mark: &str) -> Result<Doc> {
-        let text = self.inlines(text, 0)?;
+        let mut out = Page::recorder();
+        self.inlines(&mut out, text, 0)?;
+        let text = out.into_doc();
         let width = text.offset();
         if width == 0 {
             return Ok(Doc::default());
@@ -109,12 +96,4 @@ fn title_text(value: Option<&MetaValue>) -> Cow<'_, [Inline]> {
         },
         _ => Cow::default(),
     }
-}
-
-fn has_raw_tex(blocks: &Vec<Block>) -> bool {
-    let mut found = false;
-    weavon_ast::walk::query_inlines(blocks, |inline| {
-        found |= matches!(inline, Inline::RawInline(raw) if super::inlines::is_tex(&raw.0));
-    });
-    found
 }

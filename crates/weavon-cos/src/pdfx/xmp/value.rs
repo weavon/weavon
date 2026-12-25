@@ -68,6 +68,10 @@ impl Builder {
         matches!(self.stack.last(), Some(frame) if frame.kind == Kind::Rdf)
     }
 
+    pub(super) fn is_unknown_element(&self) -> bool {
+        matches!(self.stack.last(), Some(frame) if frame.kind == Kind::Unknown)
+    }
+
     pub(super) fn is_in_rdf(&self) -> bool {
         self.has_rdf && !self.stack.iter().all(|frame| frame.kind == Kind::Outside)
     }

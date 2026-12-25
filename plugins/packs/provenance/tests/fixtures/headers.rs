@@ -284,6 +284,9 @@ fn short_header_paths() -> Vec<Tampered> {
     let long_file = format!("data/{long}yyyy");
     let in_cut = [format!("data/{long}/a.txt"), format!("{cut}/a.txt")];
     let seven_zip = format!("@PathCut/{}\\evil", "b".repeat(85));
+    let not_full = "a".repeat(89);
+    let in_not_full = format!("data/{not_full}/bb");
+    let not_full = format!("bag/data/{not_full}/");
     vec![
         Tampered {
             name: "a file with the header path of a folder that has no other name",
@@ -339,6 +342,21 @@ fn short_header_paths() -> Vec<Tampered> {
             name: "a header path of a file without a letter and with a slash at its end",
             file: bag(&[["data/a\u{E9}.txt", "bag/data/a.txt/"]]),
             finding: "Error | data/a\u{E9}.txt | A different program can read the path data/a.txt/ for this entry.",
+        },
+        Tampered {
+            name: "a header path of a file that ends with a slash and has space for the next letter",
+            file: bag(&[[&in_not_full, &not_full]]),
+            finding: "Error | data/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bb | A different program can read the path data/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ for this entry.",
+        },
+        Tampered {
+            name: "a header with two path fields that ends with a slash and has space for the next letter",
+            file: bag_of(&[&format!("data/{}/bb", "a".repeat(90))], |path| {
+                let name = format!("{}/", "a".repeat(90));
+                let entry = tar_entry(FILE, &name, 4, b"note");
+                let record = pax(PAX, &format!("path=bag/{path}"));
+                vec![record, with_header(entry, 345, b"bag/data")]
+            }),
+            finding: "Error | data/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bb | A different program can read the path data/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ for this entry.",
         },
         Tampered {
             name: "a header path of 7-Zip with a backslash",

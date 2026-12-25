@@ -19,8 +19,6 @@ pub mod csl;
 pub mod fonts;
 pub mod terms;
 
-use blob::{DEFAULT_TEMPLATES, FILES, index_text};
-
 pub use blob::{inflate_text, inflate_zlib};
 pub use csl::{default_style, locale_tags, locale_xml, page_labels};
 
@@ -32,15 +30,39 @@ pub fn data_file(name: &str) -> Option<&'static [u8]> {
     file(name).map(str::as_bytes)
 }
 
-/// The text of the public data file `name`.
 fn file(name: &str) -> Option<&'static str> {
-    let index = FILES
-        .binary_search_by(|&(path, _)| index_text(path).cmp(name))
-        .ok()?;
-    FILES
-        .get(index)
-        .map(|&(_, slot)| blob::text(usize::from(slot)))
+    let template = name.strip_prefix("templates/default.");
+    let slot = blob::FILES.split('\n').position(|file| {
+        match file.strip_prefix(blob::DEFAULT_TEMPLATE_MARK) {
+            Some(format) => template == Some(format),
+            None => file == name,
+        }
+    })?;
+    Some(blob::text(slot))
 }
+
+const TEMPLATE_ALIASES: &str = concat!(
+    "asciidoc_legacy asciidoc\n",
+    "asciidoctor asciidoc\n",
+    "bbcode_fluxbb bbcode\n",
+    "bbcode_hubzilla bbcode\n",
+    "bbcode_phpbb bbcode\n",
+    "bbcode_steam bbcode\n",
+    "bbcode_xenforo bbcode\n",
+    "commonmark_x commonmark\n",
+    "docbook docbook5\n",
+    "docx openxml\n",
+    "epub epub3\n",
+    "fodt opendocument\n",
+    "gfm commonmark\n",
+    "html html5\n",
+    "jats jats_archiving\n",
+    "markdown_github markdown\n",
+    "markdown_mmd markdown\n",
+    "markdown_phpextra markdown\n",
+    "markdown_strict markdown\n",
+    "odt opendocument\n",
+);
 
 /// Returns the default template for the output format `format`, as
 /// `pandoc -D FORMAT` prints it.
@@ -50,11 +72,16 @@ fn file(name: &str) -> Option<&'static str> {
 /// accept it either. The result is `None` when the format has no default
 /// template (for example `json`) or is not known.
 pub fn default_template(format: &str) -> Option<&'static str> {
-    let index = DEFAULT_TEMPLATES
-        .binary_search_by(|&(name, _)| index_text(name).cmp(format))
-        .ok()?;
-    let &(_, path) = DEFAULT_TEMPLATES.get(index)?;
-    file(index_text(path))
+    if format == "openxml" {
+        // Only DOCX uses this template. OpenXML is not a writer name.
+        return None;
+    }
+    let name = TEMPLATE_ALIASES
+        .lines()
+        .filter_map(|row| row.split_once(' '))
+        .find_map(|(alias, name)| (alias == format).then_some(name))
+        .unwrap_or(format);
+    file(&concat2("templates/default.", name))
 }
 
 /// Concatenates two string slices without invoking `core::fmt`.
@@ -487,43 +514,24 @@ mod tests {
     ];
 
     #[test]
-    fn tables_are_sorted_and_unique() {
-        assert!(
-            FILES
-                .windows(2)
-                .all(|w| index_text(w[0].0) < index_text(w[1].0))
-        );
-        assert!(
-            DEFAULT_TEMPLATES
-                .windows(2)
-                .all(|w| index_text(w[0].0) < index_text(w[1].0))
-        );
-        let mut fp: u64 = 0xcbf2_9ce4_8422_2325;
-        for &(k, v) in &DEFAULT_TEMPLATES {
-            let ks = blob::INDEX_TEXT
-                .get(usize::from(k.0)..usize::from(k.1))
-                .expect("span");
-            let vs = blob::INDEX_TEXT
-                .get(usize::from(v.0)..usize::from(v.1))
-                .expect("span");
-            for byte in ks.bytes().chain([0xFF]).chain(vs.bytes()).chain([0xFF]) {
-                fp = (fp ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
-            }
-        }
-        assert_eq!(fp, 0x1916_281f_57ac_c13e);
-    }
-
-    #[test]
-    fn each_format_maps_to_an_existing_file() {
-        for &(format, path) in &DEFAULT_TEMPLATES {
-            let format = index_text(format);
-            let path = index_text(path);
-            assert!(data_file(path).is_some(), "{format} -> {path}");
-            assert_eq!(
-                default_template(format).map(str::as_bytes),
-                data_file(path),
-                "{format}"
-            );
+    fn each_format_gives_its_template_file() {
+        for (format, path) in [
+            ("asciidoctor", "templates/default.asciidoc"),
+            ("bbcode_steam", "templates/default.bbcode"),
+            ("docbook", "templates/default.docbook5"),
+            ("docx", "templates/default.openxml"),
+            ("epub", "templates/default.epub3"),
+            ("gfm", "templates/default.commonmark"),
+            ("html", "templates/default.html5"),
+            ("html4", "templates/default.html4"),
+            ("jats", "templates/default.jats_archiving"),
+            ("latex", "templates/default.latex"),
+            ("markdown_strict", "templates/default.markdown"),
+            ("odt", "templates/default.opendocument"),
+        ] {
+            let template = default_template(format).map(str::as_bytes);
+            assert!(template.is_some(), "{format}");
+            assert_eq!(template, data_file(path), "{format}");
         }
     }
 
@@ -541,7 +549,7 @@ mod tests {
             .lines()
             .filter_map(|line| line.trim().strip_prefix('"')?.split('"').next())
             .collect();
-        assert_eq!(names.len(), DEFAULT_TEMPLATES.len() + NO_TEMPLATE.len());
+        assert_eq!(names.len(), 77);
         for name in names {
             assert_eq!(
                 default_template(name).is_none(),

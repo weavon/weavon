@@ -13,13 +13,14 @@ use weavon_ast::json::{
 use weavon_ast::{Block, Inline, Pandoc};
 
 use crate::construct::Call;
-use crate::object::{Node, node_type_name};
+use crate::object::Node;
 use crate::peek::{
     Cx, LuaText, Peek, PeekError, depth_message, is_none_or_nil, lua_type_name, mismatch, none,
     retrieving,
 };
 use crate::push;
 use crate::runtime;
+use crate::typed::{metatable, node_type_name, type_name};
 pub(crate) use weavon_core::shared::meta_context::write_string;
 
 mod decode;
@@ -53,8 +54,8 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
             .map_err(|error| error.with_argument("object", call.name))?;
             let out = write(cx, &json, &tracker)?;
             drop(json);
-            crate::tree::check_can_alloc_peek(cx, out.capacity().saturating_add(out.len()))?;
-            Ok(vec![push::text(lua, &out)?])
+            crate::tree::check_can_alloc_lua(cx.lua, out.capacity().saturating_add(out.len()))?;
+            push::one(push::text(lua, &out)?)
         }
         "decode" => {
             let arg0 = call.argument(0);
@@ -76,14 +77,14 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
             let typed = is_none_or_nil(&typed) || !matches!(typed, Value::Boolean(false));
             if typed && may_be_typed_json(text) {
                 crate::runtime::charge_host_work(lua, (text.len() as u64).min(100_000_000))?;
-                crate::tree::check_can_alloc_peek(cx, text.len().saturating_mul(4))?;
+                crate::tree::check_can_alloc_lua(cx.lua, text.len().saturating_mul(4))?;
                 if let Some(value) = decode_typed(cx, text)? {
-                    return Ok(vec![value]);
+                    return push::one(value);
                 }
             }
             match LuaParser::new(lua, text, cx.max_depth).document() {
-                Ok(value) => Ok(vec![value]),
-                Err(LuaParseErr::Syntax) => Ok(vec![Value::Nil]),
+                Ok(value) => push::one(value),
+                Err(LuaParseErr::Syntax) => push::one(Value::Nil),
                 Err(LuaParseErr::Error(err)) => Err(err),
             }
         }
@@ -97,7 +98,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
             } else {
                 value_to_json(&cx.blocks_fuzzy(&list).map_err(PeekError::thrown)?)
             };
-            Ok(vec![push::text(lua, &text)?])
+            push::one(push::text(lua, &text)?)
         }
         other => Err(PeekError::throw(weavon_ast::join_text!(
             "internal error: unknown function ",
@@ -144,7 +145,7 @@ impl EncodeTracker {
         self.bytes = self.bytes.saturating_add(add_bytes);
         if self.steps.is_multiple_of(1024) || add_bytes >= 4096 {
             crate::runtime::charge_host_work(cx.lua, 1024)?;
-            crate::tree::check_can_alloc_peek(cx, self.bytes)?;
+            crate::tree::check_can_alloc_lua(cx.lua, self.bytes)?;
         }
         Ok(())
     }
@@ -156,15 +157,15 @@ fn json_depth(max_depth: usize) -> usize {
     max_depth.saturating_mul(9).saturating_add(2)
 }
 
-fn element_json<T: Sync>(
-    element: &T,
+fn element_json(
+    cx: &Cx,
     levels: usize,
-    max_depth: usize,
-    to_text: fn(&T) -> String,
+    to_text: &(dyn Fn() -> String + Sync),
 ) -> Peek<(usize, Json)> {
+    let limit = json_depth(cx.max_depth);
     let (bytes, json) = crate::bridge::on_enough_stack(levels, || {
-        let text = to_text(element);
-        let json = parse_value(&text, json_depth(max_depth)).map(|tape| {
+        let text = to_text();
+        let json = parse_value(&text, limit).map(|tape| {
             parsed_json(tape.root(), |number| {
                 Json::Number(number.parse().unwrap_or_default())
             })
@@ -194,50 +195,28 @@ fn to_json(cx: &Cx, value: &Value, depth: usize, tracker: &mut EncodeTracker) ->
             tracker.account(cx, s.len())?;
             Json::String(s)
         }
-        Value::UserData(data) => {
-            if let Ok(tojson @ Value::Function(_)) =
-                data.metatable().and_then(|mt| mt.get("__tojson"))
+        Value::UserData(_) => {
+            let Some(name) = type_name(cx.lua, value) else {
+                return Err(no_tojson());
+            };
+            if let tojson @ Value::Function(_) =
+                push::raw_get_value(&metatable(cx.lua, name)?, "__tojson")?
             {
                 return custom_json(cx, value, &tojson, tracker)?.ok_or_else(no_tojson);
             }
-            let Some(type_name) = node_type_name(value) else {
+            let Some(type_name) = node_type_name(cx.lua, value) else {
                 return Err(no_tojson());
             };
             let node = cx.object(type_name, value).map_err(PeekError::thrown)?;
             let levels = node.stats().child_height as usize;
-            let max_depth = cx.max_depth;
-            let (bytes, json) = match node {
-                Node::Inline(inline) => {
-                    element_json(&inline.to_ast(), levels, max_depth, value_to_json)?
-                }
-                Node::Block(block) => {
-                    element_json(&block.to_ast(), levels, max_depth, value_to_json)?
-                }
-                Node::Pandoc(doc) => {
-                    element_json(&doc.to_ast(), levels, max_depth, weavon_ast::json::to_json)?
-                }
-                Node::Attr(attr) => element_json(attr.get(), levels, max_depth, value_to_json)?,
-                Node::Citation(citation) => {
-                    element_json(&citation.to_ast(), levels, max_depth, value_to_json)?
-                }
-                Node::Caption(caption) => {
-                    element_json(&caption.to_ast(), levels, max_depth, value_to_json)?
-                }
-                Node::Cell(cell) => element_json(&cell.to_ast(), levels, max_depth, value_to_json)?,
-                Node::Row(row) => element_json(&row.to_ast(), levels, max_depth, value_to_json)?,
-                Node::TableHead(head) => {
-                    element_json(&head.to_ast(), levels, max_depth, value_to_json)?
-                }
-                Node::TableFoot(foot) => {
-                    element_json(&foot.to_ast(), levels, max_depth, value_to_json)?
-                }
-                Node::TableBody(body) => {
-                    element_json(&body.to_ast(), levels, max_depth, value_to_json)?
-                }
+            let (bytes, json) = match &node {
                 Node::ListAttributes(attributes) => {
-                    element_json(&attributes, levels, max_depth, value_to_json)?
+                    element_json(cx, levels, &|| value_to_json(attributes))?
                 }
-                Node::AttributeList(_) | Node::Version(_) => return Err(no_tojson()),
+                node => {
+                    let element = crate::show::element(node).ok_or_else(no_tojson)?;
+                    element_json(cx, levels, &|| element.json())?
+                }
             };
             tracker.account(cx, bytes)?;
             json
@@ -247,7 +226,7 @@ fn to_json(cx: &Cx, value: &Value, depth: usize, tracker: &mut EncodeTracker) ->
     })
 }
 
-fn has_call(table: &Table) -> mlua::Result<bool> {
+fn has_call(table: &Table) -> Peek<bool> {
     Ok(match table.metatable() {
         Some(metatable) => !matches!(push::raw_get_value(&metatable, "__call")?, Value::Nil),
         None => false,
@@ -305,8 +284,8 @@ fn custom_json(
     tracker: &mut EncodeTracker,
 ) -> Peek<Option<Json>> {
     let result = match tojson {
-        Value::Function(function) => function.call::<Value>(value),
-        Value::Table(table) if has_call(table)? => table.call::<Value>(value),
+        Value::Function(function) => push::call(function, vec![value.clone()]),
+        Value::Table(table) if has_call(table)? => table.call(value).map_err(PeekError::from),
         other => {
             return Err(PeekError::throw(weavon_ast::join_text!(
                 "attempt to call a ",
@@ -317,7 +296,7 @@ fn custom_json(
     }
     .map_err(|error| {
         // Pandoc gives the message of the error without a traceback.
-        let message = runtime::message(&error);
+        let message = error.text();
         let message = match message.split_once("\nstack traceback:") {
             Some((head, _)) => head.to_string(),
             None => message,
@@ -350,7 +329,7 @@ fn custom_json(
     )?;
     let tape = max_tape_bytes(text, values);
     if tape >= 4096 {
-        crate::tree::check_can_alloc_peek(cx, tracker.bytes.saturating_add(tape))?;
+        crate::tree::check_can_alloc_lua(cx.lua, tracker.bytes.saturating_add(tape))?;
     }
     let limit = json_depth(cx.max_depth);
     let json = crate::bridge::on_enough_stack(cx.max_depth, || {
@@ -373,22 +352,20 @@ fn table_json(cx: &Cx, table: &Table, depth: usize, tracker: &mut EncodeTracker)
             _ => None,
         };
         let value = Value::Table(table.clone());
-        match list_name.as_deref() {
+        let elements = match list_name.as_deref() {
             Some("Inlines") => {
                 let items: Vec<Inline> = cx.inlines_fuzzy(&value).map_err(PeekError::thrown)?;
-                let (bytes, json) =
-                    element_json(&items, cx.max_depth, cx.max_depth, value_to_json)?;
-                tracker.account(cx, bytes)?;
-                return Ok(json);
+                Some(element_json(cx, cx.max_depth, &|| value_to_json(&items))?)
             }
             Some("Blocks") => {
                 let items: Vec<Block> = cx.blocks_fuzzy(&value).map_err(PeekError::thrown)?;
-                let (bytes, json) =
-                    element_json(&items, cx.max_depth, cx.max_depth, value_to_json)?;
-                tracker.account(cx, bytes)?;
-                return Ok(json);
+                Some(element_json(cx, cx.max_depth, &|| value_to_json(&items))?)
             }
-            _ => {}
+            _ => None,
+        };
+        if let Some((bytes, json)) = elements {
+            tracker.account(cx, bytes)?;
+            return Ok(json);
         }
         let tojson = push::raw_get_value(&metatable, "__tojson")?;
         if !matches!(tojson, Value::Nil) {
@@ -425,7 +402,7 @@ fn table_json(cx: &Cx, table: &Table, depth: usize, tracker: &mut EncodeTracker)
         let key = match &key {
             Value::String(text) => text.text().into_string(),
             Value::Integer(_) | Value::Number(_) => key.to_string()?,
-            other => return pair("key", Err(mismatch("string", other))),
+            other => return pair("key", Err(mismatch(cx.lua, "string", other))),
         };
         tracker.account(cx, key.len())?;
         let item = pair("value", to_json(cx, &item, depth + 1, tracker))?;
@@ -474,7 +451,7 @@ impl Writer<'_> {
 
     fn check_can_grow(&self, bytes: usize) -> Peek<()> {
         let used = self.json_bytes.saturating_add(self.out.len());
-        crate::tree::check_can_alloc_peek(self.cx, used.saturating_add(bytes))
+        crate::tree::check_can_alloc_lua(self.cx.lua, used.saturating_add(bytes))
     }
 
     fn string(&mut self, text: &str) -> Peek<()> {

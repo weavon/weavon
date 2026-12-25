@@ -1,9 +1,11 @@
+use crate::BoxError;
+use crate::Result;
+use crate::lists::CollectVec as _;
 use std::fs::{self, File, Permissions};
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf, is_separator};
 
 use weavon::error::io_error;
-use weavon::{Error, Result};
 use weavon_pages::{OverlayOptions, Page, PageNumber, render_overlay_svg};
 use weavon_understand::PageUnderstanding;
 
@@ -32,7 +34,7 @@ impl Rollback {
             .ancestors()
             .skip(1)
             .take_while(|folder| !folder.as_os_str().is_empty() && !folder.exists())
-            .collect();
+            .collect_vec();
         for folder in missing.into_iter().rev() {
             match fs::create_dir(folder) {
                 Ok(()) => self.folders.push(folder.to_path_buf()),
@@ -55,8 +57,8 @@ impl Drop for Rollback {
     }
 }
 
-fn shown_error(path: &Path, operation: &str, error: &std::io::Error) -> Error {
-    io_error(&path.to_string_lossy(), operation, error)
+fn shown_error(path: &Path, operation: &str, error: &std::io::Error) -> BoxError {
+    io_error(&path.to_string_lossy(), operation, error).into()
 }
 
 pub(super) struct RecordFile<'a> {
@@ -69,7 +71,7 @@ impl<'a> RecordFile<'a> {
     pub(super) fn new(path: &'a str) -> Result<Self> {
         let permissions = check_output_file(path, "-o takes")?;
         let temporary =
-            temp_path(Path::new(path)).map_err(|error| Error::Io(error.to_string().into()))?;
+            temp_path(Path::new(path)).map_err(|error| crate::io_err(&error.to_string()))?;
         Ok(Self {
             path,
             permissions,
@@ -79,14 +81,14 @@ impl<'a> RecordFile<'a> {
 
     pub(super) fn create(&mut self, rollback: &mut Rollback) -> Result<File> {
         rollback.parent_folder(&self.temporary)?;
-        rollback
+        Ok(rollback
             .file(&self.temporary, self.permissions.take())
-            .map_err(|error| io_error(self.path, "withFile", &error))
+            .map_err(|error| io_error(self.path, "withFile", &error))?)
     }
 
     pub(super) fn publish(&self) -> Result<()> {
-        fs::rename(&self.temporary, self.path)
-            .map_err(|error| io_error(self.path, "withFile", &error))
+        Ok(fs::rename(&self.temporary, self.path)
+            .map_err(|error| io_error(self.path, "withFile", &error))?)
     }
 }
 
@@ -108,9 +110,10 @@ impl<'a> Overlay<'a> {
                 .is_none_or(|name| !name.eq_ignore_ascii_case(".svg")),
         };
         if path.is_empty() || path == "-" || !allowed {
-            return Err(crate::opt_err_fmt(format_args!(
-                "--overlay takes a folder or a .svg file, not '{path}'."
-            )));
+            return Err(opt_err!(
+                "--overlay takes a folder or a .svg file, not '{}'.",
+                path
+            ));
         }
         let folder = !target.extension().is_some_and(is_svg);
         refuse_links_and_files(if folder {
@@ -150,10 +153,7 @@ impl<'a> Overlay<'a> {
                 && name.eq_ignore_ascii_case(other)
                 && crate::convert::same_file(&file, records)
             {
-                return Err(crate::opt_err_fmt(format_args!(
-                    "-o and --overlay both write {}.",
-                    file.display()
-                )));
+                return Err(opt_err!("-o and --overlay both write {}.", display: file.display()));
             }
         }
         Ok(())
@@ -168,7 +168,7 @@ impl<'a> Overlay<'a> {
     ) -> Result<()> {
         let boxes = found.overlay_boxes(input)?;
         let svg = render_overlay_svg(page, &boxes, &OverlayOptions::default())
-            .map_err(|error| Error::Parse(format!("page {}: {error}", page.number.get()).into()))?;
+            .map_err(|error| crate::parse_err(&format!("page {}: {error}", page.number.get())))?;
         let file = self.file(page.number);
         rollback.parent_folder(&file)?;
         rollback
@@ -181,11 +181,8 @@ impl<'a> Overlay<'a> {
     }
 }
 
-fn exists(file: &Path) -> Error {
-    crate::opt_err_fmt(format_args!(
-        "{} exists. Give --overlay a new name.",
-        file.display()
-    ))
+fn exists(file: &Path) -> BoxError {
+    opt_err!("{} exists. Give --overlay a new name.", display: file.display())
 }
 
 fn refuse_links_and_files(path: Option<&Path>) -> Result<()> {
@@ -197,8 +194,9 @@ fn refuse_links_and_files(path: Option<&Path>) -> Result<()> {
     } else {
         "not a folder"
     };
-    Err(crate::opt_err_fmt(format_args!(
-        "--overlay takes a folder or a .svg file, but {} is {refused}.",
-        folder.display()
-    )))
+    Err(opt_err!(
+        "--overlay takes a folder or a .svg file, but {} is {}.",
+        display: folder.display(),
+        refused
+    ))
 }

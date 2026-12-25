@@ -24,6 +24,7 @@ pub(super) struct RunStyle {
     pub(super) style_id: Option<Arc<str>>,
     pub(super) style_name: Option<Arc<str>>,
     pub(super) style_names: StyleNames,
+    pub(super) is_undefined: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -122,6 +123,12 @@ impl RunProps {
     #[inline]
     pub(crate) fn style_name(&self) -> Option<&str> {
         self.style.as_deref()?.style_name.as_deref()
+    }
+
+    pub(crate) fn has_undefined_style(&self) -> bool {
+        self.style
+            .as_deref()
+            .is_some_and(|style| style.is_undefined)
     }
 
     /// Parses a `w:rPr` element.
@@ -431,33 +438,5 @@ impl ParaProps {
         if other.drop_cap {
             self.drop_cap = true;
         }
-    }
-}
-
-#[cfg(test)]
-impl RunProps {
-    pub(crate) fn with_flag(mut self, flag: RunFlag, value: Option<bool>) -> Self {
-        self.set(flag, value);
-        self
-    }
-
-    pub(crate) fn with_style(mut self, name: Option<&str>, names: StyleNames) -> Self {
-        if names.is_code_char() {
-            self.flags |= Self::CODE_CHAR_BIT;
-        }
-        if names.is_hyperlink() {
-            self.flags |= Self::HYPERLINK_BIT;
-        }
-        if name.is_some() || names.first().is_some() {
-            let style = Arc::make_mut(self.style.get_or_insert_default());
-            style.style_name = name.map(Arc::from);
-            style.style_names = names;
-        }
-        self
-    }
-
-    pub(crate) fn with_align(mut self, align: Option<VertAlign>) -> Self {
-        self.set_align(align);
-        self
     }
 }

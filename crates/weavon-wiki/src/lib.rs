@@ -103,6 +103,11 @@ pub fn writer(format: &str) -> Option<Writer> {
     ))))
 }
 
+fn output_limit(context: &Context) -> u64 {
+    let limits = &context.limits;
+    (limits.max_input_size.min(limits.max_output_size)).min(64 << 20)
+}
+
 fn depth_error() -> weavon_core::Error {
     crate::parse_err("Wiki nesting depth limit exceeded")
 }

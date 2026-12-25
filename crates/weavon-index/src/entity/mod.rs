@@ -1,4 +1,4 @@
-mod amount;
+pub(crate) mod amount;
 mod date;
 mod terms;
 mod xref;
@@ -176,6 +176,7 @@ fn letter_index(byte: u8) -> usize {
 pub(super) struct Scan<'a> {
     text: &'a str,
     lower: String,
+    has_digit: bool,
     /// The starts of the words in `lower`, one list for each first letter from `a` to `z`.
     word_starts: [Vec<usize>; LETTERS],
 }
@@ -206,19 +207,22 @@ impl<'a> Scan<'a> {
         Scan {
             text,
             lower,
+            has_digit: text.bytes().any(|byte| byte.is_ascii_digit()),
             word_starts,
         }
     }
 
-    fn words(&self, word: &'static str) -> impl Iterator<Item = usize> + '_ {
-        self.word_starts
-            .get(letter_index(word.as_bytes()[0]))
-            .into_iter()
-            .flatten()
-            .copied()
-            .filter(move |&start| {
-                self.lower.at(start..).starts_with(word) && self.boundary_after(start + word.len())
-            })
+    fn words(&self, word: &str) -> Vec<usize> {
+        let mut found = Vec::new();
+        let Some(starts) = self.word_starts.get(letter_index(word.as_bytes()[0])) else {
+            return found;
+        };
+        for &start in starts {
+            if self.lower.at(start..).starts_with(word) && self.boundary_after(start + word.len()) {
+                found.push(start);
+            }
+        }
+        found
     }
 
     fn boundary_before(&self, at: usize) -> bool {

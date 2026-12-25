@@ -37,6 +37,8 @@ struct CaseDef {
     files: BTreeMap<String, String>,
     #[serde(default)]
     env: BTreeMap<String, String>,
+    #[serde(default)]
+    unset_env: Vec<String>,
     capture_files: Option<CaptureFiles>,
     /// The reader rejects the input, so the case has no write units.
     reader_error: Option<bool>,
@@ -87,6 +89,7 @@ pub(crate) struct Unit {
     pub files: BTreeMap<String, Vec<u8>>,
     /// Additional environment variables.
     pub(crate) env: BTreeMap<String, String>,
+    pub(crate) unset_env: Vec<String>,
     pub(crate) capture_files: Option<CaptureFiles>,
     /// The contents of the files in `conformance/fixtures/` that the
     /// arguments name, by argument value. The run copies these files into
@@ -135,7 +138,7 @@ impl Unit {
                 hash.field(path.as_bytes());
             }
         }
-        // Only units with fixtures or variables hash them, so other fingerprints stay valid.
+        // Only units with one of these parts hash it, so other fingerprints stay valid.
         if !self.fixtures.is_empty() {
             hash.field(b"\0fixtures");
             for (name, contents) in &self.fixtures {
@@ -150,13 +153,35 @@ impl Unit {
                 hash.field(value.as_bytes());
             }
         }
+        if !self.unset_env.is_empty() {
+            hash.field(b"\0unset-env");
+            for name in &self.unset_env {
+                hash.field(name.as_bytes());
+            }
+        }
         format!("{:016x}", hash.0)
+    }
+
+    pub(crate) fn reads_the_clock(&self) -> bool {
+        self.unset_env
+            .iter()
+            .any(|name| name == "SOURCE_DATE_EPOCH")
     }
 
     /// The local identifier of the read unit of the same case.
     pub(crate) fn read_unit_id(&self) -> String {
         let case = self.local_id.split('#').next().unwrap_or(&self.local_id);
         format!("{case}#read")
+    }
+}
+
+const UNSETTABLE: [&str; 4] = ["SOURCE_DATE_EPOCH", "TZ", "LANG", "LC_ALL"];
+
+fn is_same_variable(a: &str, b: &str) -> bool {
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
     }
 }
 
@@ -323,6 +348,15 @@ fn expand_case(
             }
         }
     }
+    if let Some(name) = case.unset_env.iter().find(|name| {
+        !UNSETTABLE.contains(&name.as_str())
+            || case.env.keys().any(|key| is_same_variable(key, name))
+    }) {
+        return Err(format!(
+            "unset_env '{name}' is not one of {}, or 'env' sets it",
+            UNSETTABLE.join(", ")
+        ));
+    }
     if let Some(name) = case
         .oracle_data
         .iter()
@@ -362,6 +396,7 @@ fn expand_case(
             stdin,
             files: files.clone(),
             env: case.env.clone(),
+            unset_env: case.unset_env.clone(),
             capture_files: capture_files.cloned(),
             fixtures,
             from: from.map(base_format),
@@ -556,6 +591,8 @@ pub(crate) struct Outcome {
     /// The fingerprint of the unit input when the oracle result was recorded.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub key: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) random_fixed: bool,
     /// The exit code.
     pub exit: i32,
     #[serde(default)]
@@ -571,6 +608,7 @@ impl Outcome {
     pub(crate) fn new(exit: i32, stdout: Vec<u8>, stderr: Vec<u8>) -> Self {
         Outcome {
             key: String::new(),
+            random_fixed: false,
             exit,
             stdout: Stdout::Bytes(Captured::new(stdout)),
             stderr: Captured::new(stderr),
@@ -671,15 +709,40 @@ impl Outcome {
                 }
             }
         }
+        if self.random_fixed {
+            hash.field(b"\0random-fixed");
+        }
         format!("{:016x}", hash.0)
     }
 
-    /// Compares the exit code, both outputs and file changes. Ignores the fingerprint.
+    pub(crate) fn differences(&self, other: &Outcome) -> Vec<String> {
+        let mut parts = Vec::new();
+        let mut check = |same: bool, name: &str| {
+            if !same {
+                parts.push(name.to_owned());
+            }
+        };
+        check(self.exit == other.exit, "exit code");
+        check(self.stdout == other.stdout, "stdout");
+        check(self.stderr == other.stderr, "stderr");
+        check(
+            self.file_changes.is_some() == other.file_changes.is_some(),
+            "list of file changes",
+        );
+        let files = |outcome: &Outcome| outcome.file_changes.clone().unwrap_or_default();
+        let (mine, theirs) = (files(self), files(other));
+        for path in mine
+            .keys()
+            .chain(theirs.keys().filter(|p| !mine.contains_key(*p)))
+        {
+            check(mine.get(path) == theirs.get(path), &format!("file {path}"));
+        }
+        parts
+    }
+
+    /// Compares the exit code, both outputs and file changes. Ignores the other fields.
     pub(crate) fn same_result(&self, other: &Outcome) -> bool {
-        self.exit == other.exit
-            && self.stdout == other.stdout
-            && self.stderr == other.stderr
-            && self.file_changes == other.file_changes
+        self.differences(other).is_empty()
     }
 }
 
@@ -746,18 +809,12 @@ pub(crate) fn save_expected(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("weavon-harness-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::scratch::Scratch;
 
     #[test]
     fn a_case_with_formats_expands_to_read_write_and_end_to_end_units() {
-        let dir = temp_dir("expand");
+        let scratch = Scratch::new().unwrap();
+        let dir = scratch.path();
         fs::create_dir_all(dir.join("cases/md")).unwrap();
         fs::write(
             dir.join("cases/md/basic.toml"),
@@ -805,16 +862,16 @@ cmd = ["--version"]
         assert_eq!(units[2].kind, UnitKind::EndToEnd);
         assert_eq!(units[5].args, ["--version", "--wrap=none"]);
         assert_eq!(units[5].kind, UnitKind::Command);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn bad_case_files_are_rejected_with_the_file_name() {
-        let dir = temp_dir("bad");
+        let scratch = Scratch::new().unwrap();
+        let dir = scratch.path();
         fs::create_dir_all(dir.join("cases")).unwrap();
         let check = |text: &str, expected: &str| {
             fs::write(dir.join("cases/x.toml"), text).unwrap();
-            let error = load_units(&dir.join("cases"), &dir).unwrap_err();
+            let error = load_units(&dir.join("cases"), dir).unwrap_err();
             assert!(error.contains("x.toml"), "{error}");
             assert!(error.contains(expected), "{error}");
         };
@@ -841,12 +898,12 @@ cmd = ["--version"]
             "from = \"json\"\n[[case]]\nid = \"a\"\ninput_file = \"/etc/hosts\"\n",
             "not a path in",
         );
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn input_files_come_from_the_fixtures_directory() {
-        let dir = temp_dir("fixtures");
+        let scratch = Scratch::new().unwrap();
+        let dir = scratch.path();
         fs::create_dir_all(dir.join("cases")).unwrap();
         fs::create_dir_all(dir.join("fixtures")).unwrap();
         fs::write(dir.join("fixtures/in.bin"), [0xffu8, 0x00]).unwrap();
@@ -861,34 +918,34 @@ cmd = ["--version"]
             units[0].files.get("inc.txt").map(Vec::as_slice),
             Some(&b"hi"[..])
         );
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn the_arguments_of_a_case_replace_the_arguments_of_the_file() {
-        let dir = temp_dir("args");
+        let scratch = Scratch::new().unwrap();
+        let dir = scratch.path();
         fs::create_dir_all(dir.join("cases")).unwrap();
         fs::write(
             dir.join("cases/x.toml"),
             "from = \"json\"\nargs = [\"--wrap=none\"]\n[[case]]\nid = \"a\"\nargs = []\n[[case]]\nid = \"b\"\nargs = [\"-s\"]\n[[case]]\nid = \"c\"\n",
         )
         .unwrap();
-        let units = load_units(&dir.join("cases"), &dir).unwrap();
+        let units = load_units(&dir.join("cases"), dir).unwrap();
         assert_eq!(units[0].args, ["-f", "json", "-t", "json"]);
         assert_eq!(units[1].args, ["-f", "json", "-t", "json", "-s"]);
         assert_eq!(units[2].args, ["-f", "json", "-t", "json", "--wrap=none"]);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn the_fingerprint_hashes_fixtures_only_for_units_that_name_them() {
-        let dir = temp_dir("fixture-hash");
+        let scratch = Scratch::new().unwrap();
+        let dir = scratch.path();
         fs::create_dir_all(dir.join("a")).unwrap();
         let path = dir.join("a/ref.docx");
         let arg = "--reference-doc=conformance/fixtures/a/ref.docx".to_owned();
         let fingerprint = |args: &[String]| {
             let mut unit = units_for(args);
-            unit.fixtures = read_fixtures(args, &dir);
+            unit.fixtures = read_fixtures(args, dir);
             unit.fingerprint(b"in")
         };
         fs::write(&path, b"one").unwrap();
@@ -901,7 +958,6 @@ cmd = ["--version"]
         fs::write(&path, b"two").unwrap();
         let second = fingerprint(std::slice::from_ref(&arg));
         assert_ne!(first, second);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     fn units_for(args: &[String]) -> Unit {
@@ -914,6 +970,7 @@ cmd = ["--version"]
             stdin: Stdin::Bytes(Vec::new()),
             files: BTreeMap::new(),
             env: BTreeMap::new(),
+            unset_env: Vec::new(),
             capture_files: None,
             fixtures: BTreeMap::new(),
             from: None,
@@ -938,6 +995,7 @@ cmd = ["--version"]
                 .map(|(k, v)| ((*k).to_owned(), v.as_bytes().to_vec()))
                 .collect(),
             env: BTreeMap::new(),
+            unset_env: Vec::new(),
             capture_files: None,
             fixtures: BTreeMap::new(),
             from: None,
@@ -980,7 +1038,8 @@ cmd = ["--version"]
 
     #[test]
     fn output_bytes_round_trip_through_the_expected_file() {
-        let dir = temp_dir("expected");
+        let scratch = Scratch::new().unwrap();
+        let dir = scratch.path();
         let mut binary = Outcome::new(0, vec![0x50, 0x4b, 0xff, 0x00], vec![0xfe, b'w']);
         binary.key = "k1".into();
         assert_eq!(binary.stdout_bytes().unwrap(), [0x50, 0x4b, 0xff, 0x00]);
@@ -995,18 +1054,17 @@ cmd = ["--version"]
         };
         expected.units.insert("a#read".into(), binary.clone());
         expected.units.insert("b#cmd".into(), text.clone());
-        save_expected(&dir, "suite/file", &expected).unwrap();
-        let loaded = load_expected(&dir, "suite/file").unwrap();
+        save_expected(dir, "suite/file", &expected).unwrap();
+        let loaded = load_expected(dir, "suite/file").unwrap();
         assert_eq!(loaded.oracle, "pandoc 3.13");
         assert_eq!(loaded.units.get("a#read"), Some(&binary));
         assert_eq!(loaded.units.get("b#cmd"), Some(&text));
-        assert!(load_expected(&dir, "suite/none").unwrap().units.is_empty());
+        assert!(load_expected(dir, "suite/none").unwrap().units.is_empty());
 
         let mut other_key = binary.clone();
         other_key.key = "k2".into();
         assert!(binary.same_result(&other_key));
         assert!(!binary.same_result(&text));
         assert!(!text.same_result(&Outcome::new(3, b"ok\n".to_vec(), b"other\n".to_vec())));
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -1,7 +1,7 @@
 use super::*;
 use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::{IntoText, text_from};
-use weavon_latex_reader::{CommandClass, RawKind, RawUse};
+use weavon_latex_reader::{CommandClass, RawKind};
 
 /// The commands that define macros for `latex_macros`.
 const DEFINITIONS: &[&str] = &[
@@ -513,7 +513,7 @@ impl Cold<'_> {
             self.can_read_now();
             return Ok(None);
         };
-        self.phase2_extra += 1;
+        self.defer_raw_tex(&raw);
         self.keep_graphicspath(&raw, true);
         out.push(Block::raw_block(Format::new("tex"), raw));
         let line_text = if line == 0 {
@@ -567,7 +567,7 @@ impl Cold<'_> {
             raw.push_str(line_text(j).get(..close_at).unwrap_or(""));
             raw
         };
-        self.phase2_extra += 1;
+        self.defer_raw_tex(&raw);
         self.keep_graphicspath(&raw, true);
         out.push(Block::raw_block(Format::new("tex"), raw));
         let rest_len = line_text(j).len().saturating_sub(close_at);
@@ -583,16 +583,15 @@ impl Cold<'_> {
             return;
         }
         let macros = block && self.ext(Extension::LatexMacros);
-        let texts = &mut self.cold_state_mut().graphicspath_texts;
+        let texts = &mut self.graphicspath_texts;
         if raw.contains("graphicspath") || (macros && !texts.is_empty()) {
-            texts.push((raw.into_text(), RawUse::Kept));
+            texts.push((raw.into_text(), true));
         }
     }
 
     pub(crate) fn keep_dropped_graphicspath(&mut self, text: &str) {
         if !self.counting && text.contains("graphicspath") {
-            let texts = &mut self.cold_state_mut().graphicspath_texts;
-            texts.push((text.into_text(), RawUse::Dropped));
+            self.graphicspath_texts.push((text.into_text(), false));
         }
     }
 
@@ -604,7 +603,10 @@ impl Cold<'_> {
             && DEFINITIONS.iter().any(|d| raw.contains(d))
         {
             crate::step(raw.len());
-            self.cold_state_mut().macros.define(raw);
+            self.note_ordered_tex(raw);
+            if !self.is_part() {
+                self.cold_state_mut().macros.define(raw);
+            }
         }
     }
 
@@ -619,6 +621,7 @@ impl Cold<'_> {
     /// Expands the macros in one raw TeX command.
     pub(crate) fn expand_raw_inline(&mut self, text: &str) -> Text {
         if self.ext(Extension::LatexMacros) {
+            self.note_ordered_tex(text);
             self.cold_state_mut().macros.expand_inline(text)
         } else {
             text.into_text()
@@ -643,7 +646,7 @@ mod tests {
             format!("{}{tail}", r"\section{".repeat(16)),
             format!("{}{}", r"\section{".repeat(16), "<a ".repeat(7_000)),
         ] {
-            let mut parser = crate::block::new_parser(&ReaderOptions::default(), "", 128);
+            let mut parser = crate::block::test_parser(&ReaderOptions::default());
             let token = CancelToken::new();
             parser.cancel = Some(token.clone());
             let clock = parser.clock();

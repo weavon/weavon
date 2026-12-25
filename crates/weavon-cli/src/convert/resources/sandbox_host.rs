@@ -2,6 +2,7 @@
 //! that the caller names.
 
 use super::*;
+use crate::lists::PushAll as _;
 use weavon::shared::IntoText;
 
 /// The host of `--sandbox`: it reads only the local files and command-line
@@ -69,7 +70,7 @@ pub(crate) fn caller_font_files(settings: &Settings) -> HashSet<String> {
         if is_font_field(name) {
             match value {
                 MetaValue::MetaList(items) => {
-                    values.extend(items.iter().map(weavon_pdf::embedded_font_meta_text));
+                    values.push_all(items.iter().map(weavon_pdf::embedded_font_meta_text));
                 }
                 MetaValue::MetaBool(_) => {}
                 other => values.push(weavon_pdf::embedded_font_meta_text(other)),
@@ -253,7 +254,7 @@ impl weavon::Host for SandboxHost {
         if weavon::byte_source::ByteSource::len(&source) > max_bytes {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::FileTooLarge,
-                format!("{path}: file is larger than {max_bytes} bytes"),
+                say!("{}: file is larger than {} bytes", display: path, max_bytes),
             ));
         }
         Ok(Box::new(source))
@@ -302,15 +303,18 @@ impl weavon::Host for SandboxHost {
         } else {
             Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
-                weavon_data::concat2(
-                    root_dir,
-                    ": media extraction path is not permitted in sandbox",
+                say!(
+                    "{}: media extraction path is not permitted in sandbox",
+                    root_dir
                 ),
             ))
         }
     }
 
-    fn fetch(&mut self, request: &weavon::FetchRequest<'_>) -> Result<weavon::FetchResponse> {
+    fn fetch(
+        &mut self,
+        request: &weavon::FetchRequest<'_>,
+    ) -> weavon::Result<weavon::FetchResponse> {
         weavon::Host::fetch_with_idle(
             self,
             request,
@@ -322,13 +326,13 @@ impl weavon::Host for SandboxHost {
         &mut self,
         request: &weavon::FetchRequest<'_>,
         idle_timeout: Option<std::time::Duration>,
-    ) -> Result<weavon::FetchResponse> {
+    ) -> weavon::Result<weavon::FetchResponse> {
         if self.permitted_urls.contains(request.url) {
             weavon::Host::fetch_with_idle(&mut self.inner, request, idle_timeout)
         } else {
             Err(Error::Http {
                 url: request.url.into_text(),
-                message: "network access is not available in sandbox mode".into_text(),
+                message: cold!("network access is not available in sandbox mode").into_text(),
             })
         }
     }
@@ -441,7 +445,7 @@ fn read_regular_file_nofollow(path: &str, max_bytes: Option<usize>) -> std::io::
             Err(err) if err.raw_os_error() == Some(nix::errno::Errno::ELOOP as i32) => {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::PermissionDenied,
-                    weavon_data::concat2(path, ": symbolic links are not permitted"),
+                    say!("{}: symbolic links are not permitted", path),
                 ));
             }
             Err(err) => return Err(err),
@@ -454,19 +458,19 @@ fn read_regular_file_nofollow(path: &str, max_bytes: Option<usize>) -> std::io::
         if lmeta.file_type().is_symlink() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
-                weavon_data::concat2(path, ": symbolic links are not permitted"),
+                say!("{}: symbolic links are not permitted", path),
             ));
         }
         if lmeta.is_dir() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::IsADirectory,
-                weavon_data::concat2(path, ": is a directory"),
+                say!("{}: is a directory", path),
             ));
         }
         if !lmeta.file_type().is_file() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
-                weavon_data::concat2(path, ": not a regular file"),
+                say!("{}: not a regular file", path),
             ));
         }
         std::fs::File::open(path)?
@@ -476,28 +480,28 @@ fn read_regular_file_nofollow(path: &str, max_bytes: Option<usize>) -> std::io::
     if meta.is_dir() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::IsADirectory,
-            weavon_data::concat2(path, ": is a directory"),
+            say!("{}: is a directory", path),
         ));
     }
     if !meta.is_file() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
-            weavon_data::concat2(path, ": not a regular file"),
+            say!("{}: not a regular file", path),
         ));
     }
     let mut bytes = Vec::new();
     match max_bytes {
         Some(max) => {
             if meta.len() > max as u64 {
-                let mut msg = weavon_data::concat2(path, ": file is larger than ");
+                let mut msg = say!("{}: file is larger than ", path);
                 weavon_data::push_usize(&mut msg, max);
                 msg.push_str(" bytes");
                 return Err(std::io::Error::new(std::io::ErrorKind::FileTooLarge, msg));
             }
             let limit = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
-            file.take(limit).read_to_end(&mut bytes)?;
+            crate::read_at_most(&mut file, limit, &mut bytes)?;
             if bytes.len() > max {
-                let mut msg = weavon_data::concat2(path, ": file is larger than ");
+                let mut msg = say!("{}: file is larger than ", path);
                 weavon_data::push_usize(&mut msg, max);
                 msg.push_str(" bytes");
                 return Err(std::io::Error::new(std::io::ErrorKind::FileTooLarge, msg));

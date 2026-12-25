@@ -6,7 +6,9 @@ use std::path::Path;
 
 use weavon_core::shared::sha256;
 use weavon_core::{Host, PureHost, Timestamp};
-use weavon_tex::{Config, Engine, FormatError, Halt, Item, Limit, Limits, Problem, Scaled};
+use weavon_tex::{
+    Config, Engine, FormatError, Graphic, Halt, Item, Limit, Limits, Problem, Scaled,
+};
 
 const TINY: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \font\f=wvtext \f
     \def\pair#1#2{(#1|#2)} \toks0={a\pair} \patterns{a1b} \hyphenation{ta-ble}
@@ -494,7 +496,7 @@ fn leaders_of_a_format_fill_the_largest_space() {
     let (pages, problems) = shipped.expect("the program is short");
     assert_eq!(problems, []);
     let widths = pages[0].iter().filter_map(|item| match item {
-        Item::Rule { width, .. } => Some(*width),
+        Item::Graphic(Graphic::Rule { width, .. }) => Some(*width),
         _ => None,
     });
     assert_eq!(widths.collect::<Vec<_>>(), [Scaled(1_500_000_000)]);

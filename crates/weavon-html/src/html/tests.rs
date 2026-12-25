@@ -25,6 +25,23 @@ fn cancellation_interrupts_an_active_html_writer() {
 }
 
 #[test]
+fn a_cancel_stops_a_list_of_simple_items() {
+    let mut context = Context::pure();
+    let token = weavon_core::CancelToken::new();
+    context.set_cancel_token(Some(token.clone()));
+    let options = WriterOptions::default();
+    let mut writer = Html::new(&options, Version::Html5, &context, 1);
+    let item = vec![Block::Plain(vec![Inline::Str("a".into())])];
+    let list = Block::BulletList(vec![item; 3]);
+    writer.block(&list, 0).unwrap();
+    token.cancel();
+    assert_eq!(
+        writer.block(&list, 0).err().as_deref(),
+        Some(&Error::Cancelled)
+    );
+}
+
+#[test]
 fn text_presentation_arrows_match_pandoc() {
     let input = "↔ ↕ ↖ ↩ ↪ ™ ℹ © ® ‼ ⁉ ⌚ ▶ ◀ ☀ ☎ ✔ ✳ ❤ ⤴ ⬆ 〰 〽";
     let expected = "↔\u{fe0e} ↕ ↖ ↩\u{fe0e} ↪ ™ ℹ © ® ‼ ⁉ ⌚ ▶ ◀ ☀ ☎ ✔ ✳ ❤ ⤴ ⬆ 〰 〽";

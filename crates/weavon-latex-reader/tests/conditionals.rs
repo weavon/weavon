@@ -9,9 +9,12 @@ mod tests {
     use std::fmt::Write as _;
     use std::time::{Duration, Instant};
 
-    use weavon_core::{CancelToken, Context, Error, FormatSpec, Reader, ReaderOptions, Sources};
+    use weavon_core::{
+        CancelToken, CompatMode, Context, Error, FormatSpec, Reader, ReaderOptions, Sources,
+    };
 
     use crate::asserts::{assert_err, assert_ok};
+    use crate::support::eval;
 
     fn flag_name(mut number: usize) -> String {
         let mut name = String::from("flag");
@@ -132,6 +135,23 @@ mod tests {
                 &format!("{text}\n"),
                 &format!("Error at (line 1, column {column}):\nunexpected b\n{text}\n{mark}^\n"),
             );
+        }
+    }
+
+    #[test]
+    fn a_word_that_changes_in_each_group_opens_a_conditional_there() {
+        for group in [
+            "{\\let\\t\\iffalse \\iffalse \\t a\\fi x\\fi z}",
+            "{\\let\\t\\iffalse \\iffalse \\t a\\fi x\\fi z}\\t ",
+            "{\\def\\t{\\iffalse}\\iffalse \\t a\\fi x\\fi z}",
+        ] {
+            for count in [1, 2, 4_000, 6_000] {
+                let text = format!("{}\n", group.repeat(count));
+                let (code, tree, messages) = eval("latex", &text, false, false, &[]);
+                assert_eq!((code, messages.as_str()), (0, ""), "{group} {count}");
+                let letters = |letter: char| tree.matches(letter).count();
+                assert_eq!((letters('z'), letters('x')), (count, 0), "{group} {count}");
+            }
         }
     }
 
@@ -363,11 +383,19 @@ mod tests {
     }
 
     fn read_with(input: &str, stop: impl FnOnce(&mut Context)) -> Result<usize, Error> {
+        read_format("latex", input, stop)
+    }
+
+    fn read_format(
+        format: &str,
+        input: &str,
+        stop: impl FnOnce(&mut Context),
+    ) -> Result<usize, Error> {
         let Some(Reader::Text(reader)) = weavon_latex_reader::reader("latex") else {
             unreachable!("the reader exists");
         };
         let mut options = ReaderOptions::default();
-        options.extensions = FormatSpec::parse("latex")
+        options.extensions = FormatSpec::parse(format)
             .extensions()
             .expect("the extensions of the format");
         let mut context = Context::pure();
@@ -404,6 +432,228 @@ mod tests {
         assert_eq!(read_until(&text, 1), Err(Error::Timeout));
         if std::env::var_os("WEAVON_TIMING").is_some() {
             assert!(start.elapsed() < Duration::from_secs(5));
+        }
+    }
+
+    #[test]
+    fn a_stop_ends_a_long_document_at_once() {
+        const SIZE: usize = 1 << 20;
+        for part in [
+            "word ",
+            "word word\n",
+            "word\n\n",
+            "1.",
+            "é ",
+            "\\emph{a} ",
+            "\\foo ",
+            "\\foo[a]{b} ",
+            "\\verb|a| ",
+            "$a$ ",
+            "a% b\n",
+            "{a}",
+            "\\section{a}\n",
+            "\\begin{quote}a\\end{quote}\n",
+            "\\begin{tabular}{ll}a & b\\\\ c & d\\end{tabular}\n",
+        ] {
+            let text = part.repeat(SIZE / part.len());
+            let time = || {
+                let start = Instant::now();
+                assert_eq!(read_until(&text, 1), Err(Error::Timeout), "{part:?}");
+                start.elapsed()
+            };
+            let least = (0..20).map(|_| time()).min().unwrap_or_default();
+            if std::env::var_os("WEAVON_TIMING").is_some() {
+                assert!(least < Duration::from_millis(5), "{part:?} {least:?}");
+            }
+        }
+    }
+
+    fn least_delay(
+        limit: Duration,
+        margin: Duration,
+        read: impl Fn(Duration) -> Result<usize, Error>,
+    ) -> Duration {
+        let mut least = Duration::MAX;
+        for _ in 0..20 {
+            let begin = Instant::now();
+            let result = read(limit);
+            let time = begin.elapsed();
+            if time < limit || result == Err(Error::Timeout) {
+                least = least.min(time.saturating_sub(limit));
+            }
+            if least < margin {
+                break;
+            }
+            // The next try comes later, because other programs can hold the
+            // processor for some time.
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        least
+    }
+
+    fn check_stops(
+        size: usize,
+        margin: Duration,
+        deadlines_ms: &[u64],
+        shapes: &[(&str, &str, &str)],
+    ) {
+        for &(start, part, end) in shapes {
+            let text = format!("{start}{}{end}", part.repeat(size / part.len()));
+            let shape = (start, part.get(..20).unwrap_or(part), end);
+            assert_eq!(read_until(&text, 0), Err(Error::Timeout), "{shape:?}");
+            if std::env::var_os("WEAVON_TIMING").is_some() {
+                for &millis in deadlines_ms {
+                    let delay = least_delay(Duration::from_millis(millis), margin, |_| {
+                        read_until(&text, millis)
+                    });
+                    assert!(delay < margin, "{shape:?} {millis} ms: {delay:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_stop_ends_one_long_token_at_once() {
+        let shapes = [
+            ("", "a", ""),
+            ("", "é", ""),
+            ("", " ", ""),
+            ("", "\n", ""),
+            ("%", "a", "\n"),
+            ("\\", "a", " b"),
+            ("\\a", "é", " b"),
+            ("\\verb|", "a", "|"),
+            ("\\begin{verbatim}\n", "a", "\\end{verbatim}"),
+            ("\\begin{verbatim}\n", "\\", "\\end{verbatim}"),
+            ("\\begin{lstlisting}\n", "a b\n", ""),
+            ("\\begin{minted}{rs}\n", "a b\n", ""),
+        ];
+        check_stops(8 << 20, Duration::from_millis(5), &[1, 10, 20, 40], &shapes);
+    }
+
+    #[test]
+    fn a_stop_ends_one_long_argument_soon() {
+        let shapes = [
+            ("\\begin{tabular}{l}", "a ", "\\end{tabular}"),
+            ("\\begin{tabular}{l}", "a.", "\\end{tabular}"),
+            ("\\begin{tabular}{l}", "%\n", "\\end{tabular}"),
+            ("\\emph{", "a.", "}"),
+            ("\\texttt{", "a.", "}"),
+            ("\\foo[", "a ", "]"),
+            ("\\foo[", "a.", ""),
+            ("\\foo[", "[", ""),
+            ("\\foo[", "{", ""),
+            ("\\section[", "a.", "]{a}"),
+            ("\\newcommand{\\x}{", "a.", "}"),
+            ("\\foo{", "a.", "}"),
+            ("\\foo", "{a}", ""),
+            ("b \\foo{", "a.", "}"),
+        ];
+        check_stops(
+            4 << 20,
+            Duration::from_millis(10),
+            &[1, 30, 40, 50, 60, 70, 80],
+            &shapes,
+        );
+    }
+
+    #[test]
+    fn a_stop_ends_each_long_scan_soon() {
+        let spaces = " ".repeat(16_380) + "\n";
+        let tabs = "\t".repeat(16_380) + "\n";
+        let raw = "latex+raw_tex-latex_macros";
+        let shapes = [
+            ("latex", 32, "\n", spaces.as_str(), ""),
+            ("latex", 32, "\n", tabs.as_str(), ""),
+            ("latex", 4, "\\foo", "%\n", "[a]"),
+            (
+                "latex",
+                8,
+                "\\begin{tabular}{l}\n\\cmidrule(",
+                "a ",
+                ")\\\\\n\\end{tabular}",
+            ),
+            (
+                "latex",
+                8,
+                "\\begin{itemize}\n\\begin{document}\n",
+                "a ",
+                "\\end{itemize}",
+            ),
+            (raw, 8, "\\def\\x ", "a ", "{}"),
+        ];
+        for (format, megabytes, start, unit, end) in shapes {
+            let text = format!(
+                "{start}{}{end}",
+                unit.repeat((megabytes << 20) / unit.len())
+            );
+            let read = |limit: Option<Duration>| {
+                let deadline = limit.and_then(|limit| Instant::now().checked_add(limit));
+                read_format(format, &text, |context| {
+                    context.set_compat_mode(CompatMode::Pandoc3_14);
+                    context.set_deadline(deadline);
+                })
+            };
+            let shape = (start, unit.get(..4).unwrap_or(unit));
+            let stopped = read(Some(Duration::ZERO));
+            assert_eq!(stopped, Err(Error::Timeout), "{shape:?}");
+            if std::env::var_os("WEAVON_TIMING").is_some() {
+                let time = |_| {
+                    let begin = Instant::now();
+                    let _ = read(None);
+                    begin.elapsed()
+                };
+                let full = (0..3).map(time).min().unwrap_or_default();
+                let margin = (full / 16).max(Duration::from_millis(5));
+                for part in 1..16 {
+                    let delay = least_delay(full * part / 16, margin, |limit| read(Some(limit)));
+                    assert!(delay < margin, "{shape:?} {part}/16: {delay:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_stop_ends_an_option_with_open_conditionals_soon() {
+        let text = format!("\\foo[{}]\\fi", "\\iftrue ".repeat(1 << 20));
+        check_stops(
+            text.len(),
+            Duration::from_millis(5),
+            &[10, 15, 20, 25, 30, 35, 40, 50, 60],
+            &[("", &text, "")],
+        );
+    }
+
+    #[test]
+    fn an_option_of_conditionals_reads_in_linear_time() {
+        let time = |reads: usize| {
+            let count = 80_000 / reads;
+            let text = format!("\\foo[{}]\n", "\\iftrue a\\fi ".repeat(count));
+            let start = Instant::now();
+            for _ in 0..reads {
+                assert_eq!(read_with(&text, |_| {}), Ok(0));
+            }
+            start.elapsed()
+        };
+        let least = |reads| (0..5).map(|_| time(reads)).min().unwrap_or_default();
+        let (short, long) = (least(80), least(1));
+        if std::env::var_os("WEAVON_TIMING").is_some() {
+            assert!(long < short * 4, "{short:?} then {long:?}");
+        }
+    }
+
+    #[test]
+    fn a_stop_ends_an_option_of_conditionals() {
+        let text = format!("\\foo[{}]\n", "\\iftrue a\\fi ".repeat(20_000));
+        let (sender, results) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for millis in 1..=20 {
+                let _ = sender.send(read_until(&text, millis));
+            }
+        });
+        for millis in 1..=20 {
+            let result = results.recv_timeout(Duration::from_secs(60));
+            assert_eq!(result, Ok(Err(Error::Timeout)), "{millis} ms");
         }
     }
 

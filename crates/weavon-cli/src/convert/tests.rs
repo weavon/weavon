@@ -1,5 +1,6 @@
+use crate::Result;
 use weavon::ast::{Block, Inline, Meta, MetaValue, Pandoc};
-use weavon::{Context, Error, LogMessage, Result, Verbosity};
+use weavon::{Context, Error, LogMessage, Verbosity};
 
 use super::input::{
     extension_of, format_spec, guess_format, input_files, keeps_tabs, utf8_error_offset,

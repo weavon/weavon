@@ -18,10 +18,10 @@ pub(super) struct Snapshot {
     pub(super) last_origin: Option<Origin>,
     pub(super) recorders: RecordMark,
     pub(super) quote_kinds: usize,
-    pub(super) sections: SectionCounter,
+    numbers: NumberMark,
     /// The source span key of the `\begin`; `None` for a token of a
     /// macro expansion. Copies of tokens keep the source spans.
-    pub(super) source_position: Option<(u32, u32)>,
+    pub(super) source_position: Option<usize>,
 }
 
 impl Cold<'_, '_, '_> {
@@ -39,11 +39,8 @@ impl Cold<'_, '_, '_> {
             last_origin: self.last_origin,
             recorders: self.recorders.mark(),
             quote_kinds: self.quote_kinds.len(),
-            sections: self.sections,
-            source_position: self
-                .peek_raw()
-                .filter(|tok| tok.depth == 0)
-                .map(|tok| (tok.span.raw_start(), tok.span.len() as u32)),
+            numbers: self.number_mark(),
+            source_position: self.source_position(),
         })
     }
 
@@ -58,7 +55,31 @@ impl Cold<'_, '_, '_> {
         self.forget_conditionals_since(snapshot.bumps);
         self.recorders.truncate(snapshot.recorders);
         self.quote_kinds.truncate(snapshot.quote_kinds);
-        self.sections = snapshot.sections;
+        self.restore_numbers(snapshot.numbers);
+    }
+
+    /// The last rule of the chain. With `raw_tex`, it keeps the source text of
+    /// the environment. Otherwise it skips the environment. For a table without
+    /// a literal `\end`, macros expand first, because this reader fails on a
+    /// table that ends in a macro, and Pandoc does not.
+    pub(super) fn raw_fallback(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<()> {
+        if self.raw_tex() {
+            return self.raw_environment(name, blocks);
+        }
+        if self.native_features {
+            return self.skip_raw_environment(name, RawEnd::Own);
+        }
+        let is_table = self.classify_environment(name).kind == EnvironmentKind::Tabular;
+        if is_table
+            && !(self.pending.is_empty() && self.begin_is_closed())
+            && let Some(snapshot) = self.snapshot()
+        {
+            match self.skip_raw_environment(name, RawEnd::Own) {
+                Err(Stop::Unexpected(_)) => self.restore(snapshot),
+                result => return result,
+            }
+        }
+        self.skip_raw_environment(name, RawEnd::First)
     }
 
     /// True when a `$` outside each group ends the math that starts at the

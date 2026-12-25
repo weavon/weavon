@@ -526,30 +526,6 @@
         "reason": "the MathML element ms, not a format name"
       },
       {
-        "path": "crates/weavon-html-reader/src/parse.rs",
-        "fn": "closes",
-        "name": "html",
-        "reason": "the HTML element html, not a format name"
-      },
-      {
-        "path": "crates/weavon-html-reader/src/parse.rs",
-        "fn": "is_html_block_tag",
-        "name": "html",
-        "reason": "the HTML element html, not a format name"
-      },
-      {
-        "path": "crates/weavon-html-reader/src/parse/blocks.rs",
-        "fn": "block_element",
-        "name": "html",
-        "reason": "the HTML element html, not a format name"
-      },
-      {
-        "path": "crates/weavon-html-reader/src/parse/blocks.rs",
-        "fn": "block_untracked",
-        "name": "html",
-        "reason": "the HTML element html, not a format name"
-      },
-      {
         "path": "crates/weavon-html/examples/runner.rs",
         "fn": "options",
         "name": "plain",
@@ -716,18 +692,6 @@
         "fn": "command",
         "name": "pod",
         "reason": "the POD command =pod, not a format name"
-      },
-      {
-        "path": "crates/weavon-rtf/src/reader.rs",
-        "fn": "control",
-        "name": "ansi",
-        "reason": "an RTF control word, not a format name"
-      },
-      {
-        "path": "crates/weavon-rtf/src/reader.rs",
-        "fn": "control",
-        "name": "plain",
-        "reason": "an RTF control word, not a format name"
       },
       {
         "path": "crates/weavon-server/src/convert.rs",

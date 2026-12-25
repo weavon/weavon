@@ -116,7 +116,7 @@ fn a_font_with_letter_space_has_a_half_of_the_space_before_each_character() {
     for item in page.items() {
         if let Item::Glyph { font, at, .. } = item {
             let name = engine.font_info(*font).map(|FontInfo { name, .. }| name);
-            assert_eq!(name, Some("wvtext"));
+            assert_eq!(name.as_deref(), Some("wvtext"));
             places.push(at.x);
         }
     }

@@ -121,66 +121,81 @@ impl W<'_> {
         Some((box_text, has_space, inlines.get(2..).unwrap_or(&[]), para))
     }
 
-    fn list_item(&mut self, marker: &str, width: usize, item: &[Block]) -> Result<Doc> {
-        self.list_level += 1;
-        let result = self.list_item_contents(item);
-        self.list_level -= 1;
-        Ok(hang(width, literal(marker), result?))
+    fn list_item(&mut self, marker: &str, width: usize, item: &[Block]) -> Result<()> {
+        self.out.list_level += 1;
+        self.out.text(marker);
+        self.out.open_nest(width);
+        self.list_item_contents(item)?;
+        self.out.close();
+        self.out.list_level -= 1;
+        Ok(())
     }
 
-    fn list_item_contents(&mut self, item: &[Block]) -> Result<Doc> {
+    fn list_item_contents(&mut self, item: &[Block]) -> Result<()> {
         let Some((task, has_space, tail, para)) = self.task_marker(item) else {
-            return self.block_list(item);
+            return self.write_blocks(item);
         };
-        let first = self.inline_list_with_breaks(tail, false, true)?;
-        let blank = para
+        self.out.text(task);
+        if has_space {
+            self.out.space();
+        }
+        self.write_inlines_with_breaks(tail, false, true)?;
+        if para
             || matches!(
                 self.block_spacing(None, &item[0], item.get(1)),
                 BlockSpacing::BlankAfterPlain
-            );
-        let end = if blank { blankline() } else { cr() };
-        let rest = self.block_list(item.get(1..).unwrap_or(&[]))?;
-        let sep = if has_space { space() } else { empty() };
-        Ok(literal(task) + sep + first + end + rest)
+            )
+        {
+            self.out.blankline();
+        } else {
+            self.out.cr();
+        }
+        self.write_blocks(item.get(1..).unwrap_or(&[]))
     }
 
-    fn join_items(&self, items: Vec<Doc>, tight: bool) -> Doc {
-        if tight {
-            vcat(items) + blankline()
+    fn end_item(&mut self, tight: bool, last: bool) {
+        if tight && !last {
+            self.out.cr();
         } else {
-            let mut out = empty();
-            for item in items {
-                out += item + blankline();
-            }
-            out
+            self.out.blankline();
         }
     }
 
-    pub(super) fn bullet_list(&mut self, items: &[Vec<Block>]) -> Result<Doc> {
-        let tight = is_tight_list(items);
-        let mut docs = Vec::new();
-        let width = if self.variant != Variant::Markua && self.has(Extension::FourSpaceRule) {
+    fn marker_width(&self) -> usize {
+        if self.variant != Variant::Markua && self.has(Extension::FourSpaceRule) {
             crate::run_length(self.opts.tab_stop).max(2)
         } else {
             2
-        };
-        let bullet = if self.variant == Variant::Markua {
-            '*'
-        } else {
-            '-'
-        };
-        let marker = format!("{bullet}{}", " ".repeat(width - 1));
-        for item in items {
-            docs.push(self.list_item(&marker, width, item)?);
         }
-        Ok(self.join_items(docs, tight))
+    }
+
+    pub(crate) fn bullet(&self) -> String {
+        let mark = if self.variant == Variant::Markua {
+            "*"
+        } else {
+            "-"
+        };
+        weavon_ast::join_text!(mark, " ".repeat(self.marker_width() - 1))
+    }
+
+    pub(super) fn bullet_list(&mut self, items: &[Vec<Block>]) -> Result<()> {
+        let tight = is_tight_list(items);
+        let marker = self.bullet();
+        for (index, item) in items.iter().enumerate() {
+            self.list_item(&marker, marker.len(), item)?;
+            self.end_item(tight, index + 1 == items.len());
+        }
+        if tight && items.is_empty() {
+            self.out.blankline();
+        }
+        Ok(())
     }
 
     pub(super) fn ordered_list(
         &mut self,
         attrs: &ListAttributes,
         items: &[Vec<Block>],
-    ) -> Result<Doc> {
+    ) -> Result<()> {
         let tight = is_tight_list(items);
         let markua = self.variant == Variant::Markua;
         let fancy = markua || self.has(Extension::FancyLists);
@@ -190,28 +205,31 @@ impl W<'_> {
             } else {
                 1
             };
-        let mut docs = Vec::new();
+        let tab = crate::run_length(self.opts.tab_stop);
         for (index, item) in items.iter().enumerate() {
             let number = start.saturating_add(i64::try_from(index).unwrap_or(0));
-            let marker = self.ordered_marker(attrs, start, number, fancy);
-            let tab = crate::run_length(self.opts.tab_stop);
-            let length = marker.chars().count();
+            let mut marker = self.ordered_marker(attrs, start, number, fancy);
             // A code block at the start of an item comes one space after the marker.
             let fence_first = matches!(item.first(), Some(Block::CodeBlock(..)));
-            let pad = if markua || fence_first {
-                1
+            let length = marker.len();
+            let full = if markua || fence_first {
+                length + 1
             } else {
-                tab.max(length + 1) - length
+                tab.max(length + 1)
             };
-            let full = format!("{marker}{}", " ".repeat(pad));
+            marker.push_str(&" ".repeat(full - length));
             let width = if !markua && self.has(Extension::FourSpaceRule) {
                 tab
             } else {
-                full.chars().count()
+                full
             };
-            docs.push(self.list_item(&full, width, item)?);
+            self.list_item(&marker, width, item)?;
+            self.end_item(tight, index + 1 == items.len());
         }
-        Ok(self.join_items(docs, tight))
+        if tight && items.is_empty() {
+            self.out.blankline();
+        }
+        Ok(())
     }
 
     fn ordered_marker(
@@ -256,107 +274,96 @@ impl W<'_> {
     pub(super) fn definition_list(
         &mut self,
         items: &[(Vec<Inline>, Vec<Vec<Block>>)],
-    ) -> Result<Doc> {
-        self.list_level += 1;
-        let result = self.definition_list_inner(items);
-        self.list_level -= 1;
-        result
-    }
-
-    fn definition_list_inner(&mut self, items: &[(Vec<Inline>, Vec<Vec<Block>>)]) -> Result<Doc> {
-        let mut out = empty();
+    ) -> Result<()> {
+        self.out.list_level += 1;
         let fallback = self.variant != Variant::Markua && !self.has(Extension::DefinitionLists);
+        if !fallback {
+            // Pandoc starts a definition list with a blank line, which shows
+            // at the start of a quote, a list item or a note.
+            self.out.blankline();
+        }
         for (term, definitions) in items {
-            let term_inlines = self.inlines(term)?;
             if fallback {
-                let (lead, mid, _) = weavon_layout::split_edges(term_inlines);
-                let term_doc = if mid.is_empty() {
-                    empty()
+                self.fallback_definitions(term, definitions)?;
+            } else {
+                self.definitions(term, definitions)?;
+            }
+        }
+        self.out.list_level -= 1;
+        Ok(())
+    }
+
+    fn definitions(&mut self, term: &[Inline], definitions: &[Vec<Block>]) -> Result<()> {
+        self.out.nowrap = true;
+        self.write_inlines(term, true)?;
+        self.out.nowrap = false;
+        self.out.cr();
+        let tight = definitions
+            .first()
+            .is_some_and(|d| matches!(d.first(), Some(Block::Plain(_))));
+        let width = self.marker_width();
+        let mark = if self.plain() { " " } else { ":" };
+        let marker = weavon_ast::join_text!(mark, " ".repeat(width - 1));
+        if !tight {
+            self.out.blankline();
+        }
+        for (index, definition) in definitions.iter().enumerate() {
+            if index > 0 {
+                if tight {
+                    self.out.cr();
                 } else {
-                    nowrap(lead + mid)
-                };
-                let mut defs = empty();
-                for definition in definitions {
-                    defs = defs.above_blank(self.definition_fallback_blocks(definition)?);
+                    self.out.blankline();
                 }
-                out += term_doc + literal("  ") + cr() + defs + blankline();
-                continue;
             }
-            let term_doc = nowrap(term_inlines);
-            // The first definition sets the spacing of all definitions.
-            let tight = definitions
-                .first()
-                .is_some_and(|d| matches!(d.first(), Some(Block::Plain(_))));
-            let width = if self.variant != Variant::Markua && self.has(Extension::FourSpaceRule) {
-                crate::run_length(self.opts.tab_stop).max(2)
-            } else {
-                2
-            };
-            let marker = if self.plain() {
-                " ".repeat(width)
-            } else {
-                weavon_ast::join_text!(":", " ".repeat(width - 1))
-            };
-            let mut defs = if tight { empty() } else { blankline() };
-            for (index, definition) in definitions.iter().enumerate() {
-                if index > 0 {
-                    defs += if tight { cr() } else { blankline() };
-                }
-                let contents = self.definition_blocks(definition)?;
-                defs += hang(width, literal(marker.clone()), contents);
-            }
-            defs += blankline();
-            out += term_doc + cr() + defs + blankline();
+            self.out.text(&marker);
+            self.out.open_nest(width);
+            self.definition_blocks(definition)?;
+            self.out.close();
         }
-        // Pandoc starts a definition list with a blank line, which shows at
-        // the start of a quote, a list item or a note.
-        Ok(if !fallback { blankline() + out } else { out })
+        // A MultiMarkdown title block shows both blank lines.
+        self.out.blankline();
+        self.out.blankline();
+        Ok(())
     }
 
-    /// Renders the blocks of one definition: Pandoc maps `block` directly
-    /// without `block_list`'s list separators or raw-block newline padding.
-    /// In `round_trip` mode (`weavon fmt`), `block_list` keeps blank-line
-    /// separation between consecutive `Plain` blocks so the list round-trips.
-    fn definition_blocks(&mut self, blocks: &[Block]) -> Result<Doc> {
+    /// Pandoc adds no line end after a raw block here. `weavon fmt` needs the
+    /// blank lines between `Plain` blocks to read the list back.
+    fn definition_blocks(&mut self, blocks: &[Block]) -> Result<()> {
         if self.round_trip {
-            self.list_level += 1;
-            let result = self.block_list(blocks);
-            self.list_level -= 1;
-            return result;
+            self.out.list_level += 1;
+            self.write_blocks(blocks)?;
+            self.out.list_level -= 1;
+            return Ok(());
         }
         self.enter()?;
-        let mut out = empty();
         for block in blocks {
-            out += match block {
+            match block {
                 Block::RawBlock(b) if self.variant != Variant::Commonmark => {
-                    let (format, text) = &**b;
-                    self.raw_block(block, &format.as_str().to_lowercase(), text, true)
+                    self.raw_block(block, &b.0, &b.1, true);
                 }
-                _ => self.block(block)?,
-            };
-        }
-        self.leave();
-        Ok(out)
-    }
-
-    /// Renders the blocks of one fallback definition (`-definition_lists`),
-    /// joining each block with a blank line while keeping `list_level` raised.
-    fn definition_fallback_blocks(&mut self, blocks: &[Block]) -> Result<Doc> {
-        self.enter()?;
-        self.list_level += 1;
-        let mut out = empty();
-        let mut result = Ok(());
-        for block in blocks {
-            match self.block(block) {
-                Ok(rendered) => out = out.above_blank(rendered),
-                Err(error) => {
-                    result = Err(error);
-                    break;
-                }
+                _ => self.write_block(block)?,
             }
         }
-        self.list_level -= 1;
         self.leave();
-        result.map(|()| out)
+        Ok(())
+    }
+
+    fn fallback_definitions(&mut self, term: &[Inline], definitions: &[Vec<Block>]) -> Result<()> {
+        let term = self.tape(|w| w.write_inlines(term, true))?;
+        self.out.nowrap = true;
+        self.out.append_before_end_breaks(&term);
+        self.out.nowrap = false;
+        self.out.text("  ");
+        self.out.cr();
+        self.enter()?;
+        self.out.list_level += 1;
+        let start = self.out.mark();
+        for block in definitions.iter().flatten() {
+            self.below(start, true, |w| w.write_block(block))?;
+        }
+        self.out.list_level -= 1;
+        self.leave();
+        self.out.blankline();
+        Ok(())
     }
 }

@@ -31,6 +31,7 @@ use weavon_core::shared::stringify_meta;
 use weavon_core::{CiteMethod, Context, Error, LogMessage, Result, TopLevelDivision};
 use weavon_highlight::Style;
 use weavon_layout::Tape;
+use weavon_layout::sink::TapeEvent;
 use weavon_templates::{Context as TemplateContext, Val};
 
 use crate::LatexWriter;
@@ -250,22 +251,30 @@ impl LatexWriter<'_> {
         if let Some(value) = fields.0.get_mut("pdfstandard") {
             *value = pdf_standard(value, &mut self.warnings);
         }
-        let body_text = body.render(None);
         let mut new: Vec<(&str, Val)> = Vec::new();
         if let Some(epoch) = context.host().environment_variable("SOURCE_DATE_EPOCH") {
             let seconds = epoch_seconds(&epoch)
                 .unwrap_or_else(|| context.host().current_time().unix_seconds.to_string());
-            let digest: String =
-                weavon_core::shared::md5_parts(&[seconds.as_bytes(), b"s", body_text.as_bytes()])
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect();
+            let digest: String = weavon_core::shared::md5_parts(&[
+                seconds.as_bytes(),
+                b"s",
+                body.render(None).as_bytes(),
+            ])
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
             new.push((
                 "pdf-trailer-id",
                 Val::text(weavon_ast::join_text!("<", digest, "> <", digest, ">")),
             ));
         }
-        let zero_width_non_joiner = body_text.contains('\u{200C}')
+        let mut zero_width_non_joiner = false;
+        body.for_each_event(|event| {
+            if let TapeEvent::Text(text, _) = event {
+                zero_width_non_joiner |= text.contains('\u{200C}');
+            }
+        });
+        zero_width_non_joiner = zero_width_non_joiner
             || meta
                 .0
                 .values()

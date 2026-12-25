@@ -60,7 +60,7 @@ use super::latex_boundary::{self, Macros, Tex};
 use super::math::{self, tex_to_text};
 use super::page_size::{PageSize, parse_points};
 use super::source::{BlankLine, BlockFormat, Edge, Pad, SourceLayout};
-use super::tags::{Attributes, HeaderScope, Mark, StructTree, Tagger};
+use super::tags::{Attributes, HEADINGS, HeaderScope, Mark, StructTree, Tagger};
 use super::text::{cat_u, cat_u2, cat_us, cat2, cat3, concat_parts, push_num};
 use super::workers::serve;
 use weavon_data::push_u64;
@@ -130,7 +130,7 @@ pub(crate) use line::{
 pub(crate) use links::accepts_link;
 use links::{link_target, push_bounded};
 use lists::{indent, ordered_markers, split_task_item};
-use media::{image_alt, single_image};
+use media::{caption_alt, image_alt, single_image, source_alt};
 use notes::Footnotes;
 pub use notes::{NotePlacement, note_placement};
 use page_setup::PageCounter;
@@ -858,6 +858,7 @@ struct Layout<'d, 'c> {
     box_end: Option<FlowPos>,
     /// Sequential counter for figures (used to synthesize LOF anchors when `attr.id` is empty).
     figure_counter: usize,
+    figure_caption: String,
     /// Sequential counter for tables (used to synthesize LOT anchors when `attr.id` is empty).
     table_counter: usize,
     /// True when `title_block` rendered visible content on page 1.

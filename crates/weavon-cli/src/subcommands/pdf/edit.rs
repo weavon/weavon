@@ -1,6 +1,9 @@
+use crate::BoxError;
+use crate::Result;
+use crate::lists::CollectVec as _;
 use std::path::Path;
 
-use weavon::{Error, Result, byte_source::SliceSource, shared::sha256_hex};
+use weavon::{byte_source::SliceSource, shared::sha256_hex};
 use weavon_cos::{
     CosDoc, CosError, CosLimits, FillOptions, InfoKey, OptimizeOptions, PageRange, Placement, Rect,
     RedactOptions, RedactTarget, Rotation, Stamp, StampContent, StampFont, TextStamp, Turn,
@@ -9,7 +12,7 @@ use weavon_cos::{
 };
 
 use super::MAX_BYTES;
-use super::flags::{Flags, bad, usage};
+use super::flags::{Flags, usage};
 use super::forms::{self, Setting};
 use super::{claims, redact};
 use crate::subcommands::document::note;
@@ -31,9 +34,13 @@ pub(super) enum Edit<'a> {
 
 const WORDING: Wording = Wording {
     error: failed,
-    not_saved: "The edited PDF did not pass verification because the saved file is not the same as the edit.",
-    undo_not_saved: "The edited PDF did not pass verification because the undo copy is not the same as the input.",
-    input_changed: "The source changed before replacement.",
+    not_saved: text_id!(
+        "The edited PDF did not pass verification because the saved file is not the same as the edit."
+    ),
+    undo_not_saved: text_id!(
+        "The edited PDF did not pass verification because the undo copy is not the same as the input."
+    ),
+    input_changed: text_id!("The source changed before replacement."),
     #[cfg(unix)]
     sync_error_names_folder: true,
 };
@@ -57,39 +64,37 @@ fn sentence(text: impl std::fmt::Display) -> String {
     format!("{head}{}{stop}", chars.as_str())
 }
 
-pub(super) fn failed(error: impl std::fmt::Display) -> Error {
-    Error::App(sentence(error).into())
+pub(super) fn failed(error: impl std::fmt::Display) -> BoxError {
+    crate::app_err(&sentence(error))
 }
 
-fn font_advice(problem: impl std::fmt::Display) -> Error {
-    failed(format_args!(
-        "{problem}. Install the font pack of its script with `weavon setup --fonts`, or a system font that has it"
+fn font_advice(problem: impl std::fmt::Display) -> BoxError {
+    failed(say!(
+        "{}. Install the font pack of its script with `weavon setup --fonts`, or a system font that has it",
+        display: problem
     ))
 }
 
-pub(super) fn unopened(file: &str, error: CosError) -> Error {
-    failed(format_args!("cannot open {file} because {error}"))
+pub(super) fn unopened(file: &str, error: CosError) -> BoxError {
+    failed(say!("cannot open {} because {}", display: file, error))
 }
 
 fn page_list(list: &str) -> Result<PageRange> {
-    list.parse().map_err(|e| Error::Option(sentence(e).into()))
+    list.parse().map_err(|e| crate::opt_err(&sentence(e)))
 }
 
-pub(super) fn invalid(reason: &str) -> Error {
-    failed(weavon::ast::join_text!(
-        "The edited PDF did not pass verification because ",
-        reason,
-        "."
+pub(super) fn invalid(reason: &str) -> BoxError {
+    failed(say!(
+        "The edited PDF did not pass verification because {}.",
+        reason
     ))
 }
 
-fn with_damage(op: &Edit<'_>, source: &SliceSource<Vec<u8>>, error: Error) -> Error {
+fn with_damage(op: &Edit<'_>, source: &SliceSource<Vec<u8>>, error: BoxError) -> BoxError {
     if matches!(op, Edit::Repair)
         && let Err(damage) = CosDoc::open(source, limits(false))
     {
-        return failed(format_args!(
-            "{error}\nThe input is damaged because {damage}"
-        ));
+        return failed(say!("{}\nThe input is damaged because {}", display: error, damage));
     }
     error
 }
@@ -135,8 +140,8 @@ fn parse(args: &[String]) -> Result<Job<'_>> {
     let dest = match (flags.on("--in-place"), flags.one("--output"), expected) {
         (true, None, Some(hash)) => Destination::Replace(hash),
         (true, _, _) => {
-            return Err(Error::Option(
-                "Use --in-place with --expect-sha256 and without -o.".into(),
+            return Err(opt_err!(
+                "Use --in-place with --expect-sha256 and without -o."
             ));
         }
         (false, Some(out), _) => Destination::Copy(out.into()),
@@ -152,7 +157,7 @@ fn parse(args: &[String]) -> Result<Job<'_>> {
                 .parse()
                 .ok()
                 .and_then(Rotation::from_degrees)
-                .ok_or_else(|| bad(format_args!("The angle {degrees} is not a multiple of 90.")))?;
+                .ok_or_else(|| opt_err!("The angle {} is not a multiple of 90.", degrees))?;
             Edit::Rotate(pages, rotation)
         }
         ("crop", [x1, y1, x2, y2]) => {
@@ -161,9 +166,7 @@ fn parse(args: &[String]) -> Result<Job<'_>> {
             let rect = Rect::new(left, bottom, right, top)
                 .filter(|_| left < right && bottom < top)
                 .ok_or_else(|| {
-                    bad(format_args!(
-                        "The crop box {x1} {y1} {x2} {y2} has no area. LEFT must be less than RIGHT, and BOTTOM must be less than TOP."
-                    ))
+                    opt_err!("The crop box {} {} {} {} has no area. LEFT must be less than RIGHT, and BOTTOM must be less than TOP.", x1, y1, x2, y2)
                 })?;
             Edit::Crop(pages, rect)
         }
@@ -179,9 +182,7 @@ fn parse(args: &[String]) -> Result<Job<'_>> {
             .into_iter()
             .find(|k| k.name().eq_ignore_ascii_case(key))
             .ok_or_else(|| {
-                bad(format_args!(
-                    "{key} is not an information key. Use Title, Author, Subject, Keywords, Creator or Producer."
-                ))
+                opt_err!("{} is not an information key. Use Title, Author, Subject, Keywords, Creator or Producer.", key)
             })?;
             Edit::Info(field, text)
         }
@@ -214,7 +215,7 @@ fn number(text: &str) -> Result<f64> {
     text.parse()
         .ok()
         .filter(|value: &f64| value.is_finite())
-        .ok_or_else(|| bad(format_args!("{text} is not a number.")))
+        .ok_or_else(|| opt_err!("{} is not a number.", text))
 }
 
 fn stamp(flags: &Flags<'_>) -> Result<Stamp> {
@@ -238,7 +239,9 @@ fn stamp(flags: &Flags<'_>) -> Result<Stamp> {
         None => 12.0,
     };
     let font = super::font::covering(text)?.ok_or_else(|| {
-        font_advice("no installed font has a glyph for each character of the stamp text")
+        font_advice(cold!(
+            "no installed font has a glyph for each character of the stamp text"
+        ))
     })?;
     let font = StampFont::Embedded(font);
     let content = TextStamp::new(text, font, size);
@@ -250,6 +253,7 @@ fn stamp(flags: &Flags<'_>) -> Result<Stamp> {
     Ok(stamp)
 }
 
+#[inline(never)]
 pub(super) fn limits(repair: bool) -> CosLimits {
     CosLimits {
         max_repair_len: if repair { MAX_BYTES as u64 } else { 0 },
@@ -269,7 +273,7 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
                 .expected
                 .is_some_and(|hash| !sha256_hex(&bytes).eq_ignore_ascii_case(hash))
         {
-            return Err(failed("The SHA-256 digest does not match the file."));
+            return Err(failed(cold!("The SHA-256 digest does not match the file.")));
         }
         remaining -= bytes.len();
         sources.push(SliceSource(bytes));
@@ -281,7 +285,7 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         .map(|(file, s)| {
             CosDoc::open(s, limits(matches!(job.op, Edit::Repair))).map_err(|e| unopened(file, e))
         })
-        .collect::<Result<Vec<_>>>()?;
+        .try_collect_vec()?;
     let mut bytes = Vec::new();
     let explain = |error| with_damage(&job.op, &sources[0], error);
     write(&job.op, &docs, &mut bytes).map_err(explain)?;
@@ -302,7 +306,7 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         .map_err(explain)?;
         for (file, source) in job.files.iter().zip(&sources) {
             if read(Path::new(file), source.0.len())? != source.0 {
-                return Err(failed("An input file changed during the edit."));
+                return Err(failed(cold!("An input file changed during the edit.")));
             }
         }
         Ok(())
@@ -311,10 +315,9 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
         note(&messages);
     }
     if let (Some(undo), Edit::Redact(_)) = (undo, &job.op) {
-        note(&weavon::ast::join_text!(
-            "The undo copy ",
-            undo.display(),
-            " keeps the removed text."
+        note(&say!(
+            "The undo copy {} keeps the removed text.",
+            display: undo.display()
         ));
     }
     Ok(0)
@@ -328,7 +331,7 @@ fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
         Edit::Info(key, text) => set_info(doc, &[(*key, Some(text))], out),
         Edit::Extract(range) => extract_pages(doc, range, out),
         Edit::Reorder(range) => reorder_pages(doc, range, out),
-        Edit::Merge => merge_documents(&docs.iter().collect::<Vec<_>>(), &limits(false), out),
+        Edit::Merge => merge_documents(&docs.iter().collect_vec(), &limits(false), out),
         Edit::Repair => repair_document(doc, out),
         Edit::Fill { values, flatten } => {
             let values = forms::resolve(doc, values)?;
@@ -358,11 +361,7 @@ fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
                     1 => "1 stream".to_owned(),
                     n => weavon::ast::join_text!(n, " streams"),
                 };
-                return Err(failed(weavon::ast::join_text!(
-                    "The redaction could not read or change ",
-                    streams,
-                    ", so a term can remain in the file. Nothing was written."
-                )));
+                return Err(failed(say!("The redaction could not read or change {}, so a term can remain in the file. Nothing was written.", streams)));
             }
             Ok(())
         }

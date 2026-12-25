@@ -85,6 +85,7 @@ impl<'d, 'c> Layout<'d, 'c> {
             drawn_para_format: None,
             box_end: None,
             figure_counter: 0,
+            figure_caption: String::new(),
             table_counter: 0,
             has_title_on_page_1: false,
             dir_stack: settings.dir.into_iter().collect(),
@@ -592,7 +593,7 @@ impl<'d> Layout<'d, '_> {
                 let Some(Piece::Text(_, id)) = pieces.get_mut(index) else {
                     continue;
                 };
-                let mut style = self.ts.style(*id).clone();
+                let mut style = self.ts.style_with_link(*id);
                 if style.font() != font {
                     continue;
                 }
@@ -722,7 +723,7 @@ impl<'d> Layout<'d, '_> {
                 if self.is_hidden_attr("img", attr) {
                     return Ok(());
                 }
-                let alt = image_alt(alt, &target.title);
+                let alt = image_alt(attr, alt, &target.title);
                 if let Some(piece) = self.image_piece(attr, &alt, &target.url, style)? {
                     out.push(Piece::Image(Box::new(piece)));
                 } else {
@@ -896,6 +897,8 @@ impl<'d> Layout<'d, '_> {
         let align = self.image_align(attr);
         let alt = if self.s.html.is_decorative(attr) {
             ImageAlt::Decorative
+        } else if alt.is_empty() {
+            ImageAlt::Text(self.figure_caption.clone())
         } else {
             ImageAlt::Text(alt.to_owned())
         };

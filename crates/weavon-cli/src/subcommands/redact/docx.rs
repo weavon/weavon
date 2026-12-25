@@ -2,6 +2,7 @@
 
 use super::markup::walk_xml_elements;
 use super::*;
+use crate::lists::CollectVec as _;
 use weavon::ast::slicing::EditExt as _;
 use weavon::shared::IntoText;
 
@@ -89,13 +90,13 @@ pub(super) fn read_part(
 ) -> Result<Option<Vec<u8>>> {
     archive
         .read(name)
-        .map_err(|err| crate::app_err_fmt(format_args!("Cannot read {format} entry {name}: {err}")))
+        .map_err(|err| app_err!("Cannot read {} entry {}: {}", display: format, name, err))
 }
 
 pub(super) fn part_names(archive: &Archive) -> Vec<String> {
     (archive.entry_names().into_iter())
         .map(str::to_owned)
-        .collect()
+        .collect_vec()
 }
 
 /// Decodes XML/HTML/text bytes supporting UTF-8 (with optional BOM) and
@@ -223,10 +224,9 @@ impl OmittedParts {
             let _ = write!(list, "{separator}{count} {name}(s)");
         }
         if !list.is_empty() {
-            note(&weavon_data::concat3(
-                "Warning: The output keeps only the document body. It omits ",
-                &list,
-                ".",
+            note(&say!(
+                "Warning: The output keeps only the document body. It omits {}.",
+                list
             ));
         }
     }
@@ -285,9 +285,9 @@ pub(super) fn harvest_input_sensitive_artifacts(bytes: &[u8]) -> (Vec<String>, V
             }
         }
     }
-    let mut tokens: Vec<String> = tokens.into_iter().collect();
+    let mut tokens: Vec<String> = tokens.into_iter().collect_vec();
     tokens.sort_cold();
-    let mut meta_vals: Vec<String> = meta_vals.into_iter().collect();
+    let mut meta_vals: Vec<String> = meta_vals.into_iter().collect_vec();
     meta_vals.sort_cold();
     (tokens, meta_vals)
 }
@@ -301,7 +301,7 @@ pub(super) fn harvest_input_sensitive_artifacts(bytes: &[u8]) -> (Vec<String>, V
 ///   `docProps/app.xml`, and `docProps/custom.xml` when `scrubs_metadata` is enabled;
 /// - strips EXIF/XMP/comment metadata from every embedded JPEG/PNG/GIF under `word/media/`, and
 ///   refuses a malformed one.
-pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> Result<Vec<u8>> {
+pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> weavon::Result<Vec<u8>> {
     let mut archive = open_package(bytes, "Cannot open DOCX archive for deep scrub")?;
     let names = part_names(&archive);
     let mut writer = ArchiveWriter::new();
@@ -316,43 +316,24 @@ pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> Result<Vec<u8>> {
             continue;
         };
         let out_bytes = if name == "word/comments.xml" {
-            concat!(
-                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
-                r#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" />"#
-            )
+            cold!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:comments xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" />")
             .as_bytes()
             .to_vec()
         } else if scrubs_metadata && name == "docProps/core.xml" {
-            concat!(
-                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
-                r#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" "#,
-                r#"xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" "#,
-                r#"xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">"#,
-                r#"<dc:title></dc:title><dc:creator></dc:creator><cp:keywords></cp:keywords></cp:coreProperties>"#
-            )
+            cold!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:dcterms=\"http://purl.org/dc/terms/\" xmlns:dcmitype=\"http://purl.org/dc/dcmitype/\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><dc:title></dc:title><dc:creator></dc:creator><cp:keywords></cp:keywords></cp:coreProperties>")
             .as_bytes()
             .to_vec()
         } else if scrubs_metadata && name == "docProps/app.xml" {
-            concat!(
-                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
-                r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" />"#
-            )
+            cold!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\" />")
             .as_bytes()
             .to_vec()
         } else if scrubs_metadata && name == "docProps/custom.xml" {
-            concat!(
-                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
-                r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" "#,
-                r#"xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes" />"#
-            )
+            cold!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/custom-properties\" xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\" />")
             .as_bytes()
             .to_vec()
         } else if is_body_part(&name) {
-            let xml_text = decode_xml_bytes(&data).ok_or_else(|| {
-                crate::app_err_fmt(format_args!(
-                    "DOCX XML part {name} is not valid UTF-8 or UTF-16."
-                ))
-            })?;
+            let xml_text = decode_xml_bytes(&data)
+                .ok_or_else(|| app_err!("DOCX XML part {} is not valid UTF-8 or UTF-16.", name))?;
             scrub_docx_body_xml(&xml_text)?.into_bytes()
         } else if name.starts_with("word/media/") {
             match scrub_image_metadata(&data) {
@@ -362,22 +343,24 @@ pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> Result<Vec<u8>> {
                         weavon::ast::is_name!(mime, "image/jpeg" | "image/png" | "image/gif")
                     }) =>
                 {
-                    return Err(crate::app_err_fmt(format_args!(
-                        "Cannot remove the metadata of the image {name}. The image is malformed."
-                    )));
+                    return Err(app_err!(
+                        "Cannot remove the metadata of the image {}. The image is malformed.",
+                        name
+                    )
+                    .into());
                 }
                 None => data,
             }
         } else {
             data
         };
-        writer.write_deflated(&name, &out_bytes).map_err(|err| {
-            crate::app_err_fmt(format_args!("Cannot write DOCX entry {name}: {err}"))
-        })?;
+        writer
+            .write_deflated(&name, &out_bytes)
+            .map_err(|err| app_err!("Cannot write DOCX entry {}: {}", display: name, err))?;
     }
-    writer.finish().map_err(|err| {
-        crate::app_err_fmt(format_args!("Cannot finalize scrubbed DOCX archive: {err}"))
-    })
+    Ok(writer
+        .finish()
+        .map_err(|err| app_err!("Cannot finalize scrubbed DOCX archive: {}", display: err))?)
 }
 
 pub(super) fn has_jpeg_png_or_gif_signature(bytes: &[u8]) -> bool {
@@ -387,10 +370,8 @@ pub(super) fn has_jpeg_png_or_gif_signature(bytes: &[u8]) -> bool {
 }
 
 fn scrub_docx_body_xml(xml_text: &str) -> Result<String> {
-    let mut doc =
-        xml::parse(xml_text, &XmlLimits::default(), XmlOptions::default()).map_err(|err| {
-            crate::app_err_fmt(format_args!("Cannot parse DOCX XML for scrubbing: {err}"))
-        })?;
+    let mut doc = xml::parse(xml_text, &XmlLimits::default(), XmlOptions::default())
+        .map_err(|err| app_err!("Cannot parse DOCX XML for scrubbing: {}", display: err))?;
     scrub_wml_element_tree(&mut doc.root);
     let mut out = String::with_capacity(xml_text.len() + 64);
     out.push_str(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#);

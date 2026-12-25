@@ -97,12 +97,31 @@ impl Node {
     }
 }
 
-fn invalid(pointer: &str, reason: impl Into<String>) -> BoxedError {
+fn invalid(pointer: &str, reason: &str) -> BoxedError {
     IndexError::InvalidSchema {
         pointer: pointer.to_owned(),
-        reason: reason.into(),
+        reason: reason.to_owned(),
     }
     .into()
+}
+
+fn string<'a>(value: JsonValue<'a>, pointer: &str, reason: &str) -> Result<&'a str> {
+    match value.as_str() {
+        Some(text) => Ok(text),
+        None => Err(invalid(pointer, reason)),
+    }
+}
+
+fn each_string<'a>(
+    list: JsonValue<'a>,
+    pointer: &str,
+    reason: &str,
+    each: &mut dyn FnMut(&'a str) -> Result<()>,
+) -> Result<()> {
+    for item in list.items() {
+        each(string(item, pointer, reason)?)?;
+    }
+    Ok(())
 }
 
 pub(super) fn parse(text: &str) -> Result<Node> {
@@ -112,7 +131,7 @@ pub(super) fn parse(text: &str) -> Result<Node> {
         MAX_SCHEMA_BYTES as u64,
     )?;
     let tape = JsonTape::parse_with_max_values(text.as_bytes(), MAX_SCHEMA_VALUES)
-        .map_err(|error| invalid("", error.to_string()))?;
+        .map_err(|error| invalid("", &error.to_string()))?;
     let mut fields = 0;
     let root = node(tape.root(), "", "", 0, &mut fields)?;
     if !matches!(root.shape, Shape::Object(_)) {
@@ -142,9 +161,9 @@ fn node(
         "object" => Shape::Object(properties(value, pointer, depth, fields)?),
         "array" => {
             let items_pointer = format!("{pointer}/items");
-            let items = value
-                .lookup("items")
-                .ok_or_else(|| invalid(pointer, "an array has no items schema"))?;
+            let Some(items) = value.lookup("items") else {
+                return Err(invalid(pointer, "an array has no items schema"));
+            };
             Shape::Array(Box::new(node(
                 items,
                 &items_pointer,
@@ -155,27 +174,28 @@ fn node(
         }
         kind => Shape::Scalar(scalar(value, pointer, kind)?),
     };
-    let mut written = vec![humanize(name)];
-    written.extend(text("title").map(str::to_owned));
-    written.extend(
-        text("description")
-            .filter(|text| text.split_whitespace().count() <= MAX_DESCRIPTION_WORDS)
-            .map(str::to_owned),
-    );
-    if let Some(extra) = value.lookup("x-labels") {
-        for item in extra.items() {
-            let label = item
-                .as_str()
-                .ok_or_else(|| invalid(pointer, "a label of x-labels is not a string"))?;
-            written.push(label.to_owned());
-        }
-    }
-    let mut labels = Vec::new();
-    for label in written {
-        let words = label_words(&label);
+    let mut labels: Vec<Vec<String>> = Vec::new();
+    let mut add = |label: &str| {
+        let words = label_words(label);
         if !words.is_empty() && !labels.contains(&words) {
             labels.push(words);
         }
+    };
+    add(&humanize(name));
+    if let Some(title) = text("title") {
+        add(title);
+    }
+    if let Some(description) = text("description")
+        && description.split_whitespace().count() <= MAX_DESCRIPTION_WORDS
+    {
+        add(description);
+    }
+    if let Some(extra) = value.lookup("x-labels") {
+        let reason = "a label of x-labels is not a string";
+        each_string(extra, pointer, reason, &mut |label| {
+            add(label);
+            Ok(())
+        })?;
     }
     Ok(Node {
         name: name.to_owned(),
@@ -187,35 +207,36 @@ fn node(
 }
 
 fn schema_type<'a>(value: JsonValue<'a>, pointer: &str) -> Result<&'a str> {
-    let names: Vec<&str> = match value.lookup("type") {
-        Some(found) => match found.kind() {
-            JsonKind::String(name) => vec![name],
-            JsonKind::Array => found
-                .items()
-                .map(|item| {
-                    item.as_str()
-                        .ok_or_else(|| invalid(pointer, "a type is not a string"))
-                })
-                .collect::<Result<_, _>>()?,
-            _ => return Err(invalid(pointer, "type is not a string or an array")),
-        },
-        None if value.lookup("properties").is_some() => vec!["object"],
-        None if value.lookup("items").is_some() => vec!["array"],
-        None if value.lookup("enum").is_some() => vec!["string"],
-        None => return Err(invalid(pointer, "the schema has no type")),
-    };
-    let mut types = names.into_iter().filter(|name| *name != "null");
-    match (types.next(), types.next()) {
-        (Some(name), None)
-            if matches!(
-                name,
-                "object" | "array" | "string" | "number" | "integer" | "boolean"
-            ) =>
-        {
-            Ok(name)
+    let mut types = 0;
+    let mut kind = "";
+    let mut name = |name: &'a str| {
+        if name != "null" {
+            types += 1;
+            kind = name;
         }
-        (Some(_), None) => Err(invalid(pointer, "the type is not known")),
-        _ => Err(invalid(pointer, "the schema has more than one type")),
+        Ok(())
+    };
+    if let Some(found) = value.lookup("type") {
+        match found.kind() {
+            JsonKind::String(only) => name(only)?,
+            JsonKind::Array => each_string(found, pointer, "a type is not a string", &mut name)?,
+            _ => return Err(invalid(pointer, "type is not a string or an array")),
+        }
+    } else if value.lookup("properties").is_some() {
+        return Ok("object");
+    } else if value.lookup("items").is_some() {
+        return Ok("array");
+    } else if value.lookup("enum").is_some() {
+        return Ok("string");
+    } else {
+        return Err(invalid(pointer, "the schema has no type"));
+    }
+    if types != 1 {
+        return Err(invalid(pointer, "the schema has more than one type"));
+    }
+    match kind {
+        "object" | "array" | "string" | "number" | "integer" | "boolean" => Ok(kind),
+        _ => Err(invalid(pointer, "the type is not known")),
     }
 }
 
@@ -236,21 +257,17 @@ fn properties(
         }
     }
     if let Some(required) = value.lookup("required") {
-        for item in required.items() {
-            let name = item
-                .as_str()
-                .ok_or_else(|| invalid(pointer, "a required name is not a string"))?;
-            let child = children
-                .iter_mut()
-                .find(|child| child.name == name)
-                .ok_or_else(|| {
-                    invalid(
-                        pointer,
-                        format!("required names {name:?}, which is not a property"),
-                    )
-                })?;
-            child.required = true;
-        }
+        let reason = "a required name is not a string";
+        each_string(required, pointer, reason, &mut |name| {
+            match children.iter_mut().find(|child| child.name == name) {
+                Some(child) => child.required = true,
+                None => {
+                    let reason = format!("required names {name:?}, which is not a property");
+                    return Err(invalid(pointer, &reason));
+                }
+            }
+            Ok(())
+        })?;
     }
     for (index, child) in children.iter().enumerate() {
         let child_pointer = format!("{pointer}/properties/{}", escape_pointer(&child.name));
@@ -272,9 +289,7 @@ fn scalar(value: JsonValue<'_>, pointer: &str, kind: &str) -> Result<Scalar> {
     };
     let pattern = match value.lookup("pattern") {
         Some(found) if kind == Kind::String => {
-            let source = found
-                .as_str()
-                .ok_or_else(|| invalid(pointer, "pattern is not a string"))?;
+            let source = string(found, pointer, "pattern is not a string")?;
             Some(Pattern::parse(source).map_err(|reason| invalid(pointer, reason))?)
         }
         _ => None,
@@ -304,15 +319,14 @@ fn scalar(value: JsonValue<'_>, pointer: &str, kind: &str) -> Result<Scalar> {
 }
 
 fn checks(value: JsonValue<'_>, pointer: &str) -> Result<Vec<Check>> {
-    let operands = |key: &str| -> Result<Option<Vec<Operand>>> {
+    let mut checks = Vec::new();
+    for key in ["x-sum", "x-product"] {
         let Some(found) = value.lookup(key) else {
-            return Ok(None);
+            continue;
         };
         let mut operands = Vec::new();
-        for item in found.items() {
-            let text = item
-                .as_str()
-                .ok_or_else(|| invalid(pointer, format!("an operand of {key} is not a string")))?;
+        let reason = format!("an operand of {key} is not a string");
+        each_string(found, pointer, &reason, &mut |text| {
             let (negative, text) = match text.strip_prefix('-') {
                 Some(rest) => (true, rest),
                 None => (false, text),
@@ -325,23 +339,19 @@ fn checks(value: JsonValue<'_>, pointer: &str) -> Result<Vec<Check>> {
                 None => Source::Field(text.to_owned()),
             };
             operands.push(Operand { negative, source });
-        }
+            Ok(())
+        })?;
         if operands.is_empty() {
-            return Err(invalid(pointer, format!("{key} has no operands")));
+            return Err(invalid(pointer, &format!("{key} has no operands")));
         }
-        Ok(Some(operands))
-    };
-    let mut checks = Vec::new();
-    if let Some(operands) = operands("x-sum")? {
-        checks.push(Check::Sum(operands));
-    }
-    if let Some(operands) = operands("x-product")? {
-        checks.push(Check::Product(operands));
+        checks.push(if key == "x-sum" {
+            Check::Sum(operands)
+        } else {
+            Check::Product(operands)
+        });
     }
     if let Some(found) = value.lookup("x-not-before") {
-        let name = found
-            .as_str()
-            .ok_or_else(|| invalid(pointer, "x-not-before is not a string"))?;
+        let name = string(found, pointer, "x-not-before is not a string")?;
         checks.push(Check::NotBefore(name.to_owned()));
     }
     Ok(checks)
@@ -351,11 +361,11 @@ fn check_operands(siblings: &[Node], index: usize, check: &Check, pointer: &str)
     let sibling = |name: &str| siblings.iter().find(|node| node.name == name);
     let want_numeric = |kind: Option<Kind>| kind.is_some_and(Kind::numeric);
     let own = siblings[index].scalar_kind();
-    let fails = |what: String| Err(invalid(pointer, what));
+    let fails = |what: &str| Err(invalid(pointer, what));
     match check {
         Check::Sum(operands) | Check::Product(operands) => {
             if !want_numeric(own) {
-                return fails(format!(
+                return fails(&format!(
                     "{} is on a field that is not a number",
                     check.rule()
                 ));
@@ -373,7 +383,7 @@ fn check_operands(siblings: &[Node], index: usize, check: &Check, pointer: &str)
                     }
                 };
                 if !want_numeric(kind) {
-                    return fails(format!(
+                    return fails(&format!(
                         "an operand of {} is not a number field",
                         check.rule()
                     ));
@@ -384,7 +394,7 @@ fn check_operands(siblings: &[Node], index: usize, check: &Check, pointer: &str)
             if own != Some(Kind::Date)
                 || sibling(name).and_then(Node::scalar_kind) != Some(Kind::Date)
             {
-                return fails("x-not-before needs two date fields".to_owned());
+                return fails("x-not-before needs two date fields");
             }
         }
     }
@@ -423,12 +433,14 @@ pub(super) fn label_words(text: &str) -> Vec<String> {
             _ => plain.push(c),
         }
     }
-    fold(&plain)
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .skip_while(|word| word.bytes().all(|b| b.is_ascii_digit()))
-        .map(canonical_word)
-        .collect()
+    let mut words = Vec::new();
+    for word in fold(&plain).split(|c: char| !c.is_alphanumeric()) {
+        let is_leading_number = words.is_empty() && word.bytes().all(|b| b.is_ascii_digit());
+        if !word.is_empty() && !is_leading_number {
+            words.push(canonical_word(word));
+        }
+    }
+    words
 }
 
 pub(super) fn canonical_word(word: &str) -> String {

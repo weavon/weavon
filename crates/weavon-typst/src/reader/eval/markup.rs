@@ -1,6 +1,7 @@
+use std::borrow::Cow;
 use std::rc::Rc;
 
-use super::super::lower::{Flow, Item, finish, inline_text, wrap};
+use super::super::lower::{Flow, Item, finish, push_text, wrap};
 use super::super::parser::{Expr, Kind, Mark};
 use super::super::{Attr, Block, Extension, Inline, MathType, Result, limit_error, lower, math};
 use super::{EvalResult, Evaluator, Interrupt, Scope, Selector, Value};
@@ -206,28 +207,19 @@ impl<'a> Evaluator<'a, '_> {
     }
 
     fn markup_text(&mut self, text: &str, out: &mut Flow, depth: usize) -> EvalResult<'a, ()> {
-        self.spend(text.len(), 0)?;
+        self.spend_markup(text.len(), 0)?;
         self.work(text.len() / 64, 0)?;
-        let mut text = text
-            .replace("---", "—")
-            .replace("--", "–")
-            .replace("...", "…")
-            .replace('~', "\u{a0}");
-        if self
-            .settings
-            .get("smartquote")
-            .and_then(|s| s.get("enabled"))
-            .is_none_or(Value::truth)
-        {
-            text = smart_quotes(
-                &text,
-                !matches!(
-                    out.last(),
-                    None | Some(Item::Inline(Inline::Space | Inline::SoftBreak))
-                        | Some(Item::Paragraph)
-                ),
-            );
-        }
+        let quotes = text.contains(['\'', '"'])
+            && self
+                .settings
+                .get("smartquote")
+                .and_then(|s| s.get("enabled"))
+                .is_none_or(Value::truth);
+        let follows_word = !matches!(
+            out.last(),
+            None | Some(Item::Inline(Inline::Space | Inline::SoftBreak)) | Some(Item::Paragraph)
+        );
+        let text = typographic(text, quotes, follows_word);
         if let Some(rule) = self.rule(0, 1 + text.len() / 64, |rule| {
             matches!(
                 &rule.selector,
@@ -245,10 +237,10 @@ impl<'a> Evaluator<'a, '_> {
                     )?;
                     out.append(self.content(value, depth, 0)?);
                 }
-                out.append(inline_text(part));
+                push_text(out, part);
             }
         } else {
-            out.append(inline_text(&text));
+            push_text(out, &text);
         }
         Ok(())
     }
@@ -339,7 +331,7 @@ impl<'a> Evaluator<'a, '_> {
 
     pub(super) fn raw(&mut self, lang: &str, code: &str, block: bool, pos: usize) -> Result<Item> {
         let len = lang.len().saturating_add(code.len());
-        self.spend(len, pos)?;
+        self.spend_markup(len, pos)?;
         self.work(len / 64, pos)?;
         Ok(lower::raw(lang, code, block))
     }
@@ -356,7 +348,7 @@ impl<'a> Evaluator<'a, '_> {
                 return Ok(None);
             };
             let text = if let Value::Content(content) = value {
-                self.spend(content.weight().saturating_add(2), pos)?;
+                self.spend_markup(content.weight().saturating_add(2), pos)?;
                 self.work(content.weight().div_ceil(64), pos)?;
                 let mut text = String::from("{");
                 for inline in lower::inlines(content.as_ref().clone(), true) {
@@ -430,19 +422,26 @@ fn next_list<'a>(marks: &'a [Mark<'a>], index: usize) -> Option<ListMark<'a>> {
     }
 }
 
-fn smart_quotes(text: &str, follows_word: bool) -> String {
+fn typographic(text: &str, quotes: bool, follows_word: bool) -> Cow<'_, str> {
+    if !quotes && !text.contains(['-', '~']) && !text.as_bytes().windows(3).any(|w| w == b"...") {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
     let mut previous = follows_word;
-    text.chars()
-        .map(|c| {
-            let quote = match c {
-                '\'' if previous => '’',
-                '\'' => '‘',
-                '"' if previous => '”',
-                '"' => '“',
-                _ => c,
-            };
-            previous = c.is_alphanumeric() || matches!(c, '.' | ',' | '!' | '?' | ')');
-            quote
-        })
-        .collect()
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let (made, len) = match c {
+            '-' if rest.starts_with("---") => ('—', 3),
+            '-' if rest.starts_with("--") => ('–', 2),
+            '.' if rest.starts_with("...") => ('…', 3),
+            '~' => ('\u{a0}', 1),
+            '\'' if quotes => (if previous { '’' } else { '‘' }, 1),
+            '"' if quotes => (if previous { '”' } else { '“' }, 1),
+            c => (c, c.len_utf8()),
+        };
+        out.push(made);
+        previous = c.is_alphanumeric() || matches!(made, '.' | ',' | '!' | '?' | ')');
+        rest = weavon_core::shared::str_from(rest, len);
+    }
+    Cow::Owned(out)
 }

@@ -22,7 +22,7 @@
 //!   [`Drawing`], with a [`Matrix`], a clip and a [`Shading`] where the picture
 //!   has one. The `color` specials of dvips set the [`Ink`] of the text.
 //! - The packages in `packs/latex/shims` replace LaTeX packages that have only
-//!   a licence of the GPL. Their CJK text is an [`Item::Character`].
+//!   a licence of the GPL. Their CJK text is a [`Graphic::Character`].
 //! - The commands of pdfTeX that work without a PDF file are available, for
 //!   example `\pdfprotrudechars`, `\letterspacefont`, `\pdfmatch` and
 //!   `\pdfsavepos`. The commands `\pdffontexpand` and `\pdfadjustspacing` and
@@ -30,12 +30,16 @@
 //!   changes. A command that only writes a PDF file, for example `\pdfximage`,
 //!   stops the run with [`Halt::PdfMode`], as in pdfTeX when `\pdfoutput` is
 //!   zero.
+//! - [`Engine::display_pages`] gives each page as a [`DisplayPage`] for a
+//!   painter. The page has a [`TextRun`] for the glyphs with one font on one
+//!   baseline. It also has a [`Link`] and a [`Destination`] for the specials of
+//!   hyperref and of dvipdfmx.
 //! - [`Encoding::Utf8`] makes each character one token. The LaTeX kernel reads
 //!   UTF-8 text as bytes and thus needs [`Encoding::Bytes`].
 //!
 //! ```
 //! use weavon_core::PureHost;
-//! use weavon_tex::{Config, Engine, Item, Point, Scaled};
+//! use weavon_tex::{Config, Engine, Graphic, Item, Point, Scaled};
 //!
 //! let mut host = PureHost::default();
 //! let mut engine = Engine::new(&mut host, Config::default())?;
@@ -48,11 +52,11 @@
 //! let page = engine.next_page()?.expect("the program ships one page");
 //! assert_eq!(
 //!     page.items(),
-//!     [Item::Rule {
+//!     [Item::Graphic(Graphic::Rule {
 //!         at: Point { x: Scaled(1 << 16), y: Scaled(5 << 16) },
 //!         width: Scaled(2 << 16),
 //!         height: Scaled(5 << 16),
-//!     }]
+//!     })]
 //! );
 //! assert!(engine.next_page()?.is_none());
 //! # Ok::<(), weavon_tex::Halt>(())
@@ -70,6 +74,7 @@ mod color;
 mod command;
 mod conditional;
 mod display;
+mod display_list;
 mod drawing;
 mod engine;
 mod error;
@@ -98,6 +103,7 @@ mod scaled;
 mod scan;
 mod ship;
 mod show;
+mod special;
 mod store;
 mod stored;
 #[cfg(test)]
@@ -108,9 +114,12 @@ mod token;
 mod word;
 
 pub use budget::Limits;
+pub use display_list::{
+    Area, Destination, DisplayItem, DisplayPage, DisplayPages, Link, PlacedGlyph, TextRun,
+};
 pub use drawing::{
-    Color, Dash, Drawing, Fill, FillRule, Gradient, Ink, LineCap, LineJoin, Matrix, Paint, Segment,
-    Shading, Stroke, Tiles,
+    Color, Dash, Drawing, Fill, FillRule, Gradient, Graphic, Ink, LineCap, LineJoin, Matrix, Paint,
+    Segment, Shading, Stroke, Tiles,
 };
 pub use engine::{Config, Engine};
 pub use error::{Diagnostic, Halt, Limit, Problem};
@@ -121,3 +130,4 @@ pub use mouth::Encoding;
 pub use pack::{BadBox, BoxFault};
 pub use scaled::Scaled;
 pub use ship::{Item, Page, Point};
+pub use special::{Border, Paper, Target};

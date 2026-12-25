@@ -76,13 +76,13 @@ impl Environment for Recorder {
     fn warn(&mut self, text: &str) {
         self.warnings.push(text.to_owned());
     }
-    fn apply_defaults(&mut self, settings: &mut Settings, name: &str) -> Result<()> {
+    fn apply_defaults(&mut self, settings: &mut Settings, name: &str) -> weavon::Result<()> {
         settings.from = Some(name.to_owned());
         Ok(())
     }
 }
 
-fn run(opt: Opt, value: Option<&str>) -> (Result<Step>, Settings, Vec<String>) {
+fn run(opt: Opt, value: Option<&str>) -> (weavon::Result<Step>, Settings, Vec<String>) {
     let mut settings = Settings::default();
     let mut env = Recorder {
         warnings: Vec::new(),

@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
-use super::markup;
+use super::markup::{self, MARKUP_DIVIDER};
 use crate::object::Name;
 use crate::syntax::hex_digit;
 use crate::text;
@@ -26,8 +26,12 @@ impl Pattern {
     }
 }
 
+fn is_ignored(c: char) -> bool {
+    c.is_whitespace() || c == MARKUP_DIVIDER
+}
+
 fn push_folded(text: &str, ignore_case: bool, out: &mut Vec<char>) {
-    for c in text.chars().filter(|c| !c.is_whitespace()) {
+    for c in text.chars().filter(|&c| !is_ignored(c)) {
         if ignore_case {
             out.extend(c.to_lowercase());
         } else {
@@ -85,7 +89,7 @@ fn holds_chars(pattern: &Pattern, chars: impl Iterator<Item = char>) -> bool {
         window.push_back(c);
         window.len() == len && window.iter().eq(&pattern.chars)
     };
-    for c in chars.filter(|c| !c.is_whitespace()) {
+    for c in chars.filter(|&c| !is_ignored(c)) {
         let found = match pattern.ignore_case {
             true => c.to_lowercase().any(&mut push),
             false => push(c),
@@ -182,7 +186,7 @@ fn unescaped(data: &[u8]) -> Vec<u8> {
 }
 
 /// The encodings of XMP metadata (ISO 16684-1, 7.1).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Encoding {
     Utf8,
     Utf16Be,
@@ -192,6 +196,10 @@ pub(super) enum Encoding {
 }
 
 impl Encoding {
+    pub(super) fn is_utf16(self) -> bool {
+        matches!(self, Encoding::Utf16Be | Encoding::Utf16Le)
+    }
+
     /// Reads the encoding from a byte order mark or from the zero bytes of
     /// the first character, which is ASCII (XML 1.0, Appendix F).
     pub(super) fn of_xml(data: &[u8]) -> Encoding {

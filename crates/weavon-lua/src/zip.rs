@@ -1,9 +1,10 @@
 //! ZIP archive operations for Lua.
 
 use std::path::{Component, Path};
+use std::rc::Rc;
 use weavon_core::shared::text_from;
 
-use mlua::{AnyUserData, Lua, Table, UserData, UserDataFields, Value};
+use mlua::{Lua, Table, Value};
 use weavon_archive::{
     media::is_safe_media_path,
     zip::{Archive, ArchiveError, ArchiveLimits, ArchiveWriter},
@@ -12,11 +13,10 @@ use weavon_core::{Context, PathKind, error::io_error};
 
 use crate::construct::Call;
 use crate::host::Host;
-use crate::mediabag::bytes;
-use crate::object::ensure_cache;
 use crate::peek::{Cx, Peek, PeekError, all_choices, is_none_or_nil, mismatch};
 use crate::push;
-use crate::tree::{check_can_alloc_peek, remaining_memory};
+use crate::tree::{check_can_alloc_lua, remaining_memory};
+use crate::typed::{HostType, ensure_cache, host, new_host};
 
 const ARCHIVE: &str = "zip.Archive";
 const ENTRY: &str = "zip.Entry";
@@ -27,50 +27,44 @@ struct LuaArchive(Vec<EntryContents>);
 
 struct LuaEntry(EntryContents);
 
-impl UserData for LuaArchive {
-    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        crate::object::typed_fields(fields, ARCHIVE, &[]);
-    }
+impl HostType for LuaArchive {
+    const NAME: &'static str = ARCHIVE;
 }
 
-impl UserData for LuaEntry {
-    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
-        crate::object::typed_fields(fields, ENTRY, &[]);
-    }
+impl HostType for LuaEntry {
+    const NAME: &'static str = ENTRY;
 }
 
 fn thrown(error: impl std::fmt::Display) -> PeekError {
     PeekError::throw(error.to_string())
 }
 
-fn typed<T: UserData + 'static>(value: &Value, name: &str) -> Peek<AnyUserData> {
-    match value {
-        Value::UserData(data) if data.is::<T>() => Ok(data.clone()),
-        _ => Err(mismatch(name, value)),
-    }
+fn typed<T: HostType>(lua: &Lua, value: &Value) -> Peek<Rc<T>> {
+    host(lua, value).ok_or_else(|| mismatch(lua, T::NAME, value))
 }
 
 fn new_entry(lua: &Lua, path: String, contents: mlua::LuaString, modtime: i64) -> Peek<Value> {
-    Ok(Value::UserData(lua.create_userdata(LuaEntry(
-        EntryContents {
+    new_host(
+        lua,
+        LuaEntry(EntryContents {
             path,
             contents,
             modtime,
-        },
-    ))?))
+        }),
+    )
 }
 
 fn new_archive(lua: &Lua, entries: Vec<EntryContents>) -> Peek<Value> {
-    Ok(Value::UserData(lua.create_userdata(LuaArchive(entries))?))
+    new_host(lua, LuaArchive(entries))
 }
 
-fn archive_entries(lua: &Lua, data: &AnyUserData) -> Peek<Value> {
-    let fields = ensure_cache(lua, data)?;
+fn archive_entries(lua: &Lua, value: &Value) -> Peek<Value> {
+    let archive = typed::<LuaArchive>(lua, value)?;
+    let fields = ensure_cache(lua, value)?;
     let cached = crate::push::raw_get_value(&fields, "entries")?;
     if !matches!(cached, Value::Nil) {
         return Ok(cached);
     }
-    let archive = data.borrow::<LuaArchive>()?;
     let values = archive
         .0
         .iter()
@@ -142,7 +136,7 @@ fn archive(host: &Host, call: &Call) -> Peek<Value> {
     let value = call.argument(0);
     let entries = if is_none_or_nil(&value) {
         vec![]
-    } else if let Ok(bytes) = bytes(call.cx, &value) {
+    } else if let Ok(bytes) = call.cx.bytes(&value) {
         let limits = host.context(|context| Ok(ArchiveLimits::from_limits(&context.limits)))?;
         from_bytes(call.cx, &bytes.as_bytes(), limits)?
     } else {
@@ -156,7 +150,7 @@ fn archive(host: &Host, call: &Call) -> Peek<Value> {
 fn entry(host: &Host, call: &Call) -> Peek<Value> {
     let cx = call.cx;
     let path = call.required(0, "path", |v| cx.text(v))?;
-    let contents = call.required(1, "contents", |v| bytes(cx, v))?;
+    let contents = call.required(1, "contents", |v| cx.bytes(v))?;
     let time = match call.optional(2, "modtime", |v| cx.integral(v))? {
         Some(time) => time,
         None => host.system(|context| Ok(context.host().current_time().unix_seconds))?,
@@ -170,12 +164,12 @@ struct EntryContents {
     modtime: i64,
 }
 
-fn entry_field(cx: &Cx, data: &AnyUserData, key: &str) -> Peek<Value> {
-    let cached = ensure_cache(cx.lua, data)?.raw_get::<Value>(key)?;
+fn entry_field(cx: &Cx, value: &Value, key: &str) -> Peek<Value> {
+    let entry = typed::<LuaEntry>(cx.lua, value)?;
+    let cached = push::raw_get_value(&ensure_cache(cx.lua, value)?, key)?;
     if !matches!(cached, Value::Nil) {
         return Ok(cached);
     }
-    let entry = data.borrow::<LuaEntry>()?;
     Ok(match key {
         "path" => push::text(cx.lua, &entry.0.path)?,
         "modtime" => Value::Integer(entry.0.modtime),
@@ -184,19 +178,18 @@ fn entry_field(cx: &Cx, data: &AnyUserData, key: &str) -> Peek<Value> {
 }
 
 fn read_entry_value(cx: &Cx, value: &Value) -> Peek<EntryContents> {
-    let data = typed::<LuaEntry>(value, ENTRY)?;
-    let path = cx.text(&entry_field(cx, &data, "path")?)?;
-    let modtime = cx.integral(&entry_field(cx, &data, "modtime")?)?;
+    let entry = typed::<LuaEntry>(cx.lua, value)?;
+    let path = cx.text(&entry_field(cx, value, "path")?)?;
+    let modtime = cx.integral(&entry_field(cx, value, "modtime")?)?;
     Ok(EntryContents {
         path: path.into_string(),
         modtime,
-        contents: data.borrow::<LuaEntry>()?.0.contents.clone(),
+        contents: entry.0.contents.clone(),
     })
 }
 
 fn entries(cx: &Cx, archive: &Value) -> Peek<Vec<EntryContents>> {
-    let data = typed::<LuaArchive>(archive, ARCHIVE)?;
-    cx.list(&archive_entries(cx.lua, &data)?, |item| {
+    cx.list(&archive_entries(cx.lua, archive)?, |item| {
         read_entry_value(cx, item)
     })
 }
@@ -219,7 +212,10 @@ fn bytestring(host: &Host, call: &Call) -> Peek<Value> {
             call.cx.lua,
             (contents.len() as u64).saturating_mul(DEFLATE_STEPS_PER_BYTE),
         )?;
-        check_can_alloc_peek(call.cx, writer.written_len().saturating_add(contents.len()))?;
+        check_can_alloc_lua(
+            call.cx.lua,
+            writer.written_len().saturating_add(contents.len()),
+        )?;
         writer
             .write_smallest_with_time(&entry.path, &contents, Some(entry.modtime))
             .map_err(thrown)?;
@@ -228,8 +224,8 @@ fn bytestring(host: &Host, call: &Call) -> Peek<Value> {
     if bytes.len() as u64 > limit {
         return Err(thrown("ZIP archive exceeds the size limit"));
     }
-    check_can_alloc_peek(call.cx, bytes.len().saturating_mul(2))?;
-    Ok(Value::String(call.cx.lua.create_string(bytes)?))
+    check_can_alloc_lua(call.cx.lua, bytes.len().saturating_mul(2))?;
+    push::bytes(call.cx.lua, &bytes)
 }
 
 fn options(call: &Call, index: usize) -> Peek<Option<Table>> {
@@ -237,7 +233,7 @@ fn options(call: &Call, index: usize) -> Peek<Option<Table>> {
     match value {
         Value::Table(table) => Ok(Some(table)),
         v if is_none_or_nil(&v) => Ok(None),
-        other => Err(mismatch("table", &other).thrown()),
+        other => Err(mismatch(call.cx.lua, "table", &other).thrown()),
     }
 }
 
@@ -481,10 +477,10 @@ fn show_entry(file: &FileEntry) -> Peek<()> {
 
 fn property(call: &Call) -> Peek<Vec<Value>> {
     let value = call.argument(0);
-    let Value::UserData(data) = &value else {
-        return Err(mismatch(ENTRY, &value));
-    };
-    let archive = data.is::<LuaArchive>();
+    if !matches!(value, Value::UserData(_)) {
+        return Err(mismatch(call.cx.lua, ENTRY, &value));
+    }
+    let archive = host::<LuaArchive>(call.cx.lua, &value).is_some();
     let key = call.argument(1);
     let known = match &key {
         Value::String(key) if archive => key.as_bytes() == b"entries",
@@ -492,11 +488,11 @@ fn property(call: &Call) -> Peek<Vec<Value>> {
         _ => false,
     };
     match call.name {
-        "get" if known && archive => Ok(vec![archive_entries(call.cx.lua, data)?]),
-        "get" if known => Ok(vec![entry_field(call.cx, data, &call.cx.text(&key)?)?]),
-        "get" => Ok(vec![Value::Nil]),
+        "get" if known && archive => push::one(archive_entries(call.cx.lua, &value)?),
+        "get" if known => push::one(entry_field(call.cx, &value, &call.cx.text(&key)?)?),
+        "get" => push::one(Value::Nil),
         "set" if known => {
-            ensure_cache(call.cx.lua, data)?.raw_set(key, call.argument(2))?;
+            push::raw_set_value_key(&ensure_cache(call.cx.lua, &value)?, key, call.argument(2))?;
             Ok(vec![])
         }
         "set" => Err(PeekError::string_error(
@@ -504,16 +500,16 @@ fn property(call: &Call) -> Peek<Vec<Value>> {
         )),
         _ => {
             let name = if archive { ARCHIVE } else { ENTRY };
-            Ok(vec![push::text(
+            push::one(push::text(
                 call.cx.lua,
-                &format!("{name}: {:p}", data.to_pointer()),
-            )?])
+                &format!("{name}: {:p}", value.to_pointer()),
+            )?)
         }
     }
 }
 
 pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
-    Ok(vec![match call.name {
+    push::one(match call.name {
         "Archive" => archive(host, call)?,
         "Entry" => entry(host, call)?,
         "read_entry" | "zip" => read_paths(host, call)?,
@@ -521,11 +517,11 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
         "extract" => return extract(host, call),
         "get" | "set" | "tostring" => return property(call),
         "contents" => {
-            let data = typed::<LuaEntry>(&call.argument(0), ENTRY)?;
-            call.optional(1, "password", |v| bytes(call.cx, v))?;
-            Value::String(data.borrow::<LuaEntry>()?.0.contents.clone())
+            let entry = typed::<LuaEntry>(call.cx.lua, &call.argument(0))?;
+            call.optional(1, "password", |v| call.cx.bytes(v))?;
+            Value::String(entry.0.contents.clone())
         }
         "symlink" => Value::Nil,
         other => return Err(crate::host::missing("pandoc.zip", other)),
-    }])
+    })
 }

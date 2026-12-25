@@ -4,7 +4,6 @@
 
 use weavon_ast::sort::SortCold;
 
-use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use crate::haskell;
@@ -13,87 +12,8 @@ use crate::markup::{self, Markup, TooDeep};
 use crate::style::haskell_words;
 use crate::unicode_class::{is_alpha_num, is_lower};
 
-/// A variable name. Two names that differ only in case are equal: they
-/// compare with full Unicode case folding, as the upstream `CI Text` does.
-#[derive(Debug, Clone)]
-pub struct Variable {
-    original: String,
-    folded: String,
-}
-
-impl Variable {
-    /// Makes a variable name.
-    pub fn new(name: &str) -> Variable {
-        Variable {
-            original: name.to_owned(),
-            folded: crate::case_fold::fold(name),
-        }
-    }
-
-    /// The name as it was written.
-    pub fn as_str(&self) -> &str {
-        &self.original
-    }
-
-    pub(crate) fn folded_name(&self) -> &str {
-        &self.folded
-    }
-
-    /// The type of the variable, which decides how its value is read.
-    pub fn kind(&self) -> VariableType {
-        variable_type(&self.folded)
-    }
-}
-
-impl PartialEq for Variable {
-    fn eq(&self, other: &Variable) -> bool {
-        self.folded == other.folded
-    }
-}
-
-impl Eq for Variable {}
-
-impl PartialOrd for Variable {
-    fn partial_cmp(&self, other: &Variable) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for Variable {
-    fn cmp(&self, other: &Variable) -> Ordering {
-        self.folded.cmp(&other.folded)
-    }
-}
-
-/// The type of a variable (`VariableType`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VariableType {
-    /// A date, for example `issued`.
-    Date,
-    /// A list of names, for example `author`.
-    Name,
-    /// A number, for example `volume`.
-    Number,
-    /// A plain string with no markup, for example `DOI`.
-    String,
-    /// Text with markup, for example `title`.
-    Standard,
-    /// A name that CSL does not define.
-    Unknown,
-}
-
-/// The type of a variable from its lower-case name (`variableType`).
-#[inline(never)]
-fn variable_type(folded: &str) -> VariableType {
-    match weavon_data::cold::lookup_byte(weavon_data::cold::CITEPROC_VAR_TYPES, folded) {
-        Some(b'D') => VariableType::Date,
-        Some(b'N') => VariableType::Name,
-        Some(b'U') => VariableType::Number,
-        Some(b'S') => VariableType::String,
-        Some(b'T') => VariableType::Standard,
-        _ => VariableType::Unknown,
-    }
-}
+mod variable;
+pub use variable::{Variable, VariableType};
 
 /// The value of a variable (`Val`). `T` is the type of formatted text.
 #[derive(Debug, Clone, PartialEq, Eq)]

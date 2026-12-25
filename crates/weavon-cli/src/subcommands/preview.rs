@@ -1,6 +1,10 @@
 //! `weavon preview`: the live preview server.
 
-use weavon::Result;
+use crate::Result;
+#[cfg(feature = "server")]
+use crate::cold_text::MessageId;
+#[cfg(feature = "server")]
+use crate::lists::CollectVec as _;
 #[cfg(feature = "server")]
 use weavon::ast::slicing::SliceExt as _;
 
@@ -22,9 +26,10 @@ impl Format {
         weavon_server::PreviewFormat::parse(value)
             .map(Format)
             .ok_or_else(|| {
-                crate::opt_err_fmt(format_args!(
-                    "unknown preview format '{value}': use html, slides or pdf"
-                ))
+                opt_err!(
+                    "unknown preview format '{}': use html, slides or pdf",
+                    value
+                )
             })
     }
 }
@@ -32,7 +37,7 @@ impl Format {
 #[cfg(not(feature = "server"))]
 #[inline(never)]
 pub(super) fn run(_arguments: &[String]) -> Result<i32> {
-    Err(crate::app_err("weavon preview needs the `server` feature"))
+    Err(app_err!("weavon preview needs the `server` feature"))
 }
 
 #[cfg(feature = "server")]
@@ -40,20 +45,19 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     use std::net::TcpListener;
     use std::path::PathBuf;
     use std::sync::Arc;
-    use std::thread;
 
     use weavon_server::preview::{PreviewConfig, start_preview};
 
     use super::args::{Arg, Args};
 
-    const KNOWN: &str = "from format port open help";
+    const KNOWN: MessageId = text_id!("from format port open help");
     let mut args = Args::new("preview", KNOWN, arguments);
     let (mut input, mut from, mut format, mut port, mut open) =
         (None, None, Format::default(), 0, false);
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "-f" | "--from" => from = Some(args.value(name, value)?),
+                "-f" | "--from" => from = Some(args.text(name, value)?),
                 "--format" => format = Format::parse(args.text(name, value)?)?,
                 "--port" => port = args.number(name, value)?,
                 "--open" => {
@@ -63,18 +67,18 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 _ => return Err(args.unknown(name)),
             },
             Arg::Positional(path) if input.is_none() => input = Some(path),
-            Arg::Positional(path) => return Err(args.extra(&path)),
+            Arg::Positional(path) => return Err(args.extra(path)),
         }
     }
     let Some(input) = input else {
-        return Err(crate::opt_err(
-            "weavon preview: give a FILE.\nTry weavon preview --help for more information.",
+        return Err(opt_err!(
+            "weavon preview: give a FILE.\nTry weavon preview --help for more information."
         ));
     };
     let input_path = PathBuf::from(&input);
     if !input_path.is_file() {
-        return Err(weavon::error::io_error(
-            &input,
+        return Err(crate::io_error(
+            input,
             "withBinaryFile",
             &std::io::Error::from(std::io::ErrorKind::NotFound),
         ));
@@ -83,13 +87,11 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| std::path::Path::new("."));
-    let canonical_doc_dir = std::fs::canonicalize(doc_dir).map_err(|error| {
-        weavon::error::io_error(&doc_dir.to_string_lossy(), "canonicalize", &error)
-    })?;
+    let canonical_doc_dir = std::fs::canonicalize(doc_dir)
+        .map_err(|error| crate::io_error(&doc_dir.to_string_lossy(), "canonicalize", &error))?;
     #[cfg(unix)]
-    let doc_dir_fd = open_doc_dir_fd(&canonical_doc_dir).map_err(|error| {
-        weavon::error::io_error(&canonical_doc_dir.to_string_lossy(), "open", &error)
-    })?;
+    let doc_dir_fd = open_doc_dir_fd(&canonical_doc_dir)
+        .map_err(|error| crate::io_error(&canonical_doc_dir.to_string_lossy(), "open", &error))?;
 
     // Start the underlying preview watcher/renderer on an internal loopback port,
     // then expose the user-facing loopback listener that serves confined local
@@ -97,25 +99,20 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     // and avoids duplicate WebSocket + EventSource reload subscriptions.
     let backend = start_preview(PreviewConfig {
         input: Some(input_path),
-        from,
+        from: from.map(str::to_owned),
         format: format.0,
         addr: "127.0.0.1:0".to_owned(),
     })
-    .map_err(|error| crate::app_err_fmt(format_args!("weavon preview: {error}")))?;
+    .map_err(|error| app_err!("weavon preview: {}", display: error))?;
     let backend_addr = backend.local_addr();
 
     let listener = TcpListener::bind(weavon::ast::join_text!("127.0.0.1:", port))
-        .map_err(|error| crate::app_err_fmt(format_args!("weavon preview: {error}")))?;
+        .map_err(|error| app_err!("weavon preview: {}", display: error))?;
     let local_addr = listener
         .local_addr()
-        .map_err(|error| crate::app_err_fmt(format_args!("weavon preview: {error}")))?;
+        .map_err(|error| app_err!("weavon preview: {}", display: error))?;
     let url = format!("http://{local_addr}/");
-    super::document::note(&weavon::ast::join_text!(
-        "weavon preview: ",
-        input,
-        " at ",
-        url
-    ));
+    super::document::note(&say!("weavon preview: {} at {}", input, url));
     if open {
         let opener = if cfg!(target_os = "macos") {
             "open"
@@ -145,13 +142,15 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             continue;
         };
         let state = Arc::clone(&state);
-        let _ = thread::Builder::new()
-            .name("weavon-preview-proxy".to_owned())
-            .stack_size(WRAPPER_THREAD_STACK_BYTES)
-            .spawn(move || {
-                let _slot = slot;
-                handle_connection(stream, &state);
-            });
+        let work = move || {
+            let _slot = slot;
+            handle_connection(stream, &state);
+        };
+        let _ = crate::start_thread(
+            "weavon-preview-proxy",
+            WRAPPER_THREAD_STACK_BYTES,
+            Box::new(work),
+        );
     }
     drop(backend);
     Ok(0)
@@ -289,19 +288,19 @@ fn read_request_head(
         if buf.len() >= MAX_REQUEST_HEAD_BYTES {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                "request header too large",
+                cold!("request header too large"),
             ));
         }
         let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
-                "request header deadline exceeded",
+                cold!("request header deadline exceeded"),
             ));
         };
         if remaining.is_zero() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
-                "request header deadline exceeded",
+                cold!("request header deadline exceeded"),
             ));
         }
         let _ = stream.set_read_timeout(Some(remaining));
@@ -438,7 +437,7 @@ fn handle_connection(mut client: std::net::TcpStream, state: &ProxyState) {
 
 #[cfg(feature = "server")]
 fn proxy_content(client: &mut std::net::TcpStream, req: &ParsedHead, state: &ProxyState) {
-    use std::io::{Read as _, Write as _};
+    use std::io::Write as _;
     use std::time::Duration;
 
     let Ok(mut upstream) = std::net::TcpStream::connect(state.backend_addr) else {
@@ -459,9 +458,7 @@ fn proxy_content(client: &mut std::net::TcpStream, req: &ParsedHead, state: &Pro
         return;
     }
     let mut raw = Vec::new();
-    let _ = upstream
-        .take(MAX_CONTENT_BYTES as u64)
-        .read_to_end(&mut raw);
+    let _ = crate::read_at_most(&mut upstream, MAX_CONTENT_BYTES as u64, &mut raw);
     let Some(split) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
         let _ = write_http_response(client, 502, &[], b"invalid preview backend response");
         return;
@@ -503,7 +500,7 @@ fn proxy_content(client: &mut std::net::TcpStream, req: &ParsedHead, state: &Pro
     let header_refs: Vec<(&str, &str)> = out_headers
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))
-        .collect();
+        .collect_vec();
     let _ = write_http_response(client, status_code, &header_refs, final_body.as_bytes());
 }
 
@@ -543,7 +540,7 @@ fn proxy_passthrough(
 ) {
     use std::io::{Read as _, Write as _};
     use std::net::Shutdown;
-    use std::thread;
+
     use std::time::{Duration, Instant};
 
     let backend_addr = state.backend_addr;
@@ -601,15 +598,16 @@ fn proxy_passthrough(
         let (Ok(mut c_read), Ok(mut u_write)) = (client.try_clone(), upstream.try_clone()) else {
             return;
         };
-        let Ok(pump) = thread::Builder::new()
-            .name("weavon-preview-ws".to_owned())
-            .stack_size(WRAPPER_THREAD_STACK_BYTES)
-            .spawn(move || {
-                let _slot = pump_slot;
-                let _ = std::io::copy(&mut c_read, &mut u_write);
-                let _ = u_write.shutdown(Shutdown::Write);
-            })
-        else {
+        let work = move || {
+            let _slot = pump_slot;
+            let _ = std::io::copy(&mut c_read, &mut u_write);
+            let _ = u_write.shutdown(Shutdown::Write);
+        };
+        let Ok(pump) = crate::start_thread(
+            "weavon-preview-ws",
+            WRAPPER_THREAD_STACK_BYTES,
+            Box::new(work),
+        ) else {
             return;
         };
         let _ = std::io::copy(&mut upstream, &mut client);
@@ -746,11 +744,9 @@ fn parse_confined_segments(raw_path: &str) -> std::result::Result<(String, Vec<S
 
 #[cfg(feature = "server")]
 fn read_verified_asset_file(
-    file: std::fs::File,
+    mut file: std::fs::File,
     last: &str,
 ) -> std::result::Result<(Vec<u8>, &'static str), u16> {
-    use std::io::Read as _;
-
     let meta = file.metadata().map_err(|_| 404u16)?;
     if meta.is_dir() {
         return Err(404);
@@ -763,8 +759,7 @@ fn read_verified_asset_file(
         return Err(403);
     }
     let mut bytes = Vec::new();
-    file.take(MAX_ASSET_BYTES.saturating_add(1))
-        .read_to_end(&mut bytes)
+    crate::read_at_most(&mut file, MAX_ASSET_BYTES.saturating_add(1), &mut bytes)
         .map_err(|_| 404u16)?;
     if bytes.len() as u64 > MAX_ASSET_BYTES {
         return Err(403);

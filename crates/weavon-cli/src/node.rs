@@ -2,6 +2,7 @@
 //! defaults file or a metadata file through Aeson, and a JSON reader that
 //! gives the same nodes.
 
+use crate::lists::CollectVec as _;
 use weavon::ast::sort::SortCold;
 
 use weavon::ast::json::JsonWriter;
@@ -103,7 +104,7 @@ impl NodeExt for Node {
             }
             Value::String(text) => VarJson::String(text.to_owned()),
             Value::Sequence(items) => {
-                VarJson::Array(items.iter().map(NodeExt::to_variable_json).collect())
+                VarJson::Array(items.iter().map(NodeExt::to_variable_json).collect_vec())
             }
             Value::Mapping(entries) => {
                 let mut fields = Vec::with_capacity(entries.len());
@@ -190,7 +191,7 @@ fn json_value_to_node(value: weavon::ast::json::JsonValue<'_>) -> Node {
         JsonKind::Array => Node {
             mark: START,
             tag: None,
-            kind: Kind::Sequence(value.items().map(json_value_to_node).collect()),
+            kind: Kind::Sequence(value.items().map(json_value_to_node).collect_vec()),
         },
         JsonKind::Object => {
             let mut entries: Vec<(Node, Node)> = Vec::new();
@@ -238,7 +239,7 @@ pub(crate) fn decode_text(bytes: &[u8]) -> Result<std::borrow::Cow<'_, str>, Yam
                 }
                 unit
             })
-            .collect()
+            .collect_vec()
     };
     let utf32 = |data: &[u8], big: bool| -> String {
         units(data, 4, big)
@@ -250,7 +251,7 @@ pub(crate) fn decode_text(bytes: &[u8]) -> Result<std::borrow::Cow<'_, str>, Yam
         let units: Vec<u16> = units(data, 2, big)
             .into_iter()
             .map(|unit| u16::try_from(unit).unwrap_or(0xfffd))
-            .collect();
+            .collect_vec();
         char::decode_utf16(units)
             .map(|c| c.unwrap_or('\u{fffd}'))
             .collect()

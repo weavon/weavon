@@ -4,6 +4,7 @@
 //! options and input files can mix, `--` ends the options, a long option can
 //! be abbreviated to a unique prefix, and short options can form a cluster.
 
+use crate::lists::CollectVec as _;
 use weavon::ast::slicing::SliceExt as _;
 
 /// The argument of an option.
@@ -469,7 +470,7 @@ fn find_long(name: &str) -> Result<&'static OptDef, Vec<&'static OptDef>> {
     let candidates: Vec<&OptDef> = OPTIONS
         .iter()
         .filter(|def| def.long_names().any(|long| long.starts_with(name)))
-        .collect();
+        .collect_vec();
     match candidates.as_slice() {
         [one] => Ok(one),
         _ => Err(candidates),
@@ -520,11 +521,9 @@ fn parse_long<'a>(
     if let Some(def) = native.iter().find(|def| def.long == name) {
         let value = match (def.value, def.optional, inline) {
             (None, _, Some(_)) => {
-                parsed.errors.push(weavon_data::concat3(
-                    "option `",
-                    &typed,
-                    "' doesn't allow an argument\n",
-                ));
+                parsed
+                    .errors
+                    .push(say!("option `{}' doesn't allow an argument\n", typed));
                 return;
             }
             (None, _, None) => None,
@@ -555,8 +554,7 @@ fn parse_long<'a>(
             return;
         }
         Err(candidates) => {
-            let mut message =
-                weavon_data::concat3("option `", &typed, "' is ambiguous; could be one of:\n");
+            let mut message = say!("option `{}' is ambiguous; could be one of:\n", typed);
             for line in usage_lines(&candidates) {
                 message.push_str(&line);
                 message.push('\n');
@@ -567,11 +565,9 @@ fn parse_long<'a>(
     };
     let value = match (def.arg(), inline) {
         (Arg::None, Some(_)) => {
-            parsed.errors.push(weavon_data::concat3(
-                "option `",
-                &typed,
-                "' doesn't allow an argument\n",
-            ));
+            parsed
+                .errors
+                .push(say!("option `{}' doesn't allow an argument\n", typed));
             return;
         }
         (Arg::None, None) => None,
@@ -589,13 +585,7 @@ fn parse_long<'a>(
 }
 
 fn missing(typed: &str, placeholder: &str) -> String {
-    weavon_data::concat5(
-        "option `",
-        typed,
-        "' requires an argument ",
-        placeholder,
-        "\n",
-    )
+    say!("option `{}' requires an argument {}\n", typed, placeholder)
 }
 
 #[inline(never)]
@@ -761,8 +751,8 @@ fn append_argument(out: &mut String, arg: Arg, separator: &str) {
 
 /// Returns the text of `--help`.
 pub fn help_text() -> String {
-    let all: Vec<&OptDef> = OPTIONS.iter().collect();
-    let mut text = String::from("pandoc [OPTIONS] [FILES]\n");
+    let all: Vec<&OptDef> = OPTIONS.iter().collect_vec();
+    let mut text = String::from(cold!("pandoc [OPTIONS] [FILES]\n"));
     for line in usage_lines(&all) {
         text.push_str(line.trim_end());
         text.push('\n');

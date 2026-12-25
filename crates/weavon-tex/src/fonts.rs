@@ -1,4 +1,5 @@
 use std::fmt::{self, Write};
+use std::rc::Rc;
 
 use crate::budget::{Meter, MeteredVec};
 use crate::engine::{Cmd, Engine, Run};
@@ -33,11 +34,11 @@ pub(crate) enum FontDimen {
     ExtraSpace,
 }
 
-/// A font that the characters of a [`Page`](crate::Page) use.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FontInfo<'a> {
+/// A font that the characters of a page use.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FontInfo {
     /// The name of the font metrics file without its extension.
-    pub name: &'a str,
+    pub name: Rc<str>,
     /// The size at which the program uses the font.
     pub size: Scaled,
     /// The size for which the font is made.
@@ -46,7 +47,7 @@ pub struct FontInfo<'a> {
 
 #[derive(Debug)]
 pub(crate) struct Font {
-    pub(crate) name: Box<str>,
+    pub(crate) name: Rc<str>,
     /// The name that `\the` gives for the font.
     pub(crate) identifier: Name,
     pub(crate) hyphen_char: i32,
@@ -79,6 +80,14 @@ impl Font {
             suffix: "".into(),
             has_ligatures: true,
         })
+    }
+
+    pub(crate) fn info(&self) -> FontInfo {
+        FontInfo {
+            name: self.name.clone(),
+            size: self.metrics.size,
+            design_size: self.metrics.design_size,
+        }
     }
 
     pub(crate) fn remove_ligatures(&mut self) {
@@ -170,13 +179,8 @@ pub(crate) fn font_code(font: u32, code: u32) -> u32 {
 
 impl Engine<'_> {
     /// The font with the number of an [`Item::Glyph`](crate::Item::Glyph).
-    pub fn font_info(&self, font: u16) -> Option<FontInfo<'_>> {
-        let font = self.fonts.get(usize::from(font))?;
-        Some(FontInfo {
-            name: &font.name,
-            size: font.metrics.size,
-            design_size: font.metrics.design_size,
-        })
+    pub fn font_info(&self, font: u16) -> Option<FontInfo> {
+        self.fonts.get(usize::from(font)).map(Font::info)
     }
 
     pub(crate) fn current_font(&self) -> u32 {

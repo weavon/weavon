@@ -5,16 +5,17 @@
 //! here. Weavon writes its own scripts. The scripts of Pandoc are GPL text.
 //! `--bash-completion` keeps its compat-mode script.
 
+use crate::Result;
+use crate::cold_text::MessageId;
+use crate::lists::{CollectVec as _, PushAll as _};
 use std::fmt::Write as _;
 use weavon::ast::SortCold as _;
-
-use weavon::Result;
 
 use super::Subcommand;
 use super::args::{Arg, Args};
 use crate::info::{input_formats, output_formats};
 
-const KNOWN: &str = "help";
+const KNOWN: MessageId = text_id!("help");
 
 /// The shells that have a script.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,17 +35,23 @@ const SHELLS: [(&str, Shell); 4] = [
 
 /// The command that installs the script of each shell, as [`USAGE`] shows
 /// it. `weavon setup` prints the line of the current shell.
-pub(super) const INSTALL: [(&str, &str); 4] = [
+pub(super) const INSTALL: [(&str, MessageId); 4] = [
     (
         "bash",
-        "weavon completions bash > ~/.local/share/bash-completion/completions/weavon",
+        text_id!("weavon completions bash > ~/.local/share/bash-completion/completions/weavon"),
     ),
-    ("zsh", "weavon completions zsh > \"${fpath[1]}/_weavon\""),
+    (
+        "zsh",
+        text_id!("weavon completions zsh > \"${fpath[1]}/_weavon\""),
+    ),
     (
         "fish",
-        "weavon completions fish > ~/.config/fish/completions/weavon.fish",
+        text_id!("weavon completions fish > ~/.config/fish/completions/weavon.fish"),
     ),
-    ("powershell", "weavon completions powershell >> $PROFILE"),
+    (
+        "powershell",
+        text_id!("weavon completions powershell >> $PROFILE"),
+    ),
 ];
 
 /// What an option takes after its name.
@@ -80,14 +87,14 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Option(name, _) => return Err(args.unknown(name)),
-            Arg::Positional(word) if shell.is_none() => shell = Some(parse_shell(&word)?),
-            Arg::Positional(word) => return Err(args.extra(&word)),
+            Arg::Positional(word) if shell.is_none() => shell = Some(parse_shell(word)?),
+            Arg::Positional(word) => return Err(args.extra(word)),
         }
     }
     let shell = shell.ok_or_else(|| {
-        crate::opt_err(
+        opt_err!(
             "weavon completions: a SHELL is necessary (bash, zsh, fish or powershell).\n\
-             Try weavon completions --help for more information.",
+             Try weavon completions --help for more information."
         )
     })?;
     crate::write_stdout(script(shell, &model()).as_bytes())?;
@@ -100,10 +107,11 @@ fn parse_shell(word: &str) -> Result<Shell> {
         .find(|(name, _)| *name == word)
         .map(|(_, shell)| *shell)
         .ok_or_else(|| {
-            crate::opt_err_fmt(format_args!(
-                "weavon completions: unknown shell '{word}'. Use bash, zsh, fish or powershell.\n\
-                 Try weavon completions --help for more information."
-            ))
+            opt_err!(
+                "weavon completions: unknown shell '{}'. Use bash, zsh, fish or powershell.\n\
+                 Try weavon completions --help for more information.",
+                word
+            )
         })
 }
 
@@ -111,7 +119,10 @@ fn sorted(
     first: impl IntoIterator<Item = &'static str>,
     second: &[&'static str],
 ) -> Vec<&'static str> {
-    let mut names: Vec<&'static str> = first.into_iter().chain(second.iter().copied()).collect();
+    let mut names: Vec<&'static str> = first
+        .into_iter()
+        .chain(second.iter().copied())
+        .collect_vec();
     names.sort_cold();
     names.dedup();
     names
@@ -149,7 +160,7 @@ fn value_of(long: &str, arg: Option<&'static str>) -> Value {
                     b.is_ascii_lowercase() || b.is_ascii_digit() || b"|-.".contains(&b)
                 }) =>
         {
-            Value::Words(words.split('|').collect())
+            Value::Words(words.split('|').collect_vec())
         }
         Some(_) => Value::Text,
     }
@@ -160,7 +171,7 @@ fn model() -> Model {
         "convert",
         "Convert files or stdin (explicit alias for default action)",
     )];
-    commands.extend(
+    commands.push_all(
         Subcommand::ALL
             .iter()
             .filter(|command| !command.hidden())
@@ -187,7 +198,7 @@ fn model() -> Model {
                 def.long_names()
                     .map(|name| weavon_data::concat2("--", name)),
             )
-            .collect();
+            .collect_vec();
         let value = value_of(def.first_long(), arg);
         flags.push(Flag { names, value });
     }
@@ -197,7 +208,7 @@ fn model() -> Model {
             .map(|c| format!("-{c}"))
             .into_iter()
             .chain(std::iter::once(weavon_data::concat2("--", def.long)))
-            .collect();
+            .collect_vec();
         // An optional argument comes only after `=`, so the next word is
         // not its value.
         let value = if def.optional {
@@ -228,12 +239,12 @@ fn all_names(model: &Model) -> String {
         .flags
         .iter()
         .flat_map(|flag| flag.names.iter().map(String::as_str))
-        .collect();
+        .collect_vec();
     names.join(" ")
 }
 
 fn command_names(model: &Model) -> String {
-    let names: Vec<&str> = model.commands.iter().map(|(name, _)| *name).collect();
+    let names: Vec<&str> = model.commands.iter().map(|(name, _)| *name).collect_vec();
     names.join(" ")
 }
 
@@ -245,16 +256,15 @@ fn bash(model: &Model) -> String {
             Value::None => {}
             Value::Path | Value::Text => takes_value.extend(flag.names.iter().map(String::as_str)),
             Value::Words(words) => {
-                let _ = writeln!(
-                    cases,
-                    "        {}) words=\"{}\" ;;",
+                cases.push_str(&say!(
+                    "        {}) words=\"{}\" ;;\n",
                     flag.names.join("|"),
                     words.join(" ")
-                );
+                ));
             }
         }
     }
-    let _ = writeln!(cases, "        {}) return 0 ;;", takes_value.join("|"));
+    cases.push_str(&say!("        {}) return 0 ;;\n", takes_value.join("|")));
     crate::cold_text::get(crate::cold_text::COMPLETIONS_BASH)
         .replace("__CASES__", &cases)
         .replace("__OPTIONS__", &all_names(model))
@@ -276,17 +286,16 @@ fn zsh(model: &Model) -> String {
             Value::Path => paths.extend(flag.names.iter().map(String::as_str)),
             Value::Text => texts.extend(flag.names.iter().map(String::as_str)),
             Value::Words(words) => {
-                let _ = writeln!(
-                    cases,
-                    "    ({}) compadd -- {}; return ;;",
+                cases.push_str(&say!(
+                    "    ({}) compadd -- {}; return ;;\n",
                     flag.names.join("|"),
                     words.join(" ")
-                );
+                ));
             }
         }
     }
-    let _ = writeln!(cases, "    ({}) _files; return ;;", paths.join("|"));
-    let _ = writeln!(cases, "    ({}) return 0 ;;", texts.join("|"));
+    cases.push_str(&say!("    ({}) _files; return ;;\n", paths.join("|")));
+    cases.push_str(&say!("    ({}) return 0 ;;\n", texts.join("|")));
     crate::cold_text::get(crate::cold_text::COMPLETIONS_ZSH)
         .replace("__COMMANDS__", &commands)
         .replace("__CASES__", &cases)
@@ -298,16 +307,16 @@ fn fish(model: &Model) -> String {
     let mut text =
         String::from("# Fish completion for weavon. Generated by `weavon completions fish`.\n");
     for (name, summary) in &model.commands {
-        let _ = writeln!(
-            text,
-            "complete -c weavon -n __fish_use_subcommand -a {name} -d '{summary}'"
-        );
+        text.push_str(&say!(
+            "complete -c weavon -n __fish_use_subcommand -a {} -d '{}'\n",
+            name,
+            summary
+        ));
     }
-    let _ = writeln!(
-        text,
-        "complete -c weavon -n '__fish_seen_subcommand_from completions' -f -a '{}'",
+    text.push_str(&say!(
+        "complete -c weavon -n '__fish_seen_subcommand_from completions' -f -a '{}'\n",
         shell_names()
-    );
+    ));
     for flag in &model.flags {
         text.push_str("complete -c weavon");
         for name in &flag.names {
@@ -337,34 +346,34 @@ fn powershell_list(words: &[&str]) -> String {
     let quoted: Vec<String> = words
         .iter()
         .map(|word| weavon_data::concat3("'", word, "'"))
-        .collect();
+        .collect_vec();
     weavon_data::concat3("@(", &(quoted.join(", ")), ")")
 }
 
 fn powershell(model: &Model) -> String {
     let mut commands = String::new();
     for (name, summary) in &model.commands {
-        let _ = writeln!(commands, "        '{name}' = '{summary}'");
+        commands.push_str(&say!("        '{}' = '{}'\n", name, summary));
     }
     let names: Vec<&str> = model
         .flags
         .iter()
         .flat_map(|flag| flag.names.iter().map(String::as_str))
-        .collect();
+        .collect_vec();
     let mut cases = String::new();
     for flag in &model.flags {
-        let names = powershell_list(&flag.names.iter().map(String::as_str).collect::<Vec<_>>());
+        let names = powershell_list(&flag.names.iter().map(String::as_str).collect_vec());
         match &flag.value {
             Value::None => {}
             Value::Path | Value::Text => {
-                let _ = writeln!(cases, "        {{ $_ -cin {names} }} {{ return }}");
+                cases.push_str(&say!("        { $_ -cin {} } { return }\n", names));
             }
             Value::Words(words) => {
-                let _ = writeln!(
-                    cases,
-                    "        {{ $_ -cin {names} }} {{ $candidates = {}; break }}",
+                cases.push_str(&say!(
+                    "        { $_ -cin {} } { $candidates = {}; break }\n",
+                    names,
                     powershell_list(words)
-                );
+                ));
             }
         }
     }
@@ -465,6 +474,7 @@ mod tests {
     #[test]
     fn the_usage_shows_each_install_command() {
         for (shell, command) in INSTALL {
+            let command = crate::cold_text::message(command);
             assert!(parse_shell(shell).is_ok(), "{shell}");
             assert!(
                 Subcommand::Completions

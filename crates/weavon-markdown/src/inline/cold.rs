@@ -11,7 +11,6 @@ use weavon_ast::{
 };
 use weavon_core::Extension;
 use weavon_core::FormatId;
-use weavon_core::options::Abbreviations;
 use weavon_core::shared::{IntoText, text_from};
 use weavon_latex_reader::{CommandClass, RawKind};
 use weavon_markdown_core::block::lists::example_label_len;
@@ -160,7 +159,7 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
         } else {
             None
         };
-        let Some((key, end)) = key.filter(|(key, _)| !self.p.examples.contains_key(key)) else {
+        let Some((key, end)) = key.filter(|(key, _)| !self.p.known().examples.contains(key)) else {
             return self.example_reference(out);
         };
         self.i = end;
@@ -176,7 +175,7 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
         let mut suffix = Vec::new();
         let mut more = Vec::new();
         // Oracle: the text of `@{key}` leaves out the braces.
-        let mut raw = format!("@{key}");
+        let mut raw = ["@", &*key].concat();
         if self.s.byte(open) == Some(b'[')
             && let Some(close) = self.matching_bracket(open)
             && !self.bracket_continues(close)
@@ -220,7 +219,7 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
             return false;
         }
         let label = self.slice(from, from + len);
-        let text = match self.p.examples.get(label).copied() {
+        let text = match self.p.known().examples.get(label).copied() {
             Some((number, defined_on)) => {
                 if defined_on > self.p.source_line && self.ext(Extension::Citations) {
                     self.cite_note_num();

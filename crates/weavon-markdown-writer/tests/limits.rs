@@ -596,3 +596,99 @@ fn the_border_of_a_headless_grid_table_is_linear_in_the_columns() {
         assert!(ratio < 24.0, "ratio {ratio:.1}");
     }
 }
+
+fn write_within(
+    doc: &Pandoc,
+    format: &str,
+    options: &WriterOptions,
+    limit: u64,
+) -> weavon_core::Result<String> {
+    let mut context = Context::pure();
+    context.limits.max_output_size = limit;
+    let text = match format {
+        "llm" => weavon_markdown_writer::write_llm_markdown(doc, options, &mut context),
+        "ssg" => weavon_markdown_writer::write_ssg_markdown(
+            doc,
+            weavon_markdown_writer::SsgDialect::DocusaurusMdx,
+            options,
+            &mut context,
+        ),
+        "round trip" => {
+            weavon_markdown_writer::write_round_trip_markdown(doc, options, &mut context)
+        }
+        format => {
+            let writer = weavon_markdown_writer::writer(format).unwrap();
+            match writer.write(doc, options, &mut context)? {
+                weavon_core::Output::Text(text) => Ok(text),
+                _ => unreachable!("the writer gives text"),
+            }
+        }
+    };
+    text.map(|text| text.into_string())
+}
+
+#[test]
+fn each_writer_accepts_an_output_at_the_limit_and_refuses_a_larger_one() {
+    let word = |text: String| Inline::Str(text.into());
+    let paragraph = (0..12_000)
+        .flat_map(|i| [word(format!("w{i}")), Inline::Space])
+        .collect();
+    let notes_and_references = (0..100)
+        .flat_map(|i| {
+            [
+                Inline::link(
+                    Attr::default(),
+                    vec![word(format!("l{i}"))],
+                    Target::new(format!("u{i}"), ""),
+                ),
+                Inline::Note(vec![Block::Para(vec![word("n".into())])]),
+            ]
+        })
+        .collect();
+    let quotes = nested_blocks(Block::BlockQuote, 60).blocks;
+    let documents = [
+        ("words", vec![Block::Para(paragraph)]),
+        ("rules", vec![Block::HorizontalRule; 10]),
+        ("references", vec![Block::Para(notes_and_references)]),
+        ("grid", vec![table(vec![Block::HorizontalRule; 20])]),
+        ("quotes", quotes),
+        (
+            "nested emphasis",
+            nested_inlines(|c| Inline::Emph(vec![Inline::Space, Inline::Strong(c)]), 50).blocks,
+        ),
+    ];
+    let formats = FORMATS.iter().copied().chain(["llm", "ssg", "round trip"]);
+    for format in formats {
+        let mut options = WriterOptions::default();
+        let name = if FORMATS.contains(&format) {
+            format
+        } else {
+            "markdown"
+        };
+        options.extensions = FormatSpec::parse(name).extensions().unwrap();
+        options.reference_links = true;
+        for template in [None, Some("$body$\n")] {
+            options.template = template.map(|source| {
+                let mut load = |_: &str| Err("no partials");
+                weavon_templates::Template::compile("t", source, 64, &mut load).unwrap()
+            });
+            for (name, content) in &documents {
+                let doc = blocks(content.clone());
+                let text = write_within(&doc, format, &options, u64::MAX).unwrap();
+                let case = format!("{format} {name} {template:?}");
+                let size = u64::try_from(text.len()).unwrap();
+                if size > 256 {
+                    let at_limit = write_within(&doc, format, &options, size);
+                    assert!(at_limit.is_ok_and(|same| same == text), "{case}");
+                }
+                for limit in [size - 1, 256.min(size - 1)] {
+                    let error = write_within(&doc, format, &options, limit).unwrap_err();
+                    assert!(
+                        error.to_string().contains("output limit"),
+                        "{case}: {error}"
+                    );
+                }
+            }
+        }
+    }
+}

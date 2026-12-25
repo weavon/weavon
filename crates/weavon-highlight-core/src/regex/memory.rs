@@ -47,6 +47,9 @@ pub struct LineMemory {
     pub deadline: Option<Instant>,
     pub probe: HashSet<(usize, usize)>,
     pub slow: HashSet<usize>,
+    /// The numbers of the programs of the ordered matcher that stopped on this
+    /// line.
+    pub stopped: HashSet<u64>,
     pub long_tries: usize,
     /// The steps of the set search on this line.
     pub set_steps: usize,
@@ -130,13 +133,9 @@ impl LineMemory {
 
     #[inline]
     pub fn clear(&mut self) {
-        if !self.probe.is_empty() {
-            self.probe.clear();
-        }
-        if !self.slow.is_empty() {
-            self.slow.clear();
-        }
-        // A clear of a large table costs its capacity, also for one entry.
+        clear_set(&mut self.probe);
+        clear_set(&mut self.slow);
+        clear_set(&mut self.stopped);
         if self.entries.capacity() > MAX_KEPT_CAPACITY {
             self.entries = AddressMap::default();
         } else if !self.entries.is_empty() {
@@ -146,5 +145,31 @@ impl LineMemory {
         self.set_steps = 0;
         self.stopped_forks = 0;
         self.contexts.clear();
+    }
+}
+
+/// A clear of a large table costs its capacity, also for one entry, so this
+/// releases a large table.
+fn clear_set<T>(set: &mut HashSet<T>) {
+    if set.capacity() > MAX_KEPT_CAPACITY {
+        *set = HashSet::default();
+    } else if !set.is_empty() {
+        set.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clear_releases_the_large_tables_of_a_line() {
+        let mut memory = LineMemory::default();
+        memory.stopped.extend(0..100_000);
+        memory.probe.extend((0..100_000).map(|at| (at, at)));
+        memory.clear();
+        assert!(memory.stopped.is_empty() && memory.probe.is_empty());
+        assert!(memory.stopped.capacity() <= MAX_KEPT_CAPACITY);
+        assert!(memory.probe.capacity() <= MAX_KEPT_CAPACITY);
     }
 }

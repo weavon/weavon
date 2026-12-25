@@ -1,10 +1,6 @@
 use super::*;
 
-pub(crate) fn join_abbreviations(
-    mut xs: Vec<Inline>,
-    _abbreviations: &Abbreviations,
-    ends: &AbbreviationEnds,
-) -> Vec<Inline> {
+pub(crate) fn join_abbreviations(mut xs: Vec<Inline>, ends: &AbbreviationEnds) -> Vec<Inline> {
     let only_dot = ends.only_dot;
     let len = xs.len();
     let mut read = 0usize;
@@ -17,7 +13,7 @@ pub(crate) fn join_abbreviations(
             | Inline::Superscript(inner)
             | Inline::Subscript(inner)
             | Inline::Quoted(_, inner) => {
-                *inner = join_abbreviations(std::mem::take(inner), _abbreviations, ends);
+                *inner = join_abbreviations(std::mem::take(inner), ends);
             }
             Inline::Str(s) => {
                 let maybe = if only_dot {
@@ -58,7 +54,7 @@ pub(crate) fn join_abbreviations(
                 | Inline::Quoted(_, inner),
             ) = xs.get_mut(read)
         {
-            *inner = join_abbreviations(std::mem::take(inner), _abbreviations, ends);
+            *inner = join_abbreviations(std::mem::take(inner), ends);
         }
         let joins = if read == start_join {
             true

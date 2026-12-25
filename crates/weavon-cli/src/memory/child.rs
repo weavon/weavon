@@ -5,6 +5,7 @@
 //! named error, so the `weavon` program runs a conversion with a limit in a
 //! child process of itself.
 
+use crate::lists::CollectVec as _;
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, BufRead, BufReader, IsTerminal, Write};
@@ -69,7 +70,7 @@ fn child_args(args: &[String]) -> Option<(Stream, Vec<String>)> {
         return None;
     };
     (marker == CHILD_ARGUMENT).then(|| {
-        let args = std::iter::once(program).chain(rest).cloned().collect();
+        let args = std::iter::once(program).chain(rest).cloned().collect_vec();
         let stream = match stderr.as_str() {
             "tty" => Stream::Terminal,
             "drawing" => Stream::Drawing,
@@ -135,7 +136,7 @@ pub(crate) fn record_output(path: &Path) {
     let made: Vec<&Path> = path
         .ancestors()
         .filter(|path| fs::symlink_metadata(path).is_err())
-        .collect();
+        .collect_vec();
     let mut text = String::new();
     for path in made.into_iter().rev() {
         text.push_str(&path.to_string_lossy());
@@ -286,17 +287,15 @@ fn signal_exit_code(_: ExitStatus) -> i32 {
 #[cfg(unix)]
 fn end_with_parent() {
     let parent = std::os::unix::process::parent_id();
-    let _ = std::thread::Builder::new()
-        .name("weavon-parent".into())
-        .stack_size(32 << 10)
-        .spawn(move || {
-            loop {
-                std::thread::sleep(PARENT_POLL);
-                if std::os::unix::process::parent_id() != parent {
-                    std::process::exit(1);
-                }
+    let work = move || {
+        loop {
+            std::thread::sleep(PARENT_POLL);
+            if std::os::unix::process::parent_id() != parent {
+                std::process::exit(1);
             }
-        });
+        }
+    };
+    let _ = crate::start_thread("weavon-parent", 32 << 10, Box::new(work));
 }
 
 #[cfg(not(unix))]

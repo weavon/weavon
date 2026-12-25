@@ -157,21 +157,19 @@ impl Renderer<'_> {
     }
 }
 
-pub(super) fn table_rows(table: &Table) -> Vec<(&Row, usize)> {
+pub(super) fn table_rows<'t>(table: &'t Table) -> Vec<(&'t Row, usize)> {
     let mut rows = Vec::new();
     // Row spans stop at the end of their row group.
-    for group in std::iter::once(table.head.rows.as_slice())
-        .chain(
-            table
-                .bodies
-                .iter()
-                .flat_map(|body| [body.head.as_slice(), body.body.as_slice()]),
-        )
-        .chain(std::iter::once(table.foot.rows.as_slice()))
-    {
+    let mut add = |group: &'t [Row]| {
         let end = rows.len() + group.len();
         rows.extend(group.iter().map(|row| (row, end)));
+    };
+    add(&table.head.rows);
+    for body in &table.bodies {
+        add(&body.head);
+        add(&body.body);
     }
+    add(&table.foot.rows);
     rows
 }
 

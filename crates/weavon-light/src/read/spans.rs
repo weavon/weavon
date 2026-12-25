@@ -182,9 +182,13 @@ pub(super) fn join<'a>(
 
 /// Returns `true` when `text` has a tag of an element that can span lines.
 fn may_span(text: &str) -> bool {
-    ["<verbatim>", "<code>", "<math>", "<class"]
-        .iter()
-        .any(|tag| text.contains(tag))
+    text.match_indices('<').any(|(at, _)| {
+        text.get(at..).is_some_and(|tag| {
+            ["<verbatim>", "<code>", "<math>", "<class"]
+                .iter()
+                .any(|open| tag.starts_with(open))
+        })
+    })
 }
 
 /// Returns the offset of the first `close` at or after `from`. `missing` is

@@ -62,8 +62,8 @@ MUTANTS = [
         "M05",
         "nested transparent divs flatten to their leaves",
         f"{ALIGN}/linker.rs",
-        "stack.extend(children.into_iter().rev());",
-        "out.extend(children);",
+        "stack.extend(self.child_list(side, u).into_iter().rev());",
+        "out.extend(self.child_list(side, u));",
         "weavon-align",
     ),
     (
@@ -102,8 +102,8 @@ MUTANTS = [
         "M10",
         "a join takes the last source",
         f"{ALIGN}/similar.rs",
-        "item.join = joined.last().copied();",
-        "item.join = joined.first().copied();",
+        "item.join = Some(i);",
+        "item.join = item.join.or(Some(i));",
         "weavon-align",
     ),
     (
@@ -142,7 +142,7 @@ MUTANTS = [
         "X03",
         "a copy outside the chain takes the nearest source copy",
         f"{ALIGN}/linker.rs",
-        "let k = list.partition_point(|&s| s < anchor);",
+        "let k = list.partition_point(|&(_, _, s)| s < anchor);",
         "let k = 0;",
         "weavon-align",
     ),
@@ -150,7 +150,7 @@ MUTANTS = [
         "X04",
         "a common function word weighs 0",
         f"{ALIGN}/similar.rs",
-        "        if function_words().contains(&token) {\n            return 0;\n        }\n",
+        "        if function_words().contains(token) {\n            return 0;\n        }\n",
         "",
         "weavon-align",
     ),
@@ -158,11 +158,8 @@ MUTANTS = [
         "X05",
         "a split covers half the weight of its source",
         f"{ALIGN}/similar.rs",
-        ".filter(|&i| {\n"
-        "                cover.copy_at(i as usize) * 100\n"
-        "                    >= SPLIT_COVER_PERCENT * src_total.copy_at(i as usize)\n"
-        "            })",
-        ".filter(|_| true)",
+        "candidate.cover * 100 >= SPLIT_COVER_PERCENT * candidate.total",
+        "candidate.cover <= candidate.total",
         "weavon-align",
     ),
     (
@@ -177,8 +174,12 @@ MUTANTS = [
         "X07",
         "a token in more than 32 sources gives no postings",
         f"{ALIGN}/similar.rs",
-        "            if list.len() > POSTING_CAP {\n                continue;\n            }\n",
-        "",
+        "            list.extend(postings.of(token).take(POSTING_CAP + 1));\n"
+        "            budget.spend(1 + list.len().min(POSTING_CAP));\n"
+        "            if list.is_empty() || list.len() > POSTING_CAP {\n",
+        "            list.extend(postings.of(token));\n"
+        "            budget.spend(1 + list.len().min(POSTING_CAP));\n"
+        "            if list.is_empty() {\n",
         "weavon-align",
     ),
     (
@@ -203,8 +204,8 @@ MUTANTS = [
         "X10",
         "a text box with no tree content follows its anchor paragraph",
         f"{ALIGN}/draw.rs",
-        "None if !story.is_some_and(|s| used_stories.contains(&s)) => anchor_at(para),",
-        "None if false => anchor_at(para),",
+        "None if !story.is_some_and(|s| used_stories.copy_at(items.position(s))) => {",
+        "None if false => {",
         "weavon-align",
     ),
     (
@@ -218,17 +219,17 @@ MUTANTS = [
     (
         "X12",
         "a body ghost with no drawn neighbour goes to the top",
-        f"{ALIGN}/draw.rs",
-        "StoryKind::Body => Some(Gap {",
-        "StoryKind::Header => Some(Gap {",
+        f"{ALIGN}/linker.rs",
+        "homes: vec![(scene.body(), Gap::TOP)],",
+        "homes: Vec::new(),",
         "weavon-align",
     ),
     (
         "X13",
         "a ghost in a cell with no drawn neighbour goes to its cell",
-        f"{ALIGN}/draw.rs",
-        "StoryKind::Cell { table, cell } => cells.get(&(table, cell)).map(in_slot),",
-        "StoryKind::Cell { .. } => None,",
+        f"{ALIGN}/linker/table.rs",
+        "self.homes.push((story, Gap::start(t, slot)));",
+        "let _ = (story, slot);",
         "weavon-align",
     ),
     (

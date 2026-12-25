@@ -1,5 +1,6 @@
-use mlua::{AnyUserData, Value};
+use mlua::Value;
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::CellExt as _;
 use weavon_core::{
     Extensions, HighlightMethod, HtmlMathMethod, LoadedFile, ReaderOptions, Text, WriterOptions,
 };
@@ -12,9 +13,9 @@ use super::{
     writer_object,
 };
 use crate::construct::Call;
-use crate::object::ensure_cache;
 use crate::peek::{Cx, LuaText, Peek, PeekError, mismatch, retrieving};
 use crate::push;
+use crate::typed::{HostType as _, ensure_cache, host, type_name};
 
 /// Pandoc 3.14 library default abbreviations for `pandoc.ReaderOptions{}`.
 const LIBRARY_DEFAULT_ABBREVIATIONS: [&str; 28] = [
@@ -29,20 +30,17 @@ pub(crate) fn reader_options(cx: &Cx, value: &Value) -> Peek<ReaderOptions> {
 }
 
 fn reader_parts(cx: &Cx, value: &Value) -> Peek<Parts<ReaderOptions>> {
-    if let Value::UserData(data) = value {
-        if let Ok(object) = data
-            .borrow::<LuaReaderOptions>()
-            .map(|object| LuaReaderOptions::clone(&object))
-        {
-            let LuaReaderOptions(options, names, assigned) = object;
-            return settle(cx, data, (options, names), &assigned, set_reader);
-        }
-        if let Ok(options) = data.borrow::<ReadOnlyReaderOptions>() {
-            return Ok((options.0.clone(), None));
-        }
+    if let Some(object) = host::<LuaReaderOptions>(cx.lua, value) {
+        let LuaReaderOptions(options, names, assigned) = &*object;
+        let assigned = assigned.read_ref().clone();
+        let parts = (options.clone(), names.clone());
+        return settle(cx, value, parts, &assigned, set_reader);
+    }
+    if let Some(options) = host::<ReadOnlyReaderOptions>(cx.lua, value) {
+        return Ok((options.0.clone(), None));
     }
     let Value::Table(table) = value else {
-        return Err(mismatch("ReaderOptions userdata or table", value));
+        return Err(mismatch(cx.lua, "ReaderOptions userdata or table", value));
     };
     let mut options = ReaderOptions::default();
     let mut abbreviations = std::collections::BTreeSet::new();
@@ -79,13 +77,13 @@ fn from_table<O>(
 /// can correct it.
 fn settle<O>(
     cx: &Cx,
-    data: &AnyUserData,
+    object: &Value,
     mut parts: Parts<O>,
     assigned: &[&'static str],
     set: Setter<O>,
 ) -> Peek<Parts<O>> {
     if !assigned.is_empty() {
-        let cache = ensure_cache(cx.lua, data)?;
+        let cache = ensure_cache(cx.lua, object)?;
         for &key in assigned {
             set(
                 cx,
@@ -117,15 +115,26 @@ fn assign(
     Ok(name)
 }
 
-/// Records a field of the options object `data` for the next use. Returns
-/// `None` when the options are read-only.
-fn record(data: &AnyUserData, key: &str, value: &Value) -> Peek<Option<&'static str>> {
-    if let Ok(mut reader) = data.borrow_mut::<LuaReaderOptions>() {
-        let LuaReaderOptions(options, _, assigned) = &mut *reader;
-        assign(assigned, &reader_fields(options), key, value).map(Some)
-    } else if let Ok(mut writer) = data.borrow_mut::<LuaWriterOptions>() {
-        let LuaWriterOptions(options, _, assigned) = &mut *writer;
-        assign(assigned, &writer_fields(options), key, value).map(Some)
+/// Returns `None` when the options are read-only.
+fn record(cx: &Cx, object: &Value, key: &str, value: &Value) -> Peek<Option<&'static str>> {
+    if let Some(reader) = host::<LuaReaderOptions>(cx.lua, object) {
+        let LuaReaderOptions(options, _, assigned) = &*reader;
+        assign(
+            &mut assigned.write_ref(),
+            &reader_fields(options),
+            key,
+            value,
+        )
+        .map(Some)
+    } else if let Some(writer) = host::<LuaWriterOptions>(cx.lua, object) {
+        let LuaWriterOptions(options, _, assigned) = &*writer;
+        assign(
+            &mut assigned.write_ref(),
+            &writer_fields(options),
+            key,
+            value,
+        )
+        .map(Some)
     } else {
         Ok(None)
     }
@@ -142,7 +151,7 @@ fn set_reader(
             let Value::Table(set) = value else {
                 return Err(PeekError::throw(format!(
                     "{}\n\twhile retrieving Set",
-                    mismatch("table", value).text()
+                    mismatch(cx.lua, "table", value).text()
                 )));
             };
             let mut items = std::collections::BTreeSet::new();
@@ -178,16 +187,14 @@ pub(crate) fn writer_options(cx: &Cx, value: &Value) -> Peek<WriterOptions> {
 }
 
 fn writer_parts(cx: &Cx, value: &Value) -> Peek<Parts<WriterOptions>> {
-    if let Value::UserData(data) = value
-        && let Ok(object) = data
-            .borrow::<LuaWriterOptions>()
-            .map(|object| LuaWriterOptions::clone(&object))
-    {
-        let LuaWriterOptions(options, names, assigned) = object;
-        return settle(cx, data, (options, names), &assigned, set_writer);
+    if let Some(object) = host::<LuaWriterOptions>(cx.lua, value) {
+        let LuaWriterOptions(options, names, assigned) = &*object;
+        let assigned = assigned.read_ref().clone();
+        let parts = (options.clone(), names.clone());
+        return settle(cx, value, parts, &assigned, set_writer);
     }
     let Value::Table(table) = value else {
-        return Err(mismatch("WriterOptions userdata or table", value));
+        return Err(mismatch(cx.lua, "WriterOptions userdata or table", value));
     };
     from_table(cx, table, (WriterOptions::default(), None), set_writer)
 }
@@ -201,58 +208,59 @@ fn set_writer(
     key: &str,
     value: &Value,
 ) -> Peek<()> {
-    match key {
+    let on = truthy(value);
+    weavon_ast::match_name! { key,
         "chunk_template" => o.chunk_template = weavon_core::shared::text_owned(json_text(value)?),
         "cite_method" => o.cite_method = named(&CITE_METHODS, "citation method:", value)?,
         "columns" => o.columns = integral(cx, value)?,
         "dpi" => o.dpi = integral(cx, value)?,
         "email_obfuscation" => {
             o.email_obfuscation = named(&OBFUSCATION_METHODS, "obfuscation method", value)?;
-        }
-        EPUB_CHAPTER_LEVEL | SPLIT_LEVEL => o.split_level = integral(cx, value)?,
+        },
+        "epub_chapter_level" | "split_level" => o.split_level = integral(cx, value)?,
         "epub_fonts" => o.epub_fonts = text_list(cx, value)?,
         "epub_metadata" => o.epub_metadata = cx.text(value).ok(),
         "epub_subdirectory" => {
             o.epub_subdirectory = weavon_core::shared::text_owned(json_text(value)?);
-        }
-        "epub_title_page" => o.epub_title_page = truthy(value),
+        },
+        "epub_title_page" => o.epub_title_page = on,
         "extensions" => (o.extensions, *names) = extensions(cx, value)?,
         "figure_caption_position" => {
             o.figure_caption_position = named(&CAPTION_POSITIONS, "caption position", value)?;
-        }
-        "html_q_tags" => o.html_q_tags = truthy(value),
+        },
+        "html_q_tags" => o.html_q_tags = on,
         "identifier_prefix" => {
             o.identifier_prefix = cx.text(value).map_err(PeekError::thrown)?;
-        }
-        "incremental" => o.incremental = truthy(value),
-        "link_images" => o.link_images = truthy(value),
-        "list_of_figures" => o.list_of_figures = truthy(value),
-        "list_of_tables" => o.list_of_tables = truthy(value),
-        "list_tables" => o.list_tables = truthy(value),
+        },
+        "incremental" => o.incremental = on,
+        "link_images" => o.link_images = on,
+        "list_of_figures" => o.list_of_figures = on,
+        "list_of_tables" => o.list_of_tables = on,
+        "list_tables" => o.list_tables = on,
         "number_offset" => {
             o.number_offset = cx
                 .list(value, |item| cx.integral(item))
                 .map_err(PeekError::thrown)?;
-        }
-        "number_sections" => o.number_sections = truthy(value),
-        "prefer_ascii" => o.prefer_ascii = truthy(value),
+        },
+        "number_sections" => o.number_sections = on,
+        "prefer_ascii" => o.prefer_ascii = on,
         "reference_doc" => o.reference_doc = cx.text(value).ok(),
-        "reference_links" => o.reference_links = truthy(value),
+        "reference_links" => o.reference_links = on,
         "reference_location" => {
             o.reference_location = named(&REFERENCE_LOCATIONS, "reference location", value)?;
-        }
-        "section_divs" => o.section_divs = truthy(value),
-        "setext_headers" => o.setext_headers = truthy(value),
+        },
+        "section_divs" => o.section_divs = on,
+        "setext_headers" => o.setext_headers = on,
         "slide_level" => o.slide_level = cx.integral(value).ok(),
         "tab_stop" => o.tab_stop = integral(cx, value)?,
         "table_caption_position" => {
             o.table_caption_position = named(&CAPTION_POSITIONS, "caption position", value)?;
-        }
-        "table_of_contents" => o.table_of_contents = truthy(value),
+        },
+        "table_of_contents" => o.table_of_contents = on,
         "toc_depth" => o.toc_depth = integral(cx, value)?,
         "top_level_division" => {
             o.top_level_division = named(&TOP_LEVEL_DIVISIONS, "top level division", value)?;
-        }
+        },
         "wrap_text" => o.wrap_text = named(&WRAP_OPTIONS, "wrap method", value)?,
         "variables" => {
             o.variables = crate::template::context(cx, value).map_err(|error| {
@@ -262,14 +270,14 @@ fn set_writer(
                     error
                 }
             })?;
-        }
+        },
         "template" => {
             o.template = match crate::template::extract_template(cx, value) {
                 Ok(template) => Some(template),
                 Err(error) if error.is_failure() => None,
                 Err(error) => return Err(error),
             };
-        }
+        },
         "html_math_method" => o.html_math_method = math_method(cx, value)?,
         "highlight_method" => match value {
             Value::String(name) if name.as_bytes() == b"default" => {
@@ -411,29 +419,29 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             let (options, names) = call.required(0, "opts", |value| {
                 retrieving("ReaderOptions", reader_parts(cx, value))
             })?;
-            return Ok(reader_object(cx, &options, names.as_deref())?);
+            return reader_object(cx, &options, names.as_deref());
         }
         "WriterOptions" => {
             let (options, names) = call.required(0, "opts", |value| {
                 retrieving("WriterOptions", writer_parts(cx, value))
             })?;
-            return Ok(writer_object(cx, &options, names.as_deref())?);
+            return writer_object(cx, &options, names.as_deref());
         }
         _ => {}
     }
     let object = call.argument(0);
-    let Value::UserData(data) = &object else {
-        return Err(mismatch("ReaderOptions or WriterOptions", &object));
-    };
+    if !matches!(object, Value::UserData(_)) {
+        return Err(mismatch(cx.lua, "ReaderOptions or WriterOptions", &object));
+    }
     let key = if let Value::String(key) = call.argument(1) {
         key.text()
     } else {
         weavon_ast::Text::default()
     };
-    let cache = ensure_cache(cx.lua, data)?;
+    let cache = ensure_cache(cx.lua, &object)?;
     if call.name == "set" {
         let value = call.argument(2);
-        let Some(name) = record(data, &key, &value)? else {
+        let Some(name) = record(cx, &object, &key, &value)? else {
             return Err(PeekError::throw(
                 "This ReaderOptions value is read-only.".into(),
             ));
@@ -450,7 +458,7 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
     // table again.
     let record_table = |value: &Value| -> Peek<()> {
         if matches!(value, Value::Table(_)) {
-            record(data, &key, value)?;
+            record(cx, &object, &key, value)?;
         }
         Ok(())
     };
@@ -461,27 +469,30 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             return Ok(cached);
         }
     }
-    if call.name == "tostring" && data.is::<ReadOnlyReaderOptions>() {
+    if call.name == "tostring" && type_name(cx.lua, &object) == Some(ReadOnlyReaderOptions::NAME) {
         return Err(PeekError::string_error(
             "ReaderOptions expected, got ReaderOptions (read-only)\n\twhile retrieving function argument opts\n\twhile retrieving arguments for function ".into(),
         ));
     }
     let writer;
     let reader;
-    let (fields, names) = if data.is::<LuaWriterOptions>() {
+    let (fields, names) = if type_name(cx.lua, &object) == Some(LuaWriterOptions::NAME) {
         writer = writer_parts(cx, &object)?;
         let (options, names) = &writer;
         if call.name == "tostring" {
             let text = show_writer(options, names.as_deref(), cx.max_depth);
-            return Ok(push::text(cx.lua, &text)?);
+            return push::text(cx.lua, &text);
         }
         (writer_fields(options), names.as_deref())
-    } else if data.is::<LuaReaderOptions>() || data.is::<ReadOnlyReaderOptions>() {
+    } else if matches!(
+        type_name(cx.lua, &object),
+        Some(LuaReaderOptions::NAME | ReadOnlyReaderOptions::NAME)
+    ) {
         reader = reader_parts(cx, &object)?;
         let (options, names) = &reader;
         if call.name == "tostring" {
             let text = show_reader(options, names.as_deref(), cx.max_depth);
-            return Ok(push::text(cx.lua, &text)?);
+            return push::text(cx.lua, &text);
         }
         (reader_fields(options), names.as_deref())
     } else {

@@ -4,7 +4,7 @@ use std::num::NonZeroU64;
 use std::rc::Rc;
 
 use weavon_core::shared::civil_date;
-use weavon_core::{Context, Host, Timestamp};
+use weavon_core::{CancelToken, Context, Host, Timestamp};
 
 use crate::align::Alignment;
 use crate::budget::{Budget, Limits, Meter, MeteredVec};
@@ -42,6 +42,9 @@ pub struct Config {
     pub encoding: Encoding,
     /// The limits of the run.
     pub limits: Limits,
+    /// A token that stops the run with [`Halt::Cancelled`]. Any thread can
+    /// cancel it.
+    pub cancel: Option<CancelToken>,
 }
 
 impl Default for Config {
@@ -51,6 +54,7 @@ impl Default for Config {
             search_path: Vec::new(),
             encoding: Encoding::default(),
             limits: Limits::default(),
+            cancel: None,
         }
     }
 }
@@ -143,7 +147,7 @@ pub struct Engine<'h> {
     pub(crate) config: Config,
     start: Timestamp,
     pub(crate) budget: Budget,
-    next_deadline_check: u64,
+    next_poll: u64,
     pub(crate) meter: Meter,
     saved_values: Meter,
     pub(crate) names: Names,
@@ -226,7 +230,7 @@ impl<'h> Engine<'h> {
             host,
             config,
             budget: Budget::new(limits.steps),
-            next_deadline_check: u64::MAX,
+            next_poll: u64::MAX,
             names: Names::new(limits.names, meter.clone()),
             list: Level::new(Mode::Vertical, &meter),
             hyphenation: Hyphenation::new(&meter),
@@ -334,7 +338,7 @@ impl<'h> Engine<'h> {
     pub fn push_text(&mut self, name: &str, text: impl AsRef<[u8]>) -> Result<(), Halt> {
         let text = text.as_ref().into();
         let source = self.source(name, Origin::File, text, self.config.encoding)?;
-        self.next_deadline_check = u64::MAX;
+        self.next_poll = u64::MAX;
         self.push_frame(Frame::Source(Box::new(source)))
     }
 
@@ -377,20 +381,26 @@ impl<'h> Engine<'h> {
         &self.written
     }
 
+    #[inline]
     pub(crate) fn charge(&mut self, cost: usize) -> Run<()> {
-        let cost = NonZeroU64::new(cost as u64).unwrap_or(NonZeroU64::MIN);
-        let before = self.budget.left();
-        self.budget.spend(cost)?;
-        let after = self.budget.left();
-        debug_assert!(after < before, "each step makes the budget smaller");
-        if after <= self.next_deadline_check {
-            const DEADLINE_INTERVAL: u64 = 1 << 16;
-            self.next_deadline_check = after.saturating_sub(DEADLINE_INTERVAL);
-            if Context::check_deadline_at(self.config.limits.deadline).is_err() {
-                return Err(Halt::Limit(Limit::Deadline));
-            }
+        self.budget
+            .spend(NonZeroU64::new(cost as u64).unwrap_or(NonZeroU64::MIN))?;
+        if self.budget.left() <= self.next_poll {
+            self.poll()?;
         }
         Ok(())
+    }
+
+    #[cold]
+    fn poll(&mut self) -> Run<()> {
+        const POLL_INTERVAL: u64 = 1 << 16;
+        self.next_poll = self.budget.left().saturating_sub(POLL_INTERVAL);
+        let cancel = self.config.cancel.as_ref();
+        if cancel.is_some_and(CancelToken::is_cancelled) {
+            return Err(Halt::Cancelled);
+        }
+        Context::check_deadline_at(self.config.limits.deadline)
+            .map_err(|_| Halt::Limit(Limit::Deadline))
     }
 
     pub(crate) fn nested<T>(&mut self, body: impl FnOnce(&mut Self) -> Run<T>) -> Run<T> {

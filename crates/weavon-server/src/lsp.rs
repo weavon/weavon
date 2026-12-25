@@ -11,7 +11,9 @@
 //! The server reads files only in the workspace roots of `initialize`. When
 //! `initialize` names no root, it reads files only in the folder that a
 //! document had when the client opened it. On Unix, a different folder that
-//! later takes the path of such a folder gives no file.
+//! later takes the path of such a folder gives no file. On Windows, the server
+//! keeps such a folder open, and the system refuses to rename or to delete the
+//! folder and the folders above it.
 
 use std::collections::VecDeque;
 use std::io::{self, BufReader, Read, Write};
@@ -362,7 +364,10 @@ impl Lsp<'_> {
                             _ if uri.ends_with(".md") => Some("markdown"),
                             _ => None,
                         };
-                        let doc = Doc::open(uri, text.to_owned(), from);
+                        let doc = match self.roots {
+                            Roots::PerDocument => Doc::open(uri, text.to_owned(), from),
+                            Roots::Workspace(_) => Doc::new(uri, text.to_owned(), from),
+                        };
                         self.docs.retain(|doc| doc.uri != uri);
                         self.docs.push(doc);
                     },
@@ -615,6 +620,7 @@ mod tests {
         let cancelled = CancelToken::new();
         cancelled.cancel();
         assert!(lsp.bibliography(&uri, Some(&cancelled)).is_none());
+        drop(lsp);
         std::fs::remove_dir_all(&base).unwrap();
     }
 
@@ -639,6 +645,7 @@ mod tests {
         let bib = lsp.bibliography(&uri, None).unwrap();
         let keys: Vec<&str> = bib.iter().map(|e| e.key.as_str()).collect();
         assert_eq!(keys, ["a"], "the entry after the budget is not read");
+        drop(lsp);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

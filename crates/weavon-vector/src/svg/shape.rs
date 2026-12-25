@@ -4,8 +4,9 @@ use crate::VecResult;
 use crate::scene::{Item, PathSeg, Transform};
 use crate::svg_path::{charge_segments, ellipse_path, parse_path_data, parse_points, rect_path};
 
+use super::SvgParser;
+use super::dom::{Node, Tag};
 use super::style::{StyleState, parse_length};
-use super::{Node, SvgParser};
 
 /// Computes the endpoint position and tangent angle (radians) at the start or
 /// end of a path, for orienting SVG markers.
@@ -38,7 +39,7 @@ pub(super) fn path_endpoint_tangent(segs: &[PathSeg], at_start: bool) -> Option<
 /// Parses a length from its text, the reference of a percentage, and the font size.
 pub(super) type LengthParser = fn(&str, f64, f64) -> Option<f64>;
 
-impl Node {
+impl Node<'_> {
     pub(super) fn length(
         &self,
         name: &str,
@@ -50,11 +51,11 @@ impl Node {
     }
 }
 
-impl SvgParser<'_> {
+impl<'a> SvgParser<'a> {
     /// Reads four lengths of `node` that alternate between the x and y axes.
     pub(super) fn axis_lengths(
         &self,
-        node: &Node,
+        node: &Node<'_>,
         names: [&str; 4],
         font_size: f64,
         parse: LengthParser,
@@ -65,12 +66,9 @@ impl SvgParser<'_> {
 
     pub(super) fn extract_shape_path(
         &mut self,
-        node_id: usize,
+        node: &Node<'_>,
         font_size: f64,
     ) -> VecResult<Vec<PathSeg>> {
-        let Some(node) = self.nodes.get(node_id) else {
-            return Ok(Vec::new());
-        };
         let (vw, vh) = (self.viewport_w, self.viewport_h);
         let lengths = |names| {
             self.axis_lengths(node, names, font_size, parse_length)
@@ -78,8 +76,8 @@ impl SvgParser<'_> {
         };
         let text = |name| node.attr(name).unwrap_or("");
 
-        let segs = weavon_ast::match_name! { node.tag.as_str(),
-            "rect" => {
+        let segs = match node.tag {
+            Some(Tag::Rect) => {
                 let [x, y, w, h] = lengths(["x", "y", "width", "height"]);
                 let rx = node.length("rx", vw, font_size, parse_length);
                 let ry = node.length("ry", vh, font_size, parse_length);
@@ -89,29 +87,36 @@ impl SvgParser<'_> {
                     charge_segments(&mut self.total_segments, self.limits, needed)?;
                 }
                 rect_path(x, y, w, h, rx, ry)
-            },
-            "circle" | "ellipse" => {
+            }
+            Some(tag @ (Tag::Circle | Tag::Ellipse)) => {
                 let [cx, cy, mut rx, mut ry] = lengths(["cx", "cy", "rx", "ry"]);
-                if node.tag == "circle" {
+                if tag == Tag::Circle {
                     let diag = (vw * vw + vh * vh).sqrt() / std::f64::consts::SQRT_2;
-                    rx = node.length("r", diag, font_size, parse_length).unwrap_or(0.0);
+                    rx = node
+                        .length("r", diag, font_size, parse_length)
+                        .unwrap_or(0.0);
                     ry = rx;
                 }
                 if rx > 0.0 && ry > 0.0 {
                     charge_segments(&mut self.total_segments, self.limits, 6)?;
                 }
                 ellipse_path(cx, cy, rx, ry)
-            },
-            "line" => {
+            }
+            Some(Tag::Line) => {
                 let [x1, y1, x2, y2] = lengths(["x1", "y1", "x2", "y2"]);
                 charge_segments(&mut self.total_segments, self.limits, 2)?;
                 vec![PathSeg::MoveTo(x1, y1), PathSeg::LineTo(x2, y2)]
-            },
-            "polyline" | "polygon" => {
-                let closed = node.tag == "polygon";
-                parse_points(text("points"), closed, self.limits, &mut self.total_segments)?
-            },
-            "path" => parse_path_data(text("d"), self.limits, &mut self.total_segments)?,
+            }
+            Some(tag @ (Tag::Polyline | Tag::Polygon)) => {
+                let closed = tag == Tag::Polygon;
+                parse_points(
+                    text("points"),
+                    closed,
+                    self.limits,
+                    &mut self.total_segments,
+                )?
+            }
+            Some(Tag::Path) => parse_path_data(text("d"), self.limits, &mut self.total_segments)?,
             _ => Vec::new(),
         };
         Ok(segs)
@@ -127,18 +132,15 @@ impl SvgParser<'_> {
         endpoint: (f64, f64, f64),
         at_start: bool,
         stroke_width: f64,
-        parent_style: &StyleState,
+        parent_style: &StyleState<'a>,
         parent_xform: Transform,
         depth: usize,
         items: &mut Vec<Item>,
     ) -> VecResult<()> {
-        let Some(&node_id) = self.ids.get(marker_id) else {
+        let Some(node) = self.by_id(marker_id).filter(|n| n.is(Tag::Marker)) else {
             return Ok(());
         };
         let (px, py, angle) = endpoint;
-        let Some(node) = self.nodes.get(node_id).filter(|n| n.tag == "marker") else {
-            return Ok(());
-        };
         let view_box = node.view_box();
         let number = |name| {
             node.attr(name)
@@ -177,8 +179,8 @@ impl SvgParser<'_> {
             clip: parent_style.clip.clone(),
             ..StyleState::default()
         };
-        for cid in self.element_children(node_id) {
-            self.visit_element(cid, &marker_style, marker_xform, depth + 1, false, items)?;
+        for child in self.elements(node) {
+            self.visit_element(child, &marker_style, marker_xform, depth + 1, false, items)?;
         }
         Ok(())
     }

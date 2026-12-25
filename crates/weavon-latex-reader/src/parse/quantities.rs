@@ -5,7 +5,7 @@ use weavon_core::shared::{IntoText, text_from};
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(super) fn measurement(&mut self, name: &str, out: &mut Inlines) -> R<()> {
         let options = self
-            .bracket_tokens()
+            .bracket_tokens()?
             .map_or_else(Text::default, |tokens| self.tokens_text(&tokens));
         let per_symbol = weavon_ast::is_name!(name, "si" | "unit" | "SIlist" | "qtylist")
             && key_value_options(&options)
@@ -34,11 +34,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 self.check_argument(name, 0)?;
             }
             let value = self.argument_text()?;
-            let prefix = if has_unit
-                && self
-                    .peek_raw()
-                    .is_some_and(|tok| tok.kind() == Kind::Other('['))
-            {
+            let prefix = if has_unit && self.peek_raw().is_some_and(|tok| tok.is_other('[')) {
                 self.inlines_until_bracket(true)?.unwrap_or_default()
             } else {
                 Vec::new()
@@ -143,17 +139,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 look.next();
                 gap += 1;
             }
-            if look
-                .peek()
-                .is_some_and(|tok| tok.kind() == Kind::Other('['))
-            {
+            if look.peek().is_some_and(|tok| tok.is_other('[')) {
                 for _ in 0..gap {
                     tokens.next();
                 }
-                while tokens
-                    .next_if(|tok| tok.kind() == Kind::Other('['))
-                    .is_some()
-                {
+                while tokens.next_if(|tok| tok.is_other('[')).is_some() {
                     let Some(end) = self.option_end_of(&tokens) else {
                         return false;
                     };
@@ -186,9 +176,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 && self.tok_first_text(tok).bytes().all(|b| b.is_ascii_digit())
         };
         let integer = tokens.next_if(is_digits).is_some();
-        let decimal = tokens
-            .next_if(|tok| tok.kind() == Kind::Other('.'))
-            .is_some();
+        let decimal = tokens.next_if(|tok| tok.is_other('.')).is_some();
         if integer || decimal {
             let _ = tokens.next_if(is_digits);
         }
@@ -226,9 +214,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if integer {
             self.bump();
         }
-        let decimal = self
-            .peek_raw()
-            .is_some_and(|tok| tok.kind() == Kind::Other('.'));
+        let decimal = self.peek_raw().is_some_and(|tok| tok.is_other('.'));
         if decimal {
             self.bump();
         }

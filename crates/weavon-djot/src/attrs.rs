@@ -83,11 +83,8 @@ pub(crate) fn parse(mut text: &str) -> Option<(Attr, &str)> {
         }
         if let Some(comment) = text.strip_prefix('%') {
             let end = comment.find(['%', '}'])?;
-            text = if comment.as_bytes().get(end).copied().unwrap_or(0) == b'%' {
-                weavon_core::shared::str_from(comment, end + 1)
-            } else {
-                weavon_core::shared::str_from(comment, end)
-            };
+            let rest = weavon_core::shared::str_from(comment, end);
+            text = rest.strip_prefix('%').unwrap_or(rest);
             continue;
         }
         let first = text.as_bytes().first().copied()?;
@@ -99,12 +96,11 @@ pub(crate) fn parse(mut text: &str) -> Option<(Attr, &str)> {
             if end == 0 {
                 return None;
             }
+            let name = weavon_core::shared::text_from(weavon_core::shared::str_to(body, end));
             if first == b'#' {
-                attr.id = weavon_core::shared::text_from(body.get(..end).unwrap_or_default());
+                attr.id = name;
             } else {
-                attr.classes.push(weavon_core::shared::text_from(
-                    body.get(..end).unwrap_or_default(),
-                ));
+                attr.classes.push(name);
             }
             text = body.get(end..).unwrap_or_default();
             continue;
@@ -121,22 +117,16 @@ pub(crate) fn parse(mut text: &str) -> Option<(Attr, &str)> {
         let body = weavon_core::shared::str_from(text, end).strip_prefix('=')?;
         let value;
         if let Some(body) = body.strip_prefix('"') {
-            let mut chars = body.char_indices();
+            let mut chars = body.chars();
             let mut result = String::new();
             loop {
-                let (offset, c) = chars.next()?;
-                if c == '"' {
-                    text = body.get(offset + 1..).unwrap_or_default();
-                    break;
-                }
-                if c == '\\'
-                    && let Some((_, next)) = chars.next()
-                {
-                    result.push(next);
-                } else {
-                    result.push(c);
+                match chars.next()? {
+                    '"' => break,
+                    '\\' => result.push(chars.next().unwrap_or('\\')),
+                    c => result.push(c),
                 }
             }
+            text = chars.as_str();
             value = result;
         } else {
             let end = body

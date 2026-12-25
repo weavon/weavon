@@ -1,19 +1,26 @@
-use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline, Target, Text};
 use weavon_core::shared::text_from;
 
-use super::{Bracket, Kind, LinkDef, Parser};
+use super::tape::{Event, Piece, offset};
+use super::{LinkDef, Parser};
 use crate::FastHashMap;
 use crate::scan::{
     normalize_label_cow, scan_link_destination, scan_link_label, scan_link_title, skip_spnl,
     unescape_destination_str, unescape_str,
 };
 
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Bracket {
+    at: usize,
+    delims: usize,
+    image: bool,
+    bracket_after: bool,
+    /// Byte position after the opening bracket.
+    start: usize,
+}
+
 impl<'a, 'e> Parser<'a, 'e> {
     pub(super) fn parse_bare_autolink(&mut self) -> bool {
-        if !self.has_dot {
-            return false;
-        }
         let Some(first) = self.char_at(self.pos) else {
             return false;
         };
@@ -46,7 +53,7 @@ impl<'a, 'e> Parser<'a, 'e> {
                 end = Some(self.link_path(p));
             }
         }
-        if end.is_none() && self.has_at {
+        if end.is_none() && self.may_have_emails {
             let p = self.runs().email_end.get(start).copied().unwrap_or(start);
             if p > start
                 && self.byte(p) == b'@'
@@ -65,7 +72,7 @@ impl<'a, 'e> Parser<'a, 'e> {
         url.push_str(prefix);
         url.push_str(slice);
         self.pos = end;
-        self.append_inline(Inline::link(Attr::default(), label, Target::new(url, "")));
+        self.push_inline(Inline::link(Attr::default(), label, Target::new(url, "")));
         true
     }
 
@@ -190,20 +197,25 @@ impl<'a, 'e> Parser<'a, 'e> {
     }
 
     fn pop_bracket(&mut self) {
-        self.brackets.pop();
-        self.link_floor = self.link_floor.min(self.brackets.len());
+        self.tape.brackets.pop();
+        self.link_floor = self.link_floor.min(self.tape.brackets.len());
     }
 
-    pub(super) fn push_bracket(&mut self, node: usize, image: bool, start: usize) {
-        self.bracket_bottom.get_or_insert(start.saturating_sub(1));
-        if let Some(last) = self.brackets.last_mut() {
+    pub(super) fn push_bracket(&mut self, image: bool) {
+        self.push(Event::Bracket {
+            image,
+            start: offset(self.token_start),
+        });
+        self.bracket_bottom.get_or_insert(self.pos - 1);
+        if let Some(last) = self.tape.brackets.last_mut() {
             last.bracket_after = true;
         }
-        self.brackets.push(Bracket {
-            node,
+        self.tape.brackets.push(Bracket {
+            at: self.tape.events.len() - 1,
+            delims: self.tape.delims.len(),
             image,
             bracket_after: false,
-            start,
+            start: self.pos,
         });
     }
 
@@ -216,8 +228,7 @@ impl<'a, 'e> Parser<'a, 'e> {
             return true;
         }
         self.pos += 1;
-        let node = self.append(Kind::Bracket("["));
-        self.push_bracket(node, false, self.pos);
+        self.push_bracket(false);
         true
     }
 
@@ -263,7 +274,7 @@ impl<'a, 'e> Parser<'a, 'e> {
             s.trim_matches([' ', '\t', '\n', '\r'])
         }
         self.pos = close + 2;
-        self.append_inline(Inline::link(
+        self.push_inline(Inline::link(
             Attr::new("", vec!["wikilink".into()], Vec::new()),
             crate::builder::text(trim(&title)),
             Target::new(trim(&url), ""),
@@ -297,20 +308,19 @@ impl<'a, 'e> Parser<'a, 'e> {
         };
         self.pos = end;
         if self.env.current_note.is_some() {
-            self.append_inline(Inline::Str(weavon_ast::Text::default()));
+            self.push_inline(Inline::Str(weavon_ast::Text::default()));
         } else {
             let blocks = blocks.clone();
-            self.append_inline(Inline::Note(blocks));
+            self.push_inline(Inline::Note(blocks));
         }
         true
     }
 
-    pub(super) fn close_bracket(&mut self) {
+    pub(super) fn close_bracket(&mut self) -> bool {
         self.pos += 1;
         let after = self.pos;
-        let Some(opener) = self.brackets.last().cloned() else {
-            self.append_text("]");
-            return;
+        let Some(&opener) = self.tape.brackets.last() else {
+            return false;
         };
         if self.config().spans
             && self.peek() == b'{'
@@ -319,17 +329,15 @@ impl<'a, 'e> Parser<'a, 'e> {
             self.pos = end;
             self.bracket_end = Some(end);
             let attr = crate::attrs::merge(pairs, Attr::default());
-            self.finish_bracket(&opener, after, opener.image, |children| {
+            return self.finish_bracket(opener, after, opener.image, |children| {
                 Inline::span(attr, children)
             });
-            return;
         }
-        let index = self.brackets.len().saturating_sub(1);
+        let index = self.tape.brackets.len().saturating_sub(1);
         if !opener.image && index < self.link_floor {
             self.bracket_end = Some(after);
             self.pop_bracket();
-            self.append_text("]");
-            return;
+            return false;
         }
         let mut found: Option<(Target, Attr)> = None;
         if self.peek() == b'(' {
@@ -373,103 +381,85 @@ impl<'a, 'e> Parser<'a, 'e> {
                 }
             }
         }
-        match found {
-            Some((target, mut attr)) => {
-                self.bracket_end = Some(self.pos);
-                if self.config().attributes
-                    && let Some((end, extra)) = crate::attrs::parse_attributes(self.text, self.pos)
-                {
-                    self.pos = end;
-                    attr = crate::attrs::merge(extra, attr);
-                }
-                let image = opener.image;
-                let made = self.finish_bracket(&opener, after, false, |children| {
-                    if image {
-                        Inline::image(attr, children, target)
-                    } else {
-                        Inline::link(attr, children, target)
+        let Some((target, mut attr)) = found else {
+            self.pop_bracket();
+            self.pos = after;
+            self.bracket_end = Some(after);
+            // With no chunk between the bottom and the opener, `processBs` moves its
+            // bottom after the closer, and a `[]` right after it never pairs: it
+            // stays text, and attributes after it go to the token `]` only.
+            let opener_at = opener.start.saturating_sub(1);
+            if self.bracket_bottom.is_none_or(|bottom| opener_at <= bottom) {
+                self.bracket_bottom = Some(after);
+                if self.s.get(after..after + 2) == Some(b"[]") {
+                    self.pos = after + 2;
+                    self.flush();
+                    for start in after - 1..self.pos {
+                        self.push_text(start, start + 1);
                     }
-                });
-                if made && !image {
-                    self.link_floor = self.brackets.len();
+                    return true;
                 }
             }
-            None => {
-                self.pop_bracket();
-                self.pos = after;
-                self.bracket_end = Some(after);
-                self.append_text("]");
-                // With no chunk between the bottom and the opener, `processBs` moves its
-                // bottom after the closer, and a `[]` right after it never pairs: it
-                // stays text, and attributes after it go to the token `]` only.
-                let opener_at = opener.start.saturating_sub(1);
-                if self.bracket_bottom.is_none_or(|bottom| opener_at <= bottom) {
-                    self.bracket_bottom = Some(after);
-                    if self.s.get(after..after + 2) == Some(b"[]") {
-                        self.token_start = after;
-                        self.pos = after + 1;
-                        self.append_text("[");
-                        self.token_start = self.pos;
-                        self.pos += 1;
-                        self.append(Kind::Token("]".into()));
-                    }
-                }
-            }
+            return false;
+        };
+        self.bracket_end = Some(self.pos);
+        if self.config().attributes
+            && let Some((end, extra)) = crate::attrs::parse_attributes(self.text, self.pos)
+        {
+            self.pos = end;
+            attr = crate::attrs::merge(extra, attr);
         }
+        let image = opener.image;
+        let made = self.finish_bracket(opener, after, false, |children| {
+            if image {
+                Inline::image(attr, children, target)
+            } else {
+                Inline::link(attr, children, target)
+            }
+        });
+        if made && !image {
+            self.link_floor = self.tape.brackets.len();
+        }
+        made
     }
 
-    /// Makes an inline from the nodes after the opener. Returns `false` when the
-    /// nesting limit stops it.
-    /// Makes an inline from the nodes after the opener. When the nesting limit
-    /// stops it, the text after `]` (at `after`) is read again as text.
     fn finish_bracket(
         &mut self,
-        opener: &Bracket,
+        opener: Bracket,
         after: usize,
         bang: bool,
         make: impl FnOnce(Vec<Inline>) -> Inline,
     ) -> bool {
+        self.pop_bracket();
         if self.exhausted {
-            self.pop_bracket();
             self.pos = after;
-            self.append_text("]");
             return false;
         }
-        self.process_emphasis(Some(opener.node));
-        self.pop_bracket();
-        let mut depth = 0;
-        let mut cursor = self.nodes.get(opener.node).and_then(|n| n.next);
-        while let Some(index) = cursor {
-            crate::steps::add(1);
-            depth = depth.max(self.node_depth(index));
-            cursor = self.nodes.get(index).and_then(|n| n.next);
-        }
+        self.flush();
+        self.process_emphasis(opener.delims);
+        let last = self.tape.events.len();
+        let (count, depth) = self.tape.measure(opener.at + 1, last);
         if depth + 1 >= self.env.depth_budget {
             self.exhausted = true;
             self.pos = after;
-            self.append_text("]");
             return false;
         }
-        let (children, depth) = self.take_between(opener.node, None);
-        let node = opener.node;
+        let children = self.emit(opener.at + 1, last, count);
         let inline = make(children);
-        let start = self.nodes.at(node).source.start + usize::from(bang);
         let end = if matches!(inline, Inline::Span(..)) {
             self.pos
         } else {
             self.bracket_end.unwrap_or(self.pos)
         };
-        let index = self.insert_after(node, Kind::Inline(inline, depth + 1));
-        self.nodes[index].source = start..end;
+        self.tape.delims.truncate(opener.delims);
+        self.tape.events.truncate(opener.at);
+        let mut start = opener.start - 1 - usize::from(opener.image);
         if bang {
-            if let Some(n) = self.nodes.get_mut(node) {
-                n.kind = Kind::Token("!".into());
-                n.source.end = start;
-            }
-        } else {
-            self.unlink(node);
+            self.push_text(start, start + 1);
+            start += 1;
         }
-        self.tail = Some(index);
+        self.tape
+            .push_made(Piece::One(inline), depth + 1, start..end);
         true
     }
 

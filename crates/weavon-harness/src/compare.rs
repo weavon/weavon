@@ -22,7 +22,7 @@ const ZIP_FORMATS: [&str; 7] = [
 ];
 
 /// The largest total size of the entries that the harness reads from one archive.
-const MAX_ARCHIVE_BYTES: u64 = 512 << 20;
+pub(crate) const MAX_ARCHIVE_BYTES: u64 = 512 << 20;
 
 /// The largest number of entries that the harness reads from one archive.
 const MAX_ARCHIVE_ENTRIES: usize = 100_000;
@@ -415,6 +415,7 @@ mod tests {
             stdin: Stdin::Bytes(Vec::new()),
             files: BTreeMap::new(),
             env: BTreeMap::new(),
+            unset_env: Vec::new(),
             capture_files: None,
             fixtures: BTreeMap::new(),
             from: None,

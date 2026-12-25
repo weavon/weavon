@@ -1,12 +1,13 @@
+use crate::Result;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use weavon::shared::{IntoText, Sha256Hasher};
+use weavon::shared::Sha256Hasher;
 
+use weavon::Context;
 use weavon::revision::Sha256Digest;
 use weavon::shield::{
     EnvelopeMeta, ShieldInput, ShieldOptions, ShieldVerdict, UntrustedEnvelope, scan,
 };
-use weavon::{Context, Error, Result};
 
 use crate::convert::{Depfile, real_path};
 
@@ -106,13 +107,9 @@ pub(crate) fn wrap(
 fn random_boundary_token() -> Result<String> {
     let mut bytes = [0; 8];
     getrandom::fill(&mut bytes).map_err(|error| {
-        Error::Io(
-            weavon::ast::join_text!(
-                "weavon: --envelope needs random bytes, and the operating system gave none (",
-                error,
-                ")."
-            )
-            .into_text(),
+        io_err!(
+            "weavon: --envelope needs random bytes, and the operating system gave none ({}).",
+            display: error
         )
     })?;
     Ok(format!("{:016x}", u64::from_be_bytes(bytes)))

@@ -681,13 +681,20 @@ fn xlsx_to_pdf_limits_the_dots_of_all_borders_together() {
 
 #[test]
 fn xlsx_to_pdf_limits_the_header_text_of_all_pages_together() {
-    let header = |pages: usize| {
+    let header = |pages: usize, numbered: bool| {
         limited_pdf(60, 1, |scene| {
             let mut sheet = on_one_page([(0, 0)].into_iter());
             let format = scene.current_defaults();
             let mut para = Paragraph::new(format.para, format.run);
             let text = || RunKind::Text { text: "x".into() };
             para.runs = (0..2_000).map(|_| Run::new(text(), format.run)).collect();
+            if numbered {
+                let instruction = "PAGE".into();
+                let kind = weavon_scene::FieldKind::Page;
+                let begin = RunKind::FieldBegin { instruction, kind };
+                para.runs
+                    .extend([begin, RunKind::FieldEnd].map(|kind| Run::new(kind, format.run)));
+            }
             let story = scene.header().unwrap();
             scene.para(story, para).unwrap();
             sheet.page.headers.center.default = Some(story);
@@ -695,8 +702,10 @@ fn xlsx_to_pdf_limits_the_header_text_of_all_pages_together() {
             sheet
         })
     };
-    assert_eq!(header(2).map(|pdf| page_count(&pdf)), Ok(2));
-    assert_too_many_cells(header(100));
+    let pages = |count, numbered| header(count, numbered).map(|pdf| page_count(&pdf));
+    assert_eq!(pages(2, true), Ok(2));
+    assert_eq!(pages(100, false), Ok(100));
+    assert_too_many_cells(header(100, true));
 }
 
 fn bordered(scene: &mut SceneBuilder, width: u16) -> weavon_scene::SheetStyleId {

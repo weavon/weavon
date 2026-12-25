@@ -5,17 +5,59 @@
 //! Vietnamese, Greek, Cyrillic, Arabic, Hebrew, and Kana) so decomposed
 //! NFD text from macOS and other tools maps to precomposed glyphs.
 
+#[cfg(test)]
 mod ccc_table;
+#[cfg(test)]
 mod composition_table;
 
 use std::borrow::Cow;
 use std::ops::Range;
-use weavon_ast::slicing::SliceExt as _;
+use std::sync::OnceLock;
 
 use weavon_ast::SortCold as _;
+use weavon_ast::slicing::SliceExt as _;
 
-use ccc_table::CCC_RANGES;
-use composition_table::COMP;
+use crate::runs::{BitReader, MoveToFront};
+
+include!(concat!(env!("OUT_DIR"), "/nfc.rs"));
+
+type Composition = (u16, u16, u16);
+
+struct Compositions {
+    by_parts: Vec<Composition>,
+    by_composed: Vec<Composition>,
+}
+
+fn compositions() -> &'static Compositions {
+    static COMPOSITIONS: OnceLock<Compositions> = OnceLock::new();
+    COMPOSITIONS.get_or_init(|| {
+        let mut bits = BitReader::new(PACKED_COMPOSITIONS);
+        let mut last = 0;
+        let seconds: Vec<u32> = (0..bits.exp_golomb(0))
+            .map(|_| {
+                last += bits.exp_golomb(4);
+                last
+            })
+            .collect();
+        let mut recent = MoveToFront::new();
+        let (mut first, mut composed) = (0, 0);
+        let by_composed: Vec<Composition> = (0..bits.exp_golomb(0))
+            .map(|_| {
+                composed += bits.exp_golomb(0);
+                first += bits.zigzag(5);
+                let second = recent.take(bits.exp_golomb(0) as usize);
+                let second = seconds.copy_at(usize::from(second));
+                (first as u16, second as u16, composed as u16)
+            })
+            .collect();
+        let mut by_parts = by_composed.clone();
+        by_parts.sort_cold();
+        Compositions {
+            by_parts,
+            by_composed,
+        }
+    })
+}
 
 const S_BASE: u32 = 0xAC00;
 const L_BASE: u32 = 0x1100;
@@ -33,13 +75,7 @@ pub(crate) fn canonical_combining_class(c: char) -> u8 {
     if !(0x0300..=0xFFFF).contains(&cp) {
         return 0;
     }
-    let cp = cp as u16;
-    let idx = CCC_RANGES.partition_point(|&(lo, _, _)| lo <= cp);
-    if idx == 0 {
-        return 0;
-    }
-    let (_, hi, ccc) = CCC_RANGES[idx - 1];
-    if cp <= hi { ccc } else { 0 }
+    COMBINING_CLASS_VALUES.copy_at(COMBINING_CLASSES.runs().number(cp))
 }
 
 /// Composes two characters if they form a primary canonical pair or a
@@ -59,9 +95,9 @@ fn compose_pair(a: char, b: char) -> Option<char> {
     }
     let a16 = u16::try_from(au).ok()?;
     let b16 = u16::try_from(bu).ok()?;
-    COMP.binary_search_by_key(&(a16, b16), |&(x, y, _)| (x, y))
-        .ok()
-        .and_then(|i| char::from_u32(u32::from(COMP.at(i).2)))
+    let table = &compositions().by_parts;
+    let found = table.binary_search_by_key(&(a16, b16), |&(x, y, _)| (x, y));
+    char::from_u32(u32::from(table.at(found.ok()?).2))
 }
 
 /// Returns the two-character canonical decomposition of `c` if it exists
@@ -71,9 +107,10 @@ fn decompose_bmp(c: char) -> Option<(char, char)> {
     if cp < 0x00C0 {
         return None;
     }
-    COMP.iter()
-        .find(|&&(_, _, r)| r == cp)
-        .and_then(|&(a, b, _)| Some((char::from_u32(u32::from(a))?, char::from_u32(u32::from(b))?)))
+    let table = &compositions().by_composed;
+    let found = table.binary_search_by_key(&cp, |&(_, _, r)| r).ok()?;
+    let &(a, b, _) = table.at(found);
+    Some((char::from_u32(u32::from(a))?, char::from_u32(u32::from(b))?))
 }
 
 /// Recursively expands `c` into its canonical decomposition (excluding Hangul).
@@ -154,20 +191,14 @@ fn flush_composed_spans(cluster: &mut [(Range<usize>, char)], pending: &mut Vec<
         pending.clear();
         return;
     }
-    if pending.len() > 1 {
-        pending.sort_cold_by_key(|r| (r.start, r.end));
-        let mut write = 0;
-        for read in 1..pending.len() {
-            if pending[read].start <= pending[write].end {
-                let end = pending[read].end;
-                pending[write].end = pending[write].end.max(end);
-            } else {
-                write += 1;
-                *pending.at_mut(write) = pending.at(read).clone();
-            }
+    pending.sort_cold_by_key(|r| (r.start, r.end));
+    pending.dedup_by(|next, last| {
+        let touches = next.start <= last.end;
+        if touches {
+            last.end = last.end.max(next.end);
         }
-        pending.truncate(write + 1);
-    }
+        touches
+    });
     for span in pending.drain(..) {
         if cluster
             .iter()
@@ -175,13 +206,10 @@ fn flush_composed_spans(cluster: &mut [(Range<usize>, char)], pending: &mut Vec<
         {
             continue;
         }
-        if let Some((target, _)) = cluster
-            .iter_mut()
-            .find(|(r, _)| r.start <= span.end && span.start <= r.end)
-        {
-            target.start = target.start.min(span.start);
-            target.end = target.end.max(span.end);
-        } else if let Some((target, _)) = cluster.first_mut() {
+        let touched = cluster
+            .iter()
+            .position(|(r, _)| r.start <= span.end && span.start <= r.end);
+        if let Some((target, _)) = cluster.get_mut(touched.unwrap_or(0)) {
             target.start = target.start.min(span.start);
             target.end = target.end.max(span.end);
         }
@@ -190,16 +218,13 @@ fn flush_composed_spans(cluster: &mut [(Range<usize>, char)], pending: &mut Vec<
 
 /// Returns NFC-composed characters together with their byte ranges in `text`.
 pub(crate) fn nfc_clusters(text: &str) -> Vec<(Range<usize>, char)> {
-    if !needs_nfc_pass(text) {
-        return text
-            .char_indices()
-            .map(|(i, c)| (i..i + c.len_utf8(), c))
-            .collect();
-    }
     let raw: Vec<(Range<usize>, char)> = text
         .char_indices()
         .map(|(i, c)| (i..i + c.len_utf8(), c))
         .collect();
+    if !needs_nfc_pass(text) {
+        return raw;
+    }
     let mut expanded: Vec<(Range<usize>, char, u8)> = Vec::with_capacity(raw.len());
     for (idx, (span, ch)) in raw.iter().enumerate() {
         let ccc = canonical_combining_class(*ch);
@@ -213,17 +238,7 @@ pub(crate) fn nfc_clusters(text: &str) -> Vec<(Range<usize>, char)> {
         }
     }
     // Canonical ordering of combining mark runs (stable sort by CCC).
-    let mut pos = 0;
-    while pos < expanded.len() {
-        if expanded.at(pos).2 == 0 {
-            pos += 1;
-            continue;
-        }
-        let start = pos;
-        while pos < expanded.len() && expanded.at(pos).2 > 0 {
-            pos += 1;
-        }
-        let marks = expanded.at_mut(start..pos);
+    for marks in expanded.chunk_by_mut(|a, b| a.2 > 0 && b.2 > 0) {
         if !marks.is_sorted_by_key(|m| m.2) {
             marks.sort_cold_by_key(|m| m.2);
         }
@@ -261,7 +276,21 @@ pub(crate) fn nfc_clusters(text: &str) -> Vec<(Range<usize>, char)> {
 
 #[cfg(test)]
 mod tests {
+    use super::ccc_table::CCC_RANGES;
+    use super::composition_table::COMP;
     use super::*;
+
+    #[test]
+    fn the_unpacked_tables_are_the_source_tables() {
+        assert_eq!(compositions().by_parts, COMP);
+        for c in '\0'..=char::MAX {
+            let range = CCC_RANGES
+                .iter()
+                .find(|&&(lo, hi, _)| (u32::from(lo)..=u32::from(hi)).contains(&u32::from(c)));
+            let class = range.map_or(0, |&(_, _, class)| class);
+            assert_eq!(canonical_combining_class(c), class, "{c:?}");
+        }
+    }
 
     #[test]
     fn every_comp_pair_triggers_fast_path_and_composes() {

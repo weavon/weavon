@@ -133,8 +133,12 @@ pub struct WindowsAccounts {
 
 mod windows;
 
+#[cfg(target_os = "linux")]
+pub(super) use unix::open_entry_access;
 #[cfg(unix)]
 pub(super) use unix::{accounts, entry_access};
+#[cfg(all(unix, not(target_os = "linux")))]
+pub(super) use unix::{open_volume, unmoved_entry_access};
 #[cfg(windows)]
 pub(super) use windows::{accounts, entry_access};
 
@@ -168,56 +172,158 @@ pub(super) fn accounts() -> std::io::Result<Accounts> {
 )]
 mod unix {
     use std::io;
-    use std::os::unix::fs::MetadataExt;
 
+    #[cfg(target_os = "macos")]
+    use nix::sys::statfs::statfs;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    use nix::sys::statfs::{Statfs as Volume, fstatfs};
+
+    use super::super::open_folder::Entry;
     use super::{Accounts, EntryAccess, PathKind, Principal, UnixAccounts, UnixEntry, UnixGroup};
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    pub(crate) struct Volume;
 
     pub(crate) fn entry_access(paths: &[&str]) -> io::Result<Vec<EntryAccess>> {
         paths.iter().map(|path| entry(path)).collect()
     }
 
+    #[cfg(target_os = "linux")]
     fn entry(path: &str) -> io::Result<EntryAccess> {
-        let meta = std::fs::symlink_metadata(path)?;
-        let file_type = meta.file_type();
-        let kind = if file_type.is_symlink() {
-            PathKind::SymbolicLink
-        } else if file_type.is_dir() {
-            PathKind::Directory
+        use std::os::fd::AsFd as _;
+        open_entry_access(super::super::open_folder::open_entry(path)?.as_fd())
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn entry(path: &str) -> io::Result<EntryAccess> {
+        let entry = Entry::at_path(path)?;
+        let volume = if entry.kind() == PathKind::SymbolicLink {
+            parent(path)
         } else {
-            PathKind::File
+            path
         };
-        let link = kind == PathKind::SymbolicLink;
-        let owner_name = nix::unistd::User::from_uid(nix::unistd::Uid::from_raw(meta.uid()))
+        facts(entry, &volume_of(volume)?, |group| acl_writers(path, group))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn open_entry_access(file: std::os::fd::BorrowedFd<'_>) -> io::Result<EntryAccess> {
+        use std::os::fd::AsRawFd as _;
+        // `fgetxattr` refuses a file that `O_PATH` opened. This path names
+        // the open file itself.
+        let path = weavon_ast::join_text!("/proc/self/fd/", file.as_raw_fd());
+        facts(Entry::of_open(file)?, &open_volume(file)?, |group| {
+            acl_writers(&path, group).map_err(name_proc)
+        })
+    }
+
+    #[cfg(any(target_os = "linux", test))]
+    fn name_proc(error: io::Error) -> io::Error {
+        match error.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied => io::Error::other(
+                "Weavon cannot read the access control list of an open file through /proc",
+            ),
+            _ => error,
+        }
+    }
+
+    /// Calls `entry` before and after the read, and returns `None` when its
+    /// two results differ.
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn unmoved_entry_access(
+        entry: impl Fn() -> io::Result<Entry>,
+        volume: impl FnOnce(Entry) -> io::Result<Volume>,
+    ) -> io::Result<Option<EntryAccess>> {
+        let before = entry()?;
+        let access = access_by_number(before, || volume(before));
+        // APFS and HFS+ give an inode number to a second file only after
+        // they used each other number, so an equal number is the same file.
+        if entry()?.is_unchanged_from(before) {
+            access.map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn access_by_number(
+        entry: Entry,
+        volume: impl FnOnce() -> io::Result<Volume>,
+    ) -> io::Result<EntryAccess> {
+        // The kernel gives no entry in `/.vol` for a volume of these types,
+        // and the volume has no access control lists.
+        const NO_LISTS: [&str; 3] = ["devfs", "exfat", "msdos"];
+        if entry.kind() == PathKind::SymbolicLink {
+            return facts(entry, &volume()?, |_| Ok(Vec::new()));
+        }
+        let path = number_path(entry.stat());
+        match volume_of(&path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let volume = volume()?;
+                facts(entry, &volume, |_| {
+                    if NO_LISTS.contains(&volume.filesystem_type_name()) {
+                        Ok(Vec::new())
+                    } else {
+                        Err(io::Error::other(
+                            "the volume does not give the access control list of an open entry",
+                        ))
+                    }
+                })
+            }
+            volume => facts(entry, &volume?, |group| acl_writers(&path, group)),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn number_path(stat: &nix::sys::stat::FileStat) -> String {
+        weavon_ast::join_text!("/.vol/", stat.st_dev.cast_unsigned(), "/", stat.st_ino)
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    fn access_by_number(
+        entry: Entry,
+        volume: impl FnOnce() -> io::Result<Volume>,
+    ) -> io::Result<EntryAccess> {
+        facts(entry, &volume()?, |group| acl_writers("the entry", group))
+    }
+
+    fn facts(
+        entry: Entry,
+        volume: &Volume,
+        acl_writers: impl FnOnce(&str) -> io::Result<Vec<Principal>>,
+    ) -> io::Result<EntryAccess> {
+        use nix::unistd::{Gid, Group, Uid, User};
+        let (kind, stat) = (entry.kind(), entry.stat());
+        let owner_name = User::from_uid(Uid::from_raw(stat.st_uid))
             .ok()
             .flatten()
-            .map_or_else(|| meta.uid().to_string(), |user| user.name);
-        let group_name = nix::unistd::Group::from_gid(nix::unistd::Gid::from_raw(meta.gid()))
+            .map_or_else(|| stat.st_uid.to_string(), |user| user.name);
+        let group_name = Group::from_gid(Gid::from_raw(stat.st_gid))
             .ok()
             .flatten()
-            .map_or_else(|| meta.gid().to_string(), |group| group.name);
-        let volume = if link { parent(path) } else { path };
-        if network_volume(volume)? {
+            .map_or_else(|| stat.st_gid.to_string(), |group| group.name);
+        if network_volume(volume) {
             return Err(io::Error::other(
                 "the entry is on a network volume, and only its server knows who can change it",
             ));
         }
-        let acl_writers = if link {
+        let acl_writers = if kind == PathKind::SymbolicLink {
             Vec::new()
         } else {
-            acl_writers(path, &group_name)?
+            acl_writers(&group_name)?
         };
         Ok(EntryAccess::Unix(UnixEntry {
             kind,
-            uid: meta.uid(),
+            uid: stat.st_uid,
             owner_name: owner_name.into(),
-            gid: meta.gid(),
+            gid: stat.st_gid,
             group_name: group_name.into(),
-            mode: meta.mode() & 0o7777,
-            ignores_owners: ignores_owners(volume)?,
+            mode: entry.mode(),
+            ignores_owners: ignores_owners(volume),
             acl_writers,
         }))
     }
 
+    #[cfg(not(target_os = "linux"))]
     fn parent(path: &str) -> &str {
         match path.rfind('/') {
             Some(0) => "/",
@@ -227,37 +333,54 @@ mod unix {
     }
 
     #[cfg(target_os = "macos")]
-    fn ignores_owners(path: &str) -> io::Result<bool> {
-        let volume = nix::sys::statfs::statfs(path)?;
-        Ok(volume
+    fn volume_of(path: &str) -> io::Result<Volume> {
+        Ok(statfs(path)?)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn open_volume(file: impl std::os::fd::AsFd) -> io::Result<Volume> {
+        Ok(fstatfs(file)?)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn ignores_owners(volume: &Volume) -> bool {
+        volume
             .flags()
-            .contains(nix::mount::MntFlags::MNT_IGNORE_OWNERSHIP))
+            .contains(nix::mount::MntFlags::MNT_IGNORE_OWNERSHIP)
     }
 
     #[cfg(not(target_os = "macos"))]
-    fn ignores_owners(_path: &str) -> io::Result<bool> {
-        Ok(false)
+    fn ignores_owners(_volume: &Volume) -> bool {
+        false
     }
 
     /// `true` for an entry on an SMB or CIFS mount of Linux. The owner and
     /// the mode that Linux shows there do not show the access rules of the
     /// server.
     #[cfg(target_os = "linux")]
-    fn network_volume(path: &str) -> io::Result<bool> {
+    fn network_volume(volume: &Volume) -> bool {
         const SMB: [u32; 3] = [0x517B, 0xFF53_4D42, 0xFE53_4D42];
-        let volume = nix::sys::statfs::statfs(path)?;
-        Ok(SMB.contains(&(volume.filesystem_type().0 as u32)))
+        SMB.contains(&(volume.filesystem_type().0 as u32))
     }
 
     #[cfg(target_os = "macos")]
-    fn network_volume(path: &str) -> io::Result<bool> {
-        let volume = nix::sys::statfs::statfs(path)?;
-        Ok(!volume.flags().contains(nix::mount::MntFlags::MNT_LOCAL))
+    fn network_volume(volume: &Volume) -> bool {
+        !volume.flags().contains(nix::mount::MntFlags::MNT_LOCAL)
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    fn network_volume(_path: &str) -> io::Result<bool> {
-        Ok(false)
+    fn volume_of(_path: &str) -> io::Result<Volume> {
+        Ok(Volume)
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    pub(crate) fn open_volume(_file: impl std::os::fd::AsFd) -> io::Result<Volume> {
+        Ok(Volume)
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    fn network_volume(_volume: &Volume) -> bool {
+        false
     }
 
     #[cfg(target_os = "macos")]
@@ -296,7 +419,7 @@ mod unix {
         let unreadable = || {
             io::Error::new(
                 io::ErrorKind::InvalidData,
-                weavon_ast::join_text!(path, " has an access control list that Weavon cannot read"),
+                "the entry has an access control list that Weavon cannot read",
             )
         };
         let mut writers = match xattr(path, "system.nfs4_acl")? {
@@ -330,28 +453,88 @@ mod unix {
 
     #[cfg(target_os = "linux")]
     fn xattr(path: &str, name: &str) -> io::Result<Option<Vec<u8>>> {
-        let none = |error: rustix::io::Errno| {
-            let error = io::Error::from(error);
-            if error.raw_os_error() == Some(rustix::io::Errno::NODATA.raw_os_error())
-                || no_acl_support(&error)
+        let value = read_value(
+            || rustix::fs::getxattr_query(path, name),
+            |bytes| rustix::fs::getxattr(path, name, bytes),
+        );
+        match value.map_err(io::Error::from) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error)
+                if error.raw_os_error() == Some(rustix::io::Errno::NODATA.raw_os_error())
+                    || no_acl_support(&error) =>
             {
                 Ok(None)
-            } else {
-                Err(error)
             }
+            Err(error) => Err(error),
+        }
+    }
+
+    #[cfg(any(target_os = "linux", test))]
+    fn read_value(
+        size: impl Fn() -> rustix::io::Result<usize>,
+        read: impl Fn(&mut [u8]) -> rustix::io::Result<usize>,
+    ) -> rustix::io::Result<Vec<u8>> {
+        const RETRIES: usize = 3;
+        let attempt = || {
+            let mut bytes = vec![0; size()?];
+            let length = read(&mut bytes)?;
+            bytes.truncate(length);
+            Ok(bytes)
         };
-        let mut empty: [u8; 0] = [];
-        let size = match rustix::fs::lgetxattr(path, name, &mut empty[..]) {
-            Ok(size) => size,
-            Err(error) => return none(error),
+        for _ in 0..RETRIES {
+            match attempt() {
+                Err(rustix::io::Errno::RANGE) => {}
+                result => return result,
+            }
+        }
+        attempt()
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn a_value_that_grows_after_the_query_of_its_size_is_read_again() {
+        use rustix::io::Errno;
+        use std::cell::Cell;
+        let read_with_growths = |growths: usize| {
+            let (length, growths) = (Cell::new(4), Cell::new(growths));
+            let size = || {
+                let size = length.get();
+                if growths.get() > 0 {
+                    growths.set(growths.get() - 1);
+                    length.set(size + 8);
+                }
+                Ok(size)
+            };
+            let read = |bytes: &mut [u8]| {
+                let value = bytes.get_mut(..length.get()).ok_or(Errno::RANGE)?;
+                value.fill(1);
+                Ok(value.len())
+            };
+            read_value(size, read)
         };
-        let mut bytes = vec![0; size];
-        let size = match rustix::fs::lgetxattr(path, name, &mut bytes[..]) {
-            Ok(size) => size,
-            Err(error) => return none(error),
-        };
-        bytes.truncate(size);
-        Ok(Some(bytes))
+        assert_eq!(read_with_growths(0), Ok(vec![1; 4]));
+        assert_eq!(read_with_growths(1), Ok(vec![1; 12]));
+        assert_eq!(read_with_growths(3), Ok(vec![1; 28]));
+        assert_eq!(read_with_growths(usize::MAX), Err(Errno::RANGE));
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn a_missing_and_a_closed_proc_folder_give_an_error_that_names_it() {
+        for kind in [io::ErrorKind::NotFound, io::ErrorKind::PermissionDenied] {
+            let error = name_proc(kind.into()).to_string();
+            assert!(error.contains("/proc"), "{kind:?}: {error}");
+        }
+        let other = name_proc(io::ErrorKind::InvalidData.into());
+        assert_eq!(other.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    #[test]
+    fn a_device_number_with_the_high_bit_has_no_sign_in_its_path() {
+        let mut stat = nix::sys::stat::lstat("/").expect("the root has facts");
+        (stat.st_dev, stat.st_ino) = (-2, 5);
+        assert_eq!(number_path(&stat), "/.vol/4294967294/5");
     }
 
     /// A Unix system with no ACL support in this build gives an error, so

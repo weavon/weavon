@@ -15,8 +15,10 @@ use crate::doc::CosDoc;
 use crate::error::{CosError, Result, skip_damage};
 use crate::limits::CosLimits;
 use crate::object::{Dict, Indirect};
+use crate::redact::is_inline_element;
 
 const DC: &str = "http://purl.org/dc/elements/1.1/";
+const XHTML: &str = "http://www.w3.org/1999/xhtml";
 const EXTENSION: &str = "http://www.aiim.org/pdfa/ns/extension/";
 
 const WRAPPER: &str =
@@ -52,6 +54,7 @@ pub(crate) struct Text {
 pub struct Xmp {
     pub(crate) properties: Vec<Property>,
     pub(crate) texts: Vec<Text>,
+    pub(crate) inline_tags: Vec<Range<usize>>,
     rdf_defect: Option<&'static str>,
     archive_defect: Option<&'static str>,
     /// The namespace of each standard that the packet names in a place where
@@ -66,6 +69,7 @@ struct Reader {
     rdf: usize,
     property: Option<Property>,
     values: Builder,
+    open_is_inline: Vec<bool>,
 }
 
 impl Reader {
@@ -94,6 +98,10 @@ impl Reader {
                 self.text(&words.join(" "), place, false);
             }
             Event::Close(place) => {
+                let is_inline = self.open_is_inline.pop().unwrap_or_default();
+                if is_inline && self.xmp.inline_tags.last() != Some(&place) {
+                    self.xmp.inline_tags.push(place.clone());
+                }
                 let value = self.values.close();
                 self.close(value, place);
                 self.level -= 1;
@@ -129,6 +137,13 @@ impl Reader {
     fn open(&mut self, name: &QName, attributes: Vec<Attribute>, place: Range<usize>) {
         self.level += 1;
         self.values.open(name, &attributes);
+        let is_no_property =
+            matches!(&*name.namespace, "" | XHTML) || self.values.is_unknown_element();
+        let is_inline = is_no_property && is_inline_element(&name.local);
+        self.open_is_inline.push(is_inline);
+        if is_inline {
+            self.xmp.inline_tags.push(place.clone());
+        }
         self.check_name(name);
         if types::type_of(name).is_none() {
             self.text(&name.local, place.clone(), false);

@@ -3,9 +3,11 @@
 use crate::Result;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_ast::{Alignment, Attr, Block, Cell, ColSpec, ColWidth, Inline, Row, Table};
+use weavon_ast::{Alignment, Attr, Block, Cell, ColSpec, ColWidth, Row, Table};
 use weavon_core::Error;
 use weavon_core::shared::IntoText as _;
+use weavon_html_core::Tags;
+use weavon_layout::Sink;
 
 use crate::html::{Attrs, Html};
 
@@ -184,44 +186,10 @@ fn all_blank(rows: &[PlacedRow<'_>]) -> bool {
 }
 
 impl Html<'_> {
-    #[inline(never)]
-    fn try_fast_simple_table(&mut self, table: &Table, depth: usize, extra: &Attrs) -> bool {
-        if !extra.is_empty()
-            || self.deadline.is_some()
-            || self.obfuscating
-            || self.slides.is_some()
-            || depth + 3 >= self.max_depth
-        {
-            return false;
-        }
-        let html5 = self.html5();
-        let wraps = self.wraps();
-        let limit = if wraps {
-            usize::try_from(self.options.columns).unwrap_or(72)
-        } else {
-            usize::MAX
-        };
-        let mut buf = std::mem::take(&mut self.math_buf);
-        let handled = weavon_html_core::try_render_simple_table_fast(
-            &mut self.out,
-            &mut buf,
-            table,
-            self.max_table_cells,
-            html5,
-            wraps,
-            limit,
-        );
-        self.math_buf = buf;
-        handled
-    }
-
     /// Writes a table.
     /// `extra` are attributes after the own attributes of the table.
     #[inline(never)]
     pub(crate) fn table(&mut self, table: &Table, depth: usize, extra: Attrs) -> Result<()> {
-        if self.try_fast_simple_table(table, depth, &extra) {
-            return Ok(());
-        }
         let columns = table.col_specs.len();
         self.check_table_cells(table)?;
         let col_specs = &table.col_specs;
@@ -342,15 +310,12 @@ impl Html<'_> {
             GridKind::Simple => {
                 self.out.cr();
                 if table.head.attr.is_empty() {
-                    self.out.text_sized("<thead>", 7);
-                    self.out.newline();
-                    self.rows_raw(&table.head.rows, col_specs, usize::MAX, depth)?;
-                    self.out.cr();
-                    self.out.text_sized("</thead>", 8);
+                    let tags = ("<thead>", "</thead>");
+                    self.rows_raw(tags, &table.head.rows, col_specs, usize::MAX, depth)?;
                 } else {
                     let (attrs, head_later) = self.warn_later(|w| w.attrs(&table.head.attr));
                     self.section_element("thead", &attrs, |w| {
-                        w.rows_raw(&table.head.rows, col_specs, usize::MAX, depth)
+                        w.rows_raw(("", ""), &table.head.rows, col_specs, usize::MAX, depth)
                     })?;
                     self.report_later(head_later);
                 }
@@ -377,52 +342,33 @@ impl Html<'_> {
         for body in &table.bodies {
             let row_heads = usize::try_from(body.row_head_columns).unwrap_or(0);
             self.out.cr();
-            if body.attr.is_empty() {
-                self.out.text_sized("<tbody>", 7);
-                self.out.newline();
+            if body.attr.is_empty() && body.head.is_empty() && is_simple_grid(&body.body, columns) {
+                let tags = ("<tbody>", "</tbody>");
+                self.rows_raw(tags, &body.body, col_specs, row_heads, depth)?;
+                continue;
+            }
+            let (attrs, body_later) = self.warn_later(|w| w.attrs(&body.attr));
+            self.section_element("tbody", &attrs, |w| {
                 if !body.head.is_empty() {
                     if is_simple_grid(&body.head, columns) {
-                        self.rows_raw(&body.head, col_specs, usize::MAX, depth)?;
+                        w.rows_raw(("", ""), &body.head, col_specs, usize::MAX, depth)?;
                     } else {
                         let rows = normalize(&body.head, columns, 0);
-                        self.rows(&rows, col_specs, usize::MAX, depth)?;
+                        w.rows(&rows, col_specs, usize::MAX, depth)?;
                     }
-                    self.out.blankline();
+                    w.out.blankline();
                 }
                 if !body.body.is_empty() {
                     if is_simple_grid(&body.body, columns) {
-                        self.rows_raw(&body.body, col_specs, row_heads, depth)?;
+                        w.rows_raw(("", ""), &body.body, col_specs, row_heads, depth)?;
                     } else {
                         let rows = normalize(&body.body, columns, row_heads);
-                        self.rows(&rows, col_specs, row_heads, depth)?;
+                        w.rows(&rows, col_specs, row_heads, depth)?;
                     }
                 }
-                self.out.cr();
-                self.out.text_sized("</tbody>", 8);
-            } else {
-                let (attrs, body_later) = self.warn_later(|w| w.attrs(&body.attr));
-                self.section_element("tbody", &attrs, |w| {
-                    if !body.head.is_empty() {
-                        if is_simple_grid(&body.head, columns) {
-                            w.rows_raw(&body.head, col_specs, usize::MAX, depth)?;
-                        } else {
-                            let rows = normalize(&body.head, columns, 0);
-                            w.rows(&rows, col_specs, usize::MAX, depth)?;
-                        }
-                        w.out.blankline();
-                    }
-                    if !body.body.is_empty() {
-                        if is_simple_grid(&body.body, columns) {
-                            w.rows_raw(&body.body, col_specs, row_heads, depth)?;
-                        } else {
-                            let rows = normalize(&body.body, columns, row_heads);
-                            w.rows(&rows, col_specs, row_heads, depth)?;
-                        }
-                    }
-                    Ok(())
-                })?;
-                self.report_later(body_later);
-            }
+                Ok(())
+            })?;
+            self.report_later(body_later);
         }
         Ok(())
     }
@@ -433,15 +379,12 @@ impl Html<'_> {
             GridKind::AllBlank => {}
             GridKind::Simple => {
                 if table.foot.attr.is_empty() {
-                    self.out.text_sized("<tfoot>", 7);
-                    self.out.newline();
-                    self.rows_raw(&table.foot.rows, col_specs, 0, depth)?;
-                    self.out.cr();
-                    self.out.text_sized("</tfoot>", 8);
+                    let tags = ("<tfoot>", "</tfoot>");
+                    self.rows_raw(tags, &table.foot.rows, col_specs, 0, depth)?;
                 } else {
                     let (attrs, foot_later) = self.warn_later(|w| w.attrs(&table.foot.attr));
                     self.section_element("tfoot", &attrs, |w| {
-                        w.rows_raw(&table.foot.rows, col_specs, 0, depth)
+                        w.rows_raw(("", ""), &table.foot.rows, col_specs, 0, depth)
                     })?;
                     self.report_later(foot_later);
                 }
@@ -517,56 +460,24 @@ impl Html<'_> {
         Ok(())
     }
 
-    /// Renders already-normalized rows directly without intermediate grid allocation.
-    #[inline(never)]
-    fn try_fast_raw_row(
-        &mut self,
-        row: &Row,
-        col_specs: &[ColSpec],
-        row_heads: usize,
-        depth: usize,
-    ) -> bool {
-        if self.deadline.is_some()
-            || self.obfuscating
-            || self.slides.is_some()
-            || depth + 2 >= self.max_depth
-        {
-            return false;
-        }
-        let html5 = self.html5();
-        let wraps = self.wraps();
-        let limit = if wraps {
-            usize::try_from(self.options.columns).unwrap_or(72)
-        } else {
-            usize::MAX
-        };
-        let mut buf = std::mem::take(&mut self.math_buf);
-        let handled = weavon_html_core::try_render_raw_row_fast(
-            &mut self.out,
-            &mut buf,
-            row,
-            col_specs,
-            row_heads,
-            html5,
-            wraps,
-            limit,
-        );
-        self.math_buf = buf;
-        handled
-    }
-
     fn rows_raw(
         &mut self,
+        tags: Tags<'_>,
         rows: &[Row],
         col_specs: &[ColSpec],
         row_heads: usize,
         depth: usize,
     ) -> Result<()> {
-        for row in rows {
-            if self.try_fast_raw_row(row, col_specs, row_heads, depth) {
-                continue;
+        let simple = self.slides.is_none();
+        let batch = self.fill_config(depth).filter(|_| simple).map(|cfg| {
+            move |out: &mut Sink, buf: &mut String, tags: Tags<'_>, rows: &[Row]| {
+                weavon_html_core::render_simple_rows(
+                    out, buf, tags, rows, col_specs, row_heads, cfg,
+                )
             }
-            self.render_row(&row.attr, |w| {
+        });
+        self.items(tags, rows, batch, |w, row| {
+            w.render_row(&row.attr, |w| {
                 for (column, cell) in row.cells.iter().enumerate() {
                     w.render_cell(
                         column,
@@ -581,9 +492,8 @@ impl Html<'_> {
                     )?;
                 }
                 Ok(())
-            })?;
-        }
-        Ok(())
+            })
+        })
     }
 
     /// Renders rows. A cell is a heading cell when its column is before `row_heads`.
@@ -615,60 +525,6 @@ impl Html<'_> {
         Ok(())
     }
 
-    fn render_plain_cell(
-        &mut self,
-        is_th: bool,
-        open_full: &str,
-        align_frag: Option<&str>,
-        close_tag: &str,
-        inlines: &[Inline],
-        depth: usize,
-    ) -> Result<()> {
-        let cell_depth = self.enter(depth)?;
-        let wraps = self.wraps();
-        let limit = if wraps {
-            usize::try_from(self.options.columns).unwrap_or(72)
-        } else {
-            usize::MAX
-        };
-        let mut buf = std::mem::take(&mut self.math_buf);
-        let fast_ok = cell_depth < self.max_depth
-            && weavon_html_core::try_render_plain_cell_fast(
-                &mut self.out,
-                &mut buf,
-                open_full,
-                close_tag,
-                inlines,
-                wraps,
-                limit,
-            );
-        self.math_buf = buf;
-        if fast_ok {
-            return Ok(());
-        }
-        let can_merge_open = align_frag.is_none()
-            || !wraps
-            || match inlines {
-                [Inline::Str(first), Inline::Space | Inline::SoftBreak, ..] => {
-                    first
-                        .bytes()
-                        .all(|b| (0x21..=0x7e).contains(&b) && !matches!(b, b'&' | b'<' | b'>'))
-                        && open_full.len() + first.len() <= limit
-                }
-                _ => false,
-            };
-        if can_merge_open {
-            self.out.text_sized(open_full, open_full.len());
-        } else if let Some(frag) = align_frag {
-            self.out
-                .text_sized_space(if is_th { "<th" } else { "<td" }, 3);
-            self.out.text_sized(frag, frag.len());
-        }
-        self.lone_plain(inlines, cell_depth)?;
-        self.out.text_sized(close_tag, 5);
-        Ok(())
-    }
-
     #[allow(
         clippy::too_many_arguments,
         reason = "the cell, its spans, its content and the column data are separate inputs"
@@ -696,74 +552,10 @@ impl Html<'_> {
                             .any(|scope| value.eq_ignore_ascii_case(scope))
                 });
         let name = if is_th { "th" } else { "td" };
-        let align = match cell_align {
-            Alignment::AlignDefault => col_specs
-                .get(column)
-                .map_or(Alignment::AlignDefault, |spec| spec.align),
-            other => other,
-        };
         if attr.is_empty() && col_span <= 1 && row_span <= 1 {
-            let (open_full, align_frag): (&str, Option<&str>) = match (is_th, self.html5(), align) {
-                (true, true, Alignment::AlignLeft) => (
-                    "<th style=\"text-align: left;\">",
-                    Some("style=\"text-align: left;\">"),
-                ),
-                (true, true, Alignment::AlignRight) => (
-                    "<th style=\"text-align: right;\">",
-                    Some("style=\"text-align: right;\">"),
-                ),
-                (true, true, Alignment::AlignCenter) => (
-                    "<th style=\"text-align: center;\">",
-                    Some("style=\"text-align: center;\">"),
-                ),
-                (false, true, Alignment::AlignLeft) => (
-                    "<td style=\"text-align: left;\">",
-                    Some("style=\"text-align: left;\">"),
-                ),
-                (false, true, Alignment::AlignRight) => (
-                    "<td style=\"text-align: right;\">",
-                    Some("style=\"text-align: right;\">"),
-                ),
-                (false, true, Alignment::AlignCenter) => (
-                    "<td style=\"text-align: center;\">",
-                    Some("style=\"text-align: center;\">"),
-                ),
-                (true, false, Alignment::AlignLeft) => {
-                    ("<th align=\"left\">", Some("align=\"left\">"))
-                }
-                (true, false, Alignment::AlignRight) => {
-                    ("<th align=\"right\">", Some("align=\"right\">"))
-                }
-                (true, false, Alignment::AlignCenter) => {
-                    ("<th align=\"center\">", Some("align=\"center\">"))
-                }
-                (false, false, Alignment::AlignLeft) => {
-                    ("<td align=\"left\">", Some("align=\"left\">"))
-                }
-                (false, false, Alignment::AlignRight) => {
-                    ("<td align=\"right\">", Some("align=\"right\">"))
-                }
-                (false, false, Alignment::AlignCenter) => {
-                    ("<td align=\"center\">", Some("align=\"center\">"))
-                }
-                (true, _, Alignment::AlignDefault) => ("<th>", None),
-                (false, _, Alignment::AlignDefault) => ("<td>", None),
-            };
-            let close_tag = if is_th { "</th>" } else { "</td>" };
-            if !self.obfuscating
-                && self.slides.is_none()
-                && let [Block::Plain(inlines)] = content
-            {
-                return self
-                    .render_plain_cell(is_th, open_full, align_frag, close_tag, inlines, depth);
-            }
-            if let Some(frag) = align_frag {
-                self.out
-                    .text_sized_space(if is_th { "<th" } else { "<td" }, 3);
-                self.out.text_sized(frag, frag.len());
-            } else {
-                self.out.text_sized(open_full, 4);
-            }
+            let open =
+                weavon_html_core::cell_open_tag(is_th, cell_align, col_specs, column, self.html5());
+            self.start_tag(open);
             if let [Block::Plain(inlines)] = content
                 && self.slides.is_none()
             {
@@ -772,9 +564,16 @@ impl Html<'_> {
             } else {
                 self.blocks(content, depth)?;
             }
-            self.out.text_sized(close_tag, 5);
+            self.out
+                .text_sized(if is_th { "</th>" } else { "</td>" }, 5);
             return Ok(());
         }
+        let align = match cell_align {
+            Alignment::AlignDefault => col_specs
+                .get(column)
+                .map_or(Alignment::AlignDefault, |spec| spec.align),
+            other => other,
+        };
         let mut attrs = Vec::new();
         if col_span > 1 {
             attrs.push(("colspan".to_owned(), col_span.to_string()));

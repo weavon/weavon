@@ -2,7 +2,8 @@
 
 use super::links::next_unique_heading_id;
 use super::*;
-use crate::CliResult;
+use crate::Result;
+use crate::lists::PushAll as _;
 use weavon::config::{is_inline_css, names_css_file};
 use weavon::shared::IntoText;
 
@@ -11,12 +12,12 @@ pub(super) fn load_cached_template(
     format: &str,
     cache: &Arc<BatchCache>,
     max_depth: usize,
-) -> CliResult<weavon_templates::Template> {
-    let mut no_partials = |name: &str| -> Result<String> {
+) -> Result<weavon_templates::Template> {
+    let mut no_partials = |name: &str| -> weavon::Result<String> {
         let data_key = weavon_data::concat2("templates/", name.rsplit('/').next().unwrap_or(name));
         weavon_data::data_file(&data_key)
             .map(|b| String::from_utf8_lossy(b).into_owned())
-            .ok_or_else(|| crate::data_file_err(&data_key))
+            .ok_or_else(|| crate::data_file_err(&data_key).into())
     };
     if let Some(path) = custom_path {
         let arc = cache.get_or_compile_template(path, max_depth, &mut no_partials)?;
@@ -55,7 +56,7 @@ pub(super) fn apply_writer_css(
         let vals = css
             .iter()
             .map(|c| weavon_templates::Val::text(c.as_str()))
-            .collect();
+            .collect_vec();
         opts.variables
             .insert("css", weavon_templates::Val::List(vals));
     }
@@ -74,7 +75,7 @@ pub(super) fn load_book_syntax_definitions(
     target: &TargetConfig,
     config: &ResolvedConfig,
     ctx: &mut Context,
-) -> CliResult<Vec<weavon::LoadedFile>> {
+) -> Result<Vec<weavon::LoadedFile>> {
     let mut paths: Vec<&str> = Vec::new();
     for path in config
         .syntax_definitions
@@ -88,7 +89,7 @@ pub(super) fn load_book_syntax_definitions(
     if paths.is_empty() {
         return Ok(Vec::new());
     }
-    crate::convert::read_syntax_definition_paths(paths.into_iter(), ctx).map_err(Into::into)
+    crate::convert::read_syntax_definition_paths(paths.into_iter(), ctx)
 }
 
 /// Returns the section number of each numbered heading by its identifier,
@@ -96,7 +97,7 @@ pub(super) fn load_book_syntax_definitions(
 fn section_numbers(
     blocks: &[Block],
     max_depth: usize,
-) -> CliResult<HashMap<weavon::ast::Text, weavon::ast::Text>> {
+) -> Result<HashMap<weavon::ast::Text, weavon::ast::Text>> {
     let sections = weavon::shared::sections::make_sections(blocks.to_vec(), true, None, max_depth)?;
     let mut entries = weavon::shared::toc::toc_entries(&sections, &|id| id.into_text(), max_depth)?;
     let mut numbers = HashMap::new();
@@ -201,7 +202,7 @@ pub(super) fn render_html_book(
     cache: &Arc<BatchCache>,
     syntax_definitions: Vec<weavon::LoadedFile>,
     ctx: &mut Context,
-) -> CliResult<BookHashes> {
+) -> Result<BookHashes> {
     let target = &plan.target;
     // Ensure every heading has a unique non-empty anchor id.
     let mut used_ids: HashSet<String> = HashSet::new();
@@ -250,7 +251,7 @@ pub(super) fn render_html_book(
             weavon::ast::join_text!("<section class=\"chapter\" id=\"chapter-", idx + 1, "\">")
                 .into_text(),
         ))));
-        book_blocks.extend(slice.iter().cloned());
+        book_blocks.push_all(slice.iter().cloned());
         book_blocks.push(Block::RawBlock(Box::new((
             weavon::ast::Format("html".into_text()),
             "</section>".into_text(),
@@ -265,7 +266,7 @@ pub(super) fn render_html_book(
         Output::Binary(b) => String::from_utf8_lossy(&b).into_owned(),
     };
     if body_html.len() as u64 > ctx.limits.max_output_size {
-        return Err(crate::app_err("The HTML book body exceeds the output limit.").into());
+        return Err(app_err!("The HTML book body exceeds the output limit."));
     }
 
     let include_toc = target.toc.or(config.toc).unwrap_or(true);
@@ -303,7 +304,7 @@ pub(super) fn render_html_book(
             MetaValue::MetaList(items) => items
                 .iter()
                 .map(|item| stringify_meta(item).into_string())
-                .collect::<Vec<_>>()
+                .collect_vec()
                 .join(", "),
             other => stringify_meta(other).into_string(),
         })
@@ -323,7 +324,8 @@ pub(super) fn render_html_book(
             ctx.limits.max_nesting_depth,
         )?
     } else {
-        let mut no_partials = |name: &str| -> Result<String> { Err(crate::data_file_err(name)) };
+        let mut no_partials =
+            |name: &str| -> weavon::Result<String> { Err(crate::data_file_err(name).into()) };
         let arc = cache.get_or_compile_template_source(
             "weavon-book.html",
             crate::cold_text::get(crate::cold_text::BATCH_BOOK_HTML),
@@ -469,10 +471,9 @@ pub(super) fn load_pdf_css(
             Err(_) => {
                 ctx.emit_diagnostic(weavon::Diagnostic::warning(
                     "W_PDF_CSS_UNAVAILABLE",
-                    weavon_data::concat3(
-                        "The embedded PDF engine cannot read the style sheet ",
-                        css,
-                        ".",
+                    say!(
+                        "The embedded PDF engine cannot read the style sheet {}.",
+                        css
                     ),
                 ));
                 String::new()
@@ -490,7 +491,7 @@ fn split_chapters(blocks: &[Block]) -> Vec<&[Block]> {
         .iter()
         .enumerate()
         .filter_map(|(idx, block)| matches!(block, Block::Header(h) if h.0 == 1).then_some(idx))
-        .collect();
+        .collect_vec();
     if starts.len() <= 1 {
         return vec![blocks];
     }

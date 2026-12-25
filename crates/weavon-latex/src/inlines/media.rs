@@ -16,7 +16,7 @@ fn companion_png_path(path: &str) -> String {
 fn encode_image_path(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
     for c in path.chars() {
-        if "[]^`{|}".contains(c) {
+        if matches!(c, '[' | ']' | '^' | '`' | '{' | '|' | '}') {
             out.push_str(&format!("%{:02X}", u32::from(c)));
         } else {
             out.push(c);

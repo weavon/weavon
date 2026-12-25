@@ -324,7 +324,7 @@ impl<'d> Layout<'d, '_> {
                 continue;
             };
             for seg in lines.iter_mut().flat_map(|line| &mut line.segs) {
-                let new = usize::from(seg.style.0).checked_sub(known);
+                let new = seg.style.index().checked_sub(known);
                 if let Some(&id) = new.and_then(|new| ids.get(new)) {
                     seg.style = id;
                 }

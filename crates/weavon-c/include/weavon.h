@@ -251,6 +251,140 @@ WeavonResult weavon_convert_with_reference_doc(
     const uint8_t *input, size_t input_len, const char *from, const char *to,
     const WeavonConvertOptions *options, const uint8_t *reference, size_t reference_len);
 
+/* Values of WeavonDiagnostic.severity. */
+
+/* The conversion cannot give a correct result. */
+#define WEAVON_SEVERITY_ERROR 1
+/* The result is possibly not what the author wants. */
+#define WEAVON_SEVERITY_WARNING 2
+/* A fact about the conversion. */
+#define WEAVON_SEVERITY_INFO 3
+/* A possible improvement. */
+#define WEAVON_SEVERITY_HINT 4
+
+/*
+ * A place in a text. The layout of this struct is final.
+ *
+ * The bytes count in the UTF-8 text that the reader got. For the input, that
+ * is the text without a byte order mark and with "\n" for each line ending.
+ * Lines and columns start at 1, and a column counts Unicode characters. Each
+ * end is exclusive.
+ */
+typedef struct WeavonSpan {
+    /* The name of the text that holds the place. "" is the input buffer, and
+     * "input" is also the input buffer when the output is PDF. With a different
+     * name, the numbers do not count in the input. For example, a warning about
+     * an image in a PDF has the image address, and it counts in the alt text.
+     * NULL means that the place is not known, and each number is then 0. */
+    const char *file;
+    /* The text to show at a secondary place, or NULL. */
+    const char *label;
+    uint32_t start_byte;
+    uint32_t end_byte;
+    uint32_t start_line;
+    uint32_t start_column;
+    uint32_t end_line;
+    uint32_t end_column;
+} WeavonSpan;
+
+/*
+ * One message about the input or the conversion. The library makes this
+ * struct, and a later version can add fields at the end. Before you read a
+ * field that a later header adds, check that struct_size includes it.
+ */
+typedef struct WeavonDiagnostic {
+    /* The size of this struct in the library. */
+    size_t struct_size;
+    /* One of the WEAVON_SEVERITY_ codes. */
+    int32_t severity;
+    /* The stable code, for example "W_CROSSREF_UNRESOLVED". Never NULL. */
+    const char *code;
+    /* The message. Never NULL. */
+    const char *message;
+    /* The place that caused the message, or NULL. */
+    const WeavonSpan *span;
+    /* An array of secondary_len related places. NULL when secondary_len is 0. */
+    const WeavonSpan *secondary;
+    size_t secondary_len;
+    /* How to correct the problem, or NULL. */
+    const char *help;
+    /* The replacement text that corrects the problem, or NULL. */
+    const char *suggestion;
+} WeavonDiagnostic;
+
+/*
+ * An opaque list of the diagnostics of one call. The list does not change, so
+ * more than one thread can read it. Release it with weavon_diagnostics_free.
+ */
+typedef struct WeavonDiagnostics WeavonDiagnostics;
+
+/*
+ * The start of one stage of a conversion. The struct and its strings are
+ * valid only until the callback returns. A later version can add fields at the
+ * end. Before you read a field that a later header adds, check that
+ * struct_size includes it.
+ */
+typedef struct WeavonProgressEvent {
+    /* The size of this struct in the library. */
+    size_t struct_size;
+    /* 0 for the first event of a call, and 1 more for each later event. */
+    uint64_t sequence;
+    /* The stage: "read", "include", "crossref" or "write". A later version can
+     * add names, so ignore a name that you do not know. Never NULL. */
+    const char *stage;
+    /* More detail, or NULL. */
+    const char *message;
+} WeavonProgressEvent;
+
+/*
+ * Receives each progress event of one call, in order.
+ *
+ * - The callback runs on the thread that called the library. The conversion
+ *   waits until the callback returns, and that time counts for timeout_ms.
+ * - Weavon holds no lock during the callback. The callback can call each
+ *   function of this library, for example start a different conversion.
+ * - To stop the conversion, call weavon_cancel_token_cancel on the token in
+ *   options->cancel_token. The call then gives WEAVON_ERR_CANCELLED.
+ * - The callback must return normally. A C++ exception or a longjmp out of
+ *   the callback is undefined behavior.
+ * - The callback must not release or change an argument of the call.
+ */
+typedef void (*WeavonProgressCallback)(const WeavonProgressEvent *event, void *user_data);
+
+/*
+ * Converts a document as weavon_convert_with_reference_doc does, reports each
+ * stage, and gives the diagnostics, also when the conversion succeeds.
+ *
+ * progress     The receiver of the stages, or NULL.
+ * user_data    The second argument of progress. Weavon does not read it.
+ * diagnostics  Where to write the list, or NULL. The call first writes NULL
+ *              to *diagnostics and does not release an old list. If the
+ *              conversion starts, the call then writes a list, also when the
+ *              conversion fails. The list can be empty. Release *diagnostics
+ *              after each call, for each status.
+ */
+WeavonResult weavon_convert_with_diagnostics(
+    const uint8_t *input, size_t input_len, const char *from, const char *to,
+    const WeavonConvertOptions *options, const uint8_t *reference, size_t reference_len,
+    WeavonProgressCallback progress, void *user_data, WeavonDiagnostics **diagnostics);
+
+/* Returns the number of diagnostics. A NULL list has 0. */
+size_t weavon_diagnostics_count(const WeavonDiagnostics *diagnostics);
+
+/*
+ * Returns the diagnostic at index, in the order of the conversion. The struct
+ * and each pointer in it are valid until the release of the list. Do not
+ * release them. A NULL list and an index past the end give NULL.
+ */
+const WeavonDiagnostic *weavon_diagnostics_get(const WeavonDiagnostics *diagnostics,
+                                               size_t index);
+
+/*
+ * Releases a list and each pointer that came from it. Call it one time for
+ * each list, when no other thread reads the list. A NULL list is a no-op.
+ */
+void weavon_diagnostics_free(WeavonDiagnostics *diagnostics);
+
 /*
  * Compares two documents block by block and word by word, in native mode.
  *

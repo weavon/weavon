@@ -170,12 +170,63 @@ function previewStyle() {
   );
 }
 
+const CHOICE_REQUESTS = {
+  auto: {},
+  "html-svg": { to: "html", math: "svg" },
+};
+
+const MORE_LABELS = {
+  commonmark_x: "CommonMark with extensions",
+  confluence: "Confluence page",
+  "docusaurus-mdx": "Docusaurus MDX",
+  dzslides: "DZSlides",
+  html4: "HTML 4",
+  html5: "HTML 5",
+  "hugo-md": "Hugo Markdown",
+  "llm-markdown": "Markdown for language models",
+  markdown_github: "Old GitHub Markdown",
+  markdown_mmd: "MultiMarkdown",
+  markdown_phpextra: "PHP Markdown Extra",
+  markdown_strict: "Original Markdown",
+  markua: "Markua",
+  "mkdocs-md": "MkDocs Markdown",
+  "myst-md": "MyST Markdown",
+  notion: "Notion page",
+  obsidian: "Obsidian Markdown",
+  revealjs: "reveal.js slides",
+  s5: "S5 slides",
+  slideous: "Slideous slides",
+  slidy: "Slidy slides",
+  "starlight-md": "Starlight Markdown",
+};
+
+const HTML_FILE = ["html", "text/html"];
+const MARKDOWN_FILE = ["md", "text/markdown"];
 const OUTPUT_FILES = {
-  html: ["html", "text/html"],
-  markdown: ["md", "text/markdown"],
-  criticmarkup: ["md", "text/markdown"],
-  commonmark: ["md", "text/markdown"],
-  gfm: ["md", "text/markdown"],
+  html: HTML_FILE,
+  html4: HTML_FILE,
+  html5: HTML_FILE,
+  dzslides: HTML_FILE,
+  revealjs: HTML_FILE,
+  s5: HTML_FILE,
+  slideous: HTML_FILE,
+  slidy: HTML_FILE,
+  markdown: MARKDOWN_FILE,
+  criticmarkup: MARKDOWN_FILE,
+  commonmark: MARKDOWN_FILE,
+  commonmark_x: MARKDOWN_FILE,
+  gfm: MARKDOWN_FILE,
+  "hugo-md": MARKDOWN_FILE,
+  "llm-markdown": MARKDOWN_FILE,
+  markdown_github: MARKDOWN_FILE,
+  markdown_mmd: MARKDOWN_FILE,
+  markdown_phpextra: MARKDOWN_FILE,
+  markdown_strict: MARKDOWN_FILE,
+  markua: MARKDOWN_FILE,
+  "mkdocs-md": MARKDOWN_FILE,
+  "myst-md": MARKDOWN_FILE,
+  "starlight-md": MARKDOWN_FILE,
+  "docusaurus-mdx": ["mdx", "text/mdx"],
   plain: ["txt", "text/plain"],
   human: ["txt", "text/plain"],
   json: ["json", "application/json"],
@@ -184,9 +235,8 @@ const OUTPUT_FILES = {
   pdf: ["pdf", "application/pdf"],
 };
 
-const SWAP_FROM = { html: "html", "html-svg": "html", markdown: "markdown", commonmark: "commonmark", gfm: "gfm", json: "json" };
-const SWAP_TO = new Set(["html", "markdown", "commonmark", "gfm", "json"]);
 const TEXT_FILE = { md: "markdown", markdown: "markdown", txt: "markdown", html: "html", htm: "html", json: "json" };
+const IMPORT_FILES = { confluence: ["html"], notion: ["markdown", "html"], obsidian: ["markdown"] };
 const AUTO_RUN_MS = 180;
 
 let weavon = null;
@@ -213,10 +263,62 @@ function selectedMode() {
   return tab ? tab.dataset.mode : "convert";
 }
 
+function offers(select, value) {
+  return [...select.options].some((option) => option.value === value);
+}
+
+function formatOf(choice) {
+  return CHOICE_REQUESTS[choice] ? CHOICE_REQUESTS[choice].to : choice;
+}
+
+function isHtml(format) {
+  return OUTPUT_FILES[format]?.[0] === "html";
+}
+
+function readsFile(from, type) {
+  return IMPORT_FILES[from]?.includes(type) ?? OUTPUT_FILES[from]?.[0] === OUTPUT_FILES[type][0];
+}
+
 function fillPresets() {
   ui.preset.replaceChildren(
-    ...PRESETS[mode].map((preset, index) => new Option(preset.name, String(index))),
+    ...PRESETS[mode].flatMap((preset, index) =>
+      mode === "convert" && !offers(ui.to, preset.to) ? [] : [new Option(preset.name, String(index))],
+    ),
   );
+}
+
+function compatName() {
+  return `pandoc-${weavon.version().pandoc_version}`;
+}
+
+function offerFormats(select, names, compatNames) {
+  const more = names.filter((name) => !offers(select, name));
+  if (more.length > 0) {
+    const group = document.createElement("optgroup");
+    group.label = "More formats";
+    group.append(...more.map((name) => new Option(MORE_LABELS[name] ?? name, name)));
+    select.append(group);
+  }
+  for (const option of [...select.options]) {
+    const format = formatOf(option.value);
+    if (format && !names.includes(format)) {
+      option.remove();
+    } else if (format && !compatNames.includes(format)) {
+      option.dataset.native = "true";
+    }
+  }
+}
+
+function syncFormats() {
+  const native = weavon.formats();
+  const compat = weavon.formats({ compat: compatName() });
+  offerFormats(ui.from, native.input, compat.input);
+  offerFormats(ui.to, native.output, compat.output);
+  if (!native.output.includes("pdf")) {
+    [...ui.diffTo.options].find((option) => option.value === "pdf")?.remove();
+    fillPresets();
+  }
+  syncCompat();
 }
 
 function clearPdf() {
@@ -265,7 +367,7 @@ function clearOutputView() {
 }
 
 const COMPAT_HINT_DEFAULT = "Pandoc 3.14 compat disables native options such as PDF 1.7 output and PDF input. Uncheck it to run the embedded PDF engine in WebAssembly.";
-const COMPAT_HINT_SWITCHED = "Switched output to HTML. PDF 1.7 output needs native mode because Pandoc compat delegates PDF to an external engine.";
+const COMPAT_HINT_PDF = "Switched output to HTML. PDF 1.7 output needs native mode because Pandoc compat delegates PDF to an external engine.";
 
 function syncCompat() {
   const compat = ui.compat.checked;
@@ -278,9 +380,14 @@ function syncCompat() {
   if (compat) {
     ui.main.checked = false;
   }
-  let forcedToHtml = false;
-  if (compat && ui.to.selectedOptions[0]?.disabled) {
-    forcedToHtml = ui.to.value === "pdf";
+  let switched = "";
+  const target = ui.to.selectedOptions[0];
+  if (compat && target?.disabled) {
+    if (target.value === "pdf") {
+      switched = COMPAT_HINT_PDF;
+    } else if (formatOf(target.value) !== "html") {
+      switched = `Switched output to HTML. ${target.text} output needs native mode.`;
+    }
     ui.to.value = "html";
     if (!ui.auto.checked || output?.bytes) {
       clearOutputView();
@@ -293,11 +400,11 @@ function syncCompat() {
     ui.from.value = "markdown";
   }
   if (ui.compatHint) {
-    ui.compatHint.textContent = forcedToHtml ? COMPAT_HINT_SWITCHED : COMPAT_HINT_DEFAULT;
+    ui.compatHint.textContent = switched || COMPAT_HINT_DEFAULT;
     ui.compatHint.hidden = !(compat && mode === "convert");
   }
-  if (forcedToHtml) {
-    announce(COMPAT_HINT_SWITCHED);
+  if (switched) {
+    announce(switched);
   }
 }
 
@@ -374,13 +481,7 @@ function convertRequest() {
     throw new Error("Open a PDF file first. Use Open file, or drop the file on the input.");
   }
   const input = from === "pdf" || (from === "auto" && pdfInput) ? pdfInput.bytes : ui.input.value;
-  const request = { input, to: to === "html-svg" ? "html" : to };
-  if (from !== "auto") {
-    request.from = from;
-  }
-  if (to === "html-svg") {
-    request.math = "svg";
-  }
+  const request = { input, ...(CHOICE_REQUESTS[from] ?? { from }), ...(CHOICE_REQUESTS[to] ?? { to }) };
   if (ui.standalone.checked && to !== "pdf") {
     request.standalone = true;
   }
@@ -389,7 +490,7 @@ function convertRequest() {
     request.clean = true;
   }
   if (ui.compat.checked) {
-    request.compat = "pandoc-3.14";
+    request.compat = compatName();
   }
   return request;
 }
@@ -402,12 +503,11 @@ function operate() {
   if (mode === "convert") {
     const request = convertRequest();
     const bytesIn = byteLength(request.input);
-    const format = ui.to.value === "html-svg" ? "html" : ui.to.value;
-    if (request.to === "pdf") {
+    const format = request.to;
+    if (format === "pdf") {
       return { bytesIn, bytes: weavon.convertBytes(request), format };
     }
-    const text = weavon.convert(request);
-    return { bytesIn, text, format, kind: request.to === "html" ? "html" : "text" };
+    return { bytesIn, text: weavon.convert(request), format, kind: isHtml(format) ? "html" : "text" };
   }
   if (mode === "diff") {
     const request = { old: ui.old.value, new: ui.new.value, to: ui.diffTo.value };
@@ -461,7 +561,7 @@ function setOutput(result) {
   downloadUrl = URL.createObjectURL(new Blob([result.bytes ?? result.text], { type }));
   ui.download.href = downloadUrl;
   ui.download.download = `${baseName}.${extension}`;
-  ui.swap.hidden = !(mode === "diff" || (mode === "convert" && result.text !== undefined && SWAP_FROM[ui.to.value]));
+  ui.swap.hidden = !(mode === "diff" || (mode === "convert" && result.text !== undefined && swapSource()));
 }
 
 function pulse() {
@@ -510,13 +610,19 @@ function changed() {
   }
 }
 
+function swapSource() {
+  const format = formatOf(ui.to.value);
+  const source = isHtml(format) ? "html" : format;
+  return offers(ui.from, source) ? source : null;
+}
+
 function swap() {
   if (mode === "diff") {
     [ui.old.value, ui.new.value] = [ui.new.value, ui.old.value];
     run();
     return;
   }
-  const from = SWAP_FROM[ui.to.value];
+  const from = swapSource();
   if (!output || output.text === undefined || !from) {
     return;
   }
@@ -525,7 +631,7 @@ function swap() {
   ownInput = true;
   ui.input.value = output.text;
   ui.from.value = from;
-  ui.to.value = SWAP_TO.has(previous) && previous !== from ? previous : from === "html" ? "markdown" : "html";
+  ui.to.value = previous !== "pdf" && previous !== from && offers(ui.to, previous) ? previous : from === "html" ? "markdown" : "html";
   ui.standalone.checked = false;
   ui.main.checked = false;
   run();
@@ -555,6 +661,9 @@ async function openFile(file, target) {
       if (target !== ui.input) {
         throw new Error("Open a PDF in the input of Convert or Sniff.");
       }
+      if (mode !== "sniff" && !offers(ui.from, "pdf")) {
+        throw new Error("This WebAssembly module does not read PDF files.");
+      }
       if (mode !== "convert" && mode !== "sniff") {
         selectTab(ui.modes.querySelector('[data-mode="convert"]'));
       }
@@ -576,7 +685,7 @@ async function openFile(file, target) {
       }
       target.value = text;
       const from = TEXT_FILE[extension];
-      if (mode === "convert" && target === ui.input && from && !(from === "markdown" && ["commonmark", "gfm", "commonmark_x"].includes(ui.from.value))) {
+      if (mode === "convert" && target === ui.input && from && !readsFile(ui.from.value, from)) {
         ui.from.value = from;
       }
     }
@@ -650,6 +759,7 @@ async function load() {
     const info = weavon.version();
     const ms = Math.round(performance.now() - start);
     setStatus(`Weavon ${info.version} ready in ${ms} ms, offline (Pandoc ${info.pandoc_version} compatible)`, "ready");
+    syncFormats();
     ui.run.disabled = false;
     run();
   } catch (error) {

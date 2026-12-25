@@ -1,12 +1,11 @@
 //! The numbers and the places of the conflict markers of a document.
 
-use std::collections::HashMap;
-
 use weavon_ast::walk::{Visitor, query};
 use weavon_ast::{Attr, Block, Inline, MetaValue, Pandoc, Table};
 use weavon_scene::tree::{self, NodeRef, TreeNode, table_rows};
 
-use crate::address::{Address, Step, meta_names, node_address};
+use super::Conflict;
+use crate::address::{Step, meta_names, node_address};
 
 /// The class of each conflict marker.
 pub(super) const CLASS: &str = "conflict";
@@ -71,22 +70,28 @@ pub(super) fn last_number(nodes: &[TreeNode<'_>]) -> u32 {
     numbers.max().unwrap_or(0)
 }
 
-/// The address of the marker with each number.
-pub(super) fn places(doc: &Pandoc) -> HashMap<u32, Address> {
+pub(super) fn set_addresses(conflicts: &mut [Conflict], doc: &Pandoc) {
+    let Some(first) = conflicts.first().map(|conflict| conflict.number) else {
+        return;
+    };
     let nodes = tree::nodes(doc);
     let names = meta_names(doc, &nodes);
-    let mut out = HashMap::new();
     for (index, node) in nodes.iter().enumerate() {
         for (number, step) in markers(node) {
+            let at = number.checked_sub(first).map(|at| at as usize..);
+            let marked = at
+                .and_then(|at| conflicts.get_mut(at))
+                .into_iter()
+                .flatten();
             // A paragraph also shows the markers of its notes. The node of
             // the note comes later and takes their place.
-            let address = node_address(&nodes, &names, index as u32);
-            let address = match step {
-                Some(step) => address.then(step),
-                None => address,
-            };
-            out.insert(number, address);
+            for conflict in marked.take_while(|conflict| conflict.number == number) {
+                let mut address = node_address(&nodes, &names, index as u32);
+                if let Some(step) = &step {
+                    address = address.then(step.clone());
+                }
+                conflict.address = Some(address);
+            }
         }
     }
-    out
 }

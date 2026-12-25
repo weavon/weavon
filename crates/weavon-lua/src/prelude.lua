@@ -24,12 +24,10 @@ end
 local typename = operation('typename')
 local userdata_name = operation('userdata_name')
 
-local protected_names = {}
-
 local function typed_name(value)
   if type(value) == 'userdata' then
     local name = userdata_name(value)
-    if protected_names[name] then return name end
+    if native.typed[name] then return name end
   end
 end
 
@@ -78,17 +76,47 @@ native.metatables.CommonStateInterface = { __name = 'CommonStateInterface' }
 --
 -- Objects
 --
-local TYPES = native.types
-for type_name, spec in pairs(TYPES) do
-  protected_names[type_name] = true
-  local methods = {}
-  for _, name in ipairs(spec.method_names) do
-    methods[name] = c_wrap(call, 'method', type_name, name)
-  end
-  spec.methods = methods
+local function words(text, pattern)
+  local list = {}
+  for word in text:gmatch(pattern or '%S+') do list[#list + 1] = word end
+  return list
 end
-protected_names.AttributeList = true
-protected_names.Version = true
+
+local TYPES = {}
+for _, line in ipairs(words([[
+Inline|attr caption citations content format mathtype quotetype src target title text|tag|t=tag c=content identifier=attr.identifier classes=attr.classes attributes=attr.attributes|clone walk
+Block|attr bodies caption colspecs content foot format head level listAttributes text|tag|t=tag c=content identifier=attr.identifier classes=attr.classes attributes=attr.attributes start=listAttributes.start style=listAttributes.style delimiter=listAttributes.delimiter|clone show walk
+Pandoc|blocks meta|||clone normalize walk
+Attr|identifier classes attributes|tag|t=tag|clone
+Citation|id mode prefix suffix note_num hash|||clone
+ListAttributes|start style delimiter|||clone
+Cell|attr alignment row_span col_span contents||content=contents identifier=attr.identifier classes=attr.classes attributes=attr.attributes|walk
+Row|attr cells||identifier=attr.identifier classes=attr.classes attributes=attr.attributes|clone walk
+TableHead|attr rows||identifier=attr.identifier classes=attr.classes attributes=attr.attributes|clone
+TableFoot|attr rows||identifier=attr.identifier classes=attr.classes attributes=attr.attributes|clone
+TableBody|attr row_head_columns head body||identifier=attr.identifier classes=attr.classes attributes=attr.attributes|clone
+Caption|short long|||clone
+]], '[^\n]+')) do
+  local type_name, properties, readonly, aliases, methods = table.unpack(words(line, '[^|]*'))
+  local spec = {
+    getters = {}, setters = {}, readonly = {}, aliases = {}, methods = {},
+    method_names = words(methods),
+  }
+  for _, name in ipairs(words(properties)) do
+    spec.getters[name], spec.setters[name] = true, true
+  end
+  for _, name in ipairs(words(readonly)) do
+    spec.getters[name], spec.readonly[name] = true, true
+  end
+  for _, alias in ipairs(words(aliases)) do
+    local path = words(alias, '[^.=]+')
+    spec.aliases[table.remove(path, 1)] = path
+  end
+  for _, name in ipairs(spec.method_names) do
+    spec.methods[name] = c_wrap(call, 'method', type_name, name)
+  end
+  TYPES[type_name] = spec
+end
 
 local attributes = operation('attributes')
 local version = operation('version')
@@ -188,10 +216,15 @@ function metamethods.__le(first, second)
   return compare(first, second, function(order) return order <= 0 end)
 end
 
+local COMMON_METAMETHODS = { '__eq', '__tostring', '__pairs' }
+local OWN_METAMETHODS = {
+  Pandoc = { '__concat' }, AttributeList = { '__len' }, Version = { '__len', '__lt', '__le' },
+}
 local get = c_wrap(native.get)
 local function object_type(name, index, newindex)
   local mt = { __index = index, __newindex = newindex }
-  for key, value in pairs(metamethods) do mt[key] = value end
+  for _, key in ipairs(COMMON_METAMETHODS) do mt[key] = metamethods[key] end
+  for _, key in ipairs(OWN_METAMETHODS[name] or {}) do mt[key] = metamethods[key] end
   native.typed[name] = mt
 end
 for name, spec in pairs(TYPES) do
@@ -211,10 +244,20 @@ end)
 -- The module `pandoc`
 --
 local pandoc = {}
-for _, name in ipairs(native.constructors) do
+for _, name in ipairs(words [[
+Cite Code Emph Image LineBreak Link Math Note Quoted RawInline SmallCaps SoftBreak Space Span
+Str Strikeout Strong Subscript Superscript Underline Inlines BlockQuote BulletList CodeBlock
+DefinitionList Div Figure Header HorizontalRule LineBlock OrderedList Para Plain RawBlock Table
+Blocks Attr AttributeList Caption Cell Citation ListAttributes Meta MetaBlocks MetaBool
+MetaInlines MetaList MetaMap MetaString Pandoc Row TableBody TableFoot TableHead
+]]) do
   pandoc[name] = c_wrap(call, 'construct', name)
 end
-for _, name in ipairs(native.constants) do
+for _, name in ipairs(words [[
+AlignCenter AlignDefault AlignLeft AlignRight AuthorInText Decimal DefaultDelim DefaultStyle
+DisplayMath DoubleQuote Example InlineMath LowerAlpha LowerRoman NormalCitation OneParen Period
+SingleQuote SuppressAuthor TwoParens UpperAlpha UpperRoman
+]]) do
   pandoc[name] = name
 end
 pandoc.List = List
@@ -592,7 +635,6 @@ local function typed(name, spec)
   end
   for _, key in ipairs(spec.ops or {}) do mt[key] = op(module, key) end
   native.typed[name] = mt
-  protected_names[name] = true
 end
 
 local options_keys = pure_op('options', 'keys')
@@ -1125,10 +1167,6 @@ end
 
 local globals = _G
 globals.pandoc = pandoc
--- Pandoc protects the metatable of each object with `__metatable = true`.
--- `mlua` does not permit that field, so a C wrapper gives the same result
--- and preserves argument-error locations on tail calls (I-LUA-02).
-globals.getmetatable = native.make_getmetatable(protected_names)
 globals.PANDOC_READER_OPTIONS = missing_module('PANDOC_READER_OPTIONS')
 globals.PANDOC_WRITER_OPTIONS = missing_module('PANDOC_WRITER_OPTIONS')
 

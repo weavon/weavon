@@ -1,8 +1,20 @@
 //! The errors at a token that cannot be where it is. Pandoc selects the text
 //! from the token and from the source lines before it.
 
-use super::flow::{is_blank, is_flow_indicator, starts_item};
-use super::{Parser, Result, YamlError, marker, shown};
+use super::block::LIST_ON_KEY_LINE;
+use super::properties::NO_ANCHOR_NAME;
+use super::{END, Fault, Parser, Result, byte_at, ends_token, first_line, marker, shown};
+
+pub(super) const LESS_INDENTED: &str =
+    "unexpected indentation, the line has less indentation than the block scalar above it";
+
+pub(super) fn starts_item(text: &str) -> bool {
+    text.starts_with('-') && ends_token(byte_at(text, 1))
+}
+
+fn has_key(line: &str) -> bool {
+    line.contains(": ") || line.contains(":\t") || line.trim_end().ends_with(':')
+}
 
 fn starts_with_key(line: &str) -> bool {
     let end = [": ", ":\t"].iter().filter_map(|c| line.find(c)).min();
@@ -57,11 +69,7 @@ impl<'a> Parser<'a, '_> {
     }
 
     fn lone_properties(&self, at: usize) -> bool {
-        let line = self
-            .slice(at, self.text.len())
-            .split('\n')
-            .next()
-            .unwrap_or("");
+        let line = first_line(self.slice(at, self.text.len()));
         let mut words = line
             .split([' ', '\t'])
             .filter(|word| !word.is_empty())
@@ -70,14 +78,14 @@ impl<'a> Parser<'a, '_> {
         words.peek().is_some() && words.all(|word| word.starts_with(['&', '!']))
     }
 
-    pub(super) fn lone_properties_error(&self, at: usize) -> YamlError {
+    pub(super) fn lone_properties_error(&self, at: usize) -> Fault {
         self.error(
             at,
             "an anchor or a tag cannot be on a line of its own here, write it after the key or the '-'",
         )
     }
 
-    pub(super) fn unexpected_line(&self, commented: Option<&str>) -> YamlError {
+    pub(super) fn unexpected_line(&self, commented: Option<&str>) -> Fault {
         if self.lone_properties(self.pos) {
             return self.lone_properties_error(self.pos);
         }
@@ -85,10 +93,7 @@ impl<'a> Parser<'a, '_> {
         let last = commented.and_then(|text| text.rsplit([' ', '\t']).next());
         let below_header = last.is_some_and(is_block_header);
         if below_header && col > 0 {
-            return self.error(
-                self.pos,
-                "unexpected indentation, the line has less indentation than the block scalar above it",
-            );
+            return self.error_here(LESS_INDENTED);
         }
         if let Some(error) = self.token_error() {
             return error;
@@ -99,19 +104,17 @@ impl<'a> Parser<'a, '_> {
                 .line_above(col)
                 .is_some_and(|(indent, _)| indent == col)
         {
-            return self.error(self.pos, "unexpected list item among mapping entries");
+            return self.error_here("unexpected list item among mapping entries");
         }
         let starts_node = item || self.line_has_key();
         if !starts_node && !below_header && commented.is_some_and(ends_plain) {
-            return self.error(
-                self.pos,
-                "a comment ends a plain scalar, so this line cannot continue it",
-            );
+            return self
+                .error_here("a comment ends a plain scalar, so this line cannot continue it");
         }
         if col == 0 || self.below_key_text(col) {
             return self.unexpected_here();
         }
-        self.error(self.pos, "unexpected indentation")
+        self.error_here("unexpected indentation")
     }
 
     /// Pandoc names the token after a tab when the collection cannot take it.
@@ -124,7 +127,7 @@ impl<'a> Parser<'a, '_> {
         self.skip_spaces();
         let item = self.at_dash_item();
         let error = self.token_error().unwrap_or_else(|| {
-            let end = matches!(self.peek(), Some(',' | ']' | '}'));
+            let end = matches!(self.peek(), b',' | b']' | b'}');
             if item != list || (end && !list) {
                 self.unexpected_here()
             } else {
@@ -146,26 +149,30 @@ impl<'a> Parser<'a, '_> {
     }
 
     fn line_has_key(&self) -> bool {
-        let line = self.rest().split('\n').next().unwrap_or("").trim_end();
-        line.contains(": ") || line.contains(":\t") || line.ends_with(':')
+        has_key(self.line())
     }
 
-    pub(super) fn unexpected_entry(&self, lone_key: bool) -> Option<YamlError> {
-        let c = self.peek()?;
+    pub(super) fn unexpected_entry(&self, lone_key: bool) -> Option<Fault> {
+        let c = self.peek();
         let item = self.at_dash_item();
-        if !item && !matches!(c, '*' | '|' | '>' | '@' | '`' | '%' | ',' | ']' | '}') {
+        if !item
+            && !matches!(
+                c,
+                b'*' | b'|' | b'>' | b'@' | b'`' | b'%' | b',' | b']' | b'}'
+            )
+        {
             return None;
         }
         let col = self.column(self.pos);
-        if c == '*' {
-            let lone = matches!(self.peek_second(), None | Some('\n'));
+        if c == b'*' {
+            let lone = matches!(self.peek_second(), END | b'\n');
             return (lone && !self.no_key_expected(col))
                 .then(|| self.error(self.pos + 1, "expected ':' after the key"));
         }
-        if matches!(c, '|' | '>' | '@' | '`' | '%') && self.follows_item(col) {
-            return Some(self.error(self.pos, "unexpected value among list items"));
+        if matches!(c, b'|' | b'>' | b'@' | b'`' | b'%') && self.follows_item(col) {
+            return Some(self.error_here("unexpected value among list items"));
         }
-        if matches!(c, '@' | '`' | '%') {
+        if matches!(c, b'@' | b'`' | b'%') {
             return None;
         }
         let message = match self.opener(col) {
@@ -174,7 +181,7 @@ impl<'a> Parser<'a, '_> {
             Some('-') if !lone_key => return Some(self.unexpected_here()),
             Some(_) => "unexpected indentation",
         };
-        Some(self.error(self.pos, message))
+        Some(self.error_here(message))
     }
 
     fn follows_item(&self, col: usize) -> bool {
@@ -188,32 +195,32 @@ impl<'a> Parser<'a, '_> {
         self.follows_item(col) || matches!(self.opener(col), Some('?' | ':'))
     }
 
-    pub(super) fn unexpected_among_items(&self) -> YamlError {
+    pub(super) fn unexpected_among_items(&self) -> Fault {
         if self.lone_properties(self.pos) {
             return self.lone_properties_error(self.pos);
         }
         let nested = self.opener(self.column(self.pos)).is_some();
         let message = match self.peek() {
-            Some('-') if nested => {
-                let next = self.peek_second().map(shown).unwrap_or_default();
+            b'-' if nested => {
+                let next = self.rest().chars().nth(1).map(shown).unwrap_or_default();
                 return self.error(self.pos + 1, format!("unexpected {next}"));
             }
-            Some('-') => return self.error(self.pos + 1, "expected a space after '-'"),
+            b'-' => return self.error(self.pos + 1, "expected a space after '-'"),
             _ if nested => {
                 return self
                     .token_error()
-                    .unwrap_or_else(|| self.error(self.pos, "unexpected indentation"));
+                    .unwrap_or_else(|| self.error_here("unexpected indentation"));
             }
-            Some(',' | '[' | ']' | '{' | '}') => return self.unexpected_here(),
-            Some('?') if !self.plain_indicator() => "unexpected key among list items",
+            b',' | b'[' | b']' | b'{' | b'}' => return self.unexpected_here(),
+            b'?' if !self.plain_indicator() => "unexpected key among list items",
             _ if self.line_has_key() => "unexpected key among list items",
             _ => "unexpected value among list items",
         };
-        self.error(self.pos, message)
+        self.error_here(message)
     }
 
     /// The message depends on the text of the line before the `:`, as in Pandoc.
-    pub(super) fn unexpected_colon(&self) -> YamlError {
+    pub(super) fn unexpected_colon(&self) -> Fault {
         let line = self.slice(0, self.pos).rsplit('\n').next().unwrap_or("");
         let word = line.rsplit([' ', '\t']).next().unwrap_or("");
         if word.starts_with('*') && word.ends_with(':') {
@@ -233,99 +240,97 @@ impl<'a> Parser<'a, '_> {
         } else {
             "unexpected ':', this line continues the scalar from the line above, check the indentation and the line above"
         };
-        self.error(self.pos, message)
+        self.error_here(message)
     }
 
     fn at_directive(&self) -> bool {
         let before = self.slice(0, self.pos);
-        before.ends_with('\n')
-            && self.peek_second().is_some_and(|c| !is_blank(c))
-            && !before.trim().is_empty()
+        before.ends_with('\n') && !ends_token(self.peek_second()) && !before.trim().is_empty()
     }
 
-    pub(super) fn token_error(&self) -> Option<YamlError> {
-        let c = self.peek()?;
+    pub(super) fn unexpected_token(&self) -> Fault {
+        self.token_error().unwrap_or_else(|| self.unexpected_here())
+    }
+
+    pub(super) fn block_scalar_in_flow(&self) -> Fault {
+        let c = char::from(self.peek());
+        self.error(
+            self.pos,
+            format!("unexpected '{c}', a block scalar cannot be inside a flow collection"),
+        )
+    }
+
+    pub(super) fn token_error(&self) -> Option<Fault> {
         let flow = !self.flow.open.is_empty();
-        let alone = || {
-            self.peek_second()
-                .is_none_or(|c| is_blank(c) || is_flow_indicator(c))
-        };
-        let message = match c {
-            '#' if !self.after_space() => {
-                "unexpected '#', a comment needs a space before it".to_string()
-            }
-            '%' if self.at_directive() => {
+        let alone = !self.text_follows();
+        let message = match self.peek() {
+            b'#' if !self.after_space() => "unexpected '#', a comment needs a space before it",
+            b'%' if self.at_directive() => {
                 "unexpected '%', a directive needs '...' on a line above it to end the document"
-                    .to_string()
             }
-            '@' | '`' | '%' => format!(
-                "unexpected {}, a plain scalar cannot start with it, quote the value",
-                shown(c)
-            ),
-            '&' if alone() => "expected an anchor name after '&'".to_string(),
-            '*' if alone() => "expected an alias name after '*'".to_string(),
-            '-' | '|' | '>' if self.flow.key && (c != '-' || alone()) => {
+            c @ (b'@' | b'`' | b'%') => {
+                let c = char::from(c);
+                return Some(self.error(
+                    self.pos,
+                    format!(
+                        "unexpected '{c}', a plain scalar cannot start with it, quote the value"
+                    ),
+                ));
+            }
+            b'&' if alone => NO_ANCHOR_NAME,
+            b'*' if alone => "expected an alias name after '*'",
+            c @ (b'-' | b'|' | b'>') if self.flow.key && (c != b'-' || alone) => {
                 return Some(self.unexpected_here());
             }
-            '-' if flow && alone() => {
-                "unexpected '-', a list item cannot be inside a flow collection, quote '-' if it is a string".to_string()
+            b'-' if flow && alone => {
+                "unexpected '-', a list item cannot be inside a flow collection, quote '-' if it is a string"
             }
-            '|' | '>' if flow => format!(
-                "unexpected {}, a block scalar cannot be inside a flow collection",
-                shown(c)
-            ),
+            b'|' | b'>' if flow => return Some(self.block_scalar_in_flow()),
             _ => return None,
         };
-        Some(self.error(self.pos, message))
+        Some(self.error_here(message))
     }
 
-    pub(super) fn unexpected_after(&self, next: Option<&'static str>) -> YamlError {
-        let Some(c) = self.peek() else {
+    pub(super) fn unexpected_after(&self, next: Option<&'static str>) -> Fault {
+        let Some(c) = self.peek_char() else {
             return self.unexpected_here();
         };
         let before = self.slice(0, self.pos).trim_end_matches([' ', '\t']);
-        let quote = before
-            .chars()
-            .next_back()
-            .filter(|c| matches!(c, '"' | '\''));
-        let touches = before.len() == self.pos;
-        if touches && quote.is_some() && (c == ':' || is_flow_indicator(c)) {
-            return next.map_or_else(|| self.unexpected_here(), |next| self.error(self.pos, next));
+        let quoted = before.ends_with(['"', '\'']);
+        let touches = quoted && before.len() == self.pos;
+        if touches && matches!(c, ':' | ',' | '[' | ']' | '{' | '}') {
+            return next.map_or_else(|| self.unexpected_here(), |next| self.error_here(next));
         }
-        if let Some(error) = self.token_error()
-            && !(touches && quote.is_some() && matches!(c, '@' | '`' | '%'))
+        if !(touches && matches!(c, '@' | '`' | '%'))
+            && let Some(error) = self.token_error()
         {
             return error;
         }
-        let place = match (quote, next) {
-            (Some('"'), _) if touches => {
-                " after a double-quoted scalar, write \\\" for a quote inside it"
-            }
-            (Some(_), _) if touches => {
-                " after a single-quoted scalar, write '' for a quote inside it"
-            }
-            (_, Some(next)) => return self.error(self.pos, next),
-            (Some(_), None) => " after the end of a quoted scalar",
-            (None, None) if before.ends_with([']', '}']) => " after the end of a flow collection",
-            (None, None) => "",
+        let place = if touches && before.ends_with('"') {
+            " after a double-quoted scalar, write \\\" for a quote inside it"
+        } else if touches {
+            " after a single-quoted scalar, write '' for a quote inside it"
+        } else if let Some(next) = next {
+            return self.error_here(next);
+        } else if quoted {
+            " after the end of a quoted scalar"
+        } else if before.ends_with([']', '}']) {
+            " after the end of a flow collection"
+        } else {
+            ""
         };
         self.error(self.pos, format!("unexpected {}{place}", shown(c)))
     }
 
-    pub(super) fn unexpected_after_colon(&self) -> YamlError {
+    pub(super) fn unexpected_after_colon(&self) -> Fault {
         match self.peek() {
-            Some(':') if matches!(self.peek_second(), None | Some(' ' | '\t' | '\n')) => {
-                self.unexpected_colon()
-            }
-            Some('-') if self.at_dash_item() => self.error(
-                self.pos,
-                "unexpected '-', a list cannot start on the line of its key",
-            ),
-            _ => self.token_error().unwrap_or_else(|| self.unexpected_here()),
+            b':' if ends_token(self.peek_second()) => self.unexpected_colon(),
+            b'-' if self.at_dash_item() => self.error_here(LIST_ON_KEY_LINE),
+            _ => self.unexpected_token(),
         }
     }
 
-    pub(super) fn alias_colon_error(&self, name_end: usize) -> YamlError {
+    pub(super) fn alias_colon_error(&self, name_end: usize) -> Fault {
         self.error(
             name_end - 1,
             "the name of the alias includes the ':', write a space before ':' if the alias is a key",

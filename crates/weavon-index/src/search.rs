@@ -502,11 +502,10 @@ fn may_hold_a_term(text: &str, terms: &[&str]) -> bool {
 
 fn snippet(text: &str, ranges: &[Range<usize>]) -> (String, Vec<Range<usize>>) {
     let first = ranges.first().map_or(0, |range| range.start);
-    let lead: Vec<usize> = text.at(..first).char_indices().map(|(at, _)| at).collect();
+    let mut lead = text.at(..first).char_indices();
     let start = lead
-        .len()
-        .checked_sub(SNIPPET_LEAD_CHARS)
-        .map_or(0, |at| lead[at]);
+        .nth_back(SNIPPET_LEAD_CHARS - 1)
+        .map_or(0, |(at, _)| at);
     let end = text
         .at(start..)
         .char_indices()
@@ -515,11 +514,12 @@ fn snippet(text: &str, ranges: &[Range<usize>]) -> (String, Vec<Range<usize>>) {
     let start = word_start(text, start, first);
     let keep = ranges.first().map_or(start, |range| range.end.min(end));
     let end = word_end(text, start, end, keep);
-    let highlights = ranges
-        .iter()
-        .filter(|range| range.start >= start && range.end <= end)
-        .map(|range| range.start - start..range.end - start)
-        .collect();
+    let mut highlights = Vec::new();
+    for range in ranges {
+        if range.start >= start && range.end <= end {
+            highlights.push(range.start - start..range.end - start);
+        }
+    }
     (text.at(start..end).to_owned(), highlights)
 }
 

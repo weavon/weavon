@@ -114,6 +114,36 @@ fn spellings_of_one_path_name_one_file() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn a_book_of_long_chapters_is_within_the_limit() -> Result<()> {
+    let chapter = |first: &str| first.to_owned() + &" b".repeat(260_000);
+    let mut context = pure(&[("1.typ", &chapter("x")), ("2.typ", &chapter("y"))]);
+    let text = "#include \"1.typ\"\n#include \"2.typ\"";
+    let book = read("main.typ", text, &mut context)?;
+    assert!(book.starts_with("x b") && book.contains("y b"));
+
+    let twice = "#include \"1.typ\"\n".repeat(100);
+    let result = read("main.typ", &twice, &mut context);
+    assert!(has_message(&result, "evaluation limit"), "{result:?}");
+    Ok(())
+}
+
+#[test]
+fn files_of_comments_permit_no_more_evaluation() {
+    let names = ["1.typ", "2.typ", "3.typ", "4.typ"];
+    let comments = names.map(|name| format!("/* {name} {} */", "x".repeat(2_000_000)));
+    let files: Vec<_> = names
+        .into_iter()
+        .zip(&comments)
+        .map(|(name, text)| (name, text.as_str()))
+        .collect();
+    let mut context = pure(&files);
+    let includes = names.map(|name| format!("#include \"{name}\"\n")).concat();
+    let text = format!("{includes}#let s = \"a\" * 200000000\n#s.len()");
+    let result = read("main.typ", &text, &mut context);
+    assert!(has_message(&result, "evaluation limit"), "{result:?}");
+}
+
 struct Drive;
 
 impl Host for Drive {

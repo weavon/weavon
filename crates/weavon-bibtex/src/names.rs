@@ -6,33 +6,30 @@ use weavon_latex_reader::FieldOptions;
 
 use crate::{Fields, parse_field, string};
 
-/// Splits a list at separators outside protected groups.
 pub(crate) fn split<'a>(text: &'a str, separator: &str) -> Vec<&'a str> {
+    let (text_bytes, separator) = (text.as_bytes(), separator.as_bytes());
     let mut parts = Vec::new();
     let mut depth = 0usize;
-    let mut escaped = false;
     let mut start = 0;
-    let mut end = 0;
-    for (index, c) in text.char_indices() {
-        if index < end {
-            continue;
-        }
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if depth == 0 && weavon_core::shared::str_from(text, index).starts_with(separator) {
+    let mut index = 0;
+    while let Some(&byte) = text_bytes.get(index) {
+        if depth == 0
+            && separator.first() == Some(&byte)
+            && text_bytes.get(index..index + separator.len()) == Some(separator)
+        {
             parts.push(weavon_core::shared::str_range(text, start, index).trim());
-            end = index + separator.len();
-            start = end;
-        } else {
-            match c {
-                '\\' => escaped = true,
-                '{' => depth += 1,
-                '}' => depth = depth.saturating_sub(1),
-                _ => {}
-            }
+            index += separator.len();
+            start = index;
+            continue;
         }
+        match byte {
+            // An escaped character does not separate or group.
+            b'\\' => index += 1,
+            b'{' => depth += 1,
+            b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        index += 1;
     }
     parts.push(weavon_core::shared::str_from(text, start).trim());
     parts
@@ -43,10 +40,20 @@ pub(crate) fn split_and(text: &str) -> Vec<&str> {
 }
 
 pub(crate) fn normalized(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut out = String::with_capacity(text.len());
+    for word in text.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
 }
 
 fn plain(text: &str, limits: &Limits) -> Result<Option<Text>> {
+    if text.split(' ').all(crate::is_plain_latex_word) {
+        return Ok(Some(weavon_core::shared::text_from(text)));
+    }
     Ok(parse_field(text, FieldOptions::default(), limits)?.map(|parts| stringify(&parts)))
 }
 

@@ -1,10 +1,10 @@
 use weavon_plugin_sdk::Failure;
 
 use super::fixtures::credential::{Draft, change_box, sized, store};
-use super::fixtures::der::{ocsp_response, stamp, stamp_response};
+use super::fixtures::der::{common_name, ocsp_response, stamp, stamp_response};
 use super::fixtures::signed::{
     TIME, certificate_with_names, full_certificate, full_structures, revocation, salt, stamps,
-    two_times, with_signer_name, with_wide_signer_name,
+    two_times, with_signer_name, with_signer_names, with_wide_signer_name,
 };
 use super::fixtures::tampered::{self, removal, signed_with};
 use super::fixtures::{
@@ -423,6 +423,10 @@ fn signer_has_the_text_of_its_name_in_each_encoding() {
             "A\u{1F600}",
         ),
         (with_wide_signer_name(), "A"),
+        (
+            with_signer_names(&[common_name(0x0C, b"First"), common_name(0x13, b"Second")]),
+            "First",
+        ),
         (with_signer_name(0x1C, &[0, 1, 0xF6, 0]), "\u{1F600}"),
     ];
     for (file, name) in names {

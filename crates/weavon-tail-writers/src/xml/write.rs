@@ -42,7 +42,7 @@ pub(crate) fn write(
 ) -> Result<String> {
     let mut writer = XmlWriter {
         output: String::new(),
-        limit: context.limits.max_input_size,
+        limit: crate::output_limit(context),
         over_limit: false,
         stack: Vec::new(),
         in_tag: false,
@@ -485,10 +485,12 @@ impl<'a> XmlWriter<'a> {
             _ => false,
         };
         let mut i = from;
+        let mut after_text = false;
         while !self.over_limit
             && let Some(item) = items.get(i)
         {
             let start = i;
+            let string_after_text = std::mem::take(&mut after_text);
             i += 1;
             while is_space(start) && is_space(i) {
                 i += 1;
@@ -497,6 +499,14 @@ impl<'a> XmlWriter<'a> {
             let name = match item {
                 Inline::Space if !text_whitespace(start) || adjacent => "Space",
                 Inline::SoftBreak if adjacent => "SoftBreak",
+                Inline::Str(text)
+                    if !(string_after_text || text.is_empty() || text.contains(' ')) =>
+                {
+                    self.close_start_tag();
+                    self.escaped(text, false);
+                    after_text = true;
+                    continue;
+                }
                 _ => {
                     self.inline(item);
                     if self.stack.len() > open {
@@ -516,16 +526,12 @@ impl<'a> XmlWriter<'a> {
 
     fn inline(&mut self, inline: &'a Inline) {
         match inline {
-            Inline::Str(text) if text.is_empty() || text.contains(' ') => {
+            Inline::Str(text) => {
                 self.start("Str");
                 if !text.is_empty() {
                     self.attr("content", text);
                 }
                 self.end("Str");
-            }
-            Inline::Str(text) => {
-                self.close_start_tag();
-                self.escaped(text, false);
             }
             Inline::Space => {
                 self.close_start_tag();

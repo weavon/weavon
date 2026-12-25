@@ -6,14 +6,16 @@ struct Expansion {
     key: Option<String>,
     blocks: Vec<Block>,
     references: std::vec::IntoIter<(String, usize)>,
+    has_references: bool,
     notes: Vec<Option<Vec<Block>>>,
 }
 
 impl Expansion {
     fn new(blocks: Vec<Block>, depth: usize, limit: usize, key: Option<String>) -> Result<Self> {
-        let mut references = NoteReferences {
+        let mut references = References {
             limit,
             items: Vec::new(),
+            links: false,
         };
         for block in &blocks {
             references.node(NodeRef::Block(block), depth)?;
@@ -21,33 +23,57 @@ impl Expansion {
         Ok(Self {
             key,
             blocks,
+            has_references: references.links || !references.items.is_empty(),
             references: references.items.into_iter(),
             notes: Vec::new(),
         })
     }
 }
 
-struct NoteReferences {
-    limit: usize,
-    items: Vec<(String, usize)>,
+fn is_note(node: &Inline) -> bool {
+    matches!(node, Inline::RawInline(b) if b.0.0 == inlines::NOTE)
 }
 
-impl NoteReferences {
+struct References {
+    limit: usize,
+    items: Vec<(String, usize)>,
+    links: bool,
+}
+
+const fn is_leaf(node: &Inline) -> bool {
+    matches!(
+        node,
+        Inline::Str(_) | Inline::Space | Inline::SoftBreak | Inline::LineBreak | Inline::Code(_)
+    )
+}
+
+impl References {
     fn node(&mut self, node: NodeRef<'_>, depth: usize) -> Result<()> {
+        if matches!(node, NodeRef::Block(_) | NodeRef::Inline(_)) && depth > self.limit {
+            return Err(depth_error());
+        }
         let mut next = depth + 1;
         match node {
-            NodeRef::Block(_) | NodeRef::Inline(_) if depth > self.limit => {
-                return Err(depth_error());
-            }
-            NodeRef::Inline(Inline::RawInline(b)) if b.0.0 == inlines::NOTE => {
+            NodeRef::Inline(node @ Inline::RawInline(b)) if is_note(node) => {
                 self.items.push((b.1.to_string(), next));
             }
-            NodeRef::Block(Block::Plain(_) | Block::Para(_) | Block::Header(_)) => next = depth,
+            NodeRef::Inline(Inline::Link(b) | Inline::Image(b)) => {
+                self.links |= b.0.get(inlines::REFERENCE).is_some();
+            }
+            NodeRef::Block(Block::Plain(nodes) | Block::Para(nodes)) => {
+                if nodes.iter().all(is_leaf) {
+                    return Ok(());
+                }
+                next = depth;
+            }
+            NodeRef::Block(Block::Header(_)) => next = depth,
             NodeRef::Block(_) | NodeRef::Inline(_) => {}
             _ => next = depth,
         }
         for child in node.children() {
-            self.node(child, next)?;
+            if !matches!(child, NodeRef::Inline(node) if is_leaf(node) && next <= self.limit) {
+                self.node(child, next)?;
+            }
         }
         Ok(())
     }
@@ -106,7 +132,7 @@ impl<'s> State<'_, 's> {
         }
         impl VisitorMut for Resolve<'_, '_, '_> {
             fn inline(&mut self, node: &mut Inline) {
-                if matches!(node, Inline::RawInline(b) if b.0.0 == inlines::NOTE) {
+                if is_note(node) {
                     if let Some(Some(blocks)) = self.notes.next() {
                         *node = Inline::Note(blocks);
                     }
@@ -116,9 +142,11 @@ impl<'s> State<'_, 's> {
             }
 
             fn inlines(&mut self, nodes: &mut Vec<Inline>) {
-                nodes
-                    .retain(|node| !matches!(node, Inline::RawInline(b) if b.0.0 == inlines::NOTE));
+                nodes.retain(|node| !is_note(node));
             }
+        }
+        if !frame.has_references {
+            return Ok((frame.key, frame.blocks));
         }
         let mut visitor = Resolve {
             state: self,

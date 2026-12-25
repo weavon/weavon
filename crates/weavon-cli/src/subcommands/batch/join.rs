@@ -16,9 +16,11 @@ pub(super) fn run(
         ("--force", cli.force),
     ];
     if let Some((folder, _)) = folder_option.iter().find(|(_, given)| *given) {
-        return Err(crate::opt_err_fmt(format_args!(
-            "weavon build: '{option}' names one output file, but {folder} is for an output folder.\nhint: use '-o FILE' to join the inputs into one file, or '--output-dir DIR' to write one file for each input."
-        )));
+        return Err(opt_err!(
+            "weavon build: '{}' names one output file, but {} is for an output folder.\nhint: use '-o FILE' to join the inputs into one file, or '--output-dir DIR' to write one file for each input.",
+            option,
+            folder
+        ));
     }
     let project = crate::native::config::ProjectConfig::Loaded(loaded.map(Box::new));
     let run = crate::native_settings("weavon", arguments, project, weavon::NativeHost.as_dyn())?;
@@ -28,9 +30,10 @@ pub(super) fn run(
     };
     let inputs = settings.input_files.as_ref().map_or(0, Vec::len) + positional.len();
     if inputs == 0 {
-        return Err(crate::opt_err_fmt(format_args!(
-            "weavon build: '{option}' names one output file, so the build needs the INPUT files to join.\nhint: use 'weavon build INPUT... -o FILE' to join files, or '--output-dir DIR' to choose the output folder of a project."
-        )));
+        return Err(opt_err!(
+            "weavon build: '{}' names one output file, so the build needs the INPUT files to join.\nhint: use 'weavon build INPUT... -o FILE' to join files, or '--output-dir DIR' to choose the output folder of a project.",
+            option
+        ));
     }
     if inputs > 1 {
         settings.native.join = Some(crate::convert::JoinInputs {

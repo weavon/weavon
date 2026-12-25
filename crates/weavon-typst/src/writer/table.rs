@@ -2,10 +2,53 @@ use super::*;
 use weavon_ast::slicing::EditExt as _;
 
 impl Renderer<'_> {
-    pub(super) fn table(&mut self, table: &Table, depth: usize) -> Result<Doc> {
+    pub(super) fn table(&mut self, out: &mut Page, table: &Table, depth: usize) -> Result<()> {
         let (params, rules) = properties(&table.attr, None, self.native);
         let figure = !table.attr.has_class("typst:no-figure");
-        let mut content = vec![literal("table("), cr()];
+        if figure {
+            out.ascii("#figure(");
+            out.cr();
+            out.lead(Lead::Nest(2));
+            out.parts(&["align(center)[", &rules, "#"]);
+        } else if rules.is_empty() {
+            out.ascii("#");
+        } else {
+            out.parts(&["#{", rules.trim_start_matches('#')]);
+        }
+        self.table_call(out, table, &params, depth)?;
+        if figure {
+            out.ascii("]");
+            out.close();
+            out.cr();
+            let start = out.position();
+            out.lead(Lead::Nest(2));
+            out.lead(Lead::Text(", caption: ["));
+            self.blocks(out, &table.caption.long, depth)?;
+            if out.wrote_since(start) {
+                if matches!(table.caption.long.last(), Some(Block::Para(_))) {
+                    out.blankline();
+                }
+                out.ascii("]");
+                out.close();
+                out.cr();
+                out.cr();
+            }
+            let kind = table.attr.get("typst:figure:kind").unwrap_or("table");
+            out.parts(&["  , kind: ", kind, "\n  )"]);
+        } else if !rules.is_empty() {
+            out.ascii("}");
+        }
+        label_line(out, &label(&table.attr.id, true));
+        Ok(())
+    }
+
+    fn table_call(
+        &mut self,
+        out: &mut Page,
+        table: &Table,
+        params: &[String],
+        depth: usize,
+    ) -> Result<()> {
         let columns = if table
             .col_specs
             .iter()
@@ -38,103 +81,63 @@ impl Renderer<'_> {
             .map(|col| alignment(col.align))
             .collect::<Vec<_>>()
             .join(",");
-        let mut rows = vec![
-            literal(weavon_data::concat3("columns: ", &columns, ",")),
-            cr(),
-            literal(weavon_data::concat3("align: (", &align, ",),")),
-        ];
+        out.ascii("table(");
+        out.cr();
+        out.lead(Lead::Nest(2));
+        out.parts(&["columns: ", &columns, ","]);
+        out.cr();
+        out.parts(&["align: (", &align, ",),"]);
         for param in params {
-            rows.extend([cr(), literal(weavon_data::concat2(&param, ","))]);
+            out.cr();
+            out.parts(&[param, ","]);
         }
         if !table.head.rows.is_empty() {
-            rows.extend([
-                cr(),
-                surround(
-                    "table.header(",
-                    nest(2, self.rows(&table.head.rows, depth)?),
-                    "),",
-                ),
-                cr(),
-                literal("table.hline(),"),
-            ]);
+            out.cr();
+            self.group(out, "table.header(", &table.head.rows, depth)?;
+            hline(out);
         }
         for body in &table.bodies {
             if !body.head.is_empty() {
-                rows.extend([
-                    cr(),
-                    self.rows(&body.head, depth)?,
-                    cr(),
-                    literal("table.hline(),"),
-                ]);
+                out.cr();
+                self.rows(out, &body.head, depth)?;
+                hline(out);
             }
             if !body.body.is_empty() {
-                rows.extend([cr(), self.rows(&body.body, depth)?]);
+                out.cr();
+                self.rows(out, &body.body, depth)?;
             }
         }
         if !table.foot.rows.is_empty() {
-            rows.extend([
-                cr(),
-                literal("table.hline(),"),
-                cr(),
-                surround(
-                    "table.footer(",
-                    nest(2, self.rows(&table.foot.rows, depth)?),
-                    "),",
-                ),
-            ]);
+            hline(out);
+            out.cr();
+            self.group(out, "table.footer(", &table.foot.rows, depth)?;
         }
-        content.extend([nest(2, hcat(rows)), cr(), literal(")")]);
-        let content = hcat(content);
-        let out = if figure {
-            let kind = table.attr.get("typst:figure:kind").unwrap_or("table");
-            let caption = self.blocks(&table.caption.long, depth)?;
-            let table_doc = nest(
-                2,
-                hcat([
-                    literal(weavon_data::concat3("align(center)[", &rules, "#")),
-                    content,
-                    literal("]"),
-                ]),
-            );
-            let caption = if caption.is_empty() {
-                empty()
-            } else {
-                let caption = if matches!(table.caption.long.last(), Some(Block::Para(_))) {
-                    hcat([caption, blankline(), literal("]")])
-                } else {
-                    hcat([caption, literal("]")])
-                };
-                nest(2, hcat([literal(", caption: ["), caption])).above(cr())
-            };
-            hcat([
-                literal("#figure("),
-                cr(),
-                table_doc,
-                cr(),
-                caption,
-                literal(weavon_data::concat3("  , kind: ", kind, "\n  )")),
-            ])
-        } else if rules.is_empty() {
-            surround("#", content, "")
-        } else {
-            surround(
-                weavon_data::concat2("#{", rules.trim_start_matches('#')),
-                content,
-                "}",
-            )
-        };
-        Ok(out.above(literal(label(&table.attr.id, true))))
+        out.close();
+        out.cr();
+        out.ascii(")");
+        Ok(())
     }
 
-    fn rows(&mut self, rows: &[Row], depth: usize) -> Result<Doc> {
-        let mut docs = Vec::new();
+    fn group(&mut self, out: &mut Page, open: &str, rows: &[Row], depth: usize) -> Result<()> {
+        out.ascii(open);
+        let start = out.position();
+        out.lead(Lead::Nest(2));
+        self.rows(out, rows, depth)?;
+        if out.wrote_since(start) {
+            out.close();
+        }
+        out.ascii("),");
+        Ok(())
+    }
+
+    fn rows(&mut self, out: &mut Page, rows: &[Row], depth: usize) -> Result<()> {
         for (r, row) in rows.iter().enumerate() {
             if r != 0 {
-                docs.push(cr());
+                out.cr();
             }
             for (c, cell) in row.cells.iter().enumerate() {
                 if c != 0 {
-                    docs.push(literal(" "));
+                    out.ascii(" ");
                 }
                 let (mut args, rules) = properties(&cell.attr, cell.attr.get("lang"), self.native);
                 if cell.col_span > 1 {
@@ -151,24 +154,32 @@ impl Renderer<'_> {
                         args.push(weavon_data::concat2("align: ", align));
                     }
                 }
-                let mut body = if let [Block::Plain(xs)] = cell.content.as_slice() {
-                    self.inlines(xs, depth)?
+                if args.is_empty() {
+                    out.ascii("[");
                 } else {
-                    self.cell_blocks(&cell.content, depth)?
-                };
-                if !rules.is_empty() {
-                    body = literal(rules).above(body);
+                    out.parts(&["table.cell(", &args.join(", "), ")["]);
                 }
-                let head = if args.is_empty() {
-                    "[".into()
+                out.text(&rules);
+                let start = out.position();
+                if !rules.is_empty() {
+                    out.lead(Lead::Line);
+                }
+                if let [Block::Plain(xs)] = cell.content.as_slice() {
+                    self.inlines(out, xs, depth)?;
                 } else {
-                    weavon_data::concat3("table.cell(", &(args.join(", ")), ")[")
-                };
-                docs.push(surround(head, body, "],"));
+                    self.cell_blocks(out, &cell.content, depth)?;
+                }
+                out.wrote_since(start);
+                out.ascii("],");
             }
         }
-        Ok(hcat(docs))
+        Ok(())
     }
+}
+
+fn hline(out: &mut Page) {
+    out.cr();
+    out.ascii("table.hline(),");
 }
 
 fn alignment(align: Alignment) -> &'static str {

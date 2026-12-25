@@ -2,160 +2,63 @@
 
 use std::sync::OnceLock;
 
+use crate::blob;
+
 /// Returns the Weavon Author–Date style in CSL XML.
 ///
 /// The style is compressed in the program and decompressed at the first call.
 pub fn default_style() -> &'static str {
-    crate::blob::text(crate::blob::CSL_STYLE)
-}
-
-static CSL_TERMS_BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/csl-terms.zlib"));
-
-struct TermRow {
-    name: u8,
-    fm: u8,
-    gm: u8,
-    single: String,
-    multiple: String,
-}
-
-struct CslTerms {
-    raw: String,
-    tag_spans: Vec<(usize, usize)>,
-    name_spans: Vec<(usize, usize)>,
-    offsets: Vec<usize>,
-    rows: Vec<TermRow>,
-}
-
-fn csl_terms() -> &'static CslTerms {
-    static DATA: OnceLock<CslTerms> = OnceLock::new();
-    DATA.get_or_init(|| {
-        let bytes = crate::inflate_zlib(CSL_TERMS_BLOB).unwrap_or_default();
-        let mut pos = 0usize;
-        let next_nul = |b: &[u8], pos: &mut usize| -> (usize, usize) {
-            let start = *pos;
-            let mut end = start;
-            while end < b.len() && b[end] != 0 {
-                end += 1;
-            }
-            *pos = (end + 1).min(b.len());
-            (start, end)
-        };
-        let (ts, te) = next_nul(&bytes, &mut pos);
-        let (ns, ne) = next_nul(&bytes, &mut pos);
-        let mut raw = String::new();
-        let mut push_list = |slice: &[u8]| -> Vec<(usize, usize)> {
-            let s = std::str::from_utf8(slice).unwrap_or_default();
-            let base = raw.len();
-            raw.push_str(s);
-            let mut spans = Vec::new();
-            let mut off = 0usize;
-            for part in s.split('\n') {
-                spans.push((base + off, base + off + part.len()));
-                off += part.len() + 1;
-            }
-            spans
-        };
-        let tag_spans = push_list(bytes.get(ts..te).unwrap_or_default());
-        let name_spans = push_list(bytes.get(ns..ne).unwrap_or_default());
-        let mut offsets = Vec::with_capacity(tag_spans.len() + 1);
-        offsets.push(0);
-        let mut total = 0usize;
-        for _ in 0..tag_spans.len() {
-            let lo = bytes.get(pos).copied().unwrap_or(0);
-            let hi = bytes.get(pos + 1).copied().unwrap_or(0);
-            pos += 2;
-            total += usize::from(u16::from_le_bytes([lo, hi]));
-            offsets.push(total);
-        }
-        let name_start = pos;
-        let fm_start = name_start + total;
-        let gm_start = fm_start + total;
-        let mut s_pos = gm_start + total;
-        let mut s_ranges = Vec::with_capacity(total);
-        for _ in 0..total {
-            s_ranges.push(next_nul(&bytes, &mut s_pos));
-        }
-        let mut m_pos = s_pos;
-        let mut rows = Vec::with_capacity(total);
-        for (i, (ss, se)) in s_ranges.into_iter().enumerate() {
-            let name = bytes.get(name_start + i).copied().unwrap_or(0);
-            let fm = bytes.get(fm_start + i).copied().unwrap_or(0);
-            let gm = bytes.get(gm_start + i).copied().unwrap_or(0);
-            let single = std::str::from_utf8(bytes.get(ss..se).unwrap_or_default())
-                .unwrap_or_default()
-                .to_owned();
-            let multiple = match fm >> 3 {
-                0 => String::new(),
-                1 => single.clone(),
-                _ => {
-                    let lcp = usize::from(bytes.get(m_pos).copied().unwrap_or(0));
-                    m_pos += 1;
-                    let (ms, me) = next_nul(&bytes, &mut m_pos);
-                    let suffix = std::str::from_utf8(bytes.get(ms..me).unwrap_or_default())
-                        .unwrap_or_default();
-                    let prefix = single.get(..lcp).unwrap_or_default();
-                    crate::concat2(prefix, suffix)
-                }
-            };
-            rows.push(TermRow {
-                name,
-                fm,
-                gm,
-                single,
-                multiple,
-            });
-        }
-        CslTerms {
-            raw,
-            tag_spans,
-            name_spans,
-            offsets,
-            rows,
-        }
-    })
-}
-
-fn csl_span<'a>(raw: &'a str, spans: &[(usize, usize)], idx: usize) -> &'a str {
-    let Some(&(s, e)) = spans.get(idx) else {
-        return "";
-    };
-    raw.get(s..e).unwrap_or_default()
-}
-
-fn tag_rows(tag: &str) -> &'static [TermRow] {
-    let data = csl_terms();
-    let Ok(idx) = data
-        .tag_spans
-        .binary_search_by(|&(s, e)| data.raw.get(s..e).unwrap_or_default().cmp(tag))
-    else {
-        return &[];
-    };
-    let start = data.offsets.get(idx).copied().unwrap_or(0);
-    let end = data.offsets.get(idx + 1).copied().unwrap_or(start);
-    data.rows.get(start..end).unwrap_or_default()
-}
-
-/// The CSL locales: a header row, then one locale per row.
-fn locales() -> &'static str {
-    crate::blob::text(crate::blob::CSL_LOCALES)
-}
-
-fn rows<const N: usize>(table: &'static str) -> impl Iterator<Item = [&'static str; N]> {
-    table.lines().skip(1).filter_map(|line| {
-        let mut cells = line.split('\t');
-        let mut row = [""; N];
-        for cell in &mut row {
-            *cell = cells.next()?;
-        }
-        cells.next().is_none().then_some(row)
-    })
+    blob::text(blob::CSL_STYLE)
 }
 
 /// Returns the tags of all embedded CSL locales, in sorted order.
 pub fn locale_tags() -> &'static [&'static str] {
     static TAGS: OnceLock<Vec<&'static str>> = OnceLock::new();
-    TAGS.get_or_init(|| rows::<6>(locales()).map(|[tag, ..]| tag).collect())
+    TAGS.get_or_init(|| blob::text(blob::CSL_TAGS).split('\n').collect())
+}
+
+struct Term {
+    attributes: &'static str,
+    single: &'static str,
+    plural: Option<Plural>,
+}
+
+struct Plural {
+    start_of_single: &'static str,
+    rest: &'static str,
+}
+
+fn locale_index(tag: &str) -> Option<usize> {
+    locale_tags().binary_search(&tag).ok()
+}
+
+fn terms(locale: usize) -> Option<impl Iterator<Item = Term>> {
+    let (keys, cells) = blob::text(blob::CSL_TERMS + locale).split_once('\n')?;
+    let attributes: Vec<&str> = blob::text(blob::CSL_ATTRIBUTES).split('\n').collect();
+    let terms = keys
+        .chars()
+        .zip(cells.split('\n'))
+        .filter_map(move |(key, cell)| {
+            let attributes = attributes.get(key as usize - blob::CSL_NUMBER_BASE)?;
+            let (single, plural) = match cell.split_once('\t') {
+                Some((single, plural)) => {
+                    let mut rest = plural.chars();
+                    let dropped = rest.next()? as usize - blob::CSL_NUMBER_BASE;
+                    let plural = Plural {
+                        start_of_single: single.get(..single.len() - dropped)?,
+                        rest: rest.as_str(),
+                    };
+                    (single, Some(plural))
+                }
+                None => (cell, None),
+            };
+            Some(Term {
+                attributes,
+                single,
+                plural,
+            })
+        });
+    Some(terms)
 }
 
 /// Returns the singular and plural page labels, in long then short form.
@@ -163,17 +66,11 @@ pub fn locale_tags() -> &'static [&'static str] {
 /// Identical labels can occur more than once. Returns `None` if the exact tag
 /// has no page terms.
 pub fn page_labels(tag: &str) -> Option<Vec<&'static str>> {
-    let data = csl_terms();
     let mut labels = Vec::new();
-    for row in tag_rows(tag) {
-        if csl_span(&data.raw, &data.name_spans, usize::from(row.name)) == "page" {
-            let single = row.single.as_str();
-            labels.push(single);
-            labels.push(if row.multiple.is_empty() {
-                single
-            } else {
-                row.multiple.as_str()
-            });
+    for term in terms(locale_index(tag)?)? {
+        if term.attributes.starts_with(" name=\"page\"") {
+            labels.push(term.single);
+            labels.push(term.plural.map_or(term.single, |plural| plural.rest));
         }
     }
     (!labels.is_empty()).then_some(labels)
@@ -181,98 +78,26 @@ pub fn page_labels(tag: &str) -> Option<Vec<&'static str>> {
 
 /// Builds CSL locale XML for the exact tag. Returns `None` for an unknown tag.
 pub fn locale_xml(tag: &str) -> Option<String> {
-    let [tag, quote, ordinal, text, numeric, _] =
-        rows::<6>(locales()).find(|[row_tag, ..]| *row_tag == tag)?;
-    let mut xml = String::from("<locale xmlns=\"http://purl.org/net/xbiblio/csl\" version=\"1.0\"");
-    attribute(&mut xml, "xml:lang", tag);
-    xml.push_str("><style-options");
-    optional_attribute(&mut xml, "punctuation-in-quote", quote);
-    optional_attribute(&mut xml, "limit-day-ordinals-to-day-1", ordinal);
-    xml.push_str("/>");
-    date(&mut xml, "text", text)?;
-    // CSL locale files require a date format. Page-only locales use the
-    // numeric format of the fallback locale.
-    let numeric = if numeric.is_empty() {
-        rows::<6>(locales()).find(|[tag, ..]| *tag == "en-US")?[4]
-    } else {
-        numeric
-    };
-    date(&mut xml, "numeric", numeric)?;
-    xml.push_str("<terms>");
-    const FORMS: [&str; 5] = ["long", "short", "verb", "verb-short", "symbol"];
-    const GENDERS: [&str; 3] = ["", "masculine", "feminine"];
-    const MATCHES: [&str; 4] = ["", "last-digit", "last-two-digits", "whole-number"];
-    let data = csl_terms();
-    for row in tag_rows(tag) {
-        let name = csl_span(&data.raw, &data.name_spans, usize::from(row.name));
-        let form = FORMS.get(usize::from(row.fm & 7)).copied().unwrap_or("");
-        let gender = GENDERS.get(usize::from(row.gm & 3)).copied().unwrap_or("");
-        let gender_form = GENDERS
-            .get(usize::from((row.gm >> 2) & 3))
-            .copied()
-            .unwrap_or("");
-        let matching = MATCHES
-            .get(usize::from((row.gm >> 4) & 3))
-            .copied()
-            .unwrap_or("");
-        xml.push_str("<term");
-        attribute(&mut xml, "name", name);
-        attribute(&mut xml, "form", form);
-        optional_attribute(&mut xml, "gender", gender);
-        optional_attribute(&mut xml, "gender-form", gender_form);
-        optional_attribute(&mut xml, "match", matching);
-        xml.push('>');
-        if row.multiple.is_empty() {
-            escape(&mut xml, &row.single);
-        } else {
+    let index = locale_index(tag)?;
+    let head = blob::text(blob::CSL_HEADS).split('\n').nth(index)?;
+    let start = "<locale xmlns=\"http://purl.org/net/xbiblio/csl\" version=\"1.0\" xml:lang=\"";
+    let mut xml = crate::concat3(start, tag, head);
+    for term in terms(index)? {
+        crate::push3(&mut xml, "<term", term.attributes, ">");
+        if let Some(plural) = term.plural {
             xml.push_str("<single>");
-            escape(&mut xml, &row.single);
+            escape(&mut xml, term.single);
             xml.push_str("</single><multiple>");
-            escape(&mut xml, &row.multiple);
+            escape(&mut xml, plural.start_of_single);
+            escape(&mut xml, plural.rest);
             xml.push_str("</multiple>");
+        } else {
+            escape(&mut xml, term.single);
         }
         xml.push_str("</term>");
     }
     xml.push_str("</terms></locale>");
     Some(xml)
-}
-
-fn date(xml: &mut String, form: &str, pattern: &str) -> Option<()> {
-    if pattern.is_empty() {
-        return Some(());
-    }
-    let (prefix, parts) = pattern.split_once('{')?;
-    xml.push_str("<date");
-    attribute(xml, "form", form);
-    xml.push('>');
-    for (index, part) in parts.split('{').enumerate() {
-        let (definition, suffix) = part.split_once('}')?;
-        let (name, part_form) = definition.split_once(':').unwrap_or((definition, ""));
-        xml.push_str("<date-part");
-        attribute(xml, "name", name);
-        optional_attribute(xml, "form", part_form);
-        if index == 0 {
-            optional_attribute(xml, "prefix", prefix);
-        }
-        optional_attribute(xml, "suffix", suffix);
-        xml.push_str("/>");
-    }
-    xml.push_str("</date>");
-    Some(())
-}
-
-fn optional_attribute(xml: &mut String, name: &str, value: &str) {
-    if !value.is_empty() {
-        attribute(xml, name, value);
-    }
-}
-
-fn attribute(xml: &mut String, name: &str, value: &str) {
-    xml.push(' ');
-    xml.push_str(name);
-    xml.push_str("=\"");
-    escape(xml, value);
-    xml.push('"');
 }
 
 fn escape(xml: &mut String, text: &str) {
@@ -311,11 +136,17 @@ mod tests {
         )
     }
 
+    fn rows<const N: usize>(table: &'static str) -> impl Iterator<Item = [&'static str; N]> {
+        table
+            .lines()
+            .skip(1)
+            .map(|line| <[&str; N]>::try_from(line.split('\t').collect::<Vec<_>>()).unwrap())
+    }
+
     fn term_names(tag: &str) -> BTreeSet<&'static str> {
-        let data = csl_terms();
-        tag_rows(tag)
-            .iter()
-            .map(|row| csl_span(&data.raw, &data.name_spans, usize::from(row.name)))
+        terms(locale_index(tag).unwrap())
+            .unwrap()
+            .map(|term| term.attributes.split('"').nth(1).unwrap())
             .collect()
     }
 
@@ -384,9 +215,6 @@ mod tests {
         let mut keys = BTreeSet::new();
         let base = table("terms.tsv");
         let extended = table("terms-extended.tsv");
-        for row in base.lines().chain(extended.lines()) {
-            assert_eq!(row.split('\t').count(), 9, "{row}");
-        }
         let replaced: BTreeSet<_> = rows::<9>(extended).map(|[tag, ..]| tag).collect();
         assert_eq!(replaced.len() + CORE.len(), 60);
         let mut expected_count = 0usize;
@@ -422,11 +250,16 @@ mod tests {
                 "{tag} {name}"
             );
         }
-        assert_eq!(csl_terms().rows.len(), expected_count);
-        for row in locales().lines().skip(1) {
-            assert_eq!(row.split('\t').count(), 6, "{row}");
-        }
-        for [tag, quote, ordinal, text, numeric, source] in rows::<6>(locales()) {
+        let count: usize = (0..locale_tags().len())
+            .map(|locale| terms(locale).unwrap().count())
+            .sum();
+        assert_eq!(count, expected_count);
+        let locales = if EXTENDED {
+            "locales-extended.tsv"
+        } else {
+            "locales.tsv"
+        };
+        for [tag, quote, ordinal, text, numeric, source] in rows::<6>(table(locales)) {
             assert!(["linguistic", "style-manual", "observed", "cldr"].contains(&source));
             let full = has_dates(tag);
             assert_eq!(["true", "false"].contains(&quote), full, "{tag}");
@@ -436,19 +269,25 @@ mod tests {
     }
 
     #[test]
-    fn escapes_markup_in_terms_and_date_affixes() {
+    fn escapes_markup_in_terms() {
         let mut xml = String::new();
         escape(&mut xml, "<&>\"'");
         assert_eq!(xml, "&lt;&amp;&gt;&quot;&apos;");
-        xml.clear();
-        assert_eq!(
-            date(&mut xml, "text", "< {day:ordinal} & {month:long}"),
-            Some(())
+    }
+
+    #[test]
+    fn a_locale_starts_with_its_options_and_dates() {
+        let head = concat!(
+            r#"<locale xmlns="http://purl.org/net/xbiblio/csl" version="1.0" xml:lang="de-DE">"#,
+            r#"<style-options punctuation-in-quote="false" limit-day-ordinals-to-day-1="false"/>"#,
+            r#"<date form="text"><date-part name="day" suffix=". "/>"#,
+            r#"<date-part name="month" form="long" suffix=" "/><date-part name="year"/></date>"#,
+            r#"<date form="numeric"><date-part name="day" form="numeric-leading-zeros" suffix="."/>"#,
+            r#"<date-part name="month" form="numeric-leading-zeros" suffix="."/>"#,
+            r#"<date-part name="year"/></date><terms><term name="#,
         );
-        assert_eq!(
-            xml,
-            "<date form=\"text\"><date-part name=\"day\" form=\"ordinal\" prefix=\"&lt; \" suffix=\" &amp; \"/><date-part name=\"month\" form=\"long\"/></date>"
-        );
+        let xml = locale_xml("de-DE").unwrap();
+        assert!(xml.starts_with(head), "{xml}");
     }
 
     #[test]

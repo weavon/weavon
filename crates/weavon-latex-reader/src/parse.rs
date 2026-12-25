@@ -24,14 +24,15 @@ mod xparse;
 
 pub(crate) use weavon_latex_reader_core::parse::{
     Ahead, BASE_SPECULATIVE_ROUNDS, Body, BodyFacts, Branch, ColdHooks, CondMark, ConditionalMarks,
-    Conditionals, Delimiter, Delimiters, EXPANDED_PER_INPUT_TOKEN, End, EnvironmentMacro,
-    FOOTNOTE_MARK, Float, FloatKey, FloatKind, MAX_EXPANSION_DEPTH, MAX_OPTION_TOKENS, Macro,
-    MacroState, NBSP, Nesting, Origin, Parameter, ParameterKind, Parser, Processor, R, RecordMark,
-    Role, Rounds, SPECULATIVE_ROUNDS_PER_TOKEN, SectionCounter, SectionUnit, Sectioning, Signature,
-    Stop, TheoremDefinition, TheoremStyle, TokenPattern, URL_ESCAPES, Until, after_document,
-    code_inlines_into, is_declaration, is_option_space, is_stream_noop, is_tex_conditional,
-    letter_symbol, match_environments, match_groups, name_in, parameter_count, plain_scans,
-    push_extracting_spaces_from, skip_option_gap, tokens_text_in, unescape, without_comments,
+    Conditionals, DEADLINE_STEPS, Delimiter, Delimiters, EXPANDED_PER_INPUT_TOKEN, End,
+    EnvironmentMacro, FOOTNOTE_MARK, FiProfile, Float, MAX_EXPANSION_DEPTH, MAX_OPTION_TOKENS,
+    Macro, MacroState, NBSP, NO_LIST, Nesting, NumberMark, Origin, Parameter, ParameterKind,
+    Parser, Processor, R, RawEnd, RecordMark, Role, Rounds, SPECULATIVE_ROUNDS_PER_TOKEN,
+    SectionUnit, Sectioning, Series, Signature, Stop, TheoremDefinition, TheoremStyle,
+    TokenPattern, URL_ESCAPES, Until, after_document, code_inlines_into, is_declaration,
+    is_option_space, is_stream_noop, is_tex_conditional, letter_symbol, name_in, parameter_count,
+    plain_cell_inlines, plain_scans, push_extracting_spaces_from, skip_option_gap, tokens_text_in,
+    unescape, without_comments,
 };
 #[cfg(test)]
 pub(crate) use weavon_latex_reader_core::parse::{BASE_ROUNDS, PLAIN_SCANS, ROUNDS_PER_TOKEN};
@@ -73,7 +74,6 @@ use crate::FieldOptions;
 use crate::inlines::Inlines;
 use crate::tokens::{
     Kind, KindTag, SpanLimit, TextPool, TextSpan, Tok, listings_language, tokenize_for_include,
-    tokenize_into_arena,
 };
 
 /// Mutable cold-module view over `weavon_latex_reader_core::parse::Parser`.
@@ -260,20 +260,20 @@ pub(crate) static COLD_HOOKS: ColdHooks = ColdHooks {
     math_ends_in_expansion: |p| Cold(p).math_ends_in_expansion(),
     evaluated_condition: |p, name| ColdRef(p).evaluated_condition(name),
     after_conditional_word: |p, index| ColdRef(p).after_conditional_word(index),
-    read_changed_words: |p| Cold(p).read_changed_words(),
+    read_changed_words: |p| ColdRef(p).read_changed_words(),
     read_conditional: |p| Cold(p).read_conditional(),
     is_inline_environment,
     is_latex_block_only,
     block_command: |p, name, blocks| Cold(p).block_command(name, blocks),
     raw_block_command: |p, blocks| Cold(p).unknown_block_command(blocks),
-    begin_environment: |p, env, blocks, in_item| {
+    begin_environment: |p, env, blocks| {
         let mut c = Cold(p);
         let class = c.classify_environment(env);
         if class.kind == EnvironmentKind::Math {
             return Ok(true);
         }
         let prev_len = blocks.len();
-        if let Err(err) = c.group(|parser| parser.environment(env, class, blocks, in_item)) {
+        if let Err(err) = c.group(|parser| parser.environment(env, class, blocks)) {
             blocks.truncate(prev_len);
             return Err(err);
         }

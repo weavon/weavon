@@ -3,7 +3,6 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline, MathType, QuoteType, Target, Text};
 use weavon_core::shared::{Dimension, Unit, stringify};
 use weavon_core::{LogMessage, WrapOption};
-use weavon_layout::Mark;
 
 use super::{Format, Renderer};
 
@@ -324,14 +323,14 @@ impl Renderer<'_> {
     fn link(&mut self, link: &(Attr, Vec<Inline>, Target)) -> Result<()> {
         let (_, label, Target { url, .. }) = link;
         if self.format == Format::Man && super::uri::is_uri(url) {
-            let start = self.open_link(url);
-            let target = url.strip_prefix("mailto:").unwrap_or(url);
-            if !matches!(label.as_slice(), [Inline::Str(text)] if text == target) {
-                self.sentence_end = false;
-                self.below(start, |out| out.inlines(label))?;
-            }
             self.sentence_end = false;
-            self.close_link(url, start);
+            self.uri_request(url, |out, target| {
+                if matches!(label.as_slice(), [Inline::Str(text)] if text == target) {
+                    return Ok(());
+                }
+                out.inlines(label)
+            })?;
+            self.sentence_end = false;
             return Ok(());
         }
         if !self.pdf {
@@ -356,25 +355,24 @@ impl Renderer<'_> {
         Ok(())
     }
 
-    /// Starts a link request of the man format. The label goes below the
-    /// returned mark.
-    fn open_link(&mut self, url: &str) -> Mark {
+    fn uri_request(
+        &mut self,
+        url: &str,
+        label: impl FnOnce(&mut Self, &str) -> Result<()>,
+    ) -> Result<()> {
         let start = self.out.mark();
-        let (request, target) = match url.strip_prefix("mailto:") {
-            Some(address) => ("\\c\n.MT", address),
-            None => ("\\c\n.UR", url),
+        let (request, target, end) = match url.strip_prefix("mailto:") {
+            Some(address) => ("\\c\n.MT", address, ".ME"),
+            None => ("\\c\n.UR", url, ".UE"),
         };
         let gap = if target.is_empty() { "" } else { " " };
         self.put(&weavon_data::concat3(request, gap, target));
-        start
-    }
-
-    fn close_link(&mut self, url: &str, start: Mark) {
-        let mail = url.starts_with("mailto:");
-        self.line(start, if mail { ".ME" } else { ".UE" });
+        self.below(start, |out| label(out, target))?;
+        self.line(start, end);
         self.space();
         self.put("\\c");
         self.cr();
+        Ok(())
     }
 
     fn image(&mut self, image: &(Attr, Vec<Inline>, Target)) -> Result<()> {
@@ -392,7 +390,7 @@ impl Renderer<'_> {
             return Ok(());
         }
         self.put("[IMAGE: ");
-        let write_label = |out: &mut Self| {
+        let write_label = |out: &mut Self, _: &str| {
             if label.is_empty() {
                 out.put("image");
                 return Ok(());
@@ -400,11 +398,9 @@ impl Renderer<'_> {
             out.inlines(label)
         };
         if super::uri::is_uri(url) {
-            let start = self.open_link(url);
-            self.below(start, write_label)?;
-            self.close_link(url, start);
+            self.uri_request(url, write_label)?;
         } else {
-            write_label(self)?;
+            write_label(self, url)?;
         }
         self.sentence_end = false;
         self.put("]");

@@ -2,6 +2,7 @@
 //!
 //! The command-line options and the defaults files fill the same structure.
 
+use crate::lists::PushAll as _;
 use weavon::ast::MetaValue;
 pub use weavon::options::IpynbOutput;
 use weavon::{
@@ -69,13 +70,15 @@ impl Drop for VarJson {
         let mut stack = Vec::new();
         match self {
             Self::Array(items) => stack.append(items),
-            Self::Object(map) => stack.extend(std::mem::take(map).into_iter().map(|(_, v)| v)),
+            Self::Object(map) => stack.push_all(std::mem::take(map).into_iter().map(|(_, v)| v)),
             _ => return,
         }
         while let Some(mut value) = stack.pop() {
             match &mut value {
                 Self::Array(items) => stack.append(items),
-                Self::Object(map) => stack.extend(std::mem::take(map).into_iter().map(|(_, v)| v)),
+                Self::Object(map) => {
+                    stack.push_all(std::mem::take(map).into_iter().map(|(_, v)| v))
+                }
                 _ => {}
             }
         }
@@ -224,6 +227,7 @@ impl Settings {
 }
 
 impl Default for Settings {
+    #[inline(never)]
     fn default() -> Self {
         Settings {
             from: None,

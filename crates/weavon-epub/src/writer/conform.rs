@@ -6,6 +6,7 @@
 //! The last step, [`Conform::resolve`], needs the identifiers of all pages.
 
 use std::borrow::Cow;
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use weavon_core::shared::{Quotes, escape_html_into};
@@ -417,26 +418,30 @@ impl<'a> Writer<'a, '_> {
         if inside || name == "svg" || (name == "math" && modern) {
             return self.foreign(open, empty, !inside);
         }
-        let (targets, limits) = ends_and_limits(name);
-        let ended = self
-            .open
-            .iter()
-            .rposition(|open| has_word(targets, open.source) || has_word(limits, open.source));
-        if let Some(index) = ended
-            && self
+        let block = is_block(name);
+        let (targets, limits) = ends_and_limits(name, block);
+        if !targets.is_empty() {
+            let ended = self
                 .open
-                .get(index)
-                .is_some_and(|open| has_word(targets, open.source))
-        {
-            self.close_to(index);
+                .iter()
+                .rposition(|open| has_word(targets, open.source) || has_word(limits, open.source));
+            if let Some(index) = ended
+                && self
+                    .open
+                    .get(index)
+                    .is_some_and(|open| has_word(targets, open.source))
+            {
+                self.close_to(index);
+            }
         }
-        if !matches!(base_rule(name, modern), Rule::Unwrap | Rule::Skip) {
-            if is_block(name) {
+        let base = base_rule(name, modern);
+        if !matches!(base, Rule::Unwrap | Rule::Skip) {
+            if block {
                 self.begin_block();
             }
             self.begin(name);
         }
-        match self.rule(name) {
+        match self.rule(name, base, block) {
             Rule::Keep(own) => (open.output, open.own) = (Some(name), own),
             Rule::Rename(name, look) => (open.output, open.look) = (Some(name), look),
             Rule::Unwrap => {}
@@ -454,7 +459,7 @@ impl<'a> Writer<'a, '_> {
         self.html(open, empty, has_equal_caption);
     }
 
-    fn rule(&self, name: &str) -> Rule {
+    fn rule(&self, name: &str, base: Rule, block: bool) -> Rule {
         let mut parents = self.open.iter().rev().map(|open| open.source);
         let parent = match (parents.next(), parents.next()) {
             (Some("div"), Some("dl")) => "dl",
@@ -463,13 +468,13 @@ impl<'a> Writer<'a, '_> {
         if name == "a" && self.inside_link() {
             return Rule::Unwrap;
         }
-        let rule = rule(name, parent, self.conform.modern);
-        let output = match rule {
-            Rule::Keep(_) => name,
-            Rule::Rename(output, _) => output,
+        let rule = rule(name, parent, base);
+        let block = match rule {
+            Rule::Keep(_) => block,
+            Rule::Rename(output, _) => is_block(output),
             Rule::Unwrap | Rule::Skip => return rule,
         };
-        if is_block(output) && refuses_block(self.parent().0, name) {
+        if block && refuses_block(self.parent().0, name) {
             return Rule::Rename("span", "display: block");
         }
         rule
@@ -663,12 +668,15 @@ impl<'a> Writer<'a, '_> {
         let fragment = weavon_data::concat2("#", &id);
         let target = weavon_data::concat2(&self.page.path, &fragment);
         let targets = &mut self.conform.targets;
-        if id.is_empty() || targets.contains_key(&target) {
+        if id.is_empty() {
             return;
         }
-        targets.insert(target, String::new());
-        if let std::collections::hash_map::Entry::Vacant(e) = targets.entry(fragment) {
-            e.insert(self.page.path.clone());
+        let Entry::Vacant(target) = targets.entry(target) else {
+            return;
+        };
+        target.insert(String::new());
+        if let Entry::Vacant(owner) = targets.entry(fragment) {
+            owner.insert(self.page.path.clone());
         }
         self.attribute("id", &id);
     }

@@ -1,8 +1,10 @@
 //! The checks of a PDF file, `--signatures`, `--pdfx` and `--facturx`.
 
+use crate::BoxError;
+use crate::Result;
 use std::fmt::Display;
 
-use weavon::{Diagnostic, Error, Result};
+use weavon::Diagnostic;
 use weavon_cos::{CosLimits, Version};
 
 use super::standards::{self, Profile};
@@ -47,7 +49,7 @@ impl<'a> PdfChecks<'a> {
 
     pub(super) fn names(&self) -> Result<Vec<&'static str>> {
         if self.trusted.is_some() && !self.signatures {
-            return Err(crate::opt_err("--trust needs --signatures."));
+            return Err(opt_err!("--trust needs --signatures."));
         }
         let mut names = Vec::new();
         names.extend(self.signatures.then_some("signatures"));
@@ -67,10 +69,10 @@ impl<'a> PdfChecks<'a> {
     ) -> Result<()> {
         let names = self.names()?;
         if !names.is_empty() && Version::from_header(file).is_none() {
-            return Err(crate::opt_err_fmt(format_args!(
+            return Err(opt_err!(
                 "weavon check: use --{} with a PDF file.",
                 names.join(" and --")
-            )));
+            ));
         }
         if self.signatures {
             details.push(signatures::check(file, self.trusted, sandbox, diagnostics)?);
@@ -92,8 +94,6 @@ pub(super) fn limits() -> CosLimits {
     }
 }
 
-pub(super) fn failed(error: impl Display) -> Error {
-    crate::pdf_err_fmt(format_args!(
-        "Weavon cannot check the PDF file because {error}."
-    ))
+pub(super) fn failed(error: impl Display) -> BoxError {
+    pdf_err!("Weavon cannot check the PDF file because {}.", display: error)
 }

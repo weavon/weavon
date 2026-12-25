@@ -268,37 +268,33 @@ pub(crate) struct Inlines(pub(crate) Vec<Inline>);
 
 impl Inlines {
     pub(crate) fn push(&mut self, inline: Inline) {
-        let Some(last) = self.0.pop() else {
-            self.0.push(inline);
-            return;
-        };
         use Inline::{
             Emph, LineBreak, SoftBreak, Space, Str, Strikeout, Strong, Subscript, Superscript,
             Underline,
         };
-        let joined = match (last, inline) {
-            (Space, Space) => Space,
-            (Space | SoftBreak, SoftBreak) | (SoftBreak, Space) => SoftBreak,
-            (Space | SoftBreak, LineBreak) | (LineBreak, Space | SoftBreak) => LineBreak,
-            (Str(mut a), Str(b)) => {
-                a.push_str(&b);
-                Str(a)
+        match (self.0.last_mut(), inline) {
+            (Some(Space), Space) => {}
+            (Some(last @ (Space | SoftBreak)), SoftBreak) | (Some(last @ SoftBreak), Space) => {
+                *last = SoftBreak;
             }
-            (Emph(a), Emph(b)) => Emph(join(a, b)),
-            (Underline(a), Underline(b)) => Underline(join(a, b)),
-            (Strong(a), Strong(b)) => Strong(join(a, b)),
-            (Subscript(a), Subscript(b)) => Subscript(join(a, b)),
-            (Superscript(a), Superscript(b)) => Superscript(join(a, b)),
-            (Strikeout(a), Strikeout(b)) => Strikeout(join(a, b)),
-            (last, inline) => {
-                self.0.push(last);
-                inline
-            }
-        };
-        self.0.push(joined);
+            (Some(last @ (Space | SoftBreak)), LineBreak)
+            | (Some(last @ LineBreak), Space | SoftBreak) => *last = LineBreak,
+            (Some(Str(a)), Str(b)) => a.push_str(&b),
+            (Some(Emph(a)), Emph(b))
+            | (Some(Underline(a)), Underline(b))
+            | (Some(Strong(a)), Strong(b))
+            | (Some(Subscript(a)), Subscript(b))
+            | (Some(Superscript(a)), Superscript(b))
+            | (Some(Strikeout(a)), Strikeout(b)) => a.extend(b),
+            (_, inline) => self.0.push(inline),
+        }
     }
 
     pub(crate) fn extend(&mut self, inlines: Vec<Inline>) {
+        if self.0.is_empty() {
+            self.0 = inlines;
+            return;
+        }
         let mut rest = inlines.into_iter();
         if let Some(first) = rest.next() {
             self.push(first);
@@ -309,7 +305,6 @@ impl Inlines {
     /// `B.text`: words become `Str`, white space becomes `Space` or `SoftBreak`.
     pub(crate) fn text(&mut self, text: &str) {
         let is_space = |c: char| matches!(c, ' ' | '\t' | '\n' | '\r');
-        let mut pieces = Vec::new();
         let mut rest = text;
         while let Some(first) = rest.chars().next() {
             let space = is_space(first);
@@ -317,7 +312,7 @@ impl Inlines {
                 .find(|c: char| is_space(c) != space)
                 .unwrap_or(rest.len());
             let (piece, after) = rest.split_at(end);
-            pieces.push(if !space {
+            self.push(if !space {
                 Inline::Str(weavon_core::shared::text_from(piece))
             } else if piece.contains(['\n', '\r']) {
                 Inline::SoftBreak
@@ -326,14 +321,7 @@ impl Inlines {
             });
             rest = after;
         }
-        self.extend(pieces);
     }
-}
-
-/// The content of two joined elements: a plain concatenation, as in `Text.Pandoc.Builder`.
-fn join(mut a: Vec<Inline>, b: Vec<Inline>) -> Vec<Inline> {
-    a.extend(b);
-    a
 }
 
 /// Inlines of markup, as the reader of the oracle gives them.

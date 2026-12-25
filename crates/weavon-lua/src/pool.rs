@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::marker::PhantomData;
 use weavon_ast::slicing::CellExt as _;
 
-use mlua::{Function, Table, Value};
+use mlua::Value;
 use weavon_ast::Pandoc;
 use weavon_core::Context;
 use weavon_core::shared::sha256;
@@ -14,6 +14,7 @@ use weavon_core::shared::sha256;
 use crate::filter::{self, FilterEnvironment, Globals, LuaFilter};
 use crate::module;
 use crate::peek::{Cx, Peek, PeekError};
+use crate::push;
 use crate::runtime::{LuaRuntime, Mode, RuntimeLimits};
 use crate::walk::{apply_fully, check_document};
 
@@ -213,7 +214,7 @@ pub(crate) fn apply_pooled(
         check_document(cx, doc)?;
         filter::run_init(cx, environment)?;
         let mut sdoc = crate::tree::SPandoc::from_ast(cx.lua, doc)?;
-        let chunk: Function = cx.lua.named_registry_value(POOL_CHUNK)?;
+        let chunk = push::registry_function(cx.lua, POOL_CHUNK)?;
         let filters = filter::run_chunk(cx, chunk, cx.lua.globals())?;
         for item in filters {
             apply_fully(cx, &item, &mut sdoc)?;
@@ -248,20 +249,6 @@ fn create_pooled_state(
         filter::install_guard(lua, environment)?;
         filter::set_globals(lua, globals, environment, key.max_depth)?;
 
-        let mut samples = crate::object::sample_objects(lua)?;
-        let g = lua.globals();
-        if let Ok(ro) = g.raw_get::<Value>("PANDOC_READER_OPTIONS")
-            && !matches!(ro, Value::Nil)
-        {
-            samples.push(ro);
-        }
-        if let Ok(wo) = g.raw_get::<Value>("PANDOC_WRITER_OPTIONS")
-            && !matches!(wo, Value::Nil)
-        {
-            samples.push(wo);
-        }
-        let sample_table = lua.create_sequence_from(samples)?;
-
         let cx = Cx {
             lua,
             max_depth: key.max_depth,
@@ -270,13 +257,11 @@ fn create_pooled_state(
         lua.set_named_registry_value(POOL_CHUNK, chunk)?;
 
         filter::in_scope(&runtime, environment, context, |cx| {
-            let native: Table = cx.lua.named_registry_value(module::NATIVE)?;
+            let native = push::registry_table(cx.lua, module::NATIVE)?;
             let tracked_files = crate::bridge::track_files(cx.lua)?;
-            let reset_fn: Function = cx
-                .lua
-                .load(crate::chunks::pool_control())
-                .set_name("=[weavon pool]")
-                .call((native, sample_table, tracked_files))?;
+            let control = push::load(cx.lua, crate::chunks::pool_control(), "=[weavon pool]")?;
+            let arguments = vec![Value::Table(native), Value::Table(tracked_files)];
+            let reset_fn = push::call(&control, arguments)?;
             cx.lua.set_named_registry_value(POOL_RESET, reset_fn)?;
             Ok(())
         })
@@ -307,8 +292,11 @@ fn reset_pooled_state(state: &PooledState) -> bool {
     {
         return false;
     }
-    let healthy = match lua.named_registry_value::<Function>(POOL_RESET) {
-        Ok(reset_fn) => matches!(reset_fn.call::<Value>(tainted), Ok(Value::Boolean(true))),
+    let healthy = match push::registry_function(lua, POOL_RESET) {
+        Ok(reset_fn) => matches!(
+            push::call(&reset_fn, vec![Value::Boolean(tainted)]),
+            Ok(Value::Boolean(true))
+        ),
         Err(_) => false,
     };
     state.runtime.clear_taint();

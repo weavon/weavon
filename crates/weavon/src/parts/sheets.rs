@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use weavon_ast::{Block, Cell as TableCell, ColSpec, Row, Table, TableBody, TableHead};
 use weavon_core::error::app_err_fmt;
-use weavon_core::locator::{Cell, CellRange, ColNo, Part, RowNo, SheetName};
+use weavon_core::locator::{Cell, CellRange, Part, SheetName};
 use weavon_core::shared::words_to_inlines;
 use weavon_core::{Context, Result};
 
@@ -145,8 +145,8 @@ pub fn row_texts(sheets: &[Sheet], max_texts: usize) -> Vec<PartText> {
                     texts.join("\t")
                 })
                 .collect();
-            let cells = rows.iter().copied().flatten();
-            texts.extend(part_text(sheet, cells, false, lines.join("\n")));
+            let mut cells = rows.iter().copied().flatten();
+            texts.extend(part_text(sheet, &mut cells, false, lines.join("\n")));
         }
     }
     texts
@@ -216,7 +216,7 @@ pub fn select(
 impl Sheet {
     /// Returns the range of the cells with text.
     pub fn used(&self) -> Option<CellRange> {
-        bounds(self, self.cells.iter())
+        bounds(self, &mut self.cells.iter())
     }
 
     /// Returns the sheet as a header and a table of the rows with text.
@@ -292,27 +292,21 @@ fn empty_cells_of_rows_with_text(cells: &[Placed], width: usize) -> usize {
         .saturating_sub(cells.len())
 }
 
-fn bounds<'a>(sheet: &Sheet, cells: impl Iterator<Item = &'a Placed>) -> Option<CellRange> {
-    let (from, to) = cells
-        .map(|&(cell, _)| (cell, cell))
-        .reduce(|(from, to), (cell, _)| {
-            let corner = |pick_col: fn(ColNo, ColNo) -> ColNo,
-                          pick_row: fn(RowNo, RowNo) -> RowNo,
-                          at: Cell| Cell {
-                col: pick_col(at.col, cell.col),
-                row: pick_row(at.row, cell.row),
-            };
-            (
-                corner(Ord::min, Ord::min, from),
-                corner(Ord::max, Ord::max, to),
-            )
-        })?;
+fn bounds(sheet: &Sheet, cells: &mut dyn Iterator<Item = &Placed>) -> Option<CellRange> {
+    let &(first, _) = cells.next()?;
+    let (mut from, mut to) = (first, first);
+    for &(cell, _) in cells {
+        from.col = from.col.min(cell.col);
+        from.row = from.row.min(cell.row);
+        to.col = to.col.max(cell.col);
+        to.row = to.row.max(cell.row);
+    }
     CellRange::new(sheet.name.clone(), from, to).ok()
 }
 
-fn part_text<'a>(
+fn part_text(
     sheet: &Sheet,
-    cells: impl Iterator<Item = &'a Placed>,
+    cells: &mut dyn Iterator<Item = &Placed>,
     heading: bool,
     text: String,
 ) -> Option<PartText> {
@@ -326,7 +320,7 @@ fn part_text<'a>(
 
 fn heading(sheet: &Sheet) -> Option<PartText> {
     let name = sheet.name.as_str().to_owned();
-    part_text(sheet, sheet.cells.iter(), true, name)
+    part_text(sheet, &mut sheet.cells.iter(), true, name)
 }
 
 fn table(
@@ -334,7 +328,7 @@ fn table(
     cells: &[Placed],
     max_empty: usize,
 ) -> std::result::Result<Option<PartText>, PartError> {
-    let Some(range) = bounds(sheet, cells.iter()) else {
+    let Some(range) = bounds(sheet, &mut cells.iter()) else {
         return Ok(None);
     };
     let (first, last) = (range.from().col.get(), range.to().col.get());
@@ -359,12 +353,13 @@ fn table(
         text.push('\n');
     }
     text.pop();
-    Ok(part_text(sheet, cells.iter(), false, text))
+    Ok(part_text(sheet, &mut cells.iter(), false, text))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use weavon_core::locator::{ColNo, RowNo};
 
     const MAX_TEXTS: usize = 1_000_000;
 

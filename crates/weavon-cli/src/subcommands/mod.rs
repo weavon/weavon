@@ -18,10 +18,14 @@ mod edit;
 #[cfg(not(feature = "office-edit"))]
 mod edit {
     pub(super) const SUMMARY: &str = "Edit Office files in office-edit builds";
-    pub(super) const USAGE: &str = "Usage: weavon edit OPERATION FILE [--FIELD VALUE]...\nBuild with the office-edit feature to edit DOCX, XLSX and PPTX files.\n";
+    pub(super) fn usage_text() -> &'static str {
+        cold!(
+            "Usage: weavon edit OPERATION FILE [--FIELD VALUE]...\nBuild with the office-edit feature to edit DOCX, XLSX and PPTX files.\n"
+        )
+    }
 
-    pub(super) fn run(_: &[String]) -> weavon::Result<i32> {
-        Err(weavon::Error::Option(USAGE.into()))
+    pub(super) fn run(_: &[String]) -> crate::Result<i32> {
+        Err(crate::opt_err(usage_text()))
     }
 }
 pub(crate) mod extract;
@@ -45,9 +49,8 @@ mod setup;
 mod trust;
 mod watch;
 
+use crate::Result;
 use std::borrow::Cow;
-
-use weavon::Result;
 
 /// A native subcommand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -234,11 +237,11 @@ impl Subcommand {
             Subcommand::Audit => ct::get(ct::USAGE_AUDIT),
             Subcommand::Check => ct::local(ct::LOCAL_USAGE_CHECK),
             Subcommand::Trust => ct::local(ct::LOCAL_USAGE_TRUST),
-            Subcommand::Pdf => pdf::USAGE,
+            Subcommand::Pdf => pdf::usage_text(),
             Subcommand::Index => index::usage(index::Job::Index),
             Subcommand::Grep => index::usage(index::Job::Grep),
             Subcommand::Read => index::usage(index::Job::Read),
-            Subcommand::Edit => edit::USAGE,
+            Subcommand::Edit => edit::usage_text(),
         };
         let place = match self {
             Subcommand::Setup => "\nOptions:",
@@ -256,11 +259,11 @@ impl Subcommand {
     /// its code.
     fn more_options(self) -> &'static str {
         match self {
-            Subcommand::Check => check::OPTIONS,
-            Subcommand::Diff => diff::OPTIONS,
-            Subcommand::Lint => lint::OPTIONS,
-            Subcommand::GitSetup => git_setup::OPTIONS,
-            Subcommand::Setup => git_setup::SETUP_COMMAND,
+            Subcommand::Check => check::option_lines(),
+            Subcommand::Diff => diff::option_lines(),
+            Subcommand::Lint => lint::option_lines(),
+            Subcommand::GitSetup => git_setup::option_lines(),
+            Subcommand::Setup => git_setup::setup_command(),
             _ => index::options(self),
         }
     }
@@ -273,8 +276,8 @@ impl Subcommand {
 ///
 /// A bad option gives [`weavon::Error::Option`]. A read, conversion or
 /// write error stops the subcommand.
-pub fn run(command: Subcommand, arguments: &[String]) -> Result<i32> {
-    run_with_mode(command, arguments, crate::JsonMode::Off)
+pub fn run(command: Subcommand, arguments: &[String]) -> weavon::Result<i32> {
+    Ok(run_with_mode(command, arguments, crate::JsonMode::Off)?)
 }
 
 fn excerpt(text: &str) -> String {

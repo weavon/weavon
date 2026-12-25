@@ -1,9 +1,9 @@
+use crate::Result;
 use std::path::Path;
 
-use crate::{CliResult, opt_err};
 use weavon::ast::json::JsonWriter;
 use weavon::ast::slicing::SliceExt as _;
-use weavon::{Diagnostic, DiagnosticFormat, Error, FormatId, Result};
+use weavon::{Diagnostic, DiagnosticFormat, FormatId};
 use weavon_pages::{Page, PixelRect, Rect, rect_to_pixels};
 
 use super::super::document::{StagedOutputs, check_output_file};
@@ -27,7 +27,7 @@ struct Finding {
 }
 
 impl Finding {
-    fn new(page: &Page, rect: Rect, address: String, diagnostic: Diagnostic) -> CliResult<Self> {
+    fn new(page: &Page, rect: Rect, address: String, diagnostic: Diagnostic) -> Result<Self> {
         let size = page.boxes.display_size();
         let mut pixels = rect_to_pixels(rect, size, DPI).map_err(|_| limit())?;
         if pixels.width == 0 || pixels.height == 0 {
@@ -98,7 +98,7 @@ fn json(findings: &[Finding]) -> String {
 }
 
 fn limit() -> weavon::error::BoxError {
-    opt_err("The page or the preflight output exceeds the size limit.").into()
+    opt_err!("The page or the preflight output exceeds the size limit.")
 }
 
 fn is_png(path: &str) -> bool {
@@ -116,10 +116,10 @@ pub(crate) fn wants_png(settings: &Settings) -> bool {
 
 pub(crate) fn png(mut settings: Settings, mut inputs: Vec<String>) -> Result<i32> {
     let Some(path) = settings.output_file.take().filter(|path| is_png(path)) else {
-        return Err(opt_err("Use -o FILE.png for PNG output."));
+        return Err(opt_err!("Use -o FILE.png for PNG output."));
     };
     if inputs.len() > 1 || settings.to.as_deref().is_some_and(|to| to != "png") {
-        return Err(opt_err("PNG output needs one input and a PNG target."));
+        return Err(opt_err!("PNG output needs one input and a PNG target."));
     }
     let input = inputs.pop().unwrap_or_else(|| "-".to_owned());
     let findings = run(settings, input, None, Some(path), false)?;
@@ -146,8 +146,8 @@ pub(super) fn check(
         || settings.native.contact_sheet && overlay.is_none()
         || overlay.as_deref() == Some("")
     {
-        return Err(opt_err(
-            "Preflight checks PDF output. Give --overlay DIR_OR_PNG for a contact sheet.",
+        return Err(opt_err!(
+            "Preflight checks PDF output. Give --overlay DIR_OR_PNG for a contact sheet."
         ));
     }
     if let Some(path) = overlay.as_deref()
@@ -155,9 +155,10 @@ pub(super) fn check(
         && Path::new(path).extension().is_some()
         && !Path::new(path).is_dir()
     {
-        return Err(crate::opt_err_fmt(format_args!(
-            "--overlay takes a folder or a .png file, not {path}."
-        )));
+        return Err(opt_err!(
+            "--overlay takes a folder or a .png file, not {}.",
+            path
+        ));
     }
     settings.native.overlay = overlay.is_some();
     let snapshot = (settings.sandbox && !is_stdin(Some(&input)))
@@ -173,12 +174,12 @@ pub(super) fn check(
     }
     let mut diagnostics = Vec::new();
     for f in findings {
-        let text = format!(
-            "{} on page {} at {:?} pt, {:?} px. {}",
-            f.address,
+        let text = say!(
+            "{} on page {} at {} pt, {} px. {}",
+            display: f.address,
             f.page,
-            f.pt(),
-            f.px(),
+            format_args!("{:?}", f.pt()),
+            format_args!("{:?}", f.px()),
             f.diagnostic.message
         );
         let mut d = f.diagnostic;
@@ -199,7 +200,7 @@ fn run(
     snapshot: Option<Vec<u8>>,
     output: Option<String>,
     check: bool,
-) -> CliResult<Vec<Finding>> {
+) -> Result<Vec<Finding>> {
     let mut context = native_context();
     let pdf = settings.from.as_deref().map_or_else(
         || {
@@ -227,10 +228,10 @@ fn run(
     let bytes = conversion
         .output
         .take()
-        .ok_or_else(|| opt_err("No PDF output."))?;
+        .ok_or_else(|| opt_err!("No PDF output."))?;
     let mut pages = weavon_pdf::extract_pdf_pages(&bytes, &context)?;
     if pages.page_count() == 0 {
-        return Err(Error::Pdf("The PDF has no pages.".into()).into());
+        return Err(pdf_err!("The PDF has no pages."));
     }
     let output = output.map(|path| {
         if sheet && !is_png(&path) {
@@ -246,10 +247,7 @@ fn run(
             for file in std::iter::once(&png).chain(overlay.then_some(&sidecar)) {
                 refuse_output_over_input(&input, Some(file))?;
                 if check && Path::new(file).symlink_metadata().is_ok() {
-                    return Err(crate::opt_err_fmt(format_args!(
-                        "{file} exists. Give --overlay a new name."
-                    ))
-                    .into());
+                    return Err(opt_err!("{} exists. Give --overlay a new name.", file));
                 }
                 check_output_file(file, needs)?;
             }
@@ -270,14 +268,10 @@ fn run(
         let first = findings.len();
         let scene = raster::scene(&page, &mut pages, output.is_some(), &mut findings)?;
         if output.is_some() && !(scene.width > 0.0 && scene.height > 0.0) {
-            return Err(Error::Pdf(
-                format!(
-                    "Page {} has no area, so preflight cannot draw it.",
-                    page.number.get()
-                )
-                .into(),
-            )
-            .into());
+            return Err(pdf_err!(
+                "Page {} has no area, so preflight cannot draw it.",
+                display: page.number.get()
+            ));
         }
         if check || overlay {
             inspect::page(&page, &substitutes, &mut findings)?;
@@ -343,7 +337,7 @@ fn save(
     image: &weavon_vector::Rgba8,
     findings: Option<&[Finding]>,
     needs: &str,
-) -> CliResult<()> {
+) -> Result<()> {
     let bytes = weavon_vector::encode_png(image).map_err(|_| limit())?;
     outputs.stage(&png, &bytes, needs)?;
     if let Some(items) = findings {

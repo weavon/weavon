@@ -1,15 +1,17 @@
 mod doku;
 mod jira;
 mod media;
+mod page;
 mod tables;
 
 use std::cell::RefCell;
+use std::sync::OnceLock;
 
 use weavon_ast::slicing::CellExt as _;
 use weavon_ast::{Attr, Block, Pandoc, Text};
 use weavon_core::shared::meta_context::meta_to_context;
 use weavon_core::{Context, LogMessage, WriterOptions};
-use weavon_layout::literal;
+use weavon_layout::{literal, tape_to_doc};
 use weavon_templates::Val;
 
 use crate::CrateResult as Result;
@@ -24,7 +26,7 @@ pub(crate) fn write(
     let mut writer = Writer {
         options,
         depth_limit: context.limits.max_nesting_depth,
-        output_limit: context.limits.max_input_size.min(64 << 20),
+        output_limit: crate::output_limit(context),
         cells_left: context.limits.max_table_cells,
         notes: Vec::new(),
         messages: Vec::new(),
@@ -54,7 +56,10 @@ pub(crate) fn write(
                 let mut writer = writer.write_ref();
                 match wiki {
                     Wiki::Jira => writer.jira(blocks, 0).map(literal),
-                    Wiki::Media => writer.media(blocks, 0),
+                    Wiki::Media => {
+                        let mut out = page::Page::recorder();
+                        (writer.media(&mut out, blocks, 0)).map(|()| tape_to_doc(&out.into_tape()))
+                    }
                     Wiki::Doku | Wiki::Creole => {
                         let mut out = String::new();
                         writer.doku(blocks, 0, &mut out).map(|()| literal(out))
@@ -66,7 +71,11 @@ pub(crate) fn write(
                 let mut writer = writer.write_ref();
                 match wiki {
                     Wiki::Jira => writer.jira_inlines(inlines, 0).map(literal),
-                    Wiki::Media => writer.media_inlines(inlines, 0),
+                    Wiki::Media => {
+                        let mut out = page::Page::recorder();
+                        (writer.media_inlines(&mut out, inlines, 0))
+                            .map(|()| tape_to_doc(&out.into_tape()))
+                    }
                     Wiki::Doku | Wiki::Creole => {
                         let mut out = String::new();
                         (writer.doku_inlines(inlines, 0, &mut out)).map(|()| literal(out))
@@ -90,6 +99,7 @@ pub(crate) fn write(
             body
         }
     };
+    writer.output_size(body.len())?;
     for message in writer.messages.drain(..) {
         context.report(message);
     }
@@ -217,7 +227,12 @@ fn image_pixels(value: &str, dpi: i64) -> Option<String> {
 
 /// Checks the language names that the Wiki writers support.
 pub(crate) fn is_highlight_language(name: &str) -> bool {
-    weavon_data::cold::get(weavon_data::cold::WIKI_HIGHLIGHT_LANGUAGES)
-        .lines()
-        .any(|line| line == name)
+    static NAMES: OnceLock<Vec<&str>> = OnceLock::new();
+    let names = NAMES.get_or_init(|| {
+        let table = weavon_data::cold::get(weavon_data::cold::WIKI_HIGHLIGHT_LANGUAGES);
+        let names: Vec<_> = table.lines().collect();
+        debug_assert!(names.is_sorted());
+        names
+    });
+    names.binary_search(&name).is_ok()
 }

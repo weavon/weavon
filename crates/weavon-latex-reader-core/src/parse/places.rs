@@ -9,6 +9,21 @@ use std::num::NonZeroU32;
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
 
+/// The error message that sends a list that is not valid to the next rule.
+pub const NO_LIST: &str = "Expected list items";
+
+/// The state of the rule that reads a failed table or list again as an unknown
+/// environment.
+#[derive(Default)]
+pub struct DivRule {
+    /// The tables and the lists that failed, by their
+    /// [`Parser::source_position`], so that nested ones do not read their
+    /// content once for each rule.
+    pub failed: ByIndex<()>,
+    /// The environment that the parser reads next has this rule.
+    pub is_next: bool,
+}
+
 /// A jump over input tokens after a chosen branch.
 #[derive(Clone, Copy, Debug)]
 pub struct Skip {
@@ -162,8 +177,8 @@ struct ClosesTable {
 }
 
 impl ClosesTable {
-    fn len(&mut self) -> usize {
-        self.input.get_mut().len()
+    fn len(&self) -> usize {
+        self.input.borrow().len()
     }
 
     fn truncate_pending(&mut self, len: usize) {
@@ -172,9 +187,10 @@ impl ClosesTable {
         self.first_pending_word.set(first.filter(|&at| at < len));
     }
 
-    fn truncate(&mut self, kept: usize) -> usize {
-        self.truncate_pending(0);
-        let input = self.input.get_mut();
+    fn truncate(&self, kept: usize) -> usize {
+        self.pending.borrow_mut().clear();
+        self.first_pending_word.set(None);
+        let mut input = self.input.borrow_mut();
         let removed = input.len().saturating_sub(kept);
         input.truncate(kept);
         self.first_flag
@@ -254,7 +270,10 @@ impl<'p> Iterator for Ahead<'p, '_, '_> {
 
     fn next(&mut self) -> Option<&'p Tok> {
         let tok = self.peek()?;
-        self.parser.scanned.set(self.parser.scanned.get() + 1);
+        if self.parser.count_scan() {
+            self.place = 0;
+            return None;
+        }
         self.place = self.parser.place_after(self.place);
         Some(tok)
     }
@@ -317,22 +336,12 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     pub fn define_flag(&mut self, name: Text, value: bool, global: bool) {
-        let before = self.conditional_state();
         if !self.flags.contains_key(&name) {
             self.changed_words.push(flag_word(&name));
         }
         self.flags.define(name, value, self.group_level, global);
         self.flag_changes += 1;
-        self.forget_conditionals_of(before);
-    }
-
-    pub fn forget_conditionals_of(&mut self, before: ConditionalState) {
-        if self.changed_words.len() != before.changed_words {
-            (self.cold.read_changed_words)(self);
-        }
-        if self.flag_changes != before.flag_changes {
-            self.forget_flag_closes();
-        }
+        self.forget_flag_closes();
     }
 
     pub fn restore_flags(&mut self, flags: Scoped<bool>, before: ConditionalState) {
@@ -343,12 +352,27 @@ impl<'a, 'c> Parser<'a, 'c> {
     pub fn revert_conditionals(&mut self, before: ConditionalState) {
         self.changed_words
             .extend_from_within(before.changed_words..);
-        self.forget_conditionals_of(before);
+        self.forget_flags_since(before);
+    }
+
+    pub fn forget_flags_since(&mut self, before: ConditionalState) {
+        if self.flag_changes != before.flag_changes {
+            self.forget_flag_closes();
+        }
+    }
+
+    #[inline]
+    pub fn read_changed_words(&self) {
+        if let Some(marks) = self.conditionals.get()
+            && marks.borrow().changes_read != self.changed_words.len()
+        {
+            (self.cold.read_changed_words)(self);
+        }
     }
 
     /// Removes the closes that depend on the input tokens up to `last`, unless
     /// this work is over its budget.
-    pub fn forget_evaluated_closes(&mut self, last: usize) {
+    pub fn forget_evaluated_closes(&self, last: usize) {
         let kept = self.tokens.len().saturating_sub(last);
         let removed = self.closes.evaluated.len().saturating_sub(kept);
         if self.may_do_flag_work(removed) {
@@ -356,18 +380,16 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
-    pub fn may_do_flag_work(&mut self, work: usize) -> bool {
+    pub fn may_do_flag_work(&self, work: usize) -> bool {
         let tokens = self.input_tokens + self.expanded;
-        let done = self.flag_work + work;
+        let done = self.flag_work.get() + work;
         if done > FLAG_WORK_PER_TOKEN * tokens + BASE_RESCANS {
             return false;
         }
-        self.flag_work = done;
+        self.flag_work.set(done);
         true
     }
 
-    /// Removes the closes that depend on a flag of `\newif`, after a flag got
-    /// a new value.
     fn forget_flag_closes(&mut self) {
         if let Some(first) = self.closes.evaluated.first_flag.get() {
             let removed = self.closes.evaluated.truncate(first);
@@ -477,27 +499,39 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// The closes from `place` on, from a table that grows from the end of
     /// the input as far as the lookups need it.
     pub fn closes_at(&self, place: usize, conditionals: Conditionals) -> Closes {
+        if conditionals == Conditionals::Evaluated {
+            self.read_changed_words();
+        }
         let table = self.closes.of(conditionals);
         let inputs = self.tokens.len();
         let first_input = self.input_place(self.raw_position());
         let mut input = table.input.borrow_mut();
         let wanted = if place > inputs { first_input } else { place };
-        for at in input.len()..=wanted {
-            self.scanned.set(self.scanned.get() + 1);
+        while input.len() <= wanted {
+            let at = input.len();
+            if self.count_scan() {
+                return Closes::default();
+            }
             let index = inputs - at;
-            let closes = match (self.skips.jumps.get(index), self.tokens.get(index)) {
-                (Some(skip), _) => input.copy_at(inputs - skip.to),
-                (None, Some(tok)) => match (conditionals == Conditionals::Evaluated)
-                    .then(|| self.after_conditional_word(index, tok))
-                    .flatten()
-                {
-                    Some(next) => Closes {
-                        live: input.copy_at(at - 1).live + 1,
-                        ..input.copy_at(inputs - next)
-                    },
-                    None => Closes::new(tok, at, |place| input.copy_at(place - 1)),
+            let mut next = None;
+            if conditionals == Conditionals::Evaluated
+                && let Some(tok) = self.tokens.get(index)
+                && self.conditional_word(tok).is_some()
+                && self.skips.jumps.get(index).is_none()
+            {
+                // The evaluation can borrow this table.
+                drop(input);
+                next = (self.cold.after_conditional_word)(self, index);
+                input = table.input.borrow_mut();
+            }
+            let closes = match (self.skips.jumps.get(index), self.tokens.get(index), next) {
+                (Some(skip), ..) => input.copy_at(inputs - skip.to),
+                (None, Some(_), Some(next)) => Closes {
+                    live: input.copy_at(at - 1).live + 1,
+                    ..input.copy_at(inputs - next)
                 },
-                (None, None) => Closes::default(),
+                (None, Some(tok), None) => Closes::new(tok, at, |place| input.copy_at(place - 1)),
+                (None, None, _) => Closes::default(),
             };
             input.push(closes);
         }
@@ -506,7 +540,9 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
         let mut pending = table.pending.borrow_mut();
         for index in pending.len()..place - inputs {
-            self.scanned.set(self.scanned.get() + 1);
+            if self.count_scan() {
+                return Closes::default();
+            }
             let at = inputs + index + 1;
             let tok = self.pending.at(index);
             if table.first_pending_word.get().is_none() && self.conditional_word(tok).is_some() {

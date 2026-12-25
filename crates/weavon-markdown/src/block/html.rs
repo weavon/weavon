@@ -456,6 +456,10 @@ impl Cold<'_> {
     /// `lines[0]`: the line index and the byte position in its text. One
     /// pass finds the closer of each element in it that opens at the start
     /// of a line, so a nested element does not search again.
+    ///
+    /// Its large stack frame must not be a part of each level of nested
+    /// elements.
+    #[inline(never)]
     pub(super) fn html_closer(
         &mut self,
         scan: CloserScan<'_>,
@@ -502,11 +506,11 @@ impl Cold<'_> {
                         let line = lines.get(j)?;
                         Some((j - open, line.src_id(), line.off.get() + pos))
                     });
-                    cs.kept_sources.push(Rc::clone(&opener.src));
+                    cs.kept_sources.push(Arc::clone(&opener.src));
                     if let Some((j, _)) = close
                         && let Some(line) = lines.get(j)
                     {
-                        cs.kept_sources.push(Rc::clone(&line.src));
+                        cs.kept_sources.push(Arc::clone(&line.src));
                     }
                     let k = (
                         opener.src_id(),
@@ -572,9 +576,9 @@ impl Cold<'_> {
                 if cs.no_raw_end.insert(key(line), end_key) == Some(end_key) {
                     break;
                 }
-                cs.kept_sources.push(Rc::clone(&line.src));
+                cs.kept_sources.push(Arc::clone(&line.src));
             }
-            cs.kept_sources.push(Rc::clone(&last.src));
+            cs.kept_sources.push(Arc::clone(&last.src));
         }
         found
     }

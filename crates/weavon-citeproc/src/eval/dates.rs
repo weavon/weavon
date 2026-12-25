@@ -6,22 +6,33 @@ impl<'a> Eval<'a, '_> {
     /// element change their forms.
     pub(super) fn date(
         &mut self,
-        name: &str,
+        variable: &Variable,
         date_type: DateType,
         show: Option<ShowDateParts>,
         parts: &[DatePart],
         formatting: &Formatting,
         depth: usize,
     ) -> Result<Output, EvalError> {
-        if name.is_empty() {
+        if variable.as_str().is_empty() {
             self.warnings
                 .push("skipping date element with no variable attribute set".into());
             return Ok(Output::Null);
         }
-        let value = self.ask_variable(name);
+        let value = self.ask_variable(variable.folded_name());
         if value.is_some() {
-            self.delete_substituted(name);
+            self.delete_substituted(variable.folded_name());
         }
+        let date = match value.as_deref() {
+            None => return Ok(Output::Null),
+            Some(Val::Date(date)) => date,
+            Some(_) => {
+                self.warnings.push(weavon_data::concat2(
+                    "date element for variable with non-date value ",
+                    variable.as_str(),
+                ));
+                return Ok(Output::Null);
+            }
+        };
         let shown = |part: &DatePart| match show {
             Some(ShowDateParts::Year) => part.name == DatePartName::Year,
             Some(ShowDateParts::YearMonth) => part.name != DatePartName::Day,
@@ -31,44 +42,26 @@ impl<'a> Eval<'a, '_> {
         for part in parts {
             first_part[date_part_index(part.name)].get_or_insert(part);
         }
-        let (parts, formatting): (Vec<DatePart>, Formatting) = match self.locale.date(date_type) {
+        let (base, formatting) = match self.locale.date(date_type) {
             Some(Element {
-                kind:
-                    ElementType::Date {
-                        parts: locale_parts,
-                        ..
-                    },
+                kind: ElementType::Date { parts, .. },
                 formatting: locale_formatting,
-            }) => (
-                locale_parts
-                    .iter()
-                    .map(|old| match first_part[date_part_index(old.name)] {
-                        Some(new) => DatePart {
-                            formatting: old.formatting.combine(&new.formatting),
-                            ..new.clone()
-                        },
-                        None => old.clone(),
-                    })
-                    .filter(shown)
-                    .collect(),
-                formatting.combine(locale_formatting),
-            ),
-            _ => (
-                parts.iter().filter(|p| shown(p)).cloned().collect(),
-                formatting.clone(),
-            ),
-        };
-        let date = match value {
-            None => return Ok(Output::Null),
-            Some(Val::Date(date)) => date,
-            Some(_) => {
-                self.warnings.push(weavon_data::concat2(
-                    "date element for variable with non-date value ",
-                    name,
-                ));
-                return Ok(Output::Null);
+            }) => (parts.as_slice(), formatting.combine(locale_formatting)),
+            _ => {
+                first_part = [None; 3];
+                (parts, formatting.clone())
             }
         };
+        let mut parts: Vec<Cow<DatePart>> = Vec::with_capacity(base.len());
+        for old in base.iter().filter(|part| shown(part)) {
+            parts.push(match first_part[date_part_index(old.name)] {
+                Some(new) => Cow::Owned(DatePart {
+                    formatting: old.formatting.combine(&new.formatting),
+                    ..new.clone()
+                }),
+                None => Cow::Borrowed(old),
+            });
+        }
         if let Some(text) = &date.literal {
             // A literal stands for the year: parts with no year leave it out.
             if parts.is_empty() || parts.iter().any(|p| p.name == DatePartName::Year) {
@@ -104,7 +97,7 @@ impl<'a> Eval<'a, '_> {
         }
         xs.extend(self.year_suffix());
         Ok(Output::Tagged(
-            Tag::Date(Box::new(date)),
+            Tag::Date(Box::new(date.clone())),
             Box::new(output::formatted(formatting, xs)),
         ))
     }
@@ -113,7 +106,7 @@ impl<'a> Eval<'a, '_> {
     /// are equal once.
     fn date_parts(
         &mut self,
-        specs: &[DatePart],
+        specs: &[Cow<DatePart>],
         date: Option<&DateParts>,
         next: Option<&DateParts>,
         depth: usize,
@@ -136,7 +129,7 @@ impl<'a> Eval<'a, '_> {
             }
             same[index(name)] = true;
         }
-        let is_same = |p: &DatePart| same[index(p.name)];
+        let is_same = |p: &Cow<DatePart>| same[index(p.name)];
         let split = specs
             .iter()
             .position(|p| !is_same(p))
@@ -195,7 +188,7 @@ impl<'a> Eval<'a, '_> {
     fn date_parts_present(
         &mut self,
         ymd: Ymd,
-        specs: &[DatePart],
+        specs: &[Cow<DatePart>],
         depth: usize,
     ) -> Result<Vec<Output>, EvalError> {
         let mut out = Vec::with_capacity(specs.len());
@@ -224,7 +217,7 @@ impl<'a> Eval<'a, '_> {
             _ => None,
         };
         let suffix = match era {
-            Some(era) => self.term(&term_named(era), depth)?,
+            Some(era) => self.term(term_named(era), depth)?,
             None => Output::Null,
         };
         let n = if is_year { n.wrapping_abs() } else { n };
@@ -240,18 +233,19 @@ impl<'a> Eval<'a, '_> {
                 }
             }
             form @ (DatePartForm::Long | DatePartForm::Short) => {
-                let term = |name: String| Term {
+                let term = |name| TermKey {
                     form: if form == DatePartForm::Short {
                         TermForm::Short
                     } else {
                         TermForm::Long
                     },
-                    ..term_named(&name)
+                    ..term_named(name)
                 };
                 match spec.name {
                     DatePartName::Month if n <= 0 => Ok(Output::Null),
                     DatePartName::Month if n <= 12 => {
-                        self.term(&term(weavon_data::prefix_i64_padded("month-", n, 2)), depth)
+                        let name = weavon_data::prefix_i64_padded("month-", n, 2);
+                        self.term(term(&name), depth)
                     }
                     DatePartName::Month => {
                         let season = match n {
@@ -259,10 +253,8 @@ impl<'a> Eval<'a, '_> {
                             17..=20 => n - 16,
                             _ => n - 20,
                         };
-                        self.term(
-                            &term(weavon_data::prefix_i64_padded("season-", season, 2)),
-                            depth,
-                        )
+                        let name = weavon_data::prefix_i64_padded("season-", season, 2);
+                        self.term(term(&name), depth)
                     }
                     _ => text(weavon_data::i64_str(n)),
                 }
@@ -277,7 +269,7 @@ impl<'a> Eval<'a, '_> {
 
 /// `formatSortDate`: the parts of the date that the element shows, as
 /// digits that sort (the year plus 5000).
-fn format_sort_date(specs: &[DatePart], ymd: Ymd) -> Output {
+fn format_sort_date(specs: &[Cow<DatePart>], ymd: Ymd) -> Output {
     let has = |name: DatePartName| specs.iter().any(|p| p.name == name);
     let mut text = String::new();
     if let (Some(year), true) = (ymd[0], has(DatePartName::Year)) {

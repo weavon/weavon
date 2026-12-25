@@ -1,5 +1,21 @@
-use super::*;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_ast::{Inline, QuoteType};
+
+use super::Parser;
+use super::tape::Piece;
+use crate::Config;
+use crate::builder::Inlines;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Ctor {
+    Emph,
+    Strong,
+    Strikeout,
+    Subscript,
+    Superscript,
+    SingleQuoted,
+    DoubleQuoted,
+}
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct DelimSpec {
@@ -58,7 +74,29 @@ pub(super) fn delim_spec(config: &Config, ch: u8) -> Option<DelimSpec> {
     }
 }
 
-#[inline]
+/// A run of one delimiter character (`Delim` in `Commonmark/Inlines.hs`).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Delim {
+    pub(super) ch: u8,
+    /// The characters that no element has used yet.
+    pub(super) count: usize,
+    /// The length of the run in the source (`delimLength`).
+    pub(super) orig: usize,
+    pub(super) can_open: bool,
+    pub(super) can_close: bool,
+    pub(super) spec: DelimSpec,
+    pub(super) at: usize,
+    pub(super) start: usize,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Opener {
+    delim: usize,
+    /// An element has the place of its own opener, as `chunkPos` in
+    /// `Commonmark/Inlines.hs`.
+    first_element: Option<usize>,
+}
+
 fn delim_bottom_slot(ch: u8, can_open: bool, rem: usize) -> usize {
     let ch_idx = match ch {
         b'*' => 0,
@@ -73,7 +111,7 @@ fn delim_bottom_slot(ch: u8, can_open: bool, rem: usize) -> usize {
 
 /// The rule of `delimsMatch` in `Commonmark/Inlines.hs`. It uses the lengths of the runs
 /// in the source, not the lengths that are left.
-fn delims_match(open: &Run, close: &Run) -> bool {
+fn delims_match(open: &Delim, close: &Delim) -> bool {
     let both = (open.can_open && open.can_close) || (close.can_open && close.can_close);
     open.can_open
         && close.can_close
@@ -82,132 +120,106 @@ fn delims_match(open: &Run, close: &Run) -> bool {
         && (!both || close.orig.is_multiple_of(3) || !(open.orig + close.orig).is_multiple_of(3))
 }
 
-impl<'a, 'e> Parser<'a, 'e> {
-    fn run_at(&self, index: usize) -> Option<Run> {
-        match self.nodes.get(index) {
-            Some(Node {
-                kind: Kind::Delim(run),
-                ..
-            }) => Some(*run),
-            _ => None,
+fn make(ctor: Option<Ctor>, mark: u8, children: Vec<Inline>) -> Piece {
+    Piece::One(match ctor {
+        Some(Ctor::Emph) => Inline::Emph(children),
+        Some(Ctor::Strong) => Inline::Strong(children),
+        Some(Ctor::Strikeout) => Inline::Strikeout(children),
+        Some(Ctor::Subscript) => Inline::Subscript(children),
+        Some(Ctor::Superscript) => Inline::Superscript(children),
+        Some(Ctor::SingleQuoted) => Inline::Quoted(QuoteType::SingleQuote, children),
+        Some(Ctor::DoubleQuoted) => Inline::Quoted(QuoteType::DoubleQuote, children),
+        None => {
+            let mark = (mark as char).to_string();
+            let mut out = Inlines::new();
+            out.text(&mark);
+            out.extend(children);
+            out.text(&mark);
+            return Piece::Many(out.into_vec());
         }
-    }
+    })
+}
 
-    fn use_delims(&mut self, index: usize, used: usize) {
-        if let Some(Node {
-            kind: Kind::Delim(run),
-            ..
-        }) = self.nodes.get_mut(index)
-        {
-            run.count -= used;
-        }
-    }
-
-    /// Matches the delimiter runs of the nodes after `after` (of all nodes for `None`).
-    ///
+impl Parser<'_, '_> {
     /// This is a port of `processEmphasis` and `processEm` of `Commonmark/Inlines.hs`
-    /// (`commonmark` 0.3.1). The search for an opener goes left over each node, not only
-    /// over the runs, because the place of an element can stop the search.
-    pub(super) fn process_emphasis(&mut self, after: Option<usize>) {
-        let mut right = match after {
-            Some(a) => self.next_node(a),
-            None => self.head,
-        };
-        while let Some(r) = right {
+    /// (`commonmark` 0.3.1). There the search for an opener goes left over each chunk, not
+    /// only over the runs, so the place of an element can stop the search.
+    pub(super) fn process_emphasis(&mut self, first: usize) {
+        // For each kind of closer, the place after the last closer that found no opener
+        // (`stackBottoms`). 6 delimiter chars x 2 `can_open` x 3 `count % 3` = 36 slots.
+        let mut bottoms = [0usize; 36];
+        self.tape.openers.clear();
+        for index in first..self.tape.delims.len() {
             crate::steps::add(1);
-            if self.run_at(r).is_some_and(|run| run.can_open) {
+            let close = self.tape.delims.copy_at(index);
+            while self.tape.delims.at(index).can_close && self.tape.delims.at(index).count > 0 {
+                if self.exhausted || !self.close_delim(index, &mut bottoms) {
+                    break;
+                }
+            }
+            if (close.can_open || close.can_close) && self.tape.delims.at(index).count > 0 {
+                self.tape.openers.push(Opener {
+                    delim: index,
+                    first_element: None,
+                });
+            }
+        }
+    }
+
+    fn close_delim(&mut self, index: usize, bottoms: &mut [usize; 36]) -> bool {
+        let mut close = self.tape.delims.copy_at(index);
+        let slot = delim_bottom_slot(close.ch, close.can_open, close.count % 3);
+        let bottom = bottoms.copy_at(slot);
+        let mut found = None;
+        for (level, opener) in self.tape.openers.iter().enumerate().rev() {
+            crate::steps::add(1);
+            if opener.first_element.is_some_and(|at| at < bottom) {
                 break;
             }
-            right = self.next_node(r);
-        }
-        // For each kind of closer, the place of the last closer that found no opener
-        // (`stackBottoms`). 6 delimiter chars x 2 `can_open` x 3 `count % 3` = 36 fixed slots.
-        let mut bottoms = [usize::MAX; 36];
-        while let Some(r) = right {
-            crate::steps::add(1);
-            let Some(close) = self.run_at(r).filter(|run| run.can_close) else {
-                right = self.next_node(r);
-                continue;
-            };
-            let slot = delim_bottom_slot(close.ch, close.can_open, close.count % 3);
-            let bottom = bottoms[slot];
-            let mut found = None;
-            let mut left = self.nodes.get(r).and_then(|n| n.prev);
-            while let Some(l) = left {
-                crate::steps::add(1);
-                if Some(l) == after {
-                    break;
-                }
-                let Some(node) = self.nodes.get(l) else { break };
-                if let Kind::Delim(open) = &node.kind
-                    && delims_match(open, &close)
-                {
-                    found = Some((l, *open));
-                    break;
-                }
-                if bottom != usize::MAX && node.pos <= bottom {
-                    break;
-                }
-                left = node.prev;
+            let open = self.tape.delims.at(opener.delim);
+            if delims_match(open, &close) {
+                found = Some((level, opener.delim));
+                break;
             }
-            let matched = found.filter(|&(l, _)| {
-                let mut depth = 0;
-                if !self.exhausted {
-                    let mut cursor = self.next_node(l);
-                    while let Some(index) = cursor {
-                        crate::steps::add(1);
-                        if index == r {
-                            break;
-                        }
-                        depth = depth.max(self.node_depth(index));
-                        cursor = self.next_node(index);
-                    }
-                }
-                self.exhausted = self.exhausted || depth + 1 >= self.env.depth_budget;
-                !self.exhausted
-            });
-            let Some((l, open)) = matched else {
-                if let Some(node) = self.nodes.get(r) {
-                    bottoms[slot] = node.pos;
-                }
-                right = self.next_node(r);
-                continue;
-            };
-            let (ctor, used) = match (close.spec.single, close.spec.double) {
-                (_, Some(double)) if open.count.min(close.count) >= 2 => (Some(double), 2),
-                (Some(single), _) => (Some(single), 1),
-                _ => (None, 1),
-            };
-            self.use_delims(l, used);
-            self.use_delims(r, used);
-            let (children, depth) = self.take_between(l, Some(r));
-            let kind = match make(ctor, children) {
-                Ok(inline) => Kind::Inline(inline, depth + 1),
-                Err(children) => {
-                    let mut out = Inlines::new();
-                    let mark = (close.ch as char).to_string();
-                    out.text(&mark);
-                    out.extend(children);
-                    out.text(&mark);
-                    Kind::Many(out.into_vec(), depth)
-                }
-            };
-            let start = self.nodes.at(l).source.start;
-            let end = self.nodes.at(r).source.start;
-            let index = self.insert_after(l, kind);
-            if self.positions.is_some() || self.env.spans.is_some() {
-                let start = start + open.count - used;
-                self.nodes[index].source = start..end + used;
-                self.nodes[l].source.end = start;
-                self.nodes[r].source.end = end + close.count - used;
-            }
-            if open.count == used {
-                self.unlink(l);
-            }
-            if close.count == used {
-                right = self.next_node(r);
-                self.unlink(r);
+            if open.at < bottom {
+                break;
             }
         }
+        let Some((level, opener)) = found else {
+            *bottoms.at_mut(slot) = close.at + 1;
+            return false;
+        };
+        let mut open = self.tape.delims.copy_at(opener);
+        let (count, depth) = self.tape.measure(open.at + 1, close.at);
+        if depth + 1 >= self.env.depth_budget {
+            self.exhausted = true;
+            return false;
+        }
+        let (ctor, used) = match (close.spec.single, close.spec.double) {
+            (_, Some(double)) if open.count.min(close.count) >= 2 => (Some(double), 2),
+            (Some(single), _) => (Some(single), 1),
+            _ => (None, 1),
+        };
+        let children = self.emit(open.at + 1, close.at, count);
+        open.count -= used;
+        close.count -= used;
+        self.tape.finish(
+            open.at + 1,
+            make(ctor, close.ch, children),
+            depth + usize::from(ctor.is_some()),
+            close.at + usize::from(close.count == 0),
+            open.start + open.count..close.start + used,
+        );
+        self.tape.openers.truncate(level + 1);
+        if open.count == 0 {
+            self.tape.openers.pop();
+        }
+        if let Some(last) = self.tape.openers.last_mut() {
+            let first = last.first_element.unwrap_or(open.at);
+            last.first_element = Some(first.min(open.at));
+        }
+        *self.tape.delims.at_mut(opener) = open;
+        *self.tape.delims.at_mut(index) = close;
+        true
     }
 }

@@ -34,7 +34,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     pub(super) fn figure(&mut self, name: &str) -> R<Block> {
         let mut placement = self
-            .bracket_tokens()
+            .bracket_tokens()?
             .map(|tokens| self.tokens_text(&tokens));
         if name == "subfigure" {
             self.argument_tokens();
@@ -55,7 +55,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
         }
         let label = float.label.unwrap_or_default();
-        self.number_float(FloatKind::Figure, &label, 1);
+        self.number_float(Series::Figure, &label, 1);
         let mut attr = Attr {
             id: label,
             ..Attr::default()
@@ -106,20 +106,15 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
         });
         if let Some(label) = &float.label {
-            self.number_float(FloatKind::Table, label, tables);
+            self.number_float(Series::Table, label, tables);
         }
         Ok(content)
     }
 
-    fn number_float(&mut self, kind: FloatKind, label: &str, floats: u64) {
+    fn number_float(&mut self, series: Series, label: &str, floats: u64) {
         if !label.is_empty() && floats > 0 {
             let chapter = self.sections.chapter();
-            let count = self
-                .float_counts
-                .entry(FloatKey { chapter, kind })
-                .or_default();
-            *count += floats;
-            let count = *count;
+            let count = self.series.add(chapter, series, floats);
             self.section_numbers
                 .push((label.into_text(), theorem::numbered(chapter, count)));
         }
@@ -148,7 +143,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 };
             }
             if let Some(label) = float.label {
-                self.number_float(FloatKind::Table, &label, 1);
+                self.number_float(Series::Table, &label, 1);
                 remove_label_spans(&mut **table, &label);
                 table.attr.id = label;
             }
@@ -174,9 +169,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         loop {
             self.round(&mut rounds)?;
             self.skip_blank();
-            let plain_empty = self
-                .peek_raw()
-                .is_some_and(|tok| tok.kind() == Kind::Symbol('\\'));
+            let plain_empty = self.peek_raw().is_some_and(|tok| tok.is_symbol('\\'));
             let rule = self.skip_rules(is_longtable)?;
             if rule && !rows.is_empty() && head_rows.is_none() {
                 head_rows = Some(rows.len());
@@ -269,8 +262,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let mut cells = vec![Vec::new()];
         let mut open: Vec<Text> = Vec::new();
         while let Some(&tok) = self.peek_raw() {
-            match tok.kind() {
-                Kind::Word => match self.tok_word(&tok) {
+            match tok.tag() {
+                KindTag::Word => match self.tok_word(&tok) {
                     Some("begin") if self.begin_is_closed() => {
                         open.push(self.environment_name_ahead().unwrap_or_default());
                     }
@@ -285,14 +278,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     }
                     Some("parbox") if open.is_empty() => {
                         if let Some(cell) = cells.last_mut() {
-                            self.unknown_command_tokens(cell);
+                            self.unknown_command_tokens(cell)?;
                         }
                         continue;
                     }
                     Some("tabularnewline") if open.is_empty() => {
                         self.bump();
                         let starred = self.star();
-                        self.bracket_tokens();
+                        self.bracket_tokens()?;
                         if !starred
                             && cells.len() == 1
                             && cells.at(0).is_empty()
@@ -306,7 +299,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     }
                     _ => {}
                 },
-                Kind::Tab if open.is_empty() => {
+                KindTag::Tab if open.is_empty() => {
                     if cells.len() == cell_limit {
                         return Err(Stop::TableLimit);
                     }
@@ -314,10 +307,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     cells.push(Vec::new());
                     continue;
                 }
-                Kind::Symbol('\\') if open.is_empty() => {
+                KindTag::Symbol if open.is_empty() && tok.is_symbol('\\') => {
                     self.bump();
                     let starred = self.star();
-                    self.bracket_tokens();
+                    self.bracket_tokens()?;
                     if !starred
                         && cells.len() == 1
                         && cells.at(0).is_empty()
@@ -340,20 +333,21 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     /// True when the next `\begin` has its `\end` in the input. A token of a
     /// macro expansion counts as closed.
-    fn begin_is_closed(&self) -> bool {
+    pub(super) fn begin_is_closed(&self) -> bool {
         if !self.pending.is_empty() {
             return true;
         }
-        let closed = self
-            .closed_begins
-            .get_or_init(|| match_environments(&self.tokens, self.input, &self.pool));
-        closed.contains(&self.raw_position())
+        self.environment_marks()
+            .is_closed_begin(self.raw_position())
     }
 
     /// A parse error inside a cell ends the cell, and the cell keeps the
     /// blocks before the error, as in Pandoc. An error of `$` math fails the
     /// table instead.
     pub(super) fn cell(&mut self, tokens: Vec<Tok>) -> R<Cell> {
+        if let Some(cell) = self.plain_cell(&tokens)? {
+            return Ok(cell);
+        }
         self.scope(|parser| {
             parser.with_tokens(tokens, |parser| {
                 let saved = (parser.cell_copies, parser.top_depth);
@@ -365,11 +359,35 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         })
     }
 
+    fn plain_cell(&mut self, tokens: &[Tok]) -> R<Option<Cell>> {
+        if plain_scans()
+            || self.spans.is_some()
+            || self.depth >= self.max_depth
+            || !self.may_copy(tokens.len())
+        {
+            return Ok(None);
+        }
+        let mut inlines = self.take_inlines();
+        let code_text = self.code_text > 0;
+        let bumps = plain_cell_inlines(tokens, self.input, code_text, self.context, &mut inlines)?;
+        let Some(bumps) = bumps else {
+            self.recycle_inlines(inlines);
+            return Ok(None);
+        };
+        self.bumps += bumps;
+        let inlines = self.finish_inlines_trimmed(inlines);
+        let mut cell = Cell::default();
+        if !inlines.is_empty() {
+            self.round(&mut Rounds::default())?;
+            cell.content = vec![Block::Para(inlines)];
+        }
+        Ok(Some(cell))
+    }
+
     fn cell_content(&mut self) -> R<Cell> {
         let mut cell = Cell::default();
         self.skip_spaces();
-        let first = self.peek_kind()?;
-        if first == Some(Kind::Word) {
+        if self.peek_tag()? == Some(KindTag::Word) {
             let word = self
                 .peek_raw()
                 .and_then(|tok| self.tok_word_cow(tok))
@@ -403,7 +421,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 let content = self.argument_tokens().unwrap_or_default();
                 self.unread(content);
                 self.skip_spaces();
-                if self.peek_kind()? == Some(Kind::Word)
+                if self.peek_tag()? == Some(KindTag::Word)
                     && self.peek_raw().and_then(|tok| self.tok_word(tok)) == Some("multirow")
                 {
                     self.parse_multirow(&mut cell)?;
@@ -438,7 +456,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         loop {
             self.round(&mut rounds)?;
             self.skip_blank();
-            if self.peek_kind()? != Some(Kind::Word) {
+            if self.peek_tag()? != Some(KindTag::Word) {
                 return Ok(rule);
             }
             let Some(word) = self.peek_raw().and_then(|tok| self.tok_word(tok)) else {
@@ -465,10 +483,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     self.bump();
                     self.skip_options()?;
                     self.skip_spaces();
-                    if self
-                        .peek_raw()
-                        .is_some_and(|tok| tok.kind() == Kind::Other('('))
-                    {
+                    if self.peek_raw().is_some_and(|tok| tok.is_other('(')) {
                         self.bump();
                         let mut depth = 1usize;
                         while let Some(tok) = self.bump() {
@@ -536,8 +551,11 @@ fn fit_section(rows: Vec<Vec<Cell>>, columns: usize, simple: bool) -> Vec<Row> {
                     *slot = (*slot).max(row_span - 1);
                 }
             }
-            if simple && let [Block::Para(inlines)] = cell.content.as_mut_slice() {
-                cell.content = vec![Block::Plain(std::mem::take(inlines))];
+            if simple
+                && let [block] = cell.content.as_mut_slice()
+                && let Block::Para(inlines) = block
+            {
+                *block = Block::Plain(std::mem::take(inlines));
             }
             fitted.push(cell);
             emitted_cols += span;
@@ -621,7 +639,7 @@ fn column_specifications(
                 let mut text = Text::default();
                 read_token_group(&mut iter, |tok| text.push_str(tok.text(input, pool)));
                 let math = text.trim() == "$";
-                if tok.kind() == Kind::Other('>') {
+                if tok.is_other('>') {
                     math_prefix = math;
                 } else if let Some((_, previous)) = columns.last_mut() {
                     math_suffix |= math;

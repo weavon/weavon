@@ -8,7 +8,7 @@ use weavon_ast::slicing::SliceExt as _;
 
 pub(crate) fn render(items: &[Exp], display: bool) -> Result<String, Unsupported> {
     let mut writer = Omml {
-        output: String::new(),
+        output: String::with_capacity(1024),
         display,
         style: None,
     };
@@ -50,19 +50,21 @@ impl Omml {
     }
 
     fn escaped(&mut self, text: &str) {
-        for c in text.chars() {
-            self.output.push_str(match c {
-                '&' => "&amp;",
-                '<' => "&lt;",
-                '>' => "&gt;",
-                '"' => "&quot;",
-                '\'' => "&#39;",
-                _ => {
-                    self.output.push(c);
-                    continue;
-                }
-            });
+        let mut start = 0;
+        for (end, byte) in text.bytes().enumerate() {
+            let escape = match byte {
+                b'&' => "&amp;",
+                b'<' => "&lt;",
+                b'>' => "&gt;",
+                b'"' => "&quot;",
+                b'\'' => "&#39;",
+                _ => continue,
+            };
+            self.output.push_str(text.at(start..end));
+            self.output.push_str(escape);
+            start = end + 1;
         }
+        self.output.push_str(text.at(start..));
     }
 
     fn container(&mut self, name: &str, items: &[Exp]) {

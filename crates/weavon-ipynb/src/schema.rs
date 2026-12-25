@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 use weavon_core::shared::IntoText;
 
 use crate::{BoxError, CrateResult as Result};
@@ -141,11 +141,20 @@ pub(crate) fn integer(value: JsonValue<'_>) -> Option<i64> {
     })
 }
 
-pub(crate) fn text(value: JsonValue<'_>) -> Option<String> {
+pub(crate) fn text(value: JsonValue<'_>) -> Option<Cow<'_, str>> {
     if let Some(text) = value.as_str() {
         return Some(text.into());
     }
-    array(value)?.map(|item| item.as_str()).collect()
+    let items = array(value)?;
+    let size = items
+        .clone()
+        .map(|item| item.as_str().map(str::len))
+        .sum::<Option<usize>>()?;
+    let mut text = String::with_capacity(size);
+    for item in items {
+        text.push_str(item.as_str()?);
+    }
+    Some(text.into())
 }
 
 pub(crate) fn is_text(value: JsonValue<'_>) -> bool {

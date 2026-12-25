@@ -1,8 +1,9 @@
 //! The information commands: `--help`, `--version`, the lists and the
 //! printing of the default files.
 
+use crate::lists::CollectVec as _;
 use weavon::ast::SortCold as _;
-use weavon::{CompatMode, FormatId, Result, format_extensions};
+use weavon::{CompatMode, FormatId, format_extensions};
 
 use crate::cli::{HIGHLIGHT_STYLES, InfoCommand, Shell};
 use crate::subsystem;
@@ -166,7 +167,7 @@ fn sorted_lines<'a>(first: impl IntoIterator<Item = &'a str>, second: &[&'a str]
 
 #[inline(never)]
 fn sorted_lines_dyn<'a>(first: &mut dyn Iterator<Item = &'a str>, second: &[&'a str]) -> String {
-    let mut names: Vec<&str> = first.chain(second.iter().copied()).collect();
+    let mut names: Vec<&str> = first.chain(second.iter().copied()).collect_vec();
     names.sort_cold();
     names.dedup();
     lines(names)
@@ -193,16 +194,12 @@ pub fn sort_extensions(names: &mut [&str]) {
 }
 
 /// Returns the output of `--list-extensions` for a format.
-pub fn list_extensions(format: &str) -> Result<String> {
+pub fn list_extensions(format: &str) -> weavon::Result<String> {
     // PDF output goes through another writer, so Pandoc has no extensions for `pdf`.
     let (default, supported) = (format != FormatId::Pdf)
         .then(|| format_extensions(format))
         .flatten()
-        .ok_or_else(|| {
-            crate::opt_err_fmt(format_args!(
-                "{format} is not a recognized reader or writer format"
-            ))
-        })?;
+        .ok_or_else(|| opt_err!("{} is not a recognized reader or writer format", format))?;
     let mut text = String::new();
     for name in crate::cold_text::get(crate::cold_text::INFO_EXTENSION_ORDER).lines() {
         if let Some(ext) = weavon::Extension::from_name(name)
@@ -399,7 +396,7 @@ pub(crate) fn native_help_all() -> String {
 
 pub(crate) fn with_names(text: &[u8], names: &[String]) -> Vec<u8> {
     let text = String::from_utf8_lossy(text);
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect_vec();
     sorted_lines(text.lines(), &names).into_bytes()
 }
 
@@ -414,7 +411,7 @@ pub fn run(
     program: &str,
     user_data_dir: &str,
     mode: CompatMode,
-) -> Result<Vec<u8>> {
+) -> weavon::Result<Vec<u8>> {
     let native = mode.is_native();
     let text = match command {
         InfoCommand::Help if native => native_help(),

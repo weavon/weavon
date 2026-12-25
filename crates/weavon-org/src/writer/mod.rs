@@ -2,6 +2,7 @@ use weavon_ast::slicing::CellExt as _;
 
 mod blocks;
 mod inlines;
+mod out;
 mod tables;
 
 use std::cell::RefCell;
@@ -10,9 +11,10 @@ use crate::CrateResult as Result;
 use weavon_ast::{Block, Pandoc, Text};
 use weavon_core::shared::meta_context::meta_to_context;
 use weavon_core::{Context, Extension, WrapOption, WriterOptions};
-use weavon_layout::{Doc, Parts, Stream, chomp, hang, literal, vsep};
+use weavon_layout::{Sink, literal, tape_to_doc};
 use weavon_templates::Val;
 
+use self::out::{Out, Start};
 use crate::shared::STACK_LIMIT;
 
 struct Render<'a> {
@@ -22,6 +24,8 @@ struct Render<'a> {
     notes: Vec<(Vec<Block>, usize)>,
     /// The text of a link keeps each space, also at its ends.
     fixed_spaces: bool,
+    nowrap: bool,
+    out: Out,
     /// The last block that has text has no line end.
     ends_open: bool,
     table_cells: usize,
@@ -34,6 +38,8 @@ pub(super) fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context
         context,
         notes: Vec::new(),
         fixed_spaces: false,
+        nowrap: false,
+        out: Out::new(Sink::recorder()),
         ends_open: false,
         table_cells: 0,
         table_bytes: 0,
@@ -45,8 +51,18 @@ pub(super) fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context
             &doc.meta,
             &options.variables,
             max_depth,
-            &mut |blocks| (shared.write_ref().blocks(blocks, 0)).map_err(Into::into),
-            &mut |inlines| (shared.write_ref().inlines(inlines, 0)).map_err(Into::into),
+            &mut |blocks| {
+                let mut writer = shared.write_ref();
+                let outer = writer.out.begin();
+                writer.blocks(blocks, 0)?;
+                Ok(tape_to_doc(&writer.out.end_tape(outer)))
+            },
+            &mut |inlines| {
+                let mut writer = shared.write_ref();
+                let outer = writer.out.begin();
+                writer.inlines(inlines, 0)?;
+                Ok(tape_to_doc(&writer.out.end_tape(outer)))
+            },
         )?
     } else {
         weavon_templates::Context::new()
@@ -61,26 +77,26 @@ pub(super) fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context
     if !org_options.0.is_empty() && fields.get("options").is_none() {
         fields.insert("options", Val::Map(org_options));
     }
-    if let Some(template) = &options.template {
-        let body = writer.blocks(&doc.blocks, 0)?;
-        let notes = writer.notes()?;
-        let body = chomp(vsep([body, notes]));
-        fields.insert("body", Val::Simple(body));
-        (writer
-            .context
-            .render_template_owned(template, fields, writer.width())
-            .map(Text::from))
-        .map_err(Into::into)
-    } else {
-        let mut stream = Stream::new(writer.width()).chomped();
-        writer.blocks_into(&doc.blocks, 0, &mut stream)?;
-        stream.push_below_blank(writer.notes()?);
-        let mut out = stream.finish();
-        if !out.is_empty() && !out.ends_with('\n') && !writer.ends_open {
-            out.push('\n');
-        }
-        Ok(weavon_core::shared::text_owned(out))
+    if options.template.is_none() {
+        writer.out = Out::new(Sink::new(writer.width(), usize::MAX));
     }
+    let start = writer.out.start();
+    writer.blocks(&doc.blocks, 0)?;
+    writer.notes(start)?;
+    writer.out.chomp(start);
+    if let Some(template) = &options.template {
+        fields.0.remove("body");
+        let body = writer.out.take_tape();
+        let text = (writer.context)
+            .render_template_body(template, fields, body, writer.width())
+            .map_err(crate::BoxError::from)?;
+        return Ok(Text::from(writer.out.placed(text)));
+    }
+    let mut out = writer.out.finish();
+    if !out.is_empty() && !out.ends_with('\n') && !writer.ends_open {
+        out.push('\n');
+    }
+    Ok(weavon_core::shared::text_owned(out))
 }
 
 fn too_deep() -> crate::BoxError {
@@ -88,17 +104,22 @@ fn too_deep() -> crate::BoxError {
 }
 
 impl Render<'_> {
-    /// Writes the notes in the order of their numbers. A note in a note gets
-    /// the next free number.
-    fn notes(&mut self) -> Result<Doc> {
-        let mut docs = Vec::new();
-        while let Some((blocks, depth)) = self.notes.get_mut(docs.len()).map(std::mem::take) {
-            let label = weavon_data::wrap_u64("[fn:", docs.len() as u64 + 1, "] ");
-            let body = self.blocks(&blocks, depth)?;
-            docs.push(hang(label.len(), literal(label), body));
+    /// A note in a note gets the next free number.
+    fn notes(&mut self, start: Start) -> Result<()> {
+        let mut count = 0;
+        while let Some((blocks, depth)) = self.notes.get_mut(count).map(std::mem::take) {
+            count += 1;
+            if self.out.wrote_since(start) {
+                self.out.blankline();
+            }
+            let label = weavon_data::wrap_u64("[fn:", count as u64, "] ");
+            self.out.text(&label);
+            self.out.open(label.len());
+            self.blocks(&blocks, depth)?;
+            self.out.close();
         }
         self.notes.clear();
-        Ok(vsep(docs))
+        Ok(())
     }
 
     fn depth(&self, depth: usize) -> Result<()> {

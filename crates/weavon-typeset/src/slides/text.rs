@@ -1,10 +1,12 @@
+use std::ops::Range;
+
 use weavon_font::{
     Direction, LineBreakStrictness, WordBreak, line_break_opportunities_with, paragraph_direction,
     reorder_bidi,
 };
 use weavon_scene::{
     Align as SourceAlign, Content, FieldKind, Indent, LineSpacing, LinkTarget, Paragraph, RunKind,
-    Space, StoryId,
+    SceneDoc, Space, StoryId,
 };
 
 use super::stage::{Area, Look, Stage, points, signed_points};
@@ -93,6 +95,17 @@ pub(crate) struct Laid {
 impl Laid {
     pub(crate) fn line_count(&self) -> usize {
         self.lines.len()
+    }
+
+    pub(crate) fn drop_lines_outside(&mut self, visible: Range<f64>) {
+        self.lines.retain(|line| {
+            let looks = line.spans.iter().map(|span| &span.look);
+            let looks = looks.chain(line.label.iter().map(|(_, look, _)| look));
+            looks.into_iter().any(|look| {
+                let reach = 2.0 * look.size + look.rise.abs();
+                line.baseline + reach > visible.start && line.baseline - reach < visible.end
+            })
+        });
     }
 }
 
@@ -616,6 +629,27 @@ pub(crate) fn source_para(stage: &mut Stage, source: &Paragraph, fit: Fit) -> Re
         para.label = Some((label.text.to_string(), look));
     }
     Ok(para)
+}
+
+pub(crate) fn shows_page_number(scene: &SceneDoc, story: StoryId) -> bool {
+    let paras = scene
+        .story(story)
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            Content::Para { para } => Some(scene.para(*para)),
+            _ => None,
+        });
+    let mut kinds = paras.flat_map(|para| &para.runs).map(|run| &run.kind);
+    kinds.any(|kind| {
+        matches!(
+            kind,
+            RunKind::FieldBegin {
+                kind: FieldKind::Page,
+                ..
+            }
+        )
+    })
 }
 
 struct Field {

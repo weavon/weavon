@@ -279,20 +279,22 @@ fn fonts_is_the_default_check_of_a_document() {
 #[test]
 fn pdf_checks_a_pdf_file_or_the_pdf_of_a_document() {
     let work = Work::new("pdf");
-    let made = work.run(&["both.md", "-o", "both.pdf", "--pdf-engine=embedded"]);
+    work.write("art.svg", r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#);
+    work.write("no-alt.md", "# A\n\n![](art.svg)\n");
+    let made = work.run(&["no-alt.md", "-o", "no-alt.pdf", "--pdf-engine=embedded"]);
     assert!(made.status.success(), "{}", text(&made.stderr));
-    let file = work.run(&["check", "--format", "json", "both.pdf"]);
-    let named = work.run(&["check", "--checks", "pdf", "--format", "json", "both.pdf"]);
+    let file = work.run(&["check", "--format", "json", "no-alt.pdf"]);
+    let named = work.run(&["check", "--checks", "pdf", "--format", "json", "no-alt.pdf"]);
     assert_same(&file, &named, "pdf file");
     let findings = codes(&file.stdout);
     assert!(
-        findings.contains(&"W_PDF_CHECK_PDFUA.HEADING_HIERARCHY".to_owned()),
+        findings.contains(&"W_PDF_CHECK_PDFUA.FIGURE_ALT".to_owned()),
         "{findings:?}"
     );
-    let document = work.run(&["check", "--checks", "pdf", "--format", "json", "both.md"]);
+    let document = work.run(&["check", "--checks", "pdf", "--format", "json", "no-alt.md"]);
     assert_eq!(codes(&document.stdout), findings);
 
-    let html = work.run(&["check", "--checks", "pdf", "--to", "html", "both.md"]);
+    let html = work.run(&["check", "--checks", "pdf", "--to", "html", "no-alt.md"]);
     assert_eq!(html.status.code(), Some(6));
     assert!(text(&html.stderr).contains("--checks pdf needs a PDF input or --to pdf."));
 }

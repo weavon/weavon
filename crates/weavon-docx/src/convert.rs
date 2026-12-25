@@ -8,6 +8,7 @@ mod document;
 mod fast;
 mod fields;
 mod formatting;
+mod join;
 mod package;
 mod parts;
 mod runs;
@@ -36,7 +37,9 @@ use self::document::{
     join_change_spans, nest_comment_ends,
 };
 use self::fields::is_caption_label;
-use self::formatting::{flatten_code_inlines, push_text_tokens, trim_para_edges_in_place};
+use self::formatting::{
+    flatten_code_inlines, push_run_text, push_text_tokens, trim_para_edges_in_place,
+};
 use self::package::{
     DocParts, PartSource, has_revisions, main_part_path, map_open_error, map_read_error,
     map_xml_error, optional_part, record_shadow, snapshot_package,
@@ -228,9 +231,7 @@ pub(crate) fn read_docx(
     if !references.is_empty() {
         meta.insert("references", MetaValue::MetaList(references));
     }
-    // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> joins the parts of a change before it removes the
-    // bookmarks that no link uses.
-    if facts.has_tracked_changes {
+    if native && facts.has_tracked_changes {
         join_change_spans(&mut blocks);
     }
     if facts.has_headings
@@ -246,7 +247,8 @@ pub(crate) fn read_docx(
         if native_features {
             drop_unmatched_comment_ends(&mut doc);
         }
-        nest_comment_ends(&mut doc, context.limits.max_nesting_depth);
+        let max_depth = context.limits.max_nesting_depth;
+        nest_comment_ends(&mut doc, max_depth.saturating_sub(facts.max_inline_depth));
     }
 
     if let (Some(scene), Some(origins)) = (scene, provenance.as_deref()) {
@@ -352,9 +354,6 @@ struct ParsedPara {
     /// content, or it is a VML rule. At the start of the body Pandoc keeps
     /// such a rule and drops the rule of an empty paragraph with content.
     only_rule: bool,
-    /// `true` when lifting edge spaces modified the inline list and could have
-    /// exposed newly adjacent mergeable inlines (e.g. after dropping an empty wrapper).
-    needs_normalize: bool,
     /// The inlines start with text moved from a paragraph whose mark is
     /// removed. Pandoc trims the two texts before it joins them, and does
     /// not trim the result.
@@ -374,7 +373,6 @@ impl ParsedPara {
             is_bibl_end: false,
             rule: true,
             only_rule: true,
-            needs_normalize: false,
             holds_moved_text: false,
         }
     }
@@ -494,6 +492,7 @@ struct BodyFacts {
     has_notes: bool,
     has_tracked_changes: bool,
     has_comments: bool,
+    max_inline_depth: usize,
     has_meta_divs: bool,
     has_headings: bool,
     has_nested_headings: bool,
@@ -549,8 +548,7 @@ struct Converter<'a, 'b> {
     /// `true` if any paragraph has a drop-cap or mergeable paragraph-mark change.
     has_mergeable_para: bool,
     moved_mark_text: Vec<Inline>,
-    /// `true` if any paragraph set `needs_normalize`.
-    has_needs_normalize: bool,
+    max_inline_depth: usize,
     /// `true` if any `__docx_meta` wrapper div was emitted.
     has_meta_divs: bool,
     /// `true` if any `Block::Header` was emitted.
@@ -613,7 +611,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             has_comments: false,
             has_mergeable_para: false,
             moved_mark_text: Vec::new(),
-            has_needs_normalize: false,
+            max_inline_depth: 0,
             has_meta_divs: false,
             has_headings: false,
             has_nested_headings: false,
@@ -632,6 +630,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             has_notes: self.has_notes,
             has_tracked_changes: self.has_tracked_changes,
             has_comments: self.has_comments,
+            max_inline_depth: self.max_inline_depth,
             has_meta_divs: self.has_meta_divs,
             has_headings: self.has_headings,
             has_nested_headings: self.has_nested_headings,
@@ -718,11 +717,11 @@ impl<'a, 'b> Converter<'a, 'b> {
                     out.push(BodyItem::Para(p));
                 }
                 KnownTag::CommentRangeStart if self.loose_comments.is_some() => {
-                    if let Some(span) = self.comment_start(el, ns)?
+                    if let Some(start) = self.comment_start(el, ns)?
                         && let Some(loose) = self.loose_comments.as_mut()
                     {
                         self.has_comments = true;
-                        loose.push(span);
+                        loose.extend(start.into_inlines());
                     }
                 }
                 KnownTag::CommentRangeEnd if self.loose_comments.is_some() => {
@@ -828,6 +827,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             None
         };
 
+        let anchors_before = self.anchor_count;
         let atom_start = self.run_atoms.len();
         let text_start = self.run_text_buf.len();
         let mut raw_inlines = std::mem::take(&mut self.raw_scratch);
@@ -876,16 +876,13 @@ impl<'a, 'b> Converter<'a, 'b> {
         if seq_info.is_bibl_start {
             self.has_bibl = true;
         }
-        let (mut inlines, needs_normalize) = if is_code_para {
-            (
-                flatten_code_inlines(&resolved, &self.run_atoms, &self.run_text_buf),
-                false,
-            )
+        let mut inlines = if is_code_para {
+            flatten_code_inlines(&resolved, &self.run_atoms, &self.run_text_buf)
         } else {
-            self.render_raw_inlines_tracked(&mut resolved)
+            self.render_raw_inlines(&mut resolved)?.into_inlines()
         };
-        if needs_normalize {
-            self.has_needs_normalize = true;
+        if !native && self.anchor_count > anchors_before {
+            join::release_bookmarks(&mut inlines);
         }
         resolved.clear();
         self.raw_scratch = resolved;
@@ -947,7 +944,6 @@ impl<'a, 'b> Converter<'a, 'b> {
             is_bibl_end: seq_info.is_bibl_end,
             rule: p_pr_extras.bottom_border || vml_rule,
             only_rule: vml_rule || el.elements().all(|child| ns.is_w(child, "pPr")),
-            needs_normalize,
             holds_moved_text,
         })
     }
@@ -957,6 +953,7 @@ impl<'a, 'b> Converter<'a, 'b> {
     /// The paragraph stays, empty, so a list item stays as an empty item.
     /// Returns `true` when `inlines` now hold moved text.
     fn move_removed_mark_text(&mut self, mark_removed: bool, inlines: &mut Vec<Inline>) -> bool {
+        let joiner = self.joiner();
         let moved = &mut self.moved_mark_text;
         if !mark_removed && moved.is_empty() {
             return false;
@@ -965,9 +962,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         if !moved.is_empty() && !moved.last().is_some_and(formatting::is_space) {
             moved.push(Inline::Space);
         }
-        for inline in inlines.drain(..) {
-            formatting::push_normalized_inline(moved, inline);
-        }
+        joiner.join_inlines(moved, std::mem::take(inlines));
         if mark_removed {
             return false;
         }

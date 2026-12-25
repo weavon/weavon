@@ -3,21 +3,22 @@ use weavon_ast::slicing::CellExt as _;
 mod div;
 mod escape;
 mod highlight;
+mod image;
+mod page;
 mod table;
 
 use std::cell::RefCell;
 
 use crate::CrateResult as Result;
 use escape::{Start, markup};
+use image::decode_percent;
+use page::{Lead, Page};
 use weavon_ast::*;
 use weavon_core::Term;
-use weavon_core::shared::{meta_context::meta_to_context, stringify, stringify_meta};
+use weavon_core::shared::{meta_context::meta_to_context, stringify_meta};
 use weavon_core::{
     CaptionPosition, Context, Error, Extension, FormatId, HighlightMethod, LogMessage, WrapOption,
     WriterOptions,
-};
-use weavon_layout::{
-    Doc, Parts, Stream, blankline, cr, empty, hang, hcat, literal, nest, nowrap, space,
 };
 use weavon_templates::Val;
 
@@ -27,6 +28,7 @@ pub(super) fn write(
     context: &mut Context,
 ) -> Result<String> {
     let depth = context.limits.max_nesting_depth;
+    let limit = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
     let native = options.native_features || context.compat_mode().is_native();
     let writer = RefCell::new(Renderer {
         options,
@@ -40,11 +42,9 @@ pub(super) fn write(
         .then(|| usize::try_from(options.columns).ok())
         .flatten();
     let Some(template) = &options.template else {
-        let mut stream = Stream::new(width);
-        let last = writer
-            .write_ref()
-            .block_layout_into(&doc.blocks, depth, &mut stream)?;
-        let mut text = stream.finish();
+        let mut page = Page::new(width, limit);
+        let last = writer.write_ref().blocks(&mut page, &doc.blocks, depth)?;
+        let mut text = page.finish().ok_or_else(too_long)?;
         if last.is_some_and(fragment_has_line) && !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
@@ -71,17 +71,30 @@ pub(super) fn write(
                 out.push('\n');
                 out.push_str(&text);
             }
-            return Ok(out);
+            text = out;
         }
-        return Ok(text);
+        return if text.len() <= limit {
+            Ok(text)
+        } else {
+            Err(too_long())
+        };
     };
-    let (body, _) = writer.write_ref().block_layout(&doc.blocks, depth)?;
+    let mut body = Page::body(limit);
+    writer.write_ref().blocks(&mut body, &doc.blocks, depth)?;
     let mut vars = meta_to_context(
         &doc.meta,
         &options.variables,
         depth,
-        &mut |blocks| (writer.write_ref().blocks(blocks, depth)).map_err(Into::into),
-        &mut |inlines| (writer.write_ref().inlines(inlines, depth)).map_err(Into::into),
+        &mut |blocks| {
+            let mut page = Page::recorder();
+            writer.write_ref().blocks(&mut page, blocks, depth)?;
+            Ok(page.into_doc())
+        },
+        &mut |inlines| {
+            let mut page = Page::recorder();
+            writer.write_ref().inlines(&mut page, inlines, depth)?;
+            Ok(page.into_doc())
+        },
     )?;
     let writer = writer.into_inner();
     let lang = match vars.get("lang") {
@@ -184,16 +197,12 @@ pub(super) fn write(
         }
         default("nocite-ids", Val::List(ids));
     }
-    vars.insert("body", Val::Simple(body));
-    (context.render_template_owned(template, vars, width)).map_err(Into::into)
+    vars.0.remove("body");
+    (context.render_template_body(template, vars, body.into_tape(), width)).map_err(Into::into)
 }
 
-/// Where an inline is in its list.
-#[derive(Clone, Copy)]
-struct Position {
-    start: Option<Start>,
-    /// True when the inline before it is not a space or a line break.
-    attached: bool,
+fn too_long() -> crate::BoxError {
+    weavon_core::error::app_err("The Typst document exceeds the output limit.").into()
 }
 
 struct Renderer<'a> {
@@ -206,16 +215,12 @@ struct Renderer<'a> {
 }
 
 impl Renderer<'_> {
-    fn blocks(&mut self, blocks: &[Block], depth: usize) -> Result<Doc> {
-        self.block_layout(blocks, depth).map(|(body, _)| body)
-    }
-
     /// Like [`Self::blocks`], but keeps the break that follows the last
     /// block, as Pandoc does inside a table cell: a line break after a
     /// heading without a label, and a blank line after a block that is not
     /// inline text, raw Typst, a div or a heading.
-    fn cell_blocks(&mut self, blocks: &[Block], depth: usize) -> Result<Doc> {
-        let (body, mut last) = self.block_layout(blocks, depth)?;
+    fn cell_blocks(&mut self, out: &mut Page, blocks: &[Block], depth: usize) -> Result<()> {
+        let mut last = self.blocks(out, blocks, depth)?;
         // A section ends like its last block, unless that block is the
         // heading that takes the label of the div.
         while let Some(Block::Div(b)) = last
@@ -224,133 +229,112 @@ impl Renderer<'_> {
         {
             last = b.1.last();
         }
-        Ok(match last {
-            None | Some(Block::Plain(_) | Block::RawBlock(..) | Block::Div(..)) => body,
-            Some(Block::Header(b)) if block_label(&b.1).is_empty() => hcat([body, cr()]),
-            Some(Block::Header(..)) => body,
-            Some(_) => hcat([body, blankline()]),
-        })
+        match last {
+            None | Some(Block::Plain(_) | Block::RawBlock(..) | Block::Div(..)) => {}
+            Some(Block::Header(b)) if block_label(&b.1).is_empty() => out.cr(),
+            Some(Block::Header(..)) => {}
+            Some(_) => out.blankline(),
+        }
+        Ok(())
     }
 
-    fn block_layout<'a>(
+    fn blocks<'a>(
         &mut self,
+        out: &mut Page,
         blocks: &'a [Block],
         depth: usize,
-    ) -> Result<(Doc, Option<&'a Block>)> {
-        let mut body = empty();
-        let last = self.block_layout_into(blocks, depth, &mut body)?;
-        Ok((body, last))
+    ) -> Result<Option<&'a Block>> {
+        self.section(out, blocks, None, depth)
     }
 
-    fn block_layout_into<'a>(
+    /// Writes blocks. `id` is the identifier of a first heading that has none.
+    fn section<'a>(
         &mut self,
+        out: &mut Page,
         blocks: &'a [Block],
+        mut id: Option<&str>,
         depth: usize,
-        out: &mut impl Parts,
     ) -> Result<Option<&'a Block>> {
         check_depth(depth)?;
         let mut previous: Option<&Block> = None;
         // Like Pandoc, an empty paragraph keeps its blank line before the next block.
         let mut gap = false;
         for block in blocks {
-            let rendered = self.block(block, depth - 1)?;
-            if rendered.is_empty() {
-                if matches!(block, Block::Para(_)) {
-                    gap = true;
-                    previous = Some(block);
-                }
-                continue;
-            }
-            if std::mem::take(&mut gap) {
-                out.push(blankline());
+            let start = out.position();
+            if gap {
+                out.lead(Lead::Blank);
             }
             if let Some(prior) = previous {
-                out.push(
-                    if matches!(prior, Block::Plain(_) | Block::Header(..) | Block::Div(..))
-                        || matches!(prior, Block::RawBlock(..))
-                        || matches!(prior, Block::CodeBlock(..))
-                            && matches!(block, Block::CodeBlock(..))
-                            && matches!(self.options.highlight_method, HighlightMethod::Style(_))
-                    {
-                        cr()
-                    } else {
-                        blankline()
-                    },
-                );
+                out.lead(self.separator(prior, block));
             }
-            out.push(rendered);
-            previous = Some(block);
+            let room = out.open_part();
+            match (id.take(), block) {
+                (Some(id), Block::Header(b)) => {
+                    let id = label(b.1.get("typst-label").unwrap_or(id), true);
+                    self.header(out, b, &id, depth - 1)?;
+                }
+                _ => self.block(out, block, depth - 1)?,
+            }
+            if !out.close_part(room) {
+                return Err(too_long());
+            }
+            let wrote = out.wrote_since(start);
+            if wrote || matches!(block, Block::Para(_)) {
+                gap = !wrote;
+                previous = Some(block);
+            }
         }
         Ok(previous)
     }
 
-    fn block(&mut self, block: &Block, depth: usize) -> Result<Doc> {
-        Ok(match block {
-            Block::Plain(inlines) | Block::Para(inlines) => self.inlines(inlines, depth)?,
+    fn separator(&self, prior: &Block, block: &Block) -> Lead {
+        match (prior, block) {
+            (Block::Plain(_) | Block::Header(..) | Block::Div(..) | Block::RawBlock(..), _) => {
+                Lead::Line
+            }
+            (Block::CodeBlock(..), Block::CodeBlock(..))
+                if matches!(self.options.highlight_method, HighlightMethod::Style(_)) =>
+            {
+                Lead::Line
+            }
+            _ => Lead::Blank,
+        }
+    }
+
+    fn block(&mut self, out: &mut Page, block: &Block, depth: usize) -> Result<()> {
+        match block {
+            Block::Plain(inlines) | Block::Para(inlines) => self.inlines(out, inlines, depth)?,
             Block::LineBlock(lines) => {
-                let mut docs = Vec::new();
                 for (index, line) in lines.iter().enumerate() {
                     let start = if index == 0 {
                         Start::Markup
                     } else {
-                        docs.extend([space(), literal("\\"), space()]);
+                        line_break(out);
                         Start::LineBlockBreak
                     };
-                    docs.push(self.inline_run(line, depth, start)?);
+                    self.inline_run(out, line, depth, start)?;
                 }
-                hcat(docs)
             }
-            Block::HorizontalRule => blankline() + literal("#divider()"),
-            Block::RawBlock(b) if b.0.0 == FormatId::Typst => literal(&b.1),
-            Block::RawBlock(..) => empty(),
-            Block::Header(b) => {
-                let (level, attr, inlines) = &**b;
-                let level = (*level).max(1);
-                let title = self.inlines(inlines, depth)?;
-                let heading =
-                    if attr.has_class("unnumbered") || attr.has_class("unlisted") || level > 128 {
-                        let outlined = if attr.has_class("unlisted") {
-                            ", outlined: false"
-                        } else {
-                            ""
-                        };
-                        let numbered = if attr.has_class("unnumbered") {
-                            ", numbering: none"
-                        } else {
-                            ""
-                        };
-                        surround(
-                            weavon_data::concat5(
-                                "#heading(level: ",
-                                &weavon_data::i64_str(level),
-                                outlined,
-                                numbered,
-                                ")[",
-                            ),
-                            title,
-                            "]",
-                        )
-                    } else {
-                        hcat([
-                            literal(weavon_data::concat2(&("=".repeat(level as usize)), " ")),
-                            nowrap(title),
-                        ])
-                    };
-                heading.above(literal(block_label(attr)))
+            Block::HorizontalRule => {
+                out.blankline();
+                out.ascii("#divider()");
             }
+            Block::RawBlock(b) => {
+                if b.0.0 == FormatId::Typst {
+                    out.text(&b.1);
+                }
+            }
+            Block::Header(b) => self.header(out, b, &block_label(&b.1), depth)?,
             Block::BlockQuote(blocks) => {
-                let body = self.blocks(blocks, depth)?;
-                let end = if body.is_empty() { "]" } else { "\n]" };
-                surround("#quote(block: true)[\n", body, end)
+                self.bracketed(out, "#quote(block: true)[\n", blocks, depth)?;
             }
             Block::CodeBlock(b) => {
                 let (attr, text) = &**b;
-                self.code(attr, text, true)?
+                self.code(out, attr, text, true)?;
             }
-            Block::BulletList(items) => self.list("- ", items, depth)?,
+            Block::BulletList(items) => self.list(out, "-", items, depth)?,
             Block::OrderedList(b) => {
                 let (attr, items) = &**b;
-                let body = self.list("+ ", items, depth)?;
                 if attr.start == 1
                     && matches!(
                         attr.style,
@@ -361,186 +345,252 @@ impl Renderer<'_> {
                         ListNumberDelim::DefaultDelim | ListNumberDelim::Period
                     )
                 {
-                    body
-                } else {
-                    let number = match attr.style {
-                        ListNumberStyle::LowerAlpha => "a",
-                        ListNumberStyle::UpperAlpha => "A",
-                        ListNumberStyle::LowerRoman => "i",
-                        ListNumberStyle::UpperRoman => "I",
-                        _ => "1",
-                    };
-                    let pattern = match attr.delim {
-                        ListNumberDelim::TwoParens => weavon_data::concat3("(", number, ")"),
-                        ListNumberDelim::OneParen => weavon_data::concat2(number, ")"),
-                        _ => weavon_data::concat2(number, "."),
-                    };
-                    surround(
-                        weavon_data::concat5(
-                            "#block[\n#set enum(numbering: \"",
-                            &pattern,
-                            "\", start: ",
-                            &weavon_data::i64_str(attr.start),
-                            ")\n",
-                        ),
-                        body,
-                        "\n]",
-                    )
+                    return self.list(out, "+", items, depth);
                 }
+                let number = match attr.style {
+                    ListNumberStyle::LowerAlpha => "a",
+                    ListNumberStyle::UpperAlpha => "A",
+                    ListNumberStyle::LowerRoman => "i",
+                    ListNumberStyle::UpperRoman => "I",
+                    _ => "1",
+                };
+                let (open, close) = match attr.delim {
+                    ListNumberDelim::TwoParens => ("(", ")"),
+                    ListNumberDelim::OneParen => ("", ")"),
+                    _ => ("", "."),
+                };
+                out.parts(&[
+                    "#block[\n#set enum(numbering: \"",
+                    open,
+                    number,
+                    close,
+                    "\", start: ",
+                    &weavon_data::i64_str(attr.start),
+                    ")\n",
+                ]);
+                self.list(out, "+", items, depth)?;
+                out.text("\n]");
             }
             Block::DefinitionList(items) => {
                 let loose = !tight(items.iter().flat_map(|(_, d)| d));
-                let mut docs = Vec::new();
-                for (term, definitions) in items {
-                    if !docs.is_empty() {
-                        docs.push(if loose { blankline() } else { cr() });
+                for (index, (term, definitions)) in items.iter().enumerate() {
+                    if index > 0 {
+                        item_break(out, loose);
                     }
-                    let term = self.inlines(term, depth)?;
-                    let mut bodies = Vec::with_capacity(definitions.len());
-                    for b in definitions {
-                        bodies.push(self.blocks(b, depth)?);
-                    }
-                    let body = weavon_layout::vsep(bodies);
-                    let end = if body.is_empty() { "]" } else { "\n]" };
+                    out.ascii("/ ");
+                    self.inlines(out, term, depth)?;
+                    out.ascii(": ");
                     let wrapped = if let [definition] = definitions.as_slice() {
                         !matches!(definition.as_slice(), [Block::Plain(_)])
                     } else {
                         true
                     };
-                    docs.push(hcat([
-                        literal("/ "),
-                        term,
-                        literal(": "),
-                        if wrapped {
-                            surround("#block[\n", body, end)
-                        } else {
-                            body
-                        },
-                    ]));
+                    if wrapped {
+                        out.text("#block[\n");
+                    }
+                    let start = out.position();
+                    for definition in definitions {
+                        let below = out.position();
+                        if out.wrote_since(start) {
+                            out.lead(Lead::Blank);
+                        }
+                        self.blocks(out, definition, depth)?;
+                        out.wrote_since(below);
+                    }
+                    if wrapped {
+                        out.end_body(start, "\n]", "]");
+                    }
                 }
-                hcat(docs)
             }
-            Block::Div(b) => self.div(&b.0, &b.1, depth)?,
+            Block::Div(b) => self.div(out, &b.0, &b.1, depth)?,
             Block::Figure(b) => {
                 let (attr, caption, blocks) = &**b;
-                let content = match blocks.as_slice() {
-                    [Block::Plain(inlines) | Block::Para(inlines)]
-                        if matches!(inlines.as_slice(), [Inline::Image(..)]) =>
-                    {
-                        if let [Inline::Image(b)] = inlines.as_slice() {
-                            let (image, alt, target) = &**b;
-                            literal(self.image(image, alt, target))
-                        } else {
-                            empty()
-                        }
-                    }
-                    // Pandoc indents the body and `]`, and ends it like a cell.
-                    _ => literal("[") + nest(2, self.cell_blocks(blocks, depth)? + literal("]")),
-                };
-                let caption = self.blocks(&caption.long, depth)?;
-                hcat([
-                    literal("#figure("),
-                    content,
-                    literal(",\n  caption: ["),
-                    cr(),
-                    nest(4, caption),
-                    cr(),
-                    literal("  ]\n)"),
-                ])
-                .above(literal(label(&attr.id, true)))
-            }
-            Block::Table(table) => self.table(table, depth)?,
-        })
-    }
-
-    fn list(&mut self, marker: &str, items: &[Vec<Block>], depth: usize) -> Result<Doc> {
-        let loose = !tight(items);
-        let mut docs = Vec::new();
-        for item in items {
-            if !docs.is_empty() {
-                docs.push(if loose { blankline() } else { cr() });
-            }
-            let item = self.blocks(item, depth)?;
-            if item.is_empty() {
-                docs.push(literal(marker.trim_end()));
-            } else {
-                docs.push(hang(marker.len(), literal(marker), item));
-            }
-        }
-        Ok(hcat(docs))
-    }
-
-    fn inlines(&mut self, inlines: &[Inline], depth: usize) -> Result<Doc> {
-        self.inline_run(inlines, depth, Start::Markup)
-    }
-
-    fn inline_run(&mut self, inlines: &[Inline], depth: usize, start: Start) -> Result<Doc> {
-        check_depth(depth)?;
-        let mut docs = Vec::with_capacity(inlines.len());
-        for (index, inline) in inlines.iter().enumerate() {
-            let east_asian = self.options.extensions.contains(Extension::EastAsianLineBreaks) &&
-                index.checked_sub(1).and_then(|i| inlines.get(i)).is_some_and(|i| matches!(i, Inline::Str(s) if s.chars().next_back().is_some_and(east_asian))) &&
-                inlines.get(index + 1).is_some_and(|i| matches!(i, Inline::Str(s) if s.chars().next().is_some_and(east_asian)));
-            docs.push(
-                if matches!(inline, Inline::SoftBreak)
-                    && east_asian
-                    && self.options.wrap_text != WrapOption::WrapPreserve
+                out.ascii("#figure(");
+                if let [Block::Plain(inlines) | Block::Para(inlines)] = blocks.as_slice()
+                    && let [Inline::Image(b)] = inlines.as_slice()
                 {
-                    empty()
+                    out.text(&self.image(&b.0, &b.1, &b.2));
                 } else {
-                    let attached = index.checked_sub(1).is_some_and(|previous| {
-                        !matches!(
-                            inlines[previous],
-                            Inline::Space | Inline::SoftBreak | Inline::LineBreak
-                        )
-                    });
-                    let position = Position {
-                        start: (index == 0).then_some(start),
-                        attached,
-                    };
-                    self.inline(inline, position, depth - 1)?
-                },
-            );
+                    // Pandoc indents the body and `]`, and ends it like a cell.
+                    out.ascii("[");
+                    out.lead(Lead::Nest(2));
+                    self.cell_blocks(out, blocks, depth)?;
+                    out.ascii("]");
+                    out.close();
+                }
+                out.text(",\n  caption: [");
+                out.cr();
+                let start = out.position();
+                out.lead(Lead::Nest(4));
+                self.blocks(out, &caption.long, depth)?;
+                if out.wrote_since(start) {
+                    out.close();
+                }
+                out.cr();
+                out.text("  ]\n)");
+                label_line(out, &label(&attr.id, true));
+            }
+            Block::Table(table) => self.table(out, table, depth)?,
         }
-        Ok(hcat(docs))
+        Ok(())
     }
 
-    fn inline(&mut self, inline: &Inline, position: Position, depth: usize) -> Result<Doc> {
-        let Position { start, attached } = position;
-        let smart = self.options.extensions.contains(Extension::Smart);
-        let mut mark = |name, body: &[Inline]| -> Result<Doc> {
-            Ok(surround(
-                weavon_data::concat3("#", name, "["),
-                self.inline_run(body, depth, Start::Mark)?,
-                "]",
-            ))
-        };
-        Ok(match inline {
-            Inline::Emph(xs) => mark("emph", xs)?,
-            Inline::Strong(xs) => mark("strong", xs)?,
-            Inline::Underline(xs) => mark("underline", xs)?,
-            Inline::Strikeout(xs) => mark("strike", xs)?,
-            Inline::Superscript(xs) => mark("super", xs)?,
-            Inline::Subscript(xs) => mark("sub", xs)?,
-            Inline::SmallCaps(xs) => mark("smallcaps", xs)?,
-            Inline::Str(text) => {
-                let doc = markup(text, smart, start);
-                if attached && text.starts_with('(') {
-                    literal("\\") + doc
-                } else {
-                    doc
+    fn header(
+        &mut self,
+        out: &mut Page,
+        (level, attr, inlines): &(i64, Attr, Vec<Inline>),
+        label: &str,
+        depth: usize,
+    ) -> Result<()> {
+        let level = (*level).max(1);
+        if attr.has_class("unnumbered") || attr.has_class("unlisted") || level > 128 {
+            let outlined = if attr.has_class("unlisted") {
+                ", outlined: false"
+            } else {
+                ""
+            };
+            let numbered = if attr.has_class("unnumbered") {
+                ", numbering: none"
+            } else {
+                ""
+            };
+            out.parts(&[
+                "#heading(level: ",
+                &weavon_data::i64_str(level),
+                outlined,
+                numbered,
+                ")[",
+            ]);
+            self.inlines(out, inlines, depth)?;
+            out.ascii("]");
+        } else {
+            out.parts(&[&"=".repeat(level as usize), " "]);
+            self.unbroken(out, inlines, depth)?;
+        }
+        label_line(out, label);
+        Ok(())
+    }
+
+    /// Writes inlines without a break at a space.
+    fn unbroken(&mut self, out: &mut Page, inlines: &[Inline], depth: usize) -> Result<()> {
+        let outer = std::mem::replace(&mut out.nowrap, true);
+        self.inlines(out, inlines, depth)?;
+        out.nowrap = outer;
+        Ok(())
+    }
+
+    fn bracketed(
+        &mut self,
+        out: &mut Page,
+        open: &str,
+        blocks: &[Block],
+        depth: usize,
+    ) -> Result<()> {
+        out.text(open);
+        let start = out.position();
+        self.blocks(out, blocks, depth)?;
+        out.end_body(start, "\n]", "]");
+        Ok(())
+    }
+
+    fn list(
+        &mut self,
+        out: &mut Page,
+        marker: &str,
+        items: &[Vec<Block>],
+        depth: usize,
+    ) -> Result<()> {
+        let loose = !tight(items);
+        for (index, item) in items.iter().enumerate() {
+            if index > 0 {
+                item_break(out, loose);
+            }
+            out.ascii(marker);
+            let start = out.position();
+            out.lead(Lead::Text(" "));
+            out.lead(Lead::Nest(2));
+            self.blocks(out, item, depth)?;
+            if out.wrote_since(start) {
+                out.close();
+            }
+        }
+        Ok(())
+    }
+
+    fn inlines(&mut self, out: &mut Page, inlines: &[Inline], depth: usize) -> Result<()> {
+        self.inline_run(out, inlines, depth, Start::Markup)
+    }
+
+    fn inline_run(
+        &mut self,
+        out: &mut Page,
+        inlines: &[Inline],
+        depth: usize,
+        start: Start,
+    ) -> Result<()> {
+        check_depth(depth)?;
+        let mut start = Some(start);
+        let mut previous: Option<&Inline> = None;
+        for (index, inline) in inlines.iter().enumerate() {
+            match inline {
+                Inline::Space => out.space(),
+                Inline::SoftBreak if self.options.wrap_text == WrapOption::WrapPreserve => out.cr(),
+                Inline::SoftBreak
+                    if self
+                        .options
+                        .extensions
+                        .contains(Extension::EastAsianLineBreaks)
+                        && matches!(previous, Some(Inline::Str(s)) if s.chars().next_back().is_some_and(east_asian))
+                        && matches!(inlines.get(index + 1), Some(Inline::Str(s)) if s.chars().next().is_some_and(east_asian)) =>
+                    {}
+                Inline::SoftBreak => out.space(),
+                Inline::LineBreak => line_break(out),
+                Inline::Str(text) => {
+                    let smart = self.options.extensions.contains(Extension::Smart);
+                    let attached = !matches!(
+                        previous,
+                        None | Some(Inline::Space | Inline::SoftBreak | Inline::LineBreak)
+                    );
+                    if attached && text.starts_with('(') {
+                        out.ascii("\\");
+                    }
+                    markup(out, text, smart, start);
                 }
+                _ => self.inline(out, inline, start, depth - 1)?,
             }
-            Inline::Space => space(),
-            Inline::SoftBreak if self.options.wrap_text == WrapOption::WrapPreserve => cr(),
-            Inline::SoftBreak => space(),
-            Inline::LineBreak => hcat([space(), literal("\\"), space()]),
-            Inline::Code(b) => {
-                let (attr, text) = &**b;
-                self.code(attr, text, false)?
+            start = None;
+            previous = Some(inline);
+        }
+        Ok(())
+    }
+
+    /// Writes an inline that is not text, a space or a line break.
+    fn inline(
+        &mut self,
+        out: &mut Page,
+        inline: &Inline,
+        start: Option<Start>,
+        depth: usize,
+    ) -> Result<()> {
+        let smart = self.options.extensions.contains(Extension::Smart);
+        let (open, body) = match inline {
+            Inline::Emph(xs) => ("#emph[", xs),
+            Inline::Strong(xs) => ("#strong[", xs),
+            Inline::Underline(xs) => ("#underline[", xs),
+            Inline::Strikeout(xs) => ("#strike[", xs),
+            Inline::Superscript(xs) => ("#super[", xs),
+            Inline::Subscript(xs) => ("#sub[", xs),
+            Inline::SmallCaps(xs) => ("#smallcaps[", xs),
+            Inline::Str(_) | Inline::Space | Inline::SoftBreak | Inline::LineBreak => {
+                return Ok(());
             }
-            Inline::RawInline(b) if b.0.0 == FormatId::Typst => literal(&b.1),
-            Inline::RawInline(..) => empty(),
+            Inline::Code(b) => return self.code(out, &b.0, &b.1, false),
+            Inline::RawInline(b) => {
+                if b.0.0 == FormatId::Typst {
+                    out.text(&b.1);
+                }
+                return Ok(());
+            }
             Inline::Quoted(kind, inlines) => {
                 let (open, close) = match (smart, kind) {
                     (true, QuoteType::SingleQuote) => ("'", "'"),
@@ -548,56 +598,62 @@ impl Renderer<'_> {
                     (false, QuoteType::SingleQuote) => ("‘", "’"),
                     (false, QuoteType::DoubleQuote) => ("“", "”"),
                 };
-                surround(open, self.inlines(inlines, depth)?, close)
+                out.text(open);
+                self.inlines(out, inlines, depth)?;
+                out.text(close);
+                return Ok(());
             }
-            Inline::Math(kind, tex) => match weavon_math::to_typst(*kind, tex, self.depth) {
-                Ok(text) if *kind == MathType::DisplayMath => {
-                    let anchor = equation_label(tex).map_or_else(String::new, |id| label(id, true));
-                    literal(weavon_data::concat4("$ ", &text, " $", &anchor))
+            Inline::Math(kind, tex) => {
+                let display = *kind == MathType::DisplayMath;
+                match weavon_math::to_typst(*kind, tex, self.depth) {
+                    Ok(text) if display => {
+                        let anchor =
+                            equation_label(tex).map_or_else(String::new, |id| label(id, true));
+                        out.parts(&["$ ", &text, " $", &anchor]);
+                    }
+                    Ok(text) => out.parts(&["$", &text, "$"]),
+                    Err(error) => {
+                        self.context.report(LogMessage::CouldNotConvertTexMath(
+                            tex.clone(),
+                            weavon_core::shared::text_owned(error.detail(tex)),
+                        ));
+                        let marker = if display { "$$" } else { "$" };
+                        let text = weavon_data::concat3(marker, tex, marker);
+                        markup(out, &text, smart, start);
+                    }
                 }
-                Ok(text) => literal(weavon_data::concat3("$", &text, "$")),
-                Err(error) => {
-                    self.context.report(LogMessage::CouldNotConvertTexMath(
-                        tex.clone(),
-                        weavon_core::shared::text_owned(error.detail(tex)),
-                    ));
-                    let marker = if *kind == MathType::DisplayMath {
-                        "$$"
-                    } else {
-                        "$"
-                    };
-                    markup(&weavon_data::concat3(marker, tex, marker), smart, start)
-                }
-            },
-            Inline::Link(b) => {
-                let (_, inlines, target) = &**b;
-                self.link(inlines, target, depth)?
+                return Ok(());
             }
+            Inline::Link(b) => return self.link(out, &b.1, &b.2, depth),
             Inline::Image(b) => {
-                let (attr, alt, target) = &**b;
-                literal(weavon_data::concat3(
-                    "#box(",
-                    &(self.image(attr, alt, target)),
-                    ")",
-                ))
+                out.parts(&["#box(", &self.image(&b.0, &b.1, &b.2), ")"]);
+                return Ok(());
             }
-            Inline::Note(blocks) => surround("#footnote[", self.blocks(blocks, depth)?, "]"),
-            Inline::Span(b) => {
-                let (attr, inlines) = &**b;
-                self.span(attr, inlines, start, depth)?
+            Inline::Note(blocks) => {
+                out.ascii("#footnote[");
+                self.blocks(out, blocks, depth)?;
+                out.ascii("]");
+                return Ok(());
             }
+            Inline::Span(b) => return self.span(out, &b.0, &b.1, start, depth),
             Inline::Cite(b) if self.options.extensions.contains(Extension::Citations) => {
-                let (citations, _) = &**b;
-                self.citations(citations, depth)?
+                return self.citations(out, &b.0, depth);
             }
-            Inline::Cite(b) => {
-                let (_, inlines) = &**b;
-                self.inline_run(inlines, depth, Start::through(start))?
-            }
-        })
+            Inline::Cite(b) => return self.inline_run(out, &b.1, depth, Start::through(start)),
+        };
+        out.ascii(open);
+        self.inline_run(out, body, depth, Start::Mark)?;
+        out.ascii("]");
+        Ok(())
     }
 
-    fn link(&mut self, inlines: &[Inline], target: &Target, depth: usize) -> Result<Doc> {
+    fn link(
+        &mut self,
+        out: &mut Page,
+        inlines: &[Inline],
+        target: &Target,
+        depth: usize,
+    ) -> Result<()> {
         let url = &target.url;
         let destination = if let Some(id) = url.strip_prefix('#') {
             let id = decode_percent(id, false).unwrap_or_default();
@@ -606,28 +662,26 @@ impl Renderer<'_> {
             quoted(url)
         };
         // Typst needs a body for a link to a label, so native mode keeps the body.
-        Ok(
-            if matches!(inlines, [Inline::Str(text)] if text == url)
-                && (!self.native || !url.starts_with('#'))
-            {
-                literal(weavon_data::concat3("#link(", &destination, ")"))
-            } else {
-                surround(
-                    weavon_data::concat3("#link(", &destination, ")["),
-                    weavon_layout::nowrap(self.inlines(inlines, depth)?),
-                    "]",
-                )
-            },
-        )
+        if matches!(inlines, [Inline::Str(text)] if text == url)
+            && (!self.native || !url.starts_with('#'))
+        {
+            out.parts(&["#link(", &destination, ")"]);
+        } else {
+            out.parts(&["#link(", &destination, ")["]);
+            self.unbroken(out, inlines, depth)?;
+            out.ascii("]");
+        }
+        Ok(())
     }
 
     fn span(
         &mut self,
+        out: &mut Page,
         attr: &Attr,
         inlines: &[Inline],
         start: Option<Start>,
         depth: usize,
-    ) -> Result<Doc> {
+    ) -> Result<()> {
         let (params, rules) = properties(attr, attr.get("lang"), self.native);
         let text_params = rules
             .strip_prefix("#set text(")
@@ -646,27 +700,30 @@ impl Renderer<'_> {
         } else {
             Start::Markup
         };
-        let mut body = self.inline_run(inlines, depth, inner)?;
-        if mark {
-            body = surround("#highlight[", body, "]");
+        // A zero-width space keeps the label on the span and not on the
+        // element before it. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes it only for the first
+        // inline of a list.
+        if !attr.id.is_empty() && (start.is_some() || self.options.native_features) {
+            out.text("\u{200b}");
         }
         if !args.is_empty() {
-            body = surround(weavon_data::concat3("#text(", &args, ")["), body, "]");
+            out.parts(&["#text(", &args, ")["]);
         }
-        Ok(if attr.id.is_empty() {
-            body
-        } else if start.is_some() || self.options.native_features {
-            // A zero-width space keeps the label on the span and not on the
-            // element before it. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes it only for the first
-            // inline of a list.
-            surround("\u{200b}", body, label(&attr.id, true))
-        } else {
-            surround("", body, label(&attr.id, true))
-        })
+        if mark {
+            out.ascii("#highlight[");
+        }
+        self.inline_run(out, inlines, depth, inner)?;
+        if mark {
+            out.ascii("]");
+        }
+        if !args.is_empty() {
+            out.ascii("]");
+        }
+        out.text(&label(&attr.id, true));
+        Ok(())
     }
 
-    fn citations(&mut self, citations: &[Citation], depth: usize) -> Result<Doc> {
-        let mut docs = Vec::new();
+    fn citations(&mut self, out: &mut Page, citations: &[Citation], depth: usize) -> Result<()> {
         for cite in citations {
             let id = &cite.id;
             let suffix = match cite.suffix.as_slice() {
@@ -674,51 +731,30 @@ impl Renderer<'_> {
                 [Inline::Str(comma), tail @ ..] if comma == "," => tail,
                 rest => rest,
             };
-            let body = self.inlines(suffix, depth)?;
             let mode = match cite.mode {
                 CitationMode::NormalCitation => "",
                 CitationMode::AuthorInText => ", form: \"prose\"",
                 CitationMode::SuppressAuthor => ", form: \"year\"",
             };
-            let doc = if mode.is_empty() && valid_label(id) {
-                if body.is_empty() {
-                    literal(weavon_data::concat2("@", id))
-                } else {
-                    surround(weavon_data::concat3("@", id, "["), body, "]")
-                }
+            let (open, close, empty) = if mode.is_empty() && valid_label(id) {
+                out.parts(&["@", id]);
+                ("[", "]", "")
             } else {
-                let head = weavon_data::concat3("#cite(", &(label(id, false)), mode);
-                let doc = if body.is_empty() {
-                    literal(weavon_data::concat2(&head, ")"))
-                } else {
-                    surround(weavon_data::concat2(&head, ", supplement: ["), body, "])")
-                };
                 if cite.mode == CitationMode::SuppressAuthor {
-                    surround("(", doc, ")")
-                } else {
-                    doc
+                    out.ascii("(");
                 }
+                out.parts(&["#cite(", &label(id, false), mode]);
+                (", supplement: [", "])", ")")
             };
-            docs.push(doc);
-        }
-        Ok(hcat(docs))
-    }
-
-    fn image(&self, attr: &Attr, alt: &[Inline], target: &Target) -> String {
-        let mut args = vec![image_source(&target.url)];
-        for name in ["height", "width"] {
-            if let Some(value) = attr.get(name).and_then(|s| dimension(s, self.options.dpi)) {
-                args.push(weavon_data::concat3(name, ": ", &value));
+            let start = out.position();
+            out.lead(Lead::Text(open));
+            self.inlines(out, suffix, depth)?;
+            out.end_body(start, close, empty);
+            if cite.mode == CitationMode::SuppressAuthor {
+                out.ascii(")");
             }
         }
-        let alt = attr
-            .get("alt")
-            .map(str::to_owned)
-            .unwrap_or_else(|| (stringify(alt)).into_string());
-        if !alt.is_empty() {
-            args.push(weavon_data::concat2("alt: ", &(quoted(&alt))));
-        }
-        weavon_data::concat3("image(", &(args.join(", ")), ")")
+        Ok(())
     }
 }
 
@@ -767,13 +803,25 @@ fn check_depth(depth: usize) -> Result<()> {
     }
 }
 
-fn surround(start: impl Into<String>, doc: Doc, end: impl Into<String>) -> Doc {
-    surround_inner(start.into(), doc, end.into())
+fn line_break(out: &mut Page) {
+    out.space();
+    out.ascii("\\");
+    out.space();
 }
 
-#[inline(never)]
-fn surround_inner(start: String, doc: Doc, end: String) -> Doc {
-    hcat([literal(start), doc, literal(end)])
+fn item_break(out: &mut Page, loose: bool) {
+    if loose {
+        out.blankline();
+    } else {
+        out.cr();
+    }
+}
+
+fn label_line(out: &mut Page, label: &str) {
+    if !label.is_empty() {
+        out.cr();
+        out.text(label);
+    }
 }
 
 fn valid_label(text: &str) -> bool {
@@ -856,98 +904,6 @@ fn properties(attr: &Attr, lang: Option<&str>, native: bool) -> (Vec<String>, St
             weavon_data::concat3("#set text(", &(text.join(", ")), ");")
         },
     )
-}
-
-fn dimension(text: &str, dpi: i64) -> Option<String> {
-    let text = text.trim();
-    let end = text
-        .find(|c: char| c.is_ascii_alphabetic() || c == '%')
-        .unwrap_or(text.len());
-    let value: f64 = weavon_core::shared::str_to(text, end).trim().parse().ok()?;
-    if !value.is_finite() {
-        return None;
-    }
-    Some(match weavon_core::shared::str_from(text, end) {
-        "pt" | "mm" | "cm" | "in" | "em" => {
-            format!("{value}{}", weavon_core::shared::str_from(text, end))
-        }
-        "%" => format!("{value:?}%"),
-        "px" | "" if dpi > 0 => weavon_data::concat2(
-            format!("{:.5}", value / dpi as f64)
-                .trim_end_matches('0')
-                .trim_end_matches('.'),
-            "in",
-        ),
-        _ => return None,
-    })
-}
-
-fn image_source(url: &str) -> String {
-    let Some((header, data)) = url.strip_prefix("data:").and_then(|s| s.split_once(',')) else {
-        return quoted(&weavon_core::shared::percent_decode(url));
-    };
-    let Some(mut bytes) = decode_percent(data, true) else {
-        return quoted(url);
-    };
-    if header.ends_with(";base64") {
-        let mut decoded = Vec::new();
-        let mut bits = 0u32;
-        let mut count = 0;
-        for byte in bytes {
-            let value = match byte {
-                b'A'..=b'Z' => byte - b'A',
-                b'a'..=b'z' => byte - b'a' + 26,
-                b'0'..=b'9' => byte - b'0' + 52,
-                b'+' => 62,
-                b'/' => 63,
-                b'=' => break,
-                b if b.is_ascii_whitespace() => continue,
-                _ => return quoted(url),
-            };
-            bits = (bits << 6) | u32::from(value);
-            count += 6;
-            if count >= 8 {
-                count -= 8;
-                decoded.push((bits >> count) as u8);
-            }
-        }
-        bytes = decoded;
-    }
-    if header.starts_with("image/svg+xml")
-        && let Ok(svg) = std::str::from_utf8(&bytes)
-    {
-        return weavon_data::concat3("bytes(", &(quoted(svg)), ")");
-    }
-    let numbers = bytes
-        .iter()
-        .map(u8::to_string)
-        .collect::<Vec<_>>()
-        .join(",");
-    let comma = if bytes.len() == 1 { "," } else { "" };
-    weavon_data::concat4("bytes((", &numbers, comma, "))")
-}
-
-fn decode_percent(input: &str, strict: bool) -> Option<Vec<u8>> {
-    let hex = |b: u8| char::from(b).to_digit(16).map(|n| n as u8);
-    let mut bytes = Vec::with_capacity(input.len());
-    let mut remaining = input.as_bytes();
-    while let [byte, rest @ ..] = remaining {
-        if let b'%' = byte {
-            if let [a, b, tail @ ..] = rest
-                && let (Some(a), Some(b)) = (hex(*a), hex(*b))
-            {
-                bytes.push(a * 16 + b);
-                remaining = tail;
-                continue;
-            }
-            if strict {
-                return None;
-            }
-        }
-        bytes.push(*byte);
-        remaining = rest;
-    }
-    Some(bytes)
 }
 
 pub(super) fn east_asian(c: char) -> bool {

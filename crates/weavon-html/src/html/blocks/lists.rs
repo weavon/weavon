@@ -1,4 +1,5 @@
 use super::*;
+use weavon_html_core::{Batch, Tags};
 
 /// Returns `Some(checked)` when the item starts with a task box: `☐` or `☒` and a space.
 fn task_marker(item: &[Block]) -> Option<bool> {
@@ -16,6 +17,62 @@ fn task_marker(item: &[Block]) -> Option<bool> {
 }
 
 impl Html<'_> {
+    pub(crate) fn start_tag(&mut self, tag: &str) {
+        if let Some((name, attribute)) = tag.split_once(' ') {
+            self.out.text_sized_space(name, name.len());
+            self.out.text_sized(attribute, attribute.len());
+        } else {
+            self.out.text_sized(tag, tag.len());
+        }
+    }
+
+    pub(crate) fn items<T>(
+        &mut self,
+        (mut open, close): Tags<'_>,
+        items: &[T],
+        batch: Option<impl Fn(&mut Sink, &mut String, Tags<'_>, &[T]) -> Batch>,
+        mut item: impl FnMut(&mut Self, &T) -> Result<()>,
+    ) -> Result<()> {
+        let start = |w: &mut Self, open: &mut &str| {
+            let tag = std::mem::take(open);
+            if !tag.is_empty() {
+                w.start_tag(tag);
+                w.out.newline();
+            }
+        };
+        if open.contains(' ') {
+            start(self, &mut open);
+        }
+        let mut next = 0;
+        while next < items.len() {
+            self.check_deadline()?;
+            if let Some(batch) = &batch {
+                let tags = (open, close);
+                let batch = batch(&mut self.out, &mut self.math_buf, tags, items.at(next..));
+                next += batch.done;
+                if batch.done > 0 {
+                    open = "";
+                }
+                if batch.full && next < items.len() {
+                    continue;
+                }
+            }
+            let Some(one) = items.get(next) else {
+                return Ok(());
+            };
+            start(self, &mut open);
+            self.out.cr();
+            item(self, one)?;
+            next += 1;
+        }
+        start(self, &mut open);
+        if !close.is_empty() {
+            self.out.cr();
+            self.out.text_sized(close, close.len());
+        }
+        Ok(())
+    }
+
     #[inline(never)]
     pub(super) fn definition_list(
         &mut self,
@@ -25,117 +82,80 @@ impl Html<'_> {
     ) -> Result<()> {
         let no_dl_class = !(self.incremental && !self.revealjs()) && extra.is_empty();
         let no_item_class = !(self.incremental && self.revealjs());
-        if no_dl_class
-            && no_item_class
-            && self.slides.is_none()
-            && !self.obfuscating
-            && depth + 3 < self.max_depth
-        {
-            let wraps = self.wraps();
-            let limit = if wraps {
-                usize::try_from(self.options.columns).unwrap_or(72)
-            } else {
-                usize::MAX
-            };
-            let mut buf = std::mem::take(&mut self.math_buf);
-            let handled = weavon_html_core::try_render_simple_deflist_fast(
-                &mut self.out,
-                &mut buf,
-                items,
-                wraps,
-                limit,
-            );
-            self.math_buf = buf;
-            if handled {
-                return Ok(());
-            }
-        }
-        if no_dl_class {
-            self.out.text_sized("<dl>", 4);
+        let open = if no_dl_class {
+            "<dl>"
         } else {
             let mut attrs = self.list_class();
             attrs.extend(extra);
             self.open("dl", &attrs);
-        }
-        self.out.newline();
-        for (term, definitions) in items {
-            self.out.cr();
-            if no_item_class {
-                self.out.text_sized("<dt>", 4);
-                self.inlines(term, depth)?;
-                self.out.text_sized("</dt>", 5);
-            } else {
-                let class = self.list_item_class();
-                self.inline_element("dt", &class, |w| w.inlines(term, depth))?;
-            }
             self.out.newline();
+            ""
+        };
+        let simple = no_item_class && self.slides.is_none();
+        let batch = self.fill_config(depth).filter(|_| simple).map(|cfg| {
+            move |out: &mut Sink, buf: &mut String, tags: Tags<'_>, items: &[_]| {
+                weavon_html_core::render_simple_definitions(out, buf, tags, items, cfg)
+            }
+        });
+        self.items((open, "</dl>"), items, batch, |w, item| {
+            let (term, definitions) = item;
+            if no_item_class {
+                w.out.text_sized("<dt>", 4);
+                w.inlines(term, depth)?;
+                w.out.text_sized("</dt>", 5);
+            } else {
+                let class = w.list_item_class();
+                w.inline_element("dt", &class, |w| w.inlines(term, depth))?;
+            }
+            w.out.newline();
             for definition in definitions {
-                self.out.cr();
+                w.out.cr();
                 if no_item_class
-                    && self.slides.is_none()
+                    && w.slides.is_none()
                     && let [Block::Plain(inlines)] = definition.as_slice()
-                    && self.inlines_present(inlines)
+                    && w.inlines_present(inlines)
                 {
-                    let def_depth = self.enter(depth)?;
-                    self.out.text_sized("<dd>", 4);
-                    self.out.newline();
-                    self.lone_plain(inlines, def_depth)?;
-                    self.out.newline();
-                    self.out.text_sized("</dd>", 5);
+                    let def_depth = w.enter(depth)?;
+                    w.out.text_sized("<dd>", 4);
+                    w.out.newline();
+                    w.lone_plain(inlines, def_depth)?;
+                    w.out.newline();
+                    w.out.text_sized("</dd>", 5);
                 } else {
-                    let class = self.list_item_class();
-                    self.block_element("dd", &class, |w| w.blocks(definition, depth))?;
+                    let class = w.list_item_class();
+                    w.block_element("dd", &class, |w| w.blocks(definition, depth))?;
                 }
             }
-            self.out.newline();
-        }
-        self.out.cr();
-        self.out.text_sized("</dl>", 5);
-        Ok(())
+            w.out.newline();
+            Ok(())
+        })
     }
 
-    fn list_items(&mut self, items: &[Vec<Block>], depth: usize) -> Result<()> {
+    fn list_items(&mut self, tags: Tags<'_>, items: &[Vec<Block>], depth: usize) -> Result<()> {
         let no_li_class = !(self.incremental && self.revealjs());
-        let start = if no_li_class
-            && self.slides.is_none()
-            && !self.obfuscating
-            && depth + 3 < self.max_depth
-        {
-            let cfg = weavon_html_core::FastInlineConfig {
-                wraps: self.wraps(),
-                can_nest: depth + 3 < self.max_depth,
-                html5: self.html5(),
-                in_link: self.in_link,
-                in_cite: self.in_cite,
-                plain_fragment_ok: !self.revealjs() && self.options.identifier_prefix.is_empty(),
-            };
-            weavon_html_core::try_render_plain_list_items_fast(
-                &mut self.out,
-                items,
-                cfg,
-                !self.incremental && depth + 5 < self.max_depth,
-            )
-        } else {
-            0
-        };
-        for item in items.at(start..) {
-            self.out.cr();
+        let nested = !self.incremental && self.slides.is_none();
+        let batch = self.fill_config(depth).filter(|_| no_li_class).map(|cfg| {
+            move |out: &mut Sink, buf: &mut String, tags: Tags<'_>, items: &[_]| {
+                weavon_html_core::render_simple_list_items(out, buf, tags, items, nested, cfg)
+            }
+        });
+        self.items(tags, items, batch, |w, item| {
             if no_li_class
-                && self.slides.is_none()
+                && w.slides.is_none()
                 && let [Block::Plain(inlines)] = item.as_slice()
                 && task_marker(item).is_none()
-                && self.inlines_present(inlines)
+                && w.inlines_present(inlines)
             {
-                let item_depth = self.enter(depth)?;
-                self.out.text_sized("<li>", 4);
-                self.lone_plain(inlines, item_depth)?;
-                self.out.text_sized("</li>", 5);
+                let item_depth = w.enter(depth)?;
+                w.out.text_sized("<li>", 4);
+                w.lone_plain(inlines, item_depth)?;
+                w.out.text_sized("</li>", 5);
+                Ok(())
             } else {
-                let class = self.list_item_class();
-                self.inline_element("li", &class, |w| w.task_item(item, depth))?;
+                let class = w.list_item_class();
+                w.inline_element("li", &class, |w| w.task_item(item, depth))
             }
-        }
-        Ok(())
+        })
     }
 
     /// Returns the first attribute of a list: the class `incremental`, or none.
@@ -168,41 +188,16 @@ impl Html<'_> {
         depth: usize,
         extra: Attrs,
     ) -> Result<()> {
-        if extra.is_empty()
-            && !self.incremental
-            && self.slides.is_none()
-            && !self.obfuscating
-            && depth + 5 < self.max_depth
-        {
-            let wraps = self.wraps();
-            let limit = if wraps {
-                usize::try_from(self.options.columns).unwrap_or(72)
-            } else {
-                usize::MAX
-            };
-            let mut buf = std::mem::take(&mut self.math_buf);
-            let handled = weavon_html_core::try_render_simple_list_fast(
-                &mut self.out,
-                &mut buf,
-                "<ul>",
-                "</ul>",
-                items,
-                wraps,
-                limit,
-                true,
-            );
-            self.math_buf = buf;
-            if handled {
-                return Ok(());
-            }
-        }
         let tasks = items.iter().all(|item| task_marker(item).is_some());
+        if !tasks && extra.is_empty() && (!self.incremental || self.revealjs()) {
+            return self.list_items(("<ul>", "</ul>"), items, depth);
+        }
         let mut attrs = self.list_class();
         if tasks {
             attrs.push(("class".to_owned(), "task-list".to_owned()));
         }
         attrs.extend(extra);
-        self.list("ul", &attrs, |w| w.list_items(items, depth))
+        self.list("ul", &attrs, |w| w.list_items(("", ""), items, depth))
     }
 
     fn task_item(&mut self, item: &[Block], depth: usize) -> Result<()> {
@@ -260,64 +255,30 @@ impl Html<'_> {
             && !(self.incremental && !self.revealjs())
             && extra.is_empty()
         {
-            let style = match list_attrs.style {
-                ListNumberStyle::DefaultStyle => None,
-                ListNumberStyle::Example | ListNumberStyle::Decimal => {
-                    Some(("1", "list-style-type: decimal"))
+            let open = match (list_attrs.style, self.html5()) {
+                (ListNumberStyle::DefaultStyle, _) => "<ol>",
+                (ListNumberStyle::Example | ListNumberStyle::Decimal, true) => "<ol type=\"1\">",
+                (ListNumberStyle::LowerRoman, true) => "<ol type=\"i\">",
+                (ListNumberStyle::UpperRoman, true) => "<ol type=\"I\">",
+                (ListNumberStyle::LowerAlpha, true) => "<ol type=\"a\">",
+                (ListNumberStyle::UpperAlpha, true) => "<ol type=\"A\">",
+                (ListNumberStyle::Example | ListNumberStyle::Decimal, false) => {
+                    "<ol style=\"list-style-type: decimal\">"
                 }
-                ListNumberStyle::LowerRoman => Some(("i", "list-style-type: lower-roman")),
-                ListNumberStyle::UpperRoman => Some(("I", "list-style-type: upper-roman")),
-                ListNumberStyle::LowerAlpha => Some(("a", "list-style-type: lower-alpha")),
-                ListNumberStyle::UpperAlpha => Some(("A", "list-style-type: upper-alpha")),
+                (ListNumberStyle::LowerRoman, false) => {
+                    "<ol style=\"list-style-type: lower-roman\">"
+                }
+                (ListNumberStyle::UpperRoman, false) => {
+                    "<ol style=\"list-style-type: upper-roman\">"
+                }
+                (ListNumberStyle::LowerAlpha, false) => {
+                    "<ol style=\"list-style-type: lower-alpha\">"
+                }
+                (ListNumberStyle::UpperAlpha, false) => {
+                    "<ol style=\"list-style-type: upper-alpha\">"
+                }
             };
-            if !self.incremental
-                && self.slides.is_none()
-                && !self.obfuscating
-                && depth + 5 < self.max_depth
-            {
-                let open_tag = match style {
-                    None => Some("<ol>"),
-                    Some(("1", _)) if self.html5() => Some("<ol type=\"1\">"),
-                    Some(("a", _)) if self.html5() => Some("<ol type=\"a\">"),
-                    Some(("A", _)) if self.html5() => Some("<ol type=\"A\">"),
-                    Some(("i", _)) if self.html5() => Some("<ol type=\"i\">"),
-                    Some(("I", _)) if self.html5() => Some("<ol type=\"I\">"),
-                    _ => None,
-                };
-                if let Some(open_tag) = open_tag {
-                    let wraps = self.wraps();
-                    let limit = if wraps {
-                        usize::try_from(self.options.columns).unwrap_or(72)
-                    } else {
-                        usize::MAX
-                    };
-                    let mut buf = std::mem::take(&mut self.math_buf);
-                    let handled = weavon_html_core::try_render_simple_list_fast(
-                        &mut self.out,
-                        &mut buf,
-                        open_tag,
-                        "</ol>",
-                        items,
-                        wraps,
-                        limit,
-                        true,
-                    );
-                    self.math_buf = buf;
-                    if handled {
-                        return Ok(());
-                    }
-                }
-            }
-            match style {
-                None => self.open_empty("ol"),
-                Some((letter, _)) if self.html5() => self.open_str("ol", &[("type", letter)]),
-                Some((_, css)) => self.open_str("ol", &[("style", css)]),
-            }
-            self.out.newline();
-            self.list_items(items, depth)?;
-            self.out.cr();
-            self.close("ol");
-            return Ok(());
+            return self.list_items((open, "</ol>"), items, depth);
         }
         let mut attrs = self.list_class();
         if list_attrs.start != 1 {
@@ -345,6 +306,6 @@ impl Html<'_> {
             }
         }
         attrs.extend(extra);
-        self.list("ol", &attrs, |w| w.list_items(items, depth))
+        self.list("ol", &attrs, |w| w.list_items(("", ""), items, depth))
     }
 }

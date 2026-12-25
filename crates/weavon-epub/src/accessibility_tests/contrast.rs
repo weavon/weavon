@@ -631,7 +631,7 @@ fn epub_a11y_contrast_check_stops_at_the_deadline() {
 fn error_after_deadline(book: &Files) -> weavon_core::Error {
     let book = book.zip();
     let mut context = Context::pure();
-    context.set_deadline(Some(Instant::now() + Duration::from_millis(5)));
+    context.set_deadline(Some(Instant::now() + Duration::from_millis(1)));
     check(&book, &mut context).unwrap_err()
 }
 
@@ -653,7 +653,7 @@ fn epub_a11y_contrast_check_reports_the_deadline_in_long_styles() {
         ),
         (
             String::new(),
-            format!("<p style=\"{long_attribute}\">Words</p>"),
+            format!("<p style=\"{long_attribute}\">Words</p>").repeat(4),
         ),
         (
             String::new(),

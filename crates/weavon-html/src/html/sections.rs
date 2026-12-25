@@ -438,17 +438,6 @@ impl Html<'_> {
         result
     }
 
-    /// Writes the children on a new line. A block that gives no HTML still
-    /// ends the heading line. Slide pauses do not count as blocks.
-    pub(super) fn then_section_children<B: Borrow<Block>>(&mut self, children: Tape, blocks: &[B]) {
-        if children.is_empty() && self.has_section_blocks(blocks) {
-            self.out.newline();
-            self.out.recycle(children);
-        } else {
-            then_lines(&mut self.out, children);
-        }
-    }
-
     /// Records a section heading for the table of contents. The caller pops
     /// `toc_open` after the children of the section. `classes` are the
     /// classes of the heading: a class of a div does not remove its heading.

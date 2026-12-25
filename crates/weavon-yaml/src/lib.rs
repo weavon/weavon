@@ -195,14 +195,18 @@ impl Node {
 pub fn parse_all(text: &str, limits: Limits) -> Result<Vec<Node>, YamlError> {
     let text = clean(text);
     let lines = error::LineIndex::new(&text);
+    read(&text, &lines, limits).map_err(|error| *error)
+}
+
+fn read(text: &str, lines: &error::LineIndex<'_>, limits: Limits) -> error::Result<Vec<Node>> {
     if let Some((at, ch)) = text.char_indices().find(|&(_, ch)| {
         matches!(ch, '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')
     }) {
         return Err(lines.error(at, format!("invalid character U+{:04X}", u32::from(ch))));
     }
-    parser::parse(&text, &lines, limits)?
-        .into_iter()
-        .map(|document| compose::compose(document, &lines, limits))
+    parser::parse(text, lines, limits)?
+        .iter()
+        .map(|document| compose::compose(document, lines, limits))
         .collect()
 }
 

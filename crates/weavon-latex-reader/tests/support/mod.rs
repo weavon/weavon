@@ -22,6 +22,24 @@ pub(crate) fn eval(
     verbose: bool,
     files: &[(&str, &str)],
 ) -> (i32, String, String) {
+    eval_in(
+        CompatMode::Pandoc3_14,
+        from,
+        input,
+        standalone,
+        verbose,
+        files,
+    )
+}
+
+pub(crate) fn eval_in(
+    compat: CompatMode,
+    from: &str,
+    input: &str,
+    standalone: bool,
+    verbose: bool,
+    files: &[(&str, &str)],
+) -> (i32, String, String) {
     let Reader::Text(reader) = weavon_latex_reader::reader("latex").expect("latex reader") else {
         panic!("expected text reader");
     };
@@ -34,7 +52,7 @@ pub(crate) fn eval(
     for &(name, content) in files {
         host.files.insert(name.into(), content.as_bytes().to_vec());
     }
-    let mut context = Context::new(Box::new(host)).with_compat(CompatMode::Pandoc3_14);
+    let mut context = Context::new(Box::new(host)).with_compat(compat);
     let verbosity = if verbose {
         Verbosity::Info
     } else {

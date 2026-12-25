@@ -1,6 +1,8 @@
+use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::ast::Pandoc;
 use weavon::shared::IntoText;
-use weavon::{CompatMode, Context, FormatSpec, LogMessage, Result, formats};
+use weavon::{CompatMode, Context, FormatSpec, LogMessage, formats};
 
 use super::input::{append, extension_of};
 use crate::pack_loader::{Plugin, Wanted};
@@ -43,7 +45,7 @@ pub(super) fn plugin_for_inputs(
         .iter()
         .filter_map(|path| extension_of(path).strip_prefix('.').map(str::to_owned))
         .filter(|extension| !extension.is_empty())
-        .collect();
+        .collect_vec();
     if extensions.is_empty() {
         return Ok(None);
     }

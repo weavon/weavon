@@ -9,6 +9,8 @@
 //! text to the start: the end of the item at each position, and the end of
 //! each closing tag search. Time and memory are linear in the text length.
 
+use std::borrow::Cow;
+
 use crate::unicode_class::is_alpha_num;
 
 /// A style that markup gives to its content.
@@ -75,9 +77,10 @@ pub struct Quotes {
 
 impl Default for Quotes {
     fn default() -> Quotes {
+        let [open, close, inner_open, inner_close] = DEFAULT_MARKS.map(str::to_owned);
         Quotes {
-            outer: ("\u{201C}".into(), "\u{201D}".into()),
-            inner: ("\u{2018}".into(), "\u{2019}".into()),
+            outer: (open, close),
+            inner: (inner_open, inner_close),
         }
     }
 }
@@ -139,7 +142,7 @@ struct Parser {
 ///
 /// Groups deeper than `max_depth` give [`TooDeep`].
 pub fn parse(text: &str, max_depth: usize) -> Result<Vec<Markup>, TooDeep> {
-    parse_with_quotes(text, &Quotes::default(), max_depth)
+    parse_with_marks(text, DEFAULT_MARKS, max_depth)
 }
 
 /// Parses the markup of a text with the quotation marks of a locale
@@ -151,8 +154,64 @@ pub fn parse_with_quotes(
     quotes: &Quotes,
     max_depth: usize,
 ) -> Result<Vec<Markup>, TooDeep> {
-    let parser = Parser::new(text, quotes);
+    let marks = [
+        &quotes.outer.0,
+        &quotes.outer.1,
+        &quotes.inner.0,
+        &quotes.inner.1,
+    ];
+    parse_with_marks(text, marks.map(String::as_str), max_depth)
+}
+
+/// The marks of [`Quotes`] in the order of its fields.
+pub(crate) type Marks<'a> = [&'a str; 4];
+
+pub(crate) const DEFAULT_MARKS: Marks<'static> = ["\u{201C}", "\u{201D}", "\u{2018}", "\u{2019}"];
+
+pub(crate) fn parse_with_marks(
+    text: &str,
+    marks: Marks,
+    max_depth: usize,
+) -> Result<Vec<Markup>, TooDeep> {
+    if is_plain(text, || marks) {
+        return Ok(plain_runs(text));
+    }
+    let parser = Parser::new(text, marks);
     parser.build(0, parser.chars.len(), max_depth)
+}
+
+/// `true` when the parser gives only [`Markup::Text`] parts.
+pub(crate) fn is_plain<'a>(text: &str, marks: impl FnOnce() -> Marks<'a>) -> bool {
+    if text.contains(['<', '>', '\'', '"']) {
+        return false;
+    }
+    if text.is_ascii() {
+        return true;
+    }
+    let marks = marks();
+    !(marks.iter().any(|mark| mark.contains('-'))
+        || text.chars().any(|c| {
+            !c.is_ascii()
+                && (c == '\u{2019}'
+                    || marks.iter().any(|mark| mark.contains(c))
+                    || superscript(c).is_some())
+        }))
+}
+
+/// The parts that the parser gives for a plain text.
+fn plain_runs(text: &str) -> Vec<Markup> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        let class = is_alpha_num(first);
+        let end = rest
+            .find(|c| is_alpha_num(c) != class)
+            .unwrap_or(rest.len());
+        let (run, after) = rest.split_at(end);
+        out.push(Markup::Text(narrow_spaces(run).into_owned()));
+        rest = after;
+    }
+    out
 }
 
 /// The characters of `P.inClass`: `a-b` is a range.
@@ -189,15 +248,15 @@ fn from_u32(value: u32) -> Option<usize> {
 }
 
 impl Parser {
-    fn new(text: &str, quotes: &Quotes) -> Parser {
+    fn new(text: &str, marks: Marks) -> Parser {
         let chars: Vec<char> = text.chars().collect();
         let n = chars.len();
         let mut closers: Vec<Vec<char>> = TAG_CLOSERS.iter().map(|t| t.chars().collect()).collect();
         let quote_pairs = [
             ("\"", "\""),
             ("'", "'"),
-            (quotes.outer.0.as_str(), quotes.outer.1.as_str()),
-            (quotes.inner.0.as_str(), quotes.inner.1.as_str()),
+            (marks[0], marks[1]),
+            (marks[2], marks[3]),
         ];
         let mut openers = Vec::new();
         for (open, close) in quote_pairs {
@@ -208,12 +267,7 @@ impl Parser {
             }
             closers.push(close.chars().collect());
         }
-        let quote_class = char_class(&weavon_data::concat4(
-            &quotes.outer.0,
-            &quotes.outer.1,
-            &quotes.inner.0,
-            &quotes.inner.1,
-        ));
+        let quote_class = char_class(&marks.concat());
         let mut parser = Parser {
             word_end: vec![to_u32(n); n + 1],
             other_end: vec![to_u32(n); n + 1],
@@ -430,7 +484,7 @@ impl Parser {
             let item = self.item(p);
             match item {
                 Item::Text { end, apostrophe } => {
-                    let mut text: String = self
+                    let text: String = self
                         .chars
                         .get(p..end)
                         .unwrap_or(&[])
@@ -444,8 +498,7 @@ impl Parser {
                             }
                         })
                         .collect();
-                    add_narrow_space(&mut text);
-                    out.push(Markup::Text(text));
+                    out.push(Markup::Text(narrow_spaces(&text).into_owned()));
                 }
                 Item::Symbol { .. } => {
                     if let Some(&c) = self.chars.get(p) {
@@ -472,17 +525,19 @@ impl Parser {
     }
 }
 
-fn add_narrow_space(text: &mut String) {
-    if !text.contains([' ']) {
-        return;
+/// A space before `!`, `?`, `;` or `»`, or after `«`, becomes a narrow
+/// no-break space.
+pub(crate) fn narrow_spaces(text: &str) -> Cow<'_, str> {
+    let before_mark = |pair: &[u8]| matches!(pair, [b' ', b'!' | b'?' | b';']);
+    if !text.as_bytes().windows(2).any(before_mark) && !text.contains(['\u{AB}', '\u{BB}']) {
+        return Cow::Borrowed(text);
     }
-    let replaced = text
-        .replace("\u{AB} ", "\u{AB}\u{202F}")
+    text.replace("\u{AB} ", "\u{AB}\u{202F}")
         .replace(" \u{BB}", "\u{202F}\u{BB}")
         .replace(" !", "\u{202F}!")
         .replace(" ?", "\u{202F}?")
-        .replace(" ;", "\u{202F};");
-    *text = replaced;
+        .replace(" ;", "\u{202F};")
+        .into()
 }
 
 /// Renders markup as a CSL JSON string (`renderCslJson False` with the
@@ -645,6 +700,11 @@ fn take_children(markup: &mut Markup) -> Vec<Markup> {
 
 /// The plain character of a superscript character (`superscriptChars`).
 fn superscript(c: char) -> Option<&'static str> {
+    if !matches!(c, '\u{AA}'..='\u{6E6}' | '\u{1D2C}'..='\u{1DBF}' | '\u{2070}'..='\u{2122}' | '\u{3192}'..='\u{319F}')
+        || matches!(c, '\u{BB}'..='\u{2AF}' | '\u{2E5}'..='\u{6E4}')
+    {
+        return None;
+    }
     let mut buf = [0u8; 4];
     weavon_data::cold::lookup(
         weavon_data::cold::CITEPROC_SUPERSCRIPTS,
@@ -726,6 +786,38 @@ mod tests {
             parse("'a'", 128).unwrap(),
             vec![styled(Style::Quoted, vec![text("a")])]
         );
+    }
+
+    #[test]
+    fn plain_text_gives_the_parts_of_the_parser() {
+        let marks = [
+            DEFAULT_MARKS,
+            ["\u{AB}", "\u{BB}", "\u{2039}", "\u{203A}"],
+            ["a-z", "x", "", "\u{E9}"],
+        ];
+        for text in [
+            "",
+            " ",
+            ", ",
+            "a  b\n c\t",
+            "Vol. 3 (2), 4\u{2013}5; x ! y ? z ;",
+            "\u{AB} caf\u{E9} \u{BB} \u{A0}\u{6F22}\u{5B57}",
+            "e\u{301} \u{3B1}\u{2014}\u{416} \u{1F600} \u{2BC}",
+        ] {
+            for marks in marks {
+                if is_plain(text, || marks) {
+                    let parser = Parser::new(text, marks);
+                    let parsed = parser.build(0, parser.chars.len(), 1).unwrap();
+                    assert_eq!(plain_runs(text), parsed, "{text:?}");
+                }
+            }
+            assert!(is_plain(text, || DEFAULT_MARKS), "{text:?}");
+        }
+        for text in [
+            "<i", "a>", "'", "\"", "\u{2019}", "\u{201C}", "x\u{B2}", "\u{2122}",
+        ] {
+            assert!(!is_plain(text, || DEFAULT_MARKS), "{text:?}");
+        }
     }
 
     #[test]

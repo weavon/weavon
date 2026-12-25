@@ -10,7 +10,7 @@ use weavon_archive::mime;
 use weavon_archive::xml::{self, XmlLimits, XmlOptions};
 use weavon_ast::json::show_double;
 use weavon_ast::{Attr, Inline, MathType, Target};
-use weavon_core::shared::{Dimension, Unit, show_fixed};
+use weavon_core::shared::{Dimension, Unit, show_fixed, stringify};
 use weavon_core::{Context, LogMessage};
 use weavon_layout::{Doc, text};
 
@@ -251,13 +251,22 @@ impl Renderer<'_> {
                 }
             }
         }
-        let image = embedded.unwrap_or_else(|| {
+        let mut image = embedded.unwrap_or_else(|| {
             weavon_data::concat3(
                 "<draw:image xlink:href=\"",
                 &(escaped(&reference)),
                 "\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\" />",
             )
         });
+        let description = stringify(alt);
+        if self.context.compat_mode().is_native() && crate::has_visible_text(&description) {
+            let description = escaped(&description);
+            image.push_str(&weavon_data::concat3(
+                "<svg:desc>",
+                &description,
+                "</svg:desc>",
+            ));
+        }
         let mut attrs = weavon_data::wrap_u64(
             "draw:name=\"img",
             (self.image_count) as u64,

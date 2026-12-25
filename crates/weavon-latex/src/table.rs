@@ -5,6 +5,7 @@ use weavon_ast::{Alignment, Attr, Block, Cell, ColWidth, Inline, Row, Table};
 use weavon_core::{CaptionPosition, Result};
 
 use crate::LatexWriter;
+use crate::blocks::is_pause;
 use crate::inlines::SplitEmphasis;
 use crate::shared::{blocks_any, blocks_deeper};
 
@@ -250,7 +251,7 @@ impl LatexWriter<'_> {
             .iter()
             .any(|c| c.explicit && c.width.is_some_and(|w| w > 0.0));
         if !any_sized
-            && !self.beamer
+            && !(self.beamer && rows.iter().flat_map(|row| &row.cells).any(is_pause_cell))
             && !self.options.prefer_ascii
             && !self
                 .options
@@ -277,8 +278,11 @@ impl LatexWriter<'_> {
                 columns.len(),
                 cfg,
             ) {
-                if res.saw_non_empty {
-                    self.empty_line = false;
+                let mut cells = rows
+                    .iter()
+                    .flat_map(|row| row.cells.iter().take(columns.len()));
+                if cells.any(|cell| !cell.content.is_empty()) {
+                    self.empty_line = !res.saw_non_empty;
                 }
                 if res.saw_url {
                     self.usage.url = true;
@@ -290,73 +294,57 @@ impl LatexWriter<'_> {
             .iter()
             .all(|row| row.cells.iter().all(|c| c.row_span <= 1 && c.col_span <= 1));
         if simple_grid {
-            let count = columns.len();
             for (row_index, row) in rows.iter().enumerate() {
-                if row_index > 0 {
-                    self.out.cr();
-                }
-                let mut wrote_part = false;
-                for index in 0..count {
-                    if index > 0 {
-                        if wrote_part {
-                            self.out.space();
-                        }
-                        self.out.text("&");
-                        wrote_part = true;
-                    }
-                    let slot = Slot {
-                        cell: row.cells.get(index).unwrap_or(&EMPTY_CELL),
-                        column: index,
+                let mut slots = (0..columns.len()).map(|column| {
+                    Some(Slot {
+                        cell: row.cells.get(column).unwrap_or(&EMPTY_CELL),
+                        column,
                         span: 1,
                         row_span: 1,
-                    };
-                    if !wrote_part {
-                        let mark = self.out.mark();
-                        self.write_cell(&slot, columns, header)?;
-                        if self.out.wrote_since(mark) {
-                            wrote_part = true;
-                        }
-                    } else {
-                        let sep = self.out.defer_space();
-                        let res = self.write_cell(&slot, columns, header);
-                        self.out.end_deferred_sep(sep);
-                        res?;
-                    }
-                }
-                self.out.text(" \\\\");
+                    })
+                });
+                self.write_row(row_index, &mut slots, columns, header)?;
             }
             return Ok(());
         }
         for (row_index, slots) in layout(rows, columns.len()).into_iter().enumerate() {
-            if row_index > 0 {
-                self.out.cr();
-            }
-            let mut wrote_part = false;
-            for (index, slot) in slots.into_iter().enumerate() {
-                if index > 0 {
-                    if wrote_part {
-                        self.out.space();
-                    }
-                    self.out.text("&");
-                    wrote_part = true;
-                }
-                if let Some(slot) = slot {
-                    if !wrote_part {
-                        let mark = self.out.mark();
-                        self.write_cell(&slot, columns, header)?;
-                        if self.out.wrote_since(mark) {
-                            wrote_part = true;
-                        }
-                    } else {
-                        let sep = self.out.defer_space();
-                        let res = self.write_cell(&slot, columns, header);
-                        self.out.end_deferred_sep(sep);
-                        res?;
-                    }
-                }
-            }
-            self.out.text(" \\\\");
+            self.write_row(row_index, &mut slots.into_iter(), columns, header)?;
         }
+        Ok(())
+    }
+
+    fn write_row<'c>(
+        &mut self,
+        row_index: usize,
+        slots: &mut dyn Iterator<Item = Option<Slot<'c>>>,
+        columns: &[Column],
+        header: bool,
+    ) -> Result<()> {
+        if row_index > 0 {
+            self.out.cr();
+        }
+        let mut wrote_part = false;
+        for (index, slot) in slots.enumerate() {
+            if index > 0 {
+                if wrote_part {
+                    self.out.space();
+                }
+                self.out.text("&");
+                wrote_part = true;
+            }
+            let Some(slot) = slot else { continue };
+            if !wrote_part {
+                let mark = self.out.mark();
+                self.write_cell(&slot, columns, header)?;
+                wrote_part = self.out.wrote_since(mark);
+            } else {
+                let sep = self.out.defer_space();
+                let res = self.write_cell(&slot, columns, header);
+                self.out.end_deferred_sep(sep);
+                res?;
+            }
+        }
+        self.out.text(" \\\\");
         Ok(())
     }
 
@@ -486,6 +474,10 @@ impl LatexWriter<'_> {
         }
         Ok(())
     }
+}
+
+fn is_pause_cell(cell: &Cell) -> bool {
+    matches!(cell.content.as_slice(), [Block::Para(inlines)] if is_pause(inlines))
 }
 
 fn columns(table: &Table) -> Vec<Column> {

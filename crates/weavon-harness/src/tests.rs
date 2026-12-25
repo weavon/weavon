@@ -13,7 +13,16 @@ use super::oracle::{record, verify_oracle};
 use super::run::{BaselineFile, load_baseline};
 #[cfg(unix)]
 use super::run::{RunOutcome, run, run_units, show};
+use super::scratch::Scratch;
 use super::{Selection, parse_config, write_json};
+
+#[cfg(unix)]
+mod random_ids;
+#[cfg(unix)]
+mod stability;
+
+#[cfg(unix)]
+const LIMIT: Duration = Duration::from_secs(super::exec::DEFAULT_WALL_SECONDS);
 
 fn args(list: &[&str]) -> Vec<String> {
     list.iter().map(|s| (*s).to_owned()).collect()
@@ -118,8 +127,8 @@ fn the_selection_follows_the_filters_and_the_unit_identifier() {
 
 #[test]
 fn a_baseline_that_is_missing_or_not_valid_is_an_error() {
-    let dir = std::env::temp_dir().join(format!("weavon-harness-main-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
+    let scratch = Scratch::new().unwrap();
+    let dir = scratch.path();
     assert!(load_baseline(&dir.join("none.json")).is_err());
     let path = dir.join("baseline.json");
     write_json(
@@ -141,12 +150,12 @@ fn a_baseline_that_is_missing_or_not_valid_is_an_error() {
         fs::write(&path, bad).unwrap();
         assert!(load_baseline(&path).is_err(), "{bad}");
     }
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A temporary repository root with case files, an inventory and programs.
 struct Fixture {
     root: PathBuf,
+    _scratch: Scratch,
 }
 
 #[cfg_attr(
@@ -157,10 +166,9 @@ struct Fixture {
     )
 )]
 impl Fixture {
-    fn new(name: &str) -> Fixture {
-        let root =
-            std::env::temp_dir().join(format!("weavon-harness-flow-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+    fn new() -> Fixture {
+        let scratch = Scratch::new().unwrap();
+        let root = scratch.path().to_path_buf();
         let inventory = root.join("spec/inventory");
         fs::create_dir_all(&inventory).unwrap();
         fs::create_dir_all(root.join("conformance/cases/s")).unwrap();
@@ -173,7 +181,10 @@ impl Fixture {
         fs::write(inventory.join("output-formats.json"), r#"["html"]"#).unwrap();
         fs::write(inventory.join("extensions.json"), r#"{"extensions":[]}"#).unwrap();
         fs::write(inventory.join("options.json"), "[]").unwrap();
-        let fixture = Fixture { root };
+        let fixture = Fixture {
+            root,
+            _scratch: scratch,
+        };
         fixture.cases("from = \"markdown\"\nto = [\"html\"]\n[[case]]\nid = \"a\"\ninput = \"abc\\n\"\n[[case]]\nid = \"b\"\ninput = \"xyz\\n\"\n");
         fixture
     }
@@ -249,8 +260,6 @@ impl Fixture {
             oracle.to_str().unwrap().to_owned(),
             "--weavon".to_owned(),
             weavon.to_str().unwrap().to_owned(),
-            "--timeout".to_owned(),
-            "20".to_owned(),
             "--report".to_owned(),
             self.root.join("report.json").to_str().unwrap().to_owned(),
         ];
@@ -279,16 +288,10 @@ impl Fixture {
     }
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
-}
-
 #[cfg(unix)]
 #[test]
 fn stages_binary_fixtures_for_command_and_option_arguments() {
-    let fixture = Fixture::new("binary-fixtures");
+    let fixture = Fixture::new();
     fixture.cases(
         r#"
 args = ["conformance/fixtures/input.bin"]
@@ -321,7 +324,7 @@ cmd = ["--reference-doc=conformance/fixtures/docs/reference.docx"]
 #[cfg(unix)]
 #[test]
 fn a_case_sets_environment_variables_for_the_oracle_and_for_weavon() {
-    let fixture = Fixture::new("case-env");
+    let fixture = Fixture::new();
     fixture.cases(
         r#"
 [[case]]
@@ -349,7 +352,7 @@ cmd = ["x"]
 /// The harness refuses the argument before it starts the program, on each platform.
 #[test]
 fn rejects_fixture_arguments_that_escape_the_repository() {
-    let fixture = Fixture::new("fixture-escape");
+    let fixture = Fixture::new();
     let program = fixture.echo("echo");
     let session = fixture.session("run", &[], &program, &program);
     let mut unit = session.units[0].clone();
@@ -371,7 +374,7 @@ fn rejects_fixture_arguments_that_escape_the_repository() {
         let error = session
             .weavon()
             .unwrap()
-            .run_unit(&unit, b"", &session.work_dir(0), &fixture.root)
+            .run_unit(&unit, b"", &session.work_dir(0), &fixture.root, false)
             .unwrap_err();
         assert!(error.contains("is not a safe relative path"), "{error}");
     }
@@ -380,7 +383,7 @@ fn rejects_fixture_arguments_that_escape_the_repository() {
 #[cfg(unix)]
 #[test]
 fn stages_the_epub_writer_baseline_stylesheet() {
-    let fixture = Fixture::new("epub-stylesheet");
+    let fixture = Fixture::new();
     let program = fixture.program(
         "read-stylesheet",
         "for arg do\n  case \"$arg\" in --css=*) exec cat \"${arg#*=}\";; esac\ndone\nexit 1",
@@ -407,7 +410,7 @@ fn stages_the_epub_writer_baseline_stylesheet() {
     let actual = session
         .weavon()
         .unwrap()
-        .run_unit(unit, &stdin, &session.work_dir(0), &root)
+        .run_unit(unit, &stdin, &session.work_dir(0), &root, false)
         .unwrap();
     assert_eq!(actual.exit, 0);
     assert_eq!(
@@ -419,7 +422,7 @@ fn stages_the_epub_writer_baseline_stylesheet() {
 #[cfg(unix)]
 #[test]
 fn record_then_run_passes_and_writes_the_baseline_and_the_matrix() {
-    let fixture = Fixture::new("pass");
+    let fixture = Fixture::new();
     let oracle = fixture.echo("oracle");
     assert!(record(fixture.session("record", &[], &oracle, &oracle)).unwrap());
 
@@ -459,7 +462,7 @@ fn record_then_run_passes_and_writes_the_baseline_and_the_matrix() {
 #[cfg(unix)]
 #[test]
 fn a_different_output_fails_and_a_baseline_unit_that_fails_is_a_regression() {
-    let fixture = Fixture::new("regress");
+    let fixture = Fixture::new();
     let oracle = fixture.echo("oracle");
     let wrong = fixture.changed("wrong");
     assert!(record(fixture.session("record", &[], &oracle, &oracle)).unwrap());
@@ -517,7 +520,7 @@ fn a_different_output_fails_and_a_baseline_unit_that_fails_is_a_regression() {
 fn an_opted_in_unit_compares_its_work_folder_changes() {
     use crate::files::FileState;
 
-    let fixture = Fixture::new("file-changes");
+    let fixture = Fixture::new();
     fixture.cases(
         r#"[[case]]
 id = "changes"
@@ -585,7 +588,7 @@ cmd = []
 #[cfg(unix)]
 #[test]
 fn a_changed_or_removed_case_does_not_pass_against_old_results() {
-    let fixture = Fixture::new("stale");
+    let fixture = Fixture::new();
     let oracle = fixture.echo("oracle");
     assert!(record(fixture.session("record", &[], &oracle, &oracle)).unwrap());
     let baseline = fixture.baseline();
@@ -626,7 +629,7 @@ fn a_changed_or_removed_case_does_not_pass_against_old_results() {
 #[cfg(unix)]
 #[test]
 fn a_changed_input_of_a_failing_unit_fails_the_baseline_run() {
-    let fixture = Fixture::new("stale-failing");
+    let fixture = Fixture::new();
     let oracle = fixture.echo("oracle");
     let changed = fixture.changed("changed");
     assert!(record(fixture.session("record", &[], &oracle, &oracle)).unwrap());
@@ -660,7 +663,7 @@ fn a_changed_input_of_a_failing_unit_fails_the_baseline_run() {
 #[cfg(unix)]
 #[test]
 fn a_unit_without_a_result_fails_the_baseline_run_and_writes_no_matrix() {
-    let fixture = Fixture::new("crash-matrix");
+    let fixture = Fixture::new();
     let oracle = fixture.echo("oracle");
     let crash = fixture.program(
         "crash",
@@ -690,7 +693,7 @@ fn a_unit_without_a_result_fails_the_baseline_run_and_writes_no_matrix() {
 #[cfg(unix)]
 #[test]
 fn a_stored_unit_with_another_fingerprint_is_a_stale_record() {
-    let fixture = Fixture::new("stale-key");
+    let fixture = Fixture::new();
     let oracle = fixture.echo("oracle");
     assert!(record(fixture.session("record", &[], &oracle, &oracle)).unwrap());
     assert_eq!(
@@ -717,7 +720,7 @@ fn a_stored_unit_with_another_fingerprint_is_a_stale_record() {
 #[cfg(unix)]
 #[test]
 fn the_matrix_needs_the_baseline_check() {
-    let fixture = Fixture::new("matrix-baseline");
+    let fixture = Fixture::new();
     let oracle = fixture.echo("oracle");
     assert!(record(fixture.session("record", &[], &oracle, &oracle)).unwrap());
     let matrix = fixture.root.join("spec/capabilities.json");
@@ -729,23 +732,17 @@ fn the_matrix_needs_the_baseline_check() {
 
 /// `conversion` is the shell code of a converter that gives no result. Its `--version` works.
 #[cfg(unix)]
-fn assert_no_result_is_never_recorded_and_never_passes(
-    name: &str,
-    conversion: &str,
-    record_limit: &str,
-    run_limit: &str,
-) {
-    let fixture = Fixture::new(name);
+fn assert_no_result_is_never_recorded_and_never_passes(conversion: &str, limit: &[&str]) {
+    let fixture = Fixture::new();
     let oracle = fixture.echo("oracle");
     let broken = fixture.program(
         "broken",
         &format!("if [ \"$1\" = --version ]; then echo 'fake 1'; exit 0; fi\n{conversion}"),
     );
-    let one_unit = ["--filter", "s/f/a#read", "--timeout"];
+    let mut one_unit = vec!["--filter", "s/f/a#read"];
+    one_unit.extend(limit);
 
-    let mut extra = one_unit.to_vec();
-    extra.push(record_limit);
-    assert!(!record(fixture.session("record", &extra, &broken, &broken)).unwrap());
+    assert!(!record(fixture.session("record", &one_unit, &broken, &broken)).unwrap());
     let stored = cases::load_expected(&fixture.root.join("conformance/expected"), "s/f").unwrap();
     assert!(stored.units.is_empty());
 
@@ -759,7 +756,6 @@ fn assert_no_result_is_never_recorded_and_never_passes(
     assert!(run(fixture.session("run", &extra, &oracle, &oracle)).unwrap());
     let mut check = vec!["--baseline", baseline.to_str().unwrap()];
     check.extend(one_unit);
-    check.push(run_limit);
     assert!(!run(fixture.session("run", &check, &oracle, &broken)).unwrap());
     assert_eq!(fixture.report_statuses()["s/f/a#read"], "no_result");
 }
@@ -767,7 +763,7 @@ fn assert_no_result_is_never_recorded_and_never_passes(
 #[cfg(unix)]
 #[test]
 fn a_unit_with_no_result_can_pass_on_the_retry() {
-    let fixture = Fixture::new("retry");
+    let fixture = Fixture::new();
     let oracle = fixture.echo("oracle");
     let weavon = fixture.program(
         "weavon",
@@ -782,25 +778,22 @@ fn a_unit_with_no_result_can_pass_on_the_retry() {
 #[cfg(unix)]
 #[test]
 fn a_program_that_a_signal_stops_is_never_recorded_and_never_passes() {
-    assert_no_result_is_never_recorded_and_never_passes("signal", "kill -9 $$", "20", "20");
+    assert_no_result_is_never_recorded_and_never_passes("kill -9 $$", &[]);
 }
 
 #[cfg(unix)]
 #[test]
 fn a_program_that_never_ends_is_never_recorded_and_never_passes() {
-    // A stopped process never ends, so each limit is reached on any machine. The limit of
-    // `record` also applies to its `--version` call, which took at most 0.15 s in 200 runs
-    // at a load average of 24. `run` makes no `--version` call.
-    assert_no_result_is_never_recorded_and_never_passes("timeout", "kill -STOP $$", "10", "1");
+    assert_no_result_is_never_recorded_and_never_passes("kill -STOP $$", &["--timeout", "0"]);
 }
 
 #[cfg(unix)]
 #[test]
 fn the_scratch_directory_is_removed_also_after_an_error() {
-    let fixture = Fixture::new("scratch");
+    let fixture = Fixture::new();
     let oracle = fixture.echo("oracle");
     let session = fixture.session("record", &[], &oracle, &oracle);
-    let scratch = session.scratch.clone();
+    let scratch = session.scratch.path().to_path_buf();
     assert!(record(session).unwrap());
     assert!(!scratch.exists());
 
@@ -808,7 +801,7 @@ fn the_scratch_directory_is_removed_also_after_an_error() {
     let matrix = fixture.root.join("m.json");
     let extra = ["--filter", "s/f/a", "--matrix", matrix.to_str().unwrap()];
     let session = fixture.session("run", &extra, &oracle, &oracle);
-    let scratch = session.scratch.clone();
+    let scratch = session.scratch.path().to_path_buf();
     assert!(run(session).is_err());
     assert!(!scratch.exists());
 }
@@ -816,20 +809,26 @@ fn the_scratch_directory_is_removed_also_after_an_error() {
 #[cfg(unix)]
 #[test]
 fn at_most_two_oracle_processes_run_at_the_same_time() {
-    let fixture = Fixture::new("oracle-jobs");
+    let fixture = Fixture::new();
     let running = fixture.root.join("running");
     fs::create_dir_all(&running).unwrap();
     let running = running.to_str().unwrap();
+    // The first oracle waits for a second one, so the two run together also under load.
     let oracle = fixture.program(
         "oracle",
         &format!(
             "if [ \"$1\" = --version ]; then echo 'fake 1'; exit 0; fi\n\
-                 touch '{running}/'$$\nls '{running}' | grep -vc '^\\._' >> '{running}.log'\n\
-                 sleep 0.3\nrm '{running}/'$$\ncat"
+                 touch '{running}/'$$\n\
+                 count() {{ ls '{running}' | grep -vc '^\\._'; }}\n\
+                 for _ in $(seq 3000); do\n\
+                 [ -e '{running}.met' ] && break\n\
+                 [ $(count) -ge 2 ] && touch '{running}.met'\nsleep 0.01\ndone\n\
+                 count >> '{running}.log'\nsleep 0.05\nrm '{running}/'$$\ncat"
         ),
     );
     // The read phase has four units, so eight jobs without the limit run four oracles together.
     for command in ["record", "verify-oracle"] {
+        let _ = fs::remove_file(format!("{running}.met"));
         let session = fixture.session(command, &["--jobs", "8"], &oracle, &oracle);
         let ok = if command == "record" {
             record(session)
@@ -840,7 +839,7 @@ fn at_most_two_oracle_processes_run_at_the_same_time() {
     }
     let log = fs::read_to_string(format!("{running}.log")).unwrap();
     let counts: Vec<usize> = log.lines().map(|l| l.trim().parse().unwrap()).collect();
-    assert_eq!(counts.len(), 12, "{log}");
+    assert_eq!(counts.len(), 18, "{log}");
     assert!(counts.iter().all(|&n| (1..=2).contains(&n)), "{log}");
     assert!(
         counts.contains(&2),
@@ -851,7 +850,7 @@ fn at_most_two_oracle_processes_run_at_the_same_time() {
 #[cfg(unix)]
 #[test]
 fn verify_oracle_runs_the_oracle_only_for_results_that_it_did_not_confirm() {
-    let fixture = Fixture::new("verify-cache");
+    let fixture = Fixture::new();
     let calls = fixture.root.join("calls.log");
     let calls_text = calls.to_str().unwrap().to_owned();
     let oracle = fixture.program(
@@ -869,7 +868,7 @@ fn verify_oracle_runs_the_oracle_only_for_results_that_it_did_not_confirm() {
         verify_oracle(fixture.session("verify-oracle", extra, &oracle, &oracle)).unwrap()
     };
     assert!(record(fixture.session("record", &[], &oracle, &oracle)).unwrap());
-    assert_eq!(count(), 6);
+    assert_eq!(count(), 12);
 
     // A record with no change starts no conversion and does not write the expected file:
     // a write would make the compact text of the file pretty again.
@@ -879,19 +878,19 @@ fn verify_oracle_runs_the_oracle_only_for_results_that_it_did_not_confirm() {
     let compact = value.to_string();
     fs::write(&expected_file, &compact).unwrap();
     assert!(record(fixture.session("record", &[], &oracle, &oracle)).unwrap());
-    assert_eq!(count(), 6);
+    assert_eq!(count(), 12);
     assert_eq!(fs::read_to_string(&expected_file).unwrap(), compact);
 
     assert!(verify(&[]));
-    assert_eq!(count(), 12);
+    assert_eq!(count(), 18);
     assert!(verify(&[]));
     assert_eq!(
         count(),
-        12,
+        18,
         "a confirmed result that did not change runs again"
     );
     assert!(verify(&["--all"]));
-    assert_eq!(count(), 18);
+    assert_eq!(count(), 24);
 
     // A stored result that changed after the check runs again, and the check finds it. The
     // write unit of the case runs again too, because its input is the changed tree.
@@ -903,11 +902,11 @@ fn verify_oracle_runs_the_oracle_only_for_results_that_it_did_not_confirm() {
     *read = edited;
     cases::save_expected(&expected_dir, "s/f", &stored).unwrap();
     assert!(!verify(&[]));
-    assert_eq!(count(), 20);
+    assert_eq!(count(), 26);
     assert!(!verify(&[]));
     assert_eq!(
         count(),
-        22,
+        28,
         "a result that the oracle did not confirm runs again"
     );
 
@@ -917,13 +916,13 @@ fn verify_oracle_runs_the_oracle_only_for_results_that_it_did_not_confirm() {
     )
     .unwrap();
     assert!(!verify(&[]));
-    assert_eq!(count(), 28);
+    assert_eq!(count(), 34);
 }
 
 #[cfg(unix)]
 #[test]
 fn a_skipped_unit_fails_the_gate_and_names_its_cause() {
-    let fixture = Fixture::new("skip");
+    let fixture = Fixture::new();
     // The reader fails for input with `x`, so case `b` has no document tree
     // and its write unit cannot run.
     let oracle = fixture.program(
@@ -956,7 +955,7 @@ fn a_skipped_unit_fails_the_gate_and_names_its_cause() {
     .unwrap();
     extra.pop();
     assert!(!run(fixture.session("run", &extra, &oracle, &oracle)).unwrap());
-    let check = check_baseline(&fixture.root, &oracle, Duration::from_secs(20)).unwrap();
+    let check = check_baseline(&fixture.root, &oracle, LIMIT).unwrap();
     assert!(check.regressions.is_empty());
     assert_eq!(
         check.skipped,
@@ -979,7 +978,7 @@ fn a_skipped_unit_fails_the_gate_and_names_its_cause() {
     fixture.cases("from = \"markdown\"\nto = [\"html\"]\nreader_error = true\n[[case]]\nid = \"a\"\ninput = \"abc\\n\"\n[[case]]\nid = \"b\"\ninput = \"xyz\\n\"\n");
     assert!(!run(fixture.session("run", &extra, &oracle, &oracle)).unwrap());
     assert_eq!(fixture.report_statuses()["s/f/a#read"], "no_result");
-    let check = check_baseline(&fixture.root, &oracle, Duration::from_secs(20)).unwrap();
+    let check = check_baseline(&fixture.root, &oracle, LIMIT).unwrap();
     assert_eq!(
         check.regressions,
         [
@@ -992,7 +991,7 @@ fn a_skipped_unit_fails_the_gate_and_names_its_cause() {
 #[cfg(unix)]
 #[test]
 fn show_runs_one_unit_and_reports_whether_it_passes() {
-    let fixture = Fixture::new("show");
+    let fixture = Fixture::new();
     let oracle = fixture.echo("oracle");
     let wrong = fixture.changed("wrong");
     assert!(record(fixture.session("record", &[], &oracle, &oracle)).unwrap());
@@ -1011,7 +1010,7 @@ fn show_runs_one_unit_and_reports_whether_it_passes() {
 #[cfg(unix)]
 #[test]
 fn check_baseline_lists_each_baseline_unit_that_does_not_pass() {
-    let fixture = Fixture::new("api");
+    let fixture = Fixture::new();
     let oracle = fixture.echo("oracle");
     let wrong = fixture.changed("wrong");
     assert!(record(fixture.session("record", &[], &oracle, &oracle)).unwrap());
@@ -1022,13 +1021,11 @@ fn check_baseline_lists_each_baseline_unit_that_does_not_pass() {
         "--update-baseline",
     ];
     assert!(run(fixture.session("run", &extra, &oracle, &oracle)).unwrap());
-    let limit = Duration::from_secs(20);
-
-    let good = check_baseline(&fixture.root, &oracle, limit).unwrap();
+    let good = check_baseline(&fixture.root, &oracle, LIMIT).unwrap();
     assert_eq!((good.units, good.passing), (6, 6));
     assert!(good.regressions.is_empty());
 
-    let bad = check_baseline(&fixture.root, &wrong, limit).unwrap();
+    let bad = check_baseline(&fixture.root, &wrong, LIMIT).unwrap();
     assert_eq!((bad.units, bad.passing), (6, 3));
     assert_eq!(bad.regressions.len(), 3);
     assert!(
@@ -1045,20 +1042,20 @@ fn check_baseline_lists_each_baseline_unit_that_does_not_pass() {
         },
     )
     .unwrap();
-    let missing = check_baseline(&fixture.root, &oracle, limit).unwrap();
+    let missing = check_baseline(&fixture.root, &oracle, LIMIT).unwrap();
     assert_eq!(
         missing.regressions,
         ["s/f/gone#read (the suite has no such unit)"]
     );
 
     fs::remove_file(&baseline).unwrap();
-    assert!(check_baseline(&fixture.root, &oracle, limit).is_err());
+    assert!(check_baseline(&fixture.root, &oracle, LIMIT).is_err());
 }
 
 #[cfg(unix)]
 #[test]
 fn filtered_record_with_new_oracle_version_does_not_relabel_unrecorded_files() {
-    let fixture = Fixture::new("oracle-version");
+    let fixture = Fixture::new();
     // Add a second suite file so we can run a filtered update on only one file.
     let second_case = fixture.root.join("conformance/cases/s/g.toml");
     fs::write(
@@ -1127,7 +1124,7 @@ fn filtered_record_with_new_oracle_version_does_not_relabel_unrecorded_files() {
 #[cfg(unix)]
 #[test]
 fn run_fails_when_a_stored_result_names_another_oracle_version() {
-    let fixture = Fixture::new("stale-oracle");
+    let fixture = Fixture::new();
     let oracle = fixture.echo("oracle");
     assert!(record(fixture.session("record", &[], &oracle, &oracle)).unwrap());
     let baseline = fixture.baseline();
@@ -1152,8 +1149,8 @@ fn run_fails_when_a_stored_result_names_another_oracle_version() {
         "{error}"
     );
     assert!(show(fixture.session("show", &["s/f/a#read"], &oracle, &oracle)).is_err());
-    let error = check_baseline(&fixture.root, &oracle, Duration::from_secs(20))
-        .expect_err("the conformance test must fail");
+    let error =
+        check_baseline(&fixture.root, &oracle, LIMIT).expect_err("the conformance test must fail");
     assert!(error.contains("pandoc 3.13"), "{error}");
 
     // A record with the declared oracle makes the file current again.
@@ -1164,7 +1161,7 @@ fn run_fails_when_a_stored_result_names_another_oracle_version() {
 #[cfg(unix)]
 #[test]
 fn record_runs_only_the_declared_oracle_binary() {
-    let fixture = Fixture::new("declared-oracle");
+    let fixture = Fixture::new();
     let oracle = fixture.echo("oracle");
     fixture.declare(&oracle);
     let declared = fs::read_to_string(fixture.root.join("spec/inventory/oracle.json")).unwrap();
@@ -1217,7 +1214,7 @@ fn record_runs_only_the_declared_oracle_binary() {
 #[cfg(unix)]
 #[test]
 fn record_refuses_weavon_as_the_oracle() {
-    let fixture = Fixture::new("weavon-oracle");
+    let fixture = Fixture::new();
     // Weavon under the name `pandoc` prints the Pandoc version line first.
     let weavon = fixture.program(
         "pandoc",
@@ -1242,7 +1239,7 @@ fn record_refuses_weavon_as_the_oracle() {
 #[cfg(unix)]
 #[test]
 fn a_regression_leaves_the_matrix_and_the_baseline_unchanged() {
-    let fixture = Fixture::new("matrix-regression");
+    let fixture = Fixture::new();
     let oracle = fixture.echo("oracle");
     assert!(record(fixture.session("record", &[], &oracle, &oracle)).unwrap());
     let baseline = fixture.baseline();
@@ -1282,7 +1279,7 @@ fn the_declared_oracle_is_the_pandoc_version_that_weavon_emulates() {
 #[test]
 fn a_unix_only_unit_on_windows_is_neither_a_regression_nor_skipped() {
     use super::run::{RunOutcome, UnitResult, baseline_check, unix_only_on};
-    let fixture = Fixture::new("unix-only");
+    let fixture = Fixture::new();
     fixture.cases(
         "from = \"markdown\"\nto = [\"html\"]\n[[case]]\nid = \"devnull\"\ncmd = [\"-o\", \"/dev/null\"]\n[[case]]\nid = \"colon\"\ncmd = [\"--resource-path=.:sub\"]\n[[case]]\nid = \"semicolon\"\ncmd = [\"--resource-path=.;sub\"]\n[[case]]\nid = \"plain\"\ninput = \"abc\\n\"\n",
     );
@@ -1324,8 +1321,8 @@ fn a_unix_only_unit_on_windows_is_neither_a_regression_nor_skipped() {
 }
 
 #[cfg(unix)]
-fn oracle_data_fixture(name: &str) -> (Fixture, PathBuf, PathBuf) {
-    let fixture = Fixture::new(name);
+fn oracle_data_fixture() -> (Fixture, PathBuf, PathBuf) {
+    let fixture = Fixture::new();
     fixture.cases("[[case]]\nid = \"d\"\ncmd = [\"x\"]\noracle_data = [\"ref.txt\"]\n");
     let oracle = fixture.program(
         "oracle",
@@ -1342,7 +1339,7 @@ fn oracle_data_fixture(name: &str) -> (Fixture, PathBuf, PathBuf) {
 #[cfg(unix)]
 #[test]
 fn a_unit_that_needs_oracle_data_compares_with_the_data_files_of_the_oracle() {
-    let (fixture, oracle, weavon) = oracle_data_fixture("oracle-data");
+    let (fixture, oracle, weavon) = oracle_data_fixture();
     let baseline = fixture.baseline();
     let extra = [
         "--baseline",
@@ -1357,7 +1354,7 @@ fn a_unit_that_needs_oracle_data_compares_with_the_data_files_of_the_oracle() {
 #[cfg(unix)]
 #[test]
 fn another_build_of_the_declared_version_gives_the_data_files_when_their_hashes_match() {
-    let (fixture, _oracle, weavon) = oracle_data_fixture("oracle-data-build");
+    let (fixture, _oracle, weavon) = oracle_data_fixture();
     let declared = fs::read_to_string(fixture.root.join("spec/inventory/oracle.json")).unwrap();
     assert!(
         declared.contains(&weavon_core::shared::sha256_hex(b"DATA")),
@@ -1387,7 +1384,7 @@ fn another_build_of_the_declared_version_gives_the_data_files_when_their_hashes_
 #[cfg(unix)]
 #[test]
 fn a_unit_sees_only_the_data_files_that_it_names() {
-    let fixture = Fixture::new("oracle-data-own");
+    let fixture = Fixture::new();
     fixture.cases("[[case]]\nid = \"d\"\ncmd = [\"x\"]\noracle_data = [\"ref.txt\"]\n[[case]]\nid = \"e\"\ncmd = [\"y\"]\noracle_data = [\"other.txt\"]\n");
     let oracle = fixture.program(
         "oracle",
@@ -1414,7 +1411,7 @@ fn a_unit_sees_only_the_data_files_that_it_names() {
 #[test]
 fn without_the_oracle_a_unit_that_needs_its_data_files_is_skipped_and_fails_the_run() {
     use super::run::check_config;
-    let (fixture, _oracle, weavon) = oracle_data_fixture("oracle-data-missing");
+    let (fixture, _oracle, weavon) = oracle_data_fixture();
     let baseline = fixture.baseline();
     write_json(
         &baseline,
@@ -1486,7 +1483,7 @@ fn stored_unit(fixture: &Fixture, local_id: &str) -> serde_json::Value {
 #[cfg(unix)]
 #[test]
 fn the_stored_result_of_a_unit_with_oracle_data_keeps_only_a_digest_of_stdout() {
-    let (fixture, _oracle, _weavon) = oracle_data_fixture("oracle-data-digest");
+    let (fixture, _oracle, _weavon) = oracle_data_fixture();
     let text = fs::read_to_string(fixture.root.join("conformance/expected/s/f.json")).unwrap();
     assert!(!text.contains("DATA"), "{text}");
     assert_eq!(
@@ -1501,7 +1498,7 @@ fn the_stored_result_of_a_unit_with_oracle_data_keeps_only_a_digest_of_stdout() 
 #[cfg(unix)]
 #[test]
 fn a_wrong_stored_digest_fails_the_unit_and_verify_oracle() {
-    let (fixture, oracle, weavon) = oracle_data_fixture("oracle-data-wrong-digest");
+    let (fixture, oracle, weavon) = oracle_data_fixture();
     let path = fixture.root.join("conformance/expected/s/f.json");
     let right = fs::read_to_string(&path).unwrap();
     let wrong_hash = right.replace(
@@ -1527,7 +1524,7 @@ fn a_wrong_stored_digest_fails_the_unit_and_verify_oracle() {
 #[cfg(unix)]
 #[test]
 fn record_replaces_stored_output_bytes_of_a_unit_with_oracle_data_by_a_digest() {
-    let (fixture, oracle, weavon) = oracle_data_fixture("oracle-data-old-form");
+    let (fixture, oracle, weavon) = oracle_data_fixture();
     let path = fixture.root.join("conformance/expected/s/f.json");
     let key = stored_unit(&fixture, "d#cmd")["key"].clone();
     let old_form = serde_json::json!({
@@ -1561,7 +1558,7 @@ fn record_replaces_stored_output_bytes_of_a_unit_with_oracle_data_by_a_digest() 
 #[cfg(unix)]
 #[test]
 fn the_read_unit_of_a_case_with_oracle_data_runs_without_the_oracle() {
-    let fixture = Fixture::new("oracle-data-read");
+    let fixture = Fixture::new();
     fixture.cases("from = \"markdown\"\nto = [\"html\"]\n[[case]]\nid = \"d\"\ninput = \"abc\\n\"\noracle_data = [\"ref.txt\"]\n");
     let oracle = fixture.program(
         "oracle",
@@ -1594,7 +1591,7 @@ fn the_read_unit_of_a_case_with_oracle_data_runs_without_the_oracle() {
 #[cfg(unix)]
 #[test]
 fn a_unit_that_passes_without_the_data_files_it_names_has_no_result() {
-    let (fixture, oracle, _weavon) = oracle_data_fixture("oracle-data-needless");
+    let (fixture, oracle, _weavon) = oracle_data_fixture();
     let weavon = fixture.program("weavon-data", "printf DATA");
     let check = check_with(&fixture, Some(&oracle), &weavon);
     assert_eq!(check.passing, 0);

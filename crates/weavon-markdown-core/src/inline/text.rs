@@ -260,44 +260,23 @@ impl Inl<'_, '_> {
             return None;
         }
         let start = at + 1;
-        // Fast path for single-line inline math without escapes or comments
-        // (avoids initializing `TokenIndex` over the paragraph).
-        let bytes = self.s.bytes();
-        let scan_end = self.s.hi.min(start + 256);
-        let mut p = start;
-        while p < scan_end {
-            match bytes[p] {
-                b'$' => {
-                    let k = p;
-                    let before = self.s.char_before(k);
-                    if k == start
-                        || before.is_some_and(char::is_whitespace)
-                        || self.s.byte(k + 1).is_some_and(|b| b.is_ascii_digit())
-                    {
-                        return None;
-                    }
-                    crate::step(k - start + 1);
-                    return Some(MathSpan {
-                        display: false,
-                        body: start..k,
-                        after_comment: false,
-                        end: k + 1,
-                    });
-                }
-                b'\\' | b'%' | b'\n' | b'{' | b'}' => break,
-                _ => p += 1,
-            }
-        }
         let MathEnd {
             dollar: k,
             after_comment,
-        } = self.widened(|inl| inl.inline_math_end(start))?;
-        if k >= self.s.hi {
-            return None;
-        }
-        if self.find(Find::BlankLine, start).is_some_and(|b| b < k) {
-            return None;
-        }
+        } = match self.near_math_end(start) {
+            Some(end) => end,
+            None => {
+                let end = self.widened(|inl| inl.inline_math_end(start))?;
+                if end.dollar >= self.s.hi
+                    || self
+                        .find(Find::BlankLine, start)
+                        .is_some_and(|b| b < end.dollar)
+                {
+                    return None;
+                }
+                end
+            }
+        };
         let before = self.s.char_before(k);
         let prev_is_backslash = before.is_some_and(|ch| {
             k.checked_sub(ch.len_utf8() + 1)
@@ -316,6 +295,35 @@ impl Inl<'_, '_> {
             after_comment,
             end: k + 1,
         })
+    }
+
+    /// Finds the end of a short formula on one line with no TeX comment,
+    /// without the tables.
+    fn near_math_end(&self, start: usize) -> Option<MathEnd> {
+        let mut groups = 0usize;
+        let mut at = start;
+        let text = self.s.bytes().get(..self.s.hi.min(start + 256))?;
+        while let Some(&byte) = text.get(at) {
+            match byte {
+                b'$' if groups == 0 => {
+                    crate::step(at - start + 1);
+                    return Some(MathEnd {
+                        dollar: at,
+                        after_comment: false,
+                    });
+                }
+                b'%' | b'\n' => return None,
+                b'\\' if self.s.byte(at + 1) == Some(b'\n') => return None,
+                b'\\' => at += 1,
+                // Without this limit, each `$` of `${${${` reads the ones after it.
+                b'{' if groups == 8 => return None,
+                b'{' => groups += 1,
+                b'}' => groups = groups.saturating_sub(1),
+                _ => {}
+            }
+            at += 1;
+        }
+        None
     }
 
     fn ensure_math_boundaries(&self, tables: &Rc<TablesCell>) {
@@ -777,34 +785,19 @@ pub fn merge(mut xs: Vec<Inline>) -> Vec<Inline> {
     xs
 }
 
-/// The last characters and fast lookup index of the abbreviations, so that
-/// most words need no hash lookup and sentence-ending words avoid SipHash.
+/// The last characters of the abbreviations and a filter for their words, so
+/// that most words need no lookup.
 pub struct AbbreviationEnds {
     ends: Vec<char>,
     ascii: [bool; 128],
     first_ascii: [bool; 128],
     bloom: [u64; 16],
     max_len: usize,
-    fast_set: crate::inline::FastHashSet<Text>,
+    all: Abbreviations,
     /// The empty text is an abbreviation.
     empty: bool,
     /// True when `b'.'` is the sole ending character of all abbreviations.
     pub only_dot: bool,
-}
-
-impl Default for AbbreviationEnds {
-    fn default() -> Self {
-        AbbreviationEnds {
-            ends: Vec::new(),
-            ascii: [false; 128],
-            first_ascii: [false; 128],
-            bloom: [0u64; 16],
-            max_len: 0,
-            fast_set: crate::inline::FastHashSet::default(),
-            empty: false,
-            only_dot: false,
-        }
-    }
 }
 
 #[inline]
@@ -818,7 +811,16 @@ fn abbrev_bloom_hash(bytes: &[u8]) -> u64 {
 
 impl AbbreviationEnds {
     pub fn new(abbreviations: &Abbreviations) -> Self {
-        let mut result = Self::default();
+        let mut result = AbbreviationEnds {
+            ends: Vec::new(),
+            ascii: [false; 128],
+            first_ascii: [false; 128],
+            bloom: [0u64; 16],
+            max_len: 0,
+            all: abbreviations.clone(),
+            empty: false,
+            only_dot: false,
+        };
         for abbreviation in abbreviations.iter() {
             if abbreviation.len() > result.max_len {
                 result.max_len = abbreviation.len();
@@ -838,7 +840,6 @@ impl AbbreviationEnds {
                 Some(c) => result.ends.push(c),
                 None => result.empty = true,
             }
-            result.fast_set.insert(Text::new(abbreviation));
         }
         weavon_ast::SortCold::sort_cold(result.ends.as_mut_slice());
         result.ends.dedup();
@@ -891,7 +892,7 @@ impl AbbreviationEnds {
         {
             return false;
         }
-        self.fast_set.contains(word)
+        self.all.contains(word)
     }
 
     /// Tells whether the last word of `s`, as `join_abbreviations` takes it,

@@ -3,6 +3,7 @@
 //! Both formats are registered exclusively in [`weavon_core::CompatMode::Native`]
 //! and are completely absent in `--compat=pandoc`.
 
+use weavon_ast::SortCold as _;
 use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::IntoText;
 pub(crate) use weavon_core::shared::is_non_local_url as is_external_or_special_url;
@@ -31,6 +32,7 @@ use weavon_core::{
     Context, Diagnostic, Error, Extension, MediaItem, Reader, ReaderOptions, Result, Sources,
     default_extensions,
 };
+use weavon_tagsoup::{BorrowedTokenKind, BorrowedTokens};
 
 /// Maximum nesting depth for ZIP-inside-ZIP archives (outer export + inner `Export-*.zip`).
 pub(crate) const MAX_ZIP_DEPTH: usize = 2;
@@ -281,6 +283,52 @@ pub(crate) fn init_media_dedup(context: &Context) -> (HashMap<String, Text>, Has
             .or_insert_with(|| key.clone());
     }
     (hash_to_key, used_keys)
+}
+
+pub(crate) fn store_media_entries(
+    context: &mut Context,
+    mut entries: Vec<(String, Vec<u8>)>,
+    clean_stem: fn(&str) -> &str,
+    add_names: fn(lookup: &mut HashMap<String, String>, path: &str, filename: &str, key: &str),
+) -> HashMap<String, String> {
+    entries.sort_cold_by(|a, b| a.0.cmp(&b.0));
+    let (mut hash_to_key, mut used_keys) = init_media_dedup(context);
+    let mut lookup: HashMap<String, String> = HashMap::new();
+    for (path, data) in entries {
+        let filename = path.rsplit('/').next().unwrap_or(&path);
+        let (stem, ext) = match filename.rsplit_once('.') {
+            Some((stem, ext)) => (stem, Some(ext)),
+            None => (filename, None),
+        };
+        let stem = clean_stem(stem);
+        let key = store_dedup_media(context, stem, ext, data, &mut hash_to_key, &mut used_keys)
+            .into_string();
+        lookup.insert(path.clone(), key.clone());
+        lookup.insert(path.to_ascii_lowercase(), key.clone());
+        lookup
+            .entry(filename.to_owned())
+            .or_insert_with(|| key.clone());
+        add_names(&mut lookup, &path, filename, &key);
+    }
+    lookup
+}
+
+pub(crate) fn element_text(tokens: &BorrowedTokens<'_>, start: usize, tag_lower: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 1usize;
+    let mut i = start + 1;
+    while depth > 0
+        && let Some(tok) = tokens.tokens.get(i)
+    {
+        match &tok.kind {
+            BorrowedTokenKind::Open(n, _) if n.eq_ignore_ascii_case(tag_lower) => depth += 1,
+            BorrowedTokenKind::Close(n) if n.eq_ignore_ascii_case(tag_lower) => depth -= 1,
+            BorrowedTokenKind::Text(t) => out.push_str(t),
+            _ => {}
+        }
+        i += 1;
+    }
+    out
 }
 
 /// Builds a canonical Weavon callout `Div` that also carries `callout-<kind>`.

@@ -98,11 +98,13 @@ fn swar_has_newline(word: u64) -> u64 {
     x.wrapping_sub(LO) & !x & HI
 }
 
-/// Splits `doc_src` into lines in a single SWAR pass, collecting line-start
-/// offsets and per-line trigger flags without separate `\n` or `\t` scans.
+/// Splits `doc_src`, which starts on line `first` of the document, into lines
+/// in a single SWAR pass, collecting line-start offsets and per-line trigger
+/// flags without separate `\n` or `\t` scans.
 pub fn scan_document_lines(
-    doc_src: &Rc<str>,
+    doc_src: &Arc<str>,
     tab_stop: usize,
+    first: u32,
     lines: &mut Vec<Ln>,
     mut check_cancel: impl FnMut() -> bool,
 ) -> bool {
@@ -111,10 +113,12 @@ pub fn scan_document_lines(
         if !check_cancel() {
             return false;
         }
-        let n = u32::try_from(lines.len() + 1).unwrap_or(u32::MAX);
+        let n = u32::try_from(lines.len())
+            .unwrap_or(u32::MAX)
+            .saturating_add(first);
         if (fl & LN_HAS_TAB) == 0 {
             lines.push(Ln::from_shared_flagged(
-                Rc::clone(doc_src),
+                Arc::clone(doc_src),
                 start,
                 end,
                 fl,
@@ -123,7 +127,7 @@ pub fn scan_document_lines(
         } else {
             let line = doc_src.get(start..end).unwrap_or("");
             let mut ln = Ln::new(expand_tabs(line, tab_stop), n);
-            ln.raw = Some(Rc::from(line));
+            ln.raw = Some(Arc::from(line));
             lines.push(ln);
         }
         true
@@ -179,7 +183,7 @@ pub fn scan_document_lines(
 /// removing a marker or an indentation does not copy the text.
 #[derive(Debug, Clone)]
 pub struct Ln {
-    pub src: Rc<str>,
+    pub src: Arc<str>,
     /// The start of the line in `src`. `gobble` moves it in place, so that a
     /// block inside a raw HTML element starts with no copy of its lines.
     pub off: Cell<usize>,
@@ -188,15 +192,36 @@ pub struct Ln {
     /// The number of leading spaces. Each level of a nested container asks
     /// for it, so the line keeps it and does not count the spaces again.
     spaces: Cell<usize>,
-    /// The line has only spaces and tabs.
-    blank: bool,
+    kind: LineKind,
     /// Conservative bitmask of trigger bytes present in the line.
     flags: u8,
     /// The input text of the line when it has a tab: code blocks keep the
     /// tabs (`--preserve-tabs`).
-    pub raw: Option<Rc<str>>,
+    pub raw: Option<Arc<str>>,
     pub n: u32,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LineKind {
+    Text,
+    /// Only spaces and tabs.
+    Blank,
+    /// See [`Ln::past`].
+    Past,
+}
+
+impl LineKind {
+    fn new(blank: bool) -> Self {
+        if blank {
+            LineKind::Blank
+        } else {
+            LineKind::Text
+        }
+    }
+}
+
+/// The start of a [`Ln::past`] line that the parser did not read.
+const UNREAD: usize = usize::MAX - 1;
 
 /// The table parser reads the lines of a container in place.
 impl AsRef<str> for Ln {
@@ -214,9 +239,9 @@ impl Ln {
         let (spaces, blank) = indent_and_blank(bytes, (flags & LN_HAS_TAB) != 0);
         Ln {
             spaces: Cell::new(spaces),
-            blank,
+            kind: LineKind::new(blank),
             flags,
-            src: Rc::from(t),
+            src: Arc::from(t),
             off: Cell::new(0),
             end: bytes.len(),
             raw: None,
@@ -226,13 +251,13 @@ impl Ln {
 
     /// Makes a line that slices `start..end` of a shared buffer `src` with
     /// precomputed trigger flags (guaranteed tab-free).
-    pub fn from_shared_flagged(src: Rc<str>, start: usize, end: usize, flags: u8, n: u32) -> Self {
+    pub fn from_shared_flagged(src: Arc<str>, start: usize, end: usize, flags: u8, n: u32) -> Self {
         let bytes = src.as_bytes().get(start..end).unwrap_or(&[]);
         crate::step(bytes.len());
         let (spaces, blank) = indent_and_blank(bytes, false);
         Ln {
             spaces: Cell::new(spaces),
-            blank,
+            kind: LineKind::new(blank),
             flags,
             src,
             off: Cell::new(start),
@@ -251,11 +276,11 @@ impl Ln {
     /// Like [`Ln::as_empty`], with an explicit line number `n`.
     pub fn as_empty_with_n(&self, n: u32) -> Self {
         Ln {
-            src: Rc::clone(&self.src),
+            src: Arc::clone(&self.src),
             off: Cell::new(self.end),
             end: self.end,
             spaces: Cell::new(0),
-            blank: true,
+            kind: LineKind::Blank,
             flags: 0,
             raw: None,
             n,
@@ -396,19 +421,23 @@ impl Ln {
     /// rest of a line. A cache keeps the text alive, so no later text can
     /// reuse the name.
     pub fn src_id(&self) -> usize {
-        Rc::as_ptr(&self.src).cast::<u8>() as usize
+        Arc::as_ptr(&self.src).cast::<u8>() as usize
     }
 
     /// Returns the input offsets of the text after the leading spaces and
     /// of the end of the line, when the line shares the input text `src`.
-    pub fn source_bounds(&self, src: &Rc<str>) -> Option<(usize, usize)> {
-        Rc::ptr_eq(&self.src, src).then(|| (self.text_start(), self.end))
+    pub fn source_bounds(&self, src: &Arc<str>) -> Option<(usize, usize)> {
+        Arc::ptr_eq(&self.src, src).then(|| (self.text_start(), self.end))
     }
 
     /// Returns true when the line has only spaces and tabs.
     #[inline(always)]
     pub fn is_blank(&self) -> bool {
-        self.blank
+        match self.kind {
+            LineKind::Text => false,
+            LineKind::Blank => true,
+            LineKind::Past => !self.look_past().is_empty(),
+        }
     }
 
     /// Makes a line without up to `n` leading spaces. It shares the text.
@@ -416,11 +445,11 @@ impl Ln {
         let k = self.indent().min(n);
         crate::step(1);
         Ln {
-            src: Rc::clone(&self.src),
+            src: Arc::clone(&self.src),
             off: Cell::new(self.off.get() + k),
             end: self.end,
             spaces: Cell::new(self.indent() - k),
-            blank: self.blank,
+            kind: self.kind,
             flags: self.flags,
             raw: self.raw.clone(),
             n: self.n,
@@ -430,7 +459,49 @@ impl Ln {
     /// Returns the text of the line.
     #[inline(always)]
     pub fn t(&self) -> &str {
+        match self.src.get(self.off.get()..self.end) {
+            Some(text) => text,
+            None => self.look_past(),
+        }
+    }
+
+    /// Returns the text, and leaves no record in a [`Ln::past`] line.
+    pub fn peek(&self) -> &str {
         self.src.get(self.off.get()..self.end).unwrap_or("")
+    }
+
+    /// Makes the line after the last line that a thread can read. It is not
+    /// blank and has no text. It records a call of `t` or `is_blank`.
+    pub fn past() -> Self {
+        Ln {
+            src: Arc::from(""),
+            off: Cell::new(UNREAD),
+            end: 0,
+            spaces: Cell::new(0),
+            kind: LineKind::Past,
+            flags: u8::MAX,
+            raw: None,
+            n: u32::MAX,
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn look_past(&self) -> &str {
+        if self.off.get() == UNREAD {
+            self.off.set(usize::MAX);
+        }
+        ""
+    }
+
+    /// Tells whether this is a [`Ln::past`] line, and leaves no record in it.
+    pub fn is_past(&self) -> bool {
+        self.kind == LineKind::Past
+    }
+
+    /// Tells whether this is a [`Ln::past`] line that the parser read.
+    pub(super) fn was_read(&self) -> bool {
+        self.kind == LineKind::Past && self.off.get() != UNREAD
     }
 
     /// Makes a line from `rest`, which shares the text when it is the end of this line.
@@ -442,17 +513,19 @@ impl Ln {
             crate::step(1);
             let removed = start - base;
             // Only spaces went away: the counts of this line give the new ones.
-            let (spaces, blank) = if removed <= self.indent() {
-                (self.indent() - removed, self.blank)
+            let (spaces, kind) = if removed <= self.indent() {
+                (self.indent() - removed, self.kind)
             } else {
-                indent_and_blank(rest.as_bytes(), (self.flags & LN_HAS_TAB) != 0)
+                let has_tab = (self.flags & LN_HAS_TAB) != 0;
+                let (spaces, blank) = indent_and_blank(rest.as_bytes(), has_tab);
+                (spaces, LineKind::new(blank))
             };
             Ln {
-                src: Rc::clone(&self.src),
+                src: Arc::clone(&self.src),
                 off: Cell::new(self.off.get() + removed),
                 end: self.end,
                 spaces: Cell::new(spaces),
-                blank,
+                kind,
                 flags: self.flags,
                 raw: self.raw.clone(),
                 n,
@@ -699,7 +772,7 @@ impl Parser {
             .last()
             .and_then(|scope| scope.part(lines))
             .unwrap_or_else(|| {
-                let eager = lines.len() > 8 || lines.iter().any(|l| l.t().len() > 256);
+                let eager = lines.len() > 8 || lines.iter().any(|l| l.peek().len() > 256);
                 Tokens {
                     index: eager.then(Rc::default),
                     offset: 0,

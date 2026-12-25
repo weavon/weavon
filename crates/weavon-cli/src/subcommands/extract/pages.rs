@@ -1,9 +1,12 @@
+use crate::BoxError;
+use crate::Result;
+use crate::lists::CollectVec as _;
 use std::cell::Cell;
 use std::io::{BufWriter, ErrorKind, Write};
 use std::path::Path;
 
 use weavon::ast::json::JsonWriter;
-use weavon::{Context, Error, FormatId, Password, Result};
+use weavon::{Context, FormatId, Password};
 use weavon_cos::PageRange;
 use weavon_pages::PageNumber;
 use weavon_understand::{NdjsonWriter, UnderstandOptions, understand_page};
@@ -68,14 +71,12 @@ impl<'a> Request<'a> {
             (true, ..) => "--stream",
             (false, Some(_), _) => "--overlay",
             (false, None, Some(_)) => {
-                return Err(crate::opt_err("Use --pages with --stream or --overlay."));
+                return Err(opt_err!("Use --pages with --stream or --overlay."));
             }
             (false, None, None) => return Ok(false),
         };
         if let Some(other) = self.other_option {
-            return Err(crate::opt_err_fmt(format_args!(
-                "Use {name} without {other}."
-            )));
+            return Err(opt_err!("Use {} without {}.", name, other));
         }
         if input == "-"
             || crate::convert::is_http_url(input)
@@ -85,13 +86,11 @@ impl<'a> Request<'a> {
                     FormatId::Pdf,
                 )
         {
-            return Err(crate::opt_err_fmt(format_args!(
-                "Use {name} with the path of a PDF file."
-            )));
+            return Err(opt_err!("Use {} with the path of a PDF file.", name));
         }
         if output.is_some() && !self.stream {
-            return Err(crate::opt_err(
-                "Use -o with --stream. --overlay takes the path of the SVG files.",
+            return Err(opt_err!(
+                "Use -o with --stream. --overlay takes the path of the SVG files."
             ));
         }
         Ok(true)
@@ -118,14 +117,14 @@ impl<'a> Request<'a> {
             .map_err(|error| crate::native::hints::native_io_error(input, &error))?;
         let mut reader = weavon_pdf::stream_pdf_pages(&file, password, context)?;
         if reader.page_count() == 0 {
-            return Err(Error::Parse("The PDF has no pages.".into()));
+            return Err(parse_err!("The PDF has no pages."));
         }
         let numbers: Vec<PageNumber> = range
             .resolve(reader.page_count())
             .map_err(|error| page_list(self.pages.unwrap_or_default(), &error))?
             .into_iter()
             .filter_map(|index| u32::try_from(index + 1).ok().and_then(PageNumber::new))
-            .collect();
+            .collect_vec();
         if let Some(overlay) = &mut overlay {
             overlay.plan(&numbers, output)?;
         }
@@ -170,7 +169,7 @@ impl<'a> Request<'a> {
             records
                 .into_inner()
                 .flush()
-                .map_err(|error| weavon::error::io_error(name, "withFile", &error))?;
+                .map_err(|error| crate::io_error(name, "withFile", &error))?;
         }
         if !self.json.enabled() && !reader.diagnostics().is_empty() {
             let text = weavon::render_human(reader.diagnostics(), context.source_map(), false);
@@ -182,7 +181,7 @@ impl<'a> Request<'a> {
                 crate::write_stdout(summary(&overlay, &numbers).as_str().as_bytes())?;
             } else if !self.json.enabled() {
                 let files = if count == 1 { "file" } else { "files" };
-                note(&format!("Wrote {count} SVG {files} to {}.", overlay.path));
+                note(&say!("Wrote {} SVG {} to {}.", display: count, files, overlay.path));
             }
         }
         if let Some(file) = file_out {
@@ -215,10 +214,12 @@ fn names(format: Option<&str>, id: FormatId) -> bool {
     format.and_then(FormatId::from_name) == Some(id)
 }
 
-fn page_list(list: &str, error: &weavon_cos::PageRangeError) -> Error {
-    crate::opt_err_fmt(format_args!(
-        "weavon extract: --pages '{list}' is not valid because {error}."
-    ))
+fn page_list(list: &str, error: &weavon_cos::PageRangeError) -> BoxError {
+    opt_err!(
+        "weavon extract: --pages '{}' is not valid because {}.",
+        display: list,
+        error
+    )
 }
 
 struct Pipe<'a> {

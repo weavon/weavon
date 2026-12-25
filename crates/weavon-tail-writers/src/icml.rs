@@ -12,7 +12,7 @@ use weavon_core::{Context, FormatId, LogMessage, WriterOptions};
 use weavon_layout::literal;
 use weavon_templates::Val;
 
-use super::{Budget, fill, fill_into, filled_len, output_limit_error};
+use super::{Budget, fill, fill_into, filled_len, output_limit, output_limit_error};
 
 mod images;
 mod styles;
@@ -56,9 +56,9 @@ pub(super) fn write(
     options: &WriterOptions,
     context: &mut Context,
 ) -> Result<String> {
-    let limits = context.limits;
-    let depth = limits.max_nesting_depth;
+    let depth = context.limits.max_nesting_depth;
     let sections = make_sections(doc.blocks.clone(), false, None, depth)?;
+    let link_budget = Budget::new(output_limit(context));
     let mut state = Renderer {
         context,
         options,
@@ -67,7 +67,7 @@ pub(super) fn write(
         paragraphs: Vec::new(),
         characters: Vec::new(),
         links: Vec::new(),
-        link_budget: Budget::new(limits.max_input_size),
+        link_budget,
         objects: Vec::new(),
     };
     state.blocks(&sections, "");
@@ -164,7 +164,7 @@ struct Renderer<'a> {
 
 impl Renderer<'_> {
     fn limit(&self) -> u64 {
-        self.context.limits.max_input_size
+        output_limit(self.context)
     }
 
     fn checked(&self, text: String) -> Result<String> {
@@ -596,7 +596,7 @@ impl Renderer<'_> {
         style: Style,
         runs: &mut Runs,
     ) {
-        if !self.fits(target.url.len().saturating_add(target.title.len())) {
+        if !self.fits(target.title.len()) {
             return;
         }
         let mut url = String::new();
@@ -731,12 +731,16 @@ impl Renderer<'_> {
     }
 
     fn table(&mut self, table: &Table, prefix: &str) {
+        let style = table.attr.get("custom-style").unwrap_or("Table");
+        if !self.fits(style.len()) {
+            return;
+        }
         let head = table.head.rows.len();
         let rows = super::rows(table);
         let mut output = fill(
             "<Table AppliedTableStyle=\"TableStyle/{}\" HeaderRowCount=\"{}\" BodyRowCount=\"{}\" ColumnCount=\"{}\">",
             &[
-                &xml(table.attr.get("custom-style").unwrap_or("Table")),
+                &xml(style),
                 &weavon_data::usize_str(head),
                 &weavon_data::usize_str(rows.len().saturating_sub(head)),
                 &weavon_data::usize_str(table.col_specs.len()),

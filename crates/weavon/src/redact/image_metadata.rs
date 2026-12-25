@@ -2,7 +2,7 @@
 
 pub(super) type ImageScrubber = fn(&[u8]) -> Option<Vec<u8>>;
 
-fn is_full(mut body: &[u8], table_len: impl Fn(&[u8]) -> Option<usize>) -> bool {
+fn is_full(mut body: &[u8], table_len: fn(&[u8]) -> Option<usize>) -> bool {
     while !body.is_empty() {
         let Some(rest) = table_len(body).and_then(|len| body.get(len..)) else {
             return false;

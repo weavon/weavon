@@ -446,6 +446,13 @@ impl Font {
         Ok(font)
     }
 
+    pub(crate) fn can_give(&self, is_match: fn(&str) -> bool) -> bool {
+        let mapped = self.to_unicode.iter().flat_map(|cmap| &cmap.map);
+        self.unicode.is_some()
+            || mapped.map(|(_, text)| text).any(|text| is_match(text))
+            || self.simple.iter().flatten().any(|text| is_match(text))
+    }
+
     /// Calls `each` for each glyph of a string, stopping when it returns `false`.
     pub(crate) fn glyphs(&self, bytes: &[u8], mut each: impl FnMut(Glyph<'_>) -> bool) {
         let mut position = 0usize;

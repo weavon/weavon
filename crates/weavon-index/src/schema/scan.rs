@@ -18,6 +18,7 @@ const LEADING_WORDS: [&str; 4] = ["the", "this", "our", "your"];
 const LINKS: [&str; 6] = ["shall be", "will be", "equals", "is", "of", "="];
 const MIN_TABLE_COLUMNS: usize = 2;
 pub(super) const ROOT: usize = 0;
+const AMBIGUOUS: usize = usize::MAX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Class {
@@ -30,25 +31,18 @@ pub(super) struct Slot<'s> {
     pub(super) node: &'s Node,
     pub(super) parent: Option<usize>,
     pub(super) children: Vec<usize>,
+    labels: HashMap<String, usize>,
 }
 
 pub(super) struct Fields<'s> {
     pub(super) slots: Vec<Slot<'s>>,
-    labels: HashMap<Label, Vec<usize>>,
     tables: Vec<usize>,
-}
-
-#[derive(PartialEq, Eq, Hash)]
-struct Label {
-    scope: usize,
-    key: String,
 }
 
 impl<'s> Fields<'s> {
     pub(super) fn new(root: &'s Node) -> Self {
         let mut fields = Fields {
             slots: Vec::new(),
-            labels: HashMap::new(),
             tables: Vec::new(),
         };
         fields.add(root, None);
@@ -61,6 +55,7 @@ impl<'s> Fields<'s> {
             node,
             parent,
             children: Vec::new(),
+            labels: HashMap::new(),
         });
         if let Some(parent) = parent {
             self.slots.at_mut(parent).children.push(id);
@@ -68,19 +63,16 @@ impl<'s> Fields<'s> {
                 self.name(parent, label.concat(), id);
             }
             let outer = self.slots.at(parent);
-            if let Some(grand) = outer.parent {
-                let keys: Vec<String> = outer
-                    .node
-                    .labels
-                    .iter()
-                    .flat_map(|outer| {
-                        node.labels
-                            .iter()
-                            .map(move |own| outer.concat() + &own.concat())
-                    })
-                    .collect();
-                for key in keys {
-                    self.name(grand, key, id);
+            if let Slot {
+                node: outer,
+                parent: Some(grand),
+                ..
+            } = *outer
+            {
+                for outer in &outer.labels {
+                    for own in &node.labels {
+                        self.name(grand, outer.concat() + &own.concat(), id);
+                    }
                 }
             }
         }
@@ -96,33 +88,31 @@ impl<'s> Fields<'s> {
     }
 
     fn name(&mut self, scope: usize, key: String, slot: usize) {
-        let slots = self.labels.entry(Label { scope, key }).or_default();
-        if !slots.contains(&slot) {
-            slots.push(slot);
+        let labels = &mut self.slots.at_mut(scope).labels;
+        match labels.get_mut(&key) {
+            Some(held) if *held == slot => {}
+            Some(held) => *held = AMBIGUOUS,
+            None => {
+                labels.insert(key, slot);
+            }
         }
     }
 
     fn find(&self, scopes: &[usize], words: &[String]) -> Option<(usize, Class)> {
         for &scope in scopes.iter().rev() {
+            let labels = &self.slots.at(scope).labels;
             for skip in 0..words.len() {
-                let suffix = Label {
-                    scope,
-                    key: words.at(skip..).concat(),
-                };
-                let Some(slots) = self.labels.get(&suffix) else {
+                let Some(&slot) = labels.get(&words.at(skip..).concat()) else {
                     continue;
                 };
-                let &[slot] = slots.as_slice() else {
+                if slot == AMBIGUOUS {
                     return None;
-                };
+                }
                 if skip == 0 {
                     return Some((slot, Class::Exact));
                 }
-                let head = Label {
-                    scope,
-                    key: words.at(..skip).concat(),
-                };
-                return (!self.labels.contains_key(&head)).then_some((slot, Class::Suffix));
+                return (!labels.contains_key(&words.at(..skip).concat()))
+                    .then_some((slot, Class::Suffix));
             }
         }
         None
@@ -227,11 +217,12 @@ impl Reader<'_, '_> {
                 continue;
             }
             let cells = cells(line, start);
-            let filled: Vec<Range<usize>> = cells
-                .iter()
-                .filter(|cell| !cell.is_empty())
-                .flat_map(|cell| self.split_at_field_labels(&scopes, text, cell.clone()))
-                .collect();
+            let mut filled: Vec<Range<usize>> = Vec::new();
+            for cell in &cells {
+                if !cell.is_empty() {
+                    self.split_at_field_labels(&scopes, text, cell.clone(), &mut filled);
+                }
+            }
             if cells.len() >= 2 {
                 table.push(cells);
             } else {
@@ -301,10 +292,16 @@ impl Reader<'_, '_> {
         scopes: &[usize],
         text: &str,
         cell: Range<usize>,
-    ) -> Vec<Range<usize>> {
+        parts: &mut Vec<Range<usize>>,
+    ) {
         let body = text.at(cell.clone());
         let words = words(body);
-        let mut starts = vec![0];
+        let mut from = 0;
+        let mut add = |part: Range<usize>| {
+            let kept = body.at(part.clone()).trim_end().len();
+            let start = cell.start + part.start;
+            parts.push(start..start + kept);
+        };
         let mut last_label = None;
         for (index, word) in words.iter().enumerate() {
             let Some(label_end) = body
@@ -319,29 +316,19 @@ impl Reader<'_, '_> {
                 continue;
             };
             let first = (previous + 2).max((index + 1).saturating_sub(MAX_LABEL_WORDS));
-            let longest = (first..=index).find(|&start| {
-                body.at(words.at(start).clone())
-                    .starts_with(char::is_alphabetic)
-                    && matches!(
-                        self.find(scopes, body.at(words.at(start).start..label_end)),
-                        Some((_, Class::Exact))
-                    )
-            });
-            if let Some(start) = longest {
-                starts.push(words.at(start).start);
-                last_label = Some(index);
+            for word in words.at(first..=index) {
+                let label = body.at(word.start..label_end);
+                if label.starts_with(char::is_alphabetic)
+                    && matches!(self.find(scopes, label), Some((_, Class::Exact)))
+                {
+                    add(from..word.start);
+                    from = word.start;
+                    last_label = Some(index);
+                    break;
+                }
             }
         }
-        starts.push(body.len());
-        starts
-            .windows(2)
-            .map(|part| {
-                cell.start + part.copy_at(0)
-                    ..cell.start
-                        + part.copy_at(0)
-                        + body.at(part.copy_at(0)..part.copy_at(1)).trim_end().len()
-            })
-            .collect()
+        add(from..body.len());
     }
 
     fn find(&self, scopes: &[usize], label: &str) -> Option<(usize, Class)> {
@@ -551,34 +538,39 @@ impl Reader<'_, '_> {
         let Shape::Object(children) = &item.shape else {
             return None;
         };
-        let scalars: Vec<usize> = (0..children.len())
-            .filter(|&child| matches!(children.at(child).shape, Shape::Scalar(_)))
-            .collect();
+        let mut scalars = Vec::new();
+        for (index, child) in children.iter().enumerate() {
+            if matches!(child.shape, Shape::Scalar(_)) {
+                scalars.push(index);
+            }
+        }
         let mut columns: Vec<Column> = Vec::new();
         for (cell, span) in header.iter().enumerate() {
             let words = label_words(text.at(span.clone()));
             if words.is_empty() || words.len() > MAX_LABEL_WORDS {
                 continue;
             }
-            let named: Vec<(usize, bool)> = scalars
-                .iter()
-                .filter_map(|&child| {
-                    children.at(child).labels.iter().find_map(|label| {
-                        if words.concat() == label.concat() {
-                            Some((child, true))
-                        } else {
-                            words.ends_with(label).then_some((child, false))
-                        }
-                    })
-                })
-                .collect();
-            let exact: Vec<usize> = named.iter().filter(|n| n.1).map(|n| n.0).collect();
-            let pick = match (exact.as_slice(), named.as_slice()) {
-                ([child], _) => Some(*child),
-                ([], [(child, false)]) => Some(*child),
-                _ => None,
-            };
-            if let Some(child) = pick
+            let joined = words.concat();
+            let mut pick: Option<(usize, bool)> = None;
+            let mut tied = false;
+            for &child in &scalars {
+                let Some(exact) = children.at(child).labels.iter().find_map(|label| {
+                    let exact = joined == label.concat();
+                    (exact || words.ends_with(label)).then_some(exact)
+                }) else {
+                    continue;
+                };
+                match pick {
+                    Some((_, true)) if !exact => {}
+                    Some((_, held)) if held == exact => tied = true,
+                    _ => {
+                        tied = false;
+                        pick = Some((child, exact));
+                    }
+                }
+            }
+            if let Some((child, _)) = pick
+                && !tied
                 && !columns.iter().any(|column| column.child == child)
             {
                 columns.push(Column { cell, child });
@@ -608,14 +600,15 @@ impl Reader<'_, '_> {
         for (index, block) in blocks.iter().enumerate() {
             interrupt.poll()?;
             let text = &block.text;
-            let spans: Vec<Range<usize>> = match &scalar.pattern {
-                Some(pattern) => pattern.find_words(text),
-                None => scalar
-                    .choices
-                    .iter()
-                    .flat_map(|choice| whole_words(text, choice))
-                    .collect(),
-            };
+            let mut spans: Vec<Range<usize>> = Vec::new();
+            match &scalar.pattern {
+                Some(pattern) => spans = pattern.find_words(text),
+                None => {
+                    for choice in &scalar.choices {
+                        whole_words(text, choice, &mut spans);
+                    }
+                }
+            }
             for span in spans {
                 if let Some((value, part)) = value::parse(scalar, text.at(span.clone()), false)
                     && part.len() == span.len()
@@ -770,20 +763,20 @@ fn words(text: &str) -> Vec<Range<usize>> {
     out
 }
 
-fn whole_words(text: &str, word: &str) -> Vec<Range<usize>> {
+fn whole_words(text: &str, word: &str, found: &mut Vec<Range<usize>>) {
     let lower = text.to_lowercase();
     let needle = word.to_lowercase();
     if needle.is_empty() || lower.len() != text.len() {
-        return Vec::new();
+        return;
     }
-    lower
-        .match_indices(&needle)
-        .map(|(at, _)| at..at + needle.len())
-        .filter(|span| {
-            !text.at(..span.start).ends_with(char::is_alphanumeric)
-                && !text.at(span.end..).starts_with(char::is_alphanumeric)
-        })
-        .collect()
+    for (at, _) in lower.match_indices(&needle) {
+        let end = at + needle.len();
+        if !text.at(..at).ends_with(char::is_alphanumeric)
+            && !text.at(end..).starts_with(char::is_alphanumeric)
+        {
+            found.push(at..end);
+        }
+    }
 }
 
 #[cfg(test)]

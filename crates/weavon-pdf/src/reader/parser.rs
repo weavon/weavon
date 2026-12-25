@@ -222,6 +222,10 @@ fn parse_error_str(message: &str) -> BoxError {
     )))
 }
 
+fn token_limit() -> BoxError {
+    parse_error_str("the data has more tokens than the limit")
+}
+
 fn kernel_error(error: &CosError) -> BoxError {
     match error {
         CosError::Malformed {
@@ -289,7 +293,7 @@ impl<'a> Lexer<'a> {
     /// Returns the next token, or `None` at the end of the data.
     pub(crate) fn next(&mut self) -> Result<Option<Token<'a>>> {
         if self.at_token_limit() {
-            return Err(parse_error("the data has more tokens than the limit"));
+            return Err(token_limit());
         }
         let mut lexer = self.kernel();
         let token = lexer.next_token();
@@ -340,19 +344,15 @@ impl<'a> Parser<'a> {
     /// Parses an object that starts with `token`.
     pub(crate) fn object_from(&mut self, token: Token<'a>, depth: usize) -> Result<Object> {
         Ok(match token {
-            Token::Int(value) => self.maybe_reference(value),
+            Token::Int(value) => self.maybe_reference(value)?,
             Token::Real(value) => Object::Real(value),
             Token::Name(name) => Object::Name(name.into()),
             Token::Str(bytes) => Object::Str(bytes.into()),
             Token::ArrayOpen => {
                 self.check_depth(depth)?;
                 let mut items = Vec::new();
-                loop {
-                    match self.lexer.next()? {
-                        None => return Err(parse_error("unterminated array")),
-                        Some(Token::ArrayClose) => break,
-                        Some(token) => items.push(self.object_from(token, depth + 1)?),
-                    }
+                while let Some(token) = self.item()? {
+                    items.push(self.object_from(token, depth + 1)?);
                 }
                 Object::Array(items.into())
             }
@@ -376,7 +376,31 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn check_depth(&self, depth: usize) -> Result<()> {
+    pub(super) fn item(&mut self) -> Result<Option<Token<'a>>> {
+        match self.lexer.next()? {
+            None => Err(parse_error("unterminated array")),
+            Some(Token::ArrayClose) => Ok(None),
+            token => Ok(token),
+        }
+    }
+
+    pub(super) fn entry(&mut self) -> Result<Option<(String, Token<'a>)>> {
+        loop {
+            let key = match self.lexer.next()? {
+                None => return Err(parse_error("unterminated dictionary")),
+                Some(Token::DictClose) => return Ok(None),
+                Some(Token::Name(key)) => key,
+                Some(_) => continue,
+            };
+            return match self.lexer.next()? {
+                None => Err(parse_error("unterminated dictionary")),
+                Some(Token::DictClose) => Ok(None),
+                Some(token) => Ok(Some((key, token))),
+            };
+        }
+    }
+
+    pub(super) fn check_depth(&self, depth: usize) -> Result<()> {
         if depth >= self.max_depth {
             return Err(parse_error(weavon_ast::join_text!(
                 "objects nest deeper than ",
@@ -389,22 +413,8 @@ impl<'a> Parser<'a> {
 
     fn dict_body(&mut self, depth: usize) -> Result<Dict> {
         let mut entries = Vec::new();
-        loop {
-            let key = match self.lexer.next()? {
-                None => return Err(parse_error("unterminated dictionary")),
-                Some(Token::DictClose) => break,
-                Some(Token::Name(key)) => key,
-                // A key that is not a name: skip it.
-                Some(_) => continue,
-            };
-            match self.lexer.next()? {
-                None => return Err(parse_error("unterminated dictionary")),
-                Some(Token::DictClose) => break,
-                Some(token) => {
-                    let value = self.object_from(token, depth + 1)?;
-                    entries.push((key, value));
-                }
-            }
+        while let Some((key, token)) = self.entry()? {
+            entries.push((key, self.object_from(token, depth + 1)?));
         }
         entries.sort_cold_by(|(a, _), (b, _)| a.cmp(b));
         // The last value of a key applies.
@@ -421,17 +431,25 @@ impl<'a> Parser<'a> {
 
     /// Reads `n g R` as a reference. Any other input after the first
     /// integer stays unread.
-    fn maybe_reference(&mut self, value: i64) -> Object {
+    fn maybe_reference(&mut self, value: i64) -> Result<Object> {
         let save = self.lexer.pos;
         if let Ok(id) = u32::try_from(value)
-            && let Ok(Some(Token::Int(generation))) = self.lexer.next()
+            && let Some(Token::Int(generation)) = self.lookahead()?
             && let Ok(generation) = u16::try_from(generation)
-            && let Ok(Some(Token::Keyword(b"R"))) = self.lexer.next()
+            && let Some(Token::Keyword(b"R")) = self.lookahead()?
         {
-            return Object::Ref(id, generation);
+            return Ok(Object::Ref(id, generation));
         }
         self.lexer.pos = save;
-        Object::Int(value)
+        Ok(Object::Int(value))
+    }
+
+    /// Returns `None` for bytes that are no token. The token limit is an error.
+    fn lookahead(&mut self) -> Result<Option<Token<'a>>> {
+        if self.lexer.at_token_limit() {
+            return Err(token_limit());
+        }
+        Ok(self.lexer.next().unwrap_or(None))
     }
 }
 

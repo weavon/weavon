@@ -1,6 +1,6 @@
 use std::f64::consts::PI;
 
-use crate::VectorError;
+use crate::VecResult;
 use crate::scene::{LineCap, LineJoin, PathSeg, Stroke, Transform};
 
 use super::FlattenBudget;
@@ -16,7 +16,7 @@ pub(super) fn stroke_to_polygons(
     width: u32,
     height: u32,
     budget: &mut FlattenBudget<'_>,
-) -> Result<Vec<Vec<(f64, f64)>>, VectorError> {
+) -> VecResult<Vec<Vec<(f64, f64)>>> {
     let hw = stroke.width * 0.5;
     if !(hw > 0.0 && hw.is_finite()) {
         return Ok(Vec::new());
@@ -108,7 +108,7 @@ fn stroke_subpath(
     miter_limit: f64,
     budget: &mut FlattenBudget<'_>,
     out: &mut Vec<Vec<(f64, f64)>>,
-) -> Result<(), VectorError> {
+) -> VecResult<()> {
     // Deduplicate consecutive identical points.
     let mut pts: Vec<(f64, f64)> = Vec::with_capacity(sp.pts.len());
     for &p in &sp.pts {

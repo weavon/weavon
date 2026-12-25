@@ -74,9 +74,9 @@ An input that passes a cap ends with the failure `Limit`.
 
 ## Fuel
 
-The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. The fuel grows in proportion to the number of segments. `--sandbox` sets the restricted limit. The table is for segments with ten words in the source and the target together.
+The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. The fuel grows in proportion to the number of segments. The table is for segments with ten words in the source and the target together.
 
-| Format | Fuel for each segment | Restricted limit, 25 million | Default limit, 50 million |
+| Format | Fuel for each segment | Restricted limit, 25 million | Library default, 50 million |
 | --- | --- | --- | --- |
 | XLIFF | approximately 46,000 | 540 segments | 1,080 segments |
 | PO | approximately 25,000 | 990 messages | 1,980 messages |

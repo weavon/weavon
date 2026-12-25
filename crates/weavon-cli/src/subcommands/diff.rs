@@ -2,6 +2,8 @@
 
 mod matrix;
 
+use crate::Result;
+use crate::cold_text::MessageId;
 use std::collections::HashMap;
 use std::io::IsTerminal;
 use weavon::shared::IntoText;
@@ -11,7 +13,7 @@ use weavon::ast::diff::{DiffOptions, DiffStats, diff_documents, render_criticmar
 use weavon::ast::walk::{VisitorMut, walk_mut};
 use weavon::ast::{Inline, Pandoc};
 use weavon::{
-    CompatMode, Context, Error, Extension, FormatId, MediaBag, Output, Result, WriterOptions,
+    CompatMode, Context, Error, Extension, FormatId, MediaBag, Output, WriterOptions,
     default_extensions, formats,
 };
 use weavon_archive::media::{hashed_media_path, sha1_hex};
@@ -22,14 +24,20 @@ use super::document::{
     refuse_output_over_input, refuse_outside_current_folder, run_context, write_regular_output,
 };
 
-const KNOWN: &str = "from from-old from-new to author date no-word-level stats standalone output exit-code matrix sandbox help";
+const KNOWN: MessageId = text_id!(
+    "from from-old from-new to author date no-word-level stats standalone output exit-code matrix sandbox help"
+);
 
-pub(super) const OPTIONS: &str = "\
+pub(super) fn option_lines() -> &'static str {
+    cold!(
+        "\
 \x20     --matrix            Put the clauses of two or more documents side by side, and
                           compare the pages of PDF files. The first document that
                           has a clause is the reference. json gives the texts.
       --sandbox           Read only the inputs, and only from the current folder.
-";
+"
+    )
+}
 
 /// The output forms of a diff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,11 +88,10 @@ impl DiffFormat {
 
 fn refuse_binary_terminal(format: DiffFormat, output: Option<&str>) -> Result<()> {
     match format.binary_name() {
-        Some(name) if output.is_none() && std::io::stdout().is_terminal() => {
-            Err(crate::app_err_fmt(format_args!(
-                "Cannot write {name} output to terminal.\nSpecify an output file using the -o option."
-            )))
-        }
+        Some(name) if output.is_none() && std::io::stdout().is_terminal() => Err(app_err!(
+            "Cannot write {} output to terminal.\nSpecify an output file using the -o option.",
+            name
+        )),
         _ => Ok(()),
     }
 }
@@ -102,19 +109,17 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "-f" | "--from" => from = Some(args.value(name, value)?),
-                "--from-old" => from_old = Some(args.value(name, value)?),
-                "--from-new" => from_new = Some(args.value(name, value)?),
+                "-f" | "--from" => from = Some(args.text(name, value)?),
+                "--from-old" => from_old = Some(args.text(name, value)?),
+                "--from-new" => from_new = Some(args.text(name, value)?),
                 "-t" | "--to" => {
                     let format = args.text(name, value)?;
                     to = Some(DiffFormat::parse(format).ok_or_else(|| {
-                        crate::opt_err_fmt(format_args!(
-                            "weavon diff: unknown output format '{format}'. The formats are criticmarkup, html, markdown, docx, json and pdf."
-                        ))
+                        opt_err!("weavon diff: unknown output format '{}'. The formats are criticmarkup, html, markdown, docx, json and pdf.", format)
                     })?);
                 },
-                "--author" => options.author = Some(args.value(name, value)?.into_text()),
-                "--date" => options.date = Some(args.value(name, value)?.into_text()),
+                "--author" => options.author = Some(args.text(name, value)?.into_text()),
+                "--date" => options.date = Some(args.text(name, value)?.into_text()),
                 "--no-word-level" => {
                     args.flag(name, value)?;
                     options.word_level = false;
@@ -139,7 +144,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                     args.flag(name, value)?;
                     sandbox = true;
                 },
-                "-o" | "--output" => output = Some(args.value(name, value)?),
+                "-o" | "--output" => output = Some(args.text(name, value)?),
                 _ => return Err(args.unknown(name)),
             },
             Arg::Positional(path) => inputs.push(path),
@@ -148,30 +153,30 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     if matrix {
         let is_diff = options != DiffOptions::default() || stats;
         if is_diff || from_old.is_some() || from_new.is_some() || inputs.len() < 2 {
-            return Err(crate::opt_err(
-                "weavon diff: --matrix needs two or more documents, and accepts only -f, -t, -s, -o, --exit-code and --sandbox.",
+            return Err(opt_err!(
+                "weavon diff: --matrix needs two or more documents, and accepts only -f, -t, -s, -o, --exit-code and --sandbox."
             ));
         }
         let format = match to {
             None if json == crate::JsonMode::Output && output.is_none() => DiffFormat::Json,
-            None => match DiffFormat::for_output(output.as_deref()) {
+            None => match DiffFormat::for_output(output) {
                 DiffFormat::CriticMarkup => DiffFormat::Markdown,
                 format => format,
             },
             Some(DiffFormat::CriticMarkup) => {
-                return Err(crate::opt_err(
-                    "weavon diff: the output formats of --matrix are html, markdown, docx, json and pdf.",
+                return Err(opt_err!(
+                    "weavon diff: the output formats of --matrix are html, markdown, docx, json and pdf."
                 ));
             }
             Some(format) => format,
         };
-        refuse_binary_terminal(format, output.as_deref())?;
+        refuse_binary_terminal(format, output)?;
         let differs = matrix::run(matrix::Request {
             inputs: &inputs,
             from,
             format,
             standalone,
-            output: output.as_deref(),
+            output,
             sandbox,
         })?;
         return Ok(i32::from(exit_code && differs));
@@ -180,23 +185,23 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         return Err(args.extra(extra));
     }
     let [old_path, new_path] = inputs.as_slice() else {
-        return Err(crate::opt_err(
-            "weavon diff: give two inputs, OLD and NEW.\nTry weavon diff --help for more information.",
+        return Err(opt_err!(
+            "weavon diff: give two inputs, OLD and NEW.\nTry weavon diff --help for more information."
         ));
     };
     for input in [old_path, new_path] {
         if sandbox && !is_stdin(Some(input)) {
             refuse_outside_current_folder(input)?;
         }
-        refuse_output_over_input(input, output.as_deref())?;
+        refuse_output_over_input(input, output)?;
     }
-    let format = to.unwrap_or_else(|| match output.as_deref() {
+    let format = to.unwrap_or_else(|| match output {
         None if json == crate::JsonMode::Output => DiffFormat::Json,
         path => DiffFormat::for_output(path),
     });
-    refuse_binary_terminal(format, output.as_deref())?;
+    refuse_binary_terminal(format, output)?;
     let mut media = MediaNames::new(format.binary_name().is_some());
-    let mut read = |path: &str, format: Option<String>| -> Result<Pandoc> {
+    let mut read = |path: &str, format: Option<&str>| -> Result<Pandoc> {
         let options = LoadOptions {
             from: format,
             ..LoadOptions::default()
@@ -215,7 +220,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         );
         Ok(doc)
     };
-    let old = read(old_path, from_old.or_else(|| from.clone()))?;
+    let old = read(old_path, from_old.or(from))?;
     let new = read(new_path, from_new.or(from))?;
     let result = diff_documents(&old, &new, &options);
     if stats {
@@ -224,7 +229,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let mut context = run_context(sandbox);
     context.media = media.bag;
     let bytes = render(&result.document, format, standalone, context)?;
-    write_regular_output(output.as_deref(), &bytes, "-o takes")?;
+    write_regular_output(output, &bytes, "-o takes")?;
     let differs = old.meta != new.meta
         || result.stats.blocks_added > 0
         || result.stats.blocks_removed > 0
@@ -288,9 +293,9 @@ impl VisitorMut for NameMedia<'_> {
 }
 
 fn stats_line(stats: &DiffStats) -> String {
-    format!(
+    say!(
         "Blocks: {} unchanged, {} added, {} removed, {} modified. Words: {} added, {} removed.",
-        stats.blocks_unchanged,
+        display: stats.blocks_unchanged,
         stats.blocks_added,
         stats.blocks_removed,
         stats.blocks_modified,
@@ -322,7 +327,11 @@ fn render(
         DiffFormat::Pdf => {
             let mut options = WriterOptions::default();
             options.native_features = true;
-            return weavon_pdf::write_embedded_pdf_from_writer_options(doc, &options, &mut context);
+            return Ok(weavon_pdf::write_embedded_pdf_from_writer_options(
+                doc,
+                &options,
+                &mut context,
+            )?);
         }
     };
     let mut options = WriterOptions::default();
@@ -353,20 +362,21 @@ fn write(
     options: &WriterOptions,
     context: &mut Context,
 ) -> Result<Output> {
-    formats::writer_with_mode(name, CompatMode::Native)
+    Ok(formats::writer_with_mode(name, CompatMode::Native)
         .ok_or_else(|| Error::UnknownWriter(name.into_text()))?
-        .write(doc, options, context)
+        .write(doc, options, context)?)
 }
 
 /// Returns a complete HTML page around a diff fragment.
 fn html_page(body: &str) -> String {
-    format!(
+    say!(
         "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<title>Diff</title>\n<style>\n\
-         ins, .insertion {{ background: #e6ffec; text-decoration: none; }}\n\
-         del, .deletion {{ background: #ffebe9; text-decoration: line-through; }}\n\
-         div.insertion {{ border-left: 3px solid #2da44e; padding-left: 0.75em; }}\n\
-         div.deletion {{ border-left: 3px solid #cf222e; padding-left: 0.75em; }}\n\
-         </style>\n</head>\n<body>\n{body}</body>\n</html>\n"
+         ins, .insertion { background: #e6ffec; text-decoration: none; }\n\
+         del, .deletion { background: #ffebe9; text-decoration: line-through; }\n\
+         div.insertion { border-left: 3px solid #2da44e; padding-left: 0.75em; }\n\
+         div.deletion { border-left: 3px solid #cf222e; padding-left: 0.75em; }\n\
+         </style>\n</head>\n<body>\n{}</body>\n</html>\n",
+        body
     )
 }
 

@@ -13,7 +13,7 @@ impl Parser<'_> {
         text: &str,
         pos: usize,
         prev: Option<char>,
-        look: &mut Matches,
+        look: &mut Matches<'_>,
         depth: usize,
         top_level: bool,
     ) -> Result<Option<(usize, Inline)>> {
@@ -26,10 +26,6 @@ impl Parser<'_> {
         let Some(after_char) = rest.get(ch.len_utf8()..) else {
             return Ok(None);
         };
-        let textile = self.format == Format::Textile;
-        let haddock = self.format == Format::Haddock;
-        let muse = self.format == Format::Muse;
-        let t2t = self.format == Format::T2t;
         let at = Cursor {
             text,
             pos,
@@ -40,72 +36,54 @@ impl Parser<'_> {
             prev,
             depth,
             top_level,
-            textile,
-            haddock,
-            muse,
-            t2t,
         };
-        if let Break(atom) = self.muse_anchor(&at) {
-            return Ok(atom);
+        // Returns from `atom` with the result of the first reader that stops
+        // the search.
+        macro_rules! first {
+            ($($found:expr),+ $(,)?) => {{
+                $(if let Break(atom) = $found {
+                    return Ok(atom);
+                })+
+            }};
         }
-        if let Break(atom) = self.opml_quotes(&at) {
-            return Ok(atom);
+        match self.format {
+            Format::Textile => first!(
+                self.entity(&at, look),
+                self.textile_glyphs(&at, look),
+                self.code_span(&at, '@', look),
+                self.note_reference(&at, look),
+                self.textile_link(&at, look)?,
+                self.textile_image(&at, look),
+                self.textile_tt(&at, look),
+                self.angle(&at, look)?,
+            ),
+            Format::Muse => first!(
+                self.muse_anchor(&at),
+                self.muse_breaks(&at),
+                self.entity(&at, look),
+                self.code_span(&at, '=', look),
+                self.note_reference(&at, look),
+                self.muse_link(&at, look)?,
+                self.muse_raw_tag(&at, look),
+                self.muse_literal(&at, look),
+            ),
+            Format::T2t => first!(
+                self.t2t_emphasis(&at),
+                self.t2t_macro_value(&at)?,
+                self.t2t_verbatim(&at, look),
+                self.t2t_link(&at, look)?,
+                self.t2t_bare_url(&at),
+            ),
+            Format::Haddock => first!(
+                self.haddock_escape(&at, look),
+                self.entity(&at, look),
+                self.haddock_markup(&at, look),
+                self.angle(&at, look)?,
+            ),
+            Format::Opml => first!(self.opml_quotes(&at), self.entity(&at, look)),
+            Format::Vimdoc => {}
         }
-        if let Break(atom) = self.muse_breaks(&at) {
-            return Ok(atom);
-        }
-        if let Break(atom) = self.haddock_escape(&at, look) {
-            return Ok(atom);
-        }
-        if let Break(atom) = self.entity(&at, look) {
-            return Ok(atom);
-        }
-        if let Break(atom) = self.textile_glyphs(&at, look) {
-            return Ok(atom);
-        }
-        if let Break(atom) = self.code_span(&at, look) {
-            return Ok(atom);
-        }
-        if let Break(atom) = self.haddock_markup(&at, look) {
-            return Ok(atom);
-        }
-        if let Break(atom) = self.t2t_emphasis(&at) {
-            return Ok(atom);
-        }
-        if let Break(atom) = self.t2t_macro_value(&at)? {
-            return Ok(atom);
-        }
-        if let Break(atom) = self.t2t_verbatim(&at, look) {
-            return Ok(atom);
-        }
-        if let Break(atom) = self.note_reference(&at, look) {
-            return Ok(atom);
-        }
-        if let Break(atom) = self.textile_link(&at, look)? {
-            return Ok(atom);
-        }
-        if let Break(atom) = self.textile_image(&at, look) {
-            return Ok(atom);
-        }
-        if let Break(atom) = self.muse_link(&at, look)? {
-            return Ok(atom);
-        }
-        if let Break(atom) = self.t2t_link(&at, look)? {
-            return Ok(atom);
-        }
-        if let Break(atom) = self.t2t_bare_url(&at) {
-            return Ok(atom);
-        }
-        if let Break(atom) = self.textile_tt(&at, look) {
-            return Ok(atom);
-        }
-        if let Break(atom) = self.muse_raw_tag(&at, look) {
-            return Ok(atom);
-        }
-        if let Break(atom) = self.muse_literal(&at, look) {
-            return Ok(atom);
-        }
-        self.angle(&at, look)
+        Ok(None)
     }
 
     fn opml_quotes(&self, at: &Cursor<'_>) -> ControlFlow<Atom> {
@@ -117,14 +95,13 @@ impl Parser<'_> {
             prev,
             ..
         } = *at;
-        if self.format == Format::Opml && self.smart() && rest.starts_with("\"\"") {
+        if self.smart() && rest.starts_with("\"\"") {
             return Break(Some((
                 pos + 2,
                 Inline::Quoted(QuoteType::DoubleQuote, Vec::new()),
             )));
         }
-        if self.format == Format::Opml
-            && self.smart()
+        if self.smart()
             && ch == '\''
             && prev.is_some_and(char::is_alphanumeric)
             && after_char.starts_with(char::is_alphanumeric)
@@ -137,18 +114,10 @@ impl Parser<'_> {
         Continue(())
     }
 
-    fn entity(&self, at: &Cursor<'_>, look: &mut Matches) -> ControlFlow<Atom> {
-        let Cursor {
-            text,
-            pos,
-            ch,
-            haddock,
-            t2t,
-            ..
-        } = *at;
+    fn entity(&self, at: &Cursor<'_>, look: &mut Matches<'_>) -> ControlFlow<Atom> {
+        let Cursor { text, pos, ch, .. } = *at;
         if self.decode_entities
             && ch == '&'
-            && !t2t
             && let Some(end) = look.next(';', pos + 1)
             && end - pos <= 40
         {
@@ -164,7 +133,7 @@ impl Parser<'_> {
                         let mut buf = [0u8; 4];
                         weavon_core::shared::text_from(c.encode_utf8(&mut buf))
                     })
-            } else if haddock {
+            } else if self.format == Format::Haddock {
                 None
             } else {
                 shared::named_entity(name).map(weavon_ast::Text::new)
@@ -176,17 +145,9 @@ impl Parser<'_> {
         Continue(())
     }
 
-    fn code_span(&self, at: &Cursor<'_>, look: &mut Matches) -> ControlFlow<Atom> {
-        let Cursor {
-            text,
-            pos,
-            ch,
-            textile,
-            muse,
-            ..
-        } = *at;
-        // Find the first closer for each atomic delimiter with a forward cursor.
-        if (textile && ch == '@' || muse && ch == '=')
+    fn code_span(&self, at: &Cursor<'_>, mark: char, look: &mut Matches<'_>) -> ControlFlow<Atom> {
+        let Cursor { text, pos, ch, .. } = *at;
+        if ch == mark
             && let Some(end) = look.next(ch, pos + 1)
             && end > pos + 1
             && look.next('\n', pos + 1).is_none_or(|line| line > end)
@@ -206,16 +167,10 @@ impl Parser<'_> {
         Continue(())
     }
 
-    fn note_reference(&self, at: &Cursor<'_>, look: &mut Matches) -> ControlFlow<Atom> {
-        let Cursor {
-            text,
-            pos,
-            ch,
-            textile,
-            muse,
-            ..
-        } = *at;
-        if (ch == '[' && (textile || muse) || ch == '{' && muse)
+    fn note_reference(&self, at: &Cursor<'_>, look: &mut Matches<'_>) -> ControlFlow<Atom> {
+        let Cursor { text, pos, ch, .. } = *at;
+        let muse = self.format == Format::Muse;
+        if (ch == '[' || ch == '{' && muse)
             && let Some(end) = look.next(if ch == '[' { ']' } else { '}' }, pos + 1)
         {
             let name = weavon_core::shared::str_range(text, pos + 1, end);
@@ -236,21 +191,19 @@ impl Parser<'_> {
         Continue(())
     }
 
-    fn angle(&mut self, at: &Cursor<'_>, look: &mut Matches) -> Result<Atom> {
+    fn angle(&mut self, at: &Cursor<'_>, look: &mut Matches<'_>) -> Result<ControlFlow<Atom>> {
         let Cursor {
             text,
             pos,
             ch,
             depth,
-            textile,
-            haddock,
             ..
         } = *at;
         if ch == '<'
             && let Some(end) = look.next('>', pos + 1)
         {
             let body = weavon_core::shared::str_range(text, pos + 1, end);
-            if haddock
+            if self.format == Format::Haddock
                 && !body.is_empty()
                 && !body.starts_with("<<<")
                 && look.next('\n', pos + 1).is_none_or(|line| line > end)
@@ -266,7 +219,7 @@ impl Parser<'_> {
                     .next('<', pos + 1 + usize::from(image))
                     .is_some_and(|next| next < end)
                 {
-                    return Ok(None);
+                    return Ok(Break(None));
                 }
                 let (url, label) = body.split_once(char::is_whitespace).unwrap_or((body, body));
                 if !url.is_empty() && !url.contains('<') {
@@ -289,24 +242,24 @@ impl Parser<'_> {
                     } else {
                         Inline::link(Attr::default(), xs, Target::new(url, url))
                     };
-                    return Ok(Some((end + 1 + usize::from(image), node)));
+                    return Ok(Break(Some((end + 1 + usize::from(image), node))));
                 }
             }
-            if textile
+            if self.format == Format::Textile
                 && body
                     .trim_start_matches('/')
                     .starts_with(|c: char| c.is_ascii_alphabetic() || c == '!')
                 && look.next('<', pos + 1).is_none_or(|next| next > end)
             {
-                return Ok(Some((
+                return Ok(Break(Some((
                     end + 1,
                     Inline::raw_inline(
                         RawFormat::new("html"),
                         weavon_core::shared::text_from(text.at(pos..=end)),
                     ),
-                )));
+                ))));
             }
         }
-        Ok(None)
+        Ok(Continue(()))
     }
 }

@@ -1,15 +1,17 @@
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Row, Table};
-use weavon_layout::{Doc, chomp, cr, lblock, literal, real_length};
+use weavon_layout::{real_length, tape_to_doc};
 
 use super::Render;
 
 const MAX_TABLE_OUTPUT_BYTES: u64 = 64 << 20;
 
 impl Render<'_> {
-    pub(super) fn table(&mut self, table: &Table, depth: usize) -> Result<Doc> {
-        let caption = self.caption(&table.caption.long, false, depth)?;
+    pub(super) fn table(&mut self, table: &Table, depth: usize) -> Result<()> {
+        let outer = self.out.begin();
+        self.caption(&table.caption.long, false, depth)?;
+        let caption = self.out.end(outer);
         let cols = table.col_specs.len();
         let has_header = table
             .head
@@ -17,7 +19,8 @@ impl Render<'_> {
             .first()
             .is_some_and(|row| row.cells.iter().any(|cell| !cell.content.is_empty()));
         if has_header && cols == 0 {
-            return Ok(caption);
+            self.out.append(caption);
+            return Ok(());
         }
         let head_rows = if has_header {
             table.head.rows.as_slice()
@@ -85,7 +88,6 @@ impl Render<'_> {
             .checked_add(u64::try_from(size).map_err(|_| size_error())?)
             .filter(|&bytes| bytes <= limit)
             .ok_or_else(size_error)?;
-        let mut first = Doc::default();
         let mut output = String::with_capacity(size);
         for (i, (row, height)) in rendered.iter().zip(heights).enumerate() {
             for line in 0..height {
@@ -103,8 +105,9 @@ impl Render<'_> {
                 output.push('\n');
             }
             if i == 0 && height > 1 {
-                // Each line of the first row starts in the column of its first line.
-                first = lblock(line_width - 1, literal(std::mem::take(&mut output))) + cr();
+                self.out.row_lines(&output);
+                self.out.cr();
+                output.clear();
             }
             if i == 0 && has_header {
                 output.push('|');
@@ -117,7 +120,10 @@ impl Render<'_> {
                 output.push_str("|\n");
             }
         }
-        Ok(first + literal(output.trim_end_matches('\n')) + cr() + caption)
+        self.out.text(output.trim_end_matches('\n'));
+        self.out.cr();
+        self.out.append(caption);
+        Ok(())
     }
 
     fn charge_cells(&mut self, cells: usize) -> Result<()> {
@@ -151,10 +157,12 @@ impl Render<'_> {
             let height = usize::try_from(cell.row_span.max(1)).unwrap_or(usize::MAX);
             let width = usize::try_from(cell.col_span.max(1)).unwrap_or(usize::MAX);
             let end = column.saturating_add(width).min(spans.len());
-            let content = self.blocks(&cell.content, depth + 1)?;
-            *offsets.at_mut(column) = content.offset();
-            *columns.at_mut(column) = chomp(content)
-                .render(None)
+            let outer = self.out.begin();
+            self.blocks(&cell.content, depth + 1)?;
+            let content = self.out.end_tape(outer);
+            *offsets.at_mut(column) = tape_to_doc(&content).offset();
+            *columns.at_mut(column) = (self.out.render(&content))
+                .trim_end_matches('\n')
                 .split('\n')
                 .map(str::to_owned)
                 .collect();

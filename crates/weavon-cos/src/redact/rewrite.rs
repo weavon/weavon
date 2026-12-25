@@ -346,7 +346,7 @@ impl<'p> Redactor<'p> {
             let format = image::format(&codec);
             let mut is_read = true;
             if let Some(format) = format.filter(|_| self.strips_images) {
-                let clean = format.without(&decoded, &|_| true);
+                let clean = format.without(&decoded, true, &|_| false);
                 is_read = clean.is_some();
                 if let Some(clean) = clean.filter(|clean| *clean != decoded) {
                     for key in [&b"F"[..], b"DP", b"L"] {

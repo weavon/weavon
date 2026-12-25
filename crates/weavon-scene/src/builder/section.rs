@@ -76,7 +76,7 @@ impl SceneBuilder {
 
     /// Adds a story for the speaker notes of a slide.
     pub fn slide_notes(&mut self) -> Result<StoryId, SceneError> {
-        self.new_story(StoryKind::SlideNotes)
+        Ok(self.new_story(StoryKind::SlideNotes)?)
     }
 
     /// Adds a cell style of a workbook.
@@ -95,18 +95,18 @@ impl SceneBuilder {
         Ok(id)
     }
 
-    fn check_master(&self, id: SlideMasterId) -> Result<(), SceneError> {
+    fn check_master(&self, id: SlideMasterId) -> Result<(), Fault> {
         self.check(id.tag, id.ix, self.doc.slide_masters.len())
     }
 
-    fn check_sheet_style(&self, id: Option<SheetStyleId>) -> Result<(), SceneError> {
+    fn check_sheet_style(&self, id: Option<SheetStyleId>) -> Result<(), Fault> {
         match id {
             Some(id) => self.check(id.tag, id.ix, self.doc.sheet_styles.len()),
             None => Ok(()),
         }
     }
 
-    fn check_headers(&self, headers: &HeaderSet, kind: StoryKind) -> Result<(), SceneError> {
+    fn check_headers(&self, headers: &HeaderSet, kind: StoryKind) -> Result<(), Fault> {
         for story in [headers.default, headers.first, headers.even]
             .into_iter()
             .flatten()
@@ -116,38 +116,51 @@ impl SceneBuilder {
         Ok(())
     }
 
-    fn check_story_kind(&self, story: StoryId, kind: StoryKind) -> Result<(), SceneError> {
+    fn check_story_kind(&self, story: StoryId, kind: StoryKind) -> Result<(), Fault> {
         self.check_story(story)?;
         if self.doc.stories.at(story.index()).kind != kind {
-            return Err(SceneError::StoryKind { story });
+            return Err(SceneError::StoryKind { story }.into());
         }
         Ok(())
     }
 
-    fn check_shapes(&self, shapes: &[DrawingId]) -> Result<(), SceneError> {
-        let mut seen = HashSet::new();
+    fn check_shapes(&mut self, shapes: &[DrawingId]) -> Result<(), Fault> {
+        let mut fits = 0;
+        let mut result = Ok(());
         for &drawing in shapes {
-            self.check_drawing(drawing)?;
-            let ix = drawing.index();
-            let floats = matches!(
-                self.doc.drawings.at(ix).placement,
-                DrawingPlacement::Floating { .. }
-            );
-            let fits = floats
-                && self.doc.drawing_owner.copy_at(ix) == self.doc.body
-                && self.doc.drawing_anchor.at(ix).is_none()
-                && !self.listed.contains(&drawing)
-                && seen.insert(drawing);
-            if !fits {
-                return Err(SceneError::ShapeList { drawing });
+            result = self.check_shape(drawing);
+            if result.is_err() {
+                break;
             }
+            *self.listed.at_mut(drawing.index()) = true;
+            fits += 1;
+        }
+        for drawing in shapes.at(..fits) {
+            *self.listed.at_mut(drawing.index()) = false;
+        }
+        result
+    }
+
+    fn check_shape(&self, drawing: DrawingId) -> Result<(), Fault> {
+        self.check_drawing(drawing)?;
+        let ix = drawing.index();
+        let floats = matches!(
+            self.doc.drawings.at(ix).placement,
+            DrawingPlacement::Floating { .. }
+        );
+        let fits = floats
+            && self.doc.drawing_owner.copy_at(ix) == self.doc.body
+            && self.doc.drawing_anchor.at(ix).is_none()
+            && !self.listed.copy_at(ix);
+        if !fits {
+            return Err(SceneError::ShapeList { drawing }.into());
         }
         Ok(())
     }
 
     fn list_shapes(&mut self, shapes: &[DrawingId], section: Option<SectionId>) {
         for (z, &drawing) in shapes.iter().enumerate() {
-            self.listed.insert(drawing);
+            *self.listed.at_mut(drawing.index()) = true;
             let shape = self.doc.drawings.at_mut(drawing.index());
             if let DrawingPlacement::Floating { floating } = &mut shape.placement {
                 floating.z.relative_height = z as u32;
@@ -158,7 +171,7 @@ impl SceneBuilder {
         }
     }
 
-    fn check_slide(&self, slide: &SlideSection) -> Result<(), SceneError> {
+    fn check_slide(&mut self, slide: &SlideSection) -> Result<(), Fault> {
         match slide.base {
             SlideBase::None => {}
             SlideBase::Master { master } => self.check_master(master)?,
@@ -172,7 +185,7 @@ impl SceneBuilder {
         self.check_shapes(&slide.shapes)
     }
 
-    fn check_sheet(&self, sheet: &SheetSection) -> Result<(), SceneError> {
+    fn check_sheet(&mut self, sheet: &SheetSection) -> Result<(), Fault> {
         for (part, kind) in [
             (&sheet.page.headers, StoryKind::Header),
             (&sheet.page.footers, StoryKind::Footer),

@@ -6,7 +6,8 @@
 
 #![forbid(unsafe_code)]
 
-use crate::CliResult;
+use crate::Result;
+use crate::cold_text::MessageId;
 use weavon::shared::IntoText;
 mod data;
 mod paths;
@@ -23,14 +24,14 @@ use std::time::Instant;
 
 use weavon::ast::json::JsonWriter;
 use weavon::ast::{MetaValue, Pandoc};
-use weavon::cache::{BatchCache, CachedHost};
+use weavon::cache::BatchCache;
 use weavon::crossref::{CrossrefOptions, chapters_from_meta, resolve_crossrefs};
 use weavon::diagrams::{DiagramOptions, DiagramOutput, expand_diagrams};
 use weavon::include::{IncludeOptions, expand_includes};
 use weavon::{
     CompatMode, ConfiguredNativeHost, Context, Error, Extension, FormatId, FormatSpec,
-    GuardedNativeHost, NetworkPolicy, PureHost, Reader, ReaderOptions, Result, Source, SourceMap,
-    Sources, WriterOptions, default_extensions, formats,
+    GuardedNativeHost, NetworkPolicy, PureHost, Reader, ReaderOptions, Source, SourceMap, Sources,
+    WriterOptions, default_extensions, formats,
 };
 use weavon_templates::Val;
 
@@ -51,25 +52,27 @@ use template::{CompiledTemplate, Escape, MAX_RENDERED_BYTES, RowContext};
 /// Default maximum number of worker threads when `--jobs` is omitted.
 const MAX_DEFAULT_JOBS: usize = 8;
 
-const OPTIONS: &str = "data data-format sheet range output-dir filename from to pdf-engine pdf-preset pdf-standard template css standalone strict jobs keep-going dry-run sandbox json";
+const OPTIONS: MessageId = text_id!(
+    "data data-format sheet range output-dir filename from to pdf-engine pdf-preset pdf-standard template css standalone strict jobs keep-going dry-run sandbox json"
+);
 
 /// Parsed CLI options for `weavon merge`.
 #[derive(Debug, Default)]
-struct MergeCli {
-    template_path: Option<String>,
-    data_path: Option<String>,
-    data_format: Option<String>,
-    sheet: Option<String>,
-    range: Option<String>,
-    output_dir: Option<String>,
-    filename: Option<String>,
-    from: Option<String>,
-    to: Option<String>,
-    pdf_engine: Option<String>,
+struct MergeCli<'a> {
+    template_path: Option<&'a str>,
+    data_path: Option<&'a str>,
+    data_format: Option<&'a str>,
+    sheet: Option<&'a str>,
+    range: Option<&'a str>,
+    output_dir: Option<&'a str>,
+    filename: Option<&'a str>,
+    from: Option<&'a str>,
+    to: Option<&'a str>,
+    pdf_engine: Option<&'a str>,
     pdf_preset: Option<String>,
     pdf_standard: Option<String>,
-    layout_template: Option<String>,
-    css: Vec<String>,
+    layout_template: Option<&'a str>,
+    css: Vec<&'a str>,
     standalone: bool,
     strict: bool,
     jobs: Option<usize>,
@@ -88,26 +91,24 @@ pub(super) fn run(arguments: &[String], mut json: crate::JsonMode) -> Result<i32
     }
     cli.keep_going |= json.enabled();
 
-    let template_path = cli.template_path.as_deref().ok_or_else(|| {
-        crate::opt_err("weavon merge: specify a TEMPLATE input file.\nTry weavon merge --help for more information.")
+    let template_path = cli.template_path.ok_or_else(|| {
+        opt_err!("weavon merge: specify a TEMPLATE input file.\nTry weavon merge --help for more information.")
     })?;
-    let data_path = cli.data_path.as_deref().ok_or_else(|| {
-        crate::opt_err("weavon merge: specify a dataset with --data FILE.\nTry weavon merge --help for more information.")
+    let data_path = cli.data_path.ok_or_else(|| {
+        opt_err!("weavon merge: specify a dataset with --data FILE.\nTry weavon merge --help for more information.")
     })?;
-    let output_dir = cli.output_dir.as_deref().ok_or_else(|| {
-        crate::opt_err("weavon merge: specify an output directory with --output-dir DIR.\nTry weavon merge --help for more information.")
+    let output_dir = cli.output_dir.ok_or_else(|| {
+        opt_err!("weavon merge: specify an output directory with --output-dir DIR.\nTry weavon merge --help for more information.")
     })?;
 
-    let pdf_engine = cli
-        .pdf_engine
-        .as_deref()
-        .unwrap_or(weavon_pdf::EMBEDDED_ENGINE);
+    let pdf_engine = cli.pdf_engine.unwrap_or(weavon_pdf::EMBEDDED_ENGINE);
     for css in &cli.css {
         if !css.starts_with("http://") && !css.starts_with("https://") && !Path::new(css).is_file()
         {
-            return Err(crate::opt_err_fmt(format_args!(
-                "weavon merge: --css file '{css}' does not exist."
-            )));
+            return Err(opt_err!(
+                "weavon merge: --css file '{}' does not exist.",
+                css
+            ));
         }
     }
 
@@ -122,9 +123,10 @@ pub(super) fn run(arguments: &[String], mut json: crate::JsonMode) -> Result<i32
         &mut load_ctx,
     )?;
     if template_bytes.contains(&0) {
-        return Err(crate::parse_err_fmt(format_args!(
-            "weavon merge: template '{template_path}' appears to be binary (contains NUL bytes)."
-        )));
+        return Err(parse_err!(
+            "weavon merge: template '{}' appears to be binary (contains NUL bytes).",
+            template_path
+        ));
     }
     let template_source = decode(template_path, &template_bytes, &mut load_ctx)?;
     let template_format = template_format(&cli, template_path, &template_source)?;
@@ -133,9 +135,9 @@ pub(super) fn run(arguments: &[String], mut json: crate::JsonMode) -> Result<i32
 
     let data_bytes = read_local_file(data_path, MAX_DATA_FILE_BYTES, &mut load_ctx)?;
     let data_opts = DataLoadOptions {
-        format: cli.data_format.as_deref(),
-        sheet: cli.sheet.as_deref(),
-        range: cli.range.as_deref(),
+        format: cli.data_format,
+        sheet: cli.sheet,
+        range: cli.range,
     };
     let dataset = load_dataset(&data_bytes, data_path, &data_opts, &mut load_ctx)?;
     note_diagnostics(&load_ctx);
@@ -174,18 +176,16 @@ pub(super) fn run(arguments: &[String], mut json: crate::JsonMode) -> Result<i32
             true,
             json,
             started,
-        )
-        .map_err(Into::into);
+        );
     }
 
     let custom_layout_template = cli
         .layout_template
-        .as_deref()
         .map(|path| compile_layout_template(path, &mut load_ctx))
         .transpose()?;
 
     std::fs::create_dir_all(&approved_output_root).map_err(|err| {
-        weavon::error::io_error(
+        crate::io_error(
             &approved_output_root.to_string_lossy(),
             "createDirectory",
             &err,
@@ -199,7 +199,7 @@ pub(super) fn run(arguments: &[String], mut json: crate::JsonMode) -> Result<i32
         compiled_doc: &compiled_doc,
         defaults,
         approved_output_root: &approved_output_root,
-        from: cli.from.as_deref(),
+        from: cli.from,
         pdf_engine,
         pdf_preset: cli.pdf_preset.as_deref(),
         pdf_standard: cli.pdf_standard.as_deref(),
@@ -221,22 +221,21 @@ pub(super) fn run(arguments: &[String], mut json: crate::JsonMode) -> Result<i32
         json,
         started,
     )
-    .map_err(Into::into)
 }
 
 /// `{{field}}` escapes the data for the format of the template, as the
 /// reader of each row finds it. An explicit `--from` is checked first, so
 /// `--dry-run` also finds an unknown reader or an invalid extension.
 fn template_format(
-    cli: &MergeCli,
+    cli: &MergeCli<'_>,
     template_path: &str,
     template_source: &str,
-) -> CliResult<String> {
-    Ok(match cli.from.as_deref() {
+) -> Result<String> {
+    Ok(match cli.from {
         Some(spec) => {
             let parsed = parse_format_spec(spec)?;
             if formats::reader_with_mode(&parsed.name, CompatMode::Native).is_none() {
-                return Err(crate::unknown_reader_err(&parsed.name).into());
+                return Err(crate::unknown_reader_err(&parsed.name));
             }
             parsed.extensions_with_mode(CompatMode::Native)?;
             parsed.name.to_string()
@@ -246,8 +245,8 @@ fn template_format(
 }
 
 /// The `--to` format, checked with its extensions before any row is planned.
-fn explicit_target(cli: &MergeCli, pdf_engine: &str) -> CliResult<Option<String>> {
-    Ok(match cli.to.as_deref() {
+fn explicit_target(cli: &MergeCli<'_>, pdf_engine: &str) -> Result<Option<String>> {
+    Ok(match cli.to {
         Some(raw) => {
             let spec = parse_format_spec(raw)?;
             validate_target_format(&spec.name, pdf_engine, cli.sandbox)?;
@@ -262,13 +261,13 @@ fn explicit_target(cli: &MergeCli, pdf_engine: &str) -> CliResult<Option<String>
 
 /// The `--filename` pattern, or `row-{{@index}}` with the extension of the
 /// output format.
-fn filename_pattern(cli: &MergeCli, explicit_to: Option<&str>) -> CliResult<String> {
-    Ok(match cli.filename.as_deref() {
+fn filename_pattern(cli: &MergeCli<'_>, explicit_to: Option<&str>) -> Result<String> {
+    Ok(match cli.filename {
         Some(pattern) => {
             if pattern.trim().is_empty() {
-                return Err(
-                    crate::opt_err("weavon merge: --filename pattern must not be empty.").into(),
-                );
+                return Err(opt_err!(
+                    "weavon merge: --filename pattern must not be empty."
+                ));
             }
             pattern.to_owned()
         }
@@ -289,7 +288,7 @@ fn filename_pattern(cli: &MergeCli, explicit_to: Option<&str>) -> CliResult<Stri
     })
 }
 
-fn parse_args(arguments: &[String]) -> CliResult<MergeCli> {
+fn parse_args(arguments: &[String]) -> Result<MergeCli<'_>> {
     let mut args = Args::new("merge", OPTIONS, arguments);
     let mut cli = MergeCli::default();
     while let Some(arg) = args.next_arg() {
@@ -297,17 +296,17 @@ fn parse_args(arguments: &[String]) -> CliResult<MergeCli> {
             Arg::Positional(path) if cli.template_path.is_none() => {
                 cli.template_path = Some(path);
             }
-            Arg::Positional(path) => return Err(args.extra(&path).into()),
+            Arg::Positional(path) => return Err(args.extra(path)),
             Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "-d" | "--data" => cli.data_path = Some(args.value(name, value)?),
-                "--data-format" => cli.data_format = Some(args.value(name, value)?),
-                "--sheet" => cli.sheet = Some(args.value(name, value)?),
-                "--range" => cli.range = Some(args.value(name, value)?),
-                "--output-dir" => cli.output_dir = Some(args.value(name, value)?),
-                "--filename" => cli.filename = Some(args.value(name, value)?),
-                "-f" | "--from" => cli.from = Some(args.value(name, value)?),
-                "-t" | "--to" => cli.to = Some(args.value(name, value)?),
-                "--pdf-engine" => cli.pdf_engine = Some(args.value(name, value)?),
+                "-d" | "--data" => cli.data_path = Some(args.text(name, value)?),
+                "--data-format" => cli.data_format = Some(args.text(name, value)?),
+                "--sheet" => cli.sheet = Some(args.text(name, value)?),
+                "--range" => cli.range = Some(args.text(name, value)?),
+                "--output-dir" => cli.output_dir = Some(args.text(name, value)?),
+                "--filename" => cli.filename = Some(args.text(name, value)?),
+                "-f" | "--from" => cli.from = Some(args.text(name, value)?),
+                "-t" | "--to" => cli.to = Some(args.text(name, value)?),
+                "--pdf-engine" => cli.pdf_engine = Some(args.text(name, value)?),
                 "--pdf-preset" => {
                     let raw = args.text(name, value)?;
                     cli.pdf_preset = Some(crate::native::parse_pdf_preset(raw)?);
@@ -316,8 +315,8 @@ fn parse_args(arguments: &[String]) -> CliResult<MergeCli> {
                     let raw = args.text(name, value)?;
                     cli.pdf_standard = Some(crate::native::parse_pdf_standard(raw)?);
                 },
-                "--template" => cli.layout_template = Some(args.value(name, value)?),
-                "--css" => cli.css.push(args.value(name, value)?),
+                "--template" => cli.layout_template = Some(args.text(name, value)?),
+                "--css" => cli.css.push(args.text(name, value)?),
                 "-j" | "--jobs" => {
                     let raw = args.text(name, value)?;
                     cli.jobs = Some(crate::native::parse_jobs(raw)?);
@@ -346,77 +345,65 @@ fn parse_args(arguments: &[String]) -> CliResult<MergeCli> {
                     args.flag(name, value)?;
                     cli.json = true;
                 },
-                _ => return Err(args.unknown(name).into()),
+                _ => return Err(args.unknown(name)),
             },
         }
     }
     Ok(cli)
 }
 
-fn read_bounded(mut reader: impl std::io::Read, limit: usize, label: &str) -> CliResult<Vec<u8>> {
-    read_bounded_dyn(&mut reader, limit, label)
-}
-
-#[inline(never)]
-fn read_bounded_dyn(
-    reader: &mut dyn std::io::Read,
-    limit: usize,
-    label: &str,
-) -> CliResult<Vec<u8>> {
-    use std::io::Read as _;
-
+fn read_bounded(reader: &mut dyn std::io::Read, limit: usize, label: &str) -> Result<Vec<u8>> {
     let cap = (limit as u64).saturating_add(1);
     let mut bytes = Vec::new();
-    reader
-        .take(cap)
-        .read_to_end(&mut bytes)
+    crate::read_at_most(reader, cap, &mut bytes)
         .map_err(|err| crate::io_err_fmt(format_args!("{label}: {err}")))?;
     if bytes.len() > limit {
-        return Err(crate::app_err_fmt(format_args!(
-            "weavon merge: {label} exceeds the maximum size of {limit} bytes."
-        ))
-        .into());
+        return Err(app_err!(
+            "weavon merge: {} exceeds the maximum size of {} bytes.",
+            display: label,
+            limit
+        ));
     }
     Ok(bytes)
 }
 
-fn read_local_file(path: &str, limit: usize, context: &mut Context) -> CliResult<Vec<u8>> {
+fn read_local_file(path: &str, limit: usize, context: &mut Context) -> Result<Vec<u8>> {
     if path == "-" {
-        read_bounded(std::io::stdin().lock(), limit, "standard input")
+        read_bounded(&mut std::io::stdin(), limit, "standard input")
     } else {
         context
             .host()
             .read_file_limited(path, limit)
-            .map_err(|err| weavon::error::io_error(path, "withBinaryFile", &err).into())
+            .map_err(|err| crate::io_error(path, "withBinaryFile", &err))
     }
 }
 
-fn parse_format_spec(spec: &str) -> CliResult<FormatSpec> {
+fn parse_format_spec(spec: &str) -> Result<FormatSpec> {
     if spec.is_empty() || spec.starts_with(['+', '-']) {
         return Err(Error::Format(
-            weavon_data::concat3("weavon merge: invalid format specification '", spec, "'.")
-                .into_text(),
+            say!("weavon merge: invalid format specification '{}'.", spec).into_text(),
         )
         .into());
     }
     Ok(native_format_spec(spec).unwrap_or_else(|| FormatSpec::parse(spec)))
 }
 
-fn validate_target_format(format_name: &str, pdf_engine: &str, sandbox: bool) -> CliResult<()> {
+fn validate_target_format(format_name: &str, pdf_engine: &str, sandbox: bool) -> Result<()> {
     if format_name == FormatId::Pdf {
         if pdf_engine == weavon_pdf::EMBEDDED_ENGINE {
             return Ok(());
         }
         if sandbox {
-            return Err(crate::opt_err_fmt(format_args!(
-                "weavon merge: external --pdf-engine={pdf_engine} is not allowed in --sandbox mode; use --pdf-engine=embedded."
-            )).into());
+            return Err(opt_err!(
+                "weavon merge: external --pdf-engine={} is not allowed in --sandbox mode; use --pdf-engine=embedded.",
+                pdf_engine
+            ));
         }
         weavon_pdf::resolve_pdf_plan(Some("pdf"), Some(pdf_engine))?;
         return Ok(());
     }
     if formats::writer_with_mode(format_name, CompatMode::Native).is_none() {
-        return Err(crate::unknown_writer_err(format_name).into());
+        return Err(crate::unknown_writer_err(format_name));
     }
     Ok(())
 }
@@ -503,10 +490,10 @@ mod tests {
 
     #[test]
     fn read_bounded_stops_at_limit_on_infinite_stream() {
-        let ok = read_bounded(std::io::Cursor::new(b"hello"), 5, "test");
+        let ok = read_bounded(&mut std::io::Cursor::new(b"hello"), 5, "test");
         assert_eq!(ok.ok().as_deref(), Some(b"hello".as_slice()));
 
-        let err = read_bounded(std::io::repeat(b'a'), 1024, "standard input");
+        let err = read_bounded(&mut std::io::repeat(b'a'), 1024, "standard input");
         assert!(err.is_err());
         if let Err(e) = err {
             assert!(e.to_string().contains("1024 bytes"), "{e}");

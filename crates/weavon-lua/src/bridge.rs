@@ -5,21 +5,24 @@
 //!   preserve Lua caller frames in tracebacks (I-LUA-01, I-LUA-22);
 //! - errors raised from Rust can be either plain Lua strings or `PandocError`
 //!   userdata without `mlua` wrapping them in `WrappedFailure` (I-LUA-10, I-LUA-20);
-//! - `getmetatable` and replaced `os.getenv` are C functions that preserve exact
-//!   Lua argument-error formatting on tail calls (I-LUA-02, I-LUA-26).
+//! - the replaced `os.getenv` is a C function that preserves the exact
+//!   Lua argument-error formatting on tail calls (I-LUA-26).
 
 use std::ffi::{c_char, c_void};
 use std::rc::Rc;
 
 use mlua::{
     FromLuaMulti, Function, IntoLua, IntoLuaMulti, LightUserData, Lua, MultiValue, Table, Value,
+    Variadic,
 };
 
+use crate::peek::{Peek, PeekError};
+use crate::push;
 use crate::runtime::VmControl;
 
 #[allow(
     unsafe_code,
-    reason = "declares the C functions of `src/bridge.c` and `src/list.c`"
+    reason = "declares the C functions of `bridge.c`, `list.c` and `weavon_finalizer.c`"
 )]
 mod ffi {
     use mlua_sys::lua_State;
@@ -29,9 +32,9 @@ mod ffi {
         pub(super) fn weavon_c_slot_wrap(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_set_list_functions(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_make_object_access(state: *mut lua_State) -> std::ffi::c_int;
+        pub(super) fn weavon_seal_types(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_make_changed_objects(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_make_msgh(state: *mut lua_State) -> std::ffi::c_int;
-        pub(super) fn weavon_make_getmetatable(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_make_getenv(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_install_ctrl(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_refuse_finalizers(state: *mut lua_State) -> std::ffi::c_int;
@@ -205,35 +208,40 @@ pub(crate) extern "C" fn weavon_ctrl_drop_rs(ctrl: *mut c_void) {
     unsafe_code,
     reason = "takes back the `Rc` from a raw pointer when Lua does not take it"
 )]
-pub(crate) fn install_control(lua: &Lua, control: Rc<VmControl>) -> mlua::Result<()> {
+pub(crate) fn install_control(lua: &Lua, control: Rc<VmControl>) -> Peek<()> {
     let install = bridge_fn(lua, ffi::weavon_install_ctrl)?;
     let raw = Rc::into_raw(control) as *mut c_void;
-    if let Err(err) = install.call::<()>(Value::LightUserData(LightUserData(raw))) {
+    let argument = Value::LightUserData(LightUserData(raw));
+    if let Err(err) = push::call_all(&install, vec![argument]) {
         // SAFETY: `weavon_install_ctrl` only writes `raw` into the GC-managed
-        // userdata after all fallible Lua operations succeed, so an `Err` means
+        // userdata after all fallible Lua operations succeed, and it returns
+        // no value that `call_all` could fail to read, so an `Err` means
         // Lua never took ownership of `raw`.
         unsafe {
             drop(Rc::from_raw(raw as *const VmControl));
         }
-        return Err(err);
+        return Err(err.into());
     }
     Ok(())
 }
 
-pub(crate) fn refuse_finalizers(
-    lua: &Lua,
-    message: &str,
-    allowed: Option<Table>,
-) -> mlua::Result<()> {
+pub(crate) fn refuse_finalizers(lua: &Lua, message: &str, allowed: Option<Table>) -> Peek<()> {
     let refuse = bridge_fn(lua, ffi::weavon_refuse_finalizers)?;
-    match allowed {
-        Some(metatable) => refuse.call((message, metatable)),
-        None => refuse.call(message),
-    }
+    let mut arguments = vec![push::text(lua, message)?];
+    arguments.extend(allowed.map(Value::Table));
+    push::call(&refuse, arguments)?;
+    Ok(())
 }
 
-pub(crate) fn track_files(lua: &Lua) -> mlua::Result<Table> {
-    bridge_fn(lua, ffi::weavon_track_files)?.call(())
+pub(crate) fn seal_types(lua: &Lua, types: Table) -> Peek<()> {
+    let seal = bridge_fn(lua, ffi::weavon_seal_types)?;
+    push::call(&seal, vec![Value::Table(types)])?;
+    Ok(())
+}
+
+pub(crate) fn track_files(lua: &Lua) -> Peek<Table> {
+    let track = bridge_fn(lua, ffi::weavon_track_files)?;
+    push::expect_table(push::call(&track, Vec::new())?)
 }
 
 #[allow(
@@ -276,27 +284,33 @@ fn stack_for(levels: usize, level_stack: usize) -> usize {
         .saturating_mul(level_stack)
 }
 
-pub(crate) fn ensure_stack(levels: usize) -> mlua::Result<()> {
+pub(crate) fn ensure_stack(levels: usize) -> Peek<()> {
     if stack_left() > stack_for(levels, HOST_LEVEL_STACK) {
         Ok(())
     } else {
-        Err(mlua::Error::runtime("C stack overflow"))
+        Err(PeekError::throw("C stack overflow".into()))
     }
 }
 
-pub(crate) fn on_enough_stack<R: Send>(
-    levels: usize,
-    work: impl FnOnce() -> R + Send,
-) -> mlua::Result<R> {
+pub(crate) fn on_enough_stack<R: Send>(levels: usize, work: impl FnOnce() -> R + Send) -> Peek<R> {
+    let mut work = Some(work);
+    let mut result = None;
+    run_on_enough_stack(levels, &mut || result = work.take().map(|work| work()))?;
+    result.ok_or_else(|| PeekError::throw("C stack overflow".into()))
+}
+
+#[inline(never)]
+fn run_on_enough_stack(levels: usize, work: &mut (dyn FnMut() + Send)) -> Peek<()> {
     let need = stack_for(levels, FORMAT_LEVEL_STACK);
     if stack_left() > need {
-        return Ok(work());
+        work();
+        return Ok(());
     }
     std::thread::scope(|scope| {
         let thread = std::thread::Builder::new()
             .stack_size(need)
             .spawn_scoped(scope, work)
-            .map_err(|_| mlua::Error::runtime("C stack overflow"))?;
+            .map_err(|_| PeekError::throw("C stack overflow".into()))?;
         thread
             .join()
             .map_err(|panic| std::panic::resume_unwind(panic))
@@ -369,49 +383,67 @@ pub(crate) fn user_home_dir() -> Option<String> {
     unsafe_code,
     reason = "makes a Lua function from a C function with `create_c_function`"
 )]
-fn bridge_fn(lua: &Lua, func: mlua::ffi::lua_CFunction) -> mlua::Result<Function> {
-    // SAFETY: `func` is one of the functions of `src/bridge.c` or `src/list.c`,
-    // compiled by `build.rs` against the exact Lua 5.4.8 headers linked into
-    // this crate. Each function uses only public Lua C API calls, checks stack
-    // space and argument types, and raises errors only with `lua_error` /
-    // `luaL_error` inside Lua's protected call boundary without unwinding
-    // across any Rust frame.
-    unsafe { lua.create_c_function(func) }
+fn bridge_fn(lua: &Lua, func: mlua::ffi::lua_CFunction) -> Peek<Function> {
+    // SAFETY: `func` is one of the functions that `mod ffi` declares. They are
+    // in `src/bridge.c`, `src/list.c` and `src/weavon_finalizer.c`, and
+    // `build.rs` compiles them against the headers of the Lua 5.4.8 of this
+    // crate. A function that a script can call checks its arguments. Only this
+    // module calls the other functions, and it gives them the correct
+    // arguments. Each function raises an error only with `lua_error` or
+    // `luaL_error` inside a protected call, so no error crosses a Rust frame.
+    Ok(unsafe { lua.create_c_function(func) }?)
+}
+
+type NativeFunction = dyn Fn(&Lua, Vec<Value>) -> mlua::Result<Vec<Value>>;
+
+pub(crate) fn native_function(
+    lua: &Lua,
+    function: impl Fn(&Lua, Vec<Value>) -> mlua::Result<Vec<Value>> + 'static,
+) -> Peek<Value> {
+    boxed_function(lua, Box::new(function))
+}
+
+#[inline(never)]
+fn boxed_function(lua: &Lua, function: Box<NativeFunction>) -> Peek<Value> {
+    let function = lua.create_function(move |lua, arguments: Variadic<Value>| {
+        function(lua, arguments.into()).map(MultiValue::from_vec)
+    })?;
+    Ok(Value::Function(function))
 }
 
 /// Installs the C bridge helpers onto `native`.
-pub(crate) fn install(lua: &Lua, native: &Table) -> mlua::Result<()> {
-    let functions: [(&str, mlua::ffi::lua_CFunction); 6] = [
+pub(crate) fn install(lua: &Lua, native: &Table) -> Peek<()> {
+    let functions: [(&str, mlua::ffi::lua_CFunction); 5] = [
         ("c_wrap", ffi::weavon_c_wrap),
         ("c_slot_wrap", ffi::weavon_c_slot_wrap),
         ("set_list_functions", ffi::weavon_set_list_functions),
         ("make_object_access", ffi::weavon_make_object_access),
-        ("make_getmetatable", ffi::weavon_make_getmetatable),
         ("make_getenv", ffi::weavon_make_getenv),
     ];
     for (name, function) in functions {
-        crate::push::set_value(native, name, Value::Function(bridge_fn(lua, function)?))?;
+        push::set_value(native, name, Value::Function(bridge_fn(lua, function)?))?;
     }
-    let unwrap_error = lua.create_function(|lua, value: Value| {
-        let text = match value {
-            Value::String(s) => return Ok(Value::String(s)),
+    let unwrap_error = native_function(lua, |lua, arguments| {
+        let text = match push::nth(&arguments, 0) {
+            Value::String(s) => return Ok(vec![Value::String(s)]),
             Value::Error(err) => crate::runtime::message(&err),
-            Value::UserData(ref ud) if ud.is::<crate::log::LuaError>() => {
-                if let Ok(err) = ud.borrow::<crate::log::LuaError>() {
-                    return Ok(Value::String(err.0.clone()));
-                }
-                value.to_string()?
-            }
-            other => other.to_string()?,
+            other => match crate::typed::host::<crate::log::LuaError>(lua, &other) {
+                Some(err) => return Ok(vec![Value::String(err.0.clone())]),
+                None => other.to_string()?,
+            },
         };
-        crate::push::text(lua, &text)
+        Ok(vec![push::text(lua, &text)?])
     })?;
     let make_msgh = bridge_fn(lua, ffi::weavon_make_msgh)?;
-    let msgh: Function = make_msgh.call(unwrap_error)?;
+    let msgh = push::expect_function(push::call(&make_msgh, vec![unwrap_error])?)?;
     let make_changed_objects = bridge_fn(lua, ffi::weavon_make_changed_objects)?;
+    let converters = vec![
+        push::text(lua, "__toinline")?,
+        push::text(lua, "__toblock")?,
+    ];
     lua.set_app_data(Handles {
         msgh,
-        changed_objects: make_changed_objects.call(("__toinline", "__toblock"))?,
+        changed_objects: push::expect_function(push::call(&make_changed_objects, converters)?)?,
         metatables: Vec::new(),
     });
     Ok(())
@@ -427,7 +459,7 @@ fn missing(name: &str) -> mlua::Error {
     mlua::Error::runtime(weavon_ast::join_text!("internal error: no ", name))
 }
 
-pub(crate) fn keep_metatable(lua: &Lua, name: String, metatable: Table) -> mlua::Result<()> {
+pub(crate) fn keep_metatable(lua: &Lua, name: String, metatable: Table) -> Peek<()> {
     lua.app_data_mut::<Handles>()
         .ok_or_else(|| missing("handles"))?
         .metatables
@@ -435,7 +467,7 @@ pub(crate) fn keep_metatable(lua: &Lua, name: String, metatable: Table) -> mlua:
     Ok(())
 }
 
-pub(crate) fn metatable(lua: &Lua, name: &str) -> mlua::Result<Table> {
+pub(crate) fn metatable(lua: &Lua, name: &str) -> Peek<Table> {
     lua.app_data_ref::<Handles>()
         .and_then(|handles| {
             let mut metatables = handles.metatables.iter();
@@ -443,7 +475,7 @@ pub(crate) fn metatable(lua: &Lua, name: &str) -> mlua::Result<Table> {
                 .find(|(key, _)| key == name)
                 .map(|(_, metatable)| metatable.clone())
         })
-        .ok_or_else(|| missing(name))
+        .ok_or_else(|| missing(name).into())
 }
 
 pub(crate) enum ChangedObjects {
@@ -453,17 +485,14 @@ pub(crate) enum ChangedObjects {
     TooDeep,
 }
 
-pub(crate) fn changed_objects(
-    lua: &Lua,
-    cache: &Table,
-    max_depth: usize,
-) -> mlua::Result<ChangedObjects> {
+pub(crate) fn changed_objects(lua: &Lua, cache: &Table, max_depth: usize) -> Peek<ChangedObjects> {
     let function = lua
         .app_data_ref::<Handles>()
         .map(|handles| handles.changed_objects.clone())
         .ok_or_else(|| missing("handles"))?;
     let limit = i64::try_from(max_depth).unwrap_or(i64::MAX);
-    Ok(match function.call((cache, limit))? {
+    let arguments = vec![Value::Table(cache.clone()), Value::Integer(limit)];
+    Ok(match push::call(&function, arguments)? {
         Value::Table(objects) => ChangedObjects::InnermostFirst(objects),
         Value::Boolean(false) => ChangedObjects::UniqueAndShallow,
         Value::Boolean(true) => ChangedObjects::TooDeep,

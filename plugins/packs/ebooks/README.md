@@ -133,7 +133,7 @@ An input that passes a cap ends with the failure `Limit`. The constants are in `
 
 ## Fuel
 
-The fuel of a Kindle book grows in proportion to its word count. For a MOBI book with PalmDOC compression and simple paragraphs, such as `novel` in `tests/fixtures/kindle.rs`, the fuel of each word is approximately 1,400. The fuel limit of `PluginLimits::restricted()` is 25 million, and approximately 18,000 words use all of it. The default fuel limit of 50 million permits approximately 36,000 words. A longer book ends with `PluginError::OutOfFuel` from the host. The JSON encoder of `weavon_ast` uses approximately one quarter of the fuel.
+The fuel of a Kindle book grows in proportion to its word count. For a MOBI book with PalmDOC compression and simple paragraphs, such as `novel` in `tests/fixtures/kindle.rs`, the fuel of each word is approximately 1,400. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. Approximately 18,000 words use all of the restricted limit, and approximately 36,000 words use all of the library default. A book that needs more fuel than the limit ends with `PluginError::OutOfFuel` from the host. The JSON encoder of `weavon_ast` uses approximately one quarter of the fuel.
 
 The plugin decodes the HTML 4 character references from its own table. The first other named reference, such as `&NewLine;`, loads the full table of `weavon_core`. The fuel of that load is approximately 16 million.
 

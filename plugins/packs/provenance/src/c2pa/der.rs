@@ -131,8 +131,9 @@ fn common_name_and_organization(name: &[u8], work: &Work) -> Result<[Option<Stri
         each_part_of_name(sets, |id, value| {
             let ids = [COMMON_NAME, ORGANIZATION];
             for (known, found) in ids.iter().zip(&mut found) {
-                if id == known && found.is_none() {
-                    *found = Some(value.text().ok_or(Failure::Malformed)?);
+                if id == known {
+                    let text = value.text().ok_or(Failure::Malformed)?;
+                    found.get_or_insert(text);
                 }
             }
             Ok(())

@@ -380,7 +380,7 @@ impl Cold<'_> {
             .collect();
         let body = body.join("\n");
         let source = self.source.clone();
-        let max_depth = self.max_depth.saturating_sub(self.depth);
+        let max_depth = self.most_depth().saturating_sub(self.depth);
         let first_line = lines.get(1).map_or(1, |l| l.n);
         let resolve = self.cold_state().yaml_resolve;
         let mut markdown = |s: &str| {

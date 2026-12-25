@@ -81,7 +81,10 @@ impl Path {
     }
 
     pub(super) fn extent(&self) -> Option<Extent> {
-        Extent::of(self.drawn().flatten())
+        let lines = [&self.lines, &self.control_lines];
+        lines.into_iter().fold(None, |extent, lines| {
+            Extent::around(extent, lines.as_flattened())
+        })
     }
 
     pub(super) fn as_rectangle(&self) -> Option<Extent> {

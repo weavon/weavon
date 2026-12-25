@@ -5,7 +5,9 @@ use crate::Result;
 use weavon_ast::{Attr, Inline, MathType, Text};
 use weavon_core::TrackChanges;
 
+use super::fields::has_whole_fields;
 use super::formatting::char_style_span;
+use super::join::Parts;
 use super::parts::{NoteKind, PartScope, choose_alternate_content};
 use super::{ChangeInfo, Converter, ParaExtra};
 use crate::ns::DocxNs;
@@ -22,6 +24,7 @@ pub(super) enum RawInline {
         atoms: Range<usize>,
     },
     Inline(Inline),
+    Joined(Parts),
     Tracked {
         class: &'static str,
         info: ChangeInfo,
@@ -36,7 +39,7 @@ pub(super) enum RawInline {
     FldSeparate,
     FldEnd,
     FldInstr(Text),
-    FormatBarrier,
+    Group(Vec<RawInline>),
 }
 
 #[derive(Debug)]
@@ -94,7 +97,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                         && !name.is_empty()
                     {
                         if name.eq_ignore_ascii_case("_GoBack") {
-                            out.push(RawInline::FormatBarrier);
+                            out.push(RawInline::Group(Vec::new()));
                         } else {
                             self.has_anchors = true;
                             self.anchor_count += 1;
@@ -112,15 +115,19 @@ impl<'a, 'b> Converter<'a, 'b> {
                     self.parse_deleted(el, scope, mode, out, extra)?;
                 }
                 KnownTag::CommentRangeStart => {
-                    if let Some(span) = self.comment_start(el, ns)? {
+                    if let Some(start) = self.comment_start(el, ns)? {
                         self.has_comments = true;
-                        out.push(RawInline::Inline(span));
+                        out.push(RawInline::Joined(start));
+                    } else {
+                        self.push_removed(out);
                     }
                 }
                 KnownTag::CommentRangeEnd => {
                     if let Some(span) = self.comment_end(el, ns) {
                         self.has_comments = true;
                         out.push(RawInline::Inline(span));
+                    } else {
+                        self.push_removed(out);
                     }
                 }
                 KnownTag::Sdt => self.parse_sdt_inline(el, scope, mode, out, extra)?,
@@ -247,20 +254,14 @@ impl<'a, 'b> Converter<'a, 'b> {
             ..mode
         };
         match self.options.track_changes {
-            TrackChanges::RejectChanges => {}
+            TrackChanges::RejectChanges => self.push_removed(out),
             TrackChanges::AcceptChanges => {
                 let mut inner = Vec::new();
                 self.parse_inline_children(el, scope, mode, &mut inner, extra)?;
-                let has_fld_begin = inner.iter().any(|r| matches!(r, RawInline::FldBegin));
-                if has_fld_begin {
-                    out.extend(inner);
-                } else {
-                    out.extend(
-                        inner
-                            .into_iter()
-                            .filter(|r| !matches!(r, RawInline::FldInstr(_))),
-                    );
+                if !inner.iter().any(|r| matches!(r, RawInline::FldBegin)) {
+                    inner.retain(|r| !matches!(r, RawInline::FldInstr(_)));
                 }
+                self.push_kept(inner, out);
             }
             TrackChanges::AllChanges => {
                 let info = parse_change_info(el, scope.ns);
@@ -277,6 +278,22 @@ impl<'a, 'b> Converter<'a, 'b> {
         Ok(())
     }
 
+    /// Adds the content of a change that the reader keeps. Compat mode joins it
+    /// alone first, as Pandoc does. Native mode joins it as the text around it.
+    fn push_kept(&self, inner: Vec<RawInline>, out: &mut Vec<RawInline>) {
+        if self.context.compat_mode().is_native() || !has_whole_fields(&inner) {
+            out.extend(inner);
+        } else {
+            out.push(RawInline::Group(inner));
+        }
+    }
+
+    fn push_removed(&self, out: &mut Vec<RawInline>) {
+        if !self.context.compat_mode().is_native() {
+            out.push(RawInline::Group(Vec::new()));
+        }
+    }
+
     fn parse_deleted(
         &mut self,
         el: ElemRef<'_>,
@@ -290,9 +307,11 @@ impl<'a, 'b> Converter<'a, 'b> {
             ..mode
         };
         match self.options.track_changes {
-            TrackChanges::AcceptChanges => {}
+            TrackChanges::AcceptChanges => self.push_removed(out),
             TrackChanges::RejectChanges => {
-                self.parse_inline_children(el, scope, mode, out, extra)?;
+                let mut inner = Vec::new();
+                self.parse_inline_children(el, scope, mode, &mut inner, extra)?;
+                self.push_kept(inner, out);
             }
             TrackChanges::AllChanges => {
                 let info = parse_change_info(el, scope.ns);
@@ -357,6 +376,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         let ns = scope.ns;
         let mut children = el.elements();
         let Some(first) = children.next() else {
+            self.push_removed(out);
             return Ok(());
         };
         if ns.is_w_tag(first, KnownTag::T) && children.next().is_none() {
@@ -365,16 +385,18 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
             let props = RunProps::default();
             let raw_text = self.run_text(first)?;
-            if !raw_text.is_empty() {
-                let text = self.symbols(None, ns, &props).text(&raw_text);
-                push_run_plain_str(
-                    &mut self.run_atoms,
-                    &mut self.run_text_buf,
-                    out,
-                    &props,
-                    &text,
-                );
+            if raw_text.is_empty() {
+                self.push_removed(out);
+                return Ok(());
             }
+            let text = self.symbols(None, ns, &props).text(&raw_text);
+            push_run_plain_str(
+                &mut self.run_atoms,
+                &mut self.run_text_buf,
+                out,
+                &props,
+                &text,
+            );
             return Ok(());
         }
         if ns.is_w_tag(first, KnownTag::RPr)
@@ -386,9 +408,6 @@ impl<'a, 'b> Converter<'a, 'b> {
                 self.charge_expanded_node()?;
             }
             let raw_text = self.run_text(second)?;
-            if raw_text.is_empty() {
-                return Ok(());
-            }
             // `flatten_code_inlines` discards the `RunProps` of a `SourceCode` paragraph.
             // Resolve the styles only when the run has a symbol code or its own fonts.
             if self.in_code_para
@@ -407,6 +426,11 @@ impl<'a, 'b> Converter<'a, 'b> {
             let props = self
                 .styles
                 .resolve_run_el(Some(first), ns, self.keep_styles(), mode.link);
+            if raw_text.is_empty() {
+                self.push_empty_run(props, out);
+                return Ok(());
+            }
+            self.end_previous_run();
             let text = self.symbols(Some(first), ns, &props).text(&raw_text);
             push_run_plain_str(
                 &mut self.run_atoms,
@@ -439,6 +463,9 @@ impl<'a, 'b> Converter<'a, 'b> {
             .styles
             .resolve_run_el(r_pr, ns, self.keep_styles(), mode.link);
         let symbols = self.symbols(r_pr, ns, &props);
+        self.end_previous_run();
+        let native = self.context.compat_mode().is_native();
+        let before = (out.len(), self.run_atoms.len());
 
         for child in el.elements() {
             if !ns.in_w(child) {
@@ -451,7 +478,8 @@ impl<'a, 'b> Converter<'a, 'b> {
             if self.in_expanded_note_or_comment() {
                 self.charge_expanded_node()?;
             }
-            if tag == KnownTag::T || (tag == KnownTag::DelText && mode.deleted) {
+            // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> reads `w:delText` in each run.
+            if tag == KnownTag::T || (tag == KnownTag::DelText && (mode.deleted || !native)) {
                 let raw_text = self.run_text(child)?;
                 if !raw_text.is_empty() {
                     push_run_plain_str(
@@ -466,7 +494,28 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
             self.push_run_child(child, scope, mode, &props, out, extra)?;
         }
+        if before == (out.len(), self.run_atoms.len()) {
+            self.push_empty_run(props, out);
+        }
         Ok(())
+    }
+
+    /// Adds a run with no content. Compat mode keeps its formatting, because
+    /// it can join the runs around it, for example two bold runs.
+    fn push_empty_run(&self, props: RunProps, out: &mut Vec<RawInline>) {
+        if !self.context.compat_mode().is_native() {
+            let end = self.run_atoms.len();
+            out.push(RawInline::Run {
+                props,
+                atoms: end..end,
+            });
+        }
+    }
+
+    fn end_previous_run(&mut self) {
+        if !self.context.compat_mode().is_native() {
+            self.run_atoms.push(RunAtom::Text(0..0));
+        }
     }
 
     /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses only the fonts of
@@ -643,6 +692,7 @@ pub(super) fn push_run_plain_str(
     }) = out.last()
         && *previous == *props
         && range.end == atoms.len()
+        && !range.is_empty()
         && let Some(RunAtom::Text(prev_range)) = atoms.last_mut()
         && prev_range.end == text_buf.len()
     {
@@ -658,10 +708,14 @@ pub(super) fn push_run_plain_str(
 
 pub(super) fn strip_hyperlink_underline(mut items: Vec<RawInline>) -> Vec<RawInline> {
     for item in &mut items {
-        if let RawInline::Run { props, .. } = item
-            && props.is_hyperlink()
-        {
-            props.set(RunFlag::Underline, None);
+        match item {
+            RawInline::Run { props, .. } if props.is_hyperlink() => {
+                props.set(RunFlag::Underline, None);
+            }
+            RawInline::Group(inner) => {
+                *inner = strip_hyperlink_underline(std::mem::take(inner));
+            }
+            _ => {}
         }
     }
     items

@@ -177,7 +177,20 @@ impl<'a> Scan<'a> {
         scan
     }
 
+    pub(crate) fn next_mark_or_open(&self, at: usize, end: usize, mark: u8) -> usize {
+        find_byte(self.text, at, end, |b| b == mark || opens_region(b))
+    }
+
     pub(crate) fn region(&self, at: usize, end: usize) -> Option<Region> {
+        if !self
+            .text
+            .as_bytes()
+            .get(at)
+            .copied()
+            .is_some_and(opens_region)
+        {
+            return None;
+        }
         self.regions.get(&at).copied().filter(|r| r.end <= end)
     }
 
@@ -237,7 +250,12 @@ impl<'a> Scan<'a> {
         let mut fields = Vec::new();
         let mut first = start;
         let mut at = start;
-        while at < end {
+        let mark = separator.as_bytes().first().copied().unwrap_or_default();
+        loop {
+            at = self.next_mark_or_open(at, end, mark);
+            if at >= end {
+                break;
+            }
             if let Some(region) = self.region(at, end) {
                 at = region.end;
             } else if weavon_core::shared::str_range(self.text, at, end).starts_with(separator) {
@@ -268,21 +286,31 @@ impl<'a> Scan<'a> {
             references: Vec::new(),
             tags: Vec::new(),
             macros: [Vec::new(), Vec::new(), Vec::new()],
-            last_comment_end: text.rfind("-->"),
-            last_creole_code_end: text.rfind("}}}"),
-            last_creole_plugin_end: (wiki == Wiki::Creole).then(|| text.rfind(">>>")).flatten(),
+            last_comment_end: last_mark(text, "-->"),
+            last_creole_code_end: last_mark(text, "}}}"),
+            last_creole_plugin_end: (wiki == Wiki::Creole)
+                .then(|| last_mark(text, ">>>"))
+                .flatten(),
             last_literal_end: if matches!(wiki, Wiki::Media | Wiki::Doku) {
                 last_literal_ends(text)
             } else {
                 Vec::new()
             },
-            last_code: (wiki == Wiki::Jira).then(|| text.rfind("{code}")).flatten(),
+            last_code: (wiki == Wiki::Jira)
+                .then(|| last_mark(text, "{code}"))
+                .flatten(),
             last_noformat: (wiki == Wiki::Jira)
-                .then(|| text.rfind("{noformat}"))
+                .then(|| last_mark(text, "{noformat}"))
                 .flatten(),
             literal: None,
         };
-        while at < text.len() {
+        loop {
+            at = find_byte(text, at, text.len(), |b| {
+                opens_region(b) || matches!(b, b'\n' | b'~' | b'\\' | b'}' | b']' | b'|' | b')')
+            });
+            if at >= text.len() {
+                break;
+            }
             let tail = weavon_core::shared::str_from(text, at);
             let advance = if let Some(literal) = scan.literal {
                 self.literal_step(&mut scan, literal, at, tail)
@@ -638,7 +666,11 @@ impl<'a> Scan<'a> {
             }
             let mut at = line;
             let mut end = next;
-            while at < end {
+            loop {
+                at = find_byte(self.text, at, end, opens_region);
+                if at >= end {
+                    break;
+                }
                 let after = if !opens.is_empty() {
                     self.table_skip(at, self.text.len())
                 } else if let Some(tag) = self.tags.get(&at)
@@ -680,8 +712,10 @@ fn is_literal_tag(name: &str, wiki: Wiki) -> bool {
 
 fn last_literal_ends(text: &str) -> Vec<(String, usize)> {
     let mut ends: Vec<(String, usize)> = Vec::new();
-    for (at, _) in text.match_indices("</") {
-        if let Some(tag) = tag_at(text, at) {
+    for (at, _) in text.match_indices('<') {
+        if text.as_bytes().get(at + 1) == Some(&b'/')
+            && let Some(tag) = tag_at(text, at)
+        {
             let name = tag.name.to_ascii_lowercase();
             if is_literal_tag(&name, Wiki::Doku) {
                 if let Some(entry) = ends.iter_mut().find(|(k, _)| *k == name) {
@@ -788,6 +822,31 @@ pub(crate) fn attrs(mut text: &str) -> Attr {
     attr
 }
 
+/// Regions and tags start only at these characters.
+fn opens_region(byte: u8) -> bool {
+    matches!(byte, b'<' | b'[' | b'{' | b'(')
+}
+
+fn find_byte(text: &str, start: usize, end: usize, found: impl Fn(u8) -> bool) -> usize {
+    text.as_bytes()
+        .get(start..end)
+        .and_then(|bytes| bytes.iter().position(|&b| found(b)))
+        .map_or(end.max(start), |len| start + len)
+}
+
+fn last_mark(text: &str, mark: &str) -> Option<usize> {
+    let last = mark.chars().next_back()?;
+    let mut end = text.len();
+    loop {
+        let head = weavon_core::shared::str_to(text, end);
+        end = head.rfind(last)?;
+        let start = weavon_core::shared::str_to(text, end + last.len_utf8()).strip_suffix(mark);
+        if let Some(before) = start {
+            return Some(before.len());
+        }
+    }
+}
+
 pub(crate) fn char_len(text: &str) -> usize {
     text.chars().next().map_or(0, char::len_utf8)
 }
@@ -797,4 +856,12 @@ pub(crate) fn line_end(text: &str, start: usize) -> usize {
         + weavon_core::shared::str_from(text, start)
             .find('\n')
             .unwrap_or(text.len() - start)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_last_mark_can_end_with_a_long_character() {
+        assert_eq!(super::last_mark("a -→ b -→ → c", "-→"), Some(9));
+    }
 }

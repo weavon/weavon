@@ -8,9 +8,9 @@ pub(crate) struct STable {
     pub(crate) attr: Attr,
     pub(crate) caption: SCaption,
     pub(crate) col_specs: Vec<ColSpec>,
-    pub(crate) head: STableHead,
+    pub(crate) head: STableSection,
     pub(crate) bodies: Vec<STableBody>,
-    pub(crate) foot: STableFoot,
+    pub(crate) foot: STableSection,
 }
 
 /// Shared block element payload.
@@ -32,22 +32,8 @@ pub(crate) enum SBlockKind {
     Div(Attr, Vec<SBlock>),
 }
 
-#[derive(Debug)]
-struct SBlockInner {
-    kind: SBlockKind,
-    stats: Stats,
-    _alloc: Option<AstAlloc>,
-}
-
 /// Reference-counted copy-on-write `Block`.
-#[derive(Debug, Clone)]
-pub(crate) struct SBlock(Rc<SBlockInner>);
-
-impl PartialEq for SBlock {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0) || self.0.kind == other.0.kind
-    }
-}
+pub(crate) type SBlock = Shared<SBlockKind>;
 
 fn block_lists_stats_and_heap(lists: &[Vec<SBlock>]) -> (ListStats, usize) {
     let mut combined = ListStats::default();
@@ -60,165 +46,169 @@ fn block_lists_stats_and_heap(lists: &[Vec<SBlock>]) -> (ListStats, usize) {
     (combined, heap)
 }
 
-fn block_stats_and_heap(kind: &SBlockKind) -> (Stats, usize) {
-    let base_heap = RC_OVERHEAD.saturating_add(size_of::<SBlockInner>());
-    match kind {
-        SBlockKind::Plain(items) | SBlockKind::Para(items) => {
-            let ls = inlines_stats(items);
-            (
-                Stats {
-                    child_height: ls.list_height,
-                    expanded_nodes: 1usize.saturating_add(ls.expanded_nodes),
-                    expanded_bytes: ls.expanded_bytes,
-                },
-                base_heap.saturating_add(items.capacity().saturating_mul(size_of::<SInline>())),
-            )
-        }
-        SBlockKind::LineBlock(lines) => {
-            let mut combined = ListStats::default();
-            let mut heap = base_heap
-                .saturating_add(lines.capacity().saturating_mul(size_of::<Vec<SInline>>()));
-            for line in lines {
-                combined = combined.combine(inlines_stats(line));
-                heap = heap.saturating_add(line.capacity().saturating_mul(size_of::<SInline>()));
+impl Measure for SBlockKind {
+    fn measure(&self) -> (Stats, usize) {
+        let base_heap = RC_OVERHEAD.saturating_add(size_of::<SharedInner<Self>>());
+        match self {
+            SBlockKind::Plain(items) | SBlockKind::Para(items) => {
+                let ls = inlines_stats(items);
+                (
+                    Stats {
+                        child_height: ls.list_height,
+                        expanded_nodes: 1usize.saturating_add(ls.expanded_nodes),
+                        expanded_bytes: ls.expanded_bytes,
+                    },
+                    base_heap.saturating_add(items.capacity().saturating_mul(size_of::<SInline>())),
+                )
             }
-            (
-                Stats {
-                    child_height: combined.list_height,
-                    expanded_nodes: 1usize
-                        .saturating_add(lines.len())
-                        .saturating_add(combined.expanded_nodes),
-                    expanded_bytes: combined.expanded_bytes,
-                },
-                heap,
-            )
-        }
-        SBlockKind::CodeBlock(attr, text) => {
-            let (an, ab) = attr_counts(attr);
-            (
+            SBlockKind::LineBlock(lines) => {
+                let mut combined = ListStats::default();
+                let mut heap = base_heap
+                    .saturating_add(lines.capacity().saturating_mul(size_of::<Vec<SInline>>()));
+                for line in lines {
+                    combined = combined.combine(inlines_stats(line));
+                    heap =
+                        heap.saturating_add(line.capacity().saturating_mul(size_of::<SInline>()));
+                }
+                (
+                    Stats {
+                        child_height: combined.list_height,
+                        expanded_nodes: 1usize
+                            .saturating_add(lines.len())
+                            .saturating_add(combined.expanded_nodes),
+                        expanded_bytes: combined.expanded_bytes,
+                    },
+                    heap,
+                )
+            }
+            SBlockKind::CodeBlock(attr, text) => {
+                let (an, ab) = attr_counts(attr);
+                (
+                    Stats {
+                        child_height: 0,
+                        expanded_nodes: 2usize.saturating_add(an),
+                        expanded_bytes: ab.saturating_add(text.len()),
+                    },
+                    base_heap
+                        .saturating_add(attr_heap_bytes(attr))
+                        .saturating_add(text_heap_bytes(text)),
+                )
+            }
+            SBlockKind::RawBlock(fmt, text) => (
                 Stats {
                     child_height: 0,
-                    expanded_nodes: 2usize.saturating_add(an),
-                    expanded_bytes: ab.saturating_add(text.len()),
+                    expanded_nodes: 3,
+                    expanded_bytes: fmt.0.len().saturating_add(text.len()),
                 },
                 base_heap
-                    .saturating_add(attr_heap_bytes(attr))
+                    .saturating_add(text_heap_bytes(&fmt.0))
                     .saturating_add(text_heap_bytes(text)),
-            )
-        }
-        SBlockKind::RawBlock(fmt, text) => (
-            Stats {
-                child_height: 0,
-                expanded_nodes: 3,
-                expanded_bytes: fmt.0.len().saturating_add(text.len()),
-            },
-            base_heap
-                .saturating_add(text_heap_bytes(&fmt.0))
-                .saturating_add(text_heap_bytes(text)),
-        ),
-        SBlockKind::BlockQuote(items) => {
-            let ls = blocks_stats(items);
-            (
-                Stats {
-                    child_height: ls.list_height,
-                    expanded_nodes: 1usize.saturating_add(ls.expanded_nodes),
-                    expanded_bytes: ls.expanded_bytes,
-                },
-                base_heap.saturating_add(items.capacity().saturating_mul(size_of::<SBlock>())),
-            )
-        }
-        SBlockKind::OrderedList(_, items) | SBlockKind::BulletList(items) => {
-            let (ls, heap) = block_lists_stats_and_heap(items);
-            (
-                Stats {
-                    child_height: ls.list_height,
-                    expanded_nodes: 1usize.saturating_add(ls.expanded_nodes),
-                    expanded_bytes: ls.expanded_bytes,
-                },
-                base_heap.saturating_add(heap),
-            )
-        }
-        SBlockKind::DefinitionList(items) => {
-            let mut combined = ListStats::default();
-            let mut heap = base_heap.saturating_add(items.capacity().saturating_mul(size_of::<(
-                Vec<SInline>,
-                Vec<Vec<SBlock>>,
-            )>(
-            )));
-            for (term, defs) in items {
-                combined = combined.combine(inlines_stats(term));
-                heap = heap.saturating_add(term.capacity().saturating_mul(size_of::<SInline>()));
-                let (ds, dheap) = block_lists_stats_and_heap(defs);
-                combined = combined.combine(ds);
-                heap = heap.saturating_add(dheap);
+            ),
+            SBlockKind::BlockQuote(items) => {
+                let ls = blocks_stats(items);
+                (
+                    Stats {
+                        child_height: ls.list_height,
+                        expanded_nodes: 1usize.saturating_add(ls.expanded_nodes),
+                        expanded_bytes: ls.expanded_bytes,
+                    },
+                    base_heap.saturating_add(items.capacity().saturating_mul(size_of::<SBlock>())),
+                )
             }
-            (
+            SBlockKind::OrderedList(_, items) | SBlockKind::BulletList(items) => {
+                let (ls, heap) = block_lists_stats_and_heap(items);
+                (
+                    Stats {
+                        child_height: ls.list_height,
+                        expanded_nodes: 1usize.saturating_add(ls.expanded_nodes),
+                        expanded_bytes: ls.expanded_bytes,
+                    },
+                    base_heap.saturating_add(heap),
+                )
+            }
+            SBlockKind::DefinitionList(items) => {
+                let mut combined = ListStats::default();
+                let mut heap = base_heap.saturating_add(
+                    items
+                        .capacity()
+                        .saturating_mul(size_of::<(Vec<SInline>, Vec<Vec<SBlock>>)>()),
+                );
+                for (term, defs) in items {
+                    combined = combined.combine(inlines_stats(term));
+                    heap =
+                        heap.saturating_add(term.capacity().saturating_mul(size_of::<SInline>()));
+                    let (ds, dheap) = block_lists_stats_and_heap(defs);
+                    combined = combined.combine(ds);
+                    heap = heap.saturating_add(dheap);
+                }
+                (
+                    Stats {
+                        child_height: combined.list_height,
+                        expanded_nodes: 1usize
+                            .saturating_add(items.len())
+                            .saturating_add(combined.expanded_nodes),
+                        expanded_bytes: combined.expanded_bytes,
+                    },
+                    heap,
+                )
+            }
+            SBlockKind::Header(_, attr, items) => {
+                let (an, ab) = attr_counts(attr);
+                let ls = inlines_stats(items);
+                (
+                    Stats {
+                        child_height: ls.list_height,
+                        expanded_nodes: 1usize.saturating_add(an).saturating_add(ls.expanded_nodes),
+                        expanded_bytes: ab.saturating_add(ls.expanded_bytes),
+                    },
+                    base_heap
+                        .saturating_add(attr_heap_bytes(attr))
+                        .saturating_add(items.capacity().saturating_mul(size_of::<SInline>())),
+                )
+            }
+            SBlockKind::HorizontalRule => (
                 Stats {
-                    child_height: combined.list_height,
-                    expanded_nodes: 1usize
-                        .saturating_add(items.len())
-                        .saturating_add(combined.expanded_nodes),
-                    expanded_bytes: combined.expanded_bytes,
+                    child_height: 0,
+                    expanded_nodes: 1,
+                    expanded_bytes: 0,
                 },
-                heap,
-            )
-        }
-        SBlockKind::Header(_, attr, items) => {
-            let (an, ab) = attr_counts(attr);
-            let ls = inlines_stats(items);
-            (
-                Stats {
-                    child_height: ls.list_height,
-                    expanded_nodes: 1usize.saturating_add(an).saturating_add(ls.expanded_nodes),
-                    expanded_bytes: ab.saturating_add(ls.expanded_bytes),
-                },
-                base_heap
-                    .saturating_add(attr_heap_bytes(attr))
-                    .saturating_add(items.capacity().saturating_mul(size_of::<SInline>())),
-            )
-        }
-        SBlockKind::HorizontalRule => (
-            Stats {
-                child_height: 0,
-                expanded_nodes: 1,
-                expanded_bytes: 0,
-            },
-            base_heap,
-        ),
-        SBlockKind::Table(table) => table_stats_and_heap(table, base_heap),
-        SBlockKind::Figure(attr, cap, items) => {
-            let (an, ab) = attr_counts(attr);
-            let cs = cap.stats();
-            let ls = blocks_stats(items);
-            (
-                Stats {
-                    child_height: cs.child_height.max(ls.list_height),
-                    expanded_nodes: 1usize
-                        .saturating_add(an)
-                        .saturating_add(cs.expanded_nodes)
-                        .saturating_add(ls.expanded_nodes),
-                    expanded_bytes: ab
-                        .saturating_add(cs.expanded_bytes)
-                        .saturating_add(ls.expanded_bytes),
-                },
-                base_heap
-                    .saturating_add(attr_heap_bytes(attr))
-                    .saturating_add(items.capacity().saturating_mul(size_of::<SBlock>())),
-            )
-        }
-        SBlockKind::Div(attr, items) => {
-            let (an, ab) = attr_counts(attr);
-            let ls = blocks_stats(items);
-            (
-                Stats {
-                    child_height: ls.list_height,
-                    expanded_nodes: 1usize.saturating_add(an).saturating_add(ls.expanded_nodes),
-                    expanded_bytes: ab.saturating_add(ls.expanded_bytes),
-                },
-                base_heap
-                    .saturating_add(attr_heap_bytes(attr))
-                    .saturating_add(items.capacity().saturating_mul(size_of::<SBlock>())),
-            )
+                base_heap,
+            ),
+            SBlockKind::Table(table) => table_stats_and_heap(table, base_heap),
+            SBlockKind::Figure(attr, cap, items) => {
+                let (an, ab) = attr_counts(attr);
+                let cs = cap.stats();
+                let ls = blocks_stats(items);
+                (
+                    Stats {
+                        child_height: cs.child_height.max(ls.list_height),
+                        expanded_nodes: 1usize
+                            .saturating_add(an)
+                            .saturating_add(cs.expanded_nodes)
+                            .saturating_add(ls.expanded_nodes),
+                        expanded_bytes: ab
+                            .saturating_add(cs.expanded_bytes)
+                            .saturating_add(ls.expanded_bytes),
+                    },
+                    base_heap
+                        .saturating_add(attr_heap_bytes(attr))
+                        .saturating_add(items.capacity().saturating_mul(size_of::<SBlock>())),
+                )
+            }
+            SBlockKind::Div(attr, items) => {
+                let (an, ab) = attr_counts(attr);
+                let ls = blocks_stats(items);
+                (
+                    Stats {
+                        child_height: ls.list_height,
+                        expanded_nodes: 1usize.saturating_add(an).saturating_add(ls.expanded_nodes),
+                        expanded_bytes: ab.saturating_add(ls.expanded_bytes),
+                    },
+                    base_heap
+                        .saturating_add(attr_heap_bytes(attr))
+                        .saturating_add(items.capacity().saturating_mul(size_of::<SBlock>())),
+                )
+            }
         }
     }
 }
@@ -274,41 +264,8 @@ fn table_stats_and_heap(table: &STable, base_heap: usize) -> (Stats, usize) {
 }
 
 impl SBlock {
-    pub(crate) fn new_lua(lua: &Lua, kind: SBlockKind) -> mlua::Result<Self> {
-        let (stats, heap) = block_stats_and_heap(&kind);
-        let alloc = alloc_lua(lua, heap)?;
-        Ok(Self(Rc::new(SBlockInner {
-            kind,
-            stats,
-            _alloc: alloc,
-        })))
-    }
-
-    pub(crate) fn new(cx: &Cx, kind: SBlockKind) -> Peek<Self> {
-        let (stats, heap) = block_stats_and_heap(&kind);
-        cx.check_stats(stats)?;
-        let alloc = alloc_peek(cx, heap)?;
-        Ok(Self(Rc::new(SBlockInner {
-            kind,
-            stats,
-            _alloc: alloc,
-        })))
-    }
-
-    pub(crate) fn kind(&self) -> &SBlockKind {
-        &self.0.kind
-    }
-
-    pub(crate) fn stats(&self) -> Stats {
-        self.0.stats
-    }
-
-    pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
-
     pub(crate) fn tag(&self) -> &'static str {
-        match &self.0.kind {
+        match self.data() {
             SBlockKind::Plain(_) => "Plain",
             SBlockKind::Para(_) => "Para",
             SBlockKind::LineBlock(_) => "LineBlock",
@@ -326,7 +283,7 @@ impl SBlock {
         }
     }
 
-    pub(crate) fn from_ast(lua: &Lua, block: &Block) -> mlua::Result<Self> {
+    pub(crate) fn from_ast(lua: &Lua, block: &Block) -> Peek<Self> {
         let kind = match block {
             Block::Plain(c) => SBlockKind::Plain(inlines_from_ast(lua, c)?),
             Block::Para(c) => SBlockKind::Para(inlines_from_ast(lua, c)?),
@@ -377,9 +334,9 @@ impl SBlock {
                     attr: t.attr.clone(),
                     caption: SCaption::from_ast(lua, &t.caption)?,
                     col_specs: t.col_specs.clone(),
-                    head: STableHead::from_ast(lua, &t.head)?,
+                    head: STableSection::from_ast(lua, &t.head.attr, &t.head.rows)?,
                     bodies,
-                    foot: STableFoot::from_ast(lua, &t.foot)?,
+                    foot: STableSection::from_ast(lua, &t.foot.attr, &t.foot.rows)?,
                 }))
             }
             Block::Figure(b) => SBlockKind::Figure(
@@ -393,7 +350,7 @@ impl SBlock {
     }
 
     pub(crate) fn to_ast(&self) -> Block {
-        match &self.0.kind {
+        match self.data() {
             SBlockKind::Plain(c) => Block::Plain(inlines_to_ast(c)),
             SBlockKind::Para(c) => Block::Para(inlines_to_ast(c)),
             SBlockKind::LineBlock(lines) => {
@@ -425,9 +382,9 @@ impl SBlock {
                 attr: t.attr.clone(),
                 caption: t.caption.to_ast(),
                 col_specs: t.col_specs.clone(),
-                head: t.head.to_ast(),
+                head: t.head.to_head(),
                 bodies: t.bodies.iter().map(STableBody::to_ast).collect(),
-                foot: t.foot.to_ast(),
+                foot: t.foot.to_foot(),
             })),
             SBlockKind::Figure(a, cap, c) => {
                 Block::figure(a.clone(), cap.to_ast(), blocks_to_ast(c))
@@ -437,7 +394,7 @@ impl SBlock {
     }
 }
 
-pub(crate) fn blocks_from_ast(lua: &Lua, items: &[Block]) -> mlua::Result<Vec<SBlock>> {
+pub(crate) fn blocks_from_ast(lua: &Lua, items: &[Block]) -> Peek<Vec<SBlock>> {
     crate::bridge::ensure_stack(0)?;
     let mut out = Vec::with_capacity(items.len());
     for item in items {

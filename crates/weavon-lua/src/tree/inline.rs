@@ -27,185 +27,140 @@ pub(crate) enum SInlineKind {
     Span(Attr, Vec<SInline>),
 }
 
-#[derive(Debug)]
-struct SInlineInner {
-    kind: SInlineKind,
-    stats: Stats,
-    _alloc: Option<AstAlloc>,
-}
-
 /// Reference-counted copy-on-write `Inline`.
-#[derive(Debug, Clone)]
-pub(crate) struct SInline(Rc<SInlineInner>);
+pub(crate) type SInline = Shared<SInlineKind>;
 
-impl PartialEq for SInline {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0) || self.0.kind == other.0.kind
-    }
-}
-
-fn inline_stats_and_heap(kind: &SInlineKind) -> (Stats, usize) {
-    let base_heap = RC_OVERHEAD.saturating_add(size_of::<SInlineInner>());
-    match kind {
-        SInlineKind::Str(text) | SInlineKind::Math(_, text) => (
-            Stats {
-                child_height: 0,
-                expanded_nodes: 2,
-                expanded_bytes: text.len(),
-            },
-            base_heap.saturating_add(text_heap_bytes(text)),
-        ),
-        SInlineKind::Code(attr, text) => {
-            let (an, ab) = attr_counts(attr);
-            (
+impl Measure for SInlineKind {
+    fn measure(&self) -> (Stats, usize) {
+        let base_heap = RC_OVERHEAD.saturating_add(size_of::<SharedInner<Self>>());
+        match self {
+            SInlineKind::Str(text) | SInlineKind::Math(_, text) => (
                 Stats {
                     child_height: 0,
-                    expanded_nodes: 2usize.saturating_add(an),
-                    expanded_bytes: ab.saturating_add(text.len()),
+                    expanded_nodes: 2,
+                    expanded_bytes: text.len(),
                 },
-                base_heap
-                    .saturating_add(attr_heap_bytes(attr))
-                    .saturating_add(text_heap_bytes(text)),
-            )
-        }
-        SInlineKind::RawInline(fmt, text) => (
-            Stats {
-                child_height: 0,
-                expanded_nodes: 3,
-                expanded_bytes: fmt.0.len().saturating_add(text.len()),
-            },
-            base_heap
-                .saturating_add(text_heap_bytes(&fmt.0))
-                .saturating_add(text_heap_bytes(text)),
-        ),
-        SInlineKind::Space | SInlineKind::SoftBreak | SInlineKind::LineBreak => (
-            Stats {
-                child_height: 0,
-                expanded_nodes: 1,
-                expanded_bytes: 0,
-            },
-            base_heap,
-        ),
-        SInlineKind::Emph(items)
-        | SInlineKind::Underline(items)
-        | SInlineKind::Strong(items)
-        | SInlineKind::Strikeout(items)
-        | SInlineKind::Superscript(items)
-        | SInlineKind::Subscript(items)
-        | SInlineKind::SmallCaps(items)
-        | SInlineKind::Quoted(_, items) => {
-            let ls = inlines_stats(items);
-            (
-                Stats {
-                    child_height: ls.list_height,
-                    expanded_nodes: 1usize.saturating_add(ls.expanded_nodes),
-                    expanded_bytes: ls.expanded_bytes,
-                },
-                base_heap.saturating_add(items.capacity().saturating_mul(size_of::<SInline>())),
-            )
-        }
-        SInlineKind::Link(attr, items, target) | SInlineKind::Image(attr, items, target) => {
-            let (an, ab) = attr_counts(attr);
-            let ls = inlines_stats(items);
-            let tb = target.url.len().saturating_add(target.title.len());
-            (
-                Stats {
-                    child_height: ls.list_height,
-                    expanded_nodes: 3usize.saturating_add(an).saturating_add(ls.expanded_nodes),
-                    expanded_bytes: ab.saturating_add(tb).saturating_add(ls.expanded_bytes),
-                },
-                base_heap
-                    .saturating_add(attr_heap_bytes(attr))
-                    .saturating_add(tb)
-                    .saturating_add(items.capacity().saturating_mul(size_of::<SInline>())),
-            )
-        }
-        SInlineKind::Span(attr, items) => {
-            let (an, ab) = attr_counts(attr);
-            let ls = inlines_stats(items);
-            (
-                Stats {
-                    child_height: ls.list_height,
-                    expanded_nodes: 1usize.saturating_add(an).saturating_add(ls.expanded_nodes),
-                    expanded_bytes: ab.saturating_add(ls.expanded_bytes),
-                },
-                base_heap
-                    .saturating_add(attr_heap_bytes(attr))
-                    .saturating_add(items.capacity().saturating_mul(size_of::<SInline>())),
-            )
-        }
-        SInlineKind::Cite(citations, items) => {
-            let mut height = 0u32;
-            let mut nodes = 1usize;
-            let mut bytes = 0usize;
-            for cit in citations {
-                let s = cit.stats();
-                height = height.max(s.child_height);
-                nodes = nodes.saturating_add(s.expanded_nodes);
-                bytes = bytes.saturating_add(s.expanded_bytes);
+                base_heap.saturating_add(text_heap_bytes(text)),
+            ),
+            SInlineKind::Code(attr, text) => {
+                let (an, ab) = attr_counts(attr);
+                (
+                    Stats {
+                        child_height: 0,
+                        expanded_nodes: 2usize.saturating_add(an),
+                        expanded_bytes: ab.saturating_add(text.len()),
+                    },
+                    base_heap
+                        .saturating_add(attr_heap_bytes(attr))
+                        .saturating_add(text_heap_bytes(text)),
+                )
             }
-            let ls = inlines_stats(items);
-            (
+            SInlineKind::RawInline(fmt, text) => (
                 Stats {
-                    child_height: height.max(ls.list_height),
-                    expanded_nodes: nodes.saturating_add(ls.expanded_nodes),
-                    expanded_bytes: bytes.saturating_add(ls.expanded_bytes),
+                    child_height: 0,
+                    expanded_nodes: 3,
+                    expanded_bytes: fmt.0.len().saturating_add(text.len()),
                 },
                 base_heap
-                    .saturating_add(citations.capacity().saturating_mul(size_of::<SCitation>()))
-                    .saturating_add(items.capacity().saturating_mul(size_of::<SInline>())),
-            )
-        }
-        SInlineKind::Note(blocks) => {
-            let ls = blocks_stats(blocks);
-            (
+                    .saturating_add(text_heap_bytes(&fmt.0))
+                    .saturating_add(text_heap_bytes(text)),
+            ),
+            SInlineKind::Space | SInlineKind::SoftBreak | SInlineKind::LineBreak => (
                 Stats {
-                    child_height: ls.list_height,
-                    expanded_nodes: 1usize.saturating_add(ls.expanded_nodes),
-                    expanded_bytes: ls.expanded_bytes,
+                    child_height: 0,
+                    expanded_nodes: 1,
+                    expanded_bytes: 0,
                 },
-                base_heap.saturating_add(blocks.capacity().saturating_mul(size_of::<SBlock>())),
-            )
+                base_heap,
+            ),
+            SInlineKind::Emph(items)
+            | SInlineKind::Underline(items)
+            | SInlineKind::Strong(items)
+            | SInlineKind::Strikeout(items)
+            | SInlineKind::Superscript(items)
+            | SInlineKind::Subscript(items)
+            | SInlineKind::SmallCaps(items)
+            | SInlineKind::Quoted(_, items) => {
+                let ls = inlines_stats(items);
+                (
+                    Stats {
+                        child_height: ls.list_height,
+                        expanded_nodes: 1usize.saturating_add(ls.expanded_nodes),
+                        expanded_bytes: ls.expanded_bytes,
+                    },
+                    base_heap.saturating_add(items.capacity().saturating_mul(size_of::<SInline>())),
+                )
+            }
+            SInlineKind::Link(attr, items, target) | SInlineKind::Image(attr, items, target) => {
+                let (an, ab) = attr_counts(attr);
+                let ls = inlines_stats(items);
+                let tb = target.url.len().saturating_add(target.title.len());
+                (
+                    Stats {
+                        child_height: ls.list_height,
+                        expanded_nodes: 3usize.saturating_add(an).saturating_add(ls.expanded_nodes),
+                        expanded_bytes: ab.saturating_add(tb).saturating_add(ls.expanded_bytes),
+                    },
+                    base_heap
+                        .saturating_add(attr_heap_bytes(attr))
+                        .saturating_add(tb)
+                        .saturating_add(items.capacity().saturating_mul(size_of::<SInline>())),
+                )
+            }
+            SInlineKind::Span(attr, items) => {
+                let (an, ab) = attr_counts(attr);
+                let ls = inlines_stats(items);
+                (
+                    Stats {
+                        child_height: ls.list_height,
+                        expanded_nodes: 1usize.saturating_add(an).saturating_add(ls.expanded_nodes),
+                        expanded_bytes: ab.saturating_add(ls.expanded_bytes),
+                    },
+                    base_heap
+                        .saturating_add(attr_heap_bytes(attr))
+                        .saturating_add(items.capacity().saturating_mul(size_of::<SInline>())),
+                )
+            }
+            SInlineKind::Cite(citations, items) => {
+                let mut height = 0u32;
+                let mut nodes = 1usize;
+                let mut bytes = 0usize;
+                for cit in citations {
+                    let s = cit.stats();
+                    height = height.max(s.child_height);
+                    nodes = nodes.saturating_add(s.expanded_nodes);
+                    bytes = bytes.saturating_add(s.expanded_bytes);
+                }
+                let ls = inlines_stats(items);
+                (
+                    Stats {
+                        child_height: height.max(ls.list_height),
+                        expanded_nodes: nodes.saturating_add(ls.expanded_nodes),
+                        expanded_bytes: bytes.saturating_add(ls.expanded_bytes),
+                    },
+                    base_heap
+                        .saturating_add(citations.capacity().saturating_mul(size_of::<SCitation>()))
+                        .saturating_add(items.capacity().saturating_mul(size_of::<SInline>())),
+                )
+            }
+            SInlineKind::Note(blocks) => {
+                let ls = blocks_stats(blocks);
+                (
+                    Stats {
+                        child_height: ls.list_height,
+                        expanded_nodes: 1usize.saturating_add(ls.expanded_nodes),
+                        expanded_bytes: ls.expanded_bytes,
+                    },
+                    base_heap.saturating_add(blocks.capacity().saturating_mul(size_of::<SBlock>())),
+                )
+            }
         }
     }
 }
 
 impl SInline {
-    pub(crate) fn new_lua(lua: &Lua, kind: SInlineKind) -> mlua::Result<Self> {
-        let (stats, heap) = inline_stats_and_heap(&kind);
-        let alloc = alloc_lua(lua, heap)?;
-        Ok(Self(Rc::new(SInlineInner {
-            kind,
-            stats,
-            _alloc: alloc,
-        })))
-    }
-
-    pub(crate) fn new(cx: &Cx, kind: SInlineKind) -> Peek<Self> {
-        let (stats, heap) = inline_stats_and_heap(&kind);
-        cx.check_stats(stats)?;
-        let alloc = alloc_peek(cx, heap)?;
-        Ok(Self(Rc::new(SInlineInner {
-            kind,
-            stats,
-            _alloc: alloc,
-        })))
-    }
-
-    pub(crate) fn kind(&self) -> &SInlineKind {
-        &self.0.kind
-    }
-
-    pub(crate) fn stats(&self) -> Stats {
-        self.0.stats
-    }
-
-    pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
-
     pub(crate) fn tag(&self) -> &'static str {
-        match &self.0.kind {
+        match self.data() {
             SInlineKind::Str(_) => "Str",
             SInlineKind::Emph(_) => "Emph",
             SInlineKind::Underline(_) => "Underline",
@@ -229,7 +184,7 @@ impl SInline {
         }
     }
 
-    pub(crate) fn from_ast(lua: &Lua, inline: &Inline) -> mlua::Result<Self> {
+    pub(crate) fn from_ast(lua: &Lua, inline: &Inline) -> Peek<Self> {
         let kind = match inline {
             Inline::Str(t) => SInlineKind::Str(t.clone()),
             Inline::Emph(c) => SInlineKind::Emph(inlines_from_ast(lua, c)?),
@@ -266,7 +221,7 @@ impl SInline {
     }
 
     pub(crate) fn to_ast(&self) -> Inline {
-        match &self.0.kind {
+        match self.data() {
             SInlineKind::Str(t) => Inline::Str(t.clone()),
             SInlineKind::Emph(c) => Inline::Emph(inlines_to_ast(c)),
             SInlineKind::Underline(c) => Inline::Underline(inlines_to_ast(c)),
@@ -294,7 +249,7 @@ impl SInline {
     }
 }
 
-pub(crate) fn inlines_from_ast(lua: &Lua, items: &[Inline]) -> mlua::Result<Vec<SInline>> {
+pub(crate) fn inlines_from_ast(lua: &Lua, items: &[Inline]) -> Peek<Vec<SInline>> {
     crate::bridge::ensure_stack(0)?;
     let mut out = Vec::with_capacity(items.len());
     for item in items {
@@ -318,74 +273,33 @@ pub(crate) struct SCitationData {
     pub(crate) hash: i64,
 }
 
-#[derive(Debug)]
-struct SCitationInner {
-    data: SCitationData,
-    stats: Stats,
-    _alloc: Option<AstAlloc>,
-}
+pub(crate) type SCitation = Shared<SCitationData>;
 
-#[derive(Debug, Clone)]
-pub(crate) struct SCitation(Rc<SCitationInner>);
-
-impl PartialEq for SCitation {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0) || self.0.data == other.0.data
+impl Measure for SCitationData {
+    fn measure(&self) -> (Stats, usize) {
+        let pre = inlines_stats(&self.prefix);
+        let suf = inlines_stats(&self.suffix);
+        let stats = Stats {
+            child_height: pre.list_height.max(suf.list_height),
+            expanded_nodes: 1usize
+                .saturating_add(pre.expanded_nodes)
+                .saturating_add(suf.expanded_nodes),
+            expanded_bytes: self
+                .id
+                .len()
+                .saturating_add(pre.expanded_bytes)
+                .saturating_add(suf.expanded_bytes),
+        };
+        let heap = size_of::<SharedInner<Self>>()
+            .saturating_add(self.id.len())
+            .saturating_add(self.prefix.capacity().saturating_mul(size_of::<SInline>()))
+            .saturating_add(self.suffix.capacity().saturating_mul(size_of::<SInline>()));
+        (stats, heap)
     }
-}
-
-fn citation_stats_and_heap(data: &SCitationData) -> (Stats, usize) {
-    let pre = inlines_stats(&data.prefix);
-    let suf = inlines_stats(&data.suffix);
-    let stats = Stats {
-        child_height: pre.list_height.max(suf.list_height),
-        expanded_nodes: 1usize
-            .saturating_add(pre.expanded_nodes)
-            .saturating_add(suf.expanded_nodes),
-        expanded_bytes: data
-            .id
-            .len()
-            .saturating_add(pre.expanded_bytes)
-            .saturating_add(suf.expanded_bytes),
-    };
-    let heap = size_of::<SCitationInner>()
-        .saturating_add(data.id.len())
-        .saturating_add(data.prefix.capacity().saturating_mul(size_of::<SInline>()))
-        .saturating_add(data.suffix.capacity().saturating_mul(size_of::<SInline>()));
-    (stats, heap)
 }
 
 impl SCitation {
-    pub(crate) fn new_lua(lua: &Lua, data: SCitationData) -> mlua::Result<Self> {
-        let (stats, heap) = citation_stats_and_heap(&data);
-        let alloc = alloc_lua(lua, heap)?;
-        Ok(Self(Rc::new(SCitationInner {
-            data,
-            stats,
-            _alloc: alloc,
-        })))
-    }
-
-    pub(crate) fn new(cx: &Cx, data: SCitationData) -> Peek<Self> {
-        let (stats, heap) = citation_stats_and_heap(&data);
-        cx.check_stats(stats)?;
-        let alloc = alloc_peek(cx, heap)?;
-        Ok(Self(Rc::new(SCitationInner {
-            data,
-            stats,
-            _alloc: alloc,
-        })))
-    }
-
-    pub(crate) fn data(&self) -> &SCitationData {
-        &self.0.data
-    }
-
-    pub(crate) fn stats(&self) -> Stats {
-        self.0.stats
-    }
-
-    pub(crate) fn from_ast(lua: &Lua, cit: &Citation) -> mlua::Result<Self> {
+    pub(crate) fn from_ast(lua: &Lua, cit: &Citation) -> Peek<Self> {
         Self::new_lua(
             lua,
             SCitationData {
@@ -401,12 +315,12 @@ impl SCitation {
 
     pub(crate) fn to_ast(&self) -> Citation {
         Citation {
-            id: self.0.data.id.clone(),
-            prefix: inlines_to_ast(&self.0.data.prefix),
-            suffix: inlines_to_ast(&self.0.data.suffix),
-            mode: self.0.data.mode,
-            note_num: self.0.data.note_num,
-            hash: self.0.data.hash,
+            id: self.data().id.clone(),
+            prefix: inlines_to_ast(&self.data().prefix),
+            suffix: inlines_to_ast(&self.data().suffix),
+            mode: self.data().mode,
+            note_num: self.data().note_num,
+            hash: self.data().hash,
         }
     }
 }

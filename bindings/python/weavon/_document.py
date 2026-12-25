@@ -36,6 +36,27 @@ def emit_progress(progress: Optional[Callable[[Dict[str, Any]], None]], stage: s
         progress({"stage": stage, "file_index": None, "file_total": None, "message": None})
 
 
+def _without_stage(
+    progress: Optional[Callable[[Dict[str, Any]], None]], stage: str
+) -> Optional[Callable[[Dict[str, Any]], None]]:
+    """Returns ``progress`` without the events of ``stage``. A ``Document`` goes
+    through the C library as JSON, and the caller did not ask for that JSON read
+    or write."""
+    if progress is None:
+        return None
+    return lambda event: progress(event) if event["stage"] != stage else None
+
+
+def _output_value(data: bytes, to: str) -> Union[str, bytes]:
+    base = to.split("+", 1)[0].split("-", 1)[0].lower()
+    if base in _BINARY_OUTPUT_FORMATS:
+        return data
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data
+
+
 def _meta_value_plain(value: MetaValue) -> Any:
     if value.t == "MetaMap":
         return {k: _meta_value_plain(v) for k, v in value.c.items()}
@@ -227,7 +248,6 @@ class _CtypesDocument(Document):
         self._check_not_busy()
         _refuse_host_files(read_file=read_file, fetch=fetch)
         check_not_cancelled(cancel_token)
-        emit_progress(progress, "write")
         mode = resolve_mode(CompatMode.NATIVE, compat)
         data = default_client().render_bytes(
             self._doc,
@@ -237,15 +257,10 @@ class _CtypesDocument(Document):
             math=math,
             toc=toc,
             cancel_token=cancel_token,
+            progress=_without_stage(progress, "read"),
         )
         check_not_cancelled(cancel_token)
-        base = to.split("+", 1)[0].split("-", 1)[0].lower()
-        if base in _BINARY_OUTPUT_FORMATS:
-            return data
-        try:
-            return data.decode("utf-8")
-        except UnicodeDecodeError:
-            return data
+        return _output_value(data, to)
 
     def to_pdf(
         self,
@@ -281,9 +296,12 @@ class _CtypesDocument(Document):
                     )
             if css is not None:
                 target.meta["pdf-css"] = MetaValue("MetaString", css)
-        emit_progress(progress, "write")
         pdf = default_client().render_bytes(
-            target, "pdf", mode=CompatMode.NATIVE, cancel_token=cancel_token
+            target,
+            "pdf",
+            mode=CompatMode.NATIVE,
+            cancel_token=cancel_token,
+            progress=_without_stage(progress, "read"),
         )
         check_not_cancelled(cancel_token)
         return pdf
@@ -375,7 +393,6 @@ def parse_document(
 
     _refuse_host_files(read_file=read_file, fetch=fetch)
     check_not_cancelled(cancel_token)
-    emit_progress(progress, "read")
     document = default_client().parse(
         data,
         from_format,
@@ -385,6 +402,7 @@ def parse_document(
         base_url=base_url,
         standalone=standalone,
         cancel_token=cancel_token,
+        progress=_without_stage(progress, "write"),
     )
     check_not_cancelled(cancel_token)
     return _CtypesDocument(document)

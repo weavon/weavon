@@ -1,5 +1,6 @@
 mod cmap_text;
 mod font_file;
+mod icc;
 mod image;
 mod markup;
 mod names;
@@ -15,6 +16,7 @@ mod walk;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
+pub(crate) use markup::is_inline_element;
 pub(crate) use packet::{names_in_packet, plain_packet};
 pub use verify::{
     LeakPlace, PdfAudit, RedactionLeak, RedactionReport, RemainingText, audit_text, remaining_text,
@@ -81,7 +83,7 @@ pub struct RedactOptions {
     /// Also removes each comment and each other part that can hold text from
     /// the JPEG and JPEG 2000 images. The ICC profile of a JPEG image goes too,
     /// because the image dictionary has the color space. The ICC profile of a
-    /// JPEG 2000 image stays.
+    /// JPEG 2000 image stays when it does not hold the text.
     pub image_metadata: bool,
     /// Also removes the document information, and replaces each XMP packet with
     /// one that has no property. The packet of the document keeps its PDF/A claim. An
@@ -179,7 +181,10 @@ pub(crate) fn readable<T>(result: Result<T>) -> Result<Option<T>> {
 /// its operations. A text target also removes the text from each string, such
 /// as the document information, an outline title or an annotation `/Contents`,
 /// from the XMP metadata, from the application and comment segments of a JPEG
-/// image and from the comments of a character map. A date, a language and an
+/// image, from the boxes and the comments of a JPEG 2000 image, and from the
+/// comments of a character map. In a JPEG 2000 image, sRGB or a gray color space
+/// replaces an ICC profile that holds the text. Each other profile, such as
+/// a CMYK profile, keeps its colors and loses its texts. A date, a language and an
 /// XMP property with a fixed syntax go as a whole. The redaction empties the
 /// `name` table of a font file and each other stream that holds the text. A
 /// name that holds the text gets a new name, except a word of the PDF syntax,
@@ -713,9 +718,7 @@ impl Run<'_> {
         let holds = |data: &[u8]| self.redactor.holds_pattern(data);
         let format = image::format(codec);
         let clean = match format {
-            Some(format) => {
-                format.without(data, &|text| self.options.image_metadata || holds(text))
-            }
+            Some(format) => format.without(data, self.options.image_metadata, &holds),
             None => Some(data.to_vec()),
         };
         let is_clean = match &clean {

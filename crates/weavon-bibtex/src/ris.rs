@@ -31,8 +31,10 @@ pub(crate) fn read(
             EndOfInput::Actual,
         ));
     }
-    for line in body.split_inclusive('\n') {
-        crate::check_deadline(context)?;
+    for (number, line) in body.split_inclusive('\n').enumerate() {
+        if number.is_multiple_of(256) {
+            crate::check_deadline(context)?;
+        }
         if !(fields.is_empty() && line.trim().is_empty()) {
             if fields.is_empty() {
                 start = offset;
@@ -99,17 +101,36 @@ fn tag_value<'a>(
     Ok((tag, value.trim()))
 }
 
+/// Returns the name of the field that takes the first value of `tag`.
+fn field_name(tag: &str) -> Option<&'static str> {
+    Some(match tag {
+        "TY" => "type",
+        "ID" => "id",
+        "PY" | "Y1" => "issued",
+        "SP" => "start page",
+        "EP" => "end page",
+        "TI" | "T1" => "title",
+        "BT" | "T2" | "JO" | "JF" => "container-title",
+        "VL" => "volume",
+        "IS" => "issue",
+        "PB" => "publisher",
+        "PP" => "publisher-place",
+        "DO" => "DOI",
+        "SN" => "ISSN",
+        "UR" => "url",
+        "AB" => "abstract",
+        "ET" => "edition",
+        "LA" => "language",
+        _ => return None,
+    })
+}
+
 fn reference(
     fields: &[(&str, &str)],
     used: &mut HashSet<String>,
     counters: &mut HashMap<String, usize>,
 ) -> MetaValue {
-    let first = |tags: &[&str]| {
-        fields
-            .iter()
-            .find(|(tag, _)| tags.contains(tag))
-            .map(|(_, value)| *value)
-    };
+    let mut first: Vec<(&str, &str)> = Vec::new();
     let mut authors = Vec::new();
     let mut editors = Vec::new();
     for &(tag, value) in fields {
@@ -117,11 +138,20 @@ fn reference(
             authors.push(value);
         } else if matches!(tag, "A2" | "ED") {
             editors.push(names::ris(value));
+        } else if let Some(name) = field_name(tag)
+            && !first.iter().any(|field| field.0 == name)
+        {
+            first.push((name, value));
         }
     }
+    let mut take = |name| {
+        let place = first.iter().position(|field| field.0 == name)?;
+        Some(first.swap_remove(place).1)
+    };
+    let (kind_tag, given_id, date) = (take("type"), take("id"), take("issued"));
+    let (start, end) = (take("start page"), take("end page"));
     let mut map = Fields::new();
-    let date = first(&["PY", "Y1"]);
-    let base = first(&["ID"]).map(str::to_owned).unwrap_or_else(|| {
+    let base = given_id.map(str::to_owned).unwrap_or_else(|| {
         let mut id = String::new();
         for author in &authors {
             if let Some(part) = author.split([',', ' ']).next() {
@@ -149,7 +179,7 @@ fn reference(
         }
     }
     string(&mut map, "id", &id);
-    string(&mut map, "type", first(&["TY"]).map_or("", kind));
+    string(&mut map, "type", kind_tag.map_or("", kind));
     if let Some(date) = date {
         string(&mut map, "issued", date);
     }
@@ -165,30 +195,12 @@ fn reference(
             );
         }
     }
-    const FIELDS: &[(&[&str], &str)] = &[
-        (&["TI", "T1"], "title"),
-        (&["BT", "T2", "JO", "JF"], "container-title"),
-        (&["VL"], "volume"),
-        (&["IS"], "issue"),
-        (&["PB"], "publisher"),
-        (&["PP"], "publisher-place"),
-        (&["DO"], "DOI"),
-        (&["SN"], "ISSN"),
-        (&["UR"], "url"),
-        (&["AB"], "abstract"),
-        (&["ET"], "edition"),
-        (&["LA"], "language"),
-    ];
-    for (tags, key) in FIELDS {
-        if let Some(value) = first(tags) {
-            map.insert(
-                weavon_core::shared::text_from(key),
-                MetaValue::MetaInlines(words(value)),
-            );
-        }
+    for (name, value) in first {
+        map.insert(
+            weavon_core::shared::text_from(name),
+            MetaValue::MetaInlines(words(value)),
+        );
     }
-    let start = first(&["SP"]);
-    let end = first(&["EP"]);
     if start.is_some() || end.is_some() {
         let start = start.unwrap_or("");
         let pages = end.map_or_else(

@@ -12,7 +12,10 @@ use weavon_ast::{
 use weavon_core::shared::{IdentifierSet, auto_identifier};
 use weavon_core::{Context, Extension, Extensions, ReaderOptions, Sources};
 
-use crate::escape::{Action, Line, args, decode, depth, escape, input_size, source_lines, words};
+use crate::escape::{
+    Action, Line, append_words, args, decode, decode_into, depth, escape, input_size, separate,
+    source_lines, words,
+};
 
 pub(crate) fn read(sources: &Sources, opts: &ReaderOptions, ctx: &mut Context) -> Result<Pandoc> {
     let size = input_size(sources, ctx)?;
@@ -40,20 +43,20 @@ struct Parser {
 }
 
 struct Cursor<'a> {
-    lines: &'a [Line],
+    lines: &'a [Line<'a>],
     index: usize,
 }
 
 impl<'a> Cursor<'a> {
-    fn new(lines: &'a [Line]) -> Self {
+    fn new(lines: &'a [Line<'a>]) -> Self {
         Self { lines, index: 0 }
     }
 
-    fn peek(&self) -> Option<&'a Line> {
+    fn peek(&self) -> Option<&'a Line<'a>> {
         self.lines.get(self.index)
     }
 
-    fn next(&mut self) -> Option<&'a Line> {
+    fn next(&mut self) -> Option<&'a Line<'a>> {
         let line = self.peek()?;
         self.index += 1;
         Some(line)
@@ -96,6 +99,7 @@ impl Parser {
             match mac {
                 "" if line.text == "." || line.text == "'" => {}
                 "" if rest.trim().is_empty() => flush(&mut blocks, &mut para),
+                "" if !rest.contains('\\') => append_words(&mut para, rest, true),
                 "" => append(&mut para, styled(rest, Font::Roman), true),
                 "TH" => {
                     flush(&mut blocks, &mut para);
@@ -230,7 +234,7 @@ impl Parser {
     fn list(
         &mut self,
         cursor: &mut Cursor<'_>,
-        first: &Line,
+        first: &Line<'_>,
         blocks: &mut Vec<Block>,
         level: usize,
     ) -> Result<()> {
@@ -330,7 +334,7 @@ impl Kind {
     }
 }
 
-fn list_item(line: &Line) -> Kind {
+fn list_item(line: &Line<'_>) -> Kind {
     let (mac, rest) = line.request(true);
     if mac != "IP" {
         return if mac == "HP" {
@@ -422,7 +426,7 @@ fn request_words(rest: &str) -> Vec<Inline> {
     out
 }
 
-fn inline_request(cursor: &mut Cursor<'_>, line: &Line) -> Vec<Inline> {
+fn inline_request(cursor: &mut Cursor<'_>, line: &Line<'_>) -> Vec<Inline> {
     let (mac, rest) = line.request(true);
     let fonts = weavon_ast::match_name! { mac,
         "B" | "SB" => "B",
@@ -519,14 +523,15 @@ fn styled(mut text: &str, mut font: Font) -> Vec<Inline> {
     let mut out = Vec::new();
     let mut segment = String::new();
     while let Some((head, rest)) = text.split_once('\\') {
-        segment.push_str(head);
         let (tail, action) = escape(rest, true);
         match action {
-            Action::Skip => {}
-            Action::Char(ch) => segment.push(ch),
+            Action::Skip => segment.push_str(head),
+            Action::Char(ch) => {
+                segment.push_str(head);
+                segment.push(ch);
+            }
             Action::Font(name) => {
-                font_segment(&mut out, &segment, font);
-                segment.clear();
+                font_segment(&mut out, &mut segment, head, font);
                 let next = if name == "P" || name.is_empty() {
                     previous
                 } else {
@@ -538,46 +543,60 @@ fn styled(mut text: &str, mut font: Font) -> Vec<Inline> {
         }
         text = tail;
     }
-    segment.push_str(text);
-    font_segment(&mut out, &segment, font);
+    font_segment(&mut out, &mut segment, text, font);
     if matches!(out.last(), Some(Inline::Space)) {
         out.pop();
     }
     out
 }
 
-fn font_segment(out: &mut Vec<Inline>, text: &str, font: Font) {
-    let value = words(text);
+fn font_segment(out: &mut Vec<Inline>, segment: &mut String, last: &str, font: Font) {
+    let text = if segment.is_empty() {
+        last
+    } else {
+        segment.push_str(last);
+        segment.as_str()
+    };
     let starts_space = text.as_bytes().first().is_some_and(u8::is_ascii_whitespace);
     let ends_space = text.as_bytes().last().is_some_and(u8::is_ascii_whitespace);
-    append(out, font.apply(value), starts_space);
-    if ends_space && !out.is_empty() && !matches!(out.last(), Some(Inline::Space)) {
+    if matches!(font, Font::Roman) {
+        append_words(out, text, starts_space);
+    } else {
+        append(out, font.apply(words(text)), starts_space);
+    }
+    if ends_space && !matches!(out.last(), None | Some(Inline::Space)) {
         out.push(Inline::Space);
     }
+    segment.clear();
 }
 
 fn code_block(cursor: &mut Cursor<'_>, until: &str) -> Block {
-    let mut lines = Vec::new();
+    let mut text = String::new();
     while let Some(line) = cursor.next() {
         let (mac, _) = line.request(true);
         if mac == until {
             break;
         }
-        if line.text != "."
-            && !(line.text.starts_with("\\f") && decode(&line.text, true).is_empty())
-        {
-            lines.push(decode(&line.text, true));
+        if line.text == "." {
+            continue;
         }
+        let start = text.len();
+        decode_into(&mut text, &line.text, true);
+        if text.len() == start && line.text.starts_with("\\f") {
+            continue;
+        }
+        text.push('\n');
     }
-    Block::code_block(Attr::default(), lines.join("\n").into())
+    text.pop();
+    Block::code_block(Attr::default(), text.into())
 }
 
 fn append(out: &mut Vec<Inline>, mut value: Vec<Inline>, space: bool) {
     if value.is_empty() {
         return;
     }
-    if space && !out.is_empty() && !matches!(out.last(), Some(Inline::Space | Inline::LineBreak)) {
-        out.push(Inline::Space);
+    if space {
+        separate(out);
     }
     if let (Some(Inline::Str(last)), Some(Inline::Str(first))) = (out.last_mut(), value.first()) {
         last.push_str(first);

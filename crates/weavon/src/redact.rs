@@ -158,7 +158,7 @@ pub fn redact_document_with_tokens(
     }
     let mut ids = IdentifierSet::new();
     let mut anchors = HashMap::new();
-    visit_anchors(doc, |attr, label, heading| {
+    visit_anchors(doc, &mut |attr, label, heading| {
         if ids.register(&attr.id) && (heading || matches_slug(&attr.id, label)) {
             anchors.insert(attr.id.clone(), stringify(label));
         }
@@ -343,7 +343,7 @@ fn raw_fragments(text: &str) -> Vec<(usize, usize)> {
         .collect()
 }
 
-fn rewrite_raw_fragments(text: &mut Text, replace: &mut impl FnMut(&str) -> Option<Text>) {
+fn rewrite_raw_fragments(text: &mut Text, replace: &mut dyn FnMut(&str) -> Option<Text>) {
     let mut clean = String::new();
     let mut last = 0;
     for (start, end) in raw_fragments(text) {
@@ -377,9 +377,11 @@ fn matches_slug(id: &str, label: &[Inline]) -> bool {
     })
 }
 
-fn visit_anchors(doc: &mut Pandoc, visit: impl FnMut(&mut Attr, &[Inline], bool)) {
-    struct Anchors<F>(F);
-    impl<F: FnMut(&mut Attr, &[Inline], bool)> Anchors<F> {
+type VisitAnchor<'a> = &'a mut dyn FnMut(&mut Attr, &[Inline], bool);
+
+fn visit_anchors(doc: &mut Pandoc, visit: VisitAnchor<'_>) {
+    struct Anchors<'a>(VisitAnchor<'a>);
+    impl Anchors<'_> {
         fn attr(&mut self, attr: &mut Attr, label: &[Inline], heading: bool) {
             if !attr.id.is_empty() {
                 (self.0)(attr, label, heading);
@@ -394,7 +396,7 @@ fn visit_anchors(doc: &mut Pandoc, visit: impl FnMut(&mut Attr, &[Inline], bool)
             }
         }
     }
-    impl<F: FnMut(&mut Attr, &[Inline], bool)> VisitorMut for Anchors<F> {
+    impl VisitorMut for Anchors<'_> {
         fn inline(&mut self, inline: &mut Inline) {
             match inline {
                 Inline::Code(b) => self.attr(&mut b.0, &[Inline::Str(b.1.clone())], false),

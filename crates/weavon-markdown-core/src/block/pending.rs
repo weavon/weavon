@@ -2,7 +2,7 @@ use super::*;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 
-/// The format name of a placeholder inline that indexes `Parser::pending_inlines`.
+/// The format name of a placeholder inline that indexes the [`Pending`] texts.
 pub const PLACEHOLDER: &str = "\u{0}markdown";
 
 /// A text with more bytes than this gets its own look at the time. `can_read`
@@ -26,7 +26,7 @@ pub fn encode_placeholder_index(mut idx: usize) -> Text {
     text_from(std::str::from_utf8(&buf[start..]).unwrap_or("0"))
 }
 
-/// Decodes a phase-1 placeholder inline into its `Parser::pending_inlines` index.
+/// Decodes the index of a phase-1 placeholder inline.
 #[inline]
 pub fn placeholder_index(format: &Format, text: &Text) -> Option<usize> {
     if format.as_str() != PLACEHOLDER {
@@ -51,7 +51,7 @@ pub fn placeholder_index(format: &Format, text: &Text) -> Option<usize> {
 /// buffer when contiguous lines allow zero-copy slicing.
 #[derive(Clone)]
 pub enum PendingText {
-    Shared(Rc<str>, usize, usize),
+    Shared(Arc<str>, usize, usize),
     Owned(Text),
 }
 
@@ -65,7 +65,7 @@ impl PendingText {
     }
 }
 
-/// Typed phase-1 deferred inline work item stored in `Parser::pending_inlines`.
+/// Typed phase-1 deferred inline work item stored in [`Pending::inlines`].
 #[derive(Clone)]
 pub struct PendingInline {
     pub text: PendingText,
@@ -86,8 +86,8 @@ impl Parser {
         } else {
             None
         };
-        let idx = self.pending_inlines.len();
-        self.pending_inlines.push(PendingInline {
+        let idx = self.pending_base + self.pending.inlines.len();
+        self.pending.inlines.push(PendingInline {
             text,
             source_line: self.source_line,
             directory,
@@ -112,7 +112,7 @@ impl Parser {
     /// Makes a zero-copy placeholder inline borrowing `src[start..end]`.
     pub fn placeholder_shared(
         &mut self,
-        src: Rc<str>,
+        src: Arc<str>,
         start: usize,
         end: usize,
         skip_plain: bool,
@@ -194,7 +194,7 @@ impl Parser {
     pub(super) fn resolve_or_defer_text(
         &mut self,
         text: &str,
-        shared: Option<(&Rc<str>, usize, usize)>,
+        shared: Option<(&Arc<str>, usize, usize)>,
         may_block_eager: bool,
     ) -> Vec<Inline> {
         if text.len() > LONG_TEXT && !self.can_read_now() {
@@ -206,7 +206,7 @@ impl Parser {
             // to skip a doomed `try_parse_plain_inlines` scan.
             if may_block_eager && let Some((src, start, end)) = shared {
                 if has_eager_blocker(text.as_bytes()) {
-                    return vec![self.placeholder_shared(Rc::clone(src), start, end, true)];
+                    return vec![self.placeholder_shared(Arc::clone(src), start, end, true)];
                 }
                 if let Some(fast) = self.try_parse_plain_inlines(text) {
                     return fast;
@@ -221,13 +221,13 @@ impl Parser {
             }
             return vec![match shared {
                 Some((src, start, end)) => {
-                    self.placeholder_shared(Rc::clone(src), start, end, true)
+                    self.placeholder_shared(Arc::clone(src), start, end, true)
                 }
                 None => self.placeholder_non_plain(text),
             }];
         }
         vec![match shared {
-            Some((src, start, end)) => self.placeholder_shared(Rc::clone(src), start, end, false),
+            Some((src, start, end)) => self.placeholder_shared(Arc::clone(src), start, end, false),
             None => self.placeholder(text),
         }]
     }

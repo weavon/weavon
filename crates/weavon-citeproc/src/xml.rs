@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use weavon_ast::SortCold as _;
 use weavon_core::shared::show_string;
 use weavon_core::shared::xml_scan::{self, Error as ScanError, Kind, Scanner};
 
@@ -470,7 +471,7 @@ impl<'a> Parser<'a> {
         }
         self.seen_doctype = true;
         // The first declaration of a name counts.
-        entities.sort_by(|(a, _), (b, _)| a.cmp(b));
+        entities.sort_cold_by(|(a, _), (b, _)| a.cmp(b));
         entities.dedup_by(|(later, _), (first, _)| later == first);
         if entities.len() > MAX_ENTITIES {
             return Err(XmlError::new(weavon_data::wrap_u64(

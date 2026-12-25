@@ -49,11 +49,10 @@ pub(crate) fn match_budgeted(
     if fails_at_first_char(re, input) {
         return (None, 1);
     }
-    let key = std::ptr::from_ref(re) as usize;
     let mut steps = 0;
-    if !search.memory.slow.contains(&key)
-        && let Some(cell) = search.program
+    if let Some(cell) = search.program
         && let Some(program) = ordered::program(cell, re)
+        && !search.memory.stopped.contains(&program.number)
     {
         let (found, used) = program.run(input, search.max_steps, search.memory, search.base);
         steps = used.min(search.max_steps);
@@ -61,7 +60,7 @@ pub(crate) fn match_budgeted(
             Ok(found) => return (found, steps),
             Err(ordered::Bail::Unsure) => {}
             Err(ordered::Bail::Stopped | ordered::Bail::Fork) => {
-                search.memory.slow.insert(key);
+                search.memory.stopped.insert(program.number);
             }
         }
     }

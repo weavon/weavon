@@ -2,10 +2,12 @@
 //! from the command line and the environment. The writer adds the variables
 //! that depend on the document and renders the template.
 
+use crate::Result;
+use crate::lists::CollectVec as _;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::ast::{Block, Inline, MetaValue, Pandoc};
 use weavon::shared::IntoText;
-use weavon::{Context, Error, FormatId, LogMessage, Result};
+use weavon::{Context, Error, FormatId, LogMessage};
 use weavon_templates::{CompileError, Context as Variables, Template, Val};
 
 use std::collections::VecDeque;
@@ -114,7 +116,7 @@ pub fn default_template(
     format: &str,
     files: &TemplateFiles,
     context: &mut Context,
-) -> Result<TemplateText> {
+) -> weavon::Result<TemplateText> {
     let template_format = default_template_format(format);
     let name = crate::info::template_name(template_format);
     // Pandoc names the template by the output format for partial paths and
@@ -134,7 +136,7 @@ pub fn default_template(
         .data_dirs
         .iter()
         .map(|d| d.as_str().to_owned())
-        .collect();
+        .collect_vec();
     let mut text = None;
     for dir in std::iter::once(files.data_dir).chain(extra_dirs.iter().map(String::as_str)) {
         if let Ok(bytes) = files.read(&crate::convert::data_path(dir, &name), context) {
@@ -262,8 +264,8 @@ pub fn compile(
     template: &TemplateText,
     files: &TemplateFiles,
     context: &mut Context,
-) -> Result<Template> {
-    compile_with_refs(template, files, context).map(|(compiled, _)| compiled)
+) -> weavon::Result<Template> {
+    Ok(compile_with_refs(template, files, context).map(|(compiled, _)| compiled)?)
 }
 
 /// Compiles a template and collects static `lang` / `pagetitle` references
@@ -283,7 +285,7 @@ pub(crate) fn compile_with_refs(
             crate::convert::resource_candidates(path, files.resource_path)
                 .into_iter()
                 .map(|candidate| (candidate, true))
-                .collect()
+                .collect_vec()
         } else {
             Vec::new()
         };
@@ -321,14 +323,9 @@ pub(crate) fn compile_with_refs(
             CompileError::Syntax(text) => {
                 Error::Template(weavon_data::concat3("'", &text, "'").into_text())
             }
-            CompileError::Partial(error) => error,
+            CompileError::Partial(error) => error.into(),
             CompileError::TooDeep => Error::Template(
-                weavon_data::concat3(
-                    "'",
-                    &(template.path),
-                    "': the template is nested too deeply",
-                )
-                .into_text(),
+                say!("'{}': the template is nested too deeply", (template.path)).into_text(),
             ),
         })?;
     Ok((compiled, refs))
@@ -338,9 +335,13 @@ pub(crate) fn compile_with_refs(
 /// file that exists and cannot be read (a folder) is an error. For a
 /// relative name, a file of the resource path that cannot be read sends the
 /// search on, also when the folder of the resource path is absolute.
-pub fn unreadable_absolute_path(name: &str, path: &str, error: &std::io::Error) -> Result<()> {
+pub fn unreadable_absolute_path(
+    name: &str,
+    path: &str,
+    error: &std::io::Error,
+) -> weavon::Result<()> {
     if std::path::Path::new(name).has_root() && error.kind() != std::io::ErrorKind::NotFound {
-        return Err(weavon::error::io_error(path, "withBinaryFile", error));
+        return Err(crate::io_error(path, "withBinaryFile", error).into());
     }
     Ok(())
 }
@@ -370,16 +371,18 @@ pub fn variables(
     includes: &Includes,
     curdir: &str,
     max_depth: usize,
-) -> Result<Variables> {
+) -> weavon::Result<Variables> {
     let mut vars = Variables::new();
     for (name, value) in &settings.variables {
         match value {
             VarValue::Text(text) => add(&mut vars, name, Val::text(text.as_str())),
             VarValue::Json(json) => {
                 let value = json_val(json, max_depth).ok_or_else(|| {
-                    crate::app_err_fmt(format_args!(
-                            "The value of the template variable '{name}' has more than {max_depth} levels."
-                        ))
+                    app_err!(
+                        "The value of the template variable '{}' has more than {} levels.",
+                        display: name,
+                        max_depth
+                    )
                 })?;
                 vars.insert(name.as_str(), value);
             }
@@ -402,14 +405,14 @@ pub fn variables(
     let sources: Vec<&str> = if inputs.is_empty() {
         vec!["-"]
     } else {
-        inputs.iter().map(String::as_str).collect()
+        inputs.iter().map(String::as_str).collect_vec()
     };
     // `sourcefile` is a list, also for one input (oracle matrix of the Lua
     // writer options).
     if vars.get("sourcefile").is_none() {
         vars.insert(
             "sourcefile",
-            Val::List(sources.into_iter().map(Val::text).collect()),
+            Val::List(sources.into_iter().map(Val::text).collect_vec()),
         );
     } else {
         for source in sources {
@@ -702,7 +705,7 @@ pub(crate) fn find_template(
         .data_dirs
         .iter()
         .map(|d| d.as_str().to_owned())
-        .collect();
+        .collect_vec();
     let candidates = template_candidates_with_extra(
         name,
         format,
@@ -718,11 +721,7 @@ pub(crate) fn find_template(
             let attempt = match files.read(&candidate.path, context) {
                 Ok(bytes) => compile_template_file(candidate, bytes, files, context),
                 Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
-                    return Err(weavon::error::io_error(
-                        &candidate.path,
-                        "withBinaryFile",
-                        &error,
-                    ));
+                    return Err(crate::io_error(&candidate.path, "withBinaryFile", &error));
                 }
                 Err(_) if candidate.in_data_dir => continue,
                 Err(error) => match crate::template::unreadable_absolute_path(
@@ -731,7 +730,7 @@ pub(crate) fn find_template(
                     &error,
                 ) {
                     Ok(()) => continue,
-                    Err(error) => Err(error),
+                    Err(error) => Err(error.into()),
                 },
             };
             match attempt {
@@ -744,7 +743,8 @@ pub(crate) fn find_template(
     let last = candidates.last().map_or(name, |c| c.name.as_str());
     Err(Error::CouldNotFindDataFile(
         weavon_data::concat2("templates/", file_name(last)).into_text(),
-    ))
+    )
+    .into())
 }
 
 /// Decodes and compiles the template file that the search found. Error
@@ -858,7 +858,7 @@ mod tests {
 
     impl crate::cli::Environment for NoDefaults {
         fn warn(&mut self, _: &str) {}
-        fn apply_defaults(&mut self, _: &mut Settings, _: &str) -> Result<()> {
+        fn apply_defaults(&mut self, _: &mut Settings, _: &str) -> weavon::Result<()> {
             Ok(())
         }
     }

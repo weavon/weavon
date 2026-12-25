@@ -1,26 +1,45 @@
 mod classes;
 
+use std::sync::OnceLock;
+
 use unicode_bidi::data_source::BidiMatchedOpeningBracket;
 use unicode_bidi::{BidiClass, BidiDataSource};
 
+use crate::runs::BitReader;
+
 include!(concat!(env!("OUT_DIR"), "/bidi.rs"));
+
+fn brackets() -> &'static [(u16, u16, bool)] {
+    static BRACKETS: OnceLock<Vec<(u16, u16, bool)>> = OnceLock::new();
+    BRACKETS.get_or_init(|| {
+        let mut bits = BitReader::new(PACKED_BRACKETS);
+        let mut bracket = 0;
+        (0..bits.exp_golomb(0))
+            .map(|_| {
+                bracket += bits.exp_golomb(0).cast_signed();
+                let opening = bracket + bits.zigzag(0);
+                (bracket as u16, opening as u16, bits.exp_golomb(0) == 1)
+            })
+            .collect()
+    })
+}
 
 pub(crate) struct Data;
 
 impl BidiDataSource for Data {
     fn bidi_class(&self, c: char) -> BidiClass {
-        CLASSES
-            .number(u32::from(c))
-            .and_then(|number| classes::BY_NUMBER.get(number).copied())
+        let number = CLASSES.runs().number(u32::from(c));
+        classes::BY_NUMBER
+            .get(number)
+            .copied()
             .unwrap_or(BidiClass::L)
     }
 
     fn bidi_matched_opening_bracket(&self, c: char) -> Option<BidiMatchedOpeningBracket> {
         let c = u16::try_from(u32::from(c)).ok()?;
-        let pair = BRACKETS
-            .binary_search_by_key(&c, |&(bracket, ..)| bracket)
-            .ok()?;
-        let &(_, opening, is_open) = BRACKETS.get(pair)?;
+        let brackets = brackets();
+        let found = brackets.binary_search_by_key(&c, |&(bracket, ..)| bracket);
+        let &(_, opening, is_open) = brackets.get(found.ok()?)?;
         Some(BidiMatchedOpeningBracket {
             opening: char::from_u32(u32::from(opening))?,
             is_open,

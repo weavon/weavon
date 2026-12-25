@@ -3,8 +3,8 @@
 use std::fmt::{Result, Write};
 
 use weavon_tex::{
-    Color, Drawing, Engine, FillRule, Gradient, Ink, Item, LineCap, LineJoin, Matrix, Page, Paint,
-    Point, Scaled, Segment, Shading, Tiles,
+    Color, Drawing, Engine, FillRule, Gradient, Graphic, Ink, Item, LineCap, LineJoin, Matrix,
+    Page, Paint, Point, Scaled, Segment, Shading, Tiles,
 };
 
 const POINT: f64 = 65_536.0;
@@ -104,10 +104,6 @@ impl Svg<'_, '_> {
             .push_str(&"</g>\n".repeat(self.scope.open_elements));
     }
 
-    fn items(&mut self, items: &[Item]) -> Result {
-        items.iter().try_for_each(|item| self.item(item))
-    }
-
     fn item(&mut self, item: &Item) -> Result {
         match item {
             Item::Glyph { font, code, at } => {
@@ -122,7 +118,14 @@ impl Svg<'_, '_> {
                     "<use href=\"#{name}-{code}\" {ink} transform=\"{place}\"/>"
                 )
             }
-            Item::Character {
+            Item::Special { .. } => Ok(()),
+            Item::Graphic(graphic) => self.graphic(graphic),
+        }
+    }
+
+    fn graphic(&mut self, graphic: &Graphic) -> Result {
+        match graphic {
+            Graphic::Character {
                 character,
                 size,
                 at,
@@ -135,32 +138,31 @@ impl Svg<'_, '_> {
                     "<text x=\"{x}\" y=\"{y}\" font-size=\"{size}\" {ink}>&#{code};</text>"
                 )
             }
-            Item::Rule { at, width, height } => {
+            Graphic::Rule { at, width, height } => {
                 let ink = inked("fill", self.ink);
                 self.rectangle(*at, *width, *height, &ink)
             }
-            Item::Special { .. } => Ok(()),
-            Item::Ink(ink) => {
+            Graphic::Ink(ink) => {
                 self.ink = *ink;
                 Ok(())
             }
-            Item::Save => {
+            Graphic::Save => {
                 self.outer.push(self.scope);
                 self.scope.open_elements = 0;
                 Ok(())
             }
-            Item::Restore => {
+            Graphic::Restore => {
                 self.close();
                 self.scope = self.outer.pop().unwrap_or(self.scope);
                 Ok(())
             }
-            Item::Transform(map) => {
+            Graphic::Transform(map) => {
                 let map = in_points(map);
                 self.scope.to_page = product(self.scope.to_page, map);
                 self.scope.open_elements += 1;
                 writeln!(self.text, "<g transform=\"{}\">", matrix(map))
             }
-            Item::Clip { path, rule } => {
+            Graphic::Clip { path, rule } => {
                 let (id, path, rule) = (self.new_id(), data(path), rule_name(*rule));
                 self.scope.open_elements += 1;
                 writeln!(
@@ -169,8 +171,8 @@ impl Svg<'_, '_> {
                      <g clip-path=\"url(#i{id})\">"
                 )
             }
-            Item::Drawing(drawing) => self.drawing(drawing),
-            Item::Shading(shading) => self.shading(shading),
+            Graphic::Drawing(drawing) => self.drawing(drawing),
+            Graphic::Shading(shading) => self.shading(shading),
         }
     }
 
@@ -262,7 +264,10 @@ impl Svg<'_, '_> {
             );
             let ink = self.ink;
             writeln!(self.text, "<g transform=\"translate({x} {y})\">")?;
-            self.items(&tiles.items)?;
+            tiles
+                .items
+                .iter()
+                .try_for_each(|graphic| self.graphic(graphic))?;
             self.close();
             (self.scope, self.ink) = (outer, ink);
         }
@@ -324,7 +329,12 @@ pub(crate) fn page_svg(engine: &Engine, page: &Page, width: f64, height: f64) ->
         },
         outer: Vec::new(),
     };
-    if svg.items(page.items()).is_ok() {
+    if page
+        .items()
+        .iter()
+        .try_for_each(|item| svg.item(item))
+        .is_ok()
+    {
         svg.close();
     }
     let [print_width, print_height] = [width, height].map(|size| size * 72.0 / INCH);

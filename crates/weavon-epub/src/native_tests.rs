@@ -295,3 +295,16 @@ fn native_mode_gives_the_notes_section_a_free_identifier() {
     let chapter = String::from_utf8(zip.read("EPUB/text/ch001.xhtml").unwrap().unwrap()).unwrap();
     assert_eq!(chapter.matches("id=\"footnotes\"").count(), 2, "{chapter}");
 }
+
+#[test]
+fn a_title_with_the_text_of_the_body_mark_stays_a_title() {
+    let mark = "\u{E000}body\u{E000}";
+    let book = native(&titled(mark, vec![para("Only text."), para(mark)]));
+    let chapter = book.part("text/ch001.xhtml");
+    assert!(
+        chapter.contains(&format!("<title>{mark}</title>"))
+            && chapter.contains(&format!("<p>{mark}</p>"))
+            && chapter.matches("<p>Only text.</p>").count() == 1,
+        "{chapter}"
+    );
+}

@@ -331,12 +331,9 @@ fn windows_prefix(path: &str) -> Option<(String, &str, char)> {
     None
 }
 
-/// Removes `.` parts, empty parts and each `..` that follows a normal part
-/// in a URL path (splitting strictly on `/` and preserving literal `\`).
-pub(crate) fn normalize_url_path(path: &str) -> String {
-    let absolute = path.starts_with('/');
+fn join_clean(raw: &mut dyn Iterator<Item = &str>, absolute: bool) -> String {
     let mut parts: Vec<&str> = Vec::new();
-    for part in path.split('/') {
+    for part in raw {
         match part {
             "" | "." => {}
             ".." => match parts.last() {
@@ -357,6 +354,12 @@ pub(crate) fn normalize_url_path(path: &str) -> String {
     }
 }
 
+/// Removes `.` parts, empty parts and each `..` that follows a normal part
+/// in a URL path (splitting strictly on `/` and preserving literal `\`).
+pub(crate) fn normalize_url_path(path: &str) -> String {
+    join_clean(&mut path.split('/'), path.starts_with('/'))
+}
+
 /// Removes `.` parts, empty parts and each `..` that follows a normal part.
 pub(crate) fn normalize_path(path: &str) -> String {
     if let Some((prefix, rest, sep)) = windows_prefix(path) {
@@ -375,28 +378,9 @@ pub(crate) fn normalize_path(path: &str) -> String {
         return cat2(&prefix, &joined);
     }
     let absolute = path.starts_with('/') || (cfg!(windows) && path.starts_with('\\'));
-    let mut parts: Vec<&str> = Vec::new();
     let split_both = cfg!(windows);
-    let iter = path.split(|c| c == '/' || (split_both && c == '\\'));
-    for part in iter {
-        match part {
-            "" | "." => {}
-            ".." => match parts.last() {
-                Some(&last) if last != ".." => {
-                    parts.pop();
-                }
-                _ if absolute => {}
-                _ => parts.push(".."),
-            },
-            other => parts.push(other),
-        }
-    }
-    let joined = parts.join("/");
-    match (absolute, joined.is_empty()) {
-        (true, _) => cat2("/", &joined),
-        (false, true) => ".".to_owned(),
-        (false, false) => joined,
-    }
+    let mut parts = path.split(|c| c == '/' || (split_both && c == '\\'));
+    join_clean(&mut parts, absolute)
 }
 
 /// Returns the directory part of a path: `a/b.md` gives `a`, `b.md` gives

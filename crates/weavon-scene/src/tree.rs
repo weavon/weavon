@@ -6,7 +6,6 @@
 //! with this function, and `weavon-align` lists the filtered document with
 //! the same function, so the two lists have the same shape.
 
-use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::mem::discriminant;
 use weavon_ast::slicing::SliceExt as _;
@@ -616,24 +615,72 @@ fn own_hash(node: &TreeNode<'_>, state: &mut KeyHasher) {
     }
 }
 
-pub(crate) struct PathIndex(HashMap<(u32, Slot, u32), u32>);
+/// The place of a slot among the slots of one parent, in the order of
+/// [`nodes`].
+fn slot_rank(slot: Slot) -> (u8, u32, u64) {
+    match slot {
+        Slot::Caption => (0, 0, 0),
+        Slot::Top | Slot::Blocks => (1, 0, 0),
+        Slot::Item { item } | Slot::Term { item } => (1, item, 0),
+        Slot::Definition { item, def } => (1, item, u64::from(def) + 1),
+        Slot::Cell { row, col } => (1, row, u64::from(col)),
+        Slot::Note { note } => (1, note, 0),
+        Slot::Meta { key } => (2, key, 0),
+    }
+}
 
-impl PathIndex {
-    pub(crate) fn new(nodes: &[TreeNode<'_>]) -> Self {
-        let map = nodes
-            .iter()
-            .enumerate()
-            .map(|(i, node)| {
-                let parent = node.parent.map_or(0, |p| p + 1);
-                ((parent, node.slot, node.index), i as u32)
-            })
-            .collect();
-        Self(map)
+pub(crate) struct PathIndex<'n> {
+    nodes: &'n [TreeNode<'n>],
+    /// The nodes, grouped by parent. The roots are first.
+    children: Vec<u32>,
+    /// The end of each group in `children`.
+    ends: Vec<u32>,
+}
+
+impl<'n> PathIndex<'n> {
+    pub(crate) fn new(nodes: &'n [TreeNode<'n>]) -> Self {
+        let group = |node: &TreeNode<'_>| node.parent.map_or(0, |parent| parent as usize + 1);
+        let mut ends = vec![0; nodes.len() + 1];
+        for node in nodes {
+            *ends.at_mut(group(node)) += 1;
+        }
+        let mut end = 0;
+        for count in &mut ends {
+            end += *count;
+            *count = end;
+        }
+        let mut free = ends.clone();
+        let mut children = vec![0; nodes.len()];
+        for (i, node) in nodes.iter().enumerate().rev() {
+            let at = free.at_mut(group(node));
+            *at -= 1;
+            *children.at_mut(*at as usize) = i as u32;
+        }
+        Self {
+            nodes,
+            children,
+            ends,
+        }
     }
 
     pub(crate) fn find(&self, parent: Option<u32>, step: TreeStep) -> Option<u32> {
-        let parent = parent.map_or(0, |p| p + 1);
-        self.0.get(&(parent, step.slot, step.index)).copied()
+        let group = parent.map_or(0, |parent| parent as usize + 1);
+        let start = group
+            .checked_sub(1)
+            .map_or(0, |before| self.ends.copy_at(before));
+        let children = self
+            .children
+            .at(start as usize..self.ends.copy_at(group) as usize);
+        let rank = |step: TreeStep| (slot_rank(step.slot), step.index);
+        let step_of = |child: u32| {
+            let node = self.nodes.at(child as usize);
+            TreeStep::new(node.slot, node.index)
+        };
+        let at = children.partition_point(|&child| rank(step_of(child)) < rank(step));
+        children
+            .get(at)
+            .copied()
+            .filter(|&child| step_of(child) == step)
     }
 
     pub(crate) fn resolve(&self, path: &TreePath) -> Option<u32> {
@@ -674,10 +721,60 @@ impl PathIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use weavon_ast::Attr;
+    use weavon_ast::{Attr, Caption, Cell, TableFoot};
 
     fn para(text: &str) -> Block {
         Block::Para(vec![Inline::Str(text.into())])
+    }
+
+    #[test]
+    fn the_path_index_finds_each_node_of_each_kind_of_slot() {
+        let note = |text: &str| Inline::Note(vec![para(text), para("next")]);
+        let cell = |text: &str| Cell {
+            content: vec![para(text), para("next")],
+            ..Cell::default()
+        };
+        let row = |text: &str| Row {
+            attr: Attr::default(),
+            cells: vec![cell(text), cell("b")],
+        };
+        let long = || vec![para("caption"), para("next")];
+        let table = Table {
+            caption: Caption {
+                short: None,
+                long: long(),
+            },
+            foot: TableFoot {
+                attr: Attr::default(),
+                rows: vec![row("x"), row("y")],
+            },
+            ..Table::default()
+        };
+        let caption = Caption {
+            short: None,
+            long: long(),
+        };
+        let figure = (Attr::default(), caption, vec![para("body"), para("next")]);
+        let item = |text: &str| {
+            let defs = vec![vec![para(text), para("next")], vec![para("second")]];
+            (vec![Inline::Str("term".into()), note("n")], defs)
+        };
+        let doc = Pandoc {
+            meta: Default::default(),
+            blocks: vec![
+                Block::Para(vec![note("a"), note("b")]),
+                Block::BulletList(vec![long(), long()]),
+                Block::DefinitionList(vec![item("a"), item("b")]),
+                Block::Table(Box::new(table)),
+                Block::Figure(Box::new(figure)),
+            ],
+        };
+        let nodes = nodes(&doc);
+        let index = PathIndex::new(&nodes);
+        for (i, node) in nodes.iter().enumerate() {
+            let step = TreeStep::new(node.slot, node.index);
+            assert_eq!(index.find(node.parent, step), Some(i as u32), "{step:?}");
+        }
     }
 
     #[test]

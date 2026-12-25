@@ -17,8 +17,8 @@ pub fn fix_punct(parts: Vec<Vec<Inline>>) -> Vec<Vec<Inline>> {
     for mut y in rest {
         let mut y_clean = false;
         loop {
-            let y_start = EdgeChars::forward(&y).next().unwrap_or('\u{FFFD}');
-            let x_last = EdgeChars::backward(&x).next().unwrap_or('\u{FFFD}');
+            let y_start = first_char(&y).unwrap_or('\u{FFFD}');
+            let x_last = last_char(&x).unwrap_or('\u{FFFD}');
             let x_end = if y_start == '.' {
                 terminal_before_quote(&x).unwrap_or(x_last)
             } else {
@@ -54,6 +54,24 @@ fn clean_once(inlines: &mut Vec<Inline>, clean: &mut bool) {
     if !*clean {
         remove_empty_strs(inlines);
         *clean = true;
+    }
+}
+
+/// The first character of `stringify`.
+pub(super) fn first_char(inlines: &[Inline]) -> Option<char> {
+    crate::eval::step();
+    match inlines.first()? {
+        Inline::Str(text) if !text.is_empty() => text.chars().next(),
+        _ => EdgeChars::forward(inlines).next(),
+    }
+}
+
+/// The last character of `stringify`.
+fn last_char(inlines: &[Inline]) -> Option<char> {
+    crate::eval::step();
+    match inlines.last()? {
+        Inline::Str(text) if !text.is_empty() => text.chars().next_back(),
+        _ => EdgeChars::backward(inlines).next(),
     }
 }
 

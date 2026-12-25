@@ -98,15 +98,6 @@ impl LatexWriter<'_> {
         self.write_blocks_after(&mut wrote, blocks)
     }
 
-    /// Renders an iterator of blocks into `self.out`, separated by blank lines.
-    pub(crate) fn write_blocks_iter<'b>(
-        &mut self,
-        blocks: impl IntoIterator<Item = &'b Block>,
-    ) -> Result<()> {
-        let mut wrote = false;
-        self.write_blocks_after(&mut wrote, blocks)
-    }
-
     /// Appends blocks to a `vsep` sequence already tracked by `wrote`.
     pub(crate) fn write_blocks_after<'b>(
         &mut self,
@@ -734,7 +725,7 @@ impl LatexWriter<'_> {
     }
 }
 
-fn is_pause(inlines: &[Inline]) -> bool {
+pub(crate) fn is_pause(inlines: &[Inline]) -> bool {
     let dot = |inline: &Inline| matches!(inline, Inline::Str(text) if text == ".");
     matches!(inlines, [a, Inline::Space, b, Inline::Space, c] if dot(a) && dot(b) && dot(c))
 }

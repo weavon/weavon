@@ -190,20 +190,18 @@ impl Progress {
         }
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
-        let ticker = thread::Builder::new()
-            .name("weavon-progress".into())
-            .stack_size(256 << 10)
-            .spawn(move || {
-                while !flag.load(Ordering::Acquire) {
-                    thread::park_timeout(FRAME);
-                    if flag.load(Ordering::Acquire) {
-                        return;
-                    }
-                    if let Some(board) = board().as_mut() {
-                        board.paint(&mut screen());
-                    }
+        let work = move || {
+            while !flag.load(Ordering::Acquire) {
+                thread::park_timeout(FRAME);
+                if flag.load(Ordering::Acquire) {
+                    return;
                 }
-            });
+                if let Some(board) = board().as_mut() {
+                    board.paint(&mut screen());
+                }
+            }
+        };
+        let ticker = crate::start_thread("weavon-progress", 256 << 10, Box::new(work));
         match ticker {
             Ok(ticker) => Some(Progress {
                 stop,
@@ -355,7 +353,7 @@ pub(crate) fn relay_stage(stage: &str, message: Option<&str>) {
     };
     let label = weavon::ast::match_name! { stage,
         "read" => format!("Reading {input}"),
-        "include" => format!("Including the files of {input}"),
+        "include" => say!("Including the files of {}", input),
         "filter" => format!(
             "Running {}",
             message.map_or("a filter".into(), super::file_name)

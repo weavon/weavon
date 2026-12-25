@@ -90,3 +90,21 @@ fn reader_preserves_non_ascii_spaces() -> Result<()> {
         ("3  \tkg\n", "[Para [Str \"3\",Space,Str \"kg\"]]"),
     ])
 }
+
+#[test]
+fn a_token_inside_plain_text_starts_only_at_its_boundary() -> Result<()> {
+    assert_pandoc_blocks(&[
+        (
+            "(http://a.b) x.http://c.d 9http://e.f\n",
+            "[Para [Str \"(\",Link (\"\",[],[]) [Str \"http://a.b\"] (\"http://a.b\",\"\"),Str \")\",Space,Str \"x.\",Link (\"\",[],[]) [Str \"http://c.d\"] (\"http://c.d\",\"\"),Space,Str \"9http://e.f\"]]",
+        ),
+        (
+            "a--b c...d e-f. g\n",
+            "[Para [Str \"a\\8211b\",Space,Str \"c\\8230d\",Space,Str \"e-f.\",Space,Str \"g\"]]",
+        ),
+        (
+            "(src_c{x}) dsrc_c{x} é*b* -*b* a.b/c/\n",
+            "[Para [Str \"(\",Code (\"\",[\"c\"],[]) \"x\",Str \")\",Space,Str \"dsrc\",Subscript [Str \"c\"],Str \"{x}\",Space,Str \"\\233*b*\",Space,Str \"-\",Strong [Str \"b\"],Space,Str \"a.b/c/\"]]",
+        ),
+    ])
+}

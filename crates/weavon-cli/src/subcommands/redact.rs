@@ -2,7 +2,9 @@
 
 #![forbid(unsafe_code)]
 
-use crate::CliResult;
+use crate::Result;
+use crate::cold_text::MessageId;
+use crate::lists::PushAll as _;
 use weavon::shared::IntoText;
 mod docx;
 mod markup;
@@ -15,15 +17,15 @@ use weavon::ast::SortCold as _;
 
 use weavon::ast::json::JsonWriter;
 use weavon::ast::{Block, Inline, MetaValue, Pandoc, walk};
-use weavon::cache::{BatchCache, CachedHost};
+use weavon::cache::BatchCache;
 use weavon::redact::{
     RedactOptions, RedactProfile, RedactReport, RedactionLeak, RedactionVerifier,
     image_metadata_leaks, redact_document_with_tokens, scrub_image_metadata,
 };
 use weavon::{
     CapabilityPolicy, CompatMode, ConfiguredNativeHost, Context, Error, Extension, FormatId,
-    FormatSpec, MediaItem, NetworkPolicy, ReaderOptions, Result, ScopedNativeHost, Writer,
-    WriterOptions, formats,
+    FormatSpec, MediaItem, NetworkPolicy, ReaderOptions, ScopedNativeHost, Writer, WriterOptions,
+    formats,
 };
 use weavon_archive::media::{
     base64_encode, decode_data_uri, decode_data_uri_as_browser, decode_percent_bytes,
@@ -46,7 +48,9 @@ use docx::{
 };
 pub use verify::{VerificationReport, verify_redacted_output};
 
-const OPTIONS: &str = "from to output profile scrub-metadata term terms-file ignore-case case-insensitive pattern replacement typed-placeholders report dry-run verify";
+const OPTIONS: MessageId = text_id!(
+    "from to output profile scrub-metadata term terms-file ignore-case case-insensitive pattern replacement typed-placeholders report dry-run verify"
+);
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
@@ -63,11 +67,11 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Positional(path) if input.is_none() => input = Some(path),
-            Arg::Positional(path) => return Err(args.extra(&path)),
+            Arg::Positional(path) => return Err(args.extra(path)),
             Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "-f" | "--from" => read.from = Some(args.value(name, value)?),
-                "-t" | "--to" => to = Some(args.value(name, value)?),
-                "-o" | "--output" => output = Some(args.value(name, value)?),
+                "-f" | "--from" => read.from = Some(args.text(name, value)?),
+                "-t" | "--to" => to = Some(args.text(name, value)?),
+                "-o" | "--output" => output = Some(args.text(name, value)?),
                 "--profile" => {
                     rule.profile = weavon::ast::match_name! { args.text(name, value)?,
                         "pii" => RedactProfile::Pii,
@@ -75,22 +79,20 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                         "metadata" => RedactProfile::Metadata,
                         "all" | "full" => RedactProfile::All,
                         _ => {
-                            return Err(crate::opt_err(
-                                "Use pii, secrets, metadata or all with --profile.",
-                            ));
+                            return Err(opt_err!("Use pii, secrets, metadata or all with --profile."));
                         }
                     };
                 },
-                "--term" => rule.terms.push(args.value(name, value)?),
+                "--term" => rule.terms.push(args.text(name, value)?.to_owned()),
                 "--terms-file" => {
-                    let path = args.value(name, value)?;
+                    let path = args.text(name, value)?;
                     if path == "-" {
-                        return Err(crate::opt_err("Specify a file path for --terms-file."));
+                        return Err(opt_err!("Specify a file path for --terms-file."));
                     }
-                    let bytes = read_bytes(Some(&path), &mut context)?;
+                    let bytes = read_bytes(Some(path), &mut context)?;
                     let terms = std::str::from_utf8(&bytes)
-                        .map_err(|_| crate::opt_err("The terms file must use UTF-8."))?;
-                    rule.terms.extend(
+                        .map_err(|_| opt_err!("The terms file must use UTF-8."))?;
+                    rule.terms.push_all(
                         terms
                             .trim_start_matches('\u{feff}')
                             .lines()
@@ -98,13 +100,13 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                             .map(str::to_owned),
                     );
                 },
-                "--pattern" => rule.patterns.push(args.value(name, value)?),
-                "--replacement" => rule.replacement = Some(args.value(name, value)?),
+                "--pattern" => rule.patterns.push(args.text(name, value)?.to_owned()),
+                "--replacement" => rule.replacement = Some(args.text(name, value)?.to_owned()),
                 "--report" => {
                     report_format = Some(match args.text(name, value)? {
                         "text" => false,
                         "json" => true,
-                        _ => return Err(crate::opt_err("Use text or json with --report.")),
+                        _ => return Err(opt_err!("Use text or json with --report.")),
                     });
                 },
                 "--ignore-case"
@@ -127,14 +129,14 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         }
     }
     if dry_run && verify {
-        return Err(crate::opt_err(
-            "--verify cannot be combined with --dry-run because no output is written.",
+        return Err(opt_err!(
+            "--verify cannot be combined with --dry-run because no output is written."
         ));
     }
-    let input = input.ok_or_else(|| crate::opt_err("Specify an input for redact."))?;
-    refuse_output_over_input(&input, output.as_deref())?;
-    let input_bytes = read_bytes(Some(&input), &mut context)?;
-    let input_name = if input == "-" { "" } else { input.as_str() };
+    let input = input.ok_or_else(|| opt_err!("Specify an input for redact."))?;
+    refuse_output_over_input(input, output)?;
+    let input_bytes = read_bytes(Some(input), &mut context)?;
+    let input_name = if input == "-" { "" } else { input };
     let (extra_tokens, extra_metadata) = if verify {
         harvest_input_sensitive_artifacts(&input_bytes)
     } else {
@@ -146,16 +148,14 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         .transpose()?;
     let mut doc = loaded.doc;
     let json_on_stderr =
-        report_format == Some(true) && !dry_run && output.as_deref().is_none_or(|path| path == "-");
+        report_format == Some(true) && !dry_run && output.is_none_or(|path| path == "-");
     if !json_on_stderr {
         note_diagnostics(&context);
     }
-    load_images(&mut doc, &input, &mut context);
+    load_images(&mut doc, input, &mut context);
     let mut outcome = redact_document_with_tokens(&mut doc, &mut context.media, &rule)?;
-    let from_name = output
-        .as_deref()
-        .and_then(crate::convert::format_from_extension);
-    let spec = FormatSpec::parse(to.as_deref().or(from_name).unwrap_or("markdown"));
+    let from_name = output.and_then(crate::convert::format_from_extension);
+    let spec = FormatSpec::parse(to.or(from_name).unwrap_or("markdown"));
     let is_pdf_edit =
         spec.name == FormatId::Pdf && weavon_cos::Version::from_header(&input_bytes).is_some();
     #[cfg(feature = "pdf-edit")]
@@ -192,11 +192,11 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let scrubs_metadata =
         rule.scrub_metadata || matches!(rule.profile, RedactProfile::Metadata | RedactProfile::All);
     let mut reads = CapabilityPolicy::deny_all();
-    if let Some(folder) = input_folder(&input) {
+    if let Some(folder) = input_folder(input) {
         reads = reads.allow_read_root(folder.to_string_lossy());
     }
-    let host = CachedHost::new(ScopedNativeHost::new(), BatchCache::new()).with_read_policy(reads);
-    context.replace_host(Box::new(host));
+    let inner = Box::new(ScopedNativeHost::new());
+    context.replace_host(crate::cached_host(inner, BatchCache::new(), Some(reads)));
     let noted = context.diagnostics().len();
     let bytes = if is_pdf_edit {
         let tokens = &outcome.redacted_tokens;
@@ -211,7 +211,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     if !json_on_stderr {
         note_diagnostics_from(&context, noted);
     }
-    let output_file = output.as_deref().filter(|path| *path != "-");
+    let output_file = output.filter(|path| *path != "-");
     if verify && let Some(path) = output_file {
         check_output_file(path, "-o takes")?;
     }
@@ -228,7 +228,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         .transpose()?;
     let passed = verification.as_ref().is_none_or(|ver| ver.passed);
     if passed {
-        write_regular_output(output.as_deref(), &bytes, "-o takes")?;
+        write_regular_output(output, &bytes, "-o takes")?;
     }
     let text = match (report_format, &verification) {
         (Some(json), ver) => Some(text_of(ver.as_ref(), json)),
@@ -239,8 +239,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         if output_file.is_some() && (passed || report_format.is_some()) {
             crate::write_stdout(text.as_bytes())?;
         } else {
-            crate::stderr::text(&text)
-                .map_err(|e| weavon::error::io_error("<stderr>", "hPutStr", &e))?;
+            crate::stderr::text(&text).map_err(|e| crate::io_error("<stderr>", "hPutStr", &e))?;
         }
     }
 
@@ -266,8 +265,8 @@ fn pdf_in_place(
     }
     #[cfg(not(feature = "pdf-edit"))]
     let _ = (input, rule, tokens, scrubs_metadata);
-    Err(crate::opt_err(
-        "weavon redact keeps the pages, images and form fields of a PDF only when it removes the matches in place, with no --replacement or --typed-placeholders text. Use weavon pdf redact for a PDF, or write another format with -o.",
+    Err(opt_err!(
+        "weavon redact keeps the pages, images and form fields of a PDF only when it removes the matches in place, with no --replacement or --typed-placeholders text. Use weavon pdf redact for a PDF, or write another format with -o."
     ))
 }
 
@@ -278,7 +277,7 @@ fn redacted_bytes(
     spec: &FormatSpec,
     scrubs_metadata: bool,
     context: &mut Context,
-) -> CliResult<Vec<u8>> {
+) -> Result<Vec<u8>> {
     let mode = CompatMode::Native;
     Ok(if spec.name == FormatId::Pdf {
         let mut options = WriterOptions::default();
@@ -311,11 +310,8 @@ fn redacted_bytes(
             if FormatId::from_name(&spec.name).is_none() {
                 return Error::UnknownWriter(spec.name.clone());
             }
-            crate::opt_err(&weavon::ast::join_text!(
-                "weavon redact cannot write ",
-                spec.name,
-                ". Use -o or -t with a format such as docx, pdf, html or markdown."
-            ))
+            opt_err!("weavon redact cannot write {}. Use -o or -t with a format such as docx, pdf, html or markdown.", spec.name)
+            .into()
         })?;
         let mut options = WriterOptions::default();
         options.extensions = spec.extensions_with_mode(mode)?;
@@ -364,7 +360,7 @@ fn write_metadata(
     writer: &Writer,
     options: &WriterOptions,
     context: &mut Context,
-) -> CliResult<()> {
+) -> Result<()> {
     let blocks = match value {
         MetaValue::MetaMap(map) => {
             out.try_object(|out| {
@@ -403,7 +399,7 @@ fn write_metadata(
     };
     let bytes = writer.write(&doc, options, context)?.into_bytes();
     let text = std::str::from_utf8(&bytes)
-        .map_err(|_| crate::app_err("The Markdown writer returned invalid UTF-8."))?;
+        .map_err(|_| app_err!("The Markdown writer returned invalid UTF-8."))?;
     out.str(if matches!(value, MetaValue::MetaInlines(_)) {
         text.trim_end_matches('\n')
     } else {
@@ -561,19 +557,17 @@ fn warn_about_images(unchecked: usize, skipped: usize) {
         ));
     }
     if skipped != 0 {
-        note(&weavon_data::concat3(
-            "Warning: Omitted ",
-            &skipped.to_string(),
-            " malformed images during redaction.",
+        note(&say!(
+            "Warning: Omitted {} malformed images during redaction.",
+            skipped.to_string()
         ));
     }
 }
 
 fn unchecked_warning(count: usize) -> String {
-    weavon_data::concat3(
-        "redact cannot check ",
-        &count.to_string(),
-        " image(s). An image that is not JPEG, PNG, GIF or SVG can keep text and metadata.",
+    say!(
+        "redact cannot check {} image(s). An image that is not JPEG, PNG, GIF or SVG can keep text and metadata.",
+        count.to_string()
     )
 }
 
@@ -606,7 +600,7 @@ fn report_text(
             w.field_usize("skipped_images", report.skipped_images);
             let mut warning = String::new();
             if report.skipped_images != 0 {
-                warning.push_str("Omitted malformed images during redaction. ");
+                warning.push_str(cold!("Omitted malformed images during redaction. "));
             }
             if unchecked_images != 0 {
                 warning.push_str(&unchecked_warning(unchecked_images));
@@ -670,8 +664,8 @@ fn report_text(
         for (name, count) in [
             ("Metadata keys", report.metadata_keys.len()),
             ("JPEG images", report.exif_images),
-            ("PNG and GIF images", report.other_scrubbed_images),
-            ("Omitted malformed images", report.skipped_images),
+            (cold!("PNG and GIF images"), report.other_scrubbed_images),
+            (cold!("Omitted malformed images"), report.skipped_images),
             ("Unchecked images", unchecked_images),
         ] {
             let _ = writeln!(text, "{name} {count}");

@@ -35,7 +35,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
             result.push(push_reference(cx, reference)?);
         }
     }
-    Ok(vec![push::list_of(cx.lua, "List", result)?])
+    push::one(push::list_of(cx.lua, "List", result)?)
 }
 
 fn cited_ids(doc: &mut Pandoc) -> (HashSet<weavon_ast::Text>, bool) {
@@ -84,7 +84,7 @@ fn push_reference(cx: &Cx, reference: &Reference<Vec<Markup>>) -> Peek<Value> {
     Ok(Value::Table(table))
 }
 
-fn push_name(lua: &Lua, name: &Name) -> mlua::Result<Value> {
+fn push_name(lua: &Lua, name: &Name) -> Peek<Value> {
     let table = lua.create_table()?;
     for (key, text) in [
         ("family", &name.family),
@@ -107,7 +107,7 @@ fn push_name(lua: &Lua, name: &Name) -> mlua::Result<Value> {
     Ok(Value::Table(table))
 }
 
-fn push_date(lua: &Lua, date: &Date) -> mlua::Result<Value> {
+fn push_date(lua: &Lua, date: &Date) -> Peek<Value> {
     let table = lua.create_table()?;
     let parts = push::list(lua, &date.parts, |lua, part| {
         push::list(lua, &part.0, |_, n| Ok(Value::Integer(*n)))

@@ -266,6 +266,7 @@ fn json_files(dir: &Path, prefix: &str) -> Result<Vec<String>, String> {
 mod tests {
     use super::*;
     use crate::oracle::DeclaredOracle;
+    use crate::scratch::Scratch;
 
     #[test]
     fn every_stored_record_names_the_declared_oracle() {
@@ -288,9 +289,8 @@ mod tests {
 
     #[test]
     fn a_record_with_an_old_or_missing_stamp_is_stale() {
-        let root =
-            std::env::temp_dir().join(format!("weavon-harness-records-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let scratch = Scratch::new().unwrap();
+        let root = scratch.path();
         let write = |relative: &str, text: &str| {
             let path = root.join(relative);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -310,7 +310,7 @@ mod tests {
             r#"{"oracle":"pandoc 9.9","units":{}}"#,
         );
         assert_eq!(
-            stale_records(&root, "pandoc 9.9").unwrap(),
+            stale_records(root, "pandoc 9.9").unwrap(),
             Vec::<String>::new()
         );
 
@@ -338,7 +338,7 @@ mod tests {
         );
         write("conformance/expected/s/._g.json", "not JSON");
         assert_eq!(
-            stale_records(&root, "pandoc 9.9").unwrap(),
+            stale_records(root, "pandoc 9.9").unwrap(),
             [
                 "spec/corpus.json (pandoc 3.13)",
                 "spec/server-summary.json (Pandoc 3.13)",
@@ -351,15 +351,13 @@ mod tests {
         );
 
         fs::remove_file(root.join("spec/commonmark-spec.json")).unwrap();
-        assert!(stale_records(&root, "pandoc 9.9").is_err());
-        fs::remove_dir_all(&root).unwrap();
+        assert!(stale_records(root, "pandoc 9.9").is_err());
     }
 
     #[test]
     fn a_new_record_in_spec_with_an_old_label_is_stale() {
-        let root =
-            std::env::temp_dir().join(format!("weavon-harness-records-new-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let scratch = Scratch::new().unwrap();
+        let root = scratch.path();
         let write = |relative: &str, text: &str| {
             let path = root.join(relative);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -383,19 +381,15 @@ mod tests {
             r#"{"schema":1,"oracle":"Pandoc 3.13"}"#,
         );
         assert_eq!(
-            stale_records(&root, "pandoc 9.9").unwrap(),
+            stale_records(root, "pandoc 9.9").unwrap(),
             ["spec/new-summary.json (not a listed record or input)"]
         );
-        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn an_unlisted_file_a_nested_label_or_a_hidden_label_line_is_stale() {
-        let root = std::env::temp_dir().join(format!(
-            "weavon-harness-records-planted-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
+        let scratch = Scratch::new().unwrap();
+        let root = scratch.path();
         let write = |relative: &str, text: &str| {
             let path = root.join(relative);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -416,7 +410,7 @@ mod tests {
         write("spec/unstable.json", "{}");
         write("spec/proof/eval-agents.json", r#"{"gate":"eval-agents"}"#);
         assert_eq!(
-            stale_records(&root, "pandoc 9.9").unwrap(),
+            stale_records(root, "pandoc 9.9").unwrap(),
             Vec::<String>::new()
         );
 
@@ -446,7 +440,7 @@ mod tests {
             r#"{"pandoc_version":"3.13","passing":65000}"#,
         );
         assert_eq!(
-            stale_records(&root, "pandoc 9.9").unwrap(),
+            stale_records(root, "pandoc 9.9").unwrap(),
             [
                 "spec/corpus.json (pandoc 3.13)",
                 "crates/weavon-lua/MODULES.md (pandoc 3.13)",
@@ -457,6 +451,5 @@ mod tests {
                 "spec/unstable.json (pandoc 3.13)",
             ]
         );
-        fs::remove_dir_all(&root).unwrap();
     }
 }

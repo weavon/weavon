@@ -59,7 +59,7 @@ impl Parser {
             if line.request(true).0 == "TE" {
                 break;
             }
-            let mut text = line.text.as_str();
+            let mut text = &*line.text;
             if matches!(text.trim(), "_" | "=") {
                 if rows.len() == 1 {
                     head_count = 1;

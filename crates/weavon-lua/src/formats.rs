@@ -18,7 +18,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
         for name in extension_names(extensions) {
             values.push(push::text(lua, name)?);
         }
-        Ok(vec![push::list_of(lua, "List", values)?])
+        push::one(push::list_of(lua, "List", values)?)
     };
     match name {
         "default_extensions" => names(default_extensions_of(&call.text(0, "format")?)),
@@ -41,7 +41,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
                     Value::Boolean(on.contains(extension)),
                 )?;
             }
-            Ok(vec![Value::Table(table)])
+            push::one(Value::Table(table))
         }
         "from_path" => {
             let paths = call.required(0, "path", |v| {
@@ -52,8 +52,8 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
                 })
             })?;
             match paths.iter().find_map(|path| from_path(path)) {
-                Some(format) => Ok(vec![push::text(lua, format)?]),
-                None => Ok(vec![Value::Nil]),
+                Some(format) => push::one(push::text(lua, format)?),
+                None => push::one(Value::Nil),
             }
         }
         other => Err(PeekError::throw(weavon_ast::join_text!(

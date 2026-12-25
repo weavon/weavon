@@ -9,7 +9,11 @@ use crate::escape::{Line, args, name, scan};
 const MAX_BYTES: usize = 64 << 20;
 const MAX_OPERATIONS: usize = 1_000_000;
 
-pub(super) fn expand(lines: Vec<Line>, size: usize, ctx: &mut Context) -> Result<Vec<Line>> {
+pub(super) fn expand<'a>(
+    lines: Vec<Line<'a>>,
+    size: usize,
+    ctx: &mut Context,
+) -> Result<Vec<Line<'a>>> {
     let input_limit = usize::try_from(ctx.limits.max_input_size).unwrap_or(usize::MAX);
     let expansion_limit = MAX_BYTES.min(input_limit);
     let mut expander = Expander {
@@ -31,14 +35,14 @@ pub(super) fn expand(lines: Vec<Line>, size: usize, ctx: &mut Context) -> Result
         active_includes: Vec::new(),
         out: Vec::new(),
     };
-    expander.replay(&lines, None, 0, false)?;
+    expander.replay(lines, None, 0, false)?;
     Ok(expander.out)
 }
 
-struct Expander<'a> {
+struct Expander<'c, 'a> {
     depth: usize,
-    ctx: &'a mut Context,
-    macros: Vec<(String, Vec<Line>)>,
+    ctx: &'c mut Context,
+    macros: Vec<(String, Vec<Line<'a>>)>,
     strings: Vec<(String, String)>,
     bytes: usize,
     operations: usize,
@@ -47,11 +51,11 @@ struct Expander<'a> {
     operation_limit: usize,
     include_bytes: usize,
     active_includes: Vec<PathBuf>,
-    out: Vec<Line>,
+    out: Vec<Line<'a>>,
 }
 
-impl Expander<'_> {
-    fn charge(&mut self, bytes: usize, line: &Line, level: usize) -> Result<()> {
+impl<'a> Expander<'_, 'a> {
+    fn charge(&mut self, bytes: usize, line: &Line<'_>, level: usize) -> Result<()> {
         if level > self.depth || self.operations == 0 || bytes > self.bytes {
             return Err(crate::BoxError::from(
                 line.error("The roff expansion exceeds the limit."),
@@ -64,7 +68,7 @@ impl Expander<'_> {
         Ok(())
     }
 
-    fn interpolate(&mut self, input: &str, line: &Line, level: usize) -> Result<String> {
+    fn interpolate(&mut self, input: &str, line: &Line<'_>, level: usize) -> Result<String> {
         let mut out = String::with_capacity(input.len());
         let mut input = input;
         while let Some((plain, rest)) = input.split_once('\\') {
@@ -125,7 +129,7 @@ impl Expander<'_> {
         Ok(out)
     }
 
-    fn expansion_key(&mut self, key: &str, line: &Line, level: usize) -> Result<String> {
+    fn expansion_key(&mut self, key: &str, line: &Line<'_>, level: usize) -> Result<String> {
         if key.contains("\\*") {
             self.charge(key.len(), line, level + 1)?;
             self.interpolate(key, line, level + 1)
@@ -134,7 +138,7 @@ impl Expander<'_> {
         }
     }
 
-    fn get_macro(&self, key: &str) -> Option<&Vec<Line>> {
+    fn get_macro(&self, key: &str) -> Option<&Vec<Line<'a>>> {
         self.macros.iter().find(|(k, _)| k == key).map(|(_, v)| v)
     }
 
@@ -142,7 +146,7 @@ impl Expander<'_> {
         self.strings.iter().find(|(k, _)| k == key).map(|(_, v)| v)
     }
 
-    fn lookup_string(&mut self, key: &str, line: &Line, level: usize) -> Result<String> {
+    fn lookup_string(&mut self, key: &str, line: &Line<'_>, level: usize) -> Result<String> {
         self.charge(self.get_string(key).map_or(0, String::len), line, level + 1)?;
         if let Some(text) = self.get_string(key).cloned() {
             self.interpolate(&text, line, level + 1)
@@ -153,21 +157,19 @@ impl Expander<'_> {
 
     fn replay(
         &mut self,
-        lines: &[Line],
+        lines: Vec<Line<'a>>,
         parameters: Option<&[&str]>,
         level: usize,
         expanded: bool,
     ) -> Result<()> {
-        let mut index = 0;
+        let mut lines = lines.into_iter();
         let mut alternative = false;
-        while let Some(original) = lines.get(index) {
-            index += 1;
-            let mut line = original.clone();
+        while let Some(mut line) = lines.next() {
             if expanded {
                 self.charge(line.text.len(), &line, level)?;
             }
             if let Some(parameters) = parameters {
-                line.text = self.substitute(&line, parameters, level)?;
+                line.text = self.substitute(&line, parameters, level)?.into();
             }
             let (mac, rest) = line.request(true);
             match mac {
@@ -175,31 +177,21 @@ impl Expander<'_> {
                     let args = args(rest);
                     let key = args.first().map_or("", |arg| arg.text);
                     let end = weavon_data::concat2(".", args.get(1).map_or(".", |arg| arg.text));
-                    let start = index;
-                    while let Some(line) = lines.get(index) {
+                    let mut body = Vec::new();
+                    for line in lines.by_ref() {
                         if line.text.trim_end() == end {
                             break;
                         }
-                        index += 1;
+                        body.push(line);
                     }
-                    if mac == "am" {
-                        if let Some((_, body)) = self.macros.iter_mut().find(|(k, _)| k == key) {
-                            body.extend_from_slice(lines.get(start..index).unwrap_or_default());
-                        } else {
-                            self.macros.push((
-                                key.into(),
-                                lines.get(start..index).unwrap_or_default().to_vec(),
-                            ));
+                    if let Some((_, old)) = self.macros.iter_mut().find(|(k, _)| k == key) {
+                        if mac == "de" {
+                            old.clear();
                         }
-                    } else if let Some((_, body)) = self.macros.iter_mut().find(|(k, _)| k == key) {
-                        *body = lines.get(start..index).unwrap_or_default().to_vec();
+                        old.append(&mut body);
                     } else {
-                        self.macros.push((
-                            key.into(),
-                            lines.get(start..index).unwrap_or_default().to_vec(),
-                        ));
+                        self.macros.push((key.into(), body));
                     }
-                    index = index.saturating_add(1);
                 }
                 "ds" | "as" => {
                     let (key, value) = rest.split_once([' ', '\t']).unwrap_or((rest, ""));
@@ -234,7 +226,7 @@ impl Expander<'_> {
                         let mut group = Vec::new();
                         let mut open = 1usize;
                         let mut current = Line {
-                            text: body.trim_start().into(),
+                            text: body.trim_start().to_owned().into(),
                             ..line.clone()
                         };
                         loop {
@@ -245,7 +237,7 @@ impl Expander<'_> {
                                 if let Some((prefix, _)) = current.text.rsplit_once("\\}") {
                                     let prefix = prefix.trim_end();
                                     if !matches!(prefix, "" | ".") {
-                                        current.text = prefix.into();
+                                        current.text = prefix.to_owned().into();
                                         group.push(current);
                                     }
                                 }
@@ -254,21 +246,20 @@ impl Expander<'_> {
                             if !current.text.is_empty() {
                                 group.push(current);
                             }
-                            let Some(next) = lines.get(index) else {
+                            let Some(next) = lines.next() else {
                                 break;
                             };
-                            index += 1;
-                            current = next.clone();
+                            current = next;
                         }
                         if accept {
                             self.charge(0, &line, level + 1)?;
-                            self.replay(&group, parameters, level + 1, true)?;
+                            self.replay(group, parameters, level + 1, true)?;
                         }
                     } else if accept && !rest.is_empty() {
                         self.charge(rest.len(), &line, level + 1)?;
                         self.replay(
-                            &[Line {
-                                text: rest.into(),
+                            vec![Line {
+                                text: rest.to_owned().into(),
                                 ..line
                             }],
                             parameters,
@@ -287,12 +278,12 @@ impl Expander<'_> {
                     self.charge(bytes, &line, level + 1)?;
                     if let Some(body) = self.get_macro(mac).cloned() {
                         let parameters = args(rest).iter().map(|arg| arg.text).collect::<Vec<_>>();
-                        self.replay(&body, Some(&parameters), level + 1, true)?;
+                        self.replay(body, Some(&parameters), level + 1, true)?;
                     }
                 }
                 _ => {
-                    if line.text.contains("\\") {
-                        line.text = self.interpolate(&line.text, &line, level)?;
+                    if interpolates(&line.text) {
+                        line.text = self.interpolate(&line.text, &line, level)?.into();
                     }
                     self.out.push(line);
                 }
@@ -301,9 +292,9 @@ impl Expander<'_> {
         Ok(())
     }
 
-    fn substitute(&mut self, line: &Line, parameters: &[&str], level: usize) -> Result<String> {
+    fn substitute(&mut self, line: &Line<'_>, parameters: &[&str], level: usize) -> Result<String> {
         let mut out = String::new();
-        let mut input = line.text.as_str();
+        let mut input = &*line.text;
         while let Some((head, tail)) = input.split_once("\\\\$") {
             out.push_str(head);
             if let Some(ch) = tail.chars().next() {
@@ -324,7 +315,7 @@ impl Expander<'_> {
         Ok(out)
     }
 
-    fn include(&mut self, line: &Line, rest: &str, level: usize) -> Result<()> {
+    fn include(&mut self, line: &Line<'_>, rest: &str, level: usize) -> Result<()> {
         let rest = self.interpolate(rest, line, level)?;
         let args = args(&rest);
         let Some(file) = args.first() else {
@@ -385,9 +376,12 @@ impl Expander<'_> {
                 .operations
                 .saturating_add(bytes.len().saturating_mul(16))
                 .min(self.operation_limit);
-            let lines = scan(&name, text, true);
+            let lines = scan(&name, text, true)
+                .into_iter()
+                .map(Line::into_owned)
+                .collect();
             self.active_includes.push(path);
-            let result = self.replay(&lines, None, level + 1, false);
+            let result = self.replay(lines, None, level + 1, false);
             self.active_includes.pop();
             return result;
         }
@@ -397,6 +391,13 @@ impl Expander<'_> {
         ));
         Ok(())
     }
+}
+
+/// Reports if the text can hold an escape that [`Expander::interpolate`] replaces.
+fn interpolates(text: &str) -> bool {
+    text.split('\\')
+        .skip(1)
+        .any(|rest| rest.starts_with(['*', 'A']))
 }
 
 fn condition_value(condition: &str) -> bool {

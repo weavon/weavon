@@ -23,6 +23,7 @@ const {
 } = await import(join(here, "..", "js", "weavon.mjs"));
 const { nodeWorker } = await import("./backends.mjs");
 const { coreChecks } = await import("./core_checks.mjs");
+const { playgroundChecks } = await import("./playground.mjs");
 
 const args = process.argv.slice(2);
 const wasmPath = args.find((arg) => !arg.startsWith("--"));
@@ -697,6 +698,10 @@ await check("an on-demand client starts a failed load again, and a cancel does n
   controller.abort();
   await assert.rejects(call, { code: ResultCode.CANCELLED });
 });
+
+for (const [name, run] of playgroundChecks(createWeavon, wasmBytes, weavon)) {
+  await check(name, run);
+}
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

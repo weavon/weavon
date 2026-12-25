@@ -20,10 +20,11 @@ pub(super) fn decode(file: &[u8], config: &IndexConfig, interrupt: &Interrupt) -
     let reader = |section: Section| ByteReader::new(parts[section as usize], section.name());
     let mut meta = reader(Section::Meta);
     let label = meta.str()?;
-    let segmenter = SegmenterId::new(label, meta.array::<32>()?);
-    let max_token_bytes = meta.u32()?;
-    let total_tokens = meta.u64()?;
-    let posting_count = meta.u64()?;
+    let mut row = meta.record::<52>()?;
+    let segmenter = SegmenterId::new(label, row.array::<32>()?);
+    let max_token_bytes = row.u32()?;
+    let total_tokens = row.u64()?;
+    let posting_count = row.u64()?;
     meta.finish()?;
     let given = config.segmenter.id();
     if segmenter != given {
@@ -90,17 +91,19 @@ fn decode_docs(tables: &mut Tables, mut docs: ByteReader<'_>, limits: &IndexLimi
             .ok()
             .filter(|path| tables.docs.last().is_none_or(|last| last.path < *path))
             .ok_or_else(|| docs.corrupt("a path is not valid or not in order"))?;
-        let content_hash = docs.array::<32>()?;
+        let mut row = docs.record::<52>()?;
+        let content_hash = row.array::<32>()?;
         let stamp = FileStamp {
-            mtime_secs: docs.i64()?,
-            mtime_nanos: docs.u32()?,
-            size: docs.u64()?,
+            mtime_secs: row.i64()?,
+            mtime_nanos: row.u32()?,
+            size: row.u64()?,
         };
         let format = docs.str()?;
         let title = docs.str()?;
         let ids = docs.str()?;
-        let doc_tokens = docs.u32()?;
-        let block_count = docs.u32()?;
+        let mut row = docs.record::<8>()?;
+        let doc_tokens = row.u32()?;
+        let block_count = row.u32()?;
         if stamp.mtime_nanos >= 1_000_000_000 {
             return Err(docs.corrupt("a time is out of range"));
         }
@@ -169,7 +172,8 @@ fn decode_blocks(
             let source_span = match blocks.u8()? {
                 0 => None,
                 1 => {
-                    let (start, end) = (blocks.u64()?, blocks.u64()?);
+                    let mut span = blocks.record::<16>()?;
+                    let (start, end) = (span.u64()?, span.u64()?);
                     if start > end {
                         return Err(blocks.corrupt("a source span ends before it starts"));
                     }
@@ -311,9 +315,11 @@ fn decode_entities(
             .ok_or_else(|| entities.corrupt("an entity kind is unknown"))?;
         let key = entities.str()?;
         let raw = entities.str()?;
-        let doc = entities.varint_u32()?;
-        let block = entities.varint_u32()?;
-        let (start, end) = (entities.varint_u32()?, entities.varint_u32()?);
+        let mut place = [0; 4];
+        for number in &mut place {
+            *number = entities.varint_u32()?;
+        }
+        let [doc, block, start, end] = place;
         let text = tables
             .docs
             .get(doc as usize)

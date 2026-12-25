@@ -1,7 +1,7 @@
 //! Runs programs with sizes at the limits of 32 bits.
 
 use weavon_core::PureHost;
-use weavon_tex::{BoxFault, Config, Engine, Halt, Item, Point, Problem, Scaled};
+use weavon_tex::{BoxFault, Config, Engine, Graphic, Halt, Item, Point, Problem, Scaled};
 
 const CATEGORIES: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\&=4 ";
 
@@ -21,7 +21,7 @@ fn shipped(program: &str) -> Result<Shipped, Halt> {
 
 fn rules(items: &[Item]) -> Vec<(i32, i32)> {
     let places = items.iter().filter_map(|item| match item {
-        Item::Rule { at, .. } => Some((at.x.0, at.y.0)),
+        Item::Graphic(Graphic::Rule { at, .. }) => Some((at.x.0, at.y.0)),
         _ => None,
     });
     places.collect()
@@ -32,13 +32,15 @@ fn rules(items: &[Item]) -> Vec<(i32, i32)> {
 /// width of the box, and no multiple with a complete copy is in the space.
 #[test]
 fn leaders_fill_the_largest_space() {
-    let rule = |x: i32, width: i32| Item::Rule {
-        at: Point {
-            x: Scaled(x),
-            y: Scaled(1),
-        },
-        width: Scaled(width),
-        height: Scaled(1),
+    let rule = |x: i32, width: i32| {
+        Item::Graphic(Graphic::Rule {
+            at: Point {
+                x: Scaled(x),
+                y: Scaled(1),
+            },
+            width: Scaled(width),
+            height: Scaled(1),
+        })
     };
     let centered = vec![
         rule(-676_258_174, 1_000_000_000),
@@ -56,7 +58,7 @@ fn leaders_fill_the_largest_space() {
         assert_eq!(problems, []);
         let rules = pages[0]
             .iter()
-            .filter(|item| matches!(item, Item::Rule { .. }));
+            .filter(|item| matches!(item, Item::Graphic(Graphic::Rule { .. })));
         assert_eq!(rules.cloned().collect::<Vec<_>>(), expected, "{command}");
     }
 }

@@ -508,7 +508,7 @@ Weavon supports these features of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /f
   installation.
 - Syntax highlighting for <!-- fact:highlight_languages -->194<!-- /fact --> languages, using <!-- fact:highlight_kde_defs -->62<!-- /fact --> KDE language definitions
   (plus the shared Alerts helper) and <!-- fact:highlight_rust_defs -->132<!-- /fact --> Rust definitions written for
-  Weavon, embedded in `clean-syntaxes.zlib`.
+  Weavon, embedded in the program in compressed groups.
 - A server mode that is compatible with `pandoc-server`. Start it with
   `weavon server`, or run the program as `pandoc-server` or
   `pandoc-server.cgi`.

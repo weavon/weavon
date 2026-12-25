@@ -1,6 +1,7 @@
 //! A taller version of the folded page in assets/weavon-logo.svg.
 
 use super::reader::Pose;
+use crate::lists::CollectVec as _;
 use weavon::ast::slicing::SliceExt as _;
 
 const QUADRANTS: [char; 16] = [
@@ -230,9 +231,9 @@ pub(super) fn paint(width: usize, pose: Pose) -> Vec<Vec<Ink>> {
                         Ink::Paper
                     }
                 })
-                .collect()
+                .collect_vec()
         })
-        .collect()
+        .collect_vec()
 }
 
 pub(super) fn frame(width: usize, pose: Pose) -> Vec<String> {

@@ -139,7 +139,11 @@ impl Inl<'_, '_> {
             before_close(self.find(Find::Char('@'), open + 1))
                 || before_close(self.find(Find::Char('^'), open + 1))
         };
-        if !has_at_or_caret || close - open > self.p.label_budget {
+        if !has_at_or_caret {
+            return;
+        }
+        if close - open > self.p.label_budget {
+            self.p.doubt();
             return;
         }
         self.p.label_budget -= close - open;
@@ -265,7 +269,7 @@ impl Inl<'_, '_> {
         }
         // Single-pass length + ASCII normalization check (avoids double scan
         // and prevents nested brackets from copying oversized labels).
-        let longest = self.p.longest_key;
+        let longest = self.p.known().longest_key;
         let slice = self.s.slice(key_range.clone()).unwrap_or("");
         let bytes = slice.as_bytes();
         let mut already_normal =
@@ -320,12 +324,13 @@ impl Inl<'_, '_> {
             Some(key) => key.as_str(),
             None => slice,
         };
-        let found = if let Some((target, attr)) = self.p.refs.get(key_str) {
+        let found = if let Some((target, attr)) = self.p.known().refs.get(key_str) {
             let attr_opt = (!attr.is_empty()).then(|| attr.clone());
             Some((target.clone(), attr_opt))
         } else {
             self.p
-                .lookup_header_ref(key_str)
+                .known()
+                .header_ref(key_str)
                 .map(|target| (target.clone(), None))
         };
         let Some((target, attr)) = found else {
@@ -373,7 +378,7 @@ impl Inl<'_, '_> {
     /// Tells whether the text of `range` can name a known reference: a key
     /// has at least as many characters as the label has outside white space.
     fn may_be_key(&self, range: Range<usize>) -> bool {
-        let longest = self.p.longest_key;
+        let longest = self.p.known().longest_key;
         let mut count = 0;
         for c in self.s.slice(range).unwrap_or("").chars() {
             crate::step(1);

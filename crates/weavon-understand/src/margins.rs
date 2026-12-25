@@ -112,10 +112,14 @@ const PAGE_NUMBER_WORDS: usize = 4;
 
 fn has_page_number_at_an_end(text: &str) -> bool {
     let words: Vec<&str> = text.split_whitespace().collect();
-    (1..=PAGE_NUMBER_WORDS.min(words.len())).any(|count| {
-        is_page_number(&words[..count].join(" "))
-            || is_page_number(&words[words.len() - count..].join(" "))
-    })
+    for count in 1..=PAGE_NUMBER_WORDS.min(words.len()) {
+        for part in [&words[..count], &words[words.len() - count..]] {
+            if is_page_number(&part.join(" ")) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 const DIVISIONS: [&str; 7] = [
@@ -187,13 +191,12 @@ fn band_lines(mut runs: Vec<TextRun<'_>>) -> Vec<Vec<TextRun<'_>>> {
             _ => lines.push((run.bbox.y1(), vec![run])),
         }
     }
-    lines
-        .into_iter()
-        .map(|(_, mut line)| {
-            line.sort_cold_by(|a, b| a.bbox.x0().total_cmp(&b.bbox.x0()));
-            line
-        })
-        .collect()
+    let mut sorted = Vec::with_capacity(lines.len());
+    for (_, mut line) in lines {
+        line.sort_cold_by(|a, b| a.bbox.x0().total_cmp(&b.bbox.x0()));
+        sorted.push(line);
+    }
+    sorted
 }
 
 pub(crate) fn is_page_number(text: &str) -> bool {

@@ -169,6 +169,7 @@ fn extend_resolved(id: &str, def: &StyleDef, parent: Option<&ResolvedStyle>) -> 
         style_id: Some(Arc::clone(&id_arc)),
         style_name: Some(Arc::clone(&def.name)),
         style_names: names.clone(),
+        is_undefined: false,
     });
     ResolvedStyle {
         id_arc,
@@ -205,6 +206,7 @@ fn build_resolved_from_chain(id: &str, chain: &[&StyleDef]) -> ResolvedStyle {
         style_id: Some(Arc::clone(&id_arc)),
         style_name: chain.first().map(|d| Arc::clone(&d.name)),
         style_names: names.clone(),
+        is_undefined: false,
     });
     ResolvedStyle {
         id_arc,
@@ -566,6 +568,7 @@ impl StyleSheet {
                         style_id: Some(Arc::clone(&sid)),
                         style_name: Some(sid),
                         style_names: StyleNames::from_vec(vec![text_from(style_id)]),
+                        is_undefined: true,
                         ..RunStyle::default()
                     }));
                 }

@@ -1,8 +1,7 @@
 use crate::color::Affine;
 use crate::face::{Face, GlyphId, tag};
 use crate::reader::{
-    binary_search, find_range, i8_at, i16_at, offset32_at, slice, tag_at, tail, u8_at, u16_at,
-    u32_at,
+    KEY, RANGE, find_record, i8_at, i16_at, offset32_at, slice, tag_at, tail, u8_at, u16_at, u32_at,
 };
 
 const MAX_STRIKES: usize = 256;
@@ -145,7 +144,7 @@ impl<'a> Face<'a> {
             return None;
         }
         let ranges = tail(index, offset32_at(strike, 0)?)?;
-        let record = find_range(ranges, 0, offset32_at(strike, 8)?, 8, glyph.0)?;
+        let record = find_record(ranges, 0, offset32_at(strike, 8)?, 8, RANGE, glyph.0)?;
         let table = tail(ranges, offset32_at(ranges, record + 4)?)?;
         let image = cblc_image(table, glyph.0 - u16_at(ranges, record)?, glyph)?;
         let data = tail(data, offset32_at(table, 4)?)?.get(image.range)?;
@@ -186,9 +185,7 @@ struct CblcImage<'a> {
 fn cblc_image(table: &[u8], index_in_range: u16, glyph: GlyphId) -> Option<CblcImage<'_>> {
     let index_in_range = usize::from(index_in_range);
     let find_glyph = |start: usize, count: usize, size: usize| {
-        binary_search(table, start, count, size, |at| {
-            Some(u16_at(table, at)?.cmp(&glyph.0))
-        })
+        find_record(table, start, count, size, KEY, glyph.0)
     };
     let own_size = |start: usize, end: usize| CblcImage {
         range: start..end,

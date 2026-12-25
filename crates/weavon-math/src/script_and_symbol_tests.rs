@@ -115,3 +115,28 @@ fn amsmath_spaces_match_mathml_and_office_math() -> Result<(), MathError> {
     }
     Ok(())
 }
+
+#[test]
+fn a_command_reads_the_same_in_ascii_and_other_formulas() {
+    for tex in [
+        r"\alpha \, x_1 \over \beta Q",
+        r"\displaystyle a \choose Q",
+        r"\scriptstyle\textstyle Q",
+        r"a \atop b \over Q",
+        r"\left( a \middle| b \right) \lVert c \rVert Q",
+        r"\begin{array}{l|r} \hline a & \rVert \\ b \cr c & d \end{array} Q",
+        r"\sum\limits_i \label{x} \allowbreak \operatorname{ab} Q",
+        r"\operatorname{a \displaystyle b} Q",
+        r"\right) \end \text{a \(b\) c} Q",
+        r"\unknown Q",
+        r"\newcommand{\f}[1]{#1^2} \f{\frac{a}{b}} Q",
+    ] {
+        let read = |tex: &str| to_mathml(InlineMath, tex, 128).map_err(|error| error.detail(tex));
+        let swap = |text: String| text.replace('Q', "é");
+        assert_eq!(
+            read(tex).map(swap).map_err(swap),
+            read(&swap(tex.to_string())),
+            "{tex}"
+        );
+    }
+}

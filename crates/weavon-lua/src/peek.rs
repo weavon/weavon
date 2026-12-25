@@ -16,7 +16,8 @@ use std::collections::BTreeMap;
 use mlua::{Lua, Table, Value};
 use weavon_ast::{Block, Inline, Text};
 
-use crate::object::{Node, node_type_name};
+use crate::object::Node;
+use crate::push;
 use crate::runtime;
 use crate::tree::{SBlock, SBlockKind, SInline, SInlineKind, blocks_to_ast, inlines_to_ast};
 
@@ -38,6 +39,9 @@ enum PeekErrorKind {
     /// A plain Lua string error that is final (no caller tries a different form or adds a context),
     /// such as unknown or read-only property errors in `__newindex`.
     StringError(String),
+    /// Lua gives a memory error as a string (`luaD_seterrorobj` in `ldo.c`).
+    /// So this error is not a `PandocError`.
+    Memory(String),
     /// A fatal OS/process error that stops the program with exit code 1 even inside `pcall`.
     Fatal(String),
 }
@@ -64,6 +68,12 @@ impl PeekError {
         PeekError(Box::new(PeekErrorKind::StringError(message)))
     }
 
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn memory(message: String) -> Self {
+        PeekError(Box::new(PeekErrorKind::Memory(message)))
+    }
+
     /// Makes a fatal error that stops the script with exit code 1.
     #[cold]
     #[inline(never)]
@@ -87,12 +97,10 @@ impl PeekError {
     /// Converts this error into the Lua error value (`PandocError` userdata or string).
     #[cold]
     #[inline(never)]
-    pub(crate) fn to_lua_value(&self, lua: &Lua) -> mlua::Result<Value> {
+    pub(crate) fn to_lua_value(&self, lua: &Lua) -> Peek<Value> {
         let text = lua.create_string(self.text())?;
         if self.is_pandoc_error() {
-            Ok(Value::UserData(
-                lua.create_userdata(crate::log::LuaError(text))?,
-            ))
+            crate::typed::new_host(lua, crate::log::LuaError(text))
         } else {
             Ok(Value::String(text))
         }
@@ -148,6 +156,7 @@ impl PeekError {
         match self.0.as_ref() {
             PeekErrorKind::Thrown(message)
             | PeekErrorKind::StringError(message)
+            | PeekErrorKind::Memory(message)
             | PeekErrorKind::Fatal(message) => message.clone(),
             PeekErrorKind::Failure { message, context } => {
                 let mut text = message.clone();
@@ -225,8 +234,19 @@ impl From<mlua::Error> for PeekError {
     #[inline(never)]
     fn from(error: mlua::Error) -> Self {
         match error {
-            mlua::Error::MemoryError(msg) => Self::string_error(msg),
+            mlua::Error::MemoryError(msg) => Self::memory(msg),
             other => Self::throw(runtime::message(&other)),
+        }
+    }
+}
+
+impl From<PeekError> for mlua::Error {
+    #[cold]
+    #[inline(never)]
+    fn from(error: PeekError) -> Self {
+        match *error.0 {
+            PeekErrorKind::Memory(message) => Self::MemoryError(message),
+            _ => Self::RuntimeError(error.text()),
         }
     }
 }
@@ -337,7 +357,7 @@ fn haskell_type_name(value: &Value) -> &'static str {
 /// string.
 pub(crate) fn metatable_name(table: &Table) -> Option<String> {
     let metatable = table.metatable()?;
-    match crate::push::raw_get_value(&metatable, "__name") {
+    match push::raw_get_value(&metatable, "__name") {
         Ok(Value::String(name)) => Some((name.text()).into_string()),
         _ => None,
     }
@@ -347,18 +367,12 @@ pub(crate) fn metatable_name(table: &Table) -> Option<String> {
 /// metatable, or the name of its Lua type.
 #[cold]
 #[inline(never)]
-pub(crate) fn described_type(value: &Value) -> String {
+pub(crate) fn described_type(lua: &Lua, value: &Value) -> String {
     match value {
         Value::Table(table) => metatable_name(table).unwrap_or_else(|| "table".to_string()),
-        Value::UserData(userdata) => {
-            if let Some(name) = node_type_name(value) {
-                return name.to_string();
-            }
-            match userdata.type_name() {
-                Ok(name) => (name.text()).into_string(),
-                Err(_) => "userdata".to_string(),
-            }
-        }
+        Value::UserData(_) => crate::typed::type_name(lua, value)
+            .unwrap_or("userdata")
+            .to_string(),
         other => lua_type_name(other).to_string(),
     }
 }
@@ -366,11 +380,11 @@ pub(crate) fn described_type(value: &Value) -> String {
 /// Makes the failure `EXPECTED expected, got TYPE`.
 #[cold]
 #[inline(never)]
-pub(crate) fn mismatch(expected: &str, value: &Value) -> PeekError {
+pub(crate) fn mismatch(lua: &Lua, expected: &str, value: &Value) -> PeekError {
     PeekError::failure(weavon_ast::join_text!(
         expected,
         " expected, got ",
-        described_type(value)
+        described_type(lua, value)
     ))
 }
 
@@ -429,12 +443,14 @@ impl Cx<'_> {
     pub(crate) fn text(&self, value: &Value) -> Peek<Text> {
         match value {
             Value::String(text) => self.lua_text(text),
-            Value::Integer(_) | Value::Number(_) => match self.lua.coerce_string(value.clone())? {
-                Some(text) => self.lua_text(&text),
-                None => Err(mismatch("string", value)),
-            },
-            _ => Err(mismatch("string", value)),
+            _ => self.lua_text(&self.bytes(value)?),
         }
+    }
+
+    pub(crate) fn bytes(&self, value: &Value) -> Peek<mlua::LuaString> {
+        self.lua
+            .coerce_string(value.clone())?
+            .ok_or_else(|| mismatch(self.lua, "string", value))
     }
 
     fn lua_text(&self, text: &mlua::LuaString) -> Peek<Text> {
@@ -456,7 +472,7 @@ impl Cx<'_> {
             Value::String(text) => read_integer(&self.lua_text(text)?),
             _ => None,
         };
-        found.ok_or_else(|| mismatch("Integral", value))
+        found.ok_or_else(|| mismatch(self.lua, "Integral", value))
     }
 
     /// Reads a floating-point number.
@@ -467,7 +483,7 @@ impl Cx<'_> {
             Value::String(text) => read_double(&self.lua_text(text)?),
             _ => None,
         };
-        found.ok_or_else(|| mismatch("RealFloat", value))
+        found.ok_or_else(|| mismatch(self.lua, "RealFloat", value))
     }
 
     /// Reads a constructor name of a type with no fields.
@@ -484,12 +500,12 @@ impl Cx<'_> {
     ) -> Peek<()> {
         let mut read = || {
             let Value::Table(table) = value else {
-                return Err(mismatch("table", value));
+                return Err(mismatch(self.lua, "table", value));
             };
             let length = table.raw_len();
             self.charge(length, 0)?;
             for index in 1..=length {
-                let element = crate::push::raw_get_index(table, index)?;
+                let element = push::raw_get_index(table, index)?;
                 visit(&element).map_err(|error| error.with_index(index))?;
             }
             Ok(())
@@ -518,7 +534,7 @@ impl Cx<'_> {
     fn raw_table<'v>(&self, value: &'v Value) -> Peek<&'v Table> {
         match value {
             Value::Table(table) => Ok(table),
-            other => Err(mismatch("table", other).thrown()),
+            other => Err(mismatch(self.lua, "table", other).thrown()),
         }
     }
 
@@ -526,8 +542,8 @@ impl Cx<'_> {
     fn raw_pair(&self, value: &Value) -> Peek<(Value, Value)> {
         let table = self.raw_table(value)?;
         Ok((
-            crate::push::raw_get_index(table, 1)?,
-            crate::push::raw_get_index(table, 2)?,
+            push::raw_get_index(table, 1)?,
+            push::raw_get_index(table, 2)?,
         ))
     }
 
@@ -544,7 +560,7 @@ impl Cx<'_> {
     #[inline(never)]
     fn raw_field(&self, value: &Value, name: &str) -> Peek<Value> {
         let table = self.raw_table(value)?;
-        Ok(crate::push::raw_get_value(table, name)?)
+        push::raw_get_value(table, name)
     }
 
     fn field<T>(&self, value: &Value, name: &str, read: impl Fn(&Value) -> Peek<T>) -> Peek<T> {
@@ -553,7 +569,7 @@ impl Cx<'_> {
     }
 
     fn index<T>(&self, table: &Table, index: usize, read: impl Fn(&Value) -> Peek<T>) -> Peek<T> {
-        let item = crate::push::raw_get_index(table, index)?;
+        let item = push::raw_get_index(table, index)?;
         read(&item).map_err(|error| error.with_raw_index(index))
     }
 
@@ -564,7 +580,7 @@ impl Cx<'_> {
         visit: &mut dyn FnMut(&Value, &Value) -> Peek<()>,
     ) -> Peek<()> {
         let Value::Table(table) = value else {
-            return Err(mismatch("table", value));
+            return Err(mismatch(self.lua, "table", value));
         };
         for pair in table.pairs::<Value, Value>() {
             self.charge(1, 0)?;
@@ -610,7 +626,7 @@ impl Cx<'_> {
         let _scope = self.begin_conversion();
         match self.object("Inline", value)? {
             Node::Inline(inline) => Ok(inline),
-            _ => Err(mismatch("Inline", value)),
+            _ => Err(mismatch(self.lua, "Inline", value)),
         }
     }
 
@@ -624,7 +640,7 @@ impl Cx<'_> {
         let _scope = self.begin_conversion();
         match self.object("Block", value)? {
             Node::Block(block) => Ok(block),
-            _ => Err(mismatch("Block", value)),
+            _ => Err(mismatch(self.lua, "Block", value)),
         }
     }
 
@@ -638,7 +654,7 @@ impl Cx<'_> {
     fn metamethod(&self, name: &str, value: &Value) -> Peek<Value> {
         let field = match value {
             Value::Table(table) => match table.metatable() {
-                Some(metatable) => crate::push::raw_get_value(&metatable, name)?,
+                Some(metatable) => push::raw_get_value(&metatable, name)?,
                 None => Value::Nil,
             },
             _ => Value::Nil,
@@ -650,7 +666,7 @@ impl Cx<'_> {
                 " metamethod"
             ))),
             Value::Function(function) => {
-                let result = function.call::<Value>(value.clone());
+                let result = push::call(&function, vec![value.clone()]);
                 crate::runtime::check_stopped(self.lua)?;
                 self.check_budget()?;
                 result.map_err(|error| {
@@ -658,7 +674,7 @@ impl Cx<'_> {
                         "failure in ",
                         name,
                         ": ",
-                        runtime::message(&error)
+                        error.text()
                     ))
                 })
             }
@@ -688,7 +704,7 @@ impl Cx<'_> {
             }
             Value::Table(_) => or_else(self.sinline_metamethod(value), || self.sinline(value)),
             Value::UserData(_) => or_else(self.sinline(value), || self.sinline_metamethod(value)),
-            _ => Err(mismatch("Inline-ish", value)),
+            _ => Err(mismatch(self.lua, "Inline-ish", value)),
         };
         retrieving("Inline", read())
     }
@@ -702,7 +718,13 @@ impl Cx<'_> {
                 self.list(value, |item| self.sinline_fuzzy(item))
             })?,
             Value::UserData(_) => self.sinline_fuzzy(value).map(|x| vec![x])?,
-            _ => return Err(mismatch("Inline, list of Inlines, or string", value)),
+            _ => {
+                return Err(mismatch(
+                    self.lua,
+                    "Inline, list of Inlines, or string",
+                    value,
+                ));
+            }
         };
         self.check_list_stats(crate::tree::inlines_stats(&items))?;
         Ok(items)
@@ -727,7 +749,9 @@ impl Cx<'_> {
             Value::Table(_) => or_else(self.sblock_metamethod(value), plain),
             _ => plain(),
         };
-        or_else(result, || Err(mismatch("Block or list of Inlines", value)))
+        or_else(result, || {
+            Err(mismatch(self.lua, "Block or list of Inlines", value))
+        })
     }
 
     /// Reads a value that can stand for a list of shared blocks.
@@ -743,6 +767,7 @@ impl Cx<'_> {
         };
         let items = or_else(result, || {
             Err(mismatch(
+                self.lua,
                 "Block, list of Blocks, or compatible element",
                 value,
             ))

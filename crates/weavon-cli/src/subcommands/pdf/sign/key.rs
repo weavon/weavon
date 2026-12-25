@@ -1,9 +1,11 @@
 //! Key files and certificate files.
 
+use crate::BoxError;
+use crate::Result;
+use crate::lists::CollectVec as _;
 use std::error::Error;
 use std::path::Path;
 
-use weavon::Result;
 use weavon::pack::SigningKey;
 use weavon_trust::{HashAlgorithm, KeyBackend, PublicKey, SignatureAlgorithm};
 
@@ -98,8 +100,10 @@ impl Signer {
             return Err(no_key(key));
         };
         let Some(der) = der else {
-            return Err(failed(format_args!(
-                "the key in {key} has a password. Write it to a new file without the password, for example with `openssl pkey -in {key} -out plain.pem`"
+            return Err(failed(say!(
+                "the key in {} has a password. Write it to a new file without the password, for example with `openssl pkey -in {} -out plain.pem`",
+                key,
+                key
             )));
         };
         let own = Key::from_der(&der.0).ok_or_else(|| no_key(key))?;
@@ -116,8 +120,10 @@ impl Signer {
             }
         };
         let mut found = x509::certificates(found).map_err(|problem| {
-            failed(format_args!(
-                "the file {place} {problem}. Give the certificate of the key with --cert"
+            failed(say!(
+                "the file {} {}. Give the certificate of the key with --cert",
+                place,
+                problem
             ))
         })?;
         let public_key = own.public_key();
@@ -132,17 +138,18 @@ impl Signer {
                 matches!(one.public_key(), PublicKey::Ecdsa { point, .. } if point.get(1..) == Some(x))
             });
             return Err(match is_compressed {
-                true => failed(format_args!(
-                    "the certificate in {place} has the compressed form of the public key. Weavon needs a certificate with the uncompressed form"
+                true => failed(say!(
+                    "the certificate in {} has the compressed form of the public key. Weavon needs a certificate with the uncompressed form",
+                    place
                 )),
-                false => failed(format_args!("no certificate in {place} belongs to the key")),
+                false => failed(say!("no certificate in {} belongs to the key", place)),
             });
         };
         found[..=at].rotate_right(1);
         Ok(Signer {
             key: own,
             validity: found[0].validity(),
-            certificates: found.iter().map(|one| one.der().to_vec()).collect(),
+            certificates: found.iter().map(|one| one.der().to_vec()).collect_vec(),
         })
     }
 
@@ -151,9 +158,10 @@ impl Signer {
     }
 }
 
-fn no_key(path: &str) -> weavon::Error {
-    failed(format_args!(
-        "the file {path} has no private key that Weavon can use. Give a P-384, P-256 or Ed25519 key as a PEM or DER file"
+fn no_key(path: &str) -> BoxError {
+    failed(say!(
+        "the file {} has no private key that Weavon can use. Give a P-384, P-256 or Ed25519 key as a PEM or DER file",
+        path
     ))
 }
 

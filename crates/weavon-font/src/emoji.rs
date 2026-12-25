@@ -3,7 +3,7 @@
 use crate::face::{Face, GlyphId, tag};
 use crate::fallback::is_ignorable_char;
 use crate::otl;
-use crate::reader::{binary_search, offset32_at, slice, tail, u16_at, u32_at};
+use crate::reader::{Ends, KEY, find_record, offset32_at, slice, tail, u16_at, u32_at};
 
 const MAX_SEQUENCE: usize = 32;
 
@@ -253,18 +253,10 @@ fn lookup_value(table: &[u8], glyph: u16) -> Option<u16> {
         ))
     };
     // A segment starts with its last glyph and its first glyph.
+    const SEGMENT: Ends = [2, 0];
     let segment = || {
         let (size, count) = units().filter(|&(size, _)| size >= 6)?;
-        binary_search(table, 12, count, size, |at| {
-            let (last, first) = (u16_at(table, at)?, u16_at(table, at + 2)?);
-            Some(if last < glyph {
-                std::cmp::Ordering::Less
-            } else if first > glyph {
-                std::cmp::Ordering::Greater
-            } else {
-                std::cmp::Ordering::Equal
-            })
-        })
+        find_record(table, 12, count, size, SEGMENT, glyph)
     };
     match u16_at(table, 0)? {
         0 => u16_at(table, 2 + 2 * usize::from(glyph)),
@@ -277,9 +269,7 @@ fn lookup_value(table: &[u8], glyph: u16) -> Option<u16> {
         }
         6 => {
             let (size, count) = units().filter(|&(size, _)| size >= 4)?;
-            let at = binary_search(table, 12, count, size, |at| {
-                Some(u16_at(table, at)?.cmp(&glyph))
-            })?;
+            let at = find_record(table, 12, count, size, KEY, glyph)?;
             u16_at(table, at + 2)
         }
         8 => {

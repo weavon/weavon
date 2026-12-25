@@ -116,9 +116,8 @@ struct Renderer<'a> {
     cell_bytes_left: usize,
     limit: usize,
     out: Sink,
-    /// `true` while each breakable space is a plain space.
     nowrap: bool,
-    /// `true` when the last event was text that did not end a line.
+    /// `false` when the next text can come at the start of a line.
     in_line: bool,
     scratch: String,
 }
@@ -150,7 +149,6 @@ impl Renderer<'_> {
         Ok(())
     }
 
-    /// Writes text as it is. A newline in it is a forced line break.
     fn put(&mut self, text: &str) {
         if !text.is_empty() {
             self.out.text(text);
@@ -172,17 +170,14 @@ impl Renderer<'_> {
         }
     }
 
-    /// Writes text that only the start of an output line shows.
     fn at_line_start(&mut self, text: &str) {
         if !self.in_line {
             self.out.after_break(text);
         }
     }
 
-    /// Runs `part` below the output since `start`. A part without output
-    /// adds no line.
     fn below(&mut self, start: Mark, part: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
-        let deferred = (self.out.wrote_since(start)).then(|| self.out.defer_cr());
+        let deferred = self.out.wrote_since(start).then(|| self.out.defer_cr());
         self.in_line &= deferred.is_none();
         part(self)?;
         if let Some(deferred) = deferred {
@@ -191,7 +186,6 @@ impl Renderer<'_> {
         Ok(())
     }
 
-    /// Writes `text` below the output since `start`.
     fn line(&mut self, start: Mark, text: &str) {
         if !text.is_empty() {
             if self.out.wrote_since(start) {
@@ -208,7 +202,6 @@ impl Renderer<'_> {
         Ok(())
     }
 
-    /// Renders `part` as a metadata value without the breaks at its end.
     fn value(&mut self, part: impl FnOnce(&mut Self) -> Result<()>) -> Result<Doc> {
         Ok(chomp(tape_to_doc(&self.recorded(part)?)))
     }
@@ -221,7 +214,6 @@ impl Renderer<'_> {
         Ok(self.out.end())
     }
 
-    /// Writes each block below the output since `start`.
     fn blocks(&mut self, blocks: &[Block], start: Mark) -> Result<()> {
         let mut after_header = false;
         for block in blocks {

@@ -79,11 +79,12 @@ export function coreChecks(core, { ResultCode, lua }) {
       written.set(to, bytes);
     }
     for (const from of input) {
+      const known = samples.inputs[from] ?? written.get(from);
       const file = samples.files[from];
-      const data = samples.inputs[from] ?? (file ? readFileSync(new URL(file, repository)) : written.get(from));
+      const data = known ?? (file && readFileSync(new URL(file, repository)));
       assert.ok(data, `samples.json has no input for ${from}`);
       const json = core.convert({ input: data, from, to: "json" });
-      assert.match(json, file ? /"Str"/ : /lighthouse/i, `${from} gives no text`);
+      assert.match(json, known ? /lighthouse/i : /"Str"/, `${from} gives no text`);
     }
     const compat = core.formats({ compat: `pandoc-${core.version().pandoc_version}` });
     assert.ok(!compat.output.includes("pdf") && compat.output.every((name) => output.includes(name)));
