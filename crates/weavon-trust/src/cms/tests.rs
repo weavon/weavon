@@ -682,6 +682,16 @@ fn compressed_ecdsa_keys_verify_and_reject_invalid_points() {
         let mut compressed = Vec::with_capacity(1 + len);
         compressed.push(0x02 | (point[2 * len] & 1));
         compressed.extend_from_slice(&point[1..1 + len]);
+        assert_eq!(
+            curve.uncompressed_point(&compressed).as_deref(),
+            Some(point.as_slice()),
+            "{name} decompresses to exact uncompressed point"
+        );
+        assert_eq!(
+            curve.uncompressed_point(point).as_deref(),
+            Some(point.as_slice()),
+            "{name} validates uncompressed point"
+        );
         let compressed_key = PublicKey::Ecdsa {
             curve,
             point: compressed.clone(),
@@ -729,6 +739,7 @@ fn compressed_ecdsa_keys_verify_and_reject_invalid_points() {
             x_ge_p_odd,
             inf_uncompressed,
         ] {
+            assert_eq!(curve.uncompressed_point(&bad_point), None, "{name}");
             assert_eq!(
                 BuiltinVerifier.verify(
                     &PublicKey::Ecdsa {
@@ -753,6 +764,7 @@ fn compressed_ecdsa_keys_verify_and_reject_invalid_points() {
         long.push(0);
 
         for unsupported_point in [vec![0x00], bad_prefix_00, bad_prefix_05, short, long] {
+            assert_eq!(curve.uncompressed_point(&unsupported_point), None, "{name}");
             assert_eq!(
                 BuiltinVerifier.verify(
                     &PublicKey::Ecdsa {
