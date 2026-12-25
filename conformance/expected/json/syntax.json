@@ -1,5 +1,5 @@
 {
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "units": {
     "syntax-000#e2e:json": {
       "key": "efe596a62708321f",
@@ -365,13 +365,13 @@
       "key": "669c88fdd622c4b1",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: mempty\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-030#read": {
       "key": "669c88fdd622c4b1",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: mempty\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-031#e2e:json": {
       "key": "17e69af6be51eb89",
@@ -521,13 +521,13 @@
       "key": "d6e53641e28b339f",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: mempty\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-043#read": {
       "key": "d6e53641e28b339f",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: mempty\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-044#e2e:json": {
       "key": "d6f27d41e29636a0",
@@ -545,13 +545,13 @@
       "key": "d6e85341e28d9abd",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: mempty\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-045#read": {
       "key": "d6e85341e28d9abd",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: mempty\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-046#e2e:json": {
       "key": "d6fc9241e29eaed4",
@@ -773,13 +773,13 @@
       "key": "9efd8a264f41cce4",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: JSON missing pandoc-api-version.\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-064#read": {
       "key": "9efd8a264f41cce4",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: JSON missing pandoc-api-version.\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-065#e2e:json": {
       "key": "5daf0c94263ea0be",
@@ -845,90 +845,90 @@
       "key": "57a2c9d4429f88cd",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: mempty\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-070#read": {
       "key": "57a2c9d4429f88cd",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: mempty\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-071#e2e:json": {
       "key": "fc1cb5dcb78e5511",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Trailing garbage\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-071#read": {
       "key": "fc1cb5dcb78e5511",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Trailing garbage\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-072#e2e:json": {
       "key": "c2140b2071b44756",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Trailing garbage\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-072#read": {
       "key": "c2140b2071b44756",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Trailing garbage\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-073#e2e:json": {
       "key": "c213bc2071b3c119",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Trailing garbage\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-073#read": {
       "key": "c213bc2071b3c119",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Trailing garbage\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-074#e2e:json": {
       "key": "c213dc2071b3f779",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Trailing garbage\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-074#read": {
       "key": "c213dc2071b3f779",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Trailing garbage\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-075#e2e:json": {
       "key": "e9da4b58c3f40cdb",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Trailing garbage\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-075#read": {
       "key": "e9da4b58c3f40cdb",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Trailing garbage\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-076#e2e:json": {
       "key": "1f35be0a07312016",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "syntax-076#read": {
       "key": "1f35be0a07312016",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "syntax-076#write:json": {
-      "key": "c2140d2071b44abc",
+      "key": "04d202beb81e343c",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
     "syntax-077#e2e:json": {
@@ -971,13 +971,13 @@
       "key": "b07e424143ee2f0c",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: mempty\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-080#read": {
       "key": "b07e424143ee2f0c",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: mempty\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-081#e2e:json": {
       "key": "9877b73622d757b5",
@@ -1163,13 +1163,13 @@
       "key": "e0d25cd5b23135ff",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: mempty\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-096#read": {
       "key": "e0d25cd5b23135ff",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: mempty\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-097#e2e:json": {
       "key": "95bf05a11c5a0189",
@@ -1259,13 +1259,13 @@
       "key": "7663f3990b4c8645",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: JSON missing pandoc-api-version.\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     },
     "syntax-104#read": {
       "key": "7663f3990b4c8645",
       "exit": 64,
       "stdout": "",
-      "stderr": "JSON parse error: Error in $: JSON missing pandoc-api-version.\n"
+      "stderr": "JSON parse error: Unexpected data after the JSON document\n"
     }
   }
 }

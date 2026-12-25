@@ -737,7 +737,7 @@ def run_cold_start_suite(
     timeout: float,
     env: dict[str, str],
 ) -> dict:
-    """Measure interleaved `--version` cold start for Weavon vs Pandoc 3.14."""
+    """Measure interleaved `--version` cold start for Weavon vs Pandoc 3.15."""
     tools_spec = [
         ("weavon", [str(weavon), "--version"], ["weavon", "--version"], weavon_info["version"]),
         ("pandoc", [str(pandoc), "--version"], ["pandoc", "--version"], pandoc_info["version"]),
@@ -828,7 +828,7 @@ def run_conversion_suite(
     root: pathlib.Path = ROOT,
     progress=None,
 ) -> list[dict]:
-    """Run all 11 conversion workloads interleaved (Weavon --compat=pandoc-3.14 vs Pandoc 3.14)."""
+    """Run all 11 conversion workloads interleaved (Weavon --compat=pandoc-3.14 vs Pandoc 3.15)."""
     workloads_out: list[dict] = []
     with tempfile.TemporaryDirectory(prefix="weavon-conv-") as tmp_str:
         tmp = pathlib.Path(tmp_str)
@@ -1519,7 +1519,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", required=True, type=pathlib.Path, help="output JSON result file")
     parser.add_argument("--weavon", help="path to weavon binary (default: auto-discover dist/release)")
-    parser.add_argument("--pandoc", help="path to upstream Pandoc 3.14 binary")
+    parser.add_argument("--pandoc", help="path to upstream Pandoc 3.15 binary")
     parser.add_argument("--typst", help="path to typst binary")
     parser.add_argument("--tectonic", help="path to tectonic binary")
     parser.add_argument("--node", help="path to node binary")

@@ -425,7 +425,7 @@ def _executable(parser: argparse.ArgumentParser, value: str | None, name: str) -
 def _pandoc(parser: argparse.ArgumentParser, value: str | None) -> pathlib.Path:
     path, reason = pdf_engines.find_upstream_pandoc(value)
     if path is None:
-        parser.error(f"Pandoc 3.14 not found ({reason}). Pass --pandoc PATH or set WEAVON_ORACLE_PANDOC.")
+        parser.error(f"Pandoc 3.15 not found ({reason}). Pass --pandoc PATH or set WEAVON_ORACLE_PANDOC.")
     return path
 
 
@@ -553,7 +553,7 @@ def build_parser() -> argparse.ArgumentParser:
     ):
         p = sub.add_parser(name, help=helptext)
         p.add_argument("--weavon", help="the measured weavon binary")
-        p.add_argument("--pandoc", help="the Pandoc 3.14 binary (default: WEAVON_ORACLE_PANDOC)")
+        p.add_argument("--pandoc", help="the Pandoc 3.15 binary (default: WEAVON_ORACLE_PANDOC)")
         p.add_argument("--source", type=pathlib.Path, default=ROOT, help="the checkout that the binary was built from")
         p.add_argument("--timeout", type=float, default=120.0, help="time limit of one run in seconds")
 

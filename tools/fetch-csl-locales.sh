@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install the optional Citation Style Language (CSL) data of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
+# Install the optional Citation Style Language (CSL) data of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
 set -eu
 
 usage() {
@@ -58,7 +58,7 @@ check_folder "$locale_dir"
 printf '%s\n' \
     'These optional files use the Creative Commons Attribution-ShareAlike 3.0 licence.' \
     'https://creativecommons.org/licenses/by-sa/3.0/' \
-    'Style source: Pandoc 3.14, data/default.csl (Chicago author-date).' \
+    'Style source: Pandoc 3.15, data/default.csl (Chicago author-date).' \
     'Locale source: citeproc 0.14.2, from the Citation Style Language project.'
 
 check_folder "${TMPDIR:-/tmp}"
@@ -80,8 +80,8 @@ verify() {
 }
 
 curl -fsSL -o "$stage/default.csl" \
-    https://raw.githubusercontent.com/jgm/pandoc/3.14/data/default.csl
-verify 42a41c813009fcf5b3450345fda4d67464738a2379f1bb90f65f9cc267502075 "$stage/default.csl"
+    https://raw.githubusercontent.com/jgm/pandoc/3.15/data/default.csl
+verify 002fade78d7e4fe9d42936a16b43a8066b097013f6255df40b1bfba6631eff9b "$stage/default.csl"
 curl -fsSL -o "$stage/citeproc.tar.gz" \
     https://hackage-content.haskell.org/package/citeproc-0.14.2/citeproc-0.14.2.tar.gz
 verify a21cf14d223f5db55f71546245f7b1bd59b9b37ed7fa634fd41947c0bee98c3a "$stage/citeproc.tar.gz"

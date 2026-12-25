@@ -1,5 +1,5 @@
 {
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "units": {
     "note-code-last#e2e:html": {
       "key": "cfca89cdd9e3fa37",
@@ -16,17 +16,17 @@
     "note-code-last#read": {
       "key": "fb3fcfd0d9053a66",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Text.\"}]},{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"code\"]}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Text.\"}]},{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"code\"]}]}]}]}\n",
       "stderr": ""
     },
     "note-code-last#write:html": {
-      "key": "9b6b1610e628f326",
+      "key": "a0bee1aa1f7958a6",
       "exit": 0,
       "stdout": "<p>A<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a></p>\n<section id=\"footnotes\" class=\"footnotes footnotes-end-of-document\"\nrole=\"doc-endnotes\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>Text.</p>\n<pre><code>code</code></pre>\n<a href=\"#fnref1\" class=\"footnote-back\" role=\"doc-backlink\">↩︎</a></li>\n</ol>\n</section>\n",
       "stderr": ""
     },
     "note-code-last#write:html4": {
-      "key": "76ac3ff7cde32c55",
+      "key": "faab2ff3ef24a545",
       "exit": 0,
       "stdout": "<p>A<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"><sup>1</sup></a></p>\n<div class=\"footnotes footnotes-end-of-document\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>Text.</p>\n<pre><code>code</code></pre>\n<a href=\"#fnref1\" class=\"footnote-back\">↩︎</a></li>\n</ol>\n</div>\n",
       "stderr": ""
@@ -46,17 +46,17 @@
     "note-heading-in-note#read": {
       "key": "1e6d18c404fabbdb",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"#\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"Heading\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"in\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"note\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"text\"}]}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"#\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"Heading\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"in\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"note\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"text\"}]}]}]}]}\n",
       "stderr": ""
     },
     "note-heading-in-note#write:html": {
-      "key": "480cecb7b31c75aa",
+      "key": "4aeefc1cea3c0d0a",
       "exit": 0,
       "stdout": "<p>A<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a></p>\n<section id=\"footnotes\" class=\"footnotes footnotes-end-of-document\"\nrole=\"doc-endnotes\">\n<hr />\n<ol>\n<li id=\"fn1\"><p># Heading in note</p>\n<p>text<a href=\"#fnref1\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n</ol>\n</section>\n",
       "stderr": ""
     },
     "note-heading-in-note#write:html4": {
-      "key": "223888cd799e676d",
+      "key": "8ec6dffe20975e9d",
       "exit": 0,
       "stdout": "<p>A<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"><sup>1</sup></a></p>\n<div class=\"footnotes footnotes-end-of-document\">\n<hr />\n<ol>\n<li id=\"fn1\"><p># Heading in note</p>\n<p>text<a href=\"#fnref1\" class=\"footnote-back\">↩︎</a></p></li>\n</ol>\n</div>\n",
       "stderr": ""
@@ -76,17 +76,17 @@
     "note-in-blockquote#read": {
       "key": "a0ab8c12791f231f",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"n\"}]}]}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"n\"}]}]}]}]}]}\n",
       "stderr": ""
     },
     "note-in-blockquote#write:html": {
-      "key": "cbe6974a0ceba172",
+      "key": "a574719eb9e06cfa",
       "exit": 0,
       "stdout": "<blockquote>\n<p>a<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a></p>\n</blockquote>\n<section id=\"footnotes\" class=\"footnotes footnotes-end-of-document\"\nrole=\"doc-endnotes\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>n<a href=\"#fnref1\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n</ol>\n</section>\n",
       "stderr": ""
     },
     "note-in-blockquote#write:html4": {
-      "key": "10d1cad9187d40a3",
+      "key": "29571f99350a151b",
       "exit": 0,
       "stdout": "<blockquote>\n<p>a<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"><sup>1</sup></a></p>\n</blockquote>\n<div class=\"footnotes footnotes-end-of-document\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>n<a href=\"#fnref1\" class=\"footnote-back\">↩︎</a></p></li>\n</ol>\n</div>\n",
       "stderr": ""
@@ -106,17 +106,17 @@
     "note-in-heading#read": {
       "key": "6d1e6830366b545b",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"h\",[],[]],[{\"t\":\"Str\",\"c\":\"H\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"n\"}]}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"h\",[],[]],[{\"t\":\"Str\",\"c\":\"H\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"n\"}]}]}]]}]}\n",
       "stderr": ""
     },
     "note-in-heading#write:html": {
-      "key": "c1d2aecce1f86940",
+      "key": "bb86820ac2ad08f8",
       "exit": 0,
       "stdout": "<h1 id=\"h\">H<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a></h1>\n<section id=\"footnotes\" class=\"footnotes footnotes-end-of-document\"\nrole=\"doc-endnotes\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>n<a href=\"#fnref1\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n</ol>\n</section>\n",
       "stderr": ""
     },
     "note-in-heading#write:html4": {
-      "key": "c1c6624c4f761147",
+      "key": "a12e7ad94f2024bf",
       "exit": 0,
       "stdout": "<h1 id=\"h\">H<a href=\"#fn1\" class=\"footnote-ref\"\nid=\"fnref1\"><sup>1</sup></a></h1>\n<div class=\"footnotes footnotes-end-of-document\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>n<a href=\"#fnref1\" class=\"footnote-back\">↩︎</a></p></li>\n</ol>\n</div>\n",
       "stderr": ""
@@ -136,17 +136,17 @@
     "note-in-list#read": {
       "key": "8b7578c0ad6e42ec",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"n1\"}]}]}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"n2\"}]}]}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"n1\"}]}]}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"n2\"}]}]}]}]]}]}\n",
       "stderr": ""
     },
     "note-in-list#write:html": {
-      "key": "54218e82fada6c3f",
+      "key": "b566b7989fcad15f",
       "exit": 0,
       "stdout": "<ul>\n<li>a<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a></li>\n<li>b<a href=\"#fn2\" class=\"footnote-ref\" id=\"fnref2\"\nrole=\"doc-noteref\"><sup>2</sup></a></li>\n</ul>\n<section id=\"footnotes\" class=\"footnotes footnotes-end-of-document\"\nrole=\"doc-endnotes\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>n1<a href=\"#fnref1\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n<li id=\"fn2\"><p>n2<a href=\"#fnref2\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n</ol>\n</section>\n",
       "stderr": ""
     },
     "note-in-list#write:html4": {
-      "key": "7d402d950e950e80",
+      "key": "f25f79f627d288d0",
       "exit": 0,
       "stdout": "<ul>\n<li>a<a href=\"#fn1\" class=\"footnote-ref\"\nid=\"fnref1\"><sup>1</sup></a></li>\n<li>b<a href=\"#fn2\" class=\"footnote-ref\"\nid=\"fnref2\"><sup>2</sup></a></li>\n</ul>\n<div class=\"footnotes footnotes-end-of-document\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>n1<a href=\"#fnref1\" class=\"footnote-back\">↩︎</a></p></li>\n<li id=\"fn2\"><p>n2<a href=\"#fnref2\" class=\"footnote-back\">↩︎</a></p></li>\n</ol>\n</div>\n",
       "stderr": ""
@@ -166,17 +166,17 @@
     "note-in-note#read": {
       "key": "d99ee496f0fb22ff",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"outer\"},{\"t\":\"Space\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"inner\"}]}]}]}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"outer\"},{\"t\":\"Space\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"inner\"}]}]}]}]}]}]}\n",
       "stderr": ""
     },
     "note-in-note#write:html": {
-      "key": "8060204eb66f3d7e",
+      "key": "2b050122e0304dde",
       "exit": 0,
       "stdout": "<p>A<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a></p>\n<section id=\"footnotes\" class=\"footnotes footnotes-end-of-document\"\nrole=\"doc-endnotes\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>outer <a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a><a href=\"#fnref1\"\nclass=\"footnote-back\" role=\"doc-backlink\">↩︎</a></p></li>\n</ol>\n</section>\n",
       "stderr": ""
     },
     "note-in-note#write:html4": {
-      "key": "a47b7da8469b6e15",
+      "key": "5d70e95974af1365",
       "exit": 0,
       "stdout": "<p>A<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"><sup>1</sup></a></p>\n<div class=\"footnotes footnotes-end-of-document\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>outer <a href=\"#fn1\" class=\"footnote-ref\"\nid=\"fnref1\"><sup>1</sup></a><a href=\"#fnref1\"\nclass=\"footnote-back\">↩︎</a></p></li>\n</ol>\n</div>\n",
       "stderr": ""
@@ -196,17 +196,17 @@
     "note-in-table#read": {
       "key": "c985f4a893ccc7a4",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"\",[],[]],[null,[]],[[{\"t\":\"AlignDefault\"},{\"t\":\"ColWidthDefault\"}]],[[\"\",[],[]],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}]]]]]],[[[\"\",[],[]],0,[],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"n\"}]}]}]}]]]]]]],[[\"\",[],[]],[]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Table\",\"c\":[[\"\",[],[]],[null,[]],[[{\"t\":\"AlignDefault\"},{\"t\":\"ColWidthDefault\"}]],[[\"\",[],[]],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}]]]]]],[[[\"\",[],[]],0,[],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"n\"}]}]}]}]]]]]]],[[\"\",[],[]],[]]]}]}\n",
       "stderr": ""
     },
     "note-in-table#write:html": {
-      "key": "674fd321786662d6",
+      "key": "50299dfe2a74e30e",
       "exit": 0,
       "stdout": "<table>\n<thead>\n<tr>\n<th>a</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>b<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a></td>\n</tr>\n</tbody>\n</table>\n<section id=\"footnotes\" class=\"footnotes footnotes-end-of-document\"\nrole=\"doc-endnotes\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>n<a href=\"#fnref1\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n</ol>\n</section>\n",
       "stderr": ""
     },
     "note-in-table#write:html4": {
-      "key": "7ae8f41156751115",
+      "key": "c031a9291a61784d",
       "exit": 0,
       "stdout": "<table>\n<thead>\n<tr>\n<th>a</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>b<a href=\"#fn1\" class=\"footnote-ref\"\nid=\"fnref1\"><sup>1</sup></a></td>\n</tr>\n</tbody>\n</table>\n<div class=\"footnotes footnotes-end-of-document\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>n<a href=\"#fnref1\" class=\"footnote-back\">↩︎</a></p></li>\n</ol>\n</div>\n",
       "stderr": ""
@@ -226,17 +226,17 @@
     "note-inline#read": {
       "key": "871ccb125dc5b753",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Text.\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Inline\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"note.\"}]}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Text.\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Inline\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"note.\"}]}]}]}]}\n",
       "stderr": ""
     },
     "note-inline#write:html": {
-      "key": "b1f3ff686f7665f3",
+      "key": "c740c10826e66d4b",
       "exit": 0,
       "stdout": "<p>Text.<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a></p>\n<section id=\"footnotes\" class=\"footnotes footnotes-end-of-document\"\nrole=\"doc-endnotes\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>Inline note.<a href=\"#fnref1\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n</ol>\n</section>\n",
       "stderr": ""
     },
     "note-inline#write:html4": {
-      "key": "3c20182f7e07f9a2",
+      "key": "27c69ed2f054a52a",
       "exit": 0,
       "stdout": "<p>Text.<a href=\"#fn1\" class=\"footnote-ref\"\nid=\"fnref1\"><sup>1</sup></a></p>\n<div class=\"footnotes footnotes-end-of-document\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>Inline note.<a href=\"#fnref1\"\nclass=\"footnote-back\">↩︎</a></p></li>\n</ol>\n</div>\n",
       "stderr": ""
@@ -256,17 +256,17 @@
     "note-list-last#read": {
       "key": "67cb91d8ab1fb7a7",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Note\",\"c\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"item\"}]}]]}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Note\",\"c\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"item\"}]}]]}]}]}]}\n",
       "stderr": ""
     },
     "note-list-last#write:html": {
-      "key": "fb0ba61d70acc8ee",
+      "key": "b0f26ce753874626",
       "exit": 0,
       "stdout": "<p>A<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a></p>\n<section id=\"footnotes\" class=\"footnotes footnotes-end-of-document\"\nrole=\"doc-endnotes\">\n<hr />\n<ol>\n<li id=\"fn1\"><ul>\n<li>item</li>\n</ul>\n<a href=\"#fnref1\" class=\"footnote-back\" role=\"doc-backlink\">↩︎</a></li>\n</ol>\n</section>\n",
       "stderr": ""
     },
     "note-list-last#write:html4": {
-      "key": "d7cfe2cf210fbecf",
+      "key": "61c09754e9966617",
       "exit": 0,
       "stdout": "<p>A<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"><sup>1</sup></a></p>\n<div class=\"footnotes footnotes-end-of-document\">\n<hr />\n<ol>\n<li id=\"fn1\"><ul>\n<li>item</li>\n</ul>\n<a href=\"#fnref1\" class=\"footnote-back\">↩︎</a></li>\n</ol>\n</div>\n",
       "stderr": ""
@@ -286,17 +286,17 @@
     "note-long-wrap#read": {
       "key": "47bc0931902acd1e",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"}]}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"word\"},{\"t\":\"Space\"}]}]}]}]}\n",
       "stderr": ""
     },
     "note-long-wrap#write:html": {
-      "key": "497ea8fba334cb33",
+      "key": "954705fec7d4c93b",
       "exit": 0,
       "stdout": "<p>A<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a></p>\n<section id=\"footnotes\" class=\"footnotes footnotes-end-of-document\"\nrole=\"doc-endnotes\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>word word word word word word word word word word word\nword word word word word word word word word word word word word word\nword word word word word <a href=\"#fnref1\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n</ol>\n</section>\n",
       "stderr": ""
     },
     "note-long-wrap#write:html4": {
-      "key": "6604005109dc7718",
+      "key": "c1740cdeca68f6e0",
       "exit": 0,
       "stdout": "<p>A<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"><sup>1</sup></a></p>\n<div class=\"footnotes footnotes-end-of-document\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>word word word word word word word word word word word\nword word word word word word word word word word word word word word\nword word word word word <a href=\"#fnref1\"\nclass=\"footnote-back\">↩︎</a></p></li>\n</ol>\n</div>\n",
       "stderr": ""
@@ -316,17 +316,17 @@
     "note-markup#read": {
       "key": "23abe11329689b91",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"em\"}]},{\"t\":\"Space\"},{\"t\":\"Strong\",\"c\":[{\"t\":\"Str\",\"c\":\"strong\"}]},{\"t\":\"Space\"},{\"t\":\"Code\",\"c\":[[\"\",[],[]],\"code\"]},{\"t\":\"Space\"},{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"l\"}],[\"u\",\"\"]]}]}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"em\"}]},{\"t\":\"Space\"},{\"t\":\"Strong\",\"c\":[{\"t\":\"Str\",\"c\":\"strong\"}]},{\"t\":\"Space\"},{\"t\":\"Code\",\"c\":[[\"\",[],[]],\"code\"]},{\"t\":\"Space\"},{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"l\"}],[\"u\",\"\"]]}]}]}]}]}\n",
       "stderr": ""
     },
     "note-markup#write:html": {
-      "key": "fbe23890fc38fb45",
+      "key": "a01a88dbc658585d",
       "exit": 0,
       "stdout": "<p>A<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a></p>\n<section id=\"footnotes\" class=\"footnotes footnotes-end-of-document\"\nrole=\"doc-endnotes\">\n<hr />\n<ol>\n<li id=\"fn1\"><p><em>em</em> <strong>strong</strong> <code>code</code> <a\nhref=\"u\">l</a><a href=\"#fnref1\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n</ol>\n</section>\n",
       "stderr": ""
     },
     "note-markup#write:html4": {
-      "key": "71bdad3e4aa5b3ae",
+      "key": "6ff887cd4ba43fe6",
       "exit": 0,
       "stdout": "<p>A<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"><sup>1</sup></a></p>\n<div class=\"footnotes footnotes-end-of-document\">\n<hr />\n<ol>\n<li id=\"fn1\"><p><em>em</em> <strong>strong</strong> <code>code</code> <a\nhref=\"u\">l</a><a href=\"#fnref1\" class=\"footnote-back\">↩︎</a></p></li>\n</ol>\n</div>\n",
       "stderr": ""
@@ -346,17 +346,17 @@
     "note-multi-para#read": {
       "key": "9362eee052f5af31",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Para\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"one.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Para\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"two.\"}]}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Para\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"one.\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Para\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"two.\"}]}]}]}]}\n",
       "stderr": ""
     },
     "note-multi-para#write:html": {
-      "key": "33fdc01ce39f6152",
+      "key": "e1a31f994ea2f14a",
       "exit": 0,
       "stdout": "<p>A<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a></p>\n<section id=\"footnotes\" class=\"footnotes footnotes-end-of-document\"\nrole=\"doc-endnotes\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>Para one.</p>\n<p>Para two.<a href=\"#fnref1\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n</ol>\n</section>\n",
       "stderr": ""
     },
     "note-multi-para#write:html4": {
-      "key": "66596007ec0d3b93",
+      "key": "d0efc9385c6c8bcb",
       "exit": 0,
       "stdout": "<p>A<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"><sup>1</sup></a></p>\n<div class=\"footnotes footnotes-end-of-document\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>Para one.</p>\n<p>Para two.<a href=\"#fnref1\" class=\"footnote-back\">↩︎</a></p></li>\n</ol>\n</div>\n",
       "stderr": ""
@@ -376,17 +376,17 @@
     "note-repeated-ref#read": {
       "key": "f8adf3990e868b4f",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Note.\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"B\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Note.\"}]}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Note.\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"B\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Note.\"}]}]}]}]}\n",
       "stderr": ""
     },
     "note-repeated-ref#write:html": {
-      "key": "1b81ffc39aef8d7d",
+      "key": "f80898a7cbcfb325",
       "exit": 0,
       "stdout": "<p>A<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a> B<a href=\"#fn2\" class=\"footnote-ref\"\nid=\"fnref2\" role=\"doc-noteref\"><sup>2</sup></a></p>\n<section id=\"footnotes\" class=\"footnotes footnotes-end-of-document\"\nrole=\"doc-endnotes\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>Note.<a href=\"#fnref1\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n<li id=\"fn2\"><p>Note.<a href=\"#fnref2\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n</ol>\n</section>\n",
       "stderr": ""
     },
     "note-repeated-ref#write:html4": {
-      "key": "5ae3df4fa811ff72",
+      "key": "3c6935663d847ffa",
       "exit": 0,
       "stdout": "<p>A<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"><sup>1</sup></a> B<a\nhref=\"#fn2\" class=\"footnote-ref\" id=\"fnref2\"><sup>2</sup></a></p>\n<div class=\"footnotes footnotes-end-of-document\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>Note.<a href=\"#fnref1\"\nclass=\"footnote-back\">↩︎</a></p></li>\n<li id=\"fn2\"><p>Note.<a href=\"#fnref2\"\nclass=\"footnote-back\">↩︎</a></p></li>\n</ol>\n</div>\n",
       "stderr": ""
@@ -406,17 +406,17 @@
     "note-simple#read": {
       "key": "06980c8fdade7f9d",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Text.\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"The\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"note.\"}]}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Text.\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"The\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"note.\"}]}]}]}]}\n",
       "stderr": ""
     },
     "note-simple#write:html": {
-      "key": "36dd0a1d938f595c",
+      "key": "d8af77a7dfc44b64",
       "exit": 0,
       "stdout": "<p>Text.<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a></p>\n<section id=\"footnotes\" class=\"footnotes footnotes-end-of-document\"\nrole=\"doc-endnotes\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>The note.<a href=\"#fnref1\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n</ol>\n</section>\n",
       "stderr": ""
     },
     "note-simple#write:html4": {
-      "key": "97eb3df239fe1c93",
+      "key": "a16a4feacbb669db",
       "exit": 0,
       "stdout": "<p>Text.<a href=\"#fn1\" class=\"footnote-ref\"\nid=\"fnref1\"><sup>1</sup></a></p>\n<div class=\"footnotes footnotes-end-of-document\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>The note.<a href=\"#fnref1\"\nclass=\"footnote-back\">↩︎</a></p></li>\n</ol>\n</div>\n",
       "stderr": ""
@@ -436,17 +436,17 @@
     "note-ten#read": {
       "key": "b569595d4f87dcb0",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"n0\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"0\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"n1\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"1\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"n2\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"2\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"n3\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"3\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"n4\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"4\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"n5\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"5\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"n6\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"6\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"n7\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"7\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"n8\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"8\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"n9\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"9\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"n10\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"10\"}]}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"n0\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"0\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"n1\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"1\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"n2\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"2\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"n3\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"3\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"n4\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"4\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"n5\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"5\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"n6\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"6\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"n7\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"7\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"n8\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"8\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"n9\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"9\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"n10\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"note\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"10\"}]}]}]}]}\n",
       "stderr": ""
     },
     "note-ten#write:html": {
-      "key": "a49748d52fbd9b7d",
+      "key": "7eed437dc464c7e5",
       "exit": 0,
       "stdout": "<p>n0<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a> n1<a href=\"#fn2\"\nclass=\"footnote-ref\" id=\"fnref2\" role=\"doc-noteref\"><sup>2</sup></a>\nn2<a href=\"#fn3\" class=\"footnote-ref\" id=\"fnref3\"\nrole=\"doc-noteref\"><sup>3</sup></a> n3<a href=\"#fn4\"\nclass=\"footnote-ref\" id=\"fnref4\" role=\"doc-noteref\"><sup>4</sup></a>\nn4<a href=\"#fn5\" class=\"footnote-ref\" id=\"fnref5\"\nrole=\"doc-noteref\"><sup>5</sup></a> n5<a href=\"#fn6\"\nclass=\"footnote-ref\" id=\"fnref6\" role=\"doc-noteref\"><sup>6</sup></a>\nn6<a href=\"#fn7\" class=\"footnote-ref\" id=\"fnref7\"\nrole=\"doc-noteref\"><sup>7</sup></a> n7<a href=\"#fn8\"\nclass=\"footnote-ref\" id=\"fnref8\" role=\"doc-noteref\"><sup>8</sup></a>\nn8<a href=\"#fn9\" class=\"footnote-ref\" id=\"fnref9\"\nrole=\"doc-noteref\"><sup>9</sup></a> n9<a href=\"#fn10\"\nclass=\"footnote-ref\" id=\"fnref10\" role=\"doc-noteref\"><sup>10</sup></a>\nn10<a href=\"#fn11\" class=\"footnote-ref\" id=\"fnref11\"\nrole=\"doc-noteref\"><sup>11</sup></a></p>\n<section id=\"footnotes\" class=\"footnotes footnotes-end-of-document\"\nrole=\"doc-endnotes\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>note 0<a href=\"#fnref1\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n<li id=\"fn2\"><p>note 1<a href=\"#fnref2\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n<li id=\"fn3\"><p>note 2<a href=\"#fnref3\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n<li id=\"fn4\"><p>note 3<a href=\"#fnref4\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n<li id=\"fn5\"><p>note 4<a href=\"#fnref5\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n<li id=\"fn6\"><p>note 5<a href=\"#fnref6\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n<li id=\"fn7\"><p>note 6<a href=\"#fnref7\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n<li id=\"fn8\"><p>note 7<a href=\"#fnref8\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n<li id=\"fn9\"><p>note 8<a href=\"#fnref9\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n<li id=\"fn10\"><p>note 9<a href=\"#fnref10\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n<li id=\"fn11\"><p>note 10<a href=\"#fnref11\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n</ol>\n</section>\n",
       "stderr": ""
     },
     "note-ten#write:html4": {
-      "key": "930db3f4341d9d02",
+      "key": "205c60e1ce8e0fca",
       "exit": 0,
       "stdout": "<p>n0<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"><sup>1</sup></a>\nn1<a href=\"#fn2\" class=\"footnote-ref\" id=\"fnref2\"><sup>2</sup></a> n2<a\nhref=\"#fn3\" class=\"footnote-ref\" id=\"fnref3\"><sup>3</sup></a> n3<a\nhref=\"#fn4\" class=\"footnote-ref\" id=\"fnref4\"><sup>4</sup></a> n4<a\nhref=\"#fn5\" class=\"footnote-ref\" id=\"fnref5\"><sup>5</sup></a> n5<a\nhref=\"#fn6\" class=\"footnote-ref\" id=\"fnref6\"><sup>6</sup></a> n6<a\nhref=\"#fn7\" class=\"footnote-ref\" id=\"fnref7\"><sup>7</sup></a> n7<a\nhref=\"#fn8\" class=\"footnote-ref\" id=\"fnref8\"><sup>8</sup></a> n8<a\nhref=\"#fn9\" class=\"footnote-ref\" id=\"fnref9\"><sup>9</sup></a> n9<a\nhref=\"#fn10\" class=\"footnote-ref\" id=\"fnref10\"><sup>10</sup></a> n10<a\nhref=\"#fn11\" class=\"footnote-ref\" id=\"fnref11\"><sup>11</sup></a></p>\n<div class=\"footnotes footnotes-end-of-document\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>note 0<a href=\"#fnref1\"\nclass=\"footnote-back\">↩︎</a></p></li>\n<li id=\"fn2\"><p>note 1<a href=\"#fnref2\"\nclass=\"footnote-back\">↩︎</a></p></li>\n<li id=\"fn3\"><p>note 2<a href=\"#fnref3\"\nclass=\"footnote-back\">↩︎</a></p></li>\n<li id=\"fn4\"><p>note 3<a href=\"#fnref4\"\nclass=\"footnote-back\">↩︎</a></p></li>\n<li id=\"fn5\"><p>note 4<a href=\"#fnref5\"\nclass=\"footnote-back\">↩︎</a></p></li>\n<li id=\"fn6\"><p>note 5<a href=\"#fnref6\"\nclass=\"footnote-back\">↩︎</a></p></li>\n<li id=\"fn7\"><p>note 6<a href=\"#fnref7\"\nclass=\"footnote-back\">↩︎</a></p></li>\n<li id=\"fn8\"><p>note 7<a href=\"#fnref8\"\nclass=\"footnote-back\">↩︎</a></p></li>\n<li id=\"fn9\"><p>note 8<a href=\"#fnref9\"\nclass=\"footnote-back\">↩︎</a></p></li>\n<li id=\"fn10\"><p>note 9<a href=\"#fnref10\"\nclass=\"footnote-back\">↩︎</a></p></li>\n<li id=\"fn11\"><p>note 10<a href=\"#fnref11\"\nclass=\"footnote-back\">↩︎</a></p></li>\n</ol>\n</div>\n",
       "stderr": ""
@@ -466,17 +466,17 @@
     "note-two#read": {
       "key": "006f7d17a35f9145",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"First.\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"B\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Second.\"}]}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"First.\"}]}]},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"B\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Second.\"}]}]}]}]}\n",
       "stderr": ""
     },
     "note-two#write:html": {
-      "key": "b9d47d6dc466b642",
+      "key": "8c303f91bd003e2a",
       "exit": 0,
       "stdout": "<p>A<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a> B<a href=\"#fn2\" class=\"footnote-ref\"\nid=\"fnref2\" role=\"doc-noteref\"><sup>2</sup></a></p>\n<section id=\"footnotes\" class=\"footnotes footnotes-end-of-document\"\nrole=\"doc-endnotes\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>First.<a href=\"#fnref1\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n<li id=\"fn2\"><p>Second.<a href=\"#fnref2\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n</ol>\n</section>\n",
       "stderr": ""
     },
     "note-two#write:html4": {
-      "key": "4434e1122299b373",
+      "key": "70d350cfcf8b360b",
       "exit": 0,
       "stdout": "<p>A<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"><sup>1</sup></a> B<a\nhref=\"#fn2\" class=\"footnote-ref\" id=\"fnref2\"><sup>2</sup></a></p>\n<div class=\"footnotes footnotes-end-of-document\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>First.<a href=\"#fnref1\"\nclass=\"footnote-back\">↩︎</a></p></li>\n<li id=\"fn2\"><p>Second.<a href=\"#fnref2\"\nclass=\"footnote-back\">↩︎</a></p></li>\n</ol>\n</div>\n",
       "stderr": ""
@@ -496,17 +496,17 @@
     "note-with-blockquote#read": {
       "key": "5a9d3d55dadfcdcd",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Note\",\"c\":[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"quoted\"}]}]}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Note\",\"c\":[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"quoted\"}]}]}]}]}]}\n",
       "stderr": ""
     },
     "note-with-blockquote#write:html": {
-      "key": "363ef6a3a7e50e6b",
+      "key": "054cf1c1536e846b",
       "exit": 0,
       "stdout": "<p>A<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a></p>\n<section id=\"footnotes\" class=\"footnotes footnotes-end-of-document\"\nrole=\"doc-endnotes\">\n<hr />\n<ol>\n<li id=\"fn1\"><blockquote>\n<p>quoted</p>\n</blockquote>\n<a href=\"#fnref1\" class=\"footnote-back\" role=\"doc-backlink\">↩︎</a></li>\n</ol>\n</section>\n",
       "stderr": ""
     },
     "note-with-blockquote#write:html4": {
-      "key": "143a9958aff66e20",
+      "key": "5c4165e69ee0adb0",
       "exit": 0,
       "stdout": "<p>A<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"><sup>1</sup></a></p>\n<div class=\"footnotes footnotes-end-of-document\">\n<hr />\n<ol>\n<li id=\"fn1\"><blockquote>\n<p>quoted</p>\n</blockquote>\n<a href=\"#fnref1\" class=\"footnote-back\">↩︎</a></li>\n</ol>\n</div>\n",
       "stderr": ""
@@ -526,17 +526,17 @@
     "note-with-sections#read": {
       "key": "ee61c534f3f807ea",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a\",[],[]],[{\"t\":\"Str\",\"c\":\"A\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"n1\"}]}]}]},{\"t\":\"Header\",\"c\":[1,[\"b\",[],[]],[{\"t\":\"Str\",\"c\":\"B\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"y\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"n2\"}]}]}]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"a\",[],[]],[{\"t\":\"Str\",\"c\":\"A\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"n1\"}]}]}]},{\"t\":\"Header\",\"c\":[1,[\"b\",[],[]],[{\"t\":\"Str\",\"c\":\"B\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"y\"},{\"t\":\"Note\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"n2\"}]}]}]}]}\n",
       "stderr": ""
     },
     "note-with-sections#write:html": {
-      "key": "bbbd25da6ea848eb",
+      "key": "b39f601612c59a73",
       "exit": 0,
       "stdout": "<h1 id=\"a\">A</h1>\n<p>x<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"\nrole=\"doc-noteref\"><sup>1</sup></a></p>\n<h1 id=\"b\">B</h1>\n<p>y<a href=\"#fn2\" class=\"footnote-ref\" id=\"fnref2\"\nrole=\"doc-noteref\"><sup>2</sup></a></p>\n<section id=\"footnotes\" class=\"footnotes footnotes-end-of-document\"\nrole=\"doc-endnotes\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>n1<a href=\"#fnref1\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n<li id=\"fn2\"><p>n2<a href=\"#fnref2\" class=\"footnote-back\"\nrole=\"doc-backlink\">↩︎</a></p></li>\n</ol>\n</section>\n",
       "stderr": ""
     },
     "note-with-sections#write:html4": {
-      "key": "e6d6877f62feacbe",
+      "key": "fda19eebca702c76",
       "exit": 0,
       "stdout": "<h1 id=\"a\">A</h1>\n<p>x<a href=\"#fn1\" class=\"footnote-ref\" id=\"fnref1\"><sup>1</sup></a></p>\n<h1 id=\"b\">B</h1>\n<p>y<a href=\"#fn2\" class=\"footnote-ref\" id=\"fnref2\"><sup>2</sup></a></p>\n<div class=\"footnotes footnotes-end-of-document\">\n<hr />\n<ol>\n<li id=\"fn1\"><p>n1<a href=\"#fnref1\" class=\"footnote-back\">↩︎</a></p></li>\n<li id=\"fn2\"><p>n2<a href=\"#fnref2\" class=\"footnote-back\">↩︎</a></p></li>\n</ol>\n</div>\n",
       "stderr": ""

@@ -1,0 +1,89 @@
+{
+  "oracle": "pandoc 3.15",
+  "units": {
+    "br-in-a-code-block#cmd": {
+      "key": "de4209aa9b24fe7d",
+      "exit": 0,
+      "stdout": "[ CodeBlock ( \"\" , [] , [] ) \"a\\nb\"\n, CodeBlock ( \"\" , [] , [] ) \"c\\nd\"\n]\n",
+      "stderr": ""
+    },
+    "conditional-expressions#cmd": {
+      "key": "19c29f0eb60c3695",
+      "exit": 0,
+      "stdout": "[ Para [ Str \"D\" , Space , Str \"E\" , Space , Str \"F\" ] ]\n",
+      "stderr": ""
+    },
+    "ds-and-de-without-arguments#cmd": {
+      "key": "a4696c92ed4034b0",
+      "exit": 0,
+      "stdout": "[ Para [ Str \"x\" ] ]\n",
+      "stderr": ""
+    },
+    "macro-argument-lists#cmd": {
+      "key": "c7872c8928c96bf4",
+      "exit": 0,
+      "stdout": "[ Para\n    [ Str \"A:\"\n    , Space\n    , Str \"x\"\n    , Space\n    , Str \"y\"\n    , Space\n    , Str \"z\"\n    , Space\n    , Str \"/\"\n    , Space\n    , Str \"\\\"x\\\"\"\n    , Space\n    , Str \"\\\"y\"\n    , Space\n    , Str \"z\\\"\"\n    ]\n]\n",
+      "stderr": ""
+    },
+    "mdoc-ig#cmd": {
+      "key": "01749ffc3fa5e701",
+      "exit": 0,
+      "stdout": "[ Header 1 ( \"\" , [] , [] ) [ Str \"DESCRIPTION\" ]\n, Para [ Str \"a\" , Space , Str \"b\" ]\n]\n",
+      "stderr": ""
+    },
+    "mdoc-os-with-arguments#cmd": {
+      "key": "4d87235aed58debd",
+      "exit": 0,
+      "stdout": "[ Header 1 ( \"\" , [] , [] ) [ Str \"NAME\" ]\n, Para\n    [ Code ( \"\" , [] , [] ) \"foo\"\n    , Str \"\"\n    , Space\n    , Str \"\\8212\"\n    , Space\n    , Str \"bar\"\n    ]\n]\n",
+      "stderr": ""
+    },
+    "mdoc-xo-xc-outside-it#cmd": {
+      "key": "f9ae187c6bc368c7",
+      "exit": 0,
+      "stdout": "[ Header 1 ( \"\" , [] , [] ) [ Str \"DESCRIPTION\" ]\n, Para\n    [ Str \"a\"\n    , Space\n    , Str \"b\"\n    , Space\n    , Code ( \"\" , [ \"variable\" ] , [] ) \"c\"\n    , Space\n    , Str \"d\"\n    ]\n]\n",
+      "stderr": ""
+    },
+    "op#cmd": {
+      "key": "71f8e1ea2d00f8f4",
+      "exit": 0,
+      "stdout": "[ Para\n    [ Strong [ Str \"cmd\" ]\n    , Space\n    , Str \"[\"\n    , Strong [ Str \"-a\" ]\n    , Space\n    , Emph [ Str \"arg\" ]\n    , Str \"]\"\n    , Space\n    , Str \"[\"\n    , Strong [ Str \"-b\" ]\n    , Str \"]\"\n    ]\n]\n",
+      "stderr": ""
+    },
+    "sb-sm-mr#cmd": {
+      "key": "157ab75f69e350c2",
+      "exit": 0,
+      "stdout": "[ Para\n    [ Strong [ Str \"bold\" , Space , Str \"small\" ]\n    , Space\n    , Str \"small\"\n    , Space\n    , Emph [ Str \"ls\" ]\n    , Str \"(1),\"\n    ]\n]\n",
+      "stderr": ""
+    },
+    "skipped-number-register-warning#cmd": {
+      "key": "a5b22c0e9aa90499",
+      "exit": 0,
+      "stdout": "[ Para [ Str \"a\" , Space , Str \"b\" ] ]\n",
+      "stderr": "[INFO] Skipped '\\n(xx' at line 1 column 5\n"
+    },
+    "table-spans-and-rules#cmd": {
+      "key": "fb78f26fa4b017bd",
+      "exit": 0,
+      "stdout": "[ Table\n    ( \"\" , [] , [] )\n    (Caption Nothing [])\n    [ ( AlignCenter , ColWidthDefault )\n    , ( AlignLeft , ColWidthDefault )\n    ]\n    (TableHead ( \"\" , [] , [] ) [])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 2)\n                [ Plain [ Str \"H\" ] ]\n            ]\n        , Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 3)\n                (ColSpan 1)\n                [ Plain [ Str \"a\" ] ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"b\" ] ]\n            ]\n        , Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"c\" ] ]\n            ]\n        , Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"e\" ] ]\n            ]\n        ]\n    ]\n    (TableFoot ( \"\" , [] , [] ) [])\n]\n",
+      "stderr": ""
+    },
+    "table-with-no-rows#cmd": {
+      "key": "38fb29154056ab83",
+      "exit": 0,
+      "stdout": "[ Para [ Str \"x\" ]\n, Table\n    ( \"\" , [] , [] )\n    (Caption Nothing [])\n    []\n    (TableHead ( \"\" , [] , [] ) [])\n    []\n    (TableFoot ( \"\" , [] , [] ) [])\n, Para [ Str \"y\" ]\n]\n",
+      "stderr": ""
+    },
+    "table-with-no-te#cmd": {
+      "key": "152a37295f0749eb",
+      "exit": 0,
+      "stdout": "[ Table\n    ( \"\" , [] , [] )\n    (Caption Nothing [])\n    [ ( AlignLeft , ColWidthDefault )\n    , ( AlignLeft , ColWidthDefault )\n    ]\n    (TableHead ( \"\" , [] , [] ) [])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"a\" ] ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"b\" ] ]\n            ]\n        , Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"c\" ] ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"d\" ] ]\n            ]\n        , Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] ) AlignDefault (RowSpan 1) (ColSpan 1) []\n            , Cell\n                ( \"\" , [] , [] ) AlignDefault (RowSpan 1) (ColSpan 1) []\n            ]\n        ]\n    ]\n    (TableFoot ( \"\" , [] , [] ) [])\n]\n",
+      "stderr": ""
+    },
+    "ur-and-mt-without-text#cmd": {
+      "key": "003905eb34ad17ee",
+      "exit": 0,
+      "stdout": "[ Para\n    [ Link\n        ( \"\" , [] , [] )\n        [ Str \"http://x.org\" ]\n        ( \"http://x.org\" , \"\" )\n    , Space\n    , Link\n        ( \"\" , [] , [] ) [ Str \"a@b.c\" ] ( \"mailto:a@b.c\" , \"\" )\n    ]\n]\n",
+      "stderr": ""
+    }
+  }
+}

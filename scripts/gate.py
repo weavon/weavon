@@ -52,7 +52,7 @@ import size_ledger  # noqa: E402
 PYTHON = sys.executable
 
 ORACLE_REFERENCE = re.compile(
-    r'WEAVON_ORACLE_PANDOC|pandoc-3\.1[34]-arm64|'
+    r'WEAVON_ORACLE_PANDOC|pandoc-3\.1[345]-arm64|'
     r'Command\s*::\s*new\s*\(\s*(?:b?r#*|b)?"(?:[^"\n]*/)?pandoc"'
 )
 RUST_STRING_OR_COMMENT = re.compile(
@@ -1723,7 +1723,7 @@ def check_dist_smoke(ctx: GateContext) -> Result:
             capture_output=True,
             text=True,
         )
-        if pver.returncode != 0 or not pver.stdout.startswith("pandoc 3.14\n"):
+        if pver.returncode != 0 or not pver.stdout.startswith("pandoc 3.15\n"):
             return failed(f"dist pandoc --version check failed: {pver.stdout!r}")
 
     conv = subprocess.run(

@@ -1,0 +1,75 @@
+{
+  "oracle": "pandoc 3.15",
+  "units": {
+    "chunkedhtml-output-folder-exists#cmd": {
+      "key": "0396f39cc911437b",
+      "exit": 4,
+      "stdout": "",
+      "stderr": "Output directory 'od' already exists.\n"
+    },
+    "empty-data-dir-defaults-file#cmd": {
+      "key": "d04ab8a075048f1a",
+      "exit": 1,
+      "stdout": "",
+      "stderr": "foo: withBinaryFile: does not exist (No such file or directory)\n"
+    },
+    "file-uri-percent-encoding-image#cmd": {
+      "key": "a3843226d59333ce",
+      "exit": 0,
+      "stdout": "<img src=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz4K\" />\n",
+      "stderr": ""
+    },
+    "file-uri-percent-encoding-input#cmd": {
+      "key": "971b1f8496a6dd7c",
+      "exit": 0,
+      "stdout": "spaced\n",
+      "stderr": ""
+    },
+    "sandbox-date#cmd": {
+      "key": "90c7f2501dc8009a",
+      "exit": 0,
+      "stdout": "Now 2023-11-14.\n",
+      "stderr": ""
+    },
+    "sandbox-epub-cover-image#cmd": {
+      "key": "3ae468f16acb1cd6",
+      "exit": 0,
+      "stdout": {
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "bytes": 0
+      },
+      "stderr": "",
+      "file_changes": {
+        "result.epub": {
+          "kind": "zip",
+          "sha256": "5fde31c2461eacecef8c7144d6a7fea052e959dd1a9341fa3f082efa3a6fc0fd",
+          "first_stored_mimetype": true
+        }
+      }
+    },
+    "user-data-dir#cmd": {
+      "key": "e43715460f8b6196",
+      "exit": 0,
+      "stdout": "UD <p>hi</p>\n",
+      "stderr": ""
+    },
+    "user-data-dir-defaults-file#cmd": {
+      "key": "f5e2eafc99399325",
+      "exit": 0,
+      "stdout": "hi\n",
+      "stderr": ""
+    },
+    "user-data-dir-empty#cmd": {
+      "key": "898f82bcacdedd85",
+      "exit": 97,
+      "stdout": "",
+      "stderr": "Could not find data file 'templates/x.html'\n"
+    },
+    "user-data-dir-in-a-defaults-file#cmd": {
+      "key": "3cd99bc21b7a4d6c",
+      "exit": 0,
+      "stdout": "UD <p>hi</p>\n",
+      "stderr": ""
+    }
+  }
+}

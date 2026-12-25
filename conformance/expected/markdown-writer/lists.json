@@ -1,5 +1,5 @@
 {
-  "oracle": "pandoc 3.14",
+  "oracle": "pandoc 3.15",
   "units": {
     "bullet-after-bullet#e2e:commonmark": {
       "key": "44e99865c8b10f7f",
@@ -34,35 +34,35 @@
     "bullet-after-bullet#read": {
       "key": "9c835ea468b621d7",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}]]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}]]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]}]}\n",
       "stderr": ""
     },
     "bullet-after-bullet#write:commonmark": {
-      "key": "98d212cdc36ed818",
+      "key": "90951a9d1e3e3e58",
       "exit": 0,
       "stdout": "- a\n\n<!-- -->\n\n- b\n",
       "stderr": ""
     },
     "bullet-after-bullet#write:gfm": {
-      "key": "9bb5c8f894360f33",
+      "key": "db7995a60b6e0abb",
       "exit": 0,
       "stdout": "- a\n\n<!-- -->\n\n- b\n",
       "stderr": ""
     },
     "bullet-after-bullet#write:markdown": {
-      "key": "05e3fefb88b0d11d",
+      "key": "7c8844c2deb4fe8d",
       "exit": 0,
       "stdout": "- a\n\n<!-- -->\n\n- b\n",
       "stderr": ""
     },
     "bullet-after-bullet#write:markdown_strict": {
-      "key": "58973b39a7bf9d32",
+      "key": "abae66d043691f2a",
       "exit": 0,
       "stdout": "- a\n\n<!-- -->\n\n- b\n",
       "stderr": ""
     },
     "bullet-after-bullet#write:plain": {
-      "key": "dbc4b1aa21a8c55d",
+      "key": "ab9c88dd4741f4cd",
       "exit": 0,
       "stdout": "- a\n\n- b\n",
       "stderr": ""
@@ -100,35 +100,35 @@
     "bullet-after-ordered#read": {
       "key": "3ad7e03384d976a1",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}]]]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}]]]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]}]}\n",
       "stderr": ""
     },
     "bullet-after-ordered#write:commonmark": {
-      "key": "930f7d796fabc592",
+      "key": "cc14d5f60bff1132",
       "exit": 0,
       "stdout": "1.  a\n\n- b\n",
       "stderr": ""
     },
     "bullet-after-ordered#write:gfm": {
-      "key": "c2a18f3bea2768d5",
+      "key": "c90262f315223f2d",
       "exit": 0,
       "stdout": "1.  a\n\n- b\n",
       "stderr": ""
     },
     "bullet-after-ordered#write:markdown": {
-      "key": "be3e4791d2014a1f",
+      "key": "f2126ee917ee4d0f",
       "exit": 0,
       "stdout": "1.  a\n\n- b\n",
       "stderr": ""
     },
     "bullet-after-ordered#write:markdown_strict": {
-      "key": "3c692034afb93194",
+      "key": "56d2d62ec42234cc",
       "exit": 0,
       "stdout": "1.  a\n\n- b\n",
       "stderr": ""
     },
     "bullet-after-ordered#write:plain": {
-      "key": "857dbb3905adccdf",
+      "key": "1d4f0667205154cf",
       "exit": 0,
       "stdout": "1.  a\n\n- b\n",
       "stderr": ""
@@ -166,35 +166,35 @@
     "bullet-empty#read": {
       "key": "1a7c83424f52cbef",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[]}]}\n",
       "stderr": ""
     },
     "bullet-empty#write:commonmark": {
-      "key": "22a3cc2ee15e8110",
+      "key": "67317ed04c314f08",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
     },
     "bullet-empty#write:gfm": {
-      "key": "1f5564dd8107f133",
+      "key": "51e897fcd02aec93",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
     },
     "bullet-empty#write:markdown": {
-      "key": "f0e131aa797d68f5",
+      "key": "a8598b899cea66cd",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
     },
     "bullet-empty#write:markdown_strict": {
-      "key": "e004597eee689842",
+      "key": "e050ecc4b25cbeb2",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
     },
     "bullet-empty#write:plain": {
-      "key": "27d980cf481322b5",
+      "key": "850c2c203ceb278d",
       "exit": 0,
       "stdout": "\n",
       "stderr": ""
@@ -232,35 +232,35 @@
     "bullet-empty-item#read": {
       "key": "99eca03c575f3006",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]]}]}\n",
       "stderr": ""
     },
     "bullet-empty-item#write:commonmark": {
-      "key": "544ba570e4f0daab",
+      "key": "36552e01378ea26b",
       "exit": 0,
       "stdout": "- \n- x\n",
       "stderr": ""
     },
     "bullet-empty-item#write:gfm": {
-      "key": "02d781fdb0cc6fd8",
+      "key": "47e9e56d2d7df1b0",
       "exit": 0,
       "stdout": "- \n- x\n",
       "stderr": ""
     },
     "bullet-empty-item#write:markdown": {
-      "key": "8965e9d1d68cc42a",
+      "key": "1199a447837f525a",
       "exit": 0,
       "stdout": "- \n- x\n",
       "stderr": ""
     },
     "bullet-empty-item#write:markdown_strict": {
-      "key": "eb89d285b90b00f5",
+      "key": "6728978cb029ae5d",
       "exit": 0,
       "stdout": "- \n- x\n",
       "stderr": ""
     },
     "bullet-empty-item#write:plain": {
-      "key": "84c32bd633e9b66a",
+      "key": "e47d5df90dd45e9a",
       "exit": 0,
       "stdout": "- \n- x\n",
       "stderr": ""
@@ -298,35 +298,35 @@
     "bullet-heading-first#read": {
       "key": "70303feb158801d7",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Header\",\"c\":[3,[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"h\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"p\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Header\",\"c\":[3,[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"h\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"p\"}]}]]}]}\n",
       "stderr": ""
     },
     "bullet-heading-first#write:commonmark": {
-      "key": "b5b46055699152a0",
+      "key": "d911d08291f3c928",
       "exit": 0,
       "stdout": "- ### h\n\n  p\n",
       "stderr": ""
     },
     "bullet-heading-first#write:gfm": {
-      "key": "957b63e087eb2a13",
+      "key": "4f71bdfff6631573",
       "exit": 0,
       "stdout": "- ### h\n\n  p\n",
       "stderr": ""
     },
     "bullet-heading-first#write:markdown": {
-      "key": "6f4cb9dd98225f1d",
+      "key": "997c16d46f5ecca5",
       "exit": 0,
       "stdout": "- ### h\n\n  p\n",
       "stderr": ""
     },
     "bullet-heading-first#write:markdown_strict": {
-      "key": "fc786f0aab3086c2",
+      "key": "e43e112b118d5c92",
       "exit": 0,
       "stdout": "- ### h\n\n  p\n",
       "stderr": ""
     },
     "bullet-heading-first#write:plain": {
-      "key": "c32844e039f7b45d",
+      "key": "e5b2ad7044cbede5",
       "exit": 0,
       "stdout": "- h\n\n  p\n",
       "stderr": ""
@@ -364,35 +364,35 @@
     "bullet-long#read": {
       "key": "e78f10ceeaf6736b",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"lorem\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"ipsum\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"dolor\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sit\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"amet\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"consectetur\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"adipiscing\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"elit\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sed\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"do\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"eiusmod\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"tempor\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"incididunt\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"ut\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"labore\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lorem\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"ipsum\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"dolor\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sit\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"amet\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"consectetur\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"adipiscing\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"elit\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sed\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"do\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"eiusmod\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"tempor\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"incididunt\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"ut\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"labore\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"lorem\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"ipsum\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"dolor\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sit\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"amet\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"consectetur\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"adipiscing\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"elit\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sed\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"do\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"eiusmod\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"tempor\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"incididunt\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"ut\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"labore\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lorem\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"ipsum\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"dolor\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sit\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"amet\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"consectetur\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"adipiscing\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"elit\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sed\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"do\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"eiusmod\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"tempor\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"incididunt\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"ut\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"labore\"}]}]]}]}\n",
       "stderr": ""
     },
     "bullet-long#write:commonmark": {
-      "key": "ed99432954593bc4",
+      "key": "e5611b9844fe1f1c",
       "exit": 0,
       "stdout": "- lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod\n  tempor incididunt ut labore lorem ipsum dolor sit amet consectetur\n  adipiscing elit sed do eiusmod tempor incididunt ut labore\n",
       "stderr": ""
     },
     "bullet-long#write:gfm": {
-      "key": "93fd06ec43b3f195",
+      "key": "444458dc2b0e1975",
       "exit": 0,
       "stdout": "- lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod\n  tempor incididunt ut labore lorem ipsum dolor sit amet consectetur\n  adipiscing elit sed do eiusmod tempor incididunt ut labore\n",
       "stderr": ""
     },
     "bullet-long#write:markdown": {
-      "key": "b4a5c2471f644f9f",
+      "key": "af618a9d3e37d3a7",
       "exit": 0,
       "stdout": "- lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod\n  tempor incididunt ut labore lorem ipsum dolor sit amet consectetur\n  adipiscing elit sed do eiusmod tempor incididunt ut labore\n",
       "stderr": ""
     },
     "bullet-long#write:markdown_strict": {
-      "key": "bfbe66300d016476",
+      "key": "c6ac70429722ffb6",
       "exit": 0,
       "stdout": "- lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod\n  tempor incididunt ut labore lorem ipsum dolor sit amet consectetur\n  adipiscing elit sed do eiusmod tempor incididunt ut labore\n",
       "stderr": ""
     },
     "bullet-long#write:plain": {
-      "key": "ce4a0e2144c0f75f",
+      "key": "523dabbc0b56f967",
       "exit": 0,
       "stdout": "- lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod\n  tempor incididunt ut labore lorem ipsum dolor sit amet consectetur\n  adipiscing elit sed do eiusmod tempor incididunt ut labore\n",
       "stderr": ""
@@ -430,35 +430,35 @@
     "bullet-loose#read": {
       "key": "4e2639b706ee3166",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"one\"}]}],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"two\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"one\"}]}],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"two\"}]}]]}]}\n",
       "stderr": ""
     },
     "bullet-loose#write:commonmark": {
-      "key": "7a5e9c12dec58a0b",
+      "key": "450280f20d965a7b",
       "exit": 0,
       "stdout": "- one\n\n- two\n",
       "stderr": ""
     },
     "bullet-loose#write:gfm": {
-      "key": "741c3e6903ede3d2",
+      "key": "11e57aa24900c59a",
       "exit": 0,
       "stdout": "- one\n\n- two\n",
       "stderr": ""
     },
     "bullet-loose#write:markdown": {
-      "key": "9364c144d70080fc",
+      "key": "1f20f1ffac97397c",
       "exit": 0,
       "stdout": "- one\n\n- two\n",
       "stderr": ""
     },
     "bullet-loose#write:markdown_strict": {
-      "key": "5529d093e2430415",
+      "key": "bc95d177032c83ad",
       "exit": 0,
       "stdout": "- one\n\n- two\n",
       "stderr": ""
     },
     "bullet-loose#write:plain": {
-      "key": "261f3c3d99352abc",
+      "key": "7434e57d920b833c",
       "exit": 0,
       "stdout": "- one\n\n- two\n",
       "stderr": ""
@@ -496,35 +496,35 @@
     "bullet-mixed#read": {
       "key": "68d775a4be8aaedd",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"one\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"two\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"one\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"two\"}]}]]}]}\n",
       "stderr": ""
     },
     "bullet-mixed#write:commonmark": {
-      "key": "e852d35d89e2649a",
+      "key": "a428b66fe8a917f2",
       "exit": 0,
       "stdout": "- one\n\n- two\n",
       "stderr": ""
     },
     "bullet-mixed#write:gfm": {
-      "key": "5e0b9cd6d0fa88f9",
+      "key": "aef8092d382476e9",
       "exit": 0,
       "stdout": "- one\n\n- two\n",
       "stderr": ""
     },
     "bullet-mixed#write:markdown": {
-      "key": "86a1d9fa27c6eae7",
+      "key": "9c7cfb535a1eabff",
       "exit": 0,
       "stdout": "- one\n\n- two\n",
       "stderr": ""
     },
     "bullet-mixed#write:markdown_strict": {
-      "key": "8381aaa6025c0250",
+      "key": "e39dff4b2f64e620",
       "exit": 0,
       "stdout": "- one\n\n- two\n",
       "stderr": ""
     },
     "bullet-mixed#write:plain": {
-      "key": "8db2496ae3f6d9a7",
+      "key": "883c54720a25b1bf",
       "exit": 0,
       "stdout": "- one\n\n- two\n",
       "stderr": ""
@@ -562,35 +562,35 @@
     "bullet-multi-block#read": {
       "key": "cbd9f9c886f1f2ab",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"one\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"more\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"two\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"one\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"more\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"two\"}]}]]}]}\n",
       "stderr": ""
     },
     "bullet-multi-block#write:commonmark": {
-      "key": "56193f65ddcf02f4",
+      "key": "f44952da8d89c12c",
       "exit": 0,
       "stdout": "- one\n\n  more\n\n- two\n",
       "stderr": ""
     },
     "bullet-multi-block#write:gfm": {
-      "key": "3cdb87eaaf27ec6f",
+      "key": "2f391ad2abd52a4f",
       "exit": 0,
       "stdout": "- one\n\n  more\n\n- two\n",
       "stderr": ""
     },
     "bullet-multi-block#write:markdown": {
-      "key": "ed1f07217a165951",
+      "key": "351214d7e09383a9",
       "exit": 0,
       "stdout": "- one\n\n  more\n\n- two\n",
       "stderr": ""
     },
     "bullet-multi-block#write:markdown_strict": {
-      "key": "2764bbb293821e56",
+      "key": "3be39081c43a34a6",
       "exit": 0,
       "stdout": "- one\n\n  more\n\n- two\n",
       "stderr": ""
     },
     "bullet-multi-block#write:plain": {
-      "key": "0081514e6ccf6911",
+      "key": "c787766996fe9269",
       "exit": 0,
       "stdout": "- one\n\n  more\n\n- two\n",
       "stderr": ""
@@ -628,35 +628,35 @@
     "bullet-nested#read": {
       "key": "47216dfa5d398201",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"c\"}]}]]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"d\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"c\"}]}]]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"d\"}]}]]}]}\n",
       "stderr": ""
     },
     "bullet-nested#write:commonmark": {
-      "key": "e8b8e2e1759c5166",
+      "key": "fdff972897f0d186",
       "exit": 0,
       "stdout": "- a\n  - b\n  - c\n- d\n",
       "stderr": ""
     },
     "bullet-nested#write:gfm": {
-      "key": "ebaa7c5eed2a38ed",
+      "key": "77a520f9b6b4db4d",
       "exit": 0,
       "stdout": "- a\n  - b\n  - c\n- d\n",
       "stderr": ""
     },
     "bullet-nested#write:markdown": {
-      "key": "b287e5a3f5bc0233",
+      "key": "7524f7901ed2e2c3",
       "exit": 0,
       "stdout": "- a\n  - b\n  - c\n- d\n",
       "stderr": ""
     },
     "bullet-nested#write:markdown_strict": {
-      "key": "76fcb5233c9398f4",
+      "key": "4d6a9bb62ae6a804",
       "exit": 0,
       "stdout": "- a\n  - b\n  - c\n- d\n",
       "stderr": ""
     },
     "bullet-nested#write:plain": {
-      "key": "b45f3320a6c3dd73",
+      "key": "b9d26eb2a6ebda03",
       "exit": 0,
       "stdout": "- a\n  - b\n  - c\n- d\n",
       "stderr": ""
@@ -694,35 +694,35 @@
     "bullet-nested3#read": {
       "key": "53cedea619cf9cd3",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"c\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"d\"}]}]]}]]}]]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"c\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"d\"}]}]]}]]}]]}]]}]}\n",
       "stderr": ""
     },
     "bullet-nested3#write:commonmark": {
-      "key": "a346180079aa87c4",
+      "key": "9a562df0dcf72134",
       "exit": 0,
       "stdout": "- a\n  - b\n    - c\n      - d\n",
       "stderr": ""
     },
     "bullet-nested3#write:gfm": {
-      "key": "2f0c02a2519922a7",
+      "key": "42d802074d9d6107",
       "exit": 0,
       "stdout": "- a\n  - b\n    - c\n      - d\n",
       "stderr": ""
     },
     "bullet-nested3#write:markdown": {
-      "key": "0252d2faae7ec979",
+      "key": "d3f01e4dfd8a9f79",
       "exit": 0,
       "stdout": "- a\n  - b\n    - c\n      - d\n",
       "stderr": ""
     },
     "bullet-nested3#write:markdown_strict": {
-      "key": "5c1b857e85277f76",
+      "key": "02e1df2062d0bf66",
       "exit": 0,
       "stdout": "- a\n  - b\n    - c\n      - d\n",
       "stderr": ""
     },
     "bullet-nested3#write:plain": {
-      "key": "6403df9fdab80239",
+      "key": "d08c2e8f18ec04b9",
       "exit": 0,
       "stdout": "- a\n  - b\n    - c\n      - d\n",
       "stderr": ""
@@ -760,35 +760,35 @@
     "bullet-nested5#read": {
       "key": "e1d03f21fdde385f",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"3\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"4\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"5\"}]}]]}]]}]]}]]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"3\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"4\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"5\"}]}]]}]]}]]}]]}]]}]}\n",
       "stderr": ""
     },
     "bullet-nested5#write:commonmark": {
-      "key": "b90c95c87fde8d00",
+      "key": "d8c160b12eb701c8",
       "exit": 0,
       "stdout": "- 1\n  - 2\n    - 3\n      - 4\n        - 5\n",
       "stderr": ""
     },
     "bullet-nested5#write:gfm": {
-      "key": "5a0fac687b2ed769",
+      "key": "9f7bc33a7691caf1",
       "exit": 0,
       "stdout": "- 1\n  - 2\n    - 3\n      - 4\n        - 5\n",
       "stderr": ""
     },
     "bullet-nested5#write:markdown": {
-      "key": "d279b845140f4b77",
+      "key": "3ff98e0f3348765f",
       "exit": 0,
       "stdout": "- 1\n  - 2\n    - 3\n      - 4\n        - 5\n",
       "stderr": ""
     },
     "bullet-nested5#write:markdown_strict": {
-      "key": "651a68e01eb49986",
+      "key": "3a82af22e3322d9e",
       "exit": 0,
       "stdout": "- 1\n  - 2\n    - 3\n      - 4\n        - 5\n",
       "stderr": ""
     },
     "bullet-nested5#write:plain": {
-      "key": "13e9e9b599ce7837",
+      "key": "fe6c8b5ecc045b1f",
       "exit": 0,
       "stdout": "- 1\n  - 2\n    - 3\n      - 4\n        - 5\n",
       "stderr": ""
@@ -826,35 +826,35 @@
     "bullet-quote#read": {
       "key": "3bff13acd47a613a",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"q\"}]}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"BlockQuote\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"q\"}]}]}]]}]}\n",
       "stderr": ""
     },
     "bullet-quote#write:commonmark": {
-      "key": "702e10d9cd0ac083",
+      "key": "040e2ea0d872fb3b",
       "exit": 0,
       "stdout": "- > q\n",
       "stderr": ""
     },
     "bullet-quote#write:gfm": {
-      "key": "f6482d61a3fc667a",
+      "key": "f6e00ac29eeff5fa",
       "exit": 0,
       "stdout": "- > q\n",
       "stderr": ""
     },
     "bullet-quote#write:markdown": {
-      "key": "bb9ba7179143fb78",
+      "key": "c3be1a39cc1be8b0",
       "exit": 0,
       "stdout": "- > q\n",
       "stderr": ""
     },
     "bullet-quote#write:markdown_strict": {
-      "key": "6520a63148458b49",
+      "key": "a208fb4bd2697f99",
       "exit": 0,
       "stdout": "- > q\n",
       "stderr": ""
     },
     "bullet-quote#write:plain": {
-      "key": "7908bb270d759b38",
+      "key": "d558467c6e3b5670",
       "exit": 0,
       "stdout": "-   q\n",
       "stderr": ""
@@ -892,35 +892,35 @@
     "bullet-table#read": {
       "key": "7a02c8b08c384ef6",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Table\",\"c\":[[\"\",[],[]],[null,[]],[[{\"t\":\"AlignDefault\"},{\"t\":\"ColWidthDefault\"}],[{\"t\":\"AlignDefault\"},{\"t\":\"ColWidthDefault\"}]],[[\"\",[],[]],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]]]],[[[\"\",[],[]],0,[],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]}]]]]]]],[[\"\",[],[]],[]]]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Table\",\"c\":[[\"\",[],[]],[null,[]],[[{\"t\":\"AlignDefault\"},{\"t\":\"ColWidthDefault\"}],[{\"t\":\"AlignDefault\"},{\"t\":\"ColWidthDefault\"}]],[[\"\",[],[]],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]]]],[[[\"\",[],[]],0,[],[[[\"\",[],[]],[[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]}]],[[\"\",[],[]],{\"t\":\"AlignDefault\"},1,1,[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]}]]]]]]],[[\"\",[],[]],[]]]}]]}]}\n",
       "stderr": ""
     },
     "bullet-table#write:commonmark": {
-      "key": "e8d9f979c08cf523",
+      "key": "80766cfa006278eb",
       "exit": 0,
       "stdout": "- <table>\n  <thead>\n  <tr>\n  <th>a</th>\n  <th>b</th>\n  </tr>\n  </thead>\n  <tbody>\n  <tr>\n  <td>1</td>\n  <td>2</td>\n  </tr>\n  </tbody>\n  </table>\n",
       "stderr": ""
     },
     "bullet-table#write:gfm": {
-      "key": "a52c2ad3c4ca3c12",
+      "key": "699e26447078d9ba",
       "exit": 0,
       "stdout": "- | a   | b   |\n  |-----|-----|\n  | 1   | 2   |\n",
       "stderr": ""
     },
     "bullet-table#write:markdown": {
-      "key": "48313f628f7b1c8c",
+      "key": "c4cacf02c45da17c",
       "exit": 0,
       "stdout": "- \n    a   b\n    --- ---\n    1   2\n",
       "stderr": ""
     },
     "bullet-table#write:markdown_strict": {
-      "key": "f23b159d09ac9eed",
+      "key": "c1167d9d4fa26c7d",
       "exit": 0,
       "stdout": "- <table>\n  <thead>\n  <tr>\n  <th>a</th>\n  <th>b</th>\n  </tr>\n  </thead>\n  <tbody>\n  <tr>\n  <td>1</td>\n  <td>2</td>\n  </tr>\n  </tbody>\n  </table>\n",
       "stderr": ""
     },
     "bullet-table#write:plain": {
-      "key": "7c13ffcffedce34c",
+      "key": "79e533a537cb0d3c",
       "exit": 0,
       "stdout": "- \n    a   b\n    --- ---\n    1   2\n",
       "stderr": ""
@@ -958,35 +958,35 @@
     "bullet-tight#read": {
       "key": "1052612d0ed28add",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"one\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"two\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"three\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"one\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"two\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"three\"}]}]]}]}\n",
       "stderr": ""
     },
     "bullet-tight#write:commonmark": {
-      "key": "5a14d08180ccb8d6",
+      "key": "8e0237bca9254106",
       "exit": 0,
       "stdout": "- one\n- two\n- three\n",
       "stderr": ""
     },
     "bullet-tight#write:gfm": {
-      "key": "0f5b627048876303",
+      "key": "9136ae55b4ae905b",
       "exit": 0,
       "stdout": "- one\n- two\n- three\n",
       "stderr": ""
     },
     "bullet-tight#write:markdown": {
-      "key": "dc80e7287f7ad35d",
+      "key": "d78b2b357373265d",
       "exit": 0,
       "stdout": "- one\n- two\n- three\n",
       "stderr": ""
     },
     "bullet-tight#write:markdown_strict": {
-      "key": "da70e55d1f508a20",
+      "key": "77d940d988610768",
       "exit": 0,
       "stdout": "- one\n- two\n- three\n",
       "stderr": ""
     },
     "bullet-tight#write:plain": {
-      "key": "adac265ffa28f61d",
+      "key": "5e766212f508ad1d",
       "exit": 0,
       "stdout": "- one\n- two\n- three\n",
       "stderr": ""
@@ -1042,53 +1042,53 @@
     "def-code#read": {
       "key": "93b13b7f7cbd6fa5",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"t\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"p\"}]},{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"x\"]}]]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"t\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"p\"}]},{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"x\"]}]]]]}]}\n",
       "stderr": ""
     },
     "def-code#write:commonmark_x": {
-      "key": "7daa43f719e06107",
+      "key": "ea0892d15f52f0af",
       "exit": 0,
       "stdout": "t\n\n: p\n\n      x\n",
       "stderr": ""
     },
     "def-code#write:gfm": {
-      "key": "412a5c26f93649b7",
+      "key": "1842a94a1eae0ddf",
       "exit": 0,
       "stdout": "t  \np\n\n    x\n",
       "stderr": ""
     },
     "def-code#write:markdown": {
-      "key": "cfaf2a7c43966185",
+      "key": "e91793a627b4f205",
       "exit": 0,
       "stdout": "t\n\n: p\n\n      x\n",
       "stderr": ""
     },
     "def-code#write:markdown-definition_lists": {
-      "key": "6eb5fa1d16656726",
+      "key": "3b55464d30290e16",
       "exit": 0,
       "stdout": "t  \np\n\n    x\n",
       "stderr": ""
     },
     "def-code#write:markdown_mmd": {
-      "key": "0593ec2699a901c8",
+      "key": "958562c7dc49eea0",
       "exit": 0,
       "stdout": "t\n\n: p\n\n      x\n",
       "stderr": ""
     },
     "def-code#write:markdown_phpextra": {
-      "key": "6a32a253ea90c9d1",
+      "key": "3431132855556761",
       "exit": 0,
       "stdout": "t\n\n: p\n\n      x\n",
       "stderr": ""
     },
     "def-code#write:markdown_strict": {
-      "key": "55382530728e0404",
+      "key": "49fec485a680751c",
       "exit": 0,
       "stdout": "t  \np\n\n    x\n",
       "stderr": ""
     },
     "def-code#write:plain": {
-      "key": "0d1fea4360779045",
+      "key": "d8ee520ce073bcc5",
       "exit": 0,
       "stdout": "t\n\n  p\n\n      x\n",
       "stderr": ""
@@ -1144,53 +1144,53 @@
     "def-empty-defs#read": {
       "key": "98febf94d52ce254",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"t\"}],[]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"t\"}],[]]]}]}\n",
       "stderr": ""
     },
     "def-empty-defs#write:commonmark_x": {
-      "key": "64f6e2a1c168253e",
+      "key": "8e269ef9aed24b6e",
       "exit": 0,
       "stdout": "t\n",
       "stderr": ""
     },
     "def-empty-defs#write:gfm": {
-      "key": "c4ab34f9a433faee",
+      "key": "6338e6cc83344fde",
       "exit": 0,
       "stdout": "t  \n",
       "stderr": ""
     },
     "def-empty-defs#write:markdown": {
-      "key": "56abd6a95b838d1c",
+      "key": "3bad013d493c3304",
       "exit": 0,
       "stdout": "t\n",
       "stderr": ""
     },
     "def-empty-defs#write:markdown-definition_lists": {
-      "key": "b399db7263bd41a9",
+      "key": "14c3156177c90a71",
       "exit": 0,
       "stdout": "t  \n",
       "stderr": ""
     },
     "def-empty-defs#write:markdown_mmd": {
-      "key": "b1fc1242b34a13cb",
+      "key": "c8f76437b65b054b",
       "exit": 0,
       "stdout": "t\n",
       "stderr": ""
     },
     "def-empty-defs#write:markdown_phpextra": {
-      "key": "8d46c524eeb4bb48",
+      "key": "fc0f27dd2257dc90",
       "exit": 0,
       "stdout": "t\n",
       "stderr": ""
     },
     "def-empty-defs#write:markdown_strict": {
-      "key": "f5a816a2d5a51c07",
+      "key": "0a01920bb61f61b7",
       "exit": 0,
       "stdout": "t  \n",
       "stderr": ""
     },
     "def-empty-defs#write:plain": {
-      "key": "55c1acadc38a5bdc",
+      "key": "0d6d1e91a6deb1c4",
       "exit": 0,
       "stdout": "t\n",
       "stderr": ""
@@ -1246,53 +1246,53 @@
     "def-list-inside#read": {
       "key": "2042c276020f8178",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"t\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"p\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]}]]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"t\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"p\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]}]]]]}]}\n",
       "stderr": ""
     },
     "def-list-inside#write:commonmark_x": {
-      "key": "c9b7051fefd22fea",
+      "key": "ca19408b428b6202",
       "exit": 0,
       "stdout": "t\n: p\n  - a\n  - b\n",
       "stderr": ""
     },
     "def-list-inside#write:gfm": {
-      "key": "be1dc5afc17080da",
+      "key": "38976a554054a7b2",
       "exit": 0,
       "stdout": "t  \np\n\n- a\n- b\n",
       "stderr": ""
     },
     "def-list-inside#write:markdown": {
-      "key": "02dc597c85323910",
+      "key": "2eab5a2deb66ab18",
       "exit": 0,
       "stdout": "t\n: p\n  - a\n  - b\n",
       "stderr": ""
     },
     "def-list-inside#write:markdown-definition_lists": {
-      "key": "1b34c014514b85e5",
+      "key": "f83b3c160874e00d",
       "exit": 0,
       "stdout": "t  \np\n\n- a\n- b\n",
       "stderr": ""
     },
     "def-list-inside#write:markdown_mmd": {
-      "key": "ffe468b6862537af",
+      "key": "1e5d755d4dfd1a97",
       "exit": 0,
       "stdout": "t\n: p\n  - a\n  - b\n",
       "stderr": ""
     },
     "def-list-inside#write:markdown_phpextra": {
-      "key": "ec393721b5cdb4fc",
+      "key": "0e4ff5a76b630d64",
       "exit": 0,
       "stdout": "t\n: p\n  - a\n  - b\n",
       "stderr": ""
     },
     "def-list-inside#write:markdown_strict": {
-      "key": "3a945df6a2f582eb",
+      "key": "65aa2cb146170e93",
       "exit": 0,
       "stdout": "t  \np\n\n- a\n- b\n",
       "stderr": ""
     },
     "def-list-inside#write:plain": {
-      "key": "7c6903d564a47cd0",
+      "key": "d058315310f6b8d8",
       "exit": 0,
       "stdout": "t\n  p\n  - a\n  - b\n",
       "stderr": ""
@@ -1348,53 +1348,53 @@
     "def-long#read": {
       "key": "4ef1e0cbda4439d6",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"t\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"lorem\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"ipsum\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"dolor\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sit\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"amet\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"consectetur\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"adipiscing\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"elit\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sed\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"do\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"eiusmod\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"tempor\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"incididunt\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"ut\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"labore\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lorem\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"ipsum\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"dolor\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sit\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"amet\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"consectetur\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"adipiscing\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"elit\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sed\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"do\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"eiusmod\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"tempor\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"incididunt\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"ut\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"labore\"}]}]]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"t\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"lorem\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"ipsum\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"dolor\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sit\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"amet\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"consectetur\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"adipiscing\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"elit\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sed\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"do\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"eiusmod\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"tempor\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"incididunt\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"ut\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"labore\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"lorem\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"ipsum\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"dolor\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sit\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"amet\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"consectetur\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"adipiscing\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"elit\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"sed\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"do\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"eiusmod\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"tempor\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"incididunt\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"ut\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"labore\"}]}]]]]}]}\n",
       "stderr": ""
     },
     "def-long#write:commonmark_x": {
-      "key": "8afa47706bb8c2d6",
+      "key": "e997256b71b26af6",
       "exit": 0,
       "stdout": "t\n: lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod\n  tempor incididunt ut labore lorem ipsum dolor sit amet consectetur\n  adipiscing elit sed do eiusmod tempor incididunt ut labore\n",
       "stderr": ""
     },
     "def-long#write:gfm": {
-      "key": "50686e39f11f3546",
+      "key": "d41158e7702d49a6",
       "exit": 0,
       "stdout": "t  \nlorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod\ntempor incididunt ut labore lorem ipsum dolor sit amet consectetur\nadipiscing elit sed do eiusmod tempor incididunt ut labore\n",
       "stderr": ""
     },
     "def-long#write:markdown": {
-      "key": "952f81690c1c076c",
+      "key": "b8a4a3a369b9d434",
       "exit": 0,
       "stdout": "t\n: lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod\n  tempor incididunt ut labore lorem ipsum dolor sit amet consectetur\n  adipiscing elit sed do eiusmod tempor incididunt ut labore\n",
       "stderr": ""
     },
     "def-long#write:markdown-definition_lists": {
-      "key": "76f312648b8b79d7",
+      "key": "5e1efea18ed7e49f",
       "exit": 0,
       "stdout": "t  \nlorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod\ntempor incididunt ut labore lorem ipsum dolor sit amet consectetur\nadipiscing elit sed do eiusmod tempor incididunt ut labore\n",
       "stderr": ""
     },
     "def-long#write:markdown_mmd": {
-      "key": "d702446eac5a2f11",
+      "key": "d787af718e5c0c41",
       "exit": 0,
       "stdout": "t\n: lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod\n  tempor incididunt ut labore lorem ipsum dolor sit amet consectetur\n  adipiscing elit sed do eiusmod tempor incididunt ut labore\n",
       "stderr": ""
     },
     "def-long#write:markdown_phpextra": {
-      "key": "d028e18efd6a3150",
+      "key": "3fd17cdbf494c778",
       "exit": 0,
       "stdout": "t\n: lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod\n  tempor incididunt ut labore lorem ipsum dolor sit amet consectetur\n  adipiscing elit sed do eiusmod tempor incididunt ut labore\n",
       "stderr": ""
     },
     "def-long#write:markdown_strict": {
-      "key": "5494aa70e5aad895",
+      "key": "b673b62a9bc5edb5",
       "exit": 0,
       "stdout": "t  \nlorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod\ntempor incididunt ut labore lorem ipsum dolor sit amet consectetur\nadipiscing elit sed do eiusmod tempor incididunt ut labore\n",
       "stderr": ""
     },
     "def-long#write:plain": {
-      "key": "1589d1e2447d3f2c",
+      "key": "d0a5f4ddc29981f4",
       "exit": 0,
       "stdout": "t\n  lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod\n  tempor incididunt ut labore lorem ipsum dolor sit amet consectetur\n  adipiscing elit sed do eiusmod tempor incididunt ut labore\n",
       "stderr": ""
@@ -1450,53 +1450,53 @@
     "def-loose#read": {
       "key": "d7c4e00bade1a2a1",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"term\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"def\"}]}]]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"term\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"def\"}]}]]]]}]}\n",
       "stderr": ""
     },
     "def-loose#write:commonmark_x": {
-      "key": "006e984ed2c3150b",
+      "key": "9495da3dbc5c11db",
       "exit": 0,
       "stdout": "term\n\n: def\n",
       "stderr": ""
     },
     "def-loose#write:gfm": {
-      "key": "e0e4e69e8de44e3b",
+      "key": "b2dd5ba8a1088d4b",
       "exit": 0,
       "stdout": "term  \ndef\n",
       "stderr": ""
     },
     "def-loose#write:markdown": {
-      "key": "c9df93ddce225a1d",
+      "key": "7be1cc67bd8db645",
       "exit": 0,
       "stdout": "term\n\n: def\n",
       "stderr": ""
     },
     "def-loose#write:markdown-definition_lists": {
-      "key": "1247da210fcbc13a",
+      "key": "06c3dfc5cc7ea022",
       "exit": 0,
       "stdout": "term  \ndef\n",
       "stderr": ""
     },
     "def-loose#write:markdown_mmd": {
-      "key": "d3cb8fd38869e338",
+      "key": "622a92d4637db628",
       "exit": 0,
       "stdout": "term\n\n: def\n",
       "stderr": ""
     },
     "def-loose#write:markdown_phpextra": {
-      "key": "ada2cc1a468e0661",
+      "key": "63e7733dcae6ad59",
       "exit": 0,
       "stdout": "term\n\n: def\n",
       "stderr": ""
     },
     "def-loose#write:markdown_strict": {
-      "key": "2454962c8d46cf3c",
+      "key": "f0aba46a2a33062c",
       "exit": 0,
       "stdout": "term  \ndef\n",
       "stderr": ""
     },
     "def-loose#write:plain": {
-      "key": "56268a412259255d",
+      "key": "df61fe636af6b985",
       "exit": 0,
       "stdout": "term\n\n  def\n",
       "stderr": ""
@@ -1552,53 +1552,53 @@
     "def-multi-defs#read": {
       "key": "20dc93d3aea2ed20",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"term\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"one\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"two\"}]}]]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"term\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"one\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"two\"}]}]]]]}]}\n",
       "stderr": ""
     },
     "def-multi-defs#write:commonmark_x": {
-      "key": "30fc0c0305e70d82",
+      "key": "fe20a88660d9d7a2",
       "exit": 0,
       "stdout": "term\n: one\n: two\n",
       "stderr": ""
     },
     "def-multi-defs#write:gfm": {
-      "key": "b5e4677650a329d2",
+      "key": "3516d9c68515c172",
       "exit": 0,
       "stdout": "term  \none\n\ntwo\n",
       "stderr": ""
     },
     "def-multi-defs#write:markdown": {
-      "key": "fe91aa7973e80af8",
+      "key": "2c806d7dcdd889e0",
       "exit": 0,
       "stdout": "term\n: one\n: two\n",
       "stderr": ""
     },
     "def-multi-defs#write:markdown-definition_lists": {
-      "key": "2734d3a02bc2573d",
+      "key": "6645f8f92c090f85",
       "exit": 0,
       "stdout": "term  \none\n\ntwo\n",
       "stderr": ""
     },
     "def-multi-defs#write:markdown_mmd": {
-      "key": "12a15737e9a1bb4f",
+      "key": "4e92293f401d627f",
       "exit": 0,
       "stdout": "term\n: one\n: two\n",
       "stderr": ""
     },
     "def-multi-defs#write:markdown_phpextra": {
-      "key": "7f443de4d2fff2a4",
+      "key": "0715e96c9a134f3c",
       "exit": 0,
       "stdout": "term\n: one\n: two\n",
       "stderr": ""
     },
     "def-multi-defs#write:markdown_strict": {
-      "key": "f8c03508d9400fbb",
+      "key": "f203b285959dcc6b",
       "exit": 0,
       "stdout": "term  \none\n\ntwo\n",
       "stderr": ""
     },
     "def-multi-defs#write:plain": {
-      "key": "813db67622c67e38",
+      "key": "d5a85aba8b1cee20",
       "exit": 0,
       "stdout": "term\n  one\n  two\n",
       "stderr": ""
@@ -1654,53 +1654,53 @@
     "def-multi-terms#read": {
       "key": "439174ef1cc157cd",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"a\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]]],[[{\"t\":\"Str\",\"c\":\"b\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"y\"}]}]]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"a\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]]],[[{\"t\":\"Str\",\"c\":\"b\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"y\"}]}]]]]}]}\n",
       "stderr": ""
     },
     "def-multi-terms#write:commonmark_x": {
-      "key": "a4701bc2d8c9547b",
+      "key": "a4192e34157d6f2b",
       "exit": 0,
       "stdout": "a\n: x\n\nb\n: y\n",
       "stderr": ""
     },
     "def-multi-terms#write:gfm": {
-      "key": "cb02e349a573bc4b",
+      "key": "e30ffb7fbec65f3b",
       "exit": 0,
       "stdout": "a  \nx\n\nb  \ny\n",
       "stderr": ""
     },
     "def-multi-terms#write:markdown": {
-      "key": "01ab7162ad49a511",
+      "key": "0c2cc82d593ae719",
       "exit": 0,
       "stdout": "a\n: x\n\nb\n: y\n",
       "stderr": ""
     },
     "def-multi-terms#write:markdown-definition_lists": {
-      "key": "5945e61b36716e82",
+      "key": "3e39e42e66c511ea",
       "exit": 0,
       "stdout": "a  \nx\n\nb  \ny\n",
       "stderr": ""
     },
     "def-multi-terms#write:markdown_mmd": {
-      "key": "ed8b8b3e406af5fc",
+      "key": "41d3af14e3aa1b4c",
       "exit": 0,
       "stdout": "a\n: x\n\nb\n: y\n",
       "stderr": ""
     },
     "def-multi-terms#write:markdown_phpextra": {
-      "key": "a3371dc8f92a6015",
+      "key": "768b1b9de326584d",
       "exit": 0,
       "stdout": "a\n: x\n\nb\n: y\n",
       "stderr": ""
     },
     "def-multi-terms#write:markdown_strict": {
-      "key": "e14c82a7b0a22760",
+      "key": "c3206f6c899d53b0",
       "exit": 0,
       "stdout": "a  \nx\n\nb  \ny\n",
       "stderr": ""
     },
     "def-multi-terms#write:plain": {
-      "key": "da6d352610aee151",
+      "key": "ff376b178731b959",
       "exit": 0,
       "stdout": "a\n  x\n\nb\n  y\n",
       "stderr": ""
@@ -1756,53 +1756,53 @@
     "def-nested#read": {
       "key": "950fd8afba267209",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"outer\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"inner\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"y\"}]}]]]]}]]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"outer\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"inner\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"y\"}]}]]]]}]]]]}]}\n",
       "stderr": ""
     },
     "def-nested#write:commonmark_x": {
-      "key": "dc513c26a3947805",
+      "key": "d36a68e2631fc254",
       "exit": 0,
       "stdout": "outer\n: x\n\n  inner\n  : y\n",
       "stderr": ""
     },
     "def-nested#write:gfm": {
-      "key": "362f6ec849996e15",
+      "key": "9cfe598061751684",
       "exit": 0,
       "stdout": "outer  \nx\n\ninner  \ny\n",
       "stderr": ""
     },
     "def-nested#write:markdown": {
-      "key": "b54734f9c206eae7",
+      "key": "2f87cd201eb61316",
       "exit": 0,
       "stdout": "outer\n: x\n\n  inner\n  : y\n",
       "stderr": ""
     },
     "def-nested#write:markdown-definition_lists": {
-      "key": "c888d408fdb6d38a",
+      "key": "d4ce5e5209daf40b",
       "exit": 0,
       "stdout": "outer  \nx\n\ninner  \ny\n",
       "stderr": ""
     },
     "def-nested#write:markdown_mmd": {
-      "key": "2beb08980cdbcbd0",
+      "key": "b576f4336f7951d1",
       "exit": 0,
       "stdout": "outer\n: x\n\n  inner\n  : y\n",
       "stderr": ""
     },
     "def-nested#write:markdown_phpextra": {
-      "key": "4f94c032ae3e8d8b",
+      "key": "3d622f217c9b0bea",
       "exit": 0,
       "stdout": "outer\n: x\n\n  inner\n  : y\n",
       "stderr": ""
     },
     "def-nested#write:markdown_strict": {
-      "key": "cddbac146d189cc4",
+      "key": "9a91084316e53f45",
       "exit": 0,
       "stdout": "outer  \nx\n\ninner  \ny\n",
       "stderr": ""
     },
     "def-nested#write:plain": {
-      "key": "e401a63330299227",
+      "key": "120846aea634b0d6",
       "exit": 0,
       "stdout": "outer\n  x\n\n  inner\n    y\n",
       "stderr": ""
@@ -1858,53 +1858,53 @@
     "def-term-format#read": {
       "key": "e6d0f35a1802120f",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"t\"}]},{\"t\":\"Space\"},{\"t\":\"Code\",\"c\":[[\"\",[],[]],\"c\"]}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"d\"}]}]]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"t\"}]},{\"t\":\"Space\"},{\"t\":\"Code\",\"c\":[[\"\",[],[]],\"c\"]}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"d\"}]}]]]]}]}\n",
       "stderr": ""
     },
     "def-term-format#write:commonmark_x": {
-      "key": "dbc43c2683dc9e7b",
+      "key": "c68362ef016a8ce3",
       "exit": 0,
       "stdout": "*t* `c`\n: d\n",
       "stderr": ""
     },
     "def-term-format#write:gfm": {
-      "key": "e4c50e852058936b",
+      "key": "a87ddbfcf4624313",
       "exit": 0,
       "stdout": "*t* `c`  \nd\n",
       "stderr": ""
     },
     "def-term-format#write:markdown": {
-      "key": "6dbdc03945d11985",
+      "key": "c6e3edf893880ef5",
       "exit": 0,
       "stdout": "*t* `c`\n: d\n",
       "stderr": ""
     },
     "def-term-format#write:markdown-definition_lists": {
-      "key": "b2992297a4f86a88",
+      "key": "af531bf58def0fa8",
       "exit": 0,
       "stdout": "*t* `c`  \nd\n",
       "stderr": ""
     },
     "def-term-format#write:markdown_mmd": {
-      "key": "43fddd1154f24246",
+      "key": "d77327c9e95c536e",
       "exit": 0,
       "stdout": "*t* `c`\n: d\n",
       "stderr": ""
     },
     "def-term-format#write:markdown_phpextra": {
-      "key": "074487d8a6476fe9",
+      "key": "ca404e7d9d455049",
       "exit": 0,
       "stdout": "*t* `c`\n: d\n",
       "stderr": ""
     },
     "def-term-format#write:markdown_strict": {
-      "key": "facd5103f9ac4dea",
+      "key": "ea7e21083f600fd2",
       "exit": 0,
       "stdout": "*t* `c`  \nd\n",
       "stderr": ""
     },
     "def-term-format#write:plain": {
-      "key": "d67421f5e2d1f045",
+      "key": "6d92bc803d1436b5",
       "exit": 0,
       "stdout": "t c\n  d\n",
       "stderr": ""
@@ -1960,53 +1960,53 @@
     "def-tight#read": {
       "key": "f73d93a65d4ccaee",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"term\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"def\"}]}]]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"DefinitionList\",\"c\":[[[{\"t\":\"Str\",\"c\":\"term\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"def\"}]}]]]]}]}\n",
       "stderr": ""
     },
     "def-tight#write:commonmark_x": {
-      "key": "194b5b555db84c50",
+      "key": "495a53897ec60e98",
       "exit": 0,
       "stdout": "term\n: def\n",
       "stderr": ""
     },
     "def-tight#write:gfm": {
-      "key": "d37310f496dbf380",
+      "key": "7d743c7d95a64908",
       "exit": 0,
       "stdout": "term  \ndef\n",
       "stderr": ""
     },
     "def-tight#write:markdown": {
-      "key": "0ba6f311fa122a66",
+      "key": "f7fdee3c80f3b896",
       "exit": 0,
       "stdout": "term\n: def\n",
       "stderr": ""
     },
     "def-tight#write:markdown-definition_lists": {
-      "key": "0b807e5ee29415df",
+      "key": "d36607947016d89f",
       "exit": 0,
       "stdout": "term  \ndef\n",
       "stderr": ""
     },
     "def-tight#write:markdown_mmd": {
-      "key": "6b7d6ff09e97af59",
+      "key": "af0c8e38e5bedf61",
       "exit": 0,
       "stdout": "term\n: def\n",
       "stderr": ""
     },
     "def-tight#write:markdown_phpextra": {
-      "key": "8e9bd21433fe5f82",
+      "key": "ac4d1459a497f652",
       "exit": 0,
       "stdout": "term\n: def\n",
       "stderr": ""
     },
     "def-tight#write:markdown_strict": {
-      "key": "15d694451d936025",
+      "key": "ac0d0b6a2b72c47d",
       "exit": 0,
       "stdout": "term  \ndef\n",
       "stderr": ""
     },
     "def-tight#write:plain": {
-      "key": "7abb3176e8e989a6",
+      "key": "7e01a8d468291cd6",
       "exit": 0,
       "stdout": "term\n  def\n",
       "stderr": ""
@@ -2050,41 +2050,41 @@
     "example-one#read": {
       "key": "2c5c9edfbd740cb3",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Example\"},{\"t\":\"TwoParens\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"first\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"second\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Example\"},{\"t\":\"TwoParens\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"first\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"second\"}]}]]]}]}\n",
       "stderr": ""
     },
     "example-one#write:commonmark": {
-      "key": "9f8b94181640c3bc",
+      "key": "92f512408a8bd3ac",
       "exit": 0,
       "stdout": "1)  first\n2)  second\n",
       "stderr": ""
     },
     "example-one#write:gfm": {
-      "key": "d3c2499d231fa229",
+      "key": "e551eb5b33a7cc41",
       "exit": 0,
       "stdout": "1)  first\n2)  second\n",
       "stderr": ""
     },
     "example-one#write:markdown": {
-      "key": "0c66e52ac9dae603",
+      "key": "07712937bdd33903",
       "exit": 0,
       "stdout": "(1) first\n(2) second\n",
       "stderr": ""
     },
     "example-one#write:markdown-example_lists": {
-      "key": "a17e22dfcbefa348",
+      "key": "dca83443294b22d8",
       "exit": 0,
       "stdout": "(1) first\n(2) second\n",
       "stderr": ""
     },
     "example-one#write:markdown_strict": {
-      "key": "c98b961d0059112e",
+      "key": "000deb27801d00f6",
       "exit": 0,
       "stdout": "1.  first\n2.  second\n",
       "stderr": ""
     },
     "example-one#write:plain": {
-      "key": "7df3744c19472143",
+      "key": "2ebdafff1426d843",
       "exit": 0,
       "stdout": "(1) first\n(2) second\n",
       "stderr": ""
@@ -2128,41 +2128,41 @@
     "example-two-lists#read": {
       "key": "b6e83977d824dc9d",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Example\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}]]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"text\"}]},{\"t\":\"OrderedList\",\"c\":[[2,{\"t\":\"Example\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Example\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}]]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"text\"}]},{\"t\":\"OrderedList\",\"c\":[[2,{\"t\":\"Example\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "example-two-lists#write:commonmark": {
-      "key": "4f1e88846d0164d2",
+      "key": "c6cf54a1c6d88182",
       "exit": 0,
       "stdout": "1.  a\n\ntext\n\n2.  b\n",
       "stderr": ""
     },
     "example-two-lists#write:gfm": {
-      "key": "8d77350ee966cc79",
+      "key": "e196f47c28e187d9",
       "exit": 0,
       "stdout": "1.  a\n\ntext\n\n2.  b\n",
       "stderr": ""
     },
     "example-two-lists#write:markdown": {
-      "key": "d6cff9baeeb4b8cb",
+      "key": "0e28256c7c877f8b",
       "exit": 0,
       "stdout": "1.  a\n\ntext\n\n2.  b\n",
       "stderr": ""
     },
     "example-two-lists#write:markdown-example_lists": {
-      "key": "f1b1b788942f7136",
+      "key": "a0ab30f759dbdd26",
       "exit": 0,
       "stdout": "1.  a\n\ntext\n\n2.  b\n",
       "stderr": ""
     },
     "example-two-lists#write:markdown_strict": {
-      "key": "2fb72a042b82c5d4",
+      "key": "7527301ae5574184",
       "exit": 0,
       "stdout": "1.  a\n\ntext\n\n1.  b\n",
       "stderr": ""
     },
     "example-two-lists#write:plain": {
-      "key": "d6c0949e9920f38b",
+      "key": "1cad2963d113a74b",
       "exit": 0,
       "stdout": "1.  a\n\ntext\n\n2.  b\n",
       "stderr": ""
@@ -2194,29 +2194,29 @@
     "four-space-rule#read": {
       "key": "c22eeeb2acedb65d",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]},{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"c\"}]},{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"d\"]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]},{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"c\"}]},{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"d\"]}]]]}]}\n",
       "stderr": ""
     },
     "four-space-rule#write:commonmark": {
-      "key": "5bc24a44686ce3ba",
+      "key": "81cc850615f5ec92",
       "exit": 0,
       "stdout": "- a\n\n  b\n\n1.  c\n\n        d\n",
       "stderr": ""
     },
     "four-space-rule#write:gfm": {
-      "key": "92dd306785101641",
+      "key": "ddce0a5175fa6b99",
       "exit": 0,
       "stdout": "- a\n\n  b\n\n1.  c\n\n        d\n",
       "stderr": ""
     },
     "four-space-rule#write:markdown": {
-      "key": "9c55ecffca4059d7",
+      "key": "9fcf30a3a93e51ef",
       "exit": 0,
       "stdout": "- a\n\n  b\n\n1.  c\n\n        d\n",
       "stderr": ""
     },
     "four-space-rule#write:markdown+four_space_rule": {
-      "key": "d598e1c1c78ba2ae",
+      "key": "d2ca784d705be0c6",
       "exit": 0,
       "stdout": "-   a\n\n    b\n\n1.  c\n\n        d\n",
       "stderr": ""
@@ -2254,35 +2254,35 @@
     "item-code-then-text#read": {
       "key": "85cda6fe8880c0cb",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"c\"]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"p\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"CodeBlock\",\"c\":[[\"\",[],[]],\"c\"]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"p\"}]}]]}]}\n",
       "stderr": ""
     },
     "item-code-then-text#write:commonmark": {
-      "key": "2925f92eb93b32f0",
+      "key": "5f6d8b40c7d7f740",
       "exit": 0,
       "stdout": "-     c\n\n  p\n",
       "stderr": ""
     },
     "item-code-then-text#write:gfm": {
-      "key": "7a223926d4fda8b1",
+      "key": "aeddf67b7683b049",
       "exit": 0,
       "stdout": "-     c\n\n  p\n",
       "stderr": ""
     },
     "item-code-then-text#write:markdown": {
-      "key": "b43d19173dde374f",
+      "key": "92982e0e60695e8f",
       "exit": 0,
       "stdout": "-     c\n\n  p\n",
       "stderr": ""
     },
     "item-code-then-text#write:markdown_strict": {
-      "key": "d276f666f97f9bee",
+      "key": "bd026d341653da46",
       "exit": 0,
       "stdout": "-     c\n\n  p\n",
       "stderr": ""
     },
     "item-code-then-text#write:plain": {
-      "key": "53e870b6244cc00f",
+      "key": "f9a6593e8488a34f",
       "exit": 0,
       "stdout": "-     c\n\n  p\n",
       "stderr": ""
@@ -2320,35 +2320,35 @@
     "item-starts-with-number#read": {
       "key": "a00928a2adc4a573",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"1.\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"not\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"ordered\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"1.\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"not\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"ordered\"}]}]]}]}\n",
       "stderr": ""
     },
     "item-starts-with-number#write:commonmark": {
-      "key": "ac4313ce17d17b84",
+      "key": "dff651a750953bdc",
       "exit": 0,
       "stdout": "- 1\\. not ordered\n",
       "stderr": ""
     },
     "item-starts-with-number#write:gfm": {
-      "key": "ca2f2a3923d7c107",
+      "key": "d8e4d860e419b4d7",
       "exit": 0,
       "stdout": "- 1\\. not ordered\n",
       "stderr": ""
     },
     "item-starts-with-number#write:markdown": {
-      "key": "340a905c185c06f1",
+      "key": "b125dfa06d522209",
       "exit": 0,
       "stdout": "- 1\\. not ordered\n",
       "stderr": ""
     },
     "item-starts-with-number#write:markdown_strict": {
-      "key": "773615568253d4be",
+      "key": "f3c2ea73b54defae",
       "exit": 0,
       "stdout": "- 1\\. not ordered\n",
       "stderr": ""
     },
     "item-starts-with-number#write:plain": {
-      "key": "279b04ab797403b1",
+      "key": "d4947f9b80c2a6c9",
       "exit": 0,
       "stdout": "- 1. not ordered\n",
       "stderr": ""
@@ -2392,41 +2392,41 @@
     "list-after-para-no-blank#read": {
       "key": "d6ab3b64acf4dd16",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"text\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"text\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}]]}]}\n",
       "stderr": ""
     },
     "list-after-para-no-blank#write:commonmark": {
-      "key": "cd18ebaff94c2d47",
+      "key": "0f24131c14aaddaf",
       "exit": 0,
       "stdout": "text\n\n- a\n",
       "stderr": ""
     },
     "list-after-para-no-blank#write:gfm": {
-      "key": "c43279ce9d6e5406",
+      "key": "920b27a46643d516",
       "exit": 0,
       "stdout": "text\n\n- a\n",
       "stderr": ""
     },
     "list-after-para-no-blank#write:markdown": {
-      "key": "7cd7af5936e25b40",
+      "key": "839aef54271b2ec8",
       "exit": 0,
       "stdout": "text\n\n- a\n",
       "stderr": ""
     },
     "list-after-para-no-blank#write:markdown+lists_without_preceding_blankline": {
-      "key": "668110ab2519133e",
+      "key": "00bb1db82d33d48e",
       "exit": 0,
       "stdout": "text\n\n- a\n",
       "stderr": ""
     },
     "list-after-para-no-blank#write:markdown_strict": {
-      "key": "4622acdb5ed36d89",
+      "key": "726ac8a2f839cd99",
       "exit": 0,
       "stdout": "text\n\n- a\n",
       "stderr": ""
     },
     "list-after-para-no-blank#write:plain": {
-      "key": "fbbd01d00b338100",
+      "key": "e681dd8110e3c588",
       "exit": 0,
       "stdout": "text\n\n- a\n",
       "stderr": ""
@@ -2464,35 +2464,35 @@
     "ordered-after-bullet#read": {
       "key": "ff692ace182ac283",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}]]},{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}]]},{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-after-bullet#write:commonmark": {
-      "key": "2c307c0f561fd690",
+      "key": "7efff939fb283f30",
       "exit": 0,
       "stdout": "- a\n\n1.  b\n",
       "stderr": ""
     },
     "ordered-after-bullet#write:gfm": {
-      "key": "e5a31656aec2545f",
+      "key": "f2fae9c626a9e197",
       "exit": 0,
       "stdout": "- a\n\n1.  b\n",
       "stderr": ""
     },
     "ordered-after-bullet#write:markdown": {
-      "key": "efc9baadc965a789",
+      "key": "ab77bae878bc3879",
       "exit": 0,
       "stdout": "- a\n\n1.  b\n",
       "stderr": ""
     },
     "ordered-after-bullet#write:markdown_strict": {
-      "key": "f8c4080754320ef2",
+      "key": "52481b7e98cc86aa",
       "exit": 0,
       "stdout": "- a\n\n1.  b\n",
       "stderr": ""
     },
     "ordered-after-bullet#write:plain": {
-      "key": "9c90d6b666de9a49",
+      "key": "03889a1eae415a39",
       "exit": 0,
       "stdout": "- a\n\n1.  b\n",
       "stderr": ""
@@ -2530,35 +2530,35 @@
     "ordered-after-ordered#read": {
       "key": "819e2b93794d115a",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}]]]},{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}]]]},{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-after-ordered#write:commonmark": {
-      "key": "f24dc08e91be5487",
+      "key": "ffaf394de756cde7",
       "exit": 0,
       "stdout": "1.  a\n\n<!-- -->\n\n1.  b\n",
       "stderr": ""
     },
     "ordered-after-ordered#write:gfm": {
-      "key": "fef96426e00a4574",
+      "key": "85032b259446eb74",
       "exit": 0,
       "stdout": "1.  a\n\n<!-- -->\n\n1.  b\n",
       "stderr": ""
     },
     "ordered-after-ordered#write:markdown": {
-      "key": "7c26bbee2d4cd686",
+      "key": "9e2f17a7c67d39f6",
       "exit": 0,
       "stdout": "1.  a\n\n<!-- -->\n\n1.  b\n",
       "stderr": ""
     },
     "ordered-after-ordered#write:markdown_strict": {
-      "key": "386b0b924f9e8189",
+      "key": "a3f35fee0f0e4919",
       "exit": 0,
       "stdout": "1.  a\n\n<!-- -->\n\n1.  b\n",
       "stderr": ""
     },
     "ordered-after-ordered#write:plain": {
-      "key": "b4027b668169dac6",
+      "key": "1fa92e6cb5baf836",
       "exit": 0,
       "stdout": "1.  a\n\n1.  b\n",
       "stderr": ""
@@ -2608,47 +2608,47 @@
     "ordered-decimal-defaultdelim#read": {
       "key": "c01df66d27abf674",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"Decimal\"},{\"t\":\"DefaultDelim\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"Decimal\"},{\"t\":\"DefaultDelim\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-decimal-defaultdelim#write:commonmark": {
-      "key": "c115aa0a4085f6cd",
+      "key": "234c72d8d419245d",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-decimal-defaultdelim#write:commonmark_x": {
-      "key": "222299d1d4e18300",
+      "key": "c2bc6ee5fdca79c8",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-decimal-defaultdelim#write:gfm": {
-      "key": "6d27bd955aa83490",
+      "key": "eed47648e27c9138",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-decimal-defaultdelim#write:markdown": {
-      "key": "438792aa3a47c51e",
+      "key": "279a44dc280c715e",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-decimal-defaultdelim#write:markdown-fancy_lists": {
-      "key": "b4daffa23d1afd80",
+      "key": "28ec9b8012d38c48",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-decimal-defaultdelim#write:markdown_strict": {
-      "key": "47b09addfa713a43",
+      "key": "04d256b7459c36ab",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-decimal-defaultdelim#write:plain": {
-      "key": "204914b9e41c115e",
+      "key": "babd6219195aec9e",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
@@ -2698,47 +2698,47 @@
     "ordered-decimal-oneparen#read": {
       "key": "1698fff1f080183c",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"Decimal\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"Decimal\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-decimal-oneparen#write:commonmark": {
-      "key": "14fc8e178d47e869",
+      "key": "1bac2fbe055ac671",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-decimal-oneparen#write:commonmark_x": {
-      "key": "51ed9c7e2706280c",
+      "key": "e663deb299750dfc",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-decimal-oneparen#write:gfm": {
-      "key": "004a6dd0c135ad3c",
+      "key": "93d1e8e72347e52c",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-decimal-oneparen#write:markdown": {
-      "key": "039635c7cca6af2e",
+      "key": "44194e150f7d59f6",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-decimal-oneparen#write:markdown-fancy_lists": {
-      "key": "b81dc9183c0f3a8c",
+      "key": "e24c19403880387c",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-decimal-oneparen#write:markdown_strict": {
-      "key": "1ae90a382e78e9b3",
+      "key": "b9a396a1fb4e4b83",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-decimal-oneparen#write:plain": {
-      "key": "86c858033a14c66e",
+      "key": "6d2aca25a077b136",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
@@ -2788,47 +2788,47 @@
     "ordered-decimal-period#read": {
       "key": "4d80da0b1ac9f9e9",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-decimal-period#write:commonmark": {
-      "key": "8ef1a474a737bbd2",
+      "key": "e7a71e4242a2d2da",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-decimal-period#write:commonmark_x": {
-      "key": "1716f08f36422783",
+      "key": "f10786534f1a1163",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-decimal-period#write:gfm": {
-      "key": "1894b178f94167f3",
+      "key": "fbb875ddb9388453",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-decimal-period#write:markdown": {
-      "key": "623ab78fb994a2c1",
+      "key": "be2e353669492469",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-decimal-period#write:markdown-fancy_lists": {
-      "key": "c2be235aeabb7603",
+      "key": "7206dfc2799fb7e3",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-decimal-period#write:markdown_strict": {
-      "key": "b452c3e623d155e0",
+      "key": "3ab837c1645fc890",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-decimal-period#write:plain": {
-      "key": "1d50c093d4b97101",
+      "key": "5b73c6ff82e1f4a9",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
@@ -2878,47 +2878,47 @@
     "ordered-decimal-twoparens#read": {
       "key": "4521723be93ee834",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"Decimal\"},{\"t\":\"TwoParens\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"Decimal\"},{\"t\":\"TwoParens\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-decimal-twoparens#write:commonmark": {
-      "key": "964001462f1dac3d",
+      "key": "ab5e4963fa119b3d",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-decimal-twoparens#write:commonmark_x": {
-      "key": "f9da16d7df66e64e",
+      "key": "ef1ed745c29caff6",
       "exit": 0,
       "stdout": "(3) a\n(4) b\n",
       "stderr": ""
     },
     "ordered-decimal-twoparens#write:gfm": {
-      "key": "0d337193060fc47e",
+      "key": "566485d614711466",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-decimal-twoparens#write:markdown": {
-      "key": "e922356cff34f8d0",
+      "key": "cd547b2af5bd6360",
       "exit": 0,
       "stdout": "(3) a\n(4) b\n",
       "stderr": ""
     },
     "ordered-decimal-twoparens#write:markdown-fancy_lists": {
-      "key": "a6c860a99dd155ce",
+      "key": "05e4d5eb0295e776",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-decimal-twoparens#write:markdown_strict": {
-      "key": "ed6442dea5e11a5f",
+      "key": "838af80f7db32a97",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-decimal-twoparens#write:plain": {
-      "key": "046ece1eb8701310",
+      "key": "5abe2bd5d24165a0",
       "exit": 0,
       "stdout": "(3) a\n(4) b\n",
       "stderr": ""
@@ -2968,47 +2968,47 @@
     "ordered-defaultstyle-defaultdelim#read": {
       "key": "f21ecc2c86f577ca",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"DefaultStyle\"},{\"t\":\"DefaultDelim\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"DefaultStyle\"},{\"t\":\"DefaultDelim\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-defaultstyle-defaultdelim#write:commonmark": {
-      "key": "38c68488ed8ec80f",
+      "key": "fd4f6fb71b97060f",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-defaultdelim#write:commonmark_x": {
-      "key": "3b4dfd77bada99a4",
+      "key": "6c67ea85e550a86c",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-defaultdelim#write:gfm": {
-      "key": "dab719f3ba6991f4",
+      "key": "4e96a819d9a324fc",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-defaultdelim#write:markdown": {
-      "key": "0e394807a58d22d2",
+      "key": "669288e0959abee2",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-defaultdelim#write:markdown-fancy_lists": {
-      "key": "d5077bc5234df924",
+      "key": "f5376ba6fefbcfec",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-defaultdelim#write:markdown_strict": {
-      "key": "d40cb77f06dbfeb5",
+      "key": "9951819f726b902d",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-defaultdelim#write:plain": {
-      "key": "67e7c8bd228eda12",
+      "key": "3c77b14a5dafd122",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
@@ -3058,47 +3058,47 @@
     "ordered-defaultstyle-oneparen#read": {
       "key": "b340665d5bb26256",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"DefaultStyle\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"DefaultStyle\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-defaultstyle-oneparen#write:commonmark": {
-      "key": "72fc72da3e646a2f",
+      "key": "3b5fc321a7763897",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-oneparen#write:commonmark_x": {
-      "key": "bfa47f9163782cd8",
+      "key": "d3bee7c5e1cf9958",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-oneparen#write:gfm": {
-      "key": "f0985add8523c5e8",
+      "key": "86ab8e262d6e96c8",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-oneparen#write:markdown": {
-      "key": "78cd69cf4a00b9fa",
+      "key": "50cb4dffb0f682c2",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-oneparen#write:markdown-fancy_lists": {
-      "key": "487400b27d235458",
+      "key": "80ad3197a03a08d8",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-oneparen#write:markdown_strict": {
-      "key": "0a492dc049e63489",
+      "key": "22ad356b787569f9",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-oneparen#write:plain": {
-      "key": "3e275d6822f9b73a",
+      "key": "554d25e11ea93502",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
@@ -3148,47 +3148,47 @@
     "ordered-defaultstyle-period#read": {
       "key": "9d3f1bd359f09b33",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"DefaultStyle\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"DefaultStyle\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-defaultstyle-period#write:commonmark": {
-      "key": "a62e6c76194617a8",
+      "key": "58c064932bf70f30",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-period#write:commonmark_x": {
-      "key": "4bcf5fd903ac52b7",
+      "key": "9e06731b1d78a467",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-period#write:gfm": {
-      "key": "e9327c9e72333167",
+      "key": "7c2e62b66b1d2857",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-period#write:markdown": {
-      "key": "9b47404cdfa73ed5",
+      "key": "fa4927b8cda605dd",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-period#write:markdown-fancy_lists": {
-      "key": "93feab1dc296ae37",
+      "key": "c470433ec79907e7",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-period#write:markdown_strict": {
-      "key": "70f1ae4fbdcfcd86",
+      "key": "e414f0cdc42e1fb6",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-period#write:plain": {
-      "key": "e1a96fc83bac1715",
+      "key": "d7062a4ea6613d1d",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
@@ -3238,47 +3238,47 @@
     "ordered-defaultstyle-twoparens#read": {
       "key": "c1556c6280794d1a",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"DefaultStyle\"},{\"t\":\"TwoParens\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"DefaultStyle\"},{\"t\":\"TwoParens\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-defaultstyle-twoparens#write:commonmark": {
-      "key": "308271daa920a1bf",
+      "key": "0902f42f2a58a507",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-twoparens#write:commonmark_x": {
-      "key": "f90aa5c01e70f6ca",
+      "key": "48e714aa90d4e76a",
       "exit": 0,
       "stdout": "(3) a\n(4) b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-twoparens#write:gfm": {
-      "key": "0326ac50d9691c1a",
+      "key": "883d3a51ac849e9a",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-twoparens#write:markdown": {
-      "key": "8fa63f25d6471b28",
+      "key": "5c51816201e9c7d0",
       "exit": 0,
       "stdout": "(3) a\n(4) b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-twoparens#write:markdown-fancy_lists": {
-      "key": "1cca90febc45154a",
+      "key": "8c3e04111fb05dea",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-twoparens#write:markdown_strict": {
-      "key": "897f5ce433cd10f5",
+      "key": "32d75a63419c9aa5",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-defaultstyle-twoparens#write:plain": {
-      "key": "864713348173db68",
+      "key": "fcf0c4d77e608510",
       "exit": 0,
       "stdout": "(3) a\n(4) b\n",
       "stderr": ""
@@ -3328,47 +3328,47 @@
     "ordered-example-defaultdelim#read": {
       "key": "ceaa51f3d1a56417",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Example\"},{\"t\":\"DefaultDelim\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Example\"},{\"t\":\"DefaultDelim\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-example-defaultdelim#write:commonmark": {
-      "key": "9d265d624a0b0a08",
+      "key": "824c4eba7615bfd8",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-example-defaultdelim#write:commonmark_x": {
-      "key": "e44fb1c53800d565",
+      "key": "d643cb1ba22e9bad",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-example-defaultdelim#write:gfm": {
-      "key": "850612d540b6abf5",
+      "key": "949248a870b1181d",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-example-defaultdelim#write:markdown": {
-      "key": "e00e01f3f80bc00b",
+      "key": "56c62a5f3ace534b",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-example-defaultdelim#write:markdown-fancy_lists": {
-      "key": "77081795a03a4fe5",
+      "key": "3c73f7b5b737ae2d",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-example-defaultdelim#write:markdown_strict": {
-      "key": "70653e6639f2dd5e",
+      "key": "73a713ab2d98db66",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-example-defaultdelim#write:plain": {
-      "key": "4f74fa3cf6ddf34b",
+      "key": "5743d162d71ee78b",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
@@ -3418,47 +3418,47 @@
     "ordered-example-oneparen#read": {
       "key": "4187df3271fb71e7",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Example\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Example\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-example-oneparen#write:commonmark": {
-      "key": "c909676bc55dc98c",
+      "key": "78031957c8890e54",
       "exit": 0,
       "stdout": "1)  a\n2)  b\n",
       "stderr": ""
     },
     "ordered-example-oneparen#write:commonmark_x": {
-      "key": "a3fbe31e2917db09",
+      "key": "436abe943eda59f9",
       "exit": 0,
       "stdout": "1)  a\n2)  b\n",
       "stderr": ""
     },
     "ordered-example-oneparen#write:gfm": {
-      "key": "850c2aef36286939",
+      "key": "729982c9839b3129",
       "exit": 0,
       "stdout": "1)  a\n2)  b\n",
       "stderr": ""
     },
     "ordered-example-oneparen#write:markdown": {
-      "key": "b34e93f689fa8613",
+      "key": "26e894012edd329b",
       "exit": 0,
       "stdout": "1)  a\n2)  b\n",
       "stderr": ""
     },
     "ordered-example-oneparen#write:markdown-fancy_lists": {
-      "key": "0a2c0fb83e20ed89",
+      "key": "3f52f921dde58479",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-example-oneparen#write:markdown_strict": {
-      "key": "5ec06a054e8509b6",
+      "key": "d159329d843bea06",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-example-oneparen#write:plain": {
-      "key": "3a99039eb0a18c53",
+      "key": "748477a380506adb",
       "exit": 0,
       "stdout": "1)  a\n2)  b\n",
       "stderr": ""
@@ -3508,47 +3508,47 @@
     "ordered-example-period#read": {
       "key": "48acf396fa75afda",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Example\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Example\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-example-period#write:commonmark": {
-      "key": "e055f443e877c9d3",
+      "key": "481ac772efe49afb",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-example-period#write:commonmark_x": {
-      "key": "7af6399033ec95da",
+      "key": "49b25c8fd23d3aba",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-example-period#write:gfm": {
-      "key": "4825fa010ff26b8a",
+      "key": "41fbd32cd503ffea",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-example-period#write:markdown": {
-      "key": "f72e502b1abef8b8",
+      "key": "b3a50962f4609860",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-example-period#write:markdown-fancy_lists": {
-      "key": "269d6c5be865e45a",
+      "key": "cab1b5fefcc2e13a",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-example-period#write:markdown_strict": {
-      "key": "f192f31ffb8c6fc9",
+      "key": "0f7645464d39aa39",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-example-period#write:plain": {
-      "key": "08a23a63601bf5f8",
+      "key": "f9bc23c887e626a0",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
@@ -3598,47 +3598,47 @@
     "ordered-example-twoparens#read": {
       "key": "7b2c190cb2449971",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Example\"},{\"t\":\"TwoParens\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Example\"},{\"t\":\"TwoParens\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-example-twoparens#write:commonmark": {
-      "key": "b03e1d1e1e816356",
+      "key": "c55c653be9755256",
       "exit": 0,
       "stdout": "1)  a\n2)  b\n",
       "stderr": ""
     },
     "ordered-example-twoparens#write:commonmark_x": {
-      "key": "662e9ff9f40de2b5",
+      "key": "1a0760286bfb74fd",
       "exit": 0,
       "stdout": "(1) a\n(2) b\n",
       "stderr": ""
     },
     "ordered-example-twoparens#write:gfm": {
-      "key": "dc1d5975993b4165",
+      "key": "ee6a699674b52b2d",
       "exit": 0,
       "stdout": "1)  a\n2)  b\n",
       "stderr": ""
     },
     "ordered-example-twoparens#write:markdown": {
-      "key": "ef6fc8268710ff7f",
+      "key": "1df8a1b545ebf5cf",
       "exit": 0,
       "stdout": "(1) a\n(2) b\n",
       "stderr": ""
     },
     "ordered-example-twoparens#write:markdown-fancy_lists": {
-      "key": "131ce9cbb2785235",
+      "key": "30cd5ecdabf4ac7d",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-example-twoparens#write:markdown_strict": {
-      "key": "e85f21250f707748",
+      "key": "9b47893a86921460",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-example-twoparens#write:plain": {
-      "key": "27e46371a42d26bf",
+      "key": "5be3fd8dfe2dc20f",
       "exit": 0,
       "stdout": "(1) a\n(2) b\n",
       "stderr": ""
@@ -3676,35 +3676,35 @@
     "ordered-loose#read": {
       "key": "c96b32e2a051ff8c",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"one\"}]}],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"two\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"one\"}]}],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"two\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-loose#write:commonmark": {
-      "key": "bbc7e20c465b6a59",
+      "key": "e03163ec9edbbc61",
       "exit": 0,
       "stdout": "1.  one\n\n2.  two\n",
       "stderr": ""
     },
     "ordered-loose#write:gfm": {
-      "key": "3fc0bc68e5c29eec",
+      "key": "1c00717fc885e35c",
       "exit": 0,
       "stdout": "1.  one\n\n2.  two\n",
       "stderr": ""
     },
     "ordered-loose#write:markdown": {
-      "key": "82e79d1c4cc49f3e",
+      "key": "615c3d715cac7146",
       "exit": 0,
       "stdout": "1.  one\n\n2.  two\n",
       "stderr": ""
     },
     "ordered-loose#write:markdown_strict": {
-      "key": "283b7324a07b5a7b",
+      "key": "678aff0ebe8ad9cb",
       "exit": 0,
       "stdout": "1.  one\n\n2.  two\n",
       "stderr": ""
     },
     "ordered-loose#write:plain": {
-      "key": "dc6694bec18c9a7e",
+      "key": "ecb40c65251e0886",
       "exit": 0,
       "stdout": "1.  one\n\n2.  two\n",
       "stderr": ""
@@ -3754,47 +3754,47 @@
     "ordered-loweralpha-defaultdelim#read": {
       "key": "167a896ee97174b5",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"LowerAlpha\"},{\"t\":\"DefaultDelim\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"LowerAlpha\"},{\"t\":\"DefaultDelim\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-loweralpha-defaultdelim#write:commonmark": {
-      "key": "e29d12dddb6b4b4a",
+      "key": "2290ee5ba467402a",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-loweralpha-defaultdelim#write:commonmark_x": {
-      "key": "0d412a7cc914b3e9",
+      "key": "aafe546526002041",
       "exit": 0,
       "stdout": "c.  a\nd.  b\n",
       "stderr": ""
     },
     "ordered-loweralpha-defaultdelim#write:gfm": {
-      "key": "32a879bbb8cc4db9",
+      "key": "d707f4f122141bb1",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-loweralpha-defaultdelim#write:markdown": {
-      "key": "e1d7c1347181e2ff",
+      "key": "ba6c86c1df7c98af",
       "exit": 0,
       "stdout": "c.  a\nd.  b\n",
       "stderr": ""
     },
     "ordered-loweralpha-defaultdelim#write:markdown-fancy_lists": {
-      "key": "a07c65e2f8848769",
+      "key": "f32d9fa9e4ea7bc1",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-loweralpha-defaultdelim#write:markdown_strict": {
-      "key": "3871f71302f7a360",
+      "key": "efeef6c5680387f8",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-loweralpha-defaultdelim#write:plain": {
-      "key": "6008742897a1a73f",
+      "key": "f056de3faa07abef",
       "exit": 0,
       "stdout": "c.  a\nd.  b\n",
       "stderr": ""
@@ -3844,47 +3844,47 @@
     "ordered-loweralpha-oneparen#read": {
       "key": "9a940652dbebdde9",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"LowerAlpha\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"LowerAlpha\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-loweralpha-oneparen#write:commonmark": {
-      "key": "58d2acd414b2cf12",
+      "key": "79f003c2653f08fa",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-loweralpha-oneparen#write:commonmark_x": {
-      "key": "a03a441917549105",
+      "key": "40aed334960400f5",
       "exit": 0,
       "stdout": "c)  a\nd)  b\n",
       "stderr": ""
     },
     "ordered-loweralpha-oneparen#write:gfm": {
-      "key": "8bdadcb7eabe8df5",
+      "key": "93704f05e982b065",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-loweralpha-oneparen#write:markdown": {
-      "key": "92b15067c0c5ce0f",
+      "key": "66d6426ee6b396f7",
       "exit": 0,
       "stdout": "c)  a\nd)  b\n",
       "stderr": ""
     },
     "ordered-loweralpha-oneparen#write:markdown-fancy_lists": {
-      "key": "e8698f5dd63eec85",
+      "key": "6718a35840246475",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-loweralpha-oneparen#write:markdown_strict": {
-      "key": "201b18176a56e34c",
+      "key": "8b0faaa97fa47a3c",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-loweralpha-oneparen#write:plain": {
-      "key": "ce1b28f0164e344f",
+      "key": "85dcbbb2813d1537",
       "exit": 0,
       "stdout": "c)  a\nd)  b\n",
       "stderr": ""
@@ -3934,47 +3934,47 @@
     "ordered-loweralpha-period#read": {
       "key": "3fec794ca8554478",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"LowerAlpha\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"LowerAlpha\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-loweralpha-period#write:commonmark": {
-      "key": "afb076c14bf88fdd",
+      "key": "c4cebedf16ec7edd",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-loweralpha-period#write:commonmark_x": {
-      "key": "f0b7c96bd2a37002",
+      "key": "45aa23ef7dddb79a",
       "exit": 0,
       "stdout": "c.  a\nd.  b\n",
       "stderr": ""
     },
     "ordered-loweralpha-period#write:gfm": {
-      "key": "b1d068c9ae617772",
+      "key": "78775cf8f696dc0a",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-loweralpha-period#write:markdown": {
-      "key": "130113f5ed060a98",
+      "key": "217739d147efba28",
       "exit": 0,
       "stdout": "c.  a\nd.  b\n",
       "stderr": ""
     },
     "ordered-loweralpha-period#write:markdown-fancy_lists": {
-      "key": "9da6133d910ddf82",
+      "key": "5c702294bdd6ef1a",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-loweralpha-period#write:markdown_strict": {
-      "key": "33344a90bcb893fb",
+      "key": "306121151a7a9603",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-loweralpha-period#write:plain": {
-      "key": "46f87503786969d8",
+      "key": "2d584de8238f5f68",
       "exit": 0,
       "stdout": "c.  a\nd.  b\n",
       "stderr": ""
@@ -4024,47 +4024,47 @@
     "ordered-loweralpha-twoparens#read": {
       "key": "624e687f2f7363ef",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"LowerAlpha\"},{\"t\":\"TwoParens\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"LowerAlpha\"},{\"t\":\"TwoParens\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-loweralpha-twoparens#write:commonmark": {
-      "key": "1b7fce3ecac38134",
+      "key": "f7d96550a8f37d04",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-loweralpha-twoparens#write:commonmark_x": {
-      "key": "78c281541ebd5c85",
+      "key": "c314cd897e0e519d",
       "exit": 0,
       "stdout": "(c) a\n(d) b\n",
       "stderr": ""
     },
     "ordered-loweralpha-twoparens#write:gfm": {
-      "key": "01a61d2c5bfb5e95",
+      "key": "ba7b10905985ec4d",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-loweralpha-twoparens#write:markdown": {
-      "key": "7aff7b5e45abcdf3",
+      "key": "a8b21ad7ef074133",
       "exit": 0,
       "stdout": "(c) a\n(d) b\n",
       "stderr": ""
     },
     "ordered-loweralpha-twoparens#write:markdown-fancy_lists": {
-      "key": "0b7ae72486f6d705",
+      "key": "2944fa239317641d",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-loweralpha-twoparens#write:markdown_strict": {
-      "key": "c0a57405fed33592",
+      "key": "a9860b99f401a0ea",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-loweralpha-twoparens#write:plain": {
-      "key": "a160eab5ab16e133",
+      "key": "f2354acd24bef573",
       "exit": 0,
       "stdout": "(c) a\n(d) b\n",
       "stderr": ""
@@ -4114,47 +4114,47 @@
     "ordered-lowerroman-defaultdelim#read": {
       "key": "6ab93af8196e96ec",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"LowerRoman\"},{\"t\":\"DefaultDelim\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"LowerRoman\"},{\"t\":\"DefaultDelim\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-lowerroman-defaultdelim#write:commonmark": {
-      "key": "69d730a9da1e0101",
+      "key": "e84b9bad958da9e1",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-lowerroman-defaultdelim#write:commonmark_x": {
-      "key": "1c6f88d71c91ff7e",
+      "key": "ee9ca0741fed33e6",
       "exit": 0,
       "stdout": "iii. a\niv. b\n",
       "stderr": ""
     },
     "ordered-lowerroman-defaultdelim#write:gfm": {
-      "key": "663d1563b393b04e",
+      "key": "7ef001b10c306c16",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-lowerroman-defaultdelim#write:markdown": {
-      "key": "13fae4de33fa18d0",
+      "key": "da4458e666df70c0",
       "exit": 0,
       "stdout": "iii. a\niv. b\n",
       "stderr": ""
     },
     "ordered-lowerroman-defaultdelim#write:markdown-fancy_lists": {
-      "key": "afaac43d4c01d2fe",
+      "key": "36cbebb8ded78f66",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-lowerroman-defaultdelim#write:markdown_strict": {
-      "key": "43df460726778e23",
+      "key": "de4b6b894328084b",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-lowerroman-defaultdelim#write:plain": {
-      "key": "604e2582815b6d10",
+      "key": "84b12b47fed2db00",
       "exit": 0,
       "stdout": "iii. a\niv. b\n",
       "stderr": ""
@@ -4204,47 +4204,47 @@
     "ordered-lowerroman-oneparen#read": {
       "key": "00f2773d59da7fe4",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"LowerRoman\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"LowerRoman\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-lowerroman-oneparen#write:commonmark": {
-      "key": "298a90cfc25f1ca5",
+      "key": "d4e56ef8f5a14f5d",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-lowerroman-oneparen#write:commonmark_x": {
-      "key": "1304fa1a0616dd96",
+      "key": "d7a54276e38dd2c6",
       "exit": 0,
       "stdout": "iii) a\niv) b\n",
       "stderr": ""
     },
     "ordered-lowerroman-oneparen#write:gfm": {
-      "key": "22d14bfa38485fc6",
+      "key": "744c0c12ccb8c7f6",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-lowerroman-oneparen#write:markdown": {
-      "key": "0f05b2307f329104",
+      "key": "bab80239842f589c",
       "exit": 0,
       "stdout": "iii) a\niv) b\n",
       "stderr": ""
     },
     "ordered-lowerroman-oneparen#write:markdown-fancy_lists": {
-      "key": "5b34455ec5013916",
+      "key": "fe0f129a8dae3646",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-lowerroman-oneparen#write:markdown_strict": {
-      "key": "fa4789431ae3cd43",
+      "key": "8cea83b331875f73",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-lowerroman-oneparen#write:plain": {
-      "key": "83ad286dd88ef544",
+      "key": "6aafb36974b9b9dc",
       "exit": 0,
       "stdout": "iii) a\niv) b\n",
       "stderr": ""
@@ -4294,47 +4294,47 @@
     "ordered-lowerroman-period#read": {
       "key": "3e8e93eda6b455e9",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"LowerRoman\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"LowerRoman\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-lowerroman-period#write:commonmark": {
-      "key": "6bc8b6fede613f66",
+      "key": "80e6ff1ca9552e66",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-lowerroman-period#write:commonmark_x": {
-      "key": "1d2baa65cc599535",
+      "key": "9dad32ae1354bb3d",
       "exit": 0,
       "stdout": "iii. a\niv. b\n",
       "stderr": ""
     },
     "ordered-lowerroman-period#write:gfm": {
-      "key": "725fede896a9b9a5",
+      "key": "24fb5fefd93c102d",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-lowerroman-period#write:markdown": {
-      "key": "f10ff551e249c8ff",
+      "key": "350dba67c665b3cf",
       "exit": 0,
       "stdout": "iii. a\niv. b\n",
       "stderr": ""
     },
     "ordered-lowerroman-period#write:markdown-fancy_lists": {
-      "key": "ca19f4378ac404b5",
+      "key": "b4733153534df2bd",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-lowerroman-period#write:markdown_strict": {
-      "key": "22d578f7e3ab04b8",
+      "key": "d3f3637fcc06a270",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-lowerroman-period#write:plain": {
-      "key": "aed54ac0131f433f",
+      "key": "f82cfbd7105be00f",
       "exit": 0,
       "stdout": "iii. a\niv. b\n",
       "stderr": ""
@@ -4384,47 +4384,47 @@
     "ordered-lowerroman-twoparens#read": {
       "key": "eaaf54c31bb715f0",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"LowerRoman\"},{\"t\":\"TwoParens\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"LowerRoman\"},{\"t\":\"TwoParens\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-lowerroman-twoparens#write:commonmark": {
-      "key": "ad418206c9c2d62d",
+      "key": "c86d2bce974a1f7d",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-lowerroman-twoparens#write:commonmark_x": {
-      "key": "3f3216f56c623e00",
+      "key": "4633c233bd5aa4c8",
       "exit": 0,
       "stdout": "(iii) a\n(iv) b\n",
       "stderr": ""
     },
     "ordered-lowerroman-twoparens#write:gfm": {
-      "key": "ee75b1e4b08166d0",
+      "key": "5867e47ec4c01338",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-lowerroman-twoparens#write:markdown": {
-      "key": "a9b11b3c18077842",
+      "key": "0d7499037a9d1e82",
       "exit": 0,
       "stdout": "(iii) a\n(iv) b\n",
       "stderr": ""
     },
     "ordered-lowerroman-twoparens#write:markdown-fancy_lists": {
-      "key": "d1ea7cc5d49bb880",
+      "key": "ac63eecdd263b748",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-lowerroman-twoparens#write:markdown_strict": {
-      "key": "63b768f40503b43f",
+      "key": "ece521e1ed78d047",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-lowerroman-twoparens#write:plain": {
-      "key": "062368e136acbe82",
+      "key": "20e6eaaaf71a9fc2",
       "exit": 0,
       "stdout": "(iii) a\n(iv) b\n",
       "stderr": ""
@@ -4468,41 +4468,41 @@
     "ordered-nested#read": {
       "key": "f8097e544126b3a9",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]},{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"LowerAlpha\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"c\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]},{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"LowerAlpha\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"c\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-nested#write:commonmark": {
-      "key": "f438323ad18e04c6",
+      "key": "8a63ce3a40f7f6ae",
       "exit": 0,
       "stdout": "1.  a\n    1.  b\n2.  c\n",
       "stderr": ""
     },
     "ordered-nested#write:gfm": {
-      "key": "e0daa8b7b1ffa527",
+      "key": "ccb3b2f8c2a37fef",
       "exit": 0,
       "stdout": "1.  a\n    1.  b\n2.  c\n",
       "stderr": ""
     },
     "ordered-nested#write:markdown": {
-      "key": "8c272c97a5a1e601",
+      "key": "17de18cad9051009",
       "exit": 0,
       "stdout": "1.  a\n    a.  b\n2.  c\n",
       "stderr": ""
     },
     "ordered-nested#write:markdown-fancy_lists": {
-      "key": "c265466f81abaa77",
+      "key": "6479dcee1aaeea3f",
       "exit": 0,
       "stdout": "1.  a\n    1.  b\n2.  c\n",
       "stderr": ""
     },
     "ordered-nested#write:markdown_strict": {
-      "key": "dd0ae607159e8668",
+      "key": "53966e7f31be1e80",
       "exit": 0,
       "stdout": "1.  a\n    1.  b\n2.  c\n",
       "stderr": ""
     },
     "ordered-nested#write:plain": {
-      "key": "a601895d46925fc1",
+      "key": "6fa65d64d1c21dc9",
       "exit": 0,
       "stdout": "1.  a\n    a.  b\n2.  c\n",
       "stderr": ""
@@ -4552,47 +4552,47 @@
     "ordered-start-0#read": {
       "key": "e0ba6232422e8884",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[0,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[0,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-start-0#write:commonmark": {
-      "key": "192bb28e99bd8a61",
+      "key": "71518940d44c8cc9",
       "exit": 0,
       "stdout": "0.  a\n1.  b\n",
       "stderr": ""
     },
     "ordered-start-0#write:commonmark_x": {
-      "key": "7ad9bdc12e1d0058",
+      "key": "c2748c363de908b8",
       "exit": 0,
       "stdout": "0.  a\n1.  b\n",
       "stderr": ""
     },
     "ordered-start-0#write:gfm": {
-      "key": "0b6fb217ac9ad788",
+      "key": "7faa7cb98db21968",
       "exit": 0,
       "stdout": "0.  a\n1.  b\n",
       "stderr": ""
     },
     "ordered-start-0#write:markdown": {
-      "key": "fc2c6d36b54cbbb2",
+      "key": "ada6a8d781fea7fa",
       "exit": 0,
       "stdout": "0.  a\n1.  b\n",
       "stderr": ""
     },
     "ordered-start-0#write:markdown-startnum": {
-      "key": "315509227bac28fa",
+      "key": "061d603ca9cf5a92",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-start-0#write:markdown_strict": {
-      "key": "5dcb2258b9354deb",
+      "key": "4a5236d58302991b",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-start-0#write:plain": {
-      "key": "f6843e34abfdcdf2",
+      "key": "d7167f8051aefd3a",
       "exit": 0,
       "stdout": "0.  a\n1.  b\n",
       "stderr": ""
@@ -4642,47 +4642,47 @@
     "ordered-start-10#read": {
       "key": "2739341d4429ac9a",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[10,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[10,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-start-10#write:commonmark": {
-      "key": "3f68d124cd904557",
+      "key": "ec5de7e7d6491337",
       "exit": 0,
       "stdout": "10. a\n11. b\n",
       "stderr": ""
     },
     "ordered-start-10#write:commonmark_x": {
-      "key": "d38472c90ff34f4c",
+      "key": "b62fe06d4c88e974",
       "exit": 0,
       "stdout": "10. a\n11. b\n",
       "stderr": ""
     },
     "ordered-start-10#write:gfm": {
-      "key": "63c906d6571e0cbc",
+      "key": "704b8886627a4124",
       "exit": 0,
       "stdout": "10. a\n11. b\n",
       "stderr": ""
     },
     "ordered-start-10#write:markdown": {
-      "key": "910b5318c59d7cda",
+      "key": "32c1dea6ab10b0aa",
       "exit": 0,
       "stdout": "10. a\n11. b\n",
       "stderr": ""
     },
     "ordered-start-10#write:markdown-startnum": {
-      "key": "ce7795958d69bbf2",
+      "key": "fcc70fef233f0772",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-start-10#write:markdown_strict": {
-      "key": "bb5c4f7dc2bd052d",
+      "key": "6647e1e6c742d995",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-start-10#write:plain": {
-      "key": "abfd31145ff4249a",
+      "key": "069ca70b956b046a",
       "exit": 0,
       "stdout": "10. a\n11. b\n",
       "stderr": ""
@@ -4732,47 +4732,47 @@
     "ordered-start-100#read": {
       "key": "52322d53998b0af5",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[100,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[100,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-start-100#write:commonmark": {
-      "key": "9404cb919a328412",
+      "key": "dc94e444cf457a6a",
       "exit": 0,
       "stdout": "100. a\n101. b\n",
       "stderr": ""
     },
     "ordered-start-100#write:commonmark_x": {
-      "key": "375d9077be5da4eb",
+      "key": "0e5988a22dd8ea5b",
       "exit": 0,
       "stdout": "100. a\n101. b\n",
       "stderr": ""
     },
     "ordered-start-100#write:gfm": {
-      "key": "dcac69807555879b",
+      "key": "2b1fa6927e526d4b",
       "exit": 0,
       "stdout": "100. a\n101. b\n",
       "stderr": ""
     },
     "ordered-start-100#write:markdown": {
-      "key": "7a5fb5aea2f7de79",
+      "key": "0e84722e254974b1",
       "exit": 0,
       "stdout": "100. a\n101. b\n",
       "stderr": ""
     },
     "ordered-start-100#write:markdown-startnum": {
-      "key": "c41b332877de0e81",
+      "key": "927594e45ffd73f9",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-start-100#write:markdown_strict": {
-      "key": "bca38705c2447010",
+      "key": "2e9b8dae65140960",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-start-100#write:plain": {
-      "key": "32dbdd5a81986db9",
+      "key": "b5a8d409c4b64af1",
       "exit": 0,
       "stdout": "100. a\n101. b\n",
       "stderr": ""
@@ -4822,47 +4822,47 @@
     "ordered-start-2#read": {
       "key": "ff1a88405c0dbad2",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[2,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[2,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-start-2#write:commonmark": {
-      "key": "57f8c4a26b60d55b",
+      "key": "1bd87207e8506ec3",
       "exit": 0,
       "stdout": "2.  a\n3.  b\n",
       "stderr": ""
     },
     "ordered-start-2#write:commonmark_x": {
-      "key": "50ea84b471294b9a",
+      "key": "d255cf2fadc008fa",
       "exit": 0,
       "stdout": "2.  a\n3.  b\n",
       "stderr": ""
     },
     "ordered-start-2#write:gfm": {
-      "key": "8edcbe21b65863ca",
+      "key": "31642f8c89d8852a",
       "exit": 0,
       "stdout": "2.  a\n3.  b\n",
       "stderr": ""
     },
     "ordered-start-2#write:markdown": {
-      "key": "da9481dc5fa38830",
+      "key": "9dc565de1227a7b8",
       "exit": 0,
       "stdout": "2.  a\n3.  b\n",
       "stderr": ""
     },
     "ordered-start-2#write:markdown-startnum": {
-      "key": "2173c6290bd528b8",
+      "key": "a870eb4cb44fbd90",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-start-2#write:markdown_strict": {
-      "key": "dbced75df88291b1",
+      "key": "a5848d4f7875a921",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-start-2#write:plain": {
-      "key": "337880868d43cd70",
+      "key": "a2989364d57a6cf8",
       "exit": 0,
       "stdout": "2.  a\n3.  b\n",
       "stderr": ""
@@ -4912,47 +4912,47 @@
     "ordered-start-9#read": {
       "key": "2ace37166a6fd853",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[9,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[9,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-start-9#write:commonmark": {
-      "key": "f4e03f7219cf89a8",
+      "key": "31d3cc67baff4b00",
       "exit": 0,
       "stdout": "9.  a\n10. b\n",
       "stderr": ""
     },
     "ordered-start-9#write:commonmark_x": {
-      "key": "882fea6f42e5a491",
+      "key": "c72e7f9895c074f1",
       "exit": 0,
       "stdout": "9.  a\n10. b\n",
       "stderr": ""
     },
     "ordered-start-9#write:gfm": {
-      "key": "3eea2e78b7207141",
+      "key": "699fc735627ccc21",
       "exit": 0,
       "stdout": "9.  a\n10. b\n",
       "stderr": ""
     },
     "ordered-start-9#write:markdown": {
-      "key": "3be53a8ffbb59973",
+      "key": "b93ffdd7f462382b",
       "exit": 0,
       "stdout": "9.  a\n10. b\n",
       "stderr": ""
     },
     "ordered-start-9#write:markdown-startnum": {
-      "key": "3cee5e22ee0fb92b",
+      "key": "a555ef831f215653",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-start-9#write:markdown_strict": {
-      "key": "fb79b7cc993aadba",
+      "key": "6d48f5a69fd1622a",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-start-9#write:plain": {
-      "key": "3b73fe0859702bb3",
+      "key": "3967ea0c71a99d6b",
       "exit": 0,
       "stdout": "9.  a\n10. b\n",
       "stderr": ""
@@ -5002,47 +5002,47 @@
     "ordered-start-neg3#read": {
       "key": "7b130bf8acb5c67f",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[-3,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[-3,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-start-neg3#write:commonmark": {
-      "key": "c1b53f328283d728",
+      "key": "75d2d43f97ae5e08",
       "exit": 0,
       "stdout": "-3. a\n-2. b\n",
       "stderr": ""
     },
     "ordered-start-neg3#write:commonmark_x": {
-      "key": "d764a16693993d93",
+      "key": "469190c2589aa50b",
       "exit": 0,
       "stdout": "-3. a\n-2. b\n",
       "stderr": ""
     },
     "ordered-start-neg3#write:gfm": {
-      "key": "8aa28e6dc9df1ae3",
+      "key": "ab3725066d67299b",
       "exit": 0,
       "stdout": "-3. a\n-2. b\n",
       "stderr": ""
     },
     "ordered-start-neg3#write:markdown": {
-      "key": "a9c0facd04aac8c5",
+      "key": "b9249a4a23b6c9b5",
       "exit": 0,
       "stdout": "-3. a\n-2. b\n",
       "stderr": ""
     },
     "ordered-start-neg3#write:markdown-startnum": {
-      "key": "59a067ec0ea0366d",
+      "key": "87efe245a47581ed",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-start-neg3#write:markdown_strict": {
-      "key": "db627fdd38d059aa",
+      "key": "04c675197380a0a2",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-start-neg3#write:plain": {
-      "key": "cf20909242d02985",
+      "key": "414ae56d4f86f075",
       "exit": 0,
       "stdout": "-3. a\n-2. b\n",
       "stderr": ""
@@ -5080,35 +5080,35 @@
     "ordered-ten-items#read": {
       "key": "4cb227ffcf4c586b",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"i1\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"i2\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"i3\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"i4\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"i5\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"i6\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"i7\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"i8\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"i9\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"i10\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"i11\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"i1\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"i2\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"i3\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"i4\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"i5\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"i6\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"i7\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"i8\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"i9\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"i10\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"i11\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-ten-items#write:commonmark": {
-      "key": "d1d79215c7fe9698",
+      "key": "a76ef10fbba98ec0",
       "exit": 0,
       "stdout": "1.  i1\n2.  i2\n3.  i3\n4.  i4\n5.  i5\n6.  i6\n7.  i7\n8.  i8\n9.  i9\n10. i10\n11. i11\n",
       "stderr": ""
     },
     "ordered-ten-items#write:gfm": {
-      "key": "9c87445a0bb15c1f",
+      "key": "c36c258226902b17",
       "exit": 0,
       "stdout": "1.  i1\n2.  i2\n3.  i3\n4.  i4\n5.  i5\n6.  i6\n7.  i7\n8.  i8\n9.  i9\n10. i10\n11. i11\n",
       "stderr": ""
     },
     "ordered-ten-items#write:markdown": {
-      "key": "2aeb4c795fe15cd5",
+      "key": "64c4073cdc36f3c5",
       "exit": 0,
       "stdout": "1.  i1\n2.  i2\n3.  i3\n4.  i4\n5.  i5\n6.  i6\n7.  i7\n8.  i8\n9.  i9\n10. i10\n11. i11\n",
       "stderr": ""
     },
     "ordered-ten-items#write:markdown_strict": {
-      "key": "05defa24584682ee",
+      "key": "9c2285de11cc64de",
       "exit": 0,
       "stdout": "1.  i1\n2.  i2\n3.  i3\n4.  i4\n5.  i5\n6.  i6\n7.  i7\n8.  i8\n9.  i9\n10. i10\n11. i11\n",
       "stderr": ""
     },
     "ordered-ten-items#write:plain": {
-      "key": "c3998f301ae80c15",
+      "key": "4b116736e72da505",
       "exit": 0,
       "stdout": "1.  i1\n2.  i2\n3.  i3\n4.  i4\n5.  i5\n6.  i6\n7.  i7\n8.  i8\n9.  i9\n10. i10\n11. i11\n",
       "stderr": ""
@@ -5146,35 +5146,35 @@
     "ordered-ten-nested#read": {
       "key": "b792ddab425db8b0",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"ten\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"sub\"}]}]]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"ten\"}]},{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"sub\"}]}]]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-ten-nested#write:commonmark": {
-      "key": "9a67121a724878cd",
+      "key": "bd5687d28c6ae935",
       "exit": 0,
       "stdout": "1.  x\n2.  x\n3.  x\n4.  x\n5.  x\n6.  x\n7.  x\n8.  x\n9.  x\n10. ten\n    - sub\n",
       "stderr": ""
     },
     "ordered-ten-nested#write:gfm": {
-      "key": "976eb21906062722",
+      "key": "8057c56c94d88fda",
       "exit": 0,
       "stdout": "1.  x\n2.  x\n3.  x\n4.  x\n5.  x\n6.  x\n7.  x\n8.  x\n9.  x\n10. ten\n    - sub\n",
       "stderr": ""
     },
     "ordered-ten-nested#write:markdown": {
-      "key": "7c6f285aa4b76338",
+      "key": "52a2ae36dd1d6f68",
       "exit": 0,
       "stdout": "1.  x\n2.  x\n3.  x\n4.  x\n5.  x\n6.  x\n7.  x\n8.  x\n9.  x\n10. ten\n    - sub\n",
       "stderr": ""
     },
     "ordered-ten-nested#write:markdown_strict": {
-      "key": "8872f5fa449f7e93",
+      "key": "adc498300cfce683",
       "exit": 0,
       "stdout": "1.  x\n2.  x\n3.  x\n4.  x\n5.  x\n6.  x\n7.  x\n8.  x\n9.  x\n10. ten\n    - sub\n",
       "stderr": ""
     },
     "ordered-ten-nested#write:plain": {
-      "key": "07ab242daa50c678",
+      "key": "cc051ad6fc93b6a8",
       "exit": 0,
       "stdout": "1.  x\n2.  x\n3.  x\n4.  x\n5.  x\n6.  x\n7.  x\n8.  x\n9.  x\n10. ten\n    - sub\n",
       "stderr": ""
@@ -5218,41 +5218,41 @@
     "ordered-tight#read": {
       "key": "bf718e1860ba9d4c",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"one\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"two\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"one\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"two\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-tight#write:commonmark": {
-      "key": "b19aa361701aeeb9",
+      "key": "e00923d8e1f4cdc9",
       "exit": 0,
       "stdout": "1.  one\n2.  two\n",
       "stderr": ""
     },
     "ordered-tight#write:gfm": {
-      "key": "9f5cbb1d21329e64",
+      "key": "c56e4309d12a509c",
       "exit": 0,
       "stdout": "1.  one\n2.  two\n",
       "stderr": ""
     },
     "ordered-tight#write:markdown": {
-      "key": "26b86593d1c8a50a",
+      "key": "71c0fd533c867b4a",
       "exit": 0,
       "stdout": "1.  one\n2.  two\n",
       "stderr": ""
     },
     "ordered-tight#write:markdown-fancy_lists": {
-      "key": "819a8ce34721ef74",
+      "key": "84bc1f5fc4a5f3ac",
       "exit": 0,
       "stdout": "1.  one\n2.  two\n",
       "stderr": ""
     },
     "ordered-tight#write:markdown_strict": {
-      "key": "2a310d1cc5949e1f",
+      "key": "6c227c68acbeeb47",
       "exit": 0,
       "stdout": "1.  one\n2.  two\n",
       "stderr": ""
     },
     "ordered-tight#write:plain": {
-      "key": "b9dbed6afdc0d74a",
+      "key": "6849247a4e34b78a",
       "exit": 0,
       "stdout": "1.  one\n2.  two\n",
       "stderr": ""
@@ -5302,47 +5302,47 @@
     "ordered-upperalpha-defaultdelim#read": {
       "key": "8dda526a99d3d266",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"UpperAlpha\"},{\"t\":\"DefaultDelim\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"UpperAlpha\"},{\"t\":\"DefaultDelim\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-upperalpha-defaultdelim#write:commonmark": {
-      "key": "1a2a2c3946c1e46f",
+      "key": "c1b5214b445644cf",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-upperalpha-defaultdelim#write:commonmark_x": {
-      "key": "d5a2f41eb62d9320",
+      "key": "b5ae8b4dc3c30358",
       "exit": 0,
       "stdout": "C.  a\nD.  b\n",
       "stderr": ""
     },
     "ordered-upperalpha-defaultdelim#write:gfm": {
-      "key": "e825245bbfcdd2b0",
+      "key": "25f1967e27ee7f08",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-upperalpha-defaultdelim#write:markdown": {
-      "key": "8ddf6367af4f848e",
+      "key": "03ffeb75b320027e",
       "exit": 0,
       "stdout": "C.  a\nD.  b\n",
       "stderr": ""
     },
     "ordered-upperalpha-defaultdelim#write:markdown-fancy_lists": {
-      "key": "68de2f84e59d66a0",
+      "key": "fdddd69282ad5ed8",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-upperalpha-defaultdelim#write:markdown_strict": {
-      "key": "c3b0d6a1547e616d",
+      "key": "c5a86c843f679c45",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-upperalpha-defaultdelim#write:plain": {
-      "key": "9bd16ea5d95a65ce",
+      "key": "a0f73492409eb3be",
       "exit": 0,
       "stdout": "C.  a\nD.  b\n",
       "stderr": ""
@@ -5392,47 +5392,47 @@
     "ordered-upperalpha-oneparen#read": {
       "key": "eae63544e4bc4fba",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"UpperAlpha\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"UpperAlpha\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-upperalpha-oneparen#write:commonmark": {
-      "key": "1d502a86f29db3bf",
+      "key": "3674f5e48b7d0b27",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-upperalpha-oneparen#write:commonmark_x": {
-      "key": "7fdc5079f9de578c",
+      "key": "fc4c5b3f6ec6e7fc",
       "exit": 0,
       "stdout": "C)  a\nD)  b\n",
       "stderr": ""
     },
     "ordered-upperalpha-oneparen#write:gfm": {
-      "key": "477864c2c38174fc",
+      "key": "16f4ef1ce9a5576c",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-upperalpha-oneparen#write:markdown": {
-      "key": "c4c8cfc2c6a54bae",
+      "key": "e0dc13b346eda376",
       "exit": 0,
       "stdout": "C)  a\nD)  b\n",
       "stderr": ""
     },
     "ordered-upperalpha-oneparen#write:markdown-fancy_lists": {
-      "key": "c80b9bbeb8c8b30c",
+      "key": "22b62b6318e74b7c",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-upperalpha-oneparen#write:markdown_strict": {
-      "key": "52b31809a5ad6a71",
+      "key": "cc7a510501cd14e1",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-upperalpha-oneparen#write:plain": {
-      "key": "5fb7639a46e9fbee",
+      "key": "8f51558da67445b6",
       "exit": 0,
       "stdout": "C)  a\nD)  b\n",
       "stderr": ""
@@ -5482,47 +5482,47 @@
     "ordered-upperalpha-period#read": {
       "key": "13d116ff6452c94b",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"UpperAlpha\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"UpperAlpha\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-upperalpha-period#write:commonmark": {
-      "key": "25a0f158f349086c",
+      "key": "3abf3976be3cf76c",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-upperalpha-period#write:commonmark_x": {
-      "key": "af367e6b027bb74f",
+      "key": "cd56a3253c085e47",
       "exit": 0,
       "stdout": "C.  a\nD.  b\n",
       "stderr": ""
     },
     "ordered-upperalpha-period#write:gfm": {
-      "key": "b27594fa060fc6bf",
+      "key": "7c172123f6d0baf7",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-upperalpha-period#write:markdown": {
-      "key": "64e9cfac3a8abd05",
+      "key": "1c2ac1eb21854215",
       "exit": 0,
       "stdout": "C.  a\nD.  b\n",
       "stderr": ""
     },
     "ordered-upperalpha-period#write:markdown-fancy_lists": {
-      "key": "5c24c83cc0e626cf",
+      "key": "e41ca1ca7c0195c7",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-upperalpha-period#write:markdown_strict": {
-      "key": "1ef4f530a0ce4b8a",
+      "key": "51380760e20c6052",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-upperalpha-period#write:plain": {
-      "key": "145bce259f3c2045",
+      "key": "5dbaf3f94ca40055",
       "exit": 0,
       "stdout": "C.  a\nD.  b\n",
       "stderr": ""
@@ -5572,47 +5572,47 @@
     "ordered-upperalpha-twoparens#read": {
       "key": "860b39ceb94ed24a",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"UpperAlpha\"},{\"t\":\"TwoParens\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"UpperAlpha\"},{\"t\":\"TwoParens\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-upperalpha-twoparens#write:commonmark": {
-      "key": "efc04c7c918047a7",
+      "key": "cafbac9564a31777",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-upperalpha-twoparens#write:commonmark_x": {
-      "key": "8970ff9ac7e99ad6",
+      "key": "940a767fb977312e",
       "exit": 0,
       "stdout": "(C) a\n(D) b\n",
       "stderr": ""
     },
     "ordered-upperalpha-twoparens#write:gfm": {
-      "key": "ed6696f2af941666",
+      "key": "4107a94fe3106fde",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-upperalpha-twoparens#write:markdown": {
-      "key": "a5566ba4b6a97344",
+      "key": "6123b28eb76b2284",
       "exit": 0,
       "stdout": "(C) a\n(D) b\n",
       "stderr": ""
     },
     "ordered-upperalpha-twoparens#write:markdown-fancy_lists": {
-      "key": "1c29656b30231556",
+      "key": "fa3aa319ce8043ae",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-upperalpha-twoparens#write:markdown_strict": {
-      "key": "f6e6d21aad639b55",
+      "key": "46c2bdaac172c2ad",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-upperalpha-twoparens#write:plain": {
-      "key": "59d2826c737ac284",
+      "key": "1c8c3b1395bc9ac4",
       "exit": 0,
       "stdout": "(C) a\n(D) b\n",
       "stderr": ""
@@ -5662,47 +5662,47 @@
     "ordered-upperroman-defaultdelim#read": {
       "key": "c1d08a6261156667",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"UpperRoman\"},{\"t\":\"DefaultDelim\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"UpperRoman\"},{\"t\":\"DefaultDelim\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-upperroman-defaultdelim#write:commonmark": {
-      "key": "ae8479419b8d1380",
+      "key": "e1b8e9589df507e0",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-upperroman-defaultdelim#write:commonmark_x": {
-      "key": "755113ff3bdd63e3",
+      "key": "94c67fec99f5a6ab",
       "exit": 0,
       "stdout": "III. a\nIV. b\n",
       "stderr": ""
     },
     "ordered-upperroman-defaultdelim#write:gfm": {
-      "key": "9b4b8b503772fbf3",
+      "key": "cfa75f53cce5d55b",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-upperroman-defaultdelim#write:markdown": {
-      "key": "5ac090b079347915",
+      "key": "32df75638dcdd005",
       "exit": 0,
       "stdout": "III. a\nIV. b\n",
       "stderr": ""
     },
     "ordered-upperroman-defaultdelim#write:markdown-fancy_lists": {
-      "key": "088c4f656b4d3763",
+      "key": "dcf5cb3158e0022b",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-upperroman-defaultdelim#write:markdown_strict": {
-      "key": "f550594c8d297432",
+      "key": "e98cc90df77b4d1a",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-upperroman-defaultdelim#write:plain": {
-      "key": "8cd7d1e911c66a55",
+      "key": "535525064df63045",
       "exit": 0,
       "stdout": "III. a\nIV. b\n",
       "stderr": ""
@@ -5752,47 +5752,47 @@
     "ordered-upperroman-oneparen#read": {
       "key": "9301443d71df0797",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"UpperRoman\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"UpperRoman\"},{\"t\":\"OneParen\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-upperroman-oneparen#write:commonmark": {
-      "key": "be7c55d441ae95f4",
+      "key": "566d1e89dfc3e30c",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-upperroman-oneparen#write:commonmark_x": {
-      "key": "269b5e7abf9f6e83",
+      "key": "91dd1eb63b914d33",
       "exit": 0,
       "stdout": "III) a\nIV) b\n",
       "stderr": ""
     },
     "ordered-upperroman-oneparen#write:gfm": {
-      "key": "dd092839904bda33",
+      "key": "27db04ce65d3c3e3",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-upperroman-oneparen#write:markdown": {
-      "key": "82e58496e1fe30d1",
+      "key": "f1f0d5e6b17a3909",
       "exit": 0,
       "stdout": "III) a\nIV) b\n",
       "stderr": ""
     },
     "ordered-upperroman-oneparen#write:markdown-fancy_lists": {
-      "key": "6ecaa9bf7e89ca03",
+      "key": "b846eed9e5b1b0b3",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-upperroman-oneparen#write:markdown_strict": {
-      "key": "7b61af1189af3632",
+      "key": "a6ee746df9e37ea2",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-upperroman-oneparen#write:plain": {
-      "key": "b2c9a10ad843f011",
+      "key": "49a6c968cdb10a49",
       "exit": 0,
       "stdout": "III) a\nIV) b\n",
       "stderr": ""
@@ -5842,47 +5842,47 @@
     "ordered-upperroman-period#read": {
       "key": "829cc879c721896a",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"UpperRoman\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"UpperRoman\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-upperroman-period#write:commonmark": {
-      "key": "b0c5adb7015cfa73",
+      "key": "c5e3f5d4cc50e973",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-upperroman-period#write:commonmark_x": {
-      "key": "f650afd2d284727c",
+      "key": "4dde72f7adaebb44",
       "exit": 0,
       "stdout": "III. a\nIV. b\n",
       "stderr": ""
     },
     "ordered-upperroman-period#write:gfm": {
-      "key": "d7f278689d51c62c",
+      "key": "27738024a8a04874",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-upperroman-period#write:markdown": {
-      "key": "f237d59a1061dc1e",
+      "key": "02c2d904532093ee",
       "exit": 0,
       "stdout": "III. a\nIV. b\n",
       "stderr": ""
     },
     "ordered-upperroman-period#write:markdown-fancy_lists": {
-      "key": "a33ef9a490eee1fc",
+      "key": "64a4719ceda7f2c4",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-upperroman-period#write:markdown_strict": {
-      "key": "cb78f82783737fad",
+      "key": "85bd5a42422c7905",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-upperroman-period#write:plain": {
-      "key": "1f2a08dcd1ed485e",
+      "key": "b8e031d078dd2b2e",
       "exit": 0,
       "stdout": "III. a\nIV. b\n",
       "stderr": ""
@@ -5932,47 +5932,47 @@
     "ordered-upperroman-twoparens#read": {
       "key": "fd946bbb2c9e6cc9",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"UpperRoman\"},{\"t\":\"TwoParens\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[3,{\"t\":\"UpperRoman\"},{\"t\":\"TwoParens\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "ordered-upperroman-twoparens#write:commonmark": {
-      "key": "954ab544d4300aa6",
+      "key": "b63185faa64513f6",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-upperroman-twoparens#write:commonmark_x": {
-      "key": "bc6704279858f9a3",
+      "key": "3900e4212d44ffab",
       "exit": 0,
       "stdout": "(III) a\n(IV) b\n",
       "stderr": ""
     },
     "ordered-upperroman-twoparens#write:gfm": {
-      "key": "9a6f47ce7baa58b3",
+      "key": "9ab288269730e4db",
       "exit": 0,
       "stdout": "3)  a\n4)  b\n",
       "stderr": ""
     },
     "ordered-upperroman-twoparens#write:markdown": {
-      "key": "eda5ec300ca5a6bd",
+      "key": "31b7790ca5c1c4fd",
       "exit": 0,
       "stdout": "(III) a\n(IV) b\n",
       "stderr": ""
     },
     "ordered-upperroman-twoparens#write:markdown-fancy_lists": {
-      "key": "4f1f69f800927423",
+      "key": "9f3110bb424e122b",
       "exit": 0,
       "stdout": "3.  a\n4.  b\n",
       "stderr": ""
     },
     "ordered-upperroman-twoparens#write:markdown_strict": {
-      "key": "060eb1217ca70290",
+      "key": "4a96751594ea7318",
       "exit": 0,
       "stdout": "1.  a\n2.  b\n",
       "stderr": ""
     },
     "ordered-upperroman-twoparens#write:plain": {
-      "key": "2a6648ea61d164fd",
+      "key": "64dbbb9eebb8ce3d",
       "exit": 0,
       "stdout": "(III) a\n(IV) b\n",
       "stderr": ""
@@ -6022,47 +6022,47 @@
     "task-bullet#read": {
       "key": "8bd38cf9596c02ee",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"☐\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"open\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"☒\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"done\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"☐\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"open\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"☒\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"done\"}]}]]}]}\n",
       "stderr": ""
     },
     "task-bullet#write:commonmark": {
-      "key": "7f90637f2b17f987",
+      "key": "ed26ba127a94af7f",
       "exit": 0,
       "stdout": "- ☐ open\n- ☒ done\n",
       "stderr": ""
     },
     "task-bullet#write:commonmark_x": {
-      "key": "aa3aa26631aecfae",
+      "key": "f446061ef772944e",
       "exit": 0,
       "stdout": "- [ ] open\n- [x] done\n",
       "stderr": ""
     },
     "task-bullet#write:gfm": {
-      "key": "5969a3dbd70204be",
+      "key": "1dcee7ed656adabe",
       "exit": 0,
       "stdout": "- [ ] open\n- [x] done\n",
       "stderr": ""
     },
     "task-bullet#write:markdown": {
-      "key": "fac4838c62bd3314",
+      "key": "611e3a16a23f478c",
       "exit": 0,
       "stdout": "- [ ] open\n- [x] done\n",
       "stderr": ""
     },
     "task-bullet#write:markdown-task_lists": {
-      "key": "6393d007054f5159",
+      "key": "4849241c121fbce9",
       "exit": 0,
       "stdout": "- ☐ open\n- ☒ done\n",
       "stderr": ""
     },
     "task-bullet#write:markdown_strict": {
-      "key": "e9d0b46f2def3fb5",
+      "key": "70482c4f7b94f065",
       "exit": 0,
       "stdout": "- ☐ open\n- ☒ done\n",
       "stderr": ""
     },
     "task-bullet#write:plain": {
-      "key": "39448a20cb99d554",
+      "key": "64ec140925d261cc",
       "exit": 0,
       "stdout": "- ☐ open\n- ☒ done\n",
       "stderr": ""
@@ -6106,41 +6106,41 @@
     "task-mixed#read": {
       "key": "579cc6044081286d",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"☐\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"plain\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"☐\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"plain\"}]}]]}]}\n",
       "stderr": ""
     },
     "task-mixed#write:commonmark": {
-      "key": "1e1917bfd578fc8e",
+      "key": "480ac6d14c3b6396",
       "exit": 0,
       "stdout": "- ☐ a\n- plain\n",
       "stderr": ""
     },
     "task-mixed#write:gfm": {
-      "key": "cd0a2b5fb9d6ba8b",
+      "key": "c61d4f639596d03b",
       "exit": 0,
       "stdout": "- [ ] a\n- plain\n",
       "stderr": ""
     },
     "task-mixed#write:markdown": {
-      "key": "1ba98f2961b95b69",
+      "key": "3a5f10aa638bb871",
       "exit": 0,
       "stdout": "- [ ] a\n- plain\n",
       "stderr": ""
     },
     "task-mixed#write:markdown-task_lists": {
-      "key": "d2b6ee09cd35f958",
+      "key": "6314363388a4ee28",
       "exit": 0,
       "stdout": "- ☐ a\n- plain\n",
       "stderr": ""
     },
     "task-mixed#write:markdown_strict": {
-      "key": "a327ab90897a88cc",
+      "key": "cbc36e1a6e4e371c",
       "exit": 0,
       "stdout": "- ☐ a\n- plain\n",
       "stderr": ""
     },
     "task-mixed#write:plain": {
-      "key": "367a824c72ad7da9",
+      "key": "dfa1b0d07ea7f3b1",
       "exit": 0,
       "stdout": "- ☐ a\n- plain\n",
       "stderr": ""
@@ -6184,41 +6184,41 @@
     "task-no-space#read": {
       "key": "278f37b6873f5c5f",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"☐open\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"☐open\"}]}]]}]}\n",
       "stderr": ""
     },
     "task-no-space#write:commonmark": {
-      "key": "dd1f444daada03b4",
+      "key": "eadead2415601784",
       "exit": 0,
       "stdout": "- ☐open\n",
       "stderr": ""
     },
     "task-no-space#write:gfm": {
-      "key": "205195899c35fb9d",
+      "key": "24a8161007cde7a5",
       "exit": 0,
       "stdout": "- ☐open\n",
       "stderr": ""
     },
     "task-no-space#write:markdown": {
-      "key": "e8fd31fd917169f3",
+      "key": "1420ea7eb89005b3",
       "exit": 0,
       "stdout": "- ☐open\n",
       "stderr": ""
     },
     "task-no-space#write:markdown-task_lists": {
-      "key": "894625921aceca9e",
+      "key": "3e13f6dca190d526",
       "exit": 0,
       "stdout": "- ☐open\n",
       "stderr": ""
     },
     "task-no-space#write:markdown_strict": {
-      "key": "eff2ef37f171717a",
+      "key": "8d8bc9eabbfadc42",
       "exit": 0,
       "stdout": "- ☐open\n",
       "stderr": ""
     },
     "task-no-space#write:plain": {
-      "key": "8b96383732c4ce33",
+      "key": "8aba382d764e1a73",
       "exit": 0,
       "stdout": "- ☐open\n",
       "stderr": ""
@@ -6262,41 +6262,41 @@
     "task-not-first#read": {
       "key": "0f97487b176e53bb",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"☐\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"☐\"}]}]]}]}\n",
       "stderr": ""
     },
     "task-not-first#write:commonmark": {
-      "key": "bbdad8acd7770dac",
+      "key": "604d43ac38ed37fc",
       "exit": 0,
       "stdout": "- x ☐\n",
       "stderr": ""
     },
     "task-not-first#write:gfm": {
-      "key": "c28cedd7236a9e81",
+      "key": "a65e875e1d2afcb9",
       "exit": 0,
       "stdout": "- x ☐\n",
       "stderr": ""
     },
     "task-not-first#write:markdown": {
-      "key": "bb90e86519c9b9db",
+      "key": "41874235bc3906db",
       "exit": 0,
       "stdout": "- x ☐\n",
       "stderr": ""
     },
     "task-not-first#write:markdown-task_lists": {
-      "key": "98f307eca36067aa",
+      "key": "c50166c4741af1d2",
       "exit": 0,
       "stdout": "- x ☐\n",
       "stderr": ""
     },
     "task-not-first#write:markdown_strict": {
-      "key": "f96dbf07d50d354e",
+      "key": "0d6dc90b0f0e8ed6",
       "exit": 0,
       "stdout": "- x ☐\n",
       "stderr": ""
     },
     "task-not-first#write:plain": {
-      "key": "d815ad457de7411b",
+      "key": "9e9d97f1c863931b",
       "exit": 0,
       "stdout": "- x ☐\n",
       "stderr": ""
@@ -6340,41 +6340,41 @@
     "task-ordered#read": {
       "key": "a6c2566c17f726d4",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"☐\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"☒\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"OrderedList\",\"c\":[[1,{\"t\":\"Decimal\"},{\"t\":\"Period\"}],[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"☐\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"a\"}]}],[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"☒\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"b\"}]}]]]}]}\n",
       "stderr": ""
     },
     "task-ordered#write:commonmark": {
-      "key": "f080c0af5325d6a9",
+      "key": "2cd12565b43090f9",
       "exit": 0,
       "stdout": "1.  ☐ a\n2.  ☒ b\n",
       "stderr": ""
     },
     "task-ordered#write:gfm": {
-      "key": "5a236dc11d5f35ec",
+      "key": "58bdd68419fae44c",
       "exit": 0,
       "stdout": "1.  [ ] a\n2.  [x] b\n",
       "stderr": ""
     },
     "task-ordered#write:markdown": {
-      "key": "a9da2b7d9d8d2192",
+      "key": "0c273bb455c4b852",
       "exit": 0,
       "stdout": "1.  [ ] a\n2.  [x] b\n",
       "stderr": ""
     },
     "task-ordered#write:markdown-task_lists": {
-      "key": "6f4c91458be41adb",
+      "key": "cecf9213d1f37b7b",
       "exit": 0,
       "stdout": "1.  ☐ a\n2.  ☒ b\n",
       "stderr": ""
     },
     "task-ordered#write:markdown_strict": {
-      "key": "53947a3391b5a28f",
+      "key": "680c30a019f30e1f",
       "exit": 0,
       "stdout": "1.  ☐ a\n2.  ☒ b\n",
       "stderr": ""
     },
     "task-ordered#write:plain": {
-      "key": "b623867b5212d052",
+      "key": "d11107f2b26f2512",
       "exit": 0,
       "stdout": "1.  ☐ a\n2.  ☒ b\n",
       "stderr": ""
@@ -6418,41 +6418,41 @@
     "task-para#read": {
       "key": "6a3ce49537be0e29",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"☒\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"done\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"more\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"☒\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"done\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"more\"}]}]]}]}\n",
       "stderr": ""
     },
     "task-para#write:commonmark": {
-      "key": "be2bac96d649cdfe",
+      "key": "f1a69ccb1c54d6e6",
       "exit": 0,
       "stdout": "- ☒ done\n\n  more\n",
       "stderr": ""
     },
     "task-para#write:gfm": {
-      "key": "ea7108db2d679fcb",
+      "key": "b033fb93ca6b382b",
       "exit": 0,
       "stdout": "- [x] done\n\n  more\n",
       "stderr": ""
     },
     "task-para#write:markdown": {
-      "key": "f728b7de51a55061",
+      "key": "7d3b9653eb9b1d69",
       "exit": 0,
       "stdout": "- [x] done\n\n  more\n",
       "stderr": ""
     },
     "task-para#write:markdown-task_lists": {
-      "key": "ceafd3e0daea1ba0",
+      "key": "9aa1e99bb521c370",
       "exit": 0,
       "stdout": "- ☒ done\n\n  more\n",
       "stderr": ""
     },
     "task-para#write:markdown_strict": {
-      "key": "fe8e14bf08b8182c",
+      "key": "66091561424ec95c",
       "exit": 0,
       "stdout": "- ☒ done\n\n  more\n",
       "stderr": ""
     },
     "task-para#write:plain": {
-      "key": "6520f139145a2da1",
+      "key": "e6afe3eea2ced8a9",
       "exit": 0,
       "stdout": "- ☒ done\n\n  more\n",
       "stderr": ""
@@ -6496,41 +6496,41 @@
     "task-str-split#read": {
       "key": "3a2a2415b1b72b88",
       "exit": 0,
-      "stdout": "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"☐\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"open\"}]}]]}]}\n",
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[{\"t\":\"BulletList\",\"c\":[[{\"t\":\"Plain\",\"c\":[{\"t\":\"Str\",\"c\":\"☐\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"open\"}]}]]}]}\n",
       "stderr": ""
     },
     "task-str-split#write:commonmark": {
-      "key": "26ce3b0f017e929d",
+      "key": "439fdd8dadbc4c55",
       "exit": 0,
       "stdout": "- ☐ open\n",
       "stderr": ""
     },
     "task-str-split#write:gfm": {
-      "key": "e666cee9ee2f6032",
+      "key": "566e3b276ee3d512",
       "exit": 0,
       "stdout": "- [ ] open\n",
       "stderr": ""
     },
     "task-str-split#write:markdown": {
-      "key": "19f375a91f5a283c",
+      "key": "388ea43685b70574",
       "exit": 0,
       "stdout": "- [ ] open\n",
       "stderr": ""
     },
     "task-str-split#write:markdown-task_lists": {
-      "key": "97657887216d8d9b",
+      "key": "b39beee030af8f3b",
       "exit": 0,
       "stdout": "- ☐ open\n",
       "stderr": ""
     },
     "task-str-split#write:markdown_strict": {
-      "key": "0726b2f80b27b307",
+      "key": "f34e1aec9a6a9557",
       "exit": 0,
       "stdout": "- ☐ open\n",
       "stderr": ""
     },
     "task-str-split#write:plain": {
-      "key": "9d0e27eb2614487c",
+      "key": "63059a540fff6ab4",
       "exit": 0,
       "stdout": "- ☐ open\n",
       "stderr": ""

@@ -1,4 +1,4 @@
-{"oracle": "pandoc 3.14", "probe": "pagetitle=[$pagetitle$]\nauthor-meta=$for(author-meta)$<$author-meta$>$endfor$\ndate-meta=[$date-meta$]\ndescription-meta=[$description-meta$]"}
+{"oracle": "pandoc 3.15", "probe": "pagetitle=[$pagetitle$]\nauthor-meta=$for(author-meta)$<$author-meta$>$endfor$\ndate-meta=[$date-meta$]\ndescription-meta=[$description-meta$]"}
 ["title string", "html", "{\"pandoc-api-version\": [1, 23, 1, 2], \"meta\": {\"title\": {\"t\": \"MetaString\", \"c\": \"Lid & <b> \\\"q\\\"\"}}, \"blocks\": []}", "pagetitle=[Lid &amp; &lt;b&gt; &quot;q&quot;]\nauthor-meta=\ndate-meta=[]\ndescription-meta=[]"]
 ["title string", "html4", "{\"pandoc-api-version\": [1, 23, 1, 2], \"meta\": {\"title\": {\"t\": \"MetaString\", \"c\": \"Lid & <b> \\\"q\\\"\"}}, \"blocks\": []}", "pagetitle=[Lid &amp; &lt;b&gt; &quot;q&quot;]\nauthor-meta=\ndate-meta=[]\ndescription-meta=[]"]
 ["title string-date", "html", "{\"pandoc-api-version\": [1, 23, 1, 2], \"meta\": {\"title\": {\"t\": \"MetaString\", \"c\": \"2021-03-05\"}}, \"blocks\": []}", "pagetitle=[2021-03-05]\nauthor-meta=\ndate-meta=[]\ndescription-meta=[]"]
