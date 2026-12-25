@@ -704,7 +704,7 @@ fn symbol(text: &str) -> String {
                 "−" => "-",
                 "∗" => "*",
                 "′" => "'",
-                "{" | "}" | "#" | "&" | "_" | "^" => return quote(text),
+                "%" | "{" | "}" | "#" | "&" | "_" | "^" => return quote(text),
                 other => other,
             }
             .into()
@@ -889,5 +889,12 @@ mod tests {
     #[test]
     fn a_space_follows_an_upright_letter() {
         assert_eq!(starmath(r"\mathrm{d}x"), "nitalic d x");
+    }
+
+    #[test]
+    fn literal_percent_is_quoted_in_starmath() {
+        assert_eq!(starmath(r"\%"), "\"%\"");
+        assert_eq!(starmath(r"\%{}x"), "\"%\"{}x");
+        assert_eq!(starmath(r"a\%b"), "a\"%\"b");
     }
 }
