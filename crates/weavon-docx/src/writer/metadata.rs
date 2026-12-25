@@ -49,7 +49,7 @@ impl Renderer<'_> {
                 let mut renderer = renderer.write_ref();
                 let is_abstract = matches!(abstract_meta, Some(MetaValue::MetaBlocks(value)) if std::ptr::eq(value.as_slice(), blocks));
                 let is_title = ["title", "subtitle", "author", "date"].iter().any(|name| {
-                    matches!(doc.meta.0.get(*name), Some(MetaValue::MetaBlocks(value)) if std::ptr::eq(value.as_slice(), blocks))
+                    matches!(doc.meta.0.get(name), Some(MetaValue::MetaBlocks(value)) if std::ptr::eq(value.as_slice(), blocks))
                 });
                 let mut out;
                 if is_title && let [Block::Plain(inlines) | Block::Para(inlines)] = blocks {
@@ -308,24 +308,26 @@ pub(crate) fn core_value(value: &MetaValue, separator: &str) -> String {
 pub(super) fn core(budget: &Budget, meta: &Meta, timestamp: i64) -> Result<String> {
     let mut out = budget.xml();
     out.raw_cold(crate::cold::CORE_OPEN);
-    for (name, tag, optional, separator) in [
-        ("title", "dc:title", false, ""),
-        ("author", "dc:creator", false, "; "),
-        ("description", "dc:description", true, ""),
-        ("lang", "dc:language", true, ""),
-        ("subject", "dc:subject", true, ""),
-        ("keywords", "cp:keywords", false, ", "),
-    ] {
-        let value = meta.0.get(name);
-        if value.is_none() && optional {
-            continue;
-        }
+    let mut field = |tag: &str, value: Option<&MetaValue>, separator: &str| {
         out.fill("<\0>", &[Arg::Raw(tag)]);
         if let Some(value) = value {
             out.escaped(&core_value(value, separator));
         }
         out.fill("</\0>", &[Arg::Raw(tag)]);
+    };
+    field("dc:title", meta.0.get("title"), "");
+    field("dc:creator", meta.0.get("author"), "; ");
+    for (name, value) in &meta.0 {
+        let tag = match name.as_str() {
+            "category" => "cp:category",
+            "description" => "dc:description",
+            "lang" => "dc:language",
+            "subject" => "dc:subject",
+            _ => continue,
+        };
+        field(tag, Some(value), "");
     }
+    field("cp:keywords", meta.0.get("keywords"), ", ");
     let iso = iso_time(timestamp);
     for tag in ["created", "modified"] {
         out.fill_cold(
@@ -346,7 +348,7 @@ pub(super) fn custom(budget: &Budget, meta: &Meta) -> Result<String> {
         .filter(|(name, _)| {
             !weavon_ast::is_name!(
                 name.as_str(),
-                "title" | "author" | "description" | "lang" | "subject" | "keywords"
+                "title" | "author" | "category" | "description" | "lang" | "subject" | "keywords"
             )
         })
         .peekable();
