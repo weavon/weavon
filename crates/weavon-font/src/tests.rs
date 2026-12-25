@@ -1241,3 +1241,91 @@ fn arabic_isol_rlig_and_liga_run_without_joined_forms() {
         [4]
     );
 }
+
+fn script_gsub_ligature(
+    script: &[u8; 4],
+    feature: &[u8; 4],
+    first: u16,
+    second: u16,
+    ligature: u16,
+) -> Vec<u8> {
+    let mut script_list = u16s(&[1]);
+    script_list.extend(script);
+    script_list.extend(u16s(&[8]));
+    script_list.extend(u16s(&[4, 0]));
+    script_list.extend(u16s(&[0, 0xFFFF, 1, 0]));
+
+    let mut feature_list = u16s(&[1]);
+    feature_list.extend(feature);
+    feature_list.extend(u16s(&[8]));
+    feature_list.extend(u16s(&[0, 1, 0]));
+
+    let mut sub = u16s(&[1, 8, 1, 14]);
+    sub.extend(u16s(&[1, 1, first]));
+    sub.extend(u16s(&[1, 4]));
+    sub.extend(u16s(&[ligature, 2, second]));
+
+    let mut lookup_list = u16s(&[1, 4]);
+    lookup_list.extend(u16s(&[4, 0, 1, 8]));
+    lookup_list.extend(&sub);
+
+    let s_off = 10u16;
+    let f_off = s_off + u16::try_from(script_list.len()).unwrap_or(0);
+    let l_off = f_off + u16::try_from(feature_list.len()).unwrap_or(0);
+    let mut out = Vec::new();
+    out.extend(0x0001_0000u32.to_be_bytes());
+    out.extend(u16s(&[s_off, f_off, l_off]));
+    out.extend(script_list);
+    out.extend(feature_list);
+    out.extend(lookup_list);
+    out
+}
+
+#[test]
+fn arabic_presentation_forms_survive_latin_and_default_gsub_ligatures() {
+    let glyphs: Vec<Vec<u8>> = (0..11).map(|_| square()).collect();
+    let cmap = build_cmap(&[
+        (u32::from('f'), 8),
+        (u32::from('i'), 9),
+        (0x0627, 6),
+        (0x0628, 1),
+        (0x0644, 5),
+        (0xFE8E, 2),
+        (0xFE90, 4),
+        (0xFE91, 2),
+        (0xFE92, 3),
+        (0xFEDF, 3),
+        (0xFEFB, 7),
+    ])
+    .unwrap_or_default();
+
+    for (script, feature) in [
+        (b"latn", b"liga"),
+        (b"latn", b"rlig"),
+        (b"latn", b"isol"),
+        (b"DFLT", b"liga"),
+    ] {
+        let gsub = script_gsub_ligature(script, feature, 8, 9, 10);
+        let data = font(&glyphs, cmap.clone(), vec![(*b"GSUB", gsub)]);
+        let face = FaceData::new(data, &FontLimits::default()).expect("parse font");
+        let stack = FontStack {
+            faces: vec![Arc::new(face)],
+        };
+        let joined = shape("\u{0628}\u{0628}\u{0628}", &stack, Direction::Rtl);
+        assert_eq!(
+            joined.glyphs.iter().map(|g| g.glyph.0).collect::<Vec<_>>(),
+            [4, 3, 2],
+            "presentation joining broke for {:?}/{:?}",
+            std::str::from_utf8(script),
+            std::str::from_utf8(feature),
+        );
+        let lig = shape("\u{0644}\u{0627}", &stack, Direction::Rtl);
+        assert_eq!(
+            lig.glyphs.iter().map(|g| g.glyph.0).collect::<Vec<_>>(),
+            [7],
+            "lam-alef presentation ligature broke for {:?}/{:?}",
+            std::str::from_utf8(script),
+            std::str::from_utf8(feature),
+        );
+    }
+}
