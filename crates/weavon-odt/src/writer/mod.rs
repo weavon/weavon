@@ -18,6 +18,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use weavon_archive::xml::{escape_xml_text_quot, is_illegal_xml_1_0_char};
+use weavon_ast::ucd::{is_letter, is_mark, is_number};
 use weavon_ast::{
     Attr, Block, Caption, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MetaValue,
     Pandoc,
@@ -490,7 +491,8 @@ impl Renderer<'_> {
             }
             Block::Div(b) => {
                 let (attr, blocks) = &**b;
-                let custom = attr.get("custom-style");
+                let custom = attr.get("custom-style").map(style_name);
+                let custom = custom.as_deref();
                 let inner_style = custom.or_else(|| (style != BODY).then_some(style));
                 let previous = self.direction;
                 self.direction = match attr.get("dir") {
@@ -908,6 +910,28 @@ fn code_text(value: &str, tab_stop: usize, at_start: bool) -> String {
         }
     }
     out
+}
+
+/// Encodes the name of a style as an XML name without a colon: `_20_` stands
+/// for a space.
+fn style_name(name: &str) -> Cow<'_, str> {
+    let allowed = |index: usize, c: char| {
+        c == '_'
+            || is_letter(c)
+            || index > 0 && (matches!(c, '-' | '.') || is_number(c) || is_mark(c))
+    };
+    if name.char_indices().all(|(index, c)| allowed(index, c)) {
+        return Cow::Borrowed(name);
+    }
+    let mut encoded = String::with_capacity(name.len() + 8);
+    for (index, c) in name.char_indices() {
+        if allowed(index, c) {
+            encoded.push(c);
+        } else {
+            encoded.push_str(&format!("_{:x}_", u32::from(c)));
+        }
+    }
+    Cow::Owned(encoded)
 }
 
 fn escaped(value: &str) -> String {
