@@ -234,7 +234,7 @@ fn each_flood_of_pdf_commands_reaches_a_limit() -> Result<(), Halt> {
 fn open_links_pay_for_each_box() -> Result<(), Halt> {
     let steps = |links: usize| {
         let open = r"\pdfstartlink goto name{x}".repeat(links);
-        let boxes = r"\hbox{}".repeat(1_000);
+        let boxes = r"\hbox{\kern0pt}".repeat(1_000);
         let found = run(&format!(r"\shipout\hbox{{{open}\hbox{{{boxes}}}}}"))?;
         found.end.map(|_| found.steps)
     };

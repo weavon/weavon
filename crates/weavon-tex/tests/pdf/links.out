@@ -333,6 +333,60 @@ link 70.007 219.089 173.619 229.993 to name foo border 1 0
 link 70.007 207.134 173.619 218.037 to name foo border 1 0
 link 70.007 169.331 173.619 182.172 to name foo border 1 0
 link 70.007 159.313 91.483 170.217 to name foo border 1 0
+page 400 300
+glyph 72 221.082 0
+glyph 78.642 221.082 0
+glyph 84.177 221.082 0
+glyph 91.978 221.082 0
+glyph 99.45 221.082 0
+glyph 103.601 221.082 0
+glyph 107.476 221.082 0
+glyph 113.011 221.082 0
+glyph 120.822 221.082 0
+glyph 127.741 221.082 0
+glyph 134.106 221.082 0
+glyph 139.641 221.082 0
+glyph 72 137.395 0
+glyph 76.428 137.395 0
+glyph 83.07 137.395 0
+glyph 91.569 137.395 0
+glyph 97.104 137.395 0
+glyph 108.003 137.395 0
+glyph 114.645 137.395 0
+glyph 117.413 137.395 0
+glyph 121.287 137.395 0
+glyph 131.247 137.395 0
+glyph 137.059 137.395 0
+glyph 144.531 137.395 0
+glyph 150.616 137.395 0
+glyph 157.258 137.395 0
+glyph 162.793 137.395 0
+glyph 170.604 137.395 0
+glyph 174.478 137.395 0
+glyph 178.076 137.395 0
+glyph 182.227 137.395 0
+glyph 188.869 137.395 0
+glyph 197.999 137.395 0
+glyph 201.486 137.395 0
+glyph 209.237 137.395 0
+link 70.007 217.152 146.612 229.993 to name x border 1 0
+link 70.007 171.268 73.993 175.253 to name x border 1 0
+link 70.007 159.313 73.993 163.298 to name x border 1 0
+link 70.007 133.466 215.101 146.306 to name x border 1 0
+page 400 300
+glyph 72 223.711 0
+link 70.007 221.718 80.635 229.993 to name x border 1 0
+page 400 300
+link 70.007 226.007 73.993 229.993 to name x border 1 0
+page 400 300
+glyph 72 223.711 0
+link 70.007 221.718 77.479 229.993 to name x border 1 0
+page 400 300
+glyph 72 223.711 0
+glyph 72 202.789 0
+link 70.007 221.718 80.635 229.993 to name x border 1 0
+link 70.007 214.052 78.974 222.022 to name x border 1 0
+link 70.007 200.797 77.479 209.071 to name x border 1 0
 destination bar 1 Fit
 destination d4 1 Fit
 destination d5 1 FitB
@@ -347,3 +401,4 @@ destination rq 1 FitR 72.886 132.47 90.487 141.38
 destination rr 1 FitR 72.886 145.365 88.826 157.321
 destination rs 1 FitR 84.509 144.425 94.472 156.629
 destination rx 1 XYZ 87.498 137.395 null
+destination x 5 Fit

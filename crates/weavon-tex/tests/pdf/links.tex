@@ -18,4 +18,9 @@ for still more lines, until it is on the next page, where it has some more lines
 the link comes, but not \pdfrunninglinkon in this place, and the text goes on\pdfendlink. End.
 \par\vfil\penalty-10000
 \setbox1\hbox{\pdfstartlink attr{/X 1} goto name{foo}\pdfendlink\pdfstartlink width 3pt user{/Y}\pdfendlink\pdfdest num 4 xyz\pdfdest name{q} fitr width 1pt\pdfannot width 3pt{/Subtype /Text}}\showbox1
+\def\s{\pdfstartlink goto name{x}}
+\setbox1\hbox to7pt{}\ht1=6pt \dp1=2pt
+\shipout\vbox{\hbox{\s an open link}\hbox{}\hbox to5pt{}\box1 \hbox{\hbox{}}\hbox{\kern0pt}\vbox{}\hbox{has no area for an empty box\pdfendlink\pdfdest name{x} fit}}
+\shipout\hbox{\s a}\shipout\hbox{}\shipout\hbox{b\pdfendlink}
+\setbox1\hbox to5pt{}\ht1=4pt \shipout\vbox{\hbox{\s a}\leaders\copy1\vskip9pt \hbox{b\pdfendlink}}
 \end

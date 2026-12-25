@@ -404,6 +404,15 @@ impl Engine<'_> {
         Ok(())
     }
 
+    /// As in pdfTeX, an open link has no area in an empty box of a list. The
+    /// outermost box and the copies in leaders have one.
+    fn ship_inner_box(&mut self, ship: &mut Shipper, inner: &BoxNode) -> Run<()> {
+        if inner.list.is_empty() {
+            return Ok(());
+        }
+        self.ship_box(ship, inner)
+    }
+
     fn ship_glyph(&mut self, ship: &mut Shipper, font: u16, code: u8) -> Run<()> {
         let mut at = ship.at;
         at.x += self.font(font).spacing.half();
@@ -447,7 +456,7 @@ impl Engine<'_> {
                 }
                 Node::Box(inner) => {
                     ship.at.y = start.y + inner.shift;
-                    self.ship_box(ship, inner)?;
+                    self.ship_inner_box(ship, inner)?;
                     inner.width
                 }
                 Node::Rule(rule) => {
@@ -500,7 +509,7 @@ impl Engine<'_> {
                         x: start.x + inner.shift,
                         y: y + inner.height,
                     };
-                    self.ship_box(ship, inner)?;
+                    self.ship_inner_box(ship, inner)?;
                     inner.height + inner.depth
                 }
                 Node::Rule(rule) => {
