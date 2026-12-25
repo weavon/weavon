@@ -14,7 +14,7 @@ use weavon_core::{
     ReferenceLocation, Text, WrapOption, WriterOptions,
 };
 
-use std::borrow::{Borrow, Cow};
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
@@ -45,7 +45,8 @@ use blocks::{
 pub(crate) use inlines::MATH_ENVIRONMENTS;
 use inlines::{obfuscate, starts_math_environment};
 use sections::{
-    DivPart, LooseSection, SectionCounters, SectionNumber, div_part, holds_a_section_div,
+    Blocks, DivPart, LooseSection, SectionCounters, SectionNumber, div_part, holds_a_section_div,
+    unplaced,
 };
 
 /// Renders a document: through the template of the options, or as an HTML
@@ -120,10 +121,11 @@ pub(crate) fn write_with_slides(
                     options.highlight_theme.as_ref(),
                     context,
                 )?);
-                fields
-                    .0
-                    .entry("highlighting-css".to_owned())
-                    .or_insert(weavon_templates::Val::text(css));
+                crate::standalone::set_default(
+                    fields,
+                    "highlighting-css",
+                    weavon_templates::Val::text(css),
+                );
             }
             let record = || -> Result<Tape> {
                 let (mut writer, _) = start(context)?;
@@ -590,7 +592,8 @@ impl<'a> Html<'a> {
             {
                 self.min_level = min_level.map_or(slides.level, |level| level.min(slides.level));
             }
-            self.section_units(&blocks, None, 0, "\n", &[])?;
+            let blocks = self.placed_all(&mut blocks.into_iter());
+            self.section_units(&blocks, 0, "\n", &[])?;
         } else {
             self.section_blocks(blocks, 0)?;
         }
@@ -802,11 +805,22 @@ impl Html<'_> {
     pub(crate) fn warn_later<T>(&self, compute: impl FnOnce(&Self) -> T) -> (T, Vec<LogMessage>) {
         let mark = self.warnings.read_ref().len();
         let value = compute(self);
-        let later = self.warnings.write_ref().split_from(mark);
-        (value, later)
+        (value, self.warnings_from(mark))
+    }
+
+    #[inline(never)]
+    fn warnings_from(&self, mark: usize) -> Vec<LogMessage> {
+        self.warnings.write_ref().split_from(mark)
+    }
+
+    /// Computes the attributes of an element and keeps back the warnings.
+    #[inline(never)]
+    pub(crate) fn attrs_warn_later(&self, attr: &Attr) -> (Attrs, Vec<LogMessage>) {
+        self.warn_later(|w| w.attrs(attr))
     }
 
     /// Reports the warnings that `warn_later` kept back.
+    #[inline(never)]
     pub(crate) fn report_later(&self, later: Vec<LogMessage>) {
         if !later.is_empty() {
             self.warnings.write_ref().extend(later);

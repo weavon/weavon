@@ -16,6 +16,18 @@ fn task_marker(item: &[Block]) -> Option<bool> {
     }
 }
 
+/// The letter, the CSS name, and the start tags in HTML5 and in HTML4 of a list style.
+macro_rules! list_style {
+    ($letter:literal, $css:literal) => {
+        Some((
+            $letter,
+            $css,
+            concat!("<ol type=\"", $letter, "\">"),
+            concat!("<ol style=\"list-style-type: ", $css, "\">"),
+        ))
+    };
+}
+
 impl Html<'_> {
     pub(crate) fn start_tag(&mut self, tag: &str) {
         if let Some((name, attribute)) = tag.split_once(' ') {
@@ -167,20 +179,6 @@ impl Html<'_> {
         }
     }
 
-    pub(in super::super) fn list(
-        &mut self,
-        name: &str,
-        attrs: &[(String, String)],
-        body: impl FnOnce(&mut Self) -> Result<()>,
-    ) -> Result<()> {
-        self.open(name, attrs);
-        self.out.newline();
-        body(self)?;
-        self.out.cr();
-        self.close(name);
-        Ok(())
-    }
-
     #[inline(never)]
     pub(super) fn bullet_list(
         &mut self,
@@ -197,7 +195,7 @@ impl Html<'_> {
             attrs.push(("class".to_owned(), "task-list".to_owned()));
         }
         attrs.extend(extra);
-        self.list("ul", &attrs, |w| w.list_items(("", ""), items, depth))
+        self.section_element("ul", &attrs, |w| w.list_items(("", ""), items, depth))
     }
 
     fn task_item(&mut self, item: &[Block], depth: usize) -> Result<()> {
@@ -250,33 +248,25 @@ impl Html<'_> {
         depth: usize,
         extra: Attrs,
     ) -> Result<()> {
+        let style = match list_attrs.style {
+            ListNumberStyle::DefaultStyle => None,
+            ListNumberStyle::Example | ListNumberStyle::Decimal => {
+                list_style!("1", "decimal")
+            }
+            ListNumberStyle::LowerRoman => list_style!("i", "lower-roman"),
+            ListNumberStyle::UpperRoman => list_style!("I", "upper-roman"),
+            ListNumberStyle::LowerAlpha => list_style!("a", "lower-alpha"),
+            ListNumberStyle::UpperAlpha => list_style!("A", "upper-alpha"),
+        };
         if list_attrs.start == 1
             && list_attrs.style != ListNumberStyle::Example
             && !(self.incremental && !self.revealjs())
             && extra.is_empty()
         {
-            let open = match (list_attrs.style, self.html5()) {
-                (ListNumberStyle::DefaultStyle, _) => "<ol>",
-                (ListNumberStyle::Example | ListNumberStyle::Decimal, true) => "<ol type=\"1\">",
-                (ListNumberStyle::LowerRoman, true) => "<ol type=\"i\">",
-                (ListNumberStyle::UpperRoman, true) => "<ol type=\"I\">",
-                (ListNumberStyle::LowerAlpha, true) => "<ol type=\"a\">",
-                (ListNumberStyle::UpperAlpha, true) => "<ol type=\"A\">",
-                (ListNumberStyle::Example | ListNumberStyle::Decimal, false) => {
-                    "<ol style=\"list-style-type: decimal\">"
-                }
-                (ListNumberStyle::LowerRoman, false) => {
-                    "<ol style=\"list-style-type: lower-roman\">"
-                }
-                (ListNumberStyle::UpperRoman, false) => {
-                    "<ol style=\"list-style-type: upper-roman\">"
-                }
-                (ListNumberStyle::LowerAlpha, false) => {
-                    "<ol style=\"list-style-type: lower-alpha\">"
-                }
-                (ListNumberStyle::UpperAlpha, false) => {
-                    "<ol style=\"list-style-type: upper-alpha\">"
-                }
+            let open = match style {
+                None => "<ol>",
+                Some((_, _, html5, _)) if self.html5() => html5,
+                Some((.., html4)) => html4,
             };
             return self.list_items((open, "</ol>"), items, depth);
         }
@@ -287,15 +277,7 @@ impl Html<'_> {
         if list_attrs.style == ListNumberStyle::Example {
             attrs.push(("class".into(), "example".into()));
         }
-        let style = match list_attrs.style {
-            ListNumberStyle::DefaultStyle => None,
-            ListNumberStyle::Example | ListNumberStyle::Decimal => Some(("1", "decimal")),
-            ListNumberStyle::LowerRoman => Some(("i", "lower-roman")),
-            ListNumberStyle::UpperRoman => Some(("I", "upper-roman")),
-            ListNumberStyle::LowerAlpha => Some(("a", "lower-alpha")),
-            ListNumberStyle::UpperAlpha => Some(("A", "upper-alpha")),
-        };
-        if let Some((letter, css)) = style {
+        if let Some((letter, css, ..)) = style {
             if self.html5() {
                 attrs.push(("type".into(), letter.into()));
             } else {
@@ -306,6 +288,6 @@ impl Html<'_> {
             }
         }
         attrs.extend(extra);
-        self.list("ol", &attrs, |w| w.list_items(("", ""), items, depth))
+        self.section_element("ol", &attrs, |w| w.list_items(("", ""), items, depth))
     }
 }

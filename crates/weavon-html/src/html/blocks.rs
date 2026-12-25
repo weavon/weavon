@@ -1,4 +1,5 @@
 use super::*;
+use weavon_html_core::fmt_prefixed_usize;
 
 mod divs;
 mod lists;
@@ -11,11 +12,7 @@ impl Html<'_> {
     /// blocks with a forced line break and leaves out a block that gives no
     /// HTML, for example an empty paragraph.
     pub(crate) fn blocks(&mut self, blocks: &[Block], depth: usize) -> Result<()> {
-        if self.slides.is_some() && blocks.iter().any(slides::is_pause) {
-            self.block_content(blocks, depth, "\n", &[])
-        } else {
-            self.lines(blocks, depth, "\n", &[])
-        }
+        self.block_content(blocks, depth, "\n", &[])
     }
 
     /// As `blocks`, with `separator` between the blocks and `extra` after
@@ -91,26 +88,11 @@ impl Html<'_> {
             self.revealjs_code_block(attr, &code, &extra);
             return Ok(());
         }
-        if self.options.highlight_style.is_some() {
-            let mut cb_buf = [0u8; 32];
-            let id: &str = if attr.id.is_empty() {
-                self.code_blocks += 1;
-                let mut n = self.code_blocks;
-                let mut digits = [0u8; 20];
-                let mut at = digits.len();
-                loop {
-                    at -= 1;
-                    *digits.at_mut(at) = b'0' + (n % 10) as u8;
-                    n /= 10;
-                    if n == 0 {
-                        break;
-                    }
-                }
-                let dlen = digits.len() - at;
-                cb_buf[0] = b'c';
-                cb_buf[1] = b'b';
-                cb_buf[2..2 + dlen].copy_from_slice(&digits[at..]);
-                std::str::from_utf8(&cb_buf[..2 + dlen]).unwrap_or_default()
+        self.code_blocks += usize::from(attr.id.is_empty());
+        if self.options.highlight_style.is_some() && !attr.classes.is_empty() {
+            let mut id_buf = [0u8; 32];
+            let id = if attr.id.is_empty() {
+                fmt_prefixed_usize(&mut id_buf, b"cb", self.code_blocks)
             } else {
                 attr.id.as_str()
             };

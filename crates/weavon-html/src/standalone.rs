@@ -69,15 +69,14 @@ impl Html<'_> {
     ) -> Result<()> {
         let meta = &doc.meta;
         let kept_title = context.get("pagetitle").map(page_title::is_kept);
-        let mut fields: Vec<(&str, Val)> = Vec::new();
         if self.options.table_of_contents
             && !self
                 .slides
                 .is_some_and(|slide| slide.format == SlideFormat::S5)
             && let Some(toc) = self.table_of_contents()?
         {
-            fields.push(("toc", Val::Simple(toc.clone())));
-            fields.push(("table-of-contents", Val::Simple(toc)));
+            set_default(context, "toc", Val::Simple(toc.clone()));
+            set_default(context, "table-of-contents", Val::Simple(toc));
         }
         let text = |value: String| Val::text(escape_attribute(&value, false));
         let title = meta
@@ -86,7 +85,7 @@ impl Html<'_> {
             .filter(|t| !t.is_empty());
         let kept_title = kept_title.unwrap_or(title.is_some());
         if let Some(title) = title {
-            fields.push(("pagetitle", text(title)));
+            set_default(context, "pagetitle", text(title));
         }
         // A list gives each item with inline text, in the order of the
         // oracle matrix `src/meta_fields.jsonl`: first the inlines, then the
@@ -104,58 +103,60 @@ impl Html<'_> {
             _ => Vec::new(),
         };
         if !names.is_empty() {
-            fields.push(("author-meta", Val::List(names)));
+            set_default(context, "author-meta", Val::List(names));
         }
         if let Some(date) = meta
             .get("date")
             .and_then(inline_text)
             .and_then(|d| normalize_date(&d))
         {
-            fields.push(("date-meta", Val::text(date)));
+            set_default(context, "date-meta", Val::text(date));
         }
         if let Some(description) = meta.get("description").and_then(description_text) {
-            fields.push(("description-meta", text(description)));
+            set_default(context, "description-meta", text(description));
         }
         // Pandoc looks up the term also when a variable replaces it, so the
         // warnings of a missing translation are the same.
-        fields.push(("abstract-title", Val::text(core.term(Term::Abstract))));
-        fields.push((
-            "document-css",
-            Val::Bool(self.slides.is_none() && context.get("css").is_none()),
-        ));
-        fields.push(("quotes", Val::Bool(self.wrote_q_tags)));
+        set_default(
+            context,
+            "abstract-title",
+            Val::text(core.term(Term::Abstract)),
+        );
+        let has_css = self.slides.is_none() && context.get("css").is_none();
+        set_default(context, "document-css", Val::Bool(has_css));
+        set_default(context, "quotes", Val::Bool(self.wrote_q_tags));
         if self.wrote_bibliography {
-            fields.push(("csl-css", Val::Bool(true)));
+            set_default(context, "csl-css", Val::Bool(true));
         }
         if let Some(math) = self.math_variable()? {
-            fields.push(("math", Val::Simple(math)));
+            set_default(context, "math", Val::Simple(math));
         }
         if matches!(
             self.options.html_math_method,
             HtmlMathMethod::PlainMath | HtmlMathMethod::WebTex(_) | HtmlMathMethod::MathSvg
         ) {
-            fields.push(("displaymath-css", Val::Bool(true)));
+            set_default(context, "displaymath-css", Val::Bool(true));
         }
-        fields.push((
+        set_default(
+            context,
             "mathjax",
             Val::Bool(matches!(
                 self.options.html_math_method,
                 HtmlMathMethod::MathJax(_)
             )),
-        ));
-        fields.push(("html5", Val::Bool(self.html5())));
-        fields.push((
+        );
+        set_default(context, "html5", Val::Bool(self.html5()));
+        set_default(
+            context,
             "table-caption-below",
             Val::Bool(self.options.table_caption_position == CaptionPosition::CaptionBelow),
-        ));
+        );
         if !self.options.identifier_prefix.is_empty() {
-            fields.push((
+            set_default(
+                context,
                 "idprefix",
                 Val::text(self.options.identifier_prefix.clone()),
-            ));
-        }
-        for (name, value) in fields {
-            context.0.entry(name.to_owned()).or_insert(value);
+            );
         }
         if let Some(template) = &self.options.template
             && !kept_title
@@ -184,7 +185,7 @@ impl Html<'_> {
             ("slideous-url", "slideous"),
             ("s5-url", "s5/default"),
         ] {
-            fields.0.entry(key.into()).or_insert_with(|| Val::text(url));
+            set_default(fields, key, Val::text(url));
         }
         match self.slides.map(|slides| slides.format) {
             Some(SlideFormat::DzSlides) if fields.get("dzslides-core").is_none() => {
@@ -192,33 +193,25 @@ impl Html<'_> {
             }
             Some(SlideFormat::RevealJs) => {
                 if let HtmlMathMethod::MathJax(url) = &self.options.html_math_method {
-                    fields
-                        .0
-                        .entry("mathjaxurl".into())
-                        .or_insert_with(|| Val::text(url.as_str()));
+                    set_default(fields, "mathjaxurl", Val::text(url.as_str()));
                 }
                 if self.options.highlight_method == HighlightMethod::Idiomatic {
-                    fields
-                        .0
-                        .entry("highlight-js".into())
-                        .or_insert(Val::Bool(true));
+                    set_default(fields, "highlight-js", Val::Bool(true));
                 }
                 for (key, value) in reveal_defaults() {
-                    fields.0.entry(key.into()).or_insert_with(|| match value {
+                    let value = match value {
                         "true" => Val::Bool(true),
                         "false" => Val::Bool(false),
                         _ => Val::text(value),
-                    });
+                    };
+                    set_default(fields, key, value);
                 }
                 let auto = match fields.get("scrollProgress") {
                     None | Some(Val::Null) => true,
                     Some(Val::Simple(doc)) => doc.render(None) == "auto",
                     _ => false,
                 };
-                fields
-                    .0
-                    .entry("scrollProgressAuto".into())
-                    .or_insert(Val::Bool(auto));
+                set_default(fields, "scrollProgressAuto", Val::Bool(auto));
                 if matches!(fields.get("scrollSnap"), Some(Val::Simple(doc)) if doc.render(None) == "false")
                 {
                     fields.insert("scrollSnap", Val::Bool(false));
@@ -382,6 +375,12 @@ impl Html<'_> {
             },
         )])
     }
+}
+
+/// Sets a field that the metadata and the variables do not set.
+#[inline(never)]
+pub(crate) fn set_default(fields: &mut TemplateContext, name: &str, value: Val) {
+    fields.0.entry(name.to_owned()).or_insert(value);
 }
 
 /// Default values of the Reveal.js configuration fields in <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.

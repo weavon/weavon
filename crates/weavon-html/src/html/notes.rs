@@ -77,24 +77,22 @@ impl Html<'_> {
         } else {
             weavon_ast::join_text!("footnotes footnotes-end-of-", suffix)
         };
-        let (name, attrs) = if self.html5() {
+        let html5 = self.html5();
+        let mut attrs = Attrs::new();
+        if html5 {
             let id = self.notes_section_id(if self.note_groups > 1 {
                 weavon_ast::join_text!("footnotes-", self.note_groups)
             } else {
                 "footnotes".to_owned()
             });
-            let mut attrs = vec![
-                ("id".to_owned(), id),
-                ("class".to_owned(), class),
-                ("role".to_owned(), role.to_owned()),
-            ];
-            attrs.extend_from_slice(trailing);
-            (name, attrs)
-        } else {
-            let mut attrs = vec![("class".to_owned(), class)];
-            attrs.extend_from_slice(trailing);
-            ("div", attrs)
-        };
+            attrs.push(("id".to_owned(), id));
+        }
+        attrs.push(("class".to_owned(), class));
+        if html5 {
+            attrs.push(("role".to_owned(), role.to_owned()));
+        }
+        attrs.extend_from_slice(trailing);
+        let name = if html5 { name } else { "div" };
         let ol_attrs = if start > 1 {
             vec![("start".to_owned(), start.to_string())]
         } else {
@@ -105,7 +103,7 @@ impl Html<'_> {
                 w.out.text("<hr />");
                 w.out.cr();
             }
-            w.list("ol", &ol_attrs, |w| {
+            w.section_element("ol", &ol_attrs, |w| {
                 let fast_li = w.html5() && !w.epub() && w.options.identifier_prefix.is_empty();
                 let mut id_buf = [0u8; 32];
                 for index in first..first + count {
@@ -167,15 +165,13 @@ impl Html<'_> {
     /// Writes the pending notes at the end of a section without subsections, as Pandoc
     /// does for `--reference-location=section`.
     /// The section must have a block, and no subsection.
-    pub(super) fn flush_leaf_section_notes<B: Borrow<Block>>(
+    pub(super) fn flush_leaf_section_notes(
         &mut self,
-        children: &[B],
+        children: Blocks<'_>,
         extra: &[(String, String)],
     ) -> Result<()> {
-        self.flush_section_notes(children, extra, |writer| {
-            children
-                .iter()
-                .any(|b| writer.section_level(b.borrow()).is_some())
+        self.flush_section_notes(&mut unplaced(children), extra, &|writer| {
+            unplaced(children).any(|block| writer.section_level(block).is_some())
         })
     }
 
@@ -187,14 +183,16 @@ impl Html<'_> {
         children: &[Block],
         extra: &[(String, String)],
     ) -> Result<()> {
-        self.flush_section_notes(children, extra, |_| holds_a_section_div(children))
+        self.flush_section_notes(&mut children.iter(), extra, &|_| {
+            holds_a_section_div(children)
+        })
     }
 
-    fn flush_section_notes<B: Borrow<Block>>(
+    fn flush_section_notes(
         &mut self,
-        children: &[B],
+        children: &mut dyn Iterator<Item = &Block>,
         extra: &[(String, String)],
-        has_subsection: impl FnOnce(&Self) -> bool,
+        has_subsection: &dyn Fn(&Self) -> bool,
     ) -> Result<()> {
         if self.reference_location() != ReferenceLocation::EndOfSection {
             return Ok(());
@@ -288,19 +286,15 @@ impl Html<'_> {
         self.out.text("<p>");
         self.backlink(number);
         self.out.text(". ");
-        if let Some((Block::Para(inlines) | Block::Plain(inlines), rest)) = blocks.split_first() {
-            self.inlines(inlines, depth)?;
-            self.out.text("</p>");
-            if !rest.is_empty() {
-                self.out.cr();
-                self.blocks(rest, depth)?;
-            }
-        } else {
-            self.out.text("</p>");
-            if !blocks.is_empty() {
-                self.out.cr();
-                self.blocks(blocks, depth)?;
-            }
+        let (first, rest) = match blocks.split_first() {
+            Some((Block::Para(inlines) | Block::Plain(inlines), rest)) => (&inlines[..], rest),
+            _ => (&[][..], blocks),
+        };
+        self.inlines(first, depth)?;
+        self.out.text("</p>");
+        if !rest.is_empty() {
+            self.out.cr();
+            self.blocks(rest, depth)?;
         }
         Ok(())
     }

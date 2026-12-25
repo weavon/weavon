@@ -7,6 +7,34 @@ mod numbering;
 pub(super) use divs::{DivPart, div_part, holds_a_section_div};
 pub(super) use numbering::{SectionCounters, SectionNumber};
 
+/// A block, and the number of blocks of its section when it starts one: up to
+/// the next block with a heading at its start of the same level or a lower
+/// level, or to the end of the list. A part of a list keeps the numbers of the
+/// list, so the children of a section reuse the pass over their parent.
+#[derive(Clone, Copy)]
+pub(super) struct Placed<'a> {
+    pub(super) block: &'a Block,
+    pub(super) span: usize,
+}
+
+impl Placed<'_> {
+    /// Returns the number of blocks of the unit that starts here: a heading
+    /// with the blocks of its section, or one block.
+    pub(super) fn unit_len(self) -> usize {
+        match self.block {
+            Block::Header(..) => self.span.max(1),
+            _ => 1,
+        }
+    }
+}
+
+/// The blocks of a document or of a div on the section path.
+pub(super) type Blocks<'a> = &'a [Placed<'a>];
+
+pub(super) fn unplaced<'a>(blocks: Blocks<'a>) -> impl Iterator<Item = &'a Block> {
+    blocks.iter().map(|placed| placed.block)
+}
+
 fn heading_tag(level: i64) -> Option<&'static str> {
     Some(match level {
         1 => "h1",
@@ -93,51 +121,53 @@ impl Html<'_> {
             .any(|b| self.leading_heading_level(b).is_some_and(|l| l <= level))
     }
 
-    /// Returns, for each block that starts a section, the number of blocks of
-    /// its section: up to the next block with a heading at its start of the
-    /// same level or a lower level, or to the end of the list. A span does
-    /// not change when the list is a part of a larger list, so the children
-    /// of a section reuse the spans of their parent. One pass with a stack
-    /// keeps the time linear.
-    pub(super) fn section_spans<B: Borrow<Block>>(&self, blocks: &[B]) -> Vec<usize> {
-        let mut ends = vec![blocks.len(); blocks.len()];
+    /// Finds the section of each block. One pass with a stack keeps the time
+    /// linear.
+    pub(super) fn placed<'a>(&self, blocks: &'a [Block]) -> Vec<Placed<'a>> {
+        self.placed_all(&mut blocks.iter())
+    }
+
+    pub(super) fn placed_all<'a>(
+        &self,
+        blocks: &mut dyn ExactSizeIterator<Item = &'a Block>,
+    ) -> Vec<Placed<'a>> {
+        let count = blocks.len();
+        let mut placed: Vec<Placed<'a>> = Vec::with_capacity(count);
         // The open sections, from the outermost to the innermost.
         let mut open: Vec<(usize, i64)> = Vec::new();
-        for (index, block) in blocks.iter().enumerate() {
+        for (index, block) in blocks.enumerate() {
             #[cfg(test)]
             crate::table::steps::add(1);
-            let Some(level) = self.leading_heading_level(block.borrow()) else {
+            placed.push(Placed {
+                block,
+                span: count - index,
+            });
+            let Some(level) = self.leading_heading_level(block) else {
                 continue;
             };
             while let Some(&(start, open_level)) = open.last() {
                 if open_level < level {
                     break;
                 }
-                if let Some(end) = ends.get_mut(start) {
-                    *end = index;
+                if let Some(section) = placed.get_mut(start) {
+                    section.span = index - start;
                 }
                 open.pop();
             }
             open.push((index, level));
         }
-        for (index, end) in ends.iter_mut().enumerate() {
-            *end = end.saturating_sub(index);
-        }
-        ends
+        placed
     }
 
     /// Returns the number of units of `section_units` in a list of blocks:
     /// each heading with the blocks of its section counts as one.
     pub(super) fn section_unit_count(&self, blocks: &[Block]) -> usize {
-        let spans = self.section_spans(blocks);
+        let blocks = self.placed(blocks);
         let mut count = 0;
         let mut index = 0;
-        while let Some(block) = blocks.get(index) {
+        while let Some(placed) = blocks.get(index) {
             count += 1;
-            index += match block {
-                Block::Header(..) => spans.get(index).copied().unwrap_or(1).max(1),
-                _ => 1,
-            };
+            index += placed.unit_len();
         }
         count
     }
@@ -148,37 +178,27 @@ impl Html<'_> {
         if self.can_render_flat_sections(blocks) {
             return self.render_flat_sections(blocks, depth);
         }
-        self.section_units(blocks, None, depth, "\n", &[])
+        self.section_units(&self.placed(blocks), depth, "\n", &[])
     }
 
     /// As `section_blocks`, with `separator` between the units: a block, or a
     /// section. `extra` are attributes after the own attributes of each unit
-    /// (the attributes of a wrapper div). `spans` are the section spans of
-    /// `blocks` when the caller has them.
-    pub(super) fn section_units<B: Borrow<Block>>(
+    /// (the attributes of a wrapper div).
+    pub(super) fn section_units(
         &mut self,
-        blocks: &[B],
-        spans: Option<&[usize]>,
+        blocks: Blocks<'_>,
         depth: usize,
         separator: &str,
         extra: &[(String, String)],
     ) -> Result<()> {
         let depth = self.enter(depth)?;
-        let computed;
-        let spans = match spans {
-            Some(spans) => spans,
-            None => {
-                computed = self.section_spans(blocks);
-                &computed
-            }
-        };
         let mut first = true;
         let mut index = 0usize;
         while index < blocks.len() {
             if index.is_multiple_of(128) {
                 self.check_deadline()?;
             }
-            let Some(unit) = self.section_unit(blocks, spans, index) else {
+            let Some(unit) = self.section_unit(blocks, index) else {
                 index += 1;
                 continue;
             };
@@ -190,31 +210,29 @@ impl Html<'_> {
             first = false;
             let is_section = unit.is_section();
             let next = index + unit.block_count();
-            self.with_level(!is_section, |w| w.unit_at_level(unit, depth, extra))?;
+            self.with_level(!is_section, |w| w.unit_at_level(&unit, depth, extra))?;
             self.flush_after_block(is_section, extra)?;
             index = next;
         }
         Ok(())
     }
 
-    pub(super) fn section_unit<'a, B: Borrow<Block>>(
+    #[inline(always)]
+    pub(super) fn section_unit<'a>(
         &mut self,
-        blocks: &'a [B],
-        spans: &'a [usize],
+        blocks: Blocks<'a>,
         index: usize,
-    ) -> Option<Unit<'a, B>> {
-        let block = blocks.get(index).map(Borrow::borrow)?;
+    ) -> Option<Unit<'a>> {
+        let Placed { block, span } = *blocks.get(index)?;
         let unit = match block {
             Block::Header(b) => {
                 let (level, attr, inlines) = &**b;
-                let span = spans.get(index).copied().unwrap_or_default();
                 let next = (index + span).clamp(index + 1, blocks.len());
                 let section = LooseSection {
                     level: *level,
                     heading: attr,
                     inlines,
                     rest: blocks.get(index + 1..next).unwrap_or_default(),
-                    rest_spans: spans.get(index + 1..next),
                 };
                 Unit::Heading(section)
             }
@@ -238,14 +256,15 @@ impl Html<'_> {
         Some(unit)
     }
 
-    pub(super) fn unit_at_level<B: Borrow<Block>>(
+    #[inline(always)]
+    pub(super) fn unit_at_level(
         &mut self,
-        unit: Unit<'_, B>,
+        unit: &Unit<'_>,
         depth: usize,
         extra: &[(String, String)],
     ) -> Result<()> {
         match unit {
-            Unit::Heading(section) => self.header_section(&section, depth, extra),
+            Unit::Heading(section) => self.header_section(section, depth, extra),
             Unit::Div {
                 attr,
                 content,
@@ -259,15 +278,14 @@ impl Html<'_> {
                     level: heading.level,
                     heading: &heading.attr,
                     inlines: heading.inlines,
-                    rest: heading.rest,
-                    rest_spans: None,
+                    rest: &self.placed(heading.rest),
                 };
                 self.header_section(&section, depth, extra)
             }
             Unit::Div {
-                part: DivPart::Section(own, heading),
+                part: DivPart::Section(section),
                 ..
-            } => self.div_section(&own, &heading, depth, extra),
+            } => self.div_section(section, depth, extra),
             Unit::Block(block) => {
                 let depth = self.enter(depth)?;
                 self.block_at_level(block, depth, extra.to_vec())
@@ -277,9 +295,9 @@ impl Html<'_> {
 
     /// Writes a heading and the blocks of its section. Without a section
     /// element, `extra` goes to the heading and to each unit of the section.
-    fn header_section<B: Borrow<Block>>(
+    fn header_section(
         &mut self,
-        section: &LooseSection<'_, B>,
+        section: &LooseSection<'_>,
         depth: usize,
         extra: &[(String, String)],
     ) -> Result<()> {
@@ -288,7 +306,6 @@ impl Html<'_> {
             heading: attr,
             inlines,
             rest: children_blocks,
-            rest_spans,
         } = section;
         let number = self.next_section_number(level, attr)?;
         self.open_toc_entry(level, &attr.id, &attr.classes, number.as_ref(), inlines)?;
@@ -316,8 +333,8 @@ impl Html<'_> {
             self.inlines(inlines, depth)?;
             self.close(tag);
             self.flush_heading_notes(&attr.id, &[])?;
-            self.stream_section_children(children_blocks, |w| {
-                w.section_children(children_blocks, rest_spans, depth, extra)
+            self.stream_section_children(&mut unplaced(children_blocks), &mut |w| {
+                w.section_content(children_blocks, depth, "\n", extra)
             })?;
             self.toc_open.pop();
             return self.flush_leaf_section_notes(children_blocks, &[]);
@@ -372,8 +389,8 @@ impl Html<'_> {
                 depth,
             )?;
             self.flush_after_block(false, &[])?;
-            self.stream_section_children(children_blocks, |w| {
-                w.section_children(children_blocks, rest_spans, depth, &[])
+            self.stream_section_children(&mut unplaced(children_blocks), &mut |w| {
+                w.section_content(children_blocks, depth, "\n", &[])
             })?;
             self.toc_open.pop();
             self.flush_leaf_section_notes(children_blocks, &[])?;
@@ -393,28 +410,27 @@ impl Html<'_> {
             depth,
         )?;
         self.flush_heading_notes(&attr.id, extra)?;
-        self.stream_section_children(children_blocks, |w| {
-            w.section_children(children_blocks, rest_spans, depth, extra)
+        self.stream_section_children(&mut unplaced(children_blocks), &mut |w| {
+            w.section_content(children_blocks, depth, "\n", extra)
         })?;
         self.toc_open.pop();
         self.flush_leaf_section_notes(children_blocks, extra)
     }
 
-    pub(super) fn has_section_blocks<B: Borrow<Block>>(&self, blocks: &[B]) -> bool {
-        if self.slides.is_some() {
-            blocks.iter().any(|block| !slides::is_pause(block.borrow()))
-        } else {
-            !blocks.is_empty()
-        }
+    /// Returns `true` when a block is not a pause of a slide.
+    pub(super) fn has_section_blocks(&self, mut blocks: &mut dyn Iterator<Item = &Block>) -> bool {
+        Iterator::any(&mut blocks, |block| {
+            self.slides.is_none() || !slides::is_pause(block)
+        })
     }
 
     /// Streams section children directly into the active sink, deferring the
     /// leading line break until content arrives so nested sections stay O(N).
     /// A block that produces no HTML still ends the heading line.
-    pub(super) fn stream_section_children<B: Borrow<Block>>(
+    pub(super) fn stream_section_children(
         &mut self,
-        blocks: &[B],
-        write: impl FnOnce(&mut Self) -> Result<()>,
+        blocks: &mut dyn Iterator<Item = &Block>,
+        write: &mut dyn FnMut(&mut Self) -> Result<()>,
     ) -> Result<()> {
         let deferred = self.out.defer_cr();
         let result = write(self);
@@ -592,17 +608,12 @@ impl Html<'_> {
     pub(super) fn loose_section(
         &mut self,
         div: &Attr,
-        section: &LooseSection<'_>,
+        (level, heading, inlines): &(i64, Attr, Vec<Inline>),
+        rest: &[Block],
         depth: usize,
         extra: Attrs,
     ) -> Result<()> {
-        let &LooseSection {
-            level,
-            heading,
-            inlines,
-            rest,
-            rest_spans: _,
-        } = section;
+        let level = *level;
         let div_classes = div.classes.get(1..).unwrap_or_default();
         let classes = unique_classes(&self.section_classes(level, &[], div_classes));
         let number = self.loose_number(heading);
@@ -642,41 +653,34 @@ impl Html<'_> {
         )?;
         self.flush_after_block(false, &trailing)?;
         if collapses {
-            if self.has_section_blocks(rest) {
+            let has_blocks = self.has_section_blocks(&mut rest.iter());
+            if has_blocks {
                 self.out.newline();
-                if self.slides.is_some() && rest.iter().any(slides::is_pause) {
-                    self.block_content(rest, depth, "\n", &inner_extra)?;
-                } else {
-                    self.lines(rest, depth, "\n", &inner_extra)?;
-                }
-                self.flush_loose_section_notes(rest, &inner_extra)?;
-            } else if rest.is_empty() {
-                self.flush_loose_section_notes(rest, &inner_extra)?;
-            } else {
-                let inner = self.record(|w| {
-                    if w.slides.is_some() && rest.iter().any(slides::is_pause) {
-                        w.block_content(rest, depth, "\n", &inner_extra)?;
-                    } else {
-                        w.lines(rest, depth, "\n", &inner_extra)?;
-                    }
-                    w.flush_loose_section_notes(rest, &inner_extra)
-                })?;
-                self.out.recycle(inner);
             }
+            if has_blocks || rest.is_empty() {
+                return self.loose_blocks(rest, depth, &inner_extra);
+            }
+            let inner = self.record(|w| w.loose_blocks(rest, depth, &inner_extra))?;
+            self.out.recycle(inner);
             return Ok(());
         }
-        self.stream_section_children(rest, |w| {
-            if w.slides.is_some() && rest.iter().any(slides::is_pause) {
-                w.block_content(rest, depth, "\n", &inner_extra)?;
-            } else {
-                w.lines(rest, depth, "\n", &inner_extra)?;
-            }
-            w.flush_loose_section_notes(rest, &inner_extra)
+        self.stream_section_children(&mut rest.iter(), &mut |w| {
+            w.loose_blocks(rest, depth, &inner_extra)
         })?;
         self.out.newline();
         self.close(name);
         self.report_later(later);
         Ok(())
+    }
+
+    fn loose_blocks(
+        &mut self,
+        blocks: &[Block],
+        depth: usize,
+        extra: &[(String, String)],
+    ) -> Result<()> {
+        self.block_content(blocks, depth, "\n", extra)?;
+        self.flush_loose_section_notes(blocks, extra)
     }
 }
 
@@ -704,7 +708,7 @@ fn list_difference<T: Clone + Eq + std::hash::Hash>(items: &[T], remove: &[T]) -
 /// `tools/attributes.py` found these keys with the oracle.
 /// A `role` with a value that a heading permits stays on the heading.
 fn is_section_key(key: &str, value: &str) -> bool {
-    moves_to_section(key) && !(key == "role" && HEADING_ROLES.contains(&value))
+    moves_to_section(key) && !(key == "role" && weavon_ast::is_name!(value, in HEADING_ROLES))
 }
 
 /// The roles that stay on a heading, from the oracle probe of `tools/sections.py`.
@@ -728,8 +732,8 @@ pub(super) struct LeadingHeading<'a> {
     rest: &'a [Block],
 }
 
-pub(super) enum Unit<'a, B> {
-    Heading(LooseSection<'a, B>),
+pub(super) enum Unit<'a> {
+    Heading(LooseSection<'a>),
     Div {
         attr: &'a Attr,
         content: &'a [Block],
@@ -738,7 +742,7 @@ pub(super) enum Unit<'a, B> {
     Block(&'a Block),
 }
 
-impl<B> Unit<'_, B> {
+impl Unit<'_> {
     fn is_section(&self) -> bool {
         match self {
             Unit::Div {
@@ -759,15 +763,14 @@ impl<B> Unit<'_, B> {
     }
 }
 
-/// A div with the class `section` first and a heading first, outside the section path.
-pub(super) struct LooseSection<'a, B = Block> {
+/// A heading on the section path, with the blocks of its section.
+#[derive(Clone, Copy)]
+pub(super) struct LooseSection<'a> {
     pub(super) level: i64,
     pub(super) heading: &'a Attr,
     pub(super) inlines: &'a [Inline],
-    /// The blocks of the div after the heading.
-    pub(super) rest: &'a [B],
-    /// The section spans of `rest`, when the caller has them.
-    pub(super) rest_spans: Option<&'a [usize]>,
+    /// The blocks after the heading.
+    pub(super) rest: Blocks<'a>,
 }
 
 /// The attributes of the section element of a div. Pandoc writes the
