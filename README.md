@@ -66,9 +66,7 @@ On <!-- fact:bench_where -->a GitHub Actions macOS ARM64 runner<!-- /fact -->, `
 <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> as the geometric mean of <!-- fact:wall_count -->11<!-- /fact --> workloads, with a range of
 <!-- fact:speed_range -->22x to 115x<!-- /fact -->. Markdown to HTML takes
 <!-- fact:wall.md-html.weavon_ms -->30.99 ms<!-- /fact -->, and DOCX to JSON takes <!-- fact:wall.docx-json.weavon_ms -->32.57 ms<!-- /fact -->. The shipped macOS ARM64 binary is
-<!-- fact:binary_size_mb -->11.36 MB<!-- /fact -->. We are sorry that the binary grew a bit with the new
-Office editing, PDF tools, prompt-injection checks, and folder search, and we
-are already working to bring it under ten megabytes soon.
+<!-- fact:binary_size_mb -->11.36 MB<!-- /fact -->.
 See the [native features guide](docs/NATIVE_FEATURES.md) for syntax and
 copy-paste examples.
 
@@ -498,7 +496,9 @@ function, so you can write filters in the host language.
 Weavon supports these features of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
 
 - Lua 5.4 filters, custom readers and custom writers (`--lua-filter`,
-  `-f FILE.lua`, `-t FILE.lua`, `pandoc lua`), with LPeg 1.1.0.
+  `-f FILE.lua`, `-t FILE.lua`, `pandoc lua`), with LPeg 1.1.0. A custom
+  writer can use `pandoc.scaffolding.Writer`, and a custom format can give
+  its own `Extensions` and `Template`.
 - JSON filters (`--filter`). Native mode also supports `--filter-api=1.22`
   to send `pandoc-api-version` 1.22.2.1 JSON to legacy Pandoc 2 filters.
 - Citations (`--citeproc`) with CSL 1.0.2 styles. Weavon includes its own
@@ -562,8 +562,9 @@ gives the design.
   equations, listings and sections before `--citeproc` runs. `x_diagrams`
   draws Mermaid flowcharts, sequence, ER, class, state, and Gantt diagrams,
   Graphviz DOT, and D2 as SVG in pure Rust, with no browser and no Graphviz
-  program. `x_charts` draws bar, line, scatter, and area charts from inline
-  data or from a CSV, TSV, XLSX, or JSON file. `--resolve-citations=lockfile` resolves `doi:`, `arxiv:`, `pmid:`
+  program. `x_charts` draws bar, stacked bar, line, scatter, area,
+  pie, donut, histogram, and box charts from inline data or from a CSV, TSV,
+  XLSX, or JSON file. `--resolve-citations=lockfile` resolves `doi:`, `arxiv:`, `pmid:`
   and `isbn:` keys from `weavon-citations.lock.json` with no network
   request. `weavon lint` checks 10 accessibility and DocOps rules in each
   input format and writes SARIF 2.1.0. `weavon audit` and `--loss-report`
