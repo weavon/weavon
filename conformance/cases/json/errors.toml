@@ -570,7 +570,6 @@ input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{},\"blocks\":[{\"t\":\"Par
 
 [[case]]
 id = "meta-not-object"
-reader_error = true
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":[],\"blocks\":[]}"
 
 [[case]]
@@ -615,7 +614,6 @@ input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"a\":{\"t\":\"MetaString\
 
 [[case]]
 id = "meta-map-array"
-reader_error = true
 input = "{\"pandoc-api-version\":[1,23,1,2],\"meta\":{\"a\":{\"t\":\"MetaMap\",\"c\":[]}},\"blocks\":[]}"
 
 [[case]]
@@ -700,7 +698,6 @@ input = "{\"pandoc-api-version\":[1,22],\"meta\":{},\"blocks\":[]}"
 
 [[case]]
 id = "version-new"
-reader_error = true
 input = "{\"pandoc-api-version\":[1,24,0],\"meta\":{},\"blocks\":[]}"
 
 [[case]]

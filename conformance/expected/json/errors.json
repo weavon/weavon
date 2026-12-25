@@ -1021,6 +1021,12 @@
       "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"a\":{\"t\":\"MetaMap\",\"c\":{}}},\"blocks\":[]}\n",
       "stderr": ""
     },
+    "meta-map-array#write:json": {
+      "key": "b20cf701b8077559",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"a\":{\"t\":\"MetaMap\",\"c\":{}}},\"blocks\":[]}\n",
+      "stderr": ""
+    },
     "meta-missing-c#e2e:json": {
       "key": "ede72877accbfef6",
       "exit": 64,
@@ -1053,6 +1059,12 @@
     },
     "meta-not-object#read": {
       "key": "7cc07386e07c198b",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
+      "stderr": ""
+    },
+    "meta-not-object#write:json": {
+      "key": "04d202beb81e343c",
       "exit": 0,
       "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
@@ -1773,6 +1785,12 @@
     },
     "version-new#read": {
       "key": "da6f46f8485b01e5",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
+      "stderr": ""
+    },
+    "version-new#write:json": {
+      "key": "04d202beb81e343c",
       "exit": 0,
       "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""

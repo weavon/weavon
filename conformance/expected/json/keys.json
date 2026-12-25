@@ -31,6 +31,12 @@
       "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""
     },
+    "dup-blocks-bad-first#write:json": {
+      "key": "04d202beb81e343c",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
+      "stderr": ""
+    },
     "dup-blocks-bad-second#e2e:json": {
       "key": "baf95e382c896693",
       "exit": 64,
@@ -237,6 +243,12 @@
     },
     "dup-version-old-first#read": {
       "key": "1979aa83d63c0474",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
+      "stderr": ""
+    },
+    "dup-version-old-first#write:json": {
+      "key": "04d202beb81e343c",
       "exit": 0,
       "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{},\"blocks\":[]}\n",
       "stderr": ""

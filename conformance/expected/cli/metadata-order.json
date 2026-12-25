@@ -1,0 +1,479 @@
+{
+  "oracle": "pandoc 3.15",
+  "units": {
+    "asciidoc#e2e:markdown": {
+      "key": "08cbeef3abad9149",
+      "exit": 0,
+      "stdout": "---\ndescription: Desc\nlang: de\nzeta: q\nremark: remark\ndate: 2020-01-02\nversion: \"1.0\"\nauthor:\n- Ann Lee (<a@b.c>)\n- Bo Ray\ntitle: Title Here\n---\n\nText\n",
+      "stderr": ""
+    },
+    "asciidoc#e2e:native": {
+      "key": "f3141476ca78e931",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"description\" , MetaString \"Desc\" )\n          , ( \"lang\" , MetaString \"de\" )\n          , ( \"zeta\" , MetaString \"q\" )\n          , ( \"remark\" , MetaString \"remark\" )\n          , ( \"date\" , MetaString \"2020-01-02\" )\n          , ( \"version\" , MetaString \"1.0\" )\n          , ( \"author\"\n            , MetaList\n                [ MetaInlines\n                    [ Str \"Ann\"\n                    , Space\n                    , Str \"Lee\"\n                    , Space\n                    , Str \"(\"\n                    , Link\n                        ( \"\" , [] , [] )\n                        [ Str \"a@b.c\" ]\n                        ( \"mailto:a@b.c\" , \"\" )\n                    , Str \")\"\n                    ]\n                , MetaInlines [ Str \"Bo\" , Space , Str \"Ray\" ]\n                ]\n            )\n          , ( \"title\"\n            , MetaInlines [ Str \"Title\" , Space , Str \"Here\" ]\n            )\n          ]\n    }\n  [ Para [ Str \"Text\" ] ]\n",
+      "stderr": ""
+    },
+    "asciidoc#read": {
+      "key": "f0ea40d96ef3a886",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"description\":{\"t\":\"MetaString\",\"c\":\"Desc\"},\"lang\":{\"t\":\"MetaString\",\"c\":\"de\"},\"zeta\":{\"t\":\"MetaString\",\"c\":\"q\"},\"remark\":{\"t\":\"MetaString\",\"c\":\"remark\"},\"date\":{\"t\":\"MetaString\",\"c\":\"2020-01-02\"},\"version\":{\"t\":\"MetaString\",\"c\":\"1.0\"},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"Ann\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"Lee\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"(\"},{\"t\":\"Link\",\"c\":[[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"a@b.c\"}],[\"mailto:a@b.c\",\"\"]]},{\"t\":\"Str\",\"c\":\")\"}]},{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"Bo\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"Ray\"}]}]},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"Title\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"Here\"}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Text\"}]}]}",
+      "stderr": ""
+    },
+    "asciidoc#write:markdown": {
+      "key": "921741587c976d98",
+      "exit": 0,
+      "stdout": "---\ndescription: Desc\nlang: de\nzeta: q\nremark: remark\ndate: 2020-01-02\nversion: \"1.0\"\nauthor:\n- Ann Lee (<a@b.c>)\n- Bo Ray\ntitle: Title Here\n---\n\nText\n",
+      "stderr": ""
+    },
+    "asciidoc#write:native": {
+      "key": "b4cdc67381d06d2c",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"description\" , MetaString \"Desc\" )\n          , ( \"lang\" , MetaString \"de\" )\n          , ( \"zeta\" , MetaString \"q\" )\n          , ( \"remark\" , MetaString \"remark\" )\n          , ( \"date\" , MetaString \"2020-01-02\" )\n          , ( \"version\" , MetaString \"1.0\" )\n          , ( \"author\"\n            , MetaList\n                [ MetaInlines\n                    [ Str \"Ann\"\n                    , Space\n                    , Str \"Lee\"\n                    , Space\n                    , Str \"(\"\n                    , Link\n                        ( \"\" , [] , [] )\n                        [ Str \"a@b.c\" ]\n                        ( \"mailto:a@b.c\" , \"\" )\n                    , Str \")\"\n                    ]\n                , MetaInlines [ Str \"Bo\" , Space , Str \"Ray\" ]\n                ]\n            )\n          , ( \"title\"\n            , MetaInlines [ Str \"Title\" , Space , Str \"Here\" ]\n            )\n          ]\n    }\n  [ Para [ Str \"Text\" ] ]\n",
+      "stderr": ""
+    },
+    "bibtex#e2e:markdown": {
+      "key": "14f514294e0e7bc0",
+      "exit": 0,
+      "stdout": "---\nnocite: \"[@*]\"\nreferences:\n- author:\n  - family: Lee\n    given: Ann\n  - family: Ray\n    given: Bo\n  id: b\n  issued: 2001\n  note: \"n\"\n  publisher: P\n  publisher-place: Q\n  title: T\n  type: book\n---\n\n",
+      "stderr": ""
+    },
+    "bibtex#e2e:native": {
+      "key": "0ca43e2b85c3cbc4",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"nocite\"\n            , MetaInlines\n                [ Cite\n                    [ Citation\n                        { citationId = \"*\"\n                        , citationPrefix = []\n                        , citationSuffix = []\n                        , citationMode = NormalCitation\n                        , citationNoteNum = 0\n                        , citationHash = 0\n                        }\n                    ]\n                    [ Str \"[@*]\" ]\n                ]\n            )\n          , ( \"references\"\n            , MetaList\n                [ MetaMap\n                    (fromList\n                       [ ( \"author\"\n                         , MetaList\n                             [ MetaMap\n                                 (fromList\n                                    [ ( \"family\" , MetaString \"Lee\" )\n                                    , ( \"given\" , MetaString \"Ann\" )\n                                    ])\n                             , MetaMap\n                                 (fromList\n                                    [ ( \"family\" , MetaString \"Ray\" )\n                                    , ( \"given\" , MetaString \"Bo\" )\n                                    ])\n                             ]\n                         )\n                       , ( \"id\" , MetaString \"b\" )\n                       , ( \"issued\" , MetaString \"2001\" )\n                       , ( \"note\" , MetaInlines [ Str \"n\" ] )\n                       , ( \"publisher\" , MetaInlines [ Str \"P\" ] )\n                       , ( \"publisher-place\" , MetaInlines [ Str \"Q\" ] )\n                       , ( \"title\" , MetaInlines [ Str \"T\" ] )\n                       , ( \"type\" , MetaString \"book\" )\n                       ])\n                ]\n            )\n          ]\n    }\n  []\n",
+      "stderr": ""
+    },
+    "bibtex#read": {
+      "key": "0986598005d2b607",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"Lee\"},\"given\":{\"t\":\"MetaString\",\"c\":\"Ann\"}}},{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"Ray\"},\"given\":{\"t\":\"MetaString\",\"c\":\"Bo\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"b\"},\"issued\":{\"t\":\"MetaString\",\"c\":\"2001\"},\"note\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"n\"}]},\"publisher\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"P\"}]},\"publisher-place\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"Q\"}]},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"T\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"book\"}}}]}},\"blocks\":[]}",
+      "stderr": ""
+    },
+    "bibtex#write:markdown": {
+      "key": "7066d329d6b55a31",
+      "exit": 0,
+      "stdout": "---\nnocite: \"[@*]\"\nreferences:\n- author:\n  - family: Lee\n    given: Ann\n  - family: Ray\n    given: Bo\n  id: b\n  issued: 2001\n  note: \"n\"\n  publisher: P\n  publisher-place: Q\n  title: T\n  type: book\n---\n\n",
+      "stderr": ""
+    },
+    "bibtex#write:native": {
+      "key": "521729bb91eebef5",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"nocite\"\n            , MetaInlines\n                [ Cite\n                    [ Citation\n                        { citationId = \"*\"\n                        , citationPrefix = []\n                        , citationSuffix = []\n                        , citationMode = NormalCitation\n                        , citationNoteNum = 0\n                        , citationHash = 0\n                        }\n                    ]\n                    [ Str \"[@*]\" ]\n                ]\n            )\n          , ( \"references\"\n            , MetaList\n                [ MetaMap\n                    (fromList\n                       [ ( \"author\"\n                         , MetaList\n                             [ MetaMap\n                                 (fromList\n                                    [ ( \"family\" , MetaString \"Lee\" )\n                                    , ( \"given\" , MetaString \"Ann\" )\n                                    ])\n                             , MetaMap\n                                 (fromList\n                                    [ ( \"family\" , MetaString \"Ray\" )\n                                    , ( \"given\" , MetaString \"Bo\" )\n                                    ])\n                             ]\n                         )\n                       , ( \"id\" , MetaString \"b\" )\n                       , ( \"issued\" , MetaString \"2001\" )\n                       , ( \"note\" , MetaInlines [ Str \"n\" ] )\n                       , ( \"publisher\" , MetaInlines [ Str \"P\" ] )\n                       , ( \"publisher-place\" , MetaInlines [ Str \"Q\" ] )\n                       , ( \"title\" , MetaInlines [ Str \"T\" ] )\n                       , ( \"type\" , MetaString \"book\" )\n                       ])\n                ]\n            )\n          ]\n    }\n  []\n",
+      "stderr": ""
+    },
+    "citation-abbreviations-last-wins#cmd": {
+      "key": "32d01b32b0e26599",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"z\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]},\"citation-abbreviations\":{\"t\":\"MetaString\",\"c\":\"y.json\"},\"k\":{\"t\":\"MetaString\",\"c\":\"1\"}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]}",
+      "stderr": ""
+    },
+    "citation-options-last#cmd": {
+      "key": "09af264985f7f3fb",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"z\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]},\"b\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]},\"k\":{\"t\":\"MetaString\",\"c\":\"1\"},\"citation-abbreviations\":{\"t\":\"MetaString\",\"c\":\"y.json\"},\"bibliography\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"x.bib\"}]},\"csl\":{\"t\":\"MetaString\",\"c\":\"x.csl\"}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]}",
+      "stderr": ""
+    },
+    "citeproc-nocite-last#cmd": {
+      "key": "940fae05e9f619f4",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"z\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"type\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"book\"}]},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"T\"}]},\"id\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]}}}]},\"b\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]},\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"a\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"AuthorInText\"},\"citationNoteNum\":1,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"@a\"}]]}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},{\"t\":\"Div\",\"c\":[[\"refs\",[\"references\",\"csl-bib-body\",\"hanging-indent\"],[]],[{\"t\":\"Div\",\"c\":[[\"ref-a\",[\"csl-entry\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Emph\",\"c\":[{\"t\":\"Str\",\"c\":\"T\"}]},{\"t\":\"Str\",\"c\":\".\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"n.d.\"}]}]]}]]}]}",
+      "stderr": ""
+    },
+    "commonmark-references#e2e:markdown": {
+      "key": "902d3c3e33d943df",
+      "exit": 0,
+      "stdout": "---\nz: 1\nb:\n  q: 1\n  a: 2\nreferences:\n- z: 1\n  id: 2\n---\n\nx\n",
+      "stderr": ""
+    },
+    "commonmark-references#e2e:native": {
+      "key": "74e28fe64d786f87",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"z\" , MetaInlines [ Str \"1\" ] )\n          , ( \"b\"\n            , MetaMap\n                (fromList\n                   [ ( \"q\" , MetaInlines [ Str \"1\" ] )\n                   , ( \"a\" , MetaInlines [ Str \"2\" ] )\n                   ])\n            )\n          , ( \"references\"\n            , MetaList\n                [ MetaMap\n                    (fromList\n                       [ ( \"z\" , MetaInlines [ Str \"1\" ] )\n                       , ( \"id\" , MetaInlines [ Str \"2\" ] )\n                       ])\n                ]\n            )\n          ]\n    }\n  [ Para [ Str \"x\" ] ]\n",
+      "stderr": ""
+    },
+    "commonmark-references#read": {
+      "key": "3ee00da57bd548f2",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"z\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]},\"b\":{\"t\":\"MetaMap\",\"c\":{\"q\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]},\"a\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]}}},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"z\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]},\"id\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]}}}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]}",
+      "stderr": ""
+    },
+    "commonmark-references#write:markdown": {
+      "key": "348936e11f33e6e6",
+      "exit": 0,
+      "stdout": "---\nz: 1\nb:\n  q: 1\n  a: 2\nreferences:\n- z: 1\n  id: 2\n---\n\nx\n",
+      "stderr": ""
+    },
+    "commonmark-references#write:native": {
+      "key": "129f705d549a67c2",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"z\" , MetaInlines [ Str \"1\" ] )\n          , ( \"b\"\n            , MetaMap\n                (fromList\n                   [ ( \"q\" , MetaInlines [ Str \"1\" ] )\n                   , ( \"a\" , MetaInlines [ Str \"2\" ] )\n                   ])\n            )\n          , ( \"references\"\n            , MetaList\n                [ MetaMap\n                    (fromList\n                       [ ( \"z\" , MetaInlines [ Str \"1\" ] )\n                       , ( \"id\" , MetaInlines [ Str \"2\" ] )\n                       ])\n                ]\n            )\n          ]\n    }\n  [ Para [ Str \"x\" ] ]\n",
+      "stderr": ""
+    },
+    "csljson#e2e:markdown": {
+      "key": "2b56f4f5d47a7d8f",
+      "exit": 0,
+      "stdout": "---\nnocite: \"[@*]\"\nreferences:\n- abstract: a\n  author:\n  - family: Lee\n    given: Ann\n  id: i\n  issued: 2001\n  title: T\n  type: book\n---\n\n",
+      "stderr": ""
+    },
+    "csljson#e2e:native": {
+      "key": "f20d4def1532968f",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"nocite\"\n            , MetaInlines\n                [ Cite\n                    [ Citation\n                        { citationId = \"*\"\n                        , citationPrefix = []\n                        , citationSuffix = []\n                        , citationMode = NormalCitation\n                        , citationNoteNum = 0\n                        , citationHash = 0\n                        }\n                    ]\n                    [ Str \"[@*]\" ]\n                ]\n            )\n          , ( \"references\"\n            , MetaList\n                [ MetaMap\n                    (fromList\n                       [ ( \"abstract\" , MetaInlines [ Str \"a\" ] )\n                       , ( \"author\"\n                         , MetaList\n                             [ MetaMap\n                                 (fromList\n                                    [ ( \"family\" , MetaString \"Lee\" )\n                                    , ( \"given\" , MetaString \"Ann\" )\n                                    ])\n                             ]\n                         )\n                       , ( \"id\" , MetaString \"i\" )\n                       , ( \"issued\" , MetaString \"2001\" )\n                       , ( \"title\" , MetaInlines [ Str \"T\" ] )\n                       , ( \"type\" , MetaString \"book\" )\n                       ])\n                ]\n            )\n          ]\n    }\n  []\n",
+      "stderr": ""
+    },
+    "csljson#read": {
+      "key": "d68e20a7bf640048",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]},\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"abstract\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"a\"}]},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"Lee\"},\"given\":{\"t\":\"MetaString\",\"c\":\"Ann\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"i\"},\"issued\":{\"t\":\"MetaString\",\"c\":\"2001\"},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"T\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"book\"}}}]}},\"blocks\":[]}",
+      "stderr": ""
+    },
+    "csljson#write:markdown": {
+      "key": "6cdba7f8dc3e6f6d",
+      "exit": 0,
+      "stdout": "---\nnocite: \"[@*]\"\nreferences:\n- abstract: a\n  author:\n  - family: Lee\n    given: Ann\n  id: i\n  issued: 2001\n  title: T\n  type: book\n---\n\n",
+      "stderr": ""
+    },
+    "csljson#write:native": {
+      "key": "6c3994a1f8561051",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"nocite\"\n            , MetaInlines\n                [ Cite\n                    [ Citation\n                        { citationId = \"*\"\n                        , citationPrefix = []\n                        , citationSuffix = []\n                        , citationMode = NormalCitation\n                        , citationNoteNum = 0\n                        , citationHash = 0\n                        }\n                    ]\n                    [ Str \"[@*]\" ]\n                ]\n            )\n          , ( \"references\"\n            , MetaList\n                [ MetaMap\n                    (fromList\n                       [ ( \"abstract\" , MetaInlines [ Str \"a\" ] )\n                       , ( \"author\"\n                         , MetaList\n                             [ MetaMap\n                                 (fromList\n                                    [ ( \"family\" , MetaString \"Lee\" )\n                                    , ( \"given\" , MetaString \"Ann\" )\n                                    ])\n                             ]\n                         )\n                       , ( \"id\" , MetaString \"i\" )\n                       , ( \"issued\" , MetaString \"2001\" )\n                       , ( \"title\" , MetaInlines [ Str \"T\" ] )\n                       , ( \"type\" , MetaString \"book\" )\n                       ])\n                ]\n            )\n          ]\n    }\n  []\n",
+      "stderr": ""
+    },
+    "docbook-info#e2e:markdown": {
+      "key": "2b54c61bb069f9d5",
+      "exit": 0,
+      "stdout": "---\nabstract: |\n  abs\ntitle: T\ndate: 1\nauthor: A B\n---\n\nx\n",
+      "stderr": ""
+    },
+    "docbook-info#e2e:native": {
+      "key": "c942120bf2bb3e41",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"abstract\" , MetaBlocks [ Para [ Str \"abs\" ] ] )\n          , ( \"title\" , MetaInlines [ Str \"T\" ] )\n          , ( \"date\" , MetaInlines [ Str \"1\" ] )\n          , ( \"author\" , MetaInlines [ Str \"A\" , Space , Str \"B\" ] )\n          ]\n    }\n  [ Para [ Str \"x\" ] ]\n",
+      "stderr": ""
+    },
+    "docbook-info#read": {
+      "key": "34a2d69d0cb0b308",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"abstract\":{\"t\":\"MetaBlocks\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"abs\"}]}]},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"T\"}]},\"date\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]},\"author\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"B\"}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]}",
+      "stderr": ""
+    },
+    "docbook-info#write:markdown": {
+      "key": "76f7bcf7ff28c444",
+      "exit": 0,
+      "stdout": "---\nabstract: |\n  abs\ntitle: T\ndate: 1\nauthor: A B\n---\n\nx\n",
+      "stderr": ""
+    },
+    "docbook-info#write:native": {
+      "key": "f635402c39109728",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"abstract\" , MetaBlocks [ Para [ Str \"abs\" ] ] )\n          , ( \"title\" , MetaInlines [ Str \"T\" ] )\n          , ( \"date\" , MetaInlines [ Str \"1\" ] )\n          , ( \"author\" , MetaInlines [ Str \"A\" , Space , Str \"B\" ] )\n          ]\n    }\n  [ Para [ Str \"x\" ] ]\n",
+      "stderr": ""
+    },
+    "docbook-title-outside-info#e2e:markdown": {
+      "key": "8ad5e3a12cfc67b5",
+      "exit": 0,
+      "stdout": "---\ntitle: U\ndate: d\nauthor: A B\n---\n\n# c\n\nx\n",
+      "stderr": ""
+    },
+    "docbook-title-outside-info#e2e:native": {
+      "key": "20bcdf7c8e080f09",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"title\" , MetaInlines [ Str \"U\" ] )\n          , ( \"date\" , MetaInlines [ Str \"d\" ] )\n          , ( \"author\" , MetaInlines [ Str \"A\" , Space , Str \"B\" ] )\n          ]\n    }\n  [ Header 1 ( \"\" , [] , [] ) [ Str \"c\" ]\n  , Para [ Str \"x\" ]\n  ]\n",
+      "stderr": ""
+    },
+    "docbook-title-outside-info#read": {
+      "key": "81eb7c87126c787c",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"U\"}]},\"date\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"d\"}]},\"author\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"B\"}]}},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"c\"}]]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]}",
+      "stderr": ""
+    },
+    "docbook-title-outside-info#write:markdown": {
+      "key": "fb4d04494df2f7ca",
+      "exit": 0,
+      "stdout": "---\ntitle: U\ndate: d\nauthor: A B\n---\n\n# c\n\nx\n",
+      "stderr": ""
+    },
+    "docbook-title-outside-info#write:native": {
+      "key": "139bf9f2d3033c86",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"title\" , MetaInlines [ Str \"U\" ] )\n          , ( \"date\" , MetaInlines [ Str \"d\" ] )\n          , ( \"author\" , MetaInlines [ Str \"A\" , Space , Str \"B\" ] )\n          ]\n    }\n  [ Header 1 ( \"\" , [] , [] ) [ Str \"c\" ]\n  , Para [ Str \"x\" ]\n  ]\n",
+      "stderr": ""
+    },
+    "fb2#e2e:markdown": {
+      "key": "5547af1d0ea3e7d8",
+      "exit": 0,
+      "stdout": "---\ntitle: T\nabstract: |\n  an\nkeywords:\n- k\n- l\ndate: 2001\nauthor:\n- A B\n---\n\n::: section\nx\n:::\n",
+      "stderr": ""
+    },
+    "fb2#e2e:native": {
+      "key": "88c06e075f1458c0",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"title\" , MetaInlines [ Str \"T\" ] )\n          , ( \"abstract\" , MetaBlocks [ Para [ Str \"an\" ] ] )\n          , ( \"keywords\"\n            , MetaList [ MetaString \"k\" , MetaString \"l\" ]\n            )\n          , ( \"date\" , MetaInlines [ Str \"2001\" ] )\n          , ( \"author\"\n            , MetaList [ MetaInlines [ Str \"A\" , Space , Str \"B\" ] ]\n            )\n          ]\n    }\n  [ Div ( \"\" , [ \"section\" ] , [] ) [ Para [ Str \"x\" ] ] ]\n",
+      "stderr": ""
+    },
+    "fb2#read": {
+      "key": "927094b053ad86ff",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"T\"}]},\"abstract\":{\"t\":\"MetaBlocks\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"an\"}]}]},\"keywords\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaString\",\"c\":\"k\"},{\"t\":\"MetaString\",\"c\":\"l\"}]},\"date\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"2001\"}]},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"B\"}]}]}},\"blocks\":[{\"t\":\"Div\",\"c\":[[\"\",[\"section\"],[]],[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]]}]}",
+      "stderr": ""
+    },
+    "fb2#write:markdown": {
+      "key": "14658616755b9559",
+      "exit": 0,
+      "stdout": "---\ntitle: T\nabstract: |\n  an\nkeywords:\n- k\n- l\ndate: 2001\nauthor:\n- A B\n---\n\n::: section\nx\n:::\n",
+      "stderr": ""
+    },
+    "fb2#write:native": {
+      "key": "0729345e0250470d",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"title\" , MetaInlines [ Str \"T\" ] )\n          , ( \"abstract\" , MetaBlocks [ Para [ Str \"an\" ] ] )\n          , ( \"keywords\"\n            , MetaList [ MetaString \"k\" , MetaString \"l\" ]\n            )\n          , ( \"date\" , MetaInlines [ Str \"2001\" ] )\n          , ( \"author\"\n            , MetaList [ MetaInlines [ Str \"A\" , Space , Str \"B\" ] ]\n            )\n          ]\n    }\n  [ Div ( \"\" , [ \"section\" ] , [] ) [ Para [ Str \"x\" ] ] ]\n",
+      "stderr": ""
+    },
+    "file-scope#cmd": {
+      "key": "83049307055da88d",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"z\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]},\"b\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]},\"a\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]},\"m\":{\"t\":\"MetaString\",\"c\":\"4\"}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]},{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"y\"}]}]}",
+      "stderr": ""
+    },
+    "files-document-options#cmd": {
+      "key": "568a7da788763311",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"q\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]},\"z\":{\"t\":\"MetaString\",\"c\":\"2\"},\"b\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]},\"k\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]},\"a\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"3\"}]},\"n\":{\"t\":\"MetaString\",\"c\":\"1\"}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]}",
+      "stderr": ""
+    },
+    "jats#e2e:markdown": {
+      "key": "d2258b47485df3cc",
+      "exit": 0,
+      "stdout": "---\ntitle: T\nsubtitle: \": S\"\nauthor:\n- A B\nabstract: |\n  abs\ndate: 2001-02-03\n---\n\nx\n",
+      "stderr": ""
+    },
+    "jats#e2e:native": {
+      "key": "2a7742e9a744f738",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"title\" , MetaInlines [ Str \"T\" ] )\n          , ( \"subtitle\" , MetaInlines [ Str \":\" , Space , Str \"S\" ] )\n          , ( \"author\"\n            , MetaList [ MetaInlines [ Str \"A\" , Space , Str \"B\" ] ]\n            )\n          , ( \"abstract\" , MetaBlocks [ Para [ Str \"abs\" ] ] )\n          , ( \"date\" , MetaInlines [ Str \"2001-02-03\" ] )\n          ]\n    }\n  [ Para [ Str \"x\" ] ]\n",
+      "stderr": ""
+    },
+    "jats#read": {
+      "key": "398389d626370251",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"T\"}]},\"subtitle\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\":\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"S\"}]},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"},{\"t\":\"Space\"},{\"t\":\"Str\",\"c\":\"B\"}]}]},\"abstract\":{\"t\":\"MetaBlocks\",\"c\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"abs\"}]}]},\"date\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"2001-02-03\"}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]}",
+      "stderr": ""
+    },
+    "jats#write:markdown": {
+      "key": "f386682e4c63b9d5",
+      "exit": 0,
+      "stdout": "---\ntitle: T\nsubtitle: \": S\"\nauthor:\n- A B\nabstract: |\n  abs\ndate: 2001-02-03\n---\n\nx\n",
+      "stderr": ""
+    },
+    "jats#write:native": {
+      "key": "94dfaacca3e17c21",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"title\" , MetaInlines [ Str \"T\" ] )\n          , ( \"subtitle\" , MetaInlines [ Str \":\" , Space , Str \"S\" ] )\n          , ( \"author\"\n            , MetaList [ MetaInlines [ Str \"A\" , Space , Str \"B\" ] ]\n            )\n          , ( \"abstract\" , MetaBlocks [ Para [ Str \"abs\" ] ] )\n          , ( \"date\" , MetaInlines [ Str \"2001-02-03\" ] )\n          ]\n    }\n  [ Para [ Str \"x\" ] ]\n",
+      "stderr": ""
+    },
+    "lua-new-keys-follow#cmd": {
+      "key": "764b85113810d768",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"z\":{\"t\":\"MetaString\",\"c\":\"3\"},\"m\":{\"t\":\"MetaMap\",\"c\":{\"q\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]},\"a\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]}}},\"b\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]},\"c\":{\"t\":\"MetaString\",\"c\":\"2\"},\"y\":{\"t\":\"MetaString\",\"c\":\"1\"}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]}",
+      "stderr": ""
+    },
+    "lua-new-table-is-sorted#cmd": {
+      "key": "5d8cfb694857c2dc",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"b\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]},\"m\":{\"t\":\"MetaMap\",\"c\":{\"q\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]},\"a\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]}}},\"z\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]}",
+      "stderr": ""
+    },
+    "lua-two-filters#cmd": {
+      "key": "4128bb13f4ca8770",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"z\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]},\"b\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]},\"yy\":{\"t\":\"MetaString\",\"c\":\"2\"},\"zz\":{\"t\":\"MetaString\",\"c\":\"1\"},\"xx\":{\"t\":\"MetaString\",\"c\":\"1\"}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]}",
+      "stderr": ""
+    },
+    "markdown-blocks-join#e2e:markdown": {
+      "key": "cf2e8abebcf9fa3a",
+      "exit": 0,
+      "stdout": "---\nz: 3\nm:\n  y: 1\n  b: 2\nb: 1\na: 2\n---\n\nx\n",
+      "stderr": ""
+    },
+    "markdown-blocks-join#e2e:native": {
+      "key": "5743237ec4d17a8a",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"z\" , MetaInlines [ Str \"3\" ] )\n          , ( \"m\"\n            , MetaMap\n                (fromList\n                   [ ( \"y\" , MetaInlines [ Str \"1\" ] )\n                   , ( \"b\" , MetaInlines [ Str \"2\" ] )\n                   ])\n            )\n          , ( \"b\" , MetaInlines [ Str \"1\" ] )\n          , ( \"a\" , MetaInlines [ Str \"2\" ] )\n          ]\n    }\n  [ Para [ Str \"x\" ] ]\n",
+      "stderr": ""
+    },
+    "markdown-blocks-join#read": {
+      "key": "f78186c599131475",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"z\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"3\"}]},\"m\":{\"t\":\"MetaMap\",\"c\":{\"y\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]},\"b\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]}}},\"b\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"1\"}]},\"a\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"2\"}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]}",
+      "stderr": ""
+    },
+    "markdown-blocks-join#write:markdown": {
+      "key": "c8565e020a8527d7",
+      "exit": 0,
+      "stdout": "---\nz: 3\nm:\n  y: 1\n  b: 2\nb: 1\na: 2\n---\n\nx\n",
+      "stderr": ""
+    },
+    "markdown-blocks-join#write:native": {
+      "key": "d3e755e46b3cee33",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"z\" , MetaInlines [ Str \"3\" ] )\n          , ( \"m\"\n            , MetaMap\n                (fromList\n                   [ ( \"y\" , MetaInlines [ Str \"1\" ] )\n                   , ( \"b\" , MetaInlines [ Str \"2\" ] )\n                   ])\n            )\n          , ( \"b\" , MetaInlines [ Str \"1\" ] )\n          , ( \"a\" , MetaInlines [ Str \"2\" ] )\n          ]\n    }\n  [ Para [ Str \"x\" ] ]\n",
+      "stderr": ""
+    },
+    "markdown-title-block#e2e:markdown": {
+      "key": "691283b25fbb5628",
+      "exit": 0,
+      "stdout": "---\ndate: D\nauthor:\n- A\n- B\ntitle: T\n---\n\nx\n",
+      "stderr": ""
+    },
+    "markdown-title-block#e2e:native": {
+      "key": "8886c6738f606a78",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"date\" , MetaInlines [ Str \"D\" ] )\n          , ( \"author\"\n            , MetaList\n                [ MetaInlines [ Str \"A\" ] , MetaInlines [ Str \"B\" ] ]\n            )\n          , ( \"title\" , MetaInlines [ Str \"T\" ] )\n          ]\n    }\n  [ Para [ Str \"x\" ] ]\n",
+      "stderr": ""
+    },
+    "markdown-title-block#read": {
+      "key": "e37f444800c86e27",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"date\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"D\"}]},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"}]},{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"B\"}]}]},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"T\"}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]}",
+      "stderr": ""
+    },
+    "markdown-title-block#write:markdown": {
+      "key": "8bcfe3664ee3d8d0",
+      "exit": 0,
+      "stdout": "---\ndate: D\nauthor:\n- A\n- B\ntitle: T\n---\n\nx\n",
+      "stderr": ""
+    },
+    "markdown-title-block#write:native": {
+      "key": "35033e7510123224",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"date\" , MetaInlines [ Str \"D\" ] )\n          , ( \"author\"\n            , MetaList\n                [ MetaInlines [ Str \"A\" ] , MetaInlines [ Str \"B\" ] ]\n            )\n          , ( \"title\" , MetaInlines [ Str \"T\" ] )\n          ]\n    }\n  [ Para [ Str \"x\" ] ]\n",
+      "stderr": ""
+    },
+    "opml#e2e:markdown": {
+      "key": "ff6499c590eb15ae",
+      "exit": 0,
+      "stdout": "---\nauthor:\n- O\ntitle: T\n---\n\n# x\n",
+      "stderr": ""
+    },
+    "opml#e2e:native": {
+      "key": "ab483bbe74a8078a",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"date\" , MetaInlines [] )\n          , ( \"author\" , MetaList [ MetaInlines [ Str \"O\" ] ] )\n          , ( \"title\" , MetaInlines [ Str \"T\" ] )\n          ]\n    }\n  [ Header 1 ( \"\" , [] , [] ) [ Str \"x\" ] ]\n",
+      "stderr": ""
+    },
+    "opml#read": {
+      "key": "011816301ec84065",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"date\":{\"t\":\"MetaInlines\",\"c\":[]},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"O\"}]}]},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"T\"}]}},\"blocks\":[{\"t\":\"Header\",\"c\":[1,[\"\",[],[]],[{\"t\":\"Str\",\"c\":\"x\"}]]}]}",
+      "stderr": ""
+    },
+    "opml#write:markdown": {
+      "key": "7a6fe9058a3916c8",
+      "exit": 0,
+      "stdout": "---\nauthor:\n- O\ntitle: T\n---\n\n# x\n",
+      "stderr": ""
+    },
+    "opml#write:native": {
+      "key": "030588ae157b20a4",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"date\" , MetaInlines [] )\n          , ( \"author\" , MetaList [ MetaInlines [ Str \"O\" ] ] )\n          , ( \"title\" , MetaInlines [ Str \"T\" ] )\n          ]\n    }\n  [ Header 1 ( \"\" , [] , [] ) [ Str \"x\" ] ]\n",
+      "stderr": ""
+    },
+    "ris#e2e:markdown": {
+      "key": "e70ba0148865a0f0",
+      "exit": 0,
+      "stdout": "---\nreferences:\n- author:\n  - family: Lee\n    given: Ann\n  id: r1\n  issued: 2001\n  publisher: P\n  title: T\n  type: book\nnocite: \"[@*]\"\n---\n\n",
+      "stderr": ""
+    },
+    "ris#e2e:native": {
+      "key": "b9f031e897b094c8",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"references\"\n            , MetaList\n                [ MetaMap\n                    (fromList\n                       [ ( \"author\"\n                         , MetaList\n                             [ MetaMap\n                                 (fromList\n                                    [ ( \"family\" , MetaString \"Lee\" )\n                                    , ( \"given\" , MetaString \"Ann\" )\n                                    ])\n                             ]\n                         )\n                       , ( \"id\" , MetaString \"r1\" )\n                       , ( \"issued\" , MetaString \"2001\" )\n                       , ( \"publisher\" , MetaInlines [ Str \"P\" ] )\n                       , ( \"title\" , MetaInlines [ Str \"T\" ] )\n                       , ( \"type\" , MetaString \"book\" )\n                       ])\n                ]\n            )\n          , ( \"nocite\"\n            , MetaInlines\n                [ Cite\n                    [ Citation\n                        { citationId = \"*\"\n                        , citationPrefix = []\n                        , citationSuffix = []\n                        , citationMode = NormalCitation\n                        , citationNoteNum = 0\n                        , citationHash = 0\n                        }\n                    ]\n                    [ Str \"[@*]\" ]\n                ]\n            )\n          ]\n    }\n  []\n",
+      "stderr": ""
+    },
+    "ris#read": {
+      "key": "0341cc456511ba95",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"references\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaMap\",\"c\":{\"family\":{\"t\":\"MetaString\",\"c\":\"Lee\"},\"given\":{\"t\":\"MetaString\",\"c\":\"Ann\"}}}]},\"id\":{\"t\":\"MetaString\",\"c\":\"r1\"},\"issued\":{\"t\":\"MetaString\",\"c\":\"2001\"},\"publisher\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"P\"}]},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"T\"}]},\"type\":{\"t\":\"MetaString\",\"c\":\"book\"}}}]},\"nocite\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Cite\",\"c\":[[{\"citationId\":\"*\",\"citationPrefix\":[],\"citationSuffix\":[],\"citationMode\":{\"t\":\"NormalCitation\"},\"citationNoteNum\":0,\"citationHash\":0}],[{\"t\":\"Str\",\"c\":\"[@*]\"}]]}]}},\"blocks\":[]}",
+      "stderr": ""
+    },
+    "ris#write:markdown": {
+      "key": "d4374c7629b5033c",
+      "exit": 0,
+      "stdout": "---\nreferences:\n- author:\n  - family: Lee\n    given: Ann\n  id: r1\n  issued: 2001\n  publisher: P\n  title: T\n  type: book\nnocite: \"[@*]\"\n---\n\n",
+      "stderr": ""
+    },
+    "ris#write:native": {
+      "key": "851605ebc6b29160",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"references\"\n            , MetaList\n                [ MetaMap\n                    (fromList\n                       [ ( \"author\"\n                         , MetaList\n                             [ MetaMap\n                                 (fromList\n                                    [ ( \"family\" , MetaString \"Lee\" )\n                                    , ( \"given\" , MetaString \"Ann\" )\n                                    ])\n                             ]\n                         )\n                       , ( \"id\" , MetaString \"r1\" )\n                       , ( \"issued\" , MetaString \"2001\" )\n                       , ( \"publisher\" , MetaInlines [ Str \"P\" ] )\n                       , ( \"title\" , MetaInlines [ Str \"T\" ] )\n                       , ( \"type\" , MetaString \"book\" )\n                       ])\n                ]\n            )\n          , ( \"nocite\"\n            , MetaInlines\n                [ Cite\n                    [ Citation\n                        { citationId = \"*\"\n                        , citationPrefix = []\n                        , citationSuffix = []\n                        , citationMode = NormalCitation\n                        , citationNoteNum = 0\n                        , citationHash = 0\n                        }\n                    ]\n                    [ Str \"[@*]\" ]\n                ]\n            )\n          ]\n    }\n  []\n",
+      "stderr": ""
+    },
+    "template-pairs#cmd": {
+      "key": "681c014b3fd02f0d",
+      "exit": 0,
+      "stdout": "z b a \n",
+      "stderr": ""
+    },
+    "typst#e2e:markdown": {
+      "key": "9aac367d76c1031f",
+      "exit": 0,
+      "stdout": "---\nkeywords:\n- k\n- l\nauthor:\n- A\n- B\ntitle: T\n---\n\nHello\n",
+      "stderr": ""
+    },
+    "typst#e2e:native": {
+      "key": "328d54a78514539f",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"keywords\"\n            , MetaList\n                [ MetaInlines [ Str \"k\" ] , MetaInlines [ Str \"l\" ] ]\n            )\n          , ( \"author\"\n            , MetaList\n                [ MetaInlines [ Str \"A\" ] , MetaInlines [ Str \"B\" ] ]\n            )\n          , ( \"title\" , MetaInlines [ Str \"T\" ] )\n          ]\n    }\n  [ Para [ Str \"Hello\" ] ]\n",
+      "stderr": ""
+    },
+    "typst#read": {
+      "key": "ce754a52167608c4",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"keywords\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"k\"}]},{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"l\"}]}]},\"author\":{\"t\":\"MetaList\",\"c\":[{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"A\"}]},{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"B\"}]}]},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"T\"}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"Hello\"}]}]}",
+      "stderr": ""
+    },
+    "typst#write:markdown": {
+      "key": "1be9fc2a1407f27a",
+      "exit": 0,
+      "stdout": "---\nkeywords:\n- k\n- l\nauthor:\n- A\n- B\ntitle: T\n---\n\nHello\n",
+      "stderr": ""
+    },
+    "typst#write:native": {
+      "key": "da35de81189efbc6",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"keywords\"\n            , MetaList\n                [ MetaInlines [ Str \"k\" ] , MetaInlines [ Str \"l\" ] ]\n            )\n          , ( \"author\"\n            , MetaList\n                [ MetaInlines [ Str \"A\" ] , MetaInlines [ Str \"B\" ] ]\n            )\n          , ( \"title\" , MetaInlines [ Str \"T\" ] )\n          ]\n    }\n  [ Para [ Str \"Hello\" ] ]\n",
+      "stderr": ""
+    },
+    "vimwiki#e2e:markdown": {
+      "key": "491dd1e48cac367f",
+      "exit": 0,
+      "stdout": "---\ndate: 2001\ntitle: T\n---\n\nx\n",
+      "stderr": ""
+    },
+    "vimwiki#e2e:native": {
+      "key": "d3a20f54346cdcff",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"date\" , MetaInlines [ Str \"2001\" ] )\n          , ( \"title\" , MetaInlines [ Str \"T\" ] )\n          ]\n    }\n  [ Para [ Str \"x\" ] ]\n",
+      "stderr": ""
+    },
+    "vimwiki#read": {
+      "key": "05d1b5d9e6840132",
+      "exit": 0,
+      "stdout": "{\"pandoc-api-version\":[1,24],\"meta\":{\"date\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"2001\"}]},\"title\":{\"t\":\"MetaInlines\",\"c\":[{\"t\":\"Str\",\"c\":\"T\"}]}},\"blocks\":[{\"t\":\"Para\",\"c\":[{\"t\":\"Str\",\"c\":\"x\"}]}]}",
+      "stderr": ""
+    },
+    "vimwiki#write:markdown": {
+      "key": "f09da6b414cd2815",
+      "exit": 0,
+      "stdout": "---\ndate: 2001\ntitle: T\n---\n\nx\n",
+      "stderr": ""
+    },
+    "vimwiki#write:native": {
+      "key": "497afeea85795de9",
+      "exit": 0,
+      "stdout": "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"date\" , MetaInlines [ Str \"2001\" ] )\n          , ( \"title\" , MetaInlines [ Str \"T\" ] )\n          ]\n    }\n  [ Para [ Str \"x\" ] ]\n",
+      "stderr": ""
+    }
+  }
+}
