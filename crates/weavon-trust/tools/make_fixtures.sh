@@ -64,6 +64,22 @@ compressed_signature() {
 		-outform DER -out "$data/$name.p7s" "$@"
 }
 
+compressed_pdf() {
+	name=$1 signer=$2 md=$3
+	openssl cms -sign -binary -in pdf-bytes -signer "$signer.pem" -inkey "$signer.key" \
+		-md "$md" -cades -outform DER -out "$name.cms"
+	hex=$(od -An -tx1 -v "$name.cms" | tr -d ' \n\r\t' | tr 'a-f' 'A-F')
+	pad=$((6000 - ${#hex}))
+	[ "$pad" -ge 0 ]
+	{
+		cat pdf-prefix
+		printf '<%s' "$hex"
+		head -c "$pad" /dev/zero | tr '\000' '0'
+		printf '>'
+		cat pdf-suffix
+	} >"$data/$name.pdf"
+}
+
 can_issue='basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\nsubjectKeyIdentifier=hash\n'
 can_sign='basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nsubjectKeyIdentifier=hash\n'
 
@@ -124,6 +140,13 @@ signature p521 p521 -md sha512
 compressed_signature p256-compressed p256-compressed -md sha256 -cades
 compressed_signature p384-compressed p384-compressed -md sha384 -cades
 compressed_signature p521-compressed p521-compressed -md sha512 -cades
+printf '%%PDF-1.7\n%%\342\343\317\323\n1 0 obj\n<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[5 0 R]/SigFlags 3>>>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 612 792]>>\nendobj\n3 0 obj\n<</Type/Page/Parent 2 0 R/Contents 4 0 R/Annots[5 0 R]>>\nendobj\n4 0 obj\n<</Length 0>>\nstream\n\nendstream\nendobj\n5 0 obj\n<</Type/Annot/Subtype/Widget/FT/Sig/T(first)/Rect[0 0 0 0]/P 3 0 R/V 6 0 R>>\nendobj\n6 0 obj\n<</Type/Sig/Filter/Adobe.PPKLite/SubFilter/ETSI.CAdES.detached/ByteRange [0 513 6515 232]                        /Contents ' >pdf-prefix
+printf '/M(D:20260602000000Z)>>\nendobj\nxref\n0 7\n0000000000 65535 f \n0000000015 00000 n \n0000000098 00000 n \n0000000171 00000 n \n0000000243 00000 n \n0000000290 00000 n \n0000000382 00000 n \ntrailer\n<</Size 7/Root 1 0 R>>\nstartxref\n6546\n%%%%EOF\n' >pdf-suffix
+[ "$(wc -c <pdf-prefix)" -eq 513 ]
+[ "$(wc -c <pdf-suffix)" -eq 232 ]
+cat pdf-prefix pdf-suffix >pdf-bytes
+compressed_pdf pdf-p256-compressed p256-compressed sha256
+compressed_pdf pdf-p384-compressed p384-compressed sha384
 signature p256-no-attributes p256 -md sha256 -noattr
 signature ed25519 signer -md sha512
 signature rsa1024 rsa1024 -md sha256
