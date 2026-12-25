@@ -424,7 +424,7 @@ impl<'s> Inl<'_, 's> {
             && !self.ext(Extension::EastAsianLineBreaks);
         let mut prev_kind = 0u8; // 0 = other, 1 = Str, 2 = ws
         let mut needs_join = false;
-        let mut maybe_abbrev = false;
+        let mut maybe_abbrev = smart && !allow_fast;
         while self.i < self.s.hi && self.p.can_read() {
             let hi = self.s.hi;
             if allow_fast {
@@ -571,6 +571,8 @@ impl<'s> Inl<'_, 's> {
                     maybe_abbrev = true;
                 }
                 prev_kind = 0;
+            } else if smart && !maybe_abbrev && !only_dot {
+                maybe_abbrev = true;
             }
         }
         (out, needs_join, maybe_abbrev)
