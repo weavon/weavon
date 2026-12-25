@@ -557,7 +557,14 @@ impl Parser<'_> {
         {
             return Ok(raw());
         }
-        let settings = attributes(&args.collect::<Vec<_>>().join(" "));
+        let mut rest_args = String::new();
+        for (index, arg) in args.enumerate() {
+            if index > 0 {
+                rest_args.push(' ');
+            }
+            rest_args.push_str(arg);
+        }
+        let settings = attributes(&rest_args);
         let field = |name| {
             settings
                 .iter()

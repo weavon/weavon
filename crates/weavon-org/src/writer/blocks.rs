@@ -167,12 +167,19 @@ impl Render<'_> {
         let mut title = self.out.end_text(outer);
         if !tags.is_empty() {
             tags.reverse();
-            let tags = weavon_data::concat3(":", &tags.join(":"), ":");
+            let mut tag_str = String::from(":");
+            for tag in &tags {
+                tag_str.push_str(tag);
+                tag_str.push(':');
+            }
             let widest = title.lines().map(real_length).max().unwrap_or(0);
-            let width = widest.saturating_add(real_length(&tags));
+            let width = widest.saturating_add(real_length(&tag_str));
             let columns = usize::try_from(self.options.columns).unwrap_or(0);
-            title.push_str(&" ".repeat(columns.saturating_sub(width).max(1)));
-            title.push_str(&tags);
+            title.extend(std::iter::repeat_n(
+                ' ',
+                columns.saturating_sub(width).max(1),
+            ));
+            title.push_str(&tag_str);
         }
         if !attr.is_empty() {
             if !title.ends_with('\n') {
@@ -180,16 +187,20 @@ impl Render<'_> {
             }
             title.push_str(":PROPERTIES:");
             if !attr.id.is_empty() {
-                title.push_str(&weavon_data::concat2("\n:CUSTOM_ID: ", &attr.id));
+                weavon_data::push2(&mut title, "\n:CUSTOM_ID: ", &attr.id);
             }
             if !attr.classes.is_empty() {
-                title.push_str(&weavon_data::concat2(
-                    "\n:CLASS: ",
-                    &(attr.classes.join(" ")),
-                ));
+                title.push_str("\n:CLASS: ");
+                for (index, class) in attr.classes.iter().enumerate() {
+                    if index > 0 {
+                        title.push(' ');
+                    }
+                    title.push_str(class);
+                }
             }
             for (key, value) in &attr.attributes {
-                title.push_str(&weavon_data::concat4("\n:", key, ": ", value));
+                weavon_data::push3(&mut title, "\n:", key, ": ");
+                title.push_str(value);
             }
             title.push_str("\n:END:");
         }
@@ -227,14 +238,13 @@ impl Render<'_> {
                     attr.delim,
                     ListNumberDelim::OneParen | ListNumberDelim::TwoParens
                 ) {
-                    ')'
+                    ") "
                 } else {
-                    '.'
+                    ". "
                 };
-                weavon_data::concat3(
+                weavon_data::concat2(
                     &weavon_data::i64_str(attr.start.saturating_add(i as i64)),
-                    (mark).encode_utf8(&mut [0; 4]),
-                    " ",
+                    mark,
                 )
             } else {
                 "- ".into()
