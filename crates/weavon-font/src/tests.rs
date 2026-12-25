@@ -1329,3 +1329,105 @@ fn arabic_presentation_forms_survive_latin_and_default_gsub_ligatures() {
         );
     }
 }
+
+fn script_arabic_joining_gsub(script: &[u8; 4]) -> Vec<u8> {
+    let mut script_list = u16s(&[1]);
+    script_list.extend(script);
+    script_list.extend(u16s(&[8]));
+    script_list.extend(u16s(&[4, 0]));
+    script_list.extend(u16s(&[0, 0xFFFF, 4, 0, 1, 2, 3]));
+
+    let features: [(&[u8; 4], u16); 4] = [(b"fina", 2), (b"init", 0), (b"medi", 1), (b"rlig", 3)];
+    let mut feature_list = u16s(&[4]);
+    let mut feature_body = Vec::new();
+    let feature_head = 2 + 6 * features.len();
+    for (tag, lookup) in features {
+        feature_list.extend(tag);
+        feature_list.extend(u16s(&[
+            u16::try_from(feature_head + feature_body.len()).unwrap_or(0)
+        ]));
+        feature_body.extend(u16s(&[0, 1, lookup]));
+    }
+    feature_list.extend(feature_body);
+
+    let single_lookup = |pairs: &[(u16, u16)]| {
+        let n = u16::try_from(pairs.len()).unwrap_or(0);
+        let mut out = u16s(&[1, 0, 1, 8, 2, 6 + 2 * n, n]);
+        for &(_, target) in pairs {
+            out.extend(u16s(&[target]));
+        }
+        out.extend(u16s(&[1, n]));
+        for &(source, _) in pairs {
+            out.extend(u16s(&[source]));
+        }
+        out
+    };
+    let mut rlig_lookup = u16s(&[4, 0, 1, 8, 1, 8, 1, 14]);
+    rlig_lookup.extend(u16s(&[1, 1, 101]));
+    rlig_lookup.extend(u16s(&[1, 4, 104, 2, 103]));
+
+    let lookups = [
+        single_lookup(&[(200, 101), (228, 101)]),
+        single_lookup(&[(200, 102), (228, 102)]),
+        single_lookup(&[(199, 103), (200, 103)]),
+        rlig_lookup,
+    ];
+    let mut lookup_list = u16s(&[4]);
+    let mut lookup_body = Vec::new();
+    let lookup_head = 2 + 2 * lookups.len();
+    for lookup in lookups {
+        lookup_list.extend(u16s(&[
+            u16::try_from(lookup_head + lookup_body.len()).unwrap_or(0)
+        ]));
+        lookup_body.extend(lookup);
+    }
+    lookup_list.extend(lookup_body);
+
+    let s_off = 10u16;
+    let f_off = s_off + u16::try_from(script_list.len()).unwrap_or(0);
+    let l_off = f_off + u16::try_from(feature_list.len()).unwrap_or(0);
+    let mut out = Vec::new();
+    out.extend(0x0001_0000u32.to_be_bytes());
+    out.extend(u16s(&[s_off, f_off, l_off]));
+    out.extend(script_list);
+    out.extend(feature_list);
+    out.extend(lookup_list);
+    out
+}
+
+fn assert_arabic_joining_under_script(script: &[u8; 4]) {
+    let glyphs: Vec<Vec<u8>> = (0..229).map(|_| square()).collect();
+    let cmap = build_cmap(&[(0x0627, 199), (0x0628, 200), (0x0644, 228)]).unwrap_or_default();
+    let gsub = script_arabic_joining_gsub(script);
+    let data = font(&glyphs, cmap, vec![(*b"GSUB", gsub)]);
+    let face = FaceData::new(data, &FontLimits::default()).expect("parse font");
+    let stack = FontStack {
+        faces: vec![Arc::new(face)],
+    };
+    let joined: Vec<u16> = shape("\u{0628}\u{0628}\u{0628}", &stack, Direction::Rtl)
+        .glyphs
+        .iter()
+        .map(|g| g.glyph.0)
+        .collect();
+    let lig: Vec<u16> = shape("\u{0644}\u{0627}", &stack, Direction::Rtl)
+        .glyphs
+        .iter()
+        .map(|g| g.glyph.0)
+        .collect();
+    assert_eq!(
+        (joined, lig),
+        (vec![103, 102, 101], vec![104]),
+        "Arabic joining and lam-alef rlig failed under {:?}",
+        std::str::from_utf8(script),
+    );
+}
+
+#[test]
+fn arabic_joining_uses_latn_script_fallback() {
+    assert_arabic_joining_under_script(b"latn");
+}
+
+#[test]
+fn arabic_joining_uses_dflt_script_fallback() {
+    assert_arabic_joining_under_script(b"dflt");
+}
