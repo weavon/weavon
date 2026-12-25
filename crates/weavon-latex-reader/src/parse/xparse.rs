@@ -76,49 +76,25 @@ pub(super) fn definition_kind(name: &str) -> Option<Definition> {
 }
 
 pub(super) trait SignatureExt: Sized {
-    fn intern_tokens(&mut self, input: &str, pool: &mut TextPool) -> Result<(), SpanLimit>;
-    fn remap_tokens(&mut self, arena_delta: u32, code_delta: u32) -> Result<(), SpanLimit>;
+    fn visit_tokens_mut(
+        &mut self,
+        visit: &mut dyn FnMut(&mut [Tok]) -> Result<(), SpanLimit>,
+    ) -> Result<(), SpanLimit>;
     fn read(tokens: Vec<Tok>, input: &str, pool: &TextPool, context: &Context) -> R<Option<Self>>;
 }
 
 impl SignatureExt for Signature {
-    fn intern_tokens(&mut self, input: &str, pool: &mut TextPool) -> Result<(), SpanLimit> {
+    fn visit_tokens_mut(
+        &mut self,
+        visit: &mut dyn FnMut(&mut [Tok]) -> Result<(), SpanLimit>,
+    ) -> Result<(), SpanLimit> {
         for parameter in &mut self.0 {
             match &mut parameter.kind {
-                ParameterKind::Delimited(_, _, Some(default)) => {
-                    for tok in default {
-                        pool.intern_tok(input, tok)?;
-                    }
-                }
+                ParameterKind::Delimited(_, _, Some(default)) => visit(default)?,
                 ParameterKind::Embellishments(entries) => {
                     for (_, default) in entries {
                         if let Some(tokens) = default {
-                            for tok in tokens {
-                                pool.intern_tok(input, tok)?;
-                            }
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        Ok(())
-    }
-
-    fn remap_tokens(&mut self, arena_delta: u32, code_delta: u32) -> Result<(), SpanLimit> {
-        for parameter in &mut self.0 {
-            match &mut parameter.kind {
-                ParameterKind::Delimited(_, _, Some(default)) => {
-                    for tok in default {
-                        TextPool::remap_tok(tok, arena_delta, code_delta)?;
-                    }
-                }
-                ParameterKind::Embellishments(entries) => {
-                    for (_, default) in entries {
-                        if let Some(tokens) = default {
-                            for tok in tokens {
-                                TextPool::remap_tok(tok, arena_delta, code_delta)?;
-                            }
+                            visit(tokens)?;
                         }
                     }
                 }

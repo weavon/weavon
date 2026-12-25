@@ -2,44 +2,20 @@ use super::*;
 use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
-fn intern_slice(tokens: &mut [Tok], input: &str, pool: &mut TextPool) -> Result<(), SpanLimit> {
-    for tok in tokens {
-        pool.intern_tok(input, tok)?;
-    }
-    Ok(())
-}
-
-fn intern_arc_slice(
+fn visit_arc_slice(
     tokens: &mut Arc<[Tok]>,
-    input: &str,
-    pool: &mut TextPool,
+    only_if_source_or_code: bool,
+    visit: &mut dyn FnMut(&mut [Tok]) -> Result<(), SpanLimit>,
 ) -> Result<(), SpanLimit> {
-    if tokens
-        .iter()
-        .any(|tok| tok.span.is_source() || matches!(tok.kind(), Kind::InlineCode(_)))
+    if !only_if_source_or_code
+        || tokens
+            .iter()
+            .any(|tok| tok.span.is_source() || matches!(tok.kind(), Kind::InlineCode(_)))
     {
         let mut owned = tokens.to_vec();
-        intern_slice(&mut owned, input, pool)?;
+        visit(&mut owned)?;
         *tokens = owned.into();
     }
-    Ok(())
-}
-
-fn remap_slice(tokens: &mut [Tok], arena_delta: u32, code_delta: u32) -> Result<(), SpanLimit> {
-    for tok in tokens {
-        TextPool::remap_tok(tok, arena_delta, code_delta)?;
-    }
-    Ok(())
-}
-
-fn remap_arc_slice(
-    tokens: &mut Arc<[Tok]>,
-    arena_delta: u32,
-    code_delta: u32,
-) -> Result<(), SpanLimit> {
-    let mut owned = tokens.to_vec();
-    remap_slice(&mut owned, arena_delta, code_delta)?;
-    *tokens = owned.into();
     Ok(())
 }
 
@@ -49,76 +25,40 @@ mod delimited;
 
 use delimited::DelimitedMatch;
 
-trait MacroExt {
-    fn intern(&mut self, input: &str, pool: &mut TextPool) -> Result<(), SpanLimit>;
-    fn remap(&mut self, arena_delta: u32, code_delta: u32) -> Result<(), SpanLimit>;
+fn visit_macro_tokens(
+    m: &mut Macro,
+    only_if_source_or_code: bool,
+    visit: &mut dyn FnMut(&mut [Tok]) -> Result<(), SpanLimit>,
+) -> Result<(), SpanLimit> {
+    if let Some(default) = &mut m.default {
+        visit(default)?;
+    }
+    if let Some(signature) = &mut m.signature {
+        Arc::make_mut(signature).visit_tokens_mut(visit)?;
+    }
+    visit_arc_slice(&mut m.body, only_if_source_or_code, visit)?;
+    if let Some(delimiters) = &mut m.delimiters {
+        let delimiters = Arc::make_mut(delimiters);
+        for chunk in &mut delimiters.chunks {
+            visit(&mut chunk.tokens)?;
+        }
+    }
+    Ok(())
 }
 
-impl MacroExt for Macro {
-    fn intern(&mut self, input: &str, pool: &mut TextPool) -> Result<(), SpanLimit> {
-        if let Some(default) = &mut self.default {
-            intern_slice(default, input, pool)?;
-        }
-        if let Some(signature) = &mut self.signature {
-            Arc::make_mut(signature).intern_tokens(input, pool)?;
-        }
-        intern_arc_slice(&mut self.body, input, pool)?;
-        if let Some(delimiters) = &mut self.delimiters {
-            let delimiters = Arc::make_mut(delimiters);
-            for chunk in &mut delimiters.chunks {
-                intern_slice(&mut chunk.tokens, input, pool)?;
-            }
-        }
-        Ok(())
+fn visit_env_macro_tokens(
+    e: &mut EnvironmentMacro,
+    visit: &mut dyn FnMut(&mut [Tok]) -> Result<(), SpanLimit>,
+) -> Result<(), SpanLimit> {
+    if let Some(default) = &mut e.default {
+        visit(default)?;
     }
-
-    fn remap(&mut self, arena_delta: u32, code_delta: u32) -> Result<(), SpanLimit> {
-        if let Some(default) = &mut self.default {
-            remap_slice(default, arena_delta, code_delta)?;
-        }
-        if let Some(signature) = &mut self.signature {
-            Arc::make_mut(signature).remap_tokens(arena_delta, code_delta)?;
-        }
-        remap_arc_slice(&mut self.body, arena_delta, code_delta)?;
-        if let Some(delimiters) = &mut self.delimiters {
-            let delimiters = Arc::make_mut(delimiters);
-            for chunk in &mut delimiters.chunks {
-                remap_slice(&mut chunk.tokens, arena_delta, code_delta)?;
-            }
-        }
-        Ok(())
+    if let Some(signature) = &mut e.signature {
+        Arc::make_mut(signature).visit_tokens_mut(visit)?;
     }
-}
-
-trait EnvironmentMacroExt {
-    fn intern(&mut self, input: &str, pool: &mut TextPool) -> Result<(), SpanLimit>;
-    fn remap(&mut self, arena_delta: u32, code_delta: u32) -> Result<(), SpanLimit>;
-}
-
-impl EnvironmentMacroExt for EnvironmentMacro {
-    fn intern(&mut self, input: &str, pool: &mut TextPool) -> Result<(), SpanLimit> {
-        if let Some(default) = &mut self.default {
-            intern_slice(default, input, pool)?;
-        }
-        if let Some(signature) = &mut self.signature {
-            Arc::make_mut(signature).intern_tokens(input, pool)?;
-        }
-        intern_slice(&mut self.begin, input, pool)?;
-        intern_slice(&mut self.end, input, pool)?;
-        Ok(())
-    }
-
-    fn remap(&mut self, arena_delta: u32, code_delta: u32) -> Result<(), SpanLimit> {
-        if let Some(default) = &mut self.default {
-            remap_slice(default, arena_delta, code_delta)?;
-        }
-        if let Some(signature) = &mut self.signature {
-            Arc::make_mut(signature).remap_tokens(arena_delta, code_delta)?;
-        }
-        remap_slice(&mut self.begin, arena_delta, code_delta)?;
-        remap_slice(&mut self.end, arena_delta, code_delta)?;
-        Ok(())
-    }
+    visit(&mut e.begin)?;
+    visit(&mut e.end)?;
+    Ok(())
 }
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
@@ -130,16 +70,22 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let (arena_delta, code_delta) = self.pool.merge_from(state.pool)?;
         if arena_delta != 0 || code_delta != 0 {
             let mut err = None;
+            let mut remap = |tokens: &mut [Tok]| -> Result<(), SpanLimit> {
+                for tok in tokens {
+                    TextPool::remap_tok(tok, arena_delta, code_delta)?;
+                }
+                Ok(())
+            };
             state.macros.for_each_mut(|m| {
                 if err.is_none()
-                    && let Err(e) = m.remap(arena_delta, code_delta)
+                    && let Err(e) = visit_macro_tokens(m, false, &mut remap)
                 {
                     err = Some(e);
                 }
             });
             state.environments.for_each_mut(|e| {
                 if err.is_none()
-                    && let Err(e) = e.remap(arena_delta, code_delta)
+                    && let Err(e) = visit_env_macro_tokens(e, &mut remap)
                 {
                     err = Some(e);
                 }
@@ -162,16 +108,22 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let input = p.input;
         let pool = &mut p.pool;
         let mut err = None;
+        let mut intern = |tokens: &mut [Tok]| -> Result<(), SpanLimit> {
+            for tok in tokens {
+                pool.intern_tok(input, tok)?;
+            }
+            Ok(())
+        };
         p.macros.for_each_mut(|m| {
             if err.is_none()
-                && let Err(e) = m.intern(input, pool)
+                && let Err(e) = visit_macro_tokens(m, true, &mut intern)
             {
                 err = Some(e);
             }
         });
         p.environments.for_each_mut(|e| {
             if err.is_none()
-                && let Err(e) = e.intern(input, pool)
+                && let Err(e) = visit_env_macro_tokens(e, &mut intern)
             {
                 err = Some(e);
             }

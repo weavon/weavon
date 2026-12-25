@@ -323,39 +323,14 @@ impl FastRun<'_> {
                 return Ok(ControlFlow::Break(()));
             }
         }
-        let mut closed_ok = true;
-        while let Some(&t) = tokens.get(scan) {
-            if t.literal_tag() == KindTag::Open {
-                scan += 1;
-                let mut nesting = 0usize;
-                let mut closed = false;
-                while let Some(&inner) = tokens.get(scan) {
-                    scan += 1;
-                    steps += 1;
-                    if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
-                        return Err(Stop::Late);
-                    }
-                    match inner.literal_tag() {
-                        KindTag::Open => nesting += 1,
-                        KindTag::Close if nesting == 0 => {
-                            closed = true;
-                            break;
-                        }
-                        KindTag::Close => nesting -= 1,
-                        KindTag::TextRun => {
-                            suffix_extra += inner.raw_payload() as usize * 2 - 2;
-                        }
-                        _ => {}
-                    }
-                }
-                if !closed {
-                    closed_ok = false;
-                    break;
-                }
-            } else {
-                break;
-            }
-        }
+        let (after_groups, closed_ok) = raw_fast::skip_raw_brace_groups(
+            tokens,
+            scan,
+            self.context,
+            &mut suffix_extra,
+            &mut steps,
+        )?;
+        scan = after_groups;
         if closed_ok
             && let Some(&next) = tokens.get(scan)
             && next.span.is_source()

@@ -8,9 +8,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             Some(tokens) => self.tokens_text_checked(&tokens)?,
             None => Text::default(),
         };
-        let per_symbol = weavon_ast::is_name!(name, "si" | "unit" | "SIlist" | "qtylist")
-            && key_value_options(&options)
-                .any(|(key, value)| key == "per-mode" && value == "symbol");
+        let mut per_symbol = false;
+        if weavon_ast::is_name!(name, "si" | "unit" | "SIlist" | "qtylist") {
+            for_each_kv_option(&options, Some(self.context), &mut |key, value| {
+                per_symbol |= key == "per-mode" && value == "symbol";
+            })?;
+        }
         if name == "ang" {
             let angle = self.argument_text()?;
             for (part, suffix) in angle.split(';').zip(["°", "′", "″"]) {
@@ -48,27 +51,19 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         let mut unit = Inlines::default();
         if has_unit {
-            if name == "si" || name == "unit" {
+            let unit_tokens = if name == "si" || name == "unit" {
                 self.skip_spaces();
                 match self.peek_raw().map(|tok| tok.kind()) {
                     None | Some(Kind::Par) => {
                         self.ends_inside("unexpected ()")?;
+                        None
                     }
                     Some(Kind::Open) => {
-                        if let Some(tokens) = self.argument_tokens() {
-                            if self.late.get() {
-                                return Err(Stop::Late);
-                            }
-                            let expanded = self.expand_tokens(tokens)?;
-                            append_measurement_unit(
-                                &mut unit,
-                                &expanded,
-                                per_symbol,
-                                self.input,
-                                &self.pool,
-                                self.context,
-                            )?;
+                        let tokens = self.argument_tokens();
+                        if self.late.get() {
+                            return Err(Stop::Late);
                         }
+                        tokens
                     }
                     Some(_) => {
                         let mut tokens = Vec::new();
@@ -87,28 +82,23 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                             }
                         }
                         while tokens.last().is_some_and(|tok| {
-                            matches!(
-                                tok.tag(),
-                                KindTag::Space | KindTag::Newline | KindTag::Par | KindTag::Comment
-                            )
+                            is_option_space(tok.tag()) || tok.tag() == KindTag::Par
                         }) {
                             tokens.pop();
                         }
-                        let expanded = self.expand_tokens(tokens)?;
-                        append_measurement_unit(
-                            &mut unit,
-                            &expanded,
-                            per_symbol,
-                            self.input,
-                            &self.pool,
-                            self.context,
-                        )?;
+                        Some(tokens)
                     }
                 }
             } else if let Some(tokens) = self.argument_tokens() {
                 if self.late.get() {
                     return Err(Stop::Late);
                 }
+                Some(tokens)
+            } else {
+                self.ends_inside("unexpected ()")?;
+                None
+            };
+            if let Some(tokens) = unit_tokens {
                 let expanded = self.expand_tokens(tokens)?;
                 append_measurement_unit(
                     &mut unit,
@@ -118,8 +108,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     &self.pool,
                     self.context,
                 )?;
-            } else {
-                self.ends_inside("unexpected ()")?;
             }
         }
         if name == "si" || name == "unit" {
@@ -313,14 +301,11 @@ fn append_measurement_factor(out: &mut Inlines, value: &str) {
     }
     if let Some(exponent) = exponent {
         out.push_str("\u{a0}×\u{a0}10");
-        let mut exp = Text::default();
-        if exponent < 0 {
-            exp.push('−');
-            let _ =
-                std::fmt::Write::write_fmt(&mut exp, format_args!("{}", exponent.unsigned_abs()));
+        let exp: Text = if exponent < 0 {
+            weavon_ast::join_text!("−", exponent.unsigned_abs()).into()
         } else {
-            let _ = std::fmt::Write::write_fmt(&mut exp, format_args!("{exponent}"));
-        }
+            weavon_core::shared::text_owned(exponent.to_string())
+        };
         out.push(Inline::Superscript(vec![Inline::Str(exp)]));
     }
 }

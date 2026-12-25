@@ -31,17 +31,17 @@ pub(crate) use weavon_latex_reader_core::parse::{
     Origin, Parameter, ParameterKind, Parser, Processor, R, RawEnd, RecordMark, Role, Rounds,
     SPECULATIVE_ROUNDS_PER_TOKEN, SectionUnit, Sectioning, Series, Signature, Stop,
     TheoremDefinition, TheoremStyle, TokenPattern, URL_ESCAPES, Until, after_document,
-    auto_identifier_checked, code_inlines_into, is_declaration, is_option_space, is_stream_noop,
-    is_tex_conditional, known_words, letter_symbol, name_in, parameter_count, plain_cell_inlines,
-    plain_scans, push_extracting_spaces_from, skip_option_gap, tokens_text_in, unescape,
-    unescape_checked, without_comments,
+    code_inlines_into, is_declaration, is_option_space, is_stream_noop, is_tex_conditional,
+    known_words, letter_symbol, name_in, parameter_count, plain_cell_inlines, plain_scans,
+    push_extracting_spaces_from, skip_option_gap, tokens_text_in, unescape_checked,
+    without_comments,
 };
 #[cfg(test)]
 pub(crate) use weavon_latex_reader_core::parse::{BASE_ROUNDS, PLAIN_SCANS, ROUNDS_PER_TOKEN};
 
 pub(crate) use definitions::is_definition;
-use definitions::{dimension, is_def_word, iso_date, key_value_options, key_value_options_checked};
-use document_commands::trim_number;
+use definitions::{dimension, for_each_kv_option, is_def_word, iso_date};
+use document_commands::{class_div, push_raw_latex, trim_number};
 #[cfg(test)]
 pub(crate) use environments::ENVIRONMENTS;
 pub(crate) use environments::{EnvironmentKind, environment_class, is_inline_environment};

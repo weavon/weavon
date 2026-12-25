@@ -13,6 +13,29 @@ pub enum RawEnd {
 type DefinitionItems = Vec<(Vec<Inline>, Vec<Vec<Block>>)>;
 
 impl<'a, 'c> Parser<'a, 'c> {
+    #[inline(never)]
+    pub(super) fn rollback_fast_env(
+        &mut self,
+        saved_pos: usize,
+        saved_bumps: Option<usize>,
+        saved_quotes: usize,
+        numbers: NumberMark,
+    ) {
+        self.position = saved_pos;
+        if let Some(bumps) = saved_bumps {
+            self.bumps = bumps;
+            self.overlay_end = usize::MAX;
+        }
+        self.pending.clear();
+        self.pending_origins.clear();
+        self.last_origin = None;
+        self.expansion_call = None;
+        self.truncate_pending_tables(0);
+        self.math_failed = false;
+        self.quote_kinds.truncate(saved_quotes);
+        self.restore_numbers(numbers);
+    }
+
     pub(super) fn fast_list(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<bool> {
         self.bump();
         self.skip_argument_tokens();
@@ -44,13 +67,11 @@ impl<'a, 'c> Parser<'a, 'c> {
         match list {
             Ok(block) => {
                 if self.peek_raw().is_none() {
-                    self.ends_inside(&format!(
-                        "unexpected end of input\nexpecting \\end{{{name}}}"
-                    ))?;
+                    self.unclosed_env(name)?;
                 }
                 if !self.is_env_name_ahead(name) {
                     return Err(Stop::Unexpected(
-                        format!("expecting \\end{{{name}}}").into(),
+                        weavon_ast::join_text!("expecting \\end{", name, "}").into(),
                     ));
                 }
                 if matches!(block, Block::Div(_)) && has_div_rule {
@@ -62,9 +83,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
             Err(Stop::NestedDocument) => {
                 if !self.skip_environment_body(name)? {
-                    self.ends_inside(&format!(
-                        "unexpected end of input\nexpecting \\end{{{name}}}"
-                    ))?;
+                    self.unclosed_env(name)?;
                 }
                 Ok(true)
             }
@@ -72,6 +91,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
+    #[inline(never)]
     fn fast_list_body(&mut self, name: &str, opened: usize) -> R<Block> {
         self.skip_blank();
         let bare = if name == "enumerate" {
@@ -122,20 +142,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             let content = self.blocks(End::Item(name))?;
             items.push(content);
         }
-        Ok(if items.is_empty() && bare && self.bumps == counted {
-            if name == "itemize" {
-                Block::BulletList(items)
-            } else {
-                Block::ordered_list(
-                    weavon_ast::ListAttributes {
-                        start: 1,
-                        style: weavon_ast::ListNumberStyle::DefaultStyle,
-                        delim: weavon_ast::ListNumberDelim::DefaultDelim,
-                    },
-                    items,
-                )
-            }
-        } else if items.is_empty() {
+        Ok(if items.is_empty() && !(bare && self.bumps == counted) {
             Block::div(Attr::new("", vec![text_from(name)], vec![]), lead)
         } else if name == "itemize" {
             Block::BulletList(items)
@@ -151,6 +158,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         })
     }
 
+    #[cold]
+    #[inline(never)]
     fn skip_environment_body(&mut self, name: &str) -> R<bool> {
         let mut nesting = 0usize;
         let mut rounds = Rounds::default();
@@ -210,9 +219,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
             self.bump();
         }
-        self.ends_inside(&format!(
-            "unexpected end of input\nexpecting \\end{{{name}}}"
-        ))
+        self.unclosed_env(name)
     }
 
     /// Moves to the next literal `\end{NAME}`, or to the end of the input. It
@@ -264,44 +271,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         Ok(LoopStep::Fallback)
     }
 
-    #[inline(always)]
-    fn fast_item(&mut self, name: &str, items: &mut Vec<Vec<Block>>) -> R<LoopStep> {
-        let mut look = self.position + 1;
-        while self
-            .tokens
-            .get(look)
-            .is_some_and(|t| t.tag() == KindTag::Space)
-        {
-            look += 1;
-        }
-        if self
-            .tokens
-            .get(look)
-            .is_some_and(|t| t.tag() == KindTag::Other && t.raw_payload() == u32::from(b'<'))
-        {
-            return Ok(LoopStep::Fallback);
-        }
-        let tokens = self.scan_window();
-        while tokens.get(look).is_some_and(|t| {
-            matches!(
-                t.tag(),
-                KindTag::Space | KindTag::Newline | KindTag::Comment
-            )
-        }) {
-            look += 1;
-        }
-        let has_plain_body = self.tokens.get(look).is_some_and(|t| {
-            matches!(
-                t.tag(),
-                KindTag::TextRun | KindTag::Letters | KindTag::Tilde
-            ) || (t.tag() == KindTag::Other && t.raw_payload() != u32::from(b'['))
-        });
-        if !has_plain_body {
-            return Ok(LoopStep::Fallback);
-        }
-        self.bumps += look - self.position;
-        self.position = look;
-        self.expansion_call = None;
+    #[inline(never)]
+    fn finish_fast_item(&mut self, name: &str) -> R<Vec<Block>> {
         let mut inlines = self.take_inlines();
         let read = self.inlines_into_trimmed(&mut inlines, Until::Paragraph);
         let trimmed = self.finish_inlines_trimmed(inlines);
@@ -327,19 +298,53 @@ impl<'a, 'c> Parser<'a, 'c> {
                     }
             });
         if single_para {
-            let content = if trimmed.is_empty() {
+            return Ok(if trimmed.is_empty() {
                 Vec::new()
             } else {
                 vec![Block::Para(trimmed)]
-            };
-            items.push(content);
-            return Ok(LoopStep::Continue);
+            });
         }
         let mut content = Vec::with_capacity(2);
         if !trimmed.is_empty() {
             content.push(Block::Para(trimmed));
         }
         self.blocks_into(&mut content, End::Item(name))?;
+        Ok(content)
+    }
+
+    fn fast_item(&mut self, name: &str, items: &mut Vec<Vec<Block>>) -> R<LoopStep> {
+        let mut look = self.position + 1;
+        while self
+            .tokens
+            .get(look)
+            .is_some_and(|t| t.tag() == KindTag::Space)
+        {
+            look += 1;
+        }
+        if self
+            .tokens
+            .get(look)
+            .is_some_and(|t| t.tag() == KindTag::Other && t.raw_payload() == u32::from(b'<'))
+        {
+            return Ok(LoopStep::Fallback);
+        }
+        let tokens = self.scan_window();
+        while tokens.get(look).is_some_and(|t| is_option_space(t.tag())) {
+            look += 1;
+        }
+        let has_plain_body = self.tokens.get(look).is_some_and(|t| {
+            matches!(
+                t.tag(),
+                KindTag::TextRun | KindTag::Letters | KindTag::Tilde
+            ) || (t.tag() == KindTag::Other && t.raw_payload() != u32::from(b'['))
+        });
+        if !has_plain_body {
+            return Ok(LoopStep::Fallback);
+        }
+        self.bumps += look - self.position;
+        self.position = look;
+        self.expansion_call = None;
+        let content = self.finish_fast_item(name)?;
         items.push(content);
         Ok(LoopStep::Continue)
     }
@@ -354,17 +359,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         match res {
             Ok(true) => Ok(true),
             Ok(false) => {
-                self.position = start_pos;
-                self.bumps = start_bumps;
-                self.overlay_end = usize::MAX;
-                self.pending.clear();
-                self.pending_origins.clear();
-                self.last_origin = None;
-                self.expansion_call = None;
-                self.truncate_pending_tables(0);
-                self.math_failed = false;
-                self.quote_kinds.truncate(saved_quotes);
-                self.restore_numbers(numbers);
+                self.rollback_fast_env(start_pos, Some(start_bumps), saved_quotes, numbers);
                 Ok(false)
             }
             Err(err) => Err(err),
@@ -484,49 +479,12 @@ impl<'a, 'c> Parser<'a, 'c> {
             self.bumps += (body_pos - self.position) + term_extra;
             self.position = body_pos;
             self.expansion_call = None;
-            let mut inlines = self.take_inlines();
-            let read = self.inlines_into_trimmed(&mut inlines, Until::Paragraph);
-            let trimmed = self.finish_inlines_trimmed(inlines);
-            read?;
-            self.skip_blank();
-            let single_para = !self.finished
-                && self.pending.is_empty()
-                && self.skips.is_empty()
-                && self.recorders.is_empty()
-                && self.tokens.get(self.position).is_some_and(|next_tok| {
-                    next_tok.tag() == KindTag::Word
-                        && next_tok.span.is_source()
-                        && !next_tok.frozen
-                        && {
-                            let ns = next_tok.span.byte_start();
-                            let nsrc = self.input.at(ns..ns + next_tok.span.len());
-                            self.word_bytes_cannot_expand(nsrc.as_bytes())
-                                && match nsrc.strip_prefix('\\') {
-                                    Some("item") => true,
-                                    Some("end") => self.is_env_name_ahead("description"),
-                                    _ => false,
-                                }
-                        }
-                });
-            let content = if single_para {
-                if trimmed.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![Block::Para(trimmed)]
-                }
-            } else {
-                let mut content = Vec::with_capacity(2);
-                if !trimmed.is_empty() {
-                    content.push(Block::Para(trimmed));
-                }
-                self.blocks_into(&mut content, End::Item("description"))?;
-                content
-            };
+            let content = self.finish_fast_item("description")?;
             defs.push((term, vec![content]));
         }
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn fast_def(&mut self) -> R<LoopStep> {
         let mut scan = self.position + 1;
         while self
@@ -595,7 +553,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         Ok(LoopStep::Fallback)
     }
 
-    #[inline(always)]
+    #[inline(never)]
     fn fast_list_word(&mut self, tok: Tok, w: &str) -> R<LoopStep> {
         let start = tok.span.byte_start();
         let mut scan = self.position + 1;
@@ -648,7 +606,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         Ok(LoopStep::Fallback)
     }
 
-    pub(super) fn heading_fast(
+    #[inline(never)]
+    pub fn heading_fast(
         &mut self,
         level: i64,
         section: Option<Sectioning>,
@@ -695,7 +654,12 @@ impl<'a, 'c> Parser<'a, 'c> {
                     .get(self.position + 1)
                     .is_some_and(|t| t.tag() == KindTag::Open && t.span.len() == 1)
                 && let Some((close_pos, inner_extra, label_slice)) =
-                    plain_scan::scan_plain_arg_text(&self.tokens, self.input, self.position + 2)
+                    plain_scan::scan_plain_source_group(
+                        &self.tokens,
+                        self.input,
+                        self.position + 2,
+                        false,
+                    )
             {
                 let next_pos = close_pos + 1;
                 self.bumps += (next_pos - self.position) + inner_extra;
@@ -729,33 +693,5 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
         blocks.push(Block::header(level, attr, title));
         Ok(())
-    }
-
-    pub(super) fn next_group_has_no_backslash(&self) -> bool {
-        if !self.finished && self.pending.is_empty() && self.skips.is_empty() {
-            let mut at = self.position + 1;
-            let mut nesting = 1usize;
-            let tokens = self.scan_window();
-            while let Some(&tok) = tokens.get(at) {
-                at += 1;
-                match tok.literal_tag() {
-                    KindTag::Open => nesting += 1,
-                    KindTag::Close => {
-                        nesting -= 1;
-                        if nesting == 0 {
-                            return true;
-                        }
-                    }
-                    KindTag::Word | KindTag::Symbol => return false,
-                    KindTag::Verbatim | KindTag::Verb | KindTag::InlineCode
-                        if self.tok_text(&tok).as_bytes().contains(&b'\\') =>
-                    {
-                        return false;
-                    }
-                    _ => {}
-                }
-            }
-        }
-        false
     }
 }

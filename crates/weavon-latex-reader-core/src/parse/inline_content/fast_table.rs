@@ -63,7 +63,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
                 return Err(Stop::Late);
             }
-            pos = skip_blanks(tokens, pos, &mut steps, self.context)?;
+            pos = skip_table_ws(tokens, pos, true, &mut steps, self.context)?;
             if tokens.get(pos).is_some_and(|tok| {
                 tok.tag() == KindTag::Symbol && tok.raw_payload() == u32::from(b'\\')
             }) {
@@ -83,7 +83,9 @@ impl<'a, 'c> Parser<'a, 'c> {
                     head.push(first);
                 }
             }
-            if is_env_word(tokens, pos, input, "end", name) {
+            if tokens.get(pos).is_some_and(|t| t.tag() == KindTag::Word)
+                && is_env_word(tokens, pos, input, "end", name)
+            {
                 if self.extensions.contains(Extension::LatexMacros)
                     && self.macros.contains_key("end")
                 {
@@ -133,6 +135,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         Ok(true)
     }
 
+    #[inline(never)]
     fn skip_fast_table_rules(
         &self,
         mut pos: usize,
@@ -145,7 +148,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         let input = self.input;
         let mut rule = false;
         loop {
-            pos = skip_blanks(tokens, pos, steps, self.context)?;
+            pos = skip_table_ws(tokens, pos, true, steps, self.context)?;
             let Some(&tok) = tokens.get(pos) else {
                 return Ok(Some((pos, rule)));
             };
@@ -191,7 +194,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                     {
                         return Ok(None);
                     }
-                    let after = skip_blanks(tokens, look + 1, steps, self.context)?;
+                    let after = skip_table_ws(tokens, look + 1, true, steps, self.context)?;
                     if after >= tokens.len()
                         || is_env_word(tokens, after, input, "end", name)
                         || tokens.get(after).is_some_and(|t| {
@@ -232,8 +235,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             if cells.len() >= columns {
                 return Ok(None);
             }
-            pos = skip_cell_leading(tokens, pos, steps, self.context)?;
-            // Fast path for a single source Letters/TextRun token followed by optional spaces and `&` or `\\`.
+            pos = skip_table_ws(tokens, pos, false, steps, self.context)?;
             if let Some((cell, next_pos, row_done)) =
                 try_single_token_cell(tokens, pos, input, extra_bumps)
             {
@@ -384,9 +386,8 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 }
 
-#[inline]
+#[inline(never)]
 fn finish_row_terminator(tokens: &[Tok], mut pos: usize, cells: &[Cell]) -> Option<usize> {
-    // Consume `\\`.
     pos += 1;
     let starred = tokens
         .get(pos)
@@ -395,12 +396,7 @@ fn finish_row_terminator(tokens: &[Tok], mut pos: usize, cells: &[Cell]) -> Opti
         pos += 1;
     }
     let mut look = pos;
-    while tokens.get(look).is_some_and(|t| {
-        matches!(
-            t.tag(),
-            KindTag::Space | KindTag::Newline | KindTag::Comment
-        )
-    }) {
+    while tokens.get(look).is_some_and(|t| is_option_space(t.tag())) {
         look += 1;
     }
     if tokens
@@ -473,7 +469,7 @@ fn try_single_token_cell(
     ))
 }
 
-#[inline]
+#[inline(never)]
 fn is_env_word(tokens: &[Tok], pos: usize, input: &str, cmd: &str, name: &str) -> bool {
     let Some([word, open, letters, close]) = tokens.get(pos..pos + 4) else {
         return false;
@@ -500,35 +496,17 @@ fn is_env_word(tokens: &[Tok], pos: usize, input: &str, cmd: &str, name: &str) -
 }
 
 #[inline]
-fn skip_blanks(tokens: &[Tok], mut pos: usize, steps: &mut usize, context: &Context) -> R<usize> {
-    while tokens.get(pos).is_some_and(|t| {
-        matches!(
-            t.tag(),
-            KindTag::Space | KindTag::Newline | KindTag::Comment | KindTag::Par
-        )
-    }) {
-        pos += 1;
-        *steps += 1;
-        if *steps & (DEADLINE_STEPS - 1) == 0 && context.check_deadline().is_err() {
-            return Err(Stop::Late);
-        }
-    }
-    Ok(pos)
-}
-
-#[inline]
-fn skip_cell_leading(
+fn skip_table_ws(
     tokens: &[Tok],
     mut pos: usize,
+    skip_par: bool,
     steps: &mut usize,
     context: &Context,
 ) -> R<usize> {
-    while tokens.get(pos).is_some_and(|t| {
-        matches!(
-            t.tag(),
-            KindTag::Space | KindTag::Newline | KindTag::Comment
-        )
-    }) {
+    while tokens
+        .get(pos)
+        .is_some_and(|t| is_option_space(t.tag()) || (skip_par && t.tag() == KindTag::Par))
+    {
         pos += 1;
         *steps += 1;
         if *steps & (DEADLINE_STEPS - 1) == 0 && context.check_deadline().is_err() {
@@ -538,14 +516,10 @@ fn skip_cell_leading(
     Ok(pos)
 }
 
+#[inline(never)]
 fn skip_fast_table_option(tokens: &[Tok], mut pos: usize) -> Option<usize> {
     let mut look = pos;
-    while tokens.get(look).is_some_and(|t| {
-        matches!(
-            t.tag(),
-            KindTag::Space | KindTag::Newline | KindTag::Comment
-        )
-    }) {
+    while tokens.get(look).is_some_and(|t| is_option_space(t.tag())) {
         look += 1;
     }
     if !tokens
@@ -561,7 +535,6 @@ fn skip_fast_table_option(tokens: &[Tok], mut pos: usize) -> Option<usize> {
         match tok.tag() {
             KindTag::Other if tok.raw_payload() == u32::from(b']') => {
                 pos += 1;
-                // Keep scanning if another `[...]` follows.
                 return skip_fast_table_option(tokens, pos);
             }
             KindTag::Letters | KindTag::Space | KindTag::Other => pos += 1,
@@ -571,18 +544,14 @@ fn skip_fast_table_option(tokens: &[Tok], mut pos: usize) -> Option<usize> {
     None
 }
 
+#[inline(never)]
 fn parse_fast_col_specs(
     tokens: &[Tok],
     mut pos: usize,
     input: &str,
     cell_limit: usize,
 ) -> Option<(Vec<ColSpec>, usize)> {
-    while tokens.get(pos).is_some_and(|t| {
-        matches!(
-            t.tag(),
-            KindTag::Space | KindTag::Newline | KindTag::Comment
-        )
-    }) {
+    while tokens.get(pos).is_some_and(|t| is_option_space(t.tag())) {
         pos += 1;
     }
     if !tokens

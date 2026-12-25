@@ -267,26 +267,11 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     /// `tokens_until_close`, and false when the input ends before the `}`.
     pub fn tokens_until_close_or_end(&mut self) -> (Vec<Tok>, bool) {
-        let mut nesting = 0usize;
         let mut out = Vec::new();
-        let mut steps = 0usize;
-        while let Some(tok) = self.bump() {
-            steps += 1;
-            if steps & (DEADLINE_STEPS - 1) == 0 && self.is_late() {
-                return (out, false);
-            }
-            match tok.literal_tag() {
-                KindTag::Open => nesting += 1,
-                KindTag::Close if nesting == 0 => return (out, true),
-                KindTag::Close => nesting -= 1,
-                _ => {}
-            }
-            out.push(tok);
-        }
-        (out, false)
+        let closed = self.drain_until_close(Some(&mut out));
+        (out, closed)
     }
 
-    /// Deadline-checked variant of [`Self::tokens_until_close_or_end`].
     pub fn tokens_until_close_or_end_checked(&mut self) -> R<(Vec<Tok>, bool)> {
         let result = self.tokens_until_close_or_end();
         if self.late.get() {
@@ -298,6 +283,19 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// Consumes tokens up to and including the matching `}`, without
     /// allocating a `Vec<Tok>`. Returns false if input ends before `}`.
     pub fn skip_until_close_or_end(&mut self) -> bool {
+        self.drain_until_close(None)
+    }
+
+    pub fn skip_until_close_or_end_checked(&mut self) -> R<bool> {
+        let closed = self.skip_until_close_or_end();
+        if self.late.get() {
+            return Err(Stop::Late);
+        }
+        Ok(closed)
+    }
+
+    #[inline(never)]
+    fn drain_until_close(&mut self, mut out: Option<&mut Vec<Tok>>) -> bool {
         let mut nesting = 0usize;
         let mut steps = 0usize;
         while let Some(tok) = self.bump() {
@@ -311,17 +309,11 @@ impl<'a, 'c> Parser<'a, 'c> {
                 KindTag::Close => nesting -= 1,
                 _ => {}
             }
+            if let Some(buf) = out.as_deref_mut() {
+                buf.push(tok);
+            }
         }
         false
-    }
-
-    /// Deadline-checked variant of [`Self::skip_until_close_or_end`].
-    pub fn skip_until_close_or_end_checked(&mut self) -> R<bool> {
-        let closed = self.skip_until_close_or_end();
-        if self.late.get() {
-            return Err(Stop::Late);
-        }
-        Ok(closed)
     }
 
     /// The source text of a required argument, without macro expansion.
@@ -798,21 +790,22 @@ impl<'a, 'c> Parser<'a, 'c> {
         if self.native_features || !known_words::is_maybe_known_word_for(name.as_bytes(), false) {
             return Ok(());
         }
-        if matches!(
-            name,
-            "item"
-                | "end"
-                | "tightlist"
-                | "protect"
-                | "phantomsection"
-                | "textbar"
-                | "textless"
-                | "textgreater"
-                | "textbackslash"
-                | "textasciitilde"
-                | "textquotesingle"
-                | "textasciigrave"
-        ) {
+        let b0 = name.as_bytes().first().copied().unwrap_or(0);
+        if matches!(name, "item" | "end" | "tightlist")
+            || (matches!(b0, b'p' | b't')
+                && weavon_ast::is_name!(
+                    name,
+                    "protect"
+                        | "phantomsection"
+                        | "textbar"
+                        | "textless"
+                        | "textgreater"
+                        | "textbackslash"
+                        | "textasciitilde"
+                        | "textquotesingle"
+                        | "textasciigrave"
+                ))
+        {
             return Ok(());
         }
         let skip = skip + self.overlay_len(skip, true).unwrap_or(0);
@@ -824,11 +817,10 @@ impl<'a, 'c> Parser<'a, 'c> {
         {
             match next.literal_tag() {
                 KindTag::Open => {
-                    let b0 = name.as_bytes().first().copied().unwrap_or(0);
                     if !matches!(
                         b0,
                         b'd' | b'g' | b'e' | b'x' | b'l' | b'n' | b'r' | b'p' | b'D' | b'i'
-                    ) || !matches!(
+                    ) || !weavon_ast::is_name!(
                         name,
                         "includegraphics"
                             | "def"
@@ -845,7 +837,8 @@ impl<'a, 'c> Parser<'a, 'c> {
                     }
                 }
                 KindTag::Word | KindTag::Symbol
-                    if matches!(name, "def" | "gdef" | "edef" | "xdef" | "let") =>
+                    if matches!(b0, b'd' | b'g' | b'e' | b'x' | b'l')
+                        && weavon_ast::is_name!(name, "def" | "gdef" | "edef" | "xdef" | "let") =>
                 {
                     return Ok(());
                 }
@@ -912,12 +905,7 @@ pub fn without_comments() -> impl FnMut(&Tok) -> bool {
 }
 
 pub fn tokens_text_in(tokens: &[Tok], input: &str, pool: &TextPool) -> Text {
-    let cap: usize = tokens.iter().map(|tok| tok.span.len()).sum();
-    let mut out = Text::with_capacity(cap);
-    for tok in tokens {
-        out.push_str(tok.text(input, pool));
-    }
-    out
+    tokens_text_impl(tokens, input, pool, None).unwrap_or_default()
 }
 
 pub fn tokens_text_in_checked(
@@ -926,12 +914,22 @@ pub fn tokens_text_in_checked(
     pool: &TextPool,
     context: &Context,
 ) -> R<Text> {
+    tokens_text_impl(tokens, input, pool, Some(context))
+}
+
+#[inline(never)]
+fn tokens_text_impl(
+    tokens: &[Tok],
+    input: &str,
+    pool: &TextPool,
+    context: Option<&Context>,
+) -> R<Text> {
     if tokens.is_empty() {
         return Ok(Text::default());
     }
     let mut cap = 0usize;
     for (ci, chunk) in tokens.chunks(DEADLINE_STEPS).enumerate() {
-        if ci > 0 && context.check_deadline().is_err() {
+        if ci > 0 && context.is_some_and(|ctx| ctx.check_deadline().is_err()) {
             return Err(Stop::Late);
         }
         for tok in chunk {
@@ -942,7 +940,7 @@ pub fn tokens_text_in_checked(
     let mut src_start: Option<usize> = None;
     let mut src_end = 0usize;
     for (ci, chunk) in tokens.chunks(DEADLINE_STEPS).enumerate() {
-        if ci > 0 && context.check_deadline().is_err() {
+        if ci > 0 && context.is_some_and(|ctx| ctx.check_deadline().is_err()) {
             return Err(Stop::Late);
         }
         for tok in chunk {

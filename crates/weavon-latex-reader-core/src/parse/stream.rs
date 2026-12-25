@@ -78,7 +78,7 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     pub fn line_offsets(&self) -> &[usize] {
         self.line_offsets
-            .get_or_init(|| line_starts(self.input, &|line| self.must_stop_at(line)))
+            .get_or_init(|| line_starts(self.input, self.context).0)
     }
 
     /// Computes the 1-based `(line, column)` of a byte offset in `self.input`.
@@ -625,69 +625,87 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.copied + size <= COPIES_PER_TOKEN * (self.input_tokens + self.expanded) + BASE_COPIES
     }
 
+    #[cold]
+    #[inline(never)]
+    pub fn unclosed_env(&self, name: &str) -> R<()> {
+        self.ends_inside(&weavon_ast::join_text!(
+            "unexpected end of input\nexpecting \\end{",
+            name,
+            "}"
+        ))
+    }
+
     /// Runs a rule on a token list instead of the input.
     pub fn with_tokens<T>(
         &mut self,
         tokens: Vec<Tok>,
         run: impl FnOnce(&mut Self) -> R<T>,
     ) -> R<T> {
-        let size = tokens.len();
-        if !self.may_copy(size) {
-            return Err(Stop::TooDeep);
-        }
-        self.copied += size;
-        let result = self.with_copy(tokens, run);
-        self.copied -= size;
+        let saved = self.enter_copy(tokens)?;
+        let result = run(self);
+        self.exit_copy(saved);
         result
     }
 
-    fn with_copy<T>(&mut self, tokens: Vec<Tok>, run: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        self.nested(|parser| {
-            let saved_tokens = std::mem::replace(&mut parser.tokens, tokens);
-            let saved_text_runs_end = std::mem::take(&mut parser.text_runs_end);
-            let saved_position = std::mem::replace(&mut parser.position, 0);
-            let saved_pending = std::mem::take(&mut parser.pending);
-            let saved_origins = std::mem::take(&mut parser.pending_origins);
-            let saved_last_origin = parser.last_origin.take();
-            let saved_expansion_call = parser.expansion_call.take();
-            let saved_profile = std::mem::take(&mut parser.fi_profile);
-            let saved_finished = std::mem::replace(&mut parser.finished, false);
-            let saved_conditionals = std::mem::take(&mut parser.conditionals);
-            let saved_skips = std::mem::take(&mut parser.skips);
-            let saved_branches = std::mem::take(&mut parser.branches);
-            let saved_marks = std::mem::take(&mut parser.environment_marks);
-            let saved_groups = std::mem::take(&mut parser.group_ends);
-            let saved_depths = std::mem::take(&mut parser.group_depths);
-            let saved_closes = std::mem::take(&mut parser.closes);
-            let saved_state = parser.conditional_state();
-            let saved_block_tokens = std::mem::take(&mut parser.next_block_tokens);
-            let saved_failed = parser.failed_arguments.take();
-            let saved_delimiters = std::mem::take(&mut parser.failed_delimiters);
-            parser.copies += 1;
-            let result = run(parser);
-            parser.copies -= 1;
-            parser.conditionals = saved_conditionals;
-            parser.skips = saved_skips;
-            parser.branches = saved_branches;
-            parser.environment_marks = saved_marks;
-            parser.group_ends = saved_groups;
-            parser.group_depths = saved_depths;
-            parser.closes = saved_closes;
-            parser.next_block_tokens = saved_block_tokens;
-            parser.failed_arguments = saved_failed;
-            parser.failed_delimiters = saved_delimiters;
-            parser.tokens = saved_tokens;
-            parser.text_runs_end = saved_text_runs_end;
-            parser.position = saved_position;
-            parser.pending = saved_pending;
-            parser.pending_origins = saved_origins;
-            parser.last_origin = saved_last_origin;
-            parser.expansion_call = saved_expansion_call;
-            parser.fi_profile = saved_profile;
-            parser.finished = saved_finished;
-            parser.forget_flags_since(saved_state);
-            result
+    #[inline(never)]
+    fn enter_copy(&mut self, tokens: Vec<Tok>) -> R<SavedStream> {
+        let size = tokens.len();
+        if !self.may_copy(size) || self.depth >= self.max_depth {
+            return Err(Stop::TooDeep);
+        }
+        self.copied += size;
+        self.depth += 1;
+        self.copies += 1;
+        Ok(SavedStream {
+            size,
+            tokens: std::mem::replace(&mut self.tokens, tokens),
+            text_runs_end: std::mem::take(&mut self.text_runs_end),
+            position: std::mem::replace(&mut self.position, 0),
+            pending: std::mem::take(&mut self.pending),
+            origins: std::mem::take(&mut self.pending_origins),
+            last_origin: self.last_origin.take(),
+            expansion_call: self.expansion_call.take(),
+            profile: std::mem::take(&mut self.fi_profile),
+            finished: std::mem::replace(&mut self.finished, false),
+            conditionals: std::mem::take(&mut self.conditionals),
+            skips: std::mem::take(&mut self.skips),
+            branches: std::mem::take(&mut self.branches),
+            marks: std::mem::take(&mut self.environment_marks),
+            groups: std::mem::take(&mut self.group_ends),
+            depths: std::mem::take(&mut self.group_depths),
+            closes: std::mem::take(&mut self.closes),
+            state: self.conditional_state(),
+            block_tokens: std::mem::take(&mut self.next_block_tokens),
+            failed: self.failed_arguments.take(),
+            delimiters: std::mem::take(&mut self.failed_delimiters),
         })
+    }
+
+    #[inline(never)]
+    fn exit_copy(&mut self, saved: SavedStream) {
+        self.copies -= 1;
+        self.depth -= 1;
+        self.copied -= saved.size;
+        self.conditionals = saved.conditionals;
+        self.skips = saved.skips;
+        self.branches = saved.branches;
+        self.environment_marks = saved.marks;
+        self.group_ends = saved.groups;
+        self.group_depths = saved.depths;
+        self.closes = saved.closes;
+        self.next_block_tokens = saved.block_tokens;
+        self.failed_arguments = saved.failed;
+        self.failed_delimiters = saved.delimiters;
+        self.tokens = saved.tokens;
+        self.text_runs_end = saved.text_runs_end;
+        self.position = saved.position;
+        self.pending = saved.pending;
+        self.pending_origins = saved.origins;
+        self.last_origin = saved.last_origin;
+        self.expansion_call = saved.expansion_call;
+        self.fi_profile = saved.profile;
+        self.finished = saved.finished;
+        self.forget_flags_since(saved.state);
     }
 
     /// The position of the next token, or the end of the input.
@@ -718,6 +736,30 @@ impl<'a, 'c> Parser<'a, 'c> {
         pos.column = pos.column.saturating_add(last_line.chars().count() as u32);
         pos
     }
+}
+
+struct SavedStream {
+    size: usize,
+    tokens: Vec<Tok>,
+    text_runs_end: usize,
+    position: usize,
+    pending: Vec<Tok>,
+    origins: Vec<(usize, Origin)>,
+    last_origin: Option<Origin>,
+    expansion_call: Option<(Tok, Origin, bool)>,
+    profile: FiProfile,
+    finished: bool,
+    conditionals: std::cell::OnceCell<std::cell::RefCell<ConditionalMarks>>,
+    skips: Skips,
+    branches: ByIndex<Branch>,
+    marks: std::cell::OnceCell<EnvironmentMarks>,
+    groups: std::cell::OnceCell<GroupEnds>,
+    depths: std::cell::OnceCell<GroupDepths>,
+    closes: ClosesTables,
+    state: ConditionalState,
+    block_tokens: std::cell::OnceCell<Vec<u32>>,
+    failed: Option<(usize, usize, usize)>,
+    delimiters: HashMap<usize, RangeInclusive<usize>>,
 }
 
 /// The `\begin{NAME}` and the `\end{NAME}` tokens of the input.
@@ -813,69 +855,28 @@ pub fn advance_line_cursor(
     offset_line_column_slow(input, cursor, line_offsets, last_line_idx, clamped, context)
 }
 
+#[cold]
 #[inline(never)]
-fn line_starts(input: &str, must_stop_at: &dyn Fn(usize) -> bool) -> Vec<usize> {
-    let mut starts = vec![0];
-    let bytes = input.as_bytes();
-    let mut base = 0usize;
-    while base < bytes.len() {
-        let end = bytes.len().min(base + BYTES_PER_DEADLINE_CHECK);
-        if let Some(chunk) = input.get(base..end) {
-            for (rel, _) in chunk.match_indices('\n') {
-                if must_stop_at(starts.len()) {
-                    return starts;
-                }
-                starts.push(base + rel + 1);
-            }
-        } else {
-            for (rel, &b) in bytes[base..end].iter().enumerate() {
-                if b == b'\n' {
-                    if must_stop_at(starts.len()) {
-                        return starts;
-                    }
-                    starts.push(base + rel + 1);
-                }
-            }
-        }
-        base = end;
-        if must_stop_at(starts.len()) {
-            return starts;
-        }
-    }
-    starts
-}
-
-#[inline(never)]
-fn line_starts_checked(input: &str, context: &Context) -> Option<Vec<usize>> {
+fn line_starts(input: &str, context: &Context) -> (Vec<usize>, bool) {
     let mut starts = vec![0];
     let bytes = input.as_bytes();
     let mut base = 0usize;
     while base < bytes.len() {
         if base > 0 && context.check_deadline().is_err() {
-            return None;
+            return (starts, false);
         }
         let end = bytes.len().min(base + BYTES_PER_DEADLINE_CHECK);
-        if let Some(chunk) = input.get(base..end) {
-            for (rel, _) in chunk.match_indices('\n') {
+        for (rel, &b) in bytes[base..end].iter().enumerate() {
+            if b == b'\n' {
                 if starts.len() & (DEADLINE_STEPS - 1) == 0 && context.check_deadline().is_err() {
-                    return None;
+                    return (starts, false);
                 }
                 starts.push(base + rel + 1);
-            }
-        } else {
-            for (rel, &b) in bytes[base..end].iter().enumerate() {
-                if b == b'\n' {
-                    if starts.len() & (DEADLINE_STEPS - 1) == 0 && context.check_deadline().is_err()
-                    {
-                        return None;
-                    }
-                    starts.push(base + rel + 1);
-                }
             }
         }
         base = end;
     }
-    Some(starts)
+    (starts, true)
 }
 
 #[cold]
@@ -892,9 +893,10 @@ fn offset_line_column_slow(
     let offsets = if let Some(cached) = line_offsets.get() {
         cached
     } else {
-        let Some(built) = line_starts_checked(input, context) else {
+        let (built, ok) = line_starts(input, context);
+        if !ok {
             return (*line, 1);
-        };
+        }
         line_offsets.get_or_init(|| built)
     };
     let cached = last_line_idx.get();

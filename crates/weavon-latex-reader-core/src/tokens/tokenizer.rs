@@ -574,7 +574,7 @@ impl<'a> Tokenizer<'a, '_> {
         pos + n as usize
     }
 
-    #[inline(always)]
+    #[inline(never)]
     fn percent_comment(&mut self, out: &mut Vec<Tok>, start: usize) -> usize {
         let end = self.run_end(start + 1, |bytes, at| bytes[at] != b'\n');
         out.push(Tok::from_raw(
@@ -588,7 +588,8 @@ impl<'a> Tokenizer<'a, '_> {
         end
     }
 
-    #[inline(always)]
+    #[cold]
+    #[inline(never)]
     fn non_ascii(&mut self, out: &mut Vec<Tok>, pos: usize) -> Option<usize> {
         let ch = self.input.at(pos..).chars().next()?;
         if ch.is_alphanumeric() {
@@ -694,7 +695,7 @@ impl<'a> Tokenizer<'a, '_> {
             return;
         }
         self.take_to(Kind::Word, end);
-        match name {
+        weavon_ast::match_name! { name,
             "begin" => self.verbatim_environment(),
             "url" | "href" | "nolinkurl" => self.verbatim_argument(),
             "part" => self.has_part = true,

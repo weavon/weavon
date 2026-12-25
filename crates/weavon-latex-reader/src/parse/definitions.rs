@@ -286,7 +286,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         if command == "DeclareMathOperator" {
             let op = self.tokens_text_checked(&body)?;
-            body = self.tokenize(&format!("\\mathop{{\\mathrm{{{op}}}}}"), false)?;
+            body = self.tokenize(
+                &weavon_ast::join_text!("\\mathop{\\mathrm{", op, "}}"),
+                false,
+            )?;
         }
         let exists = self.macros.contains_key(&name);
         if exists && command == "newcommand" {
@@ -427,40 +430,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 }
 
-pub(super) fn key_value_options(text: &str) -> impl Iterator<Item = (&str, &str)> {
-    let mut depth = 0usize;
-    let mut escaped = false;
-    text.split(move |ch| {
-        let separator = !escaped && depth == 0 && ch == ',';
-        if !escaped {
-            match ch {
-                '{' => depth += 1,
-                '}' => depth = depth.saturating_sub(1),
-                _ => {}
-            }
-        }
-        escaped = !escaped && ch == '\\';
-        separator
-    })
-    .map(str::trim)
-    .filter(|option| !option.is_empty())
-    .map(|option| {
-        let (key, value) = option.split_once('=').unwrap_or((option, ""));
-        let value = value.trim();
-        (
-            key.trim(),
-            value
-                .strip_prefix('{')
-                .and_then(|value| value.strip_suffix('}'))
-                .unwrap_or(value),
-        )
-    })
-}
-
-pub(super) fn key_value_options_checked(
+pub(super) fn for_each_kv_option(
     text: &str,
-    context: &Context,
-    mut on_pair: impl FnMut(&str, &str),
+    context: Option<&Context>,
+    on_pair: &mut dyn FnMut(&str, &str),
 ) -> R<()> {
     let bytes = text.as_bytes();
     let mut depth = 0usize;
@@ -482,7 +455,7 @@ pub(super) fn key_value_options_checked(
     };
     while i < bytes.len() {
         let chunk_end = bytes.len().min(i + BYTES_PER_DEADLINE_CHECK);
-        if i > 0 && context.check_deadline().is_err() {
+        if i > 0 && context.is_some_and(|ctx| ctx.check_deadline().is_err()) {
             return Err(Stop::Late);
         }
         while i < chunk_end {

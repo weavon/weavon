@@ -46,9 +46,16 @@ impl<'a, 'c> Parser<'a, 'c> {
             && self.recorders.is_empty()
             && !self.macros_open
             && self.spans.is_none()
-            && self.try_skip_options_fast()?
         {
-            return Ok(());
+            if let Some(&first) = self.tokens.get(self.position)
+                && !is_option_space(first.tag())
+                && !(first.tag() == KindTag::Other && first.raw_payload() == u32::from(b'['))
+            {
+                return Ok(());
+            }
+            if self.try_skip_options_fast()? {
+                return Ok(());
+            }
         }
         let mut rounds = Rounds::default();
         loop {
@@ -59,6 +66,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
+    #[inline(never)]
     fn try_skip_options_fast(&mut self) -> R<bool> {
         let mut steps = 0usize;
         let mut skipped_opts = 0usize;
@@ -66,12 +74,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             let tokens = &self.tokens;
             let input = self.input;
             let mut look = self.position;
-            while tokens.get(look).is_some_and(|t| {
-                matches!(
-                    t.tag(),
-                    KindTag::Space | KindTag::Newline | KindTag::Comment
-                )
-            }) {
+            while tokens.get(look).is_some_and(|t| is_option_space(t.tag())) {
                 look += 1;
                 steps += 1;
                 if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {

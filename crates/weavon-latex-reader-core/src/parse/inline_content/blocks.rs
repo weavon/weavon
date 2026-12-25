@@ -98,7 +98,8 @@ impl<'a, 'c> Parser<'a, 'c> {
                         self.bump();
                     }
                     End::Environment(name) | End::Item(name) => {
-                        let message = format!("unexpected }}\nexpecting \\end{{{name}}}");
+                        let message =
+                            weavon_ast::join_text!("unexpected }\nexpecting \\end{", name, "}");
                         return Err(self
                             .peek_raw()
                             .map_or(Stop::Unexpected(Text::default()), |tok| {
@@ -321,6 +322,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         Ok(())
     }
 
+    #[inline(never)]
     fn fast_list_env(&mut self, environment: &str, blocks: &mut Vec<Block>) -> R<bool> {
         let saved_pos = self.position;
         let saved_bumps = self.bumps;
@@ -331,15 +333,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             Ok(handled) => Ok(handled),
             Err(Stop::Unexpected(_)) => {
                 blocks.truncate(prev_len);
-                parser.position = saved_pos;
-                parser.pending.clear();
-                parser.pending_origins.clear();
-                parser.last_origin = None;
-                parser.expansion_call = None;
-                parser.truncate_pending_tables(0);
-                parser.math_failed = false;
-                parser.quote_kinds.truncate(saved_quotes);
-                parser.restore_numbers(numbers);
+                parser.rollback_fast_env(saved_pos, None, saved_quotes, numbers);
                 if parser.native_features {
                     parser.skip_raw_environment(environment, RawEnd::Own)?;
                     return Ok(true);
@@ -355,16 +349,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             Ok(true) => Ok(true),
             Ok(false) => {
                 blocks.truncate(prev_len);
-                self.position = saved_pos;
-                self.bumps = saved_bumps;
-                self.overlay_end = usize::MAX;
-                self.pending.clear();
-                self.pending_origins.clear();
-                self.last_origin = None;
-                self.expansion_call = None;
-                self.truncate_pending_tables(0);
-                self.quote_kinds.truncate(saved_quotes);
-                self.restore_numbers(numbers);
+                self.rollback_fast_env(saved_pos, Some(saved_bumps), saved_quotes, numbers);
                 Ok(false)
             }
             Err(err) => {
@@ -374,6 +359,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
+    #[inline(never)]
     fn fast_shaded_env(&mut self, environment: &str, blocks: &mut Vec<Block>) -> R<()> {
         let saved_pos = self.position;
         let saved_quotes = self.quote_kinds.len();
@@ -390,9 +376,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                     inner,
                 ));
                 if parser.peek_raw().is_none() {
-                    parser.ends_inside(&format!(
-                        "unexpected end of input\nexpecting \\end{{{environment}}}"
-                    ))?;
+                    parser.unclosed_env(environment)?;
                 }
                 parser.end_environment();
                 Ok(())
@@ -401,15 +385,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 Ok(()) => Ok(()),
                 Err(Stop::Unexpected(_)) => {
                     blocks.truncate(prev_len);
-                    parser.position = saved_pos;
-                    parser.pending.clear();
-                    parser.pending_origins.clear();
-                    parser.last_origin = None;
-                    parser.expansion_call = None;
-                    parser.truncate_pending_tables(0);
-                    parser.math_failed = false;
-                    parser.quote_kinds.truncate(saved_quotes);
-                    parser.restore_numbers(numbers);
+                    parser.rollback_fast_env(saved_pos, None, saved_quotes, numbers);
                     let end = if parser.native_features {
                         RawEnd::Own
                     } else {
@@ -439,9 +415,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             parser.skip_argument_tokens();
             let inner = parser.blocks(End::Environment(environment))?;
             if parser.peek_raw().is_none() {
-                parser.ends_inside(&format!(
-                    "unexpected end of input\nexpecting \\end{{{environment}}}"
-                ))?;
+                parser.unclosed_env(environment)?;
             }
             parser.end_environment();
             blocks.push(Block::BlockQuote(inner));
@@ -451,17 +425,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             Ok(()) => Ok(true),
             Err(Stop::Unexpected(_)) => {
                 blocks.truncate(prev_len);
-                self.position = saved_pos;
-                self.bumps = saved_bumps;
-                self.overlay_end = usize::MAX;
-                self.pending.clear();
-                self.pending_origins.clear();
-                self.last_origin = None;
-                self.expansion_call = None;
-                self.truncate_pending_tables(0);
-                self.math_failed = false;
-                self.quote_kinds.truncate(saved_quotes);
-                self.restore_numbers(numbers);
+                self.rollback_fast_env(saved_pos, Some(saved_bumps), saved_quotes, numbers);
                 Ok(false)
             }
             Err(err) => {
@@ -534,37 +498,17 @@ impl<'a, 'c> Parser<'a, 'c> {
                     return Ok(None);
                 }
             }
-            while let Some(&t) = tokens.get(pos) {
-                if t.literal_tag() != KindTag::Open {
-                    break;
-                }
-                pos += 1;
-                let mut nesting = 0usize;
-                let mut closed = false;
-                while let Some(&inner) = tokens.get(pos) {
-                    pos += 1;
-                    steps += 1;
-                    if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
-                        return Err(Stop::Late);
-                    }
-                    match inner.literal_tag() {
-                        KindTag::Open => nesting += 1,
-                        KindTag::Close if nesting == 0 => {
-                            closed = true;
-                            break;
-                        }
-                        KindTag::Close => nesting -= 1,
-                        KindTag::TextRun => {
-                            extra_bumps += inner.raw_payload() as usize * 2 - 2;
-                        }
-                        _ => {}
-                    }
-                }
-                if !closed {
-                    return Ok(None);
-                }
+            let (after_groups, closed) = raw_fast::skip_raw_brace_groups(
+                tokens,
+                pos,
+                self.context,
+                &mut extra_bumps,
+                &mut steps,
+            )?;
+            if !closed {
+                return Ok(None);
             }
-            // Check whether another unknown command joins the raw-block attempt.
+            pos = after_groups;
             let Some(&next) = tokens.get(pos) else {
                 break;
             };
@@ -592,7 +536,6 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
             break;
         }
-        // Check `raw_blocks_end_ahead`: skip spaces, then check terminator.
         let mut look = pos;
         while tokens.get(look).is_some_and(|t| t.tag() == KindTag::Space) {
             look += 1;
@@ -651,16 +594,23 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn stray_end(&mut self, end: End) -> Stop {
         match end {
             End::Environment(name) | End::Item(name) => {
                 self.bump();
-                let expecting = format!("expecting \\end{{{name}}}");
+                let expecting = weavon_ast::join_text!("expecting \\end{", name, "}");
                 self.skip_spaces();
                 match self.peek_raw() {
                     Some(tok) if tok.tag() != KindTag::Open => self.error_at(
                         tok,
-                        &format!("unexpected {}\n{expecting}", self.tok_first_text(tok)),
+                        &weavon_ast::join_text!(
+                            "unexpected ",
+                            self.tok_first_text(tok),
+                            "\n",
+                            expecting
+                        ),
                     ),
                     _ => {
                         self.argument_tokens();

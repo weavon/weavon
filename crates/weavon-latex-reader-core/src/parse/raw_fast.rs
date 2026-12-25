@@ -12,7 +12,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         // Pandoc drops the overlay but keeps the spaces before it.
         let with_spaces;
         let source = if after_overlay && !self.overlay_spaces.is_empty() {
-            with_spaces = format!("{source}{}", self.overlay_spaces);
+            with_spaces = weavon_ast::join_text!(source, &self.overlay_spaces);
             with_spaces.as_str()
         } else {
             source
@@ -221,49 +221,14 @@ impl<'a, 'c> Parser<'a, 'c> {
         if may_start_raw_dimension(&self.tokens, pos, self.input, &self.pool) {
             return Ok(false);
         }
-        while let Some(&tok) = self.tokens.get(pos) {
-            if tok.literal_tag() == KindTag::Open {
-                pos += 1;
-                let mut nesting = 0usize;
-                let mut closed = false;
-                while let Some(&t) = self.tokens.get(pos) {
-                    pos += 1;
-                    steps += 1;
-                    if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
-                        return Err(Stop::Late);
-                    }
-                    match t.literal_tag() {
-                        KindTag::Open => nesting += 1,
-                        KindTag::Close if nesting == 0 => {
-                            closed = true;
-                            break;
-                        }
-                        KindTag::Close => nesting -= 1,
-                        KindTag::TextRun => {
-                            extra_bumps += t.raw_payload() as usize * 2 - 2;
-                        }
-                        _ => {}
-                    }
-                }
-                if !closed {
-                    if pos > start_pos {
-                        if self.spans.is_some() {
-                            let last = self.tokens.copy_at(pos - 1);
-                            if last.depth == 0 && last.span.is_source() {
-                                self.source_end = last.span.byte_start() + last.span.len();
-                            }
-                        }
-                        self.bumps += (pos - start_pos) + extra_bumps;
-                        self.position = pos;
-                        self.expansion_call = None;
-                    }
-                    self.ends_inside("unexpected end of input")?;
-                    return Ok(true);
-                }
-            } else {
-                break;
-            }
-        }
+        let (after_groups, closed) = skip_raw_brace_groups(
+            &self.tokens,
+            pos,
+            self.context,
+            &mut extra_bumps,
+            &mut steps,
+        )?;
+        pos = after_groups;
         if pos > start_pos {
             if self.spans.is_some() {
                 let last = self.tokens.copy_at(pos - 1);
@@ -274,6 +239,9 @@ impl<'a, 'c> Parser<'a, 'c> {
             self.bumps += (pos - start_pos) + extra_bumps;
             self.position = pos;
             self.expansion_call = None;
+        }
+        if !closed {
+            self.ends_inside("unexpected end of input")?;
         }
         Ok(true)
     }
@@ -464,6 +432,7 @@ impl<'a, 'c> Parser<'a, 'c> {
 
 /// `\texttt`: text becomes code, also inside each container; a quotation
 /// becomes its quotation marks in the code text.
+#[inline(never)]
 pub fn code_inlines_into(content: &mut Vec<Inline>, out: &mut Inlines) {
     if content.len() == 1 && matches!(content.first(), Some(Inline::Str(_))) {
         if let Some(Inline::Str(text)) = content.pop()
@@ -474,16 +443,16 @@ pub fn code_inlines_into(content: &mut Vec<Inline>, out: &mut Inlines) {
         return;
     }
     let mut code = Text::default();
-    code_into(content.drain(..), &mut code, out);
+    code_into(content, &mut code, out);
     flush_code(&mut code, out);
 }
 
-fn code_inlines(content: Vec<Inline>) -> Inlines {
+fn code_inlines(mut content: Vec<Inline>) -> Vec<Inline> {
     let mut out = Inlines::default();
     let mut code = Text::default();
-    code_into(content.into_iter(), &mut code, &mut out);
+    code_into(&mut content, &mut code, &mut out);
     flush_code(&mut code, &mut out);
-    out
+    out.0
 }
 
 fn flush_code(code: &mut Text, out: &mut Inlines) {
@@ -492,71 +461,106 @@ fn flush_code(code: &mut Text, out: &mut Inlines) {
     }
 }
 
-fn code_into(content: impl Iterator<Item = Inline>, code: &mut Text, out: &mut Inlines) {
-    let container = |code: &mut Text, out: &mut Inlines, inline: Inline| {
-        flush_code(code, out);
-        out.push(inline);
-    };
-    for inline in content {
-        match inline {
-            Inline::Str(text) => code.push_str_cold(&text),
-            Inline::Space | Inline::SoftBreak => code.push_cold(' '),
-            Inline::Quoted(kind, inner) => {
+#[inline(never)]
+fn code_into(content: &mut Vec<Inline>, code: &mut Text, out: &mut Inlines) {
+    for inline in content.drain(..) {
+        let converted = match inline {
+            Inline::Str(text) => {
+                code.push_str_cold(&text);
+                continue;
+            }
+            Inline::Space | Inline::SoftBreak => {
+                code.push_cold(' ');
+                continue;
+            }
+            Inline::Quoted(kind, mut inner) => {
                 let (open, close) = match kind {
                     QuoteType::DoubleQuote => ('\u{201c}', '\u{201d}'),
                     QuoteType::SingleQuote => ('\u{2018}', '\u{2019}'),
                 };
                 code.push_cold(open);
-                code_into(inner.into_iter(), code, out);
+                code_into(&mut inner, code, out);
                 code.push_cold(close);
+                continue;
             }
-            Inline::Emph(inner) => container(code, out, Inline::Emph(code_inlines(inner).0)),
-            Inline::Strong(inner) => container(code, out, Inline::Strong(code_inlines(inner).0)),
-            Inline::SmallCaps(inner) => {
-                container(code, out, Inline::SmallCaps(code_inlines(inner).0));
-            }
-            Inline::Underline(inner) => {
-                container(code, out, Inline::Underline(code_inlines(inner).0));
-            }
-            Inline::Strikeout(inner) => {
-                container(code, out, Inline::Strikeout(code_inlines(inner).0));
-            }
-            Inline::Superscript(inner) => {
-                container(code, out, Inline::Superscript(code_inlines(inner).0));
-            }
-            Inline::Subscript(inner) => {
-                container(code, out, Inline::Subscript(code_inlines(inner).0));
-            }
+            Inline::Emph(inner) => Inline::Emph(code_inlines(inner)),
+            Inline::Strong(inner) => Inline::Strong(code_inlines(inner)),
+            Inline::SmallCaps(inner) => Inline::SmallCaps(code_inlines(inner)),
+            Inline::Underline(inner) => Inline::Underline(code_inlines(inner)),
+            Inline::Strikeout(inner) => Inline::Strikeout(code_inlines(inner)),
+            Inline::Superscript(inner) => Inline::Superscript(code_inlines(inner)),
+            Inline::Subscript(inner) => Inline::Subscript(code_inlines(inner)),
             Inline::Span(b) => {
                 let (attr, inner) = *b;
-                container(code, out, Inline::span(attr, code_inlines(inner).0));
+                Inline::span(attr, code_inlines(inner))
             }
             Inline::Link(b) => {
                 let (attr, inner, target) = *b;
-                container(code, out, Inline::link(attr, code_inlines(inner).0, target));
+                Inline::link(attr, code_inlines(inner), target)
             }
             Inline::Image(b) => {
                 let (attr, inner, target) = *b;
-                container(
-                    code,
-                    out,
-                    Inline::image(attr, code_inlines(inner).0, target),
-                );
+                Inline::image(attr, code_inlines(inner), target)
             }
             Inline::Note(blocks) => {
                 let blocks = blocks
                     .into_iter()
                     .map(|block| match block {
-                        Block::Para(inner) => Block::Para(code_inlines(inner).0),
-                        Block::Plain(inner) => Block::Plain(code_inlines(inner).0),
+                        Block::Para(inner) => Block::Para(code_inlines(inner)),
+                        Block::Plain(inner) => Block::Plain(code_inlines(inner)),
                         other => other,
                     })
                     .collect();
-                container(code, out, Inline::Note(blocks));
+                Inline::Note(blocks)
             }
-            other => container(code, out, other),
+            other => other,
+        };
+        flush_code(code, out);
+        out.push(converted);
+    }
+}
+
+/// Skips zero or more consecutive balanced `{...}` groups starting at `pos`.
+/// Returns `(new_pos, all_closed)`.
+#[inline(never)]
+pub(super) fn skip_raw_brace_groups(
+    tokens: &[Tok],
+    mut pos: usize,
+    context: &Context,
+    extra_bumps: &mut usize,
+    steps: &mut usize,
+) -> R<(usize, bool)> {
+    while let Some(&tok) = tokens.get(pos) {
+        if tok.literal_tag() != KindTag::Open {
+            break;
+        }
+        pos += 1;
+        let mut nesting = 0usize;
+        let mut closed = false;
+        while let Some(&inner) = tokens.get(pos) {
+            pos += 1;
+            *steps += 1;
+            if *steps & (DEADLINE_STEPS - 1) == 0 && context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
+            match inner.literal_tag() {
+                KindTag::Open => nesting += 1,
+                KindTag::Close if nesting == 0 => {
+                    closed = true;
+                    break;
+                }
+                KindTag::Close => nesting -= 1,
+                KindTag::TextRun => {
+                    *extra_bumps += inner.raw_payload() as usize * 2 - 2;
+                }
+                _ => {}
+            }
+        }
+        if !closed {
+            return Ok((pos, false));
         }
     }
+    Ok((pos, true))
 }
 
 pub(super) fn may_start_raw_dimension(

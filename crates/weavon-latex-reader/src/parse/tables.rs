@@ -262,6 +262,25 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let mut cells = vec![Vec::new()];
         let mut open: Vec<Text> = Vec::new();
         while let Some(&tok) = self.peek_raw() {
+            let is_row_end = open.is_empty()
+                && ((tok.tag() == KindTag::Symbol && tok.is_symbol('\\'))
+                    || (tok.tag() == KindTag::Word
+                        && self.tok_word(&tok) == Some("tabularnewline")));
+            if is_row_end {
+                self.bump();
+                let starred = self.star();
+                self.bracket_tokens()?;
+                if !starred
+                    && cells.len() == 1
+                    && cells.at(0).is_empty()
+                    && self
+                        .peek_raw()
+                        .is_some_and(|tok| tok.tag() == KindTag::Open)
+                {
+                    continue;
+                }
+                break;
+            }
             match tok.tag() {
                 KindTag::Word => match self.tok_word(&tok) {
                     Some("begin") if self.begin_is_closed() => {
@@ -282,21 +301,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         }
                         continue;
                     }
-                    Some("tabularnewline") if open.is_empty() => {
-                        self.bump();
-                        let starred = self.star();
-                        self.bracket_tokens()?;
-                        if !starred
-                            && cells.len() == 1
-                            && cells.at(0).is_empty()
-                            && self
-                                .peek_raw()
-                                .is_some_and(|tok| tok.tag() == KindTag::Open)
-                        {
-                            continue;
-                        }
-                        break;
-                    }
                     _ => {}
                 },
                 KindTag::Tab if open.is_empty() => {
@@ -306,21 +310,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     self.bump();
                     cells.push(Vec::new());
                     continue;
-                }
-                KindTag::Symbol if open.is_empty() && tok.is_symbol('\\') => {
-                    self.bump();
-                    let starred = self.star();
-                    self.bracket_tokens()?;
-                    if !starred
-                        && cells.len() == 1
-                        && cells.at(0).is_empty()
-                        && self
-                            .peek_raw()
-                            .is_some_and(|tok| tok.tag() == KindTag::Open)
-                    {
-                        continue;
-                    }
-                    break;
                 }
                 _ => {}
             }
@@ -462,23 +451,27 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             let Some(word) = self.peek_raw().and_then(|tok| self.tok_word(tok)) else {
                 return Ok(rule);
             };
-            match word {
+            weavon_ast::match_name! { word,
                 "hline" | "toprule" | "midrule" | "bottomrule" => {
                     self.bump();
                     rule = true;
-                }
+                },
                 "noalign" => {
                     self.bump();
                     self.argument_tokens();
-                }
-                "endfirsthead" | "endhead" if is_longtable => {
-                    self.bump();
-                    rule = true;
-                }
+                },
+                "endfirsthead" | "endhead" => {
+                    if is_longtable {
+                        self.bump();
+                        rule = true;
+                    } else {
+                        return Ok(rule);
+                    }
+                },
                 "cline" => {
                     self.bump();
                     return Ok(true);
-                }
+                },
                 "cmidrule" => {
                     self.bump();
                     self.skip_options()?;
@@ -502,7 +495,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         }
                     }
                     return Ok(true);
-                }
+                },
                 _ => return Ok(rule),
             }
         }

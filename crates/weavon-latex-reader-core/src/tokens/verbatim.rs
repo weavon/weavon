@@ -368,7 +368,7 @@ impl<'a> Tokenizer<'a, '_> {
         self.push_ascii(Kind::Open, 1);
         self.take_to(Kind::Letters, name_end);
         self.push_ascii(Kind::Close, 1);
-        let end_marker = format!("\\end{{{name}}}");
+        let end_marker = weavon_ast::join_text!("\\end{", name, "}");
         let mut body_end = self.pos;
         loop {
             // The marker can cross the end of a window.

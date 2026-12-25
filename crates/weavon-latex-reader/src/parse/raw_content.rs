@@ -136,9 +136,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let (current, value) = self.flag_assignment(self.tok_word(self.peek_raw()?)?)?;
         self.take_raw(consumed);
         self.take_raw_while(consumed, |tok| tok.tag() == KindTag::Space);
-        Some(weavon_core::shared::text_owned(format!(
-            r"\def\if{current}{{\if{value}}}"
-        )))
+        Some(weavon_ast::join_text!(r"\def\if", current, r"{\if", value, "}").into())
     }
 
     /// A macro definition as raw TeX, when `latex_macros` is off.
@@ -412,7 +410,7 @@ pub(super) fn code_attributes<'a>(name: &str, body: &'a str) -> (Attr, &'a str) 
     let mut minted_number_lines = false;
     if let Some((options, rest)) = split_balanced_bracket(body) {
         body = rest;
-        for (key, value) in key_value_options(options) {
+        let _ = for_each_kv_option(options, None, &mut |key, value| {
             match (name, key, value) {
                 ("lstlisting", "language", _) => attr.classes.push(listings_language(value)),
                 ("Verbatim" | "lstlisting", "numbers", "left") => {
@@ -429,7 +427,7 @@ pub(super) fn code_attributes<'a>(name: &str, body: &'a str) -> (Attr, &'a str) 
             };
             attr.attributes
                 .push((text_from(attr_key), text_from(value)));
-        }
+        });
     }
     if name == "minted"
         && let Some((language, rest)) = body

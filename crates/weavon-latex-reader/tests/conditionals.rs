@@ -714,10 +714,8 @@ mod tests {
             });
             assert_eq!(stopped, Err(Error::Timeout), "{start} / {unit}");
         }
-        // Long option chain after an unknown command parses identically to a short one.
         let chain = format!("b \\foo{} x", "[a]".repeat(4_096));
         assert_eq!(read_with(&chain, |_| {}), Ok(1));
-        // Long chain of unknown commands in the preamble stays linear and keeps the body.
         let preamble = format!(
             "\\documentclass{{article}}{}\\begin{{document}}a\\end{{document}}",
             "\\foo ".repeat(4_096)

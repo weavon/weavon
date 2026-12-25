@@ -187,7 +187,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if !closed {
             self.unclosed(name)?;
         }
-        blocks.push(Block::raw_block(Format::new("latex"), raw));
+        push_raw_latex(blocks, raw);
         Ok(())
     }
 
@@ -409,10 +409,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         } else {
             content.push(Block::Para(vec![qed]));
         }
-        Ok(Block::div(
-            Attr::new("", vec![name.into_text()], vec![]),
-            content,
-        ))
+        Ok(class_div(name, content))
     }
 
     fn div_environment(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<()> {
@@ -461,10 +458,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.skip_options()?;
         }
         let content = self.blocks(End::Environment(name))?;
-        blocks.push(Block::div(
-            Attr::new("", vec![text_from(name)], vec![]),
-            content,
-        ));
+        blocks.push(class_div(name, content));
         self.close_environment(name)
     }
 
@@ -481,9 +475,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// reads a copy of tokens, such as a title, has no such error: its
     /// copy ends before the input does.
     pub(super) fn unclosed(&self, name: &str) -> R<()> {
-        self.ends_inside(&format!(
-            "unexpected end of input\nexpecting \\end{{{name}}}"
-        ))
+        self.unclosed_env(name)
     }
 
     /// A list. In Pandoc, a description item without a term, content before the
@@ -631,10 +623,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             let mut content = lead;
             content.extend(items.into_iter().flatten());
-            return Ok(Block::div(
-                Attr::new("", vec![text_from(name)], vec![]),
-                content,
-            ));
+            return Ok(class_div(name, content));
         }
         Ok(match name {
             "itemize" => Block::BulletList(items),
@@ -766,6 +755,7 @@ impl Environment {
     }
 }
 
+#[cfg(test)]
 pub(crate) const ENVIRONMENTS: &[(&str, Environment)] = {
     use EnvironmentKind::*;
     use EnvironmentPolicy::*;
@@ -830,11 +820,35 @@ pub(crate) fn environment_class(name: &str, literate_haskell: bool, native: bool
     if name == "code" && literate_haskell {
         return Environment::new(Verbatim, Semantic);
     }
-    if let Ok(idx) = ENVIRONMENTS.binary_search_by_key(&name, |&(k, _)| k) {
-        let env = ENVIRONMENTS[idx].1;
-        if native || !matches!(env.kind, Direction(_)) {
-            return env;
-        }
+    if is_inline_environment(name) {
+        return Environment::new(Math, Retry);
+    }
+    let known = weavon_ast::match_name! { name,
+        "LTR" => native.then_some(Environment::new(Direction("ltr"), Semantic)),
+        "RTL" => native.then_some(Environment::new(Direction("rtl"), Semantic)),
+        "Verbatim" | "comment" | "lstlisting" | "minted" | "verbatim" => {
+            Some(Environment::new(Verbatim, Semantic))
+        },
+        "abstract" => Some(Environment::new(Abstract, Semantic)),
+        "alltt" => Some(Environment::new(Alltt, Semantic)),
+        "center" | "minipage" => Some(Environment::new(Div, Semantic)),
+        "description" | "enumerate" | "itemize" => Some(Environment::new(List, Retry)),
+        "document" => Some(Environment::new(Document, Semantic)),
+        "figure" | "figure*" | "subfigure" => Some(Environment::new(Figure, Semantic)),
+        "filecontents" | "filecontents*" => Some(Environment::new(FileContents, RawRetry)),
+        "letter" => Some(Environment::new(Div, Raw)),
+        "longtable" | "tabular" | "tabular*" | "tabularx" => Some(Environment::new(Tabular, Retry)),
+        "obeylines" => Some(Environment::new(ObeyLines, Semantic)),
+        "otherlanguage" => Some(Environment::new(OtherLanguage, Semantic)),
+        "proof" => Some(Environment::new(Proof, Semantic)),
+        "quotation" | "quote" | "verse" => Some(Environment::new(Quote, Semantic)),
+        "sloppypar" => Some(Environment::new(Sloppy, Semantic)),
+        "table" => Some(Environment::new(Table, Semantic)),
+        "tikzpicture" => Some(Environment::new(Tikz, RawRetry)),
+        _ => None,
+    };
+    if let Some(env) = known {
+        return env;
     }
     if let Some(language) = babel_language(name, native) {
         return Environment::new(Language(language), Retry);

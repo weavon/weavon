@@ -183,6 +183,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         blank
     }
 
+    #[inline(never)]
     pub(super) fn dollar_math(&mut self, out: &mut Inlines) -> R<()> {
         let in_body = self.body.is_some_and(|body| self.depth <= body.depth);
         if in_body {
@@ -290,6 +291,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         Ok(Inline::Math(math, result?))
     }
 
+    #[inline(never)]
     fn math_tokens_until(&mut self, close: Kind, start: Option<Origin>) -> R<Text> {
         self.expand()?;
         let first = self.peek_raw().copied();
@@ -338,6 +340,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         Ok(text_from(text.trim_start()))
     }
 
+    #[cold]
+    #[inline(never)]
     pub fn accent(&mut self, accent: char, out: &mut Inlines) -> R<()> {
         self.commit_body();
         let combining = match accent {

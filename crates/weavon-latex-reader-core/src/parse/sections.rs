@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 
 use super::{BYTES_PER_DEADLINE_CHECK, DEADLINE_STEPS, Parser, R, Stop};
 use weavon_ast::{Inline, Text, join_text};
@@ -167,13 +166,8 @@ struct Added {
 
 impl Identifiers {
     pub fn register(&mut self, id: &str) {
-        let owned = text_from(id);
-        if let Entry::Vacant(entry) = self.next_suffix.entry(owned.clone()) {
-            entry.insert(1);
-            self.added.push(Added {
-                id: owned,
-                suffix_before: None,
-            });
+        if !self.next_suffix.contains_key(id) {
+            self.add(text_from(id), None);
         }
     }
 
@@ -288,7 +282,7 @@ impl AsciiIdState {
             return;
         }
         match b {
-            b'a'..=b'z' | b'A'..=b'Z' => {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'-' | b'.' => {
                 if !self.in_word {
                     if self.pending_dash && self.seen_letter {
                         self.out.push('-');
@@ -296,18 +290,10 @@ impl AsciiIdState {
                     self.pending_dash = false;
                     self.in_word = true;
                 }
-                self.seen_letter = true;
-                self.out.push(char::from(b | 0x20));
-            }
-            b'0'..=b'9' | b'_' | b'-' | b'.' => {
-                if !self.in_word {
-                    if self.pending_dash && self.seen_letter {
-                        self.out.push('-');
-                    }
-                    self.pending_dash = false;
-                    self.in_word = true;
-                }
-                if self.seen_letter {
+                if b.is_ascii_alphabetic() {
+                    self.seen_letter = true;
+                    self.out.push(char::from(b | 0x20));
+                } else if self.seen_letter {
                     self.out.push(char::from(b));
                 }
             }
@@ -356,6 +342,12 @@ pub fn auto_identifier_checked(
     if is_small_flat_heading(inlines) {
         return Ok(auto_identifier(inlines, extensions));
     }
+    auto_identifier_large(inlines, extensions, context)
+}
+
+#[cold]
+#[inline(never)]
+fn auto_identifier_large(inlines: &[Inline], extensions: Extensions, context: &Context) -> R<Text> {
     let gfm = extensions.contains(Extension::GfmAutoIdentifiers);
     let use_emoji = gfm || extensions.contains(Extension::AsciiIdentifiers);
     let mut state = AsciiIdState::new(gfm);

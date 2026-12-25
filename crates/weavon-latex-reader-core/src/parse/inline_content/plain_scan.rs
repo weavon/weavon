@@ -103,7 +103,7 @@ pub(super) fn try_fast_inline_cmd(
         }
         b"texttt" => {
             let (close_pos, inner_extra, text_slice) =
-                scan_plain_code_group(tokens, input, arg_start)?;
+                scan_plain_source_group(tokens, input, arg_start, true)?;
             let last_inline = if !text_slice.is_empty() {
                 out.0
                     .push(Inline::code(Attr::default(), text_from(text_slice)));
@@ -173,7 +173,7 @@ pub(super) fn try_fast_inline_cmd(
         }
         b"label" if can_fast_label => {
             let (close_pos, inner_extra, label_slice) =
-                scan_plain_arg_text(tokens, input, arg_start)?;
+                scan_plain_source_group(tokens, input, arg_start, false)?;
             let label = text_from(label_slice);
             out.0.push(Inline::span(
                 Attr::new(label.clone(), vec![], vec![("label".into_text(), label)]),
@@ -185,14 +185,13 @@ pub(super) fn try_fast_inline_cmd(
     }
 }
 
-#[inline]
+#[inline(never)]
 pub(super) fn scan_plain_group_inlines(
     tokens: &[Tok],
     input: &str,
     start_pos: usize,
     code_text: bool,
 ) -> Option<(usize, usize, Inlines)> {
-    // Common cases: single Letters or TextRun inside `{...}`.
     if let Some(&first) = tokens.get(start_pos)
         && first.span.is_source()
         && tokens
@@ -398,11 +397,36 @@ pub(super) fn scan_plain_inlines(
     (pos, extra_bumps)
 }
 
-#[inline]
-fn scan_plain_code_group<'a>(
+#[inline(never)]
+fn scan_plain_url_arg<'a>(
     tokens: &[Tok],
     input: &'a str,
     start_pos: usize,
+) -> Option<(usize, usize, &'a str)> {
+    if let Some(&tok) = tokens.get(start_pos)
+        && tok.tag() == KindTag::Verb
+        && tok.span.is_source()
+        && tok.raw_payload() == 0
+        && tokens
+            .get(start_pos + 1)
+            .is_some_and(|close| close.tag() == KindTag::Close && close.span.len() == 1)
+    {
+        let s = tok.span.byte_start();
+        let url_slice = input.at(s..s + tok.span.len());
+        if url_slice.len() > BYTES_PER_DEADLINE_CHECK || url_slice.as_bytes().contains(&b'\\') {
+            return None;
+        }
+        return Some((start_pos + 1, 0, url_slice));
+    }
+    scan_plain_source_group(tokens, input, start_pos, false)
+}
+
+#[inline(never)]
+pub(super) fn scan_plain_source_group<'a>(
+    tokens: &[Tok],
+    input: &'a str,
+    start_pos: usize,
+    code_only: bool,
 ) -> Option<(usize, usize, &'a str)> {
     let mut pos = start_pos;
     let mut extra_bumps = 0usize;
@@ -425,75 +449,13 @@ fn scan_plain_code_group<'a>(
         }
         match tok.tag() {
             KindTag::Letters | KindTag::Other => {}
-            KindTag::TextRun => {
-                extra_bumps += tok.raw_payload() as usize * 2 - 2;
-            }
-            _ => return None,
-        }
-        expected_byte += tok.span.len();
-        pos += 1;
-    }
-    None
-}
-
-#[inline]
-fn scan_plain_url_arg<'a>(
-    tokens: &[Tok],
-    input: &'a str,
-    start_pos: usize,
-) -> Option<(usize, usize, &'a str)> {
-    if let Some(&tok) = tokens.get(start_pos)
-        && tok.tag() == KindTag::Verb
-        && tok.span.is_source()
-        && tok.raw_payload() == 0
-        && tokens
-            .get(start_pos + 1)
-            .is_some_and(|close| close.tag() == KindTag::Close && close.span.len() == 1)
-    {
-        let s = tok.span.byte_start();
-        let url_slice = input.at(s..s + tok.span.len());
-        if url_slice.len() > BYTES_PER_DEADLINE_CHECK || url_slice.as_bytes().contains(&b'\\') {
-            return None;
-        }
-        return Some((start_pos + 1, 0, url_slice));
-    }
-    scan_plain_arg_text(tokens, input, start_pos)
-}
-
-#[inline]
-pub(super) fn scan_plain_arg_text<'a>(
-    tokens: &[Tok],
-    input: &'a str,
-    start_pos: usize,
-) -> Option<(usize, usize, &'a str)> {
-    let mut pos = start_pos;
-    let mut extra_bumps = 0usize;
-    let first = tokens.get(pos)?;
-    if first.tag() == KindTag::Close && first.span.len() == 1 {
-        return Some((pos, 0, ""));
-    }
-    if !first.span.is_source() {
-        return None;
-    }
-    let start_byte = first.span.byte_start();
-    let mut expected_byte = start_byte;
-    let window = tokens.at(..tokens.len().min(start_pos + MAX_FAST_SCAN_TOKENS));
-    while let Some(&tok) = window.get(pos) {
-        if tok.tag() == KindTag::Close && tok.span.len() == 1 {
-            return Some((pos, extra_bumps, input.at(start_byte..expected_byte)));
-        }
-        if !tok.span.is_source() || tok.span.byte_start() != expected_byte {
-            return None;
-        }
-        match tok.tag() {
-            KindTag::Letters
-            | KindTag::Other
-            | KindTag::Space
+            KindTag::Space
             | KindTag::Newline
             | KindTag::Tilde
             | KindTag::Sup
             | KindTag::Sub
-            | KindTag::Tab => {}
+            | KindTag::Tab
+                if !code_only => {}
             KindTag::TextRun => {
                 extra_bumps += tok.raw_payload() as usize * 2 - 2;
             }
@@ -605,10 +567,11 @@ pub(super) fn scan_fast_inline_math(
 /// Moves the spaces at the ends of `content` out of the element, as the
 /// `extractSpaces` rule of Pandoc does for `\emph{ x }`, leaving `content`
 /// empty with capacity intact for scratch reuse.
+#[inline(never)]
 pub fn push_extracting_spaces_from(
     out: &mut Inlines,
     content: &mut Inlines,
-    wrap: impl FnOnce(Vec<Inline>) -> Inline,
+    wrap: fn(Vec<Inline>) -> Inline,
 ) {
     let is_space = |inline: &Inline| matches!(inline, Inline::Space | Inline::SoftBreak);
     let has_lead = content.0.first().is_some_and(is_space);

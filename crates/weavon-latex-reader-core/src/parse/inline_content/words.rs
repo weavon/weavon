@@ -35,7 +35,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 || until != Until::Close && self.fast_is_latex_block_only(name))
     }
 
-    #[inline]
+    #[inline(never)]
     pub(super) fn inline_word(
         &mut self,
         tok: Tok,
@@ -115,50 +115,6 @@ impl<'a, 'c> Parser<'a, 'c> {
                         let mut content = content?;
                         code_inlines_into(&mut content.0, out);
                         parser.recycle_inlines(content);
-                        Ok(())
-                    }
-                    "url"
-                        if parser
-                            .peek_raw()
-                            .is_some_and(|t| t.literal_tag() == KindTag::Open)
-                            && parser.next_group_has_no_backslash() =>
-                    {
-                        let url = parser.argument_text()?;
-                        let url = unescape_checked(&url, URL_ESCAPES, parser.context)?;
-                        out.push(Inline::link(
-                            Attr::new("", vec!["uri".into_text()], vec![]),
-                            vec![Inline::Str(url.clone())],
-                            weavon_ast::Target::new(url, ""),
-                        ));
-                        Ok(())
-                    }
-                    "href"
-                        if parser
-                            .peek_raw()
-                            .is_some_and(|t| t.literal_tag() == KindTag::Open)
-                            && parser.next_group_has_no_backslash() =>
-                    {
-                        let url = parser.argument_text()?;
-                        let url = unescape_checked(&url, URL_ESCAPES, parser.context)?;
-                        parser.require_link_text()?;
-                        let text = parser.argument_inlines_untrimmed()?;
-                        out.push(Inline::link(
-                            Attr::default(),
-                            text,
-                            weavon_ast::Target::new(url, ""),
-                        ));
-                        Ok(())
-                    }
-                    "textless" | "textgreater" | "textbackslash" | "textasciitilde"
-                    | "textquotesingle" | "textasciigrave" => {
-                        if parser.peek_raw().is_some_and(|t| t.is_other('*')) {
-                            parser.bump();
-                            parser.skip_word_spaces();
-                        }
-                        if let Some(text) = letter_symbol(name) {
-                            parser.skip_word_spaces();
-                            out.push_str(text);
-                        }
                         Ok(())
                     }
                     _ => (parser.cold.command)(parser, name, source, depth, out, until),
@@ -342,39 +298,19 @@ pub const URL_ESCAPES: &str = "#$%&\\^_~{}";
 
 /// The text without the `\` before each character of `escaped`.
 pub fn unescape(text: &str, escaped: &str) -> Text {
-    if !text.as_bytes().contains(&b'\\') {
-        return Text::new(text);
-    }
-    let mut out = Text::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(bs) = rest.find('\\') {
-        out.push_str(&rest[..bs]);
-        let after = &rest[bs + 1..];
-        if let Some(next) = after.chars().next() {
-            if escaped.contains(next) {
-                out.push_cold(next);
-                rest = &after[next.len_utf8()..];
-            } else {
-                out.push_cold('\\');
-                rest = after;
-            }
-        } else {
-            out.push_cold('\\');
-            rest = "";
-        }
-    }
-    out.push_str(rest);
-    out
+    unescape_impl(text, escaped, None).unwrap_or_default()
 }
 
 /// Deadline-checked variant of [`unescape`].
 pub fn unescape_checked(text: &str, escaped: &str, context: &Context) -> R<Text> {
-    if text.len() <= BYTES_PER_DEADLINE_CHECK {
-        return Ok(unescape(text, escaped));
-    }
+    unescape_impl(text, escaped, Some(context))
+}
+
+#[inline(never)]
+fn unescape_impl(text: &str, escaped: &str, context: Option<&Context>) -> R<Text> {
     let mut has_bs = false;
-    for chunk in text.as_bytes().chunks(BYTES_PER_DEADLINE_CHECK) {
-        if context.check_deadline().is_err() {
+    for (ci, chunk) in text.as_bytes().chunks(BYTES_PER_DEADLINE_CHECK).enumerate() {
+        if ci > 0 && context.is_some_and(|ctx| ctx.check_deadline().is_err()) {
             return Err(Stop::Late);
         }
         if chunk.contains(&b'\\') {
@@ -392,7 +328,7 @@ pub fn unescape_checked(text: &str, escaped: &str, context: &Context) -> R<Text>
         scanned += bs + 1;
         if scanned >= BYTES_PER_DEADLINE_CHECK {
             scanned = 0;
-            if context.check_deadline().is_err() {
+            if context.is_some_and(|ctx| ctx.check_deadline().is_err()) {
                 return Err(Stop::Late);
             }
         }
