@@ -477,10 +477,10 @@ fn show_entry(file: &FileEntry) -> Peek<()> {
 
 fn property(call: &Call) -> Peek<Vec<Value>> {
     let value = call.argument(0);
-    if !matches!(value, Value::UserData(_)) {
-        return Err(mismatch(call.cx.lua, ENTRY, &value));
-    }
     let archive = host::<LuaArchive>(call.cx.lua, &value).is_some();
+    if !archive {
+        typed::<LuaEntry>(call.cx.lua, &value)?;
+    }
     let key = call.argument(1);
     let known = match &key {
         Value::String(key) if archive => key.as_bytes() == b"entries",

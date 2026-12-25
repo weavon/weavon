@@ -221,24 +221,32 @@ local OWN_METAMETHODS = {
   Pandoc = { '__concat' }, AttributeList = { '__len' }, Version = { '__len', '__lt', '__le' },
 }
 local get = c_wrap(native.get)
-local function object_type(name, index, newindex)
-  local mt = { __index = index, __newindex = newindex }
+local function object_type(name)
+  local mt = {}
   for _, key in ipairs(COMMON_METAMETHODS) do mt[key] = metamethods[key] end
   for _, key in ipairs(OWN_METAMETHODS[name] or {}) do mt[key] = metamethods[key] end
   native.typed[name] = mt
+  return mt
 end
 for name, spec in pairs(TYPES) do
-  object_type(name, native.make_object_access(
-    spec.getters, spec.setters, spec.aliases, spec.methods, get, spec.readonly))
+  local mt = object_type(name)
+  mt.__index, mt.__newindex = native.make_object_access(
+    spec.getters, spec.setters, spec.aliases, spec.methods, get, spec.readonly, mt)
 end
-object_type('AttributeList', c_wrap(call, 'attributes', 'index'), c_wrap(call, 'attributes', 'newindex'))
-object_type('Version', function(self, key)
-  if key == 'must_be_at_least' then return version_must_be_at_least end
-  return version('index', self, key)
-end, function(self, key, value)
-  if type(key) == 'number' then return version('set', self, key, value) end
-  error('Cannot set unknown property.', 0)
-end)
+do
+  local mt = object_type('AttributeList')
+  mt.__index = c_wrap(call, 'attributes', 'index')
+  mt.__newindex = c_wrap(call, 'attributes', 'newindex')
+  mt = object_type('Version')
+  function mt.__index(self, key)
+    if key == 'must_be_at_least' then return version_must_be_at_least end
+    return version('index', self, key)
+  end
+  function mt.__newindex(self, key, value)
+    if type(key) == 'number' then return version('set', self, key, value) end
+    error('Cannot set unknown property.', 0)
+  end
+end
 
 --
 -- The module `pandoc`

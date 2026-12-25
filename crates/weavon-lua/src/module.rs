@@ -547,6 +547,8 @@ fn versions(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
     let lua = cx.lua;
     let operation = name_argument(arguments, 0)?;
     let first = argument(arguments, 1);
+    let own_cache =
+        || cache_of(lua, &first).filter(|_| node_type_name(lua, &first) == Some("Version"));
     weavon_ast::match_name! { operation.as_str(),
         "construct" => {
             let call = Call {
@@ -582,7 +584,7 @@ fn versions(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
             }))
         },
         "set" => {
-            let cache = match cache_of(lua, &first) {
+            let cache = match own_cache() {
                 Some(cache) => cache,
                 None => {
                     let parts = with_node(lua, &first, |node| match node {
@@ -605,7 +607,7 @@ fn versions(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
         },
         "index" => {
             let key = argument(arguments, 2);
-            if let Some(cache) = cache_of(lua, &first) {
+            if let Some(cache) = own_cache() {
                 return push::one(push::raw_get_value_key(&cache, key)?);
             }
             let parts = version(cx, &first).map_err(PeekError::thrown)?;

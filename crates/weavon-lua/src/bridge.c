@@ -213,14 +213,22 @@ static int weavon_push_cache(lua_State *L, int object) {
   return 1;
 }
 
+/* The caller checked the type of the object at index 1. */
 static void weavon_ensure_cache(lua_State *L) {
-  if (!weavon_push_cache(L, 1)) {
+  if (lua_getiuservalue(L, 1, 1) != LUA_TTABLE) {
+    lua_pop(L, 1);
     lua_createtable(L, 0, 1);
     lua_pushvalue(L, -1);
-    if (weavon_value(L, 1) == NULL || !lua_setiuservalue(L, 1, 1)) {
-      luaL_typeerror(L, 1, "pandoc object");
-    }
+    lua_setiuservalue(L, 1, 1);
   }
+}
+
+/* A script can take the metamethods of one type and call them with an object of
+ * another type. Such a call must not read or change the properties of that
+ * object, because their values have a different meaning there. */
+static int weavon_has_type(lua_State *L, int metatable) {
+  weavon_value_header *header = (weavon_value_header *)weavon_value(L, 1);
+  return header != NULL && header[-1].metatable == lua_topointer(L, metatable);
 }
 
 static void weavon_follow_path(lua_State *L, int path, lua_Integer count) {
@@ -233,19 +241,20 @@ static void weavon_follow_path(lua_State *L, int path, lua_Integer count) {
 }
 
 static int weavon_object_index(lua_State *L) {
-  enum { GETTERS = 1, ALIASES, METHODS, CONVERT };
+  enum { GETTERS = 1, ALIASES, METHODS, CONVERT, TYPE };
   int changed = 0;
+  int own = weavon_has_type(L, lua_upvalueindex(TYPE));
   lua_settop(L, 2);
-  if (weavon_push_cache(L, 1)) {
+  if (own && lua_getiuservalue(L, 1, 1) == LUA_TTABLE) {
     lua_pushvalue(L, 2);
     if (lua_rawget(L, 3) != LUA_TNIL) {
       return 1;
     }
     changed = lua_next(L, 3) != 0;
-    lua_settop(L, 2);
   }
+  lua_settop(L, 2);
   lua_pushvalue(L, 2);
-  if (lua_rawget(L, lua_upvalueindex(GETTERS)) != LUA_TNIL) {
+  if (own && lua_rawget(L, lua_upvalueindex(GETTERS)) != LUA_TNIL) {
     lua_settop(L, 2);
     lua_pushvalue(L, lua_upvalueindex(CONVERT));
     lua_pushvalue(L, 1);
@@ -263,7 +272,7 @@ static int weavon_object_index(lua_State *L) {
   }
   lua_settop(L, 2);
   lua_pushvalue(L, 2);
-  if (lua_rawget(L, lua_upvalueindex(ALIASES)) == LUA_TTABLE) {
+  if (own && lua_rawget(L, lua_upvalueindex(ALIASES)) == LUA_TTABLE) {
     lua_pushvalue(L, 1);
     weavon_follow_path(L, 3, luaL_len(L, 3));
     return 1;
@@ -274,8 +283,11 @@ static int weavon_object_index(lua_State *L) {
 }
 
 static int weavon_object_newindex(lua_State *L) {
-  enum { SETTERS = 1, ALIASES, READ_ONLY };
+  enum { SETTERS = 1, ALIASES, READ_ONLY, TYPE };
   lua_settop(L, 3);
+  if (!weavon_has_type(L, lua_upvalueindex(TYPE))) {
+    luaL_typeerror(L, 1, "pandoc object");
+  }
   lua_pushvalue(L, 2);
   if (lua_rawget(L, lua_upvalueindex(ALIASES)) == LUA_TTABLE) {
     lua_Integer last = luaL_len(L, 4);
@@ -308,20 +320,21 @@ static int weavon_object_newindex(lua_State *L) {
 
 int weavon_make_object_access(lua_State *L) {
   int i;
-  for (i = 1; i <= 5; i++) {
-    luaL_checktype(L, i, i <= 4 ? LUA_TTABLE : LUA_TFUNCTION);
+  lua_settop(L, 7);
+  for (i = 1; i <= 7; i++) {
+    luaL_checktype(L, i, i == 5 ? LUA_TFUNCTION : LUA_TTABLE);
   }
-  lua_settop(L, 6);
-  luaL_checktype(L, 6, LUA_TTABLE);
   lua_pushvalue(L, 1);
   lua_pushvalue(L, 3);
   lua_pushvalue(L, 4);
   lua_pushvalue(L, 5);
-  lua_pushcclosure(L, weavon_object_index, 4);
+  lua_pushvalue(L, 7);
+  lua_pushcclosure(L, weavon_object_index, 5);
   lua_pushvalue(L, 2);
   lua_pushvalue(L, 3);
   lua_pushvalue(L, 6);
-  lua_pushcclosure(L, weavon_object_newindex, 3);
+  lua_pushvalue(L, 7);
+  lua_pushcclosure(L, weavon_object_newindex, 4);
   return 2;
 }
 

@@ -507,6 +507,52 @@ fn a_hook_record_is_used_only_by_its_own_type() {
 }
 
 #[test]
+fn the_metamethods_of_a_type_do_not_reach_the_properties_of_another_type() {
+    let output = filter_value(
+        r#"
+        local keys = { 'text', 'columns', 'path', 'rows', 'level', 1 }
+        local makers = {
+          function() return pandoc.Str 'a' end,
+          function() return pandoc.Header(2, 'h') end,
+          function() return pandoc.types.Version '1.2' end,
+          function() return pandoc.ReaderOptions { columns = 33 } end,
+          function() return pandoc.WriterOptions { columns = 44 } end,
+          function() return pandoc.zip.Entry('p', 'c') end,
+          function() return pandoc.SimpleTable({}, {}, {}, {}, {}) end,
+          function() return PANDOC_READER_OPTIONS end,
+        }
+        local function values(object)
+          local result = {}
+          for i, key in ipairs(keys) do
+            local ok, value = pcall(function() return object[key] end)
+            result[i] = ok and type(value) ~= 'table' and tostring(value) or type(value)
+          end
+          return table.concat(result, ' ')
+        end
+        local reads, writes = {}, {}
+        for i, owner in ipairs(makers) do
+          local mt = debug.getmetatable(owner())
+          for j, maker in ipairs(makers) do
+            local target = maker()
+            if debug.getmetatable(target).__name ~= mt.__name then
+              local before = values(target)
+              for _, key in ipairs(keys) do
+                local ok, value = pcall(mt.__index, target, key)
+                local options = i ~= 1 and mt.__name:find 'Options' and debug.getmetatable(target).__name:find 'Options'
+                if ok and value ~= nil and not options then reads[#reads + 1] = i .. j .. key end
+                if not options then pcall(mt.__newindex, target, key, 'other') end
+              end
+              if values(target) ~= before then writes[#writes + 1] = i .. j end
+            end
+          end
+        end
+        return '[' .. table.concat(reads, ' ') .. '][' .. table.concat(writes, ' ') .. ']'
+        "#,
+    );
+    assert_eq!(output, "[][]");
+}
+
+#[test]
 fn an_object_that_a_finalizer_brings_back_has_no_type() {
     let output = filter_value(
         r#"

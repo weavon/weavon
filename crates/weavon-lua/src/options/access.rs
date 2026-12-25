@@ -430,7 +430,10 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
         _ => {}
     }
     let object = call.argument(0);
-    if !matches!(object, Value::UserData(_)) {
+    let kind = type_name(cx.lua, &object);
+    let is_writer = kind == Some(LuaWriterOptions::NAME);
+    let is_read_only = kind == Some(ReadOnlyReaderOptions::NAME);
+    if !is_writer && !is_read_only && kind != Some(LuaReaderOptions::NAME) {
         return Err(mismatch(cx.lua, "ReaderOptions or WriterOptions", &object));
     }
     let key = if let Value::String(key) = call.argument(1) {
@@ -469,14 +472,14 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             return Ok(cached);
         }
     }
-    if call.name == "tostring" && type_name(cx.lua, &object) == Some(ReadOnlyReaderOptions::NAME) {
+    if call.name == "tostring" && is_read_only {
         return Err(PeekError::string_error(
             "ReaderOptions expected, got ReaderOptions (read-only)\n\twhile retrieving function argument opts\n\twhile retrieving arguments for function ".into(),
         ));
     }
     let writer;
     let reader;
-    let (fields, names) = if type_name(cx.lua, &object) == Some(LuaWriterOptions::NAME) {
+    let (fields, names) = if is_writer {
         writer = writer_parts(cx, &object)?;
         let (options, names) = &writer;
         if call.name == "tostring" {
@@ -484,10 +487,7 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             return push::text(cx.lua, &text);
         }
         (writer_fields(options), names.as_deref())
-    } else if matches!(
-        type_name(cx.lua, &object),
-        Some(LuaReaderOptions::NAME | ReadOnlyReaderOptions::NAME)
-    ) {
+    } else {
         reader = reader_parts(cx, &object)?;
         let (options, names) = &reader;
         if call.name == "tostring" {
@@ -495,8 +495,6 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             return push::text(cx.lua, &text);
         }
         (reader_fields(options), names.as_deref())
-    } else {
-        return Err(unknown_property());
     };
     match call.name {
         "keys" => {
