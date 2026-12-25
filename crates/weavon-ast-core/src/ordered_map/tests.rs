@@ -247,6 +247,13 @@ fn a_panic_in_retain_leaves_a_correct_map() {
 fn an_index_gives_the_value_of_a_key_or_panics() {
     let map = numbers(2);
     assert_eq!(map["key 1"], 1);
+    assert_eq!(map[&key(1)], 1);
+    assert_eq!(map[&String::from("key 1")], 1);
+    fn value<Q: AsRef<str> + ?Sized>(map: &OrderedMap<usize>, key: &Q) -> usize {
+        map[key]
+    }
+    assert_eq!(value(&map, "key 1"), 1);
+    assert_eq!(value(&map, &key(1)), 1);
     assert!(catch_unwind(|| map["absent"]).is_err());
 }
 

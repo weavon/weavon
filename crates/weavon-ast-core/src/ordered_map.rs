@@ -426,15 +426,15 @@ impl<V: fmt::Debug> fmt::Debug for OrderedMap<V> {
 
 /// Returns the value of a key. Panics when the map does not have the key, as
 /// `BTreeMap` does. Use [`OrderedMap::get`] for a key from a document.
-impl<V> Index<&str> for OrderedMap<V> {
+impl<Q: AsRef<str> + ?Sized, V> Index<&Q> for OrderedMap<V> {
     type Output = V;
 
     #[expect(
         clippy::expect_used,
         reason = "`Index` has no other way to refuse a key"
     )]
-    fn index(&self, key: &str) -> &V {
-        self.get(key).expect("no entry found for key")
+    fn index(&self, key: &Q) -> &V {
+        self.get(key.as_ref()).expect("no entry found for key")
     }
 }
 
