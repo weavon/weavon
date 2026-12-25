@@ -1,6 +1,8 @@
 //! The fonts that the text of a Word file names, and the page count that
 //! Word stored in the file.
 
+use std::collections::HashMap;
+
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlLimits, XmlNode, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveLimits};
 use weavon_ast::SortCold as _;
@@ -153,7 +155,8 @@ struct Style {
 
 #[derive(Default)]
 struct Styles {
-    by_id: Vec<(String, Style)>,
+    index: HashMap<String, usize>,
+    styles: Vec<Style>,
     default_paragraph: Option<String>,
     document_default: Option<String>,
 }
@@ -186,10 +189,14 @@ impl Styles {
                 .and_then(|based_on| based_on.attr_local("val"))
                 .map(str::to_owned);
             let entry = Style { based_on, font };
-            if let Some((_, existing)) = styles.by_id.iter_mut().find(|(k, _)| k == id) {
-                *existing = entry;
+            if let Some(&slot) = styles.index.get(id) {
+                if let Some(existing) = styles.styles.get_mut(slot) {
+                    *existing = entry;
+                }
             } else {
-                styles.by_id.push((id.to_owned(), entry));
+                let slot = styles.styles.len();
+                styles.styles.push(entry);
+                styles.index.insert(id.to_owned(), slot);
             }
         }
         styles
@@ -201,11 +208,8 @@ impl Styles {
         let mut next = Some(id);
         let mut seen = 0;
         while let Some(id) = next {
-            let style = self
-                .by_id
-                .iter()
-                .find_map(|(k, v)| (k == id).then_some(v))?;
-            if style.font.is_some() || seen > self.by_id.len() {
+            let style = self.styles.get(*self.index.get(id)?)?;
+            if style.font.is_some() || seen > self.styles.len() {
                 return style.font.clone();
             }
             seen += 1;
@@ -342,5 +346,30 @@ mod tests {
         let fonts = read(&[("word/document.xml", document("<w:p/>"))]);
         assert_eq!(fonts, WordFonts::default());
         assert_eq!(word_fonts(b"not a zip", &ConversionLimits::default()), None);
+    }
+
+    #[test]
+    fn word_fonts_resolves_style_chains_and_last_duplicate_style_id() {
+        let styles = format!(
+            concat!(
+                r#"<w:styles {W}>"#,
+                r#"<w:style w:type="paragraph" w:styleId="Base"><w:rPr><w:rFonts w:ascii="OldFont"/></w:rPr></w:style>"#,
+                r#"<w:style w:type="paragraph" w:styleId="Base"><w:rPr><w:rFonts w:ascii="NewFont"/></w:rPr></w:style>"#,
+                r#"<w:style w:type="paragraph" w:styleId="Mid"><w:basedOn w:val="Base"/></w:style>"#,
+                r#"<w:style w:type="paragraph" w:styleId="Leaf"><w:basedOn w:val="Mid"/></w:style>"#,
+                r#"</w:styles>"#,
+            ),
+            W = W
+        );
+        let fonts = read(&[
+            ("word/styles.xml", styles),
+            (
+                "word/document.xml",
+                document(
+                    r#"<w:p><w:pPr><w:pStyle w:val="Leaf"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#,
+                ),
+            ),
+        ]);
+        assert_eq!(fonts.fonts, ["NewFont"]);
     }
 }

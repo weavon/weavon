@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use super::*;
 use weavon_core::shared::{IntoText, text_from};
 
@@ -214,8 +216,14 @@ pub(super) struct ListRoot<'n, 's> {
 }
 
 #[derive(Default)]
+struct LevelCounters {
+    index: HashMap<Text, usize>,
+    values: Vec<i64>,
+}
+
+#[derive(Default)]
 pub(in crate::convert) struct ListCounters {
-    levels: Vec<(i64, Vec<(Text, i64)>)>,
+    levels: Vec<(i64, LevelCounters)>,
 }
 
 impl ListCounters {
@@ -227,26 +235,29 @@ impl ListCounters {
 
     pub(in crate::convert) fn previous(&self, level: i64, id: &str) -> Option<i64> {
         let index = self.levels.binary_search_by_key(&level, |&(n, _)| n).ok()?;
-        self.levels
-            .at(index)
-            .1
-            .iter()
-            .find_map(|(k, v)| (k.as_str() == id).then_some(*v))
+        let counters = &self.levels.at(index).1;
+        let &slot = counters.index.get(id)?;
+        counters.values.get(slot).copied()
     }
 
     pub(in crate::convert) fn record(&mut self, level: i64, id: Text, value: i64) {
         let index = match self.levels.binary_search_by_key(&level, |&(n, _)| n) {
             Ok(index) => index,
             Err(index) => {
-                self.levels.insert_at(index, (level, Vec::new()));
+                self.levels
+                    .insert_at(index, (level, LevelCounters::default()));
                 index
             }
         };
-        let entries = &mut self.levels.at_mut(index).1;
-        if let Some((_, existing)) = entries.iter_mut().find(|(k, _)| *k == id) {
-            *existing = value;
+        let counters = &mut self.levels.at_mut(index).1;
+        if let Some(&slot) = counters.index.get(id.as_str()) {
+            if let Some(existing) = counters.values.get_mut(slot) {
+                *existing = value;
+            }
         } else {
-            entries.push((id, value));
+            let slot = counters.values.len();
+            counters.values.push(value);
+            counters.index.insert(id, slot);
         }
     }
 }
@@ -325,5 +336,24 @@ mod tests {
         assert_eq!(counters.previous(i64::MAX, "child"), None);
         assert_eq!(counters.previous(0, "first"), Some(5));
         assert_eq!(counters.previous(0, "second"), Some(7));
+    }
+
+    #[test]
+    fn list_counters_track_many_abstract_ids_and_overwrites() {
+        let mut counters = ListCounters::default();
+        for i in 0..256i64 {
+            let id = format!("abs-{i}").into();
+            counters.record(0, id, i * 2);
+        }
+        for i in (0..256i64).step_by(3) {
+            let id = format!("abs-{i}").into();
+            counters.record(0, id, i * 10 + 1);
+        }
+        for i in 0..256i64 {
+            let id = format!("abs-{i}");
+            let expected = if i % 3 == 0 { i * 10 + 1 } else { i * 2 };
+            assert_eq!(counters.previous(0, &id), Some(expected));
+        }
+        assert_eq!(counters.previous(0, "absent"), None);
     }
 }

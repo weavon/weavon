@@ -215,3 +215,70 @@ fn escaped_text_reaches_the_sink_in_bounded_pieces() {
         full.pushes
     );
 }
+
+#[test]
+fn write_marked_marks_runs_around_and_inside_text_box_in_xml_order() {
+    use super::super::{
+        Attribution, CommentAnchor, DocxComment, EditScope, EditTarget, TextEdit, comment_docx,
+        edit_docx_text,
+    };
+    use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
+
+    let doc = format!(
+        concat!(
+            r#"<?xml version="1.0"?><w:document xmlns:w="{W}"><w:body>"#,
+            r#"<w:p><w:r><w:t>Before</w:t></w:r><w:r><w:t>One</w:t></w:r>"#,
+            r#"<w:r><w:pict><w:txbxContent><w:p><w:r><w:t>One</w:t></w:r></w:p></w:txbxContent></w:pict></w:r>"#,
+            r#"<w:r><w:t>One</w:t></w:r><w:r><w:t>After</w:t></w:r></w:p>"#,
+            r#"</w:body></w:document>"#,
+        ),
+        W = W
+    );
+    let types = concat!(
+        r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#,
+        r#"<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>"#,
+        r#"<Default Extension="xml" ContentType="application/xml"/>"#,
+        r#"<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>"#,
+        r#"</Types>"#,
+    );
+    let rels = r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
+    let mut zip = ArchiveWriter::new();
+    zip.write_deflated("[Content_Types].xml", types.as_bytes())
+        .unwrap();
+    zip.write_deflated("_rels/.rels", rels.as_bytes()).unwrap();
+    zip.write_deflated("word/document.xml", doc.as_bytes())
+        .unwrap();
+    let bytes = zip.finish().unwrap();
+
+    let by = Attribution::new("Alice", "2026-12-18T00:00:00Z").unwrap();
+    let edit = TextEdit::new(EditTarget::WholeDocument(EditScope::Body), "One", "Two")
+        .with_replace_all(true)
+        .with_tracked_changes(by.clone());
+    let tracked = edit_docx_text(&bytes, "test", &edit, ArchiveLimits::default()).unwrap();
+    let mut archive = Archive::open(&tracked.bytes, ArchiveLimits::default()).unwrap();
+    let xml = String::from_utf8(archive.read("word/document.xml").unwrap().unwrap()).unwrap();
+    assert_eq!(
+        xml.matches("<w:delText>One</w:delText>").count(),
+        3,
+        "{xml}"
+    );
+    assert_eq!(xml.matches("<w:t>Two</w:t>").count(), 3, "{xml}");
+    let before = xml.find("Before").unwrap();
+    let txbx = xml.find("txbxContent").unwrap();
+    let after = xml.find("After").unwrap();
+    assert!(before < txbx && txbx < after, "{xml}");
+
+    let comment = DocxComment::new(
+        CommentAnchor::Text {
+            target: EditTarget::WholeDocument(EditScope::Body),
+            find: "BeforeOne".to_owned(),
+        },
+        "Note",
+        by,
+    );
+    let commented = comment_docx(&bytes, "test", &comment, ArchiveLimits::default()).unwrap();
+    let mut archive = Archive::open(&commented.bytes, ArchiveLimits::default()).unwrap();
+    let xml = String::from_utf8(archive.read("word/document.xml").unwrap().unwrap()).unwrap();
+    assert_eq!(xml.matches("w:commentRangeStart").count(), 1, "{xml}");
+    assert_eq!(xml.matches("w:commentRangeEnd").count(), 1, "{xml}");
+}

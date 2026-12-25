@@ -504,6 +504,7 @@ struct Converter<'a, 'b> {
     table_cells_used: usize,
     depth: usize,
     page_width: f64,
+    reference_index: HashMap<Text, usize>,
     references: Vec<(Text, MetaValue)>,
     /// Native mode only: the comment marks that are direct children of the
     /// body, a table cell or a content control, as Google Docs writes them.
@@ -580,6 +581,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             table_cells_used: 0,
             depth: 0,
             page_width: DEFAULT_PAGE_WIDTH,
+            reference_index: HashMap::new(),
             references: Vec::new(),
             loose_comments: native_features.then(Vec::new),
             has_anchors: false,

@@ -423,9 +423,13 @@ impl<'a, 'b> Converter<'a, 'b> {
                     );
                 }
                 let id = text_from(&r.id);
-                if let Some((_, existing)) = self.references.iter_mut().find(|(k, _)| *k == id) {
-                    *existing = meta;
+                if let Some(&slot) = self.reference_index.get(id.as_str()) {
+                    if let Some((_, existing)) = self.references.get_mut(slot) {
+                        *existing = meta;
+                    }
                 } else {
+                    let slot = self.references.len();
+                    self.reference_index.insert(id.clone(), slot);
                     self.references.push((id, meta));
                 }
             }
@@ -435,7 +439,7 @@ impl<'a, 'b> Converter<'a, 'b> {
     /// Preserves a citation item's Zotero `uris` in native mode even when
     /// `itemData` is absent, so live re-export keeps the original Zotero URI.
     fn add_uris_only_reference(&mut self, id: &str, uris: &[String]) {
-        if self.references.iter().any(|(k, _)| k.as_str() == id) {
+        if self.reference_index.contains_key(id) {
             return;
         }
         let mut map = std::collections::BTreeMap::new();
@@ -448,8 +452,10 @@ impl<'a, 'b> Converter<'a, 'b> {
                     .collect(),
             ),
         );
-        self.references
-            .push((text_from(id), MetaValue::MetaMap(map)));
+        let key = text_from(id);
+        let slot = self.references.len();
+        self.reference_index.insert(key.clone(), slot);
+        self.references.push((key, MetaValue::MetaMap(map)));
     }
 }
 
@@ -645,4 +651,94 @@ fn split_field_args(s: &str) -> Vec<Text> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use weavon_archive::zip::ArchiveWriter;
+    use weavon_ast::MetaValue;
+    use weavon_core::{CompatMode, Context, Extension, Reader, ReaderOptions};
+
+    #[test]
+    fn zotero_references_sort_by_id_overwrite_duplicates_and_keep_uris_only() {
+        let ns = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
+        let cite = |json: &str| {
+            format!(
+                concat!(
+                    r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+                    r#"<w:r><w:instrText xml:space="preserve"> ADDIN ZOTERO_ITEM CSL_CITATION {json} </w:instrText></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                    r#"<w:r><w:t>x</w:t></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+                ),
+                json = json
+            )
+        };
+        let body = [
+            cite(
+                r#"{"citationItems":[{"id":"k2","itemData":{"id":"k2","type":"book","title":"First"}}]}"#,
+            ),
+            cite(
+                r#"{"citationItems":[{"id":"k1","uris":["http://zotero.org/items/k1"]}]}"#,
+            ),
+            cite(
+                r#"{"citationItems":[{"id":"k2","itemData":{"id":"k2","type":"book","title":"Updated"}}]}"#,
+            ),
+            cite(
+                r#"{"citationItems":[{"id":"k2","uris":["http://zotero.org/items/ignored"]}]}"#,
+            ),
+        ]
+        .concat();
+        let mut zip = ArchiveWriter::new();
+        zip.write_deflated(
+            "[Content_Types].xml",
+            br#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#,
+        )
+        .unwrap();
+        zip.write_deflated(
+            "_rels/.rels",
+            br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#,
+        )
+        .unwrap();
+        zip.write_deflated(
+            "word/document.xml",
+            format!(
+                r#"<?xml version="1.0"?><w:document {ns}><w:body>{body}</w:body></w:document>"#
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        let bytes = zip.finish().unwrap();
+
+        let mut opts = ReaderOptions::default();
+        opts.extensions.enable(Extension::Citations);
+        let mut ctx = Context::pure().with_compat(CompatMode::Native);
+        let Some(Reader::Binary(reader)) = crate::reader("docx") else {
+            panic!("missing docx reader");
+        };
+        let doc = reader.read(&bytes, &opts, &mut ctx).unwrap();
+        let Some(MetaValue::MetaList(refs)) = doc.meta.0.get("references") else {
+            panic!("expected references metadata, got {:?}", doc.meta);
+        };
+        let ids: Vec<&str> = refs
+            .iter()
+            .map(|entry| match entry {
+                MetaValue::MetaMap(map) => match map.get("id") {
+                    Some(MetaValue::MetaString(id)) => id.as_str(),
+                    other => panic!("unexpected id {other:?}"),
+                },
+                other => panic!("unexpected reference {other:?}"),
+            })
+            .collect();
+        assert_eq!(ids, ["k1", "k2"]);
+        let MetaValue::MetaMap(k2) = &refs[1] else {
+            panic!("expected map for k2");
+        };
+        assert_eq!(
+            k2.get("title"),
+            Some(&MetaValue::MetaInlines(vec![weavon_ast::Inline::Str(
+                "Updated".into()
+            )]))
+        );
+    }
 }

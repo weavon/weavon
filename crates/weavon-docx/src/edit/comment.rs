@@ -4,6 +4,7 @@ use weavon_archive::ooxml::ReplaceError;
 use weavon_archive::opc::{parse_relationships, rels_part_for};
 use weavon_archive::xml::{XmlDoc, XmlOptions, parse};
 use weavon_archive::zip::ArchiveLimits;
+use weavon_ast::SortCold as _;
 use weavon_core::revision::Sha256Digest;
 use weavon_core::shared::xml_scan::{self, Kind, Scanner};
 
@@ -469,13 +470,14 @@ fn new_origins(comment: &DocxComment) -> impl Iterator<Item = Origin> {
 }
 
 fn free_part_name(package: &Package<'_>, folder: &str, types: &XmlDoc) -> String {
-    let overrides: Vec<String> = types
+    let mut overrides: Vec<String> = types
         .root
         .elements()
         .filter(|element| element.name.local.as_str() == "Override")
         .filter_map(|element| element.attr_local("PartName"))
         .map(|name| name.trim_start_matches('/').to_ascii_lowercase())
         .collect();
+    overrides.sort_cold();
     for number in 0u32.. {
         let mut path = String::new();
         if !folder.is_empty() {
@@ -487,7 +489,7 @@ fn free_part_name(package: &Package<'_>, folder: &str, types: &XmlDoc) -> String
         }
         path.push_str(".xml");
         let lower = path.to_ascii_lowercase();
-        if !package.has_entry(&path) && !overrides.iter().any(|existing| existing == &lower) {
+        if !package.has_entry(&path) && overrides.binary_search(&lower).is_err() {
             return path;
         }
     }
@@ -626,4 +628,52 @@ fn utf8<'b>(part: &str, bytes: &'b [u8]) -> EditResult<&'b str> {
 
 fn local(name: &str) -> &str {
     name.rsplit(':').next().unwrap_or(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU32;
+
+    use weavon_archive::zip::{ArchiveLimits, ArchiveWriter};
+
+    use super::*;
+
+    #[test]
+    fn comment_docx_skips_unsorted_case_insensitive_content_type_overrides() {
+        let mut zip = ArchiveWriter::new();
+        let types = concat!(
+            r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#,
+            r#"<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>"#,
+            r#"<Default Extension="xml" ContentType="application/xml"/>"#,
+            r#"<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>"#,
+            r#"<Override PartName="/word/comments2.xml" ContentType="x"/>"#,
+            r#"<Override PartName="/WORD/COMMENTS1.XML" ContentType="x"/>"#,
+            r#"<Override PartName="/word/comments.xml" ContentType="x"/>"#,
+            r#"</Types>"#,
+        );
+        let rels = r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
+        let doc = r#"<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Hello</w:t></w:r></w:p></w:body></w:document>"#;
+        zip.write_deflated("[Content_Types].xml", types.as_bytes())
+            .unwrap();
+        zip.write_deflated("_rels/.rels", rels.as_bytes()).unwrap();
+        zip.write_deflated("word/document.xml", doc.as_bytes())
+            .unwrap();
+        let bytes = zip.finish().unwrap();
+
+        let by = Attribution::new("Alice", "2026-12-18T00:00:00Z").unwrap();
+        let comment = DocxComment::new(
+            CommentAnchor::Paragraph(ParagraphAnchor::Block(NonZeroU32::MIN)),
+            "Note",
+            by,
+        );
+        let output = comment_docx(&bytes, "test", &comment, ArchiveLimits::default()).unwrap();
+        assert!(
+            output
+                .added_parts
+                .iter()
+                .any(|part| part == "word/comments3.xml"),
+            "added parts: {:?}",
+            output.added_parts
+        );
+    }
 }

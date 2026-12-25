@@ -103,18 +103,17 @@ fn touched_runs(pieces: &[RunPiece], cuts: &[Cut<'_>]) -> Vec<(Range<usize>, Vec
     }
     starts.sort_cold();
     starts.dedup();
-    let mut runs: Vec<(Range<usize>, Vec<usize>)> = Vec::new();
+    let mut runs: Vec<(Range<usize>, Vec<usize>)> = vec![(0..0, Vec::new()); starts.len()];
     for (at, piece) in pieces.iter().enumerate() {
-        let start = piece.run_bytes.start;
-        if starts.binary_search(&start).is_ok() {
-            if let Some((_, indices)) = runs.iter_mut().find(|(range, _)| range.start == start) {
-                indices.push(at);
-            } else {
-                runs.push((piece.run_bytes.clone(), vec![at]));
+        if let Ok(slot) = starts.binary_search(&piece.run_bytes.start)
+            && let Some((range, indices)) = runs.get_mut(slot)
+        {
+            if indices.is_empty() {
+                *range = piece.run_bytes.clone();
             }
+            indices.push(at);
         }
     }
-    runs.sort_cold_by_key(|(range, _)| range.start);
     runs
 }
 

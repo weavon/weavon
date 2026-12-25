@@ -3,7 +3,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 mod source;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use weavon_ast::SortCold as _;
 
 use crate::Result;
@@ -83,7 +83,7 @@ pub(super) struct Reference {
     /// parts of the reference in this order.
     order: Vec<String>,
     relations: Vec<Relationship>,
-    types: Vec<(String, String)>,
+    types: StringMap,
     width: i64,
     /// The text width in points that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses for images, from the
     /// first `w:sectPr` of the document.
@@ -121,7 +121,7 @@ impl Reference {
             parts: Vec::new(),
             order: Vec::new(),
             relations: Vec::new(),
-            types: Vec::new(),
+            types: StringMap::default(),
             width: 7920,
             page_points: None,
             used: 0,
@@ -234,7 +234,7 @@ impl Reference {
                 self.numbering = xml;
             }
         }
-        let mut defaults: Vec<(String, String)> = Vec::new();
+        let mut defaults = StringMap::default();
         if let Some(types) = part(TYPES, context)? {
             for element in types.root.elements() {
                 if let Some(mime) = element.attr_unqualified("ContentType") {
@@ -242,13 +242,9 @@ impl Reference {
                         .attr_unqualified("PartName")
                         .and_then(|name| name.strip_prefix('/'))
                     {
-                        set_pair(&mut self.types, name.to_owned(), mime.to_owned());
+                        self.types.set(name.to_owned(), mime.to_owned());
                     } else if let Some(extension) = element.attr_unqualified("Extension") {
-                        set_pair(
-                            &mut defaults,
-                            extension.to_ascii_lowercase(),
-                            mime.to_owned(),
-                        );
+                        defaults.set(extension.to_ascii_lowercase(), mime.to_owned());
                     }
                 }
             }
@@ -318,10 +314,10 @@ impl Reference {
                 }
             }
             if let Some(extension) = path.rsplit('.').next()
-                && let Some(mime) = get_pair(&defaults, &extension.to_ascii_lowercase())
-                && get_pair(&self.types, &path).is_none()
+                && let Some(mime) = defaults.get(&extension.to_ascii_lowercase())
+                && self.types.get(&path).is_none()
             {
-                self.types.push((path.clone(), mime.to_owned()));
+                self.types.set(path.clone(), mime.to_owned());
             }
             self.copy(path, bytes, context)?;
         }
@@ -703,7 +699,7 @@ impl Renderer<'_> {
         let mut media: Vec<(String, Vec<u8>)> = Vec::with_capacity(images.len());
         for (_, image) in images {
             let path = weavon_data::concat2("word/", &(image.target));
-            set_pair(&mut reference.types, path.clone(), image.mime);
+            reference.types.set(path.clone(), image.mime);
             media.push((path, image.bytes));
         }
         let root_rels = [
@@ -891,7 +887,9 @@ fn content_types(
         if COPIED.contains(&name) || name.ends_with(".rels") {
             return;
         }
-        let mime = get_pair(&reference.types, name)
+        let mime = reference
+            .types
+            .get(name)
             .or_else(|| mime_from_extension(name))
             .unwrap_or_else(|| {
                 if name.starts_with("word/header") {
@@ -918,18 +916,28 @@ fn content_types(
     out.into_string()
 }
 
-fn set_pair(pairs: &mut Vec<(String, String)>, key: String, value: String) {
-    if let Some((_, existing)) = pairs.iter_mut().find(|(k, _)| *k == key) {
-        *existing = value;
-    } else {
-        pairs.push((key, value));
-    }
+#[derive(Default)]
+struct StringMap {
+    index: HashMap<String, usize>,
+    values: Vec<String>,
 }
 
-fn get_pair<'a>(pairs: &'a [(String, String)], key: &str) -> Option<&'a str> {
-    pairs
-        .iter()
-        .find_map(|(k, v)| (k == key).then_some(v.as_str()))
+impl StringMap {
+    fn set(&mut self, key: String, value: String) {
+        if let Some(&slot) = self.index.get(&key) {
+            if let Some(existing) = self.values.get_mut(slot) {
+                *existing = value;
+            }
+        } else {
+            let slot = self.values.len();
+            self.values.push(value);
+            self.index.insert(key, slot);
+        }
+    }
+
+    fn get(&self, key: &str) -> Option<&str> {
+        self.values.get(*self.index.get(key)?).map(String::as_str)
+    }
 }
 
 fn content_type(out: &mut Xml, name: &str, mime: &str) {
@@ -955,4 +963,22 @@ fn fallback(name: &str) -> String {
         _ => crate::cold::FALLBACK_WEB_SETTINGS_XML,
     };
     crate::cold::get(slot).to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StringMap;
+
+    #[test]
+    fn string_map_inserts_overwrites_and_reads_entries() {
+        let mut map = StringMap::default();
+        for i in 0..128 {
+            map.set(format!("word/media/img{i}.png"), format!("image/png;{i}"));
+        }
+        map.set("word/media/img42.png".to_owned(), "image/gif".to_owned());
+        assert_eq!(map.get("word/media/img0.png"), Some("image/png;0"));
+        assert_eq!(map.get("word/media/img42.png"), Some("image/gif"));
+        assert_eq!(map.get("word/media/img127.png"), Some("image/png;127"));
+        assert_eq!(map.get("word/media/missing.png"), None);
+    }
 }

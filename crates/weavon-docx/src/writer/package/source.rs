@@ -198,7 +198,7 @@ pub(super) fn load(package: &SourcePackage, context: &Context) -> Result<Referen
         settings: None,
         parts: Vec::new(),
         order: Vec::new(),
-        types: Vec::new(),
+        types: super::StringMap::default(),
         used: 0,
         source: None,
     };
