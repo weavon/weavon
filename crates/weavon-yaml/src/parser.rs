@@ -45,6 +45,8 @@ pub(crate) fn parse(text: &str, lines: &LineIndex<'_>, limits: Limits) -> Result
     let mut documents = Vec::new();
     let mut pos = 0;
     let mut explicit = false;
+    let tag_budget = text.len().max(limits.alias_budget);
+    let mut tag_added = 0;
     loop {
         let mut handles = Handles::new();
         if !explicit && first_content(text, pos).starts_with('%') {
@@ -64,7 +66,14 @@ pub(crate) fn parse(text: &str, lines: &LineIndex<'_>, limits: Limits) -> Result
             first = false;
             end = next_line(text, end);
         }
-        let mut parser = Parser::new(text.get(..end).unwrap_or(""), lines, pos, limits);
+        let mut parser = Parser::new(
+            text.get(..end).unwrap_or(""),
+            lines,
+            pos,
+            limits,
+            tag_budget,
+            tag_added,
+        );
         parser.handles = handles;
         if let Some(root) = parser.document(explicit)? {
             documents.push(RawDocument {
@@ -77,6 +86,7 @@ pub(crate) fn parse(text: &str, lines: &LineIndex<'_>, limits: Limits) -> Result
                     .collect(),
             });
         }
+        tag_added = parser.tag_added;
         pos = end.saturating_add(3);
         explicit = match next {
             None => return Ok(documents),
@@ -84,7 +94,7 @@ pub(crate) fn parse(text: &str, lines: &LineIndex<'_>, limits: Limits) -> Result
             Some(Marker::End) => {
                 let next = next_line(text, end);
                 let line = text.get(..next).unwrap_or("");
-                let mut after = Parser::new(line, lines, pos, limits);
+                let mut after = Parser::new(line, lines, pos, limits, tag_budget, tag_added);
                 if after.finish_line().is_err() {
                     return Err(after.error(
                         after.pos,
@@ -221,6 +231,8 @@ struct Parser<'a, 'b> {
     lines: &'b LineIndex<'a>,
     pos: usize,
     max_depth: usize,
+    tag_budget: usize,
+    tag_added: usize,
     nodes: Vec<Raw>,
     anchors: HashMap<&'a str, usize>,
     anchor_definitions: Vec<AnchorDefinition<'a>>,
@@ -232,12 +244,21 @@ struct Parser<'a, 'b> {
 }
 
 impl<'a, 'b> Parser<'a, 'b> {
-    fn new(text: &'a str, lines: &'b LineIndex<'a>, pos: usize, limits: Limits) -> Self {
+    fn new(
+        text: &'a str,
+        lines: &'b LineIndex<'a>,
+        pos: usize,
+        limits: Limits,
+        tag_budget: usize,
+        tag_added: usize,
+    ) -> Self {
         Parser {
             text,
             lines,
             pos,
             max_depth: limits.max_depth,
+            tag_budget,
+            tag_added,
             nodes: Vec::new(),
             anchors: HashMap::new(),
             anchor_definitions: Vec::new(),

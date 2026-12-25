@@ -348,15 +348,47 @@ impl<'a, 'b> Parser<'a, 'b> {
         if handle == "!" && suffix.is_empty() {
             return Ok("!".to_string());
         }
-        let prefix = match self.handles.iter().find(|(h, _)| h == handle) {
-            Some((_, prefix)) => prefix,
+        let source_len = self.pos - start;
+        let directive_prefix = self
+            .handles
+            .iter()
+            .find(|(h, _)| h == handle)
+            .map(|(_, prefix)| prefix.as_str());
+        if let Some(prefix) = directive_prefix {
+            let min_added = (prefix.len() / 3).saturating_sub(CORE_PREFIX.len() + handle.len());
+            if self.tag_added.saturating_add(min_added) > self.tag_budget {
+                return Err(self.tag_budget_error(start));
+            }
+        }
+        let prefix = match directive_prefix {
+            Some(prefix) => prefix,
             None if handle == "!!" => CORE_PREFIX,
             None => "!",
         };
         match decode_tag(&format!("{prefix}{suffix}")) {
-            Some(Ok(full)) => Ok(short_tag(&full)),
+            Some(Ok(full)) => {
+                let short = short_tag(&full);
+                if directive_prefix.is_some() {
+                    let added = short.len().saturating_sub(source_len);
+                    self.tag_added = self.tag_added.saturating_add(added);
+                    if self.tag_added > self.tag_budget {
+                        return Err(self.tag_budget_error(start));
+                    }
+                }
+                Ok(short)
+            }
             _ => Err(self.error(start, BAD_TAG_TEXT)),
         }
+    }
+
+    fn tag_budget_error(&self, start: usize) -> Fault {
+        self.error(
+            start,
+            format!(
+                "the %TAG expansions add more than {} bytes",
+                self.tag_budget
+            ),
+        )
     }
 
     pub(super) fn take_name(&mut self) -> &'a str {
