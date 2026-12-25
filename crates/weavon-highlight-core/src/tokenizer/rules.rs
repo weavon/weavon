@@ -48,6 +48,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
     /// Returns a 128-bit mask of all ASCII bytes that could start any rule in
     /// `context` (recursively resolving plain `IncludeRules` and dynamic `%N`
     /// `StringDetect` captures), or `None` if the context cannot be summarized.
+    #[inline(never)]
     fn stop_mask_for(
         &mut self,
         context: &'s Context,
@@ -497,6 +498,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         self.try_rule_with(rule, false)
     }
 
+    #[inline(never)]
     fn try_rule_with(&mut self, rule: &'s Rule, indexed: bool) -> Attempt<Option<Piece>> {
         self.attempts += 1;
         self.charge(1);
@@ -577,6 +579,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
     /// True when `rule` fails at the cursor for a reason that a test of the
     /// position and the next character shows. The full attempt then gives
     /// the same failure, after a snapshot and a restore.
+    #[inline(never)]
     fn cannot_match(&self, rule: &Rule) -> bool {
         let Some(first) = self.next_char() else {
             return true;
@@ -619,6 +622,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         }
     }
 
+    #[inline(never)]
     fn try_rule_inner(
         &mut self,
         rule: &'s Rule,
@@ -672,6 +676,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         Ok(Some(token))
     }
 
+    #[inline(never)]
     fn include_rules(
         &mut self,
         include_attr: Option<TokenType>,

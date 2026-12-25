@@ -134,17 +134,27 @@ fn split_context(t: &str) -> (String, String) {
     }
 }
 
-fn get_item_data(highlighting: &Element) -> HashMap<String, TokenType> {
-    let mut table = HashMap::new();
+fn get_item_data(highlighting: &Element) -> Vec<(String, TokenType)> {
+    let mut table = Vec::new();
     for item_datas in highlighting.children_named("itemDatas") {
         for item in item_datas.children_named("itemData") {
-            table.insert(
-                item.attr("name").to_string(),
-                to_token_type(item.attr("defStyleNum")),
-            );
+            let name = item.attr("name");
+            let tt = to_token_type(item.attr("defStyleNum"));
+            if let Some((_, slot)) = table.iter_mut().find(|(k, _)| k == name) {
+                *slot = tt;
+            } else {
+                table.push((name.to_string(), tt));
+            }
         }
     }
     table
+}
+
+fn item_data_of(table: &[(String, TokenType)], name: &str) -> TokenType {
+    table
+        .iter()
+        .find(|(k, _)| k == name)
+        .map_or(TokenType::Normal, |&(_, tt)| tt)
 }
 
 fn get_keyword_attrs(case_sensitive: bool, root: &Element) -> KeywordAttr {
@@ -173,7 +183,7 @@ fn get_keyword_attrs(case_sensitive: bool, root: &Element) -> KeywordAttr {
 
 fn get_context(
     syntax_name: &str,
-    item_datas: &HashMap<String, TokenType>,
+    item_datas: &[(String, TokenType)],
     kwattr: &KeywordAttr,
     el: &Element,
 ) -> Result<Context, String> {
@@ -192,10 +202,7 @@ fn get_context(
         name: el.attr("name").to_string(),
         syntax: syntax_name.to_string(),
         rules,
-        attribute: item_datas
-            .get(attribute)
-            .copied()
-            .unwrap_or(TokenType::Normal),
+        attribute: item_data_of(item_datas, attribute),
         line_empty_context,
         line_end_context,
         fallthrough: v_bool(false, el.attr("fallthrough")),
@@ -207,7 +214,7 @@ fn get_context(
 
 fn get_rule(
     syntax_name: &str,
-    item_datas: &HashMap<String, TokenType>,
+    item_datas: &[(String, TokenType)],
     kwattr: &KeywordAttr,
     context_attribute: &str,
     el: &Element,
@@ -287,10 +294,7 @@ fn get_rule(
     };
     Ok(Rule {
         matcher,
-        attribute: item_datas
-            .get(attr_name)
-            .copied()
-            .unwrap_or(TokenType::Normal),
+        attribute: item_data_of(item_datas, attr_name),
         include_attribute: v_bool(false, el.attr("includeAttrib")),
         word_delimiters: rule_delims,
         dynamic: v_bool(false, el.attr("dynamic")),

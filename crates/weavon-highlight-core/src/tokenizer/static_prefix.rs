@@ -321,6 +321,7 @@ impl<'a> StaticRegexParser<'a> {
         }
     }
 
+    #[inline(never)]
     fn parse_group(&mut self) -> Option<Prefix2> {
         let old_cs = self.case_sensitive;
         let mut is_look = false;
@@ -439,6 +440,7 @@ impl<'a> StaticRegexParser<'a> {
         }
     }
 
+    #[inline(never)]
     fn parse_escape(&mut self) -> Option<(Prefix2, bool)> {
         let c = self.next()?;
         match c {
@@ -566,6 +568,7 @@ impl<'a> StaticRegexParser<'a> {
         Some(u32::from(b))
     }
 
+    #[inline(never)]
     fn parse_char_class(&mut self) -> Option<Prefix2> {
         let negated = self.peek() == Some(b'^');
         if negated {
@@ -689,6 +692,8 @@ impl<'a> StaticRegexParser<'a> {
 /// Conservative `(first_ascii, allow_non_ascii, second_filter)` masks computed
 /// directly from `source` without compiling the regex AST. Returns `None` for
 /// non-ASCII or complex syntax so the caller falls back to full compilation.
+#[cold]
+#[inline(never)]
 pub fn static_regex_prefix_full(
     source: &str,
     case_sensitive: bool,

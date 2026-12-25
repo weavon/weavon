@@ -25,6 +25,8 @@ pub(super) enum Direct {
 }
 
 impl Direct {
+    #[cold]
+    #[inline(never)]
     pub(super) fn from_node(node: &Node) -> Option<Self> {
         match node {
             Node::Lit(bytes) => Some(Direct::Lit(bytes.clone())),
@@ -108,7 +110,7 @@ impl Direct {
         })
     }
 
-    #[inline]
+    #[inline(never)]
     pub(super) fn run(
         &self,
         input: &str,
@@ -235,6 +237,8 @@ impl DirectCaptureAlt2 {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn from_node(node: &Node) -> Option<Self> {
         let (prefix, cap_node) = match node {
             Node::Capture(..) => (None, node),
@@ -274,7 +278,7 @@ impl DirectCaptureAlt2 {
         })
     }
 
-    #[inline]
+    #[inline(never)]
     pub(super) fn run(
         &self,
         input: &str,

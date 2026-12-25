@@ -123,6 +123,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
 
     /// `detectChar` and `detect2Chars`. In a dynamic rule, a digit `N`
     /// stands for the first character of capture N.
+    #[inline(never)]
     fn detect_chars(&mut self, dynamic: bool, chars: &[char]) -> Option<Span> {
         let mut rest = self.rest().chars();
         for &c in chars {
@@ -139,6 +140,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         self.take_chars(chars.len())
     }
 
+    #[inline(never)]
     fn range_detect(&mut self, c: char, d: char) -> Option<Span> {
         if self.rest().chars().next()? != c {
             return None;
@@ -165,6 +167,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         found
     }
 
+    #[inline(never)]
     fn reg_expr(
         &mut self,
         dynamic: bool,
@@ -294,6 +297,8 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
     /// `subDynamic` of `re` with the captures of the top frame. The frame
     /// keeps the result, so the work grows with the delimiter once per
     /// frame, not once per line.
+    #[cold]
+    #[inline(never)]
     fn dynamic_pattern(&mut self, re: &'s Re, compiled: &regex::Regex) -> Attempt<Rc<Dynamic>> {
         let Some(top) = self.stack.last_mut() else {
             return Ok(None);
@@ -331,6 +336,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
 
     /// `parseInt`, `parseOct`, `parseHex` and `parseFloat`: the previous
     /// character must be a word delimiter.
+    #[inline(never)]
     fn number(&mut self, delims: &CharSet, scan: fn(&[u8]) -> Option<usize>) -> Option<Span> {
         if !delims.contains(self.cursor.prev_char) {
             return None;
@@ -407,6 +413,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         rest.get(..end).unwrap_or("")
     }
 
+    #[inline(never)]
     fn string_detect(&mut self, dynamic: bool, case_sensitive: bool, s: &str) -> Option<Span> {
         if !dynamic && case_sensitive {
             return self
@@ -451,6 +458,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         self.take_chars(n)
     }
 
+    #[inline(never)]
     fn word_detect(&mut self, case_sensitive: bool, delims: &CharSet, s: &str) -> Option<Span> {
         let n = s.chars().count();
         let text = if case_sensitive {
@@ -481,6 +489,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
     /// The fallthrough of a context without a matching rule: a run of
     /// spaces, a word that starts with an ASCII letter or digit, or one
     /// character.
+    #[inline(never)]
     pub(super) fn normal_chunk(&mut self) -> Option<Span> {
         let rest = self.rest();
         let bytes = rest.as_bytes();
@@ -550,6 +559,7 @@ fn scan_hex(bytes: &[u8]) -> Option<usize> {
 
 /// `Float`: digits, a dot and digits (one side not empty), and an
 /// optional complete exponent.
+#[inline(never)]
 fn scan_float(bytes: &[u8]) -> Option<usize> {
     let before = digits(bytes, |b| b.is_ascii_digit());
     if bytes.get(before) != Some(&b'.') {
@@ -574,6 +584,7 @@ fn scan_float(bytes: &[u8]) -> Option<usize> {
 }
 
 /// `HlCStringChar`: a C escape sequence.
+#[inline(never)]
 fn scan_cstring_char(bytes: &[u8]) -> Option<usize> {
     if bytes.first() != Some(&b'\\') {
         return None;
@@ -592,6 +603,7 @@ fn scan_cstring_char(bytes: &[u8]) -> Option<usize> {
 }
 
 /// `HlCChar`: a C character literal such as `'a'` or `'\n'`.
+#[inline(never)]
 fn scan_cchar(bytes: &[u8]) -> Option<usize> {
     if bytes.first() != Some(&b'\'') {
         return None;

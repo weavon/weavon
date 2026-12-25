@@ -728,6 +728,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
     /// `handleEmptyLine` and `checkLineEnd`: applies the switches of each
     /// new top context until the stack stays the same or a context has no
     /// switches, at most `LOOP_LIMIT` times.
+    #[inline(never)]
     fn switch_until_stable(
         &mut self,
         pick: fn(&Context) -> &Vec<ContextSwitch>,
@@ -762,6 +763,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         Ok(())
     }
 
+    #[inline(never)]
     fn switch(&mut self, switches: &'s [ContextSwitch]) -> Result<(), HighlightError> {
         for s in switches {
             match s {
@@ -791,6 +793,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
 
     /// The context of a target name. The cache key is the address of the
     /// name, which lives as long as the registry.
+    #[inline(never)]
     fn target(&mut self, target: &'s ContextName) -> Option<&'s Context> {
         let key = std::ptr::from_ref(target);
         if let Some(&(k, context)) = self.targets.first()

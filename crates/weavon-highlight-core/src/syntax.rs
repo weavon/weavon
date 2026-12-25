@@ -2,7 +2,9 @@
 //! XML tree into that model. Ported from `Skylighting.Types` and
 //! `Skylighting.Parser` of skylighting-core 0.15.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+#[cfg(test)]
+use std::collections::BTreeSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -25,7 +27,9 @@ pub struct KeywordAttr {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CharSet {
     ascii: u128,
-    other: BTreeSet<char>,
+    /// Sorted, deduplicated non-ASCII characters (empty without heap allocation
+    /// for the common ASCII-only case).
+    other: Vec<char>,
 }
 
 impl CharSet {
@@ -34,25 +38,37 @@ impl CharSet {
     pub fn contains(&self, c: char) -> bool {
         match u8::try_from(c) {
             Ok(b) if b < 128 => self.ascii >> b & 1 == 1,
-            _ => self.other.contains(&c),
+            _ => self.other.binary_search(&c).is_ok(),
         }
     }
 
     pub fn insert(&mut self, c: char) {
         match u8::try_from(c) {
             Ok(b) if b < 128 => self.ascii |= 1 << b,
-            _ => {
-                self.other.insert(c);
-            }
+            _ => self.insert_non_ascii(c),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn insert_non_ascii(&mut self, c: char) {
+        if let Err(pos) = self.other.binary_search(&c) {
+            self.other.insert(pos, c);
         }
     }
 
     pub fn remove(&mut self, c: char) {
         match u8::try_from(c) {
             Ok(b) if b < 128 => self.ascii &= !(1 << b),
-            _ => {
-                self.other.remove(&c);
-            }
+            _ => self.remove_non_ascii(c),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn remove_non_ascii(&mut self, c: char) {
+        if let Ok(pos) = self.other.binary_search(&c) {
+            self.other.remove(pos);
         }
     }
 
@@ -225,6 +241,7 @@ const MAX_WORD_PROBES: usize = 16;
 /// Scans `0x01` restart markers in a prefix-compressed sorted word stream to
 /// collect the exact 128-bit mask of first bytes. Any change of first byte
 /// shares zero prefix bytes with the previous word and therefore carries `0x01`.
+#[inline(never)]
 fn packed_firsts(raw: &[u8]) -> u128 {
     const ONES: u64 = 0x0101_0101_0101_0101;
     const HIGHS: u64 = 0x8080_8080_8080_8080;
@@ -288,6 +305,7 @@ fn cmp_prefixed(prefix: &[u8], suffix: &[u8], target: &[u8]) -> std::cmp::Orderi
 
 /// Zero-allocation binary search over `0x01` restart markers in a sorted
 /// prefix-compressed word stream, followed by a bounded prefix-decoded scan.
+#[inline(never)]
 fn packed_contains(raw: &[u8], target: &[u8]) -> bool {
     if raw.first() != Some(&1) {
         return false;
@@ -524,6 +542,8 @@ impl WordSet {
     /// does not fit, the set is complete and `byte_budget` becomes 0. With
     /// `folded`, [`WordSet::contains`] folds its word, and `words` must have the
     /// result of [`fold_case`].
+    #[cold]
+    #[inline(never)]
     pub fn within_budget<S: AsRef<str>>(
         words: &[S],
         folded: bool,
@@ -728,6 +748,8 @@ fn first_bit(word: &str) -> u128 {
 }
 
 /// Unicode case folding, as `Data.CaseInsensitive.foldCase` does it for text.
+#[cold]
+#[inline(never)]
 pub fn fold_case(s: &str) -> String {
     if s.is_ascii() {
         return s.to_ascii_lowercase();
@@ -888,6 +910,8 @@ pub struct KeywordGroup {
 const EMPTY_KW_SLOT: (u32, u32, TokenType, u8) = (u32::MAX, u32::MAX, TokenType::Normal, 0);
 
 impl KeywordGroup {
+    #[cold]
+    #[inline(never)]
     pub fn build(start_rule: usize, rules: &[Rule], delims_ascii: u128) -> Option<KeywordGroup> {
         let mut word_count = 0usize;
         let mut text_bytes = 0usize;

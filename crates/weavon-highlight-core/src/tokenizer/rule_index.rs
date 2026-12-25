@@ -34,6 +34,8 @@ fn rule_has_include(rule: &Rule) -> bool {
 
 /// The index of `rules` by the next character, or `None` for fewer than two
 /// rules, which gain nothing from it.
+#[cold]
+#[inline(never)]
 pub(super) fn rule_index(
     syntax_name: &str,
     rules: &[Rule],
@@ -50,6 +52,8 @@ pub(super) fn rule_index(
     index
 }
 
+#[cold]
+#[inline(never)]
 fn part_index(
     syntax_name: &str,
     rules: &[Rule],

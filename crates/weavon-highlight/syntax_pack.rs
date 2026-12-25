@@ -12,11 +12,10 @@ pub(crate) const STREAMS: usize = 5;
 
 const MAX_SHARED: usize = 29;
 const INCLUDED_LIST: char = '\u{1f}';
-const MAX_INDEXED_RULES: usize = 64;
 const LIST_FLAG_SORTED: u64 = 1;
 const LIST_FLAG_ASCII_LOWER: u64 = 2;
-const RESTART_BYTES: usize = 128;
-const RESTART_WORDS: usize = 16;
+const RESTART_BYTES: usize = 512;
+const RESTART_WORDS: usize = 64;
 
 #[derive(Default)]
 pub(crate) struct Packed {
@@ -124,18 +123,17 @@ pub(crate) fn put_text(out: &mut String, text: &str) -> io::Result<()> {
 
 #[allow(dead_code, reason = "used by tests/syntax_pack.rs")]
 pub(crate) fn pack_syntax(encoded: &[u8]) -> io::Result<Packed> {
-    let mut parsed = parse_encoded("", encoded)?;
-    inline_nested_includes(&mut parsed, "");
-    pack_parsed(&parsed)
+    let parsed = parse_encoded("", encoded)?;
+    pack_parsed(&parsed, true)
 }
 
 pub(crate) fn parse_and_pack_syntax(
     syntax_name: &str,
     encoded: &[u8],
+    emit_ctx_lens: bool,
 ) -> io::Result<(ParsedSyntax, Packed)> {
-    let mut parsed = parse_encoded(syntax_name, encoded)?;
-    inline_nested_includes(&mut parsed, syntax_name);
-    let packed = pack_parsed(&parsed)?;
+    let parsed = parse_encoded(syntax_name, encoded)?;
+    let packed = pack_parsed(&parsed, emit_ctx_lens)?;
     Ok((parsed, packed))
 }
 
@@ -188,78 +186,13 @@ fn parse_encoded(syntax_name: &str, encoded: &[u8]) -> io::Result<ParsedSyntax> 
     })
 }
 
-fn is_same_syntax(other: &str, syntax_name: &str) -> bool {
-    other.is_empty() || (!syntax_name.is_empty() && other == syntax_name)
-}
-
-fn is_include(rule: &ParsedRule) -> bool {
-    rule.tag == 13 || rule.tag == 20
-}
-
-fn inline_nested_includes(parsed: &mut ParsedSyntax, syntax_name: &str) {
-    let mut pending: Vec<String> = parsed
-        .contexts
-        .iter()
-        .flat_map(|ctx| ctx.rules.iter())
-        .filter_map(|rule| {
-            let (other, target) = rule.included.as_ref()?;
-            let include_attribute = rule.tag == 20 && (rule.flags & 32 != 0);
-            if is_same_syntax(other, syntax_name) && !include_attribute {
-                Some(target.clone())
-            } else {
-                None
-            }
-        })
-        .collect();
-    pending.sort();
-    pending.dedup();
-    loop {
-        let before = pending.len();
-        pending.retain(|name| {
-            let Some(rules) = without_includes(parsed, syntax_name, name) else {
-                return true;
-            };
-            if rules.len() <= MAX_INDEXED_RULES
-                && let Some(ctx) = parsed.contexts.iter_mut().find(|c| c.name == *name)
-            {
-                ctx.rules = rules;
-            }
-            false
-        });
-        if pending.len() == before {
-            return;
-        }
-    }
-}
-
-fn without_includes(
-    parsed: &ParsedSyntax,
-    syntax_name: &str,
-    name: &str,
-) -> Option<Vec<ParsedRule>> {
-    let ctx = parsed.contexts.iter().find(|c| c.name == name)?;
-    let mut rules = Vec::new();
-    for rule in &ctx.rules {
-        let Some((other, target)) = &rule.included else {
-            rules.push(rule.clone());
-            continue;
-        };
-        let included = &parsed.contexts.iter().find(|c| c.name == *target)?.rules;
-        let include_attribute = rule.tag == 20 && (rule.flags & 32 != 0);
-        if !is_same_syntax(other, syntax_name)
-            || include_attribute
-            || included.iter().any(is_include)
-        {
-            return None;
-        }
-        rules.extend(included.iter().cloned());
-    }
-    Some(rules)
-}
-
-fn pack_parsed(parsed: &ParsedSyntax) -> io::Result<Packed> {
+fn pack_parsed(parsed: &ParsedSyntax, emit_ctx_lens: bool) -> io::Result<Packed> {
     let mut out = Packed::default();
-    put_number(&mut out.code, u64::from(parsed.flags))?;
+    let has_ctx_lens = emit_ctx_lens && parsed.contexts.len() > 1;
+    put_number(
+        &mut out.code,
+        u64::from(parsed.flags) | if has_ctx_lens { 2 } else { 0 },
+    )?;
     for text in &parsed.header_texts {
         put_text(&mut out.text, text)?;
     }
@@ -269,7 +202,7 @@ fn pack_parsed(parsed: &ParsedSyntax) -> io::Result<Packed> {
     for (idx, list) in parsed.lists.iter().enumerate() {
         put_text(&mut out.text, &list.name)?;
         list_positions.insert(list.name.as_str(), idx as u64 + 1);
-        let list_flags = pack_list(&mut out.words, &list.items)?;
+        let list_flags = pack_list(&mut out.words, &list.items, emit_ctx_lens)?;
         put_number(&mut out.code, list_flags)?;
     }
 
@@ -287,9 +220,12 @@ fn pack_parsed(parsed: &ParsedSyntax) -> io::Result<Packed> {
         per_ctx.push(streams);
     }
 
-    for streams in &per_ctx {
-        for s in streams {
-            put_number(&mut out.code, s.len() as u64)?;
+    if has_ctx_lens {
+        let prefix = &per_ctx[..per_ctx.len() - 1];
+        for kind in 0..4 {
+            for streams in prefix {
+                put_number(&mut out.code, streams[kind].len() as u64)?;
+            }
         }
     }
     for [c_text, c_code, c_chars, c_targets] in per_ctx {
@@ -301,7 +237,11 @@ fn pack_parsed(parsed: &ParsedSyntax) -> io::Result<Packed> {
     Ok(out)
 }
 
-fn pack_list(words_out: &mut String, items: &[ParsedListItem]) -> io::Result<u64> {
+fn pack_list(
+    words_out: &mut String,
+    items: &[ParsedListItem],
+    emit_restarts: bool,
+) -> io::Result<u64> {
     let mut is_sorted = true;
     let mut is_ascii_lower = true;
     let mut prev: Option<&str> = None;
@@ -341,6 +281,7 @@ fn pack_list(words_out: &mut String, items: &[ParsedListItem]) -> io::Result<u64
         match item {
             ParsedListItem::Word(word) => {
                 if is_sorted
+                    && emit_restarts
                     && (words_since_restart >= RESTART_WORDS
                         || bytes_since_restart >= RESTART_BYTES)
                 {

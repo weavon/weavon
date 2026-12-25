@@ -3,7 +3,10 @@
 
 use std::sync::OnceLock;
 
-use super::{BUILTIN_COUNT, CROSS_START_MASKS, GROUPS, ZLIB_GROUPS};
+use super::{
+    BUILTIN_COUNT, CROSS_MASK_ASCII, CROSS_MASK_CTX, CROSS_MASK_NON_ASCII, CROSS_MASK_SYN, GROUPS,
+    ZLIB_GROUPS,
+};
 use crate::clean::{self, STREAMS, take_number, take_text};
 use crate::syntax::Syntax;
 #[cfg(test)]
@@ -142,10 +145,18 @@ pub(super) fn parse_builtin_lazy(meta: &BuiltinMeta) -> Option<Syntax> {
 }
 
 pub(super) fn cross_include_mask(syntax: &str, context: &str) -> Option<(u128, bool)> {
-    let idx = CROSS_START_MASKS
-        .binary_search_by(|&(s, c, _, _)| (s, c).cmp(&(syntax, context)))
-        .ok()?;
-    let &(_, _, ascii, non_ascii) = CROSS_START_MASKS.get(idx)?;
+    let syn_idx = u8::try_from(
+        builtins()
+            .binary_search_by_key(&syntax, |m| m.name())
+            .ok()?,
+    )
+    .ok()?;
+    let idx = CROSS_MASK_SYN
+        .iter()
+        .zip(CROSS_MASK_CTX.iter())
+        .position(|(&s, &c)| s == syn_idx && c == context)?;
+    let ascii = *CROSS_MASK_ASCII.get(idx)?;
+    let non_ascii = (CROSS_MASK_NON_ASCII >> idx) & 1 != 0;
     Some((ascii, non_ascii))
 }
 
@@ -158,63 +169,6 @@ pub(super) fn parse_builtin(meta: &BuiltinMeta) -> Option<Syntax> {
         meta.extensions(),
         streams(group_text(meta.group), meta.position)?,
     )
-}
-
-#[cfg(test)]
-const MAX_INDEXED_RULES: usize = 64;
-
-#[cfg(test)]
-pub(super) fn inline_nested_includes(syntax: &mut Syntax) {
-    let plain_target = |rule: &Rule| match &rule.matcher {
-        Matcher::IncludeRules((name, target))
-            if *name == syntax.name && !rule.include_attribute =>
-        {
-            Some(target.clone())
-        }
-        _ => None,
-    };
-    let mut pending: Vec<String> = syntax
-        .contexts
-        .values()
-        .flat_map(|context| context.rules.iter().filter_map(plain_target))
-        .collect();
-    weavon_ast::SortCold::sort_cold(pending.as_mut_slice());
-    pending.dedup();
-    loop {
-        let before = pending.len();
-        pending.retain(|name| {
-            let Some(rules) = without_includes(syntax, name) else {
-                return true;
-            };
-            if rules.len() <= MAX_INDEXED_RULES
-                && let Some(context) = syntax.contexts.get_mut(name)
-            {
-                context.rules = rules;
-            }
-            false
-        });
-        if pending.len() == before {
-            return;
-        }
-    }
-}
-
-#[cfg(test)]
-fn without_includes(syntax: &Syntax, name: &str) -> Option<Vec<Rule>> {
-    let is_include = |rule: &Rule| matches!(rule.matcher, Matcher::IncludeRules(_));
-    let mut rules = Vec::new();
-    for rule in &syntax.contexts.get(name)?.rules {
-        let Matcher::IncludeRules((other, target)) = &rule.matcher else {
-            rules.push(rule.clone());
-            continue;
-        };
-        let included = &syntax.contexts.get(target)?.rules;
-        if *other != syntax.name || rule.include_attribute || included.iter().any(is_include) {
-            return None;
-        }
-        rules.extend_from_slice(included);
-    }
-    Some(rules)
 }
 
 #[cfg(test)]

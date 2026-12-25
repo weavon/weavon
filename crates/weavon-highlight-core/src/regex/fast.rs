@@ -86,7 +86,14 @@ impl Pred {
         }
     }
 
-    #[inline(always)]
+    #[cold]
+    #[inline(never)]
+    fn match_non_ascii(&self, input: &str, pos: usize) -> Option<usize> {
+        let c = input.get(pos..)?.chars().next()?;
+        self.matches(c).then_some(pos + c.len_utf8())
+    }
+
+    #[inline(never)]
     fn run_end(
         &self,
         input: &str,
@@ -104,9 +111,9 @@ impl Pred {
                 }
                 pos + 1
             } else {
-                match input.get(pos..).and_then(|s| s.chars().next()) {
-                    Some(c) if self.matches(c) => pos + c.len_utf8(),
-                    _ => break,
+                match self.match_non_ascii(input, pos) {
+                    Some(next) => next,
+                    None => break,
                 }
             };
             if left == count {
@@ -162,6 +169,8 @@ pub struct Fast {
 impl Fast {
     /// The matcher for `re`, or `None` when the depth-first search can give
     /// a different result from the set search.
+    #[cold]
+    #[inline(never)]
     pub fn new(re: &Regex) -> Option<Fast> {
         check(re, ONE, 0)?;
         let mut captures = false;
@@ -378,6 +387,8 @@ const ONE: Kind = Kind::Mono(Chars::NONE);
 /// with offsets that never grow in path order, that is also the preferred
 /// one. Equal states have the same futures, so the dropped one changes
 /// nothing.
+#[cold]
+#[inline(never)]
 fn check(re: &Regex, input: Kind, depth: usize) -> Option<Kind> {
     if depth > MAX_TREE_DEPTH {
         return None;
@@ -508,6 +519,8 @@ fn exact_ascii_byte(pred: &Pred) -> Option<u8> {
     Some(pred.ascii.trailing_zeros() as u8)
 }
 
+#[cold]
+#[inline(never)]
 fn build(re: &Regex, captures: &mut bool) -> Option<Node> {
     Some(match re {
         Regex::MatchChar(_) | Regex::MatchAnyChar => Node::Char(one_char(re)?),

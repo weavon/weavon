@@ -32,9 +32,10 @@ use syntax_pack::{
 /// time to decode.
 /// `tools/first_use.py` measures the effect of a change.
 const COMMON_GROUPS: &[&[&str]] = &[
-    // The comment definitions that many languages include.
-    &["Alerts", "Comments", "Modelines", "SPDX-Comments"],
     &[
+        "Alerts",
+        "Comments",
+        "Modelines",
         "C",
         "C++",
         "ISO C++",
@@ -49,22 +50,14 @@ const COMMON_GROUPS: &[&[&str]] = &[
         "YAML",
         "Bash",
         "Go",
-        "SQL",
         "TOML",
         "XML",
         "Diff",
+        "SQL",
         "SQL (PostgreSQL)",
         "SQL (MySQL)",
     ],
-    &[
-        "JavaScript",
-        "TypeScript",
-        "JavaScript React (JSX)",
-        "CSS",
-        "HTML",
-        "SCSS",
-        "SASS",
-    ],
+    &["JavaScript", "TypeScript", "HTML", "CSS", "SCSS"],
     &[
         "Java", "C#", "Kotlin", "Swift", "Scala", "PHP/PHP", "Ruby", "Haskell",
     ],
@@ -77,12 +70,37 @@ const COMMON_GROUPS: &[&[&str]] = &[
         "Lua",
         "R Script",
         "PowerShell",
-        "Markdown",
-        "LaTeX",
+        "SPDX-Comments",
     ],
 ];
 
-const LZMA_GROUPS: usize = 3;
+/// Syntaxes that carry per-context stream offsets and word-list restart
+/// markers for fast lazy first-use highlighting.
+const LAZY_CONTEXT_SYNTAXES: &[&str] = &[
+    "C",
+    "C++",
+    "Python",
+    "Rust",
+    "JavaScript",
+    "TypeScript",
+    "Bash",
+    "JSON",
+    "YAML",
+    "SQL",
+    "Go",
+    "Java",
+    "HTML",
+    "CSS",
+    "C#",
+    "Kotlin",
+    "Swift",
+    "Ruby",
+    "PHP/PHP",
+];
+
+fn is_lazy_context_syntax(name: &str) -> bool {
+    LAZY_CONTEXT_SYNTAXES.contains(&name)
+}
 
 fn short_name(path: &str) -> String {
     let filename = path.rsplit(['/', '\\']).next().unwrap_or(path);
@@ -296,9 +314,10 @@ fn direct_rule_mask(
     Some(res)
 }
 
-/// Computes conservative `(ascii_mask, allow_non_ascii)` start masks for every
-/// cross-syntax `IncludeRules` target across the bundled definitions.
-fn compute_cross_start_masks(defs: &[OwnedDefinition]) -> Vec<(String, String, u128, bool)> {
+/// Computes conservative `(syn_idx, context, ascii_mask, allow_non_ascii)`
+/// start masks for sparse cross-syntax `IncludeRules` targets across the
+/// bundled definitions.
+fn compute_cross_start_masks(defs: &[OwnedDefinition]) -> Vec<(usize, String, u128, bool)> {
     let syn_idx_by_name: HashMap<&str, usize> = defs
         .iter()
         .enumerate()
@@ -416,11 +435,13 @@ fn compute_cross_start_masks(defs: &[OwnedDefinition]) -> Vec<(String, String, u
             continue;
         }
         let (ascii, non_ascii) = masks[si][ci];
-        if ascii == u128::MAX && non_ascii {
+        let keep = (!non_ascii && ascii.count_ones() <= 48) || ascii.count_ones() <= 32;
+        if !keep {
             continue;
         }
-        out.push((syn.to_owned(), ctx_name.to_owned(), ascii, non_ascii));
+        out.push((si, ctx_name.to_owned(), ascii, non_ascii));
     }
+    out.sort_by(|a, b| (a.0, a.1.as_str()).cmp(&(b.0, b.1.as_str())));
     out
 }
 
@@ -450,15 +471,7 @@ fn group_definitions(defs: &[OwnedDefinition]) -> io::Result<Vec<Vec<usize>>> {
             .filter(|def| !groups.iter().flatten().any(|common| common == def))
             .collect(),
     );
-    let bytes: usize = others.iter().map(|&def| defs[def].packed.len()).sum();
-    let size = (bytes / LZMA_GROUPS).max(1);
-    let mut used = 0;
-    let first = groups.len();
-    groups.resize(first + LZMA_GROUPS, Vec::new());
-    for def in others {
-        groups[first + (used / size).min(LZMA_GROUPS - 1)].push(def);
-        used += defs[def].packed.len();
-    }
+    groups.push(others);
     Ok(groups)
 }
 
@@ -576,7 +589,8 @@ fn main() -> io::Result<()> {
         let name = root.attr("name").to_owned();
         let encoded = xml_encode::encode_xml_language(&root)
             .map_err(|error| io::Error::other(format!("{path}: {error}")))?;
-        let (parsed, packed) = parse_and_pack_syntax(&name, &encoded)?;
+        let emit_ctx_lens = is_lazy_context_syntax(&name);
+        let (parsed, packed) = parse_and_pack_syntax(&name, &encoded, emit_ctx_lens)?;
         defs.push(OwnedDefinition {
             name,
             short_name: short_name(path),
@@ -589,7 +603,8 @@ fn main() -> io::Result<()> {
 
     for &(language, build) in clean_defs::DEFINITIONS {
         let encoded = build().encode();
-        let (parsed, packed) = parse_and_pack_syntax(language.name, &encoded)?;
+        let emit_ctx_lens = is_lazy_context_syntax(language.name);
+        let (parsed, packed) = parse_and_pack_syntax(language.name, &encoded, emit_ctx_lens)?;
         defs.push(OwnedDefinition {
             name: language.name.to_owned(),
             short_name: language.short_name.to_owned(),
@@ -603,13 +618,20 @@ fn main() -> io::Result<()> {
     defs.sort_by(|a, b| a.name.cmp(&b.name));
 
     let cross_masks = compute_cross_start_masks(&defs);
-    let mut cross_table = String::new();
-    for (syn, ctx, ascii, non_ascii) in &cross_masks {
-        write!(
-            cross_table,
-            "({syn:?}, {ctx:?}, {ascii:#034x}u128, {non_ascii}), "
-        )
-        .map_err(io::Error::other)?;
+    if cross_masks.len() > 64 {
+        return Err(io::Error::other("CROSS_MASK_NON_ASCII exceeds 64 entries"));
+    }
+    let mut cross_syns = String::new();
+    let mut cross_ctxs = String::new();
+    let mut cross_ascii = String::new();
+    let mut cross_non_ascii = 0u64;
+    for (i, (si, ctx, ascii, non_ascii)) in cross_masks.iter().enumerate() {
+        write!(cross_syns, "{si}, ").map_err(io::Error::other)?;
+        write!(cross_ctxs, "{ctx:?}, ").map_err(io::Error::other)?;
+        write!(cross_ascii, "{ascii:#034x}u128, ").map_err(io::Error::other)?;
+        if *non_ascii {
+            cross_non_ascii |= 1u64 << i;
+        }
     }
 
     let groups = group_definitions(&defs)?;
@@ -638,12 +660,18 @@ fn main() -> io::Result<()> {
 const ZLIB_GROUPS: usize = {zlib_groups};
 /// The end of each group in `syntaxes.bin` and the length of its text.
 const GROUPS: [(u32, u32); {}] = [{table}];
-/// Conservative `(syntax, context, ascii_mask, allow_non_ascii)` start masks for
-/// cross-syntax `IncludeRules` targets in the embedded registry.
-const CROSS_START_MASKS: &[(&str, &str, u128, bool)] = &[{cross_table}];
+/// Compact conservative start masks for sparse cross-syntax `IncludeRules`
+/// targets in the embedded registry, sorted by `(syn_idx, context)`.
+const CROSS_MASK_SYN: [u8; {}] = [{cross_syns}];
+const CROSS_MASK_CTX: [&str; {}] = [{cross_ctxs}];
+const CROSS_MASK_ASCII: [u128; {}] = [{cross_ascii}];
+const CROSS_MASK_NON_ASCII: u64 = {cross_non_ascii:#018x}u64;
 ",
             defs.len(),
             texts.len(),
+            cross_masks.len(),
+            cross_masks.len(),
+            cross_masks.len(),
         ),
     )
 }

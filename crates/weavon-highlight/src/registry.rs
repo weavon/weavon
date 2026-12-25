@@ -344,7 +344,37 @@ impl Registry {
             return cached.as_deref();
         }
         let meta = builtins().get(idx)?;
-        let resolved = parse_builtin_lazy(meta).map(Box::new);
+        let resolved = parse_builtin_lazy(meta).map(|mut syntax| {
+            // Non-common group syntaxes without per-context stream offsets
+            // decode contexts up front; resolve their top-level keyword rules
+            // against `lazy` (keeping packed word sets and lazy cross-lists).
+            if !syntax.contexts.is_empty()
+                && let Some(lazy) = syntax.lazy.as_deref()
+            {
+                for context in syntax.contexts.values_mut() {
+                    for rule in &mut context.rules {
+                        let syntax::Matcher::Keyword(attr, list) = &mut rule.matcher else {
+                            continue;
+                        };
+                        let syntax::KeywordList::Unresolved(list_name) = list else {
+                            continue;
+                        };
+                        if let Some(list_idx) = lazy.find_list(list_name)
+                            && let Some(words) = self.resolve_lazy_list(
+                                &syntax.name,
+                                lazy,
+                                list_idx,
+                                attr.case_sensitive,
+                                0,
+                            )
+                        {
+                            *list = syntax::KeywordList::Resolved(words);
+                        }
+                    }
+                }
+            }
+            Box::new(syntax)
+        });
         let _ = slot.set(resolved);
         slot.get()?.as_deref()
     }
@@ -354,7 +384,7 @@ impl Registry {
         syntax: &'a Syntax,
         name: &str,
     ) -> Option<&'a Context> {
-        let Some(lazy) = syntax.lazy.as_deref() else {
+        let Some(lazy) = syntax.lazy.as_deref().filter(|l| !l.ctx_slots.is_empty()) else {
             return if name.is_empty() {
                 if syntax.starting_context.is_empty() {
                     None
@@ -464,7 +494,7 @@ impl Registry {
 
     #[cfg(test)]
     pub(crate) fn all_contexts<'a>(&'a self, syntax: &'a Syntax) -> Vec<&'a Context> {
-        if let Some(lazy) = syntax.lazy.as_deref() {
+        if let Some(lazy) = syntax.lazy.as_deref().filter(|l| !l.ctx_slots.is_empty()) {
             lazy.ctx_names
                 .iter()
                 .filter_map(|name| self.resolve_context(syntax, name))
@@ -1166,8 +1196,7 @@ mod tests {
             .split('\u{c}')
             .filter_map(|part| part.split_once('\n'))
         {
-            let mut original = parse_definition(path, text).unwrap();
-            builtin::inline_nested_includes(&mut original);
+            let original = parse_definition(path, text).unwrap();
             let meta = builtins().iter().find(|meta| meta.path() == path).unwrap();
             let compact = parse_builtin(meta).unwrap();
             assert!(original == compact, "{path}");
@@ -1557,11 +1586,13 @@ mod tests {
     #[test]
     fn cross_start_masks_are_sound_for_all_embedded_syntaxes() {
         let registry = Registry::embedded();
-        assert!(!CROSS_START_MASKS.is_empty());
+        assert!(!CROSS_MASK_SYN.is_empty());
         assert!(
-            CROSS_START_MASKS
+            (0..CROSS_MASK_SYN.len())
+                .collect::<Vec<_>>()
                 .windows(2)
-                .all(|w| (w[0].0, w[0].1) < (w[1].0, w[1].1))
+                .all(|w| (CROSS_MASK_SYN[w[0]], CROSS_MASK_CTX[w[0]])
+                    < (CROSS_MASK_SYN[w[1]], CROSS_MASK_CTX[w[1]]))
         );
         fn exact_context_mask(
             registry: &Registry,
@@ -1685,19 +1716,21 @@ mod tests {
             visiting.remove(&(ctx.syntax.clone(), ctx.name.clone()));
             (ascii, non_ascii)
         }
-        for &(syn, ctx, mask, allow_other) in CROSS_START_MASKS {
+        let metas = builtins();
+        for i in 0..CROSS_MASK_SYN.len() {
+            let syn = metas[usize::from(CROSS_MASK_SYN[i])].name();
+            let ctx = CROSS_MASK_CTX[i];
+            let mask = CROSS_MASK_ASCII[i];
+            let allow_other = (CROSS_MASK_NON_ASCII >> i) & 1 != 0;
             let mut visiting = std::collections::HashSet::new();
             let (exact_ascii, exact_other) = exact_context_mask(registry, syn, ctx, &mut visiting);
             assert_eq!(
                 exact_ascii & !mask,
                 0,
-                "CROSS_START_MASKS ASCII miss for {ctx}##{syn}: exact={exact_ascii:#x} table={mask:#x}"
+                "CROSS_MASK ASCII miss for {ctx}##{syn}: exact={exact_ascii:#x} table={mask:#x}"
             );
             if exact_other {
-                assert!(
-                    allow_other,
-                    "CROSS_START_MASKS non-ASCII miss for {ctx}##{syn}"
-                );
+                assert!(allow_other, "CROSS_MASK non-ASCII miss for {ctx}##{syn}");
             }
         }
         // Key cross-syntax targets must be filtered.

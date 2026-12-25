@@ -35,7 +35,9 @@ pub(crate) fn decode_lazy<'a>(
     extensions: impl Iterator<Item = &'a str>,
     [mut words, mut text, mut code, mut chars, mut targets]: [&'static str; STREAMS],
 ) -> Option<Syntax> {
-    let has_metadata = take_number(&mut code)? & 1 != 0;
+    let header_flags = take_number(&mut code)?;
+    let has_metadata = header_flags & 1 != 0;
+    let has_ctx_lens = header_flags & 2 != 0;
     let (author, version, license, filename) = if has_metadata {
         let author = take_text(&mut text)?.to_owned();
         let version = take_text(&mut text)?.to_owned();
@@ -77,39 +79,64 @@ pub(crate) fn decode_lazy<'a>(
     for _ in 0..ctx_count {
         ctx_names.push(take_text(&mut text)?);
     }
-    let mut ctx_lens = Vec::with_capacity(ctx_count);
-    for _ in 0..ctx_count {
-        ctx_lens.push([
-            take_number(&mut code)?,
-            take_number(&mut code)?,
-            take_number(&mut code)?,
-            take_number(&mut code)?,
-        ]);
-    }
-    let mut ctx_streams = Vec::with_capacity(ctx_count);
-    for [t_len, c_len, ch_len, tgt_len] in ctx_lens {
-        let (ct, rest_t) = text.split_at_checked(t_len)?;
-        let (cc, rest_c) = code.split_at_checked(c_len)?;
-        let (cch, rest_ch) = chars.split_at_checked(ch_len)?;
-        let (ctgt, rest_tgt) = targets.split_at_checked(tgt_len)?;
-        text = rest_t;
-        code = rest_c;
-        chars = rest_ch;
-        targets = rest_tgt;
-        ctx_streams.push([ct, cc, cch, ctgt]);
-    }
     let starting_context = (*ctx_names.first()?).to_owned();
     let list_cache = (0..list_count)
         .map(|_| [OnceLock::new(), OnceLock::new()])
         .collect();
-    let ctx_slots = (0..ctx_count).map(|_| OnceLock::new()).collect();
+    let mut contexts = NameMap::default();
+    let mut ctx_streams = Vec::new();
+    let mut ctx_slots = Vec::new();
+    if ctx_count == 1 || has_ctx_lens {
+        ctx_streams.reserve(ctx_count);
+        if ctx_count == 1 {
+            ctx_streams.push([text, code, chars, targets]);
+        } else {
+            let n = ctx_count - 1;
+            let mut lens = vec![[0usize; 4]; n];
+            for kind in 0..4 {
+                for slot in &mut lens {
+                    slot[kind] = take_number(&mut code)?;
+                }
+            }
+            for [t_len, c_len, ch_len, tgt_len] in lens {
+                let (ct, rest_t) = text.split_at_checked(t_len)?;
+                let (cc, rest_c) = code.split_at_checked(c_len)?;
+                let (cch, rest_ch) = chars.split_at_checked(ch_len)?;
+                let (ctgt, rest_tgt) = targets.split_at_checked(tgt_len)?;
+                text = rest_t;
+                code = rest_c;
+                chars = rest_ch;
+                targets = rest_tgt;
+                ctx_streams.push([ct, cc, cch, ctgt]);
+            }
+            ctx_streams.push([text, code, chars, targets]);
+        }
+        ctx_slots = (0..ctx_count).map(|_| OnceLock::new()).collect();
+    } else {
+        let mut no_resolve = |_: usize, _: bool| None;
+        let mut r = ContextReader {
+            text,
+            code,
+            chars,
+            targets,
+            syntax: name,
+            delims: &delims,
+            lists: &list_names,
+            contexts: &ctx_names,
+            rules: Vec::new(),
+            resolve_list: &mut no_resolve,
+        };
+        for &ctx_name in &ctx_names {
+            contexts.insert(ctx_name.to_owned(), r.context(ctx_name)?);
+        }
+    }
 
     Some(Syntax {
         name: name.to_owned(),
         filename,
         short_name: short_name.to_owned(),
         lists: BTreeMap::new(),
-        contexts: NameMap::default(),
+        contexts,
         author,
         version,
         license,
@@ -123,7 +150,7 @@ pub(crate) fn decode_lazy<'a>(
             list_cache,
             ctx_names: ctx_names.into_boxed_slice(),
             ctx_streams: ctx_streams.into_boxed_slice(),
-            ctx_slots,
+            ctx_slots: ctx_slots.into_boxed_slice(),
         })),
     })
 }
@@ -235,7 +262,9 @@ pub(crate) fn decode<'a>(
     extensions: impl Iterator<Item = &'a str>,
     [mut words, mut text, mut code, mut chars, mut targets]: [&str; STREAMS],
 ) -> Option<Syntax> {
-    let has_metadata = take_number(&mut code)? & 1 != 0;
+    let header_flags = take_number(&mut code)?;
+    let has_metadata = header_flags & 1 != 0;
+    let has_ctx_lens = header_flags & 2 != 0;
     let (author, version, license, filename) = if has_metadata {
         let author = take_text(&mut text)?.to_owned();
         let version = take_text(&mut text)?.to_owned();
@@ -277,32 +306,55 @@ pub(crate) fn decode<'a>(
     for _ in 0..ctx_count {
         ctx_names.push(take_text(&mut text)?);
     }
-    let mut ctx_lens = Vec::with_capacity(ctx_count);
-    for _ in 0..ctx_count {
-        ctx_lens.push([
-            take_number(&mut code)?,
-            take_number(&mut code)?,
-            take_number(&mut code)?,
-            take_number(&mut code)?,
-        ]);
-    }
     let mut contexts = NameMap::default();
     let mut no_resolve = |_: usize, _: bool| None;
-    for (idx, [t_len, c_len, ch_len, tgt_len]) in ctx_lens.into_iter().enumerate() {
-        let (ct, rest_t) = text.split_at_checked(t_len)?;
-        let (cc, rest_c) = code.split_at_checked(c_len)?;
-        let (cch, rest_ch) = chars.split_at_checked(ch_len)?;
-        let (ctgt, rest_tgt) = targets.split_at_checked(tgt_len)?;
-        text = rest_t;
-        code = rest_c;
-        chars = rest_ch;
-        targets = rest_tgt;
-        let ctx_name = *ctx_names.get(idx)?;
+    if ctx_count == 1 || has_ctx_lens {
+        let mut ctx_streams = Vec::with_capacity(ctx_count);
+        if ctx_count == 1 {
+            ctx_streams.push([text, code, chars, targets]);
+        } else {
+            let n = ctx_count - 1;
+            let mut lens = vec![[0usize; 4]; n];
+            for kind in 0..4 {
+                for slot in &mut lens {
+                    slot[kind] = take_number(&mut code)?;
+                }
+            }
+            for [t_len, c_len, ch_len, tgt_len] in lens {
+                let (ct, rest_t) = text.split_at_checked(t_len)?;
+                let (cc, rest_c) = code.split_at_checked(c_len)?;
+                let (cch, rest_ch) = chars.split_at_checked(ch_len)?;
+                let (ctgt, rest_tgt) = targets.split_at_checked(tgt_len)?;
+                text = rest_t;
+                code = rest_c;
+                chars = rest_ch;
+                targets = rest_tgt;
+                ctx_streams.push([ct, cc, cch, ctgt]);
+            }
+            ctx_streams.push([text, code, chars, targets]);
+        }
+        for (idx, [ct, cc, cch, ctgt]) in ctx_streams.into_iter().enumerate() {
+            let ctx_name = *ctx_names.get(idx)?;
+            let mut r = ContextReader {
+                text: ct,
+                code: cc,
+                chars: cch,
+                targets: ctgt,
+                syntax: name,
+                delims: &delims,
+                lists: &list_names,
+                contexts: &ctx_names,
+                rules: Vec::new(),
+                resolve_list: &mut no_resolve,
+            };
+            contexts.insert(ctx_name.to_owned(), r.context(ctx_name)?);
+        }
+    } else {
         let mut r = ContextReader {
-            text: ct,
-            code: cc,
-            chars: cch,
-            targets: ctgt,
+            text,
+            code,
+            chars,
+            targets,
             syntax: name,
             delims: &delims,
             lists: &list_names,
@@ -310,7 +362,9 @@ pub(crate) fn decode<'a>(
             rules: Vec::new(),
             resolve_list: &mut no_resolve,
         };
-        contexts.insert(ctx_name.to_owned(), r.context(ctx_name)?);
+        for &ctx_name in &ctx_names {
+            contexts.insert(ctx_name.to_owned(), r.context(ctx_name)?);
+        }
     }
 
     Some(Syntax {
@@ -1191,8 +1245,8 @@ mod tests {
 
     #[test]
     fn damaged_streams_give_no_definition() {
-        // One context with the name `a`, stream lengths (0, 4, 0, 0), and no rule.
-        let code = "\0\0\u{1}\0\u{4}\0\0\0\0\0\0";
+        // One context with the name `a` and no rule.
+        let code = "\0\0\u{1}\0\0\0\0";
         let decode = |code: &str| {
             let streams = ["", "\0\0a\0", code, "", ""];
             super::decode("Damaged", "damaged", "", std::iter::empty(), streams)
@@ -1205,7 +1259,7 @@ mod tests {
         for damaged in [
             "\0\u{10ffff}",
             "\0\0\u{10ffff}\0\0\0\0",
-            "\0\0\u{1}\0\u{6}\0\0\0\0\u{10fff8}\0",
+            "\0\0\u{1}\0\0\u{10fff8}\0",
         ] {
             assert!(decode(damaged).is_none(), "{damaged:?}");
         }

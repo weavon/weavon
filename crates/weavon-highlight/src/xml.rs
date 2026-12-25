@@ -6,7 +6,7 @@
 //! not trusted: the parser limits the element depth and the size of entity
 //! expansion, and it never panics.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 /// The deepest element nesting that the parser accepts.
 const MAX_DEPTH: usize = 256;
@@ -86,7 +86,7 @@ pub(crate) fn parse(text: &str) -> Result<Element, String> {
     let mut p = Parser {
         src: text,
         pos: 0,
-        entities: HashMap::new(),
+        entities: Vec::new(),
         expanded: 0,
         namespaces: Vec::new(),
     };
@@ -121,7 +121,7 @@ fn count(_: usize) {}
 struct Parser<'a> {
     src: &'a str,
     pos: usize,
-    entities: HashMap<String, String>,
+    entities: Vec<(String, String)>,
     expanded: usize,
     /// The namespace declarations of the open elements, innermost last:
     /// the prefix (`None` for the default namespace) and the URI.
@@ -352,9 +352,10 @@ impl<'a> Parser<'a> {
         self.skip_markup_decl()?;
         if let Some(value) = value
             && !parameter
+            && !self.entities.iter().any(|(k, _)| k == &name)
         {
             // The first declaration of an entity is binding.
-            self.entities.entry(name).or_insert(value);
+            self.entities.push((name, value));
         }
         Ok(())
     }
@@ -404,7 +405,6 @@ impl<'a> Parser<'a> {
             ..Element::default()
         };
         let scope = self.namespaces.len();
-        let mut keys = HashSet::new();
         loop {
             count(1);
             let before = self.pos;
@@ -446,7 +446,7 @@ impl<'a> Parser<'a> {
                 self.expand(&raw.replace('\r', ""), &mut uri, 0, false)?;
                 self.namespaces.push((prefix.map(str::to_string), uri));
             }
-            if !keys.insert(key.clone()) {
+            if el.attrs.iter().any(|(k, _)| k == &key) {
                 return Err(self.error("duplicate attribute"));
             }
             el.attrs.push((key, value));
@@ -590,8 +590,9 @@ impl<'a> Parser<'a> {
             }
             let value = self
                 .entities
-                .get(reference)
-                .cloned()
+                .iter()
+                .find(|(k, _)| k == reference)
+                .map(|(_, v)| v.clone())
                 .ok_or_else(|| self.error(&format!("unknown entity {reference:?}")))?;
             self.expanded += value.len();
             if self.expanded > MAX_EXPANSION {
