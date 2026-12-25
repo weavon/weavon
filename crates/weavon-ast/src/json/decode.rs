@@ -3,7 +3,7 @@
 //! Each decoder gives the error text and the error path of the generic
 //! `aeson` instances that `pandoc-types` uses. The fields of a constructor add
 //! no path item. The items of a list and of a tuple add an index. The fields of
-//! a record and the keys of a map add a key.
+//! a record and the keys of a sorted map add a key.
 
 use std::collections::BTreeMap;
 
@@ -587,15 +587,22 @@ fn object(value: Value<'_>) -> Decoded<Entries<'_>> {
     Ok(value.entries())
 }
 
-/// Reads a map in the order of the text. The last of two equal keys wins, at
-/// the position of the first one, and no error comes from the other value.
+/// Reads an object, or an array of pairs of a key and a value. The last of two
+/// equal keys wins, at the position of the first one, and each value must be
+/// valid. An error path gives an entry of an object as a pair: `[index][1]`.
 impl<V: Decode> Decode for OrderedMap<V> {
     fn decode(value: Value<'_>) -> Decoded<Self> {
-        let entries = object(value)?.map(|(key, item)| (Text::new(key), item));
         let mut out = OrderedMap::new();
-        for (key, item) in entries.collect::<OrderedMap<_>>() {
-            let value = at_key(&key, V::decode(item))?;
-            out.insert(key, value);
+        if value.kind() == Kind::Array {
+            for (index, pair) in value.items().enumerate() {
+                let (key, value) = at(index, Decode::decode(pair))?;
+                out.insert(key, value);
+            }
+            return Ok(out);
+        }
+        for (index, (key, item)) in object(value)?.enumerate() {
+            let value = at(index, at(1, V::decode(item)))?;
+            out.insert(Text::new(key), value);
         }
         Ok(out)
     }
