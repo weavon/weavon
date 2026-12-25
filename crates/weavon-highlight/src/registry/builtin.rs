@@ -7,7 +7,7 @@ use super::{
     BUILTIN_COUNT, CROSS_MASK_ASCII, CROSS_MASK_CTXS, CROSS_MASK_NON_ASCII, CROSS_MASK_SYN, GROUPS,
     ZLIB_GROUPS,
 };
-use crate::clean::{self, STREAMS, take_number, take_text};
+use crate::clean::{self, LazySyntax, STREAMS, take_number, take_text};
 use crate::syntax::Syntax;
 #[cfg(test)]
 use crate::syntax::{Matcher, Rule};
@@ -134,7 +134,7 @@ pub(super) fn builtins() -> &'static [BuiltinMeta] {
     &builtin_index().metas
 }
 
-pub(super) fn parse_builtin_lazy(meta: &BuiltinMeta) -> Option<Syntax> {
+pub(super) fn parse_builtin_lazy(meta: &BuiltinMeta) -> Option<(Syntax, LazySyntax)> {
     clean::decode_lazy(
         meta.name(),
         meta.short_name(),
@@ -238,6 +238,14 @@ mod tests {
             "r",
             "powershell",
         ];
+        for direct in ["markdown", "latex", "jsx", "sass"] {
+            let name = registry.lookup(direct).map_or(direct, |s| s.name());
+            let group = builtins()
+                .iter()
+                .find(|meta| meta.name() == name)
+                .map(|meta| meta.group);
+            assert!(group.is_some_and(|group| group < ZLIB_GROUPS), "{name}");
+        }
         let mut names: Vec<&str> = languages
             .iter()
             .map(|language| registry.lookup(language).map_or(*language, |s| s.name()))

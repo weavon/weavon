@@ -1,9 +1,7 @@
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
 
-use super::{
-    CharSet, Context, KW_GROUP_PROMOTE_HITS, Rule, WordSet, first_bit, length_bit, word_hash,
-};
+use super::{KW_GROUP_PROMOTE_HITS, Rule, first_bit, length_bit, word_hash};
 use crate::regex;
 use crate::token::TokenType;
 
@@ -194,125 +192,5 @@ impl PartialEq for RuleIndex {
 impl std::fmt::Debug for RuleIndex {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("RuleIndex")
-    }
-}
-
-pub struct LazyListCache {
-    pub case_sensitive: OnceLock<Arc<WordSet>>,
-    pub folded: OnceLock<Arc<WordSet>>,
-}
-
-impl LazyListCache {
-    pub fn new() -> Self {
-        Self {
-            case_sensitive: OnceLock::new(),
-            folded: OnceLock::new(),
-        }
-    }
-
-    pub fn slot(&self, case_sensitive: bool) -> &OnceLock<Arc<WordSet>> {
-        if case_sensitive {
-            &self.case_sensitive
-        } else {
-            &self.folded
-        }
-    }
-}
-
-impl Default for LazyListCache {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[derive(Clone, Copy)]
-pub struct LazyContextStreams {
-    pub text: &'static str,
-    pub code: &'static str,
-    pub chars: &'static str,
-    pub targets: &'static str,
-}
-
-pub struct LazyContexts {
-    pub names: Box<[&'static str]>,
-    pub streams: Box<[LazyContextStreams]>,
-    pub slots: Box<[OnceLock<Option<Box<Context>>>]>,
-}
-
-impl LazyContexts {
-    #[inline]
-    pub fn find(&self, name: &str) -> Option<usize> {
-        let &first = self.names.first()?;
-        if name.is_empty() || name == first {
-            return Some(0);
-        }
-        self.names
-            .get(1..)?
-            .binary_search(&name)
-            .ok()
-            .map(|i| i + 1)
-    }
-}
-
-impl Clone for LazyContexts {
-    fn clone(&self) -> Self {
-        Self {
-            names: self.names.clone(),
-            streams: self.streams.clone(),
-            slots: (0..self.names.len()).map(|_| OnceLock::new()).collect(),
-        }
-    }
-}
-
-pub struct LazySyntax {
-    pub delims: CharSet,
-    pub list_names: Box<[&'static str]>,
-    pub list_raws: Box<[&'static str]>,
-    pub list_flags: Box<[u8]>,
-    pub list_cache: Box<[LazyListCache]>,
-    /// Shared per-syntax `(word_budget, resolved_bytes, read_bytes)` remaining
-    /// across fallback keyword resolutions.
-    pub list_budget: Mutex<(usize, usize, usize)>,
-    pub contexts: Option<LazyContexts>,
-}
-
-impl LazySyntax {
-    #[inline]
-    pub fn find_list(&self, name: &str) -> Option<usize> {
-        self.list_names.binary_search(&name).ok()
-    }
-}
-
-impl Clone for LazySyntax {
-    fn clone(&self) -> Self {
-        let list_cache = (0..self.list_names.len())
-            .map(|_| LazyListCache::new())
-            .collect();
-        let budget = self
-            .list_budget
-            .lock()
-            .map(|guard| *guard)
-            .unwrap_or((0, 0, 0));
-        Self {
-            delims: self.delims.clone(),
-            list_names: self.list_names.clone(),
-            list_raws: self.list_raws.clone(),
-            list_flags: self.list_flags.clone(),
-            list_cache,
-            list_budget: Mutex::new(budget),
-            contexts: self.contexts.clone(),
-        }
-    }
-}
-
-impl std::fmt::Debug for LazySyntax {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LazySyntax")
-            .field("lists", &self.list_names.len())
-            .field(
-                "contexts",
-                &self.contexts.as_ref().map_or(0, |c| c.names.len()),
-            )
-            .finish()
     }
 }

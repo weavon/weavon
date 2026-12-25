@@ -924,7 +924,7 @@ pub enum ListItem {
 }
 
 /// A complete syntax definition.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Syntax {
     pub name: String,
     pub filename: String,
@@ -936,22 +936,6 @@ pub struct Syntax {
     pub license: String,
     pub extensions: Vec<String>,
     pub starting_context: String,
-    pub lazy: Option<Box<LazySyntax>>,
-}
-
-impl PartialEq for Syntax {
-    fn eq(&self, other: &Self) -> bool {
-        self.name == other.name
-            && self.filename == other.filename
-            && self.short_name == other.short_name
-            && self.lists == other.lists
-            && self.contexts == other.contexts
-            && self.author == other.author
-            && self.version == other.version
-            && self.license == other.license
-            && self.extensions == other.extensions
-            && self.starting_context == other.starting_context
-    }
 }
 
 impl Syntax {

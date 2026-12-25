@@ -63,7 +63,6 @@ pub(crate) fn document_to_syntax(path: &str, root: &Element) -> Result<Syntax, S
         lists,
         contexts,
         starting_context,
-        lazy: None,
     })
 }
 
@@ -135,7 +134,7 @@ fn split_context(t: &str) -> (String, String) {
     }
 }
 
-fn get_item_data<'a>(highlighting: &'a Element) -> HashMap<&'a str, TokenType> {
+fn get_item_data(highlighting: &Element) -> HashMap<&str, TokenType> {
     let mut table = HashMap::new();
     for item_datas in highlighting.children_named("itemDatas") {
         for item in item_datas.children_named("itemData") {

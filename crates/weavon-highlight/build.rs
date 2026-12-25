@@ -34,10 +34,8 @@ use syntax_pack::{
 /// time to decode.
 /// `tools/first_use.py` measures the effect of a change.
 const COMMON_GROUPS: &[&[&str]] = &[
+    &["Alerts", "Comments", "Modelines", "SPDX-Comments"],
     &[
-        "Alerts",
-        "Comments",
-        "Modelines",
         "C",
         "C++",
         "ISO C++",
@@ -48,7 +46,8 @@ const COMMON_GROUPS: &[&[&str]] = &[
     &[
         "Python", "Rust", "JSON", "YAML", "Bash", "Go", "TOML", "XML", "Diff", "SQL",
     ],
-    &["JavaScript", "TypeScript", "HTML", "CSS", "SCSS"],
+    &["JavaScript", "TypeScript"],
+    &["HTML", "CSS", "SCSS"],
     &[
         "Java", "C#", "Kotlin", "Swift", "Scala", "PHP/PHP", "Ruby", "Haskell",
     ],
@@ -61,9 +60,18 @@ const COMMON_GROUPS: &[&[&str]] = &[
         "Lua",
         "R Script",
         "PowerShell",
-        "SPDX-Comments",
+    ],
+    &[
+        "Markdown",
+        "LaTeX",
+        "JavaScript React (JSX)",
+        "SASS",
+        "SQL (PostgreSQL)",
+        "SQL (MySQL)",
     ],
 ];
+
+const LZMA_GROUPS: usize = 3;
 
 const LAZY_CONTEXT_SYNTAXES: &[&str] = &[
     "C",
@@ -454,7 +462,15 @@ fn group_definitions(defs: &[OwnedDefinition]) -> io::Result<Vec<Vec<usize>>> {
             .filter(|def| !groups.iter().flatten().any(|common| common == def))
             .collect(),
     );
-    groups.push(others);
+    let bytes: usize = others.iter().map(|&def| defs[def].packed.len()).sum();
+    let size = (bytes / LZMA_GROUPS).max(1);
+    let mut used = 0;
+    let first = groups.len();
+    groups.resize(first + LZMA_GROUPS, Vec::new());
+    for def in others {
+        groups[first + (used / size).min(LZMA_GROUPS - 1)].push(def);
+        used += defs[def].packed.len();
+    }
     Ok(groups)
 }
 

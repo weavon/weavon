@@ -2,16 +2,93 @@
 //! tests the clean-room definitions (`MIT OR Apache-2.0`).
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
-#[cfg(test)]
-use crate::syntax::ListItem;
 use crate::syntax::{
-    CharSet, Context, ContextName, ContextSwitch, KeywordAttr, KeywordList, LazyContextStreams,
-    LazyContexts, LazyListCache, LazySyntax, Matcher, NameMap, Re, Rule, RuleIndex, Syntax,
-    WordSet, standard_delims,
+    CharSet, Context, ContextName, ContextSwitch, KeywordAttr, KeywordList, ListItem, Matcher,
+    NameMap, Re, Rule, RuleIndex, Syntax, WordSet, standard_delims,
 };
 use crate::token::TokenType;
+
+pub(crate) struct LazyListCache {
+    case_sensitive: OnceLock<Arc<WordSet>>,
+    folded: OnceLock<Arc<WordSet>>,
+}
+
+impl LazyListCache {
+    pub(crate) fn new() -> Self {
+        Self {
+            case_sensitive: OnceLock::new(),
+            folded: OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn slot(&self, case_sensitive: bool) -> &OnceLock<Arc<WordSet>> {
+        if case_sensitive {
+            &self.case_sensitive
+        } else {
+            &self.folded
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct LazyContextStreams {
+    pub(crate) text: &'static str,
+    pub(crate) code: &'static str,
+    pub(crate) chars: &'static str,
+    pub(crate) targets: &'static str,
+}
+
+pub(crate) struct LazyContexts {
+    pub(crate) names: Box<[&'static str]>,
+    pub(crate) streams: Box<[LazyContextStreams]>,
+    pub(crate) slots: Box<[OnceLock<Option<Box<Context>>>]>,
+}
+
+impl LazyContexts {
+    #[inline]
+    pub(crate) fn find(&self, name: &str) -> Option<usize> {
+        let &first = self.names.first()?;
+        if name.is_empty() || name == first {
+            return Some(0);
+        }
+        self.names
+            .get(1..)?
+            .binary_search(&name)
+            .ok()
+            .map(|i| i + 1)
+    }
+}
+
+pub(crate) struct LazySyntax {
+    pub(crate) delims: CharSet,
+    pub(crate) list_names: Box<[&'static str]>,
+    pub(crate) list_raws: Box<[&'static str]>,
+    pub(crate) list_flags: Box<[u8]>,
+    pub(crate) list_cache: Box<[LazyListCache]>,
+    pub(crate) list_budget: Mutex<(usize, usize, usize)>,
+    pub(crate) contexts: Option<LazyContexts>,
+}
+
+impl LazySyntax {
+    #[inline]
+    pub(crate) fn find_list(&self, name: &str) -> Option<usize> {
+        self.list_names.binary_search(&name).ok()
+    }
+}
+
+impl std::fmt::Debug for LazySyntax {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LazySyntax")
+            .field("lists", &self.list_names.len())
+            .field(
+                "contexts",
+                &self.contexts.as_ref().map_or(0, |c| c.names.len()),
+            )
+            .finish()
+    }
+}
 
 /// The licence of each clean-room syntax.
 const LICENSE: &str = "MIT OR Apache-2.0";
@@ -34,7 +111,7 @@ pub(crate) fn decode_lazy<'a>(
     path: &str,
     extensions: impl Iterator<Item = &'a str>,
     [mut words, mut text, mut code, mut chars, mut targets]: [&'static str; STREAMS],
-) -> Option<Syntax> {
+) -> Option<(Syntax, LazySyntax)> {
     let header_flags = take_number(&mut code)?;
     let has_metadata = header_flags & 1 != 0;
     let has_ctx_lens = header_flags & 2 != 0;
@@ -147,31 +224,33 @@ pub(crate) fn decode_lazy<'a>(
         None
     };
 
-    Some(Syntax {
-        name: name.to_owned(),
-        filename,
-        short_name: short_name.to_owned(),
-        lists: BTreeMap::new(),
-        contexts,
-        author,
-        version,
-        license,
-        extensions: extensions.map(str::to_owned).collect(),
-        starting_context,
-        lazy: Some(Box::new(LazySyntax {
+    Some((
+        Syntax {
+            name: name.to_owned(),
+            filename,
+            short_name: short_name.to_owned(),
+            lists: BTreeMap::new(),
+            contexts,
+            author,
+            version,
+            license,
+            extensions: extensions.map(str::to_owned).collect(),
+            starting_context,
+        },
+        LazySyntax {
             delims,
             list_names: list_names.into_boxed_slice(),
             list_raws: list_raws.into_boxed_slice(),
             list_flags: list_flags.into_boxed_slice(),
             list_cache,
-            list_budget: std::sync::Mutex::new((
+            list_budget: Mutex::new((
                 crate::syntax::MAX_RESOLVED_WORDS,
                 crate::syntax::MAX_RESOLVED_BYTES,
                 crate::registry::MAX_TOTAL_DEFINITION_BYTES,
             )),
             contexts: lazy_contexts,
-        })),
-    })
+        },
+    ))
 }
 
 pub(crate) fn find_packed_list(
@@ -274,7 +353,6 @@ pub(crate) fn single_included_list(raw: &str) -> Option<(&str, &str)> {
     Some(split_target_ref(tail, ""))
 }
 
-#[cfg(test)]
 pub(crate) fn decode_list_items(mut rest: &str) -> Option<Vec<ListItem>> {
     let mut items = Vec::with_capacity(rest.bytes().filter(|b| *b < b' ').count());
     while let Some(mark) = take_number(&mut rest) {
@@ -418,7 +496,6 @@ pub(crate) fn decode<'a>(
         license,
         extensions: extensions.map(str::to_owned).collect(),
         starting_context: (*ctx_names.first()?).to_owned(),
-        lazy: None,
     })
 }
 
@@ -675,13 +752,6 @@ mod tests {
     /// The context targets of a syntax that the registry does not have:
     /// `IncludeRules`, pushes of rules, line ends and fallthroughs.
     fn dangling(registry: &Registry, syntax: &Syntax) -> Vec<String> {
-        let materialized;
-        let syntax = if syntax.lazy.is_some() {
-            materialized = registry.materialize(syntax);
-            &materialized
-        } else {
-            syntax
-        };
         let resolves = |(syn, name): &ContextName| {
             registry
                 .get(syn)
@@ -717,12 +787,9 @@ mod tests {
             .map(|(from, (syn, name))| format!("{} {from} -> {name}##{syn}", syntax.name))
             .collect();
         let list_exists = |syn: &str, list: &str| {
-            registry.get(syn).is_some_and(|s| {
-                s.lists.contains_key(list)
-                    || s.lazy
-                        .as_deref()
-                        .is_some_and(|l| l.find_list(list).is_some())
-            })
+            registry
+                .get_full(syn)
+                .is_some_and(|s| s.lists.contains_key(list))
         };
         for (name, items) in &syntax.lists {
             for item in items {
@@ -743,19 +810,6 @@ mod tests {
     }
 
     fn words_of(syntax: &Syntax, list: &str) -> Vec<String> {
-        if let Some(lazy) = syntax.lazy.as_deref() {
-            let Some(idx) = lazy.find_list(list) else {
-                unreachable!("missing list {list}");
-            };
-            let mut out = Vec::new();
-            for_each_packed_list_item(lazy.list_raws[idx], |entry| {
-                if let PackedListEntry::Word(w) = entry {
-                    out.push(w.to_owned());
-                }
-                true
-            });
-            return out;
-        }
         let Some(items) = syntax.lists.get(list) else {
             unreachable!("missing list {list}");
         };
@@ -771,10 +825,10 @@ mod tests {
     #[test]
     fn stylesheet_keyword_order_matches_the_original_lists() {
         let registry = Registry::embedded();
-        let Some(css) = registry.get("CSS") else {
+        let Some(css) = registry.lookup("CSS") else {
             unreachable!("missing CSS syntax");
         };
-        let Some(scss) = registry.get("SCSS") else {
+        let Some(scss) = registry.lookup("SCSS") else {
             unreachable!("missing SCSS syntax");
         };
         for (words, expected) in [

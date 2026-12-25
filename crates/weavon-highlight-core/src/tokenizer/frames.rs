@@ -55,10 +55,12 @@ impl Captures<'_> {
     }
 }
 
+pub(super) type DynamicMap = regex::AddressMap<*const Re, Option<Rc<Dynamic>>>;
+
 pub(super) struct Frame<'s, 'l> {
     pub(super) context: &'s Context,
     pub(super) captures: Captures<'l>,
-    pub(super) dynamic: Option<Box<regex::AddressMap<*const Re, Option<Rc<Dynamic>>>>>,
+    pub(super) dynamic: Option<Box<DynamicMap>>,
     /// Cached stop mask for this frame (`None` = uncomputed, `Some(mask)` = cached).
     pub(super) stop_mask: Option<Option<u128>>,
 }

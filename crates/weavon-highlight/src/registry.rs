@@ -7,9 +7,9 @@ use std::time::Instant;
 use weavon_ast::slicing::CopyExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
-use crate::clean;
+use crate::clean::{self, LazySyntax};
 use crate::syntax::{
-    self, Context, KeywordBudget, LIST_FLAG_ASCII_LOWER, LIST_FLAG_SORTED, LazySyntax, ListSource,
+    self, Context, KeywordBudget, LIST_FLAG_ASCII_LOWER, LIST_FLAG_SORTED, ListSource,
     MAX_RESOLVED_WORDS, Syntax, WordSet,
 };
 use crate::token::{SourceLine, TokenType};
@@ -24,11 +24,34 @@ use builtin::{BuiltinMeta, builtin_index, builtins, parse_builtin_lazy};
 
 include!(concat!(env!("OUT_DIR"), "/syntax-index.rs"));
 
-/// Global lazy cache for unmodified built-in syntaxes in [`Registry::embedded`].
-/// Each slot is a single `OnceLock<Option<Box<Syntax>>>` (16 bytes in `.bss`),
-/// so startup and cold lookups incur zero upfront heap allocation.
-static EMBEDDED_SLOTS: [OnceLock<Option<Box<Syntax>>>; BUILTIN_COUNT] =
-    [const { OnceLock::new() }; BUILTIN_COUNT];
+#[derive(Debug)]
+struct LazyBuiltin {
+    syntax: Syntax,
+    lazy: LazySyntax,
+}
+
+#[derive(Debug)]
+struct BuiltinSlot {
+    lazy: OnceLock<Option<Box<LazyBuiltin>>>,
+    full: OnceLock<Option<Box<Syntax>>>,
+}
+
+impl BuiltinSlot {
+    const fn new() -> Self {
+        Self {
+            lazy: OnceLock::new(),
+            full: OnceLock::new(),
+        }
+    }
+}
+
+struct ResolveListState<'a> {
+    depth: usize,
+    shared_budget: Option<&'a mut (usize, KeywordBudget)>,
+    inflight: &'a mut [u64; 4],
+}
+
+static EMBEDDED_SLOTS: [BuiltinSlot; BUILTIN_COUNT] = [const { BuiltinSlot::new() }; BUILTIN_COUNT];
 
 static EMBEDDED_REGISTRY: Registry = Registry {
     builtin: Some(BuiltinSlots::Static(&EMBEDDED_SLOTS)),
@@ -58,18 +81,17 @@ pub struct Registry {
 /// Storage for lazily resolved built-in syntaxes, indexed by [`BUILTIN_INDEX`].
 #[derive(Debug, Clone)]
 enum BuiltinSlots {
-    Static(&'static [OnceLock<Option<Box<Syntax>>>]),
-    Owned(Arc<[OnceLock<Option<Box<Syntax>>>]>),
+    Static(&'static [BuiltinSlot]),
+    Owned(Arc<[BuiltinSlot]>),
 }
 
 impl BuiltinSlots {
     fn new_owned() -> Self {
-        let slots: Vec<OnceLock<Option<Box<Syntax>>>> =
-            (0..BUILTIN_COUNT).map(|_| OnceLock::new()).collect();
+        let slots: Vec<BuiltinSlot> = (0..BUILTIN_COUNT).map(|_| BuiltinSlot::new()).collect();
         Self::Owned(Arc::from(slots))
     }
 
-    fn as_slice(&self) -> &[OnceLock<Option<Box<Syntax>>>] {
+    fn as_slice(&self) -> &[BuiltinSlot] {
         match self {
             Self::Static(slots) => slots,
             Self::Owned(slots) => slots,
@@ -153,9 +175,15 @@ impl<'a> MergedRef<'a> {
         }
     }
 
-    fn resolved(&self, registry: &'a Registry) -> Option<&'a Syntax> {
+    fn resolved(&self, registry: &'a Registry, lazy: bool) -> Option<&'a Syntax> {
         match self {
-            Self::Builtin(idx, _) => registry.resolve_builtin(*idx),
+            Self::Builtin(idx, _) => {
+                if lazy {
+                    registry.resolve_builtin_lazy(*idx).map(|e| &e.syntax)
+                } else {
+                    registry.resolve_builtin_full(*idx)
+                }
+            }
             Self::Overlay(_, entry) => entry.resolved(),
         }
     }
@@ -337,14 +365,18 @@ impl Registry {
         }
     }
 
-    fn resolve_builtin(&self, idx: usize) -> Option<&Syntax> {
+    fn resolve_builtin_lazy(&self, idx: usize) -> Option<&LazyBuiltin> {
         let mut inflight = [0u64; 4];
-        self.resolve_builtin_guarded(idx, &mut inflight)
+        self.resolve_builtin_lazy_guarded(idx, &mut inflight)
     }
 
-    fn resolve_builtin_guarded(&self, idx: usize, inflight: &mut [u64; 4]) -> Option<&Syntax> {
+    fn resolve_builtin_lazy_guarded(
+        &self,
+        idx: usize,
+        inflight: &mut [u64; 4],
+    ) -> Option<&LazyBuiltin> {
         let slots = self.builtin.as_ref()?.as_slice();
-        let slot = slots.get(idx)?;
+        let slot = &slots.get(idx)?.lazy;
         if let Some(cached) = slot.get() {
             return cached.as_deref();
         }
@@ -359,10 +391,8 @@ impl Registry {
             *entry |= bit;
         }
         let meta = builtins().get(idx)?;
-        let resolved = parse_builtin_lazy(meta).map(|mut syntax| {
-            if let Some(lazy) = syntax.lazy.as_deref()
-                && lazy.contexts.is_none()
-            {
+        let resolved = parse_builtin_lazy(meta).map(|(mut syntax, lazy)| {
+            if lazy.contexts.is_none() {
                 let mut shared = (MAX_RESOLVED_WORDS, KeywordBudget::new());
                 for context in syntax.contexts.values_mut() {
                     for rule in &mut context.rules {
@@ -375,12 +405,14 @@ impl Registry {
                         if let Some(list_idx) = lazy.find_list(list_name)
                             && let Some(words) = self.resolve_lazy_list(
                                 &syntax.name,
-                                lazy,
+                                &lazy,
                                 list_idx,
                                 attr.case_sensitive,
-                                0,
-                                Some(&mut shared),
-                                inflight,
+                                ResolveListState {
+                                    depth: 0,
+                                    shared_budget: Some(&mut shared),
+                                    inflight,
+                                },
                             )
                         {
                             *list = syntax::KeywordList::Resolved(words);
@@ -388,7 +420,7 @@ impl Registry {
                     }
                 }
             }
-            Box::new(syntax)
+            Box::new(LazyBuiltin { syntax, lazy })
         });
         if let Some(entry) = inflight.get_mut(word) {
             *entry &= !bit;
@@ -397,12 +429,84 @@ impl Registry {
         slot.get()?.as_deref()
     }
 
+    fn resolve_builtin_full(&self, idx: usize) -> Option<&Syntax> {
+        let slots = self.builtin.as_ref()?.as_slice();
+        let slot = &slots.get(idx)?.full;
+        if let Some(cached) = slot.get() {
+            return cached.as_deref();
+        }
+        let mut inflight = [0u64; 4];
+        let entry = self.resolve_builtin_lazy_guarded(idx, &mut inflight)?;
+        let mut lists = BTreeMap::new();
+        for (&name, &raw) in entry
+            .lazy
+            .list_names
+            .iter()
+            .zip(entry.lazy.list_raws.iter())
+        {
+            let items = clean::decode_list_items(raw)?;
+            lists.insert(name.to_owned(), items);
+        }
+        let contexts = if let Some(lazy_ctxs) = entry.lazy.contexts.as_ref() {
+            let mut contexts = syntax::NameMap::default();
+            if let Some(word) = inflight.get_mut(idx / 64) {
+                *word |= 1u64 << (idx % 64);
+            }
+            for (ctx_idx, &ctx_name) in lazy_ctxs.names.iter().enumerate() {
+                let ctx_slot = lazy_ctxs.slots.get(ctx_idx)?;
+                if ctx_slot.get().is_none() {
+                    let decoded = clean::decode_lazy_context(
+                        &entry.syntax.name,
+                        &entry.lazy,
+                        lazy_ctxs,
+                        ctx_idx,
+                        &mut |list_idx, cs| {
+                            self.resolve_lazy_list(
+                                &entry.syntax.name,
+                                &entry.lazy,
+                                list_idx,
+                                cs,
+                                ResolveListState {
+                                    depth: 0,
+                                    shared_budget: None,
+                                    inflight: &mut inflight,
+                                },
+                            )
+                        },
+                    )
+                    .map(Box::new);
+                    let _ = ctx_slot.set(decoded);
+                }
+                if let Some(ctx) = ctx_slot.get().and_then(Option::as_deref) {
+                    contexts.insert(ctx_name.to_owned(), ctx.clone());
+                }
+            }
+            contexts
+        } else {
+            entry.syntax.contexts.clone()
+        };
+        let full = Box::new(Syntax {
+            name: entry.syntax.name.clone(),
+            filename: entry.syntax.filename.clone(),
+            short_name: entry.syntax.short_name.clone(),
+            lists,
+            contexts,
+            author: entry.syntax.author.clone(),
+            version: entry.syntax.version.clone(),
+            license: entry.syntax.license.clone(),
+            extensions: entry.syntax.extensions.clone(),
+            starting_context: entry.syntax.starting_context.clone(),
+        });
+        let _ = slot.set(Some(full));
+        slot.get()?.as_deref()
+    }
+
     pub(crate) fn resolve_context<'a>(
         &'a self,
         syntax: &'a Syntax,
         name: &str,
     ) -> Option<&'a Context> {
-        let Some(lazy) = syntax.lazy.as_deref() else {
+        if !syntax.contexts.is_empty() {
             return if name.is_empty() {
                 if syntax.starting_context.is_empty() {
                     None
@@ -412,51 +516,70 @@ impl Registry {
             } else {
                 syntax.contexts.get(name)
             };
+        }
+        let syn_idx = builtins()
+            .binary_search_by_key(&syntax.name.as_str(), |m| m.name())
+            .ok()?;
+        let (owner, entry) = if let Some(entry) = self
+            .builtin
+            .as_ref()
+            .and_then(|b| b.as_slice().get(syn_idx))
+            .and_then(|s| s.lazy.get())
+            .and_then(Option::as_deref)
+            && std::ptr::eq(syntax, &entry.syntax)
+        {
+            (self, entry)
+        } else if let Some(entry) = EMBEDDED_SLOTS
+            .get(syn_idx)
+            .and_then(|s| s.lazy.get())
+            .and_then(Option::as_deref)
+            && std::ptr::eq(syntax, &entry.syntax)
+        {
+            (&EMBEDDED_REGISTRY, entry)
+        } else {
+            return None;
         };
-        let Some(lazy_ctxs) = lazy.contexts.as_ref() else {
-            return if name.is_empty() {
-                if syntax.starting_context.is_empty() {
-                    None
-                } else {
-                    syntax.contexts.get(&syntax.starting_context)
-                }
-            } else {
-                syntax.contexts.get(name)
-            };
-        };
+        let lazy_ctxs = entry.lazy.contexts.as_ref()?;
         let idx = lazy_ctxs.find(name)?;
         let slot = lazy_ctxs.slots.get(idx)?;
         if let Some(cached) = slot.get() {
             return cached.as_deref();
         }
         let mut inflight = [0u64; 4];
-        if let Ok(syn_idx) = builtins().binary_search_by_key(&syntax.name.as_str(), |m| m.name())
-            && let Some(entry) = inflight.get_mut(syn_idx / 64)
-        {
-            *entry |= 1u64 << (syn_idx % 64);
+        if let Some(word) = inflight.get_mut(syn_idx / 64) {
+            *word |= 1u64 << (syn_idx % 64);
         }
-        let decoded =
-            clean::decode_lazy_context(&syntax.name, lazy, lazy_ctxs, idx, &mut |list_idx, cs| {
-                self.resolve_lazy_list(&syntax.name, lazy, list_idx, cs, 0, None, &mut inflight)
-            })
-            .map(Box::new);
+        let decoded = clean::decode_lazy_context(
+            &entry.syntax.name,
+            &entry.lazy,
+            lazy_ctxs,
+            idx,
+            &mut |list_idx, cs| {
+                owner.resolve_lazy_list(
+                    &entry.syntax.name,
+                    &entry.lazy,
+                    list_idx,
+                    cs,
+                    ResolveListState {
+                        depth: 0,
+                        shared_budget: None,
+                        inflight: &mut inflight,
+                    },
+                )
+            },
+        )
+        .map(Box::new);
         let _ = slot.set(decoded);
         slot.get()?.as_deref()
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "passes recursion depth, per-syntax budget, and active built-in cycle guard"
-    )]
     fn resolve_lazy_list(
         &self,
         syntax_name: &str,
         lazy: &LazySyntax,
         list_idx: usize,
         case_sensitive: bool,
-        depth: usize,
-        mut shared_budget: Option<&mut (usize, KeywordBudget)>,
-        inflight: &mut [u64; 4],
+        mut state: ResolveListState<'_>,
     ) -> Option<Arc<WordSet>> {
         let slot = lazy.list_cache.get(list_idx)?.slot(case_sensitive);
         if let Some(cached) = slot.get() {
@@ -472,7 +595,7 @@ impl Registry {
                 !case_sensitive,
                 syntax::promote_packed_words,
             ))
-        } else if depth < 8
+        } else if state.depth < 8
             && let Some((target_syn, target_list)) = clean::single_included_list(raw)
             && let Some(shared) = if target_syn == syntax_name {
                 lazy.find_list(target_list)
@@ -483,27 +606,30 @@ impl Registry {
                             lazy,
                             other_idx,
                             case_sensitive,
-                            depth + 1,
-                            shared_budget.as_deref_mut(),
-                            inflight,
+                            ResolveListState {
+                                depth: state.depth + 1,
+                                shared_budget: state.shared_budget.as_deref_mut(),
+                                inflight: state.inflight,
+                            },
                         )
                     })
             } else if self.overlays.is_empty()
                 && let Ok(other_syn_idx) =
                     builtins().binary_search_by_key(&target_syn, |m| m.name())
             {
-                self.resolve_builtin_guarded(other_syn_idx, inflight)
+                self.resolve_builtin_lazy_guarded(other_syn_idx, state.inflight)
                     .and_then(|other| {
-                        let other_lazy = other.lazy.as_deref()?;
-                        let other_idx = other_lazy.find_list(target_list)?;
+                        let other_idx = other.lazy.find_list(target_list)?;
                         self.resolve_lazy_list(
                             target_syn,
-                            other_lazy,
+                            &other.lazy,
                             other_idx,
                             case_sensitive,
-                            depth + 1,
-                            None,
-                            inflight,
+                            ResolveListState {
+                                depth: state.depth + 1,
+                                shared_budget: None,
+                                inflight: state.inflight,
+                            },
                         )
                     })
             } else {
@@ -522,7 +648,7 @@ impl Registry {
                     self.list_source(syn, lst)
                 }
             };
-            if let Some((word_budget, budget)) = shared_budget {
+            if let Some((word_budget, budget)) = state.shared_budget {
                 syntax::build_resolved_word_set(
                     syntax_name,
                     list_name,
@@ -566,17 +692,12 @@ impl Registry {
         if let Some(slots) = self.builtin.as_ref().map(BuiltinSlots::as_slice)
             && let Ok(idx) = builtins().binary_search_by_key(&name, |m| m.name())
         {
-            if let Some(Some(syntax)) = slots.get(idx).and_then(OnceLock::get) {
-                if let Some(lazy) = syntax.lazy.as_deref() {
-                    return lazy
-                        .find_list(list)
-                        .and_then(|i| lazy.list_raws.get(i).copied())
-                        .map(ListSource::Packed);
-                }
-                return syntax
-                    .lists
-                    .get(list)
-                    .map(|v| ListSource::Items(v.as_slice()));
+            if let Some(Some(entry)) = slots.get(idx).and_then(|s| s.lazy.get()) {
+                return entry
+                    .lazy
+                    .find_list(list)
+                    .and_then(|i| entry.lazy.list_raws.get(i).copied())
+                    .map(ListSource::Packed);
             }
             return builtins()
                 .get(idx)
@@ -588,7 +709,26 @@ impl Registry {
 
     #[cfg(test)]
     pub(crate) fn all_contexts<'a>(&'a self, syntax: &'a Syntax) -> Vec<&'a Context> {
-        if let Some(lazy_ctxs) = syntax.lazy.as_deref().and_then(|l| l.contexts.as_ref()) {
+        if !syntax.contexts.is_empty() {
+            return syntax.contexts.values().collect();
+        }
+        let Some(syn_idx) = builtins()
+            .binary_search_by_key(&syntax.name.as_str(), |m| m.name())
+            .ok()
+        else {
+            return Vec::new();
+        };
+        let Some(entry) = self
+            .builtin
+            .as_ref()
+            .and_then(|b| b.as_slice().get(syn_idx))
+            .and_then(|s| s.lazy.get())
+            .and_then(Option::as_deref)
+            .filter(|e| std::ptr::eq(syntax, &e.syntax))
+        else {
+            return Vec::new();
+        };
+        if let Some(lazy_ctxs) = entry.lazy.contexts.as_ref() {
             lazy_ctxs
                 .names
                 .iter()
@@ -596,42 +736,6 @@ impl Registry {
                 .collect()
         } else {
             syntax.contexts.values().collect()
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn materialize(&self, syntax: &Syntax) -> Syntax {
-        let Some(lazy) = syntax.lazy.as_deref() else {
-            return syntax.clone();
-        };
-        let mut lists = BTreeMap::new();
-        for (&name, &raw) in lazy.list_names.iter().zip(lazy.list_raws.iter()) {
-            let items = clean::decode_list_items(raw).unwrap_or_default();
-            lists.insert(name.to_owned(), items);
-        }
-        let contexts = if let Some(lazy_ctxs) = lazy.contexts.as_ref() {
-            let mut contexts = syntax::NameMap::default();
-            for &name in &lazy_ctxs.names {
-                if let Some(ctx) = self.resolve_context(syntax, name) {
-                    contexts.insert(name.to_owned(), ctx.clone());
-                }
-            }
-            contexts
-        } else {
-            syntax.contexts.clone()
-        };
-        Syntax {
-            name: syntax.name.clone(),
-            filename: syntax.filename.clone(),
-            short_name: syntax.short_name.clone(),
-            lists,
-            contexts,
-            author: syntax.author.clone(),
-            version: syntax.version.clone(),
-            license: syntax.license.clone(),
-            extensions: syntax.extensions.clone(),
-            starting_context: syntax.starting_context.clone(),
-            lazy: None,
         }
     }
 
@@ -789,9 +893,17 @@ impl Registry {
     /// assert_eq!(registry.lookup("RS"), None);
     /// ```
     pub fn lookup(&self, lang: &str) -> Option<&Syntax> {
+        self.lookup_with(lang, false)
+    }
+
+    fn lookup_lazy(&self, lang: &str) -> Option<&Syntax> {
+        self.lookup_with(lang, true)
+    }
+
+    fn lookup_with(&self, lang: &str, lazy: bool) -> Option<&Syntax> {
         match lang {
-            "csharp" => return self.lookup("cs"),
-            "fortran" => return self.lookup("for"),
+            "csharp" => return self.lookup_with("cs", lazy),
+            "fortran" => return self.lookup_with("for", lazy),
             _ => {}
         }
         if self.builtin.is_none() && self.overlays.is_empty() {
@@ -799,7 +911,12 @@ impl Registry {
         }
         // Two names are the same when their lower case is the same; for
         // ASCII names that is a comparison without case.
-        if let Some(syntax) = self.get(lang) {
+        let exact = if lazy {
+            self.get(lang)
+        } else {
+            self.get_full(lang)
+        };
+        if let Some(syntax) = exact {
             return Some(syntax);
         }
         if self.overlays.is_empty() {
@@ -820,9 +937,14 @@ impl Registry {
             };
             let index = builtin_index();
             if let Some(syntax) = self
-                .builtin_by_lower(&index.by_name, BuiltinMeta::name, lower)
+                .builtin_by_lower(&index.by_name, BuiltinMeta::name, lower, lazy)
                 .or_else(|| {
-                    self.builtin_by_lower(&index.by_short_name, BuiltinMeta::short_name, lower)
+                    self.builtin_by_lower(
+                        &index.by_short_name,
+                        BuiltinMeta::short_name,
+                        lower,
+                        lazy,
+                    )
                 })
             {
                 return Some(syntax);
@@ -831,14 +953,14 @@ impl Registry {
             if let Some(syntax) = self
                 .merged_entries()
                 .filter(|entry| eq_ignore_case(entry.name(), lang))
-                .find_map(|entry| entry.resolved(self))
+                .find_map(|entry| entry.resolved(self, lazy))
             {
                 return Some(syntax);
             }
             if let Some(syntax) = self
                 .merged_entries()
                 .filter(|entry| eq_ignore_case(entry.short_name(), lang))
-                .find_map(|entry| entry.resolved(self))
+                .find_map(|entry| entry.resolved(self, lazy))
             {
                 return Some(syntax);
             }
@@ -858,7 +980,7 @@ impl Registry {
         };
         self.merged_entries()
             .filter(|entry| entry.matches_extension(file))
-            .find_map(|entry| entry.resolved(self))
+            .find_map(|entry| entry.resolved(self, lazy))
     }
 
     /// The first built-in definition in index order whose `key` has the
@@ -869,6 +991,7 @@ impl Registry {
         table: &[usize],
         key: fn(&BuiltinMeta) -> &'static str,
         lower: &str,
+        lazy: bool,
     ) -> Option<&Syntax> {
         let metas = builtins();
         let order = |i: &usize| {
@@ -881,7 +1004,13 @@ impl Registry {
             .get(start..)?
             .iter()
             .take_while(|i| order(i).is_eq())
-            .find_map(|i| self.resolve_builtin(*i))
+            .find_map(|i| {
+                if lazy {
+                    self.resolve_builtin_lazy(*i).map(|e| &e.syntax)
+                } else {
+                    self.resolve_builtin_full(*i)
+                }
+            })
     }
 
     /// Finds the syntax of the first class that names a language, as
@@ -893,7 +1022,7 @@ impl Registry {
     /// assert_eq!(registry.lookup_classes(&classes).map(|s| s.name()), Some("Zig"));
     /// ```
     pub fn lookup_classes<S: AsRef<str>>(&self, classes: &[S]) -> Option<&Syntax> {
-        classes.iter().find_map(|c| self.lookup(c.as_ref()))
+        classes.iter().find_map(|c| self.lookup_lazy(c.as_ref()))
     }
 
     /// Highlights the code of a `CodeBlock` or `Code` element with the
@@ -1010,7 +1139,7 @@ impl Registry {
     /// Each syntax, in the order of the full names.
     pub fn syntaxes(&self) -> impl Iterator<Item = &Syntax> {
         self.merged_entries()
-            .filter_map(|entry| entry.resolved(self))
+            .filter_map(|entry| entry.resolved(self, false))
     }
 
     pub(crate) fn get(&self, name: &str) -> Option<&Syntax> {
@@ -1020,7 +1149,19 @@ impl Registry {
         if self.builtin.is_some()
             && let Ok(idx) = builtins().binary_search_by_key(&name, |m| m.name())
         {
-            return self.resolve_builtin(idx);
+            return self.resolve_builtin_lazy(idx).map(|e| &e.syntax);
+        }
+        None
+    }
+
+    pub(crate) fn get_full(&self, name: &str) -> Option<&Syntax> {
+        if let Some(entry) = self.overlays.get(name) {
+            return entry.resolved();
+        }
+        if self.builtin.is_some()
+            && let Ok(idx) = builtins().binary_search_by_key(&name, |m| m.name())
+        {
+            return self.resolve_builtin_full(idx);
         }
         None
     }
@@ -1188,7 +1329,9 @@ mod tests {
             .iter()
             .zip(slots)
             .filter_map(|(meta, slot)| {
-                (!meta.path().is_empty() && slot.get().is_some()).then_some(meta.name())
+                (!meta.path().is_empty()
+                    && (slot.lazy.get().is_some() || slot.full.get().is_some()))
+                .then_some(meta.name())
             })
             .collect()
     }
@@ -1416,12 +1559,11 @@ mod tests {
         let mut parsed: Vec<_> = all.iter().filter_map(parse_builtin).collect();
         assert_eq!(parsed.len(), all.len());
         syntax::resolve_keywords(&mut parsed);
-        for (lazy, eager) in registry.syntaxes().zip(&parsed) {
-            let full = registry.materialize(lazy);
+        for (resolved, eager) in registry.syntaxes().zip(&parsed) {
             assert!(
-                full == *eager,
+                resolved == eager,
                 "keyword resolution differs for {}",
-                lazy.name()
+                resolved.name()
             );
         }
         for (meta, syntax) in all.iter().zip(&parsed) {
@@ -1458,10 +1600,96 @@ mod tests {
             .unwrap();
         assert!(
             registry.builtin.as_ref().unwrap().as_slice()[haskell_idx]
+                .lazy
                 .get()
                 .is_some()
         );
         assert!(!parsed_xml(registry).contains(&"Cabal"));
+    }
+
+    #[test]
+    fn syntax_public_fields_match_v03_layout_and_lookup_populates_python() {
+        let registry = Registry::embedded();
+        let py = registry.lookup("python").expect("python syntax");
+        let Syntax {
+            name,
+            filename,
+            short_name,
+            lists,
+            contexts,
+            author,
+            version,
+            license,
+            extensions,
+            starting_context,
+        } = py;
+        assert_eq!(name, "Python");
+        assert_eq!(short_name, "python");
+        assert!(!filename.is_empty());
+        assert!(!author.is_empty());
+        assert!(!version.is_empty());
+        assert!(!license.is_empty());
+        assert!(!extensions.is_empty());
+        assert_eq!(contexts.len(), 77);
+        assert_eq!(lists.len(), 8);
+        assert!(py.context(starting_context).is_some());
+        assert!(lists.contains_key("keywords"));
+        assert!(lists.contains_key("builtins"));
+
+        let code = "def add(a, b=1):\n    return f\"{a + b}\"\n";
+        let from_lookup = crate::highlight(registry, py, code, 64).unwrap();
+        let from_classes = registry
+            .highlight_classes(&["python"], code, 64)
+            .unwrap()
+            .unwrap()
+            .lines;
+        assert_eq!(from_lookup, from_classes);
+
+        let lazy_py = registry.lookup_classes(&["python"]).unwrap();
+        let mut custom = registry.clone();
+        custom.add_definition("tiny.xml", TINY).unwrap();
+        let from_custom = crate::highlight(&custom, lazy_py, code, 64).unwrap();
+        assert_eq!(from_custom, from_classes);
+        assert_eq!(
+            crate::highlight(&Registry::new(), lazy_py, code, 64),
+            crate::highlight(&Registry::new(), py, code, 64),
+        );
+
+        for lang in [
+            "cpp",
+            "c",
+            "python",
+            "rust",
+            "javascript",
+            "typescript",
+            "bash",
+            "json",
+            "yaml",
+            "sql",
+            "go",
+            "java",
+            "html",
+            "css",
+            "cs",
+            "kotlin",
+            "swift",
+            "ruby",
+            "php",
+        ] {
+            let syntax = registry.lookup(lang).unwrap_or_else(|| panic!("{lang}"));
+            assert!(!syntax.contexts.is_empty(), "{lang} contexts empty");
+            assert!(
+                syntax.context(&syntax.starting_context).is_some(),
+                "{lang} starting context missing"
+            );
+            let meta = builtins()
+                .iter()
+                .find(|m| m.name() == syntax.name())
+                .unwrap();
+            let eager = parse_builtin(meta).unwrap();
+            assert_eq!(syntax.contexts.len(), eager.contexts.len(), "{lang}");
+            assert_eq!(syntax.lists.len(), eager.lists.len(), "{lang}");
+        }
     }
 
     #[test]
@@ -1515,7 +1743,7 @@ mod tests {
                 (&index.by_short_name, BuiltinMeta::short_name),
             ] {
                 let found = registry
-                    .builtin_by_lower(table, key, &lower)
+                    .builtin_by_lower(table, key, &lower, true)
                     .map(|syntax| syntax.name.clone());
                 let expected = scan(lang, key).map(|i| index.metas[i].name().to_owned());
                 assert_eq!(found, expected, "{lang:?}");
@@ -1705,10 +1933,12 @@ mod tests {
     fn packed_word_sets_match_owned_across_all_builtins_and_promotion() {
         let registry = Registry::embedded();
         let mut packed_lists = 0usize;
-        for s in registry.syntaxes() {
-            let Some(lazy) = s.lazy.as_deref() else {
+        for syn_idx in 0..builtins().len() {
+            let Some(entry) = registry.resolve_builtin_lazy(syn_idx) else {
                 continue;
             };
+            let s = &entry.syntax;
+            let lazy = &entry.lazy;
             for idx in 0..lazy.list_names.len() {
                 let flags = lazy.list_flags[idx];
                 if flags & LIST_FLAG_SORTED == 0 {
