@@ -1,11 +1,5 @@
-//! A check for canonical Pandoc AST JSON in one pass.
-//!
-//! When [`is_canonical_pandoc_json`] returns `true`, the decoder accepts the
-//! bytes, and the encoder writes the same bytes again. The caller can then copy
-//! the input. For all other input the result is `false`, and the caller uses the
-//! decoder and the encoder.
-
 use super::decimal::{Decimal, number_end};
+use super::fast::MAX_DEPTH;
 use super::haskell::show_double;
 use super::swar::{
     HIGHS, plain_end, starts_with_6, starts_with_10, starts_with_13, starts_with_16,
@@ -14,38 +8,27 @@ use super::swar::{
 use super::unescape::unescape;
 use crate::{API_VERSION, Text};
 
-/// The limit of the recursion, as in the one-pass decoder.
-const MAX_DEPTH: usize = 128;
-
 const START: &[u8] = br#"{"pandoc-api-version":[1,23,1,2],"meta":"#;
 const _: () = assert!(
     API_VERSION[0] == 1 && API_VERSION[1] == 23 && API_VERSION[2] == 1 && API_VERSION[3] == 2
 );
 
-/// One part of the canonical text.
 enum Part {
-    /// No content. The constructor has only a name.
     Nothing,
     String,
     Int,
-    /// The number of a `ColWidth`.
     Width,
     Bool,
     Attr,
-    /// The short caption, which can be `null`.
     ShortCaption,
     Inlines,
     Blocks,
     Cell,
     MetaValue,
     MetaMap,
-    /// A list with a different number of items in each document.
     List(&'static Part),
-    /// An array with these parts.
     Array(&'static [Part]),
-    /// An object. Each part has the text before it.
     Object(&'static [(&'static str, Part)]),
-    /// One of these constructors.
     Node(&'static [(&'static str, Part)]),
 }
 
@@ -55,8 +38,7 @@ const PAIR: Part = Array(&[Part::String, Part::String]);
 const LINK: Part = Array(&[Attr, Inlines, PAIR]);
 const CODE: Part = Array(&[Attr, Part::String]);
 
-/// The inline constructors that [`Validator::inlines`] does not read itself.
-const INLINE: &[(&str, Part)] = &[
+const OTHER_INLINES: &[(&str, Part)] = &[
     ("Emph", Inlines),
     ("Strong", Inlines),
     ("Code", CODE),
@@ -91,8 +73,7 @@ const CITATION_MODE: Part = Node(&[
     ("NormalCitation", Nothing),
 ]);
 
-/// The block constructors that [`Validator::blocks`] does not read itself.
-const BLOCK: &[(&str, Part)] = &[
+const OTHER_BLOCKS: &[(&str, Part)] = &[
     ("Header", Array(&[Int, Attr, Inlines])),
     ("BulletList", List(&Blocks)),
     ("CodeBlock", CODE),
@@ -149,7 +130,6 @@ const ROW: Part = Array(&[Attr, List(&Part::Cell)]);
 const ROWS: Part = Array(&[Attr, List(&ROW)]);
 const TABLE_BODY: Part = Array(&[Attr, Int, List(&ROW), List(&ROW)]);
 const CELL: Part = Array(&[Attr, ALIGNMENT, Int, Int, Blocks]);
-/// The text of [`CELL`] before the blocks, for a cell with no special property.
 const PLAIN_CELL: &[u8; 37] = br#"[["",[],[]],{"t":"AlignDefault"},1,1,"#;
 
 const META_VALUE: &[(&str, Part)] = &[
@@ -162,8 +142,9 @@ const META_VALUE: &[(&str, Part)] = &[
 ];
 
 /// Returns `true` when `bytes` is a complete, canonical Pandoc AST JSON
-/// document in the limit `max_depth`. The decoder and then the encoder give
-/// the same bytes for such a document.
+/// document within the limit `max_depth`. The decoder and then the encoder give
+/// the same bytes for such a document. A document with more than 128 levels of
+/// arrays and objects gives `false` for each `max_depth`.
 ///
 /// The function accepts no byte order mark, no white space between the values
 /// and no bytes after the document. When a newline can follow the document,
@@ -180,17 +161,11 @@ pub fn is_canonical_pandoc_json(bytes: &[u8], max_depth: usize) -> bool {
         && (validator.high & HIGHS == 0 || std::str::from_utf8(bytes).is_ok())
 }
 
-/// Each method reads a value at `pos` and returns the index after the value.
-/// It returns `None` when the value is not canonical, or when it needs more
-/// than `room` levels of arrays and objects.
 struct Validator<'a> {
     bytes: &'a [u8],
-    /// The bits of all words that hold a part of a string. A bit of [`HIGHS`]
-    /// shows that the document possibly has a byte that is not ASCII.
     high: u64,
-    /// The text before a word, and the text between a word and the comma after
-    /// a space. A comparison with a constant needs four times the instructions
-    /// of a comparison with these fields.
+    /// On arm64, the compiler makes each 8-byte word of a constant with four
+    /// instructions. One instruction loads both words of a field.
     word: [u8; 16],
     space: [u8; 16],
 }
@@ -290,7 +265,6 @@ impl<'a> Validator<'a> {
         }
     }
 
-    /// Reads `{"t":NAME}` or `{"t":NAME,"c":PART}` with a name from `names`.
     #[inline(never)]
     fn node(
         &mut self,
@@ -338,7 +312,7 @@ impl<'a> Validator<'a> {
                 0
             };
             pos = if start == 0 {
-                self.node(pos, room, BLOCK)?
+                self.node(pos, room, OTHER_BLOCKS)?
             } else {
                 let end = self.inlines(pos + start, room.checked_sub(1)?)?;
                 self.eat(end, b'}')?
@@ -381,7 +355,7 @@ impl<'a> Validator<'a> {
             } else if starts_with_17(tail, br#"{"t":"SoftBreak"}"#) {
                 pos += 17;
             } else {
-                pos = self.node(pos, room, INLINE)?;
+                pos = self.node(pos, room, OTHER_INLINES)?;
             }
             match bytes.get(pos)? {
                 b',' => pos += 1,
@@ -402,7 +376,6 @@ impl<'a> Validator<'a> {
         self.array(pos, room, &[Part::String, List(&Part::String), List(&PAIR)])
     }
 
-    /// Reads a string with the escapes that the encoder writes.
     #[inline(never)]
     fn string(&mut self, pos: usize) -> Option<usize> {
         let mut pos = self.eat(pos, b'"')?;
@@ -426,7 +399,6 @@ impl<'a> Validator<'a> {
         }
     }
 
-    /// Reads a number and returns the index after it and its text.
     fn number(&self, pos: usize) -> Option<(usize, &'a str)> {
         let end = number_end(self.bytes, pos)?;
         let text = std::str::from_utf8(&self.bytes[pos..end]).ok()?;
@@ -465,7 +437,6 @@ impl<'a> Validator<'a> {
             .or_else(|| self.inlines(pos, room))
     }
 
-    /// Reads the metadata. Each key must be greater than the key before it.
     #[inline(never)]
     fn meta_map(&mut self, mut pos: usize, room: usize) -> Option<usize> {
         let room = room.checked_sub(1)?;

@@ -28,7 +28,6 @@ pub fn special_bits(word: u64) -> u64 {
     (quote_or_below | backslash) & !word & HIGHS
 }
 
-/// Loads a native-endian `u64` from `bytes[offset..offset + 8]`.
 #[inline(always)]
 fn load_u64<const N: usize>(bytes: &[u8; N], offset: usize) -> u64 {
     bytes[offset..]
@@ -74,8 +73,6 @@ pub fn starts_with_17(bytes: &[u8], expected: &[u8; 17]) -> bool {
     load_u128(chunk, 0) == load_u128(expected, 0) && chunk[16] == expected[16]
 }
 
-/// Compares the first 37 bytes of `bytes` against a 37-byte literal using two
-/// `u128` loads and one overlapping `u64` load.
 #[inline(always)]
 pub fn starts_with_37(bytes: &[u8], expected: &[u8; 37]) -> bool {
     let Some((chunk, _)) = bytes.split_first_chunk::<37>() else {
@@ -86,8 +83,6 @@ pub fn starts_with_37(bytes: &[u8], expected: &[u8; 37]) -> bool {
         && load_u64(chunk, 29) == load_u64(expected, 29)
 }
 
-/// Compares the first 12 bytes of `bytes` against a 12-byte literal using two
-/// overlapping `u64` loads.
 #[inline(always)]
 pub fn starts_with_12(bytes: &[u8], expected: &[u8; 12]) -> bool {
     let Some((chunk, _)) = bytes.split_first_chunk::<12>() else {
@@ -118,7 +113,6 @@ pub fn starts_with_6(bytes: &[u8], expected: &[u8; 6]) -> bool {
             == u16::from_ne_bytes([expected[4], expected[5]])
 }
 
-/// Compares the first 5 bytes of `bytes` against a 5-byte literal.
 #[inline(always)]
 pub fn starts_with_5(bytes: &[u8], expected: &[u8; 5]) -> bool {
     let Some((chunk, _)) = bytes.split_first_chunk::<5>() else {
@@ -255,9 +249,6 @@ fn find_special_rest(rest: &[u8], mut offset: usize) -> Option<usize> {
     None
 }
 
-/// Returns the index of the first special byte of `bytes` from `pos`, or the
-/// length of `bytes`. Adds the bits of each word that it reads to `high`, so
-/// `*high & HIGHS == 0` proves that the text before the index is ASCII.
 #[inline(always)]
 pub fn plain_end(bytes: &[u8], mut pos: usize, high: &mut u64) -> usize {
     while let Some(chunk) = bytes.get(pos..).and_then(<[u8]>::first_chunk::<8>) {

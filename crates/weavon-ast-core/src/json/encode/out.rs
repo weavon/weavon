@@ -1,9 +1,7 @@
 use std::io;
 
-/// The free room that [`Out::fill`] gives.
 const FILL_ROOM: usize = 2 << 10;
 
-/// The least number of bytes in each write to a sink, other than the last one.
 pub(super) const PIECE: usize = 64 << 10;
 
 /// The text of the encoder. The bytes from `length` are free room that already
@@ -14,14 +12,12 @@ pub struct Out<'s> {
     sink: Option<Sink<'s>>,
 }
 
-/// The writer that receives the text when the free room is empty.
 struct Sink<'s> {
     writer: &'s mut dyn io::Write,
     result: io::Result<()>,
 }
 
 impl<'s> Out<'s> {
-    /// Appends to `text`, which holds the full result.
     pub(super) fn append(text: &mut Vec<u8>, write: impl FnOnce(&mut Self)) {
         let mut out = Self {
             length: text.len(),
@@ -33,7 +29,6 @@ impl<'s> Out<'s> {
         *text = out.bytes;
     }
 
-    /// Sends the text to `writer` in pieces.
     pub(super) fn stream(
         writer: &'s mut dyn io::Write,
         write: impl FnOnce(&mut Self),
@@ -55,23 +50,19 @@ impl<'s> Out<'s> {
         }
     }
 
-    /// Returns `true` when the sink refused a piece, so more text is not useful.
     #[inline(always)]
     pub(super) fn failed(&self) -> bool {
         matches!(&self.sink, Some(sink) if sink.result.is_err())
     }
 
-    /// Removes `count` bytes. Only the bytes of the last call and a comma at
-    /// the end are sure to be in the buffer.
     #[inline(always)]
-    pub(super) fn remove_last(&mut self, count: usize) {
-        self.length -= count;
+    fn ends_with_comma(&self) -> bool {
+        self.bytes[..self.length].last() == Some(&b',')
     }
 
-    /// Removes the comma after the last item of a list. An empty list has no comma.
     #[inline(always)]
     pub(super) fn end_list(&mut self) {
-        if self.bytes[..self.length].last() == Some(&b',') {
+        if self.ends_with_comma() {
             self.length -= 1;
         }
     }
@@ -100,6 +91,13 @@ impl<'s> Out<'s> {
         }
     }
 
+    /// Appends the first `count` bytes of `text` with a copy of all its bytes.
+    #[inline(always)]
+    pub(super) fn start_of<const N: usize>(&mut self, text: &[u8; N], count: usize) {
+        self.text(text);
+        self.length -= N - count;
+    }
+
     #[inline(never)]
     pub(super) fn push(&mut self, byte: u8) {
         self.text(&[byte]);
@@ -115,7 +113,6 @@ impl<'s> Out<'s> {
         self.length = end;
     }
 
-    /// Appends a text for which the room is too small. A sink gets a long text in parts.
     #[cold]
     #[inline(never)]
     fn extend_slowly(&mut self, text: &[u8]) {
@@ -130,19 +127,17 @@ impl<'s> Out<'s> {
         }
     }
 
-    /// Makes room for `count` bytes.
     #[cold]
     #[inline(never)]
     fn grow(&mut self, count: usize) {
+        let comma_for_end_list = usize::from(self.ends_with_comma());
         if let Some(sink) = &mut self.sink {
-            // The encoder can remove a comma at the end.
-            let comma = usize::from(self.bytes[..self.length].last() == Some(&b','));
             if sink.result.is_ok() {
-                let piece = &self.bytes[..self.length - comma];
+                let piece = &self.bytes[..self.length - comma_for_end_list];
                 sink.result = sink.writer.write_all(piece);
             }
             self.bytes[0] = b',';
-            self.length = comma;
+            self.length = comma_for_end_list;
             return;
         }
         let least = self.length + count;

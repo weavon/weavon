@@ -9,11 +9,8 @@ use crate::{
     Target, Text,
 };
 
-/// A part of the document that the encoder did not write yet. Each list is the
-/// rest of a list, and the encoder writes a comma after each item.
 #[derive(Clone, Copy)]
 pub(super) enum Part<'a> {
-    /// The end of a list. The encoder removes the last comma.
     End,
     Value(&'a dyn Encode),
     Inlines(&'a [Inline]),
@@ -32,24 +29,15 @@ pub(super) enum Part<'a> {
     Metas(&'a [MetaValue]),
     MetaMap(&'a BTreeMap<Text, MetaValue>),
     MetaEntry(&'a Text, &'a MetaValue),
-    /// The target of an implicit figure of Pandoc 1.22.
     FigureTarget(&'a Target),
 }
 
-/// The encoder of the types that can nest without a limit.
-///
-/// The open lists are in a vector and not on the call stack, so a deep tree
-/// that a caller builds cannot overflow the stack.
 pub(super) struct Encoder<'a, 'o, 's> {
     pub(super) out: &'o mut Out<'s>,
-    /// The text that closes each open list, and the part after that text.
     stack: Vec<(Close, Part<'a>)>,
-    /// Writes each figure as Pandoc 1.22 does.
     legacy_1_22: bool,
 }
 
-/// The text that closes a list, with its length in the last byte. The fixed
-/// size permits a copy without a call.
 #[derive(Clone, Copy)]
 pub(super) struct Close([u8; 8]);
 
@@ -64,8 +52,7 @@ impl Close {
 
     #[inline(always)]
     fn write_to(self, out: &mut Out<'_>) {
-        out.text(&self.0);
-        out.remove_last(8 - usize::from(self.0[7]));
+        out.start_of(&self.0, usize::from(self.0[7]));
     }
 }
 
@@ -76,14 +63,12 @@ macro_rules! close {
 }
 pub(super) use close;
 
-/// The text before the content of a constructor that has a list as its content.
 macro_rules! open {
     ($tag:literal) => {
         concat!("{\"t\":\"", $tag, "\",\"c\":[").as_bytes()
     };
 }
 
-/// Writes one part and the parts in it.
 pub(super) fn encode_part(part: Part<'_>, out: &mut Out<'_>) {
     Encoder::new(out, false).run(part);
 }
@@ -97,7 +82,6 @@ impl<'a, 'o, 's> Encoder<'a, 'o, 's> {
         }
     }
 
-    /// Keeps a part for later, with the text before it.
     #[inline(never)]
     pub(super) fn push(&mut self, close: Close, part: Part<'a>) {
         self.stack.push((close, part));
@@ -248,7 +232,6 @@ impl<'a, 'o, 's> Encoder<'a, 'o, 's> {
         }
     }
 
-    /// Writes words and spaces, and returns the other items.
     #[inline(never)]
     fn words(&mut self, mut items: &'a [Inline]) -> &'a [Inline] {
         loop {
@@ -259,8 +242,8 @@ impl<'a, 'o, 's> Encoder<'a, 'o, 's> {
                     self.out.end_list();
                     return items;
                 }
-                // The room was too small.
                 [Inline::Str(_) | Inline::Space | Inline::SoftBreak, ..] if items.len() < count => {
+                    continue;
                 }
                 _ => return items,
             }
@@ -511,7 +494,6 @@ impl<'a, 'o, 's> Encoder<'a, 'o, 's> {
         }
     }
 
-    /// Writes a constructor with two fields that cannot nest.
     fn leaf(&mut self, open: &'static [u8], first: &dyn Encode, text: &str) {
         self.out.extend_from_slice(open);
         first.write_to(self.out);
@@ -521,7 +503,6 @@ impl<'a, 'o, 's> Encoder<'a, 'o, 's> {
     }
 }
 
-/// Writes the head or the foot of a table.
 pub(super) fn encode_rows(attr: &Attr, rows: &[Row], out: &mut Out<'_>) {
     out.push(b'[');
     attr.write_to(out);

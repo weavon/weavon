@@ -13,20 +13,19 @@ use std::{mem, slice, vec};
 use crate::Text;
 use index::Positions;
 
-/// The largest number of entries that a lookup reads one after the other.
-const SCAN: usize = 16;
+const SCAN_LIMIT: usize = 16;
 
 /// A map from text to a value that keeps the order of insertion.
 ///
-/// The methods have the names and the results of `BTreeMap`, with one
-/// difference: the order of the entries is the order of insertion.
+/// A method with a name from `BTreeMap` works as in `BTreeMap`, but the order of
+/// the entries is the order of insertion.
 ///
 /// - A new key goes to the end.
 /// - A new value for a key that is present keeps the position of the key.
 /// - Two maps are equal when they have equal entries in the same order.
 ///
 /// A lookup takes constant time. A removal moves each later entry one position
-/// to the front, so use [`retain`](Self::retain) to remove many entries.
+/// toward the front, so use [`retain`](Self::retain) to remove many entries.
 ///
 /// ```
 /// use weavon_ast_core::OrderedMap;
@@ -39,7 +38,6 @@ const SCAN: usize = 16;
 /// ```
 pub struct OrderedMap<V> {
     entries: Vec<(Text, V)>,
-    /// `None` means that a lookup scans the entries.
     positions: Option<Box<Positions>>,
 }
 
@@ -52,33 +50,32 @@ impl<V> OrderedMap<V> {
         }
     }
 
-    /// Returns the position of `key`, or its hash when the map does not have it.
-    fn find(&self, key: &str) -> Result<usize, u32> {
+    fn find(&self, key: &str) -> Result<usize, Option<u32>> {
         match &self.positions {
-            Some(positions) => positions.find(key, &|at| self.entries[at].0.as_str()),
-            // Most keys differ in length, and a check of the length needs no call.
+            Some(positions) => positions
+                .find(key, &|at| self.entries[at].0.as_str())
+                .map_err(Some),
             None => self
                 .entries
                 .iter()
-                .position(|(k, _)| k.len() == key.len() && k == key)
-                .ok_or(0),
+                .position(|(k, _)| k.as_str() == key)
+                .ok_or(None),
         }
     }
 
-    /// Adds the entry of a key that [`find`](Self::find) did not find.
-    fn push(&mut self, hash: u32, key: Text, value: V) -> &mut V {
+    fn push(&mut self, hash: Option<u32>, key: Text, value: V) -> &mut V {
         let at = self.entries.len();
         self.entries.push((key, value));
-        match &mut self.positions {
-            Some(positions) => positions.push(hash, at),
-            None if at >= SCAN => self.index(),
-            None => {}
+        match (&mut self.positions, hash) {
+            (Some(positions), Some(hash)) => positions.push(hash, at),
+            _ if at >= SCAN_LIMIT => self.index(),
+            _ => {}
         }
         &mut self.entries[at].1
     }
 
     fn index(&mut self) {
-        self.positions = (self.entries.len() > SCAN).then(|| {
+        self.positions = (self.entries.len() > SCAN_LIMIT).then(|| {
             Box::new(Positions::new(
                 &mut self.entries.iter().map(|(k, _)| k.as_str()),
             ))
@@ -124,7 +121,7 @@ impl<V> OrderedMap<V> {
         Some((key, value))
     }
 
-    /// Returns the value of `key` for a change.
+    /// Returns the value of `key`, which the caller can change.
     pub fn get_mut(&mut self, key: &str) -> Option<&mut V> {
         let at = self.find(key).ok()?;
         Some(&mut self.entries[at].1)
@@ -227,7 +224,7 @@ impl<V> OrderedMap<V> {
         self.entries.iter().map(|(_, value)| value)
     }
 
-    /// Returns the values in the order of the keys, for a change.
+    /// Returns the values in the order of the keys. The caller can change them.
     pub fn values_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut V> + ExactSizeIterator {
         self.entries.iter_mut().map(|(_, value)| value)
     }
@@ -260,7 +257,7 @@ pub struct OccupiedEntry<'a, V> {
 /// The place of a key that an [`OrderedMap`] does not have.
 pub struct VacantEntry<'a, V> {
     map: &'a mut OrderedMap<V>,
-    hash: u32,
+    hash: Option<u32>,
     key: Text,
 }
 
@@ -314,12 +311,13 @@ impl<'a, V> OccupiedEntry<'a, V> {
         &self.map.entries[self.at].1
     }
 
-    /// Returns the value for a change.
+    /// Returns the value, which the caller can change.
     pub fn get_mut(&mut self) -> &mut V {
         &mut self.map.entries[self.at].1
     }
 
-    /// Returns the value for a change, for as long as the borrow of the map.
+    /// Returns the value, which the caller can change for as long as the borrow
+    /// of the map.
     pub fn into_mut(self) -> &'a mut V {
         &mut self.map.entries[self.at].1
     }
@@ -426,8 +424,8 @@ impl<V: fmt::Debug> fmt::Debug for OrderedMap<V> {
     }
 }
 
-/// Returns the value of a key. The program stops when the map does not have
-/// the key, as with `BTreeMap`. Use [`OrderedMap::get`] for a key from a document.
+/// Returns the value of a key. Panics when the map does not have the key, as
+/// `BTreeMap` does. Use [`OrderedMap::get`] for a key from a document.
 impl<V> Index<&str> for OrderedMap<V> {
     type Output = V;
 

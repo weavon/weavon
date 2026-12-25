@@ -118,7 +118,6 @@ pub trait Decode: Sized {
         None
     }
 
-    /// As [`decode_text`](Self::decode_text), for a map of values of the type.
     fn decode_map_text(_text: &str, _max_depth: usize) -> Option<OrderedMap<Self>> {
         None
     }

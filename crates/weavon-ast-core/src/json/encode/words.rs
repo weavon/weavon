@@ -1,5 +1,3 @@
-//! The fast loop for words, spaces and line breaks, which are most of a document.
-
 use crate::Inline;
 
 pub(super) const OPEN: &[u8; 16] = b"{\"t\":\"Str\",\"c\":\"";

@@ -130,7 +130,6 @@ fn a_constant_block_can_be_a_pattern() {
     assert!(!matches!(Block::Para(vec![]), RULE));
 }
 
-/// Checks that each node equals its copy and no other node of the list.
 fn assert_all_different<T: Clone + PartialEq + std::fmt::Debug>(nodes: &[T]) {
     for (i, a) in nodes.iter().enumerate() {
         for (j, b) in nodes.iter().enumerate() {

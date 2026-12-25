@@ -15,7 +15,6 @@ fn entries<V: Clone>(map: &OrderedMap<V>) -> Vec<(Text, V)> {
     map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
 }
 
-/// Compares each way to read `map` with `expected`.
 #[track_caller]
 fn check(map: &OrderedMap<usize>, expected: &[(Text, usize)]) {
     assert_eq!(entries(map), expected);

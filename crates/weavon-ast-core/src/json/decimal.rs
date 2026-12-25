@@ -19,8 +19,6 @@ pub fn small_int(text: &str) -> Option<i64> {
     })
 }
 
-/// Returns the index of the first byte after the JSON number that starts at
-/// `pos`, with the rules of the tape parser.
 pub fn number_end(bytes: &[u8], mut pos: usize) -> Option<usize> {
     let digits = |start: usize| {
         let rest = bytes.get(start..)?;

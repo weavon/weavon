@@ -23,16 +23,13 @@ use crate::{Attr, Block, Inline, MetaValue, OrderedMap, Pandoc, Target, Text};
 /// The largest depth of arrays and objects that this decoder reads. The
 /// decoder uses recursion, so a deeper document goes to the tape path, which
 /// has small stack frames up to the default depth limit.
-const MAX_DEPTH: usize = 128;
+pub(super) const MAX_DEPTH: usize = 128;
 
 /// Reads a document. `None` means that the tape path must read the text.
 pub fn decode_pandoc(text: &str, max_depth: usize) -> Option<Pandoc> {
     decode(text, max_depth, Decoder::pandoc)
 }
 
-/// Reads a map of metadata in the order of the text. The last of two equal
-/// keys wins, at the position of the first one. `None` means that the tape
-/// path must read the text.
 pub fn decode_meta_map(text: &str, max_depth: usize) -> Option<OrderedMap<MetaValue>> {
     decode(text, max_depth, Decoder::ordered_meta_map)
 }
@@ -56,8 +53,6 @@ fn decode<'a, T: Default>(
     decoder.only_space_follows().then_some(value)
 }
 
-/// Each method reads one value. It puts the value into an empty value of the
-/// caller, so that no value moves and one owner frees the parts after a stop.
 struct Decoder<'a> {
     text: &'a str,
     bytes: &'a [u8],
@@ -65,10 +60,7 @@ struct Decoder<'a> {
     /// The number of open arrays and objects.
     depth: usize,
     limit: usize,
-    /// The items of the open inline lists. The end of a list moves its items
-    /// to a vector of the exact length, so no list vector grows.
     inlines: Vec<Inline>,
-    /// The items of the open block lists.
     blocks: Vec<Block>,
 }
 
@@ -116,7 +108,6 @@ impl<'a> Decoder<'a> {
         (self.peek() == Some(byte)).then(|| self.pos += 1)
     }
 
-    /// Reads `text` when it is next, without white space before it.
     fn eat(&mut self, text: &[u8]) -> bool {
         let found = self.bytes[self.pos..].starts_with(text);
         if found {
@@ -190,7 +181,6 @@ impl<'a> Decoder<'a> {
         Some(false)
     }
 
-    /// Reads an array and calls `item` for each item.
     fn items(&mut self, item: &mut dyn FnMut(&mut Self) -> Option<()>) -> Option<()> {
         if self.start()? {
             loop {
@@ -224,27 +214,22 @@ impl<'a> Decoder<'a> {
         Some(())
     }
 
-    /// Reads a string literal without escapes.
     fn name(&mut self) -> Option<&'a str> {
         self.byte(b'"')?;
         self.rest_of_name()
     }
 
-    /// Reads the text and the last quote of a string literal without escapes.
-    /// For all other text it reads nothing.
     #[inline]
     fn rest_of_name(&mut self) -> Option<&'a str> {
         let end = find_special(self.bytes, self.pos)?;
         if self.bytes[end] != b'"' {
             return None;
         }
-        // `self.pos` and `end` are next to ASCII bytes, so they are character boundaries.
         let name = self.text.get(self.pos..end);
         self.pos = end + 1;
         name
     }
 
-    /// Reads the rest of a string literal with escapes, with the rules of the tape parser.
     #[cold]
     #[inline(never)]
     fn escaped(&mut self) -> Option<Text> {
@@ -260,7 +245,6 @@ impl<'a> Decoder<'a> {
         }
     }
 
-    /// Reads a key and the `:` after it.
     fn key(&mut self) -> Option<&'a str> {
         let key = self.name()?;
         self.byte(b':')?;
@@ -306,7 +290,6 @@ impl<'a> Decoder<'a> {
         (value || self.eat(b"false")).then_some(value)
     }
 
-    /// Reads the start of a constructor, `{"t":NAME`.
     fn tag(&mut self) -> Option<&'a str> {
         if self.depth < self.limit && starts_with_6(&self.bytes[self.pos..], br#"{"t":""#) {
             self.pos += 6;
@@ -320,8 +303,6 @@ impl<'a> Decoder<'a> {
         self.name()
     }
 
-    /// Reads the text after the name of a constructor. It is `,"c":` before
-    /// the content, or the `}` of a constructor without content.
     fn has_content(&mut self) -> Option<bool> {
         if starts_with_5(&self.bytes[self.pos..], br#","c":"#) {
             self.pos += 5;
@@ -346,7 +327,6 @@ impl<'a> Decoder<'a> {
         Some(name)
     }
 
-    /// Reads an array of two texts.
     fn texts(&mut self, first: &mut Text, second: &mut Text) -> Option<()> {
         self.open(b'[')?;
         self.text(first)?;
@@ -372,7 +352,6 @@ impl<'a> Decoder<'a> {
         self.close(b']')
     }
 
-    /// Reads the `[`, an attribute and the `,` of an array of fields.
     fn open_attr(&mut self, attr: &mut Attr) -> Option<()> {
         if self.depth + 3 <= self.limit
             && starts_with_12(&self.bytes[self.pos..], br#"[["",[],[]],"#)

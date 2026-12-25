@@ -6,8 +6,6 @@ const T: u64 = b't' as u64;
 const P: u64 = b'p' as u64;
 const O: u64 = b'o' as u64;
 
-/// The parts of `{"t":"Str","c":"`, `{"t":"Space"}` and `{"t":"SoftBreak"}`
-/// as words of 8 bytes. The last byte of the first word tells them apart.
 const TAG_S: u64 = u64::from_le_bytes(*b"{\"t\":\"S\0");
 const STR_END: u64 = u64::from_le_bytes(*b"r\",\"c\":\"");
 const SPACE_END: u64 = u64::from_le_bytes(*b"\0\0\0ace\"}");
@@ -31,7 +29,7 @@ impl<'a> Decoder<'a> {
         let mut pos = self.pos;
         loop {
             let end = if leaf_fits {
-                self.leaf(text, pos)
+                self.leaves(text, pos)
             } else {
                 None
             };
@@ -56,10 +54,8 @@ impl<'a> Decoder<'a> {
         Some(self.inlines.split_off(base))
     }
 
-    /// Reads a word without escapes, a space, a word and a space, or a soft break
-    /// in compact form at `pos`, and returns the position after it.
     #[inline(always)]
-    fn leaf(&mut self, text: &'a str, pos: usize) -> Option<usize> {
+    fn leaves(&mut self, text: &'a str, pos: usize) -> Option<usize> {
         let bytes = text.as_bytes();
         let (first, rest) = bytes.get(pos..)?.split_first_chunk::<8>()?;
         let (second, _) = rest.split_first_chunk::<8>()?;
@@ -100,7 +96,6 @@ impl<'a> Decoder<'a> {
         Some(self.pos)
     }
 
-    /// Reads an inline and puts it on the stack.
     #[inline(never)]
     fn inline(&mut self) -> Option<()> {
         let name = self.tag()?;
@@ -187,7 +182,6 @@ impl<'a> Decoder<'a> {
         Some(())
     }
 
-    /// Reads a record `Citation` with its keys in the order of Pandoc.
     fn citation(&mut self, out: &mut Vec<Citation>) -> Option<()> {
         out.push(Citation {
             id: Text::default(),
@@ -224,7 +218,6 @@ impl<'a> Decoder<'a> {
         self.end()
     }
 
-    /// Reads `text`, a quoted key and its `:`, with or without white space.
     fn field(&mut self, text: &[u8]) -> Option<()> {
         if self.eat(text) {
             return Some(());

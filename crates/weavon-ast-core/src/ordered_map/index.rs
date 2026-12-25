@@ -1,13 +1,9 @@
-//! A hash table from a key to its position. It holds no key and no value, so
-//! the program has one copy of the code for all value types.
-
 use std::hash::{BuildHasher, RandomState};
 
-/// A slot without an entry. No entry has the position `u32::MAX`, because
-/// that many keys need more than 96 GiB.
 const FREE: u64 = u64::MAX;
 
 const fn slot(hash: u32, at: usize) -> u64 {
+    debug_assert!(at < u32::MAX as usize);
     (hash as u64) << 32 | at as u64
 }
 
@@ -19,13 +15,9 @@ const fn hash_of(slot: u64) -> u32 {
     (slot >> 32) as u32
 }
 
-/// The positions of the keys, in an open-addressed table with linear probing.
 #[derive(Clone)]
 pub(super) struct Positions {
-    /// The seed is random, so that a document cannot contain keys that are
-    /// chosen to have equal hashes.
     seed: RandomState,
-    /// At most half of the slots have an entry. The length is a power of two.
     slots: Vec<u64>,
 }
 
@@ -49,7 +41,6 @@ impl Positions {
         self.slots.len() - 1
     }
 
-    /// Returns the position of `key`, or the hash of an absent key.
     pub(super) fn find<'k>(
         &self,
         key: &str,
@@ -82,7 +73,6 @@ impl Positions {
         self.slots[home & mask] = new;
     }
 
-    /// Adds the last position, `at`, for a key with `hash`.
     pub(super) fn push(&mut self, hash: u32, at: usize) {
         if 2 * at >= self.slots.len() {
             let size = 2 * self.slots.len();
@@ -95,7 +85,6 @@ impl Positions {
         self.place(slot(hash, at));
     }
 
-    /// Removes `key` from the position `at` of `count` positions.
     pub(super) fn remove(&mut self, key: &str, at: usize, count: usize) {
         self.remove_hash(self.hash(key), at);
         if at + 1 < count {
@@ -103,7 +92,6 @@ impl Positions {
         }
     }
 
-    /// Makes each position after `at` one less.
     fn close_gap(&mut self, at: usize) {
         for slot in &mut self.slots {
             if *slot != FREE && position(*slot) > at {
@@ -148,8 +136,6 @@ mod tests {
         table
     }
 
-    /// Checks that each hash gives its positions, in order of insertion for
-    /// equal hashes, and that an absent hash gives none.
     fn check(table: &Positions, hashes: &[u32]) {
         for (at, &hash) in hashes.iter().enumerate() {
             assert_eq!(table.find_hash(hash, &|found| found == at), Some(at));

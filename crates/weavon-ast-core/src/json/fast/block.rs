@@ -46,7 +46,6 @@ impl<'a> Decoder<'a> {
         Some(())
     }
 
-    /// Reads a block and puts it on the stack.
     #[inline(never)]
     fn block(&mut self) -> Option<()> {
         let name = self.tag()?;
@@ -284,7 +283,6 @@ impl<'a> Decoder<'a> {
         })
     }
 
-    /// Reads the entries of a map of metadata, and stops when `add` returns `false`.
     fn meta_entries(&mut self, add: &mut dyn FnMut(Text, MetaValue) -> bool) -> Option<()> {
         self.open(b'{')?;
         self.skip_space();

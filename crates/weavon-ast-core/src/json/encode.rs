@@ -78,14 +78,13 @@ fn write_escaped_word(out: &mut Out<'_>, text: &str) {
 fn write_escaped_bytes_slow(out: &mut Out<'_>, text: &str) {
     let mut rest = text.as_bytes();
     while let Some((block, after)) = rest.split_first_chunk() {
-        out.text(block);
         let special = super::swar::special_bits(u64::from_le_bytes(*block));
-        if special == 0 {
+        let plain = special.trailing_zeros() as usize / 8;
+        out.start_of(block, plain);
+        if plain == block.len() {
             rest = after;
             continue;
         }
-        let plain = special.trailing_zeros() as usize / 8;
-        out.remove_last(block.len() - plain);
         write_escape(out, block[plain]);
         rest = &rest[plain + 1..];
     }
@@ -417,7 +416,6 @@ mod tests {
     use super::*;
 
     const LARGEST_PIECE: usize = 72 << 10;
-    /// A text of this length is a large part of one piece.
     const LONG: usize = 8 << 10;
 
     fn json<T: Encode + ?Sized>(value: &T) -> String {
