@@ -69,7 +69,7 @@ fn man_table_with_no_rows_returns_empty_table() {
         doc.blocks,
         vec![
             Block::Para(vec![Inline::Str("x".into())]),
-            Block::Table(Box::new(Table::default())),
+            Block::Table(Box::default()),
             Block::Para(vec![Inline::Str("y".into())]),
         ]
     );

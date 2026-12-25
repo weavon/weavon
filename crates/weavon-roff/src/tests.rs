@@ -565,7 +565,7 @@ fn ms_uses_plain_code_for_an_unknown_language() {
         ..Pandoc::default()
     };
     let text = render("ms", &doc, &WriterOptions::default(), &mut Context::pure()).unwrap();
-    assert_eq!(text, ".IP\n.nf\n\\f[C]\nprint(1)\n\\f[]\n.fi");
+    assert_eq!(text, ".IP\n.nf\n\\f[CR]\nprint(1)\n\\f[]\n.fi");
 }
 
 #[test]
@@ -799,7 +799,7 @@ fn roff_writers_match_pandoc_on_block_edge_spaces_and_breaks() {
                 vec![Inline::LineBreak, Inline::Str("x".into())],
             )],
         ),
-        ".SH \n.PD 0\n.P\n.PD\nx"
+        ".SH  x"
     );
     assert_eq!(
         run(
@@ -819,7 +819,7 @@ fn roff_writers_match_pandoc_on_block_edge_spaces_and_breaks() {
                 vec![Inline::Str("b".into())],
             ])],
         ),
-        ".PP\n\\ x\n.PD 0\n.P\n.PD\nb"
+        ".PP\n\\ x\n.br\nb"
     );
     assert_eq!(
         run(
@@ -900,17 +900,15 @@ fn ms_figure_center_count_ignores_caption_wrapping() {
         run(&figure(words)),
         "\\\" .IMAGE \"a.png\"\n.ce 3\naaaa bbbb cccc dddd\neeee\n.br\nx\n.sp 1"
     );
-    // The spaces of a term do not break, but `.ce` counts the lines of the
-    // caption as if they did.
     let caption = vec![Inline::Space, Inline::LineBreak, Inline::Str("x".into())];
     let term = vec![Inline::Note(figure(caption).blocks)];
     let list = Pandoc {
-        blocks: vec![Block::DefinitionList(vec![(term, vec![])])],
+        blocks: vec![Block::DefinitionList(vec![(term, vec![vec![]])])],
         ..Pandoc::default()
     };
     assert_eq!(
         run(&list),
-        ".IP \"\\f[B]\\**\n.FS\n\\\" .IMAGE \"a.png\"\n.ce 2\n \n.br\nx\n.sp 1\n.FE\n\\f[R]\" 3"
+        ".box pandoc*fn1\n.ev pandoc*fn1\n\\**\n.br\n.ev\n.box\n.chop pandoc*fn1\n.IP \"\\f[B]\\*[pandoc*fn1]\\f[R]\" 3\n.FS\n\\\" .IMAGE \"a.png\"\n.ce 2\n.br\nx\n.sp 1\n.FE\n.RS 3\n.RE"
     );
 }
 
