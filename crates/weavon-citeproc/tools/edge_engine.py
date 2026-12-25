@@ -61,7 +61,10 @@ def cases():
         md = "[" + "; ".join(f"@d{n}" for n in range(len(DATES))) + "]"
         yield f"date-empty-{kind}", cite(TITLE + each), md, [f"dates.{kind}"], {}
     subset = '<!DOCTYPE style [<!ENTITY e "p<![CDATA[x]]><b>q</b><!-- c -->r">]>'
-    yield "xml-entity-cdata", subset + cite('<text value="[&e;]"/>'), "[@new]", [], {}
+    term_style = cite('<text term="anonymous"/>').replace(
+        "</terms>", '<term name="anonymous">[&e;]</term></terms>', 1
+    )
+    yield "xml-entity-cdata", subset + term_style, "[@new]", [], {}
     yield "xml-attribute-line-feed", cite('<text value="a&#10;b" prefix="( "/>'), "[@new]", [], {}
     md = "引用 [@m1]。多个 [@j1; @m1; @j2; @w1]，页码 [@j2, 34]，[@n1; @c1; @t1]。@m1 说。"
     yield "gbt-7714-zh", GBT_STYLE, md, [], {"lang": "zh-CN"}
