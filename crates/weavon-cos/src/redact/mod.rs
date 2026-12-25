@@ -13,7 +13,6 @@ mod uses;
 mod verify;
 mod walk;
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
 pub(crate) use markup::is_inline_element;
@@ -23,6 +22,7 @@ pub use verify::{
     verify_redaction,
 };
 
+use weavon_core::SortCold as _;
 use weavon_core::byte_source::SliceSource;
 
 use crate::content;
@@ -35,6 +35,7 @@ use crate::forms::FieldTree;
 use crate::forms::flatten::prune_field_tree;
 use crate::geometry::{Bounds, Matrix, number};
 use crate::limits::Limit;
+use crate::map::CosSet;
 use crate::object::{Dict, ObjRef, Object, PdfString};
 use crate::output::Layout;
 use crate::overlay::{Node, Overlay, Rewrite, Stream};
@@ -228,7 +229,7 @@ pub fn redact_pdf(
 ) -> Result<RedactStats> {
     let PageTree { pages, nodes } = doc.page_tree(doc.limits())?;
     let mut patterns = Vec::new();
-    let mut regions: BTreeMap<usize, Vec<Bounds>> = BTreeMap::new();
+    let mut regions: Vec<Vec<Bounds>> = vec![Vec::new(); pages.len()];
     for target in targets {
         match target {
             RedactTarget::Region { page, rect } => {
@@ -238,10 +239,7 @@ pub fn redact_pdf(
                         reason: "the document has no page with this number",
                     });
                 }
-                regions
-                    .entry(page - 1)
-                    .or_default()
-                    .push(Bounds::of_rect(*rect));
+                regions[page - 1].push(Bounds::of_rect(*rect));
             }
             RedactTarget::Text { text, ignore_case } => {
                 patterns.push(Pattern::new(text, *ignore_case).ok_or(CosError::Invalid(
@@ -274,16 +272,14 @@ pub fn redact_pdf(
         patterns: &patterns,
         options,
         label,
-        removed: BTreeSet::new(),
+        removed: CosSet::new(),
         stats: RedactStats::default(),
     };
     if !patterns.is_empty() {
         run.redactor.names.read(&overlay)?;
     }
     for (index, page) in pages.iter().enumerate() {
-        let empty = Vec::new();
-        let regions = regions.get(&index).unwrap_or(&empty);
-        run.page(&mut overlay, page, index + 1, regions)?;
+        run.page(&mut overlay, page, index + 1, &regions[index])?;
     }
     for node in nodes.iter() {
         if let Some(mut dict) = overlay.dict(Some(&Object::Ref(node.r)))?
@@ -293,13 +289,14 @@ pub fn redact_pdf(
         }
     }
     if let Some(tree) = &tree {
-        let widgets: Vec<ObjRef> = run
+        let mut widgets: Vec<ObjRef> = run
             .removed
             .iter()
             .copied()
             .filter(|r| tree.parents.contains_key(r))
             .collect();
         if !widgets.is_empty() {
+            widgets.sort_cold();
             prune_field_tree(&mut overlay, tree, &widgets)?;
         }
     }
@@ -315,7 +312,7 @@ pub fn redact_pdf(
     }
     let rewrite = Rewrite {
         layout: Layout::Plain,
-        redirects: BTreeMap::new(),
+        redirects: Vec::new(),
         keep_id: false,
     };
     overlay.write_rewrite(&rewrite, out)?;
@@ -336,7 +333,7 @@ struct Run<'r> {
     patterns: &'r [Pattern],
     options: &'r RedactOptions,
     label: Option<Vec<u8>>,
-    removed: BTreeSet<ObjRef>,
+    removed: CosSet<ObjRef>,
     stats: RedactStats,
 }
 

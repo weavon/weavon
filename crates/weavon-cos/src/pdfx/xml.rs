@@ -1,5 +1,4 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -10,6 +9,7 @@ use weavon_core::shared::xml_scan::{
 
 use crate::error::{CosError, Result};
 use crate::limits::{CosLimits, Limit};
+use crate::map::CosMap;
 
 pub(super) const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 pub(super) const XML: &str = "http://www.w3.org/XML/1998/namespace";
@@ -84,15 +84,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Cow<'_, str>> {
 }
 
 struct Namespaces {
-    bindings: HashMap<String, Vec<Rc<str>>>,
+    bindings: CosMap<String, Vec<Rc<str>>>,
 }
 
 impl Namespaces {
     fn new() -> Self {
-        let xml = ("xml".to_owned(), vec![XML.into()]);
-        Namespaces {
-            bindings: HashMap::from([xml]),
-        }
+        let mut bindings = CosMap::new();
+        bindings.insert("xml".to_owned(), vec![XML.into()]);
+        Namespaces { bindings }
     }
 
     fn qname(&self, name: &str, is_attribute: bool) -> Result<QName> {
@@ -261,8 +260,7 @@ fn open_element<'t>(
         if let Some(prefix) = prefix {
             namespaces
                 .bindings
-                .entry(prefix.to_owned())
-                .or_default()
+                .get_or_default(prefix.to_owned())
                 .push(value.as_str().into());
             prefixes.push(prefix);
         }

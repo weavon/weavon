@@ -1,5 +1,6 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
+
+use weavon_core::SortCold as _;
 
 use crate::content::{self, Item, Unused};
 use crate::doc::CosDoc;
@@ -7,6 +8,7 @@ use crate::error::{CosError, Result, skip_damage};
 use crate::filters::flate_encode;
 use crate::geometry::{Bounds, Matrix, number};
 use crate::limits::{CosLimits, FormWork, Limit};
+use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, Name, ObjRef, Object, PdfString};
 use crate::overlay::{Node, Overlay, Stream};
 use crate::redact::names::Names;
@@ -15,7 +17,6 @@ use crate::redact::structure::{Span, TEXT_KEYS};
 use crate::redact::walk::{Fonts, Glyph, Mark, reading_order, walk};
 use crate::redact::{RedactStats, image, inline_image};
 use crate::serialize::{write_dict, write_object};
-use crate::sort::insert_all;
 use crate::syntax::is_one_of;
 use crate::text;
 
@@ -29,13 +30,13 @@ pub(crate) struct Outcome {
 
 #[derive(Clone)]
 enum Invoked {
-    Names(BTreeSet<(&'static [u8], Name)>),
+    Names(CosSet<(&'static [u8], Name)>),
     Any,
 }
 
 impl Invoked {
     fn none() -> Invoked {
-        Invoked::Names(BTreeSet::new())
+        Invoked::Names(CosSet::new())
     }
 
     fn extend(&mut self, other: &Invoked) {
@@ -85,17 +86,17 @@ pub(crate) struct Redactor<'p> {
     patterns: &'p [Pattern],
     strips_images: bool,
     fonts: Fonts,
-    forms: HashMap<FormKey, (FormResult, FormWork)>,
-    sources: HashMap<ObjRef, Option<Rc<FormSource>>>,
+    forms: CosMap<FormKey, (FormResult, FormWork)>,
+    sources: CosMap<ObjRef, Option<Rc<FormSource>>>,
     stack: Vec<ObjRef>,
     page: Option<ObjRef>,
     work: FormWork,
     pub(crate) names: Names<'p>,
     pub(crate) stats: RedactStats,
-    pub(crate) redacted: BTreeSet<ObjRef>,
-    pub(crate) walked: BTreeSet<ObjRef>,
-    pub(crate) lost: BTreeSet<Span>,
-    pub(crate) copies: BTreeMap<ObjRef, ObjRef>,
+    pub(crate) redacted: CosSet<ObjRef>,
+    pub(crate) walked: CosSet<ObjRef>,
+    pub(crate) lost: CosSet<Span>,
+    pub(crate) copies: CosMap<ObjRef, ObjRef>,
 }
 
 /// The operators that build, clip or paint a path (ISO 32000-1, Table 59
@@ -108,17 +109,17 @@ impl<'p> Redactor<'p> {
             patterns,
             strips_images,
             fonts: Fonts::default(),
-            forms: HashMap::new(),
-            sources: HashMap::new(),
+            forms: CosMap::new(),
+            sources: CosMap::new(),
             stack: Vec::new(),
             page: None,
             work: FormWork::default(),
             names: Names::new(patterns, limits),
             stats: RedactStats::default(),
-            redacted: BTreeSet::new(),
-            walked: BTreeSet::new(),
-            lost: BTreeSet::new(),
-            copies: BTreeMap::new(),
+            redacted: CosSet::new(),
+            walked: CosSet::new(),
+            lost: CosSet::new(),
+            copies: CosMap::new(),
         }
     }
 
@@ -172,19 +173,21 @@ impl<'p> Redactor<'p> {
         let in_region = |bounds: &Bounds| {
             !bounds.is_finite() || regions.iter().any(|region| region.overlaps(*bounds))
         };
-        let mut drop = BTreeSet::new();
-        let mut replace: HashMap<usize, Vec<Item>> = HashMap::new();
+        let mut drop = CosSet::new();
+        let mut replace: CosMap<usize, Vec<Item>> = CosMap::new();
         let mut boxes = Vec::new();
         let mut invoked = Invoked::none();
         let mut properties_changed = false;
         for index in held {
             self.stats.images += 1;
             drop.insert(index);
-            if let Some(Mark::Image(bounds)) = found.marks.get(&index) {
+            if let Ok(pos) = found.marks.binary_search_by_key(&index, |&(i, _)| i)
+                && let Mark::Image(bounds) = &found.marks[pos].1
+            {
                 boxes.push(*bounds);
             }
         }
-        for (&index, mark) in &found.marks {
+        for &(index, ref mark) in &found.marks {
             match mark {
                 Mark::Path {
                     first,
@@ -232,8 +235,10 @@ impl<'p> Redactor<'p> {
                 _ => {}
             }
         }
-        let gone: BTreeSet<usize> = insert_all(drop.iter().chain(replace.keys()).copied());
-        for (&index, mark) in &found.marks {
+        let mut gone: Vec<usize> = drop.iter().chain(replace.keys()).copied().collect();
+        gone.sort_cold();
+        gone.dedup();
+        for &(index, ref mark) in &found.marks {
             let Mark::Marked {
                 glyphs,
                 items: held,
@@ -241,8 +246,9 @@ impl<'p> Redactor<'p> {
             else {
                 continue;
             };
+            let pos = gone.partition_point(|&i| i < held.start);
             let lost = removed[glyphs.clone()].contains(&true)
-                || gone.range(held.clone()).next().is_some();
+                || gone.get(pos).is_some_and(|&i| i < held.end);
             match self.marked_content(overlay, &items[index], lost, &resources)? {
                 Some(Stripped::Inline(item)) => {
                     replace.insert(index, vec![item]);
@@ -385,15 +391,13 @@ impl<'p> Redactor<'p> {
         if self.patterns.is_empty() {
             return removed;
         }
-        for range in pattern::find(
-            self.patterns,
-            glyphs.iter().map(|glyph| glyph.text.as_str()),
-        ) {
+        let glyph_texts: Vec<&str> = glyphs.iter().map(|glyph| glyph.text.as_str()).collect();
+        for range in pattern::find(self.patterns, &glyph_texts) {
             removed[range].fill(true);
         }
         let order = reading_order(glyphs);
-        let texts = order.iter().map(|&at| glyphs[at].text.as_str());
-        for range in pattern::find(self.patterns, texts) {
+        let texts: Vec<&str> = order.iter().map(|&at| glyphs[at].text.as_str()).collect();
+        for range in pattern::find(self.patterns, &texts) {
             for &at in &order[range] {
                 removed[at] = true;
             }

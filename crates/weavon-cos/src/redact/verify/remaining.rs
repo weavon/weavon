@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use crate::map::CosSet;
 
 use super::Check;
 use crate::content::{Item, Unused};
@@ -49,7 +49,7 @@ pub struct PdfAudit {
 
 pub(super) struct Reader<'p> {
     names: Names<'p>,
-    name_texts: BTreeSet<String>,
+    name_texts: CosSet<String>,
     texts: Vec<String>,
     holds_target: bool,
     binary_files: Vec<ObjRef>,
@@ -162,7 +162,7 @@ fn read(doc: &CosDoc<'_>, targets: &[RedactTarget], audit: Option<PdfAudit>) -> 
         texts: (0..patterns.len()).collect(),
         reader: Some(Reader {
             names,
-            name_texts: BTreeSet::new(),
+            name_texts: CosSet::new(),
             texts: Vec::new(),
             holds_target: false,
             binary_files: Vec::new(),
@@ -185,7 +185,7 @@ fn read(doc: &CosDoc<'_>, targets: &[RedactTarget], audit: Option<PdfAudit>) -> 
         return Ok(PdfAudit::default());
     };
     let mut holds_target = reader.holds_target || !check.leaks.is_empty();
-    reader.texts.extend(reader.name_texts);
+    reader.texts.extend(reader.name_texts.into_sorted_vec());
     for text in &mut reader.texts {
         let mut patterns_of_text = patterns.iter();
         if patterns_of_text.any(|pattern| pattern::contains(pattern, text)) {
@@ -197,7 +197,7 @@ fn read(doc: &CosDoc<'_>, targets: &[RedactTarget], audit: Option<PdfAudit>) -> 
         text: RemainingText {
             texts: reader.texts,
             holds_target,
-            unchecked: check.unchecked.into_iter().collect(),
+            unchecked: check.unchecked.into_sorted_vec(),
             binary_files: reader.binary_files,
         },
         ..reader.audit.unwrap_or_default()

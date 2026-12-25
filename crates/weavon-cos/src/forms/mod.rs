@@ -4,8 +4,6 @@ pub(crate) mod flatten;
 pub(crate) mod merge;
 mod tags;
 
-use std::collections::{BTreeMap, BTreeSet};
-
 pub use fill::{FillOptions, FillValue, fill_form};
 
 use crate::doc::CosDoc;
@@ -13,6 +11,7 @@ use crate::edit::Rect;
 use crate::error::{CosError, Result};
 use crate::geometry::Bounds;
 use crate::limits::Limit;
+use crate::map::CosMap;
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::{Node, Overlay};
 use crate::text;
@@ -229,7 +228,7 @@ pub(crate) struct FieldTree {
     pub(crate) form_ref: Option<ObjRef>,
     pub(crate) form: Dict,
     pub(crate) fields: Vec<TerminalField>,
-    pub(crate) parents: BTreeMap<ObjRef, Option<ObjRef>>,
+    pub(crate) parents: CosMap<ObjRef, Option<ObjRef>>,
 }
 
 impl FieldTree {
@@ -243,10 +242,10 @@ impl FieldTree {
             form_ref,
             form,
             fields: Vec::new(),
-            parents: BTreeMap::new(),
+            parents: CosMap::new(),
         };
         let roots = overlay.array(tree.form.get(b"Fields"))?.unwrap_or_default();
-        let mut path = BTreeSet::new();
+        let mut path = Vec::new();
         for root in roots.iter().filter_map(Object::as_reference) {
             tree.walk(overlay, root, None, &Dict::new(), "", &mut path)?;
         }
@@ -260,17 +259,18 @@ impl FieldTree {
         parent: Option<ObjRef>,
         inherited: &Dict,
         prefix: &str,
-        path: &mut BTreeSet<ObjRef>,
+        path: &mut Vec<ObjRef>,
     ) -> Result<()> {
         overlay.limits().check()?;
-        if !path.insert(r) {
+        if path.contains(&r) {
             return Err(CosError::Cycle(r));
         }
+        path.push(r);
         if path.len() > overlay.limits().max_depth {
             return Err(CosError::Limit(Limit::Depth));
         }
         let Some(dict) = overlay.dict(Some(&Object::Ref(r)))? else {
-            path.remove(&r);
+            path.pop();
             return Ok(());
         };
         self.parents.insert(r, parent);
@@ -323,7 +323,7 @@ impl FieldTree {
                 self.walk(overlay, kid, Some(r), &own, &name, path)?;
             }
         }
-        path.remove(&r);
+        path.pop();
         Ok(())
     }
 
@@ -434,8 +434,8 @@ pub(crate) fn choice_options(
 /// Returns the 1-based number of the page whose `/Annots` holds each
 /// annotation. The `/P` entry of an annotation is optional, so the
 /// `/Annots` arrays are the record of the page (ISO 32000-1, Table 164).
-pub(crate) fn annotation_pages(overlay: &Overlay<'_, '_>) -> Result<BTreeMap<ObjRef, usize>> {
-    let mut pages = BTreeMap::new();
+pub(crate) fn annotation_pages(overlay: &Overlay<'_, '_>) -> Result<CosMap<ObjRef, usize>> {
+    let mut pages = CosMap::new();
     for (index, page) in overlay.doc().pages()?.iter().enumerate() {
         overlay.limits().check()?;
         let dict = match overlay.changed(page.r) {
@@ -448,7 +448,7 @@ pub(crate) fn annotation_pages(overlay: &Overlay<'_, '_>) -> Result<BTreeMap<Obj
             .iter()
             .filter_map(Object::as_reference)
         {
-            pages.entry(annot).or_insert(index + 1);
+            pages.get_or_insert(annot, index + 1);
         }
     }
     Ok(pages)

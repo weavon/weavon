@@ -1,9 +1,8 @@
 //! The outline of a merged file (ISO 32000-1, 12.3.3).
 
-use std::collections::BTreeSet;
-
 use crate::error::{CosError, Result};
 use crate::limits::{CosLimits, Limit};
+use crate::map::CosSet;
 use crate::object::{Dict, Indirect, ObjRef, Object};
 use crate::rewrite::{Copier, Source};
 
@@ -41,7 +40,7 @@ impl<'a, 's> Outline<'a, 's> {
                 copier: &mut *copier,
                 source,
                 limits,
-                seen: BTreeSet::new(),
+                seen: CosSet::new(),
             };
             top.extend(read.level(root.get_ref(b"First"), 0)?);
             if let Object::Ref(old_root) = old_root {
@@ -76,7 +75,7 @@ struct Read<'c, 'a, 's> {
     copier: &'c mut Copier<'a, 's>,
     source: Source<'a, 's>,
     limits: &'c CosLimits,
-    seen: BTreeSet<ObjRef>,
+    seen: CosSet<ObjRef>,
 }
 
 impl<'a, 's> Read<'_, 'a, 's> {

@@ -1,7 +1,8 @@
 //! The text of data that has no format of its own in PDF.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+
+use crate::map::CosSet;
 use std::ops::Range;
 
 use super::icc::{self, Names};
@@ -48,7 +49,7 @@ pub(super) fn read(data: &[u8]) -> Option<Plain> {
         _ => AFTER_CYRILLIC,
     };
     let mut texts = Vec::new();
-    let mut known = HashSet::new();
+    let mut known = CosSet::new();
     for text in &shown {
         texts.extend(with_open_edges(text, first_end));
         if whole.is_some() {
@@ -124,7 +125,7 @@ fn readings(text: &str) -> Vec<String> {
         return texts;
     }
     let ended = shown(&text.replace(MARKUP_DIVIDER, "\0")).text.into_owned();
-    let known: HashSet<&str> = texts
+    let known: CosSet<&str> = texts
         .iter()
         .flat_map(|text| text.split(is_control))
         .collect();

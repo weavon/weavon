@@ -1,6 +1,6 @@
 //! The extension schemas of a packet (ISO 19005-2, 6.6.2.3.3).
 
-use std::collections::BTreeMap;
+use crate::map::CosMap;
 
 use super::types::{self, Structure, Structures};
 use super::value::{Item, Value};
@@ -84,10 +84,9 @@ fn schema(value: &Value) -> Option<Structure> {
         let texts = "type namespaceURI prefix description";
         let found = description(&item.value, TYPE, texts, "field", "")?;
         let [name, namespace, ..] = found.texts;
-        let structure = structures.entry(name.to_owned());
-        structure.or_insert_with(|| Structure {
+        structures.get_or_insert_with(name.to_owned(), || Structure {
             namespace: namespace.to_owned(),
-            fields: BTreeMap::new(),
+            fields: CosMap::new(),
             types: Structures::new(),
         });
         lists.push((name, found.list));
@@ -99,12 +98,11 @@ fn schema(value: &Value) -> Option<Structure> {
             let [name, value_type, ..] = found.texts;
             let value_type = types::parse(value_type, &structures)?;
             if let Some(structure) = structures.get_mut(structure) {
-                let field = structure.fields.entry(name.to_owned());
-                field.or_insert(value_type);
+                structure.fields.get_or_insert(name.to_owned(), value_type);
             }
         }
     }
-    let mut properties = BTreeMap::new();
+    let mut properties = CosMap::new();
     for item in found.list {
         let texts = "name valueType category description";
         let found = description(&item.value, PROPERTY, texts, "", "")?;
@@ -113,8 +111,7 @@ fn schema(value: &Value) -> Option<Structure> {
             return None;
         }
         let value_type = types::parse(value_type, &structures)?;
-        let property = properties.entry(name.to_owned());
-        property.or_insert(value_type);
+        properties.get_or_insert(name.to_owned(), value_type);
     }
     Some(Structure {
         namespace: namespace.to_owned(),
