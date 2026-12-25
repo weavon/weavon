@@ -69,13 +69,6 @@ pub(super) fn option_lines() -> &'static str {
     )
 }
 
-/// A device holds no file, so no data file of the user is found.
-const NO_FOLDER: &str = if cfg!(windows) {
-    r"\\.\NUL"
-} else {
-    "/dev/null"
-};
-
 const LINT: u8 = 1;
 const AUDIT: u8 = 2;
 const FONTS: u8 = 4;
@@ -448,7 +441,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         }
         settings
             .data_dir
-            .get_or_insert_with(|| NO_FOLDER.to_owned());
+            .get_or_insert_with(|| crate::NO_FOLDER.to_owned());
     }
     if preflight {
         return preflight::check(

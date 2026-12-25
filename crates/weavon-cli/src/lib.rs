@@ -78,7 +78,7 @@ pub fn try_fast_version() -> Option<i32> {
     let program = fast_version_program(&arg0)?;
     let mode = resolve_fast_version_mode(program).filter(|mode| memory::rts::no_options(*mode))?;
     let display_program = if mode.is_native() { "weavon" } else { program };
-    let text = info::version_text(display_program, &default_user_data_dir());
+    let text = info::version_text(display_program, &user_data_dir_text());
     Some(exit_code(write_stdout_text(&text).map(|()| 0), None))
 }
 
@@ -144,7 +144,7 @@ pub fn main_with_args(mut args: Vec<String>) -> i32 {
             && let Some(mode) = resolve_fast_version_mode(&program)
         {
             let display_program = if mode.is_native() { "weavon" } else { &program };
-            let dir = default_user_data_dir();
+            let dir = user_data_dir_text();
             let text = info::version_text(display_program, &dir);
             return exit_code(write_stdout_text(&text).map(|()| 0), None);
         }
@@ -158,7 +158,7 @@ pub fn main_with_args(mut args: Vec<String>) -> i32 {
                 let result = if version_requested(arguments) {
                     write_stdout_text(&info::version_text(
                         server_program(&program),
-                        &default_user_data_dir(),
+                        &user_data_dir_text(),
                     ))
                 } else {
                     memory::child_isolation().and_then(|isolation| {
@@ -298,7 +298,7 @@ fn run_server(program: &str, mode: CompatMode, mut arguments: Vec<String>) -> i3
         // Pandoc prints the text of `pandoc --version`.
         Ok(ServerCliAction::Version(_)) => write_stdout_text(&info::version_text(
             server_program(program),
-            &default_user_data_dir(),
+            &user_data_dir_text(),
         )),
         Err(error) if json => Err(opt_err(&error.to_string())),
         Err(error) => {
@@ -403,9 +403,33 @@ fn program_name(args: &[String]) -> String {
     }
 }
 
-/// Returns the default user data directory: `$XDG_DATA_HOME/pandoc`, else
-/// `$HOME/.local/share/pandoc`, else `$HOME/.pandoc` when only that exists.
+/// A device holds no file, so a search in this folder finds nothing.
+pub(crate) const NO_FOLDER: &str = if cfg!(windows) {
+    r"\\.\NUL"
+} else {
+    "/dev/null"
+};
+
+/// Returns the folder in which a run with no `--data-dir` looks for user data
+/// files: [`user_data_dir_text`], or [`NO_FOLDER`] when that is empty. An empty
+/// name is the working folder in a search.
 pub fn default_user_data_dir() -> String {
+    let dir = user_data_dir_text();
+    if dir.is_empty() {
+        NO_FOLDER.to_owned()
+    } else {
+        dir
+    }
+}
+
+/// Returns the user data directory as `--version` shows it:
+/// `$PANDOC_USER_DATA_DIR` as it is, also when it is empty or does not exist.
+/// Without that variable it is `$XDG_DATA_HOME/pandoc`, else
+/// `$HOME/.local/share/pandoc`, else `$HOME/.pandoc` when only that exists.
+pub fn user_data_dir_text() -> String {
+    if let Some(dir) = std::env::var_os("PANDOC_USER_DATA_DIR") {
+        return dir.to_string_lossy().into_owned();
+    }
     if let Some(xdg) = std::env::var("XDG_DATA_HOME")
         .ok()
         .filter(|v| !v.is_empty())
@@ -505,7 +529,7 @@ impl defaults::Loader for NativeEnvironment {
     }
 
     fn user_data_dir(&mut self, data_dir: Option<&str>) -> String {
-        data_dir.map_or_else(default_user_data_dir, str::to_owned)
+        data_dir.map_or_else(user_data_dir_text, str::to_owned)
     }
 
     fn extra_data_dirs(&mut self) -> Vec<String> {
@@ -629,10 +653,7 @@ fn run_checked(
 ) -> Result<i32> {
     if version_requested(rest) {
         let display_program = if mode.is_native() { "weavon" } else { program };
-        write_stdout_text(&info::version_text(
-            display_program,
-            &default_user_data_dir(),
-        ))?;
+        write_stdout_text(&info::version_text(display_program, &user_data_dir_text()))?;
         return Ok(0);
     }
     if mode.is_native() {
@@ -646,7 +667,7 @@ fn run_checked(
             match name.as_str() {
                 "help" => return help::run(arguments),
                 "version" if arguments.is_empty() && is_word() => {
-                    let text = info::version_text("weavon", &default_user_data_dir());
+                    let text = info::version_text("weavon", &user_data_dir_text());
                     write_stdout(text.as_bytes())?;
                     return Ok(0);
                 }
@@ -689,10 +710,7 @@ fn run_checked(
 }
 
 fn run_info(command: &cli::InfoCommand, program: &str, settings: &Settings) -> Result<()> {
-    let data_dir = settings
-        .data_dir
-        .clone()
-        .unwrap_or_else(default_user_data_dir);
+    let data_dir = settings.data_dir.clone().unwrap_or_else(user_data_dir_text);
     let mut bytes = info::run(command, program, &data_dir, settings.native.mode)?;
     if matches!(command, cli::InfoCommand::ListInputFormats) && settings.native.mode.is_native() {
         let (formats, refused) = pack_loader::plugin_formats();
