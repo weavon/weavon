@@ -101,8 +101,8 @@ fn read_key(
         return None;
     }
     let mut options = options.clone();
-    let reads_included_files = options.extensions.contains(Extension::XInclude);
-    if !reads_included_files {
+    let exp = options.extensions;
+    if !exp.contains(Extension::XInclude) && !exp.contains(Extension::XCharts) {
         if from != Some(FormatId::Ipynb) {
             options.output_format = None;
         }

@@ -155,6 +155,7 @@ impl JoinReader {
                 Some(reader) => {
                     let mut doc = reader.read(&format, settings, vec![input], options, context)?;
                     include(&mut doc, &name, options, settings, context)?;
+                    charts(&mut doc, &name, options, settings, context)?;
                     doc
                 }
                 None => self.read_in_own_format(settings, input, options, context)?,
@@ -212,6 +213,7 @@ impl JoinReader {
             remove_east_asian_line_breaks(&mut part);
         }
         include(&mut part, &names[0], &options, settings, context)?;
+        charts(&mut part, &names[0], &options, settings, context)?;
         Ok(part)
     }
 }
@@ -225,6 +227,20 @@ fn include(
 ) -> Result<()> {
     let input = if input.is_empty() { "-" } else { input };
     native_steps::include(doc, &[input.to_owned()], options, settings, context)
+}
+
+fn charts(
+    doc: &mut Pandoc,
+    input: &str,
+    options: &ReaderOptions,
+    settings: &Settings,
+    context: &mut Context,
+) -> Result<()> {
+    let Some(writer) = options.output_format.as_deref() else {
+        return Ok(());
+    };
+    let input = if input.is_empty() { "-" } else { input };
+    native_steps::charts(doc, &[input.to_owned()], options, writer, settings, context)
 }
 
 struct Part {
