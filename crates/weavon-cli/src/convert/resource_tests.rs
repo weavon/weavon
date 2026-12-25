@@ -288,17 +288,34 @@ fn the_sandbox_read_skips_a_folder() {
     };
     let mut context = Context::new(Box::new(weavon::NativeHost));
     assert!(read_sandbox_named_files(&settings, &mut context).is_ok());
-    let message = format!("{folder}: openBinaryFile: inappropriate type (is a directory)");
-    let error = read_syntax_definitions(&settings, &mut context).unwrap_err();
-    assert_eq!(error.exit_code(), 1);
-    assert!(
-        error
-            .to_string()
-            .starts_with(&format!("pandoc: {message}\nHasCallStack backtrace:\n"))
-    );
-    context.set_compat_mode(CompatMode::Native);
-    let error = read_syntax_definitions(&settings, &mut context).unwrap_err();
-    assert_eq!(error.to_string(), message);
+    let message = format!("{folder}: withBinaryFile: inappropriate type (is a directory)");
+    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+        context.set_compat_mode(mode);
+        let error = read_syntax_definitions(&settings, &mut context).unwrap_err();
+        assert_eq!(error.exit_code(), 1);
+        assert_eq!(error.to_string(), message);
+    }
+}
+
+#[test]
+fn the_sandbox_reads_the_cover_after_the_reference_document() {
+    let mut settings = Settings {
+        sandbox: true,
+        reference_doc: Some("ref".into()),
+        epub_cover_image: Some("cover".into()),
+        csl: Some("style".into()),
+        ..Settings::default()
+    };
+    let error = |settings: &Settings| {
+        let mut context = Context::new(Box::new(PureHost::default()));
+        let error = read_sandbox_named_files(settings, &mut context).unwrap_err();
+        error.to_string().split(':').next().map(str::to_owned)
+    };
+    assert_eq!(error(&settings).as_deref(), Some("ref"));
+    settings.reference_doc = None;
+    assert_eq!(error(&settings).as_deref(), Some("cover"));
+    settings.epub_cover_image = None;
+    assert_eq!(error(&settings).as_deref(), Some("style"));
 }
 
 #[test]
@@ -500,8 +517,8 @@ fn the_sandbox_hides_the_environment_but_not_from_the_filters() {
 }
 
 /// Each `--syntax-definition` file is read one time, so `/dev/stdin`
-/// works; the writers get the bytes. A byte that is not UTF-8 stops
-/// the run with the message of Pandoc and exit code 1.
+/// works; the writers get the bytes. A byte that is not UTF-8 stops the run
+/// with its position.
 #[test]
 fn syntax_definitions_are_read_one_time() {
     struct Counting(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
@@ -532,16 +549,12 @@ fn syntax_definitions_are_read_one_time() {
         syntax_definitions: VecDeque::from(["bad.xml".to_owned()]),
         ..Settings::default()
     };
-    let message = "Cannot decode byte '\\xff': Data.Text.Internal.Encoding: Invalid UTF-8 stream";
-    let error = read_syntax_definitions(&bad, &mut context).unwrap_err();
-    assert_eq!(error.exit_code(), 1);
-    let text = error.to_string();
-    assert!(text.starts_with(&format!("pandoc: {message}\nHasCallStack backtrace:\n")));
-    assert!(text.ends_with(" in text-2.1.3-inplace:Data.Text.Encoding.Error\n\n"));
-    context.set_compat_mode(CompatMode::Native);
-    let error = read_syntax_definitions(&bad, &mut context).unwrap_err();
-    assert_eq!(error.exit_code(), 1);
-    assert_eq!(error.to_string(), message);
+    for mode in [CompatMode::Pandoc3_14, CompatMode::Native] {
+        context.set_compat_mode(mode);
+        let error = read_syntax_definitions(&bad, &mut context).unwrap_err();
+        assert_eq!(error.exit_code(), 67);
+        assert_eq!(error.to_string(), "1:6: invalid UTF-8 byte sequence");
+    }
 }
 
 #[test]

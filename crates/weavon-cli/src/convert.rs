@@ -641,7 +641,6 @@ pub(crate) fn run_with(
                 }
                 (_, Converted::Streamed) => Ok(()),
             }
-            .map_err(|error| Error::from(error).uncaught_io(settings.native.mode).into())
         }
         Err(error) => {
             if settings.native.mode.is_native() && !settings.native.json.enabled() {

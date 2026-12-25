@@ -1149,13 +1149,11 @@ fn chunkedhtml_output_without_zip_extension_is_a_folder() {
             ],
             "",
         );
-        assert_eq!(again.code, 1, "{mode}: {}", again.stderr);
-        assert!(
-            again.stderr.contains(&format!(
-                "out/{dir}: createDirectory: already exists (File exists)"
-            )),
-            "{mode}: {}",
-            again.stderr
+        assert_eq!(again.code, 4, "{mode}: {}", again.stderr);
+        assert_eq!(
+            again.stderr,
+            format!("Output directory 'out/{dir}' already exists.\n"),
+            "{mode}"
         );
         assert!(!work.read(&format!("out/{dir}/2-b.html")).is_empty());
     }

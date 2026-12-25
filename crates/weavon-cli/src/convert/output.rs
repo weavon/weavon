@@ -13,8 +13,7 @@ use std::time::SystemTime;
 /// `W_PDF_GLYPH_MISSING`, also fails `--fail-if-warnings`.
 pub(super) fn finalize_log_and_warnings(settings: &Settings, context: &Context) -> Result<()> {
     if let Some(path) = &settings.log_file {
-        write_log(path, context.log())
-            .map_err(|error| Error::from(error).uncaught_io(settings.native.mode))?;
+        write_log(path, context.log())?;
     }
     let logged_warning = context
         .log()
@@ -98,6 +97,15 @@ pub(super) fn is_zip_path(path: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
 }
 
+/// The error for an output folder that the program could not make.
+fn new_folder_error(dir: &str, error: &std::io::Error) -> BoxError {
+    if error.kind() == std::io::ErrorKind::AlreadyExists && Path::new(dir).is_dir() {
+        app_err!("Output directory '{}' already exists.", dir)
+    } else {
+        io_error(dir, "createDirectory", error).into()
+    }
+}
+
 /// Writes the files of the `chunkedhtml` archive `zip` into the new folder
 /// `dir`, as Pandoc does. An existing `dir` is an error, so no file is
 /// replaced. An entry with an absolute path or a `..` part is an error.
@@ -108,7 +116,7 @@ pub(super) fn write_chunked_html_dir(dir: &str, zip: &[u8]) -> Result<()> {
     crate::memory::end_watch_before_output();
     crate::memory::child::record_output(Path::new(dir));
     create_parent_dirs(dir)?;
-    std::fs::create_dir(dir).map_err(|error| io_error(dir, "createDirectory", &error))?;
+    std::fs::create_dir(dir).map_err(|error| new_folder_error(dir, &error))?;
     let archive_error = |error: weavon_archive::zip::ArchiveError| {
         crate::io_err(&weavon_data::concat3(dir, ": ", &error.to_string()))
     };
@@ -382,7 +390,7 @@ pub(super) fn commit(
             .find(|(dir, _)| std::fs::symlink_metadata(dir).is_ok())
         {
             let exists = std::io::ErrorKind::AlreadyExists.into();
-            return Err(io_error(dir, "createDirectory", &exists).into());
+            return Err(new_folder_error(dir, &exists));
         }
         for StagedMedia { dir, path, bytes } in media {
             write_media(None, &dir, &path, bytes, context)

@@ -641,7 +641,7 @@ fn try_passthrough_json(
         bytes.push(b'\n');
     }
     if job.can_stream_json {
-        write_output(format.output, &bytes).map_err(|e| Error::from(e).uncaught_io(format.mode))?;
+        write_output(format.output, &bytes)?;
         if format.mode.is_native() {
             native_steps::print_diagnostics(&job.settings.native, context, None);
         }

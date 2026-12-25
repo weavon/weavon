@@ -521,7 +521,6 @@ pub(super) fn read_sandbox_named_files(settings: &Settings, context: &mut Contex
     if !settings.sandbox {
         return Ok(());
     }
-    let mode = context.compat_mode();
     for named in SANDBOX_NAMED_FILES {
         for path in named(settings) {
             if !matches!(
@@ -531,7 +530,7 @@ pub(super) fn read_sandbox_named_files(settings: &Settings, context: &mut Contex
                 context
                     .host()
                     .read_file(path)
-                    .map_err(|error| io_error(path, "withBinaryFile", &error).uncaught_io(mode))?;
+                    .map_err(|error| io_error(path, "withBinaryFile", &error))?;
             }
         }
     }
@@ -579,7 +578,6 @@ fn read_syntax_definition_files(
         )
         .into());
     }
-    let mode = context.compat_mode();
     let mut files = Vec::with_capacity(paths.len());
     let mut total_bytes: usize = 0;
     for path in paths {
@@ -606,24 +604,19 @@ fn read_syntax_definition_files(
                 {
                     io_error(
                         path,
-                        "openBinaryFile",
+                        "withBinaryFile",
                         &std::io::ErrorKind::IsADirectory.into(),
                     )
                 } else {
-                    io_error(path, "openBinaryFile", &error)
+                    io_error(path, "withBinaryFile", &error)
                 }
-                .uncaught_io(mode)
             })?;
         total_bytes = total_bytes.saturating_add(bytes.len());
-        // Pandoc decodes the file before it parses it: a byte that is not
-        // UTF-8, also in a comment, stops the run with exit code 1.
+        // Pandoc decodes the file before it parses it, so a byte that is not
+        // UTF-8 is an error also in a comment.
         if let Err(error) = std::str::from_utf8(&bytes) {
-            let message = weavon_highlight::utf8_message(&bytes, &error);
-            return Err(if mode.is_compat() {
-                Error::uncaught(&message, weavon::Uncaught::TextDecode).into()
-            } else {
-                crate::io_err(&message)
-            });
+            let before = bytes.get(..error.valid_up_to()).unwrap_or_default();
+            return Err(Error::SyntaxMap(invalid_utf8_message(before).into_text()).into());
         }
         files.push(weavon::LoadedFile {
             path: path.into_text(),
@@ -636,6 +629,17 @@ fn read_syntax_definition_files(
             .map_err(|e| Error::SyntaxMap(e.into_text()))?;
     }
     Ok(files)
+}
+
+/// The message for the byte after `before`, which is not UTF-8. The column
+/// counts no byte order mark and no carriage return.
+fn invalid_utf8_message(before: &[u8]) -> String {
+    let text = String::from_utf8_lossy(before);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let last_line = text.rsplit('\n').next().unwrap_or_default();
+    let line = text.matches('\n').count() + 1;
+    let column = last_line.chars().filter(|c| *c != '\r').count() + 1;
+    say!("{}:{}: invalid UTF-8 byte sequence", display: line, column)
 }
 
 pub(crate) fn doc_has_classified_code(doc: &Pandoc) -> bool {

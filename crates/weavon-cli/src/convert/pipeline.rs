@@ -841,8 +841,7 @@ fn write_document(
     // does not double while the Pandoc AST is still live.
     if stream_json {
         finalize_log_and_warnings(settings, context)?;
-        stream_json_output(&doc, output, standalone, settings.eol)
-            .map_err(|error| Error::from(error).uncaught_io(mode))?;
+        stream_json_output(&doc, output, standalone, settings.eol)?;
         if mode.is_native() {
             native_steps::print_diagnostics(&settings.native, context, None);
         }

@@ -179,29 +179,21 @@ fn parity_i_cli_22_and_41_defaults_cycles_canonicalize_dot_dir() {
 fn parity_i_cli_29_output_parent_path_normalization() {
     let work = Work::new("i-cli-29");
     work.write("f", "regular file");
-    let uncaught = |line: &str| format!("pandoc: {line}\nHasCallStack backtrace:\n");
     let r1 = work.run_compat(&["-t", "html", "-o", "./f/x"], "hi\n");
     assert_eq!(r1.code, 1, "stderr={}", r1.stderr);
-    assert!(
-        r1.stderr.starts_with(&uncaught(
-            "f: createDirectory: already exists (File exists)"
-        )),
-        "stderr={}",
-        r1.stderr
+    assert_eq!(
+        r1.stderr,
+        "f: createDirectory: already exists (File exists)\n"
     );
 
     let r2 = work.run_compat(&["-t", "html", "-o", "./f/a/b"], "hi\n");
     assert_eq!(r2.code, 1, "stderr={}", r2.stderr);
     let expected_r2 = if cfg!(windows) {
-        "f: createDirectory: already exists (File exists)"
+        "f: createDirectory: already exists (File exists)\n"
     } else {
-        "f/a: createDirectory: inappropriate type (Not a directory)"
+        "f/a: createDirectory: inappropriate type (Not a directory)\n"
     };
-    assert!(
-        r2.stderr.starts_with(&uncaught(expected_r2)),
-        "stderr={}",
-        r2.stderr
-    );
+    assert_eq!(r2.stderr, expected_r2);
 }
 
 #[test]
