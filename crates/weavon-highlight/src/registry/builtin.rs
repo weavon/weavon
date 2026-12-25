@@ -3,9 +3,14 @@
 
 use std::sync::OnceLock;
 
-use super::{BUILTIN_COUNT, GROUPS, ZLIB_GROUPS};
-use crate::clean::{self, STREAMS, take_number, take_text};
-use crate::syntax::{Matcher, Rule, Syntax};
+use super::{
+    BUILTIN_COUNT, CROSS_MASK_ASCII, CROSS_MASK_CTXS, CROSS_MASK_NON_ASCII, CROSS_MASK_SYN, GROUPS,
+    ZLIB_GROUPS,
+};
+use crate::clean::{self, LazySyntax, STREAMS, take_number, take_text};
+use crate::syntax::Syntax;
+#[cfg(test)]
+use crate::syntax::{Matcher, Rule};
 
 static SYNTAXES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/syntaxes.bin"));
 
@@ -129,20 +134,51 @@ pub(super) fn builtins() -> &'static [BuiltinMeta] {
     &builtin_index().metas
 }
 
-pub(super) fn parse_builtin(meta: &BuiltinMeta) -> Option<Syntax> {
-    let mut syntax = clean::decode(
+pub(super) fn parse_builtin_lazy(meta: &BuiltinMeta) -> Option<(Syntax, LazySyntax)> {
+    clean::decode_lazy(
         meta.name(),
         meta.short_name(),
         meta.path(),
         meta.extensions(),
         streams(group_text(meta.group), meta.position)?,
-    )?;
-    inline_nested_includes(&mut syntax);
-    Some(syntax)
+    )
 }
 
+pub(super) fn builtin_list_raw(meta: &BuiltinMeta, list: &str) -> Option<&'static str> {
+    clean::find_packed_list(streams(group_text(meta.group), meta.position)?, list)
+}
+
+pub(super) fn cross_include_mask(syntax: &str, context: &str) -> Option<(u128, bool)> {
+    let syn_idx = u8::try_from(
+        builtins()
+            .binary_search_by_key(&syntax, |m| m.name())
+            .ok()?,
+    )
+    .ok()?;
+    let idx = CROSS_MASK_SYN
+        .iter()
+        .zip(CROSS_MASK_CTXS.split('\0'))
+        .position(|(&s, c)| s == syn_idx && c == context)?;
+    let ascii = *CROSS_MASK_ASCII.get(idx)?;
+    let non_ascii = (CROSS_MASK_NON_ASCII >> idx) & 1 != 0;
+    Some((ascii, non_ascii))
+}
+
+#[cfg(test)]
+pub(super) fn parse_builtin(meta: &BuiltinMeta) -> Option<Syntax> {
+    clean::decode(
+        meta.name(),
+        meta.short_name(),
+        meta.path(),
+        meta.extensions(),
+        streams(group_text(meta.group), meta.position)?,
+    )
+}
+
+#[cfg(test)]
 const MAX_INDEXED_RULES: usize = 64;
 
+#[cfg(test)]
 pub(super) fn inline_nested_includes(syntax: &mut Syntax) {
     let plain_target = |rule: &Rule| match &rule.matcher {
         Matcher::IncludeRules((name, target))
@@ -178,6 +214,7 @@ pub(super) fn inline_nested_includes(syntax: &mut Syntax) {
     }
 }
 
+#[cfg(test)]
 fn without_includes(syntax: &Syntax, name: &str) -> Option<Vec<Rule>> {
     let is_include = |rule: &Rule| matches!(rule.matcher, Matcher::IncludeRules(_));
     let mut rules = Vec::new();
@@ -258,6 +295,14 @@ mod tests {
             "r",
             "powershell",
         ];
+        for direct in ["markdown", "latex", "jsx", "sass"] {
+            let name = registry.lookup(direct).map_or(direct, |s| s.name());
+            let group = builtins()
+                .iter()
+                .find(|meta| meta.name() == name)
+                .map(|meta| meta.group);
+            assert!(group.is_some_and(|group| group < ZLIB_GROUPS), "{name}");
+        }
         let mut names: Vec<&str> = languages
             .iter()
             .map(|language| registry.lookup(language).map_or(*language, |s| s.name()))
@@ -272,7 +317,7 @@ mod tests {
                 unreachable!("{name} decodes");
             };
             let mut included = Vec::new();
-            for context in syntax.contexts.values() {
+            for context in registry.all_contexts(syntax) {
                 add_includes(&context.rules, &mut included);
             }
             included.retain(|name| !names.contains(name));

@@ -5,7 +5,7 @@ use std::rc::{Rc, Weak};
 
 use super::characters::{is_word_char, simple_lower};
 use super::compile::mconcat;
-use super::search::Cont;
+use super::search::{Cont, ordered_search_applies, probe_applies};
 use super::{CharPred, DEADLINE_STEPS, Direction, Limit, Regex, RegexMatch, Search, ordered};
 
 /// Maximum recursion depth of the matcher, which recurses on the syntax tree
@@ -99,8 +99,8 @@ pub(crate) fn set_search(
 ) -> (Option<RegexMatch>, usize) {
     let search = Search {
         max_steps,
-        ordered: false,
-        probe: false,
+        ordered: Some(false),
+        probe: Some(false),
         program: None,
         memory: &mut super::LineMemory::default(),
         base: 0,
@@ -162,9 +162,11 @@ pub(super) fn run_match_stats(
         offset: 0,
         captures: Vec::new(),
     };
+    let probe = probe.unwrap_or_else(|| probe_applies(re));
     let best = if probe && matcher.probe(Direction::Forward, re, &start) {
         None
     } else {
+        let ordered = ordered.unwrap_or_else(|| ordered_search_applies(re));
         let ordered_result = if ordered {
             matcher.search(re, start.clone(), &Cont::Done).ok()
         } else {

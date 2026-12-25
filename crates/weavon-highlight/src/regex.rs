@@ -5,6 +5,7 @@ use std::collections::HashMap;
 #[cfg(test)]
 mod bound_tests;
 mod compile;
+mod fast_compile;
 #[cfg(test)]
 mod fast_tests;
 mod match_set;
@@ -13,17 +14,18 @@ mod search;
 #[cfg(test)]
 mod tests;
 
+use crate::tokenizer::static_prefix::Prefix2;
 #[cfg(test)]
 pub(crate) use weavon_highlight_core::regex::is_word_char;
 pub(crate) use weavon_highlight_core::regex::{
     AddressHasher, Arrivals, BOUNDARIES, CharPred, Compiled, DEADLINE_STEPS, Direction, Failed,
     FirstChars, Key, Limit, LineMemory, MAX_FIRST_DEPTH, ProgramCell, Regex, RegexHooks,
-    RegexMatch, Search, characters, fast, first_chars,
+    RegexMatch, Search, characters, fast,
 };
-use weavon_highlight_core::tokenizer::Prefix2;
 
 pub(crate) use compile::compile_expression;
 use compile::{MAX_TREE_DEPTH, MAX_TREE_NODES, children, too_large};
+use fast_compile::{compile_fast, may_be_wide};
 pub(crate) use match_set::match_budgeted;
 #[cfg(test)]
 pub(crate) use match_set::set_search;
@@ -31,13 +33,49 @@ pub(crate) use match_set::set_search;
 pub(crate) use search::with_probe_check;
 use search::{ordered_search_applies, probe_applies};
 
-/// Cold regex hooks passed into `weavon-highlight-core`'s hot tokenizer.
 pub(crate) const COLD_HOOKS: RegexHooks = RegexHooks {
     compile,
     match_budgeted,
     substitute_dynamic,
     capturing_groups,
+    build_rule_index: crate::tokenizer::rule_index::build_rule_index,
+    build_keyword_group: crate::syntax::build_keyword_group,
 };
+
+pub(crate) fn first_chars(re: &Regex) -> Option<FirstChars> {
+    let mut preds = Vec::new();
+    first_into(re, &mut preds, 0).then(|| FirstChars::new(preds))
+}
+
+fn first_into(re: &Regex, out: &mut Vec<CharPred>, depth: usize) -> bool {
+    if depth > MAX_FIRST_DEPTH {
+        return false;
+    }
+    match re {
+        Regex::MatchChar(p) => {
+            out.push(p.clone());
+            true
+        }
+        Regex::MatchAlt(a, b) => first_into(a, out, depth + 1) && first_into(b, out, depth + 1),
+        Regex::MatchSome(r) | Regex::Lazy(r) | Regex::Possessive(r) | Regex::MatchCapture(_, r) => {
+            first_into(r, out, depth + 1)
+        }
+        Regex::MatchConcat(items) => {
+            for item in items {
+                match item {
+                    Regex::AssertBeginning
+                    | Regex::AssertEnd
+                    | Regex::AssertWordBoundary
+                    | Regex::AssertPositive(..)
+                    | Regex::AssertNegative(..) => continue,
+                    other => return first_into(other, out, depth + 1),
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
 
 #[cold]
 #[inline(never)]
@@ -52,16 +90,26 @@ pub(crate) fn compile(
         mask.count_ones() <= 6
             && first
                 .as_ref()
-                .is_none_or(|f| (f.ascii & !mask) != 0 || f.preds.iter().any(fast::may_be_wide))
+                .is_none_or(|f| (f.ascii & !mask) != 0 || f.preds.iter().any(may_be_wide))
     });
+    let fast = compile_fast(&expression);
+    let (groups, ordered, probe) = if fast.is_some() {
+        (HashMap::new(), None, None)
+    } else {
+        (
+            capturing_groups(&expression),
+            Some(ordered_search_applies(&expression)),
+            Some(probe_applies(&expression)),
+        )
+    };
     Ok(Compiled {
-        groups: capturing_groups(&expression),
+        groups,
         first,
         second: second_chars_of_match(&expression),
         must_have,
-        fast: fast::Fast::new(&expression),
-        ordered: ordered_search_applies(&expression),
-        probe: probe_applies(&expression),
+        fast,
+        ordered,
+        probe,
         program: ProgramCell::default(),
         expression,
     })
@@ -72,7 +120,7 @@ fn prefix2_of(re: &Regex, depth: usize) -> Option<Prefix2> {
         return None;
     }
     match re {
-        Regex::MatchChar(p) => Some(Prefix2::single(p.ascii_bits(), fast::may_be_wide(p))),
+        Regex::MatchChar(p) => Some(Prefix2::single(p.ascii_bits(), may_be_wide(p))),
         Regex::MatchAnyChar => Some(Prefix2::single(u128::MAX, true)),
         Regex::MatchNull
         | Regex::AssertBeginning
@@ -127,7 +175,7 @@ fn required_ascii_mask(re: &Regex, depth: usize) -> Option<u128> {
     }
     match re {
         Regex::MatchChar(p) => {
-            if fast::may_be_wide(p) {
+            if may_be_wide(p) {
                 return None;
             }
             let mask = p.ascii_bits();

@@ -1,12 +1,30 @@
 use super::static_prefix::{
-    ASCII_DIGITS_MASK, ASCII_IDENT_MASK, ASCII_OCT_DIGITS_MASK, ASCII_SPACES_MASK,
-    CSTRING_ESC_MASK, static_regex_prefix,
+    ASCII_DIGITS_MASK, ASCII_IDENT_MASK, ASCII_SPACES_MASK, static_regex_prefix_full,
 };
 use crate::regex;
 use crate::syntax::{
-    FirstCharIndex, INDEXED_RULES, KeywordGroup, KeywordList, Matcher, Rule, SecondFilter,
+    FirstCharIndex, INDEXED_RULES, KeywordList, LazyKeywordGroup, Matcher, Rule, SecondFilter,
 };
 use weavon_ast::slicing::SliceExt as _;
+use weavon_highlight_core::SyntaxLookup;
+
+const ASCII_OCT_DIGITS_MASK: u128 = 0x00ffu128 << b'0';
+
+const CSTRING_ESC_MASK: u128 = (1u128 << b'x')
+    | (1u128 << b'X')
+    | (1u128 << b'0')
+    | (1u128 << b'a')
+    | (1u128 << b'b')
+    | (1u128 << b'e')
+    | (1u128 << b'f')
+    | (1u128 << b'n')
+    | (1u128 << b'r')
+    | (1u128 << b't')
+    | (1u128 << b'v')
+    | (1u128 << b'"')
+    | (1u128 << b'\'')
+    | (1u128 << b'?')
+    | (1u128 << b'\\');
 
 fn plain_keyword_delims(rule: &Rule) -> Option<u128> {
     if rule.column.is_some()
@@ -32,25 +50,39 @@ fn rule_has_include(rule: &Rule) -> bool {
 }
 
 /// The index of `rules` by the next character, or `None` for fewer than two
-/// rules, which gain nothing from it.
-pub(super) fn rule_index(
+/// rules unless a single rule is a cross-syntax include with a precomputed mask.
+#[cold]
+#[inline(never)]
+pub(crate) fn build_rule_index(
+    syntax_name: &str,
     rules: &[Rule],
-    compile: fn(&str, bool, bool) -> Result<regex::Compiled, String>,
+    registry: &dyn SyntaxLookup,
 ) -> Option<Box<FirstCharIndex>> {
-    if rules.len() < 2 {
+    let index_single = matches!(
+        rules,
+        [rule] if matches!(
+            &rule.matcher,
+            Matcher::IncludeRules((syn, ctx))
+                if syn != syntax_name && registry.cross_include_mask(syn, ctx).is_some()
+        )
+    );
+    if rules.len() < 2 && !index_single {
         return None;
     }
     let mut index = None;
     for part in rules.chunks(INDEXED_RULES).rev() {
-        index = Some(part_index(part, index, compile));
+        index = Some(part_index(syntax_name, part, index, registry));
     }
     index
 }
 
+#[cold]
+#[inline(never)]
 fn part_index(
+    syntax_name: &str,
     rules: &[Rule],
     rest: Option<Box<FirstCharIndex>>,
-    compile: fn(&str, bool, bool) -> Result<regex::Compiled, String>,
+    registry: &dyn SyntaxLookup,
 ) -> Box<FirstCharIndex> {
     let mut kw_groups = Vec::new();
     let mut kw_group_of = [u8::MAX; 64];
@@ -66,10 +98,10 @@ fn part_index(
         }
         if end - start >= 2
             && kw_groups.len() < usize::from(u8::MAX)
-            && let Some(group) = KeywordGroup::build(start, rules.at(start..end), delims)
+            && let (Ok(start_u8), Ok(len_u8)) = (u8::try_from(start), u8::try_from(end - start))
         {
             let gi = kw_groups.len() as u8;
-            kw_groups.push(group);
+            kw_groups.push(LazyKeywordGroup::new(start_u8, len_u8, delims));
             for slot in kw_group_of.at_mut(start..end) {
                 *slot = gi;
             }
@@ -86,6 +118,7 @@ fn part_index(
         second_filter_mask: 0,
         plain_leaf_mask: 0,
         has_includes: false,
+        used_embedded_cross_masks: false,
         second_filter: Box::new([]),
         kw_groups: kw_groups.into_boxed_slice(),
         kw_group_of,
@@ -108,9 +141,19 @@ fn part_index(
         if rule_has_include(rule) {
             index.has_includes = true;
         }
+        let cross_mask = match &rule.matcher {
+            Matcher::IncludeRules((syn, ctx)) if syn != syntax_name => {
+                registry.cross_include_mask(syn, ctx)
+            }
+            _ => None,
+        };
+        if cross_mask.is_some() {
+            index.used_embedded_cross_masks = true;
+        }
         let is_deferred = match &rule.matcher {
             Matcher::IncludeRules(_) => {
-                rule.column.is_none()
+                cross_mask.is_none()
+                    && rule.column.is_none()
                     && !rule.first_non_space
                     && rule.children.is_empty()
                     && !rule.lookahead
@@ -131,7 +174,13 @@ fn part_index(
         if is_deferred {
             index.deferred_rules |= bit;
         }
-        let (ascii_mask, second) = rule_prefix_masks(rule, compile);
+        let (ascii_mask, non_ascii, second) = match cross_mask {
+            Some((ascii, allow_other)) => (ascii, allow_other, SecondFilter::ANY),
+            None => {
+                let (ascii, second) = rule_prefix_masks(rule);
+                (ascii, may_start_non_ascii(rule), second)
+            }
+        };
         *second_filter.at_mut(i) = second;
         if second != SecondFilter::ANY {
             index.second_filter_mask |= bit;
@@ -151,7 +200,7 @@ fn part_index(
                 m &= m - 1;
             }
         }
-        if may_start_non_ascii(rule) {
+        if non_ascii {
             index.other |= bit;
         }
     }
@@ -161,10 +210,7 @@ fn part_index(
 
 /// 128-bit mask of ASCII bytes that `rule` may start with, plus a conservative
 /// second-byte filter, computed without eagerly compiling simple `RegExpr`s.
-fn rule_prefix_masks(
-    rule: &Rule,
-    compile: fn(&str, bool, bool) -> Result<regex::Compiled, String>,
-) -> (u128, SecondFilter) {
+fn rule_prefix_masks(rule: &Rule) -> (u128, SecondFilter) {
     match &rule.matcher {
         Matcher::DetectChar(d) => {
             let first = if rule.dynamic && d.is_ascii_digit() {
@@ -244,10 +290,12 @@ fn rule_prefix_masks(
         Matcher::RegExpr(re) => {
             if rule.dynamic {
                 (u128::MAX, SecondFilter::ANY)
-            } else if let Some(prefix) = static_regex_prefix(&re.source, re.case_sensitive) {
-                prefix
+            } else if let Some((ascii, _, second)) =
+                static_regex_prefix_full(&re.source, re.case_sensitive)
+            {
+                (ascii, second)
             } else {
-                match re.compiled_with(compile) {
+                match re.compiled_with(regex::compile) {
                     Ok(compiled) => {
                         let second =
                             compiled

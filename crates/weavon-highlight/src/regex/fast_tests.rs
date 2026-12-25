@@ -456,7 +456,11 @@ fn matchers_agree_with_the_set_search() {
             cs.extend([' ', 'a', '0', '_', '\u{e9}', '\u{3b1}', '"', '\'']);
             cs
         };
-        let mut rules: Vec<&Rule> = syntax.contexts.values().flat_map(|c| &c.rules).collect();
+        let mut rules: Vec<&Rule> = registry
+            .all_contexts(syntax)
+            .into_iter()
+            .flat_map(|c| &c.rules)
+            .collect();
         while let Some(rule) = rules.pop() {
             rules.extend(&rule.children);
             let Matcher::RegExpr(re) = &rule.matcher else {

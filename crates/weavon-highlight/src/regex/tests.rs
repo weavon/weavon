@@ -25,8 +25,8 @@ pub(super) fn run_match(
             input,
             Search {
                 max_steps,
-                ordered: ordered_search_applies(re),
-                probe: probe_applies(re),
+                ordered: Some(ordered_search_applies(re)),
+                probe: Some(probe_applies(re)),
                 program: None,
                 memory: &mut LineMemory::default(),
                 base: 0,
@@ -50,8 +50,8 @@ fn run_plain(
 ) -> (Option<RegexMatch>, MatchStats) {
     let search = Search {
         max_steps,
-        ordered,
-        probe: false,
+        ordered: Some(ordered),
+        probe: Some(false),
         program: None,
         memory: &mut LineMemory::default(),
         base: 0,

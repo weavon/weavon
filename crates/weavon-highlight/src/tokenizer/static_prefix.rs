@@ -1,15 +1,16 @@
-use crate::syntax::SecondFilter;
+use weavon_highlight_core::regex::characters::{
+    CC, CategorySet, CharClass, LETTER, LL, LT, LU, NOT_PRINT, NUMBER, PUNCTUATION, WORD, bit,
+};
+use weavon_highlight_core::syntax::SecondFilter;
 
-pub(super) const ASCII_DIGITS_MASK: u128 = 0x03ffu128 << b'0';
+pub(crate) const ASCII_DIGITS_MASK: u128 = 0x03ffu128 << b'0';
 
-pub(super) const ASCII_OCT_DIGITS_MASK: u128 = 0x00ffu128 << b'0';
-
-pub(super) const ASCII_SPACES_MASK: u128 =
+pub(crate) const ASCII_SPACES_MASK: u128 =
     (1u128 << 9) | (1u128 << 10) | (1u128 << 11) | (1u128 << 12) | (1u128 << 13) | (1u128 << 32);
 
 const ASCII_HSPACE_MASK: u128 = (1u128 << 9) | (1u128 << 32);
 
-pub(super) const ASCII_IDENT_MASK: u128 =
+pub(crate) const ASCII_IDENT_MASK: u128 =
     (0x03ff_ffffu128 << b'A') | (0x03ff_ffffu128 << b'a') | (1u128 << b'_');
 
 const ASCII_WORD_MASK: u128 = ASCII_IDENT_MASK | ASCII_DIGITS_MASK;
@@ -24,22 +25,6 @@ const ASCII_WIDE_FOLD_MASK: u128 = (1u128 << b'i')
     | (1u128 << b's')
     | (1u128 << b'S');
 
-pub(super) const CSTRING_ESC_MASK: u128 = (1u128 << b'x')
-    | (1u128 << b'X')
-    | (1u128 << b'0')
-    | (1u128 << b'a')
-    | (1u128 << b'b')
-    | (1u128 << b'e')
-    | (1u128 << b'f')
-    | (1u128 << b'n')
-    | (1u128 << b'r')
-    | (1u128 << b't')
-    | (1u128 << b'v')
-    | (1u128 << b'"')
-    | (1u128 << b'\'')
-    | (1u128 << b'?')
-    | (1u128 << b'\\');
-
 #[inline(always)]
 fn fold_ascii_mask(m: u128) -> u128 {
     let upper = (m >> b'A') & 0x03ff_ffff;
@@ -48,18 +33,18 @@ fn fold_ascii_mask(m: u128) -> u128 {
 }
 
 #[derive(Clone, Copy)]
-pub struct Prefix2 {
-    pub min_len: u8,
-    pub nullable: bool,
-    pub len1_possible: bool,
-    pub b0_ascii: u128,
-    pub b0_wide: bool,
-    pub b1_ascii: u128,
-    pub b1_wide: bool,
+pub(crate) struct Prefix2 {
+    pub(crate) min_len: u8,
+    pub(crate) nullable: bool,
+    pub(crate) len1_possible: bool,
+    pub(crate) b0_ascii: u128,
+    pub(crate) b0_wide: bool,
+    pub(crate) b1_ascii: u128,
+    pub(crate) b1_wide: bool,
 }
 
 impl Prefix2 {
-    pub const EPS: Self = Self {
+    pub(crate) const EPS: Self = Self {
         min_len: 0,
         nullable: true,
         len1_possible: false,
@@ -70,7 +55,7 @@ impl Prefix2 {
     };
 
     #[inline(always)]
-    pub fn single(ascii: u128, wide: bool) -> Self {
+    pub(crate) fn single(ascii: u128, wide: bool) -> Self {
         Self {
             min_len: 1,
             nullable: false,
@@ -83,7 +68,7 @@ impl Prefix2 {
     }
 
     #[inline(always)]
-    pub fn alt(self, other: Self) -> Self {
+    pub(crate) fn alt(self, other: Self) -> Self {
         Self {
             min_len: self.min_len.min(other.min_len),
             nullable: self.nullable || other.nullable,
@@ -96,7 +81,7 @@ impl Prefix2 {
     }
 
     #[inline(always)]
-    pub fn concat(self, other: Self) -> Self {
+    pub(crate) fn concat(self, other: Self) -> Self {
         let mut b0_ascii = self.b0_ascii;
         let mut b0_wide = self.b0_wide;
         let mut b1_ascii = self.b1_ascii;
@@ -164,7 +149,7 @@ impl<'a> StaticRegexParser<'a> {
         let mut branches = 1usize;
         while self.peek() == Some(b'|') {
             branches += 1;
-            if branches >= 64 {
+            if branches >= 512 {
                 return None;
             }
             self.pos += 1;
@@ -285,7 +270,7 @@ impl<'a> StaticRegexParser<'a> {
         let b = self.next()?;
         match b {
             b'(' => {
-                if self.depth >= 12 {
+                if self.depth >= 24 {
                     return None;
                 }
                 self.depth += 1;
@@ -318,28 +303,128 @@ impl<'a> StaticRegexParser<'a> {
         }
     }
 
+    #[inline(never)]
     fn parse_group(&mut self) -> Option<Prefix2> {
-        let is_look = if self.peek() == Some(b'?') {
+        let old_cs = self.case_sensitive;
+        let mut is_look = false;
+        if self.peek() == Some(b'?') {
             self.pos += 1;
-            match self.next()? {
-                b':' | b'>' => false,
-                b'=' | b'!' => true,
-                b'<' => match self.next()? {
-                    b'=' | b'!' => true,
-                    _ => return None,
-                },
-                _ => return None,
+            match self.peek()? {
+                b':' | b'>' | b'|' => {
+                    self.pos += 1;
+                }
+                b'=' | b'!' => {
+                    self.pos += 1;
+                    is_look = true;
+                }
+                b'<' => {
+                    self.pos += 1;
+                    match self.next()? {
+                        b'=' | b'!' => is_look = true,
+                        _ => return None,
+                    }
+                }
+                _ => {
+                    let (mut on_i, mut off_i) = (false, false);
+                    while let Some(b) = self.peek() {
+                        if matches!(b, b'i' | b'm' | b's' | b'U') {
+                            on_i |= b == b'i';
+                            self.pos += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if self.peek() == Some(b'-') {
+                        self.pos += 1;
+                        while let Some(b) = self.peek() {
+                            if matches!(b, b'i' | b'm' | b'n' | b's' | b'x' | b'U') {
+                                off_i |= b == b'i';
+                                self.pos += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    let new_cs = if on_i && !off_i {
+                        false
+                    } else {
+                        off_i || self.case_sensitive
+                    };
+                    match self.next()? {
+                        b')' => {
+                            self.case_sensitive = new_cs;
+                            return Some(Prefix2::EPS);
+                        }
+                        b':' => {
+                            self.case_sensitive = new_cs;
+                        }
+                        _ => return None,
+                    }
+                }
             }
-        } else {
-            false
-        };
+        }
         let inner = self.parse_alts()?;
+        self.case_sensitive = old_cs;
         if self.next() != Some(b')') {
             return None;
         }
         Some(if is_look { Prefix2::EPS } else { inner })
     }
 
+    fn parse_hex_escape(&mut self, fixed_len: Option<usize>) -> Option<u32> {
+        let mut val = 0u32;
+        if let Some(n) = fixed_len {
+            for _ in 0..n {
+                let d = char::from(self.next()?).to_digit(16)?;
+                val = val * 16 + d;
+            }
+            return (val <= 0x10_ffff).then_some(val);
+        }
+        if self.peek() == Some(b'{') {
+            self.pos += 1;
+            let start = self.pos;
+            while let Some(b) = self.peek() {
+                if b == b'}' {
+                    self.pos += 1;
+                    return (self.pos > start + 1 && val <= 0x10_ffff).then_some(val);
+                }
+                let d = char::from(b).to_digit(16)?;
+                self.pos += 1;
+                val = val.checked_mul(16)?.checked_add(d)?;
+                if val > 0x10_ffff {
+                    return None;
+                }
+            }
+            return None;
+        }
+        self.parse_hex_escape(Some(2))
+    }
+
+    fn parse_octal(&mut self, init: u32) -> u32 {
+        let mut val = init;
+        for _ in 0..2 {
+            match self.peek() {
+                Some(b @ b'0'..=b'7') => {
+                    self.pos += 1;
+                    val = val * 8 + u32::from(b - b'0');
+                }
+                _ => break,
+            }
+        }
+        val
+    }
+
+    fn code_point_prefix(&self, cp: u32) -> Option<Prefix2> {
+        if cp < 128 {
+            Some(self.literal(cp as u8))
+        } else if !self.case_sensitive {
+            None
+        } else {
+            Some(Prefix2::single(0, true))
+        }
+    }
+
+    #[inline(never)]
     fn parse_escape(&mut self) -> Option<(Prefix2, bool)> {
         let c = self.next()?;
         match c {
@@ -359,7 +444,26 @@ impl<'a> StaticRegexParser<'a> {
             b'r' => Some((self.literal(0x0d), false)),
             b't' => Some((self.literal(0x09), false)),
             b'v' => Some((self.literal(0x0b), false)),
-            b'{' => None,
+            b'0' => {
+                let cp = self.parse_octal(0);
+                Some((self.code_point_prefix(cp)?, false))
+            }
+            b'x' => {
+                let cp = self.parse_hex_escape(None)?;
+                Some((self.code_point_prefix(cp)?, false))
+            }
+            b'z' => {
+                let cp = self.parse_hex_escape(Some(4))?;
+                Some((self.code_point_prefix(cp)?, false))
+            }
+            b'{' => {
+                let save = self.pos;
+                if self.parse_digits().is_some() && self.peek() == Some(b'}') {
+                    return None;
+                }
+                self.pos = save;
+                Some((self.literal(b'{'), false))
+            }
             _ if (!c.is_ascii_alphanumeric() && (0x20..0x7f).contains(&c))
                 || (9..=13).contains(&c) =>
             {
@@ -369,7 +473,54 @@ impl<'a> StaticRegexParser<'a> {
         }
     }
 
-    fn parse_class_char(&mut self) -> Option<u8> {
+    fn parse_posix_class(&mut self) -> Option<(u128, bool)> {
+        if self.bytes.get(self.pos..self.pos + 2) != Some(b"[:") {
+            return None;
+        }
+        self.pos += 2;
+        let negated = self.peek() == Some(b'^');
+        if negated {
+            self.pos += 1;
+        }
+        let cats = |mask| CharClass::Categories(CategorySet(mask));
+        let table: &[(&[u8], CharClass, bool)] = &[
+            (b"alnum", cats(LETTER | NUMBER), true),
+            (b"alpha", cats(LETTER), true),
+            (b"ascii", CharClass::Ascii, false),
+            (b"blank", CharClass::Blank, true),
+            (b"cntrl", cats(bit(CC)), true),
+            (b"digit", CharClass::Digit, false),
+            (b"graph", CharClass::Graph, true),
+            (b"lower", cats(bit(LL)), true),
+            (b"upper", cats(bit(LU) | bit(LT)), true),
+            (b"print", cats(!NOT_PRINT & 0x3fff_ffff), true),
+            (b"punct", cats(PUNCTUATION), true),
+            (b"space", CharClass::Space, true),
+            (b"word", cats(WORD), true),
+            (b"xdigit", CharClass::HexDigit, false),
+        ];
+        let (cls, base_wide) = table.iter().find_map(|&(name, cls, w)| {
+            let end = self.pos + name.len();
+            if self.bytes.get(self.pos..end) == Some(name) {
+                self.pos = end;
+                Some((cls, w))
+            } else {
+                None
+            }
+        })?;
+        if self.bytes.get(self.pos..self.pos + 2) != Some(b":]") {
+            return None;
+        }
+        self.pos += 2;
+        let bits = cls.ascii_bits();
+        Some(if negated {
+            (!bits, true)
+        } else {
+            (bits, base_wide)
+        })
+    }
+
+    fn parse_class_char(&mut self) -> Option<u32> {
         let b = self.peek()?;
         if b == b']' {
             return None;
@@ -378,7 +529,7 @@ impl<'a> StaticRegexParser<'a> {
             self.pos += 1;
             let c = self.next()?;
             return match c {
-                b'\\' => Some(b'\\'),
+                b'\\' => Some(u32::from(b'\\')),
                 b'a' => Some(0x07),
                 b'b' => Some(0x08),
                 b'f' => Some(0x0c),
@@ -386,18 +537,22 @@ impl<'a> StaticRegexParser<'a> {
                 b'r' => Some(0x0d),
                 b't' => Some(0x09),
                 b'v' => Some(0x0b),
+                b'0'..=b'7' => Some(self.parse_octal(u32::from(c - b'0'))),
+                b'x' => self.parse_hex_escape(None),
+                b'z' => self.parse_hex_escape(Some(4)),
                 _ if (!c.is_ascii_alphanumeric() && (0x20..0x7f).contains(&c))
                     || (9..=13).contains(&c) =>
                 {
-                    Some(c)
+                    Some(u32::from(c))
                 }
                 _ => None,
             };
         }
         self.pos += 1;
-        Some(b)
+        Some(u32::from(b))
     }
 
+    #[inline(never)]
     fn parse_char_class(&mut self) -> Option<Prefix2> {
         let negated = self.peek() == Some(b'^');
         if negated {
@@ -414,7 +569,13 @@ impl<'a> StaticRegexParser<'a> {
             }
             first_item = false;
             if b == b'[' && self.bytes.get(self.pos + 1) == Some(&b':') {
-                return None;
+                let save = self.pos;
+                if let Some((cls_ascii, cls_wide)) = self.parse_posix_class() {
+                    ascii |= cls_ascii;
+                    wide |= cls_wide;
+                    continue;
+                }
+                self.pos = save;
             }
             if b == b'\\'
                 && let Some(&next) = self.bytes.get(self.pos + 1)
@@ -474,7 +635,7 @@ impl<'a> StaticRegexParser<'a> {
             }
             let c = if b == b']' {
                 self.pos += 1;
-                b']'
+                u32::from(b']')
             } else {
                 self.parse_class_char()?
             };
@@ -485,11 +646,23 @@ impl<'a> StaticRegexParser<'a> {
                 if c > d {
                     return None;
                 }
-                for x in c..=d {
-                    ascii |= 1u128 << x;
+                if c < 128 {
+                    let hi = d.min(127);
+                    ascii |= (u128::MAX >> (127 - hi)) & (u128::MAX << c);
                 }
-            } else {
+                if d >= 128 {
+                    if !self.case_sensitive {
+                        return None;
+                    }
+                    wide = true;
+                }
+            } else if c < 128 {
                 ascii |= 1u128 << c;
+            } else {
+                if !self.case_sensitive {
+                    return None;
+                }
+                wide = true;
             }
         }
         if !self.case_sensitive {
@@ -506,13 +679,12 @@ impl<'a> StaticRegexParser<'a> {
     }
 }
 
-/// Conservative first- and second-byte masks computed directly from `source`
-/// without compiling the regex AST. Returns `None` for non-ASCII or complex
-/// syntax so the caller falls back to full compilation.
-pub(super) fn static_regex_prefix(
+#[cold]
+#[inline(never)]
+pub(crate) fn static_regex_prefix_full(
     source: &str,
     case_sensitive: bool,
-) -> Option<(u128, SecondFilter)> {
+) -> Option<(u128, bool, SecondFilter)> {
     if !source.is_ascii() || source.len() > 8192 {
         return None;
     }
@@ -527,7 +699,7 @@ pub(super) fn static_regex_prefix(
         return None;
     }
     if p.nullable {
-        return Some((u128::MAX, SecondFilter::ANY));
+        return Some((u128::MAX, true, SecondFilter::ANY));
     }
     let second = if p.min_len >= 2 && !p.b0_wide {
         SecondFilter {
@@ -537,5 +709,5 @@ pub(super) fn static_regex_prefix(
     } else {
         SecondFilter::ANY
     };
-    Some((p.b0_ascii, second))
+    Some((p.b0_ascii, p.b0_wide, second))
 }

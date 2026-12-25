@@ -1,6 +1,8 @@
 //! Thin wrappers around `weavon-highlight-core`'s hot tokenizer, supplying
 //! cold regex hooks from `crate::regex::COLD_HOOKS`.
 
+pub(crate) mod rule_index;
+pub(crate) mod static_prefix;
 #[cfg(test)]
 mod tests;
 
@@ -16,7 +18,7 @@ pub(crate) use crate::token::Token;
 pub use weavon_highlight_core::tokenizer::HighlightError;
 #[cfg(test)]
 pub(crate) use weavon_highlight_core::tokenizer::{
-    EngineCheck, REGEX_STEPS_PER_BYTE, Tokenizer, lines, lookup_context, normalize,
+    EngineCheck, REGEX_STEPS_PER_BYTE, Tokenizer, lines, normalize,
 };
 
 /// Highlights `text` with `syntax`. `registry` supplies the contexts of

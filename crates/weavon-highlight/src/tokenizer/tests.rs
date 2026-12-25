@@ -637,6 +637,260 @@ fn indexed_case_insensitive_regex_matches_unicode_wide_folds_in_first_and_second
 }
 
 #[test]
+fn indexed_case_insensitive_non_ascii_escapes_match_ascii_folds() {
+    for (pattern, insensitive, input, expected) in [
+        (
+            r"\x{212a}",
+            "1",
+            "a k K \u{212a} s",
+            vec![line(&[
+                (Normal, "a "),
+                (Kw, "k"),
+                (Normal, " "),
+                (Kw, "K"),
+                (Normal, " "),
+                (Kw, "\u{212a}"),
+                (Normal, " s"),
+            ])],
+        ),
+        (
+            r"\x{130}",
+            "1",
+            "S i I \u{130}",
+            vec![line(&[
+                (Normal, "S "),
+                (Kw, "i"),
+                (Normal, " "),
+                (Kw, "I"),
+                (Normal, " "),
+                (Kw, "\u{130}"),
+            ])],
+        ),
+        (
+            r"\x{17f}",
+            "1",
+            "a \u{17f} s S",
+            vec![line(&[(Normal, "a "), (Kw, "\u{17f}"), (Normal, " s S")])],
+        ),
+        (
+            r"[S]",
+            "1",
+            "a s S \u{17f}",
+            vec![line(&[
+                (Normal, "a "),
+                (Kw, "s"),
+                (Normal, " "),
+                (Kw, "S"),
+                (Normal, " "),
+                (Kw, "\u{17f}"),
+            ])],
+        ),
+        (
+            r"(?i)\x{212a}",
+            "0",
+            "a k K s",
+            vec![line(&[
+                (Normal, "a "),
+                (Kw, "k"),
+                (Normal, " "),
+                (Kw, "K"),
+                (Normal, " s"),
+            ])],
+        ),
+    ] {
+        let indexed = format!(
+            r##"
+      <context name="Normal" attribute="Normal Text" lineEndContext="#stay">
+        <RegExpr String="{pattern}" insensitive="{insensitive}" attribute="Keyword" context="#stay"/>
+        <DetectChar char="!" attribute="Comment" context="#stay"/>
+      </context>"##
+        );
+        let unindexed = format!(
+            r##"
+      <context name="Normal" attribute="Normal Text" lineEndContext="#stay">
+        <RegExpr String="{pattern}" insensitive="{insensitive}" attribute="Keyword" context="#stay"/>
+      </context>"##
+        );
+        let got_indexed = run(&indexed, input);
+        let got_unindexed = run(&unindexed, input);
+        assert_eq!(got_indexed, Ok(expected), "{pattern}");
+        assert_eq!(got_indexed, got_unindexed, "{pattern}");
+    }
+}
+
+#[test]
+fn static_regex_prefix_agrees_with_compiled_on_generated_patterns() {
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n.max(1) as u64) as usize
+        }
+    }
+    let atoms = [
+        "a",
+        "k",
+        "K",
+        "s",
+        "S",
+        "i",
+        "b",
+        "1",
+        "_",
+        " ",
+        "\\w",
+        "\\W",
+        "\\d",
+        "\\D",
+        "\\s",
+        "\\S",
+        "\\b",
+        "\\B",
+        ".",
+        "[a-c]",
+        "[^a]",
+        "[k-s]",
+        "[[:alpha:]]",
+        "[^[:digit:]_]",
+        "[[:upper:]x]",
+        "[[:^space:]]",
+        "[\\x41-\\x{e9}]",
+        "[\\0-\\101]",
+        "\\x61",
+        "\\x{17f}",
+        "\\x{130}",
+        "\\x{212a}",
+        "[\\x{212a}]",
+        "[\\x{130}]",
+        "[\\x{17f}]",
+        "\\060",
+        "\\{",
+        "{",
+        "\\.",
+        "(?i)",
+        "(?-i)",
+        "(?i:ks)",
+        "(?=a)",
+        "(?!b)",
+        "(?<=a)",
+        "(?<!k)",
+        "^",
+        "$",
+        "[[:punct:]]",
+        "\\t",
+        "[]a]",
+        "[a\\]]",
+        "\\h",
+        "\\n",
+        "[\\w-]",
+        "(?|a|b)",
+        "(?s-i:K)",
+        "\\1",
+    ];
+    let quant = [
+        "", "", "", "", "*", "+", "?", "{2}", "{0,2}", "*?", "+?", "{1,}", "++",
+    ];
+    fn build_pat(r: &mut Rng, atoms: &[&str], quant: &[&str], d: usize) -> String {
+        let mut o = String::new();
+        for _ in 0..1 + r.below(4) {
+            if d < 3 && r.below(5) == 0 {
+                let g = ["(", "(?:", "(?i:", "(?>"][r.below(4)];
+                o.push_str(g);
+                o.push_str(&build_pat(r, atoms, quant, d + 1));
+                if r.below(2) == 0 {
+                    o.push('|');
+                    o.push_str(&build_pat(r, atoms, quant, d + 1));
+                }
+                o.push(')');
+            } else {
+                o.push_str(atoms[r.below(atoms.len())]);
+            }
+            o.push_str(quant[r.below(quant.len())]);
+            if r.below(8) == 0 {
+                o.push('|');
+            }
+        }
+        o
+    }
+    let mut rng = Rng(0x5eed_cafe_1234_5678);
+    let probes = [
+        '\u{e9}', '\u{130}', '\u{131}', '\u{17f}', '\u{212a}', '\u{3b1}', '\u{4e2d}',
+    ];
+    let texts = [
+        "aks K1_ é\u{17f}S i",
+        "a",
+        "\u{212a}s ı\u{130}I",
+        "bab 01 {}.k",
+        "\tKk- ]a[",
+        "SS aé1",
+        "1a_ Zz",
+        "ks",
+        "k\u{17f}K",
+        "  a  b",
+    ];
+    for _ in 0..6_000 {
+        let cs = rng.below(2) == 0;
+        let pat = build_pat(&mut rng, &atoms, &quant, 0);
+        let Some((first, allow_non_ascii, second)) =
+            crate::tokenizer::static_prefix::static_regex_prefix_full(&pat, cs)
+        else {
+            continue;
+        };
+        let compiled = crate::regex::compile(&pat, cs, false)
+            .unwrap_or_else(|e| panic!("static accepted invalid regex {pat:?} cs={cs}: {e}"));
+        let exact_first = compiled.ascii_start_mask();
+        assert_eq!(
+            exact_first & !first,
+            0,
+            "first-byte miss on {pat:?} cs={cs}: exact={exact_first:#x} static={first:#x}"
+        );
+        if !allow_non_ascii {
+            for ch in probes {
+                assert!(
+                    !compiled.can_start_with(ch),
+                    "non-ASCII miss on {pat:?} cs={cs} for {ch:?}"
+                );
+            }
+        }
+        let mut memory = weavon_highlight_core::regex::LineMemory::default();
+        for text in texts {
+            for (pos, _) in text.char_indices() {
+                let rest = &text[pos..];
+                let bytes = rest.as_bytes();
+                let (m, _) = compiled
+                    .search_with(rest, 10_000, &mut memory, pos, crate::regex::match_budgeted)
+                    .unwrap_or((None, 0));
+                if m.is_some() {
+                    let b0 = bytes[0];
+                    if b0 < 128 {
+                        assert_ne!(
+                            (first >> b0) & 1,
+                            0,
+                            "missed first byte {b0:?} on {pat:?} cs={cs} rest={rest:?}"
+                        );
+                    } else {
+                        assert!(
+                            allow_non_ascii,
+                            "missed non-ASCII start on {pat:?} cs={cs} rest={rest:?}"
+                        );
+                    }
+                    assert!(
+                        second.allows(bytes.get(1).copied()),
+                        "missed second byte on {pat:?} cs={cs} rest={rest:?}"
+                    );
+                }
+            }
+            memory.clear();
+        }
+    }
+}
+
+#[test]
 fn indexed_regex_backreference_with_escaped_braces_matches() {
     let contexts = r##"
       <context name="Normal" attribute="Normal Text" lineEndContext="#stay">
