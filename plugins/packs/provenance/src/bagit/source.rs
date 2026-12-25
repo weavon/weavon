@@ -422,6 +422,12 @@ fn clashing_headers(places: &[Placed]) -> BTreeSet<u64> {
         Reading::Header(header) => header.cut == Some(Cut::TooLong),
         _ => false,
     };
+    // The header of a file can end at its folder, because the name of the file does
+    // not fit. The other files of the folder are then correct.
+    let is_own_folder = |placed: &Placed| match &placed.reading {
+        Reading::Header(header) => is_too_long(placed) && header.is_folder_of_full_path,
+        _ => false,
+    };
     let mut clashing = BTreeSet::new();
     let mut file: Option<&str> = None;
     let mut groups = in_header.chunk_by(|a, b| a.place == b.place).peekable();
@@ -443,7 +449,7 @@ fn clashing_headers(places: &[Placed]) -> BTreeSet<u64> {
                 (true, Some(Cut::TooLong)) => has_file_that_fits,
                 (true, _) => has_file,
                 (false, Some(Cut::TooLong)) => {
-                    has_inside || (has_folder_that_fits && !header.is_folder_of_full_path)
+                    !header.is_folder_of_full_path && (has_inside || has_folder_that_fits)
                 }
                 (false, Some(Cut::NotAscii)) => has_inside || has_folder,
                 (false, None) => has_inside || group.len() > 1,
@@ -452,7 +458,8 @@ fn clashing_headers(places: &[Placed]) -> BTreeSet<u64> {
                 clashing.insert(placed.item.at);
             }
         }
-        if !is_in_file && has_file && !place.is_empty() {
+        let is_file = |placed: &&Placed| !is_folder(placed) && !is_own_folder(placed);
+        if !is_in_file && !place.is_empty() && group.iter().any(is_file) {
             file = Some(place);
         }
     }

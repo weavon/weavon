@@ -341,6 +341,35 @@ fn tar_header_can_have_a_long_path_without_its_last_bytes() {
     }
 }
 
+/// The names of the files in one long folder start with letters of different
+/// lengths. So one header ends at the folder, and a different header has the start
+/// of a name or a full name.
+#[test]
+fn tar_headers_of_one_long_folder_can_have_different_lengths() {
+    let cases = [
+        ("/", 99, "/", ["\u{4E2D}.txt", "b.txt"], "/b"),
+        ("/", 98, "/", ["\u{4E2D}.txt", "\u{E9}.txt"], "/\u{E9}"),
+        ("/", 97, "/", ["\u{1F600}.txt", "b.txt"], "/b.t"),
+        ("no slash", 99, "", ["\u{4E2D}.txt", "b.txt"], "/b"),
+        ("a full name", 99, "/", ["\u{4E2D}.txt", "b"], "/b"),
+    ];
+    for (name, len, end, names, start) in cases {
+        let folder = format!("data/{}", "n".repeat(len - "bag/data//".len()));
+        let paths = names.map(|name| format!("{folder}/{name}"));
+        let bag = bag_of(&paths.each_ref().map(String::as_str), |path| {
+            let is_cut = path == paths[0];
+            let header = format!("bag/{folder}{}", if is_cut { end } else { start });
+            let entry = tar_entry(FILE, &header, 4, b"note");
+            if header == format!("bag/{path}") {
+                vec![entry]
+            } else {
+                vec![pax(PAX, &format!("path=bag/{path}")), entry]
+            }
+        });
+        assert_no_finding(&format!("{name}, {len} bytes before {}", names[0]), &bag);
+    }
+}
+
 #[test]
 fn tar_header_with_the_path_of_no_other_entry_is_a_warning() {
     let bag = bag_of(&["data/a.txt"], |path| {
