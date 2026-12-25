@@ -201,36 +201,7 @@ impl Renderer<'_> {
                 } else {
                     "~"
                 };
-                let inside = inside(marks, marks::SCRIPT, '^', Form::Constrained);
-                out.begin();
-                self.inlines_in(body, in_link, in_table, inside, out);
-                let tape = out.end();
-                let body_doc = tape_to_doc(&tape);
-                out.recycle(tape);
-                // Asciidoctor does not see `^a b^` as a superscript, but it
-                // does see `^a<U+00A0>b^`. Pandoc keeps the plain spaces, so
-                // the substitution is native-only.
-                if let Marks::Native(around) = marks {
-                    let (body_doc, hard_break) = match split_hard_breaks(body_doc) {
-                        Ok((body_doc, hard_break)) if body_doc.is_empty() => {
-                            append_doc(out, &hard_break);
-                            return;
-                        }
-                        Ok(split) => split,
-                        Err(body_doc) => (body_doc, empty()),
-                    };
-                    let body = non_breaking(&body_doc.render(None));
-                    let guard = if marks::after_bracket(around) {
-                        "{empty}"
-                    } else {
-                        ""
-                    };
-                    out.text_parts(&[guard, mark, &body, mark]);
-                    append_doc(out, &hard_break);
-                } else {
-                    let doc = delimit(mark, body_doc, mark, false);
-                    append_doc(out, &doc);
-                }
+                self.script_into(mark, body, marks, edges, out);
             }
             Inline::SmallCaps(body) => {
                 self.roled_into("[smallcaps]", body, marks, edges, out);
@@ -329,51 +300,88 @@ impl Renderer<'_> {
             },
             Inline::Span(b) => {
                 let (attr, body) = &**b;
-                if attr.id.is_empty() && attr.classes.is_empty() {
-                    self.through_into(body, in_link, in_table, marks, out);
-                    return;
-                }
-                if body.is_empty() && !attr.id.is_empty() && self.options.native_features {
-                    out.text_parts(&["[[", &attr.id, "]]"]);
-                    return;
-                }
-                let mut role = String::new();
-                if !(attr.id.is_empty() && attr.classes == ["mark"]) {
-                    role.push('[');
-                    let mut first = true;
-                    if !attr.id.is_empty() {
-                        role.push('#');
-                        role.push_str(&attr.id);
-                        first = false;
-                    }
-                    for class in &attr.classes {
-                        if !first {
-                            role.push(' ');
-                        }
-                        role.push('.');
-                        role.push_str(class);
-                        first = false;
-                    }
-                    role.push(']');
-                }
-                let kind = Kind {
-                    order: marks::MARK,
-                    mark: '#',
-                    role: !role.is_empty(),
-                };
-                self.marked_into(
-                    SpanMark {
-                        kind,
-                        role: &role,
-                        chomp: false,
-                    },
-                    body,
-                    marks,
-                    edges,
-                    out,
-                );
+                self.span_into(attr, body, marks, edges, out);
             }
         }
+    }
+
+    fn script_into(&self, mark: &str, body: &[Inline], marks: Marks, edges: Edges, out: &mut Sink) {
+        let inside = inside(marks, marks::SCRIPT, '^', Form::Constrained);
+        out.begin();
+        self.inlines_in(body, edges.in_link, edges.in_table, inside, out);
+        let tape = out.end();
+        let body_doc = tape_to_doc(&tape);
+        out.recycle(tape);
+        // Asciidoctor does not see `^a b^` as a superscript, but it
+        // does see `^a<U+00A0>b^`. Pandoc keeps the plain spaces, so
+        // the substitution is native-only.
+        if let Marks::Native(around) = marks {
+            let (body_doc, hard_break) = match split_hard_breaks(body_doc) {
+                Ok((body_doc, hard_break)) if body_doc.is_empty() => {
+                    append_doc(out, &hard_break);
+                    return;
+                }
+                Ok(split) => split,
+                Err(body_doc) => (body_doc, empty()),
+            };
+            let body = non_breaking(&body_doc.render(None));
+            let guard = if marks::after_bracket(around) {
+                "{empty}"
+            } else {
+                ""
+            };
+            out.text_parts(&[guard, mark, &body, mark]);
+            append_doc(out, &hard_break);
+        } else {
+            let doc = delimit(mark, body_doc, mark, false);
+            append_doc(out, &doc);
+        }
+    }
+
+    fn span_into(&self, attr: &Attr, body: &[Inline], marks: Marks, edges: Edges, out: &mut Sink) {
+        if attr.id.is_empty() && attr.classes.is_empty() {
+            self.through_into(body, edges.in_link, edges.in_table, marks, out);
+            return;
+        }
+        if body.is_empty() && !attr.id.is_empty() && self.options.native_features {
+            out.text_parts(&["[[", &attr.id, "]]"]);
+            return;
+        }
+        let mut role = String::new();
+        if !(attr.id.is_empty() && attr.classes == ["mark"]) {
+            role.push('[');
+            let mut first = true;
+            if !attr.id.is_empty() {
+                role.push('#');
+                role.push_str(&attr.id);
+                first = false;
+            }
+            for class in &attr.classes {
+                if !first {
+                    role.push(' ');
+                }
+                role.push('.');
+                role.push_str(class);
+                first = false;
+            }
+            role.push(']');
+        }
+        let kind = Kind {
+            order: marks::MARK,
+            mark: '#',
+            role: !role.is_empty(),
+        };
+        self.marked_into(
+            SpanMark {
+                kind,
+                role: &role,
+                chomp: false,
+            },
+            body,
+            marks,
+            edges,
+            out,
+        );
     }
 
     /// Writes emphasis around strong as strong around emphasis, because

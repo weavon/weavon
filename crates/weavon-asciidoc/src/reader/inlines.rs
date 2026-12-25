@@ -5,7 +5,7 @@ use weavon_ast::slicing::SliceExt as _;
 use crate::CrateResult as Result;
 use weavon_ast::source::NodeKind;
 use weavon_ast::{Attr, Block, Inline, Pandoc, QuoteType, Target};
-use weavon_core::{Extension, shared};
+use weavon_core::Extension;
 
 use super::{State, attrs};
 use weavon_core::shared::{PushCold as _, ascii_words_to_inlines as plain_text};
@@ -16,8 +16,8 @@ mod macros;
 use super::trace::Word;
 pub(super) use cost::block_cost;
 use cost::inline_cost;
-use macros::MACROS;
 pub(super) use macros::image;
+use macros::{MACROS, angle_link, auto_link, email, email_char, entity, has_scheme};
 
 pub(super) const REFERENCE: &str = "asciidoc-reference";
 pub(super) const NOTE: &str = "asciidoc-note";
@@ -934,36 +934,6 @@ fn html_inlines(blocks: Vec<Block>) -> Vec<Inline> {
         .collect()
 }
 
-fn entity(text: &str) -> Option<(char, usize)> {
-    let end = text.as_bytes().iter().take(35).position(|ch| *ch == b';')?;
-    let name = weavon_core::shared::str_range(text, 1, end);
-    let value = if let Some(number) = name.strip_prefix('#') {
-        let (number, radix) = number
-            .strip_prefix(['x', 'X'])
-            .map_or((number, 10), |value| (value, 16));
-        char::from_u32(u32::from_str_radix(number, radix).ok()?)?
-    } else {
-        shared::named_entity(name)?.chars().next()?
-    };
-    Some((value, end + 1))
-}
-
-fn email_char(ch: char) -> bool {
-    ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '+' | '-')
-}
-
-fn email(text: &str) -> Option<&str> {
-    let local = text.find(|ch| !email_char(ch))?;
-    let domain = weavon_core::shared::str_from(text, local).strip_prefix('@')?;
-    let end = domain
-        .find(|ch: char| !ch.is_ascii_alphanumeric() && !matches!(ch, '.' | '-'))
-        .unwrap_or(domain.len());
-    let domain = weavon_core::shared::str_to(domain, end).trim_end_matches('.');
-    let (host, top) = domain.rsplit_once('.')?;
-    (!host.is_empty() && top.len() >= 2)
-        .then(|| weavon_core::shared::str_to(text, local + 1 + domain.len()))
-}
-
 fn wide(ch: char) -> bool {
     matches!(ch as u32, 0x2e80..=0x9fff | 0xac00..=0xd7af | 0xf900..=0xfaff | 0x20000..=0x3ffff)
 }
@@ -973,27 +943,6 @@ fn strong_span(class: &str, text: String) -> Inline {
         attrs::classed(class),
         vec![Inline::Strong(vec![Inline::Str(text.into())])],
     )
-}
-
-fn angle_link(text: &str) -> Option<(&str, usize)> {
-    let value = text.strip_prefix('<')?;
-    let end = value.find(|ch: char| ch.is_ascii_whitespace() || matches!(ch, '<' | '>'))?;
-    if value.as_bytes().get(end).copied().unwrap_or(0) != b'>' {
-        return None;
-    }
-    let value = weavon_core::shared::str_to(value, end);
-    has_scheme(value).then_some((value, end + 2))
-}
-
-fn has_scheme(text: &str) -> bool {
-    ["http://", "https://", "ftp://"]
-        .iter()
-        .any(|prefix| text.starts_with(prefix))
-}
-
-fn auto_link(url: &str) -> Inline {
-    let label = vec![Inline::Str(weavon_core::shared::text_from(url))];
-    Inline::link(Attr::default(), label, Target::new(url, ""))
 }
 
 pub(super) fn monospace(mut inlines: Vec<Inline>) -> Vec<Inline> {
