@@ -620,8 +620,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     brace_depth -= 1;
                     pos += 1;
                 }
+                KindTag::Dollar | KindTag::Verb | KindTag::InlineCode | KindTag::Verbatim => {
+                    return Ok(false);
+                }
+                KindTag::Other if tok.raw_payload() == u32::from(b'[') => {
+                    return Ok(false);
+                }
                 KindTag::Symbol => {
-                    if self.can_expand(&tok) {
+                    if self.can_expand(&tok) || matches!(tok.kind(), Kind::Symbol('(' | '[')) {
                         return Ok(false);
                     }
                     pos += 1;
@@ -901,12 +907,16 @@ fn source_env_arg_name<'a>(tokens: &[Tok], pos: usize, input: &'a str) -> Option
 
 fn is_fast_description_unsafe_word(w: &str) -> bool {
     is_definition(w)
+        || is_meta_command(w)
         || w.starts_with("if")
         || weavon_ast::is_name!(
             w,
             "else"
                 | "fi"
                 | "or"
+                | "input"
+                | "include"
+                | "expandableinput"
                 | "subfile"
                 | "endinput"
                 | "usepackage"
@@ -920,5 +930,9 @@ fn is_fast_description_unsafe_word(w: &str) -> bool {
                 | "settoggle"
                 | "makeatletter"
                 | "makeatother"
+                | "verb"
+                | "lstinline"
+                | "mintinline"
+                | "nocite"
         )
 }

@@ -293,15 +293,54 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let conditional_state = self.conditional_state();
         let mut rounds = Rounds::default();
         let toggles = self.toggles.clone();
+        let start_pos = self.position;
+        let mut safe_end = start_pos;
+        let mut chain_safe = cacheable;
         let mut chain_len = 0usize;
         loop {
             self.round(&mut rounds)?;
             chain_len += 1;
+            if chain_safe {
+                chain_safe = self.peek_raw().is_some_and(|tok| {
+                    tok.tag() == KindTag::Word
+                        && !tok.is_group_word()
+                        && self.tok_word(tok).is_some_and(|name| {
+                            !known_words::is_maybe_known_word_for(
+                                name.as_bytes(),
+                                self.native_features,
+                            )
+                        })
+                });
+            }
             let first = consumed.len();
             if raw_tex || report {
                 self.start_record();
             }
             self.unknown_command_tokens(&mut consumed)?;
+            if chain_safe {
+                let cmd_tokens = consumed.at(first..);
+                let mut has_bracket = false;
+                let mut expanded_len = 0usize;
+                for tok in cmd_tokens {
+                    if matches!(
+                        tok.tag(),
+                        KindTag::Newline | KindTag::Par | KindTag::Comment
+                    ) {
+                        chain_safe = false;
+                        break;
+                    }
+                    if tok.is_other('[') {
+                        has_bracket = true;
+                    }
+                    expanded_len += tok.bump_count();
+                }
+                if has_bracket && expanded_len >= MAX_OPTION_TOKENS {
+                    chain_safe = false;
+                }
+                if chain_safe && self.pending.is_empty() && self.skips.is_empty() {
+                    safe_end = self.position;
+                }
+            }
             if raw_tex {
                 let raw = self.stop_record();
                 let command = consumed.at(first..);
@@ -319,6 +358,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             if !self.native_features && !self.flags.is_empty() {
                 while let Some(raw) = self.take_raw_flag(&mut consumed) {
+                    chain_safe = false;
                     if raw_tex {
                         raw_blocks.push(Block::raw_block(Format::new("latex"), raw));
                     } else if report {
@@ -341,8 +381,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             && (!report || chain_len > 16)
             && self.pending.is_empty()
             && self.skips.is_empty()
+            && safe_end > start_pos
         {
-            self.failed_unknown_block_end = self.position;
+            self.failed_unknown_block_end = safe_end;
         }
         self.toggles = toggles;
         if let Some(snapshot) = snapshot {

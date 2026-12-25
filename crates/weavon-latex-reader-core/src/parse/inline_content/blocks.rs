@@ -145,7 +145,9 @@ impl<'a, 'c> Parser<'a, 'c> {
         if self.fast_is_active_definition(&word) {
             self.commit_body();
         }
-        self.check_argument(&word, 1)?;
+        if !(word == "write" && self.write_stream()) {
+            self.check_argument(&word, 1)?;
+        }
         if word == "end" {
             let ahead = self.environment_name_ahead_cow();
             if matches!(end, End::Environment(n) | End::Item(n) if Some(n) == ahead.as_deref()) {

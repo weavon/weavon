@@ -221,6 +221,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let input = self.input;
         let start_pos = self.position;
         let mut pos = start_pos;
+        let mut safe_end = start_pos;
+        let mut chain_safe = true;
         let mut extra_bumps = 0usize;
         let mut steps = 0usize;
         let mut cmd_count = 0usize;
@@ -229,6 +231,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
                 return Err(Stop::Late);
             }
+            let cmd_start = pos;
             let Some(&tok) = tokens.get(pos) else {
                 return Ok(None);
             };
@@ -284,6 +287,17 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 return Ok(None);
             }
             pos = after_groups;
+            if chain_safe {
+                if tokens
+                    .at(cmd_start..pos)
+                    .iter()
+                    .any(|t| matches!(t.tag(), KindTag::Newline | KindTag::Par | KindTag::Comment))
+                {
+                    chain_safe = false;
+                } else {
+                    safe_end = pos;
+                }
+            }
             let Some(&next) = tokens.get(pos) else {
                 break;
             };
@@ -351,7 +365,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.expansion_call = None;
             Ok(Some(true))
         } else {
-            self.failed_unknown_block_end = pos;
+            if safe_end > start_pos {
+                self.failed_unknown_block_end = safe_end;
+            }
             Ok(Some(false))
         }
     }

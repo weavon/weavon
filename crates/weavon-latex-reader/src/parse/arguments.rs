@@ -124,9 +124,6 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
         if self.in_preamble && grammar.required == ArgumentRule::Group {
             return Ok(());
         }
-        if name == "write" && skip == 1 && self.write_stream() {
-            return Ok(());
-        }
         let mut tokens = self.ahead_from(skip);
         let blank = |tok: &&Tok| {
             matches!(tok.tag(), KindTag::Space)

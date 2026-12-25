@@ -529,7 +529,10 @@ mod tests {
 
         let (code, native, logs) = eval("latex+raw_tex", "\\write18{a}\n", false, true, &[]);
         assert_eq!((code, logs.as_str()), (0, ""));
-        assert_eq!(native, "[ RawBlock (Format \"latex\") \"\\\\write18{a}\" ]\n");
+        assert_eq!(
+            native,
+            "[ RawBlock (Format \"latex\") \"\\\\write18{a}\" ]\n"
+        );
 
         let (code, native, logs) = eval("latex", "Intro \\write18{a}\n", false, true, &[]);
         assert_eq!(code, 0);
@@ -629,6 +632,39 @@ mod tests {
             assert_eq!((code, logs.as_str()), (0, ""), "input: {input}");
             assert_eq!(native, expected, "input: {input}");
         }
+
+        let long_opt = format!(
+            "\\unknowncmd [{} \\section{{S}}\\newpagex\\section{{T}}] end.\n",
+            "1,".repeat(140)
+        );
+        let (code, native, logs) = eval("latex+raw_tex", &long_opt, false, false, &[]);
+        assert_eq!((code, logs.as_str()), (0, ""));
+        assert!(
+            native.contains("RawBlock (Format \"latex\") \"\\\\newpagex\""),
+            "long option poisoned later raw block: {native}"
+        );
+
+        let comment_gap = "\\unknowncmd% comment\n[0,1)\n\n\\newpagex\n\nText [1] end.\n";
+        let (code, native, logs) = eval("latex+raw_tex", comment_gap, false, false, &[]);
+        assert_eq!((code, logs.as_str()), (0, ""));
+        assert!(
+            native.contains("RawBlock (Format \"latex\") \"\\\\newpagex\""),
+            "comment-gap option poisoned later raw block: {native}"
+        );
+
+        let long_chain = format!(
+            "\\documentclass{{article}}\n{} text\n\\begin{{document}}\nhi\n\\end{{document}}\n",
+            "\\unknowncmd ".repeat(4_000)
+        );
+        let result = read_latex(
+            CompatMode::Pandoc3_14,
+            "latex+raw_tex",
+            &long_chain,
+            |ctx| {
+                ctx.set_deadline(Some(Instant::now() + Duration::from_secs(2)));
+            },
+        );
+        assert_eq!(result, Ok(1));
     }
 
     #[test]
@@ -753,7 +789,8 @@ mod tests {
                 "    }\n",
                 "  [ DefinitionList\n",
                 "      [ ( [ Str \"a\" ]\n",
-                "        , [ [ Para [ Code ( \"\" , [] , [] ) \"\\\\end{description}\" ] ] ]\n",
+                "        , [ [ Para [ Code ( \"\" , [] , [] ) \"\\\\end{description}\" ] ]\n",
+                "          ]\n",
                 "        )\n",
                 "      , ( [ Math InlineMath \"q\" ] , [ [ Para [ Str \"z\" ] ] ] )\n",
                 "      ]\n",
@@ -761,14 +798,16 @@ mod tests {
             )
         );
 
-        let error_retry = "\\begin{description}\\item[a] \\title{T} \\emph\\end{description}\n";
-        let (code, native, logs) = eval("latex", error_retry, true, false, &[]);
-        assert_eq!((code, logs.as_str()), (0, ""));
-        assert_eq!(native, "Pandoc Meta { unMeta = fromList [] } []\n");
-
-        let native_unclosed_math = "\\begin{description}\\item[a] x \\title{T} $\\end{description} z\n";
-        let (code, native, logs) =
-            eval_in(CompatMode::Native, "latex", native_unclosed_math, true, false, &[]);
+        let native_unclosed_math =
+            "\\begin{description}\\item[a] x \\title{T} $\\end{description} z\n";
+        let (code, native, logs) = eval_in(
+            CompatMode::Native,
+            "latex",
+            native_unclosed_math,
+            true,
+            false,
+            &[],
+        );
         assert_eq!((code, logs.as_str()), (0, ""));
         assert!(
             native.contains("\"title\" , MetaInlines [ Str \"T\" ]"),

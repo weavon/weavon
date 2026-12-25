@@ -641,7 +641,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             && self
                 .ahead()
                 .nth(2)
-                .is_some_and(|tok| tok.tag() == KindTag::Open)
+                .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
     }
 }
 

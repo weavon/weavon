@@ -316,10 +316,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.start_record();
         self.bump();
         self.bump();
-        self.argument_tokens();
+        let res = self.closed_argument();
         let raw = self.stop_record();
+        res?;
         if self.raw_tex() {
             push_raw_latex(blocks, raw);
+        } else if self.field.is_none() && self.context.records_info() {
+            let pos = self.position_of_next();
+            self.context.report(LogMessage::SkippedContent(raw, pos));
         }
         Ok(true)
     }
