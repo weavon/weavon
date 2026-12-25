@@ -6,10 +6,12 @@ fn expanded_tag_bytes(node: &Node) -> usize {
     let own = node.tag.as_ref().map_or(0, String::len);
     match &node.kind {
         Kind::Scalar { .. } => own,
-        Kind::Sequence(items) => items.iter().fold(own, |acc, item| acc + expanded_tag_bytes(item)),
-        Kind::Mapping(entries) => entries
+        Kind::Sequence(items) => items
             .iter()
-            .fold(own, |acc, (k, v)| acc + expanded_tag_bytes(k) + expanded_tag_bytes(v)),
+            .fold(own, |acc, item| acc + expanded_tag_bytes(item)),
+        Kind::Mapping(entries) => entries.iter().fold(own, |acc, (k, v)| {
+            acc + expanded_tag_bytes(k) + expanded_tag_bytes(v)
+        }),
     }
 }
 
