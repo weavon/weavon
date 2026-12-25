@@ -1,18 +1,22 @@
-use crate::regex::characters::{
+use weavon_highlight_core::regex::characters::{
     CC, CategorySet, CharClass, LETTER, LL, LT, LU, NOT_PRINT, NUMBER, PUNCTUATION, WORD, bit,
 };
-use crate::syntax::SecondFilter;
+use weavon_highlight_core::syntax::SecondFilter;
 
-pub(super) const ASCII_DIGITS_MASK: u128 = 0x03ffu128 << b'0';
+#[allow(dead_code, reason = "used by tokenizer/rule_index.rs, not build.rs")]
+pub(crate) const ASCII_DIGITS_MASK: u128 = 0x03ffu128 << b'0';
 
-pub(super) const ASCII_OCT_DIGITS_MASK: u128 = 0x00ffu128 << b'0';
+#[allow(dead_code, reason = "used by tokenizer/rule_index.rs, not build.rs")]
+pub(crate) const ASCII_OCT_DIGITS_MASK: u128 = 0x00ffu128 << b'0';
 
-pub(super) const ASCII_SPACES_MASK: u128 =
+#[allow(dead_code, reason = "used by tokenizer/rule_index.rs, not build.rs")]
+pub(crate) const ASCII_SPACES_MASK: u128 =
     (1u128 << 9) | (1u128 << 10) | (1u128 << 11) | (1u128 << 12) | (1u128 << 13) | (1u128 << 32);
 
 const ASCII_HSPACE_MASK: u128 = (1u128 << 9) | (1u128 << 32);
 
-pub(super) const ASCII_IDENT_MASK: u128 =
+#[allow(dead_code, reason = "used by tokenizer/rule_index.rs, not build.rs")]
+pub(crate) const ASCII_IDENT_MASK: u128 =
     (0x03ff_ffffu128 << b'A') | (0x03ff_ffffu128 << b'a') | (1u128 << b'_');
 
 const ASCII_WORD_MASK: u128 = ASCII_IDENT_MASK | ASCII_DIGITS_MASK;
@@ -27,7 +31,8 @@ const ASCII_WIDE_FOLD_MASK: u128 = (1u128 << b'i')
     | (1u128 << b's')
     | (1u128 << b'S');
 
-pub(super) const CSTRING_ESC_MASK: u128 = (1u128 << b'x')
+#[allow(dead_code, reason = "used by tokenizer/rule_index.rs, not build.rs")]
+pub(crate) const CSTRING_ESC_MASK: u128 = (1u128 << b'x')
     | (1u128 << b'X')
     | (1u128 << b'0')
     | (1u128 << b'a')
@@ -51,18 +56,18 @@ fn fold_ascii_mask(m: u128) -> u128 {
 }
 
 #[derive(Clone, Copy)]
-pub struct Prefix2 {
-    pub min_len: u8,
-    pub nullable: bool,
-    pub len1_possible: bool,
-    pub b0_ascii: u128,
-    pub b0_wide: bool,
-    pub b1_ascii: u128,
-    pub b1_wide: bool,
+pub(crate) struct Prefix2 {
+    pub(crate) min_len: u8,
+    pub(crate) nullable: bool,
+    pub(crate) len1_possible: bool,
+    pub(crate) b0_ascii: u128,
+    pub(crate) b0_wide: bool,
+    pub(crate) b1_ascii: u128,
+    pub(crate) b1_wide: bool,
 }
 
 impl Prefix2 {
-    pub const EPS: Self = Self {
+    pub(crate) const EPS: Self = Self {
         min_len: 0,
         nullable: true,
         len1_possible: false,
@@ -73,7 +78,7 @@ impl Prefix2 {
     };
 
     #[inline(always)]
-    pub fn single(ascii: u128, wide: bool) -> Self {
+    pub(crate) fn single(ascii: u128, wide: bool) -> Self {
         Self {
             min_len: 1,
             nullable: false,
@@ -86,7 +91,7 @@ impl Prefix2 {
     }
 
     #[inline(always)]
-    pub fn alt(self, other: Self) -> Self {
+    pub(crate) fn alt(self, other: Self) -> Self {
         Self {
             min_len: self.min_len.min(other.min_len),
             nullable: self.nullable || other.nullable,
@@ -99,7 +104,7 @@ impl Prefix2 {
     }
 
     #[inline(always)]
-    pub fn concat(self, other: Self) -> Self {
+    pub(crate) fn concat(self, other: Self) -> Self {
         let mut b0_ascii = self.b0_ascii;
         let mut b0_wide = self.b0_wide;
         let mut b1_ascii = self.b1_ascii;
@@ -694,7 +699,7 @@ impl<'a> StaticRegexParser<'a> {
 /// non-ASCII or complex syntax so the caller falls back to full compilation.
 #[cold]
 #[inline(never)]
-pub fn static_regex_prefix_full(
+pub(crate) fn static_regex_prefix_full(
     source: &str,
     case_sensitive: bool,
 ) -> Option<(u128, bool, SecondFilter)> {
@@ -728,6 +733,10 @@ pub fn static_regex_prefix_full(
 /// Conservative first- and second-byte masks computed directly from `source`
 /// without compiling the regex AST. Returns `None` for non-ASCII or complex
 /// syntax so the caller falls back to full compilation.
-pub fn static_regex_prefix(source: &str, case_sensitive: bool) -> Option<(u128, SecondFilter)> {
+#[allow(dead_code, reason = "build.rs only calls static_regex_prefix_full")]
+pub(crate) fn static_regex_prefix(
+    source: &str,
+    case_sensitive: bool,
+) -> Option<(u128, SecondFilter)> {
     static_regex_prefix_full(source, case_sensitive).map(|(ascii, _, second)| (ascii, second))
 }

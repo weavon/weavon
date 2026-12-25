@@ -105,7 +105,7 @@ impl OverlayEntry {
         let mut syntax = (*self.definition).clone();
         syntax::resolve_syntax_keywords(
             &mut syntax,
-            |name, list| registry.list_source(name, list),
+            &|name, list| registry.list_source(name, list),
             budget,
         );
         Some(syntax)
@@ -400,7 +400,7 @@ impl Registry {
         if let Some(cached) = slot.get() {
             return cached.as_deref();
         }
-        let decoded = clean::decode_lazy_context(&syntax.name, lazy, idx, |list_idx, cs| {
+        let decoded = clean::decode_lazy_context(&syntax.name, lazy, idx, &mut |list_idx, cs| {
             self.resolve_lazy_list(&syntax.name, lazy, list_idx, cs, 0)
         })
         .map(Box::new);
@@ -428,17 +428,40 @@ impl Registry {
         let resolved = if (flags & LIST_FLAG_SORTED) != 0
             && (case_sensitive || (flags & LIST_FLAG_ASCII_LOWER) != 0)
         {
-            Arc::new(WordSet::from_packed(raw, !case_sensitive))
+            Arc::new(WordSet::from_packed(
+                raw,
+                !case_sensitive,
+                syntax::promote_packed_words,
+            ))
         } else if depth < 8
             && let Some((target_syn, target_list)) = clean::single_included_list(raw)
-            && !target_syn.is_empty()
-            && target_syn != syntax_name
-            && !self.overlays.contains_key(target_syn)
-            && let Some(other) = self.get(target_syn)
-            && let Some(other_lazy) = other.lazy.as_deref()
-            && let Some(other_idx) = other_lazy.find_list(target_list)
-            && let Some(shared) =
-                self.resolve_lazy_list(target_syn, other_lazy, other_idx, case_sensitive, depth + 1)
+            && let Some(shared) = if target_syn == syntax_name {
+                lazy.find_list(target_list)
+                    .filter(|&other_idx| other_idx != list_idx)
+                    .and_then(|other_idx| {
+                        self.resolve_lazy_list(
+                            syntax_name,
+                            lazy,
+                            other_idx,
+                            case_sensitive,
+                            depth + 1,
+                        )
+                    })
+            } else if !self.overlays.contains_key(target_syn) {
+                self.get(target_syn).and_then(|other| {
+                    let other_lazy = other.lazy.as_deref()?;
+                    let other_idx = other_lazy.find_list(target_list)?;
+                    self.resolve_lazy_list(
+                        target_syn,
+                        other_lazy,
+                        other_idx,
+                        case_sensitive,
+                        depth + 1,
+                    )
+                })
+            } else {
+                None
+            }
         {
             shared
         } else {
@@ -1436,7 +1459,7 @@ mod tests {
                     {
                         total += 1;
                         if let Some((first, allow_non_ascii, second)) =
-                            weavon_highlight_core::tokenizer::static_regex_prefix_full(
+                            crate::tokenizer::static_prefix::static_regex_prefix_full(
                                 &re.source,
                                 re.case_sensitive,
                             )
@@ -1533,11 +1556,12 @@ mod tests {
                 } else {
                     &[false][..]
                 } {
-                    let packed = WordSet::from_packed(raw, *is_folded);
+                    let packed =
+                        WordSet::from_packed(raw, *is_folded, syntax::promote_packed_words);
                     let owned = if *is_folded {
-                        WordSet::case_insensitive(&words)
+                        syntax::word_set_case_insensitive(&words)
                     } else {
-                        WordSet::case_sensitive(&words)
+                        syntax::word_set_case_sensitive(&words)
                     };
                     assert_eq!(
                         packed.len(),
@@ -1587,12 +1611,13 @@ mod tests {
     fn cross_start_masks_are_sound_for_all_embedded_syntaxes() {
         let registry = Registry::embedded();
         assert!(!CROSS_MASK_SYN.is_empty());
+        let ctxs: Vec<&str> = CROSS_MASK_CTXS.split('\0').collect();
+        assert_eq!(ctxs.len(), CROSS_MASK_SYN.len());
         assert!(
             (0..CROSS_MASK_SYN.len())
                 .collect::<Vec<_>>()
                 .windows(2)
-                .all(|w| (CROSS_MASK_SYN[w[0]], CROSS_MASK_CTX[w[0]])
-                    < (CROSS_MASK_SYN[w[1]], CROSS_MASK_CTX[w[1]]))
+                .all(|w| (CROSS_MASK_SYN[w[0]], ctxs[w[0]]) < (CROSS_MASK_SYN[w[1]], ctxs[w[1]]))
         );
         fn exact_context_mask(
             registry: &Registry,
@@ -1717,9 +1742,8 @@ mod tests {
             (ascii, non_ascii)
         }
         let metas = builtins();
-        for i in 0..CROSS_MASK_SYN.len() {
+        for (i, &ctx) in ctxs.iter().enumerate() {
             let syn = metas[usize::from(CROSS_MASK_SYN[i])].name();
-            let ctx = CROSS_MASK_CTX[i];
             let mask = CROSS_MASK_ASCII[i];
             let allow_other = (CROSS_MASK_NON_ASCII >> i) & 1 != 0;
             let mut visiting = std::collections::HashSet::new();

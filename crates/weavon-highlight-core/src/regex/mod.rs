@@ -10,7 +10,6 @@ pub mod fast;
 mod memory;
 
 pub use characters::{CharPred, is_alpha_num, is_word_char};
-pub(crate) use memory::AddressMap;
 pub use memory::{AddressHasher, Arrivals, BOUNDARIES, Failed, Key, LineMemory};
 
 /// Fallback set-based matcher callback supplied by `weavon-highlight`.
@@ -21,8 +20,19 @@ pub type MatchBudgetedFn =
 pub type SubstituteDynamicFn =
     for<'a> fn(&Regex, &dyn Fn(usize) -> Option<&'a str>) -> Result<Option<Regex>, String>;
 
-/// Cold regex compilation, fallback set matching, and dynamic substitution hooks
-/// supplied by `weavon-highlight` (`opt-level = "z"`).
+/// Rule-index builder callback supplied by `weavon-highlight`.
+pub type BuildRuleIndexFn = fn(
+    &str,
+    &[crate::syntax::Rule],
+    &dyn crate::tokenizer::SyntaxLookup,
+) -> Option<Box<crate::syntax::FirstCharIndex>>;
+
+/// Merged keyword-group builder callback supplied by `weavon-highlight`.
+pub type BuildKeywordGroupFn =
+    fn(usize, &[crate::syntax::Rule], u128) -> Option<crate::syntax::KeywordGroup>;
+
+/// Cold regex compilation, fallback set matching, dynamic substitution, and
+/// cold index/table building hooks supplied by `weavon-highlight` (`opt-level = "z"`).
 #[derive(Clone, Copy)]
 pub struct RegexHooks {
     /// Compiles a KDE regex pattern string into a [`Compiled`] matcher.
@@ -33,6 +43,10 @@ pub struct RegexHooks {
     pub substitute_dynamic: SubstituteDynamicFn,
     /// Collects capturing group sub-patterns for subroutine calls.
     pub capturing_groups: fn(&Regex) -> HashMap<usize, Regex>,
+    /// Builds a context's [`crate::syntax::FirstCharIndex`] lazily on first use.
+    pub build_rule_index: BuildRuleIndexFn,
+    /// Builds a merged [`crate::syntax::KeywordGroup`] after warm hit threshold.
+    pub build_keyword_group: BuildKeywordGroupFn,
 }
 
 /// The direction in which a sub-pattern consumes the input. Look-behind
@@ -425,46 +439,8 @@ pub struct Search<'a> {
 /// 8 steps for each byte.
 const MAX_WASTED_STEPS: usize = 512;
 
-/// The deepest pattern tree that [`first_chars`] looks into.
+/// The deepest pattern tree that first-char analysis looks into.
 pub const MAX_FIRST_DEPTH: usize = 64;
-
-/// The first characters of the matches of `re`, or `None` when the pattern
-/// can match the empty string, or when its first step is not one simple
-/// character.
-pub fn first_chars(re: &Regex) -> Option<FirstChars> {
-    let mut preds = Vec::new();
-    first_into(re, &mut preds, 0).then(|| FirstChars::new(preds))
-}
-
-fn first_into(re: &Regex, out: &mut Vec<CharPred>, depth: usize) -> bool {
-    if depth > MAX_FIRST_DEPTH {
-        return false;
-    }
-    match re {
-        Regex::MatchChar(p) => {
-            out.push(p.clone());
-            true
-        }
-        Regex::MatchAlt(a, b) => first_into(a, out, depth + 1) && first_into(b, out, depth + 1),
-        Regex::MatchSome(r) | Regex::Lazy(r) | Regex::Possessive(r) | Regex::MatchCapture(_, r) => {
-            first_into(r, out, depth + 1)
-        }
-        Regex::MatchConcat(items) => {
-            for item in items {
-                match item {
-                    Regex::AssertBeginning
-                    | Regex::AssertEnd
-                    | Regex::AssertWordBoundary
-                    | Regex::AssertPositive(..)
-                    | Regex::AssertNegative(..) => continue,
-                    other => return first_into(other, out, depth + 1),
-                }
-            }
-            false
-        }
-        _ => false,
-    }
-}
 
 pub const DEADLINE_STEPS: usize = 1 << 16;
 

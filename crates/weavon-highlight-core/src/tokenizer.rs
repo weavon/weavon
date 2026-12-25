@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use crate::regex::{self, AddressMap, DEADLINE_STEPS};
+use crate::regex::{self, DEADLINE_STEPS};
 /// Trait implemented by `weavon_highlight::Registry` so the hot tokenizer
 /// can resolve cross-syntax contexts without depending on the cold registry crate.
 pub trait SyntaxLookup {
@@ -43,12 +43,9 @@ use crate::token::{SourceLine, Token, TokenType};
 mod fast_tokens;
 mod frames;
 mod matchers;
-mod rule_index;
 mod rules;
-mod static_prefix;
 
 use frames::{Captures, Frame, FrameStack};
-pub use static_prefix::{Prefix2, static_regex_prefix, static_regex_prefix_full};
 
 /// The limit of steps without progress (skylighting `loopLimit`). After it,
 /// the rest of the line gets the attribute of the current context.
@@ -198,10 +195,10 @@ pub struct SliceSessionCore<'s> {
     hooks: RegexHooks,
     last_syntax: Option<(*const Syntax, &'s Context, Option<&'s Syntax>)>,
     targets: Vec<(*const ContextName, &'s Context)>,
-    more_targets: AddressMap<*const ContextName, &'s Context>,
+    more_targets: Vec<(*const ContextName, &'s Context)>,
     including: Vec<&'s Context>,
     memory: regex::LineMemory,
-    range_memo: AddressMap<char, (usize, Option<usize>)>,
+    range_memo: Vec<(char, usize, Option<usize>)>,
     stop_masks: Vec<(*const Context, Option<(u128, usize)>)>,
     pieces: Vec<Piece>,
 }
@@ -214,10 +211,10 @@ impl<'s> SliceSessionCore<'s> {
             hooks,
             last_syntax: None,
             targets: Vec::new(),
-            more_targets: AddressMap::default(),
+            more_targets: Vec::new(),
             including: Vec::new(),
             memory: regex::LineMemory::default(),
-            range_memo: AddressMap::default(),
+            range_memo: Vec::new(),
             stop_masks: Vec::new(),
             pieces: Vec::new(),
         }
@@ -507,7 +504,7 @@ pub struct Tokenizer<'s, 'l> {
     /// few targets: the first [`LISTED_TARGETS`] are in a list, which is
     /// faster than a hash table; the others are in `more_targets`.
     targets: Vec<(*const ContextName, &'s Context)>,
-    more_targets: AddressMap<*const ContextName, &'s Context>,
+    more_targets: Vec<(*const ContextName, &'s Context)>,
     /// The regular expression steps that the current line can still use.
     regex_budget: usize,
     /// The budget per byte of a line ([`REGEX_STEPS_PER_BYTE`]).
@@ -523,7 +520,7 @@ pub struct Tokenizer<'s, 'l> {
     attempts: usize,
     /// For `RangeDetect`: for each end character, the position of a search
     /// and its result in the current line.
-    range_memo: AddressMap<char, (usize, Option<usize>)>,
+    range_memo: Vec<(char, usize, Option<usize>)>,
     /// Cached capture-independent stop masks across frames and code blocks.
     stop_masks: Vec<(*const Context, Option<(u128, usize)>)>,
     /// For keyword rules: the byte position in the current line, the
@@ -576,7 +573,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             rule_depth: 0,
             including: Vec::new(),
             targets: Vec::new(),
-            more_targets: AddressMap::default(),
+            more_targets: Vec::new(),
             regex_budget: 0,
             regex_steps_per_byte: REGEX_STEPS_PER_BYTE,
             memory: regex::LineMemory::default(),
@@ -587,7 +584,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             #[cfg(any(test, feature = "test-hooks"))]
             compare_engines: None,
             attempts: 0,
-            range_memo: AddressMap::default(),
+            range_memo: Vec::new(),
             stop_masks: Vec::new(),
             word_end: None,
             #[cfg(any(test, feature = "test-hooks"))]
@@ -630,13 +627,12 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
 
     fn run_lines(&mut self, text: &'l str) -> Result<Vec<SourceLine>, HighlightError> {
         let mut pieces = Vec::new();
-        lines(text)
-            .enumerate()
-            .map(|(i, line)| {
-                self.scan_line(line, i + 1, &mut pieces)?;
-                Ok(normalize_inner(line, &pieces))
-            })
-            .collect()
+        let mut out = Vec::new();
+        for (i, line) in lines(text).enumerate() {
+            self.scan_line(line, i + 1, &mut pieces)?;
+            out.push(normalize_inner(line, &pieces));
+        }
+        Ok(out)
     }
 
     #[inline(always)]
@@ -804,8 +800,8 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         if let Some(&(_, context)) = self.targets.iter().find(|(k, _)| *k == key) {
             return Some(context);
         }
-        if let Some(&context) = self.more_targets.get(&key) {
-            return Some(context);
+        if let Ok(pos) = self.more_targets.binary_search_by_key(&key, |&(k, _)| k) {
+            return Some(self.more_targets[pos].1);
         }
         let (syn, name) = target;
         let syntax = match self.own {
@@ -815,8 +811,8 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         let context = syntax.and_then(|s| self.registry.context(s, name))?;
         if self.targets.len() < LISTED_TARGETS {
             self.targets.push((key, context));
-        } else {
-            self.more_targets.insert(key, context);
+        } else if let Err(pos) = self.more_targets.binary_search_by_key(&key, |&(k, _)| k) {
+            self.more_targets.insert(pos, (key, context));
         }
         Some(context)
     }
@@ -826,8 +822,8 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             let captures = self.captures.clone();
             if let Some(top) = self.stack.last_mut() {
                 top.captures = captures;
-                if let Some(dynamic) = top.dynamic.as_mut() {
-                    dynamic.clear();
+                if !top.dynamic.is_empty() {
+                    top.dynamic.clear();
                 }
                 top.stop_mask = None;
             }

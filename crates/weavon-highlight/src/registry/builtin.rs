@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 
 use super::{
-    BUILTIN_COUNT, CROSS_MASK_ASCII, CROSS_MASK_CTX, CROSS_MASK_NON_ASCII, CROSS_MASK_SYN, GROUPS,
+    BUILTIN_COUNT, CROSS_MASK_ASCII, CROSS_MASK_CTXS, CROSS_MASK_NON_ASCII, CROSS_MASK_SYN, GROUPS,
     ZLIB_GROUPS,
 };
 use crate::clean::{self, STREAMS, take_number, take_text};
@@ -153,8 +153,8 @@ pub(super) fn cross_include_mask(syntax: &str, context: &str) -> Option<(u128, b
     .ok()?;
     let idx = CROSS_MASK_SYN
         .iter()
-        .zip(CROSS_MASK_CTX.iter())
-        .position(|(&s, &c)| s == syn_idx && c == context)?;
+        .zip(CROSS_MASK_CTXS.split('\0'))
+        .position(|(&s, c)| s == syn_idx && c == context)?;
     let ascii = *CROSS_MASK_ASCII.get(idx)?;
     let non_ascii = (CROSS_MASK_NON_ASCII >> idx) & 1 != 0;
     Some((ascii, non_ascii))

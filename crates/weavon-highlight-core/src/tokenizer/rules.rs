@@ -1,4 +1,3 @@
-use super::rule_index::rule_index;
 use super::{
     Attempt, HighlightError, MAX_RULE_ATTEMPTS, MAX_RULE_DEPTH, Piece, Tokenizer, err_rule_depth,
     err_too_many_attempts, is_space_byte,
@@ -150,17 +149,34 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
 
     #[inline(always)]
     fn index_of(&self, context: &'s Context) -> Option<&'s FirstCharIndex> {
-        let compile = self.hooks.compile;
+        let build = self.hooks.build_rule_index;
         let registry = self.registry;
         let index = context
             .index
             .0
-            .get_or_init(|| rule_index(&context.syntax, &context.rules, compile, registry))
+            .get_or_init(|| build(&context.syntax, &context.rules, registry))
             .as_deref()?;
         if index.used_embedded_cross_masks && !registry.uses_embedded_cross_masks() {
             return None;
         }
         Some(index)
+    }
+
+    #[inline(always)]
+    fn bump_one_attempt(&mut self) -> Result<(), HighlightError> {
+        self.attempts += 1;
+        self.charge(1);
+        if self.attempts > MAX_RULE_ATTEMPTS {
+            return Err(err_too_many_attempts());
+        }
+        Ok(())
+    }
+
+    #[inline(always)]
+    fn clear_captures(&mut self) {
+        if !self.captures.is_empty() {
+            self.captures.clear();
+        }
     }
 
     fn try_rules_indexed(
@@ -187,7 +203,8 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                 candidates &= candidates - 1;
                 let gi = index.kw_group_of[i];
                 if gi != u8::MAX
-                    && let Some(group) = index.kw_groups[usize::from(gi)].get_or_promote(rules)
+                    && let Some(group) = index.kw_groups[usize::from(gi)]
+                        .get_or_promote(rules, self.hooks.build_keyword_group)
                 {
                     let end_rule = usize::from(group.start_rule) + usize::from(group.len);
                     if let Some(found) = self.try_keyword_group(group, next)? {
@@ -259,7 +276,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         Ok(None)
     }
 
-    #[inline(always)]
+    #[inline(never)]
     fn try_keyword_group(&mut self, group: &KeywordGroup, next: usize) -> Attempt<Option<Piece>> {
         let prev_ok = match u8::try_from(self.cursor.prev_char) {
             Ok(b) if b < 128 => (group.delims_ascii >> b) & 1 == 1,
@@ -321,11 +338,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
     ) -> Result<LeafAttempt, HighlightError> {
         match &rule.matcher {
             Matcher::IncludeRules(target) => {
-                self.attempts += 1;
-                self.charge(1);
-                if self.attempts > MAX_RULE_ATTEMPTS {
-                    return Err(err_too_many_attempts());
-                }
+                self.bump_one_attempt()?;
                 if self.including.is_empty()
                     && !rule.include_attribute
                     && self.rule_depth + 1 < limit
@@ -346,9 +359,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                         let res = self.try_rules_indexed(&sub.rules, sub_index);
                         self.rule_depth -= 1;
                         if let Some(token) = res? {
-                            if !self.captures.is_empty() {
-                                self.captures.clear();
-                            }
+                            self.clear_captures();
                             return Ok(LeafAttempt::Matched(token));
                         }
                         return Ok(LeafAttempt::Failed);
@@ -364,14 +375,8 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                 return Ok(LeafAttempt::Failed);
             }
             Matcher::AnyChar(_) | Matcher::DetectChar(_) if next_byte.is_some_and(|b| b < 128) => {
-                self.attempts += 1;
-                self.charge(1);
-                if self.attempts > MAX_RULE_ATTEMPTS {
-                    return Err(err_too_many_attempts());
-                }
-                if !self.captures.is_empty() {
-                    self.captures.clear();
-                }
+                self.bump_one_attempt()?;
+                self.clear_captures();
                 let span = self.take_ascii(1);
                 return Ok(LeafAttempt::Matched(
                     span.map(|(s, e)| (rule.attribute, s, e)),
@@ -380,29 +385,17 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             Matcher::Detect2Chars(d, e)
                 if next_byte.is_some_and(|b| b < 128) && d.is_ascii() && e.is_ascii() =>
             {
-                self.attempts += 1;
-                self.charge(1);
-                if self.attempts > MAX_RULE_ATTEMPTS {
-                    return Err(err_too_many_attempts());
-                }
-                if !self.captures.is_empty() {
-                    self.captures.clear();
-                }
+                self.bump_one_attempt()?;
+                self.clear_captures();
                 let span = self.take_ascii(2);
                 return Ok(LeafAttempt::Matched(
                     span.map(|(s, e)| (rule.attribute, s, e)),
                 ));
             }
             Matcher::StringDetect(s) if rule.case_sensitive => {
-                self.attempts += 1;
-                self.charge(1);
-                if self.attempts > MAX_RULE_ATTEMPTS {
-                    return Err(err_too_many_attempts());
-                }
+                self.bump_one_attempt()?;
                 if self.rest().starts_with(s.as_str()) {
-                    if !self.captures.is_empty() {
-                        self.captures.clear();
-                    }
+                    self.clear_captures();
                     let span = if s.is_ascii() {
                         self.take_ascii(s.len())
                     } else {
@@ -424,51 +417,58 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                     && let Some(fast) = compiled.fast.as_ref()
                     && fast.is_direct()
                 {
-                    self.attempts += 1;
-                    self.charge(1);
-                    if self.attempts > MAX_RULE_ATTEMPTS {
-                        return Err(err_too_many_attempts());
-                    }
-                    let rest = self.rest();
-                    if !compiled.prefix_allows(rest) {
-                        return Ok(LeafAttempt::Failed);
-                    }
-                    let budget = self.regex_budget;
-                    let limit = regex::Limit::new(budget, self.memory.deadline);
-                    if let Some(res) = fast.run_direct_no_captures(rest, limit) {
-                        let (found, steps) = match res {
-                            Ok(pair) => pair,
-                            Err(bail) => (None, bail.steps.min(budget)),
-                        };
-                        self.regex_budget = self.regex_budget.saturating_sub(steps);
-                        self.spend(steps)?;
-                        #[cfg(any(test, feature = "test-hooks"))]
-                        {
-                            self.regex_steps += steps;
-                            let e = self
-                                .regex_profile
-                                .entry(re.source.as_str())
-                                .or_insert((0, 0));
-                            e.0 += steps;
-                            e.1 += 1;
-                        }
-                        self.charge(steps);
-                        if let Some(len) = found {
-                            if !self.captures.is_empty() {
-                                self.captures.clear();
-                            }
-                            let span = self.take_bytes(len);
-                            return Ok(LeafAttempt::Matched(span.and_then(|(st, en)| {
-                                (st != en).then_some((rule.attribute, st, en))
-                            })));
-                        }
-                        return Ok(LeafAttempt::Failed);
-                    }
+                    return self.try_plain_direct_regex(rule, re, compiled, fast);
                 }
             }
             _ => {}
         }
         Ok(LeafAttempt::NeedsFullAttempt)
+    }
+
+    #[inline(never)]
+    fn try_plain_direct_regex(
+        &mut self,
+        rule: &'s Rule,
+        re: &'s crate::syntax::Re,
+        compiled: &'s regex::Compiled,
+        fast: &'s regex::fast::Fast,
+    ) -> Result<LeafAttempt, HighlightError> {
+        self.bump_one_attempt()?;
+        let rest = self.rest();
+        if !compiled.prefix_allows(rest) {
+            return Ok(LeafAttempt::Failed);
+        }
+        let budget = self.regex_budget;
+        let limit = regex::Limit::new(budget, self.memory.deadline);
+        let Some(res) = fast.run_direct_no_captures(rest, limit) else {
+            return Ok(LeafAttempt::NeedsFullAttempt);
+        };
+        let (found, steps) = match res {
+            Ok(pair) => pair,
+            Err(bail) => (None, bail.steps.min(budget)),
+        };
+        self.regex_budget = self.regex_budget.saturating_sub(steps);
+        self.spend(steps)?;
+        #[cfg(any(test, feature = "test-hooks"))]
+        {
+            self.regex_steps += steps;
+            let e = self
+                .regex_profile
+                .entry(re.source.as_str())
+                .or_insert((0, 0));
+            e.0 += steps;
+            e.1 += 1;
+        }
+        let _ = re;
+        self.charge(steps);
+        if let Some(len) = found {
+            self.clear_captures();
+            let span = self.take_bytes(len);
+            return Ok(LeafAttempt::Matched(span.and_then(|(st, en)| {
+                (st != en).then_some((rule.attribute, st, en))
+            })));
+        }
+        Ok(LeafAttempt::Failed)
     }
 
     /// The attempts of `n` rules that the index leaves out, with the checks

@@ -11,6 +11,7 @@ use super::{Attempt, HighlightError, Span, Tokenizer};
 const SHORT_LINE: usize = 64;
 
 impl<'s, 'l> Tokenizer<'s, 'l> {
+    #[inline(never)]
     pub(super) fn match_text(
         &mut self,
         rule: &'s Rule,
@@ -154,7 +155,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
     /// The first position of `d` at or after `from`. The memo makes the
     /// searches of one line linear in total.
     fn find_from(&mut self, d: char, from: usize) -> Option<usize> {
-        if let Some(&(start, found)) = self.range_memo.get(&d)
+        if let Some(&(_, start, found)) = self.range_memo.iter().find(|&&(k, _, _)| k == d)
             && start <= from
             && found.is_none_or(|f| f >= from)
         {
@@ -163,7 +164,12 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         let tail = self.line.get(from..)?;
         let found = tail.find(d).map(|i| from + i);
         self.charge(found.map_or(tail.len(), |f| f - from));
-        self.range_memo.insert(d, (from, found));
+        if let Some(entry) = self.range_memo.iter_mut().find(|(k, _, _)| *k == d) {
+            entry.1 = from;
+            entry.2 = found;
+        } else {
+            self.range_memo.push((d, from, found));
+        }
         found
     }
 
@@ -304,7 +310,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             return Ok(None);
         };
         let key = std::ptr::from_ref(re);
-        if let Some(found) = top.dynamic.as_ref().and_then(|map| map.get(&key)) {
+        if let Some((_, found)) = top.dynamic.iter().find(|(k, _)| *k == key) {
             return Ok(found.clone());
         }
         let captures = &top.captures;
@@ -327,9 +333,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                 program: regex::ProgramCell::default(),
             })
         });
-        top.dynamic
-            .get_or_insert_with(|| Box::new(regex::AddressMap::default()))
-            .insert(key, sub.clone());
+        top.dynamic.push((key, sub.clone()));
         self.charge(work.get());
         Ok(sub)
     }
@@ -379,17 +383,11 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         self.take_bytes(end)
     }
 
-    /// `subDynamicText`: the pieces of `s` with `%N` replaced by capture
-    /// N. The pieces borrow the captures, so a long capture is not copied.
-    fn sub_dynamic_text<'a>(&'a self, s: &'a str) -> Option<Vec<&'a str>> {
-        let mut out = Vec::new();
-        self.for_dynamic_pieces(s, |piece| out.push(piece))?;
-        Some(out)
-    }
-
-    /// Calls `f` with each piece of [`Self::sub_dynamic_text`] in order,
-    /// without a vector. `None` when a capture is missing.
-    fn for_dynamic_pieces<'a>(&'a self, s: &'a str, mut f: impl FnMut(&'a str)) -> Option<()> {
+    /// Calls `f` with each piece of `s` after replacing `%N` with capture N.
+    /// Returns `None` when a referenced capture is missing.
+    #[cold]
+    #[inline(never)]
+    fn for_dynamic_pieces<'a>(&'a self, s: &'a str, f: &mut dyn FnMut(&'a str)) -> Option<()> {
         let mut parts = s.split('%');
         f(parts.next().unwrap_or(""));
         for part in parts {
@@ -422,6 +420,12 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                 .then(|| self.take_bytes(s.len()))
                 .flatten();
         }
+        self.string_detect_slow(dynamic, case_sensitive, s)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn string_detect_slow(&mut self, dynamic: bool, case_sensitive: bool, s: &str) -> Option<Span> {
         if case_sensitive {
             let sb = s.as_bytes();
             if sb.len() == 2 && sb[0] == b'%' && sb[1].is_ascii_digit() {
@@ -435,24 +439,23 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             let rest = self.rest();
             let mut at = 0;
             let mut equal = true;
-            self.for_dynamic_pieces(s, |piece| {
+            self.for_dynamic_pieces(s, &mut |piece| {
                 equal = equal && rest.get(at..).is_some_and(|tail| tail.starts_with(piece));
                 at += piece.len();
             })?;
-            if !equal {
-                return None;
-            }
-            let n = rest.get(..at)?.chars().count();
-            return self.take_chars(n);
+            return equal.then(|| self.take_bytes(at)).flatten();
         }
-        let pieces = if dynamic {
-            self.sub_dynamic_text(s)?
+        let owned;
+        let target = if dynamic {
+            let mut buf = String::with_capacity(s.len());
+            self.for_dynamic_pieces(s, &mut |piece| buf.push_str(piece))?;
+            owned = buf;
+            owned.as_str()
         } else {
-            vec![s]
+            s
         };
-        let target: String = pieces.concat();
         let n = target.chars().count();
-        if fold_case(&target) != fold_case(self.prefix_chars(n)) {
+        if fold_case(target) != fold_case(self.prefix_chars(n)) {
             return None;
         }
         self.take_chars(n)
@@ -460,30 +463,50 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
 
     #[inline(never)]
     fn word_detect(&mut self, case_sensitive: bool, delims: &CharSet, s: &str) -> Option<Span> {
+        if !case_sensitive {
+            return self.word_detect_ci(delims, s);
+        }
+        if !self.rest().starts_with(s) {
+            return None;
+        }
+        let first = s.chars().next()?;
+        let last = s.chars().next_back()?;
+        if !(delims.contains(self.cursor.prev_char) || delims.contains(first)) {
+            return None;
+        }
+        let after = self
+            .rest()
+            .get(s.len()..)
+            .and_then(|t| t.chars().next())
+            .unwrap_or('\n');
+        if !(delims.contains(after) || delims.contains(last)) {
+            return None;
+        }
+        self.take_bytes(s.len())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn word_detect_ci(&mut self, delims: &CharSet, s: &str) -> Option<Span> {
         let n = s.chars().count();
-        let text = if case_sensitive {
-            if !self.rest().starts_with(s) {
-                return None;
-            }
-            s
-        } else {
-            let t = self.prefix_chars(n);
-            if fold_case(s) != fold_case(t) {
-                return None;
-            }
-            t
-        };
-        let first = text.chars().next()?;
-        let last = text.chars().next_back()?;
-        let is_delim = |c: char| delims.contains(c);
-        if !(is_delim(self.cursor.prev_char) || is_delim(first)) {
+        let t = self.prefix_chars(n);
+        if fold_case(s) != fold_case(t) {
             return None;
         }
-        let after = self.rest().chars().nth(n).unwrap_or('\n');
-        if !(is_delim(after) || is_delim(last)) {
+        let first = t.chars().next()?;
+        let last = t.chars().next_back()?;
+        if !(delims.contains(self.cursor.prev_char) || delims.contains(first)) {
             return None;
         }
-        self.take_chars(text.chars().count())
+        let after = self
+            .rest()
+            .get(t.len()..)
+            .and_then(|tail| tail.chars().next())
+            .unwrap_or('\n');
+        if !(delims.contains(after) || delims.contains(last)) {
+            return None;
+        }
+        self.take_bytes(t.len())
     }
 
     /// The fallthrough of a context without a matching rule: a run of

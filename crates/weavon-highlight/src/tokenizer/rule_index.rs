@@ -1,4 +1,3 @@
-use super::SyntaxLookup;
 use super::static_prefix::{
     ASCII_DIGITS_MASK, ASCII_IDENT_MASK, ASCII_OCT_DIGITS_MASK, ASCII_SPACES_MASK,
     CSTRING_ESC_MASK, static_regex_prefix,
@@ -8,6 +7,7 @@ use crate::syntax::{
     FirstCharIndex, INDEXED_RULES, KeywordList, LazyKeywordGroup, Matcher, Rule, SecondFilter,
 };
 use weavon_ast::slicing::SliceExt as _;
+use weavon_highlight_core::SyntaxLookup;
 
 fn plain_keyword_delims(rule: &Rule) -> Option<u128> {
     if rule.column.is_some()
@@ -36,10 +36,9 @@ fn rule_has_include(rule: &Rule) -> bool {
 /// rules, which gain nothing from it.
 #[cold]
 #[inline(never)]
-pub(super) fn rule_index(
+pub(crate) fn build_rule_index(
     syntax_name: &str,
     rules: &[Rule],
-    compile: fn(&str, bool, bool) -> Result<regex::Compiled, String>,
     registry: &dyn SyntaxLookup,
 ) -> Option<Box<FirstCharIndex>> {
     if rules.len() < 2 {
@@ -47,7 +46,7 @@ pub(super) fn rule_index(
     }
     let mut index = None;
     for part in rules.chunks(INDEXED_RULES).rev() {
-        index = Some(part_index(syntax_name, part, index, compile, registry));
+        index = Some(part_index(syntax_name, part, index, registry));
     }
     index
 }
@@ -58,7 +57,6 @@ fn part_index(
     syntax_name: &str,
     rules: &[Rule],
     rest: Option<Box<FirstCharIndex>>,
-    compile: fn(&str, bool, bool) -> Result<regex::Compiled, String>,
     registry: &dyn SyntaxLookup,
 ) -> Box<FirstCharIndex> {
     let mut kw_groups = Vec::new();
@@ -154,7 +152,7 @@ fn part_index(
         let (ascii_mask, non_ascii, second) = match cross_mask {
             Some((ascii, allow_other)) => (ascii, allow_other, SecondFilter::ANY),
             None => {
-                let (ascii, second) = rule_prefix_masks(rule, compile);
+                let (ascii, second) = rule_prefix_masks(rule);
                 (ascii, may_start_non_ascii(rule), second)
             }
         };
@@ -187,10 +185,7 @@ fn part_index(
 
 /// 128-bit mask of ASCII bytes that `rule` may start with, plus a conservative
 /// second-byte filter, computed without eagerly compiling simple `RegExpr`s.
-fn rule_prefix_masks(
-    rule: &Rule,
-    compile: fn(&str, bool, bool) -> Result<regex::Compiled, String>,
-) -> (u128, SecondFilter) {
+fn rule_prefix_masks(rule: &Rule) -> (u128, SecondFilter) {
     match &rule.matcher {
         Matcher::DetectChar(d) => {
             let first = if rule.dynamic && d.is_ascii_digit() {
@@ -273,7 +268,7 @@ fn rule_prefix_masks(
             } else if let Some(prefix) = static_regex_prefix(&re.source, re.case_sensitive) {
                 prefix
             } else {
-                match re.compiled_with(compile) {
+                match re.compiled_with(regex::compile) {
                     Ok(compiled) => {
                         let second =
                             compiled

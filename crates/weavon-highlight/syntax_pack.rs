@@ -14,8 +14,8 @@ const MAX_SHARED: usize = 29;
 const INCLUDED_LIST: char = '\u{1f}';
 const LIST_FLAG_SORTED: u64 = 1;
 const LIST_FLAG_ASCII_LOWER: u64 = 2;
-const RESTART_BYTES: usize = 512;
-const RESTART_WORDS: usize = 64;
+const RESTART_BYTES: usize = 1024;
+const RESTART_WORDS: usize = 128;
 
 #[derive(Default)]
 pub(crate) struct Packed {
@@ -123,7 +123,7 @@ pub(crate) fn put_text(out: &mut String, text: &str) -> io::Result<()> {
 
 #[allow(dead_code, reason = "used by tests/syntax_pack.rs")]
 pub(crate) fn pack_syntax(encoded: &[u8]) -> io::Result<Packed> {
-    let parsed = parse_encoded("", encoded)?;
+    let parsed = parse_encoded("", encoded, true)?;
     pack_parsed(&parsed, true)
 }
 
@@ -132,12 +132,16 @@ pub(crate) fn parse_and_pack_syntax(
     encoded: &[u8],
     emit_ctx_lens: bool,
 ) -> io::Result<(ParsedSyntax, Packed)> {
-    let parsed = parse_encoded(syntax_name, encoded)?;
+    let parsed = parse_encoded(syntax_name, encoded, emit_ctx_lens)?;
     let packed = pack_parsed(&parsed, emit_ctx_lens)?;
     Ok((parsed, packed))
 }
 
-fn parse_encoded(syntax_name: &str, encoded: &[u8]) -> io::Result<ParsedSyntax> {
+fn parse_encoded(
+    syntax_name: &str,
+    encoded: &[u8],
+    sort_contexts: bool,
+) -> io::Result<ParsedSyntax> {
     let mut dec = Decoder { rest: encoded };
     let flags = dec.byte()?;
     let metadata = if flags & 1 == 0 { 0 } else { 3 };
@@ -163,19 +167,29 @@ fn parse_encoded(syntax_name: &str, encoded: &[u8]) -> io::Result<ParsedSyntax> 
         return Err(io::Error::other("an encoded syntax has more data"));
     }
     // Preserve starting_context at index 0, deduplicate keeping last (like NameMap),
-    // and sort contexts 1.. alphabetically for zero-alloc binary search at runtime.
+    // and sort contexts 1.. alphabetically only for lazy-context syntaxes so the
+    // other 176 syntaxes retain author locality for tighter compression.
     let mut contexts = Vec::with_capacity(raw_contexts.len());
     if !raw_contexts.is_empty() {
         let start_name = raw_contexts[0].name.clone();
+        let mut order: Vec<String> = Vec::with_capacity(raw_contexts.len());
         let mut by_name: HashMap<String, ParsedContext> = HashMap::new();
         for ctx in raw_contexts {
+            if !by_name.contains_key(&ctx.name) {
+                order.push(ctx.name.clone());
+            }
             by_name.insert(ctx.name.clone(), ctx);
         }
         if let Some(first) = by_name.remove(&start_name) {
             contexts.push(first);
         }
-        let mut rest: Vec<ParsedContext> = by_name.into_values().collect();
-        rest.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut rest: Vec<ParsedContext> = order
+            .into_iter()
+            .filter_map(|name| by_name.remove(&name))
+            .collect();
+        if sort_contexts {
+            rest.sort_by(|a, b| a.name.cmp(&b.name));
+        }
         contexts.extend(rest);
     }
     Ok(ParsedSyntax {

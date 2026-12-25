@@ -1,6 +1,8 @@
 //! Thin wrappers around `weavon-highlight-core`'s hot tokenizer, supplying
 //! cold regex hooks from `crate::regex::COLD_HOOKS`.
 
+pub(crate) mod rule_index;
+pub(crate) mod static_prefix;
 #[cfg(test)]
 mod tests;
 

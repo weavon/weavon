@@ -21,6 +21,7 @@ fn v_bool(default: bool, value: &str) -> bool {
 
 /// Converts the root element of a definition file into a syntax. The
 /// keyword lists stay unresolved; see [`resolve_syntax_keywords`].
+#[inline(never)]
 pub(crate) fn document_to_syntax(path: &str, root: &Element) -> Result<Syntax, String> {
     if root.name != "language" {
         return Err("Root element is not language".to_string());
@@ -181,6 +182,7 @@ fn get_keyword_attrs(case_sensitive: bool, root: &Element) -> KeywordAttr {
     }
 }
 
+#[inline(never)]
 fn get_context(
     syntax_name: &str,
     item_datas: &[(String, TokenType)],
@@ -423,7 +425,7 @@ fn resolve_keywords_within(syntaxes: &mut [Syntax], mut budget: KeywordBudget) {
                 .get(list)
                 .map(|v| ListSource::Items(v.as_slice()))
         };
-        resolve_syntax_keywords(syntax, lookup, &mut budget);
+        resolve_syntax_keywords(syntax, &lookup, &mut budget);
     }
 }
 
@@ -434,9 +436,263 @@ pub(crate) enum ListSource<'a> {
     Packed(&'a str),
 }
 
+fn table_size(len: usize) -> usize {
+    (len * 2).next_power_of_two()
+}
+
+fn word_at(text: &str, (start, end): (u32, u32)) -> Option<&str> {
+    text.get(start as usize..end as usize)
+}
+
+fn find_slot<'s>(
+    text: &str,
+    slots: &'s mut [(u32, u32)],
+    word: &str,
+) -> Option<&'s mut (u32, u32)> {
+    let mask = slots.len() - 1;
+    let mut at = word_hash(word.as_bytes()) as usize & mask;
+    for _ in 0..MAX_WORD_PROBES {
+        let slot = *slots.get(at)?;
+        if slot == EMPTY_SLOT || word_at(text, slot) == Some(word) {
+            return slots.get_mut(at);
+        }
+        at = (at + 1) & mask;
+    }
+    None
+}
+
+fn push_word(text: &mut String, word: &str) -> Option<(u32, u32)> {
+    let start = u32::try_from(text.len()).ok()?;
+    let end = u32::try_from(text.len() + word.len()).ok()?;
+    text.push_str(word);
+    Some((start, end))
+}
+
+/// Builds an [`OwnedWordSet`] from pre-validated unique words already pushed into
+/// `text`/`ranges`, hashing into an open-addressing table or falling back to
+/// sorted binary search on long probe chains.
+#[cold]
+#[inline(never)]
+fn finish_owned_word_set(
+    text: String,
+    ranges: Vec<(u32, u32)>,
+    lengths: u64,
+    firsts: u128,
+    folded: bool,
+    already_sorted: bool,
+) -> OwnedWordSet {
+    let size = table_size(ranges.len());
+    let mut slots = vec![EMPTY_SLOT; size];
+    let mut hashed = true;
+    for &range in &ranges {
+        let Some(word) = word_at(&text, range) else {
+            continue;
+        };
+        if let Some(slot) = find_slot(&text, &mut slots, word) {
+            *slot = range;
+        } else {
+            hashed = false;
+            break;
+        }
+    }
+    if !hashed {
+        slots = ranges;
+        if !already_sorted {
+            weavon_ast::SortCold::sort_cold_by(slots.as_mut_slice(), |a, b| {
+                word_at(&text, *a).cmp(&word_at(&text, *b))
+            });
+        }
+    }
+    OwnedWordSet::from_parts(
+        text.into_boxed_str(),
+        slots.into_boxed_slice(),
+        hashed,
+        folded,
+        lengths,
+        firsts,
+    )
+}
+
+/// Promotes a sorted prefix-compressed built-in word stream into an
+/// [`OwnedWordSet`] hash table (compiled at `opt-level = "z"`).
+#[cold]
+#[inline(never)]
+pub(crate) fn promote_packed_words(raw: &'static str, folded: bool) -> OwnedWordSet {
+    let mut text = String::with_capacity(raw.len());
+    let mut ranges = Vec::new();
+    let (mut lengths, mut firsts) = (0u64, 0u128);
+    for_each_packed_word(raw, |word| {
+        if let Some(range) = push_word(&mut text, word) {
+            lengths |= length_bit(word);
+            firsts |= first_bit(word);
+            ranges.push(range);
+        }
+    });
+    finish_owned_word_set(text, ranges, lengths, firsts, folded, true)
+}
+
+/// Builds a [`WordSet`] holding the first words that fit in `word_budget` and
+/// `byte_budget`, compiled at `opt-level = "z"`.
+#[cold]
+#[inline(never)]
+pub(crate) fn build_word_set_within_budget<S: AsRef<str>>(
+    words: &[S],
+    folded: bool,
+    word_budget: &mut usize,
+    byte_budget: &mut usize,
+) -> WordSet {
+    let bytes: usize = words.iter().map(|w| w.as_ref().len()).sum();
+    let mut text = String::with_capacity(bytes.min(*byte_budget));
+    let (mut slots, mut ranges) = (Vec::new(), Vec::new());
+    let (mut lengths, mut firsts) = (0u64, 0u128);
+    let mut without_slot = HashSet::new();
+    let mut full = false;
+    let mut size = table_size(words.len().min(*word_budget));
+    while without_slot.is_empty() && slots.len() != size {
+        text.clear();
+        ranges.clear();
+        lengths = 0;
+        firsts = 0;
+        slots = vec![EMPTY_SLOT; size];
+        for word in words.iter().map(AsRef::as_ref) {
+            let slot = find_slot(&text, &mut slots, word);
+            let is_new = match &slot {
+                Some(slot) => **slot == EMPTY_SLOT,
+                None => without_slot.insert(word),
+            };
+            if !is_new {
+                continue;
+            }
+            if ranges.len() == *word_budget || word.len() > *byte_budget - text.len() {
+                full = true;
+                break;
+            }
+            let Some(range) = push_word(&mut text, word) else {
+                full = true;
+                break;
+            };
+            lengths |= length_bit(word);
+            firsts |= first_bit(word);
+            ranges.push(range);
+            if let Some(slot) = slot {
+                *slot = range;
+            }
+        }
+        size = table_size(ranges.len());
+    }
+    let len = ranges.len();
+    let hashed = without_slot.is_empty();
+    if !hashed {
+        slots = ranges;
+        weavon_ast::SortCold::sort_cold_by(slots.as_mut_slice(), |a, b| {
+            word_at(&text, *a).cmp(&word_at(&text, *b))
+        });
+    }
+    *word_budget -= len;
+    *byte_budget = if full { 0 } else { *byte_budget - text.len() };
+    WordSet::Owned(OwnedWordSet::from_parts(
+        text.into_boxed_str(),
+        slots.into_boxed_slice(),
+        hashed,
+        folded,
+        lengths,
+        firsts,
+    ))
+}
+
+#[cfg(test)]
+pub(crate) fn word_set_case_sensitive<S: AsRef<str>>(words: &[S]) -> WordSet {
+    let (mut wb, mut bb) = (usize::MAX, usize::MAX);
+    build_word_set_within_budget(words, false, &mut wb, &mut bb)
+}
+
+#[cfg(test)]
+pub(crate) fn word_set_case_insensitive<S: AsRef<str>>(words: &[S]) -> WordSet {
+    let (mut wb, mut bb) = (usize::MAX, usize::MAX);
+    build_word_set_within_budget(words, true, &mut wb, &mut bb)
+}
+
+/// Builds a merged [`KeywordGroup`] for a consecutive run of plain case-sensitive
+/// keyword rules sharing identical ASCII delimiters (compiled at `opt-level = "z"`).
+#[cold]
+#[inline(never)]
+pub(crate) fn build_keyword_group(
+    start_rule: usize,
+    rules: &[Rule],
+    delims_ascii: u128,
+) -> Option<KeywordGroup> {
+    let mut word_count = 0usize;
+    let mut text_bytes = 0usize;
+    for rule in rules {
+        let Matcher::Keyword(_, KeywordList::Resolved(words)) = &rule.matcher else {
+            return None;
+        };
+        words.for_each_word(|w| {
+            word_count += 1;
+            text_bytes += w.len();
+        });
+    }
+    if word_count == 0 {
+        return None;
+    }
+    let cap = table_size(word_count).max(4);
+    let mask = cap - 1;
+    let mut slots = vec![EMPTY_KW_SLOT; cap];
+    let mut text = String::with_capacity(text_bytes);
+    let mut lengths = 0u64;
+    let mut firsts = 0u128;
+    let mut overflow = false;
+    for (rel, rule) in rules.iter().enumerate() {
+        let Matcher::Keyword(_, KeywordList::Resolved(words)) = &rule.matcher else {
+            return None;
+        };
+        let tt = rule.attribute;
+        let rel_u8 = u8::try_from(rel).ok()?;
+        words.for_each_word(|w| {
+            if overflow || w.is_empty() {
+                return;
+            }
+            let mut i = word_hash(w.as_bytes()) as usize & mask;
+            let mut probes = 0usize;
+            while slots[i].0 != u32::MAX {
+                let (s, e, _, _) = slots[i];
+                if text.get(s as usize..e as usize) == Some(w) {
+                    return;
+                }
+                probes += 1;
+                if probes >= MAX_WORD_PROBES {
+                    overflow = true;
+                    return;
+                }
+                i = (i + 1) & mask;
+            }
+            let Some((start, end)) = push_word(&mut text, w) else {
+                overflow = true;
+                return;
+            };
+            lengths |= length_bit(w);
+            firsts |= first_bit(w);
+            slots[i] = (start, end, tt, rel_u8);
+        });
+        if overflow {
+            return None;
+        }
+    }
+    Some(KeywordGroup::from_parts(
+        u8::try_from(start_rule).ok()?,
+        u8::try_from(rules.len()).ok()?,
+        delims_ascii,
+        lengths,
+        firsts,
+        text.into_boxed_str(),
+        slots.into_boxed_slice(),
+    ))
+}
+
+#[inline(never)]
 pub(crate) fn resolve_syntax_keywords<'a>(
     syntax: &mut Syntax,
-    lookup: impl Fn(&str, &str) -> Option<ListSource<'a>>,
+    lookup: &dyn Fn(&str, &str) -> Option<ListSource<'a>>,
     budget: &mut KeywordBudget,
 ) {
     resolve_syntax_keywords_parts(
@@ -448,11 +704,12 @@ pub(crate) fn resolve_syntax_keywords<'a>(
     );
 }
 
+#[inline(never)]
 pub(crate) fn resolve_syntax_keywords_parts<'a>(
     syntax_name: &str,
     own_lists: &BTreeMap<String, Vec<ListItem>>,
     contexts: &mut NameMap<Context>,
-    lookup: impl Fn(&str, &str) -> Option<ListSource<'a>>,
+    lookup: &dyn Fn(&str, &str) -> Option<ListSource<'a>>,
     budget: &mut KeywordBudget,
 ) {
     let combined = |target: &str, list: &str| {
@@ -493,10 +750,11 @@ pub(crate) fn resolve_syntax_keywords_parts<'a>(
     }
 }
 
+#[inline(never)]
 pub(crate) fn build_resolved_word_set<'a>(
     syntax_name: &str,
     list_name: &str,
-    lookup: &impl Fn(&str, &str) -> Option<ListSource<'a>>,
+    lookup: &dyn Fn(&str, &str) -> Option<ListSource<'a>>,
     case_sensitive: bool,
     word_budget: &mut usize,
     budget: &mut KeywordBudget,
@@ -512,7 +770,7 @@ pub(crate) fn build_resolved_word_set<'a>(
             &mut budget.read,
         )
     };
-    Arc::new(WordSet::within_budget(
+    Arc::new(build_word_set_within_budget(
         &words,
         !case_sensitive,
         word_budget,
@@ -559,10 +817,11 @@ const INCLUDE_COST: usize = 4 * WORD_COST;
 /// The words of the list `list` of `syntax` and of each list that its `include`
 /// items reach. Each list is expanded once, so a cycle ends. A word can occur
 /// more than once. Each item costs its text and a constant of `read_budget`.
+#[inline(never)]
 fn collect_words<'a, 'b>(
     syntax: &'b str,
     list: &'b str,
-    lookup: &impl Fn(&str, &str) -> Option<ListSource<'a>>,
+    lookup: &dyn Fn(&str, &str) -> Option<ListSource<'a>>,
     case_sensitive: bool,
     read_budget: &mut usize,
 ) -> Vec<Cow<'a, str>>
@@ -579,19 +838,24 @@ where
         let Some(source) = lookup(&syntax, &list) else {
             continue;
         };
+        let reserve_cap = *read_budget / WORD_COST;
+        let mut charge_and_keep = |cost: usize| -> bool {
+            *read_budget = read_budget.saturating_sub(cost);
+            *read_budget != 0
+        };
         match source {
             ListSource::Items(items) => {
-                words.reserve(items.len().min(*read_budget / WORD_COST));
+                words.reserve(items.len().min(reserve_cap));
                 for item in items {
                     let cost = match item {
                         ListItem::Item(word) => {
-                            let word = if case_sensitive {
+                            let w = if case_sensitive {
                                 Cow::Borrowed(word.as_str())
                             } else {
                                 Cow::Owned(fold_case(word))
                             };
-                            let cost = WORD_COST + word.len();
-                            words.push(word);
+                            let cost = WORD_COST + w.len();
+                            words.push(w);
                             cost
                         }
                         ListItem::IncludeList(syn, lst) => {
@@ -599,8 +863,7 @@ where
                             INCLUDE_COST + syn.len() + lst.len()
                         }
                     };
-                    *read_budget = read_budget.saturating_sub(cost);
-                    if *read_budget == 0 {
+                    if !charge_and_keep(cost) {
                         return words;
                     }
                 }
@@ -619,13 +882,11 @@ where
                             cost
                         }
                         crate::clean::PackedListEntry::Include(syn, lst) => {
-                            let cost = INCLUDE_COST + syn.len() + lst.len();
                             pending.push((syn.to_owned(), lst.to_owned()));
-                            cost
+                            INCLUDE_COST + syn.len() + lst.len()
                         }
                     };
-                    *read_budget = read_budget.saturating_sub(cost);
-                    *read_budget != 0
+                    charge_and_keep(cost)
                 });
                 if *read_budget == 0 {
                     return words;
@@ -817,7 +1078,7 @@ mod tests {
             &rules[1].matcher,
             Matcher::Keyword(_, KeywordList::Unresolved(_))
         ));
-        let insensitive = WordSet::case_insensitive(&[fold_case("Straße")]);
+        let insensitive = word_set_case_insensitive(&[fold_case("Straße")]);
         assert!(insensitive.contains("STRASSE"));
     }
 
@@ -829,7 +1090,7 @@ mod tests {
         words.extend(["", "a", "abcdefgh", "abcdefghi", "é", "ünïcode-word"].map(str::to_owned));
         let count = words.len();
         words.extend_from_within(..200);
-        let set = WordSet::case_sensitive(&words);
+        let set = word_set_case_sensitive(&words);
         assert_eq!(set.len(), count);
         for word in &words {
             assert!(set.holds(word), "{word:?}");
@@ -846,10 +1107,104 @@ mod tests {
         ] {
             assert!(!set.holds(other), "{other:?}");
         }
-        let empty = WordSet::case_sensitive::<&str>(&[]);
+        let empty = word_set_case_sensitive::<&str>(&[]);
         assert!(!empty.holds("") && !empty.holds("x"));
-        let folded = WordSet::case_insensitive(&["if", "ß"].map(fold_case));
+        let folded = word_set_case_insensitive(&["if", "ß"].map(fold_case));
         assert!(folded.contains("IF") && folded.contains("SS") && !folded.contains("i"));
+    }
+
+    #[test]
+    fn a_word_set_holds_words_that_share_one_slot() {
+        let mut words: Vec<String> = (0..)
+            .map(|i| format!("w{i}"))
+            .filter(|word| word_hash(word.as_bytes()) & 63 == 0)
+            .take(20)
+            .collect();
+        words.push(words[0].clone());
+        let set = word_set_case_sensitive(&words);
+        assert_eq!(set.len(), 20);
+        assert!(words.iter().all(|word| set.contains(word)));
+        assert!(!set.contains("w") && !set.contains("x0"));
+    }
+
+    #[test]
+    fn a_word_set_of_one_repeated_word_has_a_small_table() {
+        let set = word_set_case_sensitive(&vec!["a"; 1_000_000]);
+        assert_eq!(set.len(), 1);
+        assert!(set.contains("a") && !set.contains("b"));
+        let WordSet::Owned(owned) = &set else {
+            unreachable!();
+        };
+        assert!(owned.slot_count() <= 4, "{} slots", owned.slot_count());
+    }
+
+    #[test]
+    fn a_sorted_word_set_holds_the_words_after_the_first_long_probe() {
+        let mut words: Vec<String> = (0..)
+            .map(|i| format!("w{i}"))
+            .filter(|word| word_hash(word.as_bytes()) & 127 == 0)
+            .take(MAX_WORD_PROBES + 1)
+            .collect();
+        words.extend(["zebra-crossing", "w", "zebra-crossing"].map(str::to_owned));
+        let set = word_set_case_sensitive(&words);
+        let WordSet::Owned(owned) = &set else {
+            unreachable!();
+        };
+        assert!(!owned.is_hashed());
+        assert_eq!(set.len(), words.len() - 1);
+        assert!(words.iter().all(|word| set.contains(word)));
+        assert!(!set.contains("zebra"));
+    }
+
+    #[test]
+    fn a_word_set_with_repeated_words_has_a_table_of_its_own_size() {
+        let mut words: Vec<String> = (0..65).map(|i| format!("w{i}")).collect();
+        words.resize(256, "w0".to_owned());
+        let set = word_set_case_sensitive(&words);
+        assert_eq!(set.len(), 65);
+        assert!(words.iter().all(|word| set.contains(word)));
+        let WordSet::Owned(owned) = &set else {
+            unreachable!();
+        };
+        assert!(owned.slot_count() <= 4 * 65, "{} slots", owned.slot_count());
+    }
+
+    fn long_probe_words(mut has_slot: impl FnMut(u64) -> bool) -> Vec<String> {
+        (0..)
+            .map(|i| format!("w{i}"))
+            .filter(|word| has_slot(word_hash(word.as_bytes())))
+            .take(MAX_WORD_PROBES + 1)
+            .collect()
+    }
+
+    #[test]
+    fn a_sorted_word_set_holds_the_first_words_that_fit() {
+        let mut used = std::collections::BTreeSet::new();
+        for (table, first) in [
+            (1, long_probe_words(|hash| hash & 2047 == 0)),
+            (
+                2,
+                long_probe_words(|hash| hash & 63 == 0 && used.insert(hash & 2047)),
+            ),
+        ] {
+            let mut words = first.clone();
+            words.resize(1_000, first[0].clone());
+            words.extend(["b".repeat(100), "0".to_owned()]);
+            let mut byte_budget = first.concat().len() + 50;
+            let mut word_budget = 1_000;
+            let set =
+                build_word_set_within_budget(&words, false, &mut word_budget, &mut byte_budget);
+            let WordSet::Owned(owned) = &set else {
+                unreachable!();
+            };
+            assert!(!owned.is_hashed());
+            let mut count = 0;
+            set.for_each_word(|_| count += 1);
+            assert_eq!(count, first.len(), "table {table}");
+            assert!(first.iter().all(|word| set.contains(word)), "table {table}");
+            assert!(!set.contains("0"));
+            assert_eq!((word_budget, byte_budget), (1_000 - first.len(), 0));
+        }
     }
 
     /// Each list is expanded once, so many lists that include one large

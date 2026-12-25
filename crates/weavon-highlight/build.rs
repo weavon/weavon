@@ -7,11 +7,13 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
+#[path = "src/tokenizer/static_prefix.rs"]
+mod static_prefix;
 #[path = "src/xml.rs"]
 mod xml;
 
+use static_prefix::static_regex_prefix_full;
 use weavon_highlight_core::token;
-use weavon_highlight_core::tokenizer::static_regex_prefix_full;
 
 mod syntax {
     pub(crate) use super::clean_defs::CleanSyntax as Syntax;
@@ -44,18 +46,7 @@ const COMMON_GROUPS: &[&[&str]] = &[
         "DoxygenLua",
     ],
     &[
-        "Python",
-        "Rust",
-        "JSON",
-        "YAML",
-        "Bash",
-        "Go",
-        "TOML",
-        "XML",
-        "Diff",
-        "SQL",
-        "SQL (PostgreSQL)",
-        "SQL (MySQL)",
+        "Python", "Rust", "JSON", "YAML", "Bash", "Go", "TOML", "XML", "Diff", "SQL",
     ],
     &["JavaScript", "TypeScript", "HTML", "CSS", "SCSS"],
     &[
@@ -555,6 +546,7 @@ fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=data/syntax-definitions.txt");
     println!("cargo:rerun-if-changed=clean_defs/java_classes.txt");
     println!("cargo:rerun-if-changed=src/xml.rs");
+    println!("cargo:rerun-if-changed=src/tokenizer/static_prefix.rs");
     println!("cargo:rerun-if-changed=../weavon-highlight-core/src/token.rs");
     println!("cargo:rerun-if-changed=syntax_pack.rs");
     println!("cargo:rerun-if-changed=xml_encode.rs");
@@ -627,7 +619,10 @@ fn main() -> io::Result<()> {
     let mut cross_non_ascii = 0u64;
     for (i, (si, ctx, ascii, non_ascii)) in cross_masks.iter().enumerate() {
         write!(cross_syns, "{si}, ").map_err(io::Error::other)?;
-        write!(cross_ctxs, "{ctx:?}, ").map_err(io::Error::other)?;
+        if i > 0 {
+            cross_ctxs.push('\0');
+        }
+        cross_ctxs.push_str(ctx);
         write!(cross_ascii, "{ascii:#034x}u128, ").map_err(io::Error::other)?;
         if *non_ascii {
             cross_non_ascii |= 1u64 << i;
@@ -663,13 +658,12 @@ const GROUPS: [(u32, u32); {}] = [{table}];
 /// Compact conservative start masks for sparse cross-syntax `IncludeRules`
 /// targets in the embedded registry, sorted by `(syn_idx, context)`.
 const CROSS_MASK_SYN: [u8; {}] = [{cross_syns}];
-const CROSS_MASK_CTX: [&str; {}] = [{cross_ctxs}];
+const CROSS_MASK_CTXS: &str = {cross_ctxs:?};
 const CROSS_MASK_ASCII: [u128; {}] = [{cross_ascii}];
 const CROSS_MASK_NON_ASCII: u64 = {cross_non_ascii:#018x}u64;
 ",
             defs.len(),
             texts.len(),
-            cross_masks.len(),
             cross_masks.len(),
             cross_masks.len(),
         ),

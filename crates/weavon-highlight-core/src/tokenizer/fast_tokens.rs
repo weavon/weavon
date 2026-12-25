@@ -140,7 +140,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
     }
 
     /// Moves the cursor over `n` characters and gives their byte range.
-    #[inline(always)]
+    #[inline(never)]
     pub(super) fn take_chars(&mut self, n: usize) -> Option<Span> {
         if n == 0 {
             return None;

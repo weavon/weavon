@@ -49,7 +49,7 @@ pub(crate) fn syntax() -> Syntax {
         // names, so no word is known to belong to them.
         .list("dom_property", &[])
         .list("eventhandler_property", &[])
-        .list("functions", FUNCTION_COMMON)
+        .list_include("functions", "JavaScript", "function_common")
         .list("process_property", &[])
         .list("variable_property", &[])
         // Only the first line can hold a `#!` line.

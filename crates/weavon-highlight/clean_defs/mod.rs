@@ -411,16 +411,21 @@ struct CleanContext {
     rules: Vec<CleanRule>,
 }
 
+enum CleanList {
+    Words(Vec<String>),
+    Include { syntax: String, list: String },
+}
+
 pub(crate) struct CleanSyntax {
     added_delims: String,
     removed_delims: String,
-    lists: BTreeMap<String, Vec<String>>,
+    lists: BTreeMap<String, CleanList>,
     contexts: Vec<CleanContext>,
 }
 
 pub(crate) struct Lang {
     delims: BTreeSet<char>,
-    lists: BTreeMap<String, Vec<String>>,
+    lists: BTreeMap<String, CleanList>,
     contexts: Vec<CleanContext>,
 }
 
@@ -449,7 +454,18 @@ impl Lang {
         let mut items: Vec<String> = words.iter().map(|w| (*w).to_string()).collect();
         items.sort();
         items.dedup();
-        self.lists.insert(name.to_string(), items);
+        self.lists.insert(name.to_string(), CleanList::Words(items));
+        self
+    }
+
+    pub(crate) fn list_include(mut self, name: &str, syntax: &str, list: &str) -> Lang {
+        self.lists.insert(
+            name.to_string(),
+            CleanList::Include {
+                syntax: syntax.to_string(),
+                list: list.to_string(),
+            },
+        );
         self
     }
 
@@ -561,11 +577,22 @@ impl CleanSyntax {
         put_str(&mut out, &self.added_delims);
         put_str(&mut out, &self.removed_delims);
         put_varint(&mut out, self.lists.len() as u64);
-        for (name, words) in &self.lists {
+        for (name, list) in &self.lists {
             put_str(&mut out, name);
-            out.push(0);
-            let joined = words.join("\0");
-            put_str(&mut out, &joined);
+            match list {
+                CleanList::Words(words) => {
+                    out.push(0);
+                    let joined = words.join("\0");
+                    put_str(&mut out, &joined);
+                }
+                CleanList::Include { syntax, list } => {
+                    out.push(1);
+                    put_varint(&mut out, 1);
+                    out.push(1);
+                    put_str(&mut out, syntax);
+                    put_str(&mut out, list);
+                }
+            }
         }
         put_varint(&mut out, self.contexts.len() as u64);
         for ctx in &self.contexts {

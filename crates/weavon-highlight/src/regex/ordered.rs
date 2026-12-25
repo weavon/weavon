@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::compile::children;
-use super::fast::may_be_wide;
+use super::fast_compile::may_be_wide;
 use super::{BOUNDARIES, CharPred, Direction, MAX_FIRST_DEPTH, ProgramCell, Regex};
 
 mod run;
@@ -91,12 +91,10 @@ impl Pred {
         }
     }
 
-    #[inline(always)]
     fn has(&self, byte: u8) -> bool {
         self.ascii >> (byte & 127) & 1 == 1
     }
 
-    #[inline(always)]
     fn matches(&self, c: char) -> bool {
         match u8::try_from(c) {
             Ok(b) if b < 128 => self.has(b),
@@ -189,7 +187,6 @@ impl Alt {
         })
     }
 
-    #[inline(always)]
     fn candidates(&self, byte: Option<&u8>) -> u64 {
         match byte {
             None => self.empty,

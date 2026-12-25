@@ -56,16 +56,27 @@ pub(crate) fn gcc_extensions() -> Syntax {
 /// C++ with its file name patterns; `qt` adds the Qt words.
 #[cold]
 fn family(lang: Lang, qt: bool) -> Syntax {
+    let lang = lang.additional_delims("\"#");
+    let lang = if qt {
+        lang.list("attributes", ATTRIBUTES)
+            .list("control flow", CONTROL_FLOW)
+            .list("cpp control flow", CPP_CONTROL_FLOW)
+            .list("keywords", KEYWORDS)
+            .list("macros", MACROS)
+            .list("types", TYPES)
+            .list("qt", QT_WORDS)
+            .list("qt functions", QT_FUNCTIONS)
+    } else {
+        lang.list_include("attributes", "C++", "attributes")
+            .list_include("control flow", "C++", "control flow")
+            .list_include("cpp control flow", "C++", "cpp control flow")
+            .list_include("keywords", "C++", "keywords")
+            .list_include("macros", "C++", "macros")
+            .list_include("types", "C++", "types")
+            .list("qt", &[])
+            .list("qt functions", &[])
+    };
     let lang = lang
-        .additional_delims("\"#")
-        .list("attributes", ATTRIBUTES)
-        .list("control flow", CONTROL_FLOW)
-        .list("cpp control flow", CPP_CONTROL_FLOW)
-        .list("keywords", KEYWORDS)
-        .list("macros", MACROS)
-        .list("types", TYPES)
-        .list("qt", if qt { QT_WORDS } else { &[] })
-        .list("qt functions", if qt { QT_FUNCTIONS } else { &[] })
         .context("Normal", Normal, |c| directives(c).include("Code"))
         .context("Code", Normal, |c| {
             code(

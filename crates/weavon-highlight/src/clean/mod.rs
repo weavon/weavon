@@ -28,6 +28,7 @@ const MAX_POPS: usize = 128;
 
 /// Decodes only the lightweight header of a built-in syntax, slicing each
 /// keyword list and each context stream for on-demand decoding.
+#[inline(never)]
 pub(crate) fn decode_lazy<'a>(
     name: &str,
     short_name: &str,
@@ -113,7 +114,6 @@ pub(crate) fn decode_lazy<'a>(
         }
         ctx_slots = (0..ctx_count).map(|_| OnceLock::new()).collect();
     } else {
-        let mut no_resolve = |_: usize, _: bool| None;
         let mut r = ContextReader {
             text,
             code,
@@ -124,7 +124,7 @@ pub(crate) fn decode_lazy<'a>(
             lists: &list_names,
             contexts: &ctx_names,
             rules: Vec::new(),
-            resolve_list: &mut no_resolve,
+            resolve_list: None,
         };
         for &ctx_name in &ctx_names {
             contexts.insert(ctx_name.to_owned(), r.context(ctx_name)?);
@@ -157,11 +157,12 @@ pub(crate) fn decode_lazy<'a>(
 
 /// Decodes a single context `idx` from a [`LazySyntax`], calling `resolve_list`
 /// for top-level keyword rules that name a list of this syntax.
+#[inline(never)]
 pub(crate) fn decode_lazy_context(
     syntax_name: &str,
     lazy: &LazySyntax,
     idx: usize,
-    mut resolve_list: impl FnMut(usize, bool) -> Option<Arc<WordSet>>,
+    resolve_list: &mut dyn FnMut(usize, bool) -> Option<Arc<WordSet>>,
 ) -> Option<Context> {
     let &[text, code, chars, targets] = lazy.ctx_streams.get(idx)?;
     let name = *lazy.ctx_names.get(idx)?;
@@ -175,7 +176,7 @@ pub(crate) fn decode_lazy_context(
         lists: &lazy.list_names,
         contexts: &lazy.ctx_names,
         rules: Vec::new(),
-        resolve_list: &mut resolve_list,
+        resolve_list: Some(resolve_list),
     };
     r.context(name)
 }
@@ -307,7 +308,6 @@ pub(crate) fn decode<'a>(
         ctx_names.push(take_text(&mut text)?);
     }
     let mut contexts = NameMap::default();
-    let mut no_resolve = |_: usize, _: bool| None;
     if ctx_count == 1 || has_ctx_lens {
         let mut ctx_streams = Vec::with_capacity(ctx_count);
         if ctx_count == 1 {
@@ -345,7 +345,7 @@ pub(crate) fn decode<'a>(
                 lists: &list_names,
                 contexts: &ctx_names,
                 rules: Vec::new(),
-                resolve_list: &mut no_resolve,
+                resolve_list: None,
             };
             contexts.insert(ctx_name.to_owned(), r.context(ctx_name)?);
         }
@@ -360,7 +360,7 @@ pub(crate) fn decode<'a>(
             lists: &list_names,
             contexts: &ctx_names,
             rules: Vec::new(),
-            resolve_list: &mut no_resolve,
+            resolve_list: None,
         };
         for &ctx_name in &ctx_names {
             contexts.insert(ctx_name.to_owned(), r.context(ctx_name)?);
@@ -399,7 +399,7 @@ fn take_char(stream: &mut &str) -> Option<char> {
     Some(c)
 }
 
-struct ContextReader<'a, 'b, F> {
+struct ContextReader<'a, 'b> {
     text: &'a str,
     code: &'a str,
     chars: &'a str,
@@ -409,10 +409,10 @@ struct ContextReader<'a, 'b, F> {
     lists: &'b [&'a str],
     contexts: &'b [&'a str],
     rules: Vec<Rule>,
-    resolve_list: &'b mut F,
+    resolve_list: Option<&'b mut dyn FnMut(usize, bool) -> Option<Arc<WordSet>>>,
 }
 
-impl<'a, 'b, F: FnMut(usize, bool) -> Option<Arc<WordSet>>> ContextReader<'a, 'b, F> {
+impl<'a> ContextReader<'a, '_> {
     fn number(&mut self) -> Option<usize> {
         take_number(&mut self.code)
     }
@@ -521,7 +521,8 @@ impl<'a, 'b, F: FnMut(usize, bool) -> Option<Arc<WordSet>>> ContextReader<'a, 'b
                         let list_idx = position - 1;
                         let list_name = *self.lists.get(list_idx)?;
                         if depth == 0
-                            && let Some(resolved) = (self.resolve_list)(list_idx, kw_cs)
+                            && let Some(resolve) = self.resolve_list.as_deref_mut()
+                            && let Some(resolved) = resolve(list_idx, kw_cs)
                         {
                             KeywordList::Resolved(resolved)
                         } else {
