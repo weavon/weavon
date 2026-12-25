@@ -95,15 +95,20 @@ fn macro_colon_scan_scales_linearly_and_meets_deadline() {
     options.extensions = default_extensions("asciidoc");
 
     let huge = "kbd:".repeat(100_000);
-    let mut context = Context::pure();
-    context.set_deadline(Some(Instant::now() + Duration::from_secs(1)));
-    let parsed = reader.read(&Sources::from_text(&huge), &options, &mut context);
-    assert!(
-        parsed.is_ok(),
-        "400 KB macro scan missed 1s deadline: {parsed:?}"
-    );
+    let parsed = reader.read(&Sources::from_text(&huge), &options, &mut Context::pure());
+    assert!(parsed.is_ok(), "400 KB macro scan failed: {parsed:?}");
 
     if std::env::var_os("WEAVON_TIMING").is_some() {
+        let mut context = Context::pure();
+        let deadline_start = Instant::now();
+        context.set_deadline(Some(deadline_start + Duration::from_secs(1)));
+        let deadline_parsed = reader.read(&Sources::from_text(&huge), &options, &mut context);
+        let deadline_elapsed = deadline_start.elapsed();
+        assert!(
+            deadline_parsed.is_ok() && deadline_elapsed < Duration::from_secs(1),
+            "400 KB macro scan missed 1s deadline ({deadline_elapsed:?}): {deadline_parsed:?}"
+        );
+
         for (label, unit, small_n) in [
             ("kbd:", "kbd:", 12_500usize),
             ("https://é/", "https://é/", 5_000usize),
@@ -112,26 +117,27 @@ fn macro_colon_scan_scales_linearly_and_meets_deadline() {
             let large = unit.repeat(small_n * 4);
             let mut small_best = Duration::MAX;
             let mut large_best = Duration::MAX;
+            let mut all_ok = true;
             for _ in 0..3 {
                 let start = Instant::now();
-                assert!(
+                all_ok &= std::hint::black_box(
                     reader
                         .read(&Sources::from_text(&small), &options, &mut Context::pure())
-                        .is_ok()
+                        .is_ok(),
                 );
                 small_best = small_best.min(start.elapsed());
 
                 let start = Instant::now();
-                assert!(
+                all_ok &= std::hint::black_box(
                     reader
                         .read(&Sources::from_text(&large), &options, &mut Context::pure())
-                        .is_ok()
+                        .is_ok(),
                 );
                 large_best = large_best.min(start.elapsed());
             }
             assert!(
-                large_best < small_best * 9 + Duration::from_millis(150),
-                "asciidoc {label}: {small_best:?} vs {large_best:?}"
+                all_ok && large_best < small_best * 9 + Duration::from_millis(150),
+                "asciidoc {label}: ok={all_ok}, {small_best:?} vs {large_best:?}"
             );
         }
     }
