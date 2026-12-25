@@ -43,7 +43,7 @@ fn open_sheet<'a>(
         None => first,
         Some(name) => {
             if let Some(found) = sheets.iter().find(|sheet| sheet.name == name).or_else(|| {
-                let number = name.parse::<usize>().ok()?;
+                let number = weavon_data::parse_usize(name)?;
                 sheets.get(number.checked_sub(1)?)
             }) {
                 found

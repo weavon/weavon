@@ -6,6 +6,7 @@ use super::model::{
     ChartError, ChartGrouping, ChartKind, ChartSeries, ChartSpec, LegendPosition, MAX_SERIES,
 };
 use super::value::{Val, from_json, from_yaml};
+use crate::messages::Quoted;
 use vega::vega_lite;
 
 mod vega;
@@ -48,16 +49,16 @@ impl ChartSpec {
     /// larger than `limits.max_input_size` or nested too deeply.
     pub fn parse_block(input: &str, limits: &Limits) -> Result<ChartSpec, ChartError> {
         if input.len() as u64 > limits.max_input_size {
-            return Err(ChartError::limit(weavon_ast::join_text!(
-                "The chart block has ",
+            return Err(chart_err!(
+                Limit,
+                "The chart block has {} bytes, more than the limit of {}",
                 input.len(),
-                " bytes, more than the limit of ",
                 limits.max_input_size
-            )));
+            ));
         }
         let text = input.trim();
         if text.is_empty() {
-            return Err(ChartError::parse("The chart block is empty"));
+            return Err(chart_err!(Parse, "The chart block is empty"));
         }
         let max_values = limits
             .max_table_cells
@@ -69,7 +70,7 @@ impl ChartSpec {
             from_yaml(text, max_values)?
         };
         if root.as_map().is_none() {
-            return Err(ChartError::parse("The chart block is not a mapping"));
+            return Err(chart_err!(Parse, "The chart block is not a mapping"));
         }
         let vega = root.get("mark").is_some()
             || root
@@ -90,7 +91,7 @@ fn text_of(value: &Val, what: &str) -> Result<String, ChartError> {
     value
         .as_text()
         .map(str::to_owned)
-        .ok_or_else(|| ChartError::invalid(weavon_ast::join_text!("The ", what, " is not a text")))
+        .ok_or_else(|| chart_err!(InvalidValue, "The {} is not a text", what))
 }
 
 fn optional_text(value: Option<&Val>, what: &str) -> Result<Option<String>, ChartError> {
@@ -107,9 +108,13 @@ fn optional_text(value: Option<&Val>, what: &str) -> Result<Option<String>, Char
 fn number(value: &Val, series: &str, point: usize) -> Result<f64, ChartError> {
     value.as_f64().ok_or_else(|| {
         let shown = value.as_text().unwrap_or("null");
-        ChartError::invalid(format!(
-            "The series {series} has {shown:?} at point {point}, which is not a number"
-        ))
+        chart_err!(
+            InvalidValue,
+            "The series {} has {} at point {}, which is not a number",
+            series,
+            Quoted(shown),
+            point
+        )
     })
 }
 
@@ -127,7 +132,7 @@ fn numbers(value: &Val, series: &str) -> Result<Vec<f64>, ChartError> {
 fn seq<'v>(value: &'v Val, what: &str) -> Result<&'v [Val], ChartError> {
     value
         .as_seq()
-        .ok_or_else(|| ChartError::invalid(weavon_ast::join_text!("The ", what, " is not a list")))
+        .ok_or_else(|| chart_err!(InvalidValue, "The {} is not a list", what))
 }
 
 fn color(value: Option<&Val>) -> Result<Option<[u8; 3]>, ChartError> {
@@ -136,7 +141,13 @@ fn color(value: Option<&Val>) -> Result<Option<[u8; 3]>, ChartError> {
     };
     let text = text_of(value, "color")?;
     let text = text.trim();
-    let bad = || ChartError::invalid(format!("The color {text:?} is not a known color"));
+    let bad = || {
+        chart_err!(
+            InvalidValue,
+            "The color {} is not a known color",
+            Quoted(text)
+        )
+    };
     if let Some(hex) = text.strip_prefix('#') {
         let digits: Vec<u8> = hex
             .chars()
@@ -159,7 +170,7 @@ fn color(value: Option<&Val>) -> Result<Option<[u8; 3]>, ChartError> {
 fn block_kind(root: &Val) -> Result<ChartKind, ChartError> {
     let raw = root
         .get_any(&["type", "chart", "kind"])
-        .ok_or_else(|| ChartError::parse("The chart block has no type"))?;
+        .ok_or_else(|| chart_err!(Parse, "The chart block has no type"))?;
     let name = text_of(raw, "chart type")?.trim().to_ascii_lowercase();
     Ok(weavon_ast::match_name! { name.as_str(),
         "bar" | "bars" | "column" | "columns" => ChartKind::Column,
@@ -169,9 +180,7 @@ fn block_kind(root: &Val) -> Result<ChartKind, ChartError> {
         "pie" => ChartKind::Pie,
         "scatter" | "points" | "xy" => ChartKind::Scatter,
         _ => {
-            return Err(ChartError::invalid(format!(
-                "The chart type {name:?} is not bar, hbar, line, area, pie or scatter"
-            )));
+            return Err(chart_err!(InvalidValue, "The chart type {} is not bar, hbar, line, area, pie or scatter", Quoted(&name)));
         }
     })
 }
@@ -188,9 +197,7 @@ fn block_legend(value: Option<&Val>) -> Result<LegendPosition, ChartError> {
         "top" => LegendPosition::Top,
         "left" => LegendPosition::Left,
         _ => {
-            return Err(ChartError::invalid(format!(
-                "The legend {name:?} is not true, false, none, right, bottom, top or left"
-            )));
+            return Err(chart_err!(InvalidValue, "The legend {} is not true, false, none, right, bottom, top or left", Quoted(&name)));
         }
     })
 }
@@ -203,7 +210,7 @@ fn block_grouping(root: &Val, kind: ChartKind) -> Result<ChartGrouping, ChartErr
     if let Some(value) = root.get("stacked") {
         let stacked = value
             .as_bool()
-            .ok_or_else(|| ChartError::invalid("The key stacked is not true or false"))?;
+            .ok_or_else(|| chart_err!(InvalidValue, "The key stacked is not true or false"))?;
         return Ok(if stacked {
             ChartGrouping::Stacked
         } else {
@@ -222,9 +229,7 @@ fn block_grouping(root: &Val, kind: ChartKind) -> Result<ChartGrouping, ChartErr
         "clustered" => ChartGrouping::Clustered,
         "standard" | "none" | "false" => ChartGrouping::Standard,
         _ => {
-            return Err(ChartError::invalid(format!(
-                "The grouping {name:?} is not stacked, percent, clustered or standard"
-            )));
+            return Err(chart_err!(InvalidValue, "The grouping {} is not stacked, percent, clustered or standard", Quoted(&name)));
         }
     })
 }
@@ -232,8 +237,9 @@ fn block_grouping(root: &Val, kind: ChartKind) -> Result<ChartGrouping, ChartErr
 fn block(root: &Val) -> Result<ChartSpec, ChartError> {
     let kind = block_kind(root)?;
     if root.get_any(&["source", "file"]).is_some() {
-        return Err(ChartError::invalid(
-            "External chart data is not available here, so put the data in the block",
+        return Err(chart_err!(
+            InvalidValue,
+            "External chart data is not available here, so put the data in the block"
         ));
     }
     let mut spec = ChartSpec::new(kind);
@@ -298,25 +304,23 @@ fn points(value: &Val, kind: ChartKind, series: &str) -> Result<Points, ChartErr
             Val::Seq(pair) => match pair.as_slice() {
                 [x, y] => Some((x, y)),
                 _ => {
-                    return Err(ChartError::invalid(weavon_ast::join_text!(
-                        "The point ",
+                    return Err(chart_err!(
+                        InvalidValue,
+                        "The point {} of the series {} is not an [x, y] pair",
                         point,
-                        " of the series ",
-                        series,
-                        " is not an [x, y] pair"
-                    )));
+                        series
+                    ));
                 }
             },
             Val::Map(_) => match (item.get("x"), item.get("y")) {
                 (Some(x), Some(y)) => Some((x, y)),
                 _ => {
-                    return Err(ChartError::invalid(weavon_ast::join_text!(
-                        "The point ",
+                    return Err(chart_err!(
+                        InvalidValue,
+                        "The point {} of the series {} has no x and y",
                         point,
-                        " of the series ",
-                        series,
-                        " has no x and y"
-                    )));
+                        series
+                    ));
                 }
             },
             _ => None,
@@ -332,21 +336,21 @@ fn points(value: &Val, kind: ChartKind, series: &str) -> Result<Points, ChartErr
             }
             None if kind.is_categorical() => out.values.push(number(item, series, point)?),
             None => {
-                return Err(ChartError::invalid(weavon_ast::join_text!(
-                    "The scatter series ",
+                return Err(chart_err!(
+                    InvalidValue,
+                    "The scatter series {} needs x and y at point {}",
                     series,
-                    " needs x and y at point ",
                     point
-                )));
+                ));
             }
         }
     }
     if !out.labels.is_empty() && out.labels.len() != out.values.len() {
-        return Err(ChartError::invalid(weavon_ast::join_text!(
-            "The series ",
-            series,
-            " has labels at some points only"
-        )));
+        return Err(chart_err!(
+            InvalidValue,
+            "The series {} has labels at some points only",
+            series
+        ));
     }
     Ok(out)
 }
@@ -368,11 +372,13 @@ fn x_y_series(
     let xs = seq(xs, "x list")?;
     let values = numbers(ys, &name)?;
     if xs.len() != values.len() {
-        return Err(ChartError::invalid(format!(
-            "The series {name} has {} x values and {} y values",
+        return Err(chart_err!(
+            InvalidValue,
+            "The series {} has {} x values and {} y values",
+            name,
             xs.len(),
             values.len()
-        )));
+        ));
     }
     if kind.is_categorical() {
         let labels = xs
@@ -403,11 +409,11 @@ fn join_labels(
             Ok(())
         }
         Some(known) if *known == labels => Ok(()),
-        Some(_) => Err(ChartError::invalid(weavon_ast::join_text!(
-            "The series ",
-            series,
-            " has other categories than the chart"
-        ))),
+        Some(_) => Err(chart_err!(
+            InvalidValue,
+            "The series {} has other categories than the chart",
+            series
+        )),
     }
 }
 
@@ -432,11 +438,11 @@ fn block_data(
                         continue;
                     }
                     if item.as_map().is_none() {
-                        return Err(ChartError::invalid(weavon_ast::join_text!(
-                            "The series ",
-                            at + 1,
-                            " is not a mapping or a list"
-                        )));
+                        return Err(chart_err!(
+                            InvalidValue,
+                            "The series {} is not a mapping or a list",
+                            at + 1
+                        ));
                     }
                     let name = optional_text(item.get_any(&["name", "label"]), "series name")?
                         .unwrap_or(default);
@@ -448,11 +454,7 @@ fn block_data(
                     } else {
                         let values =
                             item.get_any(&["values", "data", "points"]).ok_or_else(|| {
-                                ChartError::invalid(weavon_ast::join_text!(
-                                    "The series ",
-                                    name,
-                                    " has no values"
-                                ))
+                                chart_err!(InvalidValue, "The series {} has no values", name)
                             })?;
                         let mut points = points(values, kind, &name)?;
                         join_labels(labels, std::mem::take(&mut points.labels), &name)?;
@@ -470,8 +472,9 @@ fn block_data(
                 }
             }
             _ => {
-                return Err(ChartError::invalid(
-                    "The series are not a list or a mapping",
+                return Err(chart_err!(
+                    InvalidValue,
+                    "The series are not a list or a mapping"
                 ));
             }
         }
@@ -484,8 +487,9 @@ fn block_data(
         return Ok(vec![one]);
     }
     let Some(data) = root.get("data") else {
-        return Err(ChartError::parse(
-            "The chart block has no series, no x and y lists and no data",
+        return Err(chart_err!(
+            Parse,
+            "The chart block has no series, no x and y lists and no data"
         ));
     };
     if let Val::Map(entries) = data {
@@ -542,7 +546,7 @@ fn row_objects(
     for row in rows {
         let entries = row
             .as_map()
-            .ok_or_else(|| ChartError::invalid("A row of the data is not a mapping"))?;
+            .ok_or_else(|| chart_err!(InvalidValue, "A row of the data is not a mapping"))?;
         for (key, _) in entries {
             if known.insert(key) {
                 keys.push(key);
@@ -570,28 +574,30 @@ fn row_objects(
             .collect(),
     };
     if y_columns.len() > MAX_SERIES {
-        return Err(ChartError::limit(format!(
-            "The chart has {} series, more than the limit of {MAX_SERIES}",
-            y_columns.len()
-        )));
+        return Err(chart_err!(
+            Limit,
+            "The chart has {} series, more than the limit of {}",
+            y_columns.len(),
+            MAX_SERIES
+        ));
     }
     let mut series_of_column: HashMap<&str, usize> = HashMap::with_capacity(y_columns.len());
     for (at, column) in y_columns.iter().enumerate() {
         if series_of_column.insert(column, at).is_some() {
-            return Err(ChartError::invalid(weavon_ast::join_text!(
-                "The y columns name ",
-                column,
-                " twice"
-            )));
+            return Err(chart_err!(
+                InvalidValue,
+                "The y columns name {} twice",
+                column
+            ));
         }
     }
     let missing = |row: usize, column: &str| {
-        ChartError::invalid(weavon_ast::join_text!(
-            "The data row ",
+        chart_err!(
+            InvalidValue,
+            "The data row {} has no value for {}",
             row,
-            " has no value for ",
             column
-        ))
+        )
     };
     let mut row_labels = Vec::new();
     let mut xs = Vec::new();

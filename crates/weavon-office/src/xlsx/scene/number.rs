@@ -512,7 +512,7 @@ fn slash(tokens: &[Token<'_>]) -> Option<usize> {
 fn fixed_digit(token: &Token<'_>) -> Option<u32> {
     match token {
         Token::Mark('0') => Some(0),
-        Token::Text(text) => text.parse::<u8>().ok().map(u32::from),
+        Token::Text(text) => weavon_data::parse_u32(text).filter(|&n| n <= 255),
         _ => None,
     }
 }

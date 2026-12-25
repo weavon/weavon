@@ -631,7 +631,7 @@ fn read_double(value: &str) -> Option<f64> {
             significand as f64
         }
     } else if matches!(value, "NaN" | "Infinity") {
-        value.parse().ok()?
+        weavon_data::parse_f64(value)?
     } else {
         let (mantissa, exponent) = value
             .split_once(['e', 'E'])
@@ -646,7 +646,7 @@ fn read_double(value: &str) -> Option<f64> {
         {
             return None;
         }
-        value.parse().ok()?
+        weavon_data::parse_f64(value)?
     };
     Some(if negative { -number } else { number })
 }

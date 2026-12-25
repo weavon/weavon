@@ -2,7 +2,7 @@ use weavon_archive::xml::{XmlBudget, XmlLimits};
 use weavon_archive::zip::{Archive, ArchiveLimits, OverlayOutput, RawEntry};
 use weavon_core::{Context, Limits};
 
-use super::types::{EditResult, verify_failed};
+use super::types::EditResult;
 use crate::package::PartXml;
 
 /// The ZIP64 extended information extra field (APPNOTE.TXT 4.5.3).
@@ -36,7 +36,7 @@ pub(super) fn package(
 ) -> EditResult<usize> {
     let output_limits = output_limits(limits);
     let failed = |what: &str, detail: &dyn std::fmt::Display| {
-        verify_failed(format!("The output {what}: {detail}"))
+        edit_err!(VerifyFailed, "The output {}: {}", what, detail)
     };
     let source = Archive::open(input, ArchiveLimits::from_limits(limits))
         .map_err(|error| failed("source does not open", &error))?;
@@ -186,9 +186,11 @@ fn raw_entries<'a>(archive: &Archive<'a>) -> EditResult<Vec<RawEntry<'a>>> {
         .raw_entries()
         .collect::<Result<_, _>>()
         .map_err(|error| {
-            verify_failed(format!(
-                "The output has an entry with no valid record: {error}"
-            ))
+            edit_err!(
+                VerifyFailed,
+                "The output has an entry with no valid record: {}",
+                error
+            )
         })
 }
 

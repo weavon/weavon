@@ -11,10 +11,8 @@ use crate::edit::markup;
 use crate::edit::opc::{ContentTypes, Rels, free_number, next_shape_id, refuse_strict};
 use crate::edit::session::{Parts, Session, archive_error};
 use crate::edit::tree::{Tree, Vocab};
-use crate::edit::types::{
-    EditError, EditErrorKind, EditOptions, EditOutcome, EditResult, invalid_value, parse_error,
-    verify_failed,
-};
+use crate::edit::types::{EditError, EditOptions, EditOutcome, EditResult};
+use crate::messages::Quoted;
 use crate::xlsx::read_without_tables;
 
 /// The children of `worksheet` that come after `drawing`, in schema order.
@@ -96,29 +94,41 @@ pub fn build_xlsx_with_chart(
 ) -> Result<Vec<u8>, EditError> {
     check_sheet_name(sheet)?;
     let blank = xml::workbook(sheet, &[]).map_err(archive_error)?;
-    let at = xml::top_left().ok_or_else(|| parse_error("The sheet has no cell A1"))?;
+    let at = xml::top_left().ok_or_else(|| edit_err!(Parse, "The sheet has no cell A1"))?;
     let options = EditOptions::new("chart.xlsx").with_limits(*limits);
     Ok(embed_xlsx_chart(&blank, sheet, at, spec, &options)?.into_bytes())
 }
 
 fn check_sheet_name(name: &str) -> EditResult<()> {
     SheetName::new(name).map_err(|error| {
-        invalid_value(format!("The sheet name {name:?} is not valid ({error})"))
+        edit_err!(
+            InvalidValue,
+            "The sheet name {} is not valid ({})",
+            Quoted(name),
+            error
+        )
     })?;
     if first_invalid_xml_char(name).is_some() {
-        return Err(invalid_value(format!(
-            "The sheet name {name:?} has a character that XML does not allow"
-        )));
+        return Err(edit_err!(
+            InvalidValue,
+            "The sheet name {} has a character that XML does not allow",
+            Quoted(name)
+        ));
     }
     if name.chars().count() > MAX_SHEET_NAME_CHARS {
-        return Err(invalid_value(format!(
-            "The sheet name {name:?} has more than {MAX_SHEET_NAME_CHARS} characters"
-        )));
+        return Err(edit_err!(
+            InvalidValue,
+            "The sheet name {} has more than {} characters",
+            Quoted(name),
+            MAX_SHEET_NAME_CHARS
+        ));
     }
     if name.starts_with('\'') || name.ends_with('\'') {
-        return Err(invalid_value(format!(
-            "The sheet name {name:?} starts or ends with an apostrophe"
-        )));
+        return Err(edit_err!(
+            InvalidValue,
+            "The sheet name {} starts or ends with an apostrophe",
+            Quoted(name)
+        ));
     }
     Ok(())
 }
@@ -137,7 +147,7 @@ fn embed(
     let sheet = book.sheet(&session, sheet, None)?.clone();
     let placed = xml::place(spec, &sheet.name, data_at)?;
     let area = Area::new(placed.from, placed.to)
-        .ok_or_else(|| parse_error("The data table has no cells"))?;
+        .ok_or_else(|| edit_err!(Parse, "The data table has no cells"))?;
     let written = set_cells(&mut session, &book, &sheet, area, &xml::table(spec))?;
     let (drawing, chart) = add_chart(&mut session.parts, &sheet, spec, &placed)?;
     session.finish(read_without_tables, bytes, &|output, limits| {
@@ -153,8 +163,9 @@ fn embed_range(
     options: &EditOptions,
 ) -> EditResult<EditOutcome> {
     if !template.categories.is_empty() || !template.series.is_empty() {
-        return Err(invalid_value(
-            "A chart of a range takes its data from the cells, so the spec must have no categories and no series",
+        return Err(edit_err!(
+            InvalidValue,
+            "A chart of a range takes its data from the cells, so the spec must have no categories and no series"
         ));
     }
     let stale_at = match target {
@@ -175,9 +186,11 @@ fn embed_range(
         let mut parts = Parts::open(output, limits)?;
         let book = Book::open(&mut parts)?;
         if read_range(&mut parts, &book, &sheet, area, template, limits)? != spec {
-            return Err(verify_failed(format!(
-                "The cells of {area} do not hold the data of the chart"
-            )));
+            return Err(edit_err!(
+                VerifyFailed,
+                "The cells of {} do not hold the data of the chart",
+                area
+            ));
         }
         check_chart(output, limits, &sheet.path, &drawing, &chart)
     })
@@ -193,36 +206,37 @@ fn read_range(
 ) -> EditResult<ChartSpec> {
     let (rows, cols) = (area.rows(), area.cols());
     if rows < 2 || cols < 2 {
-        return Err(invalid_value(format!(
-            "The range {area} must have a row of series names and a first column, and at least one more row and column"
-        )));
+        return Err(edit_err!(
+            InvalidValue,
+            "The range {} must have a row of series names and a first column, and at least one more row and column",
+            area
+        ));
     }
     let cells = usize::try_from(rows)
         .unwrap_or(usize::MAX)
         .saturating_mul(usize::from(cols));
     if cells > limits.max_table_cells {
-        return Err(EditError::new(
-            EditErrorKind::Limit,
-            format!(
-                "The range {area} has more than {} cells",
-                limits.max_table_cells
-            ),
+        return Err(edit_err!(
+            Limit,
+            "The range {} has more than {} cells",
+            area,
+            limits.max_table_cells
         ));
     }
     let part = parts.xml(&sheet.path)?;
-    let tree = part.tree();
-    let grid = Grid::read(&tree)?;
+    let tree = &part.tree;
+    let grid = Grid::read(tree)?;
     let strings = book.strings(parts)?;
     let shown = |col: u16, row: u32| -> EditResult<(Cell, Shown)> {
-        let at = cell_at(col, row).ok_or_else(|| parse_error("A cell is off the sheet"))?;
-        Ok((at, cached_value(&tree, grid.cell(at), &strings)?))
+        let at = cell_at(col, row).ok_or_else(|| edit_err!(Parse, "A cell is off the sheet"))?;
+        Ok((at, cached_value(tree, grid.cell(at), &strings)?))
     };
     let number = |col: u16, row: u32| -> EditResult<f64> {
         match shown(col, row)? {
-            (at, Shown::Number(text)) => text
-                .parse()
-                .map_err(|_| parse_error(format!("The cell {at} holds the number {text:?}"))),
-            (at, _) => Err(invalid_value(format!("The cell {at} holds no number"))),
+            (at, Shown::Number(text)) => text.parse().map_err(|_| {
+                edit_err!(Parse, "The cell {} holds the number {}", at, Quoted(&text))
+            }),
+            (at, _) => Err(edit_err!(InvalidValue, "The cell {} holds no number", at)),
         }
     };
     let (first, top) = (area.from().col.get(), area.from().row.get());
@@ -261,7 +275,7 @@ fn add_chart(
     placed: &Placed,
 ) -> EditResult<(String, String)> {
     let types = ContentTypes::load(parts)?;
-    let number = free_number(parts, &types, |n| vec![format!("xl/charts/chart{n}.xml")])?;
+    let number = free_number(parts, &types, &|n| vec![format!("xl/charts/chart{n}.xml")])?;
     let chart = format!("xl/charts/chart{number}.xml");
     parts.add(&chart, xml::chart_space(spec, placed, None).into_bytes())?;
     let (drawing, new_drawing) = attach(parts, &types, &sheet.path, &chart, placed.anchor())?;
@@ -269,8 +283,7 @@ fn add_chart(
     if new_drawing {
         new_parts.push((drawing.as_str(), xml::DRAWING_TYPE));
     }
-    let types_bytes = markup::apply(&types.part.bytes, vec![types.add(&new_parts)])?;
-    parts.replace(&types.part, types_bytes)?;
+    parts.splice(&types.part, vec![types.add(&new_parts)])?;
     Ok((drawing, chart))
 }
 
@@ -282,36 +295,37 @@ fn attach(
     at: (u32, u32),
 ) -> EditResult<(String, bool)> {
     let part = parts.xml(sheet)?;
-    let tree = part.tree();
+    let tree = &part.tree;
     let sheet_rels = Rels::load(parts, sheet)?;
-    if let Some(node) = sheet_drawing(&tree) {
+    if let Some(node) = sheet_drawing(tree) {
         let path = tree
             .rel_id(node)
             .and_then(|id| sheet_rels.get(id))
             .and_then(|rel| sheet_rels.target(rel))
-            .ok_or_else(|| parse_error(format!("The drawing of {sheet} has no relationship")))?;
+            .ok_or_else(|| edit_err!(Parse, "The drawing of {} has no relationship", sheet))?;
         let drawing = parts.xml(&path)?;
-        let drawing_tree = drawing.tree();
+        let drawing_tree = &drawing.tree;
         let is_drawing = drawing_tree.el(0).is_some_and(|root| {
             root.name.local.as_str() == "wsDr"
                 && root.name.ns.as_deref() == Some(xml::SHEET_DRAWING_NS)
         });
         if !is_drawing {
-            return Err(parse_error(format!(
-                "The part {path} is not a worksheet drawing"
-            )));
+            return Err(edit_err!(
+                Parse,
+                "The part {} is not a worksheet drawing",
+                path
+            ));
         }
         let rels = Rels::load(parts, &path)?;
         let rel_id = rels.fresh_id()?;
         let prefix = drawing_tree.sibling_name(0, "");
-        let anchor = xml::anchor(&prefix, at, next_shape_id(&drawing_tree)?, &rel_id);
-        let splice = markup::append_child(&drawing_tree, 0, anchor.as_bytes());
-        let bytes = markup::apply(&drawing.bytes, vec![splice])?;
-        parts.replace(&drawing, bytes)?;
+        let anchor = xml::anchor(&prefix, at, next_shape_id(drawing_tree)?, &rel_id);
+        let splice = markup::append_child(drawing_tree, 0, anchor.as_bytes());
+        parts.splice(&drawing, vec![splice])?;
         rels.append(parts, &rel_id, &xml::rel_type("chart"), chart)?;
         return Ok((path, false));
     }
-    let number = free_number(parts, types, |n| {
+    let number = free_number(parts, types, &|n| {
         vec![format!("xl/drawings/drawing{n}.xml")]
     })?;
     let path = format!("xl/drawings/drawing{number}.xml");
@@ -319,15 +333,12 @@ fn attach(
     Rels::load(parts, &path)?.append(parts, "rId1", &xml::rel_type("chart"), chart)?;
     let rel_id = sheet_rels.fresh_id()?;
     sheet_rels.append(parts, &rel_id, &xml::rel_type("drawing"), &path)?;
-    let element = format!(
-        r#"<{} xmlns:r="{}" r:id="{}"/>"#,
-        tree.sibling_name(0, "drawing"),
-        xml::REL_NS,
-        markup::attr(&rel_id)
-    )
-    .into_bytes();
+    let element = markup::element(
+        &tree.sibling_name(0, "drawing"),
+        &[("xmlns:r", xml::REL_NS), ("r:id", &rel_id)],
+    );
     let later = tree.children(0).find(|&child| {
-        held_elements(&tree, child).into_iter().any(|held| {
+        held_elements(tree, child).into_iter().any(|held| {
             tree.vocab(held) == Vocab::Spreadsheet && AFTER_DRAWING.contains(&tree.local(held))
         })
     });
@@ -339,14 +350,13 @@ fn attach(
                 bytes: element,
             }
         }
-        None => markup::append_child(&tree, 0, &element),
+        None => markup::append_child(tree, 0, &element),
     };
-    let bytes = markup::apply(&part.bytes, vec![splice])?;
-    parts.replace(&part, bytes)?;
+    parts.splice(&part, vec![splice])?;
     Ok((path, true))
 }
 
-fn held_elements(tree: &Tree<'_>, child: usize) -> Vec<usize> {
+fn held_elements(tree: &Tree, child: usize) -> Vec<usize> {
     let mut held = Vec::new();
     let mut pending = vec![child];
     while let Some(node) = pending.pop() {
@@ -367,7 +377,7 @@ fn held_elements(tree: &Tree<'_>, child: usize) -> Vec<usize> {
     held
 }
 
-fn sheet_drawing(tree: &Tree<'_>) -> Option<usize> {
+fn sheet_drawing(tree: &Tree) -> Option<usize> {
     tree.children(0)
         .flat_map(|child| held_elements(tree, child))
         .find(|&held| tree.is(held, Vocab::Spreadsheet, "drawing"))
@@ -381,20 +391,23 @@ fn check_chart(
     chart: &str,
 ) -> EditResult<()> {
     let mut parts = Parts::open(output, limits)?;
-    if parts.xml(chart)?.tree().local(0) != "chartSpace" {
-        return Err(verify_failed(format!("The part {chart} is not a chart")));
+    if parts.xml(chart)?.tree.local(0) != "chartSpace" {
+        return Err(edit_err!(VerifyFailed, "The part {} is not a chart", chart));
     }
     let part = parts.xml(sheet)?;
-    let tree = part.tree();
+    let tree = &part.tree;
     let rels = Rels::load(&mut parts, sheet)?;
-    let named = sheet_drawing(&tree)
+    let named = sheet_drawing(tree)
         .and_then(|node| tree.rel_id(node))
         .and_then(|id| rels.get(id))
         .and_then(|rel| rels.target(rel));
     if named.as_deref() != Some(drawing) {
-        return Err(verify_failed(format!(
-            "The sheet {sheet} does not name the drawing {drawing}"
-        )));
+        return Err(edit_err!(
+            VerifyFailed,
+            "The sheet {} does not name the drawing {}",
+            sheet,
+            drawing
+        ));
     }
     let drawing_rels = Rels::load(&mut parts, drawing)?;
     if !drawing_rels
@@ -402,9 +415,12 @@ fn check_chart(
         .iter()
         .any(|rel| rel.is("chart") && drawing_rels.target(rel).as_deref() == Some(chart))
     {
-        return Err(verify_failed(format!(
-            "The drawing {drawing} does not name the chart {chart}"
-        )));
+        return Err(edit_err!(
+            VerifyFailed,
+            "The drawing {} does not name the chart {}",
+            drawing,
+            chart
+        ));
     }
     Ok(())
 }

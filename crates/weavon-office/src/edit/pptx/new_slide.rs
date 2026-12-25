@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 
 use crate::edit::markup;
 use crate::edit::tree::{Tree, Vocab};
-use crate::edit::types::{EditResult, invalid_value};
+use crate::edit::types::EditResult;
 
 const MAIN: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
 const DRAWING: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -33,7 +33,7 @@ struct TextBox<'a> {
 }
 
 pub(super) fn slide_xml(
-    layout: &Tree<'_>,
+    layout: &Tree,
     (cx, cy): (u64, u64),
     title: &str,
     body: &[String],
@@ -41,7 +41,7 @@ pub(super) fn slide_xml(
     for text in std::iter::once(title).chain(body.iter().map(String::as_str)) {
         markup::check_text(text)?;
         if text.contains('\r') {
-            return Err(invalid_value("The text has a carriage return"));
+            return Err(edit_err!(InvalidValue, "The text has a carriage return"));
         }
     }
     let mut shapes = vec![TextShape {
@@ -86,7 +86,7 @@ pub(super) fn slide_xml(
     Ok(out)
 }
 
-fn placeholder(layout: &Tree<'_>, kinds: &[&str]) -> Option<String> {
+fn placeholder(layout: &Tree, kinds: &[&str]) -> Option<String> {
     layout
         .find(Vocab::Presentation, "ph")
         .filter(|&ph| {

@@ -182,7 +182,7 @@ pub(crate) fn placed<'a>(
             } else if axis.items.contains(&name) {
                 let count = element
                     .attr(TABLE, axis.repeat)
-                    .and_then(|count| count.trim().parse().ok())
+                    .and_then(|count| weavon_data::parse_u32(count.trim()))
                     .unwrap_or(1)
                     .clamp(1, axis.last);
                 let places = next..next.saturating_add(count).min(axis.last + 1);

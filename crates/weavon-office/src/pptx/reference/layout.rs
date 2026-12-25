@@ -59,7 +59,7 @@ impl LayoutPart {
             };
             let slot = ph
                 .attr_unqualified("idx")
-                .and_then(|number| number.parse().ok())
+                .and_then(weavon_data::parse_usize)
                 .unwrap_or_else(|| {
                     if ph.attr_unqualified("type") == Some("dt") {
                         10

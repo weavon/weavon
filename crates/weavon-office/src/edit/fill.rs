@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use super::types::{EditError, EditErrorKind, EditResult, FillMode, FillReport, unsupported};
+use super::types::{EditResult, FillMode, FillReport};
 
 pub(super) struct Placeholder<'t> {
     pub(super) range: Range<usize>,
@@ -89,9 +89,10 @@ impl<'v, V> Tally<'v, V> {
     pub(super) fn finish(mut self, mode: FillMode) -> EditResult<FillReport> {
         if mode == FillMode::Strict && !self.report.missing.is_empty() {
             let keys: Vec<&str> = self.report.missing.iter().map(String::as_str).collect();
-            return Err(EditError::new(
-                EditErrorKind::UnfilledPlaceholder,
-                format!("The placeholders {} have no value", keys.join(", ")),
+            return Err(edit_err!(
+                UnfilledPlaceholder,
+                "The placeholders {} have no value",
+                keys.join(", ")
             ));
         }
         self.report.unused = self
@@ -107,7 +108,7 @@ impl<'v, V> Tally<'v, V> {
 pub(super) fn marker_char<'t>(texts: impl Iterator<Item = &'t str> + Clone) -> EditResult<char> {
     ('\u{E000}'..='\u{F8FF}')
         .find(|&ch| texts.clone().all(|text| !text.contains(ch)))
-        .ok_or_else(|| unsupported("The text holds each private-use character"))
+        .ok_or_else(|| edit_err!(Unsupported, "The text holds each private-use character"))
 }
 
 pub(super) fn marker(ch: char, index: usize) -> String {

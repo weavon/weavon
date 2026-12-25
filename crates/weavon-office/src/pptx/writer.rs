@@ -285,12 +285,7 @@ impl Default for Slide<'_> {
 
 impl Slide<'_> {
     fn source_index(&self) -> Option<usize> {
-        self.attr?
-            .id
-            .strip_prefix("slide-")?
-            .parse::<usize>()
-            .ok()?
-            .checked_sub(1)
+        weavon_data::parse_usize(self.attr?.id.strip_prefix("slide-")?)?.checked_sub(1)
     }
 
     fn unchanged(&self, origin: &SlideShadow) -> bool {

@@ -6,11 +6,10 @@ use weavon_archive::xml::Splice;
 use super::markup;
 use super::session::Parts;
 use super::tree::{Tree, Vocab, XmlPart};
-use super::types::{EditResult, parse_error, unsupported};
+use super::types::EditResult;
 use crate::pptx::relative_target;
 
 pub(super) const CONTENT_TYPES: &str = "[Content_Types].xml";
-const PACKAGE_RELS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 
 #[derive(Debug, Clone)]
 pub(super) struct Rel {
@@ -53,7 +52,7 @@ impl Rels {
     }
 
     fn parse(owner: String, part: XmlPart) -> Self {
-        let tree = part.tree();
+        let tree = &part.tree;
         let list = tree
             .find(Vocab::PackageRels, "Relationship")
             .filter_map(|node| {
@@ -100,33 +99,32 @@ impl Rels {
         let next = self
             .list
             .iter()
-            .filter_map(|rel| rel.id.strip_prefix("rId")?.parse::<u64>().ok())
+            .filter_map(|rel| weavon_data::parse_u64(rel.id.strip_prefix("rId")?))
             .max()
             .and_then(|max| max.checked_add(1))
             .unwrap_or(1);
         (next..=u64::MAX)
-            .chain(1..next)
             .map(|number| format!("rId{number}"))
             .find(|id| self.get(id).is_none())
             .ok_or_else(|| {
-                unsupported(format!(
+                edit_err!(
+                    Unsupported,
                     "The part {} has no free relationship id",
                     self.owner
-                ))
+                )
             })
     }
 
     pub(super) fn edit(
         &self,
         parts: &mut Parts<'_>,
-        edit: impl FnOnce(&Tree<'_>) -> Vec<Splice>,
+        edit: impl FnOnce(&Tree) -> Vec<Splice>,
     ) -> EditResult<()> {
         let part = self
             .part
             .as_ref()
-            .ok_or_else(|| parse_error(format!("The part {} has no relationships", self.owner)))?;
-        let bytes = markup::apply(&part.bytes, edit(&part.tree()))?;
-        parts.replace(part, bytes)
+            .ok_or_else(|| edit_err!(Parse, "The part {} has no relationships", self.owner))?;
+        parts.splice(part, edit(&part.tree))
     }
 
     pub(super) fn append(
@@ -146,50 +144,40 @@ impl Rels {
                 )]
             });
         }
-        let text = format!(
-            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="{PACKAGE_RELS}"><Relationship Id="{}" Type="{}" Target="{}"/></Relationships>"#,
-            markup::attr(id),
-            markup::attr(kind),
-            markup::attr(&target)
-        );
-        parts.add(&self.path(), text.into_bytes())
+        let rels = crate::charts::xml::rels(&[(id, kind, &target)]);
+        parts.add(&self.path(), rels.into_bytes())
     }
 }
 
 pub(super) fn refuse_strict(part: &XmlPart) -> EditResult<()> {
     let strict = part
-        .tree()
+        .tree
         .el(0)
         .and_then(|el| el.name.ns.as_deref())
         .is_some_and(|ns| ns.starts_with("http://purl.oclc.org/ooxml/"));
     if strict {
-        return Err(unsupported(
-            "Chart embedding supports Transitional OOXML only",
+        return Err(edit_err!(
+            Unsupported,
+            "Chart embedding supports Transitional OOXML only"
         ));
     }
     Ok(())
 }
 
-pub(super) fn next_shape_id(tree: &Tree<'_>) -> EditResult<u32> {
+pub(super) fn next_shape_id(tree: &Tree) -> EditResult<u32> {
     (0..)
         .map_while(|idx| tree.node(idx).map(|_| idx))
         .filter(|&idx| tree.local(idx) == "cNvPr")
-        .filter_map(|idx| tree.attr(idx, "id")?.trim().parse::<u32>().ok())
+        .filter_map(|idx| weavon_data::parse_u32(tree.attr(idx, "id")?.trim()))
         .max()
         .unwrap_or(1)
         .checked_add(1)
-        .ok_or_else(|| unsupported("The part has no free shape id"))
+        .ok_or_else(|| edit_err!(Unsupported, "The part has no free shape id"))
 }
 
-pub(super) fn relationship(tree: &Tree<'_>, id: &str, kind: &str, target: &str) -> Vec<u8> {
+pub(super) fn relationship(tree: &Tree, id: &str, kind: &str, target: &str) -> Vec<u8> {
     let name = tree.sibling_name(0, "Relationship");
-    format!(
-        r#"<{name} Id="{}" Type="{}" Target="{}"/>"#,
-        markup::attr(id),
-        markup::attr(kind),
-        markup::attr(target)
-    )
-    .into_bytes()
+    markup::element(&name, &[("Id", id), ("Type", kind), ("Target", target)])
 }
 
 /// OPC compares part names without the case of ASCII letters, so
@@ -227,9 +215,9 @@ pub(super) fn retarget(target: &str, path: &str) -> String {
 pub(super) fn free_number(
     parts: &Parts<'_>,
     types: &ContentTypes,
-    names: impl Fn(u32) -> Vec<String>,
+    names: &dyn Fn(u32) -> Vec<String>,
 ) -> EditResult<u32> {
-    let tree = types.part.tree();
+    let tree = &types.part.tree;
     let overrides = tree
         .find(Vocab::ContentTypes, "Override")
         .filter_map(|node| tree.attr(node, "PartName"))
@@ -247,7 +235,15 @@ pub(super) fn free_number(
                     || taken.contains(&rels_part_for(name).to_ascii_lowercase())
             })
         })
-        .ok_or_else(|| unsupported("The package has no free part name"))
+        .ok_or_else(|| edit_err!(Unsupported, "The package has no free part name"))
+}
+
+fn override_element(element: &str, name: &str, content_type: &str) -> Vec<u8> {
+    let name = weavon_data::concat2("/", name);
+    markup::element(
+        element,
+        &[("PartName", &name), ("ContentType", content_type)],
+    )
 }
 
 pub(super) struct ContentTypes {
@@ -262,7 +258,7 @@ impl ContentTypes {
     }
 
     pub(super) fn override_of(&self, name: &str) -> Option<(usize, String)> {
-        let tree = self.part.tree();
+        let tree = &self.part.tree;
         let wanted = format!("/{name}");
         tree.find(Vocab::ContentTypes, "Override")
             .filter(|&node| {
@@ -276,38 +272,27 @@ impl ContentTypes {
     /// of its extension, so a copy of such a part needs no new entry.
     pub(super) fn add_like(&self, like: &str, name: &str) -> Option<Splice> {
         let (node, kind) = self.override_of(like)?;
-        let tree = self.part.tree();
+        let tree = &self.part.tree;
         let element = tree.sibling_name(node, "Override");
         let at = tree.outer(node).end;
         Some(Splice {
             range: at..at,
-            bytes: format!(
-                r#"<{element} PartName="/{}" ContentType="{}"/>"#,
-                markup::attr(name),
-                markup::attr(&kind)
-            )
-            .into_bytes(),
+            bytes: override_element(&element, name, &kind),
         })
     }
 
     pub(super) fn add(&self, new_parts: &[(&str, &str)]) -> Splice {
-        let tree = self.part.tree();
+        let tree = &self.part.tree;
         let element = tree.sibling_name(0, "Override");
-        let overrides: String = new_parts
-            .iter()
-            .map(|(name, content_type)| {
-                format!(
-                    r#"<{element} PartName="/{}" ContentType="{}"/>"#,
-                    markup::attr(name),
-                    markup::attr(content_type)
-                )
-            })
-            .collect();
-        markup::append_child(&tree, 0, overrides.as_bytes())
+        let mut overrides = Vec::new();
+        for (name, content_type) in new_parts {
+            overrides.extend(override_element(&element, name, content_type));
+        }
+        markup::append_child(tree, 0, &overrides)
     }
 
     pub(super) fn remove(&self, name: &str) -> Option<Splice> {
         let (node, _) = self.override_of(name)?;
-        Some(markup::remove(&self.part.tree(), node))
+        Some(markup::remove(&self.part.tree, node))
     }
 }

@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::fmt;
 
 use weavon_archive::xml::Splice;
@@ -7,7 +6,7 @@ use weavon_core::locator::{Cell, CellRange, ColNo, Part, RowNo, SheetName};
 
 use crate::edit::markup;
 use crate::edit::tree::{Tree, Vocab};
-use crate::edit::types::{CellValue, EditResult, invalid_value, parse_error, unsupported};
+use crate::edit::types::{CellValue, EditResult};
 
 /// Excel stores at most 32,767 characters in a cell.
 pub(super) const MAX_TEXT_CHARS: usize = 32_767;
@@ -70,9 +69,9 @@ impl Area {
     }
 
     pub(super) fn part(self, sheet: &str) -> EditResult<Part> {
-        let sheet = SheetName::new(sheet).map_err(|error| parse_error(error.to_string()))?;
+        let sheet = SheetName::new(sheet).map_err(|error| edit_err!(Parse, "{}", error))?;
         let range = CellRange::new(sheet, self.from, self.to)
-            .map_err(|error| parse_error(error.to_string()))?;
+            .map_err(|error| edit_err!(Parse, "{}", error))?;
         Ok(Part::Range { range })
     }
 
@@ -115,7 +114,7 @@ pub(super) fn parse_cell(text: &str) -> Option<Cell> {
     });
     Some(Cell {
         col: ColNo::new(u16::try_from(col).ok()?)?,
-        row: RowNo::new(digits.parse().ok()?)?,
+        row: RowNo::new(weavon_data::parse_u32(digits)?)?,
     })
 }
 
@@ -145,13 +144,16 @@ pub(super) struct CellAt {
 }
 
 impl Grid {
-    pub(super) fn read(tree: &Tree<'_>) -> EditResult<Grid> {
+    pub(super) fn read(tree: &Tree) -> EditResult<Grid> {
         if !tree.is(0, Vocab::Spreadsheet, "worksheet") {
-            return Err(parse_error("The part is not a SpreadsheetML worksheet"));
+            return Err(edit_err!(
+                Parse,
+                "The part is not a SpreadsheetML worksheet"
+            ));
         }
         let data = tree
             .child(0, Vocab::Spreadsheet, "sheetData")
-            .ok_or_else(|| parse_error("The worksheet has no sheetData"))?;
+            .ok_or_else(|| edit_err!(Parse, "The worksheet has no sheetData"))?;
         let mut rows = Vec::new();
         let mut last = 0_u32;
         for node in tree.children(data) {
@@ -160,14 +162,16 @@ impl Grid {
             }
             let explicit = tree.attr(node, "r");
             let number = match explicit {
-                Some(r) => r.trim().parse::<u32>().ok().filter(|&number| number > last),
+                Some(r) => weavon_data::parse_u32(r.trim()).filter(|&number| number > last),
                 None => last.checked_add(1),
             }
             .filter(|&number| RowNo::new(number).is_some())
             .ok_or_else(|| {
-                parse_error(format!(
-                    "The worksheet has a row out of order after row {last}"
-                ))
+                edit_err!(
+                    Parse,
+                    "The worksheet has a row out of order after row {}",
+                    last
+                )
             })?;
             last = number;
             let cells = Self::cells(tree, node, number)?;
@@ -181,7 +185,7 @@ impl Grid {
         Ok(Grid { data, rows })
     }
 
-    fn cells(tree: &Tree<'_>, row: usize, number: u32) -> EditResult<Vec<CellAt>> {
+    fn cells(tree: &Tree, row: usize, number: u32) -> EditResult<Vec<CellAt>> {
         let mut cells = Vec::new();
         let mut last = 0_u16;
         for node in tree.children(row) {
@@ -195,7 +199,7 @@ impl Grid {
                     .map(|cell| cell.col.get()),
                 None => last.checked_add(1).filter(|&col| ColNo::new(col).is_some()),
             }
-            .ok_or_else(|| parse_error(format!("Row {number} has a cell out of order")))?;
+            .ok_or_else(|| edit_err!(Parse, "Row {} has a cell out of order", number))?;
             last = col;
             cells.push(CellAt {
                 node,
@@ -257,7 +261,7 @@ impl Shown {
 
 /// A phonetic run `rPh` holds a reading guide, not cell text, so the text
 /// of an `si` or `is` item skips it.
-pub(super) fn item_text(tree: &Tree<'_>, idx: usize) -> String {
+pub(super) fn item_text(tree: &Tree, idx: usize) -> String {
     let mut out = String::new();
     for child in tree.children(idx) {
         let text = if tree.is(child, Vocab::Spreadsheet, "t") {
@@ -274,7 +278,7 @@ pub(super) fn item_text(tree: &Tree<'_>, idx: usize) -> String {
     out
 }
 
-pub(super) fn show(tree: &Tree<'_>, node: Option<usize>, strings: &[String]) -> EditResult<Shown> {
+pub(super) fn show(tree: &Tree, node: Option<usize>, strings: &[String]) -> EditResult<Shown> {
     if let Some(formula) = node.and_then(|node| tree.child(node, Vocab::Spreadsheet, "f")) {
         let text = tree.el(formula).map(|el| el.text().to_string());
         return Ok(Shown::Formula(text.unwrap_or_default()));
@@ -283,7 +287,7 @@ pub(super) fn show(tree: &Tree<'_>, node: Option<usize>, strings: &[String]) -> 
 }
 
 pub(super) fn cached_value(
-    tree: &Tree<'_>,
+    tree: &Tree,
     node: Option<usize>,
     strings: &[String],
 ) -> EditResult<Shown> {
@@ -302,14 +306,11 @@ pub(super) fn cached_value(
         ),
         (_, None) => Shown::Empty,
         ("s", Some(index)) => Shown::Text(
-            index
-                .trim()
-                .parse::<usize>()
-                .ok()
+            weavon_data::parse_usize(index.trim())
                 .and_then(|index| strings.get(index))
                 .cloned()
                 .ok_or_else(|| {
-                    parse_error(format!("A cell names the missing shared string {index}"))
+                    edit_err!(Parse, "A cell names the missing shared string {}", index)
                 })?,
         ),
         ("b", Some(value)) => Shown::Bool(matches!(value.trim(), "1" | "true")),
@@ -321,7 +322,11 @@ pub(super) fn cached_value(
 
 pub(super) fn number_text(number: f64) -> EditResult<String> {
     if !number.is_finite() {
-        return Err(invalid_value(format!("The number {number} is not finite")));
+        return Err(edit_err!(
+            InvalidValue,
+            "The number {} is not finite",
+            number
+        ));
     }
     Ok(markup::number(number))
 }
@@ -329,12 +334,14 @@ pub(super) fn number_text(number: f64) -> EditResult<String> {
 pub(super) fn formula_text(formula: &str) -> EditResult<&str> {
     let formula = formula.strip_prefix('=').unwrap_or(formula);
     if formula.trim().is_empty() {
-        return Err(invalid_value("The formula is empty"));
+        return Err(edit_err!(InvalidValue, "The formula is empty"));
     }
     if formula.chars().count() > MAX_FORMULA_CHARS {
-        return Err(invalid_value(format!(
-            "The formula has more than {MAX_FORMULA_CHARS} characters"
-        )));
+        return Err(edit_err!(
+            InvalidValue,
+            "The formula has more than {} characters",
+            MAX_FORMULA_CHARS
+        ));
     }
     markup::check_text(formula)?;
     Ok(formula)
@@ -348,15 +355,17 @@ pub(super) fn needs_preserve(text: &str) -> bool {
 pub(super) fn check_cell_text(text: &str) -> EditResult<()> {
     markup::check_text(text)?;
     if text.chars().count() > MAX_TEXT_CHARS {
-        return Err(invalid_value(format!(
-            "The text has more than {MAX_TEXT_CHARS} characters"
-        )));
+        return Err(edit_err!(
+            InvalidValue,
+            "The text has more than {} characters",
+            MAX_TEXT_CHARS
+        ));
     }
     Ok(())
 }
 
 fn content(
-    tree: &Tree<'_>,
+    tree: &Tree,
     like: usize,
     value: &CellValue,
 ) -> EditResult<(Option<&'static str>, String)> {
@@ -395,7 +404,7 @@ fn content(
 }
 
 fn cell_bytes(
-    tree: &Tree<'_>,
+    tree: &Tree,
     like: usize,
     old: Option<usize>,
     cell: Cell,
@@ -433,7 +442,7 @@ fn cell_bytes(
 struct ColStyles(Vec<(u16, u16, String)>);
 
 impl ColStyles {
-    fn read(tree: &Tree<'_>) -> Self {
+    fn read(tree: &Tree) -> Self {
         let mut styles = Vec::new();
         for cols in tree
             .children(0)
@@ -441,8 +450,8 @@ impl ColStyles {
         {
             for col in tree.children(cols) {
                 let number = |name| {
-                    tree.attr(col, name)
-                        .and_then(|value| value.trim().parse().ok())
+                    let value = weavon_data::parse_u32(tree.attr(col, name)?.trim())?;
+                    u16::try_from(value).ok()
                 };
                 if let (Some(min), Some(max), Some(style)) =
                     (number("min"), number("max"), tree.attr(col, "style"))
@@ -455,7 +464,7 @@ impl ColStyles {
         ColStyles(styles)
     }
 
-    fn of<'t>(&'t self, tree: &Tree<'t>, row: Option<usize>, col: u16) -> Option<&'t str> {
+    fn of<'t>(&'t self, tree: &'t Tree, row: Option<usize>, col: u16) -> Option<&'t str> {
         let custom =
             row.filter(|&row| matches!(tree.attr(row, "customFormat"), Some("1" | "true")));
         custom.and_then(|row| tree.attr(row, "s")).or_else(|| {
@@ -468,29 +477,25 @@ impl ColStyles {
 }
 
 pub(super) fn plan(
-    tree: &Tree<'_>,
+    tree: &Tree,
     grid: &Grid,
     writes: &[(Cell, &CellValue)],
 ) -> EditResult<Vec<Splice>> {
     let styles = ColStyles::read(tree);
-    let mut by_row: BTreeMap<u32, Vec<(Cell, &CellValue)>> = BTreeMap::new();
-    for &(cell, value) in writes {
-        by_row
-            .entry(cell.row.get())
-            .or_default()
-            .push((cell, value));
-    }
-    for cells in by_row.values_mut() {
-        cells.sort_cold_by_key(|(cell, _)| cell.col);
-    }
+    let mut writes = writes.to_vec();
+    writes.sort_cold_by_key(|(cell, _)| (cell.row, cell.col));
     let mut splices = Vec::new();
     let mut appended = Vec::new();
     let mut added: Vec<Cell> = Vec::new();
-    for (number, cells) in by_row {
+    for cells in writes.chunk_by(|(a, _), (b, _)| a.row == b.row) {
+        let Some((Cell { row, .. }, _)) = cells.first() else {
+            continue;
+        };
+        let number = row.get();
         let at = grid.rows.partition_point(|row| row.number < number);
         match grid.rows.get(at).filter(|row| row.number == number) {
             Some(row) => {
-                splices.extend(plan_row(tree, row, &cells, &styles, &mut added)?);
+                splices.extend(plan_row(tree, row, cells, &styles, &mut added)?);
             }
             None => {
                 let mut content = Vec::new();
@@ -507,9 +512,11 @@ pub(super) fn plan(
                 }
                 let later = grid.rows.get(at..).unwrap_or_default();
                 if later.iter().any(|row| !row.explicit) {
-                    return Err(unsupported(format!(
-                        "A row after row {number} has no reference, so a new row cannot go before it"
-                    )));
+                    return Err(edit_err!(
+                        Unsupported,
+                        "A row after row {} has no reference, so a new row cannot go before it",
+                        number
+                    ));
                 }
                 let name = tree.sibling_name(grid.data, "row");
                 let mut bytes = format!(r#"<{name} r="{number}">"#).into_bytes();
@@ -536,7 +543,7 @@ pub(super) fn plan(
 }
 
 fn plan_row(
-    tree: &Tree<'_>,
+    tree: &Tree,
     row: &RowAt,
     cells: &[(Cell, &CellValue)],
     styles: &ColStyles,
@@ -560,10 +567,11 @@ fn plan_row(
             _ if *value == CellValue::Empty => {}
             _ => {
                 if row.cells.iter().any(|found| !found.explicit) {
-                    return Err(unsupported(format!(
+                    return Err(edit_err!(
+                        Unsupported,
                         "Row {} has a cell with no reference, so a new cell cannot go into it",
                         row.number
-                    )));
+                    ));
                 }
                 let style = styles.of(tree, Some(row.node), cell.col.get());
                 let bytes = cell_bytes(tree, row.node, None, cell, style, value)?;
@@ -584,7 +592,8 @@ fn plan_row(
     }
     let spans = tree.attr(row.node, "spans").and_then(|spans| {
         let (min, max) = spans.trim().split_once(':')?;
-        let (min, max) = (min.parse::<u16>().ok()?, max.parse::<u16>().ok()?);
+        let bound = |text| u16::try_from(weavon_data::parse_u32(text)?).ok();
+        let (min, max) = (bound(min)?, bound(max)?);
         let low = new_cols.iter().copied().chain([min]).min()?;
         let high = new_cols.iter().copied().chain([max]).max()?;
         ((low, high) != (min, max)).then(|| ("spans", format!("{low}:{high}")))
@@ -604,7 +613,7 @@ fn plan_row(
     Ok(splices)
 }
 
-fn widen_dimension(tree: &Tree<'_>, added: &[Cell]) -> Option<Splice> {
+fn widen_dimension(tree: &Tree, added: &[Cell]) -> Option<Splice> {
     let dimension = tree.child(0, Vocab::Spreadsheet, "dimension")?;
     let old = Area::parse(tree.attr(dimension, "ref")?)?;
     let new = added.iter().fold(old, |area, &cell| area.with(cell));
@@ -614,7 +623,7 @@ fn widen_dimension(tree: &Tree<'_>, added: &[Cell]) -> Option<Splice> {
 pub(super) struct Locks(Vec<(Area, &'static str)>);
 
 impl Locks {
-    pub(super) fn read(tree: &Tree<'_>, grid: &Grid, headers: Vec<Area>) -> Locks {
+    pub(super) fn read(tree: &Tree, grid: &Grid, headers: Vec<Area>) -> Locks {
         let mut locks: Vec<(Area, &'static str)> = headers
             .into_iter()
             .map(|area| (area, "a table header"))
@@ -642,9 +651,13 @@ impl Locks {
 
     pub(super) fn check(&self, cell: Cell) -> EditResult<()> {
         match self.0.iter().find(|(area, _)| area.contains(cell)) {
-            Some((area, what)) => Err(unsupported(format!(
-                "The cell {cell} is in {what} at {area}, which an edit of one cell would break"
-            ))),
+            Some((area, what)) => Err(edit_err!(
+                Unsupported,
+                "The cell {} is in {} at {}, which an edit of one cell would break",
+                cell,
+                what,
+                area
+            )),
             None => Ok(()),
         }
     }

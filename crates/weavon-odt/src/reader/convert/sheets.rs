@@ -294,7 +294,7 @@ fn clip(places: &Range<u32>, area: &Range<u32>) -> Range<u32> {
 
 fn span(cell: &XmlElement, name: &str) -> i64 {
     cell.attr(TABLE, name)
-        .and_then(|count| count.trim().parse::<u32>().ok())
+        .and_then(|count| weavon_data::parse_u32(count.trim()))
         .map_or(1, |count| i64::from(count.max(1)))
 }
 

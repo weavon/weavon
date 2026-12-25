@@ -14,9 +14,7 @@ use crate::edit::markup;
 use crate::edit::opc::{ContentTypes, Rels, free_number, next_shape_id, refuse_strict};
 use crate::edit::session::{Parts, Session};
 use crate::edit::tree::Vocab;
-use crate::edit::types::{
-    EditError, EditErrorKind, EditOptions, EditOutcome, EditResult, parse_error, verify_failed,
-};
+use crate::edit::types::{EditError, EditOptions, EditOutcome, EditResult};
 use crate::pptx::PptxWriter;
 
 const DATA_SHEET: &str = "Sheet1";
@@ -56,8 +54,9 @@ pub fn build_pptx_with_chart(spec: &ChartSpec, limits: &Limits) -> Result<Vec<u8
     };
     let deck = PptxWriter
         .write(&blank, &WriterOptions::default(), &mut context)
-        .map_err(|error| EditError::new(EditErrorKind::Limit, error.message()))?;
-    let first = PageNo::new(1).ok_or_else(|| parse_error("The presentation has no slide 1"))?;
+        .map_err(|error| edit_err!(Limit, "{}", error.message()))?;
+    let first =
+        PageNo::new(1).ok_or_else(|| edit_err!(Parse, "The presentation has no slide 1"))?;
     let options = EditOptions::new("chart.pptx").with_limits(*limits);
     Ok(embed_pptx_chart(&deck, first, None, spec, &options)?.into_bytes())
 }
@@ -77,7 +76,7 @@ fn embed(
     let frame = frame.unwrap_or_else(|| default_frame(deck.slide_size()));
     let parts = &mut session.parts;
     let types = ContentTypes::load(parts)?;
-    let number = free_number(parts, &types, |n| {
+    let number = free_number(parts, &types, &|n| {
         vec![
             format!("ppt/charts/chart{n}.xml"),
             format!("ppt/embeddings/Microsoft_Excel_Worksheet{n}.xlsx"),
@@ -85,7 +84,7 @@ fn embed(
     })?;
     let chart = format!("ppt/charts/chart{number}.xml");
     let embedding = format!("ppt/embeddings/Microsoft_Excel_Worksheet{number}.xlsx");
-    let at = xml::top_left().ok_or_else(|| parse_error("The sheet has no cell A1"))?;
+    let at = xml::top_left().ok_or_else(|| edit_err!(Parse, "The sheet has no cell A1"))?;
     let placed = xml::place(spec, DATA_SHEET, at)?;
     let workbook = xml::workbook(DATA_SHEET, &xml::table(spec))
         .map_err(crate::edit::session::archive_error)?;
@@ -99,20 +98,19 @@ fn embed(
         (chart.as_str(), xml::CHART_TYPE),
         (embedding.as_str(), xml::WORKBOOK_TYPE),
     ];
-    let types_bytes = markup::apply(&types.part.bytes, vec![types.add(&new_types)])?;
-    parts.replace(&types.part, types_bytes)?;
+    parts.splice(&types.part, vec![types.add(&new_types)])?;
     let slide_rels = Rels::load(parts, &slide.path)?;
     let rel_id = slide_rels.fresh_id()?;
     slide_rels.append(parts, &rel_id, &xml::rel_type("chart"), &chart)?;
     let part = parts.xml(&slide.path)?;
-    let tree = part.tree();
+    let tree = &part.tree;
     let tree_node = tree
         .child(0, Vocab::Presentation, "cSld")
         .and_then(|common| tree.child(common, Vocab::Presentation, "spTree"))
-        .ok_or_else(|| parse_error(format!("Slide {page} has no shape tree")))?;
+        .ok_or_else(|| edit_err!(Parse, "Slide {} has no shape tree", page))?;
     let shape = xml::graphic_frame(
         &tree.sibling_name(tree_node, ""),
-        next_shape_id(&tree)?,
+        next_shape_id(tree)?,
         frame,
         &rel_id,
     )
@@ -125,10 +123,10 @@ fn embed(
                 bytes: shape,
             }
         }
-        None => markup::append_child(&tree, tree_node, &shape),
+        None => markup::append_child(tree, tree_node, &shape),
     };
-    let slide_bytes = markup::apply(&part.bytes, vec![splice])?;
-    let before = Sha256Digest::of(&part.bytes);
+    let slide_bytes = markup::apply(&tree.bytes, vec![splice])?;
+    let before = Sha256Digest::of(&tree.bytes);
     let after = Sha256Digest::of(&slide_bytes);
     parts.replace(&part, slide_bytes)?;
     let locator = session.locator(Part::Page { page })?;
@@ -163,24 +161,30 @@ fn check(
     embedding: &str,
 ) -> EditResult<()> {
     let mut parts = Parts::open(output, limits)?;
-    if parts.xml(chart)?.tree().local(0) != "chartSpace" {
-        return Err(verify_failed(format!("The part {chart} is not a chart")));
+    if parts.xml(chart)?.tree.local(0) != "chartSpace" {
+        return Err(edit_err!(VerifyFailed, "The part {} is not a chart", chart));
     }
     let slide_rels = Rels::load(&mut parts, slide)?;
     let named = slide_rels
         .get(rel_id)
         .and_then(|rel| slide_rels.target(rel));
     if named.as_deref() != Some(chart) {
-        return Err(verify_failed(format!(
-            "The slide {slide} does not name the chart {chart}"
-        )));
+        return Err(edit_err!(
+            VerifyFailed,
+            "The slide {} does not name the chart {}",
+            slide,
+            chart
+        ));
     }
     let chart_rels = Rels::load(&mut parts, chart)?;
     let data = chart_rels.first("package").map(|(_, path)| path);
     if data.as_deref() != Some(embedding) || !parts.has(embedding) {
-        return Err(verify_failed(format!(
-            "The chart {chart} does not name the workbook {embedding}"
-        )));
+        return Err(edit_err!(
+            VerifyFailed,
+            "The chart {} does not name the workbook {}",
+            chart,
+            embedding
+        ));
     }
     Ok(())
 }

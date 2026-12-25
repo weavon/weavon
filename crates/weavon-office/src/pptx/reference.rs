@@ -406,9 +406,7 @@ impl Reference {
                 .next()
                 .and_then(|name| name.strip_suffix(".xml"))
                 .and_then(|name| {
-                    name.trim_start_matches(|c: char| !c.is_ascii_digit())
-                        .parse()
-                        .ok()
+                    weavon_data::parse_usize(name.trim_start_matches(|c: char| !c.is_ascii_digit()))
                 })
                 .unwrap_or(usize::MAX),
             _ => self.entry_order.get(path).copied().unwrap_or(usize::MAX),
@@ -654,7 +652,7 @@ pub(super) fn prune_section_slides(root: &mut XmlElement, retained_ids: &[u32]) 
                         list.children.retain(|node| {
                             !matches!(node, XmlNode::Element(el)
                                 if el.name.ns.as_deref() == Some(P14) && el.name.local == "sldId"
-                                    && el.attr_unqualified("id").and_then(|id| id.parse().ok())
+                                    && el.attr_unqualified("id").and_then(weavon_data::parse_u32)
                                         .is_none_or(|id| retained_ids.binary_search(&id).is_err()))
                         });
                     }

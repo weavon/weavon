@@ -6,7 +6,8 @@ use std::ops::Range;
 use weavon_core::locator::{ColNo, RowNo};
 
 use super::RowEdit;
-use crate::edit::types::{EditResult, invalid_value, unsupported};
+use crate::edit::types::EditResult;
+use crate::messages::Quoted;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -108,9 +109,11 @@ pub(super) fn shift(
 }
 
 fn span_refused(formula: &str) -> crate::edit::types::EditError {
-    unsupported(format!(
-        "The formula {formula:?} has a reference to a span of sheets, and a row edit does not rewrite it"
-    ))
+    edit_err!(
+        Unsupported,
+        "The formula {} has a reference to a span of sheets, and a row edit does not rewrite it",
+        Quoted(formula)
+    )
 }
 
 fn reference(tokens: &[Token], at: usize, formula: &str) -> Option<Vec<(usize, End)>> {
@@ -153,7 +156,7 @@ fn end(word: &str) -> Option<End> {
     let row: u32 = row
         .bytes()
         .all(|byte| byte.is_ascii_digit())
-        .then(|| row.parse().ok())
+        .then(|| weavon_data::parse_u32(row))
         .flatten()
         .filter(|row| (1..=RowNo::MAX).contains(row))?;
     Some(if letters > 0 {
@@ -180,10 +183,12 @@ fn moved_end(word: &str, end: End, edit: RowEdit) -> EditResult<Option<String>> 
         .map(row)
         .filter(|&moved| moved <= RowNo::MAX)
         .ok_or_else(|| {
-            invalid_value(format!(
-                "The reference {word} would move past the last row, {}",
+            edit_err!(
+                InvalidValue,
+                "The reference {} would move past the last row, {}",
+                word,
                 RowNo::MAX
-            ))
+            )
         })?;
     if moved == row {
         return Ok(None);

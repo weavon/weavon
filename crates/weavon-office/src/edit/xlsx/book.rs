@@ -6,9 +6,8 @@ use crate::edit::markup;
 use crate::edit::opc::{ContentTypes, Rels};
 use crate::edit::session::{Parts, Session};
 use crate::edit::tree::{Vocab, XmlPart};
-use crate::edit::types::{
-    EditError, EditErrorKind, EditResult, not_found, parse_error, unsupported,
-};
+use crate::edit::types::EditResult;
+use crate::messages::Quoted;
 
 /// The children of `workbook` that come after `calcPr`, in schema order.
 const AFTER_CALC: &[&str] = &[
@@ -44,11 +43,13 @@ impl Book {
             .map_or_else(|| "xl/workbook.xml".to_owned(), |(_, path)| path);
         let workbook = parts.xml(&path)?;
         let rels = Rels::load(parts, &path)?;
-        let tree = workbook.tree();
+        let tree = &workbook.tree;
         if !tree.is(0, Vocab::Spreadsheet, "workbook") {
-            return Err(parse_error(format!(
-                "The part {path} is not a SpreadsheetML workbook"
-            )));
+            return Err(edit_err!(
+                Parse,
+                "The part {} is not a SpreadsheetML workbook",
+                path
+            ));
         }
         let mut sheets = Vec::new();
         if let Some(list) = tree.child(0, Vocab::Spreadsheet, "sheets") {
@@ -56,7 +57,7 @@ impl Book {
                 if !tree.is(node, Vocab::Spreadsheet, "sheet") {
                     continue;
                 }
-                let bad = || parse_error(format!("A sheet entry of {path} is not valid"));
+                let bad = || edit_err!(Parse, "A sheet entry of {} is not valid", path);
                 let rel = tree
                     .rel_id(node)
                     .and_then(|id| rels.get(id))
@@ -92,9 +93,10 @@ impl Book {
                 match (matches.next(), matches.next()) {
                     (Some(sheet), None) => sheet,
                     (Some(_), Some(_)) => {
-                        let mut error = EditError::new(
-                            EditErrorKind::AmbiguousLocator,
-                            format!("More than one sheet has the name {name:?} in other case"),
+                        let mut error = edit_err!(
+                            AmbiguousLocator,
+                            "More than one sheet has the name {} in other case",
+                            Quoted(name)
                         );
                         let area = ambiguity_area.or_else(|| {
                             Area::new(cell_at(1, 1)?, cell_at(ColNo::MAX, RowNo::MAX)?)
@@ -107,8 +109,10 @@ impl Book {
                             if let Some(locator) = area
                                 .and_then(|area| session.locator(area.part(&sheet.name).ok()?).ok())
                             {
-                                error = error
-                                    .with_secondary(locator, format!("The sheet {:?}", sheet.name));
+                                error = error.with_secondary(
+                                    locator,
+                                    say!("The sheet {}", Quoted(&sheet.name)),
+                                );
                             }
                         }
                         return Err(error);
@@ -119,18 +123,22 @@ impl Book {
                             .iter()
                             .map(|sheet| sheet.name.as_str())
                             .collect();
-                        return Err(not_found(format!(
-                            "The workbook has no sheet {name:?}. Its sheets are {names:?}"
-                        )));
+                        return Err(edit_err!(
+                            NotFound,
+                            "The workbook has no sheet {}. Its sheets are {}",
+                            Quoted(name),
+                            format_args!("{names:?}")
+                        ));
                     }
                 }
             }
         };
         if !found.worksheet {
-            return Err(unsupported(format!(
-                "The sheet {:?} is not a worksheet",
-                found.name
-            )));
+            return Err(edit_err!(
+                Unsupported,
+                "The sheet {} is not a worksheet",
+                Quoted(&found.name)
+            ));
         }
         Ok(found)
     }
@@ -140,7 +148,7 @@ impl Book {
         session: &Session<'_>,
         name: &str,
     ) -> EditResult<(&SheetRef, Area)> {
-        let tree = self.workbook.tree();
+        let tree = &self.workbook.tree;
         let names: Vec<(bool, String)> = tree
             .find(Vocab::Spreadsheet, "definedName")
             .filter(|&node| {
@@ -165,30 +173,38 @@ impl Book {
         let chosen = match candidates.as_slice() {
             [one] => *one,
             [] => {
-                return Err(not_found(format!(
-                    "The workbook has no defined name {name:?}"
-                )));
+                return Err(edit_err!(
+                    NotFound,
+                    "The workbook has no defined name {}",
+                    Quoted(name)
+                ));
             }
             _ => {
-                let mut error = EditError::new(
-                    EditErrorKind::AmbiguousLocator,
-                    format!("More than one sheet defines the name {name:?}"),
+                let mut error = edit_err!(
+                    AmbiguousLocator,
+                    "More than one sheet defines the name {}",
+                    Quoted(name)
                 );
                 for text in candidates {
                     if let Some(locator) = parse_reference(text)
                         .and_then(|(sheet, area)| session.locator(area.part(&sheet).ok()?).ok())
                     {
-                        error =
-                            error.with_secondary(locator, format!("The name {name:?} is {text:?}"));
+                        error = error.with_secondary(
+                            locator,
+                            say!("The name {} is {}", Quoted(name), Quoted(text)),
+                        );
                     }
                 }
                 return Err(error);
             }
         };
         let (sheet, area) = parse_reference(chosen).ok_or_else(|| {
-            unsupported(format!(
-                "The defined name {name:?} is {chosen:?}, not one cell range of one sheet"
-            ))
+            edit_err!(
+                Unsupported,
+                "The defined name {} is {}, not one cell range of one sheet",
+                Quoted(name),
+                Quoted(chosen)
+            )
         })?;
         Ok((self.sheet(session, &sheet, Some(area))?, area))
     }
@@ -196,7 +212,7 @@ impl Book {
     pub(super) fn has_formulas(&self, parts: &mut Parts<'_>) -> EditResult<bool> {
         for sheet in self.sheets.iter().filter(|sheet| sheet.worksheet) {
             let part = parts.xml(&sheet.path)?;
-            let tree = part.tree();
+            let tree = &part.tree;
             if tree.find(Vocab::Spreadsheet, "f").next().is_some() {
                 return Ok(true);
             }
@@ -216,11 +232,11 @@ impl Book {
             return Ok(Vec::new());
         };
         let part = parts.xml(&path)?;
-        let tree = part.tree();
+        let tree = &part.tree;
         Ok(tree
             .children(0)
             .filter(|&item| tree.is(item, Vocab::Spreadsheet, "si"))
-            .map(|item| item_text(&tree, item))
+            .map(|item| item_text(tree, item))
             .collect())
     }
 }
@@ -267,7 +283,7 @@ pub(super) fn values_changed(
 ) -> EditResult<()> {
     for sheet in book.sheets.iter().filter(|sheet| sheet.worksheet) {
         let part = session.parts.xml(&sheet.path)?;
-        let tree = part.tree();
+        let tree = &part.tree;
         let arrays: Vec<Area> = tree
             .find(Vocab::Spreadsheet, "f")
             .filter(|&formula| tree.attr(formula, "t") == Some("array"))
@@ -282,11 +298,10 @@ pub(super) fn values_changed(
             .find(Vocab::Spreadsheet, "c")
             .filter(|&cell| tree.child(cell, Vocab::Spreadsheet, "f").is_some() || in_array(cell))
             .filter_map(|cell| tree.child(cell, Vocab::Spreadsheet, "v"))
-            .map(|result| markup::remove(&tree, result))
+            .map(|result| markup::remove(tree, result))
             .collect();
         if !results.is_empty() {
-            let bytes = markup::apply(&part.bytes, results)?;
-            session.parts.replace(&part, bytes)?;
+            session.parts.splice(&part, results)?;
         }
     }
     recalculate(session, book, formulas_changed)
@@ -312,22 +327,18 @@ pub(super) fn recalculate(
             session.parts.remove(&path)?;
         }
         if let Some(splice) = types.remove(&path) {
-            let bytes = markup::apply(&types.part.bytes, vec![splice])?;
-            session.parts.replace(&types.part, bytes)?;
+            session.parts.splice(&types.part, vec![splice])?;
         }
         book.rels.edit(&mut session.parts, |tree| {
             vec![markup::remove(tree, rel.node)]
         })?;
     }
-    let tree = book.workbook.tree();
+    let tree = &book.workbook.tree;
     let splice = match tree.child(0, Vocab::Spreadsheet, "calcPr") {
-        Some(calc) => markup::set_attr(&tree, calc, "fullCalcOnLoad", "1"),
+        Some(calc) => markup::set_attr(tree, calc, "fullCalcOnLoad", "1"),
         None => {
-            let element = format!(
-                r#"<{} fullCalcOnLoad="1"/>"#,
-                tree.sibling_name(0, "calcPr")
-            )
-            .into_bytes();
+            let name = tree.sibling_name(0, "calcPr");
+            let element = markup::element(&name, &[("fullCalcOnLoad", "1")]);
             match tree.children(0).find(|&child| {
                 tree.vocab(child) == Vocab::Spreadsheet && AFTER_CALC.contains(&tree.local(child))
             }) {
@@ -338,10 +349,9 @@ pub(super) fn recalculate(
                         bytes: element,
                     }
                 }
-                None => markup::append_child(&tree, 0, &element),
+                None => markup::append_child(tree, 0, &element),
             }
         }
     };
-    let bytes = markup::apply(&book.workbook.bytes, vec![splice])?;
-    session.parts.replace(&book.workbook, bytes)
+    session.parts.splice(&book.workbook, vec![splice])
 }

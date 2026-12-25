@@ -256,7 +256,7 @@ fn paragraph_kind(para: &XmlElement, list_default: bool) -> (Kind, u8) {
     let props = para.child(A, "pPr");
     let level = props
         .and_then(|props| props.attr_unqualified("lvl"))
-        .and_then(|level| level.parse::<u8>().ok())
+        .and_then(|level| u8::try_from(weavon_data::parse_u32(level)?).ok())
         .unwrap_or(0)
         .min(8);
     let has = |name| props.is_some_and(|props| props.child(A, name).is_some());

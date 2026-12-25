@@ -10,7 +10,8 @@ use super::sheet::{
 };
 use crate::edit::fill::{self, Tally};
 use crate::edit::session::Parts;
-use crate::edit::types::{Budget, CellValue, EditResult, invalid_value, limit, parse_error};
+use crate::edit::types::{Budget, CellValue, EditResult};
+use crate::messages::Quoted;
 
 pub(super) type FillPlan = Vec<(SheetRef, Vec<(Cell, CellValue)>)>;
 
@@ -28,8 +29,8 @@ pub(super) fn plan(
     let mut plans = Vec::new();
     for sheet in book.sheets.iter().filter(|sheet| sheet.worksheet) {
         let part = parts.xml(&sheet.path)?;
-        let tree = part.tree();
-        let grid = Grid::read(&tree)?;
+        let tree = &part.tree;
+        let grid = Grid::read(tree)?;
         let mut writes = Vec::new();
         for row in &grid.rows {
             for found in &row.cells {
@@ -41,7 +42,7 @@ pub(super) fn plan(
                     strings = Some(book.strings(parts)?);
                 }
                 let shown = show(
-                    &tree,
+                    tree,
                     Some(found.node),
                     strings.as_deref().unwrap_or_default(),
                 )?;
@@ -49,14 +50,15 @@ pub(super) fn plan(
                     continue;
                 };
                 let cell = cell_at(found.col, row.number)
-                    .ok_or_else(|| parse_error("A cell is off the sheet"))?;
+                    .ok_or_else(|| edit_err!(Parse, "A cell is off the sheet"))?;
                 if let Some(value) = filled(&text, tally, &mut budget)? {
                     cells += 1;
                     if cells > limits.max_table_cells {
-                        return Err(limit(format!(
+                        return Err(edit_err!(
+                            Limit,
                             "The fill writes more than {} cells",
                             limits.max_table_cells
-                        )));
+                        ));
                     }
                     writes.push((cell, value));
                 }
@@ -107,10 +109,11 @@ fn filled(
             CellValue::Bool(true) => Cow::Borrowed("TRUE"),
             CellValue::Bool(false) => Cow::Borrowed("FALSE"),
             CellValue::Formula(_) => {
-                return Err(invalid_value(format!(
-                    "The value of {:?} is a formula, and a formula cannot fill part of a cell",
-                    placeholder.key
-                )));
+                return Err(edit_err!(
+                    InvalidValue,
+                    "The value of {} is a formula, and a formula cannot fill part of a cell",
+                    Quoted(placeholder.key)
+                ));
             }
         };
         texts.insert(placeholder.key, text);
@@ -122,9 +125,11 @@ fn filled(
     let new = fill::substitute(text, &|key| texts.get(key).map(AsRef::as_ref), max_len)
         .ok_or_else(|| {
             if max_len == MAX_TEXT_BYTES {
-                invalid_value(format!(
-                    "The text has more than {MAX_TEXT_CHARS} characters"
-                ))
+                edit_err!(
+                    InvalidValue,
+                    "The text has more than {} characters",
+                    MAX_TEXT_CHARS
+                )
             } else {
                 budget.exceeded()
             }

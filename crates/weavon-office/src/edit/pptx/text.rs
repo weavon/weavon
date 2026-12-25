@@ -3,16 +3,13 @@ use std::collections::BTreeMap;
 use weavon_archive::ooxml::{Dialect, ReplaceError, extract_run_text_with_namespaces};
 use weavon_archive::xml::Splice;
 use weavon_core::locator::PageNo;
-use weavon_core::revision::EditChange;
 
 use super::deck::{Deck, Holder, SlideText, block};
 use crate::edit::fill::{self, Tally};
 use crate::edit::markup;
-use crate::edit::session::{Parts, Session, text_digest};
+use crate::edit::session::{Parts, Session};
 use crate::edit::tree::{Tree, Vocab};
-use crate::edit::types::{
-    Budget, EditResult, invalid_value, parse_error, unsupported, verify_failed,
-};
+use crate::edit::types::{Budget, EditResult};
 
 pub(super) enum TextOp<'a> {
     Set(&'a str),
@@ -85,7 +82,7 @@ pub(super) fn edit_slide(
         if chosen.is_empty() {
             continue;
         }
-        let tree = part.tree();
+        let tree = &part.tree;
         let mut splices = Vec::new();
         for idx in chosen {
             let (Some(para), Some(old), Some(new)) =
@@ -93,7 +90,7 @@ pub(super) fn edit_slide(
             else {
                 continue;
             };
-            if let Some(bytes) = edit_paragraph(&tree, para.node, old, new, op)? {
+            if let Some(bytes) = edit_paragraph(tree, para.node, old, new, op)? {
                 splices.push(Splice {
                     range: para.range.clone(),
                     bytes,
@@ -101,25 +98,20 @@ pub(super) fn edit_slide(
             }
         }
         if !splices.is_empty() {
-            let bytes = markup::apply(&part.bytes, splices)?;
-            session.parts.replace(part, bytes)?;
+            session.parts.splice(part, splices)?;
         }
     }
     for (idx, (old, new)) in before.iter().zip(&expected).enumerate() {
         if old != new {
             let locator = session.locator(block(page, idx)?)?;
-            session.changes.push(EditChange::Replaced {
-                locator,
-                before: text_digest(old),
-                after: text_digest(new),
-            });
+            session.replaced(locator, old, new);
         }
     }
     Ok(SlideChange { page, expected })
 }
 
 fn edit_paragraph(
-    tree: &Tree<'_>,
+    tree: &Tree,
     node: usize,
     old: &str,
     new: &str,
@@ -189,33 +181,37 @@ fn replace_in(
     new: &str,
 ) -> EditResult<()> {
     let text = extract_run_text_with_namespaces(bytes, 0..bytes.len(), Dialect::Drawing, bindings)
-        .map_err(|error| parse_error(format!("A paragraph is not valid: {error}")))?;
+        .map_err(|error| edit_err!(Parse, "A paragraph is not valid: {}", error))?;
     let plan = match text.plan_replace(bytes, old, new, true) {
         Ok(plan) => plan,
         Err(ReplaceError::NoMatch) => return Ok(()),
         Err(error @ (ReplaceError::EmptyOld | ReplaceError::InvalidChar { .. })) => {
-            return Err(invalid_value(format!(
-                "The text cannot be written: {error}"
-            )));
+            return Err(edit_err!(
+                InvalidValue,
+                "The text cannot be written: {}",
+                error
+            ));
         }
         Err(error @ ReplaceError::Conflict(_)) => {
-            return Err(unsupported(format!(
-                "The paragraph has a structure that the edit cannot change: {error}"
-            )));
+            return Err(edit_err!(
+                Unsupported,
+                "The paragraph has a structure that the edit cannot change: {}",
+                error
+            ));
         }
-        Err(error) => return Err(parse_error(format!("The paragraph cannot change: {error}"))),
+        Err(error) => return Err(edit_err!(Parse, "The paragraph cannot change: {}", error)),
     };
     *bytes = plan
         .splices
         .apply(bytes)
-        .map_err(|error| parse_error(error.to_string()))?;
+        .map_err(|error| edit_err!(Parse, "{}", error))?;
     Ok(())
 }
 
-fn fill_empty(tree: &Tree<'_>, node: usize, text: &str) -> EditResult<Splice> {
+fn fill_empty(tree: &Tree, node: usize, text: &str) -> EditResult<Splice> {
     markup::check_text(text)?;
     if text.contains('\r') {
-        return Err(invalid_value("The text has a carriage return"));
+        return Err(edit_err!(InvalidValue, "The text has a carriage return"));
     }
     let run = tree.child(node, Vocab::Drawing, "r");
     let end_props = tree.child(node, Vocab::Drawing, "endParaRPr");
@@ -258,7 +254,7 @@ fn fill_empty(tree: &Tree<'_>, node: usize, text: &str) -> EditResult<Splice> {
 
 /// `a:endParaRPr` and `a:rPr` have one schema type, so the end properties
 /// with the element name `a:rPr` are run properties.
-fn run_properties(tree: &Tree<'_>, props: usize) -> Vec<u8> {
+fn run_properties(tree: &Tree, props: usize) -> Vec<u8> {
     let from = tree.sibling_name(props, "endParaRPr");
     let to = tree.sibling_name(props, "rPr");
     let tag = tree.slice(tree.start_tag(props));
@@ -281,10 +277,11 @@ pub(super) fn check(
     for change in slides {
         let texts = SlideText::load(&mut parts, deck.slide(change.page)?)?.texts()?;
         if texts != change.expected {
-            return Err(verify_failed(format!(
+            return Err(edit_err!(
+                VerifyFailed,
                 "The text of slide {} is not the expected text",
                 change.page
-            )));
+            ));
         }
     }
     Ok(())
@@ -302,7 +299,7 @@ pub(super) fn fill_deck(
         let page = u32::try_from(number)
             .ok()
             .and_then(PageNo::new)
-            .ok_or_else(|| parse_error("The presentation has too many slides"))?;
+            .ok_or_else(|| edit_err!(Parse, "The presentation has too many slides"))?;
         let text = SlideText::load(&mut session.parts, deck.slide(page)?)?;
         let targets: Vec<usize> = text
             .texts()?

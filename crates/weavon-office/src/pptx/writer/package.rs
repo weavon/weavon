@@ -20,7 +20,7 @@ pub(super) fn finish(
             .main_rels
             .iter()
             .filter(|rel| rel_kind(rel, "slideMaster"))
-            .filter_map(|rel| rel.id.strip_prefix("rId")?.parse::<usize>().ok())
+            .filter_map(|rel| weavon_data::parse_usize(rel.id.strip_prefix("rId")?))
             .max()
             .and_then(|id| id.checked_add(1))
             .unwrap_or(1)
@@ -172,7 +172,10 @@ fn slide_id_list(
             .iter()
             .zip(list.children_ns(P, "sldId"))
         {
-            if let Some(id) = slide.attr_unqualified("id").and_then(|s| s.parse().ok()) {
+            if let Some(id) = slide
+                .attr_unqualified("id")
+                .and_then(weavon_data::parse_u32)
+            {
                 source_ids.insert(path, id);
             }
         }

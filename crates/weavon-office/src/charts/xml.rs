@@ -119,9 +119,13 @@ pub(crate) fn place(spec: &ChartSpec, sheet: &str, at: Cell) -> Result<Placed, C
     let last_col = u16::try_from(c0 + cols - 1).ok().and_then(ColNo::new);
     let last_row = u32::try_from(r0 + rows - 1).ok().and_then(RowNo::new);
     let (Some(col), Some(row)) = (last_col, last_row) else {
-        return Err(ChartError::invalid(format!(
-            "The data table has {rows} rows of {cols} cells, so it does not fit on the sheet at {at}"
-        )));
+        return Err(chart_err!(
+            InvalidValue,
+            "The data table has {} rows of {} cells, so it does not fit on the sheet at {}",
+            rows,
+            cols,
+            at
+        ));
     };
     let layout = if spec.kind.is_categorical() {
         Layout::SharedFirstColumn
