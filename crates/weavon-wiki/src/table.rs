@@ -637,10 +637,7 @@ fn cell_attributes(text: &str) -> Option<&str> {
 }
 
 fn percent_width(value: Option<&str>) -> Option<f64> {
-    value?
-        .strip_suffix('%')?
-        .parse::<f64>()
-        .ok()
+    weavon_data::parse_f64(value?.strip_suffix('%')?)
         .filter(|width| width.is_finite() && *width >= 0.0)
         .map(|width| width / 100.0)
 }
@@ -677,5 +674,7 @@ fn span(value: Option<&str>) -> Result<usize> {
     else {
         return Ok(1);
     };
-    Ok(value.parse::<usize>().map_err(|_| cell_error())?.max(1))
+    Ok(weavon_data::parse_usize(value)
+        .ok_or_else(cell_error)?
+        .max(1))
 }

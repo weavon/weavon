@@ -15,7 +15,6 @@ fn finish_order(keys: &mut Vec<usize>) -> Option<Vec<usize>> {
     }
     let mut order: Vec<usize> = (0..keys.len()).collect();
     order.sort_cold_by(|&a, &b| keys[a].cmp(&keys[b]).then_with(|| a.cmp(&b)));
-    // Keep the last value for duplicate keys, matching HashMap::insert.
     let mut write = 0;
     let len = order.len();
     for read in 0..len {

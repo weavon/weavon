@@ -131,7 +131,13 @@ impl Parser<'_> {
                 _ => label.push(Inline::Str(weavon_core::shared::text_from(suffix))),
             }
         }
-        let target = name.split_whitespace().collect::<Vec<_>>().join("_");
+        let mut target = String::with_capacity(name.len());
+        for (index, word) in name.split_whitespace().enumerate() {
+            if index > 0 {
+                target.push('_');
+            }
+            target.push_str(word);
+        }
         let node = link(
             Attr::new("", vec![weavon_core::shared::text_from("wikilink")], vec![]),
             label,
@@ -245,7 +251,9 @@ impl Parser<'_> {
             }
             let label = if rest.trim().is_empty() {
                 self.external_count += 1;
-                vec![Inline::Str(self.external_count.to_string().into())]
+                vec![Inline::Str(weavon_core::shared::text_owned(
+                    weavon_data::usize_str(self.external_count),
+                ))]
             } else {
                 self.inlines(scan, r.body + size, r.close, depth)?
             };
