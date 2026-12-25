@@ -499,7 +499,7 @@ pub(super) fn read_inputs(inputs: &[String], context: &mut Context) -> Result<Ve
 pub(super) fn keeps_tabs(reader: &str) -> bool {
     matches!(
         FormatId::from_name(reader),
-        Some(FormatId::T2t | FormatId::Man | FormatId::Tsv | FormatId::Mdoc)
+        Some(FormatId::T2t | FormatId::Man | FormatId::Tsv)
     )
 }
 

@@ -4,6 +4,7 @@ use weavon_ast::{
     Attr, Block, Cell, ColSpec, Inline, ListAttributes, Meta, MetaValue, Pandoc, QuoteType, Row,
     Table, TableBody, Target,
 };
+use weavon_core::shared::stringify;
 use weavon_core::{Context, Error, ReaderOptions, Sources};
 
 use crate::escape::{
@@ -23,7 +24,10 @@ pub(crate) fn read(sources: &Sources, _: &ReaderOptions, ctx: &mut Context) -> R
         name: String::new(),
         section: String::new(),
         spacing: true,
+        seams: Vec::new(),
+        after_text: false,
         author_split: false,
+        compat: ctx.compat_mode().is_compat(),
     };
     let meta = reader.prologue()?;
     let blocks = reader.blocks(&[], 0)?;
@@ -60,7 +64,13 @@ struct Parser<'a> {
     name: String,
     section: String,
     spacing: bool,
+    /// The indexes in the open paragraph of the spaces between a text line and
+    /// a macro line.
+    seams: Vec<usize>,
+    /// Whether the last line of the open paragraph is a text line.
+    after_text: bool,
     author_split: bool,
+    compat: bool,
 }
 
 fn standard_name(key: &str) -> &'static str {
@@ -183,8 +193,39 @@ fn callable(s: &str) -> bool {
             || weavon_data::cold::contains_line(weavon_data::cold::ROFF_MDOC_CALLABLE, s))
 }
 
+/// The number of arguments that the macro `name` takes. The arguments after
+/// them are text.
+fn argument_limit(name: &str) -> usize {
+    weavon_ast::match_name! { name,
+        "Ux" | "Ox" | "Fx" | "Nx" | "Dx" | "At" => 0,
+        "In" | "Lb" => 1,
+        "Xr" => 2,
+        _ => usize::MAX,
+    }
+}
+
+/// Whether the macro `name` puts marks around the rest of its line.
+fn encloses_line(name: &str) -> bool {
+    weavon_ast::is_name!(
+        name,
+        "Op" | "Aq" | "Bq" | "Brq" | "Pq" | "Dq" | "Sq" | "Qq" | "Ql"
+    )
+}
+
 fn delimiter(s: &str) -> bool {
     weavon_ast::is_name!(s, "." | "," | ":" | ";" | "!" | "?" | ")" | "]")
+}
+
+/// Whether `arg` is punctuation that a macro prints as plain text before or
+/// between its arguments.
+fn opens_or_joins(arg: &Arg<'_>) -> bool {
+    weavon_ast::is_name!(arg.text, "(" | "[" | "|")
+}
+
+/// Whether the arguments after the first punctuation are plain text and not
+/// further arguments of the macro `name`.
+fn takes_one_group(name: &str) -> bool {
+    weavon_ast::is_name!(name, "Fn" | "Nm" | "Bx" | "In" | "Lb" | "Xr" | "Lk")
 }
 
 fn is_macro(arg: &Arg<'_>) -> bool {
@@ -196,6 +237,8 @@ struct InlineTokens<'a, 'text> {
     tokens: &'a [Arg<'text>],
     closes: Vec<usize>,
     content_ends: Vec<usize>,
+    /// For each token, the index after the last token of its source line.
+    line_ends: Vec<usize>,
 }
 
 impl<'a, 'text> InlineTokens<'a, 'text> {
@@ -206,7 +249,7 @@ impl<'a, 'text> InlineTokens<'a, 'text> {
         content_ends.push(0);
         let mut content_end = 0;
         for (index, token) in tokens.iter().enumerate() {
-            if token.quoted || !delimiter(token.text) {
+            if !delimiter(token.text) {
                 content_end = index + 1;
             }
             content_ends.push(content_end);
@@ -221,10 +264,38 @@ impl<'a, 'text> InlineTokens<'a, 'text> {
                 }
             }
         }
+        let mut line_ends = vec![tokens.len(); tokens.len()];
+        let mut line_end = tokens.len();
+        for index in (0..tokens.len()).rev() {
+            *line_ends.at_mut(index) = line_end;
+            // A macro name has the offset 1, and its arguments come after it.
+            if tokens[index].offset <= 1
+                || index > 0 && tokens[index].offset <= tokens[index - 1].offset
+            {
+                line_end = index;
+            }
+        }
         Self {
             tokens,
             closes,
             content_ends,
+            line_ends,
+        }
+    }
+
+    /// Returns the end of the contents of an enclosure of one line that starts
+    /// at `start`. The punctuation at the end of the line comes after the
+    /// enclosure, unless it follows the arguments of a macro.
+    fn enclosed(&self, start: usize, end: usize) -> usize {
+        let content = start.max(self.content_ends[end]);
+        let last = self.tokens[start..content]
+            .iter()
+            .rev()
+            .find(|arg| is_macro(arg));
+        if last.is_some_and(|arg| !encloses_line(arg.text)) {
+            end
+        } else {
+            content
         }
     }
 }
@@ -254,10 +325,39 @@ impl<'a> Parser<'a> {
         Ok(meta)
     }
 
+    /// Adds the inlines of a text line or a macro line to the paragraph `para`
+    /// and records the place of a space between the two kinds of line.
+    fn join(&mut self, para: &mut Vec<Inline>, incoming: Vec<Inline>, space: bool, text: bool) {
+        let end = para.len();
+        attach(para, incoming, space);
+        if space && end > 0 && self.after_text != text && para.get(end) == Some(&Inline::Space) {
+            self.seams.push(end);
+        }
+        self.after_text = text;
+    }
+
+    /// Ends the paragraph `para`. In Pandoc, `Sm off` without `Sm on` in the
+    /// same paragraph also removes the spaces between the earlier lines.
+    fn flush(&mut self, out: &mut Vec<Block>, para: &mut Vec<Inline>) {
+        let seams = std::mem::take(&mut self.seams);
+        if self.compat && !self.spacing && !seams.is_empty() {
+            let mut seams = seams.into_iter().peekable();
+            let mut joined = Vec::with_capacity(para.len());
+            for (index, inline) in std::mem::take(para).into_iter().enumerate() {
+                if seams.next_if_eq(&index).is_none() {
+                    attach(&mut joined, vec![inline], false);
+                }
+            }
+            *para = joined;
+        }
+        flush(out, para);
+    }
+
     fn blocks(&mut self, stops: &[&str], level: usize) -> Result<Vec<Block>> {
         depth(level, self.limit)?;
         let mut out = Vec::new();
         let mut para = Vec::new();
+        self.seams.clear();
         let mut glue = false;
         while let Some(line) = self.lines.get(self.i) {
             let (mac, text) = request(line);
@@ -275,7 +375,7 @@ impl<'a> Parser<'a> {
                     )));
                 }
                 "Sh" | "Ss" => {
-                    flush(&mut out, &mut para);
+                    self.flush(&mut out, &mut para);
                     let title = args(text)
                         .iter()
                         .map(|arg| arg.text)
@@ -293,18 +393,18 @@ impl<'a> Parser<'a> {
                         self.synopsis(&mut out, level)?;
                     }
                 }
-                "Pp" | "sp" => flush(&mut out, &mut para),
+                "Pp" | "sp" => self.flush(&mut out, &mut para),
                 "br" => para.push(Inline::LineBreak),
                 "Bl" => {
-                    flush(&mut out, &mut para);
+                    self.flush(&mut out, &mut para);
                     out.push(self.list(text, level + 1)?);
                 }
                 "Bd" => {
-                    flush(&mut out, &mut para);
+                    self.flush(&mut out, &mut para);
                     out.push(self.display(text, level + 1)?);
                 }
                 "Dl" | "D1" => {
-                    flush(&mut out, &mut para);
+                    self.flush(&mut out, &mut para);
                     let tokens = self.enclosure(&args(text), level)?;
                     let inlines = self.inlines(&tokens, level)?;
                     out.push(if mac == "Dl" {
@@ -314,7 +414,7 @@ impl<'a> Parser<'a> {
                     });
                 }
                 "Rs" => {
-                    flush(&mut out, &mut para);
+                    self.flush(&mut out, &mut para);
                     out.push(self.reference());
                 }
                 "Bk" | "Ek" | "Xc" => {}
@@ -325,20 +425,26 @@ impl<'a> Parser<'a> {
                     return Err(crate::BoxError::from(macro_error(line, 1, mac)));
                 }
                 "" if line.text == "." => {}
-                "" if line.text.is_empty() => flush(&mut out, &mut para),
+                "" if line.text.is_empty() => self.flush(&mut out, &mut para),
                 "" if !line.text.starts_with('.') => {
-                    attach(&mut para, printed(text), self.spacing && !glue);
+                    self.join(&mut para, printed(text), self.spacing && !glue, true);
                     glue = false;
                 }
                 _ if callable(mac) => {
                     let tokens = self.macro_tokens(line, mac, text, level)?;
-                    if mac == "Sm"
-                        && self.spacing
-                        && text == "off"
-                        && !para.is_empty()
-                        && !matches!(para.last(), Some(Inline::Space | Inline::LineBreak))
-                    {
-                        para.push(Inline::Space);
+                    if mac == "Sm" {
+                        if self.spacing
+                            && text == "off"
+                            && !matches!(
+                                para.last(),
+                                None | Some(Inline::Space | Inline::LineBreak)
+                            )
+                        {
+                            self.seams.push(para.len());
+                            para.push(Inline::Space);
+                        }
+                        self.spacing = text != "off";
+                        continue;
                     }
                     let joint = matches!(mac, "Ns" | "Ap")
                         || tokens
@@ -355,16 +461,17 @@ impl<'a> Parser<'a> {
                     if mac == "St" && inline.is_empty() && para.is_empty() {
                         para.push(Inline::Str(weavon_ast::Text::default()));
                     } else {
-                        attach(&mut para, inline, self.spacing && !joint && !glue && !split);
+                        let space = self.spacing && !joint && !glue && !split;
+                        self.join(&mut para, inline, space, false);
                     }
                     glue = mac == "Ns"
                         || mac == "Ap"
                         || tokens.last().is_some_and(|t| !t.quoted && t.text == "Ns");
                 }
-                _ => flush(&mut out, &mut para),
+                _ => self.flush(&mut out, &mut para),
             }
         }
-        flush(&mut out, &mut para);
+        self.flush(&mut out, &mut para);
         Ok(out)
     }
 
@@ -392,11 +499,17 @@ impl<'a> Parser<'a> {
         let mut result = Vec::new();
         let mut pending = initial.to_vec();
         let mut ends = Vec::new();
+        let mut empty = false;
         loop {
             for token in pending.drain(..) {
+                // The first argument of `Eo` is its mark and not its contents.
+                empty &= result
+                    .last()
+                    .is_some_and(|last: &Arg<'_>| last.text == "Eo");
                 if !token.quoted {
                     if let Some((end, _, _)) = opening(token.text) {
                         ends.push(end);
+                        empty = true;
                         depth(level + ends.len(), self.limit)?;
                     } else if ends.last() == Some(&token.text) {
                         ends.pop();
@@ -424,11 +537,20 @@ impl<'a> Parser<'a> {
                     offset: 1,
                 });
             }
+            if self.compat && empty && ends.last() == Some(&mac) {
+                return Err(crate::BoxError::from(diagnostic(
+                    line,
+                    1,
+                    &weavon_data::prefix_debug_str("Macro ", mac),
+                    "expecting text lines or inline macros\n",
+                )));
+            }
+            empty = false;
+            let offset = param_offset(line, text);
             let mut arguments = args(text);
-            if mac.is_empty() {
-                for token in &mut arguments {
-                    token.quoted = true;
-                }
+            for token in &mut arguments {
+                token.offset += offset;
+                token.quoted |= mac.is_empty();
             }
             pending.extend(arguments);
         }
@@ -453,6 +575,7 @@ impl<'a> Parser<'a> {
         while let Some(token) = tokens.get(*index) {
             let name = token.text;
             *index += 1;
+            let line_end = line.line_ends[*index - 1].min(end);
             let mut joint = !token.quoted && delimiter(name);
             let value = if !is_macro(token) {
                 vec![Inline::Str(weavon_core::shared::text_owned(decode(
@@ -460,9 +583,21 @@ impl<'a> Parser<'a> {
                 )))]
             } else if let Some((_, left, right)) = opening(name) {
                 let close = line.closes[*index - 1].min(end);
+                let (mut left, mut right) = (left.to_owned(), right.to_owned());
+                if name == "Eo" && *index < line_end.min(close) && !is_macro(&tokens[*index]) {
+                    left = decode(tokens[*index].text, false);
+                    *index += 1;
+                }
                 let value = self.inline_range(line, index, close, level + 1)?;
-                *index += usize::from(close < end);
-                surround(left, value, right)
+                if close < end {
+                    *index += 1;
+                    let line_end = line.line_ends[close].min(end);
+                    if name == "Eo" && *index < line_end && !is_macro(&tokens[*index]) {
+                        right = decode(tokens[*index].text, false);
+                        *index += 1;
+                    }
+                }
+                surround(&left, value, &right)
             } else {
                 weavon_ast::match_name! { name,
                     "Ns" => {
@@ -473,7 +608,6 @@ impl<'a> Parser<'a> {
                         if let Some(arg) = tokens.get(*index) {
                             if self.spacing
                                 && arg.text == "off"
-                                && !out.is_empty()
                                 && !matches!(out.last(), Some(Inline::Space | Inline::LineBreak))
                             {
                                 out.push(Inline::Space);
@@ -487,14 +621,20 @@ impl<'a> Parser<'a> {
                         joint = true;
                         vec![Inline::Str(weavon_core::shared::text_from("’"))]
                     },
-                    "Op" | "Aq" | "Bq" | "Brq" | "Pq" | "Dq" | "Sq" | "Qq" | "Pf" => {
+                    "Op" | "Aq" | "Bq" | "Brq" | "Pq" | "Dq" | "Sq" | "Qq" | "Pf" | "Ql" => {
+                        while name != "Pf"
+                            && let Some(arg) = tokens.get(*index).filter(|arg| opens_or_joins(arg))
+                        {
+                            let text = weavon_core::shared::text_from(arg.text);
+                            attach(&mut out, vec![Inline::Str(text)], self.spacing && !glue);
+                            glue = arg.text != "|";
+                            *index += 1;
+                        }
                         let start = *index;
                         let content = if name == "Pf" {
                             end.min(start + 1)
-                        } else if tokens.get(start).is_some_and(is_macro) {
-                            end
                         } else {
-                            start.max(line.content_ends[end])
+                            line.enclosed(start, line_end.max(start))
                         };
                         let value = self.inline_range(line, index, content, level + 1)?;
                         weavon_ast::match_name! { name,
@@ -505,28 +645,73 @@ impl<'a> Parser<'a> {
                             "Sq" => vec![Inline::Quoted(QuoteType::SingleQuote, value)],
                             "Qq" => surround("\"", value, "\""),
                             "Pf" => value,
+                            "Ql" => vec![code(name, stringify(&value).into_string())],
                             _ => vec![Inline::Quoted(QuoteType::DoubleQuote, value)],
                         }
                     },
-                    _ => self.arguments_for(name, tokens, index),
+                    _ => self.arguments_for(name, &tokens[..line_end], index),
                 }
             };
             let split = matches!(value.first(), Some(Inline::LineBreak));
             attach(&mut out, value, self.spacing && !joint && !glue && !split);
             glue = weavon_ast::is_name!(name, "Ap" | "Pf" | "(" | "[");
+            // A bar that does not end the arguments of a macro has a space
+            // after it, also at the end of the line.
+            if name == "|"
+                && !token.quoted
+                && self.spacing
+                && (*index)
+                    .checked_sub(2)
+                    .and_then(|before| line.tokens.get(before))
+                    .is_none_or(|before| is_macro(before) || opens_or_joins(before))
+            {
+                out.push(Inline::Space);
+            }
         }
         Ok(out)
     }
 
     fn arguments_for(&mut self, name: &str, tokens: &[Arg<'_>], index: &mut usize) -> Vec<Inline> {
+        let whole = weavon_ast::is_name!(name, "St" | "Ex");
+        let limit = argument_limit(name);
         let mut out = Vec::new();
         loop {
+            let mut glue = false;
+            while !whole
+                && limit > 0
+                && let Some(arg) = tokens.get(*index).filter(|arg| opens_or_joins(arg))
+            {
+                let bar = arg.text == "|";
+                if bar && out.is_empty() && name == "Fl" {
+                    out.push(code("Fl", "-".into()));
+                }
+                attach(
+                    &mut out,
+                    vec![Inline::Str(weavon_core::shared::text_from(arg.text))],
+                    bar || !glue,
+                );
+                glue = !bar;
+                *index += 1;
+            }
             let start = *index;
-            while let Some(arg) = tokens.get(*index) {
-                if !arg.quoted && (is_macro(arg) || name != "St" && delimiter(arg.text)) {
+            while let Some(arg) = tokens.get(*index).filter(|_| *index - start < limit) {
+                if is_macro(arg)
+                    || !whole
+                        && !(name == "Lk" && *index > start)
+                        && (name != "St" && delimiter(arg.text) || opens_or_joins(arg))
+                {
                     break;
                 }
                 *index += 1;
+            }
+            if name == "Lk" {
+                while *index > start + 1
+                    && tokens
+                        .get(*index - 1)
+                        .is_some_and(|arg| delimiter(arg.text))
+                {
+                    *index -= 1;
+                }
             }
             let parameters = tokens
                 .get(start..*index)
@@ -541,19 +726,26 @@ impl<'a> Parser<'a> {
             {
                 break;
             }
-            let value = self.inline_macro(name, &parameters);
-            attach(&mut out, value, self.spacing);
+            if !parameters.is_empty() || out.is_empty() {
+                let value = self.inline_macro(name, &parameters);
+                attach(&mut out, value, self.spacing && !glue);
+            }
+            if whole || limit == 0 || takes_one_group(name) {
+                break;
+            }
             let punctuation = *index;
             while let Some(arg) = tokens.get(*index) {
-                if arg.quoted || !delimiter(arg.text) {
+                if !delimiter(arg.text) {
                     break;
                 }
                 *index += 1;
             }
-            if !tokens
-                .get(*index)
-                .is_some_and(|arg| arg.quoted || !is_macro(arg))
-            {
+            let next = tokens
+                .get(*index..)
+                .unwrap_or_default()
+                .iter()
+                .find(|arg| !opens_or_joins(arg));
+            if next.is_none_or(is_macro) {
                 *index = punctuation;
                 break;
             }
@@ -567,6 +759,17 @@ impl<'a> Parser<'a> {
     fn inline_macro(&mut self, name: &str, values: &[String]) -> Vec<Inline> {
         let arg = values.first().map_or("", String::as_str);
         let text = values.join(if self.spacing { " " } else { "" });
+        // Each argument is one string, also when it has spaces.
+        let strings = |values: &[String]| {
+            let mut out = Vec::new();
+            for (index, value) in values.iter().enumerate() {
+                if self.spacing && index > 0 {
+                    out.push(Inline::Space);
+                }
+                out.push(Inline::Str(weavon_core::shared::text_from(value)));
+            }
+            out
+        };
         match name {
             "Nm" => {
                 if self.section == "NAME" && self.name.is_empty() {
@@ -589,11 +792,9 @@ impl<'a> Parser<'a> {
                     .iter()
                     .map(|v| code("Fl", weavon_data::concat2("-", v))),
             ),
-            "Ar" | "Fa" | "Ft" | "Va" if !values.is_empty() => vec![code("variable", text)],
-            "Ar" | "Fa" | "Ft" | "Va" => Vec::new(),
-            "Cm" | "Ic" | "Ev" | "Li" | "Ql" | "Dv" | "Er" | "Ad" | "Cd" | "Vt" | "Ms" => {
-                vec![code(name, text)]
-            }
+            "Ar" | "Fa" | "Ft" | "Va" | "Vt" if !values.is_empty() => vec![code("variable", text)],
+            "Ar" | "Fa" | "Ft" | "Va" | "Vt" => Vec::new(),
+            "Cm" | "Ic" | "Ev" | "Li" | "Dv" | "Er" | "Cd" => vec![code(name, text)],
             "In" => vec![code(name, weavon_data::concat3("<", &text, ">"))],
             "Fn" => {
                 let mut out = vec![
@@ -619,8 +820,8 @@ impl<'a> Parser<'a> {
                 }
                 standard
             }
-            "Em" => vec![Inline::Emph(words(&text))],
-            "Sy" => vec![Inline::Strong(words(&text))],
+            "Em" => vec![Inline::Emph(strings(values))],
+            "Sy" => vec![Inline::Strong(strings(values))],
             "An" if arg.starts_with('-') => {
                 self.author_split = arg == "-split";
                 Vec::new()
@@ -630,11 +831,11 @@ impl<'a> Parser<'a> {
                 if self.author_split {
                     out.push(Inline::LineBreak);
                 }
-                out.push(Inline::span(attr(name), words(&text)));
+                out.push(Inline::span(attr(name), strings(values)));
                 out
             }
             "Pa" if values.is_empty() => Vec::new(),
-            "Pa" | "Sx" | "Tn" => vec![Inline::span(attr(name), words(&text))],
+            "Pa" | "Sx" | "Ad" | "Ms" => vec![Inline::span(attr(name), strings(values))],
             "Xr" => {
                 let label = values
                     .get(1)
@@ -642,19 +843,16 @@ impl<'a> Parser<'a> {
                 vec![Inline::span(attr(name), vec![Inline::Str(label.into())])]
             }
             "Lk" | "Mt" => {
-                let label = if name == "Lk" && values.len() > 1 {
-                    values[1..].join(" ")
+                let (label, url) = if name == "Mt" {
+                    (values, weavon_data::concat2("mailto:", &text))
+                } else if values.len() > 1 {
+                    (&values[1..], arg.into())
                 } else {
-                    arg.into()
-                };
-                let url = if name == "Mt" {
-                    weavon_data::concat2("mailto:", arg)
-                } else {
-                    arg.into()
+                    (values, arg.into())
                 };
                 vec![Inline::link(
                     Attr::default(),
-                    words(&label),
+                    strings(label),
                     Target::new(url, ""),
                 )]
             }
@@ -696,12 +894,9 @@ impl<'a> Parser<'a> {
             "Lb" => vec![
                 Inline::Str(weavon_core::shared::text_from("library")),
                 Inline::Space,
-                Inline::Quoted(QuoteType::DoubleQuote, words(&text)),
+                Inline::Quoted(QuoteType::DoubleQuote, strings(values)),
             ],
-            "No" if text.is_empty() && !values.is_empty() => {
-                vec![Inline::Str(weavon_ast::Text::default())]
-            }
-            _ => words(&text),
+            _ => strings(values),
         }
     }
 
@@ -741,7 +936,16 @@ impl<'a> Parser<'a> {
                         items.push(self.blocks(&["It", "El"], level)?);
                     }
                 }
-                _ => self.i += 1,
+                _ => {
+                    if mac == "Sm" {
+                        self.spacing = text != "off";
+                        // Pandoc makes an empty item from the macro.
+                        if self.compat && definitions && terms.is_empty() {
+                            terms.push((Vec::new(), Vec::new()));
+                        }
+                    }
+                    self.i += 1;
+                }
             }
         }
         Ok(if definitions {
@@ -832,6 +1036,7 @@ impl<'a> Parser<'a> {
         }
         let mut text = String::new();
         let mut lines = Vec::new();
+        let mut after_macro = false;
         while let Some(line) = self.lines.get(self.i) {
             self.i += 1;
             let (mac, args) = request(line);
@@ -846,14 +1051,27 @@ impl<'a> Parser<'a> {
                     vec![Inline::Str(line.into())]
                 }
             } else if callable(mac) {
+                if mac == "Sm" {
+                    self.spacing = args != "off";
+                    after_macro = false;
+                    continue;
+                }
                 let tokens = self.macro_tokens(line, mac, args, level)?;
                 self.inlines(&tokens, level)?
             } else {
                 continue;
             };
+            // Macro lines without spacing are one line.
+            let joins = !mac.is_empty() && !self.spacing && after_macro;
+            after_macro = !mac.is_empty();
             if kind == "-literal" {
+                if joins {
+                    text.pop();
+                }
                 text.push_str(&weavon_core::shared::stringify(&value));
                 text.push('\n');
+            } else if let Some(last) = lines.last_mut().filter(|_| joins) {
+                attach(last, value, false);
             } else {
                 lines.push(value);
             }
@@ -920,7 +1138,7 @@ impl<'a> Parser<'a> {
 
     fn reference(&mut self) -> Block {
         const FIELDS: &[&str] = &[
-            "%A", "%T", "%B", "%J", "%R", "%N", "%V", "%P", "%I", "%C", "%D", "%O", "%U", "%Q",
+            "%A", "%T", "%B", "%I", "%J", "%R", "%N", "%V", "%U", "%P", "%Q", "%C", "%D", "%O",
         ];
         let mut fields = Vec::<(&str, &str)>::new();
         while let Some(line) = self.lines.get(self.i) {
