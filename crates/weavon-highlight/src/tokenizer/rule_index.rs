@@ -50,7 +50,7 @@ fn rule_has_include(rule: &Rule) -> bool {
 }
 
 /// The index of `rules` by the next character, or `None` for fewer than two
-/// rules, which gain nothing from it.
+/// rules unless a single rule is a cross-syntax include with a precomputed mask.
 #[cold]
 #[inline(never)]
 pub(crate) fn build_rule_index(
@@ -58,7 +58,15 @@ pub(crate) fn build_rule_index(
     rules: &[Rule],
     registry: &dyn SyntaxLookup,
 ) -> Option<Box<FirstCharIndex>> {
-    if rules.len() < 2 {
+    let index_single = matches!(
+        rules,
+        [rule] if matches!(
+            &rule.matcher,
+            Matcher::IncludeRules((syn, ctx))
+                if syn != syntax_name && registry.cross_include_mask(syn, ctx).is_some()
+        )
+    );
+    if rules.len() < 2 && !index_single {
         return None;
     }
     let mut index = None;

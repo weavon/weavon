@@ -372,7 +372,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                 let include_attr = rule.include_attribute.then_some(rule.attribute);
                 let res = match resolved_sub {
                     Some(sub) => self.include_rules_resolved(include_attr, sub),
-                    None => self.include_rules(include_attr, target, false),
+                    None => self.include_rules(include_attr, target),
                 };
                 self.rule_depth -= 1;
                 if let Some(result) = res? {
@@ -559,7 +559,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         let before = (!self.captures.is_empty()).then(|| self.snapshot());
         let saved_cursor = self.cursor;
         let saved_cont = self.line_continuation;
-        let result = self.try_rule_inner(rule, precompiled, indexed);
+        let result = self.try_rule_inner(rule, precompiled);
         if matches!(result, Ok(None)) {
             if let Some(snap) = before {
                 self.restore(snap);
@@ -625,7 +625,6 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         &mut self,
         rule: &'s Rule,
         precompiled: Option<&'s regex::Compiled>,
-        indexed: bool,
     ) -> Attempt<Option<Piece>> {
         if self.cursor.byte_pos >= self.line.len() {
             return Ok(None);
@@ -638,7 +637,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         let token = match &rule.matcher {
             Matcher::IncludeRules(target) => {
                 let include_attr = rule.include_attribute.then_some(attr);
-                match self.include_rules(include_attr, target, !indexed)? {
+                match self.include_rules(include_attr, target)? {
                     Some(t) => t,
                     None => return Ok(None),
                 }
@@ -675,34 +674,11 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         Ok(Some(token))
     }
 
-    fn current_syntax(&self) -> &str {
-        self.including
-            .last()
-            .map(|c| c.syntax.as_str())
-            .or_else(|| self.top().map(|f| f.context.syntax.as_str()))
-            .unwrap_or("")
-    }
-
     fn include_rules(
         &mut self,
         include_attr: Option<TokenType>,
         target: &'s ContextName,
-        check_cross_mask: bool,
     ) -> Attempt<Option<Piece>> {
-        if check_cross_mask
-            && self.current_syntax() != target.0.as_str()
-            && let Some((sub_mask, sub_other)) =
-                self.registry.cross_include_mask(&target.0, &target.1)
-        {
-            let can_match = match self.line.as_bytes().get(self.cursor.byte_pos) {
-                None => false,
-                Some(&b) if b < 128 => (sub_mask >> b) & 1 != 0,
-                Some(_) => sub_other,
-            };
-            if !can_match {
-                return Ok(None);
-            }
-        }
         let Some(context) = self.target(target) else {
             let (syn, name) = target;
             let current = self.top_context()?;
