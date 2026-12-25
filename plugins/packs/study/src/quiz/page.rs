@@ -3,6 +3,7 @@ use weavon_ast::{
     Meta,
 };
 use weavon_plugin_kit::doc::{DocumentWriter, meta_text, push_words, table, text_cell, words};
+use weavon_plugin_kit::work::collect;
 use weavon_plugin_sdk::{Failure, Output};
 
 use super::markdown::Markdown;
@@ -26,7 +27,7 @@ pub(super) fn write(quiz: &Quiz, output: &mut Output) -> Result<(), Failure> {
         }
     }
     write_questions(quiz, &mut markdown, &mut doc)?;
-    let sheet = vec![heading("Answer sheet"), answer_sheet(quiz)];
+    let sheet = vec![heading("Answer sheet"), answer_sheet(quiz)?];
     doc.block(&page("answer-sheet", sheet))?;
     if quiz.shows_key && quiz.questions().any(|question| question.answer.is_some()) {
         let mut key = vec![heading("Answer key"), answer_key(quiz, &mut markdown)?];
@@ -81,11 +82,8 @@ fn write_questions(
         if let Some(title) = &section.title {
             doc.block(&heading(title))?;
         }
-        let items = section
-            .questions
-            .iter()
-            .map(|question| item(question, shows_points, markdown))
-            .collect::<Result<Vec<_>, _>>()?;
+        let items = section.questions.iter();
+        let items = collect(items.map(|question| item(question, shows_points, markdown)))?;
         let style = (number, ListNumberStyle::Decimal);
         number += items.len() as i64;
         if !items.is_empty() {
@@ -140,7 +138,7 @@ fn bubble(index: usize) -> Vec<Block> {
     text_cell(bubble.encode_utf8(&mut [0; 4]))
 }
 
-fn answer_sheet(quiz: &Quiz) -> Block {
+fn answer_sheet(quiz: &Quiz) -> Result<Block, Failure> {
     let columns = quiz.questions().map(|question| question.choices.len());
     let letters = (0..columns.max().unwrap_or(0)).filter_map(letter);
     let mut head = vec![text_cell("Question")];
@@ -148,15 +146,15 @@ fn answer_sheet(quiz: &Quiz) -> Block {
     let rows = quiz.questions().zip(1..).map(|(question, number)| {
         let mut row = vec![number_cell(number)];
         row.extend((0..question.choices.len()).map(bubble));
-        row
+        Ok(row)
     });
-    let mut block = table(head, rows.collect());
+    let mut block = table(head, collect(rows)?);
     if let Block::Table(table) = &mut block {
         for column in &mut table.col_specs {
             column.align = Alignment::AlignCenter;
         }
     }
-    with_row_heads(block)
+    Ok(with_row_heads(block))
 }
 
 fn number_cell(number: usize) -> Vec<Block> {
@@ -197,8 +195,7 @@ fn answer_key(quiz: &Quiz, markdown: &mut Markdown) -> Result<Block, Failure> {
         }
         Ok(row)
     };
-    let rows = quiz.questions().zip(1..).map(row);
-    let rows = rows.collect::<Result<_, Failure>>()?;
+    let rows = collect(quiz.questions().zip(1..).map(row))?;
     let head = head.into_iter().map(text_cell).collect();
     Ok(with_row_heads(table(head, rows)))
 }

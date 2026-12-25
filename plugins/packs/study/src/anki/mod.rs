@@ -14,6 +14,7 @@ use crate::sqlite::Database;
 use crate::{MAX_COLLECTION_BYTES, MAX_ENTRIES, zstd};
 
 use collection::Collection;
+use fuel::Caps;
 
 /// The name of the collection in a package. A new package also has a
 /// `collection.anki2` for old programs, with one note that tells the reader
@@ -32,14 +33,10 @@ const LIMITS: Limits = Limits {
     ratio: 1_000,
 };
 
-/// The fuel for the steps of a package that can give no output, and for the texts
-/// of a collection that is not usual. Each step takes its measured fuel or more,
-/// so this budget can be near the limit of a restricted run.
-const UNITS: u64 = 22_000_000;
-
 pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     let names = COLLECTIONS.map(|(name, _)| name);
-    let mut archive = Archive::open_files(input, LIMITS, &names, &Work::new(UNITS))?;
+    let caps = Caps::of(input);
+    let mut archive = Archive::open_files(input, LIMITS, &names, &Work::new(caps.budget))?;
     let mut names = COLLECTIONS.into_iter();
     let (entry, is_zstd) = names
         .find_map(|(name, is_zstd)| Some((archive.find(name)?, is_zstd)))
@@ -52,7 +49,7 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
         let cap = cap.clamp(RATIO_MIN_BYTES, LIMITS.entry_bytes);
         bytes = zstd::decompress(&bytes, cap as usize, &work)?;
     }
-    let collection = Collection::read(&Database::open(&bytes, &work)?, &work)?;
+    let collection = Collection::read(&Database::open(&bytes, &work)?, &work, caps)?;
     drop(bytes);
     page::write(collection, &work, output)
 }

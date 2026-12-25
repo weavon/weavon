@@ -1,15 +1,15 @@
 //! The fuel to read and to write a quiz. The plugin checks the total before it
 //! writes.
 //!
-//! A quiz with many usual questions can use more fuel than the restricted limit
-//! of a host, and it fits the default limit. A different quiz must fit the
-//! restricted limit.
+//! The fuel here is that of the largest text of each type. A quiz with many usual
+//! questions uses less, so it can have more units than the limit of the host. The
+//! writer of the output also asks the host for the fuel that is left.
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use weavon_plugin_kit::work::Work;
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_sdk::{Failure, Input};
 use weavon_yaml::{Kind, Node};
 
 use crate::entity;
@@ -17,8 +17,8 @@ use crate::entity;
 use super::markdown::is_plain;
 use super::{Question, Quiz};
 
-/// The fuel of a run that fits the restricted limit, and of a run that fits the
-/// default limit.
+/// The units of a quiz, and of a quiz with usual questions, that a host with the
+/// restricted limit can read. The numbers scale with the fuel of the host.
 const MAX_UNITS: u64 = 23_500_000;
 const MAX_UNITS_OF_USUAL_QUIZ: u64 = 50_000_000;
 /// The fuel that a usual quiz has for its titles, fields, and instructions
@@ -317,7 +317,7 @@ impl Units {
 
 /// Gives [`Failure::Limit`] for a quiz that needs too much fuel. `read` is the
 /// measured fuel to read it.
-pub(super) fn check(quiz: &Quiz, read: u64) -> Result<(), Failure> {
+pub(super) fn check(quiz: &Quiz, read: u64, input: &Input) -> Result<(), Failure> {
     let mut units = Units {
         usual: read,
         ..Units::default()
@@ -345,6 +345,6 @@ pub(super) fn check(quiz: &Quiz, read: u64) -> Result<(), Failure> {
     } else {
         MAX_UNITS
     };
-    let fits = units.usual + units.unusual <= cap;
+    let fits = units.usual + units.unusual <= input.scale(cap);
     fits.then_some(()).ok_or(Failure::Limit)
 }

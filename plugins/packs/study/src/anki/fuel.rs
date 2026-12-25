@@ -1,23 +1,45 @@
 //! The fuel of the notes and the cards of a collection.
 //!
-//! The budget of the run fits the restricted limit of a host. A collection with
-//! many usual notes can use more fuel than this budget, and it fits the default
-//! limit. So the fuel of usual notes waits. The run takes the waiting fuel when
-//! the collection is not usual, and then the collection must fit the budget.
+//! The measured fuel of a note is that of the largest note of its type. A usual
+//! note uses less, so a collection with many usual notes can have more units than
+//! the budget of the run. So the fuel of usual notes waits. The run takes the
+//! waiting fuel when the collection is not usual, and then the collection must fit
+//! the budget. The writer of the output also asks the host for the fuel that is
+//! left.
 
 use weavon_plugin_kit::work::Work;
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_sdk::{Failure, Input};
 
 use crate::entity;
 
+use super::collection;
 use super::field::Units;
-use super::{UNITS, collection};
 
-/// The fuel of a run that fits the default limit.
-const MAX_UNITS: u64 = 49_000_000;
-/// The fuel of a run at the end of its notes, before the first text. A larger
-/// collection must fit the budget, so the restricted limit does not end its run.
-const MAX_UNITS_WITH_NOTES: u64 = 24_000_000;
+/// The units that the run of one collection can have. The numbers scale with the
+/// fuel of the host.
+#[derive(Clone, Copy)]
+pub(super) struct Caps {
+    /// The budget for the steps of a package that can give no output, and for the
+    /// texts of a collection that is not usual. Each step takes its measured fuel
+    /// or more, so this budget can be near the limit of the host.
+    pub(super) budget: u64,
+    /// The units above the budget that a usual collection can have.
+    above_budget: u64,
+    /// The units of a usual collection at the end of its notes, before the first
+    /// text.
+    with_notes: u64,
+}
+
+impl Caps {
+    pub(super) fn of(input: &Input) -> Caps {
+        Caps {
+            budget: input.scale(22_000_000),
+            above_budget: input.scale(27_000_000),
+            with_notes: input.scale(24_000_000),
+        }
+    }
+}
+
 /// The fuel that the database takes for the row of a note, for a byte of its
 /// text, and for the row of a card.
 const UNITS_PER_NOTE_ROW: u64 = 800;
@@ -41,6 +63,7 @@ const MAX_UNUSUAL: u64 = 1_000_000;
 
 pub(super) struct NoteFuel<'w> {
     work: &'w Work,
+    above_budget: u64,
     waiting: u64,
     unusual: u64,
     is_usual: bool,
@@ -51,13 +74,13 @@ impl<'w> NoteFuel<'w> {
     /// Starts the count for a collection with `notes` and `cards`. When the
     /// collection can be usual, the budget first gets the fuel that the rows of
     /// the notes and of the usual cards take later.
-    pub(super) fn new(work: &'w Work, notes: usize, cards: usize) -> Self {
+    pub(super) fn new(work: &'w Work, caps: Caps, notes: usize, cards: usize) -> Self {
         let usual_cards = cards.min(notes.saturating_mul(USUAL_CARDS));
         let units = |count: usize, units: u64| (count as u64).saturating_mul(units);
         let unusual = units(cards - usual_cards, UNITS_PER_CARD);
-        let spent = UNITS.saturating_sub(work.left());
+        let spent = caps.budget.saturating_sub(work.left());
         let is_usual = spent.saturating_add(units(notes, UNITS_PER_NOTE_ROW + UNITS_PER_NOTE))
-            <= MAX_UNITS_WITH_NOTES
+            <= caps.with_notes
             && unusual <= MAX_UNUSUAL;
         let waiting = if is_usual {
             units(notes, UNITS_PER_NOTE_ROW) + units(usual_cards, UNITS_PER_CARD)
@@ -67,6 +90,7 @@ impl<'w> NoteFuel<'w> {
         work.give_back(waiting);
         NoteFuel {
             work,
+            above_budget: caps.above_budget,
             waiting,
             unusual,
             is_usual,
@@ -109,12 +133,17 @@ impl<'w> NoteFuel<'w> {
         self.take()
     }
 
+    /// Takes the waiting fuel from the budget. The writer of the output uses this
+    /// fuel later, so the host does not need to have it now.
     fn take(&mut self) -> Result<(), Failure> {
-        self.work.spend(1, std::mem::take(&mut self.waiting))
+        let left = self.work.left().checked_sub(self.waiting);
+        self.waiting = 0;
+        self.work.cap(left.ok_or(Failure::Limit)?);
+        Ok(())
     }
 
     fn check(&self) -> Result<(), Failure> {
-        let fits = self.waiting <= self.work.left().saturating_add(MAX_UNITS - UNITS);
+        let fits = self.waiting <= self.work.left().saturating_add(self.above_budget);
         fits.then_some(()).ok_or(Failure::Limit)
     }
 
@@ -125,7 +154,7 @@ impl<'w> NoteFuel<'w> {
             return self.take();
         }
         self.check()?;
-        let left = self.work.left();
-        self.work.spend(1, left.saturating_sub(MAX_UNUSUAL))
+        self.work.cap(MAX_UNUSUAL);
+        Ok(())
     }
 }

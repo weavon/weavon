@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 
 use weavon_ast::json::{JsonValue, parse_value};
-use weavon_plugin_kit::work::Work;
+use weavon_plugin_kit::work::{Work, check_fuel};
 use weavon_plugin_sdk::Failure;
 
 use crate::sqlite::{Database, Table};
 
-use super::field::{FIELD_MARK, Units};
-use super::fuel::NoteFuel;
+use super::field::{FIELD_MARK, Marks, Units};
+use super::fuel::{Caps, NoteFuel};
 
 type Result<T> = std::result::Result<T, Failure>;
 
@@ -17,6 +17,8 @@ const MAX_JSON_DEPTH: usize = 32;
 /// collection has two colons.
 const DECK_MARK: char = '\u{1F}';
 
+/// The measured fuel for one byte of a note with its output. No note needs less.
+const UNITS_PER_BYTE: u64 = 60;
 /// The measured fuel to keep a card, and to put it in the order of the notes.
 pub(super) const UNITS_PER_CARD: u64 = 800;
 pub(super) const UNITS_PER_SORTED_CARD: u64 = 1_100;
@@ -44,13 +46,22 @@ pub(crate) struct Note {
     fields: String,
     /// The tags with white space between them.
     pub(crate) tags: String,
-    /// A field or the tags have a mark, so they are not only words.
-    pub(crate) has_marks: bool,
+    marks: Marks,
+    /// The fuel to write the texts.
+    pub(crate) units: u64,
 }
 
 impl Note {
-    pub(crate) fn fields(&self) -> impl Iterator<Item = &str> {
-        self.fields.split(FIELD_MARK)
+    /// The fields, and whether each field can have a mark. A field with no mark has
+    /// only words.
+    pub(crate) fn fields(&self) -> impl Iterator<Item = (&str, bool)> {
+        let fields = self.fields.split(FIELD_MARK).enumerate();
+        fields.map(|(at, field)| (field, self.marks.has(at)))
+    }
+
+    /// The tags, and whether they can have a mark.
+    pub(crate) fn tags(&self) -> (&str, bool) {
+        (&self.tags, self.marks.in_tags)
     }
 
     pub(crate) fn has_tags(&self) -> bool {
@@ -72,7 +83,7 @@ fn deck_path(name: &str) -> DeckPath {
 }
 
 impl Collection {
-    pub(crate) fn read(db: &Database<'_>, work: &Work) -> Result<Self> {
+    pub(crate) fn read(db: &Database<'_>, work: &Work, caps: Caps) -> Result<Self> {
         let (note_types, names) = match db.table("notetypes")? {
             Some(_) => (note_types(db, work)?, deck_names(db, work)?),
             None => settings(db, work)?,
@@ -81,7 +92,7 @@ impl Collection {
         work.spend(parts, UNITS_PER_DECK_PART)?;
         let table = db.table("notes")?.ok_or(Failure::Malformed)?;
         let cards = db.table("cards")?.ok_or(Failure::Malformed)?;
-        let mut fuel = NoteFuel::new(work, db.count(&table)?, db.count(&cards)?);
+        let mut fuel = NoteFuel::new(work, caps, db.count(&table)?, db.count(&cards)?);
         let all = notes(db, &table, &mut fuel)?;
         let mut cards = first_cards(db, &cards, work)?.into_iter().peekable();
         fuel.end()?;
@@ -140,17 +151,19 @@ fn notes(db: &Database<'_>, table: &Table, fuel: &mut NoteFuel<'_>) -> Result<Ve
     db.rows(table, &mut |row| {
         let fields = row.text(fields)?.ok_or(Failure::Malformed)?;
         let tags = row.text(tags)?.unwrap_or_default();
+        check_fuel((fields.len() + tags.len()) as u64 * UNITS_PER_BYTE)?;
         let mut units = Units::default();
         units.add(&fields, fuel.max_note());
         if !tags.is_empty() {
-            units.add(&tags, fuel.max_note());
+            units.add_tags(&tags, fuel.max_note());
         }
         fuel.note(&units)?;
         let note = Note {
             note_type: row.int(note_type).ok_or(Failure::Malformed)?,
             fields: fields.into_owned(),
             tags: tags.into_owned(),
-            has_marks: units.has_marks,
+            marks: units.marks,
+            units: units.total(),
         };
         let missing = types.entry(note.note_type).or_default().add(units.fields);
         fuel.unusual(missing, UNITS_PER_MISSING_FIELD)?;

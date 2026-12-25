@@ -1,14 +1,15 @@
 //! Tests of the release WebAssembly module in the plugin host of Weavon,
-//! `weavon_wasm_filter`, with the restricted limits of a sandboxed run.
+//! `weavon_wasm_filter`.
 
 mod fixtures;
 
 use study::package::{self, Card, Content, Deck};
-use weavon_core::byte_source::SliceSource;
-use weavon_core::{Context, PureHost};
-use weavon_plugin_kit::testing::{Module, check_pack, convert, module, run};
-use weavon_plugin_sdk::run_on_bytes;
-use weavon_wasm_filter::{PluginError, PluginLimits, run_plugin_to_writer_with_context};
+use weavon_plugin_kit::testing::{
+    Module, canonical_outline, check_no_host_error, check_pack, check_statuses, convert, module,
+    returned, run, status, usual_limits,
+};
+use weavon_plugin_sdk::Failure;
+use weavon_wasm_filter::{PluginError, PluginLimits};
 
 use fixtures::{NEW, NEW_NOTES, NEW_START, OLD, OLD_NOTES, QUIZ, QUIZ_OUTLINE, damage, short};
 
@@ -37,71 +38,90 @@ fn module_gives_the_outline_of_each_format() {
     assert_eq!(short(&quiz), QUIZ_OUTLINE);
 }
 
-fn status(input: &[u8], limits: &PluginLimits) -> Result<(i32, Vec<u8>), PluginError> {
-    let context = Context::new(Box::new(PureHost::sandboxed()));
-    let mut output = Vec::new();
-    let source = SliceSource(input);
-    let bytes = &study().bytes;
-    match run_plugin_to_writer_with_context(bytes, &source, &mut output, limits, &context) {
-        Ok(_) => Ok((0, output)),
-        Err(PluginError::PluginReturned(status)) => Ok((status, output)),
-        Err(error) => Err(error),
-    }
-}
-
 #[test]
 fn damaged_files_end_with_their_status_in_each_limit() {
-    for (name, input, expected) in damage::cases() {
-        let native = run_on_bytes(::study::run, &input);
-        for limits in [PluginLimits::restricted(), PluginLimits::default()] {
-            match status(&input, &limits) {
-                Ok((status, output)) => {
-                    assert_eq!(status, expected, "{name}");
-                    assert!(output == native.output, "{name}: the output is different");
-                }
-                Err(error) => panic!("{name}: {error:?}"),
-            }
-        }
-    }
+    check_statuses(study(), ::study::run, &damage::cases());
 }
 
 #[test]
 fn changed_files_do_not_stop_the_module() {
     for (name, input) in damage::changed_files(10) {
         match run(study(), &input) {
-            (Ok(_) | Err(PluginError::PluginReturned(_) | PluginError::OutOfFuel), _) => {}
+            (Ok(_) | Err(PluginError::PluginReturned(_)), _) => {}
             (Err(error), _) => panic!("{name}: {error:?}"),
         }
     }
 }
 
-#[test]
-fn package_of_five_hundred_notes_fits_the_restricted_limits() {
-    const NOTES: usize = 500;
+#[allow(clippy::expect_used, reason = "a failed step stops the test")]
+fn package_of(notes: usize, front: &str, back: &str) -> Vec<u8> {
     let card = |number: usize| Card {
         content: Content::Basic {
-            front: format!("What is the <b>word</b> {number} in this deck?"),
-            back: "The answer has a few words, and it is one short sentence.".into(),
+            front: format!("{front} {number}"),
+            back: back.into(),
         },
         tags: vec!["unit1".into()],
     };
     let deck = Deck {
         name: "Deck".into(),
-        cards: (0..NOTES).map(card).collect(),
+        cards: (0..notes).map(card).collect(),
     };
-    let file = package::write(&[deck], &[], 0).expect("the package writes");
-    assert_eq!(rows(&convert(study(), &file)), NOTES);
+    package::write(&[deck], &[], 0).expect("the package writes")
+}
+
+const FRONT: &str = "What is the <b>word</b> of this deck with the number";
+const BACK: &str = "The answer has a few words, and it is one short sentence.";
+
+#[test]
+fn package_of_five_hundred_notes_fits_the_restricted_limits() {
+    const NOTES: usize = 500;
+    assert_eq!(
+        rows(&convert(study(), &package_of(NOTES, FRONT, BACK))),
+        NOTES
+    );
+}
+
+fn check_large(file: &[u8], expected_rows: usize) {
+    let (usual, output) = status(study(), file, &usual_limits());
+    assert_eq!(usual, 0);
+    assert_eq!(rows(&canonical_outline(&output)), expected_rows);
+    assert_eq!(returned(study(), file), Failure::Limit.status());
+}
+
+#[test]
+fn package_of_ten_thousand_notes_fits_only_the_usual_limits() {
+    check_large(&package_of(10_000, FRONT, BACK), 10_000);
+}
+
+#[test]
+fn collection_of_four_megabytes_fits_only_the_usual_limits() {
+    let back = "Photosynthesis transforms sunlight, water, and carbon dioxide into \
+                chemical energy inside green plants. ";
+    let file = package_of(4_000, "Process", &back.repeat(10));
+    assert!(fixtures::entry(&file, "collection.anki2").len() > 4 << 20);
+    check_large(&file, 4_000);
+}
+
+#[test]
+fn quiz_of_one_thousand_questions_fits_only_the_usual_limits() {
+    let quiz = fixtures::quiz_of(1_000);
+    check_large(quiz.as_bytes(), 2 * 1_000 + 2);
+}
+
+#[test]
+fn note_with_one_long_text_ends_with_a_status_in_each_limit() {
+    let files = [1_575_000, 3_000_000].map(|len: usize| {
+        let file = package_of(1, FRONT, &"a b ".repeat(len / 4));
+        (format!("{len} bytes"), file)
+    });
+    check_no_host_error(study(), &files);
 }
 
 #[test]
 fn notes_with_long_image_descriptions_fit_the_default_limits() {
     let images = fixtures::heavy::notes_with_images();
-    let result = status(&images, &PluginLimits::default());
-    assert!(
-        matches!(result, Ok((0, _))),
-        "{:?}",
-        result.map(|(status, _)| status)
-    );
+    let (status, _) = status(study(), &images, &PluginLimits::default());
+    assert_eq!(status, 0);
 }
 
 #[test]
