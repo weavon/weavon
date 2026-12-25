@@ -25,6 +25,11 @@ fn two_cells(first_id: &str, second_id: &str) -> String {
 
 /// Each `%U` in an entry becomes one random UUID, which is new for each run.
 fn archive(entries: &[(&str, &str)]) -> String {
+    archive_with_mimetype(entries, "ZIP_STORED")
+}
+
+/// `method` names the `zipfile` compression of the `mimetype` entry.
+fn archive_with_mimetype(entries: &[(&str, &str)], method: &str) -> String {
     format!(
         "{VERSION}python3 -I -c '
 import io, json, sys, uuid, zipfile
@@ -33,7 +38,7 @@ random = str(uuid.uuid4())
 with zipfile.ZipFile(data, \"w\") as archive:
     for name, text in json.load(sys.stdin):
         entry = zipfile.ZipInfo(name)
-        entry.compress_type = zipfile.ZIP_STORED if name == \"mimetype\" else zipfile.ZIP_DEFLATED
+        entry.compress_type = zipfile.{method} if name == \"mimetype\" else zipfile.ZIP_DEFLATED
         archive.writestr(entry, text.replace(\"%U\", random))
 sys.stdout.buffer.write(data.getvalue())
 ' <<'END'
@@ -45,8 +50,22 @@ END
 }
 
 const MIMETYPE: (&str, &str) = ("mimetype", "application/epub+zip");
-const PACKAGE: &str = "<dc:identifier id=\"i\">urn:uuid:%U</dc:identifier>";
-const NAVIGATION: &str = "<meta name=\"dtb:uid\" content=\"urn:uuid:%U\" />";
+const IDENTIFIER: &str = "<dc:identifier id=\"i\">urn:uuid:%U</dc:identifier>";
+const UID: &str = "<meta name=\"dtb:uid\" content=\"urn:uuid:%U\" />";
+
+/// A package file with `metadata` in the element that binds the `dc` prefix.
+fn package(metadata: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<package version=\"3.0\" xmlns=\"http://www.idpf.org/2007/opf\" xml:lang=\"en\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>A &amp; B</dc:title>{metadata}</metadata></package>\n"
+    )
+}
+
+/// A navigation file with `head` in its `head` element.
+fn navigation(head: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ncx version=\"2005-1\" xmlns=\"http://www.daisy.org/z3986/2005/ncx/\"><head>{head}</head></ncx>\n"
+    )
+}
 
 fn book(package: &str, navigation: &str) -> String {
     archive(&[
@@ -171,6 +190,8 @@ fn text_that_is_no_version_4_notebook_has_no_random_cell_id() {
             "{\"nbformat\": 4, \"id\": \"%U\"}",
             "{\"nbformat\": 4, \"cells\": [[\"%U\"]]}",
             "[4, [{\"id\": \"%U\"}]]",
+            "{\"nbformat\": 3, \"nbformat\": 4, \"cells\": [{\"id\": \"%U\"}]}",
+            "{\"nbformat\": 4, \"cells\": [], \"cells\": [{\"id\": \"%U\"}]}",
         ]
         .map(|text| (text, print(&text.replace("%U", RANDOM_ID)))),
     );
@@ -178,11 +199,15 @@ fn text_that_is_no_version_4_notebook_has_no_random_cell_id() {
 
 #[test]
 fn only_the_book_identifier_is_random_in_a_book() {
-    let source = |id: &str| format!("{PACKAGE}<dc:source>urn:uuid:{id}</dc:source>");
-    let text = |id: &str| format!("{NAVIGATION}<text>urn:uuid:{id}</text>");
+    let source = |id: &str| package(&format!("{IDENTIFIER}<dc:source>urn:uuid:{id}</dc:source>"));
+    let text = |id: &str| {
+        navigation(&format!(
+            "{UID}<meta name=\"x\" content=\"urn:uuid:{id}\" />"
+        ))
+    };
     never_recorded(&[
-        ("source", book(&source("%U"), NAVIGATION)),
-        ("text", book(PACKAGE, &text("%U"))),
+        ("source", book(&source("%U"), &navigation(UID))),
+        ("text", book(&package(IDENTIFIER), &text("%U"))),
     ]);
 
     let fixture = Fixture::new();
@@ -191,14 +216,14 @@ fn only_the_book_identifier_is_random_in_a_book() {
     assert!(records(&fixture, &oracle));
     assert!(verify_oracle(fixture.session("verify-oracle", &[], &oracle, &oracle)).unwrap());
     assert_eq!(status(&fixture, &oracle, &oracle), "pass");
-    let constant_navigation = NAVIGATION.replace("%U", FIRST);
+    let constant_uid = UID.replace("%U", FIRST);
     for (name, package, navigation) in [
         ("source", source(FIRST), text(CONSTANT)),
         ("text", source(CONSTANT), text(FIRST)),
         (
             "navigation",
             source(CONSTANT),
-            text(CONSTANT).replace(NAVIGATION, &constant_navigation),
+            text(CONSTANT).replace(UID, &constant_uid),
         ),
         ("no navigation", source(CONSTANT), String::new()),
     ] {
@@ -211,50 +236,52 @@ fn only_the_book_identifier_is_random_in_a_book() {
 fn a_random_book_identifier_never_becomes_a_value_of_the_book() {
     let fixture = Fixture::new();
     one_command(&fixture, "");
-    let package = |source: &str| format!("{PACKAGE}<dc:source>urn:uuid:{source}</dc:source>");
-    let oracle = fixture.program("oracle", &book(&package(FIRST), NAVIGATION));
+    let with_source = |source: &str| {
+        package(&format!(
+            "{IDENTIFIER}<dc:source>urn:uuid:{source}</dc:source>"
+        ))
+    };
+    let oracle = fixture.program("oracle", &book(&with_source(FIRST), &navigation(UID)));
     assert!(records(&fixture, &oracle));
     assert_eq!(status(&fixture, &oracle, &oracle), "pass");
-    let one_value = fixture.program("one-value", &book(&package("%U"), NAVIGATION));
+    let one_value = fixture.program("one-value", &book(&with_source("%U"), &navigation(UID)));
     assert_eq!(status(&fixture, &oracle, &one_value), "fail");
 }
 
 #[test]
 fn an_archive_that_is_no_book_with_one_package_has_no_random_identifier() {
-    let constant = PACKAGE.replace("%U", CONSTANT);
+    let random = package(IDENTIFIER);
+    let constant = random.replace("%U", CONSTANT);
+    let other_navigation = navigation(&UID.replace("%U", CONSTANT));
     never_recorded(
         &[
             (
                 "no mimetype",
-                &[("word/document.xml", "<w/>"), ("extra/a.opf", PACKAGE)][..],
+                &[("word/document.xml", "<w/>"), ("extra/a.opf", &random)][..],
             ),
-            ("only a package", &[("EPUB/content.opf", PACKAGE)]),
+            ("only a package", &[("EPUB/content.opf", &random)]),
             (
                 "another mimetype",
                 &[
                     ("mimetype", "application/vnd.oasis.opendocument.text"),
-                    ("content.opf", PACKAGE),
+                    ("content.opf", &random),
                 ],
             ),
             (
                 "random second package",
-                &[MIMETYPE, ("a.opf", &constant), ("b.opf", PACKAGE)],
+                &[MIMETYPE, ("a.opf", &constant), ("b.opf", &random)],
             ),
             (
                 "random first package",
-                &[MIMETYPE, ("a.opf", PACKAGE), ("b.opf", &constant)],
+                &[MIMETYPE, ("a.opf", &random), ("b.opf", &constant)],
             ),
             (
                 "equal packages",
-                &[MIMETYPE, ("a.opf", PACKAGE), ("b.opf", PACKAGE)],
+                &[MIMETYPE, ("a.opf", &random), ("b.opf", &random)],
             ),
             (
                 "another navigation identifier",
-                &[
-                    MIMETYPE,
-                    ("a.opf", PACKAGE),
-                    ("toc.ncx", &NAVIGATION.replace("%U", CONSTANT)),
-                ],
+                &[MIMETYPE, ("a.opf", &random), ("toc.ncx", &other_navigation)],
             ),
         ]
         .map(|(name, entries)| (name, archive(entries))),
@@ -265,7 +292,7 @@ fn an_archive_that_is_no_book_with_one_package_has_no_random_identifier() {
 fn a_stored_book_keeps_the_compression_method_of_each_entry() {
     let fixture = Fixture::new();
     one_command(&fixture, "");
-    let oracle = fixture.program("oracle", &book(PACKAGE, NAVIGATION));
+    let oracle = fixture.program("oracle", &book(&package(IDENTIFIER), &navigation(UID)));
     assert!(records(&fixture, &oracle));
     let mut stored = zip::ZipArchive::new(Cursor::new(stored_stdout(&fixture))).unwrap();
     let entries: Vec<_> = (0..stored.len())
@@ -284,8 +311,8 @@ fn a_stored_book_keeps_the_compression_method_of_each_entry() {
         entries,
         [
             (stored, MIMETYPE.1.to_owned()),
-            (deflated, PACKAGE.replace("%U", FIRST)),
-            (deflated, NAVIGATION.replace("%U", FIRST)),
+            (deflated, package(IDENTIFIER).replace("%U", FIRST)),
+            (deflated, navigation(UID).replace("%U", FIRST)),
         ]
     );
 }
@@ -326,8 +353,9 @@ fn an_identifier_in_a_compressed_entry_of_a_fixture_is_not_random() {
     let fixture = Fixture::new();
     let folder = fixture.root.join("conformance/fixtures");
     fs::create_dir_all(&folder).unwrap();
-    let make =
-        |name: &str, text: &str| fixture.program(name, &book(&PACKAGE.replace("%U", text), ""));
+    let make = |name: &str, text: &str| {
+        fixture.program(name, &book(&package(IDENTIFIER).replace("%U", text), ""))
+    };
     let input = std::process::Command::new(make("make-input", CONSTANT))
         .output()
         .unwrap()
@@ -380,6 +408,8 @@ fn a_book_whose_archive_metadata_changes_is_never_recorded() {
         ),
     ]
     .map(|(name, change)| {
+        let random_package =
+            serde_json::to_string(&package(IDENTIFIER).replace("%U", "%s")).unwrap();
         let body = format!(
             "{VERSION}python3 -I -c '
 import io, struct, sys, uuid, zipfile
@@ -390,11 +420,111 @@ with zipfile.ZipFile(data, \"w\") as archive:
     mimetype, package = zipfile.ZipInfo(\"mimetype\"), zipfile.ZipInfo(\"a.opf\")
     {change}
     archive.writestr(mimetype, \"application/epub+zip\")
-    archive.writestr(package, \"<dc:identifier>urn:uuid:%s</dc:identifier>\" % random)
+    archive.writestr(package, {random_package} % random)
 sys.stdout.buffer.write(data.getvalue())
 '"
         );
         (name, body)
     });
     never_recorded(&programs);
+}
+
+#[test]
+fn a_lookalike_of_the_book_identifier_is_not_random() {
+    let uid = navigation(UID);
+    let with_package = |metadata: &str| book(&package(metadata), &uid);
+    let with_navigation = |head: &str| book(&package(IDENTIFIER), &navigation(head));
+    never_recorded(&[
+        ("comment", with_package(&format!("<!--{IDENTIFIER}-->"))),
+        (
+            "CDATA section",
+            with_package(&format!(
+                "<dc:subject><![CDATA[{IDENTIFIER}]]></dc:subject>"
+            )),
+        ),
+        (
+            "data-content attribute",
+            with_navigation(&format!(
+                "<meta name=\"dtb:uid\" data-content=\"urn:uuid:%U\" content=\"urn:uuid:{CONSTANT}\" />"
+            )),
+        ),
+        (
+            "comment before the real element",
+            with_navigation(&format!(
+                "<!-- {UID} --><meta\tname=\"dtb:uid\" content=\"urn:uuid:{CONSTANT}\" />"
+            )),
+        ),
+        (
+            "second element after a tab",
+            with_navigation(&format!(
+                "{UID}<meta\tname=\"dtb:uid\" content=\"urn:uuid:{CONSTANT}\" />"
+            )),
+        ),
+        (
+            "unbound prefix before a comment",
+            book(&format!("{IDENTIFIER}<!-- </dc:identifier> -->"), &uid),
+        ),
+        (
+            "data-name attribute",
+            with_navigation("<meta data-name=\"dtb:uid\" content=\"urn:uuid:%U\" />"),
+        ),
+        (
+            "broken XML",
+            book(
+                &package(IDENTIFIER).replace("</metadata></package>", "</metadata><broken"),
+                &uid,
+            ),
+        ),
+        (
+            "name in another attribute",
+            with_navigation("<meta data-x='name=\"dtb:uid\"' content=\"urn:uuid:%U\" />"),
+        ),
+        (
+            "extra end tag",
+            with_package(&format!("{IDENTIFIER}</dc:identifier>")),
+        ),
+        (
+            "another namespace",
+            book(
+                &package(IDENTIFIER).replace("/dc/elements/1.1/", "/not-dc/"),
+                &uid,
+            ),
+        ),
+        (
+            "navigation comment",
+            with_navigation(&format!("<!--{UID}-->")),
+        ),
+        (
+            "navigation CDATA section",
+            with_navigation(&format!("<![CDATA[{UID}]]>")),
+        ),
+    ]);
+}
+
+#[test]
+fn an_archive_whose_first_entry_is_no_stored_mimetype_is_no_book() {
+    let (package, navigation) = (package(IDENTIFIER), navigation(UID));
+    let (package, navigation) = (
+        ("EPUB/content.opf", package.as_str()),
+        ("EPUB/toc.ncx", navigation.as_str()),
+    );
+    let second = archive(&[package, MIMETYPE, navigation]);
+    never_recorded(&[
+        (
+            "second and deflated",
+            archive_with_mimetype(&[package, MIMETYPE, navigation], "ZIP_DEFLATED"),
+        ),
+        ("second", second.clone()),
+        (
+            "second in the file and first in the central directory",
+            second.replace(
+                "random))\n",
+                "random))\n    archive.filelist.sort(key=lambda entry: entry.filename != \"mimetype\")\n",
+            ),
+        ),
+        (
+            "deflated",
+            archive_with_mimetype(&[MIMETYPE, package, navigation], "ZIP_DEFLATED"),
+        ),
+    ]);
 }

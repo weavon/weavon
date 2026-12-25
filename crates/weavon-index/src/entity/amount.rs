@@ -32,18 +32,65 @@ struct Number {
     span: Range<usize>,
 }
 
+/// The spans of the amounts found so far, which never overlap, in two lists
+/// sorted by start. `run` holds the spans of the current pass over the text,
+/// so a new span can overlap only the last one. `settled` holds the spans of
+/// the earlier passes. A span that starts before the last span of `run`
+/// begins a new pass.
+#[derive(Default)]
+struct Taken {
+    settled: Vec<Range<usize>>,
+    run: Vec<Range<usize>>,
+}
+
+impl Taken {
+    fn take_if_free(&mut self, span: &Range<usize>) -> bool {
+        if self.run.last().is_some_and(|last| span.start < last.start) {
+            self.settle();
+        }
+        let after = self
+            .settled
+            .partition_point(|taken| taken.end <= span.start);
+        let in_settled = self
+            .settled
+            .get(after)
+            .is_some_and(|taken| taken.start < span.end);
+        if in_settled || self.run.last().is_some_and(|last| span.start < last.end) {
+            return false;
+        }
+        self.run.push(span.clone());
+        true
+    }
+
+    fn settle(&mut self) {
+        let (mut earlier, mut later) = (self.settled.len(), self.run.len());
+        self.settled.resize(earlier + later, 0..0);
+        while let Some(last) = later.checked_sub(1) {
+            let span = match earlier.checked_sub(1) {
+                Some(before) if self.settled[before].start > self.run[last].start => {
+                    earlier = before;
+                    self.settled[before].clone()
+                }
+                _ => {
+                    later = last;
+                    self.run[last].clone()
+                }
+            };
+            self.settled[earlier + later] = span;
+        }
+        self.run.clear();
+    }
+}
+
 pub(super) fn amounts(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<()> {
     if !scan.has_digit {
         return Ok(());
     }
-    let mut taken = Vec::new();
+    let mut taken = Taken::default();
     let mut push = |span: Range<usize>, code: &str, number: &Number, scale: u32| {
-        taken.resize(scan.text.len(), false);
-        let bytes = taken.at_mut(span.clone());
-        if bytes.contains(&true) {
+        if !taken.take_if_free(&span) {
             return Ok(());
         }
-        bytes.fill(true);
         found.push(scan.entity(
             EntityKind::Amount,
             format!("{code} {}", value(number, scale as usize)),
