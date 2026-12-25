@@ -9,7 +9,7 @@ use crate::pdf::image::{ImageBox, ImageRequest, PageChoice};
 use crate::pdf::node::{
     Action, Identifier, Late, LiteralMode, PdfNode, Place, StackAction, ViewKind,
 };
-use crate::pdf::{ColorStack, Entry, Form, Object, SizedImage};
+use crate::pdf::{Entry, Form, Object, SizedImage};
 use crate::primitives::PdfMode;
 use crate::token::{Token, TokenList};
 
@@ -379,9 +379,8 @@ impl Engine<'_> {
             LiteralMode::Here
         };
         let first = self.scan_text(true)?;
-        let stack = ColorStack::new(starts_page, mode, &first, &self.meter);
-        self.pdf.stacks.push(stack)?;
-        Ok(self.pdf.stacks.len() - 1)
+        self.pdf
+            .add_color_stack(starts_page, mode, &first, &self.meter)
     }
 
     fn scan_identifier(&mut self) -> Run<Option<Identifier>> {

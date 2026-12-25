@@ -262,10 +262,9 @@ impl Engine<'_> {
 
     /// The colors of the page before continue on the next page.
     pub(crate) fn ship_page_colors(&mut self, ship: &mut Shipper) -> Run<()> {
-        for stack in 0..self.pdf.stacks.len() {
-            if self.pdf.stacks[stack].starts_page {
-                self.ship_color(ship, stack, &StackAction::Current)?;
-            }
+        for index in 0..self.pdf.page_stacks.len() {
+            self.charge(1)?;
+            self.ship_color(ship, self.pdf.page_stacks[index], &StackAction::Current)?;
         }
         Ok(())
     }

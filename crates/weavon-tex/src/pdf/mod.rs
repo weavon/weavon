@@ -77,20 +77,18 @@ struct SizedImage {
 
 #[derive(Debug)]
 struct ColorStack {
-    starts_page: bool,
     mode: LiteralMode,
     on_pages: StackValues,
     in_forms: StackValues,
 }
 
 impl ColorStack {
-    fn new(starts_page: bool, mode: LiteralMode, first: &TokenList, meter: &Meter) -> Self {
+    fn new(mode: LiteralMode, first: &TokenList, meter: &Meter) -> Self {
         let values = || StackValues {
             current: first.clone(),
             outer: MeteredVec::new(meter),
         };
         ColorStack {
-            starts_page,
             mode,
             on_pages: values(),
             in_forms: values(),
@@ -123,6 +121,8 @@ pub(crate) struct PdfState {
     pub(crate) last: LastNumbers,
     form_count: i32,
     stacks: MeteredVec<ColorStack>,
+    /// The numbers of the stacks whose color starts each page.
+    page_stacks: MeteredVec<usize>,
     page_objects: BTreeMap<i32, i32>,
     font_objects: BTreeMap<u32, i32>,
     primitives: BTreeMap<u16, Name>,
@@ -140,14 +140,13 @@ impl PdfState {
     pub(crate) fn new(meter: &Meter) -> Run<Self> {
         let black: Vec<Token> = "0 g 0 G".chars().map(Token::of_text).collect();
         let black = TokenList::new(&black, meter)?;
-        let mut stacks = MeteredVec::new(meter);
-        stacks.push(ColorStack::new(true, LiteralMode::Direct, &black, meter))?;
-        Ok(PdfState {
+        let mut state = PdfState {
             makes_pdf: None,
             entries: MeteredVec::new(meter),
             last: LastNumbers::default(),
             form_count: 0,
-            stacks,
+            stacks: MeteredVec::new(meter),
+            page_stacks: MeteredVec::new(meter),
             page_objects: BTreeMap::new(),
             font_objects: BTreeMap::new(),
             primitives: BTreeMap::new(),
@@ -159,7 +158,24 @@ impl PdfState {
             last_page_height: Scaled::ZERO,
             random: Random::new(0),
             document: Document::default(),
-        })
+        };
+        state.add_color_stack(true, LiteralMode::Direct, &black, meter)?;
+        Ok(state)
+    }
+
+    fn add_color_stack(
+        &mut self,
+        starts_page: bool,
+        mode: LiteralMode,
+        first: &TokenList,
+        meter: &Meter,
+    ) -> Run<usize> {
+        let number = self.stacks.len();
+        self.stacks.push(ColorStack::new(mode, first, meter))?;
+        if starts_page {
+            self.page_stacks.push(number)?;
+        }
+        Ok(number)
     }
 
     pub(crate) fn fits_in_format(&self) -> bool {
