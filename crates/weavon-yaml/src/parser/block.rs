@@ -580,9 +580,10 @@ impl Parser<'_, '_> {
 
     fn explicit_key(&mut self, col: usize, depth: usize) -> Result<NodeId> {
         self.bump();
+        let after_indicator = self.pos;
         self.skip_indicator_space()?;
         let end = if self.at_comment_or_eol() {
-            self.pos
+            after_indicator
         } else {
             0
         };
