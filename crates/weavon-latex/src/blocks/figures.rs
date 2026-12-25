@@ -272,7 +272,7 @@ impl LatexWriter<'_> {
         let mut inlines: Vec<Cow<'_, Inline>> = Vec::new();
         let budget = self.max_depth.saturating_sub(self.depth);
         caption_blocks(blocks, &mut inlines, budget)?;
-        self.write_inline_seq(inlines.iter().map(AsRef::as_ref))
+        self.write_inline_seq(&mut inlines.iter().map(AsRef::as_ref))
     }
 
     /// Renders with notes left out, for a short caption.

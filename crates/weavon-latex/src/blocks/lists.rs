@@ -77,7 +77,7 @@ impl LatexWriter<'_> {
                     if self.out.wrote_since(mark) {
                         wrote = true;
                     }
-                    self.write_blocks_after(&mut wrote, tail)
+                    self.write_blocks_after(&mut wrote, &mut tail.iter())
                 });
             self.out.close();
             self.out.end_deferred_cr(deferred);
@@ -322,10 +322,11 @@ impl LatexWriter<'_> {
                     [block] if index == 0 => {
                         self.write_vsep_item(&mut wrote, |w| w.write_block_on_line(block))
                     }
-                    _ => self.write_blocks_after(&mut wrote, first),
+                    _ => self.write_blocks_after(&mut wrote, &mut first.iter()),
                 };
                 self.in_definition = false;
-                let rest_res = first_res.and_then(|()| self.write_blocks_after(&mut wrote, rest));
+                let rest_res =
+                    first_res.and_then(|()| self.write_blocks_after(&mut wrote, &mut rest.iter()));
                 if let Err(err) = rest_res {
                     self.out.end_deferred_cr(deferred);
                     return Err(err);

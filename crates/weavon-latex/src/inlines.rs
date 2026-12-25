@@ -7,13 +7,13 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Attr, Block, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target,
 };
-use weavon_core::{CiteMethod, Diagnostic, FormatId, LogMessage, MediaItem, Result, WrapOption};
+use weavon_core::{CiteMethod, Diagnostic, FormatId, LogMessage, MediaItem, WrapOption};
 use weavon_vector::SvgLimits;
 
-use crate::LatexWriter;
 use crate::escape::{StringContext, escape_code_cow, escape_url_cow, to_label_cow};
 use crate::highlight::{HighlightOutcome, highlight_escape};
 use crate::shared::{Dimension, Direction, dimension, inlines_any, show_fl};
+use crate::{LatexWriter, Result};
 use weavon_core::shared::percent_decode;
 
 mod citations;
@@ -164,9 +164,9 @@ impl LatexWriter<'_> {
 
     /// Renders a sequence of inlines, for example the lines of a line block
     /// with line breaks between them.
-    pub(crate) fn write_inline_seq<'i>(
+    pub(crate) fn write_inline_seq(
         &mut self,
-        inlines: impl Iterator<Item = &'i Inline>,
+        inlines: &mut dyn Iterator<Item = &Inline>,
     ) -> Result<()> {
         let mut rest = inlines.peekable();
         // `\\` at the start of a paragraph is an error in LaTeX.

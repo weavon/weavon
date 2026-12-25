@@ -4,11 +4,10 @@ use std::borrow::Cow;
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::{Attr, Block, Inline};
-use weavon_core::Result;
 use weavon_core::shared::sections::slide_level;
 
-use crate::LatexWriter;
 use crate::shared::{Dimension, blocks_any, inlines_any, parse_dimension};
+use crate::{LatexWriter, Result};
 
 /// The frame options that a class or an attribute of a slide heading can set.
 const FRAME_OPTIONS: &[&str] = &[
@@ -312,7 +311,7 @@ impl LatexWriter<'_> {
                             heading.to_mut().id.clone_from(&attr.id);
                         }
                         let result = self.write_vsep_item(wrote, |w| {
-                            w.write_anchored_div(attr, own_id, |w| {
+                            w.write_anchored_div(attr, own_id, &mut |w| {
                                 let mut inner_wrote = false;
                                 w.write_vsep_item(&mut inner_wrote, |w| {
                                     w.empty_line = true;
@@ -424,9 +423,7 @@ impl LatexWriter<'_> {
             self.write_anchor(&attr.id);
         }
         self.out.cr();
-        self.write_columns(attr, |w| {
-            w.write_language_and_direction(attr, |w| w.write_nodes(nodes))
-        })?;
+        self.write_columns(attr, &mut |w| w.write_nodes(nodes))?;
         self.out.cr();
         self.out.text("\\end{frame}");
         self.flush_pending_notes();
@@ -510,23 +507,21 @@ impl LatexWriter<'_> {
                 } else {
                     "block"
                 };
-                let result = self.write_columns(attr, |w| {
-                    w.write_language_and_direction(attr, |w| {
-                        w.empty_line = true;
-                        w.out.text_parts(&["\\begin{", environment, "}{"]);
-                        w.write_inlines(title)?;
-                        w.out.text("}");
-                        if !attr.id.is_empty() {
-                            w.out.cr();
-                            w.write_anchor(&attr.id);
-                        }
+                let result = self.write_columns(attr, &mut |w| {
+                    w.empty_line = true;
+                    w.out.text_parts(&["\\begin{", environment, "}{"]);
+                    w.write_inlines(title)?;
+                    w.out.text("}");
+                    if !attr.id.is_empty() {
                         w.out.cr();
-                        let child_refs: Vec<&Node<'_>> = children.iter().collect();
-                        w.write_nodes(&child_refs)?;
-                        w.out.cr();
-                        w.out.text_parts(&["\\end{", environment, "}"]);
-                        Ok(())
-                    })
+                        w.write_anchor(&attr.id);
+                    }
+                    w.out.cr();
+                    let child_refs: Vec<&Node<'_>> = children.iter().collect();
+                    w.write_nodes(&child_refs)?;
+                    w.out.cr();
+                    w.out.text_parts(&["\\end{", environment, "}"]);
+                    Ok(())
                 });
                 self.leave();
                 result?;
@@ -549,7 +544,7 @@ impl LatexWriter<'_> {
     fn write_div_node(&mut self, attr: &Attr, children: &[Node<'_>]) -> Result<()> {
         let was_incremental = self.incremental;
         self.apply_incremental_class(attr);
-        let result = self.write_anchored_div(attr, true, |w| {
+        let result = self.write_anchored_div(attr, true, &mut |w| {
             w.enter()?;
             let mut wrote = false;
             let res = w.write_top_level(children, w.slide_level, None, false, true, &mut wrote);
@@ -564,7 +559,7 @@ impl LatexWriter<'_> {
         &mut self,
         attr: &Attr,
         anchored: bool,
-        body: impl FnOnce(&mut Self) -> Result<()>,
+        body: &mut dyn FnMut(&mut Self) -> Result<()>,
     ) -> Result<()> {
         let deferred = if anchored && !attr.has_class("notes") && !attr.id.is_empty() {
             self.write_anchor(&attr.id);
@@ -572,7 +567,7 @@ impl LatexWriter<'_> {
         } else {
             None
         };
-        let result = self.write_beamer_div(attr, |w| w.write_language_and_direction(attr, body));
+        let result = self.write_beamer_div(attr, body);
         if let Some(deferred) = deferred {
             self.out.end_deferred_cr(deferred);
         }
@@ -582,7 +577,7 @@ impl LatexWriter<'_> {
     pub(crate) fn write_beamer_div(
         &mut self,
         attr: &Attr,
-        body: impl FnOnce(&mut Self) -> Result<()>,
+        body: &mut dyn FnMut(&mut Self) -> Result<()>,
     ) -> Result<()> {
         if attr.has_class("notes") {
             self.out.text("\\note{");
@@ -596,10 +591,10 @@ impl LatexWriter<'_> {
     fn write_columns(
         &mut self,
         attr: &Attr,
-        body: impl FnOnce(&mut Self) -> Result<()>,
+        body: &mut dyn FnMut(&mut Self) -> Result<()>,
     ) -> Result<()> {
         self.open_columns(attr);
-        let res = body(self);
+        let res = self.write_language_and_direction(attr, body);
         self.close_columns(attr);
         res
     }
@@ -688,6 +683,7 @@ fn column_align(align: Option<&str>) -> Option<&str> {
 /// The frame options of a slide heading: `fragile` for code, the classes
 /// and attributes that Beamer knows, and the `frameoptions` attribute.
 fn frame_options(attr: &Attr, has_code: bool) -> String {
+    let is_option = |name: &str| weavon_ast::is_name!(name, in FRAME_OPTIONS);
     let mut options: Vec<String> = Vec::new();
     // A `fragile` class keeps its place among the classes.
     if has_code && !attr.has_class("fragile") && attr.get("fragile").is_none() {
@@ -695,12 +691,12 @@ fn frame_options(attr: &Attr, has_code: bool) -> String {
     }
     for class in &attr.classes {
         let fragile = class == "fragile" && attr.get("fragile").is_none();
-        if fragile || FRAME_OPTIONS.contains(&class.as_str()) {
+        if fragile || is_option(class) {
             options.push(class.to_string());
         }
     }
     for (key, value) in &attr.attributes {
-        if key == "fragile" || FRAME_OPTIONS.contains(&key.as_str()) {
+        if key == "fragile" || is_option(key) {
             options.push(weavon_ast::join_text!(key, "=", value));
         }
     }
