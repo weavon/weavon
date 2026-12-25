@@ -785,24 +785,37 @@ impl EnvironmentMarks {
 }
 
 #[inline]
-fn line_column_count(input: &str, line_start: usize, clamped: usize) -> usize {
-    match input.get(line_start..clamped) {
-        Some(s) if s.is_ascii() => s.len(),
-        Some(s) => s.chars().count(),
-        None => 0,
+fn count_utf8_chars(bytes: &[u8]) -> usize {
+    if bytes.is_ascii() {
+        bytes.len()
+    } else {
+        bytes.iter().filter(|&&b| (b & 0xC0) != 0x80).count()
     }
+}
+
+#[cold]
+#[inline(never)]
+fn count_utf8_chars_checked(bytes: &[u8], context: &Context) -> u32 {
+    let mut total = 0usize;
+    for (ci, chunk) in bytes.chunks(BYTES_PER_DEADLINE_CHECK).enumerate() {
+        if ci > 0 && context.check_deadline().is_err() {
+            break;
+        }
+        total = total.saturating_add(count_utf8_chars(chunk));
+    }
+    u32::try_from(total).unwrap_or(u32::MAX)
 }
 
 #[inline]
 pub fn advance_line_cursor(
     input: &str,
-    cursor: &mut (usize, u32, usize),
+    cursor: &mut (usize, u32, usize, u32),
     line_offsets: &std::cell::OnceCell<Vec<usize>>,
     last_line_idx: &std::cell::Cell<usize>,
     offset: usize,
     context: &Context,
 ) -> (u32, u32) {
-    let (cur_off, line, line_start) = cursor;
+    let (cur_off, line, line_start, col) = cursor;
     let clamped = offset.min(input.len());
     if clamped >= *cur_off && clamped - *cur_off <= 16_384 {
         const MASK7F: u64 = 0x7F7F_7F7F_7F7F_7F7F;
@@ -812,10 +825,12 @@ pub fn advance_line_cursor(
         let mut nl_count = 0u32;
         let mut last_nl = 0usize;
         let mut has_nl = false;
+        let mut non_ascii = 0u64;
         let (chunks, remainder) = slice.as_chunks::<8>();
         let mut base = 0usize;
         for chunk in chunks {
             let word = u64::from_ne_bytes(*chunk);
+            non_ascii |= word & HI;
             let x = word ^ NL;
             let mask = !(((x & MASK7F) + MASK7F) | x) & HI;
             if mask != 0 {
@@ -830,6 +845,7 @@ pub fn advance_line_cursor(
             base += 8;
         }
         for (j, &b) in remainder.iter().enumerate() {
+            non_ascii |= u64::from(b & 0x80);
             if b == b'\n' {
                 nl_count = nl_count.saturating_add(1);
                 last_nl = base + j;
@@ -839,10 +855,23 @@ pub fn advance_line_cursor(
         if has_nl {
             *line = line.saturating_add(nl_count);
             *line_start = *cur_off + last_nl + 1;
+            let tail = &input.as_bytes()[*line_start..clamped];
+            let c = if non_ascii == 0 {
+                tail.len()
+            } else {
+                count_utf8_chars(tail)
+            };
+            *col = u32::try_from(c).unwrap_or(u32::MAX);
+        } else {
+            let delta = if non_ascii == 0 {
+                slice.len()
+            } else {
+                count_utf8_chars(slice)
+            };
+            *col = col.saturating_add(u32::try_from(delta).unwrap_or(u32::MAX));
         }
         *cur_off = clamped;
-        let col = line_column_count(input, *line_start, clamped);
-        return (*line, u32::try_from(col + 1).unwrap_or(u32::MAX));
+        return (*line, col.saturating_add(1));
     }
     offset_line_column_slow(input, cursor, line_offsets, last_line_idx, clamped, context)
 }
@@ -875,13 +904,13 @@ fn line_starts(input: &str, context: &Context) -> (Vec<usize>, bool) {
 #[inline(never)]
 fn offset_line_column_slow(
     input: &str,
-    cursor: &mut (usize, u32, usize),
+    cursor: &mut (usize, u32, usize, u32),
     line_offsets: &std::cell::OnceCell<Vec<usize>>,
     last_line_idx: &std::cell::Cell<usize>,
     clamped: usize,
     context: &Context,
 ) -> (u32, u32) {
-    let (cur_off, line, line_start) = cursor;
+    let (cur_off, line, line_start, col) = cursor;
     let offsets = if let Some(cached) = line_offsets.get() {
         cached
     } else {
@@ -910,17 +939,23 @@ fn offset_line_column_slow(
             .saturating_sub(1)
     };
     last_line_idx.set(line_idx);
-    *line_start = offsets.get(line_idx).copied().unwrap_or(0);
+    let new_line_start = offsets.get(line_idx).copied().unwrap_or(0);
+    if new_line_start == *line_start && clamped >= *cur_off {
+        let delta = count_utf8_chars_checked(&input.as_bytes()[*cur_off..clamped], context);
+        *col = col.saturating_add(delta);
+    } else {
+        *col = count_utf8_chars_checked(&input.as_bytes()[new_line_start..clamped], context);
+    }
+    *line_start = new_line_start;
     *line = u32::try_from(line_idx + 1).unwrap_or(u32::MAX);
     *cur_off = clamped;
-    let col = line_column_count(input, *line_start, clamped);
-    (*line, u32::try_from(col + 1).unwrap_or(u32::MAX))
+    (*line, col.saturating_add(1))
 }
 
 #[inline]
 pub fn offset_line_column_in(
     input: &str,
-    line_cursor: &std::cell::Cell<(usize, u32, usize)>,
+    line_cursor: &std::cell::Cell<(usize, u32, usize, u32)>,
     line_offsets: &std::cell::OnceCell<Vec<usize>>,
     last_line_idx: &std::cell::Cell<usize>,
     offset: usize,

@@ -24,7 +24,7 @@ pub(super) struct FastRun<'r> {
     pub(super) delimiter: u32,
     pub(super) is_quote: bool,
     pub(super) trim_leading: bool,
-    pub(super) lc: (usize, u32, usize),
+    pub(super) lc: (usize, u32, usize, u32),
     pub(super) lc_dirty: bool,
     pub(super) line_offsets: &'r std::cell::OnceCell<Vec<usize>>,
     pub(super) last_line_idx: &'r std::cell::Cell<usize>,
