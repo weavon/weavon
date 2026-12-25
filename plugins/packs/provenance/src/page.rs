@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::mem::ManuallyDrop;
 
 use weavon_ast::{Attr, Block, Inline};
@@ -29,6 +30,29 @@ pub(crate) fn text_units(text: &str) -> u64 {
 
 /// The measured fuel to write a byte that is not a special character.
 pub(crate) const UNITS_PER_BYTE: u64 = 150;
+
+/// The value of a cell of [`Page::table_of`].
+pub(crate) enum Value<'v> {
+    Text(Cow<'v, str>),
+    Code(Cow<'v, str>),
+}
+
+impl<'v> Value<'v> {
+    pub(crate) fn text(text: impl Into<Cow<'v, str>>) -> Self {
+        Value::Text(text.into())
+    }
+
+    pub(crate) fn code(text: impl Into<Cow<'v, str>>) -> Self {
+        Value::Code(text.into())
+    }
+
+    fn cell(&self) -> Cell {
+        match self {
+            Value::Text(text) => Cell::text(text),
+            Value::Code(text) => Cell::code(text),
+        }
+    }
+}
 
 pub(crate) fn count(number: usize, one: &str, many: &str) -> String {
     format!("{number} {}", if number == 1 { one } else { many })
@@ -116,6 +140,39 @@ impl<'a> Page<'a> {
         let head = keep(head.iter().map(|name| Cell::text(name)).collect());
         let rows = ManuallyDrop::into_inner(rows).into_iter();
         self.doc.table(&head, rows.map(keep))
+    }
+
+    /// Writes a table with one row for each of `items`, without the columns that have no
+    /// text in any row. It makes each row only when it writes the row, so the rows of a
+    /// long table do not use the memory of the host.
+    pub(crate) fn table_of<T, const COLUMNS: usize>(
+        &mut self,
+        head: [&str; COLUMNS],
+        items: &[T],
+        values: impl Fn(&T) -> [Value<'_>; COLUMNS],
+    ) -> Result<(), Failure> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        self.take_rows(items.len())?;
+        let mut is_used = [false; COLUMNS];
+        for item in items {
+            if is_used == [true; COLUMNS] {
+                break;
+            }
+            check_fuel(0)?;
+            for (is_used, value) in is_used.iter_mut().zip(values(item)) {
+                *is_used = *is_used || !value.cell().is_empty();
+            }
+        }
+        let keep = |values: [Value<'_>; COLUMNS]| -> Vec<Cell> {
+            let values = values.iter().zip(is_used);
+            let used = values.filter(|(_, is_used)| *is_used);
+            used.map(|(value, _)| value.cell()).collect()
+        };
+        let head = keep(head.map(Value::text));
+        self.doc
+            .table(&head, items.iter().map(|item| keep(values(item))))
     }
 
     /// Writes a table with `count` rows and all its columns. It makes each row only

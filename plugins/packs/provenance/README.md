@@ -52,7 +52,7 @@ The section `Findings` starts with the number of errors, warnings, checks that t
 | Warning | The file is usable, but a person must look at the item. |
 | Not checked | The plugin did not do the check, and the text gives the reason. |
 
-A file with an error still gives a document. The table has a cap (`MAX_FINDINGS` in `src/finding.rs`), and a sentence below it gives the number of results that it does not show.
+A file with an error still gives a document. The table has a cap for the number of results and a cap for the size of their texts (`MAX_FINDINGS` and `MAX_FINDING_BYTES` in `src/finding.rs`), and a sentence below it gives the number of results that it does not show.
 
 ## Load files
 
@@ -195,9 +195,9 @@ The host stops a plugin that uses more fuel than its limit, and the result is `P
 | Concordance document with 8 fields | approximately 40,000 | 590 | 12,900 |
 | Concordance document with 20 fields | approximately 120,000 | 195 | 4,300 |
 | Opticon page image | approximately 21,000 | 1,100 | 25,000 |
-| EDRM document with 3 tags and 2 files | approximately 220,000 | 105 | 2,300 |
-| PREMIS event with an outcome and no detail | approximately 64,000 | 370 | 8,000 |
-| METS file with a page | approximately 75,000 | 310 | 6,900 |
+| EDRM document with 3 tags and 2 files | approximately 240,000 | 95 | 2,100 |
+| PREMIS event with an outcome and no detail | approximately 65,000 | 360 | 7,800 |
+| METS file with a page | approximately 77,000 | 300 | 6,600 |
 | Audit trail event | approximately 36,000 | 650 | 14,000 |
 | File of a bag with one manifest, without the digest | approximately 41,000 | 590 | 11,700 |
 | File of a bag with approximately 2,000 letters and a SHA-256 digest | approximately 305,000 | 65 | 1,300 |
@@ -214,7 +214,7 @@ The plugin reads the fuel limit of the host at the start of the run, and the bud
 
 The steps of a bag that give no output also use the budget. Examples are a folder, a line that a manifest repeats, and the decompression of a tar archive. The run ends with `Limit` when a step does not fit. The plugin also asks the host for the fuel that is left before it reads a file, a record, or an XML document, and before it writes a row. So a file that is too large ends with `Limit`.
 
-The plugin counts the fuel of an XML document before the parse, from its tags, attributes, and namespace declarations. The parser compares a prefix with all prefixes of the document, so a file with thousands of different prefixes can end with `Limit`.
+The plugin counts the fuel of an XML document before the parse, from its tags, attributes, namespace declarations, and entities. After the parse, each step that reads or checks a part of the document asks the host for its own fuel. The parser compares a prefix with all prefixes of the document, so a file with thousands of different prefixes can end with `Limit`.
 
 A file with Content Credentials has a different budget (`Budget::credentials`). It has the measured fuel of each box, value, key, certificate, manifest, assertion, and result. The run ends with `Limit` when these steps do not fit. The digest of a short assertion has priority over the digest of a picture.
 

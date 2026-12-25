@@ -2,17 +2,23 @@
 //! of documents. A document has files, tags, and locations with a custodian.
 //! Relationships and folders name the documents by their identifiers.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
+use std::mem::ManuallyDrop;
 
 use weavon_archive::xml::XmlElement;
 use weavon_plugin_kit::doc::Cell;
+use weavon_plugin_kit::work::{check_fuel, collect};
 use weavon_plugin_sdk::{Failure, Output};
 
-use super::concordance::{Role, id_cell};
+use super::concordance::Role;
 use crate::digest::Digest;
 use crate::finding::Findings;
-use crate::page::Page;
-use crate::xml::{Writer, child_text, descendants};
+use crate::page::{Page, Value};
+use crate::xml::{Writer, check_read, check_texts, child_text, descendants, sort_by_text};
+
+/// The measured fuel to read an element that is in a document, a folder, or a
+/// relationship.
+const UNITS_PER_ELEMENT: u64 = 1_000;
 
 /// A load file. Its texts are parts of the XML document.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -114,7 +120,8 @@ fn attr_ignoring_case<'e>(element: &'e XmlElement, names: &[&str]) -> &'e str {
         .map_or("", |(_, value)| value.trim())
 }
 
-fn document(element: &XmlElement) -> Document<'_> {
+fn document(element: &XmlElement) -> Result<Document<'_>, Failure> {
+    check_read(element, UNITS_PER_ELEMENT)?;
     let mut locations: Vec<Location<'_>> = descendants(element, "Location")
         .into_iter()
         .map(|location| Location {
@@ -126,7 +133,7 @@ fn document(element: &XmlElement) -> Document<'_> {
     if locations.is_empty() && !custodian.is_empty() {
         locations.push(Location { custodian, uri: "" });
     }
-    Document {
+    Ok(Document {
         id: attr_ignoring_case(element, &["DocID"]),
         kind: attr_ignoring_case(element, &["DocType"]),
         mime: attr_ignoring_case(element, &["MimeType"]),
@@ -154,11 +161,16 @@ fn document(element: &XmlElement) -> Document<'_> {
             })
             .collect(),
         locations,
-    }
+    })
 }
 
-fn folders<'e>(element: &'e XmlElement, path: &[&'e str], found: &mut Vec<Folder<'e>>) {
+fn folders<'e>(
+    element: &'e XmlElement,
+    path: &[&'e str],
+    found: &mut Vec<Folder<'e>>,
+) -> Result<(), Failure> {
     for folder in element.children_local("Folder") {
+        check_read(folder, UNITS_PER_ELEMENT)?;
         let mut path = path.to_vec();
         path.push(attr_ignoring_case(folder, &["FolderName", "Name"]));
         found.push(Folder {
@@ -168,55 +180,68 @@ fn folders<'e>(element: &'e XmlElement, path: &[&'e str], found: &mut Vec<Folder
                 .map(|document| attr_ignoring_case(document, &["DocID"]))
                 .collect(),
         });
-        folders(folder, &path, found);
+        folders(folder, &path, found)?;
     }
+    Ok(())
 }
 
-fn batch(element: &XmlElement) -> Batch<'_> {
-    let mut found = Vec::new();
-    for list in element.children_local("Folders") {
-        folders(list, &[], &mut found);
-    }
-    Batch {
+fn batch(element: &XmlElement) -> Result<Batch<'_>, Failure> {
+    let documents = element.children_local("Documents");
+    let documents = documents.flat_map(|list| list.children_local("Document"));
+    let relationships = element.children_local("Relationships");
+    let relationships = relationships.flat_map(|list| list.children_local("Relationship"));
+    // After a failure the run ends, so it uses no fuel to release the batch.
+    let mut batch = ManuallyDrop::new(Batch {
         name: attr_ignoring_case(element, &["Name"]),
-        documents: element
-            .children_local("Documents")
-            .flat_map(|list| list.children_local("Document"))
-            .map(document)
-            .collect(),
-        relationships: element
-            .children_local("Relationships")
-            .flat_map(|list| list.children_local("Relationship"))
-            .map(|relationship| Relationship {
-                kind: attr_ignoring_case(relationship, &["Type"]),
-                parent: attr_ignoring_case(relationship, &["ParentDocID"]),
-                child: attr_ignoring_case(relationship, &["ChildDocID"]),
-            })
-            .collect(),
-        folders: found,
+        documents: collect(documents.map(document))?,
+        ..Batch::default()
+    });
+    batch.relationships = collect(relationships.map(|relationship| {
+        check_read(relationship, UNITS_PER_ELEMENT)?;
+        Ok(Relationship {
+            kind: attr_ignoring_case(relationship, &["Type"]),
+            parent: attr_ignoring_case(relationship, &["ParentDocID"]),
+            child: attr_ignoring_case(relationship, &["ChildDocID"]),
+        })
+    }))?;
+    for list in element.children_local("Folders") {
+        folders(list, &[], &mut batch.folders)?;
     }
+    Ok(ManuallyDrop::into_inner(batch))
 }
 
 impl<'e> Package<'e> {
     /// Reads the root element of a load file.
-    pub fn parse(root: &'e XmlElement) -> Package<'e> {
-        Package {
+    ///
+    /// # Errors
+    ///
+    /// [`Failure::Limit`] when the host does not have the fuel to read the element.
+    pub fn parse(root: &'e XmlElement) -> Result<Package<'e>, Failure> {
+        Ok(Package {
             description: attr_ignoring_case(root, &["Description"]),
             interchange: attr_ignoring_case(root, &["DataInterchangeType"]),
             version: (
                 attr_ignoring_case(root, &["MajorVersion"]),
                 attr_ignoring_case(root, &["MinorVersion"]),
             ),
-            batches: root.children_local("Batch").map(batch).collect(),
-        }
+            batches: collect(root.children_local("Batch").map(batch))?,
+        })
     }
 
     /// Checks the identifiers of the documents, the references to them, and
     /// the digests and the sizes of the files.
-    pub fn check(&self) -> Findings {
+    ///
+    /// # Errors
+    ///
+    /// [`Failure::Limit`] when the host does not have the fuel for the checks.
+    pub fn check(&self) -> Result<Findings, Failure> {
         let mut findings = Findings::default();
-        let mut ids = HashSet::new();
+        let documents = self.batches.iter().map(|batch| batch.documents.len());
+        // A set that grows computes the hash of each text again, and it cannot ask the
+        // host for this fuel.
+        let mut ids = HashSet::with_capacity(documents.sum());
         for document in self.batches.iter().flat_map(|batch| &batch.documents) {
+            check_texts(&[document.id])?;
             if document.id.is_empty() {
                 findings.error("Document", "A document has no identifier.");
             } else if !ids.insert(document.id) {
@@ -231,6 +256,7 @@ impl<'e> Package<'e> {
                 } else {
                     file.name
                 };
+                check_texts(&[item, file.hash, file.size])?;
                 if file.hash.is_empty() {
                     findings.warning(item, "The file has no digest.");
                 } else if file.algorithm().is_none() {
@@ -244,6 +270,7 @@ impl<'e> Package<'e> {
         for batch in &self.batches {
             for relationship in &batch.relationships {
                 for id in [relationship.parent, relationship.child] {
+                    check_texts(&[id])?;
                     if !ids.contains(id) {
                         findings.error(
                             id,
@@ -254,13 +281,14 @@ impl<'e> Package<'e> {
             }
             for folder in &batch.folders {
                 for id in &folder.documents {
+                    check_texts(&[id])?;
                     if !ids.contains(id) {
                         findings.error(*id, "A folder names a document that is not in the file.");
                     }
                 }
             }
         }
-        findings
+        Ok(findings)
     }
 
     /// Writes the load file as an XML document.
@@ -388,18 +416,24 @@ impl Document<'_> {
         xml.close();
     }
 
-    fn tag(&self, role: Role) -> Option<&str> {
-        let mut tags = self.tags.iter();
-        tags.find(|(name, value)| !value.is_empty() && Role::of(name) == Some(role))
-            .map(|(_, value)| *value)
+    fn tag(&self, role: Role) -> Result<Option<&str>, Failure> {
+        for (name, value) in &self.tags {
+            check_texts(&[name])?;
+            if !value.is_empty() && Role::of(name) == Some(role) {
+                return Ok(Some(value));
+            }
+        }
+        Ok(None)
     }
 
-    fn custodian(&self) -> &str {
+    fn custodian(&self) -> Result<&str, Failure> {
+        const UNITS_PER_LOCATION: u64 = 20;
+        check_fuel(self.locations.len() as u64 * UNITS_PER_LOCATION)?;
         let mut names = self.locations.iter().map(|location| location.custodian);
-        names
-            .find(|name| !name.is_empty())
-            .or_else(|| self.tag(Role::Custodian))
-            .unwrap_or_default()
+        match names.find(|name| !name.is_empty()) {
+            Some(name) => Ok(name),
+            None => Ok(self.tag(Role::Custodian)?.unwrap_or_default()),
+        }
     }
 }
 
@@ -412,7 +446,7 @@ pub(crate) fn is_load_file(head: &[u8]) -> bool {
 }
 
 pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failure> {
-    let package = Package::parse(root);
+    let package = ManuallyDrop::new(Package::parse(root)?);
     let documents: Vec<_> = package.batches.iter().flat_map(|b| &b.documents).collect();
     let title = match package.description {
         "" => "EDRM load file",
@@ -429,18 +463,21 @@ pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failur
         ("Interchange", Cell::text(package.interchange)),
         ("Documents", Cell::text(&documents.len().to_string())),
     ])?;
-    page.findings(&package.check())?;
-    let mut custodians: BTreeMap<&str, usize> = BTreeMap::new();
+    page.findings(&package.check()?)?;
+    let mut custodians: HashMap<&str, usize> = HashMap::with_capacity(documents.len());
     for document in &documents {
-        *custodians.entry(document.custodian()).or_default() += 1;
+        let custodian = document.custodian()?;
+        check_texts(&[custodian])?;
+        *custodians.entry(custodian).or_default() += 1;
     }
     custodians.remove("");
     if !custodians.is_empty() {
         page.heading(1, "Custodians")?;
-        let rows = custodians
-            .iter()
-            .map(|(name, number)| vec![Cell::text(name), Cell::text(&number.to_string())]);
-        page.table(&["Custodian", "Documents"], rows)?;
+        let mut custodians: Vec<_> = custodians.into_iter().collect();
+        sort_by_text(&mut custodians, |(name, _)| name)?;
+        page.table_of(["Custodian", "Documents"], &custodians, |(name, number)| {
+            [Value::text(*name), Value::text(number.to_string())]
+        })?;
     }
     write_privilege_log(&documents, &mut page)?;
     for batch in &package.batches {
@@ -456,24 +493,25 @@ fn is_claim(text: &str) -> bool {
 }
 
 fn write_privilege_log(documents: &[&Document<'_>], page: &mut Page<'_>) -> Result<(), Failure> {
-    let mut rows = documents
-        .iter()
-        .filter_map(|document| {
-            let privilege = document
-                .tag(Role::Privilege)
-                .filter(|text| is_claim(text))?;
-            Some(vec![
-                id_cell(document.id),
-                Cell::text(document.custodian()),
-                Cell::text(privilege),
-            ])
-        })
-        .peekable();
-    if rows.peek().is_none() {
+    let mut claims = Vec::new();
+    for document in documents {
+        let privilege = document.tag(Role::Privilege)?;
+        if let Some(privilege) = privilege.filter(|text| is_claim(text)) {
+            claims.push((document.id, document.custodian()?, privilege));
+        }
+    }
+    if claims.is_empty() {
         return Ok(());
     }
     page.heading(1, "Privilege log")?;
-    page.table(&["Document", "Custodian", "Privilege"], rows)
+    let head = ["Document", "Custodian", "Privilege"];
+    page.table_of(head, &claims, |&(id, custodian, privilege)| {
+        [
+            Value::code(id.trim()),
+            Value::text(custodian),
+            Value::text(privilege),
+        ]
+    })
 }
 
 fn write_batch(batch: &Batch<'_>, page: &mut Page<'_>) -> Result<(), Failure> {
@@ -484,8 +522,10 @@ fn write_batch(batch: &Batch<'_>, page: &mut Page<'_>) -> Result<(), Failure> {
             name => format!("Batch {name}"),
         },
     )?;
-    let mut parents: HashMap<&str, Vec<&Relationship<'_>>> = HashMap::new();
+    let mut parents: ManuallyDrop<HashMap<&str, Vec<&Relationship<'_>>>> =
+        ManuallyDrop::new(HashMap::with_capacity(batch.relationships.len()));
     for relationship in &batch.relationships {
+        check_texts(&[relationship.child])?;
         parents
             .entry(relationship.child)
             .or_default()
@@ -500,26 +540,24 @@ fn write_batch(batch: &Batch<'_>, page: &mut Page<'_>) -> Result<(), Failure> {
                 document.id
             },
         )?;
-        let mut facts = vec![
+        let facts = [
             ("Type", Cell::text(document.kind)),
             ("Media type", Cell::text(document.mime)),
-            ("Custodian", Cell::text(document.custodian())),
+            ("Custodian", Cell::text(document.custodian()?)),
         ];
-        for location in &document.locations {
-            facts.push(("Location", Cell::text(location.uri)));
-        }
-        for relationship in parents.get(document.id).into_iter().flatten() {
+        let locations = document.locations.iter();
+        let locations = locations.map(|location| ("Location", Cell::text(location.uri)));
+        let parents = parents.get(document.id).into_iter().flatten();
+        let parents = parents.map(|relationship| {
             let text = format!("{} ({})", relationship.parent, relationship.kind);
-            facts.push(("Parent", Cell::text(&text)));
-        }
-        facts.extend(
-            document
-                .tags
-                .iter()
-                .map(|(name, value)| (*name, Cell::text(value))),
-        );
-        page.facts(facts)?;
-        let rows = document.files.iter().map(|file| {
+            ("Parent", Cell::text(&text))
+        });
+        let tags = document.tags.iter();
+        let tags = tags.map(|(name, value)| (*name, Cell::text(value)));
+        let facts = facts.into_iter().chain(locations).chain(parents);
+        page.facts(facts.chain(tags))?;
+        let head = ["File", "Type", "Bytes", "Algorithm", "Digest"];
+        page.table_of(head, &document.files, |file| {
             let path = match (file.path, file.name) {
                 ("", name) => name.to_owned(),
                 (path, name) => {
@@ -527,25 +565,23 @@ fn write_batch(batch: &Batch<'_>, page: &mut Page<'_>) -> Result<(), Failure> {
                     format!("{}{mark}{name}", path.trim_end_matches(mark))
                 }
             };
-            vec![
-                id_cell(&path),
-                Cell::text(file.kind),
-                Cell::text(file.size),
-                Cell::text(file.algorithm().map_or("", |algorithm| algorithm.name())),
-                id_cell(file.hash),
+            [
+                Value::code(path.trim().to_owned()),
+                Value::text(file.kind),
+                Value::text(file.size),
+                Value::text(file.algorithm().map_or("", |algorithm| algorithm.name())),
+                Value::code(file.hash.trim()),
             ]
-        });
-        page.table(&["File", "Type", "Bytes", "Algorithm", "Digest"], rows)?;
+        })?;
     }
     if !batch.folders.is_empty() {
         page.heading(2, "Folders")?;
-        let rows = batch.folders.iter().map(|folder| {
-            vec![
-                Cell::text(&folder.path.join(" / ")),
-                Cell::text(&folder.documents.join(", ")),
+        page.table_of(["Folder", "Documents"], &batch.folders, |folder| {
+            [
+                Value::text(folder.path.join(" / ")),
+                Value::text(folder.documents.join(", ")),
             ]
-        });
-        page.table(&["Folder", "Documents"], rows)?;
+        })?;
     }
     Ok(())
 }
