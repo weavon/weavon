@@ -431,10 +431,8 @@ fn t2t_date_macros_use_the_host_clock() -> weavon_core::Result<()> {
     Ok(())
 }
 
-/// Regression: native mode put `title: R&D` in the OPML head as it is, which
-/// is not well-formed XML. Compat mode keeps the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> output.
 #[test]
-fn opml_native_escapes_the_metadata_of_the_head() {
+fn opml_escapes_metadata_rendered_as_markdown() {
     let mut meta = Meta::default();
     meta.insert("title", MetaValue::MetaString("R&D <x>".into()));
     meta.insert("author", MetaValue::MetaString("A & B".into()));
@@ -465,22 +463,85 @@ fn opml_native_escapes_the_metadata_of_the_head() {
             .into_bytes();
         String::from_utf8(bytes).expect("UTF-8")
     };
-    let native = write(true);
-    assert!(
-        native.contains("<title>R&amp;D &lt;x&gt;</title>"),
-        "{native}"
+    for native in [true, false] {
+        let rendered = write(native);
+        assert!(
+            rendered.contains(r"<title>R&amp;D \&lt;x\&gt;</title>"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("<ownerName>A &amp; B</ownerName>"),
+            "{rendered}"
+        );
+        weavon_archive::xml::parse(
+            &rendered,
+            &weavon_archive::xml::XmlLimits::default(),
+            weavon_archive::xml::XmlOptions::default(),
+        )
+        .expect("well-formed XML");
+    }
+
+    let mut meta = Meta::default();
+    meta.insert(
+        "title",
+        MetaValue::MetaInlines(vec![
+            Inline::Str("a".into()),
+            Inline::Space,
+            Inline::Str("&".into()),
+            Inline::Space,
+            Inline::raw_inline(weavon_ast::Format::new("html"), "<b>".into()),
+            Inline::Space,
+            Inline::Quoted(
+                weavon_ast::QuoteType::DoubleQuote,
+                vec![Inline::Str("c".into())],
+            ),
+        ]),
     );
-    assert!(
-        native.contains("<ownerName>A &amp; B</ownerName>"),
-        "{native}"
+    meta.insert(
+        "author",
+        MetaValue::MetaList(vec![MetaValue::MetaInlines(vec![
+            Inline::Str("x".into()),
+            Inline::Space,
+            Inline::Str("<".into()),
+            Inline::Space,
+            Inline::Str("y".into()),
+            Inline::Space,
+            Inline::Str("&".into()),
+            Inline::Space,
+            Inline::Str("z".into()),
+        ])]),
     );
-    weavon_archive::xml::parse(
-        &native,
-        &weavon_archive::xml::XmlLimits::default(),
-        weavon_archive::xml::XmlOptions::default(),
+    meta.insert("date", MetaValue::MetaString("d & e".into()));
+    let custom = Pandoc {
+        meta,
+        blocks: vec![Block::header(
+            1,
+            Attr::default(),
+            vec![Inline::Str("h".into())],
+        )],
+    };
+    let mut options = WriterOptions::default();
+    options.template = Some(
+        Template::compile(
+            "t.opml",
+            "$title$|$for(author)$$author$|$endfor$$date$\n$body$\n",
+            128,
+            &mut |_| Err(()),
+        )
+        .expect("Cannot compile template."),
+    );
+    let rendered = String::from_utf8(
+        writer("opml")
+            .expect("Missing writer.")
+            .write(&custom, &options, &mut Context::pure())
+            .expect("Cannot write document.")
+            .into_bytes(),
     )
-    .expect("well-formed XML");
-    assert!(write(false).contains("<title>R&D <x></title>"));
+    .expect("UTF-8");
+    assert_eq!(
+        rendered,
+        "a &amp; `&lt;b&gt;`{=html} &quot;c&quot;|x \\&lt; y &amp; z|\n<outline text=\"h\">\n</outline>\n"
+    );
 }
 
 #[test]
