@@ -638,3 +638,146 @@ fn a_path_with_a_fault_is_not_trusted() {
         Err(PathError::Signature(VerifyError::Invalid))
     );
 }
+
+#[test]
+fn compressed_ecdsa_keys_verify_and_reject_invalid_points() {
+    use HashAlgorithm::{Sha256, Sha384, Sha512};
+    use SignatureAlgorithm::Ecdsa;
+
+    let anchors = TrustAnchors::new([certificate("root-compressed")]);
+    for (name, algorithm, expected_prefix, expected_len) in [
+        ("p256-compressed", Ecdsa(Sha256), 0x02u8, 33usize),
+        ("p384-compressed", Ecdsa(Sha384), 0x03u8, 49usize),
+        ("p521-compressed", Ecdsa(Sha512), 0x03u8, 67usize),
+    ] {
+        let cert = certificate(name);
+        let PublicKey::Ecdsa { point, .. } = cert.public_key() else {
+            panic!("expected ECDSA key for {name}");
+        };
+        assert_eq!(point.first().copied(), Some(expected_prefix), "{name}");
+        assert_eq!(point.len(), expected_len, "{name}");
+
+        let found = check(&data(&format!("{name}.p7s")), MESSAGE).unwrap();
+        assert_eq!(found.algorithm, algorithm, "{name}");
+        assert_eq!(found.certificate, cert, "{name}");
+
+        let chain = anchors.path(&cert, &[], IN_2026, &BuiltinVerifier).unwrap();
+        assert_eq!(chain.len(), 2, "{name}");
+    }
+
+    for (name, curve, algorithm, len, non_residue_byte) in [
+        ("p256", Curve::P256, Ecdsa(Sha256), 32usize, 1u8),
+        ("p384", Curve::P384, Ecdsa(Sha384), 48usize, 1u8),
+        ("p521", Curve::P521, Ecdsa(Sha512), 66usize, 3u8),
+    ] {
+        let cert = certificate(name);
+        let PublicKey::Ecdsa { point, .. } = cert.public_key() else {
+            panic!("expected ECDSA key for {name}");
+        };
+        let cms = data(&format!("{name}.p7s"));
+        let parsed = SignedData::from_der(&cms).unwrap();
+        let signed = parsed.signer.attributes.unwrap().signed;
+        let signature = parsed.signer.signature;
+
+        let mut compressed = Vec::with_capacity(1 + len);
+        compressed.push(0x02 | (point[2 * len] & 1));
+        compressed.extend_from_slice(&point[1..1 + len]);
+        assert_eq!(
+            curve.uncompressed_point(&compressed).as_deref(),
+            Some(point.as_slice()),
+            "{name} decompresses to exact uncompressed point"
+        );
+        assert_eq!(
+            curve.uncompressed_point(point).as_deref(),
+            Some(point.as_slice()),
+            "{name} validates uncompressed point"
+        );
+        let compressed_key = PublicKey::Ecdsa {
+            curve,
+            point: compressed.clone(),
+        };
+        assert_eq!(
+            BuiltinVerifier.verify(&compressed_key, algorithm, &signed, signature),
+            Ok(()),
+            "{name} compressed"
+        );
+
+        let mut flipped_parity = compressed.clone();
+        flipped_parity[0] ^= 1;
+        assert_eq!(
+            BuiltinVerifier.verify(
+                &PublicKey::Ecdsa {
+                    curve,
+                    point: flipped_parity,
+                },
+                algorithm,
+                &signed,
+                signature,
+            ),
+            Err(VerifyError::Invalid),
+            "{name} flipped parity"
+        );
+
+        let mut non_residue = vec![0u8; 1 + len];
+        non_residue[0] = 0x02;
+        non_residue[len] = non_residue_byte;
+        let mut non_residue_odd = non_residue.clone();
+        non_residue_odd[0] = 0x03;
+
+        let mut x_ge_p = vec![0xFFu8; 1 + len];
+        x_ge_p[0] = 0x02;
+        let mut x_ge_p_odd = x_ge_p.clone();
+        x_ge_p_odd[0] = 0x03;
+
+        let mut inf_uncompressed = vec![0u8; 1 + 2 * len];
+        inf_uncompressed[0] = 0x04;
+
+        for bad_point in [
+            non_residue,
+            non_residue_odd,
+            x_ge_p,
+            x_ge_p_odd,
+            inf_uncompressed,
+        ] {
+            assert_eq!(curve.uncompressed_point(&bad_point), None, "{name}");
+            assert_eq!(
+                BuiltinVerifier.verify(
+                    &PublicKey::Ecdsa {
+                        curve,
+                        point: bad_point,
+                    },
+                    algorithm,
+                    &signed,
+                    signature,
+                ),
+                Err(VerifyError::Invalid),
+                "{name} invalid point"
+            );
+        }
+
+        let mut bad_prefix_00 = compressed.clone();
+        bad_prefix_00[0] = 0x00;
+        let mut bad_prefix_05 = compressed.clone();
+        bad_prefix_05[0] = 0x05;
+        let short = compressed[..len].to_vec();
+        let mut long = compressed.clone();
+        long.push(0);
+
+        for unsupported_point in [vec![0x00], bad_prefix_00, bad_prefix_05, short, long] {
+            assert_eq!(curve.uncompressed_point(&unsupported_point), None, "{name}");
+            assert_eq!(
+                BuiltinVerifier.verify(
+                    &PublicKey::Ecdsa {
+                        curve,
+                        point: unsupported_point,
+                    },
+                    algorithm,
+                    &signed,
+                    signature,
+                ),
+                Err(VerifyError::Unsupported),
+                "{name} unsupported encoding"
+            );
+        }
+    }
+}

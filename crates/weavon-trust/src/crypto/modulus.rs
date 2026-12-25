@@ -164,6 +164,26 @@ impl Modulus {
         self.pow(value, &self.bytes(&subtract(&self.n, &two).0))
     }
 
+    pub(super) fn sqrt_modulo_prime_3_mod_4(&self, value: &[u64]) -> Option<Limbs> {
+        if self.n.first()? & 3 != 3 {
+            return None;
+        }
+        let mut sum = self.n.clone();
+        let mut carry = 1u64;
+        for limb in &mut sum {
+            let (next, overflow) = limb.overflowing_add(carry);
+            *limb = next;
+            carry = u64::from(overflow);
+        }
+        let mut exponent = vec![0u64; sum.len()];
+        for at in 0..sum.len() {
+            let high = sum.get(at + 1).copied().unwrap_or(carry);
+            exponent[at] = (sum[at] >> 2) | (high << 62);
+        }
+        let root = self.pow(value, &self.bytes(&exponent));
+        (self.mul(&root, &root) == value).then_some(root)
+    }
+
     pub(super) fn bytes(&self, number: &[u64]) -> Vec<u8> {
         let mut bytes: Vec<u8> = number.iter().flat_map(|limb| limb.to_le_bytes()).collect();
         bytes.truncate(self.byte_len);

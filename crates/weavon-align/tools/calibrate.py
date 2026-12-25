@@ -310,7 +310,7 @@ def main():
     rules = (("Dice", lambda w: None), ("Dice weighted by rarity", lambda w: w),
              ("Weighted, no function words", NoStopWords))
     for rule, weight in rules:
-        for threshold in (0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60):
+        for threshold in (0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60):
             def rate(pairs, want):
                 hits = sum((dice(a, b, weight(w)) >= threshold) == want for a, b, w in pairs)
                 return f"{100 * (len(pairs) - hits) / max(len(pairs), 1):.1f} %"
@@ -318,6 +318,15 @@ def main():
                   f"| {rate(edits['two words added'], True)} | {rate(labels_edit, True)} "
                   f"| {rate(unrelated, False)} | {rate(labels_unrelated, False)} "
                   f"| {rate(adversarial, False)} |")
+    print()
+    print("Short equal-count edits (weighted, no function words):")
+    for a, b in (
+        ("Total sales", "Net total quarterly revenue"),
+        ("See Table 1", "Refer to Table 2"),
+        ("Weather report for Monday", "Quarterly revenue grew"),
+    ):
+        score = dice(tokens(a), tokens(b), NoStopWords(Weights(["X", a, "Y"])))
+        print(f"  {a!r} -> {b!r}: {100 * score:.1f} %")
     print()
     print("Rule 5: the split, the join and a short unrelated insert.")
     print()

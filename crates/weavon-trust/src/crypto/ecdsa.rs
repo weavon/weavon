@@ -184,13 +184,66 @@ impl Field {
         Some(self.element(&self.p.to_montgomery(&number)))
     }
 
-    fn point(&self, x: &[u8], y: &[u8], b: &[u8]) -> Option<JacobianPoint> {
-        let (x, y, b) = (self.read(x)?, self.read(y)?, self.read(b)?);
+    fn rhs(&self, x: &Element, b: &Element) -> Element {
         let one = self.one();
         let three = self.sum(&self.twice(&one), &one);
-        let slope = self.sub(&self.mul(&x, &x), &three);
-        let right = self.sum(&self.mul(&slope, &x), &b);
-        (self.mul(&y, &y) == right).then_some(JacobianPoint { x, y, z: one })
+        let slope = self.sub(&self.mul(x, x), &three);
+        self.sum(&self.mul(&slope, x), b)
+    }
+
+    fn point(&self, x: &[u8], y: &[u8], b: &[u8]) -> Option<JacobianPoint> {
+        let (x, y, b) = (self.read(x)?, self.read(y)?, self.read(b)?);
+        let right = self.rhs(&x, &b);
+        (self.mul(&y, &y) == right).then_some(JacobianPoint {
+            x,
+            y,
+            z: self.one(),
+        })
+    }
+
+    fn compressed_point(&self, x: &[u8], odd: bool, b: &[u8]) -> Option<(JacobianPoint, Limbs)> {
+        let (x, b) = (self.read(x)?, self.read(b)?);
+        let right = self.rhs(&x, &b);
+        let mut y = self.element(&self.p.sqrt_modulo_prime_3_mod_4(self.limbs(&right))?);
+        let mut y_std = self.p.montgomery_reduce(self.limbs(&y));
+        if (y_std.first().copied().unwrap_or(0) & 1 == 1) != odd {
+            let zero = [0; MOST_LIMBS];
+            y = self.sub(&zero, &y);
+            y_std = self.p.sub(self.limbs(&zero), &y_std);
+        }
+        if (y_std.first().copied().unwrap_or(0) & 1 == 1) != odd {
+            return None;
+        }
+        Some((
+            JacobianPoint {
+                x,
+                y,
+                z: self.one(),
+            },
+            y_std,
+        ))
+    }
+
+    fn decode_key(
+        &self,
+        key: &[u8],
+        b: &[u8],
+    ) -> Result<(JacobianPoint, Option<Limbs>), VerifyError> {
+        let len = self.p.byte_len();
+        match key.split_first() {
+            Some((&4, rest)) if rest.len() == 2 * len => {
+                let (x, y) = rest.split_at(len);
+                let point = self.point(x, y, b).ok_or(VerifyError::Invalid)?;
+                Ok((point, None))
+            }
+            Some((prefix @ (2 | 3), x)) if x.len() == len => {
+                let (point, y) = self
+                    .compressed_point(x, *prefix == 3, b)
+                    .ok_or(VerifyError::Invalid)?;
+                Ok((point, Some(y)))
+            }
+            _ => Err(VerifyError::Unsupported),
+        }
     }
 
     fn double(&self, point: &JacobianPoint) -> JacobianPoint {
@@ -263,32 +316,44 @@ impl Field {
     }
 }
 
+fn parameters(curve: Curve) -> &'static Parameters {
+    match curve {
+        Curve::P256 => &P256,
+        Curve::P384 => &P384,
+        Curve::P521 => &P521,
+    }
+}
+
+pub(super) fn uncompressed_point(curve: Curve, key: &[u8]) -> Option<Vec<u8>> {
+    let parameters = parameters(curve);
+    let field = Field::new(parameters.p)?;
+    let (_, y) = field.decode_key(key, parameters.b).ok()?;
+    match y {
+        None => Some(key.to_vec()),
+        Some(y) => {
+            let mut out = Vec::with_capacity(1 + 2 * parameters.p.len());
+            out.push(4);
+            out.extend_from_slice(&key[1..]);
+            out.extend_from_slice(&field.p.bytes(&y));
+            Some(out)
+        }
+    }
+}
+
 pub(super) fn verify(
     curve: Curve,
     key: &[u8],
     digest: &[u8],
     signature: &[u8],
 ) -> Result<(), VerifyError> {
-    let parameters = match curve {
-        Curve::P256 => &P256,
-        Curve::P384 => &P384,
-        Curve::P521 => &P521,
-    };
-    let len = parameters.p.len();
-    let coordinates = key
-        .strip_prefix(&[4])
-        .filter(|rest| rest.len() == 2 * len)
-        .ok_or(VerifyError::Unsupported)?;
-    let (x, y) = coordinates.split_at(len);
+    let parameters = parameters(curve);
     let unsupported = VerifyError::Unsupported;
     let field = Field::new(parameters.p).ok_or(unsupported)?;
     let order = Modulus::new(parameters.n).ok_or(unsupported)?;
     let base = field
         .point(parameters.x, parameters.y, parameters.b)
         .ok_or(unsupported)?;
-    let key = field
-        .point(x, y, parameters.b)
-        .ok_or(VerifyError::Invalid)?;
+    let (key, _) = field.decode_key(key, parameters.b)?;
 
     let (r, s) = read_signature(signature).ok_or(VerifyError::Invalid)?;
     let scalar = |bytes: &[u8]| order.number(bytes).filter(|number| !is_zero(number));
