@@ -110,14 +110,20 @@ fn read_html(
 /// read the rest as text. The newlines stay, so the positions do not move.
 fn blank_doctype_subset(input: &str) -> Option<String> {
     let bytes = input.as_bytes();
-    let bang = text::find_any(bytes, *b"!", |index| {
-        index > 0
-            && bytes.copy_at(index - 1) == b'<'
+    let mut off = 0;
+    let start = loop {
+        let rel = input.get(off..)?.find('!')?;
+        let bang = off + rel;
+        if bang > 0
+            && bytes.copy_at(bang - 1) == b'<'
             && bytes
-                .get(index - 1..index + 8)
-                .is_some_and(|start| start.eq_ignore_ascii_case(b"<!DOCTYPE"))
-    })?;
-    let start = bang - 1;
+                .get(bang - 1..bang + 8)
+                .is_some_and(|head| head.eq_ignore_ascii_case(b"<!DOCTYPE"))
+        {
+            break bang - 1;
+        }
+        off = bang + 1;
+    };
     let subset = weavon_core::shared::xml_scan::doctype_subset(bytes.at(start..))?;
     let mut blanked = bytes.to_vec();
     for byte in blanked.at_mut(start + subset.start..start + subset.end) {
@@ -126,6 +132,58 @@ fn blank_doctype_subset(input: &str) -> Option<String> {
         }
     }
     String::from_utf8(blanked).ok()
+}
+
+pub(crate) fn push_usize(out: &mut Text, mut n: usize) {
+    let mut buf = [0u8; 20];
+    let mut pos = buf.len();
+    loop {
+        pos -= 1;
+        buf[pos] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    if let Ok(s) = std::str::from_utf8(&buf[pos..]) {
+        out.push_str(s);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn stop_to_error(
+    stop: Stop,
+    input: &str,
+    tokens: &CompactTokens,
+    max_table_cells: usize,
+    max_dom_bytes: usize,
+) -> Error {
+    Error::Parse(match stop {
+        Stop::TooDeep => text_from("the document is nested too deeply"),
+        Stop::TooLarge => {
+            let mut msg = text_from("the tables need more than ");
+            push_usize(&mut msg, max_table_cells);
+            msg.push_str(" cells that the input does not write");
+            msg
+        }
+        Stop::MathMemory => {
+            let mut msg = text_from("the MathML needs more than ");
+            push_usize(&mut msg, max_dom_bytes);
+            msg.push_str(" bytes of memory");
+            msg
+        }
+        Stop::Timeout => return Error::Timeout,
+        Stop::Cancelled => return Error::Cancelled,
+        Stop::Fail | Stop::Budget => text_from("the document needs too much backtracking"),
+        Stop::Fatal(index) => {
+            if index < tokens.tokens.len() {
+                Text::new(weavon_tagsoup::show_compact_token(input, tokens, index))
+            } else {
+                Text::default()
+            }
+        }
+    })
 }
 
 struct Page<'a> {
@@ -186,39 +244,13 @@ fn read_document(
     parser.deadline = deadline;
     parser.cancel = cancel;
     let mut blocks = parser.document().map_err(|stop| {
-        Error::Parse(match stop {
-            Stop::TooDeep => text_from("the document is nested too deeply"),
-            Stop::TooLarge => {
-                use std::fmt::Write as _;
-                let mut msg = Text::default();
-                let _ = write!(
-                    msg,
-                    "the tables need more than {} cells that the input does not write",
-                    limits.limits.max_table_cells
-                );
-                msg
-            }
-            Stop::MathMemory => {
-                use std::fmt::Write as _;
-                let mut msg = Text::default();
-                let _ = write!(
-                    msg,
-                    "the MathML needs more than {} bytes of memory",
-                    xml_budget.limits.max_dom_bytes
-                );
-                msg
-            }
-            Stop::Timeout => return Error::Timeout,
-            Stop::Cancelled => return Error::Cancelled,
-            Stop::Fail | Stop::Budget => text_from("the document needs too much backtracking"),
-            Stop::Fatal(index) => {
-                if index < tokens.tokens.len() {
-                    Text::new(weavon_tagsoup::show_compact_token(input, &tokens, index))
-                } else {
-                    Text::default()
-                }
-            }
-        })
+        stop_to_error(
+            stop,
+            input,
+            &tokens,
+            limits.limits.max_table_cells,
+            xml_budget.limits.max_dom_bytes,
+        )
     })?;
     xml_budget.commit(parser.math_memory.used());
     let line_index = std::cell::OnceCell::new();

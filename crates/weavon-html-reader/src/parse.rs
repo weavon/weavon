@@ -431,14 +431,36 @@ impl<'a> Parser<'a> {
 
     #[inline]
     fn node(&self, index: usize) -> Option<Node<'a>> {
-        let token = self.tokens.tokens.get(index)?;
-        let mark = self.marks.get(index)?;
+        let &mark = self.marks.get(index)?;
         Some(match mark.kind {
-            CompactKind::Open => Node::Open(mark.tag, token.attr_range()),
+            CompactKind::Open => Node::Open(mark.tag, self.tokens.tokens.get(index)?.attr_range()),
             CompactKind::Close => Node::Close(mark.tag),
-            CompactKind::Text => Node::Text(self.tokens.resolve(self.input, token.text)),
+            CompactKind::Text => {
+                let token = self.tokens.tokens.get(index)?;
+                Node::Text(self.tokens.resolve(self.input, token.text))
+            }
             CompactKind::Comment => Node::Comment,
         })
+    }
+
+    #[inline]
+    pub(crate) fn is_close_at(&self, index: usize, tag: Tag) -> bool {
+        self.is_close(index, tag)
+    }
+
+    #[inline]
+    pub(crate) fn at_open_at(&self, index: usize, tag: Tag) -> bool {
+        self.marks
+            .get(index)
+            .is_some_and(|mark| mark.kind == CompactKind::Open && mark.tag == tag)
+    }
+
+    #[inline]
+    pub(crate) fn open_attr_range_at(&self, index: usize) -> AttrRange {
+        self.tokens
+            .tokens
+            .get(index)
+            .map_or(AttrRange { start: 0, len: 0 }, |token| token.attr_range())
     }
 
     #[inline]
@@ -683,15 +705,11 @@ impl<'a> Parser<'a> {
         let len = self.marks.len();
         let scan_start = self.pos.saturating_add(1).min(len);
         let scan_end = scan_start.saturating_add(64).min(len);
-        if let Some(rel) = self
-            .marks
-            .get(scan_start..scan_end)
-            .and_then(|slice| {
-                slice
-                    .iter()
-                    .position(|mark| mark.kind == CompactKind::Close && mark.tag == tag)
-            })
-        {
+        if let Some(rel) = self.marks.get(scan_start..scan_end).and_then(|slice| {
+            slice
+                .iter()
+                .position(|mark| mark.kind == CompactKind::Close && mark.tag == tag)
+        }) {
             return Some(scan_start + rel);
         }
         if scan_end == len {

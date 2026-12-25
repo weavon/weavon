@@ -36,29 +36,32 @@ impl<'a> Parser<'a> {
 
     pub(super) fn inline(&mut self, out: &mut Inlines) -> Parse<()> {
         self.step()?;
-        let Some(node) = self.peek() else {
+        let Some(&mark) = self.marks.get(self.pos) else {
             return Err(Stop::Fail);
         };
         self.furthest_failure = self.furthest_failure.max(self.pos);
-        match node {
-            Node::Text(text) => {
+        match mark.kind {
+            CompactKind::Text => {
+                let text = self.token_text(self.pos);
                 self.pos += 1;
                 self.text(text, out);
             }
-            Node::Comment => self.raw_inline(out),
-            Node::Close(tag) => {
-                if !self.raw_inline_allowed(tag) {
+            CompactKind::Comment => self.raw_inline(out),
+            CompactKind::Close => {
+                if !self.raw_inline_allowed(mark.tag) {
                     return Err(Stop::Fail);
                 }
                 self.raw_inline(out);
             }
-            Node::Open(tag, attr_range) => {
+            CompactKind::Open => {
+                let tag = mark.tag;
                 let (start, before) = (self.pos, out.0.len());
                 if let Some(wrap) = wrapper(tag)
                     && let Some(text) = self.only_text()
                 {
                     self.wrapped_text(text, wrap, out)?;
                 } else {
+                    let attr_range = self.open_attr_range_at(self.pos);
                     let flag = if self.in_plain {
                         FAILED_IN_PLAIN
                     } else {
