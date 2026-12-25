@@ -399,15 +399,6 @@ pub(super) fn fetch_input_url(
 /// Reads the input files (local files, standard input, or HTTP(S) URLs).
 /// An empty list or `-` is standard input.
 pub(super) fn read_inputs(inputs: &[String], context: &mut Context) -> Result<Vec<RawInput>> {
-    read_inputs_with_stdin(inputs, None, None, context)
-}
-
-pub(super) fn read_inputs_with_stdin(
-    inputs: &[String],
-    mut buffered_stdin: Option<Vec<u8>>,
-    mut save_stdin: Option<&mut Option<Vec<u8>>>,
-    context: &mut Context,
-) -> Result<Vec<RawInput>> {
     let mut stdin_used = false;
     let mut out = Vec::new();
     let max_bytes = context.limits.max_input_size;
@@ -425,16 +416,9 @@ pub(super) fn read_inputs_with_stdin(
                 ));
             }
             stdin_used = true;
-            let bytes = match buffered_stdin.take() {
-                Some(bytes) => bytes,
-                None => read_stdin_limited(max_bytes)?,
-            };
-            if let Some(slot) = save_stdin.take() {
-                *slot = Some(bytes.clone());
-            }
             out.push(RawInput {
                 name: String::new(),
-                bytes,
+                bytes: read_stdin_limited(max_bytes)?,
                 content_type: None,
             });
         } else if super::is_http_url(&path) {

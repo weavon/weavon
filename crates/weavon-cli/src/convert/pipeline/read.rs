@@ -16,18 +16,12 @@ pub(super) fn read_key(
     east_asian_line_breaks: bool,
 ) -> Option<ReadKey> {
     let from = FormatId::from_name(&format.from_spec.name);
-    if format.needs_source_layout
-        || format.preserves_office_shadow()
-        || from == Some(FormatId::T2t)
-        || matches!(reader, InputReader::Join(join) if !join.one_read)
+    if format.needs_source_layout || format.preserves_office_shadow() || from == Some(FormatId::T2t)
     {
         return None;
     }
     let mut options = options.clone();
-    let exp = options.extensions;
-    let join_expands_charts =
-        matches!(reader, InputReader::Join(_)) && exp.contains(Extension::XCharts);
-    if !exp.contains(Extension::XInclude) && !join_expands_charts {
+    if !options.extensions.contains(Extension::XInclude) {
         if from != Some(FormatId::Ipynb) {
             options.output_format = None;
         }
@@ -43,11 +37,24 @@ pub(super) fn read_key(
 }
 
 #[derive(Clone)]
+enum KeptDoc {
+    Document {
+        doc: Pandoc,
+        media: weavon::MediaBag,
+    },
+    Joined(join::JoinedRead),
+}
+
+#[derive(Clone)]
 struct KeptRead {
     key: ReadKey,
-    doc: Pandoc,
-    media: weavon::MediaBag,
+    content: KeptDoc,
     log: Vec<LogMessage>,
+}
+
+pub(super) enum ReusedRead {
+    Document(Pandoc),
+    Joined(join::JoinedRead),
 }
 
 pub(in crate::convert) struct SharedRead {
@@ -57,7 +64,6 @@ pub(in crate::convert) struct SharedRead {
     log_start: usize,
     replayed: Option<std::ops::Range<usize>>,
     kept: Option<KeptRead>,
-    stdin: Option<Vec<u8>>,
     pub(super) warned_deprecated_reader: bool,
 }
 
@@ -70,7 +76,6 @@ impl SharedRead {
             log_start: context.log().len(),
             replayed: None,
             kept: None,
-            stdin: None,
             warned_deprecated_reader: false,
         }
     }
@@ -82,7 +87,11 @@ impl SharedRead {
         }
     }
 
-    pub(super) fn reuse(&mut self, key: Option<&ReadKey>, context: &mut Context) -> Option<Pandoc> {
+    pub(super) fn reuse(
+        &mut self,
+        key: Option<&ReadKey>,
+        context: &mut Context,
+    ) -> Option<ReusedRead> {
         let kept = self.kept.as_ref().filter(|kept| Some(&kept.key) == key)?;
         let kept = if self.last {
             self.kept.take()?
@@ -92,8 +101,13 @@ impl SharedRead {
         let start = context.log().len();
         context.append_log(kept.log);
         self.replayed = Some(start..context.log().len());
-        context.media = kept.media;
-        Some(kept.doc)
+        match kept.content {
+            KeptDoc::Document { doc, media } => {
+                context.media = media;
+                Some(ReusedRead::Document(doc))
+            }
+            KeptDoc::Joined(joined) => Some(ReusedRead::Joined(joined)),
+        }
     }
 
     pub(super) fn keep(
@@ -109,8 +123,30 @@ impl SharedRead {
         {
             self.kept = Some(KeptRead {
                 key,
-                doc: doc.clone(),
-                media: context.media.clone(),
+                content: KeptDoc::Document {
+                    doc: doc.clone(),
+                    media: context.media.clone(),
+                },
+                log: context.log().at(read_start..).to_vec(),
+            });
+        }
+    }
+
+    pub(super) fn keep_joined(
+        &mut self,
+        key: Option<ReadKey>,
+        joined: &join::JoinedRead,
+        read_start: usize,
+        context: &Context,
+    ) {
+        if let Some(key) = key
+            && joined.is_reusable()
+            && self.kept.is_none()
+            && !self.last
+        {
+            self.kept = Some(KeptRead {
+                key,
+                content: KeptDoc::Joined(joined.clone()),
                 log: context.log().at(read_start..).to_vec(),
             });
         }
@@ -128,47 +164,6 @@ impl SharedRead {
     }
 }
 
-type StdinPlan<'a> = (Option<Vec<u8>>, Option<&'a mut Option<Vec<u8>>>, bool);
-
-pub(super) fn prepare_stdin_read<'a>(
-    shared: Option<&'a mut SharedRead>,
-    reader: &InputReader,
-    inputs: &[String],
-    later_output: bool,
-) -> Result<StdinPlan<'a>> {
-    let buffers_join_stdin = matches!(reader, InputReader::Join(_))
-        && inputs.iter().any(|input| input == "-")
-        && !inputs.iter().any(|input| is_http_url(input));
-    let (buffered_stdin, json_passthrough, save_stdin) = match shared {
-        Some(shared) => {
-            let buffered = buffers_join_stdin
-                .then(|| {
-                    if shared.last {
-                        shared.stdin.take()
-                    } else {
-                        shared.stdin.clone()
-                    }
-                })
-                .flatten();
-            let passthrough = shared.last;
-            let save = (buffers_join_stdin && !shared.last && shared.stdin.is_none())
-                .then_some(&mut shared.stdin);
-            (buffered, passthrough, save)
-        }
-        None => (None, true, None),
-    };
-    let streamed = inputs.is_empty()
-        || inputs
-            .iter()
-            .any(|input| is_http_url(input) || (input == "-" && buffered_stdin.is_none()));
-    if later_output && streamed {
-        return Err(opt_err!(
-            "weavon: these outputs need separate reads of the input, but standard input and a URL are read one time only. Give the input as a file."
-        ));
-    }
-    Ok((buffered_stdin, save_stdin, json_passthrough))
-}
-
 /// What the reader phase gets besides the job and the format plan.
 pub(super) struct ReadRequest<'r> {
     pub(super) reader: &'r mut InputReader,
@@ -176,8 +171,6 @@ pub(super) struct ReadRequest<'r> {
     pub(super) setup: &'r mut WriterSetup,
     pub(super) clipped_page: Option<clipper::ClippedPage>,
     pub(super) preloaded: Option<RawInput>,
-    pub(super) buffered_stdin: Option<Vec<u8>>,
-    pub(super) save_stdin: Option<&'r mut Option<Vec<u8>>>,
     pub(super) apply_east_asian: bool,
     pub(super) json_passthrough: bool,
     pub(super) envelope_facts: Option<&'r mut Option<Facts>>,
@@ -187,6 +180,8 @@ pub(super) struct ReadRequest<'r> {
 pub(super) enum ReadOutcome {
     /// The reader made a document.
     Document(ReadDocument),
+    /// A joined build read its parts before per-output chart expansion.
+    Joined(join::JoinedRead, ReadAudit),
     /// The JSON input went to the output unchanged.
     Finished(Converted),
 }
@@ -195,6 +190,7 @@ pub(super) enum ReadOutcome {
 pub(super) struct ReadDocument {
     pub(super) doc: Pandoc,
     pub(super) cached: CachedSteps,
+    pub(super) reusable: bool,
     pub(super) audit: ReadAudit,
 }
 
@@ -213,9 +209,169 @@ pub(super) struct ReadAudit {
     pub(super) read_state: Option<(weavon::BlockHash, weavon::ast::Meta)>,
 }
 
+pub(super) enum LoadedDocument {
+    Ready {
+        doc: Pandoc,
+        read_blocks: Option<Vec<Block>>,
+        include_deps: Vec<weavon::cache::DepDigest>,
+        audit: ReadAudit,
+    },
+    Finished(Converted),
+}
+
+pub(super) struct ReadHooks<'a, 'b, 'c> {
+    pub(super) capture: &'a Option<&'b mut Option<Pandoc>>,
+    pub(super) loss: &'a Option<&'b mut LossCapture>,
+    pub(super) post_process: &'a Option<PostProcessHook<'c>>,
+}
+
+/// Reuses a shared read or reads, resolves, and caches the document for one
+/// output target.
+pub(super) fn load_document(
+    job: &Job<'_>,
+    format: &FormatPlan<'_>,
+    from: String,
+    mut shared: Option<&mut SharedRead>,
+    request: ReadRequest<'_>,
+    hooks: ReadHooks<'_, '_, '_>,
+    context: &mut Context,
+) -> Result<LoadedDocument> {
+    let key = shared.as_ref().and_then(|_| {
+        read_key(
+            format,
+            request.reader,
+            request.reader_options,
+            request.apply_east_asian,
+        )
+    });
+    let later_output = shared
+        .as_deref_mut()
+        .is_some_and(|shared| shared.from.replace(from).is_some());
+    let reused = shared
+        .as_deref_mut()
+        .and_then(|shared| shared.reuse(key.as_ref(), context));
+    if let Some(reused) = reused {
+        context.hold_messages();
+        load_translations(
+            reader_language(job.settings).as_deref(),
+            Phase::Reader,
+            job.data_dir,
+            context,
+        );
+        context.release_messages();
+        let doc = match reused {
+            ReusedRead::Document(doc) => doc,
+            ReusedRead::Joined(joined) => finish_joined_read(
+                job,
+                format,
+                joined,
+                &mut request.setup.file_metadata,
+                request.reader_options,
+                request.envelope_facts.and_then(Option::as_mut),
+                context,
+            )?,
+        };
+        return Ok(LoadedDocument::Ready {
+            doc,
+            read_blocks: None,
+            include_deps: Vec::new(),
+            audit: ReadAudit::default(),
+        });
+    }
+    let streamed = job.inputs.is_empty()
+        || job
+            .inputs
+            .iter()
+            .any(|input| input == "-" || is_http_url(input));
+    if later_output && streamed {
+        return Err(opt_err!(
+            "weavon: these outputs need separate reads of the input, but standard input and a URL are read one time only. Give the input as a file."
+        ));
+    }
+    let ReadRequest {
+        reader,
+        reader_options,
+        setup,
+        clipped_page,
+        preloaded,
+        apply_east_asian,
+        mut envelope_facts,
+        ..
+    } = request;
+    let request = ReadRequest {
+        reader,
+        reader_options,
+        setup,
+        clipped_page,
+        preloaded,
+        apply_east_asian,
+        json_passthrough: shared.as_ref().is_none_or(|shared| shared.last),
+        envelope_facts: envelope_facts.as_deref_mut(),
+    };
+    context.report_progress(&ProgressEvent::new(Stage::Read));
+    let read_start = context.log().len();
+    match read_document(
+        job,
+        format,
+        request,
+        hooks.capture,
+        hooks.loss,
+        hooks.post_process,
+        context,
+    )? {
+        ReadOutcome::Document(ReadDocument {
+            mut doc,
+            cached,
+            reusable,
+            audit,
+        }) => {
+            let read_blocks = (!context.span_table().is_empty()).then(|| doc.blocks.clone());
+            resolve_document(
+                job,
+                &mut doc,
+                &cached,
+                &mut setup.file_metadata,
+                reader_options,
+                envelope_facts.and_then(Option::as_mut),
+                context,
+            )?;
+            if reusable && let Some(shared) = shared {
+                shared.keep(key, &doc, read_start, context);
+            }
+            Ok(LoadedDocument::Ready {
+                doc,
+                read_blocks,
+                include_deps: cached.include_deps,
+                audit,
+            })
+        }
+        ReadOutcome::Joined(joined, audit) => {
+            if let Some(shared) = shared {
+                shared.keep_joined(key, &joined, read_start, context);
+            }
+            let doc = finish_joined_read(
+                job,
+                format,
+                joined,
+                &mut setup.file_metadata,
+                reader_options,
+                envelope_facts.and_then(Option::as_mut),
+                context,
+            )?;
+            Ok(LoadedDocument::Ready {
+                doc,
+                read_blocks: None,
+                include_deps: Vec::new(),
+                audit,
+            })
+        }
+        ReadOutcome::Finished(converted) => Ok(LoadedDocument::Finished(converted)),
+    }
+}
+
 /// Reads the document from the clipped page, the persistent cache or the
 /// inputs. Canonical Pandoc JSON can go to the output unchanged.
-pub(super) fn read_document(
+fn read_document(
     job: &Job<'_>,
     format: &FormatPlan<'_>,
     request: ReadRequest<'_>,
@@ -246,8 +402,6 @@ pub(super) fn read_document(
         setup,
         clipped_page,
         preloaded,
-        buffered_stdin,
-        save_stdin,
         apply_east_asian,
         json_passthrough,
         envelope_facts,
@@ -260,6 +414,7 @@ pub(super) fn read_document(
     } = setup;
     let mut office_events = Vec::new();
     let mut cached = CachedSteps::default();
+    let mut reusable = true;
     let doc = if let Some(page) = clipped_page {
         let facts =
             envelope_facts.map(|slot| slot.insert(Facts::of_input(&page.bytes, &page.final_url)));
@@ -315,7 +470,7 @@ pub(super) fn read_document(
     } else {
         let mut raw = match preloaded {
             Some(input) => vec![input],
-            None => read_inputs_with_stdin(inputs, buffered_stdin, save_stdin, context)?,
+            None => read_inputs(inputs, context)?,
         };
         let mut facts = envelope_facts.map(|slot| slot.insert(Facts::new()));
         if let Some(facts) = &mut facts {
@@ -366,11 +521,31 @@ pub(super) fn read_document(
             return Ok(ReadOutcome::Finished(converted));
         }
         // The reader takes the input bytes, so they are freed before the writer runs.
-        let mut parsed = read_scanned(reader, job, format, raw, reader_options, facts, context)?;
-        if apply_east_asian {
-            remove_east_asian_line_breaks(&mut parsed);
+        if let InputReader::Join(join) = reader {
+            let mut joined =
+                read_joined_parts(join, job, format, raw, reader_options, facts, context)?;
+            if apply_east_asian {
+                joined.remove_east_asian_line_breaks();
+            }
+            if joined.has_charts() {
+                return Ok(ReadOutcome::Joined(
+                    joined,
+                    ReadAudit {
+                        office_events,
+                        read_state: None,
+                    },
+                ));
+            }
+            reusable = joined.is_reusable();
+            joined.finish(&to_spec.name, settings, None, context)?
+        } else {
+            let mut parsed =
+                read_scanned(reader, job, format, raw, reader_options, facts, context)?;
+            if apply_east_asian {
+                remove_east_asian_line_breaks(&mut parsed);
+            }
+            parsed
         }
-        parsed
     };
     // A native DOCX to DOCX or PPTX to PPTX run of one file keeps the source
     // package when the reader saved it. The state of the document after the
@@ -385,11 +560,62 @@ pub(super) fn read_document(
     Ok(ReadOutcome::Document(ReadDocument {
         doc,
         cached,
+        reusable,
         audit: ReadAudit {
             office_events,
             read_state,
         },
     }))
+}
+
+fn finish_joined_read(
+    job: &Job<'_>,
+    format: &FormatPlan<'_>,
+    joined: join::JoinedRead,
+    file_metadata: &mut Option<weavon::ast::Meta>,
+    reader_options: &ReaderOptions,
+    mut facts: Option<&mut Facts>,
+    context: &mut Context,
+) -> Result<Pandoc> {
+    let mut doc = joined.finish(
+        &format.to_spec.name,
+        job.settings,
+        facts.as_deref_mut(),
+        context,
+    )?;
+    resolve_document(
+        job,
+        &mut doc,
+        &CachedSteps::default(),
+        file_metadata,
+        reader_options,
+        facts,
+        context,
+    )?;
+    Ok(doc)
+}
+
+fn read_joined_parts(
+    join: &mut join::JoinReader,
+    job: &Job<'_>,
+    format: &FormatPlan<'_>,
+    mut raw: Vec<RawInput>,
+    options: &ReaderOptions,
+    facts: Option<&mut Facts>,
+    context: &mut Context,
+) -> Result<join::JoinedRead> {
+    let mut joined = join::JoinedRead::default();
+    scan_reads(facts, context, &mut |context| {
+        joined = join.read_parts(
+            &format.from_spec.name,
+            job.settings,
+            std::mem::take(&mut raw),
+            options,
+            context,
+        )?;
+        Ok(())
+    })?;
+    Ok(joined)
 }
 
 fn try_passthrough_json(

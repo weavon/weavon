@@ -63,6 +63,28 @@ fn diagram_output_for_writer(writer: &str) -> Option<DiagramOutput> {
 
 #[cold]
 #[inline(never)]
+pub(super) fn expand_charts_for_source(
+    doc: &mut Pandoc,
+    source_file: Option<String>,
+    writer: &str,
+    settings: &Settings,
+    context: &mut Context,
+) -> Result<()> {
+    if let Some(output) = diagram_output_for_writer(writer) {
+        let charts = ChartOptions {
+            output,
+            source_file,
+            root: settings.native.include_root.clone(),
+            allow_outside_root: settings.native.allow_include_outside,
+            ..ChartOptions::default()
+        };
+        expand_charts(doc, &charts, context)?;
+    }
+    Ok(())
+}
+
+#[cold]
+#[inline(never)]
 pub(super) fn charts(
     doc: &mut Pandoc,
     inputs: &[String],
@@ -71,17 +93,9 @@ pub(super) fn charts(
     settings: &Settings,
     context: &mut Context,
 ) -> Result<()> {
-    if reader_options.extensions.contains(Extension::XCharts)
-        && let Some(output) = diagram_output_for_writer(writer)
-    {
-        let charts = ChartOptions {
-            output,
-            source_file: inputs.first().filter(|input| *input != "-").cloned(),
-            root: settings.native.include_root.clone(),
-            allow_outside_root: settings.native.allow_include_outside,
-            ..ChartOptions::default()
-        };
-        expand_charts(doc, &charts, context)?;
+    if reader_options.extensions.contains(Extension::XCharts) {
+        let source_file = inputs.first().filter(|input| *input != "-").cloned();
+        expand_charts_for_source(doc, source_file, writer, settings, context)?;
     }
     Ok(())
 }

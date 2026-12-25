@@ -8,10 +8,7 @@ mod read;
 mod transform;
 
 pub(super) use read::SharedRead;
-use read::{
-    ReadAudit, ReadDocument, ReadOutcome, ReadRequest, expand_document, read_document, read_key,
-    resolve_document,
-};
+use read::{LoadedDocument, ReadHooks, ReadRequest, expand_document, load_document};
 pub(crate) use transform::apply_filters;
 use transform::{audit_loss, finish_document, run_filters, set_writer_options};
 
@@ -184,75 +181,37 @@ pub(super) fn convert_with_cache(
             .extensions
             .contains(Extension::EastAsianLineBreaks)
             && settings.wrap == WrapOption::WrapPreserve);
-    let key = shared
-        .as_ref()
-        .and_then(|_| read_key(&format, &reader, &reader_options, apply_east_asian));
-    let later_output = shared
-        .as_deref_mut()
-        .is_some_and(|shared| shared.from.replace(from).is_some());
-    let reused = shared
-        .as_deref_mut()
-        .and_then(|shared| shared.reuse(key.as_ref(), context));
-    let (mut doc, read_blocks, include_deps, audit) = match reused {
-        Some(doc) => {
-            context.hold_messages();
-            load_translations(
-                reader_language(settings).as_deref(),
-                Phase::Reader,
-                data_dir,
-                context,
-            );
-            context.release_messages();
-            (doc, None, Vec::new(), ReadAudit::default())
-        }
-        None => {
-            let (buffered_stdin, save_stdin, json_passthrough) =
-                read::prepare_stdin_read(shared.as_deref_mut(), &reader, inputs, later_output)?;
-            let request = ReadRequest {
-                reader: &mut reader,
-                reader_options: &reader_options,
-                setup: &mut setup,
-                clipped_page,
-                preloaded,
-                buffered_stdin,
-                save_stdin,
-                apply_east_asian,
-                json_passthrough,
-                envelope_facts: envelope_facts.as_deref_mut(),
-            };
-            context.report_progress(&ProgressEvent::new(Stage::Read));
-            let read_start = context.log().len();
-            let ReadDocument {
-                mut doc,
-                cached,
-                audit,
-            } = match read_document(
-                &job,
-                &format,
-                request,
-                &capture,
-                &loss,
-                &post_process,
-                context,
-            )? {
-                ReadOutcome::Document(read) => read,
-                ReadOutcome::Finished(converted) => return Ok(converted),
-            };
-            let read_blocks = (!context.span_table().is_empty()).then(|| doc.blocks.clone());
-            resolve_document(
-                &job,
-                &mut doc,
-                &cached,
-                &mut setup.file_metadata,
-                &reader_options,
-                envelope_facts.as_deref_mut().and_then(Option::as_mut),
-                context,
-            )?;
-            if let Some(shared) = shared.as_deref_mut() {
-                shared.keep(key, &doc, read_start, context);
-            }
-            (doc, read_blocks, cached.include_deps, audit)
-        }
+    let request = ReadRequest {
+        reader: &mut reader,
+        reader_options: &reader_options,
+        setup: &mut setup,
+        clipped_page,
+        preloaded,
+        apply_east_asian,
+        json_passthrough: true,
+        envelope_facts: envelope_facts.as_deref_mut(),
+    };
+    let hooks = ReadHooks {
+        capture: &capture,
+        loss: &loss,
+        post_process: &post_process,
+    };
+    let (mut doc, read_blocks, include_deps, audit) = match load_document(
+        &job,
+        &format,
+        from,
+        shared.as_deref_mut(),
+        request,
+        hooks,
+        context,
+    )? {
+        LoadedDocument::Ready {
+            doc,
+            read_blocks,
+            include_deps,
+            audit,
+        } => (doc, read_blocks, include_deps, audit),
+        LoadedDocument::Finished(converted) => return Ok(converted),
     };
     expand_document(
         &job,
@@ -509,7 +468,7 @@ fn resolve_formats<'a>(
     };
     let reader_setup = ReaderSetup {
         from,
-        reader: join::wrap_for_join(reader, settings, inputs, &format.from_spec, data_dir),
+        reader: join::wrap_for_join(reader, settings, &format.from_spec, data_dir),
         reader_options,
         clipped_page,
         preloaded,
