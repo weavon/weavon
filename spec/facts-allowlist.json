@@ -344,19 +344,19 @@
     },
     {
       "path": "bindings/node/core.d.ts",
-      "text": "/** `native` (the default) or `pandoc-3.14` (alias `pandoc-3.13`) for output that is the same as Pandoc 3.14. */",
+      "text": "/** `native` (the default) or `pandoc-3.15` (aliases `pandoc-3.14` and `pandoc-3.13`) for output that is the same as Pandoc 3.15. */",
       "class": "not-a-fact",
       "reason": "binding or editor plugin API example, limit, or dependency version"
     },
     {
       "path": "bindings/node/core.d.ts",
-      "text": "compat?: \"native\" | \"pandoc-3.14\" | \"pandoc-3.13\";",
+      "text": "compat?: \"native\" | \"pandoc-3.15\" | \"pandoc-3.14\" | \"pandoc-3.13\";",
       "class": "not-a-fact",
       "reason": "backward-compatible --compat=pandoc-3.13 CLI/API alias string or test"
     },
     {
       "path": "bindings/node/core.d.ts",
-      "text": "compatMode?: \"native\" | \"pandoc-3.14\" | \"pandoc-3.13\";",
+      "text": "compatMode?: \"native\" | \"pandoc-3.15\" | \"pandoc-3.14\" | \"pandoc-3.13\";",
       "class": "not-a-fact",
       "reason": "backward-compatible --compat=pandoc-3.13 CLI/API alias string or test"
     },
@@ -386,7 +386,7 @@
     },
     {
       "path": "bindings/node/index.d.ts",
-      "text": "compat?: \"native\" | \"pandoc-3.14\" | \"pandoc-3.13\";",
+      "text": "compat?: \"native\" | \"pandoc-3.15\" | \"pandoc-3.14\" | \"pandoc-3.13\";",
       "class": "not-a-fact",
       "reason": "backward-compatible --compat=pandoc-3.13 CLI/API alias string or test"
     },
@@ -440,7 +440,7 @@
     },
     {
       "path": "bindings/python/weavon/_ffi.py",
-      "text": "_OLD_PANDOC_ALIAS = \"pandoc-3.13\"",
+      "text": "_OLD_PANDOC_ALIASES = (\"pandoc-3.14\", \"pandoc-3.13\")",
       "class": "not-a-fact",
       "reason": "backward-compatible --compat=pandoc-3.13 CLI/API alias string or test"
     },
@@ -686,27 +686,27 @@
     },
     {
       "path": "crates/weavon-ast/src/json/api.rs",
-      "text": "//! that uses an older library can write version 1.22. That version has no",
+      "text": "//! version 1.22. That version has no",
       "class": "not-a-fact",
-      "reason": "Pandoc JSON AST API protocol version (1.22/1.23), not Weavon or Pandoc CLI version"
+      "reason": "Pandoc JSON AST API protocol version (1.22/1.24), not Weavon or Pandoc CLI version"
     },
     {
       "path": "crates/weavon-ast/src/json/api.rs",
-      "text": "/// - A `Null` block goes away; version 1.23 has no `Null` block.",
+      "text": "/// - A `Null` block goes away; version 1.24 has no `Null` block.",
       "class": "not-a-fact",
-      "reason": "Pandoc JSON AST API protocol version (1.22/1.23), not Weavon or Pandoc CLI version"
+      "reason": "Pandoc JSON AST API protocol version (1.22/1.24), not Weavon or Pandoc CLI version"
     },
     {
       "path": "crates/weavon-ast/src/json/api.rs",
-      "text": "/// A document of version 1.22 changes to the form of version 1.23:",
+      "text": "/// A document of version 1.22 changes to the form of version 1.24:",
       "class": "not-a-fact",
-      "reason": "Pandoc JSON AST API protocol version (1.22/1.23), not Weavon or Pandoc CLI version"
+      "reason": "Pandoc JSON AST API protocol version (1.22/1.24), not Weavon or Pandoc CLI version"
     },
     {
       "path": "crates/weavon-ast/src/json/api.rs",
-      "text": "/// Reads a document of version 1.23 or 1.22.",
+      "text": "/// Reads a document of version 1.24, 1.23 or 1.22.",
       "class": "not-a-fact",
-      "reason": "Pandoc JSON AST API protocol version (1.22/1.23), not Weavon or Pandoc CLI version"
+      "reason": "Pandoc JSON AST API protocol version (1.22/1.24), not Weavon or Pandoc CLI version"
     },
     {
       "path": "crates/weavon-ast/src/json/api.rs",
@@ -731,6 +731,12 @@
       "text": "//! operations recurse one time for each nested level. On a thread with a 2 MB",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
+    },
+    {
+      "path": "crates/weavon-ast/src/lib.rs",
+      "text": "//! package `pandoc-types` at API version 1.24, which <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses. The JSON form of",
+      "class": "not-a-fact",
+      "reason": "Pandoc JSON AST API protocol version (1.22/1.24), not Weavon or Pandoc CLI version"
     },
     {
       "path": "crates/weavon-ast/src/sort.rs",
@@ -1202,9 +1208,15 @@
     },
     {
       "path": "crates/weavon-core/src/compat.rs",
-      "text": "/// Returns the mode for a `--compat` value: `pandoc-<!-- fact:pandoc_version_num -->3.14<!-- /fact -->`, `pandoc-3.13`",
+      "text": "/// Returns the mode for a `--compat` value: `pandoc-<!-- fact:pandoc_version_num -->3.14<!-- /fact -->`, `pandoc-3.14`",
       "class": "not-a-fact",
-      "reason": "non-fact quantity (pandoc-3.13) on line whose Pandoc 3.14 span is bound or structurally checked"
+      "reason": "names of accepted `--compat` values, not a present fact"
+    },
+    {
+      "path": "crates/weavon-core/src/compat.rs",
+      "text": "/// or `pandoc-3.13` (compatibility aliases), or `pandoc` for compat",
+      "class": "not-a-fact",
+      "reason": "names of accepted `--compat` values, not a present fact"
     },
     {
       "path": "crates/weavon-core/src/context/host.rs",
@@ -3008,19 +3020,19 @@
     },
     {
       "path": "crates/weavon-wasm/js/weavon.d.ts",
-      "text": "/** `native` (the default) or `pandoc-3.14` (alias `pandoc-3.13`) for output that is the same as Pandoc 3.14. */",
+      "text": "/** `native` (the default) or `pandoc-3.15` (aliases `pandoc-3.14` and `pandoc-3.13`) for output that is the same as Pandoc 3.15. */",
       "class": "not-a-fact",
       "reason": "source code, header, or tool constant, limit, or example"
     },
     {
       "path": "crates/weavon-wasm/js/weavon.d.ts",
-      "text": "compat?: \"native\" | \"pandoc-3.14\" | \"pandoc-3.13\";",
+      "text": "compat?: \"native\" | \"pandoc-3.15\" | \"pandoc-3.14\" | \"pandoc-3.13\";",
       "class": "not-a-fact",
       "reason": "backward-compatible --compat=pandoc-3.13 CLI/API alias string or test"
     },
     {
       "path": "crates/weavon-wasm/js/weavon.d.ts",
-      "text": "compatMode?: \"native\" | \"pandoc-3.14\" | \"pandoc-3.13\";",
+      "text": "compatMode?: \"native\" | \"pandoc-3.15\" | \"pandoc-3.14\" | \"pandoc-3.13\";",
       "class": "not-a-fact",
       "reason": "backward-compatible --compat=pandoc-3.13 CLI/API alias string or test"
     },
@@ -4040,9 +4052,9 @@
     },
     {
       "path": "docs/NATIVE_FEATURES.md",
-      "text": "In native mode, external JSON filters, WebAssembly filters, and `pandoc.utils.run_json_filter` receive `pandoc-api-version` 1.23.1.2 by default. To run legacy Pandoc 2 JSON filters that reject version 1.23 or `Figure` blocks, pass `--filter-api=1.22` on the command line or set `filter-api` to `\"1.22\"` in `weavon.yaml`.",
+      "text": "In native mode, external JSON filters, WebAssembly filters, and `pandoc.utils.run_json_filter` receive `pandoc-api-version` 1.24 by default. To run legacy Pandoc 2 JSON filters that reject version 1.24 or `Figure` blocks, pass `--filter-api=1.22` on the command line or set `filter-api` to `\"1.22\"` in `weavon.yaml`.",
       "class": "not-a-fact",
-      "reason": "Pandoc JSON AST API protocol version (1.22/1.23), not Weavon or Pandoc CLI version"
+      "reason": "Pandoc JSON AST API protocol version (1.22/1.24), not Weavon or Pandoc CLI version"
     },
     {
       "path": "docs/NATIVE_FEATURES.md",
@@ -5468,7 +5480,7 @@
     },
     {
       "path": "crates/weavon-lua/MODULES.md",
-      "text": "Oracle: pandoc 3.14",
+      "text": "Oracle: pandoc 3.15",
       "class": "record",
       "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
     },
@@ -5480,7 +5492,7 @@
     },
     {
       "path": "crates/weavon-lua/src/repl.rs",
-      "text": "/// The banner of `pandoc lua -v` and `pandoc lua -i` (Pandoc 3.14).",
+      "text": "/// The banner of `pandoc lua -v` and `pandoc lua -i` (Pandoc 3.15).",
       "class": "record",
       "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
     },
@@ -6599,6 +6611,18 @@
       "text": "/// The longest page number form, `Page 12 of 40`, has four words.",
       "class": "not-a-fact",
       "reason": "The comment gives an example of a page number form."
+    },
+    {
+      "path": "CHANGELOG.md",
+      "text": "- `--compat=pandoc-3.15` selects compat mode. `pandoc-3.14` and `pandoc-3.13` stay as aliases. The Rust library has `CompatMode::Pandoc` and `CompatMode::Pandoc3_15`, the C library has `WEAVON_MODE_COMPAT_PANDOC`, and the Python package has `CompatMode.PANDOC` and `CompatMode.PANDOC_3_15`.",
+      "class": "history",
+      "reason": "the --compat names that the 0.3.3 release adds; the statement stays true after later releases"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "text": "- JSON output, JSON filters and Lua filters now give API version 1.24, as Pandoc 3.15 does. The JSON reader accepts versions 1.23 and 1.24. `--filter-api=1.24` names the default version of JSON filters, and `1.23` stays as an alias.",
+      "class": "history",
+      "reason": "the API version that JSON output has from the 0.3.3 release; the entry is history after later releases"
     }
   ],
   "classes": [

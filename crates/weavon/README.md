@@ -34,7 +34,7 @@ use weavon::{Context, ReaderOptions, Sources, WriterOptions};
 let reader = weavon::formats::text_reader("json").unwrap();
 let writer = weavon::formats::writer("json").unwrap();
 let mut context = Context::pure();
-let input = r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[]}"#;
+let input = r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[]}"#;
 let doc = reader
     .read(&Sources::from_text(input), &ReaderOptions::default(), &mut context)
     .unwrap();

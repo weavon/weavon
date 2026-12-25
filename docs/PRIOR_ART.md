@@ -73,7 +73,7 @@ the repository; the behaviour was found with the oracle.
 
 | Material | Upstream and version | Licence | Use | Where | Decision |
 | --- | --- | --- | --- | --- | --- |
-| Document model: type names and JSON form | `pandoc-types` 1.23.1.2 | BSD-3-Clause | Reimplemented from its documented interface | `crates/weavon-ast`, `crates/weavon-ast-core` | ADR 2 |
+| Document model: type names and JSON form | `pandoc-types` 1.24 | BSD-3-Clause | Reimplemented from its documented interface | `crates/weavon-ast`, `crates/weavon-ast-core` | ADR 2 |
 | Layout engine | `doclayout` 0.6 | BSD-3-Clause | Port | `crates/weavon-layout`, `crates/weavon-layout-core` | ADR 3 |
 | Template language | `doctemplates` 0.11.1 | BSD-3-Clause | Port | `crates/weavon-templates` | ADR 4 |
 | Error texts of the template parser | `parsec` 3.1.17.0 | BSD-2-Clause | Port of the error-merge rules | `crates/weavon-templates/src/parsec.rs` | ADR 4 |

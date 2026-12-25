@@ -40,17 +40,21 @@ They were written afterwards from the merge records of that time (now in the Git
   untrusted input, and a check that the WebAssembly build still works.
   Pandoc itself and `texmath` stay excluded (GPL).
 
-## ADR 2: The document model follows `pandoc-types` 1.23.1.2
+## ADR 2: The document model follows `pandoc-types` 1.24
 
 - **Context.** Filters and the JSON format need the same tree as Pandoc.
-- **Decision.** `weavon-ast` defines the types of `pandoc-types` 1.23.1.2
+- **Decision.** `weavon-ast` defines the types of `pandoc-types` 1.24
   with the same names and the same JSON form. The code is new Rust code.
 - **Why.** The JSON form is a documented interface, and byte-identical JSON
   needs the same type shapes. No Rust crate gives this exact model and JSON
   text.
 - **Licence.** BSD-3-Clause; `third_party/licences/`.
 - **Consequences.** A new Pandoc version can change the model version
-  (`[1,23,1,2]`).
+  (`[1,24]`). The JSON reader also accepts each version 1.23.
+- **Metadata order.** A metadata map keeps the order of its keys, as in
+  Pandoc 3.15. `Meta`, `MetaValue::MetaMap` and the template `Context` hold an
+  `OrderedMap`. The earlier `BTreeMap` lost that order, so no writer could give
+  it back.
 
 ## ADR 3: The layout engine is a port of `doclayout` 0.6
 
