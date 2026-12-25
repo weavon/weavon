@@ -349,7 +349,7 @@ impl W<'_> {
     }
 
     fn fallback_definitions(&mut self, term: &[Inline], definitions: &[Vec<Block>]) -> Result<()> {
-        let term = self.tape(|w| w.write_inlines(term, true))?;
+        let term = self.tape(&mut |w| w.write_inlines(term, true))?;
         self.out.nowrap = true;
         self.out.append_before_end_breaks(&term);
         self.out.nowrap = false;
@@ -359,7 +359,7 @@ impl W<'_> {
         self.out.list_level += 1;
         let start = self.out.mark();
         for block in definitions.iter().flatten() {
-            self.below(start, true, |w| w.write_block(block))?;
+            self.below(start, true, &mut |w| w.write_block(block))?;
         }
         self.out.list_level -= 1;
         self.leave();

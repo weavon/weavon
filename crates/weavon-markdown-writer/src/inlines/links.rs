@@ -66,7 +66,7 @@ impl W<'_> {
         if self.opts.reference_links {
             let images = self.images;
             let links = self.links;
-            let inner = self.tape(|w| w.write_inlines(content, false))?;
+            let inner = self.tape(&mut |w| w.write_inlines(content, false))?;
             self.no_shortcut = outer_no_shortcut;
             let has_nested = self.images != images || self.links != links;
             self.link_with_inner(attr, &inner, has_nested, target, collapsed);
@@ -76,7 +76,7 @@ impl W<'_> {
             && self.has(Extension::RawHtml)
         {
             // The notes of the content stay in the note list.
-            self.tape(|w| w.write_inlines(content, false))?;
+            self.tape(&mut |w| w.write_inlines(content, false))?;
             self.no_shortcut = outer_no_shortcut;
             let link = Inline::link(attr.clone(), content.to_vec(), target.clone());
             self.write_html(&[weavon_ast::Block::Plain(vec![link])])?;
@@ -119,7 +119,9 @@ impl W<'_> {
         let url = &target.url;
         if self.opts.reference_links {
             // The definition takes the Markdown form of the text.
-            let label = self.tape(|w| w.write_inlines(content, false))?.render(None);
+            let label = self
+                .tape(&mut |w| w.write_inlines(content, false))?
+                .render(None);
             let ref_attr = if self.link_attributes() {
                 self.prefixed(attr).into_owned()
             } else {

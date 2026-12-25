@@ -156,7 +156,7 @@ impl W<'_> {
     /// Renders a list of inlines. `line_start` is `true` when the first
     /// element is at the start of a line.
     pub(crate) fn inline_list(&mut self, inlines: &[Inline], line_start: bool) -> Result<Doc> {
-        self.tape(|w| w.write_inlines(inlines, line_start))
+        self.tape(&mut |w| w.write_inlines(inlines, line_start))
             .map(|tape| tape_to_doc(&tape))
     }
 
@@ -482,7 +482,7 @@ impl W<'_> {
             return self.enclosed(content, open, close);
         }
         if self.out.nowrap {
-            let tape = self.tape(|w| w.delimited(content, open, close))?;
+            let tape = self.tape(&mut |w| w.delimited(content, open, close))?;
             self.out.append(&tape);
             return Ok(());
         }
@@ -677,7 +677,7 @@ impl W<'_> {
             // The suffix of an author-in-text citation opens the bracket
             // group of the other citations.
             self.citation_key(first);
-            let suffix = self.tape(|w| w.write_inlines(&first.suffix, false))?;
+            let suffix = self.tape(&mut |w| w.write_inlines(&first.suffix, false))?;
             if suffix.is_empty() && rest.is_empty() {
                 return Ok(());
             }
@@ -760,7 +760,7 @@ impl W<'_> {
         } else if let [Inline::Emph(inner)] = content {
             self.write_inlines(inner, false)
         } else {
-            let (first, second) = self.repeated(false, |w| w.delimited(content, "*", "*"))?;
+            let (first, second) = self.repeated(false, &mut |w| w.delimited(content, "*", "*"))?;
             self.out.append(&second.unwrap_or(first));
             Ok(())
         }
