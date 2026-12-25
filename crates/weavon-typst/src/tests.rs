@@ -245,6 +245,65 @@ fn reader_rejects_unbounded_evaluation_in_a_long_document() {
     }
 }
 
+/// A long book with the constructs of a Typst template and of its body.
+fn long_book() -> String {
+    let mut book = String::from(
+        "#let conf(title: none, body) = { set text(lang: \"en\"); heading(title); body }\n\
+         #show: doc => conf(title: [The Book], doc)\n\
+         #let note(body) = [*Note:* #body]\n\n",
+    );
+    let mut chapter = 0;
+    while book.len() < 1_500_000 {
+        chapter += 1;
+        let words = "plain words of the chapter ".repeat(30);
+        book.push_str(&format!(
+            "== Chapter {chapter} <ch{chapter}>\n\n\
+             {words}with _emphasis_, *strong text*, `code` and $x^2 + {chapter}$.\n\n\
+             See @ch{chapter} and #link(\"https://example.org/{chapter}\")[the site].\n\n\
+             - first item\n- second item\n\n+ one\n+ two\n\n\
+             #note[a call in the body]\n\n\
+             #table(columns: 2, [a], [b], [{chapter}], [d])\n\n\
+             ```rust\nfn main() {{}}\n```\n\n"
+        ));
+    }
+    book
+}
+
+#[test]
+fn reader_accepts_a_long_book() -> Result<()> {
+    let book = long_book();
+    let doc = read(&book, &options(), &mut Context::pure())?;
+    let count = |kind: fn(&Block) -> bool| doc.blocks.iter().filter(|block| kind(block)).count();
+    let chapters = book.matches("\n== Chapter").count();
+    assert_eq!(
+        count(|b| matches!(b, Block::Header(b) if b.0 == 2)),
+        chapters
+    );
+    assert_eq!(count(|b| matches!(b, Block::Table(_))), chapters);
+    assert_eq!(count(|b| matches!(b, Block::CodeBlock(_))), chapters);
+    assert_eq!(count(|b| matches!(b, Block::OrderedList(_))), chapters);
+    Ok(())
+}
+
+#[test]
+fn reader_stops_an_expansion_bomb_after_a_long_book() {
+    let book = long_book();
+    for bomb in [
+        "#let f(n) = f(n + 1)\n#f(0)",
+        "#let f(n) = [#f(n + 1)#f(n + 1)]\n#f(0)",
+        "#let c = [lol]\n#for i in range(60) { c = [#c#c] }\n#c",
+        "#let s = \"lol\"\n#for i in range(60) { s = s + s }\n#s",
+        "#let a = (1,)\n#for i in range(60) { a = a + a }\n#a.len()",
+        "#while true {}",
+    ] {
+        let result = read(&format!("{book}{bomb}\n"), &options(), &mut Context::pure());
+        assert!(
+            matches!(&result, Err(Error::Parse(message)) if message.contains("evaluation limit")),
+            "{bomb}"
+        );
+    }
+}
+
 #[test]
 fn a_long_source_permits_no_more_copies_of_arrays() {
     let comment = "x".repeat(1_000_000);
