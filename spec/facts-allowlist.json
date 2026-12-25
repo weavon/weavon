@@ -277,12 +277,6 @@
       "reason": "C ABI sandbox input and output limit specification"
     },
     {
-      "path": "README.md",
-      "text": "are already working to bring it under ten megabytes soon.",
-      "class": "not-a-fact",
-      "reason": "binary size goal, not a measured size"
-    },
-    {
       "path": "SECURITY.md",
       "text": "filters as of v0.2.0).",
       "class": "not-a-fact",
@@ -969,12 +963,6 @@
     {
       "path": "crates/weavon-cli/cold_texts.txt",
       "text": ":root{color-scheme:light dark;--bg:#ffffff;--fg:#1f2937;--muted:#6b7280;--border:#e5e7eb;--code-bg:#f8fafc;--accent:#2563eb}@media(prefers-color-scheme:dark){:root{--bg:#0f172a;--fg:#e2e8f0;--muted:#94a3b8;--border:#1e293b;--code-bg:#1e293b;--accent:#60a5fa}}*{box-sizing:border-box}body{margin:0 auto;max-width:74ch;padding:2rem 1.5rem 4rem;background:var(--bg);color:var(--fg);font:16px/1.68 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;text-rendering:optimizeLegibility}h1,h2,h3,h4,h5,h6{line-height:1.25;margin:1.6em 0 .6em;font-weight:650}h1{font-size:2rem;margin-top:0;padding-bottom:.35rem;border-bottom:1px solid var(--border)}h2{font-size:1.45rem}h3{font-size:1.2rem}p,ul,ol,blockquote,pre,table,figure{margin:0 0 1rem}a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}img,svg{max-width:100%;height:auto}code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9em;background:var(--code-bg);padding:.12em .35em;border-radius:4px}pre{background:var(--code-bg);border:1px solid var(--border);border-radius:6px;padding:.9rem 1rem;overflow-x:auto}pre code{background:transparent;padding:0}blockquote{border-left:4px solid var(--border);padding:.1rem 0 .1rem 1rem;color:var(--muted)}table{border-collapse:collapse;width:100%;font-size:.94rem}th,td{border:1px solid var(--border);padding:.45rem .65rem;text-align:left}th{background:var(--code-bg);font-weight:600}hr{border:0;border-top:1px solid var(--border);margin:1.75rem 0}",
-      "class": "not-a-fact",
-      "reason": "embedded preview/HTML CSS layout width or height percentage"
-    },
-    {
-      "path": "crates/weavon-cli/cold_texts.txt",
-      "text": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Weavon preview</title><style>html,body{margin:0;height:100%;background:#f8fafc;color:#1e293b;font:12px/1.4 system-ui,-apple-system,sans-serif}#wv-toolbar{height:32px;padding:0 12px;display:flex;align-items:center;gap:10px;background:#f8fafc;border-bottom:1px solid #e2e8f0;color:#475569;box-sizing:border-box}#wv-sync-toggle{border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:4px;padding:2px 8px;font:inherit;cursor:pointer}#wv-sync-toggle:hover{background:#f1f5f9}iframe{display:block;border:0;width:100%;height:__HEIGHT__;background:#fff}</style></head><body>__TOOLBAR____FRAME__<script>const F='__FMT__';__SCRIPT__</script></body></html>",
       "class": "not-a-fact",
       "reason": "embedded preview/HTML CSS layout width or height percentage"
     },
@@ -3932,7 +3920,7 @@
     },
     {
       "path": "docs/ISSUES.md",
-      "text": "| I-CLI-36 | Program | Scope gap. A writer says through `Writer::renders_template()` that it renders `WriterOptions::template` (its registration is wrapped in `weavon_core::TemplateWriter`). For a standalone request (`-s`, `--template`, an include option or `--self-contained`) to a writer that does not render the template, for a format with a default template, the program stops with `Weavon does not support templates and standalone output yet.` and exit code 4. So no template text and no title are lost without a message. Each registered writer with a default template renders it: HTML, Markdown (`markdown` and its variants, `commonmark`, `commonmark_x`, `gfm`, `plain`, `markua`), `latex` and `beamer`. `json`, `native` and `csljson` have no default template and keep the result of Pandoc. | Open for writers that are added later. The matrix `crates/weavon-cli/tests/data/writer-capabilities.json` (`crates/weavon-cli/tools/writer_capabilities.py`) covers 76 writers, 4 requests, and 2 documents per writer. The OpenDocument cases compare the document body. The DOCX cases compare body paragraph text. The Jupyter notebook cases replace generated cell identifiers. With a custom template and a titled document, the three AsciiDoc variants, Org, MediaWiki, and Typst omit the final newline that Pandoc writes. ConTeXt, Haddock, and Muse also omit it for titled documents. Djot and Vim help omit it for both titled and empty documents. Texinfo omits it for empty documents. Standalone XML omits it for all requests that enable standalone output. The replay checks these differences. |",
+      "text": "| I-CLI-36 | Program | Scope gap. A writer says through `Writer::renders_template()` that it renders `WriterOptions::template` (its registration is wrapped in `weavon_core::TemplateWriter`). For a standalone request (`-s`, `--template`, an include option or `--self-contained`) to a writer that does not render the template, for a format with a default template, the program stops with `Weavon does not support templates and standalone output yet.` and exit code 4. So no template text and no title are lost without a message. Each registered writer with a default template renders it: HTML, Markdown (`markdown` and its variants, `commonmark`, `commonmark_x`, `gfm`, `plain`, `markua`), `latex` and `beamer`. `json`, `native` and `csljson` have no default template and keep the result of Pandoc. | Open for writers that are added later. The matrix `crates/weavon-cli/tests/data/writer-capabilities.json` (`crates/weavon-cli/tools/writer_capabilities.py`) covers 76 writers, 4 requests, and 2 documents per writer. The OpenDocument cases compare the document body. The DOCX cases compare body paragraph text. The Jupyter notebook cases replace generated cell identifiers. With a custom template and a titled document, the three AsciiDoc variants, Org, MediaWiki, and Typst omit the final newline that Pandoc writes. ConTeXt, Haddock, and Muse also omit it for titled documents. Djot and Vim help omit it for both titled and empty documents. Texinfo omits it for empty documents. The replay checks these differences. |",
       "class": "not-a-fact",
       "reason": "known-issue specification, parser limit, or deliberate difference breakdown"
     },

@@ -4,7 +4,7 @@ This crate contains data from the project below. The project keeps its own
 licence. The rest of the crate has the licence `MIT OR Apache-2.0`.
 
 - The grapheme cluster break classes of UAX #29 (`src/grapheme/source.rs`), from the Unicode Character Database 16.0.0 (Unicode License v3).
-- The canonical combining classes (`src/nfc/ccc_table.rs`) and the canonical compositions (`src/nfc/composition_table.rs`) of the Basic Multilingual Plane, from `UnicodeData.txt` of the Unicode Character Database. They are equal to version 17.0.0 (Unicode License v3).
+- The canonical combining classes (`src/nfc/ccc_table.rs`) and the canonical compositions (`src/nfc/composition_table.rs`) of the Basic Multilingual Plane, equal to those of the Unicode Character Database 17.0.0 (`UnicodeData.txt`, Unicode License v3).
 
 ## Unicode Character Database
 

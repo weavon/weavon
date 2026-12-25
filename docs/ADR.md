@@ -1629,7 +1629,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   `RUST_MIN_STACK=67108864`, and run
   `cargo test --target aarch64-apple-darwin -p weavon-lua`. The `--target`
   option keeps the runtime out of build scripts and procedural macros.
-  Two tests of `tests/lpeg.rs` need a small stack and run alone. Run
+  The tests of `tests/lpeg.rs` for a small stack run alone. Run
   `deep_substitutions_give_a_lua_error_on_a_small_stack` with no
   `RUST_MIN_STACK`, and run
   `a_pattern_nested_too_deep_gives_a_lua_error_on_a_small_stack` with
