@@ -208,12 +208,7 @@ impl<'d> Layout<'d, '_> {
             return Ok((2.0 * pad + lh + self.s.font_size * 0.3 + inner_h, para_gap));
         }
         let style = self.resolve_div_style(attr);
-        let pushed = if style.text.has_any() {
-            self.mods.push(Mod::Style(style.text.clone()));
-            1
-        } else {
-            0
-        };
+        let pushed = self.push_div_mods(attr, &style, false);
         let prev = self.push_ancestors(attr);
         let measured = self.measure_div_box(&style, children, w, depth, para_gap);
         self.pop_ancestors(prev);
@@ -229,12 +224,7 @@ impl<'d> Layout<'d, '_> {
         depth: usize,
         para_gap: f64,
     ) -> Result<(f64, f64)> {
-        let (padding, cw) = if style.has_box() {
-            let (padding, cw) = style.content_padding(w);
-            (padding, cw)
-        } else {
-            (BoxPadding::default(), w)
-        };
+        let (padding, cw) = style.content_padding(w);
         let inner_h = if style.display == Some(Display::Flex) {
             let col_gap = style.column_gap.unwrap_or(0.0).clamp(0.0, cw * 0.5);
             let row_gap = style.row_gap.unwrap_or(0.0).clamp(0.0, 144.0);

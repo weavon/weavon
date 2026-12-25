@@ -37,14 +37,13 @@ pub(super) fn alpha(number: i64) -> String {
         return number.to_string();
     }
     let mut number = number;
-    let mut letters = Vec::new();
+    let mut letters = String::new();
     while number > 0 {
         number -= 1;
-        letters.push(b'A' + (number % 26) as u8);
+        letters.insert(0, char::from(b'A' + (number % 26) as u8));
         number /= 26;
     }
-    letters.reverse();
-    String::from_utf8(letters).unwrap_or_default()
+    letters
 }
 
 pub(super) fn roman(number: i64) -> String {

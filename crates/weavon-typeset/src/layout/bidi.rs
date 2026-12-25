@@ -43,10 +43,7 @@ pub(super) fn attr_direction(attr: &Attr) -> Option<Direction> {
         if key.eq_ignore_ascii_case("dir") {
             found = css::parse_direction(value).or(found);
         } else if key.eq_ignore_ascii_case("style") {
-            let mut rule = BoxRule::default();
-            let decls = css::declarations(value);
-            css::parse_box_declarations(&decls, &mut rule);
-            found = rule.direction.or(found);
+            found = BoxRule::of_style(value).direction.or(found);
         }
     }
     found

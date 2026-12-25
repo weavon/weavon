@@ -125,11 +125,15 @@ impl BorderEdge {
         }
     }
 
+    fn is_empty(&self) -> bool {
+        self.style.is_none() && self.color.is_none() && self.width.is_none()
+    }
+
     pub(crate) fn resolved(&self, default_color: Rgb) -> Option<(Rgb, f64)> {
         if self.style == Some(false) || self.width == Some(0.0) {
             return None;
         }
-        if self.style.is_none() && self.color.is_none() && self.width.is_none() {
+        if self.is_empty() {
             return None;
         }
         Some((
@@ -184,16 +188,10 @@ pub(crate) struct BoxRule {
     pub(crate) page: Option<Option<String>>,
 }
 
-impl BoxRule {
-    pub(crate) fn merge(&mut self, other: &BoxRule) {
-        macro_rules! opt {
-            ($($field:ident),*) => {
-                $(if other.$field.is_some() {
-                    self.$field = other.$field.clone();
-                })*
-            };
-        }
-        opt!(
+/// Calls the macro `$use` with the name of each optional field of [`BoxRule`].
+macro_rules! with_optional_fields {
+    ($use:ident) => {
+        $use!(
             display,
             flex_direction,
             flex_wrap,
@@ -229,7 +227,20 @@ impl BoxRule {
             string_set,
             direction,
             page
-        );
+        )
+    };
+}
+
+impl BoxRule {
+    pub(crate) fn merge(&mut self, other: &BoxRule) {
+        macro_rules! opt {
+            ($($field:ident),*) => {
+                $(if other.$field.is_some() {
+                    self.$field = other.$field.clone();
+                })*
+            };
+        }
+        with_optional_fields!(opt);
         for (dst, src) in self.borders.iter_mut().zip(&other.borders) {
             dst.merge(src);
         }
@@ -256,7 +267,20 @@ impl BoxRule {
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        *self == BoxRule::default()
+        macro_rules! none {
+            ($($field:ident),*) => { true $(&& self.$field.is_none())* };
+        }
+        with_optional_fields!(none)
+            && self.borders.iter().all(BorderEdge::is_empty)
+            && !self.underline
+            && !self.strike
+    }
+
+    #[inline(never)]
+    pub(crate) fn of_style(style: &str) -> Self {
+        let mut rule = Self::default();
+        parse_box_declarations(&declarations(style), &mut rule);
+        rule
     }
 }
 
