@@ -124,18 +124,20 @@ pub(super) fn flat_document(
             }
             continue;
         };
+        let mut fonts = Vec::new();
+        if name == "font-face-decls" {
+            let names = generated
+                .elements()
+                .filter_map(|font| font.attr(STYLE, "name"));
+            fonts = names.gather();
+            fonts.sort_cold();
+        }
         let mut joined = generated.clone();
         for element in inherited.elements() {
             let font = element.attr(STYLE, "name");
-            if name == "font-face-decls"
-                && font.is_some()
-                && generated
-                    .elements()
-                    .any(|known| known.attr(STYLE, "name") == font)
-            {
-                continue;
+            if font.is_none_or(|font| fonts.binary_search(&font).is_err()) {
+                joined.children.push(XmlNode::Element(element.clone()));
             }
-            joined.children.push(XmlNode::Element(element.clone()));
         }
         show::element(&mut out, &joined);
     }
