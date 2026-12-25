@@ -595,20 +595,8 @@
       "reason": "upstream Pandoc format/protocol version note in Rust comment"
     },
     {
-      "path": "crates/weavon-ast-core/src/json/encode/task.rs",
-      "text": "/// The largest part of a long string in one step: 8 KiB of text gives at",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
       "path": "crates/weavon-ast-core/src/json/encode.rs",
       "text": "/// Writes the JSON text of `doc` to `writer` in pieces of about 64 KiB, so",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-ast-core/src/json/encode/task.rs",
-      "text": "/// most 48 KiB of JSON text, also when each byte needs `\\u00XX`.",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
@@ -650,12 +638,6 @@
     },
     {
       "path": "crates/weavon-ast-core/src/json/swar.rs",
-      "text": "/// Compares the first 14 bytes of `bytes` against a 14-byte literal using two",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-ast-core/src/json/swar.rs",
       "text": "/// Compares the first 16 bytes of `bytes` against a 16-byte literal using a",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
@@ -668,25 +650,7 @@
     },
     {
       "path": "crates/weavon-ast-core/src/json/swar.rs",
-      "text": "/// Compares the first 18 bytes of `bytes` against an 18-byte literal using a",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-ast-core/src/json/swar.rs",
-      "text": "/// Compares the first 4 bytes of `bytes` against a 4-byte literal.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-ast-core/src/json/swar.rs",
       "text": "/// Compares the first 6 bytes of `bytes` against a 6-byte literal.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-ast-core/src/json/swar.rs",
-      "text": "/// Compares the first 8 bytes of `bytes` against an 8-byte literal using a",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
