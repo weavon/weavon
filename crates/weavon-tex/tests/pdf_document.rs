@@ -278,25 +278,91 @@ fn a_link_has_the_target_that_the_program_gives() -> Result<(), Halt> {
 }
 
 #[test]
-fn a_format_keeps_the_pdf_mode_and_refuses_the_objects_of_a_run() {
-    let start = |program: &str| {
-        let mut host = FileHost;
-        let mut engine = Engine::new(&mut host, Config::default()).expect("the primitives fit");
-        engine
-            .push_text("test", format!("{SETUP}{program}\\dump"))
-            .expect("the text fits");
-        engine.run_text().expect("the run ends");
-        engine.save_format()
-    };
-    let format = start(r"\pdfcompresslevel=3 ").expect("a format");
-    let mut host = FileHost;
-    let mut engine =
-        Engine::load_format(&mut host, Config::default(), &format).expect("the format loads");
-    let program = r"\number\pdfcompresslevel,\number\pdfoutput\end";
-    engine.push_text("test", program).expect("the text fits");
-    assert_eq!(engine.run_text().as_deref(), Ok("3,1"));
-
-    for program in [r"\pdfobj{x}", r"\pdfmapline{=font CMR10}", r"\pdfinfo{x}"] {
-        assert_eq!(start(program).err(), Some(FormatError::NotComplete));
+fn a_name_and_a_title_keep_each_parenthesis() -> Result<(), Halt> {
+    let mut texts = Vec::new();
+    for text in ["a)b", "a(b", ")(", "a(b)c", r"a\)b", r"\(\051", r"a\"] {
+        let source = text.replace('\\', r"\b ");
+        let (pages, document) = run(&format!(
+            r"\lccode`|=`\\ \lowercase{{\def\b{{|}}}}\pdfoutline goto name{{{source}}}{{{source}}}\shipout\hbox{{\pdfdest name{{{source}}} fit}}"
+        ))?;
+        let outline = &document.outlines[0];
+        let name = pages[0].destinations[0].name.clone();
+        assert_eq!(name, Anchor::Name(outline.title.clone()), "{text}");
+        let target = Target::Destination(Place::Anchor(name));
+        assert_eq!(outline.target, target, "{text}");
+        texts.push(outline.title.to_string());
     }
+    assert_eq!(texts, ["a)b", "a(b", ")(", "a(b)c", "a)b", "()", r"a\"]);
+    Ok(())
+}
+
+fn format_after(program: &str) -> Result<Vec<u8>, FormatError> {
+    let mut host = FileHost;
+    let mut engine = Engine::new(&mut host, Config::default())?;
+    engine.push_text("test", format!("{SETUP}{program}\\dump"))?;
+    engine.run_text()?;
+    engine.save_format()
+}
+
+fn messages_after(format: &[u8], program: &str) -> Result<(String, Vec<Problem>), FormatError> {
+    let mut host = FileHost;
+    let mut engine = Engine::load_format(&mut host, Config::default(), format)?;
+    engine.push_text("test", format!("{program}\\end"))?;
+    engine.run_text()?;
+    let problems = engine.diagnostics().iter().map(|found| found.problem);
+    Ok((engine.messages().concat(), problems.collect()))
+}
+
+#[test]
+fn a_format_keeps_the_pdf_mode_and_refuses_the_parts_of_a_pdf_file() -> Result<(), FormatError> {
+    let format = format_after(r"\pdfcompresslevel=3 ")?;
+    let program = r"\immediate\write16{\number\pdfcompresslevel,\number\pdfoutput}";
+    let expected = ("3,1".to_owned(), vec![]);
+    assert_eq!(messages_after(&format, program)?, expected);
+
+    for program in [
+        r"\pdfobj{x}",
+        r"\pdfmapline{=font CMR10}",
+        r"\pdfinfo{x}",
+        r"\pdfoutline goto name{x}{x}",
+        r"\count1=\pdfcolorstackinit{}",
+        r"\count1=\pdfpageref1 ",
+        r"\shipout\hbox{}",
+        r"\shipout\hbox{\pdfcolorstack0 push{1 g}}",
+        r"\shipout\hbox{\pdfcolorstack0 set{1 g}}",
+        r"\shipout\hbox{\pdfdest name{x} fit}",
+        r"\shipout\hbox{\pdfrunninglinkoff}",
+        r"\shipout\hbox{\pdfstartlink goto name{x}}",
+    ] {
+        let format = format_after(program);
+        assert_eq!(format, Err(FormatError::NotComplete), "{program}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_format_continues_the_random_numbers() -> Result<(), FormatError> {
+    let numbers =
+        r"\immediate\write16{\number\pdfrandomseed,\pdfuniformdeviate1000000,\pdfnormaldeviate}";
+    let start = r"\pdfsetrandomseed 42 \edef\x{\pdfuniformdeviate 9}";
+    let mut host = FileHost;
+    let mut engine = Engine::new(&mut host, Config::default())?;
+    engine.push_text("test", format!("{SETUP}{start}{numbers}\\end"))?;
+    engine.run_text()?;
+    let expected = engine.messages().concat();
+    assert!(expected.starts_with("42,"), "{expected}");
+    let found = messages_after(&format_after(start)?, numbers)?;
+    assert_eq!(found, (expected, vec![]));
+    Ok(())
+}
+
+#[test]
+fn a_format_keeps_the_kind_of_the_pages_of_a_run() -> Result<(), FormatError> {
+    let program = r"\pdfoutput=1 \shipout\hbox{}";
+    let (_, problems) = messages_after(&format_after(r"\pdfoutput=0 ")?, program)?;
+    assert_eq!(problems, []);
+    let format = format_after(r"\pdfoutput=0 \shipout\hbox{}")?;
+    let (_, problems) = messages_after(&format, program)?;
+    assert_eq!(problems, [Problem::LatePdfOutput]);
+    Ok(())
 }

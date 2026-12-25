@@ -365,6 +365,31 @@ pub(crate) fn roman(mut number: i32) -> impl Iterator<Item = char> {
     .flat_map(str::chars)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rounded_quotient_stays_in_its_range() {
+        const MAX: i64 = i64::MAX;
+        for (n, d, expected) in [
+            (7, 2, 4),
+            (-7, 2, -4),
+            (7, -3, -2),
+            (MAX, 1, MAX),
+            (MAX, 2, 1 << 62),
+            (MAX, MAX, 1),
+            (1, MAX, 0),
+            (i64::MIN, 1, -MAX),
+            (i64::MIN, -1, MAX),
+            (i64::MIN, i64::MIN, 1),
+        ] {
+            assert_eq!(rounded_quotient(n, d), Some(expected), "{n} {d}");
+        }
+        assert_eq!(rounded_quotient(1, 0), None);
+    }
+}
+
 #[cfg(kani)]
 mod proofs {
     use super::*;

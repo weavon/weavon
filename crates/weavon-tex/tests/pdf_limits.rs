@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
@@ -271,18 +271,55 @@ fn open_links_pay_for_each_box() -> Result<(), Halt> {
 }
 
 #[test]
-fn a_closed_path_has_its_current_point_at_once() -> Result<(), Halt> {
-    let time_of = |operator: &str| -> Result<Duration, Halt> {
-        let line = format!("{operator} 1 1 1 1 v ").repeat(1 << 12);
-        let longer = r"\edef\b{\b\b}".repeat(5);
+fn a_closed_path_pays_the_same_steps_as_an_open_path() -> Result<(), Halt> {
+    let steps = |operator: &str, doublings: usize| {
+        let line = format!("{operator} 1 1 1 1 v ").repeat(1 << 7);
+        let longer = r"\edef\b{\b\b}".repeat(doublings);
         let program =
             format!(r"\def\b{{{line}}}{longer}\shipout\hbox{{\pdfliteral{{0 0 m \b n}}}}");
-        let start = Instant::now();
-        assert!(run(&program)?.end.is_ok());
-        Ok(start.elapsed())
+        let found = run(&program)?;
+        assert_eq!(found.problems, []);
+        found.end.map(|_| found.steps)
     };
-    let (open, closed) = (time_of("0 0 l")?, time_of("h")?);
-    assert!(closed < 20 * open, "{open:?} {closed:?}");
+    let (closed, longer) = (steps("h 1 w", 5)?, steps("h 1 w", 6)?);
+    assert_eq!(closed, steps("0 0 l", 5)?);
+    assert!(longer < 3 * closed, "{closed} {longer}");
+    if std::env::var_os("WEAVON_TIMING").is_some() {
+        let start = Instant::now();
+        steps("0 0 l", 10)?;
+        let open_time = start.elapsed();
+        let start = Instant::now();
+        steps("h 1 w", 10)?;
+        let closed_time = start.elapsed();
+        assert!(
+            closed_time < 20 * open_time,
+            "{open_time:?} {closed_time:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_page_pays_only_for_the_color_stacks_that_it_starts() -> Result<(), Halt> {
+    let steps_of_pages = |stacks: usize, start: &str| {
+        let steps = |pages: usize| {
+            let repeat = |count: usize, body: &str| {
+                format!(
+                    r"\count2=0 \def\a{{\ifnum\count2<{count} \advance\count2 1 {body}\expandafter\a\fi}}\a"
+                )
+            };
+            let stacks = repeat(stacks, &format!(r"\count1=\pdfcolorstackinit{start}{{}}"));
+            let pages = repeat(pages, r"\shipout\hbox{}");
+            let found = run(&format!("{stacks}{pages}"))?;
+            assert_eq!(found.problems, []);
+            found.end.map(|_| found.steps)
+        };
+        Ok::<_, Halt>(steps(200)? - steps(100)?)
+    };
+    let none = steps_of_pages(0, "")?;
+    assert_eq!(steps_of_pages(50_000, "")?, none);
+    let many = steps_of_pages(1_000, " page")?;
+    assert!(many - none >= 100 * 1_000, "{none} {many}");
     Ok(())
 }
 
@@ -375,6 +412,37 @@ fn a_length_out_of_range_keeps_its_direction() -> Result<(), Halt> {
 }
 
 #[test]
+fn a_string_of_a_literal_ends_at_its_own_delimiter() -> Result<(), Halt> {
+    for text in [
+        "(a < b) TJ",
+        "(a > b) TJ",
+        r"(a (<) \) b) TJ",
+        "<28> TJ",
+        "<(> TJ",
+        "/P <</A (>>)/B <28>/C <</D 1>>>> BDC",
+    ] {
+        // `\string` gives a backslash without the meaning of a macro.
+        let source = text.replace('\\', r"\string\");
+        let program = format!(r"\shipout\hbox{{\pdfliteral{{q {source} 0 0 10 10 re f Q}}}}");
+        let found = run(&program)?;
+        assert_eq!(found.problems, [], "{text}");
+        let pages = found.end?;
+        let literals: Vec<_> = pages[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                DisplayItem::Literal { text, .. } => Some(&**text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(literals, [text]);
+        let is_drawing = |item: &DisplayItem| matches!(item, DisplayItem::Graphic(Graphic::Drawing(square)) if square.fill.is_some());
+        assert!(pages[0].items.iter().any(is_drawing), "{text}");
+    }
+    Ok(())
+}
+
+#[test]
 fn the_values_of_a_long_text_have_a_limit() -> Result<(), Halt> {
     let run_with_values = |doublings: usize| {
         let longer = r"\edef\b{\b\b}".repeat(doublings);
@@ -394,6 +462,17 @@ fn pdf(objects: &[(u32, &str)], root: u32) -> Vec<u8> {
         text += &format!("{number} 0 obj\n{value}\nendobj\n");
     }
     (text + &format!("trailer\n<</Root {root} 0 R>>\nstartxref\n0\n%%EOF")).into()
+}
+
+fn pdf_with_info(info: &str) -> Vec<u8> {
+    pdf(
+        &[
+            (1, info),
+            (2, "<</Pages 3 0 R>>"),
+            (3, "<</Type/Page/MediaBox[0 0 9 9]>>"),
+        ],
+        2,
+    )
 }
 
 fn page_count(file: Vec<u8>) -> Result<(String, Vec<Problem>), Halt> {
@@ -451,6 +530,70 @@ fn a_page_tree_with_a_loop_has_an_end() {
     ] {
         let found = page_count(pdf(&objects, root)).map(|(_, problems)| problems);
         assert_eq!(found, Ok(vec![Problem::BadImage]), "{objects:?}");
+    }
+}
+
+#[test]
+fn a_word_in_a_string_does_not_end_an_object() {
+    let one_page = Ok(("1".to_owned(), vec![]));
+    for info in [
+        "<</Title (Upstream Data Analysis)>>",
+        "<</Title (Movie trailer dataset)>>",
+        "<</Title (startxref trailer <</Root 9 0 R>>)>>",
+        "<</Title (one endobj 9 0 obj two)>>",
+        r"<</Title (a \( stream (b endobj) \\)>>",
+        "<</Title <28>/Subject (stream)>>",
+        "<</Upstream/stream/endobj/trailer>>",
+        "<</A 1 % a stream ( of a comment\n>>",
+        "<</A[[[[[[[[[[(stream)]]]]]]]]]]>>",
+    ] {
+        assert_eq!(page_count(pdf_with_info(info)), one_page, "{info}");
+    }
+    let id = "<</ID[(startxref)(trailer)]/Root 1 0 R>>";
+    let objects = [
+        (1, "<</Pages 2 0 R>>"),
+        (2, "<</Type/Page/MediaBox[0 0 9 9]>>"),
+    ];
+    let file = String::from_utf8(pdf(&objects, 1)).expect("the file is a text");
+    let file = file.replace("<</Root 1 0 R>>", id);
+    assert_eq!(page_count(file.into()), one_page);
+}
+
+#[test]
+fn a_string_without_an_end_does_not_hide_the_next_objects() {
+    let one_page = Ok(("1".to_owned(), vec![]));
+    for info in [
+        "<</Title (a ( b)>>",
+        "<</Title (a>>",
+        "<</Title (a ( b)>>stream\n) x (\nendstream",
+        "123",
+    ] {
+        assert_eq!(page_count(pdf_with_info(info)), one_page, "{info}");
+    }
+    let without_end = "%PDF-1.4\n1 0 obj<</Pages 2 0 R>>endobj 2 0 obj<</Type/Page/MediaBox[0 0 9 9]>>\ntrailer<</Root 1 0 R>>";
+    assert_eq!(page_count(without_end.into()), one_page);
+}
+
+#[test]
+fn a_stream_can_have_the_word_trailer() {
+    let stream = "<</Length 30>>stream\ntrailer <</Root 9 0 R>> (((((( \nendstream";
+    let one_page = Ok(("1".to_owned(), vec![]));
+    assert_eq!(page_count(pdf_with_info(stream)), one_page);
+}
+
+#[test]
+fn an_object_stream_can_have_no_filter() {
+    let objects = "1 0 2 17 <</Pages 2 0 R>> <</Type/Page/MediaBox[0 0 9 9]>>";
+    let length = objects.len();
+    for filter in ["", "/Filter null", "/Filter[]"] {
+        let file = format!(
+            "%PDF-1.5\n5 0 obj\n<</Type/ObjStm/N 2/First 9{filter}/Length {length}>>stream\n{objects}\nendstream\nendobj\ntrailer\n<</Root 1 0 R>>"
+        );
+        assert_eq!(
+            page_count(file.into()),
+            Ok(("1".to_owned(), vec![])),
+            "{filter}"
+        );
     }
 }
 
@@ -513,6 +656,16 @@ fn a_picture_file_pays_for_its_parts() -> Result<(), Halt> {
         ("a stream", blanks(4), 16_000),
         ("a header of a stream", blanks(1 << 20), 1 << 20),
         ("a page", page(500_000), 500_000),
+        (
+            "strings without an end",
+            b"%PDF- 1 0 obj(endobj"[..].repeat(1_000),
+            5_000_000,
+        ),
+        (
+            "trailers without a value",
+            [&b"%PDF-1.4\n"[..], &b"trailer("[..].repeat(2_000)].concat(),
+            15_000_000,
+        ),
     ] {
         let extra = steps(file)? - none;
         assert!(extra >= least, "{name}: {extra}");
@@ -520,16 +673,36 @@ fn a_picture_file_pays_for_its_parts() -> Result<(), Halt> {
     Ok(())
 }
 
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let head = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR";
+    let mut file = head.to_vec();
+    file.extend(width.to_be_bytes());
+    file.extend(height.to_be_bytes());
+    file.extend(b"\x08\x02\0\0\0\0\0\0\0\0\0\0\0IDAT\0\0\0\0");
+    file
+}
+
+#[test]
+fn a_scaled_picture_is_not_wider_than_the_largest_size() -> Result<(), Halt> {
+    for (width, height, asked, expected) in [
+        (u32::MAX, 1, "height 16383pt depth 16383pt", "32767.99998pt"),
+        (u32::MAX, 1, "height 16383pt depth 1pt", "32767.99998pt"),
+        (3, 2, "height 1pt depth 1pt", "3.0pt"),
+    ] {
+        let mut host = FileHost::with("a.png", png(width, height));
+        let mut engine = Engine::new(&mut host, Config::default())?;
+        let program = format!(
+            r"{SETUP}\pdfximage {asked} {{a.png}}\setbox1\hbox{{\pdfrefximage\pdflastximage}}\immediate\write16{{\the\wd1}}\end"
+        );
+        engine.push_text("test", program)?;
+        engine.run_text()?;
+        assert_eq!(engine.messages().concat(), expected, "{asked}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_picture_with_a_size_out_of_range_is_a_problem() -> Result<(), Halt> {
-    let png = |width: u32, height: u32| {
-        let head = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR";
-        let mut file = head.to_vec();
-        file.extend(width.to_be_bytes());
-        file.extend(height.to_be_bytes());
-        file.extend(b"\x08\x02\0\0\0\0\0\0\0\0\0\0\0IDAT\0\0\0\0");
-        file
-    };
     for (width, height, problems) in [
         (1, 1, vec![]),
         (16_000, 1, vec![]),
