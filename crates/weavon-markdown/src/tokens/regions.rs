@@ -4,7 +4,7 @@ use weavon_ast::slicing::SliceExt as _;
 /// Matched multi-line bracket spans for one non-blank paragraph region, cached
 /// in `TokenIndex` coordinates and shared across nested containers so later
 /// paragraphs reuse the scan in amortized O(1) time without binary searches.
-pub struct BracketRegion {
+pub(crate) struct BracketRegion {
     pub start: usize,
     pub end: usize,
     /// For each opening line `start + idx`, the farthest closing line
@@ -34,7 +34,7 @@ impl BracketRegion {
 
     /// Returns whether this cached region can be reused for a paragraph
     /// starting at `line` inside a view ending at `view_end`.
-    pub fn covers(&mut self, line: usize, view_end: usize) -> Option<bool> {
+    pub(crate) fn covers(&mut self, line: usize, view_end: usize) -> Option<bool> {
         if line < self.start || line >= self.end {
             return None;
         }
@@ -46,7 +46,7 @@ impl BracketRegion {
 
     /// Returns whether a multi-line literal token from before `line` crossed
     /// into `line`. Amortized O(1) for non-decreasing `line`.
-    pub fn is_tainted(&mut self, line: usize) -> bool {
+    pub(crate) fn is_tainted(&mut self, line: usize) -> bool {
         if line < self.last_at {
             self.tainted_cursor = 0;
         }
@@ -180,13 +180,13 @@ impl TokenIndex {
     }
 
     /// Returns the last line reached by complete tokens that start on line `j`.
-    pub fn reach(&mut self, view: View<'_>, mut j: usize, rules: TokenRules) -> usize {
+    pub(crate) fn reach(&mut self, view: View<'_>, mut j: usize, rules: TokenRules) -> usize {
         if let Some(ln) = j.checked_sub(view.at).and_then(|k| view.lines.get(k)) {
             if !ln.has_token_start() {
                 return j;
             }
             let t = ln.t();
-            if t.len() <= 256 && same_line_tokens_stay_on_line(t, rules) {
+            if t.len() <= 2048 && same_line_tokens_stay_on_line(t, rules) {
                 crate::step(t.len());
                 return j;
             }
@@ -245,7 +245,7 @@ impl TokenIndex {
     /// any matched bracket opened on line `o`, skipping literal inline tokens
     /// (escapes, code spans with attributes, `$`/`$$` math, HTML comments/PIs,
     /// and inline HTML tags).
-    pub fn bracket_region(
+    pub(crate) fn bracket_region(
         &mut self,
         view: View<'_>,
         start: usize,

@@ -153,90 +153,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The place of a section in the text. The lines count from 1.
-pub(super) struct Span {
-    number: usize,
-    start: usize,
-    end: usize,
-    line: u32,
-    pub(super) next_line: u32,
-}
+mod shift;
+mod spans;
 
-struct Spans<'t> {
-    text: &'t str,
-    /// The least and the most bytes of a section. A longer section ends the
-    /// iterator.
-    size: usize,
-    most: usize,
-    next: Span,
-}
-
-impl Iterator for Spans<'_> {
-    type Item = Span;
-
-    /// A section ends before a line that starts with `#`. A long section with
-    /// no such line ends before a line that starts with an ASCII letter.
-    fn next(&mut self) -> Option<Span> {
-        let Span { start, line, .. } = self.next;
-        let (mut at, mut n) = (start, line);
-        let mut line_before = "";
-        let mut letter = None;
-        let mut fence = None;
-        let cut = loop {
-            let rest = self.text.get(at..)?;
-            let Some(&first) = rest.as_bytes().first() else {
-                break (at, n);
-            };
-            let size = at - start;
-            if size > self.most {
-                return None;
-            }
-            if size >= self.size
-                && (first == b'#' || first.is_ascii_alphabetic())
-                && (fence.is_none() || size >= 4 * self.size)
-                && line_before
-                    .bytes()
-                    .all(|b| matches!(b, b' ' | b'\t' | b'\n'))
-            {
-                if first == b'#' {
-                    break (at, n);
-                }
-                letter = letter.or(Some((at, n)));
-            }
-            if size >= 2 * self.size
-                && let Some(cut) = letter
-            {
-                break cut;
-            }
-            let len = rest.find('\n').map_or(rest.len(), |k| k + 1);
-            line_before = rest.get(..len)?;
-            if matches!(first, b'`' | b'~') {
-                let info = line_before.trim_start_matches(char::from(first));
-                let marks = len - info.len() >= 3 && !info.contains(char::from(first));
-                if marks && fence.is_none_or(|open| open == first) {
-                    fence = fence.is_none().then_some(first);
-                }
-            }
-            at += len;
-            n = n.saturating_add(1);
-        };
-        let number = self.next.number;
-        self.next = Span {
-            number: number + 1,
-            start: cut.0,
-            end: cut.0,
-            line: cut.1,
-            next_line: cut.1,
-        };
-        (cut.0 > start).then_some(Span {
-            number,
-            start,
-            end: cut.0,
-            line,
-            next_line: cut.1,
-        })
-    }
-}
+use shift::shift_cites_block;
+pub(super) use spans::Span;
+use spans::Spans;
 
 /// The bytes that all threads of the inline phase use for expansions. The
 /// threads together use no more than one parser does. So when they exceed the
@@ -396,11 +318,11 @@ impl<'r> Threads<'r> {
             },
         };
         let lead = spans.next().filter(|lead| lead.end < text.len())?;
-        let ready = match self
-            .parser()
-            .read_section(text, lead, LEAD_SIZE / PART_AFTER)
-        {
-            Ok(section) if section.error.is_some() => return self.join(text, vec![section]),
+        let mut lead_parser = self.parser();
+        let ready = match lead_parser.read_section(text, lead, LEAD_SIZE / PART_AFTER) {
+            Ok(section) if section.error.is_some() => {
+                return self.join(lead_parser, text, vec![section]);
+            }
             Ok(section) => vec![section],
             Err(Unread::Unsure) => Vec::new(),
             Err(Unread::Open | Unread::Failed) => return None,
@@ -418,6 +340,7 @@ impl<'r> Threads<'r> {
         // counts. When most sections do not count, more threads waste work.
         let stop = AtomicBool::new(false);
         Self::run(&slots, &|| {
+            let mut worker = self.parser();
             loop {
                 let mut spans = lock(&spans);
                 let span = if stop.load(Relaxed) {
@@ -427,7 +350,7 @@ impl<'r> Threads<'r> {
                 };
                 drop(spans);
                 let Some(span) = span else { break };
-                match self.parser().read_section(text, span, after) {
+                match worker.read_section(text, span, after) {
                     Ok(section) => {
                         stop.fetch_or(section.error.is_some(), Relaxed);
                         lock(&done).push(section);
@@ -443,13 +366,17 @@ impl<'r> Threads<'r> {
             }
         });
         let ready = done.into_inner().unwrap_or_else(PoisonError::into_inner);
-        let result = self.join(text, ready)?;
+        let result = self.join(lead_parser, text, ready)?;
         count(Count::Read, 1);
         Some(result)
     }
 
-    fn join(&self, text: &str, ready: Vec<Section>) -> Option<(Parser, Result<Pandoc>)> {
-        let mut parser = self.parser();
+    fn join(
+        &self,
+        mut parser: Parser,
+        text: &str,
+        ready: Vec<Section>,
+    ) -> Option<(Parser, Result<Pandoc>)> {
         parser.ready = ready;
         let doc = parser.join_sections(text, self);
         let stopped = matches!(doc, Err(Error::Cancelled | Error::Timeout));
@@ -532,21 +459,26 @@ impl<'r> Threads<'r> {
             }
             parser.absorb(part, 0);
         }
-        slots.truncate(cited.len().saturating_sub(1));
-        let jobs = Mutex::new(cited.into_iter());
-        Self::run(&slots, &|| {
-            loop {
-                let job = lock(&jobs).next();
-                let Some((blocks, shift)) = job else { break };
+        let cited_blocks: usize = cited.iter().map(|(blocks, _)| blocks.len()).sum();
+        if cited_blocks < 16_384 || cited.len() <= 1 {
+            for (blocks, shift) in cited {
                 for block in blocks {
-                    weavon_ast::walk::walk_inlines_mut(&mut **block, |x| {
-                        if let Inline::Cite(b) = x {
-                            b.0.iter_mut().for_each(|cite| cite.note_num += shift);
-                        }
-                    });
+                    shift_cites_block(block, shift);
                 }
             }
-        });
+        } else {
+            slots.truncate(cited.len().saturating_sub(1));
+            let jobs = Mutex::new(cited.into_iter());
+            Self::run(&slots, &|| {
+                loop {
+                    let job = lock(&jobs).next();
+                    let Some((blocks, shift)) = job else { break };
+                    for block in blocks {
+                        shift_cites_block(block, shift);
+                    }
+                }
+            });
+        }
         true
     }
 }
@@ -645,7 +577,7 @@ impl Parser {
     }
 
     /// Returns what is left of the limits on repeated work.
-    pub(super) fn budgets(&self) -> Budgets {
+    pub fn budgets(&self) -> [u64; 4] {
         [
             self.split_budget as u64,
             self.label_budget as u64,
@@ -729,8 +661,106 @@ impl Parser {
         self.has_escaped_period |= part.has_escaped_period;
     }
 
+    fn reset_for_section(&mut self, expansion_left: u64) {
+        (self.cold.reset_cold_state)(self);
+        self.has_spans = false;
+        self.inline_sink = None;
+        self.source_line = 1;
+        self.inline_directory.clear();
+        self.depth = 0;
+        self.log.clear();
+        self.defs = Definitions::default();
+        self.shared = None;
+        self.expansions = None;
+        self.pending = Pending::default();
+        self.expansion_left = expansion_left;
+        self.read_error = None;
+        self.deadline_steps = 0;
+        self.note_pos.clear();
+        self.used_notes.clear();
+        self.end_blank = false;
+        self.token_scopes.clear();
+        self.rest = RestHandoff::Off;
+        if !self.idset.is_empty() {
+            self.idset = FastIdentifierSet::default();
+        }
+        self.example_count = 0;
+        self.note_number = 0;
+        self.in_note = false;
+        self.split_budget = 0;
+        self.label_budget = 0;
+        self.failed_cite_budget = 0;
+        self.open_cite_groups = 0;
+        self.counting = false;
+        self.inline_cells = false;
+        self.kept_html = false;
+        self.graphicspath_texts.clear();
+        self.has_escaped_period = false;
+        self.has_macros = false;
+        self.markdown_inside = false;
+        self.in_fenced_div = false;
+        self.emphasis_failures = 0;
+        self.block_tag_cuts = 0;
+        self.crossing_closers = 0;
+        self.in_list = false;
+        self.gobble = 0;
+        self.gobbled = (0, 0, 0, 0);
+        self.end_line = 1;
+        self.cut_line = None;
+        self.meta = Meta::default();
+        for buf in &mut self.inline_buffers {
+            buf.clear();
+        }
+        for map in &mut self.memo_buffers {
+            map.clear();
+        }
+        for buf in &mut self.emphasis_buffers {
+            buf.clear();
+        }
+        self.scratch.clear();
+        self.id_buf.clear();
+        self.plain_spans.clear();
+        if let Some(tables) = &self.spare_tables {
+            tables.reset();
+        }
+        for buf in &mut self.ln_buffers {
+            buf.clear();
+        }
+        self.no_final_newline = false;
+        self.no_trailing_newline = false;
+        self.trailing_space_break = false;
+        self.phase2_extra = 0;
+        self.top_header_blocks.clear();
+        self.top_resolve_blocks.clear();
+        self.tracking_top = false;
+        self.pending_base = 0;
+        self.later = None;
+        self.doubtful = false;
+        self.open = false;
+        self.deep = false;
+        self.ordered_tex = false;
+        self.numbers_cites = false;
+        self.finished_headers = 0;
+        self.ready.clear();
+        self.stop_line = u32::MAX;
+        self.stopped_at = 0;
+        self.top_blocks.clear();
+    }
+
     fn read_section(
-        mut self,
+        &mut self,
+        text: &str,
+        span: Span,
+        after: usize,
+    ) -> std::result::Result<Section, Unread> {
+        let expansion_left = self.expansion_left;
+        let result = self.read_section_inner(text, span, after);
+        self.reset_for_section(expansion_left);
+        result
+    }
+
+    fn read_section_inner(
+        &mut self,
         text: &str,
         span: Span,
         after: usize,

@@ -98,9 +98,40 @@ pub(crate) enum Tag {
 }
 
 impl Tag {
+    #[inline]
     pub(crate) fn of(name: &str) -> Self {
-        if name.len() < 8 {
-            let key = short_key(name.as_bytes());
+        let bytes = name.as_bytes();
+        if bytes.len() < 8 {
+            let key = match bytes {
+                [a] => (KEY_OF_EMPTY_NAME << 8) | (*a as u64),
+                [a, b] => (KEY_OF_EMPTY_NAME << 16) | ((*a as u64) << 8) | (*b as u64),
+                [a, b, c] => {
+                    (KEY_OF_EMPTY_NAME << 24)
+                        | ((*a as u64) << 16)
+                        | ((*b as u64) << 8)
+                        | (*c as u64)
+                }
+                [a, b, c, d] => {
+                    (KEY_OF_EMPTY_NAME << 32) | u64::from(u32::from_be_bytes([*a, *b, *c, *d]))
+                }
+                [a, b, c, d, e] => {
+                    (KEY_OF_EMPTY_NAME << 40)
+                        | (u64::from(u32::from_be_bytes([*a, *b, *c, *d])) << 8)
+                        | (*e as u64)
+                }
+                [a, b, c, d, e, f] => {
+                    (KEY_OF_EMPTY_NAME << 48)
+                        | (u64::from(u32::from_be_bytes([*a, *b, *c, *d])) << 16)
+                        | u64::from(u16::from_be_bytes([*e, *f]))
+                }
+                [a, b, c, d, e, f, g] => {
+                    (KEY_OF_EMPTY_NAME << 56)
+                        | (u64::from(u32::from_be_bytes([*a, *b, *c, *d])) << 24)
+                        | (u64::from(u16::from_be_bytes([*e, *f])) << 8)
+                        | (*g as u64)
+                }
+                _ => KEY_OF_EMPTY_NAME,
+            };
             let mut slot = short_slot(key);
             loop {
                 match SHORT_NAMES.keys.copy_at(slot) {
@@ -110,6 +141,12 @@ impl Tag {
                 }
             }
         }
+        Self::of_long(name)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn of_long(name: &str) -> Self {
         weavon_ast::match_name! { name,
             "blockquote" => Self::Blockquote,
             "fieldset" => Self::EndsParagraph,

@@ -7,29 +7,47 @@ pub fn fence_open(s: &str) -> Option<(char, usize, usize, &str)> {
     if ind > 3 {
         return None;
     }
-    let t = s.get(ind..)?;
-    let c = t.chars().next()?;
-    if c != '`' && c != '~' {
+    let bytes = s.as_bytes();
+    let b = *bytes.get(ind)?;
+    if b != b'`' && b != b'~' {
         return None;
     }
-    let n = t.len() - t.trim_start_matches(c).len();
+    let mut k = ind + 1;
+    while k < bytes.len() && bytes[k] == b {
+        k += 1;
+    }
+    let n = k - ind;
     if n < 3 {
         return None;
     }
-    let info = t.get(n..)?;
-    if c == '`' && info.contains('`') {
+    let info = s.get(k..)?;
+    if b == b'`' && info.as_bytes().contains(&b'`') {
         return None;
     }
-    Some((c, n, ind, info))
+    Some((char::from(b), n, ind, info))
 }
 
 /// Tells whether the line `t` closes a fence of `n` or more characters `c`.
 fn closes_code_fence(t: &str, c: char, n: usize) -> bool {
-    if indent(t) >= 4 {
+    let ind = indent(t);
+    if ind >= 4 {
         return false;
     }
-    let tt = t.trim_matches(SPACE);
-    tt.len() - tt.trim_start_matches(c).len() >= n && tt.trim_start_matches(c).is_empty()
+    let b = c as u8;
+    let bytes = t.as_bytes();
+    if bytes.get(ind) != Some(&b) {
+        return false;
+    }
+    let mut k = ind + 1;
+    while k < bytes.len() && bytes[k] == b {
+        k += 1;
+    }
+    k - ind >= n
+        && bytes
+            .get(k..)
+            .unwrap_or(&[])
+            .iter()
+            .all(|&x| matches!(x, b' ' | b'\t' | b'\n' | b'\r'))
 }
 
 impl Parser {
@@ -66,7 +84,7 @@ impl Parser {
         if !enabled {
             return None;
         }
-        let info = info.trim_matches(SPACE);
+        let info = Self::trim_space(info);
         let mut raw_format = None;
         let attr = if info.is_empty() {
             Attr::default()

@@ -3,30 +3,39 @@ use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::text_from;
 
 /// Removes the closing hashes of an ATX heading and the spaces before them.
-fn strip_closing_hashes(text: &str) -> &str {
-    trim_end_unescaped(trim_end_unescaped(text, &['#']), &SPACE)
+#[inline]
+pub fn strip_closing_hashes(text: &str) -> &str {
+    trim_end_unescaped_space(trim_end_unescaped_byte(text, b'#'))
 }
 
 /// Tells whether `s` is a line of `=` or of `-` with only spaces after it.
+#[inline]
 pub fn is_setext_underline(s: &str) -> bool {
-    let u = s.trim_end_matches(SPACE);
-    !u.is_empty() && (u.chars().all(|c| c == '=') || u.chars().all(|c| c == '-'))
+    let bytes = Parser::trim_end_space(s).as_bytes();
+    let Some(&first) = bytes.first() else {
+        return false;
+    };
+    (first == b'=' || first == b'-') && bytes.iter().all(|&b| b == first)
 }
 
 impl Parser {
     pub fn atx<'a>(&self, s: &'a str) -> Option<(i64, &'a str)> {
-        let t = trim_end_unescaped(s, &SPACE);
-        let level = t.len() - t.trim_start_matches('#').len();
-        if level == 0 || indent(s) > 0 {
+        let bytes = s.as_bytes();
+        if bytes.first() != Some(&b'#') {
             return None;
         }
+        let mut level = 1;
+        while level < bytes.len() && bytes[level] == b'#' {
+            level += 1;
+        }
+        let t = trim_end_unescaped_space(s);
         let rest = t.get(level..)?;
         if self.ext(Extension::SpaceInAtxHeader) && !rest.is_empty() && !rest.starts_with(' ') {
             return None;
         }
         Some((
             i64::try_from(level).unwrap_or(1),
-            rest.trim_start_matches(SPACE),
+            Self::trim_start_space(rest),
         ))
     }
 
@@ -53,7 +62,10 @@ impl Parser {
             // A code span that opens in the heading and closes on a later
             // line of the same block holds those lines too.
             let extra = if first.has_token_start() {
-                fences.tokens.reach(all, at, self.token_rules(true)) - at
+                fences
+                    .tokens
+                    .reach(all, at, self.token_rules(true), self.cold)
+                    - at
             } else {
                 0
             };
@@ -82,7 +94,7 @@ impl Parser {
             if first.indent() >= 4 {
                 return None;
             }
-            let content = trim_end_unescaped(first.t().trim_start_matches(SPACE), &SPACE);
+            let content = trim_end_unescaped_space(Self::trim_start_space(first.t()));
             if (first.has_lt() || first.has_bslash())
                 && (self.cold.inline_block_tag)(self, content, 0).is_some()
             {
@@ -116,7 +128,9 @@ impl Parser {
         if self.has_spans {
             (self.cold.span_expect_slice)(self, text);
         }
-        let inlines = self.inline_or_placeholder(text);
+        let may_block_eager = used > 1 || (first.flags() & LN_HAS_EAGER_BLOCKER) != 0;
+        let may_be_plain = used > 1 || !attr.is_empty() || !first.has_plain_bail();
+        let inlines = self.resolve_or_defer_text(text, None, may_block_eager, may_be_plain);
         let has_lbracket = if used == 1 {
             first.has_lbracket()
         } else {
@@ -157,47 +171,13 @@ impl Parser {
             && !self.inline_takes_attr(content.get(..open).unwrap_or(""))
             && let Some(attr) = self.parse_attr(content.get(open..).unwrap_or(""))
         {
-            let text = trim_end_unescaped(content.get(..open).unwrap_or(""), &SPACE);
+            let text = trim_end_unescaped_space(content.get(..open).unwrap_or(""));
             return (Cow::Borrowed(text), attr, None);
         }
-        let mmd = if atx {
-            strip_closing_hashes(content)
-        } else {
-            content
-        };
-        if self.ext(Extension::MmdHeaderIdentifiers)
-            && let Some((before, label)) = mmd_label(mmd)
-            && !self.label_joins_link(before)
-        {
-            // Oracle probes: `[Chapter 1]` gives the identifier `chapter1`,
-            // and `[ΟΣ]` gives `οσ` (per-character `toLower`, not final sigma).
-            // An empty identifier gives an automatic one.
-            let id: Text = label
-                .chars()
-                .filter(|c| !c.is_whitespace())
-                .flat_map(char::to_lowercase)
-                .collect();
-            let attr = Attr::new(id, vec![], vec![]);
-            return (
-                Cow::Borrowed(before.trim_end_matches(SPACE)),
-                attr,
-                Some(text_from(label)),
-            );
+        if self.ext(Extension::MmdHeaderIdentifiers) {
+            return (self.cold.mmd_header_attr)(self, content, atx);
         }
         (Cow::Borrowed(content), Attr::default(), None)
-    }
-
-    /// Tells whether a heading label after `before` is the second part of a
-    /// reference link or of an image (`[a][b]`, `[a] [b]`, `![b]`), which
-    /// the inline parse reads first.
-    fn label_joins_link(&self, before: &str) -> bool {
-        before.ends_with(']')
-            || before.strip_suffix('!').is_some_and(|text| {
-                // An odd number of backslashes escapes the `!`.
-                text.bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 0
-            })
-            || (self.ext(Extension::SpacedReferenceLinks)
-                && before.trim_end_matches(SPACE).ends_with(']'))
     }
 
     /// Gives a heading its identifier and restores its true level from its [`PendingHeader`].

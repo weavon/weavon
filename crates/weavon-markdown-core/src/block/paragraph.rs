@@ -1,6 +1,4 @@
 use super::*;
-use weavon_ast::slicing::CellExt as _;
-use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
 /// Tells whether `s` ends with two or more spaces/tabs, which can form a
@@ -54,7 +52,7 @@ struct ParagraphScan {
     pub(super) line_count: usize,
     boundary: ParagraphBoundary,
     first_tag: Option<usize>,
-    para_flags: u8,
+    para_flags: u16,
     any_line_tagged: bool,
     ever_inside: bool,
 }
@@ -67,12 +65,7 @@ pub enum ParagraphBoundary {
 }
 
 impl Parser {
-    /// Tells whether a bracket opened on some line in `at..at + m` closes at
-    /// or after `at + m` before the paragraph ends, skipping literal inline
-    /// tokens via `TokenIndex`. Results are cached per non-blank region on the
-    /// shared `Tokens` handle (so nested unclosed containers never rescan), and
-    /// both `is_tainted` and `cursor` advance monotonically in amortized O(1)
-    /// time without binary searches.
+    #[inline]
     fn bracket_spans_at(
         &mut self,
         all: &[Ln],
@@ -82,67 +75,7 @@ impl Parser {
         fences: &mut FenceMemo,
         cursor: &mut Option<(usize, usize)>,
     ) -> bool {
-        let offset = fences.tokens.offset;
-        let view_at = offset + at;
-        let view_end = offset + all.len();
-        let target = view_at + m;
-
-        let check_region = |region: &BracketRegion, cursor: &mut Option<(usize, usize)>| -> bool {
-            if region.max_close.is_empty() {
-                return false;
-            }
-            let (next_line, max_close) = cursor.get_or_insert((view_at, 0));
-            while *next_line < target {
-                if let Some(&c) = region.max_close.get(*next_line - region.start) {
-                    *max_close = (*max_close).max(c);
-                }
-                *next_line += 1;
-                crate::step(1);
-            }
-            *max_close >= target
-        };
-
-        // First try the local closed-container fallback if already populated.
-        if let Some(local) = fences.local_brackets.as_mut()
-            && local.covers(view_at, view_end) == Some(true)
-        {
-            return check_region(local, cursor);
-        }
-
-        // Next try the shared `Tokens` bracket cache (keeps up to 16 active
-        // regions so alternating multi-line token parities never ping-pong).
-        let shared = Rc::clone(fences.tokens.ensure_brackets());
-        let mut preserve_outer = false;
-        {
-            let mut regions = shared.write_ref();
-            for region in regions.iter_mut() {
-                match region.covers(view_at, view_end) {
-                    Some(true) => return check_region(region, cursor),
-                    Some(false) => {}
-                    None => {
-                        if region.end > view_end && view_at >= region.start && view_at < region.end
-                        {
-                            preserve_outer = true;
-                        }
-                    }
-                }
-            }
-        }
-
-        let region = fences.tokens.bracket_region(all, at, rules);
-        *cursor = None;
-        let result = check_region(&region, cursor);
-        if preserve_outer {
-            fences.local_brackets = Some(region);
-        } else {
-            let mut regions = shared.write_ref();
-            regions.retain(|r| r.end > view_at);
-            if regions.len() >= 16 {
-                regions.remove_at(0);
-            }
-            regions.push(region);
-        }
-        result
+        (self.cold.bracket_spans_at)(self, all, at, m, rules, fences, cursor)
     }
 
     /// Parses a paragraph at line `at` of `all`, the slice of `fences`.
@@ -177,6 +110,7 @@ impl Parser {
         }
         let may_have_tag = (para_flags & (LN_HAS_LT | LN_HAS_BSLASH)) != 0;
         let may_block_eager = (para_flags & LN_HAS_EAGER_BLOCKER) != 0;
+        let may_be_plain = (para_flags & LN_HAS_PLAIN_BAIL) == 0;
         // Skip redundant whole-paragraph `inline_block_tag` call when single-line
         // already checked `first_tag`, or multi-line has no `\`, was never inside
         // a multiline token, had no line tag, no continuation line starting with `<`,
@@ -222,6 +156,7 @@ impl Parser {
                 trimmed,
                 Some((src, raw_start + trim_delta, raw_end)),
                 may_block_eager,
+                may_be_plain,
             );
             self.trailing_space_break = prev_sp_brk;
             self.no_trailing_newline = prev_no_nl;
@@ -255,7 +190,8 @@ impl Parser {
                 let prev_sp_brk =
                     std::mem::replace(&mut self.trailing_space_break, trailing_space_break);
                 let trimmed = Self::trim_start_space(&scratch);
-                let inlines = self.resolve_or_defer_text(trimmed, None, may_block_eager);
+                let inlines =
+                    self.resolve_or_defer_text(trimmed, None, may_block_eager, may_be_plain);
                 self.trailing_space_break = prev_sp_brk;
                 self.no_trailing_newline = prev_no_nl;
                 self.scratch = scratch;
@@ -300,7 +236,7 @@ impl Parser {
         let mut scan_from = 0;
         let rules = self.token_rules(false);
         let mut covered = if lines.first().is_some_and(Ln::has_token_start) {
-            fences.tokens.reach(all, at, rules) - at
+            fences.tokens.reach(all, at, rules, self.cold) - at
         } else {
             0
         };
@@ -390,7 +326,7 @@ impl Parser {
                 && !(saw_bracket
                     && self.bracket_spans_at(all, at, j + 1, rules, fences, &mut bracket_cursor));
             if !inside && line.has_token_start() {
-                covered = fences.tokens.reach(all, at + j, rules) - at;
+                covered = fences.tokens.reach(all, at + j, rules, self.cold) - at;
             }
             j += 1;
         }

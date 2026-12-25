@@ -28,6 +28,8 @@ pub struct Definitions {
     header_refs: OnceLock<Labels<Target>>,
     /// The index and the identifier of each heading that `header_refs` gets.
     header_ids: Vec<(usize, Text)>,
+    /// A bit for the first byte of each explicit reference key in lowercase ASCII.
+    refs_first_bytes: u128,
     /// A bit for the first byte of each heading in lowercase ASCII.
     header_first_bytes: u128,
     /// `header_first_bytes` has no bit for a heading such as `\u{130}x`, so
@@ -40,7 +42,7 @@ pub struct Definitions {
     pub has_sections: bool,
 }
 
-pub(super) enum Definition {
+pub enum Definition {
     Reference(Text, Target, Attr),
     Note(NoteBody, u64),
 }
@@ -130,6 +132,12 @@ impl Definitions {
         }
     }
 
+    #[inline(always)]
+    pub fn may_have_ref_starting_ascii(&self, lower_ascii: u8) -> bool {
+        let mask = 1u128 << u32::from(lower_ascii);
+        ((self.refs_first_bytes | self.header_first_bytes) & mask) != 0 || self.ordered_lookups
+    }
+
     pub fn header_ref(&self, key: &str) -> Option<&Target> {
         let refs = match self.header_refs.get() {
             Some(refs) => refs,
@@ -167,7 +175,7 @@ impl Parser {
     /// Adds the definition of `label`, which starts on line `line`. The
     /// parser of a section keeps it, because only the parser of the document
     /// knows whether it is the first one.
-    pub(super) fn define(&mut self, label: Text, line: u32, definition: Definition) {
+    pub fn define(&mut self, label: Text, line: u32, definition: Definition) {
         if let Some(later) = &mut self.later {
             later.push((self.log.len(), label, line, definition));
             return;
@@ -187,6 +195,11 @@ impl Parser {
                     ));
                 }
                 self.defs.longest_key = self.defs.longest_key.max(key.chars().count());
+                if let Some(&b) = key.as_bytes().first()
+                    && b < 128
+                {
+                    self.defs.refs_first_bytes |= 1u128 << u32::from(b);
+                }
                 self.defs.refs.insert(key, (target, attr));
             }
             Definition::Note(body, bytes) => {

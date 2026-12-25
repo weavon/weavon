@@ -19,9 +19,8 @@ mod starts;
 pub use clock::Clock;
 pub use code::fence_open;
 pub use containers::{closes_fence, container_content, div_fence};
-use definitions::Definition;
-pub use definitions::{Definitions, Pending};
-pub use headings::is_setext_underline;
+pub use definitions::{Definition, Definitions, Pending};
+pub use headings::{is_setext_underline, strip_closing_hashes};
 pub use hooks::ColdHooks;
 pub use html_tags::{
     BLOCK_TAGS, MATH_ENVIRONMENTS, MID_LINE_INLINE_TAGS, NON_INTERRUPTING_TAGS, VOID_TAGS,
@@ -29,8 +28,9 @@ pub use html_tags::{
     is_mid_line_block_tag_name, starts_comment_or_pi,
 };
 pub use lines::{
-    FenceMemo, FenceSearch, LN_HAS_BSLASH, LN_HAS_EAGER_BLOCKER, LN_HAS_LT, Ln, Tokens, blank,
-    dedent, ends_with_escape, expand_tabs, indent, scan_document_lines, trim_end_unescaped,
+    FenceMemo, FenceSearch, LN_HAS_BSLASH, LN_HAS_EAGER_BLOCKER, LN_HAS_LT, LN_HAS_PLAIN_BAIL, Ln,
+    Tokens, blank, dedent, ends_with_escape, expand_tabs, indent, scan_document_lines,
+    trim_end_unescaped, trim_end_unescaped_byte, trim_end_unescaped_space,
 };
 pub use paragraph::{ParagraphBoundary, ends_with_space_break};
 use paragraph::{contiguous_lines_span, has_eager_blocker};
@@ -38,7 +38,7 @@ pub use pending::{
     PLACEHOLDER, PendingInline, PendingText, encode_placeholder_index, placeholder_index,
 };
 pub use references::{
-    escape_uri, escape_uri_cow, mmd_label, normalize_key_into, rebase_target, source_directory,
+    escape_uri, escape_uri_cow, normalize_key, normalize_key_into, rebase_target, source_directory,
 };
 
 /// The rest of a line after an HTML element is read in a loop.
@@ -63,15 +63,15 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use weavon_ast::{
-    Attr, Block, Caption, Format, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Meta,
-    MetaValue, Pandoc, Target, Text,
+    Attr, Block, Format, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Meta, MetaValue,
+    Pandoc, Target, Text,
 };
 use weavon_core::{
     Error, Extension, Extensions, FormatId, LogMessage, ReaderOptions, Result, SourcePos,
 };
 
 use self::sections::{Fork, Section, ThreadExpansions, Threads};
-use crate::tokens::{BracketRegion, TokenIndex, TokenRules, View};
+use crate::tokens::{TokenRules, View};
 use weavon_core::shared::{
     FastIdentifierSet, ascii_auto_identifier_into, auto_identifier, parse_roman_numeral,
 };
@@ -241,6 +241,8 @@ pub struct Parser {
     /// An escaped period emitted `ESCAPED_PERIOD` under `Smart`, so the final
     /// cleanup walk is needed.
     pub has_escaped_period: bool,
+    /// True once raw TeX may have defined a LaTeX macro for `latex_macros`.
+    pub has_macros: bool,
     /// The macro definitions of the raw TeX read so far (`latex_macros`).
     /// The blocks being read are in an HTML element with Markdown content
     /// that `markdown_attribute` gave: an element without the attribute
@@ -344,19 +346,19 @@ pub struct Parser {
 pub const SPACE: [char; 4] = [' ', '\t', '\n', '\r'];
 
 pub fn is_hrule(s: &str) -> bool {
-    let t = s.trim_matches(SPACE);
+    let bytes = Parser::trim_space(s).as_bytes();
     crate::step(1);
-    let Some(first) = t.chars().next() else {
+    let Some(&first) = bytes.first() else {
         return false;
     };
-    if !matches!(first, '*' | '-' | '_') || !t.ends_with(first) {
+    if !matches!(first, b'*' | b'-' | b'_') || bytes.last() != Some(&first) {
         return false;
     }
-    let mut count = 0;
-    for c in t.chars() {
-        if c == first {
+    let mut count = 0usize;
+    for &b in bytes {
+        if b == first {
             count += 1;
-        } else if c != ' ' {
+        } else if b != b' ' {
             return false;
         }
     }
@@ -372,14 +374,37 @@ impl Parser {
         cold: &'static ColdHooks,
         cold_state: Box<dyn std::any::Any>,
     ) -> Self {
+        Self::new_with_tables(
+            options,
+            (
+                crate::inline::build_plain_table(options.extensions),
+                crate::inline::build_seq_table(options.extensions),
+            ),
+            abbreviation_ends,
+            source,
+            max_depth,
+            cold,
+            cold_state,
+        )
+    }
+
+    pub fn new_with_tables(
+        options: &ReaderOptions,
+        (plain_table, seq_table): ([u8; 256], [u8; 256]),
+        abbreviation_ends: Arc<crate::inline::AbbreviationEnds>,
+        source: &str,
+        max_depth: usize,
+        cold: &'static ColdHooks,
+        cold_state: Box<dyn std::any::Any>,
+    ) -> Self {
         Parser {
             cold,
             cold_state,
             has_spans: false,
             inline_sink: None,
             exts: options.extensions,
-            plain_table: crate::inline::build_plain_table(options.extensions),
-            seq_table: crate::inline::build_seq_table(options.extensions),
+            plain_table,
+            seq_table,
             abbreviation_ends,
             columns: usize::try_from(options.columns).unwrap_or(72),
             tab_stop: usize::try_from(options.tab_stop).unwrap_or(4).clamp(1, 256),
@@ -415,6 +440,7 @@ impl Parser {
             kept_html: false,
             graphicspath_texts: Vec::new(),
             has_escaped_period: false,
+            has_macros: false,
             markdown_inside: false,
             in_fenced_div: false,
             split_budget: 0,
@@ -581,7 +607,11 @@ impl Parser {
         self.check_now()?;
         let tab_stop = self.tab_stop;
         let body = text.strip_suffix('\n').unwrap_or(text);
-        let mut lines: Vec<Ln> = Vec::with_capacity(body.len() / 24 + 16);
+        let mut lines = self.take_ln_buf();
+        let want = body.len() / 24 + 16;
+        if lines.capacity() < want {
+            lines.reserve(want - lines.len());
+        }
         if !text.is_empty() {
             let doc_src: Arc<str> = Arc::from(body);
             if self.track_spans {
@@ -615,6 +645,7 @@ impl Parser {
         if lines.last().is_some_and(Ln::was_read) {
             self.doubt();
         }
+        self.put_ln_buf(lines);
         blocks
     }
 
@@ -677,37 +708,11 @@ impl Parser {
         self.resolve_document(&mut blocks, &top_resolve, threads);
         self.check_now()?;
         let mut doc = Pandoc { meta, blocks };
-        if self.kept_html {
-            let html = || Format::new("html");
-            weavon_ast::walk::walk_inlines_mut(&mut doc, |x| {
-                if let Inline::RawInline(b) = x
-                    && b.0.as_str() == crate::inline::KEPT_HTML
-                {
-                    b.0 = html();
-                }
-            });
-            weavon_ast::walk::walk_blocks_mut(&mut doc, |x| {
-                if let Block::RawBlock(b) = x
-                    && b.0.as_str() == crate::inline::KEPT_HTML
-                {
-                    b.0 = html();
-                }
-            });
-        }
-        if self.ext(Extension::XBlockRefs) {
-            (self.cold.anchor_block_refs)(&mut doc);
-        }
-        if self.has_escaped_period && self.ext(Extension::Smart) {
-            let mark = weavon_ast::join_text!(crate::inline::ESCAPED_PERIOD, ".");
-            weavon_ast::walk::walk_inlines_mut(&mut doc, |x| {
-                // The character test is fast and rejects almost each string.
-                if let Inline::Str(s) = x
-                    && s.contains(crate::inline::ESCAPED_PERIOD)
-                    && s.contains(&mark)
-                {
-                    *s = Text::new(s.replace(&mark, "."));
-                }
-            });
+        if self.kept_html
+            || self.ext(Extension::XBlockRefs)
+            || (self.has_escaped_period && self.ext(Extension::Smart))
+        {
+            (self.cold.finish_cold)(self, &mut doc);
         }
         Ok(doc)
     }
@@ -836,7 +841,7 @@ impl Parser {
             self.gobbled = (line.src_id(), line.text_start(), line.n, shift);
             line.gobble(gobble);
             let prev_blank = i == 0 || lines.get(i - 1).is_some_and(|l| l.is_blank());
-            fences.tokens.skip_to(lines, i);
+            fences.tokens.skip_to(lines, i, self.cold);
             let before = if self.has_spans {
                 (self.cold.span_before_block)(self, &out, line)
             } else {
@@ -882,7 +887,7 @@ impl Parser {
 
     /// Parses an attribute block at the start of `text`. Returns it and its
     /// byte length.
-    fn attr_prefix(&self, text: &str) -> Option<(Attr, usize)> {
+    pub fn attr_prefix(&self, text: &str) -> Option<(Attr, usize)> {
         let all = self.ext(Extension::AllSymbolsEscapable);
         let angles = self.ext(Extension::AngleBracketsEscapable);
         let esc = |b: u8| {

@@ -595,6 +595,20 @@ impl Cold<'_> {
         }
     }
 
+    fn ensure_macros(&mut self) -> &mut weavon_latex_reader::Macros {
+        let deadline = self.deadline;
+        let cancel = self.cancel.clone();
+        let state = self.cold_state_mut();
+        let limits = state.macro_limits;
+        state.macros.get_or_insert_with(|| {
+            let mut context = weavon_core::Context::pure();
+            context.limits = limits;
+            context.set_deadline(deadline);
+            context.set_cancel_token(cancel);
+            weavon_latex_reader::Macros::with_limits_of(&context)
+        })
+    }
+
     /// Keeps the macro definitions of the raw TeX `raw` for the math that
     /// follows, with `latex_macros`.
     pub(crate) fn define_macros(&mut self, raw: &str) {
@@ -605,32 +619,38 @@ impl Cold<'_> {
             crate::step(raw.len());
             self.note_ordered_tex(raw);
             if !self.is_part() {
-                self.cold_state_mut().macros.define(raw);
+                self.has_macros = true;
+                self.ensure_macros().define(raw);
             }
         }
     }
 
     /// Expands the macros of the raw TeX read so far.
     pub(crate) fn expand_math(&mut self, math: &str) -> Text {
-        if !self.ext(Extension::LatexMacros) {
+        if !self.ext(Extension::LatexMacros) || !self.has_macros {
             return text_from(math);
         }
-        self.cold_state_mut().macros.expand_math(math)
+        self.ensure_macros().expand_math(math)
     }
 
     /// Expands the macros in one raw TeX command.
     pub(crate) fn expand_raw_inline(&mut self, text: &str) -> Text {
         if self.ext(Extension::LatexMacros) {
             self.note_ordered_tex(text);
-            self.cold_state_mut().macros.expand_inline(text)
-        } else {
-            text.into_text()
+            if self.has_macros || text.starts_with("\\ifstrequal") {
+                return self.ensure_macros().expand_inline(text);
+            }
         }
+        text.into_text()
     }
 
     /// Expands the macros in one raw TeX block.
     pub(crate) fn expand_raw_block(&mut self, text: &str) -> Text {
-        self.cold_state_mut().macros.expand_block(text)
+        if !text.contains('\\') {
+            return text.into_text();
+        }
+        self.has_macros = true;
+        self.ensure_macros().expand_block(text)
     }
 }
 

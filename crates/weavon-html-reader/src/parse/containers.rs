@@ -5,10 +5,7 @@ impl<'a> Parser<'a> {
     /// A `div` with the class `line-block`: lines that `br` elements separate.
     pub(super) fn line_block(&mut self, out: &mut Vec<Block>) -> Parse<()> {
         let mut content = self.inlines_in()?;
-        if !matches!(
-            self.node(self.pos.wrapping_sub(1)),
-            Some(Node::Close(Tag::Div))
-        ) {
+        if !self.is_close_at(self.pos.wrapping_sub(1), Tag::Div) {
             return Err(Stop::Fail);
         }
         let mut lines: Vec<Vec<Inline>> = Vec::new();
@@ -61,11 +58,7 @@ impl<'a> Parser<'a> {
         let Some(Node::Open(_, pre_range)) = self.peek() else {
             return Err(Stop::Fail);
         };
-        let code = match self.node(self.pos + 1) {
-            Some(Node::Open(Tag::Code, code_range)) => Some(code_range),
-            _ => None,
-        };
-        let Some(code_range) = code else {
+        if !self.at_open_at(self.pos + 1, Tag::Code) {
             // Without a `code` element first, the content is read as blocks.
             // White space stays: see `TextMode::Pre`.
             let was = std::mem::replace(&mut self.mode, TextMode::Pre);
@@ -73,35 +66,69 @@ impl<'a> Parser<'a> {
             self.mode = was;
             out.append(&mut content?);
             return Ok(());
+        }
+        let code_range = self.open_attr_range_at(self.pos + 1);
+        let mut attr = if pre_range.is_empty() && code_range.is_empty() {
+            Attr::default()
+        } else if pre_range.is_empty() {
+            to_attr(&self.clean_attrs(code_range))
+        } else if code_range.is_empty() {
+            to_attr(&self.clean_attrs(pre_range))
+        } else {
+            let clean = clean_attributes_iter(
+                self.raw_attrs_iter(pre_range)
+                    .chain(self.raw_attrs_iter(code_range)),
+            );
+            to_attr(&clean)
         };
-        let clean = clean_attributes_iter(
-            self.raw_attrs_iter(pre_range)
-                .chain(self.raw_attrs_iter(code_range)),
-        );
-        let mut attr = to_attr(&clean);
         for class in &mut attr.classes {
             if let Some(language) = class.strip_prefix("language-") {
                 *class = text_from(language);
             }
         }
-        let (start, pre) = (self.pos, self.element());
-        while !self.ends(pre) {
-            self.check_deadline_at_token(self.pos)?;
-            self.pos += 1;
+        if let Some([m_text, m_code, m_pre]) = self.marks.get(self.pos + 2..self.pos + 5)
+            && m_text.kind == CompactKind::Text
+            && m_code.kind == CompactKind::Close
+            && m_code.tag == Tag::Code
+            && m_pre.kind == CompactKind::Close
+            && m_pre.tag == Tag::Pre
+        {
+            self.check_deadline_at_token(self.pos + 2)?;
+            self.check_deadline_at_token(self.pos + 3)?;
+            self.check_deadline_at_token(self.pos + 4)?;
+            let raw = self.token_text(self.pos + 2);
+            let text = text_from(raw.strip_suffix('\n').unwrap_or(raw));
+            self.ended_at_eof = false;
+            self.pos += 5;
+            out.push(Block::code_block(attr, text));
+            return Ok(());
         }
-        let nodes = || (start..self.pos).filter_map(|index| self.node(index));
-        let cap = nodes().map(|node| match node {
-            Node::Text(text) => text.len(),
-            _ => 0,
-        });
-        let mut text = Text::with_capacity(cap.sum());
-        for node in nodes() {
-            match node {
-                Node::Text(part) => text.push_str(part),
-                Node::Open(Tag::Br, _) => text.push('\n'),
+        let mut text = Text::with_capacity(128);
+        let mut idx = self.pos + 2;
+        let len = self.marks.len();
+        self.ended_at_eof = true;
+        while idx < len {
+            self.check_deadline_at_token(idx)?;
+            let Some(&mark) = self.marks.get(idx) else {
+                break;
+            };
+            match mark.kind {
+                CompactKind::Text => text.push_str(self.token_text(idx)),
+                CompactKind::Open if mark.tag == Tag::Br => text.push('\n'),
+                CompactKind::Close if mark.tag == Tag::Pre => {
+                    self.ended_at_eof = false;
+                    idx += 1;
+                    break;
+                }
+                CompactKind::Close if mark.tag.is_cell() => {
+                    self.ended_at_eof = false;
+                    break;
+                }
                 _ => {}
             }
+            idx += 1;
         }
+        self.pos = idx;
         if text.ends_with('\n') {
             text.pop();
         }
@@ -347,12 +374,20 @@ impl<'a> Parser<'a> {
     /// Returns true at the end of the input or at the close tag of a
     /// definition list, which it consumes.
     fn ends_definition_list(&mut self) -> bool {
-        match self.peek() {
-            Some(Node::Close(Tag::Dl)) => {
+        match self.marks.get(self.pos) {
+            Some(&Mark {
+                kind: CompactKind::Close,
+                tag: Tag::Dl,
+                ..
+            }) => {
                 self.pos += 1;
                 true
             }
-            Some(Node::Close(Tag::Td | Tag::Th)) => true,
+            Some(&Mark {
+                kind: CompactKind::Close,
+                tag: Tag::Td | Tag::Th,
+                ..
+            }) => true,
             _ => false,
         }
     }
@@ -360,9 +395,13 @@ impl<'a> Parser<'a> {
     /// Moves to the next `dt` or `dd` open tag or to the `dl` close tag.
     fn skip_to_definition_part(&mut self) {
         if self.next_definition_part.is_empty() {
-            let len = self.tokens.tokens.len();
+            let len = self.marks.len();
             let scan_end = self.pos.saturating_add(16).min(len);
-            let next = (self.pos..scan_end).find(|&index| is_definition_part(self.node(index)));
+            let next = self
+                .marks
+                .get(self.pos..scan_end)
+                .and_then(|slice| slice.iter().position(|&mark| is_definition_part_mark(mark)))
+                .map(|rel| self.pos + rel);
             if next.is_some() || scan_end == len {
                 self.pos = next.unwrap_or(len);
                 return;
@@ -370,7 +409,11 @@ impl<'a> Parser<'a> {
             let mut parts = vec![len; len];
             let mut part = len;
             for (index, next) in parts.iter_mut().enumerate().rev() {
-                if is_definition_part(self.node(index)) {
+                if self
+                    .marks
+                    .get(index)
+                    .is_some_and(|&mark| is_definition_part_mark(mark))
+                {
                     part = index;
                 }
                 *next = part;

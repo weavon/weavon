@@ -36,12 +36,12 @@ mod section_tests;
 #[cfg(test)]
 mod span_tests;
 mod tables;
+pub(crate) mod tokens;
 #[cfg(test)]
 mod wave9_tests;
 mod yaml;
 
 pub(crate) use weavon_markdown_core::step;
-pub(crate) use weavon_markdown_core::tokens;
 #[cfg(test)]
 pub(crate) use weavon_markdown_core::{CACHE_MISMATCHES, STEPS, check_cache};
 
@@ -129,9 +129,18 @@ fn parse(
     let deadline = context.deadline();
     let cancel = context.cancel_token().cloned();
     let abbreviation_ends = Arc::new(AbbreviationEnds::new(&options.abbreviations));
-    let new_parser = |context: &Context, source_lines: &[(u32, Text)]| {
+    let plain_table = weavon_markdown_core::inline::build_plain_table(options.extensions);
+    let seq_table = weavon_markdown_core::inline::build_seq_table(options.extensions);
+    let new_parser = |source_lines: &[(u32, Text)]| {
         let ends = Arc::clone(&abbreviation_ends);
-        let mut parser = block::new_parser(options, ends, name, limits.max_nesting_depth);
+        let mut parser = block::new_parser_with_tables(
+            options,
+            (plain_table, seq_table),
+            ends,
+            name,
+            limits.max_nesting_depth,
+            limits,
+        );
         parser.source_lines = source_lines.to_vec();
         parser.expansion_left = limits.max_output_size.min(
             (text.len() as u64)
@@ -141,24 +150,15 @@ fn parse(
         parser.deadline = deadline;
         parser.cancel = cancel.clone();
         parser.max_table_cells = limits.max_table_cells;
-        block::Cold(&mut parser).cold_state_mut().macros =
-            weavon_latex_reader::Macros::with_limits_of(context);
         parser
     };
-    let mut parser = new_parser(context, &[]);
+    let mut parser = new_parser(&[]);
     if let Some(sources) = sources {
         parser.set_sources(sources);
     }
     parser.track_spans = context.track_source_spans();
     let source_lines = parser.source_lines.clone();
-    // A thread cannot use the context of the caller.
-    let fork = || {
-        let mut context = Context::pure();
-        context.limits = limits;
-        context.set_deadline(deadline);
-        context.set_cancel_token(cancel.clone());
-        new_parser(&context, &source_lines)
-    };
+    let fork = || new_parser(&source_lines);
     let mut result = parser.parse_document(text, &fork);
     let texts = std::mem::take(&mut parser.graphicspath_texts);
     if result.is_ok() && !texts.is_empty() {

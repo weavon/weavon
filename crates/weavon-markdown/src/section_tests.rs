@@ -645,3 +645,28 @@ fn a_cancel_and_a_deadline_stop_the_threads() {
     });
     assert!(soon.is_ok());
 }
+
+#[test]
+fn autolink_bare_uris_with_smart_matches_one_thread() {
+    let case = Case {
+        format: "markdown",
+        extensions: &[Extension::Smart, Extension::AutolinkBareUris],
+        configure: |_, _| {},
+    };
+    let text: String = (0..16)
+        .map(|k| {
+            format!(
+                "# Section {k}\n\nSee e.g. Mr. Smith. Visit https://example.com/{k} e.g. Dr. Jones.\n\n"
+            )
+        })
+        .collect();
+    assert_same(&text, &case);
+    let (single, ..) = read(&text, &case, (1, 0));
+    let (parallel, ..) = read(&text, &case, (8, 1));
+    let single = single.expect("valid input");
+    let parallel = parallel.expect("valid input");
+    assert_eq!(single, parallel);
+    let json = weavon_ast::json::to_json(&parallel);
+    assert!(json.contains("e.g.\u{00a0}Mr.\u{00a0}Smith."), "{json}");
+    assert!(json.contains("e.g.\u{00a0}Dr.\u{00a0}Jones."), "{json}");
+}

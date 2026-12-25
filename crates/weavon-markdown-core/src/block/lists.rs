@@ -396,9 +396,13 @@ impl Parser {
                     || self.marker(only_t, None).is_none())
             {
                 let trimmed = Self::trim_start_space(only_t);
-                let inlines = self
-                    .try_parse_plain_inlines(trimmed)
-                    .unwrap_or_else(|| self.parse_inlines_skip_plain(trimmed));
+                let inlines = if !only.has_plain_bail()
+                    && let Some(fast) = self.try_parse_plain_inlines(trimmed)
+                {
+                    fast
+                } else {
+                    self.parse_inlines_skip_plain(trimmed)
+                };
                 items.push(vec![Block::Plain(inlines)]);
             } else {
                 match self.item_blocks(&item_buf, next_line) {

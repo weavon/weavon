@@ -1,4 +1,5 @@
-use super::*;
+use super::CellParser;
+use weavon_ast::slicing::SliceExt as _;
 
 /// Scans `bytes` starting at `from` for the end of `<!-- ... -->` (`-->`),
 /// returning the exclusive byte index after `-->`.

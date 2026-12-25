@@ -52,30 +52,13 @@ fn is_dashed(line: &str) -> bool {
     dashed_line(line).is_some()
 }
 
-/// Returns the end display column of each column (the start of the next column), or None for the last column.
-fn column_ends(columns: &[DashColumn]) -> Vec<Option<usize>> {
-    let mut ends: Vec<Option<usize>> = columns
-        .iter()
-        .skip(1)
-        .map(|column| Some(column.start))
-        .collect();
-    ends.push(None);
-    ends
-}
-
 /// Splits a line into the raw text of each column, in one pass over the line.
 fn split_columns(line: &str, columns: &[DashColumn]) -> Vec<String> {
-    let ends = column_ends(columns);
     let mut out = vec![String::new(); columns.len()];
     let mut k = 0;
     let mut column = 0;
     for c in line.chars() {
-        while ends
-            .get(k)
-            .copied()
-            .flatten()
-            .is_some_and(|end| column >= end)
-        {
+        while columns.get(k + 1).is_some_and(|next| column >= next.start) {
             k += 1;
         }
         if let Some(cell) = out.get_mut(k)
@@ -325,9 +308,9 @@ fn multiline_widths(
 ) -> Vec<f64> {
     let mut lengths: Vec<usize> = columns
         .iter()
-        .zip(column_ends(columns))
-        .map(|(column, end)| match end {
-            Some(end) => end.saturating_sub(column.start),
+        .enumerate()
+        .map(|(i, column)| match columns.get(i + 1) {
+            Some(next) => next.start.saturating_sub(column.start),
             None => column.dashes + 1,
         })
         .collect();
