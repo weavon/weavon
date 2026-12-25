@@ -51,6 +51,7 @@ pub(crate) fn letter_symbol(name: &str) -> Option<&'static str> {
         "textdegree" => "°",
         "textasciitilde" => "~",
         "textasciicircum" => "^",
+        "textquotesingle" => "'",
         "textless" => "<",
         "textgreater" => ">",
         "textquoteleft" => "‘",

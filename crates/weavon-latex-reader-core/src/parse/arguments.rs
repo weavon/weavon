@@ -812,7 +812,6 @@ impl<'a, 'c> Parser<'a, 'c> {
                         | "textbackslash"
                         | "textasciitilde"
                         | "textquotesingle"
-                        | "textasciigrave"
                 ))
         {
             return Ok(());

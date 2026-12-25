@@ -324,6 +324,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             lc: self.line_cursor.get(),
             lc_dirty: false,
             line_offsets: &self.line_offsets,
+            utf8_checkpoints: &self.utf8_checkpoints,
             last_line_idx: &self.last_line_idx,
             source_name: &self.source_name,
             pool: &self.pool,

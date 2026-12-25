@@ -87,6 +87,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             self.input,
             &self.line_cursor,
             &self.line_offsets,
+            &self.utf8_checkpoints,
             &self.last_line_idx,
             offset,
             self.context,
@@ -788,13 +789,22 @@ impl EnvironmentMarks {
     }
 }
 
+const UTF8_CHECKPOINT_SHIFT: u32 = 12;
+const UTF8_CHECKPOINT_STRIDE: usize = 1 << UTF8_CHECKPOINT_SHIFT;
+
 #[inline]
 fn count_utf8_chars(bytes: &[u8]) -> usize {
-    if bytes.is_ascii() {
-        bytes.len()
-    } else {
-        bytes.iter().filter(|&&b| (b & 0xC0) != 0x80).count()
+    const HI: u64 = 0x8080_8080_8080_8080;
+    let (chunks, remainder) = bytes.as_chunks::<8>();
+    let mut cont = 0usize;
+    for chunk in chunks {
+        let w = u64::from_ne_bytes(*chunk);
+        cont += (w & (!w << 1) & HI).count_ones() as usize;
     }
+    for &b in remainder {
+        cont += usize::from((b & 0xC0) == 0x80);
+    }
+    bytes.len() - cont
 }
 
 #[cold]
@@ -810,11 +820,41 @@ fn count_utf8_chars_checked(bytes: &[u8], context: &Context) -> u32 {
     u32::try_from(total).unwrap_or(u32::MAX)
 }
 
+#[cold]
+#[inline(never)]
+fn build_utf8_checkpoints(bytes: &[u8], context: &Context) -> Option<Vec<usize>> {
+    let mut checkpoints = Vec::with_capacity(bytes.len() / UTF8_CHECKPOINT_STRIDE + 1);
+    let mut total = 0usize;
+    checkpoints.push(0);
+    for (idx, chunk) in bytes.chunks(UTF8_CHECKPOINT_STRIDE).enumerate() {
+        if idx > 0 && idx & 3 == 0 && context.check_deadline().is_err() {
+            return None;
+        }
+        total = total.saturating_add(count_utf8_chars(chunk));
+        if chunk.len() == UTF8_CHECKPOINT_STRIDE {
+            checkpoints.push(total);
+        }
+    }
+    Some(checkpoints)
+}
+
 #[inline]
+fn utf8_prefix_chars(checkpoints: &[usize], bytes: &[u8], offset: usize) -> usize {
+    let block = offset >> UTF8_CHECKPOINT_SHIFT;
+    let block_start = block << UTF8_CHECKPOINT_SHIFT;
+    checkpoints.get(block).copied().unwrap_or(0) + count_utf8_chars(&bytes[block_start..offset])
+}
+
+#[inline]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal incremental cursor borrowing parser caches"
+)]
 pub fn advance_line_cursor(
     input: &str,
     cursor: &mut (usize, u32, usize, u32),
     line_offsets: &std::cell::OnceCell<Vec<usize>>,
+    utf8_checkpoints: &std::cell::OnceCell<Vec<usize>>,
     last_line_idx: &std::cell::Cell<usize>,
     offset: usize,
     context: &Context,
@@ -877,7 +917,25 @@ pub fn advance_line_cursor(
         *cur_off = clamped;
         return (*line, col.saturating_add(1));
     }
-    offset_line_column_slow(input, cursor, line_offsets, last_line_idx, clamped, context)
+    if clamped < *cur_off
+        && clamped >= *line_start
+        && *cur_off - clamped <= 16_384
+        && *col < u32::MAX
+    {
+        let delta = count_utf8_chars(&input.as_bytes()[clamped..*cur_off]);
+        *col = col.saturating_sub(u32::try_from(delta).unwrap_or(u32::MAX));
+        *cur_off = clamped;
+        return (*line, col.saturating_add(1));
+    }
+    offset_line_column_slow(
+        input,
+        cursor,
+        line_offsets,
+        utf8_checkpoints,
+        last_line_idx,
+        clamped,
+        context,
+    )
 }
 
 #[cold]
@@ -906,10 +964,15 @@ fn line_starts(input: &str, context: &Context) -> (Vec<usize>, bool) {
 
 #[cold]
 #[inline(never)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal slow path borrowing parser line and UTF-8 caches"
+)]
 fn offset_line_column_slow(
     input: &str,
     cursor: &mut (usize, u32, usize, u32),
     line_offsets: &std::cell::OnceCell<Vec<usize>>,
+    utf8_checkpoints: &std::cell::OnceCell<Vec<usize>>,
     last_line_idx: &std::cell::Cell<usize>,
     clamped: usize,
     context: &Context,
@@ -944,11 +1007,29 @@ fn offset_line_column_slow(
     };
     last_line_idx.set(line_idx);
     let new_line_start = offsets.get(line_idx).copied().unwrap_or(0);
-    if new_line_start == *line_start && clamped >= *cur_off {
-        let delta = count_utf8_chars_checked(&input.as_bytes()[*cur_off..clamped], context);
+    let bytes = input.as_bytes();
+    if new_line_start == *line_start && clamped >= *cur_off && clamped - *cur_off <= 65_536 {
+        let delta = count_utf8_chars_checked(&bytes[*cur_off..clamped], context);
         *col = col.saturating_add(delta);
+    } else if new_line_start == *line_start
+        && clamped < *cur_off
+        && *col < u32::MAX
+        && *cur_off - clamped <= clamped - new_line_start
+        && *cur_off - clamped <= 65_536
+    {
+        let delta = count_utf8_chars_checked(&bytes[clamped..*cur_off], context);
+        *col = col.saturating_sub(delta);
+    } else if clamped - new_line_start <= 16_384 {
+        *col = count_utf8_chars_checked(&bytes[new_line_start..clamped], context);
+    } else if let Some(checkpoints) = utf8_checkpoints.get().or_else(|| {
+        let built = build_utf8_checkpoints(bytes, context)?;
+        Some(utf8_checkpoints.get_or_init(|| built))
+    }) {
+        let c = utf8_prefix_chars(checkpoints, bytes, clamped)
+            .saturating_sub(utf8_prefix_chars(checkpoints, bytes, new_line_start));
+        *col = u32::try_from(c).unwrap_or(u32::MAX);
     } else {
-        *col = count_utf8_chars_checked(&input.as_bytes()[new_line_start..clamped], context);
+        *col = count_utf8_chars_checked(&bytes[new_line_start..clamped], context);
     }
     *line_start = new_line_start;
     *line = u32::try_from(line_idx + 1).unwrap_or(u32::MAX);
@@ -957,10 +1038,15 @@ fn offset_line_column_slow(
 }
 
 #[inline]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal cursor entrypoint borrowing parser caches"
+)]
 pub fn offset_line_column_in(
     input: &str,
     line_cursor: &std::cell::Cell<(usize, u32, usize, u32)>,
     line_offsets: &std::cell::OnceCell<Vec<usize>>,
+    utf8_checkpoints: &std::cell::OnceCell<Vec<usize>>,
     last_line_idx: &std::cell::Cell<usize>,
     offset: usize,
     context: &Context,
@@ -970,6 +1056,7 @@ pub fn offset_line_column_in(
         input,
         &mut cursor,
         line_offsets,
+        utf8_checkpoints,
         last_line_idx,
         offset,
         context,
@@ -1009,6 +1096,7 @@ mod tests {
 
         let line_cursor = Cell::new((0usize, 1u32, 0usize, 0u32));
         let line_offsets = OnceCell::new();
+        let utf8_checkpoints = OnceCell::new();
         let last_line_idx = Cell::new(0usize);
         let context = Context::pure();
 
@@ -1021,6 +1109,7 @@ mod tests {
                 &input,
                 &line_cursor,
                 &line_offsets,
+                &utf8_checkpoints,
                 &last_line_idx,
                 hi,
                 &context,
@@ -1030,11 +1119,25 @@ mod tests {
                 &input,
                 &line_cursor,
                 &line_offsets,
+                &utf8_checkpoints,
                 &last_line_idx,
                 lo,
                 &context,
             );
             assert_eq!((l2, c2), (1, ((lo / unit_bytes) * unit_chars + 1) as u32));
+            if i % 4 == 0 {
+                let far = (i % 30) * unit_bytes;
+                let (l3, c3) = offset_line_column_in(
+                    &input,
+                    &line_cursor,
+                    &line_offsets,
+                    &utf8_checkpoints,
+                    &last_line_idx,
+                    far,
+                    &context,
+                );
+                assert_eq!((l3, c3), (1, ((far / unit_bytes) * unit_chars + 1) as u32));
+            }
         }
         let elapsed = start.elapsed();
         assert!(
