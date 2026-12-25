@@ -68,17 +68,25 @@ impl Error {
     /// The text of the lexical error for archive readers.
     pub fn message(self) -> &'static str {
         match self {
-            Self::Bang => "unknown or missed symbol in markup",
-            Self::Tag => "tag not closed: `>` not found before end of input",
-            Self::Quote(b'\'') => "attribute value not closed: `'` not found before end of input",
-            Self::Quote(_) => "attribute value not closed: `\"` not found before end of input",
-            Self::Comment => "comment not closed: `-->` not found before end of input",
-            Self::CData => "CDATA not closed: `]]>` not found before end of input",
-            Self::Pi => "processing instruction not closed: `?>` not found before end of input",
-            Self::Declaration => "XML declaration not closed: `?>` not found before end of input",
-            Self::Doctype => "DOCTYPE not closed: `>` not found before end of input",
+            Self::Bang => cold!("unknown or missed symbol in markup"),
+            Self::Tag => cold!("tag not closed: `>` not found before end of input"),
+            Self::Quote(b'\'') => {
+                cold!("attribute value not closed: `'` not found before end of input")
+            }
+            Self::Quote(_) => {
+                cold!("attribute value not closed: `\"` not found before end of input")
+            }
+            Self::Comment => cold!("comment not closed: `-->` not found before end of input"),
+            Self::CData => cold!("CDATA not closed: `]]>` not found before end of input"),
+            Self::Pi => {
+                cold!("processing instruction not closed: `?>` not found before end of input")
+            }
+            Self::Declaration => {
+                cold!("XML declaration not closed: `?>` not found before end of input")
+            }
+            Self::Doctype => cold!("DOCTYPE not closed: `>` not found before end of input"),
             Self::DoctypeName => {
-                "`<!DOCTYPE>` declaration does not contain a name of a document type"
+                cold!("`<!DOCTYPE>` declaration does not contain a name of a document type")
             }
         }
     }

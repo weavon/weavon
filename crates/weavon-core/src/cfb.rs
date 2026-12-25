@@ -181,9 +181,11 @@ fn fat_sectors(
     header_slot: impl Fn(usize) -> Option<u32>,
 ) -> Option<Vec<u32>> {
     let count = count.min(sectors.count) as usize;
-    let mut fat = (0..count.min(HEADER_DIFAT_SLOTS))
-        .map(header_slot)
-        .collect::<Option<Vec<u32>>>()?;
+    let initial = count.min(HEADER_DIFAT_SLOTS);
+    let mut fat = Vec::with_capacity(initial);
+    for slot in 0..initial {
+        fat.push(header_slot(slot)?);
+    }
     let numbers_per_difat_sector = sectors.numbers_per_sector() - 1;
     let mut difat = first_difat;
     for _ in 0..sectors.count {

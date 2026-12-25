@@ -30,47 +30,62 @@ pub fn blocks_into_inlines(blocks: Vec<Block>, max_depth: usize) -> Option<Vec<I
     Some(out)
 }
 
+fn copy_items(items: &[Vec<Block>], depth: usize) -> Option<Vec<Vec<Block>>> {
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        out.push(copy_to_depth(item, depth)?);
+    }
+    Some(out)
+}
+
 fn copy_to_depth(blocks: &[Block], depth: usize) -> Option<Vec<Block>> {
-    let copy = |block: &Block| {
+    let mut out = Vec::with_capacity(blocks.len());
+    for block in blocks {
         let depth = depth.checked_sub(1)?;
-        let blocks = |blocks: &Vec<Block>| copy_to_depth(blocks, depth);
-        let items = |items: &[Vec<Block>]| items.iter().map(blocks).collect::<Option<Vec<_>>>();
-        Some(match block {
-            Block::BlockQuote(inner) => Block::BlockQuote(blocks(inner)?),
-            Block::Div(b) => Block::BlockQuote(blocks(&b.1)?),
-            Block::Figure(b) => Block::BlockQuote(blocks(&b.2)?),
-            Block::BulletList(list) => Block::BulletList(items(list)?),
-            Block::OrderedList(b) => Block::BulletList(items(&b.1)?),
+        let copied = match block {
+            Block::BlockQuote(inner) => Block::BlockQuote(copy_to_depth(inner, depth)?),
+            Block::Div(b) => Block::BlockQuote(copy_to_depth(&b.1, depth)?),
+            Block::Figure(b) => Block::BlockQuote(copy_to_depth(&b.2, depth)?),
+            Block::BulletList(list) => Block::BulletList(copy_items(list, depth)?),
+            Block::OrderedList(b) => Block::BulletList(copy_items(&b.1, depth)?),
             Block::DefinitionList(list) => {
-                let list = list
-                    .iter()
-                    .map(|(term, definitions)| Some((term.clone(), items(definitions)?)));
-                Block::DefinitionList(list.collect::<Option<_>>()?)
+                let mut defs = Vec::with_capacity(list.len());
+                for (term, definitions) in list {
+                    defs.push((term.clone(), copy_items(definitions, depth)?));
+                }
+                Block::DefinitionList(defs)
             }
             Block::Table(table) => {
-                let bodies = table.bodies.iter();
-                let bodies = bodies.flat_map(|body| body.head.iter().chain(&body.body));
-                let rows = table.head.rows.iter().chain(bodies).chain(&table.foot.rows);
-                let cell = |cell: &Cell| {
-                    let content = blocks(&cell.content)?;
-                    Some(Cell {
-                        content,
-                        ..Cell::default()
-                    })
-                };
-                let rows = rows.map(|row| {
-                    let cells = row.cells.iter().map(cell).collect::<Option<_>>()?;
-                    Some(Row {
+                let mut rows = Vec::new();
+                for row in table
+                    .head
+                    .rows
+                    .iter()
+                    .chain(
+                        table
+                            .bodies
+                            .iter()
+                            .flat_map(|body| body.head.iter().chain(&body.body)),
+                    )
+                    .chain(&table.foot.rows)
+                {
+                    let mut cells = Vec::with_capacity(row.cells.len());
+                    for cell in &row.cells {
+                        cells.push(Cell {
+                            content: copy_to_depth(&cell.content, depth)?,
+                            ..Cell::default()
+                        });
+                    }
+                    rows.push(Row {
                         cells,
                         ..Row::default()
-                    })
-                });
-                let head = TableHead {
-                    rows: rows.collect::<Option<_>>()?,
-                    ..TableHead::default()
-                };
+                    });
+                }
                 Block::Table(Box::new(Table {
-                    head,
+                    head: TableHead {
+                        rows,
+                        ..TableHead::default()
+                    },
                     ..Table::default()
                 }))
             }
@@ -81,9 +96,10 @@ fn copy_to_depth(blocks: &[Block], depth: usize) -> Option<Vec<Block>> {
             | Block::CodeBlock(_)
             | Block::RawBlock(_)
             | Block::HorizontalRule => block.clone(),
-        })
-    };
-    blocks.iter().map(copy).collect()
+        };
+        out.push(copied);
+    }
+    Some(out)
 }
 
 fn join_blocks(out: &mut Vec<Inline>, blocks: Vec<Block>, depth: usize) -> Option<()> {

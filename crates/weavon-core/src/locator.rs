@@ -791,16 +791,14 @@ fn parse_clause(text: &str) -> Result<Clause, LocatorError> {
     if text.ends_with('.') {
         return Err(LocatorError::ClauseTrailingDot);
     }
-    text.split('.')
-        .map(|part| {
-            if part.is_empty() {
-                Err(LocatorError::ClauseEmptyPart)
-            } else {
-                parse_number(part, NumberKind::ClausePart)
-            }
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map(Clause)
+    let mut parts = Vec::new();
+    for part in text.split('.') {
+        if part.is_empty() {
+            return Err(LocatorError::ClauseEmptyPart);
+        }
+        parts.push(parse_number(part, NumberKind::ClausePart)?);
+    }
+    Ok(Clause(parts))
 }
 
 fn parse_range(text: &str) -> Result<CellRange, LocatorError> {

@@ -193,34 +193,15 @@ pub enum Term {
 impl Term {
     /// Returns the exact key in a translation table.
     pub fn key(self) -> &'static str {
-        match self {
-            Self::Abstract => "Abstract",
-            Self::Figure => "Figure",
-            Self::Table => "Table",
-            Self::Contents => "Contents",
-            Self::References => "References",
-            Self::Listing => "Listing",
-            Self::Appendix => "Appendix",
-            Self::Proof => "Proof",
-            Self::Note => "Note",
-            Self::Warning => "Warning",
-            Self::Tip => "Tip",
-            Self::Important => "Important",
-            Self::Caution => "Caution",
-            Self::Bibliography => "Bibliography",
-            Self::Chapter => "Chapter",
-            Self::Part => "Part",
-            Self::ListOfFigures => "ListOfFigures",
-            Self::ListOfTables => "ListOfTables",
-            Self::Index => "Index",
-            Self::Preface => "Preface",
-            Self::Page => "Page",
-            Self::See => "See",
-            Self::Glossary => "Glossary",
-            Self::Encl => "Encl",
-            Self::Cc => "Cc",
-            Self::To => "To",
-        }
+        const NAMES: &str = "AbstractFigureTableContentsReferencesListingAppendixProofNoteWarningTipImportantCautionBibliographyChapterPartListOfFiguresListOfTablesIndexPrefacePageSeeGlossaryEnclCcTo";
+        const OFFSETS: [u8; 27] = [
+            0, 8, 14, 19, 27, 37, 44, 52, 57, 61, 68, 71, 80, 87, 99, 106, 110, 123, 135, 140, 147,
+            151, 154, 162, 166, 168, 170,
+        ];
+        let idx = self as usize;
+        let start = usize::from(OFFSETS[idx]);
+        let end = usize::from(OFFSETS[idx + 1]);
+        &NAMES[start..end]
     }
 }
 
@@ -364,6 +345,11 @@ struct ContextPrivate {
     /// configuration, or the embedding application. Document metadata never
     /// populates this field.
     trusted_pdf_fallback: Option<Text>,
+}
+
+impl Drop for ContextPrivate {
+    #[inline(never)]
+    fn drop(&mut self) {}
 }
 
 #[derive(Default)]

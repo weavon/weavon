@@ -36,7 +36,7 @@ pub enum ReadDigest {
 #[derive(Debug, Default)]
 struct LogState {
     paths: Vec<String>,
-    read_digests: BTreeMap<String, ReadDigest>,
+    read_digests: Vec<(String, ReadDigest)>,
     untrackable: bool,
 }
 
@@ -62,35 +62,41 @@ impl DependencyLog {
         if let Err(idx) = state.paths.binary_search_by(|p| p.as_str().cmp(path)) {
             state.paths.insert_at(idx, path.to_owned());
         }
+        let pos = state
+            .read_digests
+            .binary_search_by(|(k, _)| k.as_str().cmp(path));
         match result {
             Ok(bytes) => {
                 let sha256 = sha256_hex(bytes);
                 let len = bytes.len() as u64;
-                match state.read_digests.get_mut(path) {
-                    None => {
-                        state.read_digests.insert(
-                            path.to_owned(),
-                            ReadDigest::Consistent { sha256, bytes: len },
+                match pos {
+                    Err(idx) => {
+                        state.read_digests.insert_at(
+                            idx,
+                            (
+                                path.to_owned(),
+                                ReadDigest::Consistent { sha256, bytes: len },
+                            ),
                         );
                     }
-                    Some(ReadDigest::Consistent {
-                        sha256: prev,
-                        bytes: prev_len,
-                    }) => {
-                        if *prev != sha256 || *prev_len != len {
-                            state
-                                .read_digests
-                                .insert(path.to_owned(), ReadDigest::Inconsistent);
+                    Ok(idx) => {
+                        if let ReadDigest::Consistent {
+                            sha256: prev,
+                            bytes: prev_len,
+                        } = &state.read_digests[idx].1
+                            && (*prev != sha256 || *prev_len != len)
+                        {
+                            state.read_digests[idx].1 = ReadDigest::Inconsistent;
                         }
                     }
-                    Some(ReadDigest::Inconsistent) => {}
                 }
             }
-            Err(_) => {
-                state
+            Err(_) => match pos {
+                Ok(idx) => state.read_digests[idx].1 = ReadDigest::Inconsistent,
+                Err(idx) => state
                     .read_digests
-                    .insert(path.to_owned(), ReadDigest::Inconsistent);
-            }
+                    .insert_at(idx, (path.to_owned(), ReadDigest::Inconsistent)),
+            },
         }
     }
 
@@ -113,7 +119,7 @@ impl DependencyLog {
     /// Returns the content digests computed directly from the bytes returned
     /// by each read call on the host.
     pub fn read_digests(&self) -> BTreeMap<String, ReadDigest> {
-        self.lock().read_digests.clone()
+        self.lock().read_digests.iter().cloned().collect()
     }
 
     /// Removes each recorded path and read digest.
@@ -168,38 +174,182 @@ impl<H: Host> RecordingHost<H> {
     }
 }
 
-impl<H: Host> Host for RecordingHost<H> {
-    fn is_sandboxed(&self) -> bool {
-        self.inner.is_sandboxed()
-    }
+struct RecordingCore<'a> {
+    inner: &'a mut dyn Host,
+    log: &'a DependencyLog,
+}
 
+impl RecordingCore<'_> {
+    #[inline(never)]
     fn read_file(&mut self, path: &str) -> io::Result<Vec<u8>> {
         let result = self.inner.read_file(path);
         self.log.record_read(path, &result);
         result
     }
 
+    #[inline(never)]
     fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
         let result = self.inner.read_file_limited(path, max_bytes);
         self.log.record_read(path, &result);
         result
     }
 
+    #[inline(never)]
     fn read_font(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
         let result = self.inner.read_font(path, max_bytes);
         self.log.record_read(path, &result);
         result
     }
 
+    #[inline(never)]
     fn read_regular_file(&mut self, path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
         let result = self.inner.read_regular_file(path, max_bytes);
         self.log.record_read(path, &result);
         result
     }
 
+    #[inline(never)]
     fn file_exists(&mut self, path: &str) -> bool {
         self.log.record(path);
         self.inner.file_exists(path)
+    }
+
+    #[inline(never)]
+    fn fetch_url(
+        &mut self,
+        url: &str,
+        headers: &[(Text, Text)],
+    ) -> Result<(Vec<u8>, Option<Text>)> {
+        self.log.mark_untrackable();
+        self.inner.fetch_url(url, headers)
+    }
+
+    #[inline(never)]
+    fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<FetchResponse> {
+        self.log.mark_untrackable();
+        self.inner.fetch(request)
+    }
+
+    #[inline(never)]
+    fn fetch_with_idle(
+        &mut self,
+        request: &FetchRequest<'_>,
+        idle_timeout: Option<std::time::Duration>,
+    ) -> Result<FetchResponse> {
+        self.log.mark_untrackable();
+        self.inner.fetch_with_idle(request, idle_timeout)
+    }
+
+    #[inline(never)]
+    fn current_time(&mut self) -> Timestamp {
+        self.log.mark_untrackable();
+        self.inner.current_time()
+    }
+
+    #[inline(never)]
+    fn random_bytes(&mut self, count: usize) -> Vec<u8> {
+        self.log.mark_untrackable();
+        self.inner.random_bytes(count)
+    }
+
+    #[inline(never)]
+    fn environment_variable(&mut self, name: &str) -> Option<Text> {
+        self.log.mark_untrackable();
+        self.inner.environment_variable(name)
+    }
+
+    #[inline(never)]
+    fn list_directory(&mut self, path: &str) -> io::Result<Vec<Text>> {
+        self.log.record(path);
+        self.log.mark_untrackable();
+        self.inner.list_directory(path)
+    }
+
+    #[inline(never)]
+    fn copy_file(&mut self, from: &str, to: &str) -> io::Result<()> {
+        self.log.record(from);
+        self.inner.copy_file(from, to)
+    }
+
+    #[inline(never)]
+    fn path_kind(&mut self, path: &str, follow_links: bool) -> io::Result<PathKind> {
+        self.log.record(path);
+        self.inner.path_kind(path, follow_links)
+    }
+
+    #[inline(never)]
+    fn is_regular_file(&mut self, path: &str) -> io::Result<bool> {
+        self.log.record(path);
+        self.inner.is_regular_file(path)
+    }
+
+    #[inline(never)]
+    fn path_times(&mut self, path: &str) -> io::Result<PathTimes> {
+        self.log.record(path);
+        self.inner.path_times(path)
+    }
+
+    #[inline(never)]
+    fn run_process(
+        &mut self,
+        program: &str,
+        arguments: &[Text],
+        input: &[u8],
+    ) -> io::Result<ProcessOutput> {
+        self.log.mark_untrackable();
+        self.inner.run_process(program, arguments, input)
+    }
+
+    #[inline(never)]
+    fn run_process_with(&mut self, request: &ProcessRequest<'_>) -> io::Result<ProcessOutput> {
+        self.log.mark_untrackable();
+        self.inner.run_process_with(request)
+    }
+
+    #[inline(never)]
+    fn run_process_until(
+        &mut self,
+        request: &ProcessRequest<'_>,
+        deadline: Option<std::time::Instant>,
+        cancel: Option<&crate::CancelToken>,
+    ) -> io::Result<ProcessOutput> {
+        self.log.mark_untrackable();
+        self.inner.run_process_until(request, deadline, cancel)
+    }
+}
+
+impl<H: Host> RecordingHost<H> {
+    fn core(&mut self) -> RecordingCore<'_> {
+        RecordingCore {
+            inner: self.inner.as_dyn(),
+            log: &self.log,
+        }
+    }
+}
+
+impl<H: Host> Host for RecordingHost<H> {
+    fn is_sandboxed(&self) -> bool {
+        self.inner.is_sandboxed()
+    }
+
+    fn read_file(&mut self, path: &str) -> io::Result<Vec<u8>> {
+        self.core().read_file(path)
+    }
+
+    fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
+        self.core().read_file_limited(path, max_bytes)
+    }
+
+    fn read_font(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
+        self.core().read_font(path, max_bytes)
+    }
+
+    fn read_regular_file(&mut self, path: &str, max_bytes: Option<usize>) -> io::Result<Vec<u8>> {
+        self.core().read_regular_file(path, max_bytes)
+    }
+
+    fn file_exists(&mut self, path: &str) -> bool {
+        self.core().file_exists(path)
     }
 
     fn write_file(&mut self, path: &str, contents: &[u8]) -> io::Result<()> {
@@ -220,8 +370,7 @@ impl<H: Host> Host for RecordingHost<H> {
         url: &str,
         headers: &[(Text, Text)],
     ) -> Result<(Vec<u8>, Option<Text>)> {
-        self.log.mark_untrackable();
-        self.inner.fetch_url(url, headers)
+        self.core().fetch_url(url, headers)
     }
 
     fn supports_single_hop_fetch(&self) -> bool {
@@ -229,8 +378,7 @@ impl<H: Host> Host for RecordingHost<H> {
     }
 
     fn fetch(&mut self, request: &FetchRequest<'_>) -> Result<FetchResponse> {
-        self.log.mark_untrackable();
-        self.inner.fetch(request)
+        self.core().fetch(request)
     }
 
     fn fetch_with_idle(
@@ -238,23 +386,19 @@ impl<H: Host> Host for RecordingHost<H> {
         request: &FetchRequest<'_>,
         idle_timeout: Option<std::time::Duration>,
     ) -> Result<FetchResponse> {
-        self.log.mark_untrackable();
-        self.inner.fetch_with_idle(request, idle_timeout)
+        self.core().fetch_with_idle(request, idle_timeout)
     }
 
     fn current_time(&mut self) -> Timestamp {
-        self.log.mark_untrackable();
-        self.inner.current_time()
+        self.core().current_time()
     }
 
     fn random_bytes(&mut self, count: usize) -> Vec<u8> {
-        self.log.mark_untrackable();
-        self.inner.random_bytes(count)
+        self.core().random_bytes(count)
     }
 
     fn environment_variable(&mut self, name: &str) -> Option<Text> {
-        self.log.mark_untrackable();
-        self.inner.environment_variable(name)
+        self.core().environment_variable(name)
     }
 
     fn show_log_message(&mut self, message: &LogMessage) {
@@ -270,9 +414,7 @@ impl<H: Host> Host for RecordingHost<H> {
     }
 
     fn list_directory(&mut self, path: &str) -> io::Result<Vec<Text>> {
-        self.log.record(path);
-        self.log.mark_untrackable();
-        self.inner.list_directory(path)
+        self.core().list_directory(path)
     }
 
     fn create_directory(&mut self, path: &str, parents: bool) -> io::Result<()> {
@@ -292,23 +434,19 @@ impl<H: Host> Host for RecordingHost<H> {
     }
 
     fn copy_file(&mut self, from: &str, to: &str) -> io::Result<()> {
-        self.log.record(from);
-        self.inner.copy_file(from, to)
+        self.core().copy_file(from, to)
     }
 
     fn path_kind(&mut self, path: &str, follow_links: bool) -> io::Result<PathKind> {
-        self.log.record(path);
-        self.inner.path_kind(path, follow_links)
+        self.core().path_kind(path, follow_links)
     }
 
     fn is_regular_file(&mut self, path: &str) -> io::Result<bool> {
-        self.log.record(path);
-        self.inner.is_regular_file(path)
+        self.core().is_regular_file(path)
     }
 
     fn path_times(&mut self, path: &str) -> io::Result<PathTimes> {
-        self.log.record(path);
-        self.inner.path_times(path)
+        self.core().path_times(path)
     }
 
     fn canonical_path(&mut self, path: &str) -> io::Result<Text> {
@@ -353,13 +491,11 @@ impl<H: Host> Host for RecordingHost<H> {
         arguments: &[Text],
         input: &[u8],
     ) -> io::Result<ProcessOutput> {
-        self.log.mark_untrackable();
-        self.inner.run_process(program, arguments, input)
+        self.core().run_process(program, arguments, input)
     }
 
     fn run_process_with(&mut self, request: &ProcessRequest<'_>) -> io::Result<ProcessOutput> {
-        self.log.mark_untrackable();
-        self.inner.run_process_with(request)
+        self.core().run_process_with(request)
     }
 
     fn run_process_until(
@@ -368,8 +504,7 @@ impl<H: Host> Host for RecordingHost<H> {
         deadline: Option<std::time::Instant>,
         cancel: Option<&crate::CancelToken>,
     ) -> io::Result<ProcessOutput> {
-        self.log.mark_untrackable();
-        self.inner.run_process_until(request, deadline, cancel)
+        self.core().run_process_until(request, deadline, cancel)
     }
 
     fn create_temporary_directory(&mut self, parent: &str, template: &str) -> io::Result<Text> {

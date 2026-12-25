@@ -225,7 +225,7 @@ pub trait Host: Send {
     fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
         let bytes = self.read_file(path)?;
         if bytes.len() > max_bytes {
-            return Err(files::too_large(max_bytes));
+            return Err(files::too_large(max_bytes as u64));
         }
         Ok(bytes)
     }

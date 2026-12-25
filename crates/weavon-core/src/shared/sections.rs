@@ -57,8 +57,9 @@ fn slide_level_dyn(blocks: &mut dyn Iterator<Item = &Block>) -> i64 {
 /// A heading with a single NUL character marks an untitled slide.
 pub fn prepare_slides(mut blocks: Vec<Block>, level: i64, depth: usize) -> Result<Vec<Block>> {
     if depth == 0 {
-        return Err(Error::App(super::text_from(
-            "the value is nested deeper than the limit of 0 levels",
+        return Err(Error::App(say_text!(
+            "the value is nested deeper than the limit of {} levels",
+            display: 0usize
         )));
     }
     let untitled = || {
@@ -301,11 +302,10 @@ impl Sections {
             // The level of the list in a `Div` at this position.
             let inner = level + open.len() + 1;
             if inner > self.max_depth && matches!(block, Block::Header(..) | Block::Div(..)) {
-                return Err(Error::App(super::text_owned(weavon_ast::join_text!(
-                    "the value is nested deeper than the limit of ",
-                    self.max_depth,
-                    " levels"
-                ))));
+                return Err(Error::App(say_text!(
+                    "the value is nested deeper than the limit of {} levels",
+                    display: self.max_depth
+                )));
             }
             let block = match (starts, block) {
                 (Some(_), Block::Header(b)) => {

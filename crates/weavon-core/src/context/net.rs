@@ -193,38 +193,38 @@ pub(crate) fn check_native_url_guard(guard: &NetworkGuard, url: &str) -> Result<
         return Ok(());
     };
     let Some(rest) = url.split_once("://").map(|(_, rest)| rest) else {
-        return Err(http_error(url, "only http and https URLs can be fetched"));
+        return Err(http_error(
+            url,
+            cold!("only http and https URLs can be fetched"),
+        ));
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     if authority.is_empty() {
-        return Err(http_error(url, "URL has an empty host"));
+        return Err(http_error(url, cold!("URL has an empty host")));
     }
     if authority.contains('@') {
-        return Err(http_error(url, "URL must not contain credentials"));
+        return Err(http_error(url, cold!("URL must not contain credentials")));
     }
     if authority.contains(['%', '\\']) {
         return Err(http_error(
             url,
-            "URL host contains a character that is not permitted",
+            cold!("URL host contains a character that is not permitted"),
         ));
     }
     let host = if let Some(bracketed) = authority.strip_prefix('[') {
         bracketed
             .split_once(']')
             .map(|(h, _)| h)
-            .ok_or_else(|| http_error(url, "URL has an invalid host"))?
+            .ok_or_else(|| http_error(url, cold!("URL has an invalid host")))?
     } else {
         authority.split(':').next().unwrap_or(authority)
     };
     let normalized = host.trim_end_matches('.').to_ascii_lowercase();
     if normalized.is_empty() {
-        return Err(http_error(url, "URL has an empty host"));
+        return Err(http_error(url, cold!("URL has an empty host")));
     }
     if normalized == "localhost" || normalized.ends_with(".localhost") {
-        return Err(http_error(
-            url,
-            weavon_ast::join_text!("blocked loopback host '", host, "'"),
-        ));
+        return Err(http_error(url, say!("blocked loopback host '{}'", host)));
     }
     if weavon_ast::is_name!(
         normalized.as_str(),
@@ -236,10 +236,7 @@ pub(crate) fn check_native_url_guard(guard: &NetworkGuard, url: &str) -> Result<
     ) || normalized.ends_with(".internal")
         || normalized.ends_with(".local")
     {
-        return Err(http_error(
-            url,
-            weavon_ast::join_text!("blocked metadata host '", host, "'"),
-        ));
+        return Err(http_error(url, say!("blocked metadata host '{}'", host)));
     }
     Ok(())
 }
