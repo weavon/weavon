@@ -27,6 +27,22 @@ impl Parser {
         if self.no_final_newline && i + 1 == lines.len() && self.needs_line_end(s) {
             return self.paragraph(lines, i, fences, out);
         }
+        if first_byte.is_ascii_alphabetic()
+            && ind < 4
+            && !armed
+            && !self.ext(Extension::LiterateHaskell)
+            && !matches!(b1, b'=' | b'-' | b'|' | b':' | b'+' | b'~')
+            && !(b1 == 0
+                && self.ext(Extension::DefinitionLists)
+                && rest.get(1).is_some_and(Ln::is_blank)
+                && rest.get(2).is_some_and(|l| {
+                    matches!(l.t().as_bytes().get(l.indent()), Some(b':' | b'~'))
+                }))
+            && !may_start_ordered_list(s.as_bytes(), ind, first_byte)
+            && !(matches!(first_byte, b'T' | b't') && s.as_bytes().get(ind + 5) == Some(&b':'))
+        {
+            return self.paragraph(lines, i, fences, out);
+        }
         if matches!(first_byte, b'`' | b'~')
             && let Some(n) = self.fenced_code(rest, i, fences, out)
         {
@@ -82,7 +98,8 @@ impl Parser {
         {
             return Ok(n);
         }
-        if (matches!(first_byte, b'+' | b'-' | b':' | b'T' | b't')
+        if (matches!(first_byte, b'+' | b'-' | b':')
+            || (matches!(first_byte, b'T' | b't') && s.as_bytes().get(ind + 5) == Some(&b':'))
             || matches!(b1, b'-' | b'|' | b':' | b'+'))
             && let Some(n) = self.table(rest, out)
         {
