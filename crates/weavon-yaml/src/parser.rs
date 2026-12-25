@@ -41,11 +41,16 @@ pub(crate) struct RawDocument {
     pub(crate) anchor_name_lengths: Vec<usize>,
 }
 
-pub(crate) fn parse(text: &str, lines: &LineIndex<'_>, limits: Limits) -> Result<Vec<RawDocument>> {
+pub(crate) fn parse(
+    text: &str,
+    lines: &LineIndex<'_>,
+    limits: Limits,
+    raw_len: usize,
+) -> Result<Vec<RawDocument>> {
     let mut documents = Vec::new();
     let mut pos = 0;
     let mut explicit = false;
-    let tag_budget = text.len().max(limits.alias_budget);
+    let tag_budget = raw_len.max(limits.alias_budget);
     let mut tag_added = 0;
     loop {
         let mut handles = Handles::new();
@@ -296,7 +301,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         id
     }
 
-    fn rewind(&mut self, start: usize, node: NodeId) {
+    fn rewind(&mut self, start: usize, node: NodeId, tag_added: usize) {
         while let Some(anchor) = self.anchor_definitions.pop_if(|anchor| anchor.pos > start) {
             match anchor.shadowed {
                 Some(id) => self.anchors.insert(anchor.name, id),
@@ -304,6 +309,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             };
         }
         self.nodes.truncate(node);
+        self.tag_added = tag_added;
         self.pos = start;
     }
 
