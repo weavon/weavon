@@ -619,3 +619,100 @@ fn xmp_br_split_email_is_caught_by_verify_and_redacted() {
         "redacted PDF must pass verification: {after:?}"
     );
 }
+
+#[test]
+fn xmp_verify_catches_both_break_separated_and_inline_joined_secrets_without_duplicates() {
+    let work = Work::new("xmp-break-and-inline");
+    std::fs::write(work.0.join("doc.md"), "# Terms\n\nPlain text.\n").unwrap();
+    work.ok(".", &["doc.md", "-o", "a.pdf"]);
+    let base_pdf = work.0.join("a.pdf");
+
+    let cases = [
+        ("pii", "Ann<br/>123-<b>45</b>-6789", "SSN"),
+        ("pii", "Ann<br/>192.168.<i>10</i>.25", "IP"),
+        ("secrets", "key<br/>AKIAIOSFODNN7<b/>EXAMPLE", "SECRET"),
+        ("pii", "alice<cr/>@secret.example", "EMAIL"),
+        ("pii", "alice<p/>@secret.example", "EMAIL"),
+        ("pii", "alice<div/>@secret.example", "EMAIL"),
+        ("pii", "alice<li/>@secret.example", "EMAIL"),
+        ("pii", "123-<b>45</b>-6789", "SSN"),
+    ];
+    for (index, (profile_name, fragment, expected_category)) in cases.iter().enumerate() {
+        let input = work.0.join(format!("case-{index}.pdf"));
+        let output = work.0.join(format!("case-{index}-out.pdf"));
+        with_catalog(&base_pdf, &input, |_, packet| {
+            let more = format!(
+                "<rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\
+                 <dc:source>{fragment}</dc:source></rdf:Description></rdf:RDF>"
+            );
+            *packet = packet.replace("</rdf:RDF>", &more);
+        });
+        let options = RedactOptions {
+            profile: if *profile_name == "secrets" {
+                weavon::redact::RedactProfile::Secrets
+            } else {
+                weavon::redact::RedactProfile::Pii
+            },
+            ..RedactOptions::default()
+        };
+        let bytes = std::fs::read(&input).unwrap();
+        let report = verify_redacted_output(&bytes, "pdf", &options, &[], &[]).unwrap();
+        assert!(
+            !report.passed,
+            "fragment {fragment} must fail verification: {report:?}"
+        );
+        let matching: Vec<_> = report
+            .leaks
+            .iter()
+            .filter(|leak| leak.location == "pdf:xmp" && leak.category == *expected_category)
+            .collect();
+        assert_eq!(
+            matching.len(),
+            1,
+            "fragment {fragment} must report one deduplicated {expected_category} leak: {:?}",
+            report.leaks
+        );
+        if *fragment != "123-<b>45</b>-6789" {
+            let run = std::process::Command::new(env!("CARGO_BIN_EXE_weavon"))
+                .current_dir(&work.0)
+                .args([
+                    "redact",
+                    &format!("case-{index}.pdf"),
+                    "--profile",
+                    profile_name,
+                    "--verify",
+                    "-o",
+                    &format!("case-{index}-out.pdf"),
+                ])
+                .output()
+                .unwrap();
+            assert_eq!(
+                run.status.code(),
+                Some(1),
+                "fragment {fragment} CLI redact --verify must fail: {}",
+                String::from_utf8_lossy(&run.stderr)
+            );
+            assert!(
+                !output.exists(),
+                "fragment {fragment} must not write an output file when verification fails"
+            );
+        }
+    }
+
+    let control = work.0.join("control.pdf");
+    with_catalog(&base_pdf, &control, |_, packet| {
+        let more = "<rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\
+             <dc:source>x123-45-6789</dc:source></rdf:Description></rdf:RDF>";
+        *packet = packet.replace("</rdf:RDF>", more);
+    });
+    let pii = RedactOptions {
+        profile: weavon::redact::RedactProfile::Pii,
+        ..RedactOptions::default()
+    };
+    let control_report =
+        verify_redacted_output(&std::fs::read(&control).unwrap(), "pdf", &pii, &[], &[]).unwrap();
+    assert!(
+        control_report.passed,
+        "clean control must pass verification: {control_report:?}"
+    );
+}

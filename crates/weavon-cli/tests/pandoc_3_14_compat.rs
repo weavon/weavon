@@ -1081,4 +1081,51 @@ fn compat_markdown_github_deprecation_matches_pandoc_on_missing_and_present_inpu
     assert_eq!(present.code, 0, "{}", present.stderr);
     assert_eq!(present.stdout, eol::native("<p>hi</p>\n"));
     assert_eq!(present.stderr, warning);
+
+    let missing_abbrev = run_stdin(
+        &work,
+        &[
+            "--compat=pandoc",
+            "-f",
+            "markdown_github",
+            "--abbreviations",
+            "missing.txt",
+            "missing.md",
+        ],
+        "",
+        |_| {},
+    );
+    assert_eq!(missing_abbrev.code, 1, "{}", missing_abbrev.stderr);
+    assert!(
+        missing_abbrev.stderr.starts_with(warning),
+        "expected deprecation warning before missing abbreviations error: {:?}",
+        missing_abbrev.stderr
+    );
+    assert!(
+        missing_abbrev.stderr.contains("missing.txt"),
+        "{}",
+        missing_abbrev.stderr
+    );
+
+    let ordered_abbrev = run_stdin(
+        &work,
+        &[
+            "--compat=pandoc",
+            "-f",
+            "markdown_github",
+            "-t",
+            "asciidoctor",
+            "--abbreviations",
+            "missing.txt",
+            "missing.md",
+        ],
+        "",
+        |_| {},
+    );
+    assert_eq!(ordered_abbrev.code, 1, "{}", ordered_abbrev.stderr);
+    assert!(
+        ordered_abbrev.stderr.starts_with(&expected_prefix),
+        "expected writer warning then reader warning before abbreviations error: {:?}",
+        ordered_abbrev.stderr
+    );
 }

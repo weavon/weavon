@@ -482,6 +482,134 @@ fn a_build_takes_chart_data_from_the_folder_of_each_input() {
 }
 
 #[test]
+fn a_joined_build_with_x_charts_keeps_each_inputs_own_format_across_outputs() {
+    use std::io::Write as _;
+    use std::process::Stdio;
+
+    let work = Work::new("charts-multi-format");
+    work.write("weavon.yaml", "from: markdown+x_charts\n");
+    work.write("a/s.csv", "X,AlphaSeries\n1,10\n");
+    work.write("b/s.csv", "X,BetaSeries\n1,20\n");
+    let chart_a = "# A\n\n```chart\ntype: bar\ntitle: ChartA\nsource: s.csv\n```\n";
+    work.write("a/a.md", chart_a);
+    work.write(
+        "b/b.md",
+        "# B\n\n```chart\ntype: bar\ntitle: ChartB\nsource: s.csv\n```\n",
+    );
+    work.write("b/b.html", "<h2>Html heading</h2><p>Hello <b>bold</b></p>");
+    work.write("b/src.md", "Hello *emph*.\n");
+    work.write("b/img.svg", SVG);
+    work.run(&["trust"]);
+    work.run(&["b/src.md", "-o", "b/d.docx"]);
+
+    work.run(&[
+        "build",
+        "a/a.md",
+        "b/b.html",
+        "-o",
+        "html.html",
+        "-o",
+        "html.tex",
+    ]);
+    let out_html = fs::read_to_string(work.0.join("html.html")).unwrap();
+    let out_tex = fs::read_to_string(work.0.join("html.tex")).unwrap();
+    assert!(out_html.contains("html-heading"), "{out_html}");
+    assert!(out_html.contains("<strong>bold</strong>"), "{out_html}");
+    assert_eq!(
+        out_html
+            .matches("<svg xmlns=\"http://www.w3.org/2000/svg\"")
+            .count(),
+        1,
+        "{out_html}"
+    );
+    assert!(out_tex.contains("\\subsection{Html heading}"), "{out_tex}");
+    assert!(out_tex.contains("\\textbf{bold}"), "{out_tex}");
+    assert_eq!(out_tex.matches("\\includegraphics").count(), 1, "{out_tex}");
+
+    work.run(&[
+        "build",
+        "a/a.md",
+        "b/d.docx",
+        "-o",
+        "docx.html",
+        "-o",
+        "docx.tex",
+    ]);
+    let docx_html = fs::read_to_string(work.0.join("docx.html")).unwrap();
+    let docx_tex = fs::read_to_string(work.0.join("docx.tex")).unwrap();
+    assert!(docx_html.contains("<em>emph</em>"), "{docx_html}");
+    assert!(docx_tex.contains("\\emph{emph}"), "{docx_tex}");
+    assert_eq!(
+        docx_tex.matches("\\includegraphics").count(),
+        1,
+        "{docx_tex}"
+    );
+
+    work.run(&[
+        "build",
+        "a/a.md",
+        "b/img.svg",
+        "-o",
+        "img.html",
+        "-o",
+        "img.tex",
+    ]);
+    let img_html = fs::read_to_string(work.0.join("img.html")).unwrap();
+    let img_tex = fs::read_to_string(work.0.join("img.tex")).unwrap();
+    assert!(img_html.contains("b/img.svg"), "{img_html}");
+    assert!(img_tex.contains("b/img.png"), "{img_tex}");
+
+    let stdin_chart = "# S\n\n```chart\ntype: bar\ntitle: StdinChart\nlabels: [x]\nseries:\n  - name: S\n    data: [1]\n```\n";
+    let mut child = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .current_dir(&work.0)
+        .env_remove("WEAVON_COMPAT")
+        .env("XDG_STATE_HOME", work.0.join(".state"))
+        .env("LOCALAPPDATA", work.0.join(".state"))
+        .args([
+            "build",
+            "-",
+            "b/b.md",
+            "--from=markdown+x_charts",
+            "-o",
+            "stdin.html",
+            "-o",
+            "stdin.tex",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stdin_chart.as_bytes())
+        .unwrap();
+    let stdin_run = child.wait_with_output().unwrap();
+    assert_eq!(
+        stdin_run.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&stdin_run.stderr)
+    );
+    let stdin_html = fs::read_to_string(work.0.join("stdin.html")).unwrap();
+    let stdin_tex = fs::read_to_string(work.0.join("stdin.tex")).unwrap();
+    assert_eq!(
+        stdin_html
+            .matches("<svg xmlns=\"http://www.w3.org/2000/svg\"")
+            .count(),
+        2,
+        "{stdin_html}"
+    );
+    assert_eq!(
+        stdin_tex.matches("\\includegraphics").count(),
+        2,
+        "{stdin_tex}"
+    );
+}
+
+#[test]
 fn a_given_format_reads_each_input_and_a_project_format_reads_markdown() {
     let work = Work::new("from");
     work.write("plain.txt", "x,y\n1,2\n");
