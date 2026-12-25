@@ -91,7 +91,11 @@ pub(super) fn parse_error(
 }
 
 impl State<'_> {
-    pub(super) fn metadata(&mut self, lines: &[&str]) -> std::result::Result<usize, MetadataError> {
+    pub(super) fn metadata(
+        &mut self,
+        lines: &[&str],
+        native: bool,
+    ) -> std::result::Result<usize, MetadataError> {
         let mut start = 0;
         if self.inline.format == Format::T2t && self.inline.options.standalone {
             if lines.first().is_some_and(|line| line.is_empty()) {
@@ -113,19 +117,37 @@ impl State<'_> {
                     start += 1;
                 }
             }
+            let mut settings = Vec::new();
+            // In Pandoc, the settings are one run of lines with simple names.
+            let mut run_ended = false;
             while let Some(line) = lines.get(start) {
-                if let Some((name, value)) = line
+                let blank = line.trim().is_empty();
+                let setting = line
                     .strip_prefix("%!")
                     .and_then(|text| text.split_once(':'))
+                    .map(|(name, value)| (name.trim(), value));
+                if native && let Some((name, value)) = setting {
+                    settings.push((name.to_owned(), value.trim().to_owned()));
+                } else if let Some((name, value)) = setting
+                    && !run_ended
+                    && !name.is_empty()
+                    && name.chars().all(char::is_alphanumeric)
                 {
-                    self.meta.insert(
-                        name.trim(),
-                        MetaValue::MetaString(weavon_core::shared::text_from(value.trim())),
-                    );
-                } else if !line.trim().is_empty() && !t2t_comment(line) {
+                    settings.push((name.to_lowercase(), value.trim_start().to_lowercase()));
+                } else if !blank && !t2t_comment(line) {
                     break;
+                } else {
+                    run_ended = !blank || !settings.is_empty();
                 }
                 start += 1;
+            }
+            // The last setting goes in first, so the first setting of a name
+            // gives the value.
+            for (name, value) in settings.into_iter().rev() {
+                self.meta.insert(
+                    name,
+                    MetaValue::MetaString(weavon_core::shared::text_owned(value)),
+                );
             }
         } else if self.inline.format == Format::Muse {
             start = self.muse_directives(lines)?;

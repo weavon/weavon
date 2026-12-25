@@ -26,7 +26,7 @@ impl<'a> Read<'a, '_> {
         self.check(depth)?;
         for child in el.elements() {
             let (key, value) = match name(child) {
-                key @ ("title" | "subtitle" | "date" | "releaseinfo") => (
+                key @ ("title" | "subtitle" | "date" | "releaseinfo" | "copyright") => (
                     key,
                     MetaValue::MetaInlines(self.inlines(&child.children, depth)?),
                 ),

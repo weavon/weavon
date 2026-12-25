@@ -17,6 +17,8 @@ struct Parser<'a> {
     options: &'a ReaderOptions,
     context: &'a mut Context,
     meta: Meta,
+    /// The lines of the property drawer at the start of the document.
+    properties: Vec<(String, String)>,
     settings: HashMap<String, String>,
     macros: HashMap<String, String>,
     abbreviations: HashMap<String, String>,
@@ -90,6 +92,7 @@ pub(super) fn read(
         options,
         context,
         meta: Meta::default(),
+        properties: Vec::new(),
         settings: HashMap::new(),
         macros: HashMap::new(),
         abbreviations: HashMap::new(),
@@ -143,6 +146,14 @@ pub(super) fn read(
     for source in &sources.0 {
         parser.source.replace_range(.., &source.name);
         blocks.extend(parser.blocks(&source.text.lines().collect::<Vec<_>>(), 0)?);
+    }
+    // The properties come after the keywords, the last one first, so the first
+    // property of a name gives the value.
+    for (key, value) in parser.properties.into_iter().rev() {
+        parser.meta.insert(
+            key,
+            weavon_ast::MetaValue::MetaString(weavon_core::shared::text_owned(value)),
+        );
     }
     Ok(Pandoc {
         meta: parser.meta,

@@ -279,13 +279,18 @@ fn set_input_files(
 
 fn set_metadata(s: &mut Settings, v: &Node) {
     // Pandoc ignores a value that is not a mapping. A key replaces the
-    // earlier values of the same key.
+    // earlier value of the same key in its place.
     if let Kind::Mapping(entries) = &v.kind {
-        let keys: std::collections::HashSet<String> =
-            entries.iter().map(|(k, _)| key_text(k)).collect();
-        s.metadata.retain(|(k, _)| !keys.contains(k));
+        let keys = s.metadata.iter().map(|(key, _)| key.clone());
+        let mut places: std::collections::HashMap<String, usize> = keys.zip(0..).collect();
         for (k, value) in entries {
-            s.metadata.push((key_text(k), meta_value(value)));
+            let (key, value) = (key_text(k), meta_value(value));
+            if let Some(&place) = places.get(&key) {
+                s.metadata[place].1 = value;
+            } else {
+                places.insert(key.clone(), s.metadata.len());
+                s.metadata.push((key, value));
+            }
         }
     }
 }
