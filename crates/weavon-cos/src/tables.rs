@@ -1,4 +1,7 @@
 //! Lazily inflated compressed lookup tables for `weavon-cos`.
+//!
+//! Generated from `crates/weavon-cos/tools/tables/*.txt` by
+//! `python3 -B crates/weavon-cos/tools/pack_tables.py`.
 
 use std::sync::OnceLock;
 
@@ -389,6 +392,14 @@ mod tests {
     use super::*;
     use weavon_core::shared::sha256;
 
+    fn parse_source(raw: &str, sep: &str) -> String {
+        let lines: Vec<&str> = raw
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .collect();
+        lines.join(sep)
+    }
+
     #[test]
     fn unpacked_tables_match_expected_checksums() {
         let expected: &[(usize, [u8; 32])] = &[
@@ -445,5 +456,63 @@ mod tests {
             assert_eq!(sha256(get(id).as_bytes()), digest, "table {id}");
         }
         assert_eq!(get(usize::MAX), "");
+    }
+
+    #[test]
+    fn unpacked_tables_match_plain_text_sources() {
+        let sources: &[(usize, &str, &str)] = &[
+            (
+                NAMES_SYNTAX,
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tools/tables/names_syntax.txt"
+                )),
+                " ",
+            ),
+            (
+                XMP_SCHEMAS,
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tools/tables/xmp_schemas.txt"
+                )),
+                "\n",
+            ),
+            (
+                XMP_STRUCTURES,
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tools/tables/xmp_structures.txt"
+                )),
+                "\n",
+            ),
+            (
+                XMP_VALUE_TYPES,
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tools/tables/xmp_value_types.txt"
+                )),
+                " ",
+            ),
+            (
+                GLYPH_TEXT,
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tools/tables/glyph_text.txt"
+                )),
+                "",
+            ),
+            (
+                CMAP_SYNTAX,
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tools/tables/cmap_syntax.txt"
+                )),
+                " ",
+            ),
+        ];
+        for &(id, raw, sep) in sources {
+            let expected = parse_source(raw, sep);
+            assert_eq!(get(id).as_bytes(), expected.as_bytes(), "table {id}");
+        }
     }
 }

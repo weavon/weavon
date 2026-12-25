@@ -1,6 +1,8 @@
 //! The single-byte font encodings and the glyph names (ISO 32000-1,
 //! annex D).
 
+use crate::tables;
+
 /// A named single-byte encoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BaseEncoding {
@@ -93,8 +95,6 @@ pub(crate) fn pdf_doc(code: u8) -> Option<char> {
         _ => None,
     }
 }
-
-use crate::tables;
 
 fn glyph_name(span: u16) -> &'static str {
     let start = usize::from(span >> 4);

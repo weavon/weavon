@@ -22,6 +22,7 @@ pub use verify::{
     verify_redaction,
 };
 
+use weavon_core::SortCold as _;
 use weavon_core::byte_source::SliceSource;
 
 use crate::content;
@@ -288,15 +289,14 @@ pub fn redact_pdf(
         }
     }
     if let Some(tree) = &tree {
-        let widgets: Vec<ObjRef> = run
+        let mut widgets: Vec<ObjRef> = run
             .removed
             .iter()
             .copied()
             .filter(|r| tree.parents.contains_key(r))
             .collect();
         if !widgets.is_empty() {
-            let mut widgets = widgets;
-            weavon_core::SortCold::sort_cold(widgets.as_mut_slice());
+            widgets.sort_cold();
             prune_field_tree(&mut overlay, tree, &widgets)?;
         }
     }
