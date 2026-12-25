@@ -44,6 +44,26 @@ pub(crate) struct TocEntry {
 }
 
 impl Html<'_> {
+    /// Records metadata blocks or inlines as a document for a template.
+    /// Pandoc 3.15 keeps a trailing line break in HTML metadata values after
+    /// template interpolation removes one final newline.
+    fn record_meta_doc(&mut self, write: impl FnOnce(&mut Self) -> Result<()>) -> Result<Doc> {
+        let mut tape = self.record(write)?;
+        let mut ends_with_break = false;
+        tape.for_each_event(|ev| {
+            ends_with_break = matches!(
+                ev,
+                weavon_layout::sink::TapeEvent::Cr | weavon_layout::sink::TapeEvent::NewLine
+            );
+        });
+        if ends_with_break {
+            tape.cr();
+        }
+        let doc = weavon_layout::tape_to_doc(&tape);
+        self.out.recycle(tape);
+        Ok(doc)
+    }
+
     /// Converts the metadata with this writer, before the body, as Pandoc does.
     pub(crate) fn meta_context(&mut self, meta: &Meta) -> Result<TemplateContext> {
         let max_depth = self.max_depth;
