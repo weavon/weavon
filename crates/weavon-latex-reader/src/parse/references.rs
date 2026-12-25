@@ -20,7 +20,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     Target::new(url, ""),
                 ));
             },
-            "nolinkurl" => {
+            "nolinkurl" | "path" => {
                 let raw = self.argument_text()?;
                 let url = unescape_checked(&raw, URL_ESCAPES, self.context)?;
                 out.push(Inline::code(Attr::default(), url));
@@ -69,6 +69,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 if self.raw_tex() {
                     self.unknown_inline(source, out)?;
                 } else {
+                    self.skip_options()?;
                     let label = self.argument_text()?;
                     if let Some(float) = self.floats.last_mut() {
                         float.label = Some(label.clone());
@@ -235,10 +236,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.skip_word_spaces();
             self.recorders = recorders;
         }
+        let angle = self.angle_inlines()?;
         let first = self.option_inlines();
         let mut ends_a_branch = self.branch_ends_ahead();
         let second = match first {
-            Ok(Some(_)) => self.option_inlines(),
+            Ok(Some(_)) => self.option_inlines_after_option(),
             _ => Ok(None),
         };
         ends_a_branch |= self.branch_ends_ahead();
@@ -267,7 +269,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let mut raw = Text::with_capacity(source.len() + rest.len());
         raw.push_str(source);
         raw.push_str(&rest);
-        let citations = key_group(mode, (first?, second?), &keys, self.context)?;
+        let (first, second) = (first?, second?);
+        let options = match angle {
+            Some(prefix) => (Some(prefix), Some(first.unwrap_or_default())),
+            None => (first, second),
+        };
+        let citations = key_group(mode, options, &keys, self.context)?;
         out.push(Inline::cite(
             citations,
             vec![Inline::raw_inline(Format::new("latex"), raw)],
@@ -314,7 +321,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             let options = self.option_inlines()?;
             self.skip_spaces();
             let options = match options {
-                Some(first) => (Some(first), self.option_inlines()?),
+                Some(first) => (Some(first), self.option_inlines_after_option()?),
                 None => (None, None),
             };
             let keys = self.citation_keys_text()?;
@@ -452,21 +459,28 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         self.bump();
         let mut text = Text::default();
+        let mut brace_depth = 0usize;
         let mut rounds = Rounds::default();
         while let Some(kind) = self.peek_kind()? {
             self.round(&mut rounds)?;
             match kind {
-                Kind::Close => {
+                Kind::Close if brace_depth == 0 => {
                     self.bump();
                     return Ok(text);
                 }
-                Kind::Word
-                | Kind::Symbol(_)
-                | Kind::Open
-                | Kind::Tilde
-                | Kind::Dollar
-                | Kind::Param(_)
-                | Kind::Sup => {
+                Kind::Close => {
+                    brace_depth -= 1;
+                    if let Some(tok) = self.bump() {
+                        text.push_str(self.tok_text(&tok));
+                    }
+                }
+                Kind::Open => {
+                    brace_depth += 1;
+                    if let Some(tok) = self.bump() {
+                        text.push_str(self.tok_text(&tok));
+                    }
+                }
+                Kind::Word | Kind::Symbol(_) | Kind::Param(1..) => {
                     if let Some(tok) = self.peek_raw() {
                         let shown = self.tok_first_text(tok);
                         return Err(
@@ -485,6 +499,39 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         self.ends_inside("unexpected ()")?;
         Ok(text)
+    }
+
+    fn angle_inlines(&mut self) -> R<Option<Vec<Inline>>> {
+        if !self.peek_raw().is_some_and(|tok| tok.is_other('<')) {
+            return Ok(None);
+        }
+        let mut look = self.ahead_from(1);
+        let mut depth = 0usize;
+        let mut closed = false;
+        for (i, tok) in look.by_ref().enumerate() {
+            if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                return Err(Stop::Late);
+            }
+            match tok.literal_kind() {
+                Kind::Open => depth += 1,
+                Kind::Close => depth = depth.saturating_sub(1),
+                Kind::Other('>') if depth == 0 => {
+                    closed = true;
+                    break;
+                }
+                Kind::Par => break,
+                _ => {}
+            }
+        }
+        if !closed {
+            return Ok(None);
+        }
+        self.bump();
+        let inlines = self.nested(|parser| parser.inlines(Until::Delimiter('>')))?;
+        if self.peek_raw().is_some_and(|tok| tok.is_other('>')) {
+            self.bump();
+        }
+        Ok(Some(self.finish_inlines(inlines)))
     }
 
     /// The inlines of a `(...)` argument of `\cites`.

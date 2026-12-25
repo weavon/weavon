@@ -2,10 +2,21 @@ use super::*;
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(super) fn option_inlines(&mut self) -> R<Option<Vec<Inline>>> {
-        if self.option_is_closed() != Some(true) {
+        self.option_inlines_with_newlines(1)
+    }
+
+    pub(super) fn option_inlines_after_option(&mut self) -> R<Option<Vec<Inline>>> {
+        self.option_inlines_with_newlines(usize::MAX)
+    }
+
+    fn option_inlines_with_newlines(&mut self, max_newlines: usize) -> R<Option<Vec<Inline>>> {
+        if self.option_is_closed_with_newlines(max_newlines) != Some(true) {
             return Ok(None);
         }
-        for _ in 0..self.bracket_gap().map_or(0, |(gap, _)| gap) {
+        for _ in 0..self
+            .bracket_gap_with_newlines(max_newlines)
+            .map_or(0, |(gap, _)| gap)
+        {
             self.bump();
         }
         let mut tokens = Vec::new();
@@ -27,12 +38,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
 impl<'a, 'c> ColdRef<'_, 'a, 'c> {
     /// Pandoc does not expand a macro with an optional argument before a `[`
-    /// on the same line that no `]` ends.
+    /// after spaces/comments/one line end that no `]` ends.
     pub(super) fn open_option_after_word(&self) -> bool {
         let mut tokens = self.ahead_from(1);
-        let (_, line_end) = skip_option_gap(&mut tokens, usize::MAX);
+        skip_option_gap(&mut tokens, 1);
         !self.native_features
-            && !line_end
             && tokens.next_if(|tok| tok.is_other('[')).is_some()
             && self.option_end_in(&tokens, Conditionals::Source).is_none()
     }

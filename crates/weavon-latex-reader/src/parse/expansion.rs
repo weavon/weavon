@@ -244,30 +244,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             };
             match name_str {
                 "bgroup" | "egroup" => {
-                    let is_bgroup = name_str == "bgroup";
-                    let before = self.bumps;
-                    // The word is read again after `unread`, and recorded then.
-                    let Some(mut token) = self.unrecorded(|parser| {
-                        let token = parser.bump();
-                        parser.skip_word_spaces();
-                        token
-                    }) else {
-                        return Ok(());
-                    };
-                    // As in Pandoc, the text of the word holds the spaces after it.
-                    if self.bumps > before + 1 && token.span.is_source() {
-                        let start = token.span.byte_start();
-                        let end = start + token.span.len();
-                        let spaces = self.input[end..]
-                            .bytes()
-                            .take_while(|byte| matches!(byte, b' ' | b'\t'))
-                            .count();
-                        if let Ok(span) = TextSpan::try_source(start, token.span.len() + spaces) {
-                            token.span = span;
-                        }
+                    self.expand_group_word(name_str == "bgroup");
+                    return Ok(());
+                }
+                "csname" => {
+                    if self.expand_csname(macros, depth)? {
+                        expanded_any = true;
+                        continue;
                     }
-                    token.set_group_word(is_bgroup);
-                    self.unread(vec![token]);
                     return Ok(());
                 }
                 "expandafter" => {
@@ -406,6 +390,91 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.recorders.truncate(recorded);
             self.push_macro(&name, depth, &definition, &arguments, call)?;
         }
+    }
+
+    fn expand_group_word(&mut self, is_bgroup: bool) {
+        let before = self.bumps;
+        let Some(mut token) = self.unrecorded(|parser| {
+            let token = parser.bump();
+            parser.skip_word_spaces();
+            token
+        }) else {
+            return;
+        };
+        if self.bumps > before + 1 && token.span.is_source() {
+            let start = token.span.byte_start();
+            let end = start + token.span.len();
+            let spaces = self.input[end..]
+                .bytes()
+                .take_while(|byte| matches!(byte, b' ' | b'\t'))
+                .count();
+            if let Ok(span) = TextSpan::try_source(start, token.span.len() + spaces) {
+                token.span = span;
+            }
+        }
+        token.set_group_word(is_bgroup);
+        self.unread(vec![token]);
+    }
+
+    #[inline(never)]
+    fn expand_csname(&mut self, macros: bool, depth: u32) -> R<bool> {
+        let mut look = self.ahead_from(1);
+        let mut leading_spaces = 0usize;
+        while look.next_if(|tok| tok.tag() == KindTag::Space).is_some() {
+            leading_spaces += 1;
+        }
+        let mut inner_len = None;
+        for (idx, tok) in look.take(MAX_OPTION_TOKENS).enumerate() {
+            if tok.tag() == KindTag::Word && self.is_word(tok, "endcsname") {
+                inner_len = Some(idx);
+                break;
+            }
+        }
+        let Some(inner_len) = inner_len else {
+            return Ok(false);
+        };
+        if inner_len == 0 {
+            return Ok(false);
+        }
+        self.bump();
+        for _ in 0..leading_spaces {
+            self.bump();
+        }
+        let mut inner = Text::default();
+        for i in 0..inner_len {
+            if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                return Err(Stop::Late);
+            }
+            if let Some(tok) = self.bump() {
+                inner.push_str(self.tok_text(&tok));
+            }
+        }
+        self.bump();
+        let trimmed = inner.trim();
+        let is_plain_word = !trimmed.is_empty() && trimmed.chars().all(char::is_alphabetic);
+        let resolves = is_plain_word
+            && ((macros && self.macros.contains_key(trimmed))
+                || !is_latex_unknown_command(trimmed, self.native_features)
+                || self.is_active_definition(trimmed));
+        if resolves {
+            let mut word = Text::with_capacity(1 + trimmed.len());
+            word.push('\\');
+            word.push_str(trimmed);
+            let tok = self.synthetic(Kind::Word, &word)?;
+            self.push_tokens("csname", depth, vec![tok])?;
+            return Ok(true);
+        }
+        let mut raw = Text::with_capacity("\\csname \\endcsname".len() + inner.len());
+        raw.push_str("\\csname");
+        if !inner.starts_with('*') && !inner.starts_with('[') {
+            raw.push(' ');
+        }
+        raw.push_str(&inner);
+        raw.push_str("\\endcsname");
+        let mut tok = self.synthetic(Kind::Word, &raw)?;
+        tok.frozen = true;
+        self.unread(vec![tok]);
+        Ok(false)
     }
 
     /// Expands the token after the next token, then puts the next token back.
@@ -666,8 +735,18 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 end.push(self.group_word(false)?);
                 self.push_called(&name, depth, end, end_origin)?;
             }
+            let body_starts_with_space =
+                body.first().is_some_and(|tok| tok.tag() == KindTag::Space);
+            let begin_ends_with_word = begin
+                .iter()
+                .rev()
+                .find(|tok| tok.tag() != KindTag::Space)
+                .is_some_and(|tok| tok.tag() == KindTag::Word);
             self.push_called(&name, depth, body, Some(body_origin))?;
             open.extend(begin);
+            if body_starts_with_space && begin_ends_with_word {
+                open.push(self.synthetic(Kind::Comment, "")?);
+            }
             self.push_called(&name, depth, open, begin_origin)?;
             return Ok(true);
         }

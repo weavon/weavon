@@ -143,9 +143,9 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
                 tokens = after_star;
             }
         }
-        // Pandoc reads an option after one line end only, also when a
-        // comment line follows it (matrix `errors/optcomment-*`).
-        if !grammar.spaces_only && grammar.options != ArgumentOptions::None {
+        // Pandoc reads an option or braced argument after one line end only,
+        // also when a comment line follows it (matrix `errors/optcomment-*`).
+        if !grammar.spaces_only {
             skip_option_gap(&mut tokens, 1);
         } else {
             while tokens.next_if(blank).is_some() {}
@@ -155,6 +155,33 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
         {
             // The rule of the command checks the arguments after its notes.
             return Ok(());
+        }
+        if grammar.options == ArgumentOptions::Citation
+            && tokens.peek().is_some_and(|tok| tok.is_other('<'))
+        {
+            let mut look = tokens.clone();
+            look.next();
+            let mut depth = 0usize;
+            let mut found = false;
+            for (i, next) in look.by_ref().enumerate() {
+                if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                    return Err(Stop::Late);
+                }
+                match next.literal_kind() {
+                    Kind::Open => depth += 1,
+                    Kind::Close => depth = depth.saturating_sub(1),
+                    Kind::Other('>') if depth == 0 => {
+                        found = true;
+                        break;
+                    }
+                    Kind::Par => break,
+                    _ => {}
+                }
+            }
+            if found {
+                tokens = look;
+                skip_option_gap(&mut tokens, 1);
+            }
         }
         let mut options = 0;
         let mut after_line_end = false;
@@ -194,7 +221,12 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
             if let Some((call, origin, with_note)) = &self.expansion_call {
                 return Err(self.macro_not_found(call, *origin, false, *with_note));
             }
-            return self.ends_inside(grammar.at_end);
+            let at_end = if self.package_end.is_some() && grammar.required != ArgumentRule::Group {
+                "unexpected end of input"
+            } else {
+                grammar.at_end
+            };
+            return self.ends_inside(at_end);
         };
         if tok.tag() == KindTag::Newline && after_line_end
             || tok.tag() == KindTag::Par
@@ -212,6 +244,25 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
             let blank_line = line + u32::from(!after_line_end);
             return self.stop_at(blank_line + 1, 1, "unexpected ()");
         }
+        if self.matches_required_argument(&mut tok, &mut tokens, grammar)? {
+            return Ok(());
+        }
+        if self.expands(tok) || (matches!(tok.tag(), KindTag::Par) && !grammar.spaces_only) {
+            return Ok(());
+        }
+        let wrap_macro = !matches!(
+            grammar.required,
+            ArgumentRule::DefTarget | ArgumentRule::LetTarget | ArgumentRule::NameOrGroup
+        );
+        Err(self.unexpected_arg_token(tok, tokens.next(), grammar.braced, wrap_macro))
+    }
+
+    fn matches_required_argument(
+        &self,
+        tok: &mut &'p Tok,
+        tokens: &mut Ahead<'p, 'a, 'c>,
+        grammar: ArgumentGrammar,
+    ) -> R<bool> {
         let is_name = |tok: &Tok| matches!(tok.kind(), Kind::Word | Kind::Symbol(_));
         let kind = |tok: &Tok| {
             if grammar.braced {
@@ -224,14 +275,36 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
             ArgumentRule::Group if kind(tok) == Kind::Open => {
                 if grammar.options == ArgumentOptions::Graphics
                     && self.expansion_call.is_none()
-                    && group_ends_open(tokens)
+                    && group_ends_open(tokens.clone())
                 {
-                    return self.ends_inside("unexpected end of input");
+                    self.ends_inside("unexpected end of input")?;
                 }
-                return Ok(());
+                return Ok(true);
             }
-            ArgumentRule::Name if is_name(tok) => return Ok(()),
-            ArgumentRule::NameOrGroup if is_name(tok) => return Ok(()),
+            ArgumentRule::Name if is_name(tok) => return Ok(true),
+            ArgumentRule::DefTarget if is_name(tok) => return Ok(true),
+            ArgumentRule::DefTarget if is_active_char(tok) => {
+                for (i, next) in tokens.clone().enumerate() {
+                    if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                        return Err(Stop::Late);
+                    }
+                    match next.literal_tag() {
+                        KindTag::Open => return Ok(true),
+                        KindTag::Close | KindTag::Par => break,
+                        _ => {}
+                    }
+                }
+            }
+            ArgumentRule::LetTarget if is_name(tok) => return Ok(true),
+            ArgumentRule::LetTarget if is_active_char(tok) => {
+                let mut look = tokens.clone();
+                if let Some(next) = look.next()
+                    && (is_name(next) || (next.is_other('=') && look.next().is_some_and(is_name)))
+                {
+                    return Ok(true);
+                }
+            }
+            ArgumentRule::NameOrGroup if is_name(tok) => return Ok(true),
             ArgumentRule::NameOrGroup if tok.tag() == KindTag::Open => {
                 let blank = |tok: &&Tok| {
                     matches!(
@@ -239,32 +312,65 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
                         KindTag::Space | KindTag::Newline | KindTag::Comment
                     ) || self.ends_input(tok)
                 };
-                while tokens.next_if(blank).is_some() {}
-                let Some(inner) = tokens.next() else {
-                    return Ok(());
-                };
-                tok = inner;
-                if is_name(tok) {
+                let mut depth = 1usize;
+                loop {
                     while tokens.next_if(blank).is_some() {}
-                    let Some(after) = tokens.next() else {
-                        return Ok(());
+                    let Some(inner) = tokens.next() else {
+                        return Ok(true);
                     };
-                    if after.tag() == KindTag::Close {
-                        return Ok(());
+                    if inner.tag() == KindTag::Open {
+                        depth += 1;
+                        continue;
                     }
-                    tok = after;
+                    *tok = inner;
+                    break;
+                }
+                if is_name(tok) {
+                    let mut remaining = depth;
+                    let mut trailing = false;
+                    let mut outer_close = None;
+                    while remaining > 0 {
+                        while !trailing && tokens.next_if(blank).is_some() {}
+                        let Some(next_tok) = tokens.next() else {
+                            return Ok(true);
+                        };
+                        match next_tok.literal_tag() {
+                            KindTag::Open => {
+                                trailing = true;
+                                remaining += 1;
+                            }
+                            KindTag::Close => {
+                                remaining -= 1;
+                                if remaining == 0 {
+                                    outer_close = Some(next_tok);
+                                }
+                            }
+                            _ => {
+                                trailing = true;
+                            }
+                        }
+                    }
+                    if !trailing {
+                        return Ok(true);
+                    }
+                    if let Some(close_tok) = outer_close {
+                        return Err(self.unknown_parse_error_after(close_tok));
+                    }
                 }
             }
             _ => {}
         }
-        if self.expands(tok) || (matches!(tok.tag(), KindTag::Par) && !grammar.spaces_only) {
-            return Ok(());
-        }
-        Err(self.unexpected_arg_token(tok, tokens.next(), grammar.braced))
+        Ok(false)
     }
 
-    fn unexpected_arg_token(&self, tok: &Tok, next: Option<&Tok>, literal: bool) -> Stop {
-        if let Some((call, origin, with_note)) = &self.expansion_call {
+    fn unexpected_arg_token(
+        &self,
+        tok: &Tok,
+        next: Option<&Tok>,
+        literal: bool,
+        wrap_macro: bool,
+    ) -> Stop {
+        if wrap_macro && let Some((call, origin, with_note)) = &self.expansion_call {
             return self.macro_not_found(call, *origin, false, *with_note);
         }
         let tok_text = self.tok_first_text(tok);
@@ -316,7 +422,7 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
             let (line, _) = self.tok_position(tok);
             return self.stop_at(line + 2, 1, "unexpected ()");
         }
-        Err(self.unexpected_arg_token(tok, tokens.next(), false))
+        Err(self.unexpected_arg_token(tok, tokens.next(), false, true))
     }
 
     /// True when `tok` is a macro or a conditional that the parser expands.
@@ -355,21 +461,33 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
     }
 }
 
-/// What must come after a command, after its star and options.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum ArgumentRule {
-    /// A `{...}` group.
     Group,
-    /// A control sequence.
     Name,
-    /// A control sequence, alone or in a group.
+    DefTarget,
+    LetTarget,
     NameOrGroup,
+}
+
+fn is_active_char(tok: &Tok) -> bool {
+    matches!(
+        tok.kind(),
+        Kind::Tilde
+            | Kind::Other(_)
+            | Kind::Dollar
+            | Kind::Sup
+            | Kind::Sub
+            | Kind::Tab
+            | Kind::Param(_)
+    )
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ArgumentOptions {
     None,
     Brackets,
+    Citation,
     Hyperref,
     Graphics,
     MultiCitation,
@@ -416,22 +534,28 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
         options: Options::None,
         ..group
     };
-    // Pandoc reads the name of a definition after spaces only.
     let definition = ArgumentGrammar {
         required: ArgumentRule::NameOrGroup,
-        spaces_only: true,
-        at_end: "unexpected end of input",
+        spaces_only: false,
+        at_end: "unexpected ()",
         ..no_options
     };
     Some(weavon_ast::match_name! { name,
-        "def" | "gdef" | "edef" | "xdef" | "let" => ArgumentGrammar {
-            required: ArgumentRule::Name,
+        "def" | "gdef" | "edef" | "xdef" => ArgumentGrammar {
+            required: ArgumentRule::DefTarget,
+            star: false,
+            ..definition
+        },
+        "let" => ArgumentGrammar {
+            required: ArgumentRule::LetTarget,
             star: false,
             ..definition
         },
         "newcommand"
         | "renewcommand"
         | "providecommand"
+        | "algnewcommand"
+        | "algrenewcommand"
         | "DeclareMathOperator"
         | "DeclareRobustCommand" => definition,
         "newenvironment" | "renewenvironment" | "provideenvironment" => ArgumentGrammar {
@@ -446,7 +570,6 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
             ..no_options
         },
         "includegraphics" | "lstinputlisting" => ArgumentGrammar {
-            spaces_only: true,
             options: Options::Graphics,
             ..text
         },
@@ -468,8 +591,8 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
             options: Options::Hyperref,
             ..text
         },
-        "label"
-        | "ref"
+        "label" => text,
+        "ref"
         | "eqref"
         | "autoref"
         | "cref"
@@ -477,6 +600,7 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
         | "url"
         | "href"
         | "nolinkurl"
+        | "path"
         | "hyperlink"
         | "hypertarget"
         | "foreignquote"
@@ -508,7 +632,6 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
         | "pandocfootnotemark"
         | "pandocfootnotetext"
         | "DeclareTitlecaseExclusions" => ArgumentGrammar {
-            spaces_only: true,
             braced: true,
             ..no_options
         },
@@ -521,9 +644,9 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
         | "include" | "textcolor" | "colorbox" | "SI" | "SIrange" | "qtyrange" | "num"
         | "numlist" | "numrange" | "qty" | "ang" | "parbox" | "setmainlanguage"
         | "setdefaultlanguage" | "subfile" | "expandableinput" | "blockcquote" => text,
-        "nocite" | "footnote" | "footnotetext" | "title" | "author" | "thanks" | "footcite"
-        | "minisec" | "part" | "chapter" | "section" | "subsection" | "subsubsection"
-        | "paragraph" | "subparagraph" => group,
+        "nocite" | "footnote" | "footnotetext" | "title" | "author" | "institute" | "thanks"
+        | "footcite" | "minisec" | "part" | "chapter" | "section" | "subsection"
+        | "subsubsection" | "paragraph" | "subparagraph" => group,
         _ => {
             if multi_citation_mode(name).is_some() {
                 ArgumentGrammar {
@@ -531,7 +654,10 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
                     ..group
                 }
             } else if citation_mode(name).is_some() {
-                group
+                ArgumentGrammar {
+                    options: Options::Citation,
+                    ..group
+                }
             } else {
                 return None;
             }
@@ -585,6 +711,10 @@ fn graphics_option_misfit<'t>(
         let tok = tokens.next()?;
         match tok.kind() {
             Kind::Other(']') if !key_needed => return None,
+            Kind::Other(',') => {
+                key_needed = false;
+                continue;
+            }
             Kind::Other('=') => return Some(Misfit::KeyStart(tok)),
             Kind::Par => return Some(Misfit::BlankLine(tok)),
             _ if !is_key(&tok) => return Some(Misfit::Token(tok)),
@@ -630,9 +760,6 @@ fn graphics_option_misfit<'t>(
                     }
                 }
                 empty = false;
-            }
-            if empty {
-                return tokens.next().map(Misfit::Token);
             }
         }
         key_needed = false;

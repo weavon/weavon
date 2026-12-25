@@ -77,7 +77,7 @@ pub(crate) fn letter_symbol(name: &str) -> Option<&'static str> {
     })
 }
 
-pub(super) fn code_inlines_into(content: &mut Vec<Inline>, out: &mut Inlines) {
+pub(in super::super) fn code_inlines_into(content: &mut Vec<Inline>, out: &mut Inlines) {
     if content.len() == 1 && matches!(content.first(), Some(Inline::Str(_))) {
         if let Some(Inline::Str(text)) = content.pop()
             && !text.is_empty()

@@ -26,7 +26,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 return Ok(());
             };
             let definition = self.peek_raw().is_some_and(|tok| {
-                tok.tag() == KindTag::Word && self.tok_word(tok).is_some_and(is_definition)
+                tok.tag() == KindTag::Word
+                    && self.tok_word(tok).is_some_and(|w| {
+                        is_definition(w)
+                            && (w != "global" || self.as_ref().is_global_definition_prefix())
+                    })
             });
             match self.preamble_item(kind, blocks) {
                 Ok(Item::Read) => {}
@@ -74,7 +78,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             self.check_argument(&name, 1)?;
             let mut ignored = Vec::new();
-            if is_definition(&name) && !self.is_active_definition(&name) {
+            if is_definition(&name)
+                && (name != "global" || self.as_ref().is_global_definition_prefix())
+                && !self.is_active_definition(&name)
+            {
                 blocks.push(Block::raw_block(
                     Format::new("latex"),
                     self.definition_raw()?,
@@ -237,7 +244,13 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             let document_definition =
                 word.is_some_and(|word| xparse::definition_kind(word).is_some());
             let stops_document = self.peek_raw().is_some_and(|tok| match tok.kind() {
-                Kind::Word => !document_definition && word.is_some_and(is_definition),
+                Kind::Word => {
+                    !document_definition
+                        && word.is_some_and(|w| {
+                            is_definition(w)
+                                && (w != "global" || self.as_ref().is_global_definition_prefix())
+                        })
+                }
                 Kind::Dollar => self
                     .ahead()
                     .nth(1)

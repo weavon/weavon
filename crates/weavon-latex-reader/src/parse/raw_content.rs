@@ -438,12 +438,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 .is_some_and(|name| {
                     (!self.native_features && name == "global")
                         || (is_latex_unknown_command(name, self.native_features)
-                            && !self.is_active_definition(name)
                             && !name.starts_with("start"))
                 }),
-            Some(Kind::Open | Kind::Close) => {
-                !self.native_features && self.peek_raw().is_some_and(Tok::is_group_word)
-            }
             _ => false,
         })
     }
@@ -595,7 +591,7 @@ pub(super) fn code_attributes<'a>(name: &str, body: &'a str) -> (Attr, &'a str) 
     }
     let mut body = body;
     let mut minted_number_lines = false;
-    if let Some((options, rest)) = split_balanced_bracket(body) {
+    if let Some((options, rest)) = split_balanced_bracket(strip_verbatim_option_gap(body)) {
         body = rest;
         let _ = for_each_kv_option(options, None, &mut |key, value| {
             match (name, key, value) {
@@ -617,8 +613,7 @@ pub(super) fn code_attributes<'a>(name: &str, body: &'a str) -> (Attr, &'a str) 
         });
     }
     if name == "minted"
-        && let Some((language, rest)) = body
-            .trim_start_matches([' ', '\t'])
+        && let Some((language, rest)) = strip_verbatim_option_gap(body)
             .strip_prefix('{')
             .and_then(|rest| rest.split_once('}'))
     {
@@ -629,6 +624,18 @@ pub(super) fn code_attributes<'a>(name: &str, body: &'a str) -> (Attr, &'a str) 
         attr.classes.push("numberLines".into_text());
     }
     (attr, body)
+}
+
+fn strip_verbatim_option_gap(body: &str) -> &str {
+    let mut rest = body.trim_start_matches([' ', '\t']);
+    if let Some(after_pct) = rest.strip_prefix('%') {
+        if let Some((_, after_nl)) = after_pct.split_once('\n') {
+            rest = after_nl.trim_start_matches([' ', '\t']);
+        }
+    } else if let Some(after_nl) = rest.strip_prefix('\n') {
+        rest = after_nl.trim_start_matches([' ', '\t']);
+    }
+    rest
 }
 
 fn split_balanced_bracket(text: &str) -> Option<(&str, &str)> {

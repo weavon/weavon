@@ -697,7 +697,7 @@ impl<'a> Tokenizer<'a, '_> {
         self.take_to(Kind::Word, end);
         weavon_ast::match_name! { name,
             "begin" => self.verbatim_environment(),
-            "url" | "href" | "nolinkurl" => self.verbatim_argument(),
+            "url" | "href" | "nolinkurl" | "path" => self.verbatim_argument(),
             "part" => self.has_part = true,
             "chapter" => self.has_chapter = true,
             "makeatletter" => self.at_letter = true,

@@ -41,7 +41,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         pos = after_spec;
         let columns = col_specs.len();
         let is_longtable = name == "longtable";
-        let allow_endlastfoot = is_longtable && !self.context.records_info();
         let code_text = self.code_text > 0;
         let macro_mask = if self.extensions.contains(Extension::LatexMacros) {
             self.macros.active_first_byte_mask()
@@ -66,7 +65,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 return Ok(false);
             }
             let Some((next_pos, rule)) =
-                self.skip_fast_table_rules(pos, name, is_longtable, allow_endlastfoot, &mut steps)?
+                self.skip_fast_table_rules(pos, is_longtable, saw_head_rule, &mut steps)?
             else {
                 return Ok(false);
             };
@@ -134,9 +133,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn skip_fast_table_rules(
         &self,
         mut pos: usize,
-        name: &str,
         is_longtable: bool,
-        allow_endlastfoot: bool,
+        saw_head_rule: bool,
         steps: &mut usize,
     ) -> R<Option<(usize, bool)>> {
         let tokens = &self.tokens;
@@ -178,33 +176,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         return Ok(None);
                     }
                 }
-                "endfirsthead" | "endhead" if is_longtable => {
+                "endhead" if is_longtable && !saw_head_rule => {
                     pos += 1;
                     rule = true;
                 }
-                "endlastfoot" if allow_endlastfoot => {
-                    let mut look = pos + 1;
-                    while tokens.get(look).is_some_and(|t| t.tag() == KindTag::Space) {
-                        look += 1;
-                    }
-                    if !tokens
-                        .get(look)
-                        .is_some_and(|t| matches!(t.tag(), KindTag::Newline | KindTag::Par))
-                    {
-                        return Ok(None);
-                    }
-                    let after = skip_table_ws(tokens, look + 1, true, steps, self.context)?;
-                    if after >= tokens.len()
-                        || is_env_word(tokens, after, input, "end", name)
-                        || tokens.get(after).is_some_and(|t| {
-                            t.tag() == KindTag::Tab
-                                || (t.tag() == KindTag::Symbol
-                                    && t.raw_payload() == u32::from(b'\\'))
-                        })
-                    {
-                        return Ok(None);
-                    }
-                    pos = after;
+                "endfirsthead" | "endhead" | "endfoot" | "endlastfoot" if is_longtable => {
+                    return Ok(None);
                 }
                 _ => return Ok(Some((pos, rule))),
             }

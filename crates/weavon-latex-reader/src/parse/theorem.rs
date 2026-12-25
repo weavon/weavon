@@ -8,7 +8,7 @@ use weavon_core::shared::IntoText;
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(super) fn theorem_definition(&mut self, command: &str) -> R<()> {
         self.bump();
-        self.star();
+        let starred = self.star();
         let name = self.argument_text()?;
         if command == "theoremstyle" {
             self.theorems.style = match name.as_str() {
@@ -18,11 +18,16 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             };
             return Ok(());
         }
-        let shared = self
-            .bracket_tokens()?
-            .map(|tokens| self.tokens_text(&tokens));
+        let shared = if starred {
+            None
+        } else {
+            self.bracket_tokens()?
+                .map(|tokens| self.tokens_text(&tokens))
+        };
         let title = self.argument_tokens().unwrap_or_default().into();
-        self.bracket_tokens()?;
+        if !starred {
+            self.bracket_tokens()?;
+        }
         let counter = shared.unwrap_or_else(|| name.clone());
         let style = self.theorems.style;
         self.theorems.insert(
@@ -31,6 +36,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 title,
                 counter,
                 style,
+                numbered: !starred,
             },
         );
         Ok(())
@@ -47,20 +53,22 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if !label.is_empty() {
             remove_label_spans(&mut body, &label);
         }
-        let chapter = self.sections.chapter();
-        let count = if self.theorems.contains(&definition.counter) {
-            self.series
-                .add(chapter, Series::Theorem(definition.counter), 1)
-        } else {
-            1
-        };
-        let number = numbered(chapter, count);
-        if !label.is_empty() {
-            self.section_numbers.push((label.clone(), number.clone()));
-        }
         let title = definition.title.to_vec();
         let mut title = self.unrecorded(|parser| parser.inlines_of(title))?;
-        title.extend([Inline::Space, Inline::Str(number)]);
+        if definition.numbered {
+            let chapter = self.sections.chapter();
+            let count = if self.theorems.contains(&definition.counter) {
+                self.series
+                    .add(chapter, Series::Theorem(definition.counter), 1)
+            } else {
+                1
+            };
+            let number = numbered(chapter, count);
+            if !label.is_empty() {
+                self.section_numbers.push((label.clone(), number.clone()));
+            }
+            title.extend([Inline::Space, Inline::Str(number)]);
+        }
         let mut heading = vec![match definition.style {
             Style::Remark => Inline::Emph(title),
             Style::Plain | Style::Definition => Inline::Strong(title),
