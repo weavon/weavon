@@ -171,7 +171,7 @@ fn compat_image_extents_match_pandoc() {
     use weavon_ast::Block;
     use weavon_core::CompatMode;
 
-    const NATURAL: (i64, i64) = (3_205_212, 741_145);
+    const NATURAL: (i64, i64) = (3_171_825, 733_425);
     let huge = format!("1{}in", "0".repeat(400));
     let cases: &[SizeCase] = &[
         ("odd.png", &[], NATURAL),
@@ -211,11 +211,11 @@ fn compat_image_extents_match_pandoc() {
         ("odd.png", &[("width", "2in ")], NATURAL),
         ("odd.png", &[("width", "2\u{2028}in")], NATURAL),
         ("odd.png", &[("width", "3foo")], NATURAL),
-        ("big.png", &[], (5_334_000, 4_000_499)),
+        ("big.png", &[], (5_334_000, 4_000_500)),
         ("big.png", &[("height", "50%")], (3_556_000, 2_667_000)),
-        ("aniso.png", &[], (3_863_661, 1_278_881)),
+        ("aniso.png", &[], (3_810_000, 1_270_000)),
         ("aniso.png", &[("height", "1in")], (1_371_600, 914_400)),
-        ("aniso.png", &[("height", "10%")], (1_611_469, 533_400)),
+        ("aniso.png", &[("height", "10%")], (1_600_200, 533_400)),
         ("plain.png", &[], (3_810_000, 2_540_000)),
         ("small.png", &[], (3_352_800, 3_962_400)),
         ("small.png", &[("width", "1in")], (914_400, 1_080_654)),
@@ -268,7 +268,7 @@ fn compat_image_pixels_follow_the_dpi_option() {
             CompatMode::Pandoc3_14,
             None,
         );
-        assert_eq!(extents(&xml), [plain, (3_205_212, 741_145)], "dpi {dpi}");
+        assert_eq!(extents(&xml), [plain, (3_171_825, 733_425)], "dpi {dpi}");
     }
 }
 
@@ -299,19 +299,19 @@ fn compat_image_text_width_follows_the_first_section_of_the_reference() {
         section("15840", "720", "720")
     );
     let cases = [
-        (section("12240", "1440", "1440"), (5_943_600, 4_457_699)),
-        (section("12250", "1450", "1450"), (5_930_900, 4_448_174)),
-        (section(" 12240 ", "1440", "-1440"), (7_772_400, 5_829_299)),
-        (section("12240", "1440", "+1440"), (5_334_000, 4_000_499)),
+        (section("12240", "1440", "1440"), (5_943_600, 4_457_700)),
+        (section("12250", "1450", "1450"), (5_930_900, 4_448_175)),
+        (section(" 12240 ", "1440", "-1440"), (7_772_400, 5_829_300)),
+        (section("12240", "1440", "+1440"), (5_334_000, 4_000_500)),
         (
             r#"<w:sectPr><w:pgSz w:w="11906"/></w:sectPr>"#.to_owned(),
-            (5_334_000, 4_000_499),
+            (5_334_000, 4_000_500),
         ),
         (
             format!("{paragraph}{}", section("12240", "1440", "1440")),
-            (9_144_000, 6_857_999),
+            (9_144_000, 6_858_000),
         ),
-        (section("3000", "1440", "1440"), (76_200, 57_149)),
+        (section("3000", "1440", "1440"), (76_200, 57_150)),
         // Pandoc writes a negative extent, which Word cannot read.
         (section("2000", "1440", "1440"), (0, 0)),
     ];
@@ -393,7 +393,7 @@ fn compat_figure_images_scale_with_the_number_of_blocks() {
         (
             figure(vec![plain(&[("width", "0.2%")]); 3]),
             vec![2640; 3],
-            vec![(3_205_212, 741_145); 3],
+            vec![(3_171_825, 733_425); 3],
         ),
         (
             figure(vec![Block::Plain(vec![
