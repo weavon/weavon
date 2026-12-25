@@ -190,7 +190,11 @@ impl Write<'_> {
             }
             if attrs.is_some() {
                 if a.start != 1 {
-                    self.push_attr(&mut attributes, "startingnumber", &a.start.to_string());
+                    self.push_attr(
+                        &mut attributes,
+                        "startingnumber",
+                        &weavon_data::i64_str(a.start),
+                    );
                 }
                 "orderedlist"
             } else {
@@ -236,7 +240,7 @@ impl Write<'_> {
         self.open_container(tag, &attributes);
         for (i, blocks) in items.iter().enumerate() {
             let item_attr = if self.dialect == Dialect::Tei && i == 0 && a.start != 1 {
-                self.attr("n", &a.start.to_string())
+                self.attr("n", &weavon_data::i64_str(a.start))
             } else {
                 String::new()
             };
@@ -357,28 +361,16 @@ pub(super) fn number_marker(attr: ListAttributes, number: i64) -> String {
             } else {
                 b'a'
             };
-            char::from(first + (number as u8 - 1)).to_string()
+            String::from(char::from(first + (number as u8 - 1)))
         }
         ListNumberStyle::UpperRoman | ListNumberStyle::LowerRoman
             if (1..=3999).contains(&number) =>
         {
+            const VALS: [i64; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
+            const DIGITS: &str = "M\0CM\0D\0CD\0C\0XC\0L\0XL\0X\0IX\0V\0IV\0I";
             let mut current = number;
             let mut text = String::new();
-            for (n, ch) in [
-                (1000, "M"),
-                (900, "CM"),
-                (500, "D"),
-                (400, "CD"),
-                (100, "C"),
-                (90, "XC"),
-                (50, "L"),
-                (40, "XL"),
-                (10, "X"),
-                (9, "IX"),
-                (5, "V"),
-                (4, "IV"),
-                (1, "I"),
-            ] {
+            for (&n, ch) in VALS.iter().zip(DIGITS.split('\0')) {
                 while current >= n {
                     current -= n;
                     text.push_str(ch);
@@ -389,7 +381,7 @@ pub(super) fn number_marker(attr: ListAttributes, number: i64) -> String {
             }
             text
         }
-        _ => number.to_string(),
+        _ => weavon_data::i64_str(number),
     };
     match attr.delim {
         ListNumberDelim::OneParen => weavon_data::concat2(&label, ")"),

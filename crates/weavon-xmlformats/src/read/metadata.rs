@@ -357,13 +357,19 @@ impl<'a> Read<'a, '_> {
 }
 
 pub(super) fn name_parts(el: &Element, fields: &[&str]) -> String {
-    fields
-        .iter()
-        .filter_map(|key| el.child_local(key))
-        .map(Element::all_text)
-        .filter(|value| !value.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut out = String::new();
+    for key in fields {
+        if let Some(child) = el.child_local(key) {
+            let value = child.all_text();
+            if !value.trim().is_empty() {
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+                out.push_str(&value);
+            }
+        }
+    }
+    out
 }
 
 fn put(map: &mut BTreeMap<Text, MetaValue>, key: &str, value: &str) {

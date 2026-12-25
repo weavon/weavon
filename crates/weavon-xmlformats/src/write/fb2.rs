@@ -244,12 +244,20 @@ impl Write<'_> {
             && let Some(value) = doc.meta.get("keywords")
         {
             let keywords = match value {
-                MetaValue::MetaList(items) => items
-                    .iter()
-                    .map(|item| stringify_meta(item).trim().to_owned())
-                    .filter(|item| !item.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                MetaValue::MetaList(items) => {
+                    let mut out = String::new();
+                    for item in items {
+                        let text = stringify_meta(item);
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty() {
+                            if !out.is_empty() {
+                                out.push_str(", ");
+                            }
+                            out.push_str(trimmed);
+                        }
+                    }
+                    out
+                }
                 other => stringify_meta(other).to_string(),
             };
             if !keywords.is_empty() {

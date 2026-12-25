@@ -336,7 +336,7 @@ impl Write<'_> {
         if jats {
             for (key, span) in [("rowspan", cell.row_span), ("colspan", cell.col_span)] {
                 if span > 1 {
-                    self.push_attr(&mut attrs, key, &span.to_string());
+                    self.push_attr(&mut attrs, key, &weavon_data::i64_str(span));
                 }
             }
         }
