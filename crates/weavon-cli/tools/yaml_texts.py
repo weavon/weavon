@@ -132,18 +132,19 @@ def run(index, kind, name, files, env):
     os.makedirs(root)
     try:
         for path, content in files.items():
-            full = os.path.join(root, path)
+            full = os.path.join(root, path.replace("{root}", root.lstrip("/")))
             os.makedirs(os.path.dirname(full), exist_ok=True)
             if os.path.basename(path) != "keep":
                 with open(full, "wb") as handle:
                     handle.write(content)
         flag = "--defaults=" if kind == "defaults" else "--metadata-file="
         args = ["-f", "json", flag + name, "-t", "native", "-s", "-o", "-"]
+        command = [ORACLE] + [arg.replace("{root}", root) for arg in args]
         environment = {"PATH": os.environ["PATH"], "HOME": home, "XDG_DATA_HOME": os.path.join(home, "share"),
                        "GHCRTS": os.environ.get("GHCRTS", "-M3g")}
         environment.update({k: v.replace("{root}", root) for k, v in env.items()})
         try:
-            done = subprocess.run([ORACLE] + args, cwd=root, env=environment, input=DOC.encode(),
+            done = subprocess.run(command, cwd=root, env=environment, input=DOC.encode(),
                                   capture_output=True, timeout=LIMIT_SECONDS)
         except subprocess.TimeoutExpired:
             return None

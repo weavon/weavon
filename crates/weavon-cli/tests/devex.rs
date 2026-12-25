@@ -1395,7 +1395,7 @@ fn native_cli_ux_overhaul_preserves_pandoc_compat() {
 
     // 9. `setup --help` references <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, and standardized subcommand help pages include Options & -h, --help.
     let setup_help = run(&work, &["setup", "--help"], |_| {});
-    assert!(setup_help.stdout.contains("Pandoc 3.14 mode"));
+    assert!(setup_help.stdout.contains("Pandoc 3.15 mode"));
     assert!(!setup_help.stdout.contains("Pandoc 3.13"));
     for cmd in ["extract", "redact", "git-setup", "server"] {
         let h = run(&work, &[cmd, "--help"], |_| {});

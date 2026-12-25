@@ -676,14 +676,14 @@ mod tests {
     #[test]
     fn highlight_languages_and_extension_order_match_pre_pack_fingerprints() {
         let hl = highlight_languages_text();
-        assert_eq!(hl.lines().count(), 194);
+        assert_eq!(hl.lines().count(), 195);
         let mut fp: u64 = 0xcbf2_9ce4_8422_2325;
         for lang in hl.lines() {
             for byte in lang.bytes().chain([0xFF]) {
                 fp = (fp ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
             }
         }
-        assert_eq!(fp, 0xc01e_7ec8_9366_7429);
+        assert_eq!(fp, 0xf86a_36cc_2e45_17e0);
         assert!(hl.ends_with('\n'));
         let mut efp: u64 = 0xcbf2_9ce4_8422_2325;
         let ext_text = crate::cold_text::get(crate::cold_text::INFO_EXTENSION_ORDER);
