@@ -499,26 +499,22 @@ mod tests {
             "\\newcommand{\\x}[2]{#1}\\[\\x{a}\\] b\n",
             "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n",
         );
-        assert_err(
+        assert_ok(
             "latex",
             "\\def\\x#1 #2.{<#1|#2>}\\x a b.\n",
-            "Error at (line 1, column 9):\nunexpected  \n\\def\\x#1 #2.{<#1|#2>}\\x a b.\n        ^\n",
-        );
-        assert_err(
-            "latex",
-            "\\def\\x#1\\foo#2.{<#1|#2>}\\x a\\foo b.\n",
-            "Error at (line 1, column 13):\nunexpected Tok (line 1, column 13) (Arg 2) \"#2\"\nexpecting end of input\n\\def\\x#1\\foo#2.{<#1|#2>}\\x a\\foo b.\n            ^\n",
-        );
-        assert_err(
-            "latex",
-            "\\def\\x#1\\foo{#1}\\x a\\foo\n",
-            "Error at (line 1, column 14):\nunexpected #1\n\\def\\x#1\\foo{#1}\\x a\\foo\n             ^\n",
+            "[ Para [ Str \"<a|b>\" ] ]\n",
         );
         assert_ok(
             "latex",
-            "\\def\\x\\textbf\\x{hi}\n",
-            "[ Para [ Strong [ Str \"hi\" ] ] ]\n",
+            "\\def\\x#1\\foo#2.{<#1|#2>}\\x a\\foo b.\n",
+            "[ Para [ Str \"<a|b>\" ] ]\n",
         );
+        assert_ok(
+            "latex",
+            "\\def\\x#1\\foo{#1}\\x a\\foo\n",
+            "[ Para [ Str \"a\" ] ]\n",
+        );
+        assert_ok("latex", "\\def\\x\\textbf\\x{hi}\n", "[]\n");
         assert_err(
             "latex",
             "hello #1\n",
@@ -1546,24 +1542,22 @@ mod tests {
         let cases = [
             (
                 "\\newcommand{\\@LN}[2]{}z\n",
-                "Error at (line 1, column 15):\nunexpected LN\n\\newcommand{\\@LN}[2]{}z\n              ^\n",
+                "Error at (line 1, column 18):unknown parse error\n\\newcommand{\\@LN}[2]{}z\n                 ^\n",
             ),
             (
                 "\\newcommand{\\xa@}{A}z\n",
-                "Error at (line 1, column 16):\nunexpected @\n\\newcommand{\\xa@}{A}z\n               ^\n",
-            ),
-            (
-                "\\def\\xc\n{A}\\xc\n",
-                "Error at (line 1, column 8):\nunexpected \n\n\\def\\xc\n       ^\n",
-            ),
-            (
-                "\\def\\xc %\n{A}\\xc\n",
-                "Error at (line 1, column 9):\nunexpected %\n\\def\\xc %\n        ^\n",
+                "Error at (line 1, column 18):unknown parse error\n\\newcommand{\\xa@}{A}z\n                 ^\n",
             ),
         ];
         for (input, stderr) in cases {
             assert_err("latex", input, stderr);
         }
+        assert_ok("latex", "\\def\\xc\n{A}\\xc\n", "[ Para [ Str \"A\" ] ]\n");
+        assert_ok(
+            "latex",
+            "\\def\\xc %\n{A}\\xc\n",
+            "[ Para [ Str \"A\" ] ]\n",
+        );
     }
 
     /// A package that stops the document fails the `\usepackage` item of
@@ -1640,12 +1634,12 @@ mod tests {
         #[rustfmt::skip]
         let package = [
             ("\\def", (64, "", "Error at \"p1.sty\" (line 2, column 5):\nunexpected end of input\n")),
-            ("\\def\n", (64, "", "Error at \"p1.sty\" (line 2, column 5):\nunexpected \n\n")),
+            ("\\def\n", (64, "", "Error at \"p1.sty\" (line 2, column 6):\nunexpected end of input\n")),
             ("\\def\\y", (64, "", "Error at \"p1.sty\" (line 2, column 7):\nunexpected end of input\n")),
-            ("\\gdef %x\n\\y{b}", (64, "", "Error at \"p1.sty\" (line 2, column 7):\nunexpected %x\n")),
+            ("\\gdef %x\n\\y{b}", (0, "[ Para [ Str \"xOK\" ] ]\n", "")),
             ("\\let\\y", (64, "", "Error at \"p1.sty\" (line 2, column 7):\nunexpected end of input\n")),
             ("\\let\\y=", (64, "", "Error at \"p1.sty\" (line 2, column 8):\nunexpected end of input\n")),
-            ("\\global", (64, "", "Error at \"p1.sty\" (line 2, column 8):\nunexpected end of input\n")),
+            ("\\global", (0, "[ Para [ Str \"xOK\" ] ]\n", "")),
             ("\\global\\def", (64, "", "Error at \"p1.sty\" (line 2, column 12):\nunexpected end of input\n")),
             ("\\newcommand{\\y", (64, "", "Error at \"p1.sty\" (line 2, column 15):\nunexpected end of input\n")),
             ("\\newcommand{\\y}", (64, "", "Error at \"p1.sty\" (line 2, column 16):\nunexpected end of input\n")),
@@ -1670,17 +1664,17 @@ mod tests {
         }
         #[rustfmt::skip]
         let document = [
-            ("a\\def\n\\y{b} c\\y\n", (64, "", "Error at (line 1, column 6):\nunexpected \n\na\\def\n     ^\n")),
-            ("a\\newcommand %\n\\y{b} c\\y\n", (64, "", "Error at (line 1, column 14):\nunexpected %\na\\newcommand %\n             ^\n")),
+            ("a\\def\n\\y{b} c\\y\n", (0, "[ Para [ Str \"a\" , Space , Str \"cb\" ] ]\n", "")),
+            ("a\\newcommand %\n\\y{b} c\\y\n", (0, "[ Para [ Str \"a\" , Space , Str \"cb\" ] ]\n", "")),
             ("a\\newcommand{\\y\n}{b} c\\y\n", (0, "[ Para [ Str \"a\" , Space , Str \"cb\" ] ]\n", "")),
             ("a\\newcommand{\\y}\n", (64, "", "Error at (line 2, column 2):\nunexpected ()\n\n ^\n")),
             ("a\\newcommand{\\y}[1]\n", (64, "", "Error at (line 2, column 2):\nunexpected ()\n\n ^\n")),
-            ("a\\let\\y=\n", (64, "", "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n")),
+            ("a\\let\\y=\n", (64, "", "Error at (line 2, column 2):\nunexpected ()\n\n ^\n")),
             ("a\\newcommand{\\y}[1{b} c\\y\n", (0, "[ Para\n    [ Str \"a1\"\n    , Span ( \"\" , [] , [] ) [ Str \"b\" ]\n    , Space\n    , Str \"c[\"\n    ]\n]\n", "")),
             ("a\\newenvironment{e}[1{b}{c}\\begin{e}x\\end{e}\n", (0, "[ Para\n    [ Str \"a\"\n    , Span ( \"\" , [] , [] ) [ Str \"b\" ]\n    , Span ( \"\" , [] , [] ) [ Str \"c\" ]\n    , Span ( \"\" , [] , [] ) [ Str \"[x1\" ]\n    ]\n]\n", "")),
             ("a\\let\\y\n\\textbf c\\y{d}\n", (0, "[ Para [ Str \"ac\" , Strong [ Str \"d\" ] ] ]\n", "")),
             ("a\\NewDocumentCommand{\\y\n", (64, "", "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n")),
-            ("a\\global\n", (64, "", "Error at (line 1, column 9):\nunexpected \n\na\\global\n        ^\n")),
+            ("a\\global\n", (0, "[ Para [ Str \"a\" ] ]\n", "")),
             ("a\\newcommand{\\y\n", (64, "", "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n")),
             ("a\\newcommand{\n", (64, "", "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n")),
             ("a\\newcommand{\\y}\n\n{b} c\\y\n", (64, "", "Error at (line 3, column 1):\nunexpected ()\n{b} c\\y\n^\n")),
@@ -1698,14 +1692,14 @@ mod tests {
             "a\n\\input{inc}\n",
             false,
             false,
-            &[("inc.tex", "\\def\\m{\\global\\xx}\nb\n\\m\n")],
+            &[("inc.tex", "\\def\\m{\\def| b}\nb\n\\m\n")],
         );
         assert_eq!(
             result,
             (
                 64,
                 String::new(),
-                "Error at \"inc.tex\" (line 3, column 1):\nunexpected \\xx\n".into()
+                "Error at \"inc.tex\" (line 3, column 1):\nunexpected |\n".into()
             )
         );
     }

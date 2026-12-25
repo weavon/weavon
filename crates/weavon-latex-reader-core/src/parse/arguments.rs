@@ -811,6 +811,40 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.error_at_origin(self.tok_origin(tok), message)
     }
 
+    /// Formats Pandoc's `Error at (line L, column C):unknown parse error`
+    /// diagnostic (no newline after the colon) right after `tok`.
+    pub fn unknown_parse_error_after(&self, tok: &Tok) -> Stop {
+        let origin = self.tok_origin(tok);
+        let (line, col) = self.resolve_origin(origin);
+        let column = col.saturating_add(1);
+        if let Origin::Token(included) = origin
+            && let Some((name, ..)) = self.pool.included_position(included.span)
+        {
+            return Stop::Unexpected(
+                format!("Error at \"{name}\" (line {line}, column {column}):unknown parse error")
+                    .into(),
+            );
+        }
+        let offsets = self.line_offsets();
+        let index = usize::try_from(line).unwrap_or(1).saturating_sub(1);
+        let source_line = offsets.get(index).map_or("", |&start| {
+            let end = offsets.get(index + 1).copied().unwrap_or(self.input.len());
+            self.input.at(start..end).trim_end_matches(['\r', '\n'])
+        });
+        let caret = " ".repeat(usize::try_from(column).unwrap_or(1).saturating_sub(1));
+        let source = if self.source_name.is_empty() {
+            String::new()
+        } else {
+            format!("\"{}\" ", self.source_name)
+        };
+        Stop::Unexpected(
+            format!(
+                "Error at {source}(line {line}, column {column}):unknown parse error\n{source_line}\n{caret}^"
+            )
+            .into(),
+        )
+    }
+
     /// `error_at` for the token of `origin`.
     pub fn error_at_origin(&self, origin: Origin, message: &str) -> Stop {
         let (line, column) = self.resolve_origin(origin);

@@ -61,6 +61,8 @@ const KNOWN_WORDS: &[&str] = &[
     "newcommand",
     "renewcommand",
     "providecommand",
+    "algnewcommand",
+    "algrenewcommand",
     "DeclareRobustCommand",
     "def",
     "gdef",

@@ -329,14 +329,14 @@ mod tests {
     #[test]
     fn an_expanded_conditional_reports_an_error_at_the_macro_call() {
         let input = concat!(
-            "\\def\\branch{\\fi\\global\\advance\\count by1}\n",
+            "\\def\\branch{\\fi\\def| b}\n",
             "\\def\\test{\\ifdim\\wd0>0pt\\let\\choice\\branch\\fi}\n",
             "\\test\n",
         );
         let error = convert(input, "latex").unwrap_err();
         assert_eq!(
             error.to_string(),
-            "Error at (line 3, column 1):\nunexpected \\advance\n\\test\n^"
+            "Error at (line 3, column 1):\nunexpected |\n\\test\n^"
         );
     }
 
@@ -544,14 +544,7 @@ mod tests {
             ("\\cite[p][q]| b", "\\cite[p][q]| b", 12, "|"),
             ("\\emph{\\section|}", "\\emph{\\section|}", 15, "|"),
             ("\\footnote{\\label|}", "\\footnote{\\label|}", 17, "|"),
-            (
-                "\\newcommand{\\x y}{z}\\x",
-                "\\newcommand{\\x y}{z}\\x",
-                16,
-                "y",
-            ),
             ("\\newcommand~{y}", "\\newcommand~{y}", 12, "~"),
-            ("\\def-{x}", "\\def-{x}", 5, "-"),
             ("a \\input@path b", "a \\input@path b", 9, "@"),
         ] {
             let caret = " ".repeat(column - 1);
@@ -563,6 +556,13 @@ mod tests {
                 other => panic!("{input}: {other:?}"),
             }
         }
+        assert_eq!(
+            convert("\\newcommand{\\x y}{z}\\x", "latex")
+                .unwrap_err()
+                .to_string(),
+            "Error at (line 1, column 18):unknown parse error\n\\newcommand{\\x y}{z}\\x\n                 ^"
+        );
+        assert!(convert("\\def-{x}", "latex").unwrap().blocks.is_empty());
     }
 
     #[test]

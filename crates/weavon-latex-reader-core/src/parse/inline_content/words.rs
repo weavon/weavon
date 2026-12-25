@@ -49,7 +49,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         {
             return Err(self.block_in_argument());
         }
-        if self.fast_is_active_definition(name) {
+        let is_active_def = self.fast_is_active_definition(name);
+        if is_active_def {
             self.commit_body();
         }
         self.check_argument(name, 1)?;
@@ -78,7 +79,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             return Err(self.error_at(&tok, "unexpected \\end"));
         }
         self.skip_overlay(true);
-        if self.fast_is_active_definition(name) {
+        if is_active_def {
             let origin = self.tok_origin(&tok);
             (self.cold.definition)(self, name, origin)?;
         } else {

@@ -323,7 +323,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         continue;
                     }
                 } else if is_latex_unknown_command(nw, self.native_features)
-                    && !self.is_active_definition(nw)
                     && !nw.starts_with("start")
                 {
                     return Ok(None);

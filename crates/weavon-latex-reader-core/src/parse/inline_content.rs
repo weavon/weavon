@@ -451,7 +451,18 @@ impl<'a, 'c> Parser<'a, 'c> {
         };
         if !matches!(
             b0,
-            b'n' | b'r' | b'p' | b'd' | b'g' | b'e' | b'x' | b'l' | b'D' | b'N' | b'R' | b'P'
+            b'a' | b'n'
+                | b'r'
+                | b'p'
+                | b'd'
+                | b'g'
+                | b'e'
+                | b'x'
+                | b'l'
+                | b'D'
+                | b'N'
+                | b'R'
+                | b'P'
         ) || !matches!(bytes.last(), Some(b'd' | b'f' | b'l' | b'r' | b't' | b'y'))
         {
             return false;

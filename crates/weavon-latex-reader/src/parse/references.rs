@@ -239,7 +239,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let first = self.option_inlines();
         let mut ends_a_branch = self.branch_ends_ahead();
         let second = match first {
-            Ok(Some(_)) => self.option_inlines(),
+            Ok(Some(_)) => self.option_inlines_after_option(),
             _ => Ok(None),
         };
         ends_a_branch |= self.branch_ends_ahead();
@@ -315,7 +315,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             let options = self.option_inlines()?;
             self.skip_spaces();
             let options = match options {
-                Some(first) => (Some(first), self.option_inlines()?),
+                Some(first) => (Some(first), self.option_inlines_after_option()?),
                 None => (None, None),
             };
             let keys = self.citation_keys_text()?;

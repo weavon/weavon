@@ -105,7 +105,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 return Ok(true);
             }
             self.active_definition_command(name)
-        } else if is_definition(name) {
+        } else if is_definition(name) && name != "global" {
             self.definition_command(blocks)
         } else if is_latex_unknown_command(name, self.native_features) {
             if !plain_scans()

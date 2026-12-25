@@ -178,23 +178,49 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                             return Err(DelimiterMiss::Paragraph);
                         }
                         argument.truncate(argument.len() - matched);
+                        if delimiter
+                            .tokens
+                            .last()
+                            .is_some_and(|tok| tok.tag() == KindTag::Word)
+                        {
+                            while tokens.next_if(|tok| tok.tag() == KindTag::Space).is_some() {
+                                used += 1;
+                            }
+                        }
                         break;
                     }
                 }
-                // Pandoc drops the braces of the groups at the top of a
-                // delimited argument.
-                let mut depth = 0usize;
-                argument.retain(|tok| match tok.literal_kind() {
-                    Kind::Open => {
-                        depth += 1;
-                        depth > 1
+                // TeX strips one outer `{...}` pair only when it wraps the
+                // entire delimited argument (`{a}` -> `a`, `{{a}}` -> `{a}`,
+                // `{a}b` stays `{a}b`).
+                if argument.len() >= 2
+                    && argument
+                        .first()
+                        .is_some_and(|t| t.literal_kind() == Kind::Open)
+                    && argument
+                        .last()
+                        .is_some_and(|t| t.literal_kind() == Kind::Close)
+                {
+                    let mut depth = 0usize;
+                    let mut wraps_all = true;
+                    for (idx, tok) in argument.iter().enumerate() {
+                        match tok.literal_kind() {
+                            Kind::Open => depth += 1,
+                            Kind::Close => {
+                                depth = depth.saturating_sub(1);
+                                if depth == 0 && idx + 1 < argument.len() {
+                                    wraps_all = false;
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
                     }
-                    Kind::Close => {
-                        depth = depth.saturating_sub(1);
-                        depth > 0
+                    if wraps_all && depth == 0 {
+                        argument.pop();
+                        argument.drain(..1);
                     }
-                    _ => true,
-                });
+                }
             }
             arguments.push(argument);
         }

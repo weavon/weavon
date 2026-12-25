@@ -269,6 +269,7 @@ pub enum Processor {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum DelimiterKey {
     Word(Text),
+    CtrlWord(Text),
     Kind(Kind),
 }
 
@@ -276,6 +277,7 @@ impl DelimiterKey {
     fn matches(&self, kind: Kind, text: &str) -> bool {
         match self {
             Self::Word(word) => kind == Kind::Letters && word == text,
+            Self::CtrlWord(word) => kind == Kind::Word && word == text,
             Self::Kind(want) => *want == kind,
         }
     }
@@ -303,6 +305,7 @@ impl Delimiter {
             }
             keys.push(match tok.literal_kind() {
                 Kind::Letters => DelimiterKey::Word(text_of(tok)),
+                Kind::Word => DelimiterKey::CtrlWord(text_of(tok)),
                 kind => DelimiterKey::Kind(kind),
             });
         }

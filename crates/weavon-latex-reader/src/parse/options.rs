@@ -2,10 +2,21 @@ use super::*;
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(super) fn option_inlines(&mut self) -> R<Option<Vec<Inline>>> {
-        if self.option_is_closed() != Some(true) {
+        self.option_inlines_with_newlines(1)
+    }
+
+    pub(super) fn option_inlines_after_option(&mut self) -> R<Option<Vec<Inline>>> {
+        self.option_inlines_with_newlines(usize::MAX)
+    }
+
+    fn option_inlines_with_newlines(&mut self, max_newlines: usize) -> R<Option<Vec<Inline>>> {
+        if self.option_is_closed_with_newlines(max_newlines) != Some(true) {
             return Ok(None);
         }
-        for _ in 0..self.bracket_gap().map_or(0, |(gap, _)| gap) {
+        for _ in 0..self
+            .bracket_gap_with_newlines(max_newlines)
+            .map_or(0, |(gap, _)| gap)
+        {
             self.bump();
         }
         let mut tokens = Vec::new();

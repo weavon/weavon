@@ -438,7 +438,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 .is_some_and(|name| {
                     (!self.native_features && name == "global")
                         || (is_latex_unknown_command(name, self.native_features)
-                            && !self.is_active_definition(name)
                             && !name.starts_with("start"))
                 }),
             _ => false,

@@ -194,7 +194,12 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
             if let Some((call, origin, with_note)) = &self.expansion_call {
                 return Err(self.macro_not_found(call, *origin, false, *with_note));
             }
-            return self.ends_inside(grammar.at_end);
+            let at_end = if self.package_end.is_some() && grammar.required != ArgumentRule::Group {
+                "unexpected end of input"
+            } else {
+                grammar.at_end
+            };
+            return self.ends_inside(at_end);
         };
         if tok.tag() == KindTag::Newline && after_line_end
             || tok.tag() == KindTag::Par
@@ -231,6 +236,28 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
                 return Ok(());
             }
             ArgumentRule::Name if is_name(tok) => return Ok(()),
+            ArgumentRule::DefTarget if is_name(tok) => return Ok(()),
+            ArgumentRule::DefTarget if is_active_char(tok) => {
+                for (i, next) in tokens.clone().enumerate() {
+                    if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                        return Err(Stop::Late);
+                    }
+                    match next.literal_tag() {
+                        KindTag::Open => return Ok(()),
+                        KindTag::Close | KindTag::Par => break,
+                        _ => {}
+                    }
+                }
+            }
+            ArgumentRule::LetTarget if is_name(tok) => return Ok(()),
+            ArgumentRule::LetTarget if is_active_char(tok) => {
+                let mut look = tokens.clone();
+                if let Some(next) = look.next()
+                    && (is_name(next) || (next.is_other('=') && look.next().is_some_and(is_name)))
+                {
+                    return Ok(());
+                }
+            }
             ArgumentRule::NameOrGroup if is_name(tok) => return Ok(()),
             ArgumentRule::NameOrGroup if tok.tag() == KindTag::Open => {
                 let blank = |tok: &&Tok| {
@@ -239,20 +266,50 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
                         KindTag::Space | KindTag::Newline | KindTag::Comment
                     ) || self.ends_input(tok)
                 };
-                while tokens.next_if(blank).is_some() {}
-                let Some(inner) = tokens.next() else {
-                    return Ok(());
-                };
-                tok = inner;
-                if is_name(tok) {
+                let mut depth = 1usize;
+                loop {
                     while tokens.next_if(blank).is_some() {}
-                    let Some(after) = tokens.next() else {
+                    let Some(inner) = tokens.next() else {
                         return Ok(());
                     };
-                    if after.tag() == KindTag::Close {
+                    if inner.tag() == KindTag::Open {
+                        depth += 1;
+                        continue;
+                    }
+                    tok = inner;
+                    break;
+                }
+                if is_name(tok) {
+                    let mut remaining = depth;
+                    let mut trailing = false;
+                    let mut outer_close = None;
+                    while remaining > 0 {
+                        while !trailing && tokens.next_if(blank).is_some() {}
+                        let Some(next_tok) = tokens.next() else {
+                            return Ok(());
+                        };
+                        match next_tok.literal_tag() {
+                            KindTag::Open => {
+                                trailing = true;
+                                remaining += 1;
+                            }
+                            KindTag::Close => {
+                                remaining -= 1;
+                                if remaining == 0 {
+                                    outer_close = Some(next_tok);
+                                }
+                            }
+                            _ => {
+                                trailing = true;
+                            }
+                        }
+                    }
+                    if !trailing {
                         return Ok(());
                     }
-                    tok = after;
+                    if let Some(close_tok) = outer_close {
+                        return Err(self.unknown_parse_error_after(close_tok));
+                    }
                 }
             }
             _ => {}
@@ -260,11 +317,21 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
         if self.expands(tok) || (matches!(tok.tag(), KindTag::Par) && !grammar.spaces_only) {
             return Ok(());
         }
-        Err(self.unexpected_arg_token(tok, tokens.next(), grammar.braced))
+        let wrap_macro = !matches!(
+            grammar.required,
+            ArgumentRule::DefTarget | ArgumentRule::LetTarget | ArgumentRule::NameOrGroup
+        );
+        Err(self.unexpected_arg_token(tok, tokens.next(), grammar.braced, wrap_macro))
     }
 
-    fn unexpected_arg_token(&self, tok: &Tok, next: Option<&Tok>, literal: bool) -> Stop {
-        if let Some((call, origin, with_note)) = &self.expansion_call {
+    fn unexpected_arg_token(
+        &self,
+        tok: &Tok,
+        next: Option<&Tok>,
+        literal: bool,
+        wrap_macro: bool,
+    ) -> Stop {
+        if wrap_macro && let Some((call, origin, with_note)) = &self.expansion_call {
             return self.macro_not_found(call, *origin, false, *with_note);
         }
         let tok_text = self.tok_first_text(tok);
@@ -316,7 +383,7 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
             let (line, _) = self.tok_position(tok);
             return self.stop_at(line + 2, 1, "unexpected ()");
         }
-        Err(self.unexpected_arg_token(tok, tokens.next(), false))
+        Err(self.unexpected_arg_token(tok, tokens.next(), false, true))
     }
 
     /// True when `tok` is a macro or a conditional that the parser expands.
@@ -362,8 +429,25 @@ enum ArgumentRule {
     Group,
     /// A control sequence.
     Name,
-    /// A control sequence, alone or in a group.
+    /// Control sequence or active character followed by parameter text and `{`.
+    DefTarget,
+    /// Control sequence or active character followed by `=?\cs`.
+    LetTarget,
+    /// A control sequence, alone or in nested `{...}` groups.
     NameOrGroup,
+}
+
+fn is_active_char(tok: &Tok) -> bool {
+    matches!(
+        tok.kind(),
+        Kind::Tilde
+            | Kind::Other(_)
+            | Kind::Dollar
+            | Kind::Sup
+            | Kind::Sub
+            | Kind::Tab
+            | Kind::Param(_)
+    )
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -416,22 +500,28 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
         options: Options::None,
         ..group
     };
-    // Pandoc reads the name of a definition after spaces only.
     let definition = ArgumentGrammar {
         required: ArgumentRule::NameOrGroup,
-        spaces_only: true,
-        at_end: "unexpected end of input",
+        spaces_only: false,
+        at_end: "unexpected ()",
         ..no_options
     };
     Some(weavon_ast::match_name! { name,
-        "def" | "gdef" | "edef" | "xdef" | "let" => ArgumentGrammar {
-            required: ArgumentRule::Name,
+        "def" | "gdef" | "edef" | "xdef" => ArgumentGrammar {
+            required: ArgumentRule::DefTarget,
+            star: false,
+            ..definition
+        },
+        "let" => ArgumentGrammar {
+            required: ArgumentRule::LetTarget,
             star: false,
             ..definition
         },
         "newcommand"
         | "renewcommand"
         | "providecommand"
+        | "algnewcommand"
+        | "algrenewcommand"
         | "DeclareMathOperator"
         | "DeclareRobustCommand" => definition,
         "newenvironment" | "renewenvironment" | "provideenvironment" => ArgumentGrammar {
