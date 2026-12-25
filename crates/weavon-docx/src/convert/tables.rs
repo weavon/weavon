@@ -82,6 +82,23 @@ impl<'a, 'b> Converter<'a, 'b> {
         let mut raw_rows: Vec<RawRow> = Vec::new();
         let mut table_explicit_cells = 0usize;
         let mut next_tc = 0u32;
+        for child in tbl.elements() {
+            if !ns.in_w(child)
+                || !matches!(
+                    child.local(),
+                    "tblPr"
+                        | "tblGrid"
+                        | "tr"
+                        | "sdt"
+                        | "customXml"
+                        | "smartTag"
+                        | "bookmarkStart"
+                        | "bookmarkEnd"
+                )
+            {
+                self.report_skipped_element(child, ns);
+            }
+        }
         for tr in collect_table_children(tbl, ns, "tr") {
             let (row, explicit_cells) =
                 self.read_table_row(tr, ns, part_path, rels, &mut list_level, &mut next_tc)?;
@@ -248,7 +265,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             })
             .unwrap_or(VMerge::None);
 
-        let items = self.parse_body_children(tc, ns, part_path, rels)?;
+        let items = self.parse_body_children_with_skipped(tc, ns, part_path, rels, true)?;
         let cell_list_level = items
             .iter()
             .filter_map(|item| match item {
@@ -277,18 +294,17 @@ impl<'a, 'b> Converter<'a, 'b> {
         grid_widths: &[f64],
         explicit_cells: usize,
     ) -> Result<usize> {
-        let row_width = raw_rows
-            .get(header_count)
-            .or_else(|| raw_rows.first())
-            .map_or(0, |row| {
-                row.cells
-                    .iter()
-                    .fold(0usize, |width, cell| width.saturating_add(cell.col_span))
-            });
         let max_cols = if grid_widths.is_empty() {
-            row_width
+            raw_rows
+                .get(header_count)
+                .or_else(|| raw_rows.first())
+                .map_or(0, |row| {
+                    row.cells
+                        .iter()
+                        .fold(0usize, |width, cell| width.saturating_add(cell.col_span))
+                })
         } else {
-            row_width.min(grid_widths.len())
+            grid_widths.len()
         };
         let grid_slots = raw_rows.len().saturating_mul(max_cols);
         let implicit_grid_cells = grid_slots.saturating_sub(explicit_cells);

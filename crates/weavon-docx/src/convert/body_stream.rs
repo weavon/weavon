@@ -87,6 +87,7 @@ impl BodySink for BodyStream<'_, '_, '_> {
             ns,
             self.rels_part,
             PartRels::Loaded(self.doc_rels),
+            false,
             raw_items,
         );
         self.conv.depth = 0;

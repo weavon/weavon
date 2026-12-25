@@ -658,6 +658,17 @@ impl<'a, 'b> Converter<'a, 'b> {
         part_path: &str,
         rels: PartRels<'_>,
     ) -> Result<Vec<BodyItem>> {
+        self.parse_body_children_with_skipped(parent, ns, part_path, rels, false)
+    }
+
+    fn parse_body_children_with_skipped(
+        &mut self,
+        parent: ElemRef<'_>,
+        ns: &DocxNs,
+        part_path: &str,
+        rels: PartRels<'_>,
+        report_skipped: bool,
+    ) -> Result<Vec<BodyItem>> {
         if self.depth > self.context.limits.max_nesting_depth {
             return Err(self.nesting_error().into());
         }
@@ -668,7 +679,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         // Most child elements give one item.
         let mut items = Vec::with_capacity(parent.elements().count());
         for child in parent.elements() {
-            self.parse_body_element(child, ns, part_path, rels, &mut items)?;
+            self.parse_body_element(child, ns, part_path, rels, report_skipped, &mut items)?;
         }
         self.depth -= 1;
         Ok(items)
@@ -680,6 +691,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         ns: &DocxNs,
         part_path: &str,
         rels: PartRels<'_>,
+        report_skipped: bool,
         out: &mut Vec<BodyItem>,
     ) -> Result<()> {
         if self.in_expanded_note_or_comment() {
@@ -723,33 +735,62 @@ impl<'a, 'b> Converter<'a, 'b> {
                 }
                 KnownTag::Sdt => {
                     if let Some(content) = ns.w_child_tag(el, KnownTag::SdtContent) {
-                        let inner = self.parse_body_children(content, ns, part_path, rels)?;
+                        let inner = self.parse_body_children_with_skipped(
+                            content,
+                            ns,
+                            part_path,
+                            rels,
+                            report_skipped,
+                        )?;
                         out.extend(inner);
                     }
                 }
                 KnownTag::SmartTag | KnownTag::CustomXml => {
-                    let inner = self.parse_body_children(el, ns, part_path, rels)?;
+                    let inner = self.parse_body_children_with_skipped(
+                        el,
+                        ns,
+                        part_path,
+                        rels,
+                        report_skipped,
+                    )?;
                     out.extend(inner);
                 }
                 KnownTag::Ins | KnownTag::MoveTo
                     if self.options.track_changes != TrackChanges::RejectChanges =>
                 {
-                    let inner = self.parse_body_children(el, ns, part_path, rels)?;
+                    let inner = self.parse_body_children_with_skipped(
+                        el,
+                        ns,
+                        part_path,
+                        rels,
+                        report_skipped,
+                    )?;
                     out.extend(inner);
                 }
                 KnownTag::Del | KnownTag::MoveFrom
                     if self.options.track_changes != TrackChanges::AcceptChanges =>
                 {
-                    let inner = self.parse_body_children(el, ns, part_path, rels)?;
+                    let inner = self.parse_body_children_with_skipped(
+                        el,
+                        ns,
+                        part_path,
+                        rels,
+                        report_skipped,
+                    )?;
                     out.extend(inner);
                 }
+                KnownTag::TcPr | KnownTag::SectPr | KnownTag::BookmarkStart => {}
+                _ if report_skipped => self.report_skipped_element(el, ns),
                 _ => {}
             }
         } else if ns.is_mc(el, "AlternateContent")
             && let Some(chosen) = choose_alternate_content(el, ns)
         {
-            let inner = self.parse_body_children(chosen, ns, part_path, rels)?;
+            let inner =
+                self.parse_body_children_with_skipped(chosen, ns, part_path, rels, report_skipped)?;
             out.extend(inner);
+        } else if report_skipped {
+            self.report_skipped_element(el, ns);
         }
         Ok(())
     }
