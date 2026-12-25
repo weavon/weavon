@@ -4,16 +4,17 @@ use weavon_ast::{
     Attr, Block, Cell, ColSpec, Inline, ListAttributes, Meta, MetaValue, Pandoc, QuoteType, Row,
     Table, TableBody, Target,
 };
-use weavon_core::{Context, Error, ReaderOptions, Sources, Uncaught};
+use weavon_core::{Context, Error, ReaderOptions, Sources};
 
 use crate::escape::{
     Arg, Line, args, attr, charge_cells, decode, depth, input_size, push_str, separate,
-    source_lines, words,
+    source_lines, strip_number_registers, words,
 };
 
 pub(crate) fn read(sources: &Sources, _: &ReaderOptions, ctx: &mut Context) -> Result<Pandoc> {
     input_size(sources, ctx)?;
-    let lines = source_lines(sources, false);
+    let mut lines = strip_ig(source_lines(sources));
+    strip_number_registers(&mut lines, false, ctx);
     let mut reader = Parser {
         lines: &lines,
         i: 0,
@@ -26,15 +27,29 @@ pub(crate) fn read(sources: &Sources, _: &ReaderOptions, ctx: &mut Context) -> R
     };
     let meta = reader.prologue()?;
     let blocks = reader.blocks(&[], 0)?;
-    // Pandoc stops when a SYNOPSIS section runs to the end of the input
-    // (I-ROFF-01). Native mode keeps the document.
-    if reader.section == "SYNOPSIS" && ctx.compat_mode().is_compat() {
-        return Err(crate::BoxError::from(Error::uncaught(
-            "Text.ParserCombinators.Parsec.Prim.many: combinator 'many' is applied to a parser that accepts an empty string.",
-            Uncaught::Parsec,
-        )));
-    }
     Ok(Pandoc { meta, blocks })
+}
+
+fn strip_ig<'a>(lines: Vec<Line<'a>>) -> Vec<Line<'a>> {
+    let mut out = Vec::with_capacity(lines.len());
+    let mut iter = lines.into_iter();
+    while let Some(line) = iter.next() {
+        let (mac, rest) = request(&line);
+        if mac == "ig" {
+            let end = args(rest).first().map_or_else(
+                || "..".to_owned(),
+                |arg| weavon_data::concat2(".", arg.text),
+            );
+            for skipped in iter.by_ref() {
+                if skipped.text.trim_end() == end {
+                    break;
+                }
+            }
+            continue;
+        }
+        out.push(line);
+    }
+    out
 }
 
 struct Parser<'a> {
@@ -227,16 +242,8 @@ impl<'a> Parser<'a> {
         if let Some([dd, dt, os]) = self.lines.get(self.i..self.i + 3)
             && let ("Dd", date) = request(dd)
             && let ("Dt", title) = request(dt)
-            && let ("Os", system) = request(os)
+            && let ("Os", _) = request(os)
         {
-            if let Some(arg) = args(system).first() {
-                return Err(crate::BoxError::from(diagnostic(
-                    os,
-                    param_offset(os, system),
-                    &weavon_data::prefix_debug_str("Text ", arg.text),
-                    "",
-                )));
-            }
             meta.insert("date", MetaValue::MetaInlines(printed(date)));
             for (key, arg) in ["title", "section", "architecture"]
                 .into_iter()
@@ -312,8 +319,8 @@ impl<'a> Parser<'a> {
                     flush(&mut out, &mut para);
                     out.push(self.reference());
                 }
-                "Bk" | "Ek" => {}
-                "Xo" | "Xc" | "." | "It" | "El" | "Ed" => {
+                "Bk" | "Ek" | "Xc" => {}
+                "." | "It" | "El" | "Ed" => {
                     return Err(crate::BoxError::from(macro_error(line, 1, mac)));
                 }
                 _ if mac.starts_with('%') => {
@@ -378,13 +385,6 @@ impl<'a> Parser<'a> {
         let offset = param_offset(line, text);
         for mut token in args(text) {
             token.offset += offset;
-            if !token.quoted && token.text == "Xo" {
-                return Err(crate::BoxError::from(macro_error(
-                    line,
-                    token.offset,
-                    token.text,
-                )));
-            }
             tokens.push(token);
         }
         self.enclosure(&tokens, level)
@@ -410,6 +410,9 @@ impl<'a> Parser<'a> {
                 return Ok(result);
             }
             let Some(line) = self.lines.get(self.i) else {
+                if ends.iter().all(|&end| end == "Xc") {
+                    return Ok(result);
+                }
                 return Err(crate::BoxError::from(Error::Parse(
                     weavon_core::shared::text_from("The mdoc enclosure has no closing macro."),
                 )));

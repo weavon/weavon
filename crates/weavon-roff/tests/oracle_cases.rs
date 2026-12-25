@@ -7,7 +7,7 @@
 )]
 
 use serde_json::Value;
-use weavon_ast::json;
+use weavon_ast::{API_VERSION, json};
 use weavon_core::{Context, Output, WriterOptions};
 use weavon_templates::Template;
 
@@ -20,7 +20,7 @@ fn each_case_matches_the_recorded_output() {
         let format = case["format"].as_str().unwrap();
         let meta = case.get("meta").cloned().unwrap_or_default();
         let doc = serde_json::json!({
-            "pandoc-api-version": [1, 23, 1, 2],
+            "pandoc-api-version": API_VERSION,
             "meta": if meta.is_null() { serde_json::json!({}) } else { meta },
             "blocks": case["blocks"],
         });
