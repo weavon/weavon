@@ -680,4 +680,60 @@ mod tests {
         });
         assert_eq!(cancelled, Err(Error::Cancelled));
     }
+
+    #[test]
+    fn a_stop_ends_long_option_chains_and_post_parse_loops() {
+        let shapes: &[(&str, &str, &str, usize)] = &[
+            ("b \\foo", "[a]", " x", 200_000),
+            ("\\usepackage{", "a,", "}", 200_000),
+            ("\\author{", "a\\and ", "b}", 100_000),
+            ("", "`` ", "", 200_000),
+            ("a \\cite{", "a,", "}", 200_000),
+            ("\\def\\x", "a.", "{b}", 200_000),
+            ("\\includegraphics[", "a=b,", "]{c}", 150_000),
+            ("\\SI{1}{", "\\metre ", "}", 100_000),
+            ("\\section{", "a.", "}", 200_000),
+            ("a \\url{", "a.", "}", 200_000),
+            ("a \\href{", "a.", "}{b}", 200_000),
+            ("\\begin{equation}", "a+", "\\end{equation}", 200_000),
+            ("\\hyperref[", "a.", "]{b}", 200_000),
+            ("", "a* ", "", 200_000),
+            ("\\NewDocumentCommand{\\x}{m}{", "a.", "}\\x{b}", 200_000),
+            (
+                "\\documentclass{article}",
+                "\\foo ",
+                "\\begin{document}a\\end{document}",
+                100_000,
+            ),
+            ("\\begin{tabular}{l}", "a.", "\\end{tabular}", 200_000),
+            ("\\begin{tabular}{ll}", "a.", "&b\\end{tabular}", 200_000),
+            ("\\begin{tabular}", "[t]", "{l}a\\end{tabular}", 200_000),
+        ];
+        for &(start, unit, end, reps) in shapes {
+            let text = format!("{start}{}{end}", unit.repeat(reps));
+            let stopped = read_format("latex", &text, |context| {
+                context.set_compat_mode(CompatMode::Pandoc3_14);
+                context.set_deadline(Some(Instant::now()));
+            });
+            assert_eq!(stopped, Err(Error::Timeout), "{start} / {unit}");
+        }
+        let table_cancel_input = format!(
+            "\\begin{{tabular}}{{ll}}{}&b\\end{{tabular}}",
+            "a.".repeat(100_000)
+        );
+        let token = CancelToken::new();
+        token.cancel();
+        let cancelled = read_format("latex", &table_cancel_input, |context| {
+            context.set_compat_mode(CompatMode::Pandoc3_14);
+            context.set_cancel_token(Some(token.clone()));
+        });
+        assert_eq!(cancelled, Err(Error::Cancelled));
+        let chain = format!("b \\foo{} x", "[a]".repeat(4_096));
+        assert_eq!(read_with(&chain, |_| {}), Ok(1));
+        let preamble = format!(
+            "\\documentclass{{article}}{}\\begin{{document}}a\\end{{document}}",
+            "\\foo ".repeat(4_096)
+        );
+        assert_eq!(read_with(&preamble, |_| {}), Ok(1));
+    }
 }

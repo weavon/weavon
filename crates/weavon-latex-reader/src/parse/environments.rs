@@ -1,34 +1,35 @@
 use super::enumerate::{Counter, list_label};
 use super::*;
 use weavon_ast::slicing::EditExt as _;
-use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// The tokens up to the `\end{NAME}` that closes the environment, which
     /// it consumes, and false when the input ends before that `\end`.
-    pub(super) fn environment_body_tokens(&mut self, name: &str) -> (Vec<Tok>, bool) {
-        let (body, end) = self.environment_body_and_end(name);
-        (body, end.is_some())
+    pub(super) fn environment_body_tokens(&mut self, name: &str) -> R<(Vec<Tok>, bool)> {
+        let (body, end) = self.environment_body_and_end(name)?;
+        Ok((body, end.is_some()))
     }
 
     /// The tokens up to the `\end{NAME}` that closes the environment, which
     /// it consumes, and the origin of that `\end`. No origin when the input
     /// ends before the `\end`.
-    pub(super) fn environment_body_and_end(&mut self, name: &str) -> (Vec<Tok>, Option<Origin>) {
+    pub(super) fn environment_body_and_end(&mut self, name: &str) -> R<(Vec<Tok>, Option<Origin>)> {
         let mut nesting = 0usize;
         let mut body = Vec::new();
-        while let Some(tok) = self.peek_raw() {
-            let begins = self.is_word(tok, "begin");
-            let ends = self.is_word(tok, "end");
+        let mut rounds = Rounds::default();
+        while let Some(&tok) = self.peek_raw() {
+            self.round(&mut rounds)?;
+            let begins = self.is_word(&tok, "begin");
+            let ends = self.is_word(&tok, "end");
             if begins || ends {
                 let ahead = self.environment_name_ahead_cow();
                 if ahead.as_deref() == Some(name) {
                     if ends && nesting == 0 {
-                        let origin = self.tok_origin(tok);
+                        let origin = self.tok_origin(&tok);
                         self.bump();
                         self.skip_argument_tokens();
-                        return (body, Some(origin));
+                        return Ok((body, Some(origin)));
                     }
                     if begins {
                         nesting += 1;
@@ -41,7 +42,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 body.push(tok);
             }
         }
-        (body, None)
+        Ok((body, None))
     }
 
     /// The tokens of a math environment up to its `\end{NAME}`, which it
@@ -186,7 +187,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if !closed {
             self.unclosed(name)?;
         }
-        blocks.push(Block::raw_block(Format::new("latex"), raw));
+        push_raw_latex(blocks, raw);
         Ok(())
     }
 
@@ -287,7 +288,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             EnvironmentKind::Figure => blocks.push(self.figure(name)?),
             EnvironmentKind::Tikz => {
-                let (_, closed) = self.environment_body_tokens(name);
+                let (_, closed) = self.environment_body_tokens(name)?;
                 if !closed {
                     self.unclosed(name)?;
                 }
@@ -372,7 +373,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             Ok(list) => blocks.push(list),
             Err(Stop::NestedDocument) => {
-                let (_, closed) = self.environment_body_tokens(name);
+                let (_, closed) = self.environment_body_tokens(name)?;
                 if !closed {
                     self.unclosed(name)?;
                 }
@@ -408,10 +409,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         } else {
             content.push(Block::Para(vec![qed]));
         }
-        Ok(Block::div(
-            Attr::new("", vec![name.into_text()], vec![]),
-            content,
-        ))
+        Ok(class_div(name, content))
     }
 
     fn div_environment(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<()> {
@@ -460,10 +458,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.skip_options()?;
         }
         let content = self.blocks(End::Environment(name))?;
-        blocks.push(Block::div(
-            Attr::new("", vec![text_from(name)], vec![]),
-            content,
-        ));
+        blocks.push(class_div(name, content));
         self.close_environment(name)
     }
 
@@ -480,9 +475,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// reads a copy of tokens, such as a title, has no such error: its
     /// copy ends before the input does.
     pub(super) fn unclosed(&self, name: &str) -> R<()> {
-        self.ends_inside(&format!(
-            "unexpected end of input\nexpecting \\end{{{name}}}"
-        ))
+        self.unclosed_env(name)
     }
 
     /// A list. In Pandoc, a description item without a term, content before the
@@ -630,10 +623,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             let mut content = lead;
             content.extend(items.into_iter().flatten());
-            return Ok(Block::div(
-                Attr::new("", vec![text_from(name)], vec![]),
-                content,
-            ));
+            return Ok(class_div(name, content));
         }
         Ok(match name {
             "itemize" => Block::BulletList(items),
@@ -693,7 +683,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if !closed {
             self.unclosed(name)?;
         }
-        let text = self.tokens_text(&body);
+        let text = self.tokens_text_checked(&body)?;
         // Pandoc keeps the leading spaces of a body, except in `displaymath`.
         let text = if name == "displaymath" {
             text.trim()
@@ -830,34 +820,35 @@ pub(crate) fn environment_class(name: &str, literate_haskell: bool, native: bool
     if name == "code" && literate_haskell {
         return Environment::new(Verbatim, Semantic);
     }
-    match name {
-        "LTR" if native => return Environment::new(Direction("ltr"), Semantic),
-        "RTL" if native => return Environment::new(Direction("rtl"), Semantic),
+    if is_inline_environment(name) {
+        return Environment::new(Math, Retry);
+    }
+    let known = weavon_ast::match_name! { name,
+        "LTR" => native.then_some(Environment::new(Direction("ltr"), Semantic)),
+        "RTL" => native.then_some(Environment::new(Direction("rtl"), Semantic)),
         "Verbatim" | "comment" | "lstlisting" | "minted" | "verbatim" => {
-            return Environment::new(Verbatim, Semantic);
-        }
-        "abstract" => return Environment::new(Abstract, Semantic),
-        "align" | "align*" | "alignat" | "alignat*" | "displaymath" | "eqnarray" | "eqnarray*"
-        | "equation" | "equation*" | "flalign" | "flalign*" | "gather" | "gather*" | "math"
-        | "multline" | "multline*" | "subequations" => return Environment::new(Math, Retry),
-        "alltt" => return Environment::new(Alltt, Semantic),
-        "center" | "minipage" => return Environment::new(Div, Semantic),
-        "description" | "enumerate" | "itemize" => return Environment::new(List, Retry),
-        "document" => return Environment::new(Document, Semantic),
-        "figure" | "figure*" | "subfigure" => return Environment::new(Figure, Semantic),
-        "filecontents" | "filecontents*" => return Environment::new(FileContents, RawRetry),
-        "letter" => return Environment::new(Div, Raw),
-        "longtable" | "tabular" | "tabular*" | "tabularx" => {
-            return Environment::new(Tabular, Retry);
-        }
-        "obeylines" => return Environment::new(ObeyLines, Semantic),
-        "otherlanguage" => return Environment::new(OtherLanguage, Semantic),
-        "proof" => return Environment::new(Proof, Semantic),
-        "quotation" | "quote" | "verse" => return Environment::new(Quote, Semantic),
-        "sloppypar" => return Environment::new(Sloppy, Semantic),
-        "table" => return Environment::new(Table, Semantic),
-        "tikzpicture" => return Environment::new(Tikz, RawRetry),
-        _ => {}
+            Some(Environment::new(Verbatim, Semantic))
+        },
+        "abstract" => Some(Environment::new(Abstract, Semantic)),
+        "alltt" => Some(Environment::new(Alltt, Semantic)),
+        "center" | "minipage" => Some(Environment::new(Div, Semantic)),
+        "description" | "enumerate" | "itemize" => Some(Environment::new(List, Retry)),
+        "document" => Some(Environment::new(Document, Semantic)),
+        "figure" | "figure*" | "subfigure" => Some(Environment::new(Figure, Semantic)),
+        "filecontents" | "filecontents*" => Some(Environment::new(FileContents, RawRetry)),
+        "letter" => Some(Environment::new(Div, Raw)),
+        "longtable" | "tabular" | "tabular*" | "tabularx" => Some(Environment::new(Tabular, Retry)),
+        "obeylines" => Some(Environment::new(ObeyLines, Semantic)),
+        "otherlanguage" => Some(Environment::new(OtherLanguage, Semantic)),
+        "proof" => Some(Environment::new(Proof, Semantic)),
+        "quotation" | "quote" | "verse" => Some(Environment::new(Quote, Semantic)),
+        "sloppypar" => Some(Environment::new(Sloppy, Semantic)),
+        "table" => Some(Environment::new(Table, Semantic)),
+        "tikzpicture" => Some(Environment::new(Tikz, RawRetry)),
+        _ => None,
+    };
+    if let Some(env) = known {
+        return env;
     }
     if let Some(language) = babel_language(name, native) {
         return Environment::new(Language(language), Retry);
@@ -866,120 +857,30 @@ pub(crate) fn environment_class(name: &str, literate_haskell: bool, native: bool
 }
 
 pub(crate) fn is_inline_environment(name: &str) -> bool {
-    environment_class(name, false, false).kind == EnvironmentKind::Math
-}
-
-impl<'a, 'c> ColdRef<'_, 'a, 'c> {
-    /// True when the group that the next token opens holds a paragraph
-    /// break or a block at any depth. Pandoc reads such a group as blocks.
-    /// For the input, two indexes give the answer without a scan: the end
-    /// of each group and the next block token. So deep groups are linear.
-    pub(super) fn group_holds_block(&self) -> bool {
-        if self.group_word_unclosed_in_input() && self.group_close_in_expansion().is_some() {
-            return false;
-        }
-        if !self.finished && self.pending.is_empty() && self.skips.is_empty() && !plain_scans() {
-            let base = self.position;
-            if self
-                .tokens
-                .get(base)
-                .is_some_and(|tok| tok.tag() == KindTag::Open)
-            {
-                let next_block = self
-                    .next_block_tokens
-                    .get_or_init(|| self.next_block_tokens())
-                    .get(base)
-                    .copied()
-                    .unwrap_or(u32::MAX);
-                let ends = self.group_ends();
-                return match ends.of(base) {
-                    Some(end) => (next_block as usize) < end,
-                    None if self.native_features => self.tokens_hold_block(self.ahead()),
-                    None => next_block != u32::MAX,
-                };
-            }
-        }
-        self.tokens_hold_block(self.ahead())
+    let Some(&b0) = name.as_bytes().first() else {
+        return false;
+    };
+    if !matches!(b0, b'a' | b'd' | b'e' | b'f' | b'g' | b'm' | b's') {
+        return false;
     }
-
-    /// For each input token, the index of the first token at or after it
-    /// that is a block for [`Self::group_holds_block`], or `u32::MAX`.
-    fn next_block_tokens(&self) -> Vec<u32> {
-        let mut next = vec![u32::MAX; self.tokens.len()];
-        let mut after = u32::MAX;
-        let mut at = next.len();
-        for part in self.tokens.rchunks(DEADLINE_STEPS) {
-            if self.is_late() {
-                break;
-            }
-            for tok in part.iter().rev() {
-                at -= 1;
-                if self.is_block_token(tok, self.tokens.get(at + 1..).unwrap_or_default().iter()) {
-                    after = u32::try_from(at).unwrap_or(u32::MAX);
-                }
-                *next.at_mut(at) = after;
-            }
-        }
-        next
-    }
-
-    /// True when TOK is a paragraph break or starts a block. REST are the
-    /// tokens after it.
-    fn is_block_token<'t>(&self, tok: &Tok, rest: impl Iterator<Item = &'t Tok>) -> bool {
-        match tok.kind() {
-            Kind::Par => true,
-            Kind::Word => self.tok_word(tok).is_some_and(|name| {
-                if name == "begin" {
-                    name_in(rest.take(64), self.input, &self.pool)
-                        .is_some_and(|name| !is_inline_environment(&name))
-                } else {
-                    SectionUnit::from_name(name).is_some()
-                        || is_meta_command(name)
-                        || name == "rule"
-                }
-            }),
-            _ => false,
-        }
-    }
-
-    fn tokens_hold_block<'t>(&self, mut tokens: impl Iterator<Item = &'t Tok> + Clone) -> bool {
-        let mut nesting = 0usize;
-        while let Some(tok) = tokens.next() {
-            match self.group_kind(tok) {
-                Kind::Open => nesting += 1,
-                Kind::Close => {
-                    nesting = nesting.saturating_sub(1);
-                    if nesting == 0 {
-                        return false;
-                    }
-                }
-                _ if self.is_block_token(tok, tokens.clone()) => return true,
-                // In native mode, `\end` ends a group that is still open.
-                Kind::Word if self.native_features && self.tok_word(tok) == Some("end") => {
-                    return false;
-                }
-                _ => {}
-            }
-        }
-        false
-    }
-
-    pub(super) fn color_holds_block(&self) -> bool {
-        let mut tokens = self.ahead_from(1);
-        skip_option_gap(&mut tokens, usize::MAX);
-        while tokens.next_if(|tok| tok.is_other('[')).is_some() {
-            let Some(end) = self.option_end_of(&tokens) else {
-                return false;
-            };
-            tokens.nth(end);
-            skip_option_gap(&mut tokens, usize::MAX);
-        }
-        if tokens.peek().is_none_or(|tok| tok.tag() != KindTag::Open) {
-            return false;
-        }
-        read_token_group(&mut tokens, |_| {});
-        skip_option_gap(&mut tokens, usize::MAX);
-        tokens.peek().is_some_and(|tok| tok.tag() == KindTag::Open)
-            && self.tokens_hold_block(tokens)
-    }
+    weavon_ast::is_name!(
+        name,
+        "align"
+            | "align*"
+            | "alignat"
+            | "alignat*"
+            | "displaymath"
+            | "eqnarray"
+            | "eqnarray*"
+            | "equation"
+            | "equation*"
+            | "flalign"
+            | "flalign*"
+            | "gather"
+            | "gather*"
+            | "math"
+            | "multline"
+            | "multline*"
+            | "subequations"
+    )
 }

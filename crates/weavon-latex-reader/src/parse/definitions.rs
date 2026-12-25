@@ -121,7 +121,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
         });
         if !is_ignored_macro_def(&name) {
-            self.define_macro(name, definition, level, global);
+            self.define_macro(name, definition, level, global)?;
         }
         Ok(())
     }
@@ -137,7 +137,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let mut parameters = 0;
         let mut delimiters: Option<Vec<Vec<Tok>>> = None;
         let mut unbraced_body = None;
+        let mut rounds = Rounds::default();
         while let Some(&tok) = self.peek_raw() {
+            self.round(&mut rounds)?;
             match tok.kind() {
                 Kind::Open => break,
                 // TeX reads on, so native mode does too.
@@ -187,24 +189,42 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         // Delimiters of characters and words only; others keep the
         // rule of undelimited parameters.
-        let delimiters = delimiters.and_then(|delimiters| {
-            let delimited = delimiters.iter().flatten().next().is_some()
-                && delimiters
-                    .iter()
-                    .flatten()
-                    .all(|tok| matches!(tok.kind(), Kind::Other(_) | Kind::Letters));
-            delimited.then(|| {
+        let delimiters = if let Some(delimiters) = delimiters {
+            let mut has_any = false;
+            let mut all_valid = true;
+            let mut checked = 0usize;
+            'check: for part in &delimiters {
+                for tok in part {
+                    checked += 1;
+                    if checked & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err()
+                    {
+                        return Err(Stop::Late);
+                    }
+                    has_any = true;
+                    if !matches!(tok.kind(), Kind::Other(_) | Kind::Letters) {
+                        all_valid = false;
+                        break 'check;
+                    }
+                }
+            }
+            if has_any && all_valid {
                 self.next_delimiter_id += 1;
-                let chunks = delimiters
-                    .into_iter()
-                    .map(|tokens| Delimiter::new(tokens, |tok| self.tok_text(tok).into_text()))
-                    .collect();
-                Arc::new(Delimiters {
+                let mut chunks = Vec::with_capacity(delimiters.len());
+                for tokens in delimiters {
+                    chunks.push(Delimiter::try_new(tokens, self.context, |tok| {
+                        self.tok_text(tok).into_text()
+                    })?);
+                }
+                Some(Arc::new(Delimiters {
                     id: self.next_delimiter_id,
                     chunks,
-                })
-            })
-        });
+                }))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         if !name.is_empty() && !is_ignored_macro_def(&name) {
             let from_package = self.package_end.is_some();
             self.define_macro(
@@ -220,7 +240,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 },
                 level,
                 global,
-            );
+            )?;
         }
         Ok(())
     }
@@ -265,8 +285,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return Ok(());
         }
         if command == "DeclareMathOperator" {
-            let op = self.tokens_text(&body);
-            body = self.tokenize(&format!("\\mathop{{\\mathrm{{{op}}}}}"), false)?;
+            let op = self.tokens_text_checked(&body)?;
+            body = self.tokenize(
+                &weavon_ast::join_text!("\\mathop{\\mathrm{", op, "}}"),
+                false,
+            )?;
         }
         let exists = self.macros.contains_key(&name);
         if exists && command == "newcommand" {
@@ -296,7 +319,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 },
                 level,
                 global,
-            );
+            )?;
         }
         if self.pending.is_empty()
             && weavon_ast::is_name!(command, "newcommand" | "renewcommand" | "providecommand")
@@ -407,34 +430,54 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 }
 
-pub(super) fn key_value_options(text: &str) -> impl Iterator<Item = (&str, &str)> {
+pub(super) fn for_each_kv_option(
+    text: &str,
+    context: Option<&Context>,
+    on_pair: &mut dyn FnMut(&str, &str),
+) -> R<()> {
+    let bytes = text.as_bytes();
     let mut depth = 0usize;
     let mut escaped = false;
-    text.split(move |ch| {
-        let separator = !escaped && depth == 0 && ch == ',';
-        if !escaped {
-            match ch {
-                '{' => depth += 1,
-                '}' => depth = depth.saturating_sub(1),
-                _ => {}
-            }
+    let mut start = 0usize;
+    let mut i = 0usize;
+    let mut emit = |segment: &str| {
+        let option = segment.trim();
+        if option.is_empty() {
+            return;
         }
-        escaped = !escaped && ch == '\\';
-        separator
-    })
-    .map(str::trim)
-    .filter(|option| !option.is_empty())
-    .map(|option| {
         let (key, value) = option.split_once('=').unwrap_or((option, ""));
         let value = value.trim();
-        (
-            key.trim(),
-            value
-                .strip_prefix('{')
-                .and_then(|value| value.strip_suffix('}'))
-                .unwrap_or(value),
-        )
-    })
+        let value = value
+            .strip_prefix('{')
+            .and_then(|v| v.strip_suffix('}'))
+            .unwrap_or(value);
+        on_pair(key.trim(), value);
+    };
+    while i < bytes.len() {
+        let chunk_end = bytes.len().min(i + BYTES_PER_DEADLINE_CHECK);
+        if i > 0 && context.is_some_and(|ctx| ctx.check_deadline().is_err()) {
+            return Err(Stop::Late);
+        }
+        while i < chunk_end {
+            let b = bytes[i];
+            let separator = !escaped && depth == 0 && b == b',';
+            if !escaped {
+                match b {
+                    b'{' => depth += 1,
+                    b'}' => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+            }
+            escaped = !escaped && b == b'\\';
+            if separator {
+                emit(&text[start..i]);
+                start = i + 1;
+            }
+            i += 1;
+        }
+    }
+    emit(&text[start..]);
+    Ok(())
 }
 
 /// A dimension of `\includegraphics`: a fraction of the text width is a percentage.

@@ -1,9 +1,8 @@
 use std::collections::HashMap;
-use std::fmt::Write as _;
 
-use super::Parser;
-use weavon_ast::{Text, join_text};
-use weavon_core::shared::{PushCold as _, text_from};
+use super::{Parser, R};
+use weavon_ast::{Inline, Text, join_text};
+use weavon_core::shared::{PushCold as _, auto_identifier, text_from};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SectionUnit {
@@ -63,6 +62,7 @@ pub struct SectionCounter {
 }
 
 impl SectionCounter {
+    #[inline(never)]
     pub fn count(&mut self, section: Sectioning) -> Option<Text> {
         if section.unit == SectionUnit::Chapter {
             self.chapter_seen = true;
@@ -86,11 +86,24 @@ impl SectionCounter {
         self.counts[level] = self.counts[level].saturating_add(1);
         self.counts[level + 1..].fill(0);
         let mut number = Text::with_capacity(4 * (level + 1));
-        for (index, count) in self.counts[..=level].iter().enumerate() {
+        for (index, &count) in self.counts[..=level].iter().enumerate() {
             if index > 0 {
                 number.push_cold('.');
             }
-            let _ = write!(number, "{count}");
+            let mut buf = [0u8; 20];
+            let mut pos = buf.len();
+            let mut value = count;
+            loop {
+                pos -= 1;
+                buf[pos] = b'0' + (value % 10) as u8;
+                value /= 10;
+                if value == 0 {
+                    break;
+                }
+            }
+            if let Ok(s) = std::str::from_utf8(&buf[pos..]) {
+                number.push_str(s);
+            }
         }
         Some(number)
     }
@@ -152,12 +165,14 @@ struct Added {
 }
 
 impl Identifiers {
+    #[inline(never)]
     pub fn register(&mut self, id: &str) {
         if !self.next_suffix.contains_key(id) {
             self.add(text_from(id), None);
         }
     }
 
+    #[inline(never)]
     pub fn unique(&mut self, base: &str) -> Text {
         let base = text_from(if base.is_empty() { "section" } else { base });
         let Some(&before) = self.next_suffix.get(&base) else {
@@ -227,6 +242,36 @@ impl Parser<'_, '_> {
         self.section_numbers.truncate(mark.labels);
         self.identifiers.truncate(mark.identifiers);
         self.series.truncate(mark.counted);
+    }
+}
+
+fn is_small_flat_heading(inlines: &[Inline]) -> bool {
+    const FAST_LIMIT: usize = 16_384;
+    if inlines.len() > 256 {
+        return false;
+    }
+    let mut est_bytes = 0usize;
+    for inline in inlines {
+        match inline {
+            Inline::Str(s) | Inline::Math(_, s) => est_bytes += s.len(),
+            Inline::Code(b) => est_bytes += b.1.len(),
+            Inline::Space | Inline::SoftBreak | Inline::LineBreak => est_bytes += 1,
+            Inline::RawInline(..) | Inline::Note(_) => {}
+            _ => return false,
+        }
+        if est_bytes > FAST_LIMIT {
+            return false;
+        }
+    }
+    true
+}
+
+impl Parser<'_, '_> {
+    pub fn auto_identifier_checked(&self, inlines: &[Inline]) -> R<Text> {
+        if is_small_flat_heading(inlines) {
+            return Ok(auto_identifier(inlines, self.extensions));
+        }
+        (self.cold.auto_identifier_large)(inlines, self.extensions, self.context)
     }
 }
 

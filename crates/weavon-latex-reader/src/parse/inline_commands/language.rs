@@ -2,7 +2,7 @@ use super::*;
 use weavon_core::shared::IntoText;
 
 pub(in super::super) fn babel_language(name: &str, native: bool) -> Option<&'static str> {
-    match name {
+    let compat = weavon_ast::match_name! { name,
         "french" => Some("fr"),
         "german" => Some("de-DE-1901"),
         "ngerman" => Some("de-DE"),
@@ -11,7 +11,12 @@ pub(in super::super) fn babel_language(name: &str, native: bool) -> Option<&'sta
         "italian" => Some("it"),
         "english" => Some("en"),
         "spanish" => Some("es"),
-        _ if !native => None,
+        _ => None,
+    };
+    if compat.is_some() || !native {
+        return compat;
+    }
+    weavon_ast::match_name! { name,
         "persian" | "farsi" => Some("fa"),
         "urdu" => Some("ur"),
         "bengali" => Some("bn"),

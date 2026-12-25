@@ -1,6 +1,6 @@
 //! The macros of the document, and the conditionals that their bodies open.
 
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use super::*;
 
@@ -18,10 +18,30 @@ pub struct Macro {
 
 /// What the body of a macro holds. A copy of the macro keeps the results, so
 /// many `\let` commands read a long body one time.
-#[derive(Debug, Clone, Default)]
+/// Encoded as `0 = unknown`, `1 = false`, `2 = true`.
+#[derive(Debug, Default)]
 pub struct BodyFacts {
-    is_plain_text: OnceLock<bool>,
-    has_conditional_word: OnceLock<bool>,
+    is_plain_text: AtomicU8,
+    has_conditional_word: AtomicU8,
+}
+
+impl Clone for BodyFacts {
+    fn clone(&self) -> Self {
+        Self {
+            is_plain_text: AtomicU8::new(self.is_plain_text.load(Ordering::Relaxed)),
+            has_conditional_word: AtomicU8::new(self.has_conditional_word.load(Ordering::Relaxed)),
+        }
+    }
+}
+
+impl BodyFacts {
+    #[inline]
+    pub fn with_conditional_word(has_conditional_word: bool) -> Self {
+        Self {
+            is_plain_text: AtomicU8::new(0),
+            has_conditional_word: AtomicU8::new(if has_conditional_word { 2 } else { 1 }),
+        }
+    }
 }
 
 impl Macro {
@@ -48,11 +68,23 @@ impl Macro {
     }
 
     pub fn gives_plain_text(&self) -> bool {
-        self.has_no_arguments()
-            && *self.facts.is_plain_text.get_or_init(|| {
-                let plain = |tok: &Tok| matches!(tok.tag(), KindTag::Letters | KindTag::Space);
-                self.body.iter().all(plain)
-            })
+        if !self.has_no_arguments() {
+            return false;
+        }
+        match self.facts.is_plain_text.load(Ordering::Relaxed) {
+            1 => false,
+            2 => true,
+            _ => {
+                let plain = self
+                    .body
+                    .iter()
+                    .all(|tok| matches!(tok.tag(), KindTag::Letters | KindTag::Space));
+                self.facts
+                    .is_plain_text
+                    .store(if plain { 2 } else { 1 }, Ordering::Relaxed);
+                plain
+            }
+        }
     }
 }
 
@@ -103,15 +135,46 @@ impl Parser<'_, '_> {
         Ok(opened.flatten())
     }
 
-    pub fn define_macro(&mut self, name: Text, definition: Macro, level: u32, global: bool) {
+    pub fn define_macro(
+        &mut self,
+        name: Text,
+        definition: Macro,
+        level: u32,
+        global: bool,
+    ) -> R<()> {
         let was_conditional = self.starts_conditional(&name);
-        self.macros_open |= *definition.facts.has_conditional_word.get_or_init(|| {
-            let mut body = definition.body.iter();
-            body.any(|tok| self.conditional_word(tok).is_some())
-        });
+        let has_cond = match definition
+            .facts
+            .has_conditional_word
+            .load(Ordering::Relaxed)
+        {
+            1 => false,
+            2 => true,
+            _ => {
+                let mut found = false;
+                for (i, tok) in definition.body.iter().enumerate() {
+                    if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1
+                        && self.context.check_deadline().is_err()
+                    {
+                        return Err(Stop::Late);
+                    }
+                    if self.conditional_word(tok).is_some() {
+                        found = true;
+                        break;
+                    }
+                }
+                definition
+                    .facts
+                    .has_conditional_word
+                    .store(if found { 2 } else { 1 }, Ordering::Relaxed);
+                found
+            }
+        };
+        self.macros_open |= has_cond;
         self.macros.define(name.clone(), definition, level, global);
         if self.starts_conditional(&name) != was_conditional {
             self.changed_words.push(name);
         }
+        Ok(())
     }
 }

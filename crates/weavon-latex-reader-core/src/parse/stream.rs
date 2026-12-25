@@ -1,6 +1,10 @@
 use super::*;
 use weavon_ast::slicing::{EditExt as _, SliceExt as _};
 
+mod line_cursor;
+use line_cursor::line_starts;
+pub use line_cursor::{advance_line_cursor, offset_line_column_in};
+
 /// The state of the guard of one parser loop: the consumed count at the
 /// start of its last round.
 #[derive(Default)]
@@ -72,20 +76,25 @@ impl<'a, 'c> Parser<'a, 'c> {
         tokens_text_in(tokens, self.input, &self.pool)
     }
 
+    pub fn tokens_text_checked(&self, tokens: &[Tok]) -> R<Text> {
+        tokens_text_in_checked(tokens, self.input, &self.pool, self.context)
+    }
+
     pub fn line_offsets(&self) -> &[usize] {
         self.line_offsets
-            .get_or_init(|| line_starts(self.input, &|line| self.must_stop_at(line)))
+            .get_or_init(|| line_starts(self.input, self.context).0)
     }
 
     /// Computes the 1-based `(line, column)` of a byte offset in `self.input`.
     pub fn offset_line_column(&self, offset: usize) -> (u32, u32) {
         offset_line_column_in(
             self.input,
-            self.input_is_ascii,
             &self.line_cursor,
             &self.line_offsets,
+            &self.utf8_checkpoints,
             &self.last_line_idx,
             offset,
+            self.context,
         )
     }
 
@@ -221,14 +230,19 @@ impl<'a, 'c> Parser<'a, 'c> {
         if self.must_stop_at(self.bumps) {
             self.finished = true;
         }
-        if self.spans.is_some() && tok.depth == 0 && tok.span.is_source() {
-            self.source_end = tok.span.byte_start() + tok.span.len();
-        }
+        self.record_source_end(tok);
         if !self.recorders.is_empty() {
             let text = tok.text(self.input, &self.pool);
             self.recorders.push_token(text);
         }
         Some(tok)
+    }
+
+    #[inline]
+    pub fn record_source_end(&mut self, tok: Tok) {
+        if self.spans.is_some() && tok.depth == 0 && tok.span.is_source() {
+            self.source_end = tok.span.byte_start() + tok.span.len();
+        }
     }
 
     /// Splits a compact `KindTag::TextRun` token into its first `Letters` token
@@ -328,6 +342,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.environment_marks = std::cell::OnceCell::new();
         self.conditionals = std::cell::OnceCell::new();
         self.failed_arguments = None;
+        self.failed_unknown_block_end = 0;
         self.failed_delimiters.clear();
     }
 
@@ -376,7 +391,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     #[inline]
-    pub(super) fn scan_window(&self) -> &[Tok] {
+    pub fn scan_window(&self) -> &[Tok] {
         let end = self.position + MAX_FAST_SCAN_TOKENS;
         self.tokens.at(..end.min(self.tokens.len()))
     }
@@ -499,47 +514,9 @@ impl<'a, 'c> Parser<'a, 'c> {
         None
     }
 
-    fn match_environments(&self) -> EnvironmentMarks {
-        let mut marks = EnvironmentMarks {
-            closed: vec![false; self.tokens.len()],
-            ..EnvironmentMarks::default()
-        };
-        for (index, tok) in self.scan_tokens() {
-            let begins = self.is_word(tok, "begin");
-            if !begins && !self.is_word(tok, "end") {
-                continue;
-            }
-            let after = self.tokens.at(index + 1..).iter().take(64);
-            let Some(name) = name_in(after, self.input, &self.pool) else {
-                continue;
-            };
-            let id = match marks.names.get(&name) {
-                Some(&id) => id,
-                None => {
-                    marks.names.insert(name, marks.named.len());
-                    marks.named.push(NamedMarks::default());
-                    marks.named.len() - 1
-                }
-            };
-            let Some(named) = marks.named.get_mut(id) else {
-                continue;
-            };
-            if begins {
-                named.open_begins.push(index);
-                continue;
-            }
-            let begin = named.open_begins.pop();
-            if let Some(closed) = begin.and_then(|begin| marks.closed.get_mut(begin)) {
-                *closed = true;
-            }
-            named.ends.push(index);
-        }
-        marks
-    }
-
     pub fn environment_marks(&self) -> &EnvironmentMarks {
         self.environment_marks
-            .get_or_init(|| self.match_environments())
+            .get_or_init(|| (self.cold.match_environments)(self))
     }
 
     /// The position of the next input token after the jumps of `skips`.
@@ -570,6 +547,13 @@ impl<'a, 'c> Parser<'a, 'c> {
     #[inline(never)]
     fn end_scope(&mut self, level: u32) {
         self.group_level = level;
+        if !self.environments.has_saved_above(level)
+            && !self.macros.has_saved_above(level)
+            && !self.flags.has_saved_above(level)
+            && !self.toggles.has_saved_above(level)
+        {
+            return;
+        }
         self.environments.end_groups(level);
         let before = self.conditional_state();
         let words = &mut self.changed_words;
@@ -614,69 +598,89 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.copied + size <= COPIES_PER_TOKEN * (self.input_tokens + self.expanded) + BASE_COPIES
     }
 
+    #[cold]
+    #[inline(never)]
+    pub fn unclosed_env(&self, name: &str) -> R<()> {
+        self.ends_inside(&weavon_ast::join_text!(
+            "unexpected end of input\nexpecting \\end{",
+            name,
+            "}"
+        ))
+    }
+
     /// Runs a rule on a token list instead of the input.
     pub fn with_tokens<T>(
         &mut self,
         tokens: Vec<Tok>,
         run: impl FnOnce(&mut Self) -> R<T>,
     ) -> R<T> {
-        let size = tokens.len();
-        if !self.may_copy(size) {
-            return Err(Stop::TooDeep);
-        }
-        self.copied += size;
-        let result = self.with_copy(tokens, run);
-        self.copied -= size;
+        let saved = self.enter_copy(tokens)?;
+        let result = run(self);
+        self.exit_copy(saved);
         result
     }
 
-    fn with_copy<T>(&mut self, tokens: Vec<Tok>, run: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        self.nested(|parser| {
-            let saved_tokens = std::mem::replace(&mut parser.tokens, tokens);
-            let saved_text_runs_end = std::mem::take(&mut parser.text_runs_end);
-            let saved_position = std::mem::replace(&mut parser.position, 0);
-            let saved_pending = std::mem::take(&mut parser.pending);
-            let saved_origins = std::mem::take(&mut parser.pending_origins);
-            let saved_last_origin = parser.last_origin.take();
-            let saved_expansion_call = parser.expansion_call.take();
-            let saved_profile = std::mem::take(&mut parser.fi_profile);
-            let saved_finished = std::mem::replace(&mut parser.finished, false);
-            let saved_conditionals = std::mem::take(&mut parser.conditionals);
-            let saved_skips = std::mem::take(&mut parser.skips);
-            let saved_branches = std::mem::take(&mut parser.branches);
-            let saved_marks = std::mem::take(&mut parser.environment_marks);
-            let saved_groups = std::mem::take(&mut parser.group_ends);
-            let saved_depths = std::mem::take(&mut parser.group_depths);
-            let saved_closes = std::mem::take(&mut parser.closes);
-            let saved_state = parser.conditional_state();
-            let saved_block_tokens = std::mem::take(&mut parser.next_block_tokens);
-            let saved_failed = parser.failed_arguments.take();
-            let saved_delimiters = std::mem::take(&mut parser.failed_delimiters);
-            parser.copies += 1;
-            let result = run(parser);
-            parser.copies -= 1;
-            parser.conditionals = saved_conditionals;
-            parser.skips = saved_skips;
-            parser.branches = saved_branches;
-            parser.environment_marks = saved_marks;
-            parser.group_ends = saved_groups;
-            parser.group_depths = saved_depths;
-            parser.closes = saved_closes;
-            parser.next_block_tokens = saved_block_tokens;
-            parser.failed_arguments = saved_failed;
-            parser.failed_delimiters = saved_delimiters;
-            parser.tokens = saved_tokens;
-            parser.text_runs_end = saved_text_runs_end;
-            parser.position = saved_position;
-            parser.pending = saved_pending;
-            parser.pending_origins = saved_origins;
-            parser.last_origin = saved_last_origin;
-            parser.expansion_call = saved_expansion_call;
-            parser.fi_profile = saved_profile;
-            parser.finished = saved_finished;
-            parser.forget_flags_since(saved_state);
-            result
+    #[inline(never)]
+    fn enter_copy(&mut self, tokens: Vec<Tok>) -> R<SavedStream> {
+        let size = tokens.len();
+        if !self.may_copy(size) || self.depth >= self.max_depth {
+            return Err(Stop::TooDeep);
+        }
+        self.copied += size;
+        self.depth += 1;
+        self.copies += 1;
+        Ok(SavedStream {
+            size,
+            tokens: std::mem::replace(&mut self.tokens, tokens),
+            text_runs_end: std::mem::take(&mut self.text_runs_end),
+            position: std::mem::replace(&mut self.position, 0),
+            pending: std::mem::take(&mut self.pending),
+            origins: std::mem::take(&mut self.pending_origins),
+            last_origin: self.last_origin.take(),
+            expansion_call: self.expansion_call.take(),
+            profile: std::mem::take(&mut self.fi_profile),
+            finished: std::mem::replace(&mut self.finished, false),
+            conditionals: std::mem::take(&mut self.conditionals),
+            skips: std::mem::take(&mut self.skips),
+            branches: std::mem::take(&mut self.branches),
+            marks: std::mem::take(&mut self.environment_marks),
+            groups: std::mem::take(&mut self.group_ends),
+            depths: std::mem::take(&mut self.group_depths),
+            closes: std::mem::take(&mut self.closes),
+            state: self.conditional_state(),
+            block_tokens: std::mem::take(&mut self.next_block_tokens),
+            failed: self.failed_arguments.take(),
+            failed_unknown_block_end: std::mem::replace(&mut self.failed_unknown_block_end, 0),
+            delimiters: std::mem::take(&mut self.failed_delimiters),
         })
+    }
+
+    #[inline(never)]
+    fn exit_copy(&mut self, saved: SavedStream) {
+        self.copies -= 1;
+        self.depth -= 1;
+        self.copied -= saved.size;
+        self.conditionals = saved.conditionals;
+        self.skips = saved.skips;
+        self.branches = saved.branches;
+        self.environment_marks = saved.marks;
+        self.group_ends = saved.groups;
+        self.group_depths = saved.depths;
+        self.closes = saved.closes;
+        self.next_block_tokens = saved.block_tokens;
+        self.failed_arguments = saved.failed;
+        self.failed_unknown_block_end = saved.failed_unknown_block_end;
+        self.failed_delimiters = saved.delimiters;
+        self.tokens = saved.tokens;
+        self.text_runs_end = saved.text_runs_end;
+        self.position = saved.position;
+        self.pending = saved.pending;
+        self.pending_origins = saved.origins;
+        self.last_origin = saved.last_origin;
+        self.expansion_call = saved.expansion_call;
+        self.fi_profile = saved.profile;
+        self.finished = saved.finished;
+        self.forget_flags_since(saved.state);
     }
 
     /// The position of the next token, or the end of the input.
@@ -709,6 +713,31 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 }
 
+struct SavedStream {
+    size: usize,
+    tokens: Vec<Tok>,
+    text_runs_end: usize,
+    position: usize,
+    pending: Vec<Tok>,
+    origins: Vec<(usize, Origin)>,
+    last_origin: Option<Origin>,
+    expansion_call: Option<(Tok, Origin, bool)>,
+    profile: FiProfile,
+    finished: bool,
+    conditionals: std::cell::OnceCell<std::cell::RefCell<ConditionalMarks>>,
+    skips: Skips,
+    branches: ByIndex<Branch>,
+    marks: std::cell::OnceCell<EnvironmentMarks>,
+    groups: std::cell::OnceCell<GroupEnds>,
+    depths: std::cell::OnceCell<GroupDepths>,
+    closes: ClosesTables,
+    state: ConditionalState,
+    block_tokens: std::cell::OnceCell<Vec<u32>>,
+    failed: Option<(usize, usize, usize)>,
+    failed_unknown_block_end: usize,
+    delimiters: Vec<Option<RangeInclusive<usize>>>,
+}
+
 /// The `\begin{NAME}` and the `\end{NAME}` tokens of the input.
 #[derive(Default)]
 pub struct EnvironmentMarks {
@@ -727,6 +756,36 @@ struct NamedMarks {
 }
 
 impl EnvironmentMarks {
+    pub fn with_len(len: usize) -> Self {
+        Self {
+            closed: vec![false; len],
+            ..Self::default()
+        }
+    }
+
+    pub fn record(&mut self, name: Text, begins: bool, index: usize) {
+        let id = match self.names.get(&name) {
+            Some(&id) => id,
+            None => {
+                self.names.insert(name, self.named.len());
+                self.named.push(NamedMarks::default());
+                self.named.len() - 1
+            }
+        };
+        let Some(named) = self.named.get_mut(id) else {
+            return;
+        };
+        if begins {
+            named.open_begins.push(index);
+            return;
+        }
+        let begin = named.open_begins.pop();
+        if let Some(closed) = begin.and_then(|begin| self.closed.get_mut(begin)) {
+            *closed = true;
+        }
+        named.ends.push(index);
+    }
+
     /// The first `\end{NAME}` from `index` on.
     pub fn next_end(&self, name: &str, index: usize) -> Option<usize> {
         let ends = &self.named.get(*self.names.get(name)?)?.ends;
@@ -737,151 +796,6 @@ impl EnvironmentMarks {
     pub fn is_closed_begin(&self, index: usize) -> bool {
         self.closed.get(index) == Some(&true)
     }
-}
-
-#[inline]
-pub fn advance_line_cursor(
-    input: &str,
-    input_is_ascii: bool,
-    cursor: &mut (usize, u32, usize),
-    line_offsets: &std::cell::OnceCell<Vec<usize>>,
-    last_line_idx: &std::cell::Cell<usize>,
-    offset: usize,
-) -> (u32, u32) {
-    let (cur_off, line, line_start) = cursor;
-    let clamped = offset.min(input.len());
-    if clamped >= *cur_off && clamped - *cur_off <= 16_384 {
-        const MASK7F: u64 = 0x7F7F_7F7F_7F7F_7F7F;
-        const HI: u64 = 0x8080_8080_8080_8080;
-        const NL: u64 = 0x0A0A_0A0A_0A0A_0A0A;
-        let slice = &input.as_bytes()[*cur_off..clamped];
-        let mut nl_count = 0u32;
-        let mut last_nl = 0usize;
-        let mut has_nl = false;
-        let (chunks, remainder) = slice.as_chunks::<8>();
-        let mut base = 0usize;
-        for chunk in chunks {
-            let word = u64::from_ne_bytes(*chunk);
-            let x = word ^ NL;
-            let mask = !(((x & MASK7F) + MASK7F) | x) & HI;
-            if mask != 0 {
-                nl_count = nl_count.saturating_add(mask.count_ones());
-                #[cfg(target_endian = "little")]
-                let last_in_word = 7 - (mask.leading_zeros() as usize >> 3);
-                #[cfg(target_endian = "big")]
-                let last_in_word = 7 - (mask.trailing_zeros() as usize >> 3);
-                last_nl = base + last_in_word;
-                has_nl = true;
-            }
-            base += 8;
-        }
-        for (j, &b) in remainder.iter().enumerate() {
-            if b == b'\n' {
-                nl_count = nl_count.saturating_add(1);
-                last_nl = base + j;
-                has_nl = true;
-            }
-        }
-        if has_nl {
-            *line = line.saturating_add(nl_count);
-            *line_start = *cur_off + last_nl + 1;
-        }
-        *cur_off = clamped;
-        let col = if input_is_ascii {
-            clamped - *line_start
-        } else {
-            input
-                .get(*line_start..clamped)
-                .map_or(0, |s| s.chars().count())
-        };
-        return (*line, u32::try_from(col + 1).unwrap_or(u32::MAX));
-    }
-    offset_line_column_slow(
-        input,
-        input_is_ascii,
-        cursor,
-        line_offsets,
-        last_line_idx,
-        clamped,
-    )
-}
-
-#[inline(never)]
-fn line_starts(input: &str, must_stop_at: &dyn Fn(usize) -> bool) -> Vec<usize> {
-    let mut starts = vec![0];
-    for (index, _) in input.match_indices('\n') {
-        if must_stop_at(starts.len()) {
-            break;
-        }
-        starts.push(index + 1);
-    }
-    starts
-}
-
-#[cold]
-#[inline(never)]
-fn offset_line_column_slow(
-    input: &str,
-    input_is_ascii: bool,
-    cursor: &mut (usize, u32, usize),
-    line_offsets: &std::cell::OnceCell<Vec<usize>>,
-    last_line_idx: &std::cell::Cell<usize>,
-    clamped: usize,
-) -> (u32, u32) {
-    let (cur_off, line, line_start) = cursor;
-    let offsets = line_offsets.get_or_init(|| line_starts(input, &|_| false));
-    let cached = last_line_idx.get();
-    let line_idx = if let Some(&start) = offsets.get(cached)
-        && clamped >= start
-    {
-        if offsets.get(cached + 1).is_none_or(|&next| clamped < next) {
-            cached
-        } else if offsets.get(cached + 2).is_none_or(|&next2| clamped < next2) {
-            cached + 1
-        } else {
-            offsets
-                .partition_point(|&start| start <= clamped)
-                .saturating_sub(1)
-        }
-    } else {
-        offsets
-            .partition_point(|&start| start <= clamped)
-            .saturating_sub(1)
-    };
-    last_line_idx.set(line_idx);
-    *line_start = offsets.get(line_idx).copied().unwrap_or(0);
-    *line = u32::try_from(line_idx + 1).unwrap_or(u32::MAX);
-    *cur_off = clamped;
-    let col = if input_is_ascii {
-        clamped.saturating_sub(*line_start)
-    } else {
-        input
-            .get(*line_start..clamped)
-            .map_or(0, |s| s.chars().count())
-    };
-    (*line, u32::try_from(col + 1).unwrap_or(u32::MAX))
-}
-
-#[inline]
-pub fn offset_line_column_in(
-    input: &str,
-    input_is_ascii: bool,
-    line_cursor: &std::cell::Cell<(usize, u32, usize)>,
-    line_offsets: &std::cell::OnceCell<Vec<usize>>,
-    last_line_idx: &std::cell::Cell<usize>,
-    offset: usize,
-) -> (u32, u32) {
-    let mut cursor = line_cursor.get();
-    let res = advance_line_cursor(
-        input,
-        input_is_ascii,
-        &mut cursor,
-        line_offsets,
-        last_line_idx,
-        offset,
-    );
-    line_cursor.set(cursor);
-    res
 }
 
 pub fn after_document(tokens: &[Tok], input: &str, pool: &TextPool) -> Option<usize> {

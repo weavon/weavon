@@ -291,7 +291,6 @@ const KNOWN_WORDS: &[&str] = &[
     "textasciitilde",
     "textasciicircum",
     "textquotesingle",
-    "textasciigrave",
     "textless",
     "textgreater",
     "textquoteleft",

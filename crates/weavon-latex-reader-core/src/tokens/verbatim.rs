@@ -2,88 +2,95 @@ use super::*;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
+const LOWERCASE_LANGUAGES: &[&str] = &[
+    "ABAP",
+    "ACSL",
+    "Ada",
+    "Algol",
+    "Ant",
+    "Awk",
+    "C++",
+    "Clean",
+    "Cobol",
+    "Delphi",
+    "Eiffel",
+    "Elan",
+    "Euphoria",
+    "Fortran",
+    "GAP",
+    "GCL",
+    "Gnuplot",
+    "Go",
+    "HTML",
+    "Haskell",
+    "IDL",
+    "JVMIS",
+    "Java",
+    "LLVM",
+    "Lingo",
+    "Logo",
+    "Lua",
+    "ML",
+    "Mathematica",
+    "Matlab",
+    "Mercury",
+    "MetaPost",
+    "Miranda",
+    "Mizar",
+    "MuPAD",
+    "NASTRAN",
+    "OCL",
+    "OORexx",
+    "Octave",
+    "Oz",
+    "PHP",
+    "POV",
+    "PSTricks",
+    "Pascal",
+    "Perl",
+    "Plasm",
+    "PostScript",
+    "Prolog",
+    "Promela",
+    "Python",
+    "R",
+    "RSL",
+    "Reduce",
+    "Rexx",
+    "Ruby",
+    "S",
+    "SAS",
+    "SHELXL",
+    "SPARQL",
+    "SQL",
+    "Scala",
+    "Scilab",
+    "Simula",
+    "Swift",
+    "VBScript",
+    "VHDL",
+    "VRML",
+    "Verilog",
+    "XML",
+    "XSLT",
+];
+
+#[inline(never)]
 pub fn listings_language(value: &str) -> Text {
-    let mapped = weavon_ast::match_name! { value,
-        "ABAP" => "abap",
-        "ACSL" => "acsl",
-        "Ada" => "ada",
-        "Algol" => "algol",
-        "Ant" => "ant",
+    let mapped = match value {
         "Assembler" => "gnuassembler",
-        "Awk" => "awk",
         "Basic" => "purebasic",
         "C" => "objectivec",
-        "C++" => "c++",
         "Caml" => "ocaml",
-        "Clean" => "clean",
-        "Cobol" => "cobol",
-        "Delphi" => "delphi",
-        "Eiffel" => "eiffel",
-        "Elan" => "elan",
-        "Euphoria" => "euphoria",
-        "Fortran" => "fortran",
-        "GAP" => "gap",
-        "GCL" => "gcl",
-        "Gnuplot" => "gnuplot",
-        "Go" => "go",
-        "Haskell" => "haskell",
-        "HTML" => "html",
-        "IDL" => "idl",
-        "Java" => "java",
-        "JVMIS" => "jvmis",
-        "Lingo" => "lingo",
         "Lisp" => "commonlisp",
-        "LLVM" => "llvm",
-        "Logo" => "logo",
-        "Lua" => "lua",
         "make" => "makefile",
-        "Mathematica" => "mathematica",
-        "Matlab" => "matlab",
-        "Mercury" => "mercury",
-        "MetaPost" => "metapost",
-        "Miranda" => "miranda",
-        "Mizar" => "mizar",
-        "ML" => "ml",
         "Modula-2" => "modula2",
-        "MuPAD" => "mupad",
-        "NASTRAN" => "nastran",
         "Oberon-2" => "oberon2",
-        "OCL" => "ocl",
-        "Octave" => "octave",
-        "OORexx" => "oorexx",
-        "Oz" => "oz",
-        "Pascal" => "pascal",
-        "Perl" => "perl",
-        "PHP" => "php",
         "PL/I" => "pli",
-        "Plasm" => "plasm",
-        "PostScript" => "postscript",
-        "POV" => "pov",
-        "Prolog" => "prolog",
-        "Promela" => "promela",
-        "PSTricks" => "pstricks",
-        "Python" => "python",
-        "R" => "r",
-        "Reduce" => "reduce",
-        "Rexx" => "rexx",
-        "RSL" => "rsl",
-        "Ruby" => "ruby",
-        "S" => "s",
-        "SAS" => "sas",
-        "Scala" => "scala",
-        "Scilab" => "scilab",
-        "SHELXL" => "shelxl",
-        "Simula" => "simula",
-        "SPARQL" => "sparql",
-        "SQL" => "sql",
-        "Swift" => "swift",
         "TeX" => "latex",
-        "VBScript" => "vbscript",
-        "Verilog" => "verilog",
-        "VHDL" => "vhdl",
-        "VRML" => "vrml",
-        "XML" => "xml",
-        "XSLT" => "xslt",
+        _ if LOWERCASE_LANGUAGES.binary_search(&value).is_ok() => {
+            return weavon_core::shared::text_owned(value.to_ascii_lowercase());
+        }
         _ => value,
     };
     mapped.into_text()
@@ -91,6 +98,8 @@ pub fn listings_language(value: &str) -> Text {
 
 impl<'a> Tokenizer<'a, '_> {
     /// `\verb` takes the text up to the next delimiter on the same line.
+    #[cold]
+    #[inline(never)]
     pub(super) fn verb(&mut self) {
         let bytes = self.bytes;
         let star = usize::from(bytes.get(self.pos) == Some(&b'*'));
@@ -150,6 +159,8 @@ impl<'a> Tokenizer<'a, '_> {
         );
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn inline_listing(&mut self, name: &str) {
         let bytes = self.bytes;
         let mut cur = self.pos + usize::from(bytes.get(self.pos) == Some(&b'*'));
@@ -246,6 +257,7 @@ impl<'a> Tokenizer<'a, '_> {
         self.take_to(Kind::InlineCode(idx), total_end);
     }
 
+    #[inline(never)]
     fn group_bounds(&self, open_pos: usize) -> Option<(usize, usize)> {
         let bytes = self.bytes;
         if bytes.get(open_pos) != Some(&b'{') {
@@ -292,6 +304,7 @@ impl<'a> Tokenizer<'a, '_> {
 
     /// The argument of `\url` and the first argument of `\href` are
     /// verbatim: `%` and `#` are characters there.
+    #[inline(never)]
     pub(super) fn verbatim_argument(&mut self) {
         let bytes = self.bytes;
         let star = usize::from(bytes.get(self.pos) == Some(&b'*'));
@@ -309,28 +322,19 @@ impl<'a> Tokenizer<'a, '_> {
         }
         self.push_ascii(Kind::Open, 1);
         debug_assert_eq!(self.pos, body_start);
-        if self.input.at(body_start..body_end).is_ascii() {
-            self.push_ascii(
-                Kind::Verb {
-                    trim_start: 0,
-                    trim_end: 0,
-                },
-                body_end - body_start,
-            );
-        } else {
-            self.take_to(
-                Kind::Verb {
-                    trim_start: 0,
-                    trim_end: 0,
-                },
-                body_end,
-            );
-        }
+        self.take_to(
+            Kind::Verb {
+                trim_start: 0,
+                trim_end: 0,
+            },
+            body_end,
+        );
         self.push_ascii(Kind::Close, 1);
     }
 
     /// After `\begin{NAME}` of a verbatim environment, the text up to
     /// `\end{NAME}` is one token.
+    #[inline(never)]
     pub(super) fn verbatim_environment(&mut self) {
         let bytes = self.bytes;
         let space_end = self.skip_spaces_from(self.pos);
@@ -338,21 +342,28 @@ impl<'a> Tokenizer<'a, '_> {
             return;
         }
         let name_start = space_end + 1;
+        let Some(&first_b) = bytes.get(name_start) else {
+            return;
+        };
+        if !matches!(first_b, b'V' | b'c' | b'l' | b'm' | b'v' | b'f') {
+            return;
+        }
+        let max_end = (name_start + MAX_NAME_LENGTH).min(bytes.len());
         let mut name_end = None;
-        for (chars_seen, (offset, ch)) in self.input.at(name_start..).char_indices().enumerate() {
-            if ch == '}' {
-                name_end = Some(name_start + offset);
+        for (i, &b) in bytes[name_start..max_end].iter().enumerate() {
+            if b == b'}' {
+                name_end = Some(name_start + i);
                 break;
             }
-            if ch == '\n' || chars_seen >= MAX_NAME_LENGTH {
-                break;
+            if b == b'\n' || b >= 0x80 {
+                return;
             }
         }
         let Some(name_end) = name_end else {
             return;
         };
         let name = self.input.at(name_start..name_end);
-        let is_verbatim_env = weavon_ast::is_name!(
+        let is_verbatim_env = matches!(
             name,
             "Verbatim"
                 | "comment"
@@ -371,7 +382,7 @@ impl<'a> Tokenizer<'a, '_> {
         self.push_ascii(Kind::Open, 1);
         self.take_to(Kind::Letters, name_end);
         self.push_ascii(Kind::Close, 1);
-        let end_marker = format!("\\end{{{name}}}");
+        let end_marker = weavon_ast::join_text!("\\end{", name, "}");
         let mut body_end = self.pos;
         loop {
             // The marker can cross the end of a window.
@@ -395,5 +406,22 @@ impl<'a> Tokenizer<'a, '_> {
             end += 1;
         }
         end
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn listings_language_table_is_sorted_and_maps_known_names() {
+        assert!(LOWERCASE_LANGUAGES.is_sorted());
+        assert_eq!(listings_language("C"), "objectivec");
+        assert_eq!(listings_language("C++"), "c++");
+        assert_eq!(listings_language("TeX"), "latex");
+        assert_eq!(listings_language("Python"), "python");
+        assert_eq!(listings_language("HTML"), "html");
+        assert_eq!(listings_language("Haskell"), "haskell");
+        assert_eq!(listings_language("UnknownLang"), "UnknownLang");
     }
 }

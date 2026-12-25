@@ -25,7 +25,7 @@ pub use verbatim::listings_language;
 const MAX_NAME_LENGTH: usize = 64;
 /// The longest verbatim URL argument; a longer one is read as tokens.
 const MAX_URL_LENGTH: usize = 8192;
-const BYTES_PER_DEADLINE_CHECK: usize = 1 << 14;
+pub const BYTES_PER_DEADLINE_CHECK: usize = 1 << 14;
 
 /// High bit of `TextSpan::start`: 0 means slice of `Parser::input`, 1 means
 /// slice of `TextPool::arena`.
@@ -61,7 +61,6 @@ pub struct Tokenized {
     pub has_text_runs: bool,
     pub has_part: bool,
     pub has_chapter: bool,
-    pub input_is_ascii: bool,
 }
 
 /// Splits the primary input into tokens with source spans pointing into `input`.
@@ -71,8 +70,10 @@ pub fn tokenize(
     literate_haskell: bool,
     context: &Context,
 ) -> R<Tokenized> {
+    if context.check_deadline().is_err() {
+        return Err(Stop::Late);
+    }
     let base_start = TextSpan::try_source(0, input.len())?.start;
-    let input_is_ascii = input.is_ascii();
     let capacity = input.len() / 4 + 32;
     let mut tokenizer = Tokenizer {
         context,
@@ -82,7 +83,6 @@ pub fn tokenize(
         at_letter: false,
         expl_syntax: false,
         literate_haskell,
-        input_is_ascii,
         coalesce_text_runs: !literate_haskell,
         extra_logical_tokens: 0,
         has_text_runs: false,
@@ -105,7 +105,6 @@ pub fn tokenize(
         has_text_runs: tokenizer.has_text_runs,
         has_part: tokenizer.has_part,
         has_chapter: tokenizer.has_chapter,
-        input_is_ascii,
     })
 }
 
@@ -117,6 +116,9 @@ pub fn tokenize_into_arena(
     literate_haskell: bool,
     context: &Context,
 ) -> R<Vec<Tok>> {
+    if context.check_deadline().is_err() {
+        return Err(Stop::Late);
+    }
     if text.is_empty() {
         return Ok(Vec::new());
     }
@@ -132,7 +134,6 @@ pub fn tokenize_into_arena(
         at_letter: false,
         expl_syntax: false,
         literate_haskell,
-        input_is_ascii: text.is_ascii(),
         coalesce_text_runs: false,
         extra_logical_tokens: 0,
         has_text_runs: false,
@@ -162,6 +163,9 @@ pub fn tokenize_for_include(
     literate_haskell: bool,
     context: &Context,
 ) -> R<Vec<Tok>> {
+    if context.check_deadline().is_err() {
+        return Err(Stop::Late);
+    }
     if text.is_empty() {
         return Ok(Vec::new());
     }
@@ -175,7 +179,6 @@ pub fn tokenize_for_include(
         at_letter: false,
         expl_syntax: false,
         literate_haskell,
-        input_is_ascii: text.is_ascii(),
         coalesce_text_runs: false,
         extra_logical_tokens: 0,
         has_text_runs: false,

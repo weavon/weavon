@@ -14,13 +14,15 @@ pub mod sections;
 pub mod stream;
 
 pub use arguments::{
-    name_in, name_in_cow, parameter_count, skip_option_gap, tokens_text_in, without_comments,
+    name_in, name_in_cow, parameter_count, skip_option_gap, tokens_text_in, tokens_text_in_checked,
+    without_comments,
 };
 pub use conditional_marks::{BranchEnd, CondMark, ConditionalMarks, FiProfile, Nesting, Role};
 pub use groups::{GroupDepths, GroupEnds};
 pub use inline_content::{
-    RawEnd, URL_ESCAPES, is_declaration, letter_symbol, plain_cell_inlines,
-    push_extracting_spaces_from, unescape,
+    URL_ESCAPES, is_declaration, is_env_word, plain_cell_inlines, push_extracting_spaces_from,
+    scan_plain_group_inlines, scan_plain_inlines, scan_plain_inlines_end, scan_plain_source_group,
+    skip_table_ws, unescape, unescape_checked,
 };
 pub use known_words::is_maybe_known_word;
 pub use macros::{BodyFacts, Macro};
@@ -28,7 +30,7 @@ pub use options::{flag_word, is_tex_conditional};
 pub use places::{
     Ahead, ByIndex, Closes, ClosesTables, ConditionalState, Conditionals, DivRule, NO_LIST, Skips,
 };
-pub use raw_fast::{code_inlines_into, is_option_space};
+pub use raw_fast::is_option_space;
 pub use recorders::{RecordMark, Recorders};
 pub use sections::{
     Identifiers, NumberMark, SectionCounter, SectionUnit, Sectioning, Series, SeriesCounts,
@@ -36,17 +38,17 @@ pub use sections::{
 pub use stream::{EnvironmentMarks, Rounds, after_document};
 use weavon_ast::slicing::SliceExt as _;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use weavon_ast::{Attr, Block, Format, Inline, MathType, Meta, QuoteType, Text};
-use weavon_core::shared::nfc;
 use weavon_core::{Context, Extension, Extensions, LogMessage, SourcePos};
 
 use crate::FieldOptions;
 use crate::inlines::Inlines;
 use crate::scope::Scoped;
+pub use crate::tokens::BYTES_PER_DEADLINE_CHECK;
 use crate::tokens::{
     Kind, KindTag, MAX_SPAN_BYTES, SpanLimit, TextPool, Tok, tokenize, tokenize_into_arena,
 };
@@ -55,7 +57,7 @@ use crate::tokens::{
 /// The deepest macro expansion chain Pandoc 3.14 permits before reporting a loop.
 pub const MAX_EXPANSION_DEPTH: u32 = 20;
 pub const MAX_OPTION_TOKENS: usize = 256;
-const MAX_FAST_SCAN_TOKENS: usize = 1024;
+pub const MAX_FAST_SCAN_TOKENS: usize = 1024;
 /// Macro expansion token budget per input token.
 pub const EXPANDED_PER_INPUT_TOKEN: usize = 20;
 /// Step budget per token.
@@ -284,17 +286,25 @@ pub struct Delimiter {
 }
 
 impl Delimiter {
-    pub fn new(tokens: Vec<Tok>, text_of: impl Fn(&Tok) -> Text) -> Self {
-        let keys: Vec<DelimiterKey> = tokens
-            .iter()
-            .map(|tok| match tok.literal_kind() {
+    pub fn try_new(tokens: Vec<Tok>, context: &Context, text_of: impl Fn(&Tok) -> Text) -> R<Self> {
+        let mut keys = Vec::with_capacity(tokens.len());
+        for (i, tok) in tokens.iter().enumerate() {
+            if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
+            keys.push(match tok.literal_kind() {
                 Kind::Letters => DelimiterKey::Word(text_of(tok)),
                 kind => DelimiterKey::Kind(kind),
-            })
-            .collect();
+            });
+        }
         let mut prefix = vec![0; keys.len()];
         let mut length = 0;
         for index in 1..keys.len() {
+            if index & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1
+                && context.check_deadline().is_err()
+            {
+                return Err(Stop::Late);
+            }
             while length > 0 && keys[length] != keys[index] {
                 length = prefix[length - 1];
             }
@@ -303,11 +313,11 @@ impl Delimiter {
             }
             *prefix.at_mut(index) = length;
         }
-        Self {
+        Ok(Self {
             tokens,
             keys,
             prefix,
-        }
+        })
     }
 
     /// True when the input token of `kind` and `text` is the delimiter
@@ -366,17 +376,34 @@ pub struct TheoremDefinition {
 #[derive(Default)]
 pub struct Theorems {
     pub style: TheoremStyle,
-    pub definitions: HashMap<Text, TheoremDefinition>,
+    by_name: HashMap<Text, usize>,
+    definitions: Vec<TheoremDefinition>,
 }
 
 impl Theorems {
     pub fn contains(&self, name: &str) -> bool {
-        self.definitions.contains_key(name)
+        self.by_name.contains_key(name)
+    }
+
+    pub fn get(&self, name: &str) -> Option<&TheoremDefinition> {
+        self.definitions.get(*self.by_name.get(name)?)
+    }
+
+    pub fn insert(&mut self, name: Text, definition: TheoremDefinition) {
+        if let Some(&idx) = self.by_name.get(&name) {
+            if let Some(slot) = self.definitions.get_mut(idx) {
+                *slot = definition;
+            }
+        } else {
+            let idx = self.definitions.len();
+            self.definitions.push(definition);
+            self.by_name.insert(name, idx);
+        }
     }
 }
 
 /// Translation tables loaded per language tag.
-pub type TranslationTables = HashMap<&'static str, BTreeMap<Text, Text>>;
+pub type TranslationTables = Vec<(&'static str, BTreeMap<Text, Text>)>;
 
 /// Static function-pointer hooks into cold modules compiled at `opt-level = "z"`.
 pub struct ColdHooks {
@@ -384,6 +411,8 @@ pub struct ColdHooks {
     pub expand_tokens: for<'a, 'c> fn(&mut Parser<'a, 'c>, Vec<Tok>) -> R<Vec<Tok>>,
     pub check_argument_slow: for<'a, 'c> fn(&Parser<'a, 'c>, &str, usize) -> R<()>,
     pub command: for<'a, 'c> fn(&mut Parser<'a, 'c>, &str, &str, u32, &mut Inlines, Until) -> R<()>,
+    pub accent: for<'a, 'c> fn(&mut Parser<'a, 'c>, char, &mut Inlines) -> R<()>,
+    pub auto_identifier_large: fn(&[Inline], Extensions, &Context) -> R<Text>,
     pub definition: for<'a, 'c> fn(&mut Parser<'a, 'c>, &str, Origin) -> R<()>,
     pub is_active_definition: for<'a, 'c> fn(&Parser<'a, 'c>, &str) -> bool,
     pub field_definition_name: for<'a, 'c> fn(&Parser<'a, 'c>) -> Option<Text>,
@@ -392,7 +421,11 @@ pub struct ColdHooks {
     pub color_holds_block: for<'a, 'c> fn(&Parser<'a, 'c>) -> bool,
     pub raw_inline_suffix: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> R<()>,
     pub expands_raw_token: for<'a, 'c> fn(&Parser<'a, 'c>, &Tok) -> bool,
-    pub math_ends_in_expansion: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> R<bool>,
+    pub dollar_math: for<'a, 'c> fn(&mut Parser<'a, 'c>, &mut Inlines) -> R<()>,
+    pub math_until:
+        for<'a, 'c> fn(&mut Parser<'a, 'c>, Kind, MathType, Option<Origin>) -> R<Inline>,
+    pub stray_end: for<'a, 'c> fn(&mut Parser<'a, 'c>, End<'_>) -> Stop,
+    pub match_environments: for<'a, 'c> fn(&Parser<'a, 'c>) -> EnvironmentMarks,
     pub evaluated_condition: for<'a, 'c> fn(&Parser<'a, 'c>, &str) -> Option<bool>,
     pub after_conditional_word: for<'a, 'c> fn(&Parser<'a, 'c>, usize) -> Option<usize>,
     pub read_changed_words: for<'a, 'c> fn(&Parser<'a, 'c>),
@@ -404,18 +437,18 @@ pub struct ColdHooks {
     pub begin_environment: for<'a, 'c> fn(&mut Parser<'a, 'c>, &str, &mut Vec<Block>) -> R<bool>,
 }
 
-/// Returns `true` if a control word starting with `(b0, b1)` (with length >= 5)
+/// Returns `true` if a control word starting with `(b0, b1)` (with length `len >= 5`)
 /// can match any built-in expandable command in `expand_slow`.
 #[inline(always)]
-pub fn is_builtin_expandable_prefix(b0: u8, b1: u8) -> bool {
-    matches!(
-        (b0, b1),
-        (b'b', b'g')
+pub fn is_builtin_expandable_prefix(b0: u8, b1: u8, len: usize) -> bool {
+    len >= 5
+        && match (b0, b1) {
+            (b't', b'o') => len >= 10,
+            (b'b', b'g')
             | (b'e', b'g' | b'x')
             | (b'x', b's')
             | (b'i', b'f' | b'n')
             | (b'n', b'e')
-            | (b't', b'o')
             | (b'd', b'i')
             | (b'f', b'p')
             | (b's', b'k')
@@ -424,8 +457,9 @@ pub fn is_builtin_expandable_prefix(b0: u8, b1: u8) -> bool {
             | (b'I', b'f')
             | (b'P', b'r')
             | (b'S', b'h')
-            | (b'U', b's')
-    )
+            | (b'U', b's') => true,
+            _ => false,
+        }
 }
 
 #[inline]
@@ -489,9 +523,9 @@ pub struct Parser<'a, 'c> {
     pub max_input_bytes: usize,
     pub included_bytes: usize,
     pub line_offsets: std::cell::OnceCell<Vec<usize>>,
-    pub input_is_ascii: bool,
+    pub utf8_checkpoints: std::cell::OnceCell<Vec<usize>>,
     pub last_line_idx: std::cell::Cell<usize>,
-    pub line_cursor: std::cell::Cell<(usize, u32, usize)>,
+    pub line_cursor: std::cell::Cell<(usize, u32, usize, u32)>,
     pub inline_bufs: Vec<Vec<Inline>>,
     pub bumps: usize,
     pub unread: usize,
@@ -515,9 +549,12 @@ pub struct Parser<'a, 'c> {
     pub closes: ClosesTables,
     /// For each input token, the index of the next token that starts a block.
     pub next_block_tokens: std::cell::OnceCell<Vec<u32>>,
+    /// Budget for bounded local block-group scans before building `next_block_tokens`.
+    pub group_block_scans: std::cell::Cell<usize>,
     pub failed_arguments: Option<(usize, usize, usize)>,
+    pub failed_unknown_block_end: usize,
     /// By [`Delimiters::id`], the places where the macro has no match.
-    pub failed_delimiters: HashMap<usize, RangeInclusive<usize>>,
+    pub failed_delimiters: Vec<Option<RangeInclusive<usize>>>,
     pub next_delimiter_id: usize,
     pub restricted_inlines: bool,
     pub in_list: bool,
@@ -546,7 +583,7 @@ pub struct Parser<'a, 'c> {
     /// The start of the body of the innermost environment. See [`Body`].
     pub body: Option<Body>,
     pub quote_kinds: Vec<QuoteType>,
-    pub titlecase_exclusions: HashSet<Text>,
+    pub titlecase_exclusions: Vec<Text>,
     pub case_depth: usize,
     pub translation_tables: TranslationTables,
     pub scanned: std::cell::Cell<usize>,
@@ -645,9 +682,9 @@ impl<'a, 'c> Parser<'a, 'c> {
             max_input_bytes,
             included_bytes: 0,
             line_offsets: std::cell::OnceCell::new(),
-            input_is_ascii: tokenized.input_is_ascii,
+            utf8_checkpoints: std::cell::OnceCell::new(),
             last_line_idx: std::cell::Cell::new(0),
-            line_cursor: std::cell::Cell::new((0, 1, 0)),
+            line_cursor: std::cell::Cell::new((0, 1, 0, 0)),
             inline_bufs: Vec::new(),
             bumps: 0,
             unread: 0,
@@ -663,8 +700,10 @@ impl<'a, 'c> Parser<'a, 'c> {
             group_depths: std::cell::OnceCell::new(),
             closes: ClosesTables::default(),
             next_block_tokens: std::cell::OnceCell::new(),
+            group_block_scans: std::cell::Cell::new(0),
             failed_arguments: None,
-            failed_delimiters: HashMap::new(),
+            failed_unknown_block_end: 0,
+            failed_delimiters: Vec::new(),
             next_delimiter_id: 0,
             restricted_inlines: false,
             in_list: false,
@@ -680,9 +719,9 @@ impl<'a, 'c> Parser<'a, 'c> {
             rescans: std::cell::Cell::new(0),
             math_failed: false,
             quote_kinds: Vec::new(),
-            titlecase_exclusions: HashSet::new(),
+            titlecase_exclusions: Vec::new(),
             case_depth: 0,
-            translation_tables: TranslationTables::new(),
+            translation_tables: Vec::new(),
             flags: Scoped::default(),
             changed_words: Vec::new(),
             flag_work: std::cell::Cell::new(0),
@@ -707,10 +746,15 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     #[inline]
     pub fn take_inlines(&mut self) -> Inlines {
+        self.take_inlines_cap(16)
+    }
+
+    #[inline]
+    pub fn take_inlines_cap(&mut self, cap: usize) -> Inlines {
         Inlines(
             self.inline_bufs
                 .pop()
-                .unwrap_or_else(|| Vec::with_capacity(32)),
+                .unwrap_or_else(|| Vec::with_capacity(cap)),
         )
     }
 
@@ -723,7 +767,15 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     #[inline]
-    pub fn finish_inlines(&mut self, mut inlines: Inlines) -> Vec<Inline> {
+    pub fn finish_inlines(&mut self, inlines: Inlines) -> Vec<Inline> {
+        if inlines.0.is_empty() {
+            self.recycle_inlines(inlines);
+            return Vec::new();
+        }
+        if inlines.0.capacity() <= inlines.0.len().saturating_mul(2).max(32) {
+            return inlines.0;
+        }
+        let mut inlines = inlines;
         let exact = inlines.drain_exact();
         self.recycle_inlines(inlines);
         exact
@@ -731,6 +783,26 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     #[inline]
     pub fn finish_inlines_trimmed(&mut self, mut inlines: Inlines) -> Vec<Inline> {
+        let is_space = |inline: &Inline| matches!(inline, Inline::Space | Inline::SoftBreak);
+        while inlines.0.last().is_some_and(is_space) {
+            inlines.0.pop();
+        }
+        if inlines.0.is_empty() {
+            self.recycle_inlines(inlines);
+            return Vec::new();
+        }
+        if !inlines.0.first().is_some_and(is_space)
+            && inlines.0.capacity() <= inlines.0.len().saturating_mul(2).max(32)
+        {
+            return inlines.0;
+        }
+        if inlines.0.len() >= 4096 {
+            let lead = inlines.0.iter().take_while(|i| is_space(i)).count();
+            if lead > 0 {
+                inlines.0.drain(..lead);
+            }
+            return inlines.0;
+        }
         let exact = inlines.drain_trimmed_exact();
         self.recycle_inlines(inlines);
         exact
@@ -814,6 +886,24 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
+    #[inline]
+    pub fn is_env_name_ahead(&self, expected: &str) -> bool {
+        if !self.finished
+            && self.pending.is_empty()
+            && self.skips.is_empty()
+            && let Some([open, letters, close]) =
+                self.tokens.get(self.position + 1..self.position + 4)
+            && open.tag() == KindTag::Open
+            && letters.tag() == KindTag::Letters
+            && letters.span.is_source()
+            && close.tag() == KindTag::Close
+        {
+            let s = letters.span.byte_start();
+            return self.input.at(s..s + letters.span.len()) == expected;
+        }
+        self.environment_name_ahead_cow().as_deref() == Some(expected)
+    }
+
     pub fn environment_name_ahead_cow(&self) -> Option<std::borrow::Cow<'a, str>> {
         if !self.finished
             && self.pending.is_empty()
@@ -858,7 +948,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         if !self.environments.is_empty() && matches!(b0, b'b' | b'e') {
             return false;
         }
-        w.len() < 5 || !is_builtin_expandable_prefix(b0, w[1])
+        w.len() < 5 || !is_builtin_expandable_prefix(b0, w[1], w.len())
     }
 
     #[inline]
