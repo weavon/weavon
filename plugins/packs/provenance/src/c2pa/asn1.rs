@@ -43,6 +43,22 @@ pub(super) struct Element<'b> {
 }
 
 impl Element<'_> {
+    /// Tells whether the value has a type of text.
+    pub(super) fn is_text(self) -> bool {
+        matches!(
+            self.tag,
+            UTF8_STRING
+                | NUMERIC_STRING
+                | PRINTABLE_STRING
+                | VISIBLE_STRING
+                | IA5_STRING
+                | TELETEX_STRING
+                | GENERAL_STRING
+                | BMP_STRING
+                | UNIVERSAL_STRING
+        )
+    }
+
     pub(super) fn text(self) -> Option<String> {
         let mut text = String::with_capacity(self.content.len());
         self.each_letter(|letter| text.push(letter))?;
