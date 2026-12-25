@@ -151,7 +151,7 @@ def write_suite_inputs(out: pathlib.Path, oracle: str, weavon: str) -> None:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--oracle", required=True, help="path of Pandoc 3.14")
+    parser.add_argument("--oracle", required=True, help="path of Pandoc 3.15")
     parser.add_argument("--weavon", help="path of Weavon binary (required with --suite)")
     parser.add_argument("--suite", action="store_true", help="write the suite-1m.*, suite-106k.docx, and pdf/* inputs only")
     parser.add_argument("--out-dir", type=pathlib.Path, default=INPUTS, help="directory for generated inputs")

@@ -449,7 +449,7 @@ def main(argv=None):
     parser.add_argument("--extensions", type=Path, default=DEFAULT_EXTENSIONS,
                         help="the extension inventory (spec/inventory/extensions.json)")
     parser.add_argument("--oracle", type=Path, default=os.environ.get("WEAVON_ORACLE_PANDOC"),
-                        help="Pandoc 3.14 for json-roundtrip (default: $WEAVON_ORACLE_PANDOC)")
+                        help="Pandoc 3.15 for json-roundtrip (default: $WEAVON_ORACLE_PANDOC)")
     parser.add_argument("--limit-run", type=Path, default=None,
                         help="run each oracle call as `limit-run 3000 60 ORACLE ...`")
     args = parser.parse_args(argv)

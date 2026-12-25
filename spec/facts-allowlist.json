@@ -152,27 +152,27 @@
     },
     {
       "path": ".github/workflows/ignored-tests.yml",
-      "text": "- name: Get the test folder and the data folder of Pandoc 3.14",
+      "text": "- name: Get the test folder and the data folder of Pandoc 3.15",
       "class": "record",
-      "reason": "the pinned Pandoc 3.14 oracle that the ignored-tests job installs and checks by SHA-256"
+      "reason": "the pinned Pandoc 3.15 oracle that the ignored-tests job installs and checks by SHA-256"
     },
     {
       "path": ".github/workflows/ignored-tests.yml",
-      "text": "- name: Install the Pandoc 3.14 oracle with a SHA-256 check",
+      "text": "- name: Install the Pandoc 3.15 oracle with a SHA-256 check",
       "class": "record",
-      "reason": "the pinned Pandoc 3.14 oracle that the ignored-tests job installs and checks by SHA-256"
+      "reason": "the pinned Pandoc 3.15 oracle that the ignored-tests job installs and checks by SHA-256"
     },
     {
       "path": ".github/workflows/ignored-tests.yml",
-      "text": "PANDOC_URL: https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-linux-amd64.tar.gz",
+      "text": "PANDOC_URL: https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-linux-amd64.tar.gz",
       "class": "record",
-      "reason": "the pinned Pandoc 3.14 oracle that the ignored-tests job installs and checks by SHA-256"
+      "reason": "the pinned Pandoc 3.15 oracle that the ignored-tests job installs and checks by SHA-256"
     },
     {
       "path": ".github/workflows/ignored-tests.yml",
-      "text": "echo \"WEAVON_ORACLE_PANDOC=$RUNNER_TEMP/pandoc-3.14/bin/pandoc\" >> \"$GITHUB_ENV\"",
+      "text": "echo \"WEAVON_ORACLE_PANDOC=$RUNNER_TEMP/pandoc-3.15/bin/pandoc\" >> \"$GITHUB_ENV\"",
       "class": "record",
-      "reason": "the pinned Pandoc 3.14 oracle that the ignored-tests job installs and checks by SHA-256"
+      "reason": "the pinned Pandoc 3.15 oracle that the ignored-tests job installs and checks by SHA-256"
     },
     {
       "path": "AGENTS.md",
@@ -5576,7 +5576,7 @@
     },
     {
       "path": "scripts/gate.py",
-      "text": "if pver.returncode != 0 or not pver.stdout.startswith(\"pandoc 3.14\\n\"):",
+      "text": "if pver.returncode != 0 or not pver.stdout.startswith(\"pandoc 3.15\\n\"):",
       "class": "record",
       "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
     },
@@ -5756,25 +5756,25 @@
     },
     {
       "path": "scripts/workflow_audit.py",
-      "text": "(BENCH, \"benchmark\", \"Install Pandoc 3.14, Typst 0.15.1, and Tectonic 0.17.0 with SHA-256 checks\"): \"setup: installs the compared programs\",",
+      "text": "(BENCH, \"benchmark\", \"Install Pandoc 3.15, Typst 0.15.1, and Tectonic 0.17.0 with SHA-256 checks\"): \"setup: installs the compared programs\",",
       "class": "record",
       "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
     },
     {
       "path": "tools/cjk-reference-check.py",
-      "text": "1. Generating the LaTeX reference requires the Pandoc 3.14 oracle binary,",
+      "text": "1. Generating the LaTeX reference requires the Pandoc 3.15 oracle binary,",
       "class": "record",
       "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
     },
     {
       "path": "tools/cjk-reference-check.py",
-      "text": "# 2. Pandoc 3.14 -> LaTeX -> Tectonic XeTeX + xeCJK",
+      "text": "# 2. Pandoc 3.15 -> LaTeX -> Tectonic XeTeX + xeCJK",
       "class": "record",
       "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
     },
     {
       "path": "tools/cjk-reference-check.py",
-      "text": "ap.add_argument(\"--pandoc\", help=\"Path to Pandoc 3.14 oracle binary\")",
+      "text": "ap.add_argument(\"--pandoc\", help=\"Path to Pandoc 3.15 oracle binary\")",
       "class": "record",
       "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
     },
@@ -5786,7 +5786,7 @@
     },
     {
       "path": "tools/oracle.py",
-      "text": "\"\"\"Returns the declared version line, for example `pandoc 3.14`.\"\"\"",
+      "text": "\"\"\"Returns the declared version line, for example `pandoc 3.15`.\"\"\"",
       "class": "record",
       "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
     },
@@ -5942,13 +5942,13 @@
     },
     {
       "path": "scripts/workflow_audit.py",
-      "text": "(IGNORED, \"ignored\", \"Install the Pandoc 3.14 oracle with a SHA-256 check\"): \"setup: installs the oracle for the ignored-tests check\",",
+      "text": "(IGNORED, \"ignored\", \"Install the Pandoc 3.15 oracle with a SHA-256 check\"): \"setup: installs the oracle for the ignored-tests check\",",
       "class": "record",
       "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle version"
     },
     {
       "path": "scripts/workflow_audit.py",
-      "text": "(CI, \"check\", \"Install the Pandoc 3.14 oracle with a SHA-256 check\"): \"setup: installs the oracle for the data-file units of the rust-tests check\",",
+      "text": "(CI, \"check\", \"Install the Pandoc 3.15 oracle with a SHA-256 check\"): \"setup: installs the oracle for the data-file units of the rust-tests check\",",
       "class": "record",
       "reason": "Pandoc oracle provenance, compatibility note, or test fixture that names the oracle"
     },
@@ -6212,21 +6212,21 @@
     },
     {
       "path": ".github/workflows/ci.yml",
-      "text": "- name: Install the Pandoc 3.14 oracle with a SHA-256 check",
+      "text": "- name: Install the Pandoc 3.15 oracle with a SHA-256 check",
       "class": "record",
-      "reason": "the pinned Pandoc 3.14 oracle that the check job installs and checks by SHA-256"
+      "reason": "the pinned Pandoc 3.15 oracle that the check job installs and checks by SHA-256"
     },
     {
       "path": ".github/workflows/ci.yml",
-      "text": "PANDOC_URL: https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-linux-amd64.tar.gz",
+      "text": "PANDOC_URL: https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-linux-amd64.tar.gz",
       "class": "record",
-      "reason": "the pinned Pandoc 3.14 oracle that the check job installs and checks by SHA-256"
+      "reason": "the pinned Pandoc 3.15 oracle that the check job installs and checks by SHA-256"
     },
     {
       "path": ".github/workflows/ci.yml",
-      "text": "echo \"WEAVON_ORACLE_PANDOC=$RUNNER_TEMP/pandoc-3.14/bin/pandoc\" >> \"$GITHUB_ENV\"",
+      "text": "echo \"WEAVON_ORACLE_PANDOC=$RUNNER_TEMP/pandoc-3.15/bin/pandoc\" >> \"$GITHUB_ENV\"",
       "class": "record",
-      "reason": "the pinned Pandoc 3.14 oracle that the check job installs and checks by SHA-256"
+      "reason": "the pinned Pandoc 3.15 oracle that the check job installs and checks by SHA-256"
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
