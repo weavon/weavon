@@ -257,6 +257,48 @@ pub fn plain_cell_inlines(
     }
 }
 
+/// Returns the index where [`scan_plain_inlines`] would stop on `range`, without
+/// building any [`Inline`] values.
+pub fn scan_plain_inlines_end(
+    tokens: &[Tok],
+    range: Range<usize>,
+    delimiter: u32,
+    code_text: bool,
+) -> usize {
+    let mut pos = range.start;
+    let window = tokens.at(..range.end);
+    while let Some(&tok) = window.get(pos) {
+        match tok.tag() {
+            KindTag::Space | KindTag::Newline | KindTag::Comment | KindTag::Tilde => pos += 1,
+            KindTag::TextRun if tok.span.is_source() => pos += 1,
+            tag @ (KindTag::Letters | KindTag::Other)
+                if tok.span.is_source()
+                    && (tag == KindTag::Letters
+                        || is_plain_other_payload(
+                            tok.raw_payload(),
+                            tokens,
+                            pos,
+                            delimiter,
+                            false,
+                            code_text,
+                        )) =>
+            {
+                let (next_pos, _) = coalesce_plain_text(
+                    tokens,
+                    pos + 1,
+                    tok.span.byte_start() + tok.span.len(),
+                    delimiter,
+                    false,
+                    code_text,
+                );
+                pos = next_pos;
+            }
+            _ => break,
+        }
+    }
+    pos
+}
+
 /// Returns the place where the scan ends and the number of `bump` steps above
 /// one for each token. The last text can end up to [`MAX_FAST_SCAN_TOKENS`] tokens after
 /// `range`.

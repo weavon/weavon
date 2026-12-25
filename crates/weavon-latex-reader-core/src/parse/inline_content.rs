@@ -13,7 +13,7 @@ pub use fast_table::{is_env_word, skip_table_ws};
 use plain_scan::{coalesce_plain_text, is_plain_other_payload, try_fast_inline_cmd};
 pub use plain_scan::{
     plain_cell_inlines, push_extracting_spaces_from, scan_plain_group_inlines, scan_plain_inlines,
-    scan_plain_source_group,
+    scan_plain_inlines_end, scan_plain_source_group,
 };
 pub use words::{URL_ESCAPES, unescape, unescape_checked};
 

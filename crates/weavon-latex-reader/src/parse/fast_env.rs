@@ -2,7 +2,9 @@ use super::*;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 use weavon_latex_reader_core::parse::raw_fast::{may_start_raw_dimension, raw_options_end};
-use weavon_latex_reader_core::parse::{MAX_FAST_SCAN_TOKENS, scan_plain_inlines};
+use weavon_latex_reader_core::parse::{
+    MAX_FAST_SCAN_TOKENS, is_env_word, scan_plain_inlines, scan_plain_inlines_end,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RawEnd {
@@ -46,9 +48,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     }
                 }
                 "quote" | "quotation" if !plain_scans() => {
-                    if self.fast_quote(environment, blocks)? {
-                        return Ok(false);
-                    }
+                    self.fast_quote(environment, blocks)?;
+                    return Ok(false);
                 }
                 "enumerate" | "itemize" => {
                     if self.fast_list_env(environment, blocks)? {
@@ -77,13 +78,15 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn rollback_fast_env(
         &mut self,
         saved_pos: usize,
-        saved_bumps: Option<usize>,
+        saved_bumps: usize,
+        saved_unread: Option<usize>,
         saved_quotes: usize,
         numbers: NumberMark,
     ) {
         self.position = saved_pos;
-        if let Some(bumps) = saved_bumps {
-            self.bumps = bumps;
+        if let Some(unread) = saved_unread {
+            self.bumps = saved_bumps;
+            self.unread = unread;
             self.overlay_end = usize::MAX;
         }
         self.pending.clear();
@@ -92,13 +95,22 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.expansion_call = None;
         self.truncate_pending_tables(0);
         self.math_failed = false;
+        self.forget_conditionals_since(saved_bumps);
         self.quote_kinds.truncate(saved_quotes);
         self.restore_numbers(numbers);
     }
 
     fn fast_list_env(&mut self, environment: &str, blocks: &mut Vec<Block>) -> R<bool> {
+        if !plain_scans()
+            && self
+                .source_position()
+                .is_some_and(|at| self.div_rule.failed.get(at).is_some())
+        {
+            return Ok(false);
+        }
         let saved_pos = self.position;
         let saved_bumps = self.bumps;
+        let saved_unread = self.unread;
         let saved_quotes = self.quote_kinds.len();
         let numbers = self.number_mark();
         let prev_len = blocks.len();
@@ -106,7 +118,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             Ok(handled) => Ok(handled),
             Err(Stop::Unexpected(_)) => {
                 blocks.truncate(prev_len);
-                parser.rollback_fast_env(saved_pos, None, saved_quotes, numbers);
+                parser.rollback_fast_env(saved_pos, saved_bumps, None, saved_quotes, numbers);
                 if parser.native_features {
                     parser.skip_raw_environment(environment, RawEnd::Own)?;
                     return Ok(true);
@@ -122,7 +134,13 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             Ok(true) => Ok(true),
             Ok(false) => {
                 blocks.truncate(prev_len);
-                self.rollback_fast_env(saved_pos, Some(saved_bumps), saved_quotes, numbers);
+                self.rollback_fast_env(
+                    saved_pos,
+                    saved_bumps,
+                    Some(saved_unread),
+                    saved_quotes,
+                    numbers,
+                );
                 Ok(false)
             }
             Err(err) => {
@@ -134,6 +152,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     fn fast_shaded_env(&mut self, environment: &str, blocks: &mut Vec<Block>) -> R<()> {
         let saved_pos = self.position;
+        let saved_bumps = self.bumps;
         let saved_quotes = self.quote_kinds.len();
         let numbers = self.number_mark();
         let prev_len = blocks.len();
@@ -154,7 +173,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 Ok(()) => Ok(()),
                 Err(Stop::Unexpected(_)) => {
                     blocks.truncate(prev_len);
-                    parser.rollback_fast_env(saved_pos, None, saved_quotes, numbers);
+                    parser.rollback_fast_env(saved_pos, saved_bumps, None, saved_quotes, numbers);
                     let end = if parser.native_features {
                         RawEnd::Own
                     } else {
@@ -172,7 +191,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(())
     }
 
-    fn fast_quote(&mut self, environment: &str, blocks: &mut Vec<Block>) -> R<bool> {
+    fn fast_quote(&mut self, environment: &str, blocks: &mut Vec<Block>) -> R<()> {
         let saved_pos = self.position;
         let saved_bumps = self.bumps;
         let saved_quotes = self.quote_kinds.len();
@@ -181,26 +200,43 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let res = self.group(|parser| {
             parser.bump();
             parser.skip_argument_tokens();
-            let inner = parser.blocks(End::Environment(environment))?;
-            if parser.peek_raw().is_none() {
-                parser.unclosed_env(environment)?;
+            let body = Body {
+                bumps: parser.bumps,
+                depth: parser.depth,
+                committed: false,
+                figure: false,
+            };
+            let outer = parser.body.replace(body);
+            let inner_res: R<()> = (|| {
+                let inner = parser.blocks(End::Environment(environment))?;
+                if parser.peek_raw().is_none() {
+                    parser.unclosed_env(environment)?;
+                }
+                parser.end_environment();
+                blocks.push(Block::BlockQuote(inner));
+                Ok(())
+            })();
+            let body = std::mem::replace(&mut parser.body, outer);
+            let failed_first = inner_res.is_err() && body.is_some_and(|b| !b.committed);
+            match (inner_res, failed_first) {
+                (Err(Stop::Unexpected(message)), true) if message != NO_LIST => {
+                    blocks.truncate(prev_len);
+                    parser.rollback_fast_env(saved_pos, saved_bumps, None, saved_quotes, numbers);
+                    let end = if parser.native_features {
+                        RawEnd::Own
+                    } else {
+                        RawEnd::First
+                    };
+                    parser.skip_raw_environment(environment, end)
+                }
+                (result, _) => result,
             }
-            parser.end_environment();
-            blocks.push(Block::BlockQuote(inner));
-            Ok(())
         });
-        match res {
-            Ok(()) => Ok(true),
-            Err(Stop::Unexpected(_)) => {
-                blocks.truncate(prev_len);
-                self.rollback_fast_env(saved_pos, Some(saved_bumps), saved_quotes, numbers);
-                Ok(false)
-            }
-            Err(err) => {
-                blocks.truncate(prev_len);
-                Err(err)
-            }
+        if let Err(err) = res {
+            blocks.truncate(prev_len);
+            return Err(err);
         }
+        Ok(())
     }
 
     fn fast_list(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<bool> {
@@ -513,19 +549,192 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(FastStep::Continue)
     }
 
+    fn can_fast_description(&self) -> R<bool> {
+        let tokens = &self.tokens;
+        let input = self.input;
+        if !is_env_word(tokens, self.position, input, "begin", "description") {
+            return Ok(false);
+        }
+        let mut pos = self.position + 4;
+        while tokens.get(pos).is_some_and(|t| t.tag() == KindTag::Space) {
+            pos += 1;
+        }
+        if tokens
+            .get(pos)
+            .is_some_and(|t| t.tag() == KindTag::Other && t.raw_payload() == u32::from(b'['))
+        {
+            return Ok(false);
+        }
+        while tokens.get(pos).is_some_and(|tok| {
+            matches!(
+                tok.tag(),
+                KindTag::Space | KindTag::Newline | KindTag::Comment
+            ) || (tok.tag() == KindTag::Par && self.tok_text(tok) != "\\par")
+        }) {
+            pos += 1;
+        }
+        let starts_with_item = tokens.get(pos).is_some_and(|tok| {
+            tok.tag() == KindTag::Word
+                && tok.span.is_source()
+                && !tok.frozen
+                && input.at(tok.span.byte_start()..tok.span.byte_start() + tok.span.len())
+                    == "\\item"
+        });
+        if !starts_with_item {
+            return Ok(false);
+        }
+        let code_text = self.code_text > 0;
+        let mut brace_depth = 0usize;
+        let mut env_stack: Vec<&str> = Vec::new();
+        let mut saw_item = false;
+        let mut steps = 0usize;
+        while let Some(&tok) = tokens.get(pos) {
+            steps += 1;
+            if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
+            if !tok.span.is_source() || tok.frozen || tok.is_group_word() {
+                return Ok(false);
+            }
+            match tok.tag() {
+                KindTag::Open => {
+                    brace_depth += 1;
+                    pos += 1;
+                }
+                KindTag::Close => {
+                    if brace_depth == 0 {
+                        return Ok(false);
+                    }
+                    brace_depth -= 1;
+                    pos += 1;
+                }
+                KindTag::Symbol => {
+                    if self.can_expand(&tok) {
+                        return Ok(false);
+                    }
+                    pos += 1;
+                }
+                KindTag::Word => {
+                    let s = tok.span.byte_start();
+                    let src = input.at(s..s + tok.span.len());
+                    if !self.word_bytes_cannot_expand(src.as_bytes()) {
+                        return Ok(false);
+                    }
+                    let w = src.strip_prefix('\\').unwrap_or(src);
+                    if is_fast_description_unsafe_word(w) {
+                        return Ok(false);
+                    }
+                    if w == "begin" {
+                        let Some(env_name) = source_env_arg_name(tokens, pos, input) else {
+                            return Ok(false);
+                        };
+                        if env_name == "document" || env_stack.len() >= 16 {
+                            return Ok(false);
+                        }
+                        env_stack.push(env_name);
+                        pos += 4;
+                        continue;
+                    }
+                    if w == "end" {
+                        let Some(env_name) = source_env_arg_name(tokens, pos, input) else {
+                            return Ok(false);
+                        };
+                        if env_stack.is_empty() {
+                            return Ok(brace_depth == 0 && env_name == "description" && saw_item);
+                        }
+                        if env_stack.pop() != Some(env_name) {
+                            return Ok(false);
+                        }
+                        pos += 4;
+                        continue;
+                    }
+                    if w == "item" && env_stack.is_empty() && brace_depth == 0 {
+                        let mut look = pos + 1;
+                        while tokens.get(look).is_some_and(|t| {
+                            matches!(
+                                t.tag(),
+                                KindTag::Space | KindTag::Newline | KindTag::Comment
+                            )
+                        }) {
+                            look += 1;
+                        }
+                        if !tokens.get(look).is_some_and(|t| {
+                            t.tag() == KindTag::Other && t.raw_payload() == u32::from(b'[')
+                        }) {
+                            return Ok(false);
+                        }
+                        let term_start = look + 1;
+                        let end = tokens.len().min(term_start + MAX_FAST_SCAN_TOKENS);
+                        let after_term = scan_plain_inlines_end(
+                            tokens,
+                            term_start..end,
+                            u32::from(b']'),
+                            code_text,
+                        );
+                        if !tokens.get(after_term).is_some_and(|t| {
+                            t.tag() == KindTag::Other && t.raw_payload() == u32::from(b']')
+                        }) {
+                            return Ok(false);
+                        }
+                        saw_item = true;
+                        pos = after_term + 1;
+                        continue;
+                    }
+                    pos += 1;
+                }
+                _ => pos += 1,
+            }
+        }
+        Ok(false)
+    }
+
     fn fast_description(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
+        if self
+            .source_position()
+            .is_some_and(|at| self.div_rule.failed.get(at).is_some())
+            || !self.can_fast_description()?
+        {
+            return Ok(false);
+        }
         let start_pos = self.position;
         let start_bumps = self.bumps;
+        let start_unread = self.unread;
         let saved_quotes = self.quote_kinds.len();
         let numbers = self.number_mark();
-        let res = self.group(|parser| parser.fast_description_inner(blocks));
-        match res {
-            Ok(true) => Ok(true),
-            Ok(false) => {
-                self.rollback_fast_env(start_pos, Some(start_bumps), saved_quotes, numbers);
+        let prev_len = blocks.len();
+        let res = self.group(|parser| match parser.fast_description_inner(blocks) {
+            Ok(handled) => Ok(handled),
+            Err(Stop::Unexpected(_)) => {
+                blocks.truncate(prev_len);
+                parser.rollback_fast_env(start_pos, start_bumps, None, saved_quotes, numbers);
+                if parser.native_features {
+                    parser.skip_raw_environment("description", RawEnd::Own)?;
+                    return Ok(true);
+                }
+                if let Some(position) = parser.source_position() {
+                    parser.div_rule.failed.insert(position, ());
+                }
                 Ok(false)
             }
             Err(err) => Err(err),
+        });
+        match res {
+            Ok(true) => Ok(true),
+            Ok(false) => {
+                blocks.truncate(prev_len);
+                self.rollback_fast_env(
+                    start_pos,
+                    start_bumps,
+                    Some(start_unread),
+                    saved_quotes,
+                    numbers,
+                );
+                Ok(false)
+            }
+            Err(err) => {
+                blocks.truncate(prev_len);
+                Err(err)
+            }
         }
     }
 
@@ -550,7 +759,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 self.end_environment();
                 Ok(true)
             }
-            Ok(None) | Err(Stop::Unexpected(_)) => Ok(false),
+            Ok(None) => Ok(false),
             Err(err) => Err(err),
         }
     }
@@ -698,4 +907,70 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         Ok(FastStep::Fallback)
     }
+}
+
+fn source_env_arg_name<'a>(tokens: &[Tok], pos: usize, input: &'a str) -> Option<&'a str> {
+    let [open, letters, close] = tokens.get(pos + 1..pos + 4)? else {
+        return None;
+    };
+    if open.tag() != KindTag::Open
+        || open.span.len() != 1
+        || letters.tag() != KindTag::Letters
+        || !letters.span.is_source()
+        || close.tag() != KindTag::Close
+        || close.span.len() != 1
+    {
+        return None;
+    }
+    let s = letters.span.byte_start();
+    Some(input.at(s..s + letters.span.len()))
+}
+
+fn is_fast_description_unsafe_word(w: &str) -> bool {
+    w.starts_with("if")
+        || weavon_ast::is_name!(
+            w,
+            "else"
+                | "fi"
+                | "or"
+                | "input"
+                | "include"
+                | "subfile"
+                | "endinput"
+                | "usepackage"
+                | "documentclass"
+                | "catcode"
+                | "expandafter"
+                | "csname"
+                | "def"
+                | "gdef"
+                | "edef"
+                | "xdef"
+                | "let"
+                | "futurelet"
+                | "global"
+                | "long"
+                | "protected"
+                | "outer"
+                | "newcommand"
+                | "renewcommand"
+                | "providecommand"
+                | "NewDocumentCommand"
+                | "RenewDocumentCommand"
+                | "ProvideDocumentCommand"
+                | "DeclareDocumentCommand"
+                | "DeclareRobustCommand"
+                | "newenvironment"
+                | "renewenvironment"
+                | "NewDocumentEnvironment"
+                | "RenewDocumentEnvironment"
+                | "newif"
+                | "newtoggle"
+                | "toggletrue"
+                | "togglefalse"
+                | "settoggle"
+                | "iftoggle"
+                | "makeatletter"
+                | "makeatother"
+        )
 }

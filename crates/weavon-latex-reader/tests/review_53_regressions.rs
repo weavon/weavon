@@ -123,11 +123,7 @@ mod tests {
                     "      ]\n",
                     "  ]\n",
                 ),
-                concat!(
-                    "[INFO] Skipped '\\q' at line 2 column 12\n",
-                    "[INFO] Skipped '\\gdef' at line 2 column 17\n",
-                    "[INFO] Skipped '\\q{r}' at line 2 column 22\n",
-                ),
+                "",
             ),
             (
                 "x \\input{missing}",
@@ -147,7 +143,7 @@ mod tests {
             let input = format!(
                 "\\begin{{description}}\n\\item[a] {body}\n\\item[$x$] y\n\\end{{description}}\n"
             );
-            let (code, native, logs) = eval("latex", &input, true, true, &[]);
+            let (code, native, logs) = eval("latex", &input, true, false, &[]);
             assert_eq!(code, 0, "body: {body}");
             assert_eq!(native, expected_native, "body: {body}");
             assert_eq!(logs, expected_logs, "body: {body}");
@@ -166,7 +162,10 @@ mod tests {
             native,
             concat!(
                 "Pandoc\n",
-                "  Meta { unMeta = fromList [ ( \"title\" , MetaInlines [ Str \"T\" ] ) ] }\n",
+                "  Meta\n",
+                "    { unMeta =\n",
+                "        fromList [ ( \"title\" , MetaInlines [ Str \"T\" ] ) ]\n",
+                "    }\n",
                 "  [ DefinitionList\n",
                 "      [ ( [ Str \"a\" ] , [ [ Para [ Str \"shown\" ] ] ] )\n",
                 "      , ( [ Str \"b\" ] , [ [ Para [ Str \"y\" ] ] ] )\n",
