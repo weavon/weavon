@@ -428,6 +428,47 @@ mod tests {
     }
 
     #[test]
+    fn empty_explicit_key_reports_position_after_question_mark() {
+        let cases = [
+            (
+                "---\n?   # c\n: a\n?     # d\n: b\n...\n",
+                Mark { line: 4, column: 2 },
+                Mark { line: 2, column: 2 },
+            ),
+            (
+                "---\n?\t# c\n: a\n?\t# d\n: b\n...\n",
+                Mark { line: 4, column: 2 },
+                Mark { line: 2, column: 2 },
+            ),
+            (
+                "---\n?   \n: a\n?     \n: b\n...\n",
+                Mark { line: 4, column: 2 },
+                Mark { line: 2, column: 2 },
+            ),
+            (
+                "---\n  ?   # c\n  : a\n  ?     # d\n  : b\n...\n",
+                Mark { line: 4, column: 4 },
+                Mark { line: 2, column: 4 },
+            ),
+            (
+                "---\n?   # c\n  \n: a\n?     # d\n  \n: b\n...\n",
+                Mark { line: 5, column: 2 },
+                Mark { line: 2, column: 2 },
+            ),
+            (
+                "---\n?   &k   # c\n: a\n?     !t   # d\n: b\n...\n",
+                Mark { line: 4, column: 9 },
+                Mark { line: 2, column: 7 },
+            ),
+        ];
+        for (text, second, first) in cases {
+            let e = error(text, Limits::default());
+            assert_eq!(e.error.mark, second, "{text:?}");
+            assert_eq!(e.more.first().map(|m| m.mark), Some(first), "{text:?}");
+        }
+    }
+
+    #[test]
     fn the_depth_limit_is_exact() {
         let text = "a: [[[x]]]\n";
         let smallest = (0..10)
