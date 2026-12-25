@@ -23,7 +23,7 @@ pub struct KeywordAttr {
     pub delims: CharSet,
 }
 
-const SMALL_NON_ASCII: usize = 16;
+const SMALL_NON_ASCII: usize = 64;
 
 #[derive(Debug, Clone)]
 enum NonAscii {
@@ -31,9 +31,18 @@ enum NonAscii {
     Bits(NonAsciiBits),
 }
 
+impl NonAscii {
+    fn contains(&self, c: char) -> bool {
+        match self {
+            Self::Small(chars) => chars.binary_search(&c).is_ok(),
+            Self::Bits(bits) => bits.contains(c),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct NonAsciiBits {
-    pages: Vec<Option<Box<[u64; 16]>>>,
+    pages: Vec<(u16, Box<[u64; 16]>)>,
     len: usize,
 }
 
@@ -47,22 +56,25 @@ impl NonAsciiBits {
 
     fn contains(&self, c: char) -> bool {
         let code = c as usize;
-        let page = code >> 10;
+        let page = (code >> 10) as u16;
         let bit = code & 1023;
         self.pages
-            .get(page)
-            .and_then(Option::as_deref)
-            .is_some_and(|words| (words[bit >> 6] >> (bit & 63)) & 1 != 0)
+            .binary_search_by_key(&page, |&(p, _)| p)
+            .ok()
+            .is_some_and(|idx| (self.pages[idx].1[bit >> 6] >> (bit & 63)) & 1 != 0)
     }
 
     fn insert(&mut self, c: char) {
         let code = c as usize;
-        let page = code >> 10;
+        let page = (code >> 10) as u16;
         let bit = code & 1023;
-        if page >= self.pages.len() {
-            self.pages.resize_with(page + 1, || None);
-        }
-        let words = self.pages[page].get_or_insert_with(|| Box::new([0u64; 16]));
+        let words = match self.pages.binary_search_by_key(&page, |&(p, _)| p) {
+            Ok(idx) => &mut self.pages[idx].1,
+            Err(idx) => {
+                self.pages.insert(idx, (page, Box::new([0u64; 16])));
+                &mut self.pages[idx].1
+            }
+        };
         let mask = 1u64 << (bit & 63);
         if (words[bit >> 6] & mask) == 0 {
             words[bit >> 6] |= mask;
@@ -72,15 +84,16 @@ impl NonAsciiBits {
 
     fn remove(&mut self, c: char) -> bool {
         let code = c as usize;
-        let page = code >> 10;
+        let page = (code >> 10) as u16;
         let bit = code & 1023;
-        if let Some(Some(words)) = self.pages.get_mut(page) {
+        if let Ok(idx) = self.pages.binary_search_by_key(&page, |&(p, _)| p) {
+            let words = &mut self.pages[idx].1;
             let mask = 1u64 << (bit & 63);
             if (words[bit >> 6] & mask) != 0 {
                 words[bit >> 6] &= !mask;
                 self.len -= 1;
                 if words.iter().all(|&w| w == 0) {
-                    self.pages[page] = None;
+                    self.pages.remove(idx);
                 }
             }
         }
@@ -92,8 +105,8 @@ enum NonAsciiIter<'a> {
     Empty,
     Small(std::slice::Iter<'a, char>),
     Bits {
-        pages: &'a [Option<Box<[u64; 16]>>],
-        page: usize,
+        pages: &'a [(u16, Box<[u64; 16]>)],
+        idx: usize,
         word: usize,
         bits: u64,
     },
@@ -108,34 +121,33 @@ impl Iterator for NonAsciiIter<'_> {
             Self::Small(it) => it.next().copied(),
             Self::Bits {
                 pages,
-                page,
+                idx,
                 word,
                 bits,
             } => loop {
                 if *bits != 0 {
                     let tz = bits.trailing_zeros() as usize;
                     *bits &= *bits - 1;
-                    let code = ((*page) << 10) | ((*word - 1) << 6) | tz;
+                    let code = (usize::from(pages[*idx].0) << 10) | ((*word - 1) << 6) | tz;
                     if let Some(c) = char::from_u32(code as u32) {
                         return Some(c);
                     }
                     continue;
                 }
-                while *page < pages.len() {
-                    if let Some(words) = pages[*page].as_deref() {
-                        while *word < 16 {
-                            let w = words[*word];
-                            *word += 1;
-                            if w != 0 {
-                                *bits = w;
-                                break;
-                            }
-                        }
-                        if *bits != 0 {
+                while *idx < pages.len() {
+                    let words = &pages[*idx].1;
+                    while *word < 16 {
+                        let w = words[*word];
+                        *word += 1;
+                        if w != 0 {
+                            *bits = w;
                             break;
                         }
                     }
-                    *page += 1;
+                    if *bits != 0 {
+                        break;
+                    }
+                    *idx += 1;
                     *word = 0;
                 }
                 if *bits == 0 {
@@ -151,7 +163,7 @@ impl Iterator for NonAsciiIter<'_> {
 #[derive(Debug, Clone, Default)]
 pub struct CharSet {
     ascii: u128,
-    other: Option<Box<NonAscii>>,
+    other: Option<Arc<NonAscii>>,
 }
 
 impl Eq for CharSet {}
@@ -161,7 +173,9 @@ impl PartialEq for CharSet {
         self.ascii == other.ascii
             && match (&self.other, &other.other) {
                 (None, None) => true,
-                (Some(_), Some(_)) => self.non_ascii_iter().eq(other.non_ascii_iter()),
+                (Some(a), Some(b)) => {
+                    Arc::ptr_eq(a, b) || self.non_ascii_iter().eq(other.non_ascii_iter())
+                }
                 _ => false,
             }
     }
@@ -180,11 +194,7 @@ impl CharSet {
     #[cold]
     #[inline(never)]
     fn contains_non_ascii(&self, c: char) -> bool {
-        match self.other.as_deref() {
-            None => false,
-            Some(NonAscii::Small(chars)) => chars.binary_search(&c).is_ok(),
-            Some(NonAscii::Bits(bits)) => bits.contains(c),
-        }
+        self.other.as_deref().is_some_and(|other| other.contains(c))
     }
 
     pub fn insert(&mut self, c: char) {
@@ -197,27 +207,33 @@ impl CharSet {
     #[cold]
     #[inline(never)]
     fn insert_non_ascii(&mut self, c: char) {
-        match self.other.as_deref_mut() {
+        match self.other.as_mut() {
             None => {
-                self.other = Some(Box::new(NonAscii::Small(vec![c])));
+                self.other = Some(Arc::new(NonAscii::Small(vec![c])));
             }
-            Some(other) => match other {
-                NonAscii::Small(chars) => {
-                    if let Err(pos) = chars.binary_search(&c) {
-                        if chars.len() < SMALL_NON_ASCII {
-                            chars.insert(pos, c);
-                        } else {
-                            let mut bits = NonAsciiBits::new();
-                            for &existing in chars.iter() {
-                                bits.insert(existing);
+            Some(arc) => {
+                if arc.contains(c) {
+                    return;
+                }
+                let other = Arc::make_mut(arc);
+                match other {
+                    NonAscii::Small(chars) => {
+                        if let Err(pos) = chars.binary_search(&c) {
+                            if chars.len() < SMALL_NON_ASCII {
+                                chars.insert(pos, c);
+                            } else {
+                                let mut bits = NonAsciiBits::new();
+                                for &existing in chars.iter() {
+                                    bits.insert(existing);
+                                }
+                                bits.insert(c);
+                                *other = NonAscii::Bits(bits);
                             }
-                            bits.insert(c);
-                            *other = NonAscii::Bits(bits);
                         }
                     }
+                    NonAscii::Bits(bits) => bits.insert(c),
                 }
-                NonAscii::Bits(bits) => bits.insert(c),
-            },
+            }
         }
     }
 
@@ -231,15 +247,20 @@ impl CharSet {
     #[cold]
     #[inline(never)]
     fn remove_non_ascii(&mut self, c: char) {
-        let empty = match self.other.as_deref_mut() {
-            None => return,
-            Some(NonAscii::Small(chars)) => {
+        let Some(arc) = self.other.as_mut() else {
+            return;
+        };
+        if !arc.contains(c) {
+            return;
+        }
+        let empty = match Arc::make_mut(arc) {
+            NonAscii::Small(chars) => {
                 if let Ok(pos) = chars.binary_search(&c) {
                     chars.remove(pos);
                 }
                 chars.is_empty()
             }
-            Some(NonAscii::Bits(bits)) => bits.remove(c),
+            NonAscii::Bits(bits) => bits.remove(c),
         };
         if empty {
             self.other = None;
@@ -268,7 +289,7 @@ impl CharSet {
             Some(NonAscii::Small(chars)) => NonAsciiIter::Small(chars.iter()),
             Some(NonAscii::Bits(bits)) => NonAsciiIter::Bits {
                 pages: &bits.pages,
-                page: 0,
+                idx: 0,
                 word: 0,
                 bits: 0,
             },
