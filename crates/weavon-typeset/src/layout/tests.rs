@@ -681,15 +681,15 @@ fn empty_anchored_blocks_in_table_cells_keep_row_height_and_record_anchors() {
             weavon_ast::Target::new(format!("#{id}"), ""),
         )])
     };
-    let make_doc = |with_ids: bool| {
+    let make_doc = |with_ids: bool, with_link: bool| {
         let mut blocks = vec![
             Block::Para(vec![Inline::Str("R1".into())]),
             Block::Para(vec![Inline::Str("R2".into())]),
             Block::Para(vec![Inline::Str("R3".into())]),
-            if with_ids {
+            if with_link {
                 jump("a0")
             } else {
-                Block::Para(vec![Inline::Str("a0".into())])
+                Block::Para(vec![Inline::Str("R4".into())])
             },
         ];
         let rows: Vec<Vec<Vec<Block>>> = (0..6)
@@ -712,14 +712,16 @@ fn empty_anchored_blocks_in_table_cells_keep_row_height_and_record_anchors() {
         blocks
     };
     let css = "@page { size: 400pt 320pt; margin: 40pt; } table { break-inside: avoid; }";
-    let with_ids = render_with_css(make_doc(true), css);
-    let without_ids = render_with_css(make_doc(false), css);
+    let with_ids = render_with_css(make_doc(true, false), css);
+    let without_ids = render_with_css(make_doc(false, false), css);
+    let with_link = render_with_css(make_doc(true, true), css);
     assert_eq!(without_ids.pages.len(), 1);
     assert_eq!(
         with_ids.pages.len(),
         1,
         "empty anchored div in cell must not add a blank line or split keep-together table"
     );
+    assert_eq!(with_link.pages.len(), 1);
     assert_eq!(
         with_ids.pages[0].drawn().text,
         without_ids.pages[0].drawn().text,
@@ -736,7 +738,7 @@ fn empty_anchored_blocks_in_table_cells_keep_row_height_and_record_anchors() {
             with_ids.named_dests
         );
     }
-    assert_eq!(with_ids.annots.len(), 1, "link to #a0 must resolve");
+    assert_eq!(with_link.annots.len(), 1, "link to #a0 must resolve");
 
     let placement_table = |with_ids: bool| {
         let div = |id: &str, children: Vec<Block>| {
@@ -806,7 +808,7 @@ fn css_pre_per_side_borders_draw_configured_sides() {
     let left_ops = &left_only.pages[0].drawn().text;
     assert!(
         left_ops.contains("paint: Fill")
-            && left_ops.contains("color: [1.0, 0.0, 0.0]")
+            && left_ops.contains("stroke: Some([1.0, 0.0, 0.0])")
             && left_ops.contains("width: Some(3.0)")
             && left_ops.contains("paint: Stroke"),
         "pre border-left must draw red 3pt stroke: {left_ops}"
@@ -818,9 +820,9 @@ fn css_pre_per_side_borders_draw_configured_sides() {
     );
     let tb_ops = &top_bottom.pages[0].drawn().text;
     assert!(
-        tb_ops.contains("color: [0.0, 0.0, 1.0]")
+        tb_ops.contains("stroke: Some([0.0, 0.0, 1.0])")
             && tb_ops.contains("width: Some(1.0)")
-            && tb_ops.contains("color: [0.0, 1.0, 0.0]")
+            && tb_ops.contains("stroke: Some([0.0, 1.0, 0.0])")
             && tb_ops.contains("width: Some(2.0)"),
         "pre border-top and border-bottom must draw both sides: {tb_ops}"
     );
@@ -831,9 +833,9 @@ fn css_pre_per_side_borders_draw_configured_sides() {
     );
     let mixed_ops = &mixed.pages[0].drawn().text;
     assert!(
-        mixed_ops.contains("color: [0.0, 0.0, 0.0]")
+        mixed_ops.contains("stroke: Some([0.0, 0.0, 0.0])")
             && mixed_ops.contains("width: Some(1.0)")
-            && mixed_ops.contains("color: [1.0, 0.0, 0.0]")
+            && mixed_ops.contains("stroke: Some([1.0, 0.0, 0.0])")
             && mixed_ops.contains("width: Some(3.0)"),
         "pre mixed shorthand and per-side override must draw all configured sides: {mixed_ops}"
     );

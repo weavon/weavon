@@ -1,5 +1,9 @@
 use super::*;
 
+pub(super) fn has_visible_pieces(pieces: &[Piece]) -> bool {
+    pieces.iter().any(|p| !matches!(p, Piece::Anchor(_)))
+}
+
 impl<'d> Layout<'d, '_> {
     /// Flattens the blocks of a table cell or a term into one text flow,
     /// preserving monospace code blocks, list markers and line breaks, block
@@ -31,9 +35,11 @@ impl<'d> Layout<'d, '_> {
             if self.is_hidden_block(block) {
                 continue;
             }
+            let before = out.len();
             if emitted {
                 out.push(Piece::Break);
             }
+            let content_start = out.len();
             if !measure {
                 let id = match block {
                     Block::CodeBlock(b) => b.0.id.as_str(),
@@ -50,7 +56,6 @@ impl<'d> Layout<'d, '_> {
             match block {
                 Block::Plain(inlines) | Block::Para(inlines) => {
                     self.inline_pieces(inlines, style, depth + 1, out, measure)?;
-                    emitted = true;
                 }
                 Block::LineBlock(lines) => {
                     for (number, line) in lines.iter().enumerate() {
@@ -59,16 +64,13 @@ impl<'d> Layout<'d, '_> {
                         }
                         self.inline_pieces(line, style, depth + 1, out, measure)?;
                     }
-                    emitted = true;
                 }
                 Block::CodeBlock(b) => {
                     let (attr, text) = &**b;
                     self.flow_code_block(attr, text, style, out)?;
-                    emitted = true;
                 }
                 Block::BulletList(items) => {
                     self.flow_bullet_list(items, style, depth, out, measure)?;
-                    emitted = !items.is_empty();
                 }
                 Block::OrderedList(b) => {
                     let (attributes, items) = &**b;
@@ -81,7 +83,6 @@ impl<'d> Layout<'d, '_> {
                         out.push(Piece::Space(self.ts.intern(style)?));
                         self.flow_into(item, style, depth + 1, out, measure)?;
                     }
-                    emitted = !items.is_empty();
                 }
                 Block::BlockQuote(children) => {
                     let mut qstyle = style.clone();
@@ -90,7 +91,6 @@ impl<'d> Layout<'d, '_> {
                     self.words(out, "\u{2502}", &qstyle)?;
                     out.push(Piece::Space(self.ts.intern(&qstyle)?));
                     self.flow_into(children, &qstyle, depth + 1, out, measure)?;
-                    emitted = true;
                 }
                 Block::DefinitionList(items) => {
                     let mut term_style = style.clone();
@@ -105,32 +105,39 @@ impl<'d> Layout<'d, '_> {
                             self.flow_into(def, style, depth + 1, out, measure)?;
                         }
                     }
-                    emitted = !items.is_empty();
                 }
                 Block::Header(b) => {
                     let (_, _, inlines) = &**b;
                     let mut hstyle = style.clone();
                     hstyle.bold = true;
                     self.inline_pieces(inlines, &hstyle, depth + 1, out, measure)?;
-                    emitted = true;
                 }
                 Block::Div(b) => {
                     let (attr, children) = &**b;
                     self.flow_div(attr, children, style, depth, out, measure)?;
-                    emitted = !children.is_empty();
                 }
                 Block::Figure(b) => {
                     let (_, caption, children) = &**b;
+                    let fig_start = out.len();
                     self.flow_into(children, style, depth + 1, out, measure)?;
                     if !caption.long.is_empty() {
-                        out.push(Piece::Break);
+                        let had_children =
+                            has_visible_pieces(out.get(fig_start..).unwrap_or_default());
+                        let cap_before = out.len();
+                        if had_children {
+                            out.push(Piece::Break);
+                        }
+                        let cap_start = out.len();
                         self.flow_into(&caption.long, style, depth + 1, out, measure)?;
+                        if had_children
+                            && !has_visible_pieces(out.get(cap_start..).unwrap_or_default())
+                        {
+                            out.remove(cap_before);
+                        }
                     }
-                    emitted = true;
                 }
                 Block::HorizontalRule => {
                     self.words(out, "---", style)?;
-                    emitted = true;
                 }
                 Block::RawBlock(b) => {
                     let (format, text) = &**b;
@@ -147,9 +154,13 @@ impl<'d> Layout<'d, '_> {
                     let text = stringify_blocks(slice::from_ref(other));
                     if !text.trim().is_empty() {
                         self.words(out, &text, style)?;
-                        emitted = true;
                     }
                 }
+            }
+            if has_visible_pieces(out.get(content_start..).unwrap_or_default()) {
+                emitted = true;
+            } else if content_start > before {
+                out.remove(before);
             }
         }
         Ok(())

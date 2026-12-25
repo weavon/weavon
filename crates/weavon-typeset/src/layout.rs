@@ -408,7 +408,7 @@ enum FrameKind {
     },
     Code {
         fill: Option<Rgb>,
-        border: Option<(Rgb, f64)>,
+        borders: [Option<(Rgb, f64)>; 4],
     },
     Box {
         fill: Option<Rgb>,

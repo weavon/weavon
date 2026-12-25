@@ -505,12 +505,16 @@ impl<'d> Layout<'d, '_> {
                 fill(out, tint, frame.x, bottom, frame.w, height);
                 fill(out, accent, frame.x, bottom, 3.0, height);
             }
-            FrameKind::Code { fill: bg, border } => {
+            FrameKind::Code { fill: bg, borders } => {
                 if let Some(color) = bg {
                     fill(out, color, frame.x, bottom, frame.w, height);
                 }
-                if let Some((stroke, width)) = border {
+                if let Some((stroke, width)) = borders[0]
+                    && borders.iter().all(|border| *border == borders[0])
+                {
                     stroke_rect_width(out, stroke, width, frame.x, bottom, frame.w, height);
+                } else {
+                    stroke_box_borders(out, &borders, [frame.x, bottom, frame.w, height]);
                 }
             }
             FrameKind::Box {

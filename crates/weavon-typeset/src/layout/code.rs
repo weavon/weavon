@@ -150,14 +150,14 @@ impl<'d> Layout<'d, '_> {
             Some(fill) => fill,
             None => Some(default_fill),
         };
-        let frame_border = if rule.has_border() {
-            rule.resolved_border(default_border)
+        let frame_borders = if rule.has_border() {
+            rule.resolved_borders(default_border)
         } else {
-            Some((default_border, 0.5))
+            [Some((default_border, 0.5)); 4]
         };
         let frame_kind = FrameKind::Code {
             fill: frame_fill,
-            border: frame_border,
+            borders: frame_borders,
         };
         let pad = frame_kind.padding();
         self.begin_frame(frame_kind, x, w, 2.0 * pad + lh)?;
