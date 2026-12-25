@@ -57,6 +57,7 @@ const GLOBAL_STATE: (&str, &str) = (
     r#"  void *ud_warn;         /* auxiliary data to 'warnf' */
   void *weavon_ctrl;  /* the 'VmControl' of 'runtime.rs' */
   int weavon_host_steps;  /* steps between two calls of the host hook, or 0 */
+  struct WeavonLpegMatch *weavon_match;  /* running matches, innermost first */
 "#,
 );
 
@@ -331,7 +332,11 @@ const INSTRUMENTED_FILES: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "#include \"ltm.h\"\n",
-                "#include \"ltm.h\"\n\nstatic int weavon_refuses_finalizer (lua_State *L, GCObject *o, Table *mt);\n",
+                "#include \"ltm.h\"\n\nstatic int weavon_refuses_finalizer (lua_State *L, GCObject *o, Table *mt);\nstatic void weavon_mark_matches (global_State *g);\n",
+            ),
+            (
+                "  markobject(g, L);  /* mark running thread */\n",
+                "  markobject(g, L);  /* mark running thread */\n  weavon_mark_matches(g);\n",
             ),
             (
                 "  if (tofinalize(o) ||                 /* obj. is already marked... */\n",
@@ -483,7 +488,7 @@ const INSTRUMENTED_FILES: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "  g->ud_warn = NULL;\n",
-                "  g->ud_warn = NULL;\n  g->weavon_ctrl = NULL;\n  g->weavon_host_steps = 0;\n",
+                "  g->ud_warn = NULL;\n  g->weavon_ctrl = NULL;\n  g->weavon_host_steps = 0;\n  g->weavon_match = NULL;\n",
             ),
         ],
     ),
@@ -572,9 +577,6 @@ pub(super) fn generate(lua_dir: &Path, out: &Path) -> std::io::Result<()> {
         "extern void weavon_throw_stopped(lua_State *L);\n",
         "extern size_t weavon_stack_left(const void *at);\n",
         "extern int weavon_cstack_short(void);\n",
-        "extern void *weavon_lpeg_growcap(lua_State *L, void *capture, size_t old_copy_bytes, size_t new_bytes, int caplist_idx);\n",
-        "extern void *weavon_lpeg_caplist(lua_State *L, int caplist_idx);\n",
-        "extern void weavon_lpeg_caplist_free(lua_State *L, int caplist_idx);\n",
         "extern void *weavon_get_ctrl(lua_State *L);\n",
         "extern void weavon_ctrl_drop_rs(void *ctrl);\n",
         "extern int weavon_check_alloc_rs(void *ctrl, size_t lua_used, size_t extra_bytes);\n",

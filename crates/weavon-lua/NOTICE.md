@@ -43,19 +43,24 @@ the copy. The files in `lpeg-1.1.0/` stay unchanged.
   length of its format (`lpcap.c`). `newtree` charges the size of each new
   tree, and `correctassociativity` charges each node that it moves
   (`lptree.c`). `runtimecap` removes the old values of a match-time
-  capture with one rotation (`lpcap.c`). The capture list of a match is a
-  userdata that the garbage collector owns (`src/bridge.c`).
+  capture with one rotation (`lpcap.c`).
+- A match owns its capture list, its backtrack stack, its subject, its code
+  and its table of values through a record in the C frame of `lp_match`. No
+  slot of the Lua stack and no entry of the registry holds the record. The
+  match runs in a protected call, so the two arrays are free after a result
+  and after an error (`lptree.c`, `lpvm.c`, `lpcap.c`, `src/weavon_state.c`).
+- `stringcap` reads its format again after each nested capture, because the
+  capture can run a script (`lpcap.c`).
 - `pushnestedvalues` and `numcap` check the Lua stack before they push a
   value after the values of nested captures (`lpcap.c`).
 - The garbage collector owns the compiled code of a pattern. The code is a
-  userdata in user value 2 of the pattern, with a metatable that only
+  userdata in user value 2 of the pattern, and it starts with a tag that only
   `lpcode.c` sets (`lpcode.c`, `lptree.c`). `Pattern` has no field `code`
   (`lptree.h`). `freecode` and `lp_gc` are removed, so a pattern has no
   `__gc` metamethod.
-- `lp_match` keeps the code of the pattern on its stack, above its
-  arguments, so the stack indexes of `lptypes.h` and `lpcap.c` move by
-  one. `lp_match` and `lp_printcode` read the code on each call and check
-  its metatable.
+- `lp_match` and `lp_printcode` read the code on each call and check its
+  tag. `lp_match` also refuses a pattern whose `ktable` is not a table
+  (`lptree.c`).
 - A new pattern shares one empty table as its `ktable`, in place of the
   pattern metatable (`lptree.c`).
 - `newtree` refuses a tree with more nodes than `MAXTREESIZE` with the Lua
@@ -111,9 +116,10 @@ changes the copy. The files in `lua-5.4.8/` stay unchanged. The comments of
   (`lgc.c`, `src/weavon_finalizer.c`).
 - The functions of `src/debug_guard.c` take the place of each function of
   `debug` except `traceback` (`ldblib.c`).
-- `global_State` has fields for the limits of the state and for the hook that
-  counts instructions. `lua_close` releases the limits (`lstate.h`,
-  `lstate.c`, `src/weavon_state.c`).
+- `global_State` has fields for the limits of the state, for the hook that
+  counts instructions and for the running matches of LPeg. The collector
+  marks the values of these matches, and `lua_close` releases the limits
+  (`lstate.h`, `lstate.c`, `lgc.c`, `src/weavon_state.c`).
 - The pool of `src/pool.rs` closes each file that a script opened
   (`liolib.c`). A change of the locale marks the state, so the pool does
   not use it again (`loslib.c`).

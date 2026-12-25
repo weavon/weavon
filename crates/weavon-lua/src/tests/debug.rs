@@ -370,36 +370,6 @@ fn a_script_hook_with_the_largest_count_runs_after_that_count() {
 }
 
 #[test]
-fn a_script_cannot_run_the_finalizer_of_a_capture_list() {
-    let output = filter_value(
-        r#"
-        local reached, refused = 0, 0
-        local letter = lpeg.C(lpeg.P'a')
-        local p = letter
-        for i = 1, 40 do p = p * letter end
-        p = p * lpeg.Cmt(lpeg.P'b', function()
-          for i = 1, 20 do
-            local name, value = debug.getlocal(2, i)
-            if not name then break end
-            local mt = type(value) == 'userdata' and debug.getmetatable(value)
-            local gc = type(mt) == 'table' and rawget(mt, '__gc')
-            if gc then
-              reached = reached + 1
-              for _, target in ipairs({ value, io.stdout, {} }) do
-                if not pcall(gc, target) then refused = refused + 1 end
-              end
-            end
-          end
-          return true
-        end) * lpeg.C(lpeg.P'c')
-        local captures = table.pack(p:match(string.rep('a', 41) .. 'bc'))
-        return reached .. ' ' .. refused .. ' ' .. captures.n .. ' ' .. captures[captures.n]
-        "#,
-    );
-    assert_eq!(output, "1 3 42 c");
-}
-
-#[test]
 fn a_script_hook_that_changes_the_locals_of_its_function_keeps_working() {
     let output = filter_value(
         r#"
@@ -464,42 +434,6 @@ fn an_object_with_the_metatable_of_another_type_has_no_type() {
         "#,
     );
     assert_eq!(output, "false true false false ab");
-}
-
-/// Calls `action` in a match that has a capture list on the heap.
-const IN_A_MATCH: &str = r#"
-    local function in_a_match(action)
-      local many = lpeg.Ct((lpeg.C(1) * lpeg.Cmt(lpeg.P(true), function(_, position)
-        for i = 1, position == 200 and 20 or 0 do
-          local name, value = debug.getlocal(2, i)
-          if not name then break end
-          local mt = type(value) == 'userdata' and debug.getmetatable(value)
-          if type(mt) == 'table' and rawget(mt, '__metatable') == false then
-            local other = action(mt)
-            if other then debug.setlocal(2, i, other) end
-          end
-        end
-        return position
-      end)) ^ 0)
-      return many:match(string.rep('a', 4000))
-    end
-"#;
-
-#[test]
-fn a_capture_list_is_used_only_by_its_own_type() {
-    let output = filter_value(&format!(
-        r#"{IN_A_MATCH}
-        local found = false
-        local captures = in_a_match(function(mt)
-          found = true
-          for i = 1, 20 do debug.setmetatable(pandoc.Str 'victim', mt) end
-          collectgarbage() collectgarbage()
-        end)
-        local _, message = pcall(in_a_match, function() return pandoc.Str 'other' end)
-        return tostring(found) .. ' ' .. #captures .. ' ' .. message:match 'capture list.*'
-        "#
-    ));
-    assert_eq!(output, "true 4000 capture list expected, got userdata");
 }
 
 #[test]
