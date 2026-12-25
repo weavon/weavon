@@ -115,23 +115,31 @@ mod tests {
     }
 
     #[test]
-    fn the_template_takes_one_line_break_from_the_end_of_the_body() {
+    fn standalone_body_keeps_trailing_line_breaks_and_empty_body_is_truthy() {
         let raw = |text: &str| Block::raw_block(Format::new("html"), text.into());
         let para = || Block::Para(vec![Inline::Str("a".into())]);
         let plain_break = Block::Plain(vec![Inline::Str("a".into()), Inline::LineBreak]);
         for (blocks, expected) in [
             (vec![para()], "A\n<p>a</p>\nB\n"),
-            (vec![raw("<!-- c -->\n")], "A\n<!-- c -->\nB\n"),
+            (vec![raw("<!-- c -->\n")], "A\n<!-- c -->\n\nB\n"),
             (
                 vec![para(), raw("<!-- c -->\n\n\n")],
-                "A\n<p>a</p>\n<!-- c -->\n\n\nB\n",
+                "A\n<p>a</p>\n<!-- c -->\n\n\n\nB\n",
             ),
             (vec![raw("\n<hr>")], "A\n\n<hr>\nB\n"),
-            (vec![plain_break], "A\na<br />\nB\n"),
+            (vec![plain_break], "A\na<br />\n\nB\n"),
             (vec![], "A\n\nB\n"),
         ] {
             assert_eq!(render(blocks, None, "A\n$body$\nB\n"), expected);
         }
+        assert_eq!(
+            render(vec![], None, "[$if(body)$T$else$F$endif$|$body$|]\n"),
+            "[T||]\n"
+        );
+        assert_eq!(
+            render(vec![raw("<!-- c -->\n")], None, "A[$body$]B\n"),
+            "A[<!-- c -->\n]B\n"
+        );
     }
 
     #[test]
@@ -163,13 +171,27 @@ mod tests {
     fn the_end_of_each_title_section_adds_a_line_break() {
         let blocks = || vec![header(1, "a"), header(2, "b"), header(3, "c")];
         let output = render(blocks(), Some(SlideFormat::Slidy), "$body$\nB\n");
-        assert!(output.ends_with("<h1>c</h1>\n</div>\n\nB\n"), "{output}");
+        assert!(output.ends_with("<h1>c</h1>\n</div>\n\n\nB\n"), "{output}");
         let output = render(
             blocks().split_off(1),
             Some(SlideFormat::Slidy),
             "$body$\nB\n",
         );
+        assert!(output.ends_with("<h1>c</h1>\n</div>\n\nB\n"), "{output}");
+        let output = render(
+            blocks().split_off(2),
+            Some(SlideFormat::Slidy),
+            "$body$\nB\n",
+        );
         assert!(output.ends_with("<h1>c</h1>\n</div>\nB\n"), "{output}");
+        let mut with_second_top = blocks();
+        with_second_top.push(header(1, "d"));
+        let output = render(with_second_top, Some(SlideFormat::Slidy), "$body$\nB\n");
+        assert!(
+            output.contains("<h1>c</h1>\n</div>\n\n\n<div id=\"d\""),
+            "{output}"
+        );
+        assert!(output.ends_with("<h1>d</h1>\n\n</div>\n\nB\n"), "{output}");
     }
 
     #[test]
