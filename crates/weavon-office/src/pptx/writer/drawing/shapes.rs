@@ -1,7 +1,7 @@
 use weavon_archive::xml::{XmlBudget, XmlLimits};
 
 use crate::package::PartXml;
-use weavon_ast::{Attr, Target};
+use weavon_ast::{Attr, Inline, Target};
 use weavon_core::LogMessage;
 
 use super::super::super::reference::TREE;
@@ -137,11 +137,11 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
                 } else {
                     String::new()
                 };
+                let margin = 342_900 * (level as u64 + 1);
+                weavon_data::push_wrap_u64(xml, " indent=\"-342900\" marL=\"", margin, "\"");
                 let (before, after) = if imported {
                     (&*start, "")
                 } else {
-                    let margin = 342_900 * (level as u64 + 1);
-                    weavon_data::push_wrap_u64(xml, " indent=\"-342900\" marL=\"", margin, "\"");
                     ("", &*start)
                 };
                 push_alignment(xml, alignment);
@@ -166,6 +166,14 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             }
             self.code_runs(xml, attr, text)?;
         } else {
+            let prefix = if prefix.is_empty()
+                && !matches!(para.bullet, Bullet::None)
+                && matches!(para.inlines.first(), Some(Inline::Code(_)))
+            {
+                "\u{200b}"
+            } else {
+                prefix
+            };
             self.runs(xml, para.inlines, para.depth, style, prefix)?;
         }
         xml.push_str("</a:p>");
