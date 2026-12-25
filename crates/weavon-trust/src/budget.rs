@@ -127,3 +127,26 @@ fn weight(object: &Object) -> usize {
 fn dict_weight(dict: &Dict) -> usize {
     1 + dict.iter().map(|(_, value)| weight(value)).sum::<usize>()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn take_clears_stale_reason_so_limit_is_never_masked() {
+        let mut budget = Budget::new(2);
+        let _dropped = budget.fail(TrustError::Refused("stale"));
+        let step = budget.take(3);
+        assert!(matches!(
+            budget.explain(step),
+            Err(TrustError::Limit("max_values"))
+        ));
+
+        let mut budget = Budget::new(10);
+        let err = budget.fail(TrustError::Refused("kept"));
+        assert!(matches!(
+            budget.explain::<()>(Err(err)),
+            Err(TrustError::Refused("kept"))
+        ));
+    }
+}
