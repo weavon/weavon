@@ -599,9 +599,9 @@ FAULTS = [
     (
         "T80",
         "a run that has PDF objects saves a format",
-        "format.rs",
-        "if !is_complete || !self.pdf.fits_in_format() {",
-        "if !is_complete {",
+        "pdf/mod.rs",
+        "if !is_empty || *makes_pdf == Some(true) {",
+        "if false {",
     ),
     (
         "T81",
@@ -609,6 +609,20 @@ FAULTS = [
         "display_list.rs",
         "        let Some(left) = self.open_scopes.checked_sub(1) else {\n            return false;\n        };\n",
         "        let left = self.open_scopes.saturating_sub(1);\n",
+    ),
+    (
+        "T82",
+        "each color stack starts each page",
+        "pdf/mod.rs",
+        "        if starts_page {\n",
+        "        if starts_page || true {\n",
+    ),
+    (
+        "T83",
+        "a word in a string ends an object of a PDF file",
+        "pdf/pages.rs",
+        "if !matches!(first, b'(' | b'/' | b'%')",
+        "if *first > 0",
     ),
 ]
 
