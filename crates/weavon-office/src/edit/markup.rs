@@ -5,7 +5,8 @@ use weavon_archive::xml::{
 };
 
 use super::tree::Tree;
-use super::types::{EditResult, invalid_value, parse_error};
+use super::types::EditResult;
+use crate::gather::Gather as _;
 
 /// XML end-of-line handling reads a literal carriage return as a line feed,
 /// so a carriage return becomes the character reference `&#13;`.
@@ -27,6 +28,16 @@ pub(crate) fn attr(value: &str) -> String {
     out
 }
 
+/// An empty element with the attributes `values`.
+pub(super) fn element(name: &str, values: &[(&str, &str)]) -> Vec<u8> {
+    let mut out = weavon_data::concat2("<", name);
+    for (key, value) in values {
+        weavon_data::push_slices(&mut out, &[" ", key, "=\"", &attr(value), "\""]);
+    }
+    out.push_str("/>");
+    out.into_bytes()
+}
+
 const PLAIN_SIZES: Range<f64> = 1e-5..1e16;
 
 pub(crate) fn number(number: f64) -> String {
@@ -42,10 +53,12 @@ pub(crate) fn number(number: f64) -> String {
 
 pub(super) fn check_text(text: &str) -> EditResult<()> {
     match first_invalid_xml_char(text) {
-        Some((offset, ch)) => Err(invalid_value(format!(
-            "The text has the character U+{:04X} at byte {offset}, which XML does not allow",
-            u32::from(ch)
-        ))),
+        Some((offset, ch)) => Err(edit_err!(
+            InvalidValue,
+            "The text has the character U+{} at byte {}, which XML does not allow",
+            format_args!("{:04X}", u32::from(ch)),
+            offset
+        )),
         None => Ok(()),
     }
 }
@@ -56,7 +69,7 @@ pub(super) enum Item {
 }
 
 pub(super) fn rewrite_list(
-    tree: &Tree<'_>,
+    tree: &Tree,
     parent: usize,
     items: &[Range<usize>],
     order: Vec<Item>,
@@ -69,10 +82,10 @@ pub(super) fn rewrite_list(
                 Item::Existing(_) => None,
             })
             .flatten()
-            .collect();
+            .gather();
         return append_child(tree, parent, &content);
     };
-    let bytes = tree.bytes;
+    let bytes = tree.bytes.as_slice();
     let region = first.start..last.end;
     let gaps: Vec<&[u8]> = items
         .windows(2)
@@ -80,7 +93,7 @@ pub(super) fn rewrite_list(
             [a, b] => bytes.get(a.end..b.start),
             _ => None,
         })
-        .collect();
+        .gather();
     let mut out = Vec::new();
     for (idx, item) in order.into_iter().enumerate() {
         if idx > 0 {
@@ -105,7 +118,14 @@ pub(super) fn rewrite_list(
     }
 }
 
-pub(super) fn set_attr(tree: &Tree<'_>, idx: usize, name: &str, value: &str) -> Splice {
+pub(super) fn insert(at: usize, bytes: Vec<u8>) -> Splice {
+    Splice {
+        range: at..at,
+        bytes,
+    }
+}
+
+pub(super) fn set_attr(tree: &Tree, idx: usize, name: &str, value: &str) -> Splice {
     if let Some(range) = tree.raw_attr_range(idx, name) {
         return Splice {
             range,
@@ -119,13 +139,10 @@ pub(super) fn set_attr(tree: &Tree<'_>, idx: usize, name: &str, value: &str) -> 
         1
     };
     let at = tag.end - close;
-    Splice {
-        range: at..at,
-        bytes: format!(" {name}=\"{}\"", attr(value)).into_bytes(),
-    }
+    insert(at, format!(" {name}=\"{}\"", attr(value)).into_bytes())
 }
 
-pub(super) fn append_child(tree: &Tree<'_>, idx: usize, content: &[u8]) -> Splice {
+pub(super) fn append_child(tree: &Tree, idx: usize, content: &[u8]) -> Splice {
     match tree.inner(idx) {
         Some(inner) => Splice {
             range: inner.end..inner.end,
@@ -142,7 +159,7 @@ pub(super) fn append_child(tree: &Tree<'_>, idx: usize, content: &[u8]) -> Splic
 }
 
 pub(super) fn extend(
-    tree: &Tree<'_>,
+    tree: &Tree,
     idx: usize,
     values: &[(&str, String)],
     content: &[u8],
@@ -151,7 +168,7 @@ pub(super) fn extend(
         let mut splices: Vec<Splice> = values
             .iter()
             .map(|(name, value)| set_attr(tree, idx, name, value))
-            .collect();
+            .gather();
         if !content.is_empty() {
             splices.push(Splice {
                 range: inner.end..inner.end,
@@ -173,39 +190,35 @@ pub(super) fn extend(
 }
 
 pub(super) fn element_with(
-    tree: &Tree<'_>,
+    tree: &Tree,
     idx: usize,
     values: &[(&str, String)],
 ) -> EditResult<Vec<u8>> {
     let edits = values
         .iter()
         .map(|(name, value)| set_attr(tree, idx, name, value))
-        .collect();
+        .gather();
     apply_within(tree, tree.outer(idx), edits)
 }
 
 pub(super) fn apply_within(
-    tree: &Tree<'_>,
+    tree: &Tree,
     range: Range<usize>,
     edits: Vec<Splice>,
 ) -> EditResult<Vec<u8>> {
     let shift = |at: usize| {
         at.checked_sub(range.start)
-            .ok_or_else(|| parse_error("An edit is outside its element"))
+            .ok_or_else(|| edit_err!(Parse, "An edit is outside its element"))
     };
-    let edits = edits
-        .into_iter()
-        .map(|splice| {
-            Ok(Splice {
-                range: shift(splice.range.start)?..shift(splice.range.end)?,
-                bytes: splice.bytes,
-            })
-        })
-        .collect::<EditResult<_>>()?;
-    apply(tree.slice(range), edits)
+    let mut shifted = Vec::with_capacity(edits.len());
+    for Splice { range, bytes } in edits {
+        let range = shift(range.start)?..shift(range.end)?;
+        shifted.push(Splice { range, bytes });
+    }
+    apply(tree.slice(range), shifted)
 }
 
-fn opened(tree: &Tree<'_>, idx: usize, tag: &[u8], content: &[u8]) -> Vec<u8> {
+fn opened(tree: &Tree, idx: usize, tag: &[u8], content: &[u8]) -> Vec<u8> {
     let name = tree.el(idx).map_or_else(String::new, |el| {
         super::tree::qualified(el.name.prefix.as_deref(), el.name.local.as_str())
     });
@@ -220,7 +233,7 @@ fn opened(tree: &Tree<'_>, idx: usize, tag: &[u8], content: &[u8]) -> Vec<u8> {
     bytes
 }
 
-pub(super) fn open_tag_without(tree: &Tree<'_>, idx: usize, names: &[&str]) -> Vec<u8> {
+pub(super) fn open_tag_without(tree: &Tree, idx: usize, names: &[&str]) -> Vec<u8> {
     let tag = tree.start_tag(idx);
     let mut out = Vec::new();
     let mut at = tag.start;
@@ -238,7 +251,7 @@ pub(super) fn open_tag_without(tree: &Tree<'_>, idx: usize, names: &[&str]) -> V
     end.trim_ascii_end().to_vec()
 }
 
-pub(super) fn remove(tree: &Tree<'_>, idx: usize) -> Splice {
+pub(super) fn remove(tree: &Tree, idx: usize) -> Splice {
     Splice {
         range: tree.outer(idx),
         bytes: Vec::new(),
@@ -250,9 +263,9 @@ pub(super) fn apply(bytes: &[u8], edits: Vec<Splice>) -> EditResult<Vec<u8>> {
     for edit in edits {
         splices
             .push(edit)
-            .map_err(|error| parse_error(format!("Two edits of one part overlap: {error}")))?;
+            .map_err(|error| edit_err!(Parse, "Two edits of one part overlap: {}", error))?;
     }
     splices
         .apply(bytes)
-        .map_err(|error| parse_error(error.to_string()))
+        .map_err(|error| edit_err!(Parse, "{}", error))
 }

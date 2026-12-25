@@ -1,15 +1,18 @@
-use weavon_archive::xml::{XmlBudget, XmlLimits};
+use weavon_archive::xml::{Splice, XmlBudget, XmlLimits};
 use weavon_archive::zip::{Archive, ArchiveError, ArchiveLimits, ArchiveOverlay};
 use weavon_core::Limits;
 use weavon_core::locator::{Locator, PageNo, Part};
 use weavon_core::revision::{AddressMove, AnalysisId, EditChange, Receipt, Revision, Sha256Digest};
 
+use super::markup;
 use super::tree::XmlPart;
 use super::types::{
     EditError, EditErrorKind, EditOptions, EditOutcome, EditResult, FillReport,
-    SEGMENTATION_VERSION, parse_error,
+    SEGMENTATION_VERSION,
 };
 use super::verify::{self, ReadDocument};
+use crate::gather::{Gather as _, Keep as _};
+use crate::texts::Quoted;
 
 pub(super) struct Parts<'a> {
     overlay: ArchiveOverlay<'a>,
@@ -25,7 +28,7 @@ impl<'a> Parts<'a> {
             .entry_names()
             .into_iter()
             .map(str::to_owned)
-            .collect();
+            .gather();
         Ok(Parts {
             overlay: ArchiveOverlay::open(bytes, archive_limits).map_err(archive_error)?,
             names,
@@ -52,12 +55,16 @@ impl<'a> Parts<'a> {
     pub(super) fn xml(&mut self, name: &str) -> EditResult<XmlPart> {
         let bytes = self
             .read(name)?
-            .ok_or_else(|| parse_error(format!("The package has no part {name}")))?;
+            .ok_or_else(|| edit_err!(Parse, "The package has no part {}", name))?;
         XmlPart::parse(name, bytes, &self.budget)
     }
 
+    pub(super) fn splice(&mut self, part: &XmlPart, edits: Vec<Splice>) -> EditResult<()> {
+        self.replace(part, markup::apply(&part.tree.bytes, edits)?)
+    }
+
     pub(super) fn replace(&mut self, part: &XmlPart, bytes: Vec<u8>) -> EditResult<()> {
-        if bytes == part.bytes {
+        if bytes == part.tree.bytes {
             return Ok(());
         }
         self.overlay
@@ -73,7 +80,7 @@ impl<'a> Parts<'a> {
 
     pub(super) fn remove(&mut self, name: &str) -> EditResult<()> {
         self.overlay.remove(name).map_err(archive_error)?;
-        self.names.retain(|known| known != name);
+        self.names.keep(|known| known != name);
         Ok(())
     }
 }
@@ -108,9 +115,11 @@ impl<'a> Session<'a> {
         let source = options.source_id();
         if let Some(page) = PageNo::new(1) {
             Locator::new(source, Part::Page { page }).map_err(|error| {
-                EditError::new(
-                    EditErrorKind::InvalidLocator,
-                    format!("The source id {source:?} is not a locator path: {error}"),
+                edit_err!(
+                    InvalidLocator,
+                    "The source id {} is not a locator path: {}",
+                    Quoted(source),
+                    error
                 )
             })?;
         }
@@ -118,9 +127,11 @@ impl<'a> Session<'a> {
         if let Some(expected) = options.expected_sha256()
             && expected != digest
         {
-            let error = EditError::new(
-                EditErrorKind::Stale,
-                format!("The source has the SHA-256 {digest}, not the expected {expected}"),
+            let error = edit_err!(
+                Stale,
+                "The source has the SHA-256 {}, not the expected {}",
+                digest,
+                expected
             );
             return Err(
                 match stale_at.and_then(|part| Locator::new(source, part.clone()).ok()) {
@@ -141,7 +152,19 @@ impl<'a> Session<'a> {
 
     pub(super) fn locator(&self, part: Part) -> EditResult<Locator> {
         Locator::new(self.options.source_id(), part)
-            .map_err(|error| EditError::new(EditErrorKind::InvalidLocator, error.to_string()))
+            .map_err(|error| edit_err!(InvalidLocator, "{}", error))
+    }
+
+    pub(super) fn locate(&self, part: EditResult<Part>) -> EditResult<Locator> {
+        self.locator(part?)
+    }
+
+    pub(super) fn replaced(&mut self, locator: Locator, before: &str, after: &str) {
+        self.changes.push(EditChange::Replaced {
+            locator,
+            before: text_digest(before),
+            after: text_digest(after),
+        });
     }
 
     pub(super) fn finish(
@@ -161,13 +184,11 @@ impl<'a> Session<'a> {
         let written = parts.overlay.write().map_err(archive_error)?;
         let limits = options.limits();
         if written.bytes.len() as u64 > limits.max_output_size {
-            return Err(EditError::new(
-                EditErrorKind::Limit,
-                format!(
-                    "The output has {} bytes, more than the limit of {}",
-                    written.bytes.len(),
-                    limits.max_output_size
-                ),
+            return Err(edit_err!(
+                Limit,
+                "The output has {} bytes, more than the limit of {}",
+                written.bytes.len(),
+                limits.max_output_size
             ));
         }
         let output_limits = verify::output_limits(limits);

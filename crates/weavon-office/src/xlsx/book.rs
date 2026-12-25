@@ -1,4 +1,5 @@
 use super::*;
+use crate::gather::Gather as _;
 
 type Cells = Vec<(locator::Cell, String)>;
 
@@ -99,7 +100,7 @@ impl<'a> Book<'a> {
                     Some("hidden" | "veryHidden")
                 ),
             })
-            .collect();
+            .gather();
         let remaining_text = context
             .limits
             .max_input_size

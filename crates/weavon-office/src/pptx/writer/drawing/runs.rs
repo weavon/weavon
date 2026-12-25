@@ -178,14 +178,8 @@ impl<'c> Builder<'_, '_, 'c> {
                                 QuoteType::DoubleQuote => ("“", "”"),
                             };
                             work.push(Run::Text(right, style));
-                            work.extend(
-                                children
-                                    .iter()
-                                    .rev()
-                                    .map(|child| Run::Inline(child, level + 1, style)),
-                            );
                             out.text(left, style);
-                            continue;
+                            children
                         }
                         Inline::Math(kind, text) => {
                             self.push_math(&mut out, style, *kind, text);

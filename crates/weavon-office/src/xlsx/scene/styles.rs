@@ -302,7 +302,7 @@ fn gradient(colors: &Colors, element: &XmlElement) -> Option<Fill> {
                 Paint::new(color),
             ))
         })
-        .collect();
+        .gather();
     let at = |name| attr_f64(element, name).unwrap_or(0.0);
     let path = if element.attr_unqualified("type") == Some("path") {
         GradientPath::Radial {

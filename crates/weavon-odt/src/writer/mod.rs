@@ -32,6 +32,7 @@ use weavon_layout::{Doc, cr, hcat, nest, text, vcat};
 use weavon_templates::{Template, Val};
 
 use self::package::Resources;
+use crate::gather::Gather as _;
 
 const BODY: &str = "Text_20_body";
 const FIRST: &str = "First_20_paragraph";
@@ -202,22 +203,21 @@ fn render(
         {
             fields.insert("abstract", Val::Simple(para("Abstract", content)));
         }
-        let styles = vcat(
-            renderer
-                .text_styles
-                .iter()
-                .map(text)
-                .chain([text(FRAME_STYLES)])
-                .chain(
-                    renderer
-                        .paragraph_styles
-                        .iter()
-                        .chain(&renderer.table_styles)
-                        .chain(renderer.list_styles.iter().map(|(_, v)| v))
-                        .map(text),
-                ),
-        );
-        fields.insert("automatic-styles", Val::Simple(styles));
+        let mut styles = Vec::new();
+        for names in [
+            &renderer.text_styles[..],
+            &[FRAME_STYLES.to_owned()],
+            &renderer.paragraph_styles,
+            &renderer.table_styles,
+        ] {
+            for style in names {
+                styles.push(text(style));
+            }
+        }
+        for (_, style) in &renderer.list_styles {
+            styles.push(text(style));
+        }
+        fields.insert("automatic-styles", Val::Simple(vcat(styles)));
         fields.insert("body", Val::Simple(body));
         fields
             .0
@@ -336,18 +336,12 @@ impl Renderer<'_> {
                     }
                 }
                 Block::Table(table) => {
-                    let rows = table
-                        .head
-                        .rows
-                        .iter()
-                        .chain(
-                            table
-                                .bodies
-                                .iter()
-                                .flat_map(|body| body.head.iter().chain(&body.body)),
-                        )
-                        .chain(&table.foot.rows);
-                    for (index, row) in rows.enumerate() {
+                    let mut parts = vec![&table.head.rows];
+                    for body in &table.bodies {
+                        parts.extend([&body.head, &body.body]);
+                    }
+                    parts.push(&table.foot.rows);
+                    for (index, row) in parts.into_iter().flatten().enumerate() {
                         if index > 0 {
                             out.push(Inline::LineBreak);
                         }
@@ -588,8 +582,8 @@ impl Renderer<'_> {
                     depth + 1,
                 )?;
                 match self.options.figure_caption_position {
-                    CaptionPosition::CaptionAbove => vcat([caption, content]),
-                    CaptionPosition::CaptionBelow => vcat([content, caption]),
+                    CaptionPosition::CaptionAbove => vcat(vec![caption, content]),
+                    CaptionPosition::CaptionBelow => vcat(vec![content, caption]),
                 }
             }
         })
@@ -617,7 +611,7 @@ impl Renderer<'_> {
             let prefix = text(format!(
                 "{label} <text:sequence text:ref-name=\"{name}\" text:name=\"{category}\" text:formula=\"ooow:{category}+1\" style:num-format=\"1\">{index}</text:sequence>: "
             ));
-            return Ok(vcat([
+            return Ok(vcat(vec![
                 para(&style, prefix + self.inlines(inlines, depth)?),
                 self.blocks(rest, Some(&style), depth, true)?,
             ]));
@@ -817,14 +811,23 @@ impl Renderer<'_> {
         });
         match highlighted {
             Some(Ok(code)) => {
-                vcat(code.lines.iter().map(|line| {
-                    // Pandoc escapes the text of each token on its own.
-                    let spans = hcat(line.iter().map(|(kind, value)| {
-                        let content = code_text(value, tab_stop, true);
-                        span(&weavon_ast::join_text!(kind.name(), "Tok"), text(content))
-                    }));
-                    para("Preformatted_20_Text", cr() + spans + cr())
-                }))
+                vcat(
+                    code.lines
+                        .iter()
+                        .map(|line| {
+                            // Pandoc escapes the text of each token on its own.
+                            let mut spans = cr();
+                            for (kind, value) in line {
+                                let content = code_text(value, tab_stop, true);
+                                spans += span(
+                                    &weavon_ast::join_text!(kind.name(), "Tok"),
+                                    text(content),
+                                );
+                            }
+                            para("Preformatted_20_Text", spans + cr())
+                        })
+                        .gather(),
+                )
             }
             Some(Err(message)) => {
                 self.context.report(LogMessage::CouldNotHighlight(
@@ -853,12 +856,16 @@ fn highlight_registry(options: &WriterOptions) -> Option<weavon_highlight::Regis
 /// Writes one paragraph for each line. As with Haskell's `lines`, a final
 /// line break does not start one more line.
 fn plain_code(code: &str, tab_stop: usize) -> Doc {
-    vcat(code.split_terminator('\n').map(|line| {
-        para(
-            "Preformatted_20_Text",
-            text(code_text(line, tab_stop, true)),
-        )
-    }))
+    vcat(
+        code.split_terminator('\n')
+            .map(|line| {
+                para(
+                    "Preformatted_20_Text",
+                    text(code_text(line, tab_stop, true)),
+                )
+            })
+            .gather(),
+    )
 }
 
 fn code_text(value: &str, tab_stop: usize, at_start: bool) -> String {

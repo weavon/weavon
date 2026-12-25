@@ -11,6 +11,7 @@ use weavon_scene::{
 };
 
 use super::*;
+use crate::gather::Gather as _;
 use styles::{Change, Styles};
 
 mod number;
@@ -171,7 +172,7 @@ impl SceneFill {
                 .filter_map(|(cell, (row, col))| {
                     Some((cell, section.grid.index_of(cell_pos(row, col)?)?))
                 })
-                .collect();
+                .gather();
             (TreePath::top(at as u32), indexes)
         });
         let section = self
@@ -374,7 +375,7 @@ impl SceneFill {
                 .runs
                 .into_iter()
                 .map(|(text, format)| CellRun::new(text, format.unwrap_or(font)))
-                .collect();
+                .gather();
             if let Some(runs) = NonEmpty::new(runs) {
                 cell.text = CellText::Rich { runs };
             }
@@ -437,7 +438,7 @@ fn runs(
 
 fn children<'a>(parent: Option<&'a XmlElement>, ns: &str, name: &str) -> Vec<&'a XmlElement> {
     match parent {
-        Some(parent) => parent.children_ns(ns, name).collect(),
+        Some(parent) => parent.children_ns(ns, name).gather(),
         None => Vec::new(),
     }
 }

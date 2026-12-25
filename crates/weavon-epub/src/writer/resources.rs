@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::io::ErrorKind;
 
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_archive::media::{
     OCTET_STREAM, decode_data_uri, extension_for_mime, image_size_and_mime, mime_from_extension,
 };
@@ -302,7 +303,7 @@ pub(super) fn styles(
         Some(value) => std::slice::from_ref(value),
         None => &[],
     };
-    let mut paths: Vec<String> = paths.iter().filter_map(value_text).collect();
+    let mut paths: Vec<String> = paths.iter().filter_map(value_text).gather();
     let defaults = paths.is_empty();
     if defaults {
         paths.push("epub.css".into());
@@ -310,7 +311,7 @@ pub(super) fn styles(
     let mut out = Vec::with_capacity(paths.len());
     for (index, source) in paths.into_iter().enumerate() {
         let bytes = if defaults {
-            let dirs: Vec<_> = context.state.all_data_dirs().map(Into::into).collect();
+            let dirs: Vec<_> = context.state.all_data_dirs().map(Into::into).gather();
             let css = if context.compat_mode().is_native() {
                 weavon_data::cold::EPUB_CSS
             } else {

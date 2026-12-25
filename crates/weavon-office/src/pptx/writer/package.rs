@@ -20,7 +20,7 @@ pub(super) fn finish(
             .main_rels
             .iter()
             .filter(|rel| rel_kind(rel, "slideMaster"))
-            .filter_map(|rel| rel.id.strip_prefix("rId")?.parse::<usize>().ok())
+            .filter_map(|rel| weavon_data::parse_usize(rel.id.strip_prefix("rId")?))
             .max()
             .and_then(|id| id.checked_add(1))
             .unwrap_or(1)
@@ -88,7 +88,7 @@ pub(super) fn finish(
         .parts
         .iter()
         .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
-        .collect();
+        .gather();
     entries.sort_cold_by(|a, b| a.0.cmp(b.0));
     write_entries(&entries, stamp, context)
 }
@@ -172,7 +172,10 @@ fn slide_id_list(
             .iter()
             .zip(list.children_ns(P, "sldId"))
         {
-            if let Some(id) = slide.attr_unqualified("id").and_then(|s| s.parse().ok()) {
+            if let Some(id) = slide
+                .attr_unqualified("id")
+                .and_then(weavon_data::parse_u32)
+            {
                 source_ids.insert(path, id);
             }
         }
@@ -233,9 +236,9 @@ fn content_types_xml(reference: &Reference) -> String {
             .defaults
             .iter()
             .map(|(ext, mime)| (ext.as_str(), mime.as_str()))
-            .collect()
+            .gather()
     };
-    let mut overrides: Vec<_> = reference.overrides.iter().collect();
+    let mut overrides: Vec<_> = reference.overrides.iter().gather();
     if reference.imported {
         // pandoc_defaults already gives the order of Pandoc.
         if reference.from_shadow {

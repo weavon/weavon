@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_archive::xml::XmlElement;
 use weavon_ast::{Attr, Block, Inline};
 use weavon_core::shared::{blocks_to_inlines, text_from, words_to_inlines};
@@ -10,7 +11,7 @@ use crate::ns::{DRAW, PRESENTATION, TABLE, is_el};
 
 impl Converter<'_, '_> {
     pub(super) fn convert_presentation(&mut self, presentation: &XmlElement) -> Result<Vec<Block>> {
-        let pages: Vec<&XmlElement> = presentation.children_ns(DRAW, "page").collect();
+        let pages: Vec<&XmlElement> = presentation.children_ns(DRAW, "page").gather();
         for (index, page) in pages.iter().enumerate() {
             if let Some(name) = page.attr(DRAW, "name") {
                 self.bookmark_ids
@@ -51,7 +52,7 @@ impl Converter<'_, '_> {
         let hidden = page
             .attr(DRAW, "style-name")
             .is_some_and(|name| self.styles.is_hidden_page(name));
-        let classes = hidden.then(|| text_from("hidden")).into_iter().collect();
+        let classes = hidden.then(|| text_from("hidden")).into_iter().gather();
         out.push(Block::header(
             2,
             Attr::new(slide_id(index), classes, vec![]),

@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_archive::media::{decode_percent_bytes, is_safe_media_path, mime_from_extension};
 use weavon_archive::xml::{XmlBudget, XmlDoc, XmlLimits, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveError, ArchiveLimits, ArchiveWriter};
@@ -183,7 +184,7 @@ pub(super) fn write_fodt(
     let meta = parse_xml(&meta, "meta.xml", context)?.root;
     let styles = parse_xml(&styles, "styles.xml", context)?.root;
     Ok(weavon_core::shared::text_owned(flat_document(
-        content, &styles, meta,
+        &content, &styles, &meta,
     )))
 }
 
@@ -228,7 +229,7 @@ fn reference(
         .state
         .all_data_dirs()
         .map(ToOwned::to_owned)
-        .collect();
+        .gather();
     let explicit = options.reference_doc.as_deref();
     let path = if let Some(name) = explicit {
         Some(reference_path(name, context)?)
@@ -255,14 +256,14 @@ fn reference(
             .entry_names()
             .into_iter()
             .map(str::to_owned)
-            .collect();
+            .gather();
         if copy_parts {
             let names: Vec<_> = archive
                 .entry_names()
                 .into_iter()
                 .filter(|name| is_safe_media_path(name) && !reserved_part(name))
                 .map(str::to_owned)
-                .collect();
+                .gather();
             for name in names {
                 if let Some(bytes) = archive.read(&name).map_err(zip_error)? {
                     resources.charge(context, bytes.len(), 1)?;
@@ -391,7 +392,7 @@ fn manifest(resources: &Resources) -> String {
         MIME,
         "\" manifest:full-path=\"/\" manifest:version=\"1.3\" />\n",
     ]);
-    let mut extra_keys: Vec<&str> = resources.parts.iter().map(|(k, _)| k.as_str()).collect();
+    let mut extra_keys: Vec<&str> = resources.parts.iter().map(|(k, _)| k.as_str()).gather();
     extra_keys.sort_cold();
     let mut seen = HashSet::new();
     let listed: Vec<&str> = resources
@@ -403,7 +404,7 @@ fn manifest(resources: &Resources) -> String {
                 && resources.contains(path)
                 && seen.insert(*path)
         })
-        .collect();
+        .gather();
     for path in &listed {
         let Some((_, part)) = resources.parts.iter().find(|(k, _)| k == path) else {
             continue;

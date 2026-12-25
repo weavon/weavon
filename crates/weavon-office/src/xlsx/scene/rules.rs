@@ -143,7 +143,7 @@ fn members(ranges: &str, cells: &[Source], budget: &mut Budget) -> Result<Vec<us
         }
     }
     members.sort_cold();
-    members.dedup();
+    members.keep_runs(|a, b| a == b);
     Ok(members)
 }
 

@@ -1,7 +1,7 @@
-use std::collections::HashSet;
 use weavon_ast::SortCold as _;
 
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_archive::xml::{self, XmlElement, XmlNode};
 use weavon_ast::{Meta, MetaValue};
 use weavon_citeproc::{Lang, parse_lang};
@@ -49,14 +49,18 @@ pub(super) fn meta_xml(meta: &Meta, stamp: i64) -> String {
 /// The root has the attributes and namespace declarations of all parts in
 /// the order of their names. The sections of `content.xml` come first in
 /// each section, then the elements of the same section in `styles.xml`.
-pub(super) fn flat_document(content: XmlElement, styles: &XmlElement, meta: XmlElement) -> String {
+pub(super) fn flat_document(
+    content: &XmlElement,
+    styles: &XmlElement,
+    meta: &XmlElement,
+) -> String {
     let mut attributes: Vec<(String, String)> = Vec::new();
     let mut put_if_absent = |k: String, v: String| {
         if !attributes.iter().any(|(existing, _)| existing == &k) {
             attributes.push((k, v));
         }
     };
-    for root in [&content, styles, &meta] {
+    for root in [content, styles, meta] {
         for (prefix, uri) in &root.ns_decls {
             let name = prefix.as_ref().map_or_else(
                 || "xmlns".to_owned(),
@@ -96,58 +100,6 @@ pub(super) fn flat_document(content: XmlElement, styles: &XmlElement, meta: XmlE
         None => "document".into(),
     };
 
-    let section = |root: &XmlElement, name: &str| {
-        root.elements()
-            .find(|element| is_el(element, OFFICE, name))
-            .cloned()
-    };
-    let mut sections = vec![
-        meta.elements()
-            .find(|element| is_el(element, OFFICE, "meta"))
-            .cloned(),
-    ];
-    for name in [
-        "font-face-decls",
-        "styles",
-        "automatic-styles",
-        "master-styles",
-    ] {
-        sections.push(match (section(&content, name), section(styles, name)) {
-            (Some(mut generated), Some(inherited)) => {
-                let fonts: HashSet<String> = generated
-                    .elements()
-                    .filter_map(|font| font.attr(STYLE, "name").map(str::to_owned))
-                    .collect();
-                generated.children.extend(
-                    inherited
-                        .elements()
-                        .filter(|element| {
-                            name != "font-face-decls"
-                                || element
-                                    .attr(STYLE, "name")
-                                    .is_none_or(|font| !fonts.contains(font))
-                        })
-                        .cloned()
-                        .map(XmlNode::Element),
-                );
-                Some(generated)
-            }
-            (generated, inherited) => generated.or(inherited),
-        });
-    }
-    let merged = [
-        "meta",
-        "font-face-decls",
-        "styles",
-        "automatic-styles",
-        "master-styles",
-    ];
-    let rest = content
-        .elements()
-        .filter(|element| !merged.iter().any(|name| is_el(element, OFFICE, name)))
-        .cloned()
-        .map(Some);
-
     let mut out = weavon_data::concat3(show::DECLARATION, "<", &root);
     for (name, value) in &attributes {
         weavon_data::push3(&mut out, " ", name, "=\"");
@@ -155,11 +107,53 @@ pub(super) fn flat_document(content: XmlElement, styles: &XmlElement, meta: XmlE
         out.push('"');
     }
     out.push('>');
-    for element in sections.into_iter().chain(rest).flatten() {
-        show::element(&mut out, &element);
+    if let Some(meta) = section(meta, "meta") {
+        show::element(&mut out, meta);
+    }
+    let merged = [
+        "font-face-decls",
+        "styles",
+        "automatic-styles",
+        "master-styles",
+    ];
+    for name in merged {
+        let (generated, inherited) = (section(content, name), section(styles, name));
+        let (Some(generated), Some(inherited)) = (generated, inherited) else {
+            if let Some(element) = generated.or(inherited) {
+                show::element(&mut out, element);
+            }
+            continue;
+        };
+        let mut fonts = Vec::new();
+        if name == "font-face-decls" {
+            let names = generated
+                .elements()
+                .filter_map(|font| font.attr(STYLE, "name"));
+            fonts = names.gather();
+            fonts.sort_cold();
+        }
+        let mut joined = generated.clone();
+        for element in inherited.elements() {
+            let font = element.attr(STYLE, "name");
+            if font.is_none_or(|font| fonts.binary_search(&font).is_err()) {
+                joined.children.push(XmlNode::Element(element.clone()));
+            }
+        }
+        show::element(&mut out, &joined);
+    }
+    for element in content.elements() {
+        if !is_el(element, OFFICE, "meta")
+            && !merged.iter().any(|name| is_el(element, OFFICE, name))
+        {
+            show::element(&mut out, element);
+        }
     }
     weavon_data::push3(&mut out, "</", &root, ">");
     out
+}
+
+fn section<'a>(root: &'a XmlElement, name: &str) -> Option<&'a XmlElement> {
+    root.elements().find(|element| is_el(element, OFFICE, name))
 }
 
 fn qualified_name(name: &xml::QName) -> String {
@@ -400,16 +394,14 @@ fn metadata(meta: &Meta, timestamp: i64) -> Vec<String> {
             .0
             .get(field)
             .map(|field_value| match field_value {
-                MetaValue::MetaList(values) if field == "keywords" => values
-                    .iter()
-                    .map(keyword_text)
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                MetaValue::MetaList(values) if field == "keywords" => {
+                    values.iter().map(keyword_text).gather().join(", ")
+                }
                 _ if field == "keywords" => String::new(),
                 MetaValue::MetaList(values) => values
                     .iter()
                     .filter_map(meta_text)
-                    .collect::<Vec<_>>()
+                    .gather()
                     .join(if field == "author" { "; " } else { ", " }),
                 _ => meta_text(field_value).unwrap_or_default(),
             })

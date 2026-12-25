@@ -7,6 +7,7 @@ use weavon_core::locator::{Loc, Locator, PlainPath};
 use weavon_core::revision::{Receipt, Sha256Digest};
 
 use crate::charts::{ChartError, ChartErrorKind};
+use crate::texts;
 
 /// The version of the block division that numbers the blocks `pN/bM` of a
 /// PPTX file in an edit. It is the `segmentation_version` of the revisions
@@ -223,13 +224,21 @@ struct ErrorParts {
 }
 
 impl EditError {
-    pub(super) fn new(kind: EditErrorKind, message: impl Into<String>) -> Self {
+    #[cold]
+    #[inline(never)]
+    pub(super) fn new(kind: EditErrorKind, message: String) -> Self {
         EditError(Box::new(ErrorParts {
             kind,
-            message: message.into(),
+            message,
             loc: None,
             secondary: Vec::new(),
         }))
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn said(kind: EditErrorKind, id: u16, values: &[&dyn fmt::Display]) -> Self {
+        EditError::new(kind, texts::said(id, values))
     }
 
     pub(super) fn at(mut self, locator: Locator) -> Self {
@@ -237,8 +246,8 @@ impl EditError {
         self
     }
 
-    pub(super) fn with_secondary(mut self, locator: Locator, label: impl Into<String>) -> Self {
-        self.0.secondary.push((Loc::Locator(locator), label.into()));
+    pub(super) fn with_secondary(mut self, locator: Locator, label: String) -> Self {
+        self.0.secondary.push((Loc::Locator(locator), label));
         self
     }
 
@@ -316,7 +325,7 @@ impl From<ChartError> for EditError {
             ChartErrorKind::InvalidValue => EditErrorKind::InvalidValue,
             ChartErrorKind::Limit => EditErrorKind::Limit,
         };
-        EditError::new(kind, error.message())
+        EditError::new(kind, error.message().to_owned())
     }
 }
 
@@ -349,33 +358,10 @@ impl Budget {
     }
 
     pub(super) fn exceeded(&self) -> EditError {
-        limit(format!(
+        edit_err!(
+            Limit,
             "The edit makes more than {} bytes of new text",
             self.limit
-        ))
+        )
     }
-}
-
-pub(super) fn not_found(message: impl Into<String>) -> EditError {
-    EditError::new(EditErrorKind::NotFound, message)
-}
-
-pub(super) fn invalid_value(message: impl Into<String>) -> EditError {
-    EditError::new(EditErrorKind::InvalidValue, message)
-}
-
-pub(super) fn unsupported(message: impl Into<String>) -> EditError {
-    EditError::new(EditErrorKind::Unsupported, message)
-}
-
-pub(super) fn limit(message: impl Into<String>) -> EditError {
-    EditError::new(EditErrorKind::Limit, message)
-}
-
-pub(super) fn parse_error(message: impl Into<String>) -> EditError {
-    EditError::new(EditErrorKind::Parse, message)
-}
-
-pub(super) fn verify_failed(message: impl Into<String>) -> EditError {
-    EditError::new(EditErrorKind::VerifyFailed, message)
 }
