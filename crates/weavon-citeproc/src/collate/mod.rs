@@ -257,16 +257,34 @@ fn decompose(cp: u32, out: &mut Vec<u32>) {
     }
 }
 
-/// A table with the entries of the parts of the root table up to `part`.
-fn table(tailoring: Option<Tailoring>, part: usize) -> &'static Table {
+/// The tables of an order. The slot of a part has the parts up to it.
+fn slots(tailoring: Option<Tailoring>) -> &'static [OnceLock<Table>] {
     static TABLES: OnceLock<Vec<OnceLock<Table>>> = OnceLock::new();
     let tables = TABLES.get_or_init(|| {
         let orders = 1 + TAGS.lines().count();
         vec![OnceLock::new(); orders * implicit::PARTS]
     });
-    let order = tailoring.map_or(0, |Tailoring(line)| line + 1);
+    let first = tailoring.map_or(0, |Tailoring(line)| line + 1) * implicit::PARTS;
     tables
-        .at(order * implicit::PARTS + part)
+        .get(first..first + implicit::PARTS)
+        .unwrap_or_default()
+}
+
+/// A table with at least the entries of the parts of the root table up to
+/// `part`.
+fn table(tailoring: Option<Tailoring>, part: usize) -> &'static Table {
+    let slots = slots(tailoring);
+    if let Some(table) = slots.iter().skip(part).rev().find_map(OnceLock::get) {
+        return table;
+    }
+    // A Han order costs more than all parts, so only one table has it.
+    #[cfg(feature = "cjk-collations")]
+    let part = match tailoring.and_then(tailor::han::packed) {
+        Some(_) if part > 0 => implicit::PARTS - 1,
+        _ => part,
+    };
+    slots
+        .at(part)
         .get_or_init(|| packed::table(tailoring, part).unwrap_or_default())
 }
 
@@ -614,6 +632,83 @@ mod tests {
             })
         });
         assert_eq!(hashes, 0x39CD_839B_C594_BC69);
+    }
+
+    const HAN_ORDERS: [(&str, &str); 5] = [
+        ("big5han", include_str!("han/big5han.txt")),
+        ("gb2312", include_str!("han/gb2312.txt")),
+        ("pinyin", include_str!("han/pinyin.txt")),
+        ("stroke", include_str!("han/stroke.txt")),
+        ("zhuyin", include_str!("han/zhuyin.txt")),
+    ];
+
+    #[test]
+    fn no_character_of_a_han_order_is_in_the_first_part() {
+        for (name, characters) in HAN_ORDERS {
+            let mut characters = characters.chars().filter(|&c| c != '\n').peekable();
+            assert!(characters.peek().is_some(), "{name}");
+            let first_part: String = characters
+                .filter(|&c| implicit::part(u32::from(c)) == 0)
+                .collect();
+            assert_eq!(first_part, "", "{name}");
+        }
+    }
+
+    #[test]
+    fn a_table_of_more_parts_replaces_the_smaller_tables() {
+        for tailoring in [None, collator("es").tailoring] {
+            let full = table(tailoring, implicit::PARTS - 1);
+            for part in 0..implicit::PARTS {
+                assert!(std::ptr::eq(table(tailoring, part), full), "{part}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_smaller_table_gives_the_same_weights() {
+        // No code point after U+FFFF is in a smaller table.
+        let texts: Vec<Vec<u32>> = (0..0x1_0000)
+            .filter_map(char::from_u32)
+            .flat_map(|c| [nfd(&format!("{c}")), nfd(&format!("a{c}\u{301}"))])
+            .collect();
+        for tag in ["en", "es", "ru", "zh-u-co-pinyin"] {
+            let tailoring = collator(tag).tailoring;
+            let full = packed::table(tailoring, implicit::PARTS - 1).unwrap();
+            for part in 0..implicit::PARTS - 1 {
+                let smaller = packed::table(tailoring, part).unwrap();
+                let in_part = |cps: &&Vec<u32>| cps.iter().all(|&cp| implicit::part(cp) <= part);
+                for cps in texts.iter().filter(in_part) {
+                    assert_eq!(
+                        smaller.collation_elements(cps.clone()),
+                        full.collation_elements(cps.clone()),
+                        "{tag} {part} {cps:X?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "cjk-collations")]
+    #[test]
+    fn a_chinese_bibliography_builds_one_han_table() {
+        let collator = collator("zh-u-co-pinyin");
+        let sorted = [
+            "2020 Annual Report",
+            "Zhang, Wei",
+            "巴金，《家》",
+            "老舍",
+            "鲁迅，《呐喊》",
+            "张爱玲。倾城之恋",
+        ];
+        let mut input = sorted;
+        input.reverse();
+        assert_eq!(order(&collator, &input), sorted);
+        let ba = u32::from('巴');
+        let han_tables = slots(collator.tailoring)
+            .iter()
+            .filter(|slot| slot.get().is_some_and(|t| t.get_child(0, ba).is_some()))
+            .count();
+        assert_eq!(han_tables, 1);
     }
 
     #[test]

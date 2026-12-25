@@ -159,15 +159,13 @@ pub(super) fn table(tailoring: Option<Tailoring>, last: usize) -> Option<Table> 
         let node = table.node_of(entry.sequence());
         table.nodes.get_mut(node)?.value = Some(entry.value);
     }
+    #[cfg(feature = "cjk-collations")]
+    if last > 0
+        && let Some(order) = tailoring.and_then(super::tailor::han::order)
+    {
+        table.push_han_order(&order);
+    }
     if let Some(Tailoring(line)) = tailoring {
-        #[cfg(feature = "cjk-collations")]
-        if let Some(order) = super::TAGS
-            .lines()
-            .nth(line)
-            .and_then(super::tailor::han::order)
-        {
-            table.push_han_order(&order);
-        }
         let mut changes = changes?;
         let mut elements = Vec::new();
         for _ in 0..line {

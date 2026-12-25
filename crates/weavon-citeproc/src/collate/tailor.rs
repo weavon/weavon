@@ -86,23 +86,28 @@ impl Table {
 pub(super) mod han {
     use weavon_ast::SortCold as _;
 
-    use super::super::{Element, Node, Table, child_key};
+    use super::super::{Element, Node, TAGS, Table, Tailoring, child_key};
 
     /// The first primary weight of the listed characters.
     const FIRST: u16 = 0xFB20;
     const _: () = assert!((FIRST as u32) + 1 < super::super::implicit::FIRST_IDEOGRAPH);
 
-    /// The characters of the order that a line of tags names.
-    pub(in crate::collate) fn order(tags: &str) -> Option<String> {
-        let packed: &[u8] = match tags.strip_prefix("zh-u-co-")? {
+    /// The compressed characters of an order that lists characters.
+    pub(in crate::collate) fn packed(Tailoring(line): Tailoring) -> Option<&'static [u8]> {
+        Some(match TAGS.lines().nth(line)?.strip_prefix("zh-u-co-")? {
             "big5han" => include_bytes!(concat!(env!("OUT_DIR"), "/big5han.lzma")),
             "gb2312" => include_bytes!(concat!(env!("OUT_DIR"), "/gb2312.lzma")),
             "pinyin" => include_bytes!(concat!(env!("OUT_DIR"), "/pinyin.lzma")),
             "stroke" => include_bytes!(concat!(env!("OUT_DIR"), "/stroke.lzma")),
             "zhuyin" => include_bytes!(concat!(env!("OUT_DIR"), "/zhuyin.lzma")),
             _ => return None,
-        };
-        String::from_utf8(weavon_data::lzma_decompress_prefix(packed, usize::MAX)?).ok()
+        })
+    }
+
+    /// The characters of an order that lists characters.
+    pub(in crate::collate) fn order(tailoring: Tailoring) -> Option<String> {
+        let characters = weavon_data::lzma_decompress_prefix(packed(tailoring)?, usize::MAX)?;
+        String::from_utf8(characters).ok()
     }
 
     impl Table {
