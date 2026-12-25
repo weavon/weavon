@@ -1,3 +1,5 @@
+use std::mem::ManuallyDrop;
+
 use weavon_plugin_kit::doc::Cell;
 use weavon_plugin_kit::work::check_fuel;
 use weavon_plugin_sdk::{Failure, Input, Output};
@@ -15,7 +17,8 @@ const UNITS_PER_ENTRY: u64 = 22_000;
 const UNITS_PER_MANIFEST_BYTE: u64 = 100;
 
 pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
-    let report = verify(input, &mut Budget::plugin(input))?;
+    // The run ends after the report, so it uses no fuel to release the report.
+    let report = ManuallyDrop::new(verify(input, &mut Budget::plugin(input))?);
     let title = report
         .info
         .iter()
@@ -97,7 +100,7 @@ pub(crate) fn write_manifest(
     output: &mut Output,
 ) -> Result<(), Failure> {
     check_fuel(text.len() as u64 * UNITS_PER_MANIFEST_BYTE)?;
-    let mut entries = Vec::new();
+    let mut entries = ManuallyDrop::new(Vec::new());
     for entry in manifest::entries(text) {
         let entry = entry?;
         budget.spend_output(UNITS_PER_ENTRY + text_units(&entry.path))?;

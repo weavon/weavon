@@ -2,11 +2,15 @@ use std::collections::BTreeMap;
 use std::mem::ManuallyDrop;
 
 use weavon_plugin_kit::doc::Cell;
+use weavon_plugin_kit::work::check_fuel;
 use weavon_plugin_sdk::{Failure, Output};
 
 use super::{Entry, Event, Trail};
 use crate::digest::Budget;
 use crate::page::Page;
+
+/// The measured fuel to check one entry, without the digest of its line.
+const UNITS_PER_CHECKED_ENTRY: u64 = 6_000;
 
 pub(crate) fn write(text: &str, budget: &mut Budget, output: &mut Output) -> Result<(), Failure> {
     // The run ends after the trail, so it uses no fuel to release the trail.
@@ -34,6 +38,8 @@ pub(crate) fn write(text: &str, budget: &mut Budget, output: &mut Output) -> Res
         ),
         ("Privilege log entries", number(trail.privileges.len())),
     ])?;
+    let entries = trail.events.len() + trail.privileges.len();
+    check_fuel(entries as u64 * UNITS_PER_CHECKED_ENTRY)?;
     page.findings(&trail.check(budget))?;
     if !trail.events.is_empty() {
         let actions = trail.events.iter().map(|event| event.action.as_str());

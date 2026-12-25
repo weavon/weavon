@@ -1,6 +1,7 @@
 //! The files of the archive of a bag.
 
 use std::collections::BTreeSet;
+use std::mem::ManuallyDrop;
 
 use weavon_plugin_kit::gzip;
 use weavon_plugin_kit::work::{Work, check_fuel};
@@ -584,7 +585,7 @@ impl<'i> Source<'i> {
     ) -> Result<Self, Failure> {
         let work = budget.work().clone();
         let mut is_tar_repeated = false;
-        let (container, mut items, units_per_header) = if head.starts_with(zip::LOCAL) {
+        let (container, items, units_per_header) = if head.starts_with(zip::LOCAL) {
             let left = work.left();
             let archive = Archive::open_with(input, ZIP, &work)?;
             let entries = archive.entries();
@@ -625,7 +626,10 @@ impl<'i> Source<'i> {
             let items = tar::items(&bytes, &work)?;
             (Container::Tar(bytes), items, tar::UNITS_PER_HEADER)
         };
-        for item in &mut items {
+        // After a failure the run ends, so it uses no fuel to release the entries.
+        let container = ManuallyDrop::new(container);
+        let mut items = ManuallyDrop::new(items);
+        for item in items.iter_mut() {
             // The folder of an archive is `.` or `./`.
             if item.path == "." && item.kind == Kind::Folder {
                 item.path.clear();
@@ -641,7 +645,7 @@ impl<'i> Source<'i> {
         let base = base(&items).ok_or(Failure::UnknownFormat)?;
         let is_file = |item: &Item| item.kind == Kind::File && item.path.starts_with(&base);
         let mut checks = 0;
-        for item in &items {
+        for item in items.iter() {
             let path = item.path.len() as u64 * UNITS_PER_PATH_BYTE;
             let units = UNITS_PER_ITEM + path + text_units(&item.path);
             checks += units;
@@ -655,7 +659,7 @@ impl<'i> Source<'i> {
         check_fuel(checks)?;
         check_entries(&items, &base, findings);
         items.retain(is_file);
-        for item in &mut items {
+        for item in items.iter_mut() {
             item.path.drain(..base.len());
         }
         // The last one of two files with the same path is the file that a
@@ -669,8 +673,8 @@ impl<'i> Source<'i> {
             is_same
         });
         Ok(Source {
-            container,
-            files: items,
+            container: ManuallyDrop::into_inner(container),
+            files: ManuallyDrop::into_inner(items),
             is_repeated: is_tar_repeated,
         })
     }

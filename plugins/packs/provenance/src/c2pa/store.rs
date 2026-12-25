@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
+use std::mem::ManuallyDrop;
 use std::ops::Range;
 
 use weavon_ast::json::{JsonKind, JsonTape, JsonValue};
 use weavon_plugin_kit::read_failure;
-use weavon_plugin_kit::work::Work;
+use weavon_plugin_kit::work::{Work, collect};
 use weavon_plugin_sdk::{Failure, Input, MAX_READ};
 
 use super::cbor::{self, Value};
@@ -274,7 +275,8 @@ impl Assertion<'_> {
 
 impl<'b> Manifest<'b> {
     fn parse(found: &Superbox<'b>, work: &Work) -> Result<Manifest<'b>, Failure> {
-        let mut manifest = Manifest {
+        // After a failure the run ends, so it uses no fuel to release the manifest.
+        let mut manifest = ManuallyDrop::new(Manifest {
             label: found.label,
             is_update: found.kind == UPDATE_MANIFEST,
             is_compressed: found.kind == COMPRESSED_MANIFEST,
@@ -282,7 +284,7 @@ impl<'b> Manifest<'b> {
             assertions: Vec::new(),
             signature: None,
             bytes: found.bytes,
-        };
+        });
         for kind in [CLAIM, SIGNATURE, ASSERTIONS] {
             // C2PA permits one box of each of these kinds.
             if found
@@ -306,18 +308,18 @@ impl<'b> Manifest<'b> {
                     manifest.signature = Some(Signature::parse(bytes, work)?);
                 }
                 ASSERTIONS => {
-                    for child in &child.children {
-                        manifest.assertions.push(Assertion {
+                    manifest.assertions = collect(child.children.iter().map(|child| {
+                        Ok(Assertion {
                             label: child.label,
                             content: Content::parse(child, work)?,
                             bytes: child.bytes,
-                        });
-                    }
+                        })
+                    }))?;
                 }
                 _ => {}
             }
         }
-        Ok(manifest)
+        Ok(ManuallyDrop::into_inner(manifest))
     }
 
     /// The text of the field `name` of the claim.
@@ -437,9 +439,7 @@ impl<'b> Store<'b> {
             Other::find(store, &mut others);
         }
         Ok(Store {
-            manifests: manifests
-                .map(|found| Manifest::parse(found, budget.work()))
-                .collect::<Result<_, _>>()?,
+            manifests: collect(manifests.map(|found| Manifest::parse(found, budget.work())))?,
             stores: stores.len(),
             others,
         })
