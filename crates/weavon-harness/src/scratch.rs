@@ -223,6 +223,29 @@ BEGIN {
             assert_eq!(count(ended.id()), 1, "{signals}");
             assert!(count(running.id()) > 1, "{signals}");
         }
+
+        #[test]
+        fn a_group_number_with_a_line_end_gets_no_signal() {
+            let mut running = Command::new("sleep")
+                .arg("600")
+                .process_group(0)
+                .spawn()
+                .unwrap();
+            let mut cleanup = start().unwrap();
+            let mut messages = cleanup.stdin.take().unwrap();
+            messages
+                .write_all(format!("+g{}\n\0", running.id()).as_bytes())
+                .unwrap();
+            drop(messages);
+            let status = cleanup.wait().unwrap();
+            let ended = running.try_wait().unwrap();
+            if ended.is_none() {
+                running.kill().unwrap();
+            }
+            running.wait().unwrap();
+            assert!(status.success(), "{status}");
+            assert_eq!(ended, None);
+        }
     }
 }
 
