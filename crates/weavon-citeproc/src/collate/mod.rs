@@ -2,8 +2,8 @@
 //! port of the code of the Haskell library `unicode-collation` 0.1.3.7
 //! (BSD-2-Clause) that `citeproc` uses to sort. `ducet.bin` holds the data
 //! of `allkeys.txt` and `UnicodeData.txt` 13.0.0 (Unicode License), written
-//! by `tools/collation_tables.py`. The build compresses the weights; the first
-//! sort decompresses and parses them.
+//! by `tools/collation_tables.py`. The build compresses the weights with the
+//! common scripts first. A sort decompresses only the parts for its text.
 //!
 //! `tailor` changes the table for the languages with their own order.
 
@@ -13,7 +13,6 @@ mod legacy;
 mod packed;
 mod tailor;
 
-use packed::Tables;
 pub use tailor::Tailoring;
 use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
@@ -25,6 +24,9 @@ use std::collections::VecDeque;
 use std::sync::OnceLock;
 
 use crate::lang::Lang;
+
+// The language tags of each tailoring, and the ends of the packed blocks.
+include!(concat!(env!("OUT_DIR"), "/collation.rs"));
 
 /// One collation element (`CollationElement`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -255,29 +257,35 @@ fn decompose(cp: u32, out: &mut Vec<u32>) {
     }
 }
 
-fn tables() -> Option<Tables<'static>> {
-    static DATA: OnceLock<Vec<u8>> = OnceLock::new();
-    Tables::read(DATA.get_or_init(|| {
-        let packed = include_bytes!(concat!(env!("OUT_DIR"), "/collation.lzma"));
-        weavon_data::lzma_decompress_prefix(packed, usize::MAX).unwrap_or_default()
-    }))
+/// The tables of an order. The slot of a part has the parts up to it.
+fn slots(tailoring: Option<Tailoring>) -> &'static [OnceLock<Table>] {
+    static TABLES: OnceLock<Vec<OnceLock<Table>>> = OnceLock::new();
+    let tables = TABLES.get_or_init(|| {
+        let orders = 1 + TAGS.lines().count();
+        vec![OnceLock::new(); orders * implicit::PARTS]
+    });
+    let first = tailoring.map_or(0, |Tailoring(line)| line + 1) * implicit::PARTS;
+    tables
+        .get(first..first + implicit::PARTS)
+        .unwrap_or_default()
 }
 
-fn root_table() -> &'static Table {
-    static TABLE: OnceLock<Table> = OnceLock::new();
-    TABLE.get_or_init(|| tables().and_then(Tables::root).unwrap_or_default())
-}
-
-/// Gives a text of common code points the weights of the root table, with no
-/// decompression.
-fn common_table() -> &'static Table {
-    static TABLE: OnceLock<Table> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        let packed = include_bytes!(concat!(env!("OUT_DIR"), "/collation-common.bin"));
-        Tables::read(packed)
-            .and_then(Tables::root)
-            .unwrap_or_default()
-    })
+/// A table with at least the entries of the parts of the root table up to
+/// `part`.
+fn table(tailoring: Option<Tailoring>, part: usize) -> &'static Table {
+    let slots = slots(tailoring);
+    if let Some(table) = slots.iter().skip(part).rev().find_map(OnceLock::get) {
+        return table;
+    }
+    // A Han order costs more than all parts, so only one table has it.
+    #[cfg(feature = "cjk-collations")]
+    let part = match tailoring.and_then(tailor::han::packed) {
+        Some(_) if part > 0 => implicit::PARTS - 1,
+        _ => part,
+    };
+    slots
+        .at(part)
+        .get_or_init(|| packed::table(tailoring, part).unwrap_or_default())
 }
 
 /// The tertiary weights of a usual and of a full width character.
@@ -389,8 +397,8 @@ impl Collator {
         }
     }
 
-    /// `sortKey`: the weights of the four levels, with a zero between levels.
-    pub fn sort_key(&self, text: &str) -> Vec<u16> {
+    /// The code points that give the weights of a text.
+    pub(crate) fn code_points(&self, text: &str) -> Vec<u32> {
         let mut cps = if self.normalize {
             nfd(text)
         } else {
@@ -399,12 +407,28 @@ impl Collator {
         if self.ignores_kana {
             remove_kana(&mut cps);
         }
-        let table = match self.tailoring {
-            Some(tailoring) => tailoring.table(),
-            None if cps.iter().all(|&cp| implicit::is_common(cp)) => common_table(),
-            None => root_table(),
-        };
-        let mut elements = table.collation_elements(cps);
+        cps
+    }
+
+    /// The last part of the root table that a text needs.
+    pub(crate) fn part(&self, cps: &[u32]) -> usize {
+        // The parts of a text that is not normalized can be in a later part.
+        if self.normalize {
+            cps.iter().map(|&cp| implicit::part(cp)).max().unwrap_or(0)
+        } else {
+            implicit::PARTS - 1
+        }
+    }
+
+    /// `sortKey`: the weights of the four levels, with a zero between levels.
+    pub fn sort_key(&self, text: &str) -> Vec<u16> {
+        let cps = self.code_points(text);
+        self.key(self.part(&cps), cps)
+    }
+
+    /// The sort key of a text that needs the parts up to `part` or fewer.
+    pub(crate) fn key(&self, part: usize, cps: Vec<u32>) -> Vec<u16> {
+        let mut elements = table(self.tailoring, part).collation_elements(cps);
         if self.ignores_kana {
             for element in elements.iter_mut().filter(|e| e.l3 == WIDE) {
                 element.l3 = COMMON;
@@ -514,7 +538,8 @@ mod tests {
                 .iter()
                 .map(|&(l1, l2, l3)| Element::from_weights(l1, l2, l3))
                 .collect();
-            let elements = root_table().collation_elements(entry.code_points.clone());
+            let elements =
+                table(None, implicit::PARTS - 1).collation_elements(entry.code_points.clone());
             assert_eq!(elements, weights, "{:?}", entry.code_points);
         }
     }
@@ -601,6 +626,107 @@ mod tests {
     }
 
     #[test]
+    fn sort_keys_of_each_tailoring_stay() {
+        let texts = || {
+            (0x20..0x600u32)
+                .chain(0x600..0x3100)
+                .chain([0x4E00, 0xAC01, 0xFF21, 0xFF76, 0x1D400])
+                .filter_map(char::from_u32)
+                .flat_map(|c| [format!("{c}h"), format!("a{c}\u{308}"), format!("c{c}")])
+        };
+        let tags = include_str!("tailorings.tsv").lines().flat_map(|line| {
+            let tags = line.split('\t').next().unwrap_or_default();
+            tags.split(' ').filter(|tag| !tag.starts_with("zh-u-co-"))
+        });
+        let hashes = std::thread::scope(|scope| {
+            let threads: Vec<_> = tags
+                .map(|tag| scope.spawn(move || key_hash(&collator(tag), texts())))
+                .collect();
+            threads.into_iter().fold(0, |sum: u64, hash| {
+                sum.rotate_left(1) ^ hash.join().unwrap()
+            })
+        });
+        assert_eq!(hashes, 0x39CD_839B_C594_BC69);
+    }
+
+    const HAN_ORDERS: [(&str, &str); 5] = [
+        ("big5han", include_str!("han/big5han.txt")),
+        ("gb2312", include_str!("han/gb2312.txt")),
+        ("pinyin", include_str!("han/pinyin.txt")),
+        ("stroke", include_str!("han/stroke.txt")),
+        ("zhuyin", include_str!("han/zhuyin.txt")),
+    ];
+
+    #[test]
+    fn no_character_of_a_han_order_is_in_the_first_part() {
+        for (name, characters) in HAN_ORDERS {
+            let mut characters = characters.chars().filter(|&c| c != '\n').peekable();
+            assert!(characters.peek().is_some(), "{name}");
+            let first_part: String = characters
+                .filter(|&c| implicit::part(u32::from(c)) == 0)
+                .collect();
+            assert_eq!(first_part, "", "{name}");
+        }
+    }
+
+    #[test]
+    fn a_table_of_more_parts_replaces_the_smaller_tables() {
+        for tailoring in [None, collator("es").tailoring] {
+            let full = table(tailoring, implicit::PARTS - 1);
+            for part in 0..implicit::PARTS {
+                assert!(std::ptr::eq(table(tailoring, part), full), "{part}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_smaller_table_gives_the_same_weights() {
+        // No code point after U+FFFF is in a smaller table.
+        let texts: Vec<Vec<u32>> = (0..0x1_0000)
+            .filter_map(char::from_u32)
+            .flat_map(|c| [nfd(&format!("{c}")), nfd(&format!("a{c}\u{301}"))])
+            .collect();
+        for tag in ["en", "es", "ru", "zh-u-co-pinyin"] {
+            let tailoring = collator(tag).tailoring;
+            let full = packed::table(tailoring, implicit::PARTS - 1).unwrap();
+            for part in 0..implicit::PARTS - 1 {
+                let smaller = packed::table(tailoring, part).unwrap();
+                let in_part = |cps: &&Vec<u32>| cps.iter().all(|&cp| implicit::part(cp) <= part);
+                for cps in texts.iter().filter(in_part) {
+                    assert_eq!(
+                        smaller.collation_elements(cps.clone()),
+                        full.collation_elements(cps.clone()),
+                        "{tag} {part} {cps:X?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "cjk-collations")]
+    #[test]
+    fn a_chinese_bibliography_builds_one_han_table() {
+        let collator = collator("zh-u-co-pinyin");
+        let sorted = [
+            "2020 Annual Report",
+            "Zhang, Wei",
+            "巴金，《家》",
+            "老舍",
+            "鲁迅，《呐喊》",
+            "张爱玲。倾城之恋",
+        ];
+        let mut input = sorted;
+        input.reverse();
+        assert_eq!(order(&collator, &input), sorted);
+        let ba = u32::from('巴');
+        let han_tables = slots(collator.tailoring)
+            .iter()
+            .filter(|slot| slot.get().is_some_and(|t| t.get_child(0, ba).is_some()))
+            .count();
+        assert_eq!(han_tables, 1);
+    }
+
+    #[test]
     fn root_order_ignores_case_marks_and_punctuation_first() {
         let root = Collator::root();
         assert_eq!(
@@ -614,9 +740,10 @@ mod tests {
 
     #[test]
     fn english_has_the_root_order() {
-        let tags = tables().unwrap().tags;
-        let mut tags = tags.lines().flat_map(|line| line.split(' '));
-        assert!(!tags.any(|tag| tag.is_empty() || tag.starts_with("en")));
+        for tag in ["en", "en-GB", "en-u-co-phonebk"] {
+            assert_eq!(collator(tag).tailoring, None, "{tag}");
+        }
+        assert_eq!(Collator::root().tailoring, None);
     }
 
     #[test]

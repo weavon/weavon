@@ -2,7 +2,7 @@
 
 use weavon_ast::SortCold as _;
 
-use super::{Element, Node, Table, child_key};
+use super::{ENDS, Element, Node, Table, Tailoring, child_key};
 
 struct Column<'a>(&'a [u8]);
 
@@ -53,14 +53,14 @@ impl<'a> Column<'a> {
 }
 
 struct Entries<'a> {
-    lengths: Column<'a>,
-    starts: Column<'a>,
-    tails: Column<'a>,
-    /// The first level of a single element, as a difference.
-    primary: Column<'a>,
     /// The first level of each element of a longer list.
     expanded: Column<'a>,
+    /// The first level of a single element, as a difference.
+    primary: Column<'a>,
+    starts: Column<'a>,
+    tails: Column<'a>,
     secondary: Column<'a>,
+    lengths: Column<'a>,
     tertiary: Column<'a>,
     prev_start: u32,
     prev_primary: u32,
@@ -82,20 +82,21 @@ impl Entry {
 impl<'a> Entries<'a> {
     fn take(data: &mut &'a [u8]) -> Option<Self> {
         Some(Self {
-            lengths: Column::take_column(data)?,
+            expanded: Column::take_column(data)?,
+            primary: Column::take_column(data)?,
             starts: Column::take_column(data)?,
             tails: Column::take_column(data)?,
-            primary: Column::take_column(data)?,
-            expanded: Column::take_column(data)?,
             secondary: Column::take_column(data)?,
+            lengths: Column::take_column(data)?,
             tertiary: Column::take_column(data)?,
             prev_start: 0,
             prev_primary: 0,
         })
     }
 
+    /// The next entry of the group. It puts the weights into `elements`.
     fn read(&mut self, elements: &mut Vec<Element>) -> Option<Entry> {
-        let length = self.lengths.byte()?;
+        let length = self.lengths.byte().filter(|&length| length != 0)?;
         let count = usize::from(length >> 5);
         let mut code_points = [0; 7];
         code_points[0] = self.starts.signed_delta(&mut self.prev_start, 0)?;
@@ -122,68 +123,61 @@ impl<'a> Entries<'a> {
     }
 }
 
-pub(super) struct Tables<'a> {
-    /// One line of language tags for each tailoring.
-    pub(super) tags: &'a str,
-    /// The number of entries of the root table and of each tailoring.
-    counts: Column<'a>,
-    entries: Entries<'a>,
-}
-
-impl<'a> Tables<'a> {
-    pub(super) fn read(mut data: &'a [u8]) -> Option<Self> {
-        Some(Self {
-            tags: std::str::from_utf8(Column::take_column(&mut data)?.0).ok()?,
-            counts: Column::take_column(&mut data)?,
-            entries: Entries::take(&mut data)?,
-        })
-    }
-
-    /// The root table.
-    pub(super) fn root(mut self) -> Option<Table> {
-        let mut table = Table {
-            nodes: vec![Node::default()],
-            ..Table::default()
-        };
-        let mut sorted = false;
-        for _ in 0..self.counts.varint()? {
-            let entry = self.entries.read(&mut table.elements)?;
-            let node = if let &[cp] = entry.sequence() {
-                table
-                    .children
-                    .push((child_key(0, cp), table.nodes.len() as u32));
-                table.nodes.push(Node::default());
-                table.nodes.len() - 1
+/// The parts of the root table up to `last`, with the changes of `tailoring`.
+pub(super) fn table(tailoring: Option<Tailoring>, last: usize) -> Option<Table> {
+    let packed = include_bytes!(concat!(env!("OUT_DIR"), "/collation.lzma"));
+    // The changes are the second block.
+    let block = last + usize::from(last > 0 || tailoring.is_some());
+    let data = weavon_data::lzma_decompress_prefix(packed, *ENDS.get(block)?)?;
+    let mut data = data.as_slice();
+    let mut table = Table {
+        nodes: vec![Node::default()],
+        ..Table::default()
+    };
+    let mut root = Entries::take(&mut data)?;
+    let changes = Entries::take(&mut data);
+    let mut sequences = Vec::new();
+    loop {
+        while let Some(entry) = root.read(&mut table.elements) {
+            if let &[cp] = entry.sequence() {
+                let node = table.nodes.len() as u32;
+                table.children.push((child_key(0, cp), node));
+                table.nodes.push(Node {
+                    value: Some(entry.value),
+                });
             } else {
-                // The packed table has each single code point first.
-                if !sorted {
-                    table.children.sort_cold_by_key(|&(key, _)| key);
-                    sorted = true;
-                }
-                table.node_of(entry.sequence())
-            };
-            table.nodes.get_mut(node)?.value = Some(entry.value);
-        }
-        if !sorted {
-            table.children.sort_cold_by_key(|&(key, _)| key);
-        }
-        Some(table)
-    }
-
-    /// Puts the entries of the tailoring on line `index` into `table`.
-    pub(super) fn apply(mut self, index: usize, table: &mut Table) -> Option<()> {
-        let mut elements = Vec::new();
-        for _ in 0..=index {
-            for _ in 0..self.counts.varint()? {
-                self.entries.read(&mut elements)?;
-                elements.clear();
+                sequences.push(entry);
             }
         }
-        for _ in 0..self.counts.varint()? {
+        match Entries::take(&mut data) {
+            Some(entries) => root = entries,
+            None => break,
+        }
+    }
+    table.children.sort_cold_by_key(|&(key, _)| key);
+    for entry in sequences {
+        let node = table.node_of(entry.sequence());
+        table.nodes.get_mut(node)?.value = Some(entry.value);
+    }
+    #[cfg(feature = "cjk-collations")]
+    if last > 0
+        && let Some(order) = tailoring.and_then(super::tailor::han::order)
+    {
+        table.push_han_order(&order);
+    }
+    if let Some(Tailoring(line)) = tailoring {
+        let mut changes = changes?;
+        let mut elements = Vec::new();
+        for _ in 0..line {
+            while changes.read(&mut elements).is_some() {}
+        }
+        loop {
             elements.clear();
-            let entry = self.entries.read(&mut elements)?;
+            let Some(entry) = changes.read(&mut elements) else {
+                break;
+            };
             table.tailor(entry.sequence(), &elements);
         }
-        Some(())
     }
+    Some(table)
 }

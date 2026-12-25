@@ -65,7 +65,7 @@ impl<'a> Eval<'a, '_> {
                     parts.extend(suffix);
                     Output::Tagged(
                         Tag::CitationLabel,
-                        Box::new(output::formatted(Formatting::default(), parts)),
+                        Box::new(output::plain(parts)),
                     )
                 };
                 match (special, value.as_deref()) {
@@ -166,7 +166,7 @@ impl<'a> Eval<'a, '_> {
         for part in parts {
             outputs.push(self.eval_number(form, gender, &part, depth)?);
         }
-        Ok(output::formatted(Formatting::default(), outputs))
+        Ok(output::plain(outputs))
     }
 
     pub(super) fn eval_number(
@@ -310,13 +310,7 @@ impl<'a> Eval<'a, '_> {
                 depth,
             )?));
         }
-        Ok(output::formatted(
-            Formatting {
-                delimiter: Some(" ".into()),
-                ..Formatting::default()
-            },
-            parts,
-        ))
+        Ok(output::delimited(" ", parts))
     }
 }
 

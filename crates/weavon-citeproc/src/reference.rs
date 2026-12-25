@@ -52,6 +52,32 @@ pub struct Name {
     pub literal: Option<String>,
 }
 
+impl Name {
+    /// The text fields with their keys in CSL JSON.
+    pub(crate) fn texts(&self) -> [(&'static str, &Option<String>); 6] {
+        [
+            ("family", &self.family),
+            ("given", &self.given),
+            ("dropping-particle", &self.dropping_particle),
+            ("non-dropping-particle", &self.non_dropping_particle),
+            ("suffix", &self.suffix),
+            ("literal", &self.literal),
+        ]
+    }
+
+    /// [`Name::texts`] to change.
+    pub(crate) fn texts_mut(&mut self) -> [(&'static str, &mut Option<String>); 6] {
+        [
+            ("family", &mut self.family),
+            ("given", &mut self.given),
+            ("dropping-particle", &mut self.dropping_particle),
+            ("non-dropping-particle", &mut self.non_dropping_particle),
+            ("suffix", &mut self.suffix),
+            ("literal", &mut self.literal),
+        ]
+    }
+}
+
 /// A date: one date or a range of dates (`Date`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Date {
@@ -135,14 +161,22 @@ pub fn read_reference(value: &Json, max_depth: usize) -> Result<Reference<Vec<Ma
     raw.sort_cold_by(|a, b| a.0.cmp(&b.0));
     raw.dedup_by(|a, b| a.0 == b.0);
     let mut reference = Reference::default();
+    let mut fields = Vec::with_capacity(raw.len());
     for (variable, value) in raw {
-        add_field(&mut reference, variable, value, max_depth)?;
+        add_field(&mut reference, &mut fields, variable, value, max_depth)?;
+    }
+    // `M.insert`: the last field with a name wins, also with its key.
+    for (variable, value) in fields.into_iter().rev() {
+        reference.variables.entry(variable).or_insert(value);
     }
     Ok(reference)
 }
 
+type Fields = Vec<(Variable, Val<Vec<Markup>>)>;
+
 fn add_field(
     reference: &mut Reference<Vec<Markup>>,
+    fields: &mut Fields,
     variable: Variable,
     value: &Json,
     max_depth: usize,
@@ -153,6 +187,7 @@ fn add_field(
         "journalabbreviation" | "shorttitle" => {
             add_field(
                 reference,
+                fields,
                 Variable::new("container-title-short"),
                 value,
                 max_depth,
@@ -166,7 +201,7 @@ fn add_field(
                 no_newline: false,
                 no_brace: false,
             };
-            add_note(reference, text, all, max_depth)?;
+            add_note(reference, fields, text, all, max_depth)?;
         },
         _ => {
             let parsed = match variable.kind() {
@@ -193,11 +228,7 @@ fn add_field(
                     _ => None,
                 },
             };
-            if let Some(parsed) = parsed {
-                // `M.insert`: the new key replaces the old one.
-                reference.variables.remove(&variable);
-                reference.variables.insert(variable, parsed);
-            }
+            fields.extend(parsed.map(|parsed| (variable, parsed)));
         }
     }
     Ok(())
@@ -227,25 +258,24 @@ struct NoteRange {
 /// work is linear in the text length.
 fn add_note(
     reference: &mut Reference<Vec<Markup>>,
+    fields: &mut Fields,
     text: &str,
     range: NoteRange,
     max_depth: usize,
 ) -> Result<(), ReadError> {
-    let (fields, rest) = parse_note(text, range);
+    let (note_fields, rest) = parse_note(text, range);
     let inner = max_depth.checked_sub(1).ok_or(ReadError::TooDeep)?;
-    for field in consolidate_names(text, fields) {
+    for field in consolidate_names(text, note_fields) {
         match field {
-            NoteField::Note(range) => add_note(reference, text, range, inner)?,
+            NoteField::Note(range) => add_note(reference, fields, text, range, inner)?,
             NoteField::Other(name, value) => {
-                add_field(reference, Variable::new(name), &value, inner)?;
+                add_field(reference, fields, Variable::new(name), &value, inner)?;
             }
         }
     }
     let rest = text.get(rest..range.end).unwrap_or("");
     if !rest.is_empty() {
-        reference
-            .variables
-            .insert(Variable::new("note"), Val::Text(rest.to_owned()));
+        fields.push((Variable::new("note"), Val::Text(rest.to_owned())));
     }
     Ok(())
 }
@@ -399,16 +429,19 @@ fn read_name(value: &Json) -> Result<Name, DecodeError> {
     let flag = |key: &str| -> Result<bool, DecodeError> {
         json::optional(object, key).map_or(Ok(false), as_bool)
     };
-    Ok(Name {
-        family: field("family")?.map(|t| remove_outer_quotes(&t)),
-        given: field("given")?.map(|t| remove_outer_quotes(&t)),
-        dropping_particle: field("dropping-particle")?,
-        non_dropping_particle: field("non-dropping-particle")?,
-        suffix: field("suffix")?,
-        comma_suffix: flag("comma-suffix")?,
-        static_ordering: flag("static-ordering")?,
-        literal: field("literal")?,
-    })
+    let mut name = Name::default();
+    // The first error in this order is the error of the oracle.
+    let [texts @ .., (literal_key, literal)] = name.texts_mut();
+    for (key, text) in texts {
+        *text = field(key)?;
+    }
+    let flags = (flag("comma-suffix")?, flag("static-ordering")?);
+    *literal = field(literal_key)?;
+    (name.comma_suffix, name.static_ordering) = flags;
+    for text in [&mut name.family, &mut name.given].into_iter().flatten() {
+        *text = remove_outer_quotes(text);
+    }
+    Ok(name)
 }
 
 fn fix_apostrophes(text: &str) -> String {
@@ -576,15 +609,7 @@ fn read_date(value: &Json) -> Result<Date, DecodeError> {
     }
     let parts = match json::optional(object, "date-parts") {
         None => Vec::new(),
-        Some(value) => json::array(value)
-            .and_then(|items| {
-                items
-                    .iter()
-                    .enumerate()
-                    .map(|(index, item)| read_date_parts(item).map_err(|e| e.at_index(index)))
-                    .collect()
-            })
-            .map_err(|error| error.at_key("date-parts"))?,
+        Some(value) => read_dates(value).map_err(|error| error.at_key("date-parts"))?,
     };
     let circa = json::get(object, "circa")
         .and_then(|value| as_bool(value).ok())
@@ -603,6 +628,14 @@ fn read_date(value: &Json) -> Result<Date, DecodeError> {
         season,
         literal,
     })
+}
+
+fn read_dates(value: &Json) -> Result<Vec<DateParts>, DecodeError> {
+    let mut out = Vec::new();
+    for (index, item) in json::array(value)?.iter().enumerate() {
+        out.push(read_date_parts(item).map_err(|error| error.at_index(index))?);
+    }
+    Ok(out)
 }
 
 fn read_date_parts(value: &Json) -> Result<DateParts, DecodeError> {
@@ -685,15 +718,13 @@ fn iso_parts(text: &str) -> Option<DateParts> {
     let pieces: Vec<&str> = text.split('-').collect();
     match pieces.as_slice() {
         [""] => Some(DateParts(vec![0])),
-        [y, m, d] => {
-            let (m, d) = (two(m)?, two(d)?);
-            Some(DateParts(vec![read_year(y)?, m, d]))
+        [year, rest @ ..] if rest.len() <= 2 => {
+            let mut parts = vec![read_year(year)?];
+            for piece in rest {
+                parts.push(two(piece)?);
+            }
+            Some(DateParts(parts))
         }
-        [y, m] => {
-            let m = two(m)?;
-            Some(DateParts(vec![read_year(y)?, m]))
-        }
-        [y] => Some(DateParts(vec![read_year(y)?])),
         _ => None,
     }
 }
@@ -713,25 +744,24 @@ fn raw_date_old(raw: &str) -> Option<Date> {
         i64::try_from(found).ok()
     };
     let month = |text: &str| read_as_int(text).or_else(|| text_month(text));
-    let parts = raw
-        .split('-')
-        .map(|range| {
-            let pieces: Vec<&str> = haskell::strip(range).split([' ', '/', ',']).collect();
-            match pieces.as_slice() {
-                [m, d, y] => {
-                    let y = read_as_int(y)?;
-                    let m = month(m)?;
-                    Some(DateParts(vec![y, m, read_as_int(d)?]))
-                }
-                [m, y] => {
-                    let y = read_as_int(y)?;
-                    Some(DateParts(vec![y, month(m)?]))
-                }
-                [y] => Some(DateParts(vec![read_as_int(y)?])),
-                _ => None,
-            }
-        })
-        .collect::<Option<Vec<_>>>()?;
+    let mut parts = Vec::new();
+    for range in raw.split('-') {
+        let pieces: Vec<&str> = haskell::strip(range).split([' ', '/', ',']).collect();
+        let (m, d, y) = match pieces.as_slice() {
+            [m, d, y] => (Some(m), Some(d), y),
+            [m, y] => (Some(m), None, y),
+            [y] => (None, None, y),
+            _ => return None,
+        };
+        let mut date = vec![read_as_int(y)?];
+        if let Some(m) = m {
+            date.push(month(m)?);
+        }
+        if let Some(d) = d {
+            date.push(read_as_int(d)?);
+        }
+        parts.push(DateParts(date));
+    }
     Some(Date {
         parts,
         ..Date::default()
@@ -769,17 +799,11 @@ fn val_to_json<T>(value: &Val<T>, render: &dyn Fn(&T) -> String) -> JsonOut {
 
 fn name_to_json(name: &Name) -> JsonOut {
     let mut fields = Vec::new();
-    let mut text = |key: &str, value: &Option<String>| {
+    for (key, value) in name.texts() {
         if let Some(value) = value {
             fields.push((key.to_owned(), JsonOut::String(value.clone())));
         }
-    };
-    text("family", &name.family);
-    text("given", &name.given);
-    text("dropping-particle", &name.dropping_particle);
-    text("non-dropping-particle", &name.non_dropping_particle);
-    text("suffix", &name.suffix);
-    text("literal", &name.literal);
+    }
     if name.comma_suffix {
         fields.push(("comma-suffix".into(), JsonOut::Bool(true)));
     }

@@ -25,6 +25,16 @@ struct Item {
     keys: [Option<u64>; 2],
 }
 
+/// The run of an item, the place of the hash in [`Item::keys`] and the hash.
+type Key = (usize, usize, u64);
+
+impl Item {
+    fn index_keys(&self, run: usize) -> impl Iterator<Item = Key> {
+        let keys = self.keys.iter().enumerate();
+        keys.filter_map(move |(place, key)| Some((run, place, (*key)?)))
+    }
+}
+
 fn hash_of(value: &impl std::hash::Hash) -> u64 {
     use std::hash::Hasher;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -174,74 +184,43 @@ impl Collapse<'_> {
     /// marks the taken items instead of moving the others.
     ///
     /// An item matches only items with an equal key, so the candidates of
-    /// an item come from an index of the keys of its run of items without
-    /// a prefix or a suffix. Each taken item leaves the index.
+    /// an item come from an index of the keys. An affix starts a new run of
+    /// items, and an item with an affix is in no list of candidates.
     fn grouped(&self, xs: Vec<Output>) -> Vec<Vec<Output>> {
         let items: Vec<Item> = xs.into_iter().map(annotate).collect();
-        let affixed = |item: &Item| item.has_prefix || item.has_suffix;
+        let mut index: Vec<(Key, usize)> = Vec::new();
+        let mut runs = Vec::with_capacity(items.len());
+        let mut run = 0;
+        for (i, item) in items.iter().enumerate() {
+            if item.has_prefix || item.has_suffix {
+                run += 1;
+            } else {
+                index.extend(item.index_keys(run).map(|key| (key, i)));
+            }
+            runs.push(run);
+        }
+        index.sort_cold();
         let mut taken = vec![false; items.len()];
-        let mut index: [Vec<(u64, Vec<usize>)>; 2] = Default::default();
         let mut groups: Vec<Vec<usize>> = Vec::new();
-        for (i, z) in items.iter().enumerate() {
-            // The run that the items from `i` on can take from.
-            if i == 0 || affixed(z) {
-                let start = if affixed(z) { i + 1 } else { i };
-                index = Default::default();
-                for (j, w) in items.iter().enumerate().skip(start) {
-                    if affixed(w) {
-                        break;
-                    }
-                    for (bucket, key) in index.iter_mut().zip(&w.keys) {
-                        if let Some(&key) = key.as_ref() {
-                            match bucket.binary_search_by_key(&key, |&(kk, _)| kk) {
-                                Ok(pos) => {
-                                    if let Some(slot) = bucket.get_mut(pos) {
-                                        slot.1.push(j);
-                                    }
-                                }
-                                Err(pos) => bucket.insert(pos, (key, vec![j])),
-                            }
-                        }
-                    }
-                }
-            }
-            if taken.get(i).copied().unwrap_or(false) {
+        for (i, (z, run)) in items.iter().zip(runs).enumerate() {
+            if std::mem::replace(&mut taken[i], true) {
                 continue;
-            }
-            if let Some(slot) = taken.get_mut(i) {
-                *slot = true;
             }
             let mut group = vec![i];
             if !z.has_suffix {
-                let mut candidates: Vec<usize> = Vec::new();
-                for (bucket, key) in index.iter().zip(&z.keys) {
-                    if let Some(pos) =
-                        key.and_then(|key| bucket.binary_search_by_key(&key, |&(kk, _)| kk).ok())
-                        && let Some((_, list)) = bucket.get(pos)
-                    {
-                        candidates.extend(list.iter().copied().filter(|j| *j > i));
-                    }
-                }
-                candidates.sort_cold();
-                candidates.dedup();
-                for j in candidates {
-                    if !taken.get(j).copied().unwrap_or(true)
-                        && items.get(j).is_some_and(|w| same_names(z, w))
-                    {
-                        if let Some(slot) = taken.get_mut(j) {
-                            *slot = true;
+                for key in z.index_keys(run) {
+                    let after = index.partition_point(|entry| *entry <= (key, i));
+                    for &(other, j) in index.iter().skip(after) {
+                        if other != key {
+                            break;
                         }
-                        group.push(j);
+                        if !taken[j] && same_names(z, &items[j]) {
+                            taken[j] = true;
+                            group.push(j);
+                        }
                     }
                 }
-                for (bucket, key) in index.iter_mut().zip(&z.keys) {
-                    if let Some(pos) =
-                        key.and_then(|key| bucket.binary_search_by_key(&key, |&(kk, _)| kk).ok())
-                        && let Some((_, list)) = bucket.get_mut(pos)
-                    {
-                        list.retain(|j| !taken.get(*j).copied().unwrap_or(false));
-                    }
-                }
+                group.sort_cold();
             }
             groups.push(group);
         }
