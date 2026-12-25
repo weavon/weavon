@@ -106,10 +106,12 @@ impl Parser {
                 "" => append(&mut para, styled(rest, Font::Roman), true),
                 "TH" => {
                     flush(&mut blocks, &mut para);
-                    for (key, arg) in ["title", "section", "date", "footer", "header"]
+                    // Pandoc puts the last argument first.
+                    let fields: Vec<_> = ["title", "section", "date", "footer", "header"]
                         .into_iter()
                         .zip(args(rest))
-                    {
+                        .collect();
+                    for (key, arg) in fields.into_iter().rev() {
                         self.meta
                             .insert(key, MetaValue::MetaInlines(styled(arg.text, Font::Roman)));
                     }

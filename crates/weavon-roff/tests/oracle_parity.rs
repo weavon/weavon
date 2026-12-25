@@ -12,9 +12,7 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 use weavon_ast::Pandoc;
-use weavon_core::{
-    CompatMode, Context, FormatSpec, Reader, ReaderOptions, Source, Sources, WriterOptions,
-};
+use weavon_core::{Context, FormatSpec, Reader, ReaderOptions, Source, Sources, WriterOptions};
 use weavon_templates::{Template, Val};
 
 struct Oracle {
@@ -336,7 +334,7 @@ fn corpus(oracle: &Oracle) -> usize {
     passed
 }
 
-fn conformance(oracle: &Oracle) -> (usize, usize) {
+fn conformance(oracle: &Oracle) -> usize {
     let output = Command::new("python3")
         .args([
             "-B",
@@ -367,7 +365,6 @@ with open(sys.argv[1], 'rb') as handle:
     .unwrap();
     assert_eq!(cases.len(), 40);
     let mut exact = 0;
-    let mut controlled = 0;
     for case in cases {
         let id = case["id"].as_str().unwrap();
         let key = format!("{id}#read");
@@ -390,61 +387,33 @@ with open(sys.argv[1], 'rb') as handle:
             "{id}"
         );
         let mut ctx = Context::pure();
-        let actual = read("mdoc", input, "", &mut ctx);
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> exits with an internal parser error for these final sections.
-        if matches!(
-            id,
-            "synopsis-pump" | "synopsis-valve" | "synopsis-filter" | "synopsis-gauge"
-        ) {
-            assert_eq!(output.status.code(), Some(1), "{id}");
-            assert!(output.stdout.is_empty(), "{id}");
-            let stopped = actual.unwrap_err();
-            assert_eq!(stopped.exit_code(), 1, "{id}");
-            assert_eq!(format!("{stopped}\n").as_bytes(), output.stderr, "{id}");
-            let mut native = Context::pure();
-            native.set_compat_mode(CompatMode::Native);
-            let kept = read("mdoc", input, "", &mut native);
-            let with_next_section = format!("{input}\n.Sh DESCRIPTION\n");
-            let mut reference = oracle.json("mdoc", &with_next_section);
-            assert!(matches!(
-                reference.blocks.pop(),
-                Some(weavon_ast::Block::Header(b)) if b.0 == 1
-            ));
-            assert!(native.log().is_empty());
-            assert!(compare_doc(id, &kept.unwrap(), &reference));
-            controlled += 1;
-        } else {
-            let actual = actual.unwrap();
-            let reference =
-                weavon_ast::json::from_json(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
-            exact += usize::from(ctx.log().is_empty() && compare_doc(id, &actual, &reference));
-        }
+        let actual = read("mdoc", input, "", &mut ctx).unwrap();
+        let reference =
+            weavon_ast::json::from_json(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+        exact += usize::from(ctx.log().is_empty() && compare_doc(id, &actual, &reference));
     }
-    (exact, controlled)
+    exact
 }
 
 #[test]
-#[ignore = "Requires Pandoc 3.14, its text fixtures, and the local corpus."]
+#[ignore = "Requires the Pandoc oracle, its text fixtures, and the local corpus."]
 fn oracle_parity() {
     let oracle = Oracle::new();
     let (commands, count) = commands(&oracle);
     assert_eq!(count, 29);
     let legacy = legacy(&oracle);
     let corpus = corpus(&oracle);
-    let (mdoc, controlled) = conformance(&oracle);
+    let mdoc = conformance(&oracle);
     eprintln!(
         "Testsuite {}/34 ({commands}/29 commands and {legacy}/5 legacy fixtures)",
         commands + legacy
     );
     eprintln!("Corpus {corpus}/10");
-    eprintln!("Mdoc conformance {mdoc}/40 exact and {controlled} documented oracle crashes");
+    eprintln!("Mdoc conformance {mdoc}/40 exact");
     check_man_regressions(&oracle);
     check_ms_highlighting(&oracle);
     check_synopsis_subsection(&oracle);
-    assert_eq!(
-        (commands, legacy, corpus, mdoc, controlled),
-        (29, 5, 10, 36, 4)
-    );
+    assert_eq!((commands, legacy, corpus, mdoc), (29, 5, 10, 40));
 }
 
 fn check_man_regressions(oracle: &Oracle) {

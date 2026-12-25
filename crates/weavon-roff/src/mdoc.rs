@@ -244,12 +244,14 @@ impl<'a> Parser<'a> {
             && let ("Dt", title) = request(dt)
             && let ("Os", _) = request(os)
         {
-            meta.insert("date", MetaValue::MetaInlines(printed(date)));
-            for (key, arg) in ["title", "section", "architecture"]
+            let mut fields: Vec<_> = ["title", "section", "architecture"]
                 .into_iter()
-                .zip(args(title))
-            {
-                meta.insert(key, MetaValue::MetaInlines(printed(arg.text)));
+                .zip(args(title).into_iter().map(|arg| arg.text))
+                .collect();
+            fields.insert(fields.len().min(1), ("date", date));
+            // Pandoc puts the last argument first, and the date before the title.
+            for (key, text) in fields.into_iter().rev() {
+                meta.insert(key, MetaValue::MetaInlines(printed(text)));
             }
             self.i += 3;
         }

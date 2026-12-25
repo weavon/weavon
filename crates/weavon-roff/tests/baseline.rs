@@ -9,7 +9,7 @@
 use std::path::Path;
 
 use serde_json::Value;
-use weavon_ast::{API_VERSION, Pandoc, json};
+use weavon_ast::{PANDOC_API_VERSION, Pandoc, json};
 use weavon_core::{
     Context, FormatSpec, Output, Reader, ReaderOptions, Sources, Verbosity, WriterOptions,
 };
@@ -20,7 +20,7 @@ fn decode_expected_ast(text: &str) -> Pandoc {
         return doc;
     }
     let mut value: Value = serde_json::from_str(text).unwrap();
-    value["pandoc-api-version"] = serde_json::json!(API_VERSION);
+    value["pandoc-api-version"] = serde_json::json!(PANDOC_API_VERSION);
     json::from_json(&value.to_string()).unwrap()
 }
 
