@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use crate::regex;
@@ -96,13 +97,26 @@ impl FromIterator<char> for CharSet {
     }
 }
 
-/// A set of words, compared with or without case folding. A filter of the
-/// word lengths and the first bytes rejects most other words before the
-/// search in the set. The words are in one string, and an open-addressing
-/// hash table holds their ranges: a test hashes the word once and compares
-/// it with few words.
-#[derive(Debug, Clone, PartialEq)]
-pub struct WordSet {
+/// Number of cold lookups on a [`PackedWordSet`] before it promotes to an
+/// [`OwnedWordSet`] open-addressing hash table for warm multi-block workloads.
+const PACKED_PROMOTE_HITS: u8 = 32;
+
+/// Number of cold keyword-rule hits in a [`LazyKeywordGroup`] before it builds
+/// the merged open-addressing [`KeywordGroup`] table.
+pub const KW_GROUP_PROMOTE_HITS: u8 = 48;
+
+/// List header flag: plain list in strictly ascending UTF-8 byte order with
+/// `0x01` restart markers for zero-allocation binary search.
+pub const LIST_FLAG_SORTED: u8 = 1;
+
+/// List header flag: every word in the list is ASCII without uppercase letters,
+/// so the packed stream serves both case-sensitive and case-insensitive lookups.
+pub const LIST_FLAG_ASCII_LOWER: u8 = 2;
+
+/// A set of words stored in one contiguous string with an open-addressing hash
+/// table (or sorted slice fallback when a probe chain exceeds [`MAX_WORD_PROBES`]).
+#[derive(Debug, Clone)]
+pub struct OwnedWordSet {
     /// The words, one after another.
     text: Box<str>,
     /// The byte range of a word in `text`. When `hashed` is true, this is a
@@ -124,7 +138,61 @@ pub struct WordSet {
     firsts: u128,
 }
 
-/// The value of an empty slot of [`WordSet::slots`].
+/// A sorted prefix-compressed built-in keyword list residing in the decoded
+/// group text. Cold highlights query it directly with zero heap allocations;
+/// after [`PACKED_PROMOTE_HITS`] lookups it promotes once to [`OwnedWordSet`].
+#[derive(Debug)]
+pub struct PackedWordSet {
+    raw: &'static str,
+    folded: bool,
+    firsts: u128,
+    hits: AtomicU8,
+    promoted: OnceLock<OwnedWordSet>,
+}
+
+impl Clone for PackedWordSet {
+    fn clone(&self) -> Self {
+        Self {
+            raw: self.raw,
+            folded: self.folded,
+            firsts: self.firsts,
+            hits: AtomicU8::new(0),
+            promoted: OnceLock::new(),
+        }
+    }
+}
+
+/// A set of words, compared with or without case folding.
+#[derive(Debug, Clone)]
+pub enum WordSet {
+    Owned(OwnedWordSet),
+    Packed(PackedWordSet),
+}
+
+impl PartialEq for WordSet {
+    fn eq(&self, other: &Self) -> bool {
+        if self.is_folded() != other.is_folded() {
+            return false;
+        }
+        if let (Self::Packed(a), Self::Packed(b)) = (self, other)
+            && a.raw == b.raw
+        {
+            return true;
+        }
+        if self.len() != other.len() {
+            return false;
+        }
+        let mut equal = true;
+        self.for_each_word(|word| {
+            if !other.holds(word) {
+                equal = false;
+            }
+        });
+        equal
+    }
+}
+
+/// The value of an empty slot of [`OwnedWordSet::slots`].
 const EMPTY_SLOT: (u32, u32) = (u32::MAX, u32::MAX);
 
 /// The longest ASCII word that [`WordSet::contains`] folds without an
@@ -149,12 +217,291 @@ fn word_hash(word: &[u8]) -> u64 {
     h ^ h >> 32
 }
 
-/// Maximum probe length allowed in [`WordSet::slots`] before falling back to
+/// Maximum probe length allowed in [`OwnedWordSet::slots`] before falling back to
 /// sorted binary search so adversarial keyword collisions stay O(n) to build
 /// and O(log n) to query.
 const MAX_WORD_PROBES: usize = 16;
 
+/// Scans `0x01` restart markers in a prefix-compressed sorted word stream to
+/// collect the exact 128-bit mask of first bytes. Any change of first byte
+/// shares zero prefix bytes with the previous word and therefore carries `0x01`.
+fn packed_firsts(raw: &[u8]) -> u128 {
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    const HIGHS: u64 = 0x8080_8080_8080_8080;
+    let mut firsts = 0u128;
+    let mut i = 0usize;
+    while i + 8 <= raw.len() {
+        let word = u64::from_le_bytes([
+            raw[i],
+            raw[i + 1],
+            raw[i + 2],
+            raw[i + 3],
+            raw[i + 4],
+            raw[i + 5],
+            raw[i + 6],
+            raw[i + 7],
+        ]);
+        let x = word ^ ONES;
+        let mut hits = x.wrapping_sub(ONES) & !x & HIGHS;
+        while hits != 0 {
+            let off = (hits.trailing_zeros() / 8) as usize;
+            let at = i + off;
+            if raw[at] == 1 {
+                let b = match raw.get(at + 1) {
+                    Some(&b) if b >= b' ' => b.min(127),
+                    _ => 0,
+                };
+                firsts |= 1u128 << b;
+            }
+            hits &= hits - 1;
+        }
+        i += 8;
+    }
+    while i < raw.len() {
+        if raw[i] == 1 {
+            let b = match raw.get(i + 1) {
+                Some(&b) if b >= b' ' => b.min(127),
+                _ => 0,
+            };
+            firsts |= 1u128 << b;
+        }
+        i += 1;
+    }
+    firsts
+}
+
+#[inline(always)]
+fn cmp_prefixed(prefix: &[u8], suffix: &[u8], target: &[u8]) -> std::cmp::Ordering {
+    let p = prefix.len();
+    let common = p.min(target.len());
+    match prefix[..common].cmp(&target[..common]) {
+        std::cmp::Ordering::Equal => {
+            if target.len() < p {
+                std::cmp::Ordering::Greater
+            } else {
+                suffix.cmp(&target[p..])
+            }
+        }
+        ord => ord,
+    }
+}
+
+/// Zero-allocation binary search over `0x01` restart markers in a sorted
+/// prefix-compressed word stream, followed by a bounded prefix-decoded scan.
+fn packed_contains(raw: &[u8], target: &[u8]) -> bool {
+    if raw.first() != Some(&1) {
+        return false;
+    }
+    let mut lo = 0usize;
+    let mut hi = raw.len();
+    while hi - lo > 64 {
+        let mid = lo + (hi - lo) / 2;
+        let restart = match raw[mid..hi].iter().position(|&b| b == 1) {
+            Some(off) => mid + off,
+            None => match raw[lo + 1..mid].iter().rposition(|&b| b == 1) {
+                Some(off) => lo + 1 + off,
+                None => break,
+            },
+        };
+        let word_start = restart + 1;
+        let word_end = word_start
+            + raw[word_start..]
+                .iter()
+                .position(|&b| b < b' ')
+                .unwrap_or(raw.len() - word_start);
+        match raw[word_start..word_end].cmp(target) {
+            std::cmp::Ordering::Equal => return true,
+            std::cmp::Ordering::Less => lo = restart,
+            std::cmp::Ordering::Greater => hi = restart,
+        }
+    }
+    let mut prefix = [0u8; 29];
+    let mut prefix_len = 0usize;
+    let mut pos = lo;
+    while pos < hi {
+        let mark = raw[pos];
+        if !(1..=30).contains(&mark) {
+            return false;
+        }
+        let shared = usize::from(mark - 1);
+        if shared > prefix_len {
+            return false;
+        }
+        pos += 1;
+        let end = pos
+            + raw[pos..hi]
+                .iter()
+                .position(|&b| b < b' ')
+                .unwrap_or(hi - pos);
+        let suffix = &raw[pos..end];
+        pos = end;
+        match cmp_prefixed(&prefix[..shared], suffix, target) {
+            std::cmp::Ordering::Equal => return true,
+            std::cmp::Ordering::Greater => return false,
+            std::cmp::Ordering::Less => {}
+        }
+        let keep = (prefix.len() - shared).min(suffix.len());
+        prefix[shared..shared + keep].copy_from_slice(&suffix[..keep]);
+        prefix_len = shared + keep;
+    }
+    false
+}
+
+/// Calls `f` with each word decoded from a plain prefix-compressed stream.
+pub fn for_each_packed_word(raw: &str, mut f: impl FnMut(&str)) {
+    let bytes = raw.as_bytes();
+    let mut buf = String::new();
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        let mark = bytes[pos];
+        if !(1..=30).contains(&mark) {
+            break;
+        }
+        let shared = usize::from(mark - 1);
+        if shared > buf.len() || !buf.is_char_boundary(shared) {
+            break;
+        }
+        pos += 1;
+        let end = pos
+            + bytes[pos..]
+                .iter()
+                .position(|&b| b < b' ')
+                .unwrap_or(bytes.len() - pos);
+        buf.truncate(shared);
+        if let Some(suffix) = raw.get(pos..end) {
+            buf.push_str(suffix);
+        }
+        pos = end;
+        f(&buf);
+    }
+}
+
+impl OwnedWordSet {
+    #[cold]
+    #[inline(never)]
+    fn from_packed(raw: &str, folded: bool) -> OwnedWordSet {
+        let mut text = String::with_capacity(raw.len());
+        let mut ranges = Vec::new();
+        let (mut lengths, mut firsts) = (0u64, 0u128);
+        for_each_packed_word(raw, |word| {
+            if let Some(range) = push_word(&mut text, word) {
+                lengths |= length_bit(word);
+                firsts |= first_bit(word);
+                ranges.push(range);
+            }
+        });
+        let size = table_size(ranges.len());
+        let mut slots = vec![EMPTY_SLOT; size];
+        let mut hashed = true;
+        for &range in &ranges {
+            let Some(word) = word_at(&text, range) else {
+                continue;
+            };
+            if let Some(slot) = find_slot(&text, &mut slots, word) {
+                *slot = range;
+            } else {
+                hashed = false;
+                break;
+            }
+        }
+        if !hashed {
+            slots = ranges;
+        }
+        OwnedWordSet {
+            text: text.into_boxed_str(),
+            slots: slots.into_boxed_slice(),
+            hashed,
+            folded,
+            lengths,
+            firsts,
+        }
+    }
+
+    fn len(&self) -> usize {
+        if self.hashed {
+            self.slots
+                .iter()
+                .filter(|slot| **slot != EMPTY_SLOT)
+                .count()
+        } else {
+            self.slots.len()
+        }
+    }
+
+    fn holds(&self, word: &str) -> bool {
+        if !self.hashed {
+            return self
+                .slots
+                .binary_search_by(|&(start, end)| {
+                    self.text
+                        .get(start as usize..end as usize)
+                        .unwrap_or("")
+                        .cmp(word)
+                })
+                .is_ok();
+        }
+        let mask = self.slots.len() - 1;
+        let mut i = word_hash(word.as_bytes()) as usize & mask;
+        // At least one slot is empty, so the search ends within MAX_WORD_PROBES.
+        while let Some(&(start, end)) = self.slots.get(i) {
+            if (start, end) == EMPTY_SLOT {
+                return false;
+            }
+            if self.text.get(start as usize..end as usize) == Some(word) {
+                return true;
+            }
+            i = (i + 1) & mask;
+        }
+        false
+    }
+
+    #[inline(always)]
+    fn may_contain(&self, word: &str) -> bool {
+        self.lengths & length_bit(word) != 0 && self.firsts & first_bit(word) != 0
+    }
+}
+
+impl PackedWordSet {
+    pub fn new(raw: &'static str, folded: bool) -> Self {
+        Self {
+            raw,
+            folded,
+            firsts: packed_firsts(raw.as_bytes()),
+            hits: AtomicU8::new(0),
+            promoted: OnceLock::new(),
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.raw.bytes().filter(|&b| (1..=30).contains(&b)).count()
+    }
+
+    fn holds(&self, word: &str) -> bool {
+        if (self.firsts & first_bit(word)) == 0 {
+            return false;
+        }
+        if let Some(owned) = self.promoted.get() {
+            return owned.may_contain(word) && owned.holds(word);
+        }
+        let h = self.hits.load(Ordering::Relaxed);
+        if h >= PACKED_PROMOTE_HITS {
+            let owned = self
+                .promoted
+                .get_or_init(|| OwnedWordSet::from_packed(self.raw, self.folded));
+            return owned.may_contain(word) && owned.holds(word);
+        }
+        self.hits.store(h + 1, Ordering::Relaxed);
+        packed_contains(self.raw.as_bytes(), word.as_bytes())
+    }
+}
+
 impl WordSet {
+    /// Wraps a strictly sorted prefix-compressed built-in word stream without
+    /// allocating or hashing words on cold use.
+    pub fn from_packed(raw: &'static str, folded: bool) -> WordSet {
+        WordSet::Packed(PackedWordSet::new(raw, folded))
+    }
+
     /// A set that compares words as they are. `words` can have any order and
     /// can hold a word more than once.
     pub fn case_sensitive<S: AsRef<str>>(words: &[S]) -> WordSet {
@@ -235,14 +582,14 @@ impl WordSet {
         }
         *word_budget -= len;
         *byte_budget = if full { 0 } else { *byte_budget - text.len() };
-        WordSet {
+        WordSet::Owned(OwnedWordSet {
             text: text.into_boxed_str(),
             slots: slots.into_boxed_slice(),
             hashed,
             folded,
             lengths,
             firsts,
-        }
+        })
     }
 
     /// The number of words.
@@ -251,48 +598,32 @@ impl WordSet {
     }
 
     pub fn len(&self) -> usize {
-        if self.hashed {
-            self.slots
-                .iter()
-                .filter(|slot| **slot != EMPTY_SLOT)
-                .count()
-        } else {
-            self.slots.len()
+        match self {
+            Self::Owned(s) => s.len(),
+            Self::Packed(s) => s.len(),
         }
     }
 
     /// Tests whether the set holds `word`, as it is.
     pub fn holds(&self, word: &str) -> bool {
-        if !self.hashed {
-            return self
-                .slots
-                .binary_search_by(|&(start, end)| {
-                    self.text
-                        .get(start as usize..end as usize)
-                        .unwrap_or("")
-                        .cmp(word)
-                })
-                .is_ok();
+        match self {
+            Self::Owned(s) => s.holds(word),
+            Self::Packed(s) => s.holds(word),
         }
-        let mask = self.slots.len() - 1;
-        let mut i = word_hash(word.as_bytes()) as usize & mask;
-        // At least one slot is empty, so the search ends within MAX_WORD_PROBES.
-        while let Some(&(start, end)) = self.slots.get(i) {
-            if (start, end) == EMPTY_SLOT {
-                return false;
-            }
-            if self.text.get(start as usize..end as usize) == Some(word) {
-                return true;
-            }
-            i = (i + 1) & mask;
+    }
+
+    #[inline(always)]
+    fn contains_folded_exact(&self, word: &str) -> bool {
+        match self {
+            Self::Owned(s) => s.may_contain(word) && s.holds(word),
+            Self::Packed(s) => s.holds(word),
         }
-        false
     }
 
     /// Tests whether `word` is in the set.
     pub fn contains(&self, word: &str) -> bool {
-        if !self.folded {
-            return self.may_contain(word) && self.holds(word);
+        if !self.is_folded() {
+            return self.contains_folded_exact(word);
         }
         if word.is_ascii() && word.len() <= STACK_WORD {
             // `fold_case` of ASCII text is its ASCII lower case.
@@ -302,43 +633,50 @@ impl WordSet {
             };
             lower.copy_from_slice(word.as_bytes());
             lower.make_ascii_lowercase();
-            return std::str::from_utf8(lower)
-                .is_ok_and(|lower| self.may_contain(lower) && self.holds(lower));
+            return std::str::from_utf8(lower).is_ok_and(|lower| self.contains_folded_exact(lower));
         }
         let folded = fold_case(word);
-        self.may_contain(&folded) && self.holds(&folded)
+        self.contains_folded_exact(&folded)
     }
 
     /// True when the set is case-insensitive.
     #[inline]
     pub fn is_folded(&self) -> bool {
-        self.folded
+        match self {
+            Self::Owned(s) => s.folded,
+            Self::Packed(s) => s.folded,
+        }
     }
 
-    /// Iterates over all words stored in this set.
-    pub fn words(&self) -> impl Iterator<Item = &str> {
-        self.slots
-            .iter()
-            .filter(|slot| **slot != EMPTY_SLOT)
-            .filter_map(|&(start, end)| self.text.get(start as usize..end as usize))
+    /// Calls `f` for every word stored in this set without allocating per word.
+    pub fn for_each_word(&self, mut f: impl FnMut(&str)) {
+        match self {
+            Self::Owned(s) => {
+                for &(start, end) in &s.slots {
+                    if (start, end) != EMPTY_SLOT
+                        && let Some(word) = s.text.get(start as usize..end as usize)
+                    {
+                        f(word);
+                    }
+                }
+            }
+            Self::Packed(s) => for_each_packed_word(s.raw, f),
+        }
     }
 
     /// 128-bit mask of ASCII bytes that a word in the set can start with.
     #[inline(always)]
     pub fn first_ascii_mask(&self) -> u128 {
-        if self.folded {
-            let lower_letters = (self.firsts >> b'a') & 0x03ff_ffff;
-            self.firsts | (lower_letters << b'A')
+        let (firsts, folded) = match self {
+            Self::Owned(s) => (s.firsts, s.folded),
+            Self::Packed(s) => (s.firsts, s.folded),
+        };
+        if folded {
+            let lower_letters = (firsts >> b'a') & 0x03ff_ffff;
+            firsts | (lower_letters << b'A')
         } else {
-            self.firsts
+            firsts
         }
-    }
-
-    /// False when no word of the set has the length or the first byte of
-    /// `word`.
-    #[inline(always)]
-    fn may_contain(&self, word: &str) -> bool {
-        self.lengths & length_bit(word) != 0 && self.firsts & first_bit(word) != 0
     }
 }
 
@@ -557,10 +895,10 @@ impl KeywordGroup {
             let Matcher::Keyword(_, KeywordList::Resolved(words)) = &rule.matcher else {
                 return None;
             };
-            for w in words.words() {
+            words.for_each_word(|w| {
                 word_count += 1;
                 text_bytes += w.len();
-            }
+            });
         }
         if word_count == 0 {
             return None;
@@ -571,40 +909,45 @@ impl KeywordGroup {
         let mut text = String::with_capacity(text_bytes);
         let mut lengths = 0u64;
         let mut firsts = 0u128;
+        let mut overflow = false;
         for (rel, rule) in rules.iter().enumerate() {
             let Matcher::Keyword(_, KeywordList::Resolved(words)) = &rule.matcher else {
                 return None;
             };
             let tt = rule.attribute;
             let rel_u8 = u8::try_from(rel).ok()?;
-            for w in words.words() {
-                if w.is_empty() {
-                    continue;
+            words.for_each_word(|w| {
+                if overflow || w.is_empty() {
+                    return;
                 }
                 let mut i = word_hash(w.as_bytes()) as usize & mask;
                 let mut probes = 0usize;
-                let mut duplicate = false;
                 while slots[i].0 != u32::MAX {
                     let (s, e, _, _) = slots[i];
                     if text.get(s as usize..e as usize) == Some(w) {
-                        duplicate = true;
-                        break;
+                        return;
                     }
                     probes += 1;
                     if probes >= MAX_WORD_PROBES {
-                        return None;
+                        overflow = true;
+                        return;
                     }
                     i = (i + 1) & mask;
                 }
-                if duplicate {
-                    continue;
-                }
-                let start = u32::try_from(text.len()).ok()?;
-                let end = u32::try_from(text.len() + w.len()).ok()?;
+                let (Ok(start), Ok(end)) = (
+                    u32::try_from(text.len()),
+                    u32::try_from(text.len() + w.len()),
+                ) else {
+                    overflow = true;
+                    return;
+                };
                 text.push_str(w);
                 lengths |= length_bit(w);
                 firsts |= first_bit(w);
                 slots[i] = (start, end, tt, rel_u8);
+            });
+            if overflow {
+                return None;
             }
         }
         Some(KeywordGroup {
@@ -635,6 +978,52 @@ impl KeywordGroup {
             i = (i + 1) & mask;
         }
         None
+    }
+}
+
+/// Deferred merged lookup table for a consecutive run of plain case-sensitive
+/// keyword rules sharing identical ASCII delimiters. Stays unbuilt on short
+/// cold code blocks and promotes once after [`KW_GROUP_PROMOTE_HITS`] hits.
+pub struct LazyKeywordGroup {
+    pub start_rule: u8,
+    pub len: u8,
+    pub delims_ascii: u128,
+    hits: AtomicU8,
+    built: OnceLock<Option<KeywordGroup>>,
+}
+
+impl LazyKeywordGroup {
+    pub fn new(start_rule: u8, len: u8, delims_ascii: u128) -> Self {
+        Self {
+            start_rule,
+            len,
+            delims_ascii,
+            hits: AtomicU8::new(0),
+            built: OnceLock::new(),
+        }
+    }
+
+    #[inline(always)]
+    pub fn get_or_promote(&self, rules: &[Rule]) -> Option<&KeywordGroup> {
+        if let Some(cached) = self.built.get() {
+            return cached.as_ref();
+        }
+        let h = self.hits.load(Ordering::Relaxed);
+        if h < KW_GROUP_PROMOTE_HITS {
+            self.hits.store(h + 1, Ordering::Relaxed);
+            return None;
+        }
+        self.build_cold(rules)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn build_cold(&self, rules: &[Rule]) -> Option<&KeywordGroup> {
+        let start = usize::from(self.start_rule);
+        let end = start + usize::from(self.len);
+        self.built
+            .get_or_init(|| KeywordGroup::build(start, rules.get(start..end)?, self.delims_ascii))
+            .as_ref()
     }
 }
 
@@ -686,10 +1075,13 @@ pub struct FirstCharIndex {
     pub plain_leaf_mask: u64,
     /// True when any rule (or child rule) in the context is `IncludeRules`.
     pub has_includes: bool,
+    /// True when this index incorporated embedded cross-syntax start masks
+    /// (invalid if reused under a custom registry with overlays).
+    pub used_embedded_cross_masks: bool,
     /// Per-rule conservative second-byte filter (`len == rules.len()`).
     pub second_filter: Box<[SecondFilter]>,
-    /// Merged lookup tables for consecutive plain keyword rules.
-    pub kw_groups: Box<[KeywordGroup]>,
+    /// Deferred merged lookup tables for consecutive plain keyword rules.
+    pub kw_groups: Box<[LazyKeywordGroup]>,
     /// For rule index `i < 64`, the index in `kw_groups` or `u8::MAX`.
     pub kw_group_of: [u8; 64],
     /// The index of the rules after the first [`INDEXED_RULES`].
@@ -725,8 +1117,75 @@ pub enum ListItem {
     IncludeList(String, String),
 }
 
+/// Lazy backing data for a built-in syntax decoded on demand from `syntaxes.bin`.
+pub struct LazySyntax {
+    pub delims: CharSet,
+    /// Sorted list names in this syntax.
+    pub list_names: Box<[&'static str]>,
+    /// Raw prefix-compressed word stream slice for each list.
+    pub list_raws: Box<[&'static str]>,
+    /// Per-list flags (`LIST_FLAG_SORTED`, `LIST_FLAG_ASCII_LOWER`).
+    pub list_flags: Box<[u8]>,
+    /// Lazily resolved word sets per list: `[0]` case-sensitive, `[1]` folded.
+    pub list_cache: Box<[[OnceLock<Arc<WordSet>>; 2]]>,
+    /// Context names: index `0` is `starting_context`, `1..` are sorted.
+    pub ctx_names: Box<[&'static str]>,
+    /// Per-context slices `[text, code, chars, targets]` into the group text.
+    pub ctx_streams: Box<[[&'static str; 4]]>,
+    /// Lazily decoded contexts.
+    pub ctx_slots: Box<[OnceLock<Option<Box<Context>>>]>,
+}
+
+impl LazySyntax {
+    #[inline]
+    pub fn find_context(&self, name: &str) -> Option<usize> {
+        let &first = self.ctx_names.first()?;
+        if name.is_empty() || name == first {
+            return Some(0);
+        }
+        self.ctx_names
+            .get(1..)?
+            .binary_search(&name)
+            .ok()
+            .map(|i| i + 1)
+    }
+
+    #[inline]
+    pub fn find_list(&self, name: &str) -> Option<usize> {
+        self.list_names.binary_search(&name).ok()
+    }
+}
+
+impl Clone for LazySyntax {
+    fn clone(&self) -> Self {
+        let list_cache = (0..self.list_names.len())
+            .map(|_| [OnceLock::new(), OnceLock::new()])
+            .collect();
+        let ctx_slots = (0..self.ctx_names.len()).map(|_| OnceLock::new()).collect();
+        Self {
+            delims: self.delims.clone(),
+            list_names: self.list_names.clone(),
+            list_raws: self.list_raws.clone(),
+            list_flags: self.list_flags.clone(),
+            list_cache,
+            ctx_names: self.ctx_names.clone(),
+            ctx_streams: self.ctx_streams.clone(),
+            ctx_slots,
+        }
+    }
+}
+
+impl std::fmt::Debug for LazySyntax {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LazySyntax")
+            .field("lists", &self.list_names.len())
+            .field("contexts", &self.ctx_names.len())
+            .finish()
+    }
+}
+
 /// A complete syntax definition.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Syntax {
     pub name: String,
     pub filename: String,
@@ -738,6 +1197,22 @@ pub struct Syntax {
     pub license: String,
     pub extensions: Vec<String>,
     pub starting_context: String,
+    pub lazy: Option<Box<LazySyntax>>,
+}
+
+impl PartialEq for Syntax {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.filename == other.filename
+            && self.short_name == other.short_name
+            && self.lists == other.lists
+            && self.contexts == other.contexts
+            && self.author == other.author
+            && self.version == other.version
+            && self.license == other.license
+            && self.extensions == other.extensions
+            && self.starting_context == other.starting_context
+    }
 }
 
 impl Syntax {
@@ -823,7 +1298,10 @@ mod tests {
         let set = WordSet::case_sensitive(&vec!["a"; 1_000_000]);
         assert_eq!(set.len(), 1);
         assert!(set.contains("a") && !set.contains("b"));
-        assert!(set.slots.len() <= 4, "{} slots", set.slots.len());
+        let WordSet::Owned(owned) = &set else {
+            unreachable!();
+        };
+        assert!(owned.slots.len() <= 4, "{} slots", owned.slots.len());
     }
 
     #[test]
@@ -835,7 +1313,10 @@ mod tests {
             .collect();
         words.extend(["zebra-crossing", "w", "zebra-crossing"].map(str::to_owned));
         let set = WordSet::case_sensitive(&words);
-        assert!(!set.hashed);
+        let WordSet::Owned(owned) = &set else {
+            unreachable!();
+        };
+        assert!(!owned.hashed);
         assert_eq!(set.len(), words.len() - 1);
         assert!(words.iter().all(|word| set.contains(word)));
         assert!(!set.contains("zebra"));
@@ -848,7 +1329,10 @@ mod tests {
         let set = WordSet::case_sensitive(&words);
         assert_eq!(set.len(), 65);
         assert!(words.iter().all(|word| set.contains(word)));
-        assert!(set.slots.len() <= 4 * 65, "{} slots", set.slots.len());
+        let WordSet::Owned(owned) = &set else {
+            unreachable!();
+        };
+        assert!(owned.slots.len() <= 4 * 65, "{} slots", owned.slots.len());
     }
 
     fn long_probe_words(mut has_slot: impl FnMut(u64) -> bool) -> Vec<String> {
@@ -877,8 +1361,13 @@ mod tests {
             let mut byte_budget = first.concat().len() + 50;
             let mut word_budget = 1_000;
             let set = WordSet::within_budget(&words, false, &mut word_budget, &mut byte_budget);
-            assert!(!set.hashed);
-            assert_eq!(set.words().count(), first.len(), "table {table}");
+            let WordSet::Owned(owned) = &set else {
+                unreachable!();
+            };
+            assert!(!owned.hashed);
+            let mut count = 0;
+            set.for_each_word(|_| count += 1);
+            assert_eq!(count, first.len(), "table {table}");
             assert!(first.iter().all(|word| set.contains(word)), "table {table}");
             assert!(!set.contains("0"));
             assert_eq!((word_budget, byte_budget), (1_000 - first.len(), 0));

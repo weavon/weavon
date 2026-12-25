@@ -686,10 +686,13 @@ impl<'a> StaticRegexParser<'a> {
     }
 }
 
-/// Conservative first- and second-byte masks computed directly from `source`
-/// without compiling the regex AST. Returns `None` for non-ASCII or complex
-/// syntax so the caller falls back to full compilation.
-pub fn static_regex_prefix(source: &str, case_sensitive: bool) -> Option<(u128, SecondFilter)> {
+/// Conservative `(first_ascii, allow_non_ascii, second_filter)` masks computed
+/// directly from `source` without compiling the regex AST. Returns `None` for
+/// non-ASCII or complex syntax so the caller falls back to full compilation.
+pub fn static_regex_prefix_full(
+    source: &str,
+    case_sensitive: bool,
+) -> Option<(u128, bool, SecondFilter)> {
     if !source.is_ascii() || source.len() > 8192 {
         return None;
     }
@@ -704,7 +707,7 @@ pub fn static_regex_prefix(source: &str, case_sensitive: bool) -> Option<(u128, 
         return None;
     }
     if p.nullable {
-        return Some((u128::MAX, SecondFilter::ANY));
+        return Some((u128::MAX, true, SecondFilter::ANY));
     }
     let second = if p.min_len >= 2 && !p.b0_wide {
         SecondFilter {
@@ -714,5 +717,12 @@ pub fn static_regex_prefix(source: &str, case_sensitive: bool) -> Option<(u128, 
     } else {
         SecondFilter::ANY
     };
-    Some((p.b0_ascii, second))
+    Some((p.b0_ascii, p.b0_wide, second))
+}
+
+/// Conservative first- and second-byte masks computed directly from `source`
+/// without compiling the regex AST. Returns `None` for non-ASCII or complex
+/// syntax so the caller falls back to full compilation.
+pub fn static_regex_prefix(source: &str, case_sensitive: bool) -> Option<(u128, SecondFilter)> {
+    static_regex_prefix_full(source, case_sensitive).map(|(ascii, _, second)| (ascii, second))
 }

@@ -150,11 +150,16 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
     #[inline(always)]
     fn index_of(&self, context: &'s Context) -> Option<&'s FirstCharIndex> {
         let compile = self.hooks.compile;
+        let registry = self.registry;
         let index = context
             .index
             .0
-            .get_or_init(|| rule_index(&context.rules, compile));
-        index.as_deref()
+            .get_or_init(|| rule_index(&context.syntax, &context.rules, compile, registry))
+            .as_deref()?;
+        if index.used_embedded_cross_masks && !registry.uses_embedded_cross_masks() {
+            return None;
+        }
+        Some(index)
     }
 
     fn try_rules_indexed(
@@ -180,8 +185,9 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                 let i = candidates.trailing_zeros() as usize;
                 candidates &= candidates - 1;
                 let gi = index.kw_group_of[i];
-                if gi != u8::MAX {
-                    let group = &index.kw_groups[usize::from(gi)];
+                if gi != u8::MAX
+                    && let Some(group) = index.kw_groups[usize::from(gi)].get_or_promote(rules)
+                {
                     let end_rule = usize::from(group.start_rule) + usize::from(group.len);
                     if let Some(found) = self.try_keyword_group(group, next)? {
                         return Ok(Some(found));
@@ -671,6 +677,17 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         include_attr: Option<TokenType>,
         target: &'s ContextName,
     ) -> Attempt<Option<Piece>> {
+        if let Some((sub_mask, sub_other)) = self.registry.cross_include_mask(&target.0, &target.1)
+        {
+            let can_match = match self.line.as_bytes().get(self.cursor.byte_pos) {
+                None => false,
+                Some(&b) if b < 128 => (sub_mask >> b) & 1 != 0,
+                Some(_) => sub_other,
+            };
+            if !can_match {
+                return Ok(None);
+            }
+        }
         let Some(context) = self.target(target) else {
             let (syn, name) = target;
             let current = self.top_context()?;

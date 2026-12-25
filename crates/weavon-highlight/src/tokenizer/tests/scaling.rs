@@ -715,7 +715,7 @@ fn worst_lines() {
     let mut rows = Vec::new();
     for syntax in reg.syntaxes() {
         let mut starts = BTreeSet::new();
-        for context in syntax.contexts.values() {
+        for context in reg.all_contexts(syntax) {
             start_strings(&context.rules, &mut starts);
         }
         for s in [

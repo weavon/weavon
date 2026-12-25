@@ -3,9 +3,11 @@
 
 use std::sync::OnceLock;
 
-use super::{BUILTIN_COUNT, GROUPS, ZLIB_GROUPS};
+use super::{BUILTIN_COUNT, CROSS_START_MASKS, GROUPS, ZLIB_GROUPS};
 use crate::clean::{self, STREAMS, take_number, take_text};
-use crate::syntax::{Matcher, Rule, Syntax};
+use crate::syntax::Syntax;
+#[cfg(test)]
+use crate::syntax::{Matcher, Rule};
 
 static SYNTAXES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/syntaxes.bin"));
 
@@ -129,20 +131,39 @@ pub(super) fn builtins() -> &'static [BuiltinMeta] {
     &builtin_index().metas
 }
 
-pub(super) fn parse_builtin(meta: &BuiltinMeta) -> Option<Syntax> {
-    let mut syntax = clean::decode(
+pub(super) fn parse_builtin_lazy(meta: &BuiltinMeta) -> Option<Syntax> {
+    clean::decode_lazy(
         meta.name(),
         meta.short_name(),
         meta.path(),
         meta.extensions(),
         streams(group_text(meta.group), meta.position)?,
-    )?;
-    inline_nested_includes(&mut syntax);
-    Some(syntax)
+    )
 }
 
+pub(super) fn cross_include_mask(syntax: &str, context: &str) -> Option<(u128, bool)> {
+    let idx = CROSS_START_MASKS
+        .binary_search_by(|&(s, c, _, _)| (s, c).cmp(&(syntax, context)))
+        .ok()?;
+    let &(_, _, ascii, non_ascii) = CROSS_START_MASKS.get(idx)?;
+    Some((ascii, non_ascii))
+}
+
+#[cfg(test)]
+pub(super) fn parse_builtin(meta: &BuiltinMeta) -> Option<Syntax> {
+    clean::decode(
+        meta.name(),
+        meta.short_name(),
+        meta.path(),
+        meta.extensions(),
+        streams(group_text(meta.group), meta.position)?,
+    )
+}
+
+#[cfg(test)]
 const MAX_INDEXED_RULES: usize = 64;
 
+#[cfg(test)]
 pub(super) fn inline_nested_includes(syntax: &mut Syntax) {
     let plain_target = |rule: &Rule| match &rule.matcher {
         Matcher::IncludeRules((name, target))
@@ -178,6 +199,7 @@ pub(super) fn inline_nested_includes(syntax: &mut Syntax) {
     }
 }
 
+#[cfg(test)]
 fn without_includes(syntax: &Syntax, name: &str) -> Option<Vec<Rule>> {
     let is_include = |rule: &Rule| matches!(rule.matcher, Matcher::IncludeRules(_));
     let mut rules = Vec::new();
@@ -272,7 +294,7 @@ mod tests {
                 unreachable!("{name} decodes");
             };
             let mut included = Vec::new();
-            for context in syntax.contexts.values() {
+            for context in registry.all_contexts(syntax) {
                 add_includes(&context.rules, &mut included);
             }
             included.retain(|name| !names.contains(name));

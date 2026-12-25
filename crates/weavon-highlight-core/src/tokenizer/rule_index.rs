@@ -1,10 +1,11 @@
+use super::SyntaxLookup;
 use super::static_prefix::{
     ASCII_DIGITS_MASK, ASCII_IDENT_MASK, ASCII_OCT_DIGITS_MASK, ASCII_SPACES_MASK,
     CSTRING_ESC_MASK, static_regex_prefix,
 };
 use crate::regex;
 use crate::syntax::{
-    FirstCharIndex, INDEXED_RULES, KeywordGroup, KeywordList, Matcher, Rule, SecondFilter,
+    FirstCharIndex, INDEXED_RULES, KeywordList, LazyKeywordGroup, Matcher, Rule, SecondFilter,
 };
 use weavon_ast::slicing::SliceExt as _;
 
@@ -34,23 +35,27 @@ fn rule_has_include(rule: &Rule) -> bool {
 /// The index of `rules` by the next character, or `None` for fewer than two
 /// rules, which gain nothing from it.
 pub(super) fn rule_index(
+    syntax_name: &str,
     rules: &[Rule],
     compile: fn(&str, bool, bool) -> Result<regex::Compiled, String>,
+    registry: &dyn SyntaxLookup,
 ) -> Option<Box<FirstCharIndex>> {
     if rules.len() < 2 {
         return None;
     }
     let mut index = None;
     for part in rules.chunks(INDEXED_RULES).rev() {
-        index = Some(part_index(part, index, compile));
+        index = Some(part_index(syntax_name, part, index, compile, registry));
     }
     index
 }
 
 fn part_index(
+    syntax_name: &str,
     rules: &[Rule],
     rest: Option<Box<FirstCharIndex>>,
     compile: fn(&str, bool, bool) -> Result<regex::Compiled, String>,
+    registry: &dyn SyntaxLookup,
 ) -> Box<FirstCharIndex> {
     let mut kw_groups = Vec::new();
     let mut kw_group_of = [u8::MAX; 64];
@@ -66,10 +71,10 @@ fn part_index(
         }
         if end - start >= 2
             && kw_groups.len() < usize::from(u8::MAX)
-            && let Some(group) = KeywordGroup::build(start, rules.at(start..end), delims)
+            && let (Ok(start_u8), Ok(len_u8)) = (u8::try_from(start), u8::try_from(end - start))
         {
             let gi = kw_groups.len() as u8;
-            kw_groups.push(group);
+            kw_groups.push(LazyKeywordGroup::new(start_u8, len_u8, delims));
             for slot in kw_group_of.at_mut(start..end) {
                 *slot = gi;
             }
@@ -86,6 +91,7 @@ fn part_index(
         second_filter_mask: 0,
         plain_leaf_mask: 0,
         has_includes: false,
+        used_embedded_cross_masks: false,
         second_filter: Box::new([]),
         kw_groups: kw_groups.into_boxed_slice(),
         kw_group_of,
@@ -108,9 +114,19 @@ fn part_index(
         if rule_has_include(rule) {
             index.has_includes = true;
         }
+        let cross_mask = match &rule.matcher {
+            Matcher::IncludeRules((syn, ctx)) if syn != syntax_name => {
+                registry.cross_include_mask(syn, ctx)
+            }
+            _ => None,
+        };
+        if cross_mask.is_some() {
+            index.used_embedded_cross_masks = true;
+        }
         let is_deferred = match &rule.matcher {
             Matcher::IncludeRules(_) => {
-                rule.column.is_none()
+                cross_mask.is_none()
+                    && rule.column.is_none()
                     && !rule.first_non_space
                     && rule.children.is_empty()
                     && !rule.lookahead
@@ -131,7 +147,13 @@ fn part_index(
         if is_deferred {
             index.deferred_rules |= bit;
         }
-        let (ascii_mask, second) = rule_prefix_masks(rule, compile);
+        let (ascii_mask, non_ascii, second) = match cross_mask {
+            Some((ascii, allow_other)) => (ascii, allow_other, SecondFilter::ANY),
+            None => {
+                let (ascii, second) = rule_prefix_masks(rule, compile);
+                (ascii, may_start_non_ascii(rule), second)
+            }
+        };
         *second_filter.at_mut(i) = second;
         if second != SecondFilter::ANY {
             index.second_filter_mask |= bit;
@@ -151,7 +173,7 @@ fn part_index(
                 m &= m - 1;
             }
         }
-        if may_start_non_ascii(rule) {
+        if non_ascii {
             index.other |= bit;
         }
     }

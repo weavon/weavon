@@ -62,6 +62,7 @@ pub(crate) fn document_to_syntax(path: &str, root: &Element) -> Result<Syntax, S
         lists,
         contexts,
         starting_context,
+        lazy: None,
     })
 }
 
@@ -412,14 +413,26 @@ fn resolve_keywords_within(syntaxes: &mut [Syntax], mut budget: KeywordBudget) {
         .map(|s| (s.name.clone(), s.lists.clone()))
         .collect();
     for syntax in syntaxes {
-        let lookup = |syntax: &str, list: &str| lists.get(syntax)?.get(list).map(Vec::as_slice);
+        let lookup = |syntax: &str, list: &str| {
+            lists
+                .get(syntax)?
+                .get(list)
+                .map(|v| ListSource::Items(v.as_slice()))
+        };
         resolve_syntax_keywords(syntax, lookup, &mut budget);
     }
 }
 
+/// Raw backing storage for a keyword list during cross-syntax list expansion.
+#[derive(Clone, Copy)]
+pub(crate) enum ListSource<'a> {
+    Items(&'a [ListItem]),
+    Packed(&'a str),
+}
+
 pub(crate) fn resolve_syntax_keywords<'a>(
     syntax: &mut Syntax,
-    lookup: impl Fn(&str, &str) -> Option<&'a [ListItem]>,
+    lookup: impl Fn(&str, &str) -> Option<ListSource<'a>>,
     budget: &mut KeywordBudget,
 ) {
     resolve_syntax_keywords_parts(
@@ -435,12 +448,12 @@ pub(crate) fn resolve_syntax_keywords_parts<'a>(
     syntax_name: &str,
     own_lists: &BTreeMap<String, Vec<ListItem>>,
     contexts: &mut NameMap<Context>,
-    lookup: impl Fn(&str, &str) -> Option<&'a [ListItem]>,
+    lookup: impl Fn(&str, &str) -> Option<ListSource<'a>>,
     budget: &mut KeywordBudget,
 ) {
     let combined = |target: &str, list: &str| {
         if target == syntax_name {
-            own_lists.get(list).map(Vec::as_slice)
+            own_lists.get(list).map(|v| ListSource::Items(v.as_slice()))
         } else {
             lookup(target, list)
         }
@@ -462,33 +475,51 @@ pub(crate) fn resolve_syntax_keywords_parts<'a>(
             let words = resolved
                 .entry(key)
                 .or_insert_with_key(|(name, case_sensitive)| {
-                    let words = if word_budget == 0 || budget.words == 0 || budget.read == 0 {
-                        Vec::new()
-                    } else {
-                        collect_words(
-                            syntax_name,
-                            name,
-                            &combined,
-                            *case_sensitive,
-                            &mut budget.read,
-                        )
-                    };
-                    Arc::new(WordSet::within_budget(
-                        &words,
-                        !*case_sensitive,
+                    build_resolved_word_set(
+                        syntax_name,
+                        name,
+                        &combined,
+                        *case_sensitive,
                         &mut word_budget,
-                        &mut budget.words,
-                    ))
+                        budget,
+                    )
                 });
             *list = KeywordList::Resolved(Arc::clone(words));
         }
     }
 }
 
+pub(crate) fn build_resolved_word_set<'a>(
+    syntax_name: &str,
+    list_name: &str,
+    lookup: &impl Fn(&str, &str) -> Option<ListSource<'a>>,
+    case_sensitive: bool,
+    word_budget: &mut usize,
+    budget: &mut KeywordBudget,
+) -> Arc<WordSet> {
+    let words = if *word_budget == 0 || budget.words == 0 || budget.read == 0 {
+        Vec::new()
+    } else {
+        collect_words(
+            syntax_name,
+            list_name,
+            lookup,
+            case_sensitive,
+            &mut budget.read,
+        )
+    };
+    Arc::new(WordSet::within_budget(
+        &words,
+        !case_sensitive,
+        word_budget,
+        &mut budget.words,
+    ))
+}
+
 /// The largest number of different words that the resolver collects for all
 /// keyword lists of one syntax. A definition file of a few megabytes can
 /// otherwise include one large list from very many lists.
-const MAX_RESOLVED_WORDS: usize = 1_000_000;
+pub(crate) const MAX_RESOLVED_WORDS: usize = 1_000_000;
 
 /// The bytes that the resolver can still use. Each embedded definition has its
 /// own budget when it resolves on demand. The definitions that a caller adds
@@ -527,7 +558,7 @@ const INCLUDE_COST: usize = 4 * WORD_COST;
 fn collect_words<'a, 'b>(
     syntax: &'b str,
     list: &'b str,
-    lookup: &impl Fn(&str, &str) -> Option<&'a [ListItem]>,
+    lookup: &impl Fn(&str, &str) -> Option<ListSource<'a>>,
     case_sensitive: bool,
     read_budget: &mut usize,
 ) -> Vec<Cow<'a, str>>
@@ -535,34 +566,66 @@ where
     'a: 'b,
 {
     let mut words = Vec::new();
-    let mut expanded: HashSet<(&str, &str)> = HashSet::new();
-    let mut pending: Vec<(&str, &str)> = vec![(syntax, list)];
+    let mut expanded: HashSet<(String, String)> = HashSet::new();
+    let mut pending: Vec<(String, String)> = vec![(syntax.to_owned(), list.to_owned())];
     while let Some((syntax, list)) = pending.pop() {
-        if !expanded.insert((syntax, list)) {
+        if !expanded.insert((syntax.clone(), list.clone())) {
             continue;
         }
-        let items = lookup(syntax, list).unwrap_or_default();
-        words.reserve(items.len().min(*read_budget / WORD_COST));
-        for item in items {
-            let cost = match item {
-                ListItem::Item(word) => {
-                    let word = if case_sensitive {
-                        Cow::Borrowed(word.as_str())
-                    } else {
-                        Cow::Owned(fold_case(word))
+        let Some(source) = lookup(&syntax, &list) else {
+            continue;
+        };
+        match source {
+            ListSource::Items(items) => {
+                words.reserve(items.len().min(*read_budget / WORD_COST));
+                for item in items {
+                    let cost = match item {
+                        ListItem::Item(word) => {
+                            let word = if case_sensitive {
+                                Cow::Borrowed(word.as_str())
+                            } else {
+                                Cow::Owned(fold_case(word))
+                            };
+                            let cost = WORD_COST + word.len();
+                            words.push(word);
+                            cost
+                        }
+                        ListItem::IncludeList(syn, lst) => {
+                            pending.push((syn.clone(), lst.clone()));
+                            INCLUDE_COST + syn.len() + lst.len()
+                        }
                     };
-                    let cost = WORD_COST + word.len();
-                    words.push(word);
-                    cost
+                    *read_budget = read_budget.saturating_sub(cost);
+                    if *read_budget == 0 {
+                        return words;
+                    }
                 }
-                ListItem::IncludeList(syntax, list) => {
-                    pending.push((syntax, list));
-                    INCLUDE_COST + syntax.len() + list.len()
+            }
+            ListSource::Packed(raw) => {
+                crate::clean::for_each_packed_list_item(raw, |entry| {
+                    let cost = match entry {
+                        crate::clean::PackedListEntry::Word(word) => {
+                            let owned = if case_sensitive {
+                                word.to_owned()
+                            } else {
+                                fold_case(word)
+                            };
+                            let cost = WORD_COST + owned.len();
+                            words.push(Cow::Owned(owned));
+                            cost
+                        }
+                        crate::clean::PackedListEntry::Include(syn, lst) => {
+                            let cost = INCLUDE_COST + syn.len() + lst.len();
+                            pending.push((syn.to_owned(), lst.to_owned()));
+                            cost
+                        }
+                    };
+                    *read_budget = read_budget.saturating_sub(cost);
+                    *read_budget != 0
+                });
+                if *read_budget == 0 {
+                    return words;
                 }
-            };
-            *read_budget = read_budget.saturating_sub(cost);
-            if *read_budget == 0 {
-                return words;
             }
         }
     }

@@ -17,6 +17,24 @@ use crate::regex::{self, AddressMap, DEADLINE_STEPS};
 pub trait SyntaxLookup {
     /// Looks up a syntax definition by full name.
     fn get(&self, name: &str) -> Option<&Syntax>;
+
+    /// Looks up a context in `syntax` by name (empty name selects the starting
+    /// context), decoding lazily when `syntax` is a lazy built-in definition.
+    fn context<'a>(&'a self, syntax: &'a Syntax, name: &str) -> Option<&'a Context> {
+        lookup_context(syntax, name)
+    }
+
+    /// True when this registry has no overlays and embedded cross-syntax start
+    /// masks apply.
+    fn uses_embedded_cross_masks(&self) -> bool {
+        false
+    }
+
+    /// Conservative `(ascii_mask, allow_non_ascii)` start bytes for a cross-syntax
+    /// `IncludeRules` target when [`Self::uses_embedded_cross_masks`] is true.
+    fn cross_include_mask(&self, _syntax: &str, _context: &str) -> Option<(u128, bool)> {
+        None
+    }
 }
 pub use crate::regex::RegexHooks;
 use crate::syntax::{Context, ContextName, ContextSwitch, Syntax};
@@ -30,7 +48,7 @@ mod rules;
 mod static_prefix;
 
 use frames::{Captures, Frame, FrameStack};
-pub use static_prefix::{Prefix2, static_regex_prefix};
+pub use static_prefix::{Prefix2, static_regex_prefix, static_regex_prefix_full};
 
 /// The limit of steps without progress (skylighting `loopLimit`). After it,
 /// the rest of the line gets the attribute of the current context.
@@ -234,9 +252,12 @@ impl<'s> SliceSessionCore<'s> {
         let (start, own) = match self.last_syntax {
             Some((ptr, start, own)) if ptr == syntax_ptr => (start, own),
             _ => {
-                let start = lookup_context(syntax, &syntax.starting_context).ok_or_else(|| {
-                    HighlightError::Failed("No starting context specified".into())
-                })?;
+                let start = self
+                    .registry
+                    .context(syntax, &syntax.starting_context)
+                    .ok_or_else(|| {
+                        HighlightError::Failed("No starting context specified".into())
+                    })?;
                 let own = self
                     .registry
                     .get(&syntax.name)
@@ -521,7 +542,8 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         text: &'l str,
         max_depth: usize,
     ) -> Result<Self, String> {
-        let start = lookup_context(syntax, &syntax.starting_context)
+        let start = registry
+            .context(syntax, &syntax.starting_context)
             .ok_or_else(|| "No starting context specified".to_string())?;
         let own = registry
             .get(&syntax.name)
@@ -787,7 +809,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             Some(own) if own.name == *syn => Some(own),
             _ => self.registry.get(syn),
         };
-        let context = syntax.and_then(|s| lookup_context(s, name))?;
+        let context = syntax.and_then(|s| self.registry.context(s, name))?;
         if self.targets.len() < LISTED_TARGETS {
             self.targets.push((key, context));
         } else {

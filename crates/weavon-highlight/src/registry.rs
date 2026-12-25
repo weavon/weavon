@@ -7,14 +7,20 @@ use std::time::Instant;
 use weavon_ast::slicing::CopyExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
-use crate::syntax::{self, KeywordBudget, Syntax};
+use crate::clean;
+use crate::syntax::{
+    self, Context, KeywordBudget, LIST_FLAG_ASCII_LOWER, LIST_FLAG_SORTED, LazySyntax, ListSource,
+    MAX_RESOLVED_WORDS, Syntax, WordSet,
+};
 use crate::token::{SourceLine, TokenType};
 use crate::tokenizer::HighlightError;
 use crate::xml;
 
 mod builtin;
 
-use builtin::{BuiltinMeta, builtin_index, builtins, parse_builtin};
+#[cfg(test)]
+use builtin::parse_builtin;
+use builtin::{BuiltinMeta, builtin_index, builtins, parse_builtin_lazy};
 
 include!(concat!(env!("OUT_DIR"), "/syntax-index.rs"));
 
@@ -99,39 +105,10 @@ impl OverlayEntry {
         let mut syntax = (*self.definition).clone();
         syntax::resolve_syntax_keywords(
             &mut syntax,
-            |name, list| registry.keyword_list(name, list, &Inflight::Empty),
+            |name, list| registry.list_source(name, list),
             budget,
         );
         Some(syntax)
-    }
-}
-
-/// Stack-allocated chain of built-in syntaxes currently being resolved, so a
-/// cyclic cross-syntax keyword list `<include>` reads lists without recursion
-/// or locks.
-enum Inflight<'a> {
-    Empty,
-    Cons {
-        name: &'a str,
-        lists: &'a BTreeMap<String, Vec<syntax::ListItem>>,
-        prev: &'a Inflight<'a>,
-    },
-}
-
-impl<'a> Inflight<'a> {
-    fn get(&self, target: &str) -> Option<&'a BTreeMap<String, Vec<syntax::ListItem>>> {
-        let mut cur = self;
-        loop {
-            match cur {
-                Self::Empty => return None,
-                Self::Cons { name, lists, prev } => {
-                    if *name == target {
-                        return Some(lists);
-                    }
-                    cur = prev;
-                }
-            }
-        }
     }
 }
 
@@ -300,6 +277,21 @@ impl weavon_highlight_core::SyntaxLookup for Registry {
     fn get(&self, name: &str) -> Option<&Syntax> {
         Registry::get(self, name)
     }
+
+    fn context<'a>(&'a self, syntax: &'a Syntax, name: &str) -> Option<&'a Context> {
+        Registry::resolve_context(self, syntax, name)
+    }
+
+    fn uses_embedded_cross_masks(&self) -> bool {
+        self.builtin.is_some() && self.overlays.is_empty()
+    }
+
+    fn cross_include_mask(&self, syntax: &str, context: &str) -> Option<(u128, bool)> {
+        if !self.uses_embedded_cross_masks() {
+            return None;
+        }
+        builtin::cross_include_mask(syntax, context)
+    }
 }
 
 impl Registry {
@@ -346,62 +338,171 @@ impl Registry {
     }
 
     fn resolve_builtin(&self, idx: usize) -> Option<&Syntax> {
-        self.resolve_builtin_with_inflight(idx, &Inflight::Empty)
-    }
-
-    fn resolve_builtin_with_inflight(
-        &self,
-        idx: usize,
-        inflight: &Inflight<'_>,
-    ) -> Option<&Syntax> {
         let slots = self.builtin.as_ref()?.as_slice();
         let slot = slots.get(idx)?;
         if let Some(cached) = slot.get() {
             return cached.as_deref();
         }
         let meta = builtins().get(idx)?;
-        let resolved = parse_builtin(meta).map(|mut syntax| {
-            let mut budget = KeywordBudget::new();
-            let next_inflight = Inflight::Cons {
-                name: &syntax.name,
-                lists: &syntax.lists,
-                prev: inflight,
-            };
-            syntax::resolve_syntax_keywords_parts(
-                &syntax.name,
-                &syntax.lists,
-                &mut syntax.contexts,
-                |name, list| self.keyword_list(name, list, &next_inflight),
-                &mut budget,
-            );
-            Box::new(syntax)
-        });
+        let resolved = parse_builtin_lazy(meta).map(Box::new);
         let _ = slot.set(resolved);
         slot.get()?.as_deref()
     }
 
-    fn keyword_list<'a>(
+    pub(crate) fn resolve_context<'a>(
         &'a self,
+        syntax: &'a Syntax,
         name: &str,
-        list: &str,
-        inflight: &Inflight<'a>,
-    ) -> Option<&'a [syntax::ListItem]> {
-        if let Some(entry) = self.overlays.get(name) {
-            return entry.definition.lists.get(list).map(Vec::as_slice);
+    ) -> Option<&'a Context> {
+        let Some(lazy) = syntax.lazy.as_deref() else {
+            return if name.is_empty() {
+                if syntax.starting_context.is_empty() {
+                    None
+                } else {
+                    syntax.contexts.get(&syntax.starting_context)
+                }
+            } else {
+                syntax.contexts.get(name)
+            };
+        };
+        let idx = lazy.find_context(name)?;
+        let slot = lazy.ctx_slots.get(idx)?;
+        if let Some(cached) = slot.get() {
+            return cached.as_deref();
         }
-        if let Some(lists) = inflight.get(name) {
-            return lists.get(list).map(Vec::as_slice);
+        let decoded = clean::decode_lazy_context(&syntax.name, lazy, idx, |list_idx, cs| {
+            self.resolve_lazy_list(&syntax.name, lazy, list_idx, cs, 0)
+        })
+        .map(Box::new);
+        let _ = slot.set(decoded);
+        slot.get()?.as_deref()
+    }
+
+    fn resolve_lazy_list(
+        &self,
+        syntax_name: &str,
+        lazy: &LazySyntax,
+        list_idx: usize,
+        case_sensitive: bool,
+        depth: usize,
+    ) -> Option<Arc<WordSet>> {
+        let slot = lazy
+            .list_cache
+            .get(list_idx)?
+            .get(usize::from(!case_sensitive))?;
+        if let Some(cached) = slot.get() {
+            return Some(Arc::clone(cached));
+        }
+        let flags = *lazy.list_flags.get(list_idx)?;
+        let raw = *lazy.list_raws.get(list_idx)?;
+        let resolved = if (flags & LIST_FLAG_SORTED) != 0
+            && (case_sensitive || (flags & LIST_FLAG_ASCII_LOWER) != 0)
+        {
+            Arc::new(WordSet::from_packed(raw, !case_sensitive))
+        } else if depth < 8
+            && let Some((target_syn, target_list)) = clean::single_included_list(raw)
+            && !target_syn.is_empty()
+            && target_syn != syntax_name
+            && !self.overlays.contains_key(target_syn)
+            && let Some(other) = self.get(target_syn)
+            && let Some(other_lazy) = other.lazy.as_deref()
+            && let Some(other_idx) = other_lazy.find_list(target_list)
+            && let Some(shared) =
+                self.resolve_lazy_list(target_syn, other_lazy, other_idx, case_sensitive, depth + 1)
+        {
+            shared
+        } else {
+            let list_name = *lazy.list_names.get(list_idx)?;
+            let mut word_budget = MAX_RESOLVED_WORDS;
+            let mut budget = KeywordBudget::new();
+            syntax::build_resolved_word_set(
+                syntax_name,
+                list_name,
+                &|syn, lst| {
+                    if syn == syntax_name {
+                        lazy.find_list(lst)
+                            .and_then(|i| lazy.list_raws.get(i).copied())
+                            .map(ListSource::Packed)
+                    } else {
+                        self.list_source(syn, lst)
+                    }
+                },
+                case_sensitive,
+                &mut word_budget,
+                &mut budget,
+            )
+        };
+        let _ = slot.set(resolved);
+        slot.get().map(Arc::clone)
+    }
+
+    fn list_source<'a>(&'a self, name: &str, list: &str) -> Option<ListSource<'a>> {
+        if let Some(entry) = self.overlays.get(name) {
+            return entry
+                .definition
+                .lists
+                .get(list)
+                .map(|v| ListSource::Items(v.as_slice()));
         }
         if self.builtin.is_some()
             && let Ok(idx) = builtins().binary_search_by_key(&name, |m| m.name())
         {
-            return self
-                .resolve_builtin_with_inflight(idx, inflight)?
+            let syntax = self.resolve_builtin(idx)?;
+            if let Some(lazy) = syntax.lazy.as_deref() {
+                return lazy
+                    .find_list(list)
+                    .and_then(|i| lazy.list_raws.get(i).copied())
+                    .map(ListSource::Packed);
+            }
+            return syntax
                 .lists
                 .get(list)
-                .map(Vec::as_slice);
+                .map(|v| ListSource::Items(v.as_slice()));
         }
         None
+    }
+
+    #[cfg(test)]
+    pub(crate) fn all_contexts<'a>(&'a self, syntax: &'a Syntax) -> Vec<&'a Context> {
+        if let Some(lazy) = syntax.lazy.as_deref() {
+            lazy.ctx_names
+                .iter()
+                .filter_map(|name| self.resolve_context(syntax, name))
+                .collect()
+        } else {
+            syntax.contexts.values().collect()
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn materialize(&self, syntax: &Syntax) -> Syntax {
+        let Some(lazy) = syntax.lazy.as_deref() else {
+            return syntax.clone();
+        };
+        let mut lists = BTreeMap::new();
+        for (&name, &raw) in lazy.list_names.iter().zip(lazy.list_raws.iter()) {
+            let items = clean::decode_list_items(raw).unwrap_or_default();
+            lists.insert(name.to_owned(), items);
+        }
+        let mut contexts = syntax::NameMap::default();
+        for &name in &lazy.ctx_names {
+            if let Some(ctx) = self.resolve_context(syntax, name) {
+                contexts.insert(name.to_owned(), ctx.clone());
+            }
+        }
+        Syntax {
+            name: syntax.name.clone(),
+            filename: syntax.filename.clone(),
+            short_name: syntax.short_name.clone(),
+            lists,
+            contexts,
+            author: syntax.author.clone(),
+            version: syntax.version.clone(),
+            license: syntax.license.clone(),
+            extensions: syntax.extensions.clone(),
+            starting_context: syntax.starting_context.clone(),
+            lazy: None,
+        }
     }
 
     /// Adds one definition from the text of its XML file. A definition with
@@ -1090,8 +1191,9 @@ mod tests {
         assert_eq!(parsed.len(), all.len());
         syntax::resolve_keywords(&mut parsed);
         for (lazy, eager) in registry.syntaxes().zip(&parsed) {
+            let full = registry.materialize(lazy);
             assert!(
-                lazy == eager,
+                full == *eager,
                 "keyword resolution differs for {}",
                 lazy.name()
             );
@@ -1138,9 +1240,10 @@ mod tests {
 
     #[test]
     fn embedded_regexes_all_compile() {
+        let registry = Registry::embedded();
         let mut failures = Vec::new();
-        for s in Registry::embedded().syntaxes() {
-            for c in s.contexts.values() {
+        for s in registry.syntaxes() {
+            for c in registry.all_contexts(s) {
                 let mut stack: Vec<&syntax::Rule> = c.rules.iter().collect();
                 while let Some(r) = stack.pop() {
                     if let syntax::Matcher::RegExpr(re) = &r.matcher
@@ -1292,18 +1395,19 @@ mod tests {
 
     #[test]
     fn static_regex_prefix_is_sound_for_all_embedded_regexes() {
+        let registry = Registry::embedded();
         let mut total = 0usize;
         let mut covered = 0usize;
-        for s in Registry::embedded().syntaxes() {
-            for c in s.contexts.values() {
+        for s in registry.syntaxes() {
+            for c in registry.all_contexts(s) {
                 let mut stack: Vec<&syntax::Rule> = c.rules.iter().collect();
                 while let Some(r) = stack.pop() {
                     if let syntax::Matcher::RegExpr(re) = &r.matcher
                         && !r.dynamic
                     {
                         total += 1;
-                        if let Some((first, second)) =
-                            weavon_highlight_core::tokenizer::static_regex_prefix(
+                        if let Some((first, allow_non_ascii, second)) =
+                            weavon_highlight_core::tokenizer::static_regex_prefix_full(
                                 &re.source,
                                 re.case_sensitive,
                             )
@@ -1322,6 +1426,20 @@ mod tests {
                                 c.name,
                                 re.source
                             );
+                            if !allow_non_ascii {
+                                for non_ascii in [
+                                    '\u{e9}', '\u{130}', '\u{131}', '\u{17f}', '\u{212a}',
+                                    '\u{3b1}', '\u{4e2d}',
+                                ] {
+                                    assert!(
+                                        !compiled.can_start_with(non_ascii),
+                                        "non-ASCII miss on {} {} {:?} for {non_ascii:?}",
+                                        s.name,
+                                        c.name,
+                                        re.source
+                                    );
+                                }
+                            }
                             if let Some((exact_sec, exact_wide)) = compiled.second {
                                 assert_eq!(
                                     exact_sec & !second.ascii,
@@ -1340,8 +1458,6 @@ mod tests {
                                     );
                                 }
                             } else if re.case_sensitive && !re.source.contains("(?") {
-                                // Only check second-filter looseness when `compiled.second`
-                                // did not bail due to conservative `IsFold` wide handling.
                                 assert!(
                                     second.ascii == u128::MAX && second.allow_other,
                                     "over-restricted second filter on {} {} {:?}",
@@ -1357,5 +1473,238 @@ mod tests {
             }
         }
         assert!(covered * 100 / total >= 95, "covered {covered}/{total}");
+    }
+
+    #[test]
+    fn packed_word_sets_match_owned_across_all_builtins_and_promotion() {
+        let registry = Registry::embedded();
+        let mut packed_lists = 0usize;
+        for s in registry.syntaxes() {
+            let Some(lazy) = s.lazy.as_deref() else {
+                continue;
+            };
+            for idx in 0..lazy.list_names.len() {
+                let flags = lazy.list_flags[idx];
+                if flags & LIST_FLAG_SORTED == 0 {
+                    continue;
+                }
+                packed_lists += 1;
+                let raw = lazy.list_raws[idx];
+                let items = clean::decode_list_items(raw).unwrap();
+                let words: Vec<String> = items
+                    .into_iter()
+                    .filter_map(|i| match i {
+                        syntax::ListItem::Item(w) => Some(w),
+                        syntax::ListItem::IncludeList(_, _) => None,
+                    })
+                    .collect();
+                let folded = flags & LIST_FLAG_ASCII_LOWER != 0;
+                for is_folded in if folded {
+                    &[false, true][..]
+                } else {
+                    &[false][..]
+                } {
+                    let packed = WordSet::from_packed(raw, *is_folded);
+                    let owned = if *is_folded {
+                        WordSet::case_insensitive(&words)
+                    } else {
+                        WordSet::case_sensitive(&words)
+                    };
+                    assert_eq!(
+                        packed.len(),
+                        owned.len(),
+                        "{} {}",
+                        s.name,
+                        lazy.list_names[idx]
+                    );
+                    assert_eq!(
+                        packed.first_ascii_mask(),
+                        owned.first_ascii_mask(),
+                        "{} {}",
+                        s.name,
+                        lazy.list_names[idx]
+                    );
+                    // Probe before and after the promotion threshold (32 hits).
+                    for round in 0..2 {
+                        for w in &words {
+                            assert!(
+                                packed.contains(w),
+                                "round {round}: missing {w:?} in {} {}",
+                                s.name,
+                                lazy.list_names[idx]
+                            );
+                            if *is_folded && w.is_ascii() {
+                                assert!(packed.contains(&w.to_ascii_uppercase()));
+                            }
+                        }
+                        for probe in ["", "\x20", "0", "ZZZZZZ", "aaaaaaa", "___nonexistent___"] {
+                            assert_eq!(
+                                packed.contains(probe),
+                                owned.contains(probe),
+                                "round {round}: mismatch {probe:?} in {} {}",
+                                s.name,
+                                lazy.list_names[idx]
+                            );
+                        }
+                    }
+                    assert_eq!(packed, owned);
+                }
+            }
+        }
+        assert!(packed_lists >= 300, "only {packed_lists} packed lists");
+    }
+
+    #[test]
+    fn cross_start_masks_are_sound_for_all_embedded_syntaxes() {
+        let registry = Registry::embedded();
+        assert!(!CROSS_START_MASKS.is_empty());
+        assert!(
+            CROSS_START_MASKS
+                .windows(2)
+                .all(|w| (w[0].0, w[0].1) < (w[1].0, w[1].1))
+        );
+        fn exact_context_mask(
+            registry: &Registry,
+            syn_name: &str,
+            ctx_name: &str,
+            visiting: &mut std::collections::HashSet<(String, String)>,
+        ) -> (u128, bool) {
+            let syn = registry
+                .get(syn_name)
+                .unwrap_or_else(|| panic!("missing syntax {syn_name}"));
+            let ctx = registry
+                .resolve_context(syn, ctx_name)
+                .unwrap_or_else(|| panic!("missing context {ctx_name}##{syn_name}"));
+            if !visiting.insert((ctx.syntax.clone(), ctx.name.clone())) {
+                return (0, false);
+            }
+            let mut ascii = 0u128;
+            let mut non_ascii = false;
+            for rule in &ctx.rules {
+                match &rule.matcher {
+                    syntax::Matcher::IncludeRules((s, c)) => {
+                        let (a, na) = exact_context_mask(registry, s, c, visiting);
+                        ascii |= a;
+                        non_ascii |= na;
+                    }
+                    syntax::Matcher::DetectChar(c) | syntax::Matcher::Detect2Chars(c, _) => {
+                        if rule.dynamic && c.is_ascii_digit() {
+                            ascii = u128::MAX;
+                            non_ascii = true;
+                        } else if c.is_ascii() {
+                            ascii |= 1u128 << (*c as u8);
+                        } else {
+                            non_ascii = true;
+                        }
+                    }
+                    syntax::Matcher::LineContinue(c) | syntax::Matcher::RangeDetect(c, _) => {
+                        if c.is_ascii() {
+                            ascii |= 1u128 << (*c as u8);
+                        } else {
+                            non_ascii = true;
+                        }
+                    }
+                    syntax::Matcher::AnyChar(set) => {
+                        ascii |= set.ascii_mask();
+                        non_ascii |= set.has_non_ascii();
+                    }
+                    syntax::Matcher::StringDetect(s) => {
+                        if rule.dynamic || !rule.case_sensitive || s.is_empty() {
+                            ascii = u128::MAX;
+                            non_ascii = true;
+                        } else if s.as_bytes()[0] < 128 {
+                            ascii |= 1u128 << s.as_bytes()[0];
+                        } else {
+                            non_ascii = true;
+                        }
+                    }
+                    syntax::Matcher::WordDetect(s) => {
+                        if !rule.case_sensitive || s.is_empty() {
+                            ascii = u128::MAX;
+                            non_ascii = true;
+                        } else if s.as_bytes()[0] < 128 {
+                            ascii |= 1u128 << s.as_bytes()[0];
+                        } else {
+                            non_ascii = true;
+                        }
+                    }
+                    syntax::Matcher::RegExpr(re) => {
+                        if rule.dynamic {
+                            ascii = u128::MAX;
+                            non_ascii = true;
+                        } else {
+                            let compiled =
+                                re.compiled_with(crate::regex::compile).as_ref().unwrap();
+                            ascii |= compiled.ascii_start_mask();
+                            for ch in [
+                                '\u{e9}', '\u{130}', '\u{131}', '\u{17f}', '\u{212a}', '\u{3b1}',
+                                '\u{4e2d}',
+                            ] {
+                                if compiled.can_start_with(ch) {
+                                    non_ascii = true;
+                                }
+                            }
+                        }
+                    }
+                    syntax::Matcher::Keyword(attr, syntax::KeywordList::Resolved(words)) => {
+                        ascii |= !attr.delims.ascii_mask() & words.first_ascii_mask();
+                        words.for_each_word(|w| {
+                            if let Some(&b0) = w.as_bytes().first()
+                                && (b0 >= 128
+                                    || (words.is_folded()
+                                        && matches!(b0.to_ascii_lowercase(), b'i' | b'k' | b's')))
+                            {
+                                non_ascii = true;
+                            }
+                        });
+                    }
+                    syntax::Matcher::Keyword(_, syntax::KeywordList::Unresolved(_)) => {
+                        panic!(
+                            "unresolved keyword in CROSS_START_MASKS target {ctx_name}##{syn_name}"
+                        );
+                    }
+                    syntax::Matcher::Int => ascii |= 0x03ffu128 << b'0',
+                    syntax::Matcher::Float => ascii |= (0x03ffu128 << b'0') | (1u128 << b'.'),
+                    syntax::Matcher::HlCOct | syntax::Matcher::HlCHex => ascii |= 1u128 << b'0',
+                    syntax::Matcher::HlCStringChar => ascii |= 1u128 << b'\\',
+                    syntax::Matcher::HlCChar => ascii |= 1u128 << b'\'',
+                    syntax::Matcher::DetectSpaces => {
+                        ascii |= (1u128 << 9)
+                            | (1u128 << 10)
+                            | (1u128 << 11)
+                            | (1u128 << 12)
+                            | (1u128 << 13)
+                            | (1u128 << 32);
+                    }
+                    syntax::Matcher::DetectIdentifier => {
+                        ascii |=
+                            (0x03ff_ffffu128 << b'A') | (0x03ff_ffffu128 << b'a') | (1u128 << b'_');
+                    }
+                }
+            }
+            visiting.remove(&(ctx.syntax.clone(), ctx.name.clone()));
+            (ascii, non_ascii)
+        }
+        for &(syn, ctx, mask, allow_other) in CROSS_START_MASKS {
+            let mut visiting = std::collections::HashSet::new();
+            let (exact_ascii, exact_other) = exact_context_mask(registry, syn, ctx, &mut visiting);
+            assert_eq!(
+                exact_ascii & !mask,
+                0,
+                "CROSS_START_MASKS ASCII miss for {ctx}##{syn}: exact={exact_ascii:#x} table={mask:#x}"
+            );
+            if exact_other {
+                assert!(
+                    allow_other,
+                    "CROSS_START_MASKS non-ASCII miss for {ctx}##{syn}"
+                );
+            }
+        }
+        // Key cross-syntax targets must be filtered.
+        let dox = builtin::cross_include_mask("Doxygen", "").expect("Doxygen mask");
+        assert_eq!(dox, (1u128 << b'/', false));
+        let comments = builtin::cross_include_mask("Comments", "").expect("Comments mask");
+        assert_eq!((comments.0 >> b's') & 1, 0);
+        assert_eq!((comments.0 >> b' ') & 1, 0);
     }
 }

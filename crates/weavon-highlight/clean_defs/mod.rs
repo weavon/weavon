@@ -446,7 +446,9 @@ impl Lang {
     }
 
     pub(crate) fn list(mut self, name: &str, words: &[&str]) -> Lang {
-        let items = words.iter().map(|w| (*w).to_string()).collect();
+        let mut items: Vec<String> = words.iter().map(|w| (*w).to_string()).collect();
+        items.sort();
+        items.dedup();
         self.lists.insert(name.to_string(), items);
         self
     }
