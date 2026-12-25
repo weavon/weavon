@@ -77,9 +77,10 @@ impl Element<'_> {
             NUMERIC_STRING | PRINTABLE_STRING | VISIBLE_STRING | IA5_STRING | TELETEX_STRING
             | GENERAL_STRING => content.iter().try_for_each(|&byte| visit(byte.into())),
             BMP_STRING => {
-                let units = characters(content)?.iter().copied();
-                char::decode_utf16(units.map(u16::from_be_bytes))
-                    .try_for_each(|letter| visit(letter.ok()?))
+                let letters = characters(content)?.iter().copied();
+                letters
+                    .map(u16::from_be_bytes)
+                    .try_for_each(|letter| visit(char::from_u32(letter.into())?))
             }
             UNIVERSAL_STRING => {
                 let letters = characters(content)?.iter().copied();
