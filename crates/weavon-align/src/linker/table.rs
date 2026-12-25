@@ -145,6 +145,7 @@ impl Linker<'_, '_, '_> {
             .align_units(
                 &src_cells.rows(&self.src_keys),
                 &tree_cells.rows(&self.tree_keys),
+                ctx.class,
             )
             .pairs;
         let (tree_paired, src_paired): (Vec<u32>, Vec<u32>) = (0..)
@@ -155,6 +156,7 @@ impl Linker<'_, '_, '_> {
             .align_units(
                 &src_cells.columns(&src_paired, &self.src_keys),
                 &tree_cells.columns(&tree_paired, &self.tree_keys),
+                ctx.class,
             )
             .pairs;
         let word_table = src.and_then(|s| match &scene.mirror().at(s as usize).attach {
@@ -196,6 +198,7 @@ impl Linker<'_, '_, '_> {
             .align_units(
                 &entry_units(&src, &self.src_keys),
                 &entry_units(&tree, &self.tree_keys),
+                ctx.class,
             )
             .pairs;
         let none = Entry::default();

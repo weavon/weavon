@@ -12,6 +12,7 @@ use crate::positions::Positions;
 
 pub(crate) const THRESHOLD_PERCENT: u64 = 40;
 pub(crate) const POSITIONAL_FLOOR_PERCENT: u32 = 25;
+pub(crate) const SHORT_BLOCK_TOKENS: usize = 1;
 pub(crate) const SPLIT_IN_PERCENT: u64 = 80;
 pub(crate) const SPLIT_COVER_PERCENT: u64 = 50;
 pub(crate) const JOIN_OWN_PERCENT: u64 = 50;
@@ -172,16 +173,117 @@ pub(crate) struct Units<'a> {
     pub(crate) roles: &'a [Role],
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Positional {
+    None,
+    Floor,
+    Relaxed,
+}
+
+fn same_role(src: &Units<'_>, tree: &Units<'_>, s: u32, t: u32) -> bool {
+    src.roles.copy_at(s as usize) == tree.roles.copy_at(t as usize)
+}
+
+fn is_short_pair(src_tokens: usize, tree_tokens: usize) -> bool {
+    src_tokens <= SHORT_BLOCK_TOKENS || tree_tokens <= SHORT_BLOCK_TOKENS
+}
+
+struct PairCtx<'a> {
+    src: &'a Units<'a>,
+    tree: &'a Units<'a>,
+    positional: Positional,
+    rarity: &'a Rarity,
+}
+
+fn pair_equal_count(
+    ctx: &PairCtx<'_>,
+    left_src: &[u32],
+    left_tree: &[u32],
+    bags: &mut dyn FnMut(Side, u32, &mut Budget<'_>) -> Bag,
+    budget: &mut Budget<'_>,
+    out: &mut Vec<(u32, u32, How)>,
+) -> Option<(Vec<u32>, Vec<u32>)> {
+    if left_src.len() == 1 {
+        let (s, t) = (left_src.copy_at(0), left_tree.copy_at(0));
+        if same_role(ctx.src, ctx.tree, s, t)
+            && (ctx.positional == Positional::Relaxed || {
+                let s_bag = bags(Side::Source, s, budget);
+                let t_bag = bags(Side::Tree, t, budget);
+                is_short_pair(s_bag.tokens().len(), t_bag.tokens().len())
+                    || ctx.rarity.percent(&s_bag, &t_bag, budget) >= POSITIONAL_FLOOR_PERCENT
+            })
+        {
+            out.push((s, t, How::Edited));
+        }
+        return None;
+    }
+    let mut next_src = Vec::new();
+    let mut next_tree = Vec::new();
+    let mut last_lens = (0usize, 0usize);
+    for (&s, &t) in left_src.iter().zip(left_tree) {
+        if same_role(ctx.src, ctx.tree, s, t) {
+            let s_bag = bags(Side::Source, s, budget);
+            let t_bag = bags(Side::Tree, t, budget);
+            if ctx.rarity.percent(&s_bag, &t_bag, budget) >= POSITIONAL_FLOOR_PERCENT {
+                out.push((s, t, How::Edited));
+                continue;
+            }
+            last_lens = (s_bag.tokens().len(), t_bag.tokens().len());
+        }
+        next_src.push(s);
+        next_tree.push(t);
+    }
+    if next_src.len() <= 1 {
+        if let ([s], [t]) = (next_src.as_slice(), next_tree.as_slice())
+            && same_role(ctx.src, ctx.tree, *s, *t)
+            && (ctx.positional == Positional::Relaxed || is_short_pair(last_lens.0, last_lens.1))
+        {
+            out.push((*s, *t, How::Edited));
+        }
+        return None;
+    }
+    Some((next_src, next_tree))
+}
+
+fn pair_leftovers(
+    ctx: &PairCtx<'_>,
+    candidates: &[Candidate],
+    scored: &[Scored],
+    matched_src: &[bool],
+    matched_tree: &[bool],
+    out: &mut Vec<(u32, u32, How)>,
+) {
+    let rem_src: Vec<usize> = (0..candidates.len())
+        .filter(|&ci| !matched_src.copy_at(ci))
+        .collect();
+    let rem_tree: Vec<usize> = (0..scored.len())
+        .filter(|&ti| !matched_tree.copy_at(ti))
+        .collect();
+    if rem_src.len() != rem_tree.len() {
+        return;
+    }
+    for (ci, ti) in rem_src.into_iter().zip(rem_tree) {
+        let candidate = candidates.at(ci);
+        let item = scored.at(ti);
+        if same_role(ctx.src, ctx.tree, candidate.unit, item.tree)
+            && (ctx.positional == Positional::Relaxed
+                || is_short_pair(candidate.tokens.len(), item.bag.tokens().len()))
+        {
+            out.push((candidate.unit, item.tree, How::Edited));
+        }
+    }
+}
+
 #[allow(
     clippy::too_many_arguments,
-    reason = "the two unit lists, the two gaps, the position flag, the bag source, the rarity and the budget are separate inputs"
+    reason = "the two unit lists, the two gaps, the positional mode, the bag source, the rarity and the budget are separate inputs"
 )]
 pub(crate) fn pair_gap(
     src: &Units<'_>,
     tree: &Units<'_>,
     gap_src: &[u32],
     gap_tree: &[u32],
-    by_position: bool,
+    positional: Positional,
     bags: &mut dyn FnMut(Side, u32, &mut Budget<'_>) -> Bag,
     rarity: &Rarity,
     budget: &mut Budget<'_>,
@@ -216,26 +318,19 @@ pub(crate) fn pair_gap(
     if left_tree.is_empty() || left_src.is_empty() {
         return out;
     }
-    if by_position && left_tree.len() == left_src.len() {
-        let mut next_src = Vec::new();
-        let mut next_tree = Vec::new();
-        for (&s, &t) in left_src.iter().zip(&left_tree) {
-            let same_role = src.roles.copy_at(s as usize) == tree.roles.copy_at(t as usize);
-            let close = same_role && {
-                let s_bag = bags(Side::Source, s, budget);
-                let t_bag = bags(Side::Tree, t, budget);
-                rarity.percent(&s_bag, &t_bag, budget) >= POSITIONAL_FLOOR_PERCENT
-            };
-            if close {
-                out.push((s, t, How::Edited));
-            } else {
-                next_src.push(s);
-                next_tree.push(t);
-            }
-        }
-        if next_src.len() <= 1 {
+    let ctx = PairCtx {
+        src,
+        tree,
+        positional,
+        rarity,
+    };
+    let equal_count = positional != Positional::None && left_tree.len() == left_src.len();
+    if equal_count {
+        let Some((next_src, next_tree)) =
+            pair_equal_count(&ctx, &left_src, &left_tree, bags, budget, &mut out)
+        else {
             return out;
-        }
+        };
         left_src = next_src;
         left_tree = next_tree;
     }
@@ -338,15 +433,33 @@ pub(crate) fn pair_gap(
         }
         budget.spend(item.bag.tokens().len());
     }
-    for item in &scored {
+    let mut matched_src = vec![false; left_src.len()];
+    let mut matched_tree = vec![false; left_tree.len()];
+    let mut had_join = false;
+    for (ti, item) in scored.iter().enumerate() {
         let split = item.split.filter(|&i| {
             let candidate = candidates.at(i as usize);
             candidate.cover * 100 >= SPLIT_COVER_PERCENT * candidate.total
         });
+        if item.join.is_some() {
+            had_join = true;
+        }
         let pick = item.join.or(split).or(item.dice.map(|(i, _, _)| i));
         if let Some(i) = pick {
+            *matched_src.at_mut(i as usize) = true;
+            *matched_tree.at_mut(ti) = true;
             out.push((candidates.at(i as usize).unit, item.tree, How::Edited));
         }
+    }
+    if equal_count && !had_join {
+        pair_leftovers(
+            &ctx,
+            &candidates,
+            &scored,
+            &matched_src,
+            &matched_tree,
+            &mut out,
+        );
     }
     out
 }

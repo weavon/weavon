@@ -5,7 +5,7 @@ use weavon_ast::align::Budget;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::chain::{Pair, chain};
-use crate::similar::{Bag, How, Rarity, Side, Units, pair_gap};
+use crate::similar::{Bag, How, Positional, Rarity, Side, Units, pair_gap};
 
 #[derive(Debug, Default)]
 pub(crate) struct Alignment {
@@ -21,12 +21,19 @@ struct Gap {
 pub(crate) fn align(
     src: &Units<'_>,
     tree: &Units<'_>,
+    in_cell: bool,
     bags: &mut dyn FnMut(Side, u32, &mut Budget<'_>) -> Bag,
     rarity: &Rarity,
     budget: &mut Budget<'_>,
 ) -> Alignment {
     let mut pairs: Vec<Option<(u32, How)>> = vec![None; tree.keys.len()];
     let chained = chain(src.keys, tree.keys, budget);
+    let whole_rewrite = chained.len() < src.keys.len().div_ceil(2);
+    let positional = if in_cell || whole_rewrite {
+        Positional::Relaxed
+    } else {
+        Positional::Floor
+    };
     let mut candidates: Vec<(Pair, bool)> = chained.iter().map(|&p| (p, true)).collect();
     let mut crossed: Vec<u32> = Vec::new();
     for &(s, t) in &chained {
@@ -48,7 +55,9 @@ pub(crate) fn align(
         (ps, pt) = (ns + 1, nt + 1);
     }
     for gap in &mut gaps {
-        let got = pair_gap(src, tree, &gap.src, &gap.tree, true, bags, rarity, budget);
+        let got = pair_gap(
+            src, tree, &gap.src, &gap.tree, positional, bags, rarity, budget,
+        );
         take(&got, &mut pairs, &mut candidates, gap);
     }
     for g in 1..gaps.len() {
@@ -58,7 +67,16 @@ pub(crate) fn align(
             if from_src.is_empty() || to_tree.is_empty() {
                 return;
             }
-            let got = pair_gap(src, tree, from_src, to_tree, false, bags, rarity, budget);
+            let got = pair_gap(
+                src,
+                tree,
+                from_src,
+                to_tree,
+                Positional::None,
+                bags,
+                rarity,
+                budget,
+            );
             let mut gap = Gap {
                 src: std::mem::take(from_src),
                 tree: std::mem::take(to_tree),
