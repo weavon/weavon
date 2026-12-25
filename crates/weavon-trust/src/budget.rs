@@ -24,7 +24,11 @@ impl Budget {
     }
 
     pub(crate) fn take(&mut self, values: usize) -> Step<()> {
-        self.left = self.left.checked_sub(values).ok_or(Failed)?;
+        let Some(left) = self.left.checked_sub(values) else {
+            self.reason.take();
+            return Err(Failed);
+        };
+        self.left = left;
         Ok(())
     }
 
