@@ -13,7 +13,7 @@ mod regions;
 mod same_line;
 
 pub use regions::BracketRegion;
-use same_line::same_line_tokens_stay_on_line;
+pub(crate) use same_line::same_line_tokens_stay_on_line;
 
 /// A line index and a byte offset in that line.
 pub type Position = (usize, usize);

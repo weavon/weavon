@@ -29,8 +29,9 @@ pub use html_tags::{
     is_mid_line_block_tag_name, starts_comment_or_pi,
 };
 pub use lines::{
-    FenceMemo, FenceSearch, LN_HAS_BSLASH, LN_HAS_EAGER_BLOCKER, LN_HAS_LT, Ln, Tokens, blank,
-    dedent, ends_with_escape, expand_tabs, indent, scan_document_lines, trim_end_unescaped,
+    FenceMemo, FenceSearch, LN_HAS_BSLASH, LN_HAS_EAGER_BLOCKER, LN_HAS_LT, LN_HAS_PLAIN_BAIL, Ln,
+    Tokens, blank, dedent, ends_with_escape, expand_tabs, indent, scan_document_lines,
+    trim_end_unescaped, trim_end_unescaped_byte, trim_end_unescaped_space,
 };
 pub use paragraph::{ParagraphBoundary, ends_with_space_break};
 use paragraph::{contiguous_lines_span, has_eager_blocker};
@@ -346,19 +347,19 @@ pub struct Parser {
 pub const SPACE: [char; 4] = [' ', '\t', '\n', '\r'];
 
 pub fn is_hrule(s: &str) -> bool {
-    let t = s.trim_matches(SPACE);
+    let bytes = Parser::trim_space(s).as_bytes();
     crate::step(1);
-    let Some(first) = t.chars().next() else {
+    let Some(&first) = bytes.first() else {
         return false;
     };
-    if !matches!(first, '*' | '-' | '_') || !t.ends_with(first) {
+    if !matches!(first, b'*' | b'-' | b'_') || bytes.last() != Some(&first) {
         return false;
     }
-    let mut count = 0;
-    for c in t.chars() {
-        if c == first {
+    let mut count = 0usize;
+    for &b in bytes {
+        if b == first {
             count += 1;
-        } else if c != ' ' {
+        } else if b != b' ' {
             return false;
         }
     }
@@ -376,8 +377,10 @@ impl Parser {
     ) -> Self {
         Self::new_with_tables(
             options,
-            crate::inline::build_plain_table(options.extensions),
-            crate::inline::build_seq_table(options.extensions),
+            (
+                crate::inline::build_plain_table(options.extensions),
+                crate::inline::build_seq_table(options.extensions),
+            ),
             abbreviation_ends,
             source,
             max_depth,
@@ -386,11 +389,9 @@ impl Parser {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn new_with_tables(
         options: &ReaderOptions,
-        plain_table: [u8; 256],
-        seq_table: [u8; 256],
+        (plain_table, seq_table): ([u8; 256], [u8; 256]),
         abbreviation_ends: Arc<crate::inline::AbbreviationEnds>,
         source: &str,
         max_depth: usize,

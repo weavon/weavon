@@ -262,9 +262,13 @@ impl Cold<'_> {
                 ) || self.marker(only_t, None).is_none())
             {
                 let trimmed = Parser::trim_start_space(only_t);
-                let inlines = self
-                    .try_parse_plain_inlines(trimmed)
-                    .unwrap_or_else(|| self.parse_inlines_skip_plain(trimmed));
+                let inlines = if !only.has_plain_bail()
+                    && let Some(fast) = self.try_parse_plain_inlines(trimmed)
+                {
+                    fast
+                } else {
+                    self.parse_inlines_skip_plain(trimmed)
+                };
                 self.put_ln_buf(inner);
                 vec![Block::Plain(inlines)]
             } else {

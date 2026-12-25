@@ -67,6 +67,7 @@ impl Parser {
             return Ok(n);
         }
         if first_byte == b'#'
+            && line.has_lt()
             && let Some((_, content)) = self.atx(s)
             && self.ext(Extension::RawHtml)
             && self.ext(Extension::MarkdownInHtmlBlocks)
@@ -230,6 +231,6 @@ impl Parser {
     pub(super) fn html_interrupts(&self, s: &str) -> bool {
         self.ext(Extension::RawHtml)
             && (self.ext(Extension::MarkdownInHtmlBlocks) || self.ext(Extension::MarkdownAttribute))
-            && (self.cold.is_mid_line_block_tag)(s.trim_start_matches(SPACE))
+            && (self.cold.is_mid_line_block_tag)(Self::trim_start_space(s))
     }
 }

@@ -159,8 +159,7 @@ pub(crate) fn new_parser(
 /// Constructs a `Parser` reusing precomputed byte-class tables and macro limits.
 pub(crate) fn new_parser_with_tables(
     options: &ReaderOptions,
-    plain_table: [u8; 256],
-    seq_table: [u8; 256],
+    tables: ([u8; 256], [u8; 256]),
     abbreviation_ends: Arc<AbbreviationEnds>,
     source: &str,
     max_depth: usize,
@@ -168,8 +167,7 @@ pub(crate) fn new_parser_with_tables(
 ) -> Parser {
     Parser::new_with_tables(
         options,
-        plain_table,
-        seq_table,
+        tables,
         abbreviation_ends,
         source,
         max_depth,

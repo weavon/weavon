@@ -54,7 +54,7 @@ struct ParagraphScan {
     pub(super) line_count: usize,
     boundary: ParagraphBoundary,
     first_tag: Option<usize>,
-    para_flags: u8,
+    para_flags: u16,
     any_line_tagged: bool,
     ever_inside: bool,
 }
@@ -177,6 +177,7 @@ impl Parser {
         }
         let may_have_tag = (para_flags & (LN_HAS_LT | LN_HAS_BSLASH)) != 0;
         let may_block_eager = (para_flags & LN_HAS_EAGER_BLOCKER) != 0;
+        let may_be_plain = (para_flags & LN_HAS_PLAIN_BAIL) == 0;
         // Skip redundant whole-paragraph `inline_block_tag` call when single-line
         // already checked `first_tag`, or multi-line has no `\`, was never inside
         // a multiline token, had no line tag, no continuation line starting with `<`,
@@ -222,6 +223,7 @@ impl Parser {
                 trimmed,
                 Some((src, raw_start + trim_delta, raw_end)),
                 may_block_eager,
+                may_be_plain,
             );
             self.trailing_space_break = prev_sp_brk;
             self.no_trailing_newline = prev_no_nl;
@@ -255,7 +257,8 @@ impl Parser {
                 let prev_sp_brk =
                     std::mem::replace(&mut self.trailing_space_break, trailing_space_break);
                 let trimmed = Self::trim_start_space(&scratch);
-                let inlines = self.resolve_or_defer_text(trimmed, None, may_block_eager);
+                let inlines =
+                    self.resolve_or_defer_text(trimmed, None, may_block_eager, may_be_plain);
                 self.trailing_space_break = prev_sp_brk;
                 self.no_trailing_newline = prev_no_nl;
                 self.scratch = scratch;

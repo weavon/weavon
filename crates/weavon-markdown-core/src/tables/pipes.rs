@@ -22,18 +22,27 @@ impl<T: Copy> SmallBuf<T> {
         }
     }
 
+    #[inline(always)]
     pub(super) fn push(&mut self, value: T) {
+        if let SmallBuf::Inline { buf, len } = self
+            && *len < buf.len()
+        {
+            buf[*len] = value;
+            *len += 1;
+            return;
+        }
+        self.push_cold(value);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn push_cold(&mut self, value: T) {
         match self {
             SmallBuf::Inline { buf, len } => {
-                if *len < buf.len() {
-                    buf[*len] = value;
-                    *len += 1;
-                } else {
-                    let mut v = Vec::with_capacity(32);
-                    v.extend_from_slice(buf.at(..*len));
-                    v.push(value);
-                    *self = SmallBuf::Heap(v);
-                }
+                let mut v = Vec::with_capacity(32);
+                v.extend_from_slice(buf.at(..*len));
+                v.push(value);
+                *self = SmallBuf::Heap(v);
             }
             SmallBuf::Heap(v) => v.push(value),
         }
@@ -87,39 +96,42 @@ pub(super) fn split_pipes_plain(
         return None;
     }
     out.clear();
-    let mut cell_start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
+        i += 1;
+    }
     let mut pipes = 0usize;
-    for (index, &b) in bytes.iter().enumerate() {
-        match b {
+    let mut cell_start = 0usize;
+    if i < bytes.len() && bytes[i] == b'|' {
+        pipes = 1;
+        i += 1;
+        cell_start = i;
+    }
+    while i < bytes.len() {
+        match bytes[i] {
             b'|' => {
                 pipes += 1;
-                out.push((cell_start, index));
-                cell_start = index + 1;
+                out.push((cell_start, i));
+                cell_start = i + 1;
             }
             b'\\' | b'`' => return None,
             b'<' if raw_html => return None,
             b'$' if tex_math_dollars => return None,
             _ => {}
         }
+        i += 1;
     }
     crate::step(bytes.len());
     if pipes == 0 {
         return Some(false);
     }
-    out.push((cell_start, line.len()));
-    if out
-        .as_slice()
-        .first()
-        .is_some_and(|&(s, e)| is_blank(line.get(s..e).unwrap_or("")))
+    if bytes
+        .get(cell_start..)
+        .unwrap_or(&[])
+        .iter()
+        .any(|&b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
     {
-        out.remove_first();
-    }
-    if out
-        .as_slice()
-        .last()
-        .is_some_and(|&(s, e)| is_blank(line.get(s..e).unwrap_or("")))
-    {
-        out.pop();
+        out.push((cell_start, bytes.len()));
     }
     Some(true)
 }

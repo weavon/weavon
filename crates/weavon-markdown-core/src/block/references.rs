@@ -66,7 +66,7 @@ impl Parser {
         } else {
             rest
         };
-        let mut t = text.trim_matches(SPACE);
+        let mut t = Self::trim_space(text);
         if t.starts_with('[') || t.starts_with('\u{a0}') || t.ends_with('\u{a0}') {
             return None;
         }
@@ -79,22 +79,22 @@ impl Parser {
             let (found, more) = mmd_pairs(t.get(start..)?, lines.get(used..).unwrap_or(&[]))?;
             pairs = Some(found);
             used += more;
-            t = t.get(..start)?.trim_end_matches(SPACE);
+            t = Self::trim_end_space(t.get(..start)?);
         }
         let (url_str, after_raw) = self.reference_destination(t)?;
-        let mut after: &str = after_raw.trim_matches(SPACE);
+        let mut after: &str = Self::trim_space(after_raw);
         if after.is_empty()
             && let Some(next) = lines.get(used)
             && !next.is_blank()
         {
-            let nt = next.t().trim_matches(SPACE);
+            let nt = Self::trim_space(next.t());
             if nt.starts_with(['"', '\'', '(']) && title_of_cow(nt).is_some_and(|(_, r)| blank(r)) {
                 after = nt;
                 used += 1;
             }
         }
         let (title, mut after): (Cow<'_, str>, &str) = match title_of_cow(after) {
-            Some((title, rest)) => (title, rest.trim_matches(SPACE)),
+            Some((title, rest)) => (title, Self::trim_space(rest)),
             None => (Cow::Borrowed(""), after),
         };
         if pairs.is_none()
@@ -160,7 +160,7 @@ impl Parser {
         // attributes start after white space.
         // A title ends at the end of the text, so only an opening mark
         // that pairs with the last character can start it.
-        let trimmed_t = t.trim_end_matches(SPACE);
+        let trimmed_t = Self::trim_end_space(t);
         let last_b = trimmed_t.as_bytes().last().copied().unwrap_or(0);
         let t_bytes = t.as_bytes();
         let mut end = t.len();

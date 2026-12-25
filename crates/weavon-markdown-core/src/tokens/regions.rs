@@ -186,7 +186,7 @@ impl TokenIndex {
                 return j;
             }
             let t = ln.t();
-            if t.len() <= 256 && same_line_tokens_stay_on_line(t, rules) {
+            if t.len() <= 2048 && same_line_tokens_stay_on_line(t, rules) {
                 crate::step(t.len());
                 return j;
             }

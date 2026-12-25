@@ -135,8 +135,7 @@ fn parse(
         let ends = Arc::clone(&abbreviation_ends);
         let mut parser = block::new_parser_with_tables(
             options,
-            plain_table,
-            seq_table,
+            (plain_table, seq_table),
             ends,
             name,
             limits.max_nesting_depth,

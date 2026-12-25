@@ -23,7 +23,7 @@ pub fn encode_placeholder_index(mut idx: usize) -> Text {
             break;
         }
     }
-    text_from(std::str::from_utf8(&buf[start..]).unwrap_or("0"))
+    Text::new(std::str::from_utf8(&buf[start..]).unwrap_or("0"))
 }
 
 /// Decodes the index of a phase-1 placeholder inline.
@@ -159,10 +159,21 @@ impl Parser {
         s.get(start..end).unwrap_or("")
     }
 
+    /// Fast byte-level trim of trailing Markdown `SPACE`.
+    #[inline]
+    pub fn trim_end_space(s: &str) -> &str {
+        let bytes = s.as_bytes();
+        let mut end = bytes.len();
+        while end > 0 && matches!(bytes[end - 1], b' ' | b'\t' | b'\n' | b'\r') {
+            end -= 1;
+        }
+        s.get(..end).unwrap_or("")
+    }
+
     /// Parses `text` eagerly when safe, otherwise returns a single-element
     /// placeholder list for phase 2.
     pub fn inline_or_placeholder(&mut self, text: &str) -> Vec<Inline> {
-        self.resolve_or_defer_text(text, None, true)
+        self.resolve_or_defer_text(text, None, true, true)
     }
 
     /// Returns `text` up to its first block tag or raw TeX block. Where no
@@ -177,7 +188,7 @@ impl Parser {
     /// block can follow. A backslash at its end is text and not an escaped
     /// line break.
     pub fn line_inlines(&mut self, text: &str) -> Vec<Inline> {
-        let text = trim_end_unescaped(self.before_block_tag(text), &SPACE);
+        let text = trim_end_unescaped_space(self.before_block_tag(text));
         let text = Self::trim_start_space(text);
         if text.is_empty() {
             Vec::new()
@@ -196,11 +207,23 @@ impl Parser {
         text: &str,
         shared: Option<(&Arc<str>, usize, usize)>,
         may_block_eager: bool,
+        may_be_plain: bool,
     ) -> Vec<Inline> {
         if text.len() > LONG_TEXT && !self.can_read_now() {
             return Vec::new();
         }
         if self.depth + 8 < self.max_depth && !self.ext(Extension::RebaseRelativePaths) {
+            if !may_be_plain {
+                if !may_block_eager || !has_eager_blocker(text.as_bytes()) {
+                    return self.parse_inlines_skip_plain(text);
+                }
+                return vec![match shared {
+                    Some((src, start, end)) => {
+                        self.placeholder_shared(Arc::clone(src), start, end, true)
+                    }
+                    None => self.placeholder_non_plain(text),
+                }];
+            }
             // When the line-scanner already flagged a potential eager blocker
             // (`[@\$<^{`) on a contiguous paragraph slice, check for it first
             // to skip a doomed `try_parse_plain_inlines` scan.
@@ -227,7 +250,10 @@ impl Parser {
             }];
         }
         vec![match shared {
-            Some((src, start, end)) => self.placeholder_shared(Arc::clone(src), start, end, false),
+            Some((src, start, end)) => {
+                self.placeholder_shared(Arc::clone(src), start, end, !may_be_plain)
+            }
+            None if !may_be_plain => self.placeholder_non_plain(text),
             None => self.placeholder(text),
         }]
     }

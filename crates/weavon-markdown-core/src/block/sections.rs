@@ -538,7 +538,7 @@ impl<'r> Threads<'r> {
             parser.absorb(part, 0);
         }
         let cited_blocks: usize = cited.iter().map(|(blocks, _)| blocks.len()).sum();
-        if cited_blocks < 4096 || cited.len() <= 1 {
+        if cited_blocks < 16_384 || cited.len() <= 1 {
             for (blocks, shift) in cited {
                 for block in blocks {
                     weavon_ast::walk::walk_inlines_mut(&mut **block, |x| {

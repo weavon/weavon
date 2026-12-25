@@ -5,17 +5,33 @@ use weavon_core::shared::PushCold as _;
 /// Line byte-presence flags computed once in a single SWAR pass.
 /// Each bit is a conservative superset: if cleared, the corresponding byte(s)
 /// are guaranteed absent from the line (and any suffix produced by `dedent`/`tail`).
-pub const LN_HAS_TOKEN_SPECIAL: u8 = 1 << 0;
-pub const LN_HAS_TOKEN_START: u8 = 1 << 1;
-pub const LN_HAS_LT: u8 = 1 << 2;
-pub const LN_HAS_BSLASH: u8 = 1 << 3;
-pub const LN_HAS_LBRACKET: u8 = 1 << 4;
-pub const LN_HAS_EAGER_BLOCKER: u8 = 1 << 5;
-pub const LN_HAS_CR: u8 = 1 << 6;
-pub const LN_HAS_TAB: u8 = 1 << 7;
+pub const LN_HAS_TOKEN_SPECIAL: u16 = 1 << 0;
+pub const LN_HAS_TOKEN_START: u16 = 1 << 1;
+pub const LN_HAS_LT: u16 = 1 << 2;
+pub const LN_HAS_BSLASH: u16 = 1 << 3;
+pub const LN_HAS_LBRACKET: u16 = 1 << 4;
+pub const LN_HAS_EAGER_BLOCKER: u16 = 1 << 5;
+pub const LN_HAS_CR: u16 = 1 << 6;
+pub const LN_HAS_TAB: u16 = 1 << 7;
+/// Conservative bit for bytes that unconditionally cause `try_parse_plain_inlines`
+/// to bail out (inline delimiters, control chars other than `\t`/`\n`, non-ASCII).
+pub const LN_HAS_PLAIN_BAIL: u16 = 1 << 8;
 
-const LINE_FLAGS: [u8; 256] = {
-    let mut t = [0u8; 256];
+const LINE_FLAGS: [u16; 256] = {
+    let mut t = [0u16; 256];
+    let mut b = 0usize;
+    while b < 256 {
+        if (b < 0x20 && b != b'\t' as usize && b != b'\n' as usize) || b >= 0x7f {
+            t[b] |= LN_HAS_PLAIN_BAIL;
+        }
+        b += 1;
+    }
+    let plain_bail = b"*_`\\[]!^~<$&@\"'={";
+    let mut i = 0;
+    while i < plain_bail.len() {
+        t[plain_bail[i] as usize] |= LN_HAS_PLAIN_BAIL;
+        i += 1;
+    }
     let token_special = b"<>\"'}$\\()`]%";
     let mut i = 0;
     while i < token_special.len() {
@@ -44,9 +60,9 @@ const LINE_FLAGS: [u8; 256] = {
 
 /// Computes the conservative trigger-byte flags for a line slice.
 #[inline]
-pub fn scan_line_flags(bytes: &[u8]) -> u8 {
-    let mut f0 = 0u8;
-    let mut f1 = 0u8;
+pub fn scan_line_flags(bytes: &[u8]) -> u16 {
+    let mut f0 = 0u16;
+    let mut f1 = 0u16;
     let (chunks, rem) = bytes.as_chunks::<8>();
     for c in chunks {
         f0 |= LINE_FLAGS[usize::from(c[0])]
@@ -109,7 +125,7 @@ pub fn scan_document_lines(
     mut check_cancel: impl FnMut() -> bool,
 ) -> bool {
     let bytes = doc_src.as_bytes();
-    let mut emit_line = |start: usize, end: usize, fl: u8| -> bool {
+    let mut emit_line = |start: usize, end: usize, fl: u16| -> bool {
         if !check_cancel() {
             return false;
         }
@@ -135,7 +151,7 @@ pub fn scan_document_lines(
 
     let (chunks, rem) = bytes.as_chunks::<8>();
     let mut line_start = 0usize;
-    let mut flags = 0u8;
+    let mut flags = 0u16;
     for (ci, c) in chunks.iter().enumerate() {
         let word = u64::from_ne_bytes(*c);
         if swar_has_newline(word) == 0 {
@@ -194,7 +210,7 @@ pub struct Ln {
     spaces: Cell<usize>,
     kind: LineKind,
     /// Conservative bitmask of trigger bytes present in the line.
-    flags: u8,
+    flags: u16,
     /// The input text of the line when it has a tab: code blocks keep the
     /// tabs (`--preserve-tabs`).
     pub raw: Option<Arc<str>>,
@@ -251,7 +267,13 @@ impl Ln {
 
     /// Makes a line that slices `start..end` of a shared buffer `src` with
     /// precomputed trigger flags (guaranteed tab-free).
-    pub fn from_shared_flagged(src: Arc<str>, start: usize, end: usize, flags: u8, n: u32) -> Self {
+    pub fn from_shared_flagged(
+        src: Arc<str>,
+        start: usize,
+        end: usize,
+        flags: u16,
+        n: u32,
+    ) -> Self {
         let bytes = src.as_bytes().get(start..end).unwrap_or(&[]);
         crate::step(bytes.len());
         let (spaces, blank) = indent_and_blank(bytes, false);
@@ -289,8 +311,13 @@ impl Ln {
 
     /// Returns the precomputed conservative byte-presence flags of this line.
     #[inline(always)]
-    pub fn flags(&self) -> u8 {
+    pub fn flags(&self) -> u16 {
         self.flags
+    }
+
+    #[inline(always)]
+    pub fn has_plain_bail(&self) -> bool {
+        (self.flags & LN_HAS_PLAIN_BAIL) != 0
     }
 
     #[inline(always)]
@@ -479,7 +506,7 @@ impl Ln {
             end: 0,
             spaces: Cell::new(0),
             kind: LineKind::Past,
-            flags: u8::MAX,
+            flags: u16::MAX,
             raw: None,
             n: u32::MAX,
         }
@@ -513,12 +540,16 @@ impl Ln {
             crate::step(1);
             let removed = start - base;
             // Only spaces went away: the counts of this line give the new ones.
-            let (spaces, kind) = if removed <= self.indent() {
-                (self.indent() - removed, self.kind)
+            let (spaces, kind, flags) = if removed <= self.indent() {
+                (self.indent() - removed, self.kind, self.flags)
             } else {
                 let has_tab = (self.flags & LN_HAS_TAB) != 0;
                 let (spaces, blank) = indent_and_blank(rest.as_bytes(), has_tab);
-                (spaces, LineKind::new(blank))
+                let mut flags = self.flags;
+                if matches!(t.as_bytes().get(self.indent()), Some(b'*' | b'~')) {
+                    flags &= !LN_HAS_PLAIN_BAIL;
+                }
+                (spaces, LineKind::new(blank), flags)
             };
             Ln {
                 src: Arc::clone(&self.src),
@@ -526,7 +557,7 @@ impl Ln {
                 end: self.end,
                 spaces: Cell::new(spaces),
                 kind,
-                flags: self.flags,
+                flags,
                 raw: self.raw.clone(),
                 n,
             }
@@ -537,14 +568,60 @@ impl Ln {
 }
 
 /// Tells whether `s` ends with a backslash that is not escaped.
+#[inline]
 pub fn ends_with_escape(s: &str) -> bool {
-    (s.len() - s.trim_end_matches('\\').len()) % 2 == 1
+    let bytes = s.as_bytes();
+    let mut i = bytes.len();
+    if i == 0 || bytes[i - 1] != b'\\' {
+        return false;
+    }
+    while i > 0 && bytes[i - 1] == b'\\' {
+        i -= 1;
+    }
+    ((bytes.len() - i) & 1) == 1
+}
+
+/// Removes trailing Markdown `SPACE` bytes, keeping the first removed byte if escaped.
+#[inline]
+pub fn trim_end_unescaped_space(s: &str) -> &str {
+    let bytes = s.as_bytes();
+    let mut end = bytes.len();
+    while end > 0 && matches!(bytes[end - 1], b' ' | b'\t' | b'\n' | b'\r') {
+        end -= 1;
+    }
+    if end < bytes.len() && ends_with_escape(s.get(..end).unwrap_or("")) {
+        end += 1;
+    }
+    s.get(..end).unwrap_or("")
+}
+
+/// Removes trailing copies of ASCII `byte`, keeping the first removed byte if escaped.
+#[inline]
+pub fn trim_end_unescaped_byte(s: &str, byte: u8) -> &str {
+    let bytes = s.as_bytes();
+    let mut end = bytes.len();
+    while end > 0 && bytes[end - 1] == byte {
+        end -= 1;
+    }
+    if end < bytes.len() && ends_with_escape(s.get(..end).unwrap_or("")) {
+        end += 1;
+    }
+    s.get(..end).unwrap_or("")
 }
 
 /// Removes the characters of `strip` at the end of `s`, but keeps the
 /// first removed character when a backslash escapes it: an escaped space
 /// is a nonbreaking space and an escaped `#` is text, not a closing hash.
+#[inline]
 pub fn trim_end_unescaped<'a>(s: &'a str, strip: &[char]) -> &'a str {
+    if strip == SPACE {
+        return trim_end_unescaped_space(s);
+    }
+    if let [c] = *strip
+        && c.is_ascii()
+    {
+        return trim_end_unescaped_byte(s, c as u8);
+    }
     let trimmed = s.trim_end_matches(strip);
     if trimmed.len() < s.len() && ends_with_escape(trimmed) {
         s.get(..trimmed.len() + 1).unwrap_or(trimmed)
@@ -553,14 +630,24 @@ pub fn trim_end_unescaped<'a>(s: &'a str, strip: &[char]) -> &'a str {
     }
 }
 
+#[inline]
 pub fn blank(s: &str) -> bool {
-    let rest = s.trim_start_matches([' ', '\t']);
-    crate::step(s.len() - rest.len());
-    rest.trim_end_matches([' ', '\t']).is_empty()
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+        i += 1;
+    }
+    crate::step(i);
+    i == bytes.len()
 }
 
+#[inline]
 pub fn indent(s: &str) -> usize {
-    let spaces = s.len() - s.trim_start_matches(' ').len();
+    let bytes = s.as_bytes();
+    let mut spaces = 0;
+    while spaces < bytes.len() && bytes[spaces] == b' ' {
+        spaces += 1;
+    }
     crate::step(spaces);
     spaces
 }
@@ -690,6 +777,16 @@ impl Tokens {
     /// Returns the last line of `all`, the slice of this index, that the
     /// complete tokens from line `j` on reach.
     pub fn reach(&mut self, all: &[Ln], j: usize, rules: TokenRules) -> usize {
+        if let Some(ln) = all.get(j) {
+            if !ln.has_token_start() {
+                return j;
+            }
+            let t = ln.t();
+            if t.len() <= 2048 && crate::tokens::same_line_tokens_stay_on_line(t, rules) {
+                crate::step(t.len());
+                return j;
+            }
+        }
         let view = View {
             lines: all,
             at: self.offset,

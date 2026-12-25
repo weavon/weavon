@@ -205,6 +205,7 @@ pub struct Parts {
 /// so an image alone in it is a figure; the resolve step removes the mark.
 pub const GRID_MARK: &str = "\u{0}grid";
 
+#[inline(always)]
 pub fn trim_space(s: &str) -> &str {
     let bytes = s.as_bytes();
     let mut lo = 0;
@@ -257,8 +258,11 @@ pub fn rest<L>(lines: &[L], start: usize) -> &[L] {
 }
 
 /// Returns true when the line has only spaces.
+#[inline]
 pub fn is_blank(line: &str) -> bool {
-    line.trim_matches(SPACE).is_empty()
+    line.as_bytes()
+        .iter()
+        .all(|&b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
 }
 
 /// Counts the blank lines at the start of `lines`.
@@ -270,8 +274,14 @@ pub fn count_blank<L: AsRef<str>>(lines: &[L]) -> usize {
 }
 
 /// Counts the leading spaces of a line.
+#[inline]
 pub fn indent(line: &str) -> usize {
-    line.chars().take_while(|c| *c == ' ').count()
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && bytes[i] == b' ' {
+        i += 1;
+    }
+    i
 }
 
 /// Finds a caption paragraph at the start of `lines`. Returns the caption text and the number of lines.
@@ -360,31 +370,11 @@ pub fn pipe_separator<P: CellParser>(
 ) -> Option<SmallBuf<(Alignment, usize)>> {
     let bytes = line.as_bytes();
     let len = bytes.len();
-    // Pre-scan in 256-byte chunks: reject any invalid byte immediately and
-    // require both `|` and `-` before allocating any column entries.
-    let mut has_pipe = false;
-    let mut has_dash = false;
-    for chunk in bytes.chunks(256) {
-        if !parser.can_read() {
-            return None;
-        }
-        for &b in chunk {
-            match b {
-                b'|' => has_pipe = true,
-                b'-' => has_dash = true,
-                b' ' | b'+' | b':' => {}
-                _ => return None,
-            }
-        }
-    }
-    if !has_pipe || !has_dash {
+    if len == 0 || !parser.can_read() {
         return None;
     }
-    let mut out = SmallBuf::new((Alignment::AlignDefault, 0));
-    has_pipe = false;
     let mut i = 0usize;
-    let mut next_check = 256usize;
-    // Skip leading spaces, then an optional leading `|` or `+`.
+    let mut next_check = if len > 256 { 256 } else { usize::MAX };
     while i < len && bytes[i] == b' ' {
         i += 1;
         if i >= next_check {
@@ -397,12 +387,17 @@ pub fn pipe_separator<P: CellParser>(
     if i >= len {
         return None;
     }
-    if bytes[i] == b'|' {
-        has_pipe = true;
-        i += 1;
-    } else if bytes[i] == b'+' {
-        i += 1;
+    let mut has_pipe = false;
+    match bytes[i] {
+        b'|' => {
+            has_pipe = true;
+            i += 1;
+        }
+        b'+' => i += 1,
+        b':' | b'-' => {}
+        _ => return None,
     }
+    let mut out = SmallBuf::new((Alignment::AlignDefault, 0));
     loop {
         while i < len && bytes[i] == b' ' {
             i += 1;
@@ -463,9 +458,7 @@ pub fn pipe_separator<P: CellParser>(
                 has_pipe = true;
                 i += 1;
             }
-            b'+' => {
-                i += 1;
-            }
+            b'+' => i += 1,
             _ => return None,
         }
     }

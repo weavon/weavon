@@ -17,7 +17,7 @@ const SAME_LINE_TOKEN_STOP: [u8; 256] = {
 /// when every literal token starting on `t` is proven to close on `t` itself
 /// (or not open a token at all), so `reach` can return `j` without populating
 /// `TokenIndex`. Returns `false` for any multi-line or non-trivial construct.
-pub(super) fn same_line_tokens_stay_on_line(t: &str, rules: TokenRules) -> bool {
+pub(crate) fn same_line_tokens_stay_on_line(t: &str, rules: TokenRules) -> bool {
     let bytes = t.as_bytes();
     let len = bytes.len();
     let mut i = 0usize;
@@ -137,7 +137,7 @@ fn dollar_math_stays(bytes: &[u8], i: usize, rules: TokenRules) -> Option<usize>
     {
         Some(end + 1)
     } else {
-        Some(i + 1)
+        None
     }
 }
 
