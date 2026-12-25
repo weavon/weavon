@@ -217,7 +217,9 @@ pub fn write_frame(out: &mut dyn Write, framing: Framing, message: &str) -> io::
             out.write_all(b"\n")?;
         }
         Framing::Headers => {
-            write!(out, "Content-Length: {}\r\n\r\n", message.len())?;
+            let head =
+                weavon_data::concat3("Content-Length: ", &message.len().to_string(), "\r\n\r\n");
+            out.write_all(head.as_bytes())?;
             out.write_all(message.as_bytes())?;
         }
     }
@@ -318,7 +320,13 @@ pub fn quote(text: &str) -> String {
 
 /// Returns a success response.
 pub fn response(id: &str, result: &str) -> String {
-    format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{result}}}"#)
+    weavon_data::concat5(
+        r#"{"jsonrpc":"2.0","id":"#,
+        id,
+        r#","result":"#,
+        result,
+        "}",
+    )
 }
 
 /// Returns an error response.

@@ -80,11 +80,11 @@ fn header_version(request: &Request) -> Result<Option<ProtocolVersion>, Refusal>
         return Ok(None);
     };
     if values.next().is_some() {
-        return Err((400, "more than one MCP-Protocol-Version header"));
+        return Err((400, cold!("more than one MCP-Protocol-Version header")));
     }
     ProtocolVersion::parse(value)
         .map(Some)
-        .ok_or((400, "unsupported MCP-Protocol-Version"))
+        .ok_or((400, cold!("unsupported MCP-Protocol-Version")))
 }
 
 struct Session {
@@ -134,7 +134,7 @@ impl HttpState {
         if header.is_some_and(|version| version != session.version) {
             return Err((
                 400,
-                "MCP-Protocol-Version does not match the negotiated session version",
+                cold!("MCP-Protocol-Version does not match the negotiated session version"),
             ));
         }
         session.last_request = Instant::now();
@@ -149,11 +149,10 @@ impl HttpState {
             return None;
         }
         let id = loop {
-            let id: String = weavon::NativeHost
-                .random_bytes(16)
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect();
+            let mut id = String::with_capacity(32);
+            for b in weavon::NativeHost.random_bytes(16) {
+                weavon_data::push_hex(&mut id, u64::from(b), 2, false);
+            }
             if !sessions.iter().any(|session| session.id == id) {
                 break id;
             }

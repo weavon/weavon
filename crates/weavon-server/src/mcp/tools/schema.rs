@@ -75,10 +75,11 @@ pub(super) const CONVERT: &[Field] = &[text("text"), text("mime_type"), text("ba
 pub(super) fn json(fields: &[Field]) -> String {
     let properties: Vec<String> = fields
         .iter()
-        .map(|field| format!(r#""{}":{{"type":"{}"}}"#, field.name, field.kind))
+        .map(|field| weavon_data::concat5("\"", field.name, "\":{\"type\":\"", field.kind, "\"}"))
         .collect();
-    format!(
-        r#"{{"type":"object","properties":{{{}}}}}"#,
-        properties.join(",")
+    weavon_data::concat3(
+        r#"{"type":"object","properties":{"#,
+        &properties.join(","),
+        "}}",
     )
 }

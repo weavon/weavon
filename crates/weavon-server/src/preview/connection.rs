@@ -13,10 +13,43 @@ use crate::sse;
 use crate::ws;
 
 use super::{
-    Client, DOCUMENT_CSP, MAX_SSE_CLIENTS, MAX_SYNC_BODY_BYTES, MAX_WS_CLIENTS, PreviewFormat,
-    SLIDES_CSP, SSE_KEEPALIVE, SseChannel, SseClient, State, WS_IDLE, WS_PING, json_error, lock,
-    shell,
+    Client, MAX_SSE_CLIENTS, MAX_SYNC_BODY_BYTES, MAX_WS_CLIENTS, PreviewFormat, SSE_KEEPALIVE,
+    SseChannel, SseClient, State, WS_IDLE, WS_PING, document_csp, json_error, lock, slides_csp,
 };
+
+#[inline(never)]
+pub(super) fn shell(format: PreviewFormat, version: u64) -> String {
+    let frame = match format {
+        PreviewFormat::Pdf => cold!(r#"<iframe id="preview-frame" src="/document.pdf"></iframe>"#),
+        PreviewFormat::Slides => {
+            cold!(r#"<iframe id="preview-frame" sandbox="allow-scripts" src="/content"></iframe>"#)
+        }
+        PreviewFormat::Html => {
+            cold!(
+                r#"<iframe id="preview-frame" sandbox="allow-same-origin" src="/content"></iframe>"#
+            )
+        }
+    };
+    let toolbar = if format == PreviewFormat::Html {
+        cold!(
+            r#"<div id="wv-toolbar" role="toolbar" aria-label="Preview sync"><button id="wv-sync-toggle" type="button" aria-pressed="true">Sync: ON</button><span id="wv-line-status">Line 1</span></div>"#
+        )
+    } else {
+        ""
+    };
+    let frame_height = if format == PreviewFormat::Html {
+        "calc(100vh - 28px)"
+    } else {
+        "100vh"
+    };
+    crate::cold_text::get(crate::cold_text::PREVIEW_PAGE)
+        .replace("__HEIGHT__", frame_height)
+        .replace("__TOOLBAR__", toolbar)
+        .replace("__FRAME__", frame)
+        .replace("__FMT__", format.name())
+        .replace("__SCRIPT__", crate::cold_text::preview_client_js())
+        .replace("__VERSION__", &version.to_string())
+}
 
 /// The count separates the servers of one process. The random number separates
 /// two processes.
@@ -24,7 +57,11 @@ pub(super) fn new_server_id() -> String {
     static STARTED: AtomicU64 = AtomicU64::new(0);
     let count = STARTED.fetch_add(1, Ordering::Relaxed);
     let random = RandomState::new().build_hasher().finish();
-    format!("{random:x}-{count:x}")
+    let mut out = String::with_capacity(24);
+    weavon_data::push_hex(&mut out, random, 1, false);
+    out.push('-');
+    weavon_data::push_hex(&mut out, count, 1, false);
+    out
 }
 
 fn last_query_value(query: &str, name: &str) -> Option<String> {
@@ -124,11 +161,11 @@ impl State {
                     body.insert_str(0, &meta);
                 }
                 let csp = if self.config.format == PreviewFormat::Slides {
-                    SLIDES_CSP
+                    slides_csp()
                 } else {
-                    DOCUMENT_CSP
+                    document_csp()
                 };
-                let timing = format!("v;dur={version}");
+                let timing = weavon_ast::join_text!("v;dur=", version);
                 let headers = [
                     html,
                     nosniff,
@@ -145,43 +182,32 @@ impl State {
                 let body = self.cursor_json();
                 sse::write_response(&mut out, 200, &[json_ct, nosniff], body.as_bytes())
             }
-            ("POST", "/sync" | "/scroll") => match reader.body(&request, MAX_SYNC_BODY_BYTES) {
-                Ok(body) => match self.handle_sync_post(&body) {
-                    Ok(reply) => {
-                        sse::write_response(&mut out, 200, &[json_ct, nosniff], reply.as_bytes())
+            ("POST", "/sync" | "/scroll" | "/cursor") => {
+                let is_cursor = path == "/cursor";
+                let (status, body) = match reader.body(&request, MAX_SYNC_BODY_BYTES) {
+                    Ok(body) => {
+                        let res = if is_cursor {
+                            self.handle_cursor_post(&body)
+                        } else {
+                            self.handle_sync_post(&body)
+                        };
+                        match res {
+                            Ok(reply) => (200, reply),
+                            Err(msg) => (400, json_error(&msg)),
+                        }
                     }
-                    Err(msg) => {
-                        let err_json = json_error(&msg);
-                        sse::write_response(&mut out, 400, &[json_ct, nosniff], err_json.as_bytes())
-                    }
-                },
-                Err(err) => {
-                    let status = err.status(true).unwrap_or(400);
-                    let err_json = json_error("invalid request body");
-                    sse::write_response(&mut out, status, &[json_ct, nosniff], err_json.as_bytes())
-                }
-            },
-            ("POST", "/cursor") => match reader.body(&request, MAX_SYNC_BODY_BYTES) {
-                Ok(body) => match self.handle_cursor_post(&body) {
-                    Ok(reply) => {
-                        sse::write_response(&mut out, 200, &[json_ct, nosniff], reply.as_bytes())
-                    }
-                    Err(msg) => {
-                        let err_json = json_error(&msg);
-                        sse::write_response(&mut out, 400, &[json_ct, nosniff], err_json.as_bytes())
-                    }
-                },
-                Err(err) => {
-                    let status = err.status(true).unwrap_or(400);
-                    let err_json = json_error("invalid request body");
-                    sse::write_response(&mut out, status, &[json_ct, nosniff], err_json.as_bytes())
-                }
-            },
+                    Err(err) => (
+                        err.status(true).unwrap_or(400),
+                        json_error("invalid request body"),
+                    ),
+                };
+                sse::write_response(&mut out, status, &[json_ct, nosniff], body.as_bytes())
+            }
             ("GET", "/document.pdf") => {
                 let page = self.shown().0;
                 let error = page.body();
                 if page.pdf.is_empty() && !error.is_empty() {
-                    let headers = [html, nosniff, ("Content-Security-Policy", DOCUMENT_CSP)];
+                    let headers = [html, nosniff, ("Content-Security-Policy", document_csp())];
                     sse::write_response(&mut out, 500, &headers, error.as_bytes())
                 } else {
                     let headers = [("Content-Type", "application/pdf"), nosniff];
@@ -193,15 +219,18 @@ impl State {
     }
 
     fn connected_message(&self) -> String {
-        format!(
-            "{{\"type\":\"connected\",\"version\":{},\"server\":\"{}\"}}",
+        weavon_ast::join_text!(
+            "{\"type\":\"connected\",\"version\":",
             self.version.load(Ordering::Acquire),
-            self.server_id
+            ",\"server\":\"",
+            self.server_id,
+            "\"}"
         )
     }
 
     /// Serves one Server-Sent Events subscriber until the client closes or the
     /// server shuts down.
+    #[inline(never)]
     fn sse_stream(&self, stream: &TcpStream, channel: SseChannel, applies_patches: bool) {
         let Ok(writer) = stream.try_clone() else {
             return;
@@ -276,6 +305,7 @@ impl State {
 
     /// Serves one WebSocket client until it closes, it stays silent for
     /// [`WS_IDLE`], or the server stops.
+    #[inline(never)]
     fn websocket(&self, stream: &TcpStream, key: &str, applies_patches: bool) {
         let Ok(writer) = stream.try_clone() else {
             return;

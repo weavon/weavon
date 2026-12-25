@@ -45,13 +45,11 @@ impl<'a> Params<'a> {
         }
     }
 
+    #[inline(never)]
     pub(crate) fn parse(value: JsonValue<'a>, path: &str) -> Result<Self, String> {
-        let entries = value.as_object().ok_or_else(|| {
-            format!(
-                "Error in {path}: parsing Params failed, expected Object, but encountered {}",
-                value.type_name()
-            )
-        })?;
+        let entries = value
+            .as_object()
+            .ok_or_else(|| expected_error(path, "parsing Params failed, ", "Object", value))?;
         let mut values: Vec<(&'a str, JsonValue<'a>)> = Vec::new();
         for (key, item) in entries {
             if let Some(slot) = values.iter_mut().find(|(k, _)| *k == key) {
@@ -68,11 +66,13 @@ impl<'a> Params<'a> {
             .iter()
             .find(|(k, _)| *k == "text")
             .map(|(_, v)| *v)
-            .ok_or_else(|| weavon_ast::join_text!("Error in ", path, ": key \"text\" not found"))?;
+            .ok_or_else(|| say!("Error in {}: key \"text\" not found", path))?;
         let text = text.as_str().ok_or_else(|| {
-            format!(
-                "Error in {path}.text: parsing Text failed, expected String, but encountered {}",
-                text.type_name()
+            expected_error(
+                &weavon_data::concat2(path, ".text"),
+                "parsing Text failed, ",
+                "String",
+                text,
             )
         })?;
         let mut params = Self::new(text);
@@ -111,6 +111,7 @@ impl<'a> Fields<'a, '_, '_> {
         path_key(self.path, key)
     }
 
+    #[inline(never)]
     fn value(&self, key: &str) -> Option<JsonValue<'a>> {
         self.values
             .iter()
@@ -119,6 +120,7 @@ impl<'a> Fields<'a, '_, '_> {
             .filter(|value| !value.is_null())
     }
 
+    #[inline(never)]
     fn str_field(&self, key: &str) -> Result<Option<&'a str>, String> {
         self.value(key)
             .map(|value| {
@@ -129,6 +131,7 @@ impl<'a> Fields<'a, '_, '_> {
             .transpose()
     }
 
+    #[inline(never)]
     fn bool_field(&self, key: &str) -> Result<Option<bool>, String> {
         self.value(key)
             .map(|value| {
@@ -139,12 +142,14 @@ impl<'a> Fields<'a, '_, '_> {
             .transpose()
     }
 
+    #[inline(never)]
     fn text(&self, key: &str) -> Result<Option<&'a str>, String> {
         self.value(key)
             .map(|value| string(value, &self.path(key), "parsing Text failed, "))
             .transpose()
     }
 
+    #[inline(never)]
     fn integer(&self, key: &str) -> Result<Option<i64>, String> {
         self.value(key)
             .map(|value| integer(value, &self.path(key)))
@@ -160,12 +165,9 @@ impl<'a> Fields<'a, '_, '_> {
             return Ok(None);
         };
         let path = self.path(key);
-        let values = value.as_array().ok_or_else(|| {
-            format!(
-                "Error in {path}: parsing [] failed, expected Array, but encountered {}",
-                value.type_name()
-            )
-        })?;
+        let values = value
+            .as_array()
+            .ok_or_else(|| expected_error(&path, "parsing [] failed, ", "Array", value))?;
         Ok(Some((path, values)))
     }
 
@@ -184,18 +186,36 @@ impl<'a> Fields<'a, '_, '_> {
         Ok(Some(out))
     }
 
+    #[cold]
+    #[inline(never)]
     fn type_error(&self, key: &str, expected: &str, value: JsonValue<'_>) -> String {
-        format!(
-            "Error in {}: expected {expected}, but encountered {}",
-            self.path(key),
-            value.type_name()
-        )
+        expected_error(&self.path(key), "", expected, value)
     }
 
+    #[inline(never)]
     fn flag(&self, key: &str) -> Result<bool, String> {
         Ok(self.bool_field(key)?.unwrap_or(false))
     }
 
+    #[inline(never)]
+    fn apply_flags(&self, flags: &mut [(&str, &mut bool)]) -> Result<(), String> {
+        for (key, slot) in flags {
+            **slot = self.flag(key)?;
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn apply_integers(&self, ints: &mut [(&str, &mut i64)]) -> Result<(), String> {
+        for (key, slot) in ints {
+            if let Some(v) = self.integer(key)? {
+                **slot = v;
+            }
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
     fn object(&self, key: &str, diagnostic: &str) -> Result<Option<JsonValue<'a>>, String> {
         self.value(key)
             .map(|value| {
@@ -204,11 +224,13 @@ impl<'a> Fields<'a, '_, '_> {
                 } else {
                     let path = self.path(key);
                     if key == "variables" {
-                        Err(weavon_ast::join_text!("Error in ", path, ": ", diagnostic))
+                        Err(say!("Error in {}: {}", &path, diagnostic))
                     } else {
-                        Err(format!(
-                            "Error in {path}: {diagnostic}, expected Object, but encountered {}",
-                            value.type_name()
+                        Err(expected_error(
+                            &path,
+                            &weavon_data::concat2(diagnostic, ", "),
+                            "Object",
+                            value,
                         ))
                     }
                 }
@@ -216,6 +238,7 @@ impl<'a> Fields<'a, '_, '_> {
             .transpose()
     }
 
+    #[inline(never)]
     fn validate_ignored(&self) -> Result<(), String> {
         self.str_field("output-file")?;
         self.flag("fail-if-warnings")?;
@@ -240,31 +263,29 @@ impl<'a> Fields<'a, '_, '_> {
             if valid {
                 Ok(())
             } else {
-                Err(format!(
-                    "Error in {path}: parsing Filter failed, expected String, but encountered {}",
-                    value.type_name()
+                Err(expected_error(
+                    path,
+                    "parsing Filter failed, ",
+                    "String",
+                    value,
                 ))
             }
         })?;
         if let Some(value) = self.value("eol") {
-            let prefix = weavon_ast::join_text!(
-                "Error in ",
-                self.path("eol"),
-                ": When parsing Text.Pandoc.App.Opt.LineEnding"
-            );
+            let path = self.path("eol");
             match value.as_str() {
                 Some("lf" | "crlf" | "native") => {}
                 Some(value) => {
-                    return Err(weavon_ast::join_text!(
-                        prefix,
-                        " expected a String with the tag of a constructor but got ",
-                        value,
-                        "."
+                    return Err(say!(
+                        "Error in {}: When parsing Text.Pandoc.App.Opt.LineEnding expected a String with the tag of a constructor but got {}.",
+                        &path,
+                        value
                     ));
                 }
                 None => {
-                    return Err(format!(
-                        "{prefix} expected String but got {}.",
+                    return Err(say!(
+                        "Error in {}: When parsing Text.Pandoc.App.Opt.LineEnding expected String but got {}.",
+                        &path,
                         value.type_name()
                     ));
                 }
@@ -273,6 +294,7 @@ impl<'a> Fields<'a, '_, '_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn files(&self) -> Result<Vec<(&'a str, &'a str)>, String> {
         let path = self.path("files");
         let Some(object) = self.object("files", "parsing Map failed")? else {
@@ -281,11 +303,11 @@ impl<'a> Fields<'a, '_, '_> {
         let mut out: Vec<(&'a str, &'a str)> = Vec::new();
         for (name, value) in object.entries() {
             let text = value.as_str().ok_or_else(|| {
-                weavon_ast::join_text!(
-                    "Error in ",
-                    path_key(&path, name),
-                    ": parsing Blob failed, expected String, but encountered ",
-                    value.type_name()
+                expected_error(
+                    &path_key(&path, name),
+                    "parsing Blob failed, ",
+                    "String",
+                    value,
                 )
             })?;
             if let Some(slot) = out.iter_mut().find(|(k, _)| *k == name) {
@@ -297,6 +319,7 @@ impl<'a> Fields<'a, '_, '_> {
         Ok(out)
     }
 
+    #[inline(never)]
     fn metadata(&self) -> Result<BTreeMap<Text, MetaValue>, String> {
         let path = self.path("metadata");
         let Some(object) = self.object("metadata", "parsing Map ~Text failed")? else {
@@ -306,8 +329,9 @@ impl<'a> Fields<'a, '_, '_> {
         for (name, value) in object.entries() {
             let path = path_key(&path, name);
             if !value.is_object() {
-                return Err(format!(
-                    "Error in {path}: When parsing Text.Pandoc.Definition.MetaValue expected Object but got {}.",
+                return Err(say!(
+                    "Error in {}: When parsing Text.Pandoc.Definition.MetaValue expected Object but got {}.",
+                    &path,
                     value.type_name()
                 ));
             }
@@ -316,8 +340,8 @@ impl<'a> Fields<'a, '_, '_> {
                     .map_err(|error| {
                         let error = error.to_string();
                         error.strip_prefix("Error in $").map_or_else(
-                            || weavon_ast::join_text!("Error in ", path, ": ", error),
-                            |rest| weavon_ast::join_text!("Error in ", path, "", rest),
+                            || say!("Error in {}: {}", &path, &error),
+                            |rest| weavon_data::concat3("Error in ", &path, rest),
                         )
                     })?;
             out.insert(name.into_text(), decoded);
@@ -328,34 +352,42 @@ impl<'a> Fields<'a, '_, '_> {
     #[cold]
     #[inline(never)]
     fn choice_error(&self, key: &str, error: &str, value: JsonValue<'_>) -> String {
-        format!(
-            "Error in {}: {error} {}",
-            self.path(key),
-            value.to_compact_json()
+        say!(
+            "Error in {}: {} {}",
+            &self.path(key),
+            error,
+            &value.to_compact_json()
         )
     }
 
-    fn choice<T: Copy + Default>(
+    #[inline(never)]
+    fn choice_index(
         &self,
         key: &str,
         error: &str,
-        choices: &[(&str, T)],
-    ) -> Result<T, String> {
+        names: &[&str],
+    ) -> Result<Option<usize>, String> {
         let Some(value) = self.value(key) else {
-            return Ok(T::default());
+            return Ok(None);
         };
-        choices
+        names
             .iter()
-            .find_map(|(name, option)| (Some(*name) == value.as_str()).then_some(*option))
+            .position(|name| Some(*name) == value.as_str())
+            .map(Some)
             .ok_or_else(|| self.choice_error(key, error, value))
     }
 
+    #[inline(never)]
     fn reader(&self) -> Result<ReaderOptions, String> {
         let mut options = ReaderOptions::default();
-        options.standalone = self.flag("standalone")?;
-        options.strip_comments = self.flag("strip-comments")?;
-        options.tab_stop = self.integer("tab-stop")?.unwrap_or(options.tab_stop);
-        options.columns = self.integer("columns")?.unwrap_or(options.columns);
+        self.apply_flags(&mut [
+            ("standalone", &mut options.standalone),
+            ("strip-comments", &mut options.strip_comments),
+        ])?;
+        self.apply_integers(&mut [
+            ("tab-stop", &mut options.tab_stop),
+            ("columns", &mut options.columns),
+        ])?;
         options.indented_code_classes = self
             .list("indented-code-classes", |value, path| {
                 string(value, path, "parsing Text failed, ").map(weavon::ast::Text::new)
@@ -365,34 +397,30 @@ impl<'a> Fields<'a, '_, '_> {
             .str_field("default-image-extension")?
             .map(Into::into)
             .unwrap_or_default();
-        options.track_changes = self.choice(
+        if let Some(idx) = self.choice_index(
             "track-changes",
-            "Unknown track changes method",
-            &[
-                ("accept", TrackChanges::AcceptChanges),
-                ("reject", TrackChanges::RejectChanges),
-                ("all", TrackChanges::AllChanges),
-            ],
-        )?;
+            cold!("Unknown track changes method"),
+            &["accept", "reject", "all"],
+        )? {
+            options.track_changes = [
+                TrackChanges::AcceptChanges,
+                TrackChanges::RejectChanges,
+                TrackChanges::AllChanges,
+            ][idx];
+        }
         Ok(options)
     }
 
+    #[inline(never)]
     fn caption(&self, key: &str, default: CaptionPosition) -> Result<CaptionPosition, String> {
-        let Some(value) = self.value(key) else {
-            return Ok(default);
-        };
-        match value.as_str() {
-            Some("above") => Ok(CaptionPosition::CaptionAbove),
-            Some("below") => Ok(CaptionPosition::CaptionBelow),
-            _ => Err(weavon_ast::join_text!(
-                "Error in ",
-                self.path(key),
-                ": Unknown caption position ",
-                value.to_compact_json()
-            )),
+        match self.choice_index(key, cold!("Unknown caption position"), &["above", "below"])? {
+            Some(0) => Ok(CaptionPosition::CaptionAbove),
+            Some(_) => Ok(CaptionPosition::CaptionBelow),
+            None => Ok(default),
         }
     }
 
+    #[inline(never)]
     fn math_method(&self) -> HtmlMathMethod {
         let Some(value) = self.value("html-math-method") else {
             return HtmlMathMethod::default();
@@ -425,30 +453,35 @@ impl<'a> Fields<'a, '_, '_> {
         }
     }
 
+    #[inline(never)]
     fn writer(&self) -> Result<WriterOptions, String> {
         let mut options = WriterOptions::default();
-        options.table_of_contents = self.flag("table-of-contents")?;
-        options.number_sections = self.flag("number-sections")?;
-        options.section_divs = self.flag("section-divs")?;
-        options.incremental = self.flag("incremental")?;
-        options.html_q_tags = self.flag("html-q-tags")?;
-        options.reference_links = self.flag("reference-links")?;
-        options.prefer_ascii = self.flag("ascii")?;
+        self.apply_flags(&mut [
+            ("table-of-contents", &mut options.table_of_contents),
+            ("number-sections", &mut options.number_sections),
+            ("section-divs", &mut options.section_divs),
+            ("incremental", &mut options.incremental),
+            ("html-q-tags", &mut options.html_q_tags),
+            ("reference-links", &mut options.reference_links),
+            ("ascii", &mut options.prefer_ascii),
+            ("list-tables", &mut options.list_tables),
+            ("link-images", &mut options.link_images),
+        ])?;
         options.setext_headers = self
             .bool_field("setext-headers")?
             .unwrap_or(options.setext_headers);
         options.reference_doc = self.str_field("reference-doc")?.map(Into::into);
-        options.dpi = self.integer("dpi")?.unwrap_or(options.dpi);
+        self.apply_integers(&mut [
+            ("dpi", &mut options.dpi),
+            ("columns", &mut options.columns),
+            ("tab-stop", &mut options.tab_stop),
+            ("toc-depth", &mut options.toc_depth),
+        ])?;
         options.figure_caption_position =
             self.caption("figure-caption-position", options.figure_caption_position)?;
         options.table_caption_position =
             self.caption("table-caption-position", options.table_caption_position)?;
         options.html_math_method = self.math_method();
-        options.list_tables = self.flag("list-tables")?;
-        options.link_images = self.flag("link-images")?;
-        options.columns = self.integer("columns")?.unwrap_or(options.columns);
-        options.tab_stop = self.integer("tab-stop")?.unwrap_or(options.tab_stop);
-        options.toc_depth = self.integer("toc-depth")?.unwrap_or(options.toc_depth);
         options.slide_level = self.integer("slide-level")?;
         options.number_offset = self
             .list("number-offset", integer)?
@@ -457,52 +490,62 @@ impl<'a> Fields<'a, '_, '_> {
             .str_field("identifier-prefix")?
             .map(Into::into)
             .unwrap_or_default();
-        options.wrap_text = self.choice(
+        if let Some(idx) = self.choice_index(
             "wrap",
-            "Unknown wrap method",
-            &[
-                ("auto", WrapOption::WrapAuto),
-                ("none", WrapOption::WrapNone),
-                ("preserve", WrapOption::WrapPreserve),
-            ],
-        )?;
-        options.cite_method = self.choice(
+            cold!("Unknown wrap method"),
+            &["auto", "none", "preserve"],
+        )? {
+            options.wrap_text = [
+                WrapOption::WrapAuto,
+                WrapOption::WrapNone,
+                WrapOption::WrapPreserve,
+            ][idx];
+        }
+        if let Some(idx) = self.choice_index(
             "cite-method",
-            "Unknown citation method:",
-            &[
-                ("citeproc", CiteMethod::Citeproc),
-                ("natbib", CiteMethod::Natbib),
-                ("biblatex", CiteMethod::Biblatex),
-            ],
-        )?;
-        options.email_obfuscation = self.choice(
+            cold!("Unknown citation method:"),
+            &["citeproc", "natbib", "biblatex"],
+        )? {
+            options.cite_method = [
+                CiteMethod::Citeproc,
+                CiteMethod::Natbib,
+                CiteMethod::Biblatex,
+            ][idx];
+        }
+        if let Some(idx) = self.choice_index(
             "email-obfuscation",
-            "Unknown obfuscation method",
-            &[
-                ("none", ObfuscationMethod::NoObfuscation),
-                ("references", ObfuscationMethod::ReferenceObfuscation),
-                ("javascript", ObfuscationMethod::JavascriptObfuscation),
-            ],
-        )?;
-        options.top_level_division = self.choice(
+            cold!("Unknown obfuscation method"),
+            &["none", "references", "javascript"],
+        )? {
+            options.email_obfuscation = [
+                ObfuscationMethod::NoObfuscation,
+                ObfuscationMethod::ReferenceObfuscation,
+                ObfuscationMethod::JavascriptObfuscation,
+            ][idx];
+        }
+        if let Some(idx) = self.choice_index(
             "top-level-division",
-            "Unknown top level division",
-            &[
-                ("default", TopLevelDivision::TopLevelDefault),
-                ("part", TopLevelDivision::TopLevelPart),
-                ("chapter", TopLevelDivision::TopLevelChapter),
-                ("section", TopLevelDivision::TopLevelSection),
-            ],
-        )?;
-        options.reference_location = self.choice(
+            cold!("Unknown top level division"),
+            &["default", "part", "chapter", "section"],
+        )? {
+            options.top_level_division = [
+                TopLevelDivision::TopLevelDefault,
+                TopLevelDivision::TopLevelPart,
+                TopLevelDivision::TopLevelChapter,
+                TopLevelDivision::TopLevelSection,
+            ][idx];
+        }
+        if let Some(idx) = self.choice_index(
             "reference-location",
-            "Unknown reference location",
-            &[
-                ("block", ReferenceLocation::EndOfBlock),
-                ("section", ReferenceLocation::EndOfSection),
-                ("document", ReferenceLocation::EndOfDocument),
-            ],
-        )?;
+            cold!("Unknown reference location"),
+            &["block", "section", "document"],
+        )? {
+            options.reference_location = [
+                ReferenceLocation::EndOfBlock,
+                ReferenceLocation::EndOfSection,
+                ReferenceLocation::EndOfDocument,
+            ][idx];
+        }
         if let Some(style) = self.text("syntax-highlighting")? {
             options.listings = style == "idiomatic";
             (options.highlight_method, options.highlight_style) = match style {
@@ -523,23 +566,36 @@ impl<'a> Fields<'a, '_, '_> {
     }
 }
 
-fn string<'a>(value: JsonValue<'a>, path: &str, prefix: &str) -> Result<&'a str, String> {
-    value.as_str().ok_or_else(|| {
-        format!(
-            "Error in {path}: {prefix}expected String, but encountered {}",
-            value.type_name()
-        )
-    })
+#[cold]
+#[inline(never)]
+fn expected_error(path: &str, prefix: &str, expected: &str, value: JsonValue<'_>) -> String {
+    say!(
+        "Error in {}: {}expected {}, but encountered {}",
+        path,
+        prefix,
+        expected,
+        value.type_name()
+    )
 }
 
+#[inline(never)]
+fn string<'a>(value: JsonValue<'a>, path: &str, prefix: &str) -> Result<&'a str, String> {
+    value
+        .as_str()
+        .ok_or_else(|| expected_error(path, prefix, "String", value))
+}
+
+#[inline(never)]
 fn integer(value: JsonValue<'_>, path: &str) -> Result<i64, String> {
     if let Some(integer) = value.as_i64() {
         return Ok(integer);
     }
     let JsonKind::Number(raw) = value.kind() else {
-        return Err(format!(
-            "Error in {path}: parsing Int failed, expected Number, but encountered {}",
-            value.type_name()
+        return Err(expected_error(
+            path,
+            "parsing Int failed, ",
+            "Number",
+            value,
         ));
     };
     if let Ok(number) = raw.parse::<f64>()
@@ -549,10 +605,9 @@ fn integer(value: JsonValue<'_>, path: &str) -> Result<i64, String> {
     {
         Ok(number as i64)
     } else {
-        Err(weavon_ast::join_text!(
-            "Error in ",
+        Err(say!(
+            "Error in {}: parsing Int failed, value is either floating or will cause over or underflow {}",
             path,
-            ": parsing Int failed, value is either floating or will cause over or underflow ",
             raw
         ))
     }

@@ -399,6 +399,12 @@ impl Service {
         result
     }
 
+    fn reject_503(&self, stream: &TcpStream) {
+        self.shared.metrics.reject();
+        self.shared.metrics.respond(503);
+        reject_busy(stream);
+    }
+
     fn dispatch_ready(
         &self,
         connection: Connection,
@@ -417,9 +423,7 @@ impl Service {
                                 Ok(()) => return Ok(()),
                                 Err(TrySendError::Full(connection))
                                 | Err(TrySendError::Disconnected(connection)) => {
-                                    self.shared.metrics.reject();
-                                    self.shared.metrics.respond(503);
-                                    reject_busy(&connection.stream);
+                                    self.reject_503(&connection.stream);
                                     return Ok(());
                                 }
                             }
@@ -442,17 +446,13 @@ impl Service {
                             Ok(()) => return Ok(()),
                             Err(TrySendError::Full(probe))
                             | Err(TrySendError::Disconnected(probe)) => {
-                                self.shared.metrics.reject();
-                                self.shared.metrics.respond(503);
-                                reject_busy(&probe.connection.stream);
+                                self.reject_503(&probe.connection.stream);
                                 return Ok(());
                             }
                         }
                     }
                 }
-                self.shared.metrics.reject();
-                self.shared.metrics.respond(503);
-                reject_busy(&connection.stream);
+                self.reject_503(&connection.stream);
                 Ok(())
             }
             Err(TrySendError::Disconnected(_)) => {
@@ -623,10 +623,17 @@ fn could_be_healthz_probe(prefix: &[u8]) -> bool {
     if is_healthz_probe(prefix) {
         return true;
     }
-    const CANDIDATES: &str = "GET /healthz |GET /healthz?|GET /healthz#|GET /healthz/ |GET /healthz/?|GET /healthz/#|HEAD /healthz |HEAD /healthz?|HEAD /healthz#|HEAD /healthz/ |HEAD /healthz/?|HEAD /healthz/#";
-    CANDIDATES
-        .split('|')
-        .any(|candidate| candidate.as_bytes().starts_with(prefix))
+    for base in [b"GET /healthz".as_slice(), b"HEAD /healthz".as_slice()] {
+        if base.starts_with(prefix) {
+            return true;
+        }
+        if let Some(tail) = prefix.strip_prefix(base)
+            && matches!(tail, b"/" | b" " | b"?" | b"#" | b"/ " | b"/?" | b"/#")
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn probe_healthz_stream(stream: &TcpStream, initial: &[u8], stopping: &AtomicBool) -> bool {
@@ -679,6 +686,7 @@ struct HealthProbe {
     initial_len: usize,
 }
 
+#[inline(never)]
 fn serve_health_probe(probe: HealthProbe, shared: &Shared) {
     let initial = probe.initial.at(..probe.initial_len);
     if probe_healthz_stream(&probe.connection.stream, initial, &shared.stopping) {

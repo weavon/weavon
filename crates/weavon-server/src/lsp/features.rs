@@ -12,8 +12,9 @@ use super::scan::Kind;
 use super::{Lsp, json_str};
 
 /// The token types of the legend, in the order of the token numbers.
-pub(super) const TOKEN_TYPES: &str =
-    r#"["heading","emphasis","strong","code","link","citation","math","footnote"]"#;
+pub(super) fn token_types() -> &'static str {
+    cold!(r#"["heading","emphasis","strong","code","link","citation","math","footnote"]"#)
+}
 const HEADING: u8 = 1;
 const EMPHASIS: u8 = 2;
 const STRONG: u8 = 3;
@@ -43,6 +44,7 @@ fn front_matter(text: &str) -> Option<Range<usize>> {
 }
 
 /// Returns the folding ranges that have more than one line.
+#[inline(never)]
 pub(super) fn folding(doc: &Doc, lines: &Lines<'_>) -> Vec<String> {
     let text = doc.text.as_str();
     let mut ranges: Vec<Range<usize>> = front_matter(text).into_iter().collect();
@@ -70,7 +72,13 @@ pub(super) fn folding(doc: &Doc, lines: &Lines<'_>) -> Vec<String> {
         let (first, _) = lines.position(range.start);
         let (last, _) = lines.position(range.start + body.len());
         if last > first {
-            out.push(format!(r#"{{"startLine":{first},"endLine":{last}}}"#));
+            out.push(weavon_ast::join_text!(
+                r#"{"startLine":"#,
+                first,
+                r#","endLine":"#,
+                last,
+                "}"
+            ));
         }
     }
     out
@@ -78,6 +86,7 @@ pub(super) fn folding(doc: &Doc, lines: &Lines<'_>) -> Vec<String> {
 
 /// Returns the `data` of `textDocument/semanticTokens/full`. A token has one
 /// type and stays in one line, so the inner node of two nodes gets its text.
+#[inline(never)]
 pub(super) fn semantic_tokens(doc: &Doc, lines: &Lines<'_>) -> String {
     let text = doc.text.as_str();
     let mut types = vec![0u8; text.len()];
@@ -125,13 +134,16 @@ pub(super) fn semantic_tokens(doc: &Doc, lines: &Lines<'_>) -> String {
                 let (_, column) = lines.position(start);
                 let (_, stop) = lines.position(end);
                 let from = if line == last.0 { last.1 } else { 0 };
-                data.push(format!(
-                    "{},{},{},{},0",
-                    line - last.0,
-                    column - from,
-                    stop - column,
-                    kind - 1
-                ));
+                data.push(weavon_data::concat_slices(&[
+                    &(line - last.0).to_string(),
+                    ",",
+                    &(column - from).to_string(),
+                    ",",
+                    &(stop - column).to_string(),
+                    ",",
+                    &(kind - 1).to_string(),
+                    ",0",
+                ]));
                 last = (line, column);
             }
             start = end;
@@ -144,6 +156,7 @@ pub(super) fn semantic_tokens(doc: &Doc, lines: &Lines<'_>) -> String {
 impl Lsp<'_> {
     /// Returns the author and the year of each known citation, the start of
     /// each footnote, and a sign for each broken link to an indexed file.
+    #[inline(never)]
     pub(super) fn inlay_hints(
         &self,
         uri: &str,
@@ -192,9 +205,11 @@ impl Lsp<'_> {
             let label: String = label.trim().chars().take(MAX_HINT).collect();
             if !label.is_empty() {
                 let (line, character) = lines.position(mark.full.end);
-                out.push(format!(
-                    r#"{{"position":{{"line":{line},"character":{character}}},"label":{},"paddingLeft":true}}"#,
-                    json_str(&label)
+                out.push(say!(
+                    r#"{"position":{"line":{},"character":{}},"label":{},"paddingLeft":true}"#,
+                    &line.to_string(),
+                    &character.to_string(),
+                    &json_str(&label)
                 ));
             }
         }

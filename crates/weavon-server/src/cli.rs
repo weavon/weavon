@@ -95,8 +95,10 @@ fn push_option<'a>(
                 } else {
                     "NUMBER"
                 };
-                errors.push_str(&format!(
-                    "option `{spelling}' requires an argument {argument}\n"
+                errors.push_str(&say!(
+                    "option `{}' requires an argument {}\n",
+                    spelling,
+                    argument
                 ));
                 return;
             };
@@ -266,7 +268,7 @@ fn parse(args: &[String], native: bool) -> Result<ServerCliAction, ServerArgErro
                 let value = value.trim();
                 if value.is_empty() {
                     return Err(ServerArgError(
-                        "option `--host' requires an address, for example 127.0.0.1 or 0.0.0.0\n"
+                        cold!("option `--host' requires an address, for example 127.0.0.1 or 0.0.0.0\n")
                             .into(),
                     ));
                 }
@@ -275,15 +277,16 @@ fn parse(args: &[String], native: bool) -> Result<ServerCliAction, ServerArgErro
             OptionValue::CorsAllowOrigin(value) => {
                 if value.trim().is_empty() {
                     return Err(ServerArgError(
-                        "option `--cors-allow-origin' requires an origin, for example https://app.example or *\n"
+                        cold!("option `--cors-allow-origin' requires an origin, for example https://app.example or *\n")
                             .into(),
                     ));
                 }
                 for entry in value.split(',') {
                     let origin = entry.trim();
                     if !crate::http::is_valid_cors_origin(origin) {
-                        return Err(ServerArgError(format!(
-                            "Invalid origin `{origin}' for `--cors-allow-origin'. Use an http:// or https:// origin, or *.\n"
+                        return Err(ServerArgError(say!(
+                            "Invalid origin `{}' for `--cors-allow-origin'. Use an http:// or https:// origin, or *.\n",
+                            origin
                         )));
                     }
                     config.cors_allow_origins.push(origin.into());

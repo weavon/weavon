@@ -56,14 +56,14 @@ pub(super) struct Mark {
 /// and the kind of the rule, for each format. A tab separates the parts. The
 /// kinds are `D` for a label, `U` for a use, `C` for a citation command, `L`
 /// for a link, and `N` for a footnote.
-const MARKDOWN: &str = "](\t) \tL\n]: \t \tL\nhref=\"\t\"\tL\nid=\"\t\"\tD\n[^\t] \tN\n@\t\tU";
-const LATEX: &str = "\\label{\t}\tD\nref{\t}\tU\n\\hyperref[\t]\tU\ncite\t}\tC";
-const ORG: &str =
-    ":CUSTOM_ID: \t \tD\n#+NAME: \t \tD\n#+name: \t \tD\n[[\t]\tL\n[fn:\t]:\tN\n@\t\tU";
-const RST: &str = ".. _\t:\tD\n:ref:`\t`\tU\n[#\t]\tN";
-const ASCIIDOC: &str = "[[\t],\tD\n[#\t],.\tD\n<<\t>,\tL\nxref:\t[\tL\nlink:\t[\tL";
-const TYPST: &str = "<\t>\tD\n@\t\tU";
-const HTML: &str = "id=\"\t\"\tD\nhref=\"\t\"\tL";
+fn rules_for(index: usize) -> &'static str {
+    cold!(
+        "](\t) \tL\n]: \t \tL\nhref=\"\t\"\tL\nid=\"\t\"\tD\n[^\t] \tN\n@\t\tU\x0b\\label{\t}\tD\nref{\t}\tU\n\\hyperref[\t]\tU\ncite\t}\tC\x0b:CUSTOM_ID: \t \tD\n#+NAME: \t \tD\n#+name: \t \tD\n[[\t]\tL\n[fn:\t]:\tN\n@\t\tU\x0b.. _\t:\tD\n:ref:`\t`\tU\n[#\t]\tN\x0b[[\t],\tD\n[#\t],.\tD\n<<\t>,\tL\nxref:\t[\tL\nlink:\t[\tL\x0b<\t>\tD\n@\t\tU\x0bid=\"\t\"\tD\nhref=\"\t\"\tL"
+    )
+    .split('\x0b')
+    .nth(index)
+    .unwrap_or_default()
+}
 
 /// The largest number of bytes that a rule reads to find the start or the end
 /// of a mark.
@@ -85,12 +85,12 @@ pub(super) fn marks(text: &str, format: Option<FormatId>, parsed: &Parsed) -> Ve
             }
             return scan.out;
         }
-        Some(FormatId::Latex) => LATEX,
-        Some(FormatId::Org) => ORG,
-        Some(FormatId::Rst) => RST,
-        Some(FormatId::Asciidoc) => ASCIIDOC,
-        Some(FormatId::Typst) => TYPST,
-        Some(FormatId::Html) => HTML,
+        Some(FormatId::Latex) => rules_for(1),
+        Some(FormatId::Org) => rules_for(2),
+        Some(FormatId::Rst) => rules_for(3),
+        Some(FormatId::Asciidoc) => rules_for(4),
+        Some(FormatId::Typst) => rules_for(5),
+        Some(FormatId::Html) => rules_for(6),
         _ => {
             let raw = parsed
                 .nodes
@@ -107,7 +107,7 @@ pub(super) fn marks(text: &str, format: Option<FormatId>, parsed: &Parsed) -> Ve
             let full = lists.iter().map(|list| list.full.clone());
             scan.hidden.extend(full);
             scan.hidden.sort_cold_by_key(|range| range.start);
-            MARKDOWN
+            rules_for(0)
         }
     };
     for rule in rules.lines() {

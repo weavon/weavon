@@ -17,7 +17,9 @@ pub(super) const ITEMS_PER_DEADLINE_CHECK: usize = 1024;
 
 /// Omits a member with no value, by rule 7 of ADR 0003.
 pub(super) fn comma_member(key: &str, value: Option<&str>) -> String {
-    value.map_or_else(String::new, |value| format!(r#","{key}":{}"#, q(value)))
+    value.map_or_else(String::new, |value| {
+        weavon_data::concat4(",\"", key, "\":", &q(value))
+    })
 }
 
 pub(super) fn is_docx(a: Args<'_>, bytes: &[u8], path: &str) -> bool {
