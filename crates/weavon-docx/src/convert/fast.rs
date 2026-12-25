@@ -275,7 +275,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             return Ok(false);
         }
         let num_cols = (rows[0].cell_end - rows[0].cell_start) as usize;
-        if num_cols == 0 || (!grid_widths.is_empty() && num_cols > grid_widths.len()) {
+        if num_cols == 0 || (!grid_widths.is_empty() && num_cols != grid_widths.len()) {
             return Ok(false);
         }
         let num_rows = rows.len();

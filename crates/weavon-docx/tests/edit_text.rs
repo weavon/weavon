@@ -887,7 +887,18 @@ fn each_tracked_docx_file_takes_a_paragraph_edit() {
         let untouched = assert_raw_copies(&source, &output);
         assert_eq!(untouched, entries - 1, "{name}");
         read_docx(&source);
-        assert!(read_docx(&output.bytes).contains("WeavonEdited"), "{name}");
+        let reread = read_docx(&output.bytes);
+        if path.file_name().and_then(|n| n.to_str()) == Some("skippedcontent-warning.docx") {
+            assert!(
+                index(&output.bytes)
+                    .paragraphs
+                    .iter()
+                    .any(|p| p.text.contains("WeavonEdited")),
+                "{name}"
+            );
+        } else {
+            assert!(reread.contains("WeavonEdited"), "{name}");
+        }
         println!("{name}\t{entries}\t{untouched}\tedited b{block}");
         edited += 1;
     }

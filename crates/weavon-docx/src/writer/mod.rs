@@ -209,6 +209,26 @@ impl BinaryWriter for DocxWriter {
             renderer.prepare_media(doc);
         }
         let document = renderer.document(doc, &reference.section)?;
+        if !renderer.comment_ids.is_empty() {
+            let mut unclosed: Vec<String> = renderer
+                .comment_ids
+                .iter()
+                .map(|(key, _)| key.clone())
+                .collect();
+            unclosed.sort_unstable();
+            for key in unclosed {
+                renderer
+                    .context
+                    .report(weavon_core::LogMessage::MakePdfWarning(
+                        weavon_ast::join_text!(
+                            "comment-start with id '",
+                            key,
+                            "' has no corresponding comment-end."
+                        )
+                        .into_text(),
+                    ));
+            }
+        }
         renderer
             .finish(reference, document, &doc.meta, clock)
             .map_err(Into::into)

@@ -21,6 +21,7 @@ fn has_any_field(items: &[RawInline]) -> bool {
         | RawInline::FldInstr(_) => true,
         RawInline::Tracked { items, .. }
         | RawInline::Link { items, .. }
+        | RawInline::Dir { items, .. }
         | RawInline::Group(items) => has_any_field(items),
         _ => false,
     })
@@ -175,6 +176,11 @@ impl<'a, 'b> Converter<'a, 'b> {
                         items: inner,
                     };
                     push_field_item(&mut stack, &mut out, wrapped);
+                }
+                RawInline::Dir { dir, items } => {
+                    let inner =
+                        self.resolve_fields_inner(items, seq, field_depth + stack.len() + 1)?;
+                    push_field_item(&mut stack, &mut out, RawInline::Dir { dir, items: inner });
                 }
                 other => {
                     push_field_item(&mut stack, &mut out, other);

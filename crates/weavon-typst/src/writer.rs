@@ -15,7 +15,9 @@ use image::decode_percent;
 use page::{Lead, Page};
 use weavon_ast::*;
 use weavon_core::Term;
-use weavon_core::shared::{meta_context::meta_to_context, stringify_meta};
+use weavon_core::shared::{
+    IntoText as _, meta_context::meta_to_context, stringify, stringify_meta,
+};
 use weavon_core::{
     CaptionPosition, Context, Error, Extension, FormatId, HighlightMethod, LogMessage, WrapOption,
     WriterOptions,
@@ -736,6 +738,12 @@ impl Renderer<'_> {
                 CitationMode::SuppressAuthor => ", form: \"year\"",
             };
             let (open, close, empty) = if mode.is_empty() && valid_label(id) {
+                if !cite.prefix.is_empty() {
+                    self.context.report(LogMessage::InlineNotRendered(
+                        weavon_ast::join_text!("citation prefix: ", stringify(&cite.prefix))
+                            .into_text(),
+                    ));
+                }
                 out.parts(&["@", id]);
                 ("[", "]", "")
             } else {

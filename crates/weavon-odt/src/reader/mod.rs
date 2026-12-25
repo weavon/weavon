@@ -944,14 +944,18 @@ mod tests {
     #[test]
     fn code_keeps_the_plain_text_of_its_inlines() -> Result<()> {
         let styles = r#"<style:style style:name="Preformatted_20_Text" style:family="paragraph"/><style:style style:name="Source_20_Text" style:family="text"/>"#;
-        let body = r#"<text:p text:style-name="Preformatted_20_Text">a<text:tab/>b<text:line-break/>c  <text:s text:c="2"/>d</text:p><text:p>e <text:span text:style-name="Source_20_Text">f<text:line-break/>g</text:span></text:p>"#;
+        let body = r#"<text:p text:style-name="Preformatted_20_Text">a<text:tab/>b<text:line-break/>c  <text:s text:c="2"/>d</text:p><text:p>e <text:span text:style-name="Source_20_Text">f<text:s text:c="3"/>g  <text:tab/>h<text:line-break/>i</text:span></text:p>"#;
         let doc = flat(styles, body, &mut Context::pure())?;
         let code = |text: &str| Inline::code(Default::default(), text.into());
         assert_eq!(
             doc.blocks,
             vec![
-                Block::code_block(Default::default(), "a b c  d".into()),
-                Block::Para(vec![Inline::Str("e".into()), Inline::Space, code("f g")]),
+                Block::code_block(Default::default(), "a\tb c   d".into()),
+                Block::Para(vec![
+                    Inline::Str("e".into()),
+                    Inline::Space,
+                    code("f   g \th i"),
+                ]),
             ]
         );
         Ok(())
