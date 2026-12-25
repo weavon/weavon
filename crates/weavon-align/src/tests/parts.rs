@@ -266,6 +266,75 @@ fn a_short_edit_pairs_by_position_alone_and_by_score_among_others() {
     }
 }
 
+#[test]
+fn an_unrelated_paragraph_in_an_equal_count_gap_stays_new() {
+    let rows = run(
+        &[p("X"), p("Weather report for Monday"), p("Y")],
+        &[p("X"), p("Quarterly revenue grew"), p("Y")],
+    );
+    assert_eq!(rows[1].kind, "New", "{rows:?}");
+
+    let adversarial = [
+        ("In summary", "In conclusion"),
+        ("The Beginning", "The End"),
+        (
+            "The company will provide a written notice to the client before the end of the month in accordance with the terms of the agreement and with all rules that apply to the service.",
+            "The agency will submit a formal report to the committee at the end of the quarter in response to the request of the chairman and with all data that apply to the project.",
+        ),
+        (
+            "In the winter of the year the rain in the valley was heavier than the average for the region and the water in the river rose to a level that was close to the top of the bank.",
+            "In the quarter of the year the cost of the project was higher than the estimate for the budget and the margin on the product fell to a level that was close to the bottom of the range.",
+        ),
+    ];
+    for (a, b) in adversarial {
+        let rows = run(&[p("X"), p(a), p("Y")], &[p("X"), p(b), p("Y")]);
+        assert_eq!(rows[1].kind, "New", "{a} / {b}");
+    }
+
+    let mixed = run(
+        &[
+            p("X"),
+            p("Total sales"),
+            p("Weather report for Monday"),
+            p("Y"),
+        ],
+        &[
+            p("X"),
+            p("Net total quarterly revenue"),
+            p("Quarterly revenue grew"),
+            p("Y"),
+        ],
+    );
+    assert_eq!(
+        (mixed[1].kind, mixed[1].fmt.as_str()),
+        ("Edited", "Total sales")
+    );
+    assert_eq!(mixed[2].kind, "New", "{mixed:?}");
+
+    let swapped = run(
+        &[
+            p("X"),
+            p("alpha beta gamma delta"),
+            p("one two three four"),
+            p("Y"),
+        ],
+        &[
+            p("X"),
+            p("one two three five"),
+            p("alpha beta gamma epsilon"),
+            p("Y"),
+        ],
+    );
+    assert_eq!(
+        (swapped[1].kind, swapped[1].fmt.as_str()),
+        ("Edited", "one two three four")
+    );
+    assert_eq!(
+        (swapped[2].kind, swapped[2].fmt.as_str()),
+        ("Edited", "alpha beta gamma delta")
+    );
+}
+
 fn boxed(box_text: &[&str]) -> (Pandoc, Built, DrawingId) {
     let mut b = builder();
     let body = b.body();
