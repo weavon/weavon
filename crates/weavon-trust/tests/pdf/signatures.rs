@@ -466,3 +466,55 @@ fn a_file_with_no_signature_has_no_report() {
     assert!(check_signatures(b"no PDF", &options).is_err());
     assert!(check_signatures(b"", &options).is_err());
 }
+
+#[test]
+fn a_pdf_signed_with_a_compressed_ecdsa_certificate_is_valid() {
+    let root = Certificate::from_der(&data("root-compressed.der")).unwrap();
+    let anchors = TrustAnchors::new([root]);
+    let options = CheckOptions {
+        trust: Some(Trust {
+            anchors: &anchors,
+            time: SIGNED_AT,
+        }),
+        ..CheckOptions::default()
+    };
+    for (file_name, expected_alg) in [
+        (
+            "pdf-p256-compressed.pdf",
+            SignatureAlgorithm::Ecdsa(HashAlgorithm::Sha256),
+        ),
+        (
+            "pdf-p384-compressed.pdf",
+            SignatureAlgorithm::Ecdsa(HashAlgorithm::Sha384),
+        ),
+    ] {
+        let pdf = data(file_name);
+        let reports = check_signatures(&pdf, &options).unwrap();
+        assert_eq!(reports.len(), 1, "{file_name}");
+        let report = &reports[0];
+        assert_eq!(report.verdict(), Verdict::Valid, "{file_name}: {report:?}");
+        assert_eq!(report.trust, Some(Ok(())), "{file_name}");
+        assert!(
+            report.findings.is_empty(),
+            "{file_name}: {:?}",
+            report.findings
+        );
+        assert!(
+            matches!(
+                report.integrity,
+                Integrity::Intact { algorithm, .. } if algorithm == expected_alg
+            ),
+            "{file_name}: {:?}",
+            report.integrity
+        );
+
+        let mut tampered = pdf.clone();
+        tampered[25] ^= 1;
+        let bad = &check_signatures(&tampered, &options).unwrap()[0];
+        assert_eq!(
+            bad.integrity,
+            Integrity::Broken(BrokenReason::Digest),
+            "{file_name} tampered"
+        );
+    }
+}
