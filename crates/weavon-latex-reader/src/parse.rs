@@ -18,6 +18,7 @@ mod fast_env;
 mod fast_table;
 mod inline_commands;
 mod math;
+mod meta_commands;
 mod options;
 mod preamble;
 mod quantities;

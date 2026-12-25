@@ -244,30 +244,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             };
             match name_str {
                 "bgroup" | "egroup" => {
-                    let is_bgroup = name_str == "bgroup";
-                    let before = self.bumps;
-                    // The word is read again after `unread`, and recorded then.
-                    let Some(mut token) = self.unrecorded(|parser| {
-                        let token = parser.bump();
-                        parser.skip_word_spaces();
-                        token
-                    }) else {
-                        return Ok(());
-                    };
-                    // As in Pandoc, the text of the word holds the spaces after it.
-                    if self.bumps > before + 1 && token.span.is_source() {
-                        let start = token.span.byte_start();
-                        let end = start + token.span.len();
-                        let spaces = self.input[end..]
-                            .bytes()
-                            .take_while(|byte| matches!(byte, b' ' | b'\t'))
-                            .count();
-                        if let Ok(span) = TextSpan::try_source(start, token.span.len() + spaces) {
-                            token.span = span;
-                        }
-                    }
-                    token.set_group_word(is_bgroup);
-                    self.unread(vec![token]);
+                    self.expand_group_word(name_str == "bgroup");
                     return Ok(());
                 }
                 "csname" => {
@@ -413,6 +390,30 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.recorders.truncate(recorded);
             self.push_macro(&name, depth, &definition, &arguments, call)?;
         }
+    }
+
+    fn expand_group_word(&mut self, is_bgroup: bool) {
+        let before = self.bumps;
+        let Some(mut token) = self.unrecorded(|parser| {
+            let token = parser.bump();
+            parser.skip_word_spaces();
+            token
+        }) else {
+            return;
+        };
+        if self.bumps > before + 1 && token.span.is_source() {
+            let start = token.span.byte_start();
+            let end = start + token.span.len();
+            let spaces = self.input[end..]
+                .bytes()
+                .take_while(|byte| matches!(byte, b' ' | b'\t'))
+                .count();
+            if let Ok(span) = TextSpan::try_source(start, token.span.len() + spaces) {
+                token.span = span;
+            }
+        }
+        token.set_group_word(is_bgroup);
+        self.unread(vec![token]);
     }
 
     #[inline(never)]

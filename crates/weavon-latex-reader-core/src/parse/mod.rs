@@ -12,6 +12,7 @@ pub mod raw_fast;
 mod recorders;
 pub mod sections;
 pub mod stream;
+mod token_text;
 
 pub use arguments::{
     name_in, name_in_cow, parameter_count, skip_option_gap, tokens_text_in, tokens_text_in_checked,

@@ -49,6 +49,148 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         Ok(())
     }
+
+    pub(in super::super) fn skip_dimension(
+        &mut self,
+        name: &str,
+        source: &str,
+        out: &mut Inlines,
+    ) -> R<()> {
+        if name == "kern" && !self.has_tex_length_ahead(0, true) {
+            return self.unknown_inline(source, out);
+        }
+        self.start_record();
+        let result: R<()> = (|| {
+            if name == "kern" {
+                self.skip_options()?;
+                return self.tex_length();
+            }
+            self.skip_glue()
+        })();
+        let captured = self.stop_record();
+        result?;
+        if self.raw_tex() {
+            let mut raw = Text::with_capacity(source.len() + captured.len());
+            raw.push_str(source);
+            raw.push_str(&captured);
+            push_raw_latex_inline(out, raw);
+        }
+        Ok(())
+    }
+
+    pub(super) fn font_declaration(&mut self, source: &str, out: &mut Inlines) -> R<()> {
+        self.split_text_runs();
+        self.start_record();
+        self.skip_word_spaces();
+        if !self
+            .peek_raw()
+            .is_some_and(|tok| matches!(tok.kind(), Kind::Word | Kind::Symbol(_)))
+        {
+            let _ = self.stop_record();
+            return self.unknown_inline(source, out);
+        }
+        self.bump();
+        self.skip_word_spaces();
+        if self.peek_raw().is_some_and(|tok| tok.is_other('=')) {
+            self.bump();
+            self.skip_word_spaces();
+        }
+        let mut rounds = Rounds::default();
+        while let Some(&tok) = self.peek_raw() {
+            self.round(&mut rounds)?;
+            if matches!(
+                tok.tag(),
+                KindTag::Space
+                    | KindTag::Newline
+                    | KindTag::Par
+                    | KindTag::Comment
+                    | KindTag::Open
+                    | KindTag::Close
+            ) {
+                break;
+            }
+            self.bump();
+        }
+        let mut look = self.ahead();
+        let mut sp = 0usize;
+        while look.next_if(|tok| tok.tag() == KindTag::Space).is_some() {
+            sp += 1;
+        }
+        if let Some(kw) = look.next()
+            && kw.kind() == Kind::Letters
+        {
+            let kw_text = self.tok_text(kw);
+            if kw_text == "scaled" {
+                let mut sp2 = 0usize;
+                while look.next_if(|tok| tok.tag() == KindTag::Space).is_some() {
+                    sp2 += 1;
+                }
+                let valid = match look.next() {
+                    Some(tok) if tok.kind() == Kind::Letters => {
+                        let t = self.tok_text(tok);
+                        !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())
+                    }
+                    Some(tok) if tok.tag() == KindTag::Word => true,
+                    _ => false,
+                };
+                if valid {
+                    for _ in 0..sp + 1 + sp2 {
+                        self.bump();
+                    }
+                    if let Some(tok) = self.bump()
+                        && tok.tag() == KindTag::Word
+                        && self.peek_raw().is_some_and(|t| {
+                            t.kind() == Kind::Letters
+                                && self.tok_text(t).bytes().all(|b| b.is_ascii_digit())
+                        })
+                    {
+                        self.bump();
+                    }
+                }
+            } else if kw_text == "at" && self.has_tex_length_ahead(sp + 1, false) {
+                for _ in 0..sp + 1 {
+                    self.bump();
+                }
+                self.tex_length()?;
+            }
+        }
+        let captured = self.stop_record();
+        if self.raw_tex() {
+            let mut raw = Text::with_capacity(source.len() + captured.len());
+            raw.push_str(source);
+            raw.push_str(&captured);
+            push_raw_latex_inline(out, raw);
+        }
+        Ok(())
+    }
+
+    pub(super) fn box_command(&mut self, name: &str, source: &str, out: &mut Inlines) -> R<()> {
+        if self.raw_tex() {
+            return self.unknown_inline(source, out);
+        }
+        match name {
+            "resizebox" => {
+                self.star();
+                self.argument_tokens();
+                self.argument_tokens();
+            }
+            "scalebox" => {
+                self.argument_tokens();
+                self.skip_options()?;
+            }
+            "rotatebox" => {
+                self.skip_options()?;
+                self.argument_tokens();
+            }
+            "adjustbox" => {
+                self.argument_tokens();
+            }
+            _ => {}
+        }
+        let content = self.argument_inlines_untrimmed()?;
+        out.append(Inlines(content));
+        Ok(())
+    }
 }
 
 /// The number of tokens of the glue at the start of `words`.
