@@ -228,48 +228,34 @@ fn evaluate_with_budget(input: Input, budget: eval::EvalBudget) -> Result<Evalua
         max_depth: input.max_depth,
     };
     let citations = input.citations;
-    let mut order: Vec<usize> = vec![usize::MAX; ref_count];
+    let mut first_cites: Vec<usize> = vec![usize::MAX; ref_count];
     let mut has_missing_cite = false;
-    let mut n = 0usize;
-    for citation in citations {
-        for item in &citation.items {
-            if let Some(&idx) = engine.index.get(&item.id) {
-                if let Some(slot) = order.get_mut(idx)
-                    && *slot == usize::MAX
-                {
-                    *slot = n;
-                }
-            } else {
-                has_missing_cite = true;
-            }
-            n += 1;
+    let cites = citations.iter().flat_map(|citation| &citation.items);
+    for (n, item) in cites.enumerate() {
+        match engine
+            .index
+            .get(&item.id)
+            .and_then(|&r| first_cites.get_mut(r))
+        {
+            Some(first) => *first = n.min(*first),
+            None => has_missing_cite = true,
         }
     }
-    let mut sorted_cite_ids: Vec<String> = engine.refs.iter().map(|r| r.id.clone()).collect();
-    sorted_cite_ids.sort_cold_by_key(|id| {
-        engine
-            .index
-            .get(id)
-            .and_then(|&idx| order.get(idx).copied())
-            .unwrap_or(usize::MAX)
-    });
-    engine.assign_citation_numbers(&sorted_cite_ids);
+    let first_cite = |&r: &usize| first_cites.get(r).copied();
+    let mut order: Vec<usize> = (0..ref_count).collect();
+    order.sort_cold_by_key(first_cite);
+    engine.assign_citation_numbers(&order, false);
 
-    let mut bib_citations = Vec::new();
-    let mut bib_sort_keys: Vec<Vec<SortKeyValue>> = Vec::new();
+    let mut bib_sort_keys = SortKeys::default();
     if let Some(layout) = &style.bibliography {
-        let ids: Vec<String> = engine.refs.iter().map(|r| r.id.clone()).collect();
-        bib_sort_keys.reserve(ids.len());
-        for id in &ids {
-            bib_sort_keys.push(engine.sort_keys(layout, id)?);
+        for r in 0..ref_count {
+            bib_sort_keys.0.push(engine.sort_keys(layout, Some(r))?);
         }
-        let sorted_ids = if layout.sort_keys.is_empty() {
-            sorted_cite_ids.clone()
-        } else {
-            let mut ids = ids;
-            ids.sort_cold_by(|x, y| compare_keys(&engine.index, &bib_sort_keys, &[], x, y));
-            ids
-        };
+        bib_sort_keys.0.push(Vec::new());
+        if !layout.sort_keys.is_empty() {
+            order = (0..ref_count).collect();
+            order.sort_cold_by(|&x, &y| bib_sort_keys.compare(Some(x), Some(y)));
+        }
         let reversed = match layout.sort_keys.first() {
             Some(SortKey::Variable(SortDirection::Descending, v)) => {
                 v.as_str() == "citation-number"
@@ -277,44 +263,26 @@ fn evaluate_with_budget(input: Input, budget: eval::EvalBudget) -> Result<Evalua
             Some(SortKey::Macro(SortDirection::Descending, _, _)) => true,
             _ => false,
         };
-        if reversed {
-            let mut ids = sorted_ids.clone();
-            ids.reverse();
-            engine.assign_citation_numbers(&ids);
-        } else {
-            engine.assign_citation_numbers(&sorted_ids);
-        }
-        bib_citations = sorted_ids
-            .iter()
-            .map(|id| Citation {
-                id: Some(id.clone()),
-                items: vec![CitationItem::new(id)],
-                ..Citation::default()
-            })
-            .collect();
+        engine.assign_citation_numbers(&order, reversed);
     }
 
-    let mut cite_sort_keys: Vec<Vec<SortKeyValue>> = vec![Vec::new(); ref_count];
-    let mut missing_cite_keys: Vec<SortKeyValue> = Vec::new();
-    for (idx, &pos) in order.iter().enumerate() {
-        if pos != usize::MAX
-            && let Some(r) = engine.refs.get(idx)
-        {
-            let id = r.id.clone();
-            let keys = engine.sort_keys(&style.citation, &id)?;
-            if let Some(slot) = cite_sort_keys.get_mut(idx) {
-                *slot = keys;
-            }
-        }
+    // The keys of an unknown item come last.
+    let mut cite_sort_keys = SortKeys::default();
+    for r in 0..ref_count {
+        let is_cited = first_cite(&r) != Some(usize::MAX);
+        cite_sort_keys.0.push(if is_cited {
+            engine.sort_keys(&style.citation, Some(r))?
+        } else {
+            Vec::new()
+        });
     }
     if has_missing_cite {
-        missing_cite_keys = engine.sort_keys(&style.citation, "")?;
+        let keys = engine.sort_keys(&style.citation, None)?;
+        cite_sort_keys.0.push(keys);
     }
     let sorted: Vec<Citation> = citations
         .iter()
-        .map(|citation| {
-            sort_citation_items(citation, &engine.index, &cite_sort_keys, &missing_cite_keys)
-        })
+        .map(|citation| sort_citation_items(citation, &engine.index, &cite_sort_keys))
         .collect();
 
     let outputs =
@@ -344,25 +312,28 @@ fn evaluate_with_budget(input: Input, budget: eval::EvalBudget) -> Result<Evalua
         out.push(x);
     }
 
-    let mut bibliography = Vec::with_capacity(bib_citations.len());
+    let mut bibliography = Vec::new();
     if let Some(layout) = &style.bibliography {
-        for (group, citation) in (1..).zip(&bib_citations) {
-            bibliography.push(engine.eval_layout(layout, group, citation, None)?);
+        let mut entries = Vec::with_capacity(ref_count);
+        for (group, &r) in (1..).zip(&order) {
+            let id = engine.refs.get(r).map_or("", |reference| &reference.id);
+            let citation = Citation {
+                items: vec![CitationItem::new(id)],
+                ..Citation::default()
+            };
+            entries.push(engine.eval_layout(layout, group, &citation, None)?);
         }
         if let Some((text, rule)) = &style.options.subsequent_author_substitute {
             crate::disambiguate::subsequent_author_substitutes(
                 text,
                 *rule,
-                &mut bibliography,
+                &mut entries,
                 engine.max_depth,
             )?;
         }
+        let ids = order.iter().filter_map(|&r| engine.refs.get(r));
+        bibliography = ids.map(|r| r.id.clone()).zip(entries).collect();
     }
-    let bibliography = bib_citations
-        .iter()
-        .map(|c| c.id.clone().unwrap_or_default())
-        .zip(bibliography)
-        .collect();
     engine.warnings.sort_cold();
     engine.warnings.dedup();
     Ok(Evaluated {
@@ -405,82 +376,72 @@ fn reference_map(
     (kept, index)
 }
 
-fn compare_keys(
-    index: &HashMap<String, usize>,
-    keys: &[Vec<SortKeyValue>],
-    missing: &[SortKeyValue],
-    x: &str,
-    y: &str,
-) -> Ordering {
-    let get = |id: &str| {
-        index
-            .get(id)
-            .and_then(|&i| keys.get(i))
-            .map_or(missing, Vec::as_slice)
-    };
-    sort::compare_values(get(x), get(y))
+/// The sort keys of each reference.
+#[derive(Default)]
+pub(crate) struct SortKeys(Vec<Vec<SortKeyValue>>);
+
+impl SortKeys {
+    /// Compares two references. An unknown reference has the keys at the end.
+    pub(crate) fn compare(&self, x: Option<usize>, y: Option<usize>) -> Ordering {
+        let get = |r: Option<usize>| {
+            let keys = match r {
+                Some(r) => self.0.get(r),
+                None => self.0.last(),
+            };
+            keys.map_or(&[][..], Vec::as_slice)
+        };
+        sort::compare_values(get(x), get(y))
+    }
 }
 
 /// The items of a citation sorted inside each run of items with no
-/// affixes. The runs are Haskell `groupBy` runs: each item is compared with
-/// the first item of its run.
+/// affixes.
 fn sort_citation_items(
     citation: &Citation,
     index: &HashMap<String, usize>,
-    keys: &[Vec<SortKeyValue>],
-    missing: &[SortKeyValue],
+    keys: &SortKeys,
 ) -> Citation {
-    let can_group = |a: &CitationItem, b: &CitationItem| {
-        a.suffix.is_none() && b.prefix.is_none() && b.suffix.is_none() && a.prefix.is_none()
+    let compare = |a: &CitationItem, b: &CitationItem| {
+        let [a, b] = [a, b].map(|item| index.get(&item.id).copied());
+        keys.compare(a, b)
     };
-    let mut items = Vec::with_capacity(citation.items.len());
-    let mut run: Vec<CitationItem> = Vec::new();
-    for item in &citation.items {
-        if let Some(first) = run.first()
-            && !can_group(first, item)
-        {
-            run.sort_cold_by(|a, b| compare_keys(index, keys, missing, &a.id, &b.id));
-            items.append(&mut run);
-        }
-        run.push(item.clone());
+    let plain = |item: &CitationItem| item.prefix.is_none() && item.suffix.is_none();
+    let mut out = citation.clone();
+    for run in out.items.chunk_by_mut(|a, b| plain(a) && plain(b)) {
+        run.sort_cold_by(compare);
     }
-    run.sort_cold_by(|a, b| compare_keys(index, keys, missing, &a.id, &b.id));
-    items.append(&mut run);
-    Citation {
-        items,
-        ..citation.clone()
-    }
+    out
 }
 
 impl<'a> Engine<'a> {
-    fn reference(&self, id: &str) -> Option<&Reference<Vec<Inline>>> {
-        self.index.get(id).and_then(|n| self.refs.get(*n))
-    }
-
-    /// `assignCitationNumbers`.
-    fn assign_citation_numbers(&mut self, ids: &[String]) {
-        for (number, id) in (1..).zip(ids) {
-            let Some(&n) = self.index.get(id) else {
+    /// `assignCitationNumbers`: the place in `order`, from the end when
+    /// `reversed`.
+    fn assign_citation_numbers(&mut self, order: &[usize], reversed: bool) {
+        for (n, &r) in order.iter().enumerate() {
+            let Some(reference) = self.refs.get_mut(r) else {
                 continue;
             };
-            let Some(reference) = self.refs.get_mut(n) else {
-                continue;
-            };
+            let place = if reversed { order.len() - n } else { n + 1 };
             if !reference.variables.contains_key("citation-label") {
                 let trigraph = eval::citation_label(reference);
                 set_variable(reference, "citation-label", Val::Text(trigraph));
             }
-            set_variable(reference, "citation-number", Val::Num(number));
-            set_variable(reference, "citation-key", Val::Text(id.clone()));
+            let id = reference.id.clone();
+            set_variable(reference, "citation-number", Val::Num(place as i64));
+            set_variable(reference, "citation-key", Val::Text(id));
         }
     }
 
     /// `evalSortKeys`: the keys of a layout for one item, with the name
     /// options of the layout alone.
-    fn sort_keys(&mut self, layout: &Layout, id: &str) -> Result<Vec<SortKeyValue>, EvalError> {
+    fn sort_keys(
+        &mut self,
+        layout: &Layout,
+        reference: Option<usize>,
+    ) -> Result<Vec<SortKeyValue>, EvalError> {
         let mut out = Vec::with_capacity(layout.sort_keys.len());
         for key in &layout.sort_keys {
-            out.push(self.sort_key(layout, key, id)?);
+            out.push(self.sort_key(layout, key, reference)?);
         }
         Ok(out)
     }
@@ -490,10 +451,10 @@ impl<'a> Engine<'a> {
         &mut self,
         layout: &Layout,
         key: &SortKey,
-        id: &str,
+        reference: Option<usize>,
     ) -> Result<SortKeyValue, EvalError> {
-        let collator = self.collator;
-        match key {
+        let reference = reference.and_then(|r| Some((self.refs.get(r)?, self.disamb.get(r))));
+        let (direction, words) = match key {
             SortKey::Macro(direction, name_format, name) => {
                 let elements = match self.style.macro_elements(name) {
                     Some(elements) => elements,
@@ -503,17 +464,14 @@ impl<'a> Engine<'a> {
                         &[]
                     }
                 };
-                let Some(&n) = self.index.get(id) else {
-                    return Ok(SortKeyValue::new(&collator, *direction, None));
-                };
-                let Some(reference) = self.refs.get(n) else {
-                    return Ok(SortKeyValue::new(&collator, *direction, None));
+                let Some((reference, disamb)) = reference else {
+                    return Ok(SortKeyValue::new(&self.collator, *direction, None));
                 };
                 let context = ItemContext {
                     style: self.style,
                     locale: self.locale,
                     reference,
-                    disamb: self.disamb.get(n),
+                    disamb,
                     abbreviations: self.abbreviations,
                     name_format: NameOptions::default()
                         .with(&layout.options.name_format)
@@ -538,12 +496,11 @@ impl<'a> Engine<'a> {
                     self.max_depth,
                 )?;
                 let words = sort::normalize_sort_key(&output::stringify(&inlines));
-                Ok(SortKeyValue::new(&collator, *direction, Some(words)))
+                (*direction, Some(words))
             }
             SortKey::Variable(direction, variable) => {
-                let value = self
-                    .reference(id)
-                    .and_then(|r| eval::lookup_variable(r, variable.folded_name()));
+                let value =
+                    reference.and_then(|(r, _)| eval::lookup_variable(r, variable.folded_name()));
                 let words = match value.as_deref() {
                     None => None,
                     Some(Val::Text(t)) => Some(sort::normalize_sort_key(t)),
@@ -559,9 +516,10 @@ impl<'a> Engine<'a> {
                     }
                     Some(Val::Date(date)) => Some(vec![sort::date_to_text(date).to_lowercase()]),
                 };
-                Ok(SortKeyValue::new(&collator, *direction, words))
+                (*direction, words)
             }
-        }
+        };
+        Ok(SortKeyValue::new(&self.collator, direction, words))
     }
 
     /// `getPosition` outside the bibliography.
