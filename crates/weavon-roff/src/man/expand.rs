@@ -4,16 +4,17 @@ use std::path::{Path, PathBuf};
 use crate::CrateResult as Result;
 use weavon_core::{Context, Error, LogMessage, SourcePos};
 
-use crate::escape::{Line, args, name, scan};
+use crate::escape::{Line, args, name, scan, strip_number_registers};
 
 const MAX_BYTES: usize = 64 << 20;
 const MAX_OPERATIONS: usize = 1_000_000;
 
 pub(super) fn expand<'a>(
-    lines: Vec<Line<'a>>,
+    mut lines: Vec<Line<'a>>,
     size: usize,
     ctx: &mut Context,
 ) -> Result<Vec<Line<'a>>> {
+    strip_number_registers(&mut lines, true, ctx);
     let input_limit = usize::try_from(ctx.limits.max_input_size).unwrap_or(usize::MAX);
     let expansion_limit = MAX_BYTES.min(input_limit);
     let mut expander = Expander {
@@ -52,6 +53,12 @@ struct Expander<'c, 'a> {
     include_bytes: usize,
     active_includes: Vec<PathBuf>,
     out: Vec<Line<'a>>,
+}
+
+#[derive(Clone, Copy)]
+struct CallArgs<'a> {
+    name: &'a str,
+    params: &'a [&'a str],
 }
 
 impl<'a> Expander<'_, 'a> {
@@ -158,7 +165,7 @@ impl<'a> Expander<'_, 'a> {
     fn replay(
         &mut self,
         lines: Vec<Line<'a>>,
-        parameters: Option<&[&str]>,
+        call: Option<CallArgs<'_>>,
         level: usize,
         expanded: bool,
     ) -> Result<()> {
@@ -168,14 +175,17 @@ impl<'a> Expander<'_, 'a> {
             if expanded {
                 self.charge(line.text.len(), &line, level)?;
             }
-            if let Some(parameters) = parameters {
-                line.text = self.substitute(&line, parameters, level)?.into();
+            if let Some(call) = call {
+                line.text = self.substitute(&line, call, level)?.into();
             }
             let (mac, rest) = line.request(true);
             match mac {
                 "de" | "am" => {
                     let args = args(rest);
-                    let key = args.first().map_or("", |arg| arg.text);
+                    let Some(first) = args.first() else {
+                        continue;
+                    };
+                    let key = first.text;
                     let end = weavon_data::concat2(".", args.get(1).map_or(".", |arg| arg.text));
                     let mut body = Vec::new();
                     for line in lines.by_ref() {
@@ -195,6 +205,9 @@ impl<'a> Expander<'_, 'a> {
                 }
                 "ds" | "as" => {
                     let (key, value) = rest.split_once([' ', '\t']).unwrap_or((rest, ""));
+                    if key.is_empty() {
+                        continue;
+                    }
                     let value = value.trim_start();
                     let value = value.strip_prefix('"').unwrap_or(value);
                     if mac == "as" {
@@ -212,15 +225,13 @@ impl<'a> Expander<'_, 'a> {
                 }
                 "if" | "ie" | "el" => {
                     let (accept, rest) = if mac == "el" {
-                        (std::mem::take(&mut alternative), rest)
+                        (alternative, rest)
                     } else {
-                        let (condition, rest) = rest.split_once([' ', '\t']).unwrap_or((rest, ""));
-                        let yes = condition_value(condition);
+                        let (yes, body) = self.eval_condition(rest);
                         if mac == "ie" {
-                            // A numeric zero does not enable the else branch.
-                            alternative = !yes && condition != "0";
+                            alternative = !yes;
                         }
-                        (yes, rest.trim_start())
+                        (yes, body.trim_start())
                     };
                     if let Some(body) = rest.strip_prefix("\\{") {
                         let mut group = Vec::new();
@@ -253,7 +264,7 @@ impl<'a> Expander<'_, 'a> {
                         }
                         if accept {
                             self.charge(0, &line, level + 1)?;
-                            self.replay(group, parameters, level + 1, true)?;
+                            self.replay(group, call, level + 1, true)?;
                         }
                     } else if accept && !rest.is_empty() {
                         self.charge(rest.len(), &line, level + 1)?;
@@ -262,14 +273,14 @@ impl<'a> Expander<'_, 'a> {
                                 text: rest.to_owned().into(),
                                 ..line
                             }],
-                            parameters,
+                            call,
                             level + 1,
                             true,
                         )?;
                     }
                 }
                 "so" => self.include(&line, rest, level)?,
-                _ if self.get_macro(mac).is_some() => {
+                _ if !mac.is_empty() && self.get_macro(mac).is_some() => {
                     let bytes = self.get_macro(mac).map_or(0, |lines| {
                         lines.iter().fold(0usize, |bytes, line| {
                             bytes.saturating_add(line.text.len() + 1)
@@ -277,8 +288,12 @@ impl<'a> Expander<'_, 'a> {
                     });
                     self.charge(bytes, &line, level + 1)?;
                     if let Some(body) = self.get_macro(mac).cloned() {
-                        let parameters = args(rest).iter().map(|arg| arg.text).collect::<Vec<_>>();
-                        self.replay(body, Some(&parameters), level + 1, true)?;
+                        let params = args(rest).iter().map(|arg| arg.text).collect::<Vec<_>>();
+                        let call = CallArgs {
+                            name: mac,
+                            params: &params,
+                        };
+                        self.replay(body, Some(call), level + 1, true)?;
                     }
                 }
                 _ => {
@@ -292,20 +307,82 @@ impl<'a> Expander<'_, 'a> {
         Ok(())
     }
 
-    fn substitute(&mut self, line: &Line<'_>, parameters: &[&str], level: usize) -> Result<String> {
+    fn eval_condition<'b>(&self, rest: &'b str) -> (bool, &'b str) {
+        let (negated, input) = rest
+            .strip_prefix('!')
+            .map_or((false, rest), |tail| (true, tail));
+        if let Some(after_d) = input.strip_prefix('d') {
+            let after_d = after_d.trim_start_matches([' ', '\t']);
+            let (target, tail) = after_d.split_once([' ', '\t']).unwrap_or((after_d, ""));
+            if !target.is_empty() {
+                let defined = self.get_macro(target).is_some() || self.get_string(target).is_some();
+                return (if negated { !defined } else { defined }, tail);
+            }
+            return (false, "");
+        }
+        let (token, tail) = input.split_once([' ', '\t']).unwrap_or((input, ""));
+        let base = match token {
+            "n" | "1" | "\\n(.g" | "\\n[.g]" => true,
+            "t" | "0" => false,
+            _ => return (false, tail),
+        };
+        (if negated { !base } else { base }, tail)
+    }
+
+    fn substitute(&mut self, line: &Line<'_>, call: CallArgs<'_>, level: usize) -> Result<String> {
         let mut out = String::new();
         let mut input = &*line.text;
-        while let Some((head, tail)) = input.split_once("\\\\$") {
+        while let Some((head, after_bs)) = input.split_once('\\') {
             out.push_str(head);
+            let tail = after_bs
+                .strip_prefix("\\$")
+                .or_else(|| after_bs.strip_prefix('$'));
+            let Some(tail) = tail else {
+                out.push('\\');
+                if let Some(ch) = after_bs.chars().next() {
+                    out.push(ch);
+                    input = weavon_core::shared::str_from(after_bs, ch.len_utf8());
+                } else {
+                    input = "";
+                }
+                continue;
+            };
             if let Some(ch) = tail.chars().next() {
-                let value = ch
-                    .to_digit(10)
-                    .and_then(|index| index.checked_sub(1))
-                    .and_then(|index| parameters.get(index as usize))
-                    .copied()
-                    .unwrap_or("");
-                self.charge(value.len(), line, level)?;
-                out.push_str(value);
+                match ch {
+                    '0' => {
+                        self.charge(call.name.len(), line, level)?;
+                        out.push_str(call.name);
+                    }
+                    '*' => {
+                        let joined = call.params.join(" ");
+                        self.charge(joined.len(), line, level)?;
+                        out.push_str(&joined);
+                    }
+                    '@' => {
+                        let mut quoted = String::new();
+                        for (i, param) in call.params.iter().enumerate() {
+                            if i > 0 {
+                                quoted.push(' ');
+                            }
+                            quoted.push('"');
+                            quoted.push_str(param);
+                            quoted.push('"');
+                        }
+                        self.charge(quoted.len(), line, level)?;
+                        out.push_str(&quoted);
+                    }
+                    '1'..='9' => {
+                        let value = ch
+                            .to_digit(10)
+                            .and_then(|index| index.checked_sub(1))
+                            .and_then(|index| call.params.get(index as usize))
+                            .copied()
+                            .unwrap_or("");
+                        self.charge(value.len(), line, level)?;
+                        out.push_str(value);
+                    }
+                    _ => {}
+                }
                 input = weavon_core::shared::str_from(tail, ch.len_utf8());
             } else {
                 input = tail;
@@ -338,11 +415,11 @@ impl<'a> Expander<'_, 'a> {
         for path in paths {
             let name = path.to_string_lossy();
             if self.active_includes.contains(&path) {
-                return Err(crate::BoxError::from(line.error(&weavon_data::concat3(
-                    "The roff include cycle returns to ",
-                    &name,
-                    ".",
-                ))));
+                self.ctx.report(LogMessage::CircularReference(
+                    weavon_core::shared::text_from(file.text),
+                    line.pos(1),
+                ));
+                return Ok(());
             }
             let bytes = match self
                 .ctx
@@ -376,10 +453,11 @@ impl<'a> Expander<'_, 'a> {
                 .operations
                 .saturating_add(bytes.len().saturating_mul(16))
                 .min(self.operation_limit);
-            let lines = scan(&name, text, true)
+            let mut lines: Vec<Line<'static>> = scan(file.text, text)
                 .into_iter()
                 .map(Line::into_owned)
                 .collect();
+            strip_number_registers(&mut lines, true, self.ctx);
             self.active_includes.push(path);
             let result = self.replay(lines, None, level + 1, false);
             self.active_includes.pop();
@@ -400,26 +478,15 @@ fn interpolates(text: &str) -> bool {
         .any(|rest| rest.starts_with(['*', 'A']))
 }
 
-fn condition_value(condition: &str) -> bool {
-    if let Some(rest) = condition.strip_prefix('!') {
-        !basic_condition(rest)
-    } else {
-        basic_condition(condition)
-    }
-}
-
-fn basic_condition(condition: &str) -> bool {
-    condition == "n" || condition.parse::<i64>().is_ok_and(|n| n > 0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn numeric_zero_skips_both_branches() {
+    fn numeric_zero_takes_else_branch() {
         let input = ".ie 0 no\n.el yes\n";
-        let lines = expand(scan("", input, true), input.len(), &mut Context::pure());
-        assert!(lines.is_ok_and(|lines| lines.is_empty()));
+        let lines = expand(scan("", input), input.len(), &mut Context::pure()).unwrap();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "yes");
     }
 }

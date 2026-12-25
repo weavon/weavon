@@ -304,7 +304,6 @@ fn man_reader_limits_recursion_on_a_two_mib_stack() {
             ".de a\n.a\n..\n.a\n".into(),
             ".de a\n.b\n..\n.de b\n.a\n..\n.a\n".into(),
             ".ds a \\*b\n.ds b \\*a\n\\*a\n".into(),
-            ".so cycle.1\n".into(),
             format!("{}text\n{}", ".RS\n".repeat(200), ".RE\n".repeat(200)),
         ] {
             assert!(matches!(
@@ -312,6 +311,11 @@ fn man_reader_limits_recursion_on_a_two_mib_stack() {
                 Err(Error::Parse(_))
             ));
         }
+        assert!(read("man", &Sources::from_text(".so cycle.1\n"), &mut ctx).is_ok());
+        assert!(matches!(
+            ctx.log(),
+            [LogMessage::CircularReference(file, _)] if file == "cycle.1"
+        ));
     });
 }
 
@@ -486,15 +490,18 @@ fn man_detects_include_size_errors_by_kind() {
 }
 
 #[test]
-fn man_names_the_include_cycle() {
+fn man_warns_on_include_cycle() {
     let mut host = PureHost::default();
     host.files.insert("./a.man".into(), b".so b.man\n".to_vec());
     host.files.insert("./b.man".into(), b".so a.man\n".to_vec());
     let mut ctx = Context::new(Box::new(host));
-    let error = read("man", &Sources::from_text(".so a.man\n"), &mut ctx).unwrap_err();
-    assert!(
-        matches!(error, Error::Parse(message) if message.contains("include cycle") && message.contains("a.man"))
-    );
+    let doc = read("man", &Sources::from_text(".so a.man\n"), &mut ctx).unwrap();
+    assert!(doc.blocks.is_empty());
+    assert!(matches!(
+        ctx.log(),
+        [LogMessage::CircularReference(file, pos)]
+            if file == "a.man" && pos.source == "b.man" && pos.line == 1 && pos.column == 1
+    ));
 }
 
 #[test]
@@ -562,40 +569,29 @@ fn ms_uses_plain_code_for_an_unknown_language() {
 }
 
 #[test]
-fn mdoc_keeps_a_final_synopsis_only_in_native_mode() {
+fn mdoc_keeps_a_final_synopsis_in_compat_and_native_mode() {
     for body in ["", ".Nm x\n", ".Nm x\n.Bl -bullet\n.It\nitem\n.El\n"] {
         let input = format!(".Sh SYNOPSIS\n{body}");
-        let mut native = Context::pure();
-        native.set_compat_mode(CompatMode::Native);
-        let at_end = read("mdoc", &Sources::from_text(input.as_str()), &mut native).unwrap();
         let followed = parse("mdoc", &format!("{input}.Sh DESCRIPTION\n"));
-        assert_eq!(at_end.blocks, followed.blocks[..followed.blocks.len() - 1]);
-        if body.starts_with(".Nm") {
-            assert!(matches!(at_end.blocks.get(1), Some(Block::LineBlock(_))));
+        for mode in [CompatMode::default(), CompatMode::Native] {
+            let mut ctx = Context::pure();
+            ctx.set_compat_mode(mode);
+            let at_end = read("mdoc", &Sources::from_text(input.as_str()), &mut ctx).unwrap();
+            assert_eq!(at_end.blocks, followed.blocks[..followed.blocks.len() - 1]);
+            if body.starts_with(".Nm") {
+                assert!(matches!(at_end.blocks.get(1), Some(Block::LineBlock(_))));
+            }
         }
     }
 }
 
 #[test]
-fn mdoc_stops_like_pandoc_when_a_synopsis_section_reaches_the_end_in_compat_mode() {
-    // Each input and its exit code are from <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
-    let stops = [
+fn mdoc_accepts_final_synopsis_sections_in_compat_mode() {
+    for input in [
         ".Sh SYNOPSIS\n",
         ".Sh SYNOPSIS\n.Nm a\n.Bl -tag -width x\n.It x\ny\n.El\nmore text\n",
         ".Sh \"SYNOPSIS\"\n.Nm pump\n",
         ".Sh SYNOPSIS\n.Nm a\n.Sh X\n.Sh SYNOPSIS\n.Nm b\n",
-    ];
-    for input in stops {
-        let error = read("mdoc", &Sources::from_text(input), &mut Context::pure()).unwrap_err();
-        assert_eq!(error.exit_code(), 1, "{input}");
-        assert!(
-            error.to_string().starts_with(
-                "pandoc: Text.ParserCombinators.Parsec.Prim.many: combinator 'many' is applied to a parser that accepts an empty string.\nCallStack (from HasCallStack):\n"
-            ),
-            "{input}"
-        );
-    }
-    for input in [
         ".Sh SYNOPSIS\n.Nm a\n.Sh\n",
         ".Sh SYNOPSIS X\n.Nm pump\n",
         ".Sh Synopsis\n.Nm pump\n",

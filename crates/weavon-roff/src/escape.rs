@@ -59,7 +59,7 @@ pub(crate) fn input_size(sources: &Sources, ctx: &Context) -> Result<usize> {
     Ok(size)
 }
 
-pub(crate) fn source_lines(sources: &Sources, man: bool) -> Vec<Line<'_>> {
+pub(crate) fn source_lines(sources: &Sources) -> Vec<Line<'_>> {
     let mut lines = Vec::<Line<'_>>::new();
     for source in &sources.0 {
         if let Some(last) = lines.last() {
@@ -69,7 +69,7 @@ pub(crate) fn source_lines(sources: &Sources, man: bool) -> Vec<Line<'_>> {
                 number: last.number,
             });
         }
-        lines.extend(scan(&source.name, &source.text, man));
+        lines.extend(scan(&source.name, &source.text));
     }
     lines
 }
@@ -83,13 +83,13 @@ struct Physical<'a> {
     continues: bool,
 }
 
-fn without_comment(line: &str, man: bool) -> Physical<'_> {
+fn without_comment(line: &str) -> Physical<'_> {
     let mut rest = line;
     while let Some((_, tail)) = rest.split_once('\\') {
         let mut chars = tail.chars();
         let continues = match chars.next() {
             Some('"') => false,
-            Some('#') | None if man => true,
+            Some('#') | None => true,
             _ => {
                 rest = chars.as_str();
                 continue;
@@ -106,7 +106,7 @@ fn without_comment(line: &str, man: bool) -> Physical<'_> {
     }
 }
 
-pub(crate) fn scan<'a>(source: &str, text: &'a str, man: bool) -> Vec<Line<'a>> {
+pub(crate) fn scan<'a>(source: &str, text: &'a str) -> Vec<Line<'a>> {
     let mut lines = Vec::new();
     let mut logical = Cow::Borrowed("");
     let mut start = 1;
@@ -120,7 +120,7 @@ pub(crate) fn scan<'a>(source: &str, text: &'a str, man: bool) -> Vec<Line<'a>> 
         if logical.is_empty() && physical.starts_with(".\\\"") {
             continue;
         }
-        let Physical { text, continues } = without_comment(physical, man);
+        let Physical { text, continues } = without_comment(physical);
         if logical.is_empty() {
             logical = Cow::Borrowed(text);
         } else {
@@ -325,6 +325,73 @@ pub(crate) fn escape(rest: &str, man: bool) -> (&str, Action<'_>) {
         'e' | '\\' => (tail, Char('\\')),
         '&' | ':' | 'c' | '%' | '{' | '}' | 'u' | 'd' => (tail, Skip),
         _ => (tail, Char(ch)),
+    }
+}
+
+pub(crate) fn strip_number_registers(lines: &mut [Line<'_>], man: bool, ctx: &mut Context) {
+    for line in lines {
+        if !line.text.contains("\\n") {
+            continue;
+        }
+        let skip_until = if man {
+            conditional_groff_register_end(line)
+        } else {
+            0
+        };
+        let text = &line.text;
+        let prefix = weavon_core::shared::str_to(text, skip_until);
+        let mut out = String::with_capacity(text.len());
+        out.push_str(prefix);
+        let mut col = prefix.chars().count() as u32 + 1;
+        let mut rest = weavon_core::shared::str_from(text, skip_until);
+        let mut changed = false;
+        while let Some((before, after_bs)) = rest.split_once('\\') {
+            out.push_str(before);
+            col = col.saturating_add(before.chars().count() as u32);
+            if let Some(after_n) = after_bs.strip_prefix('n') {
+                let (_, tail) = name(after_n);
+                let consumed = after_bs.len() - tail.len();
+                let skipped = weavon_core::shared::str_to(
+                    weavon_core::shared::str_from(rest, before.len()),
+                    1 + consumed,
+                );
+                let pos = line.pos(col.saturating_add(2));
+                ctx.report(weavon_core::LogMessage::SkippedContent(
+                    weavon_core::shared::text_from(skipped),
+                    pos,
+                ));
+                col = col.saturating_add(skipped.chars().count() as u32);
+                rest = tail;
+                changed = true;
+            } else if let Some(ch) = after_bs.chars().next() {
+                out.push('\\');
+                out.push(ch);
+                col = col.saturating_add(2);
+                rest = weavon_core::shared::str_from(after_bs, ch.len_utf8());
+            } else {
+                out.push('\\');
+                rest = "";
+            }
+        }
+        if changed {
+            out.push_str(rest);
+            line.text = Cow::Owned(out);
+        }
+    }
+}
+
+fn conditional_groff_register_end(line: &Line<'_>) -> usize {
+    let (mac, rest) = line.request(true);
+    if !matches!(mac, "if" | "ie") {
+        return 0;
+    }
+    let cond = rest.split([' ', '\t']).next().unwrap_or("");
+    let bare = cond.strip_prefix('!').unwrap_or(cond);
+    if matches!(bare, "\\n(.g" | "\\n[.g]") {
+        let rest_start = line.text.len().saturating_sub(rest.len());
+        rest_start + cond.len()
+    } else {
+        0
     }
 }
 
