@@ -872,6 +872,16 @@ mod tests {
             ),
             ("documents with ends", rep("a: 1\n...\n")),
             ("tags", (0..n).map(|i| format!("k{i}: !!str v\n")).collect()),
+            (
+                "tag handles",
+                format!(
+                    "{}---\n{}",
+                    (0..n)
+                        .map(|i| format!("%TAG !h{i}! tag:e:\n"))
+                        .collect::<String>(),
+                    (0..n).map(|i| format!("- !h{i}!x\n")).collect::<String>(),
+                ),
+            ),
             ("blank lines", format!("a: 1\n{}b: 2\n", rep("\n"))),
             (
                 "hexadecimal keys",

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use super::{
     END, Fault, LineIndex, Marker, NodeId, Parser, Props, RawKind, Result, Style, ends_token,
     first_line, is_blank, is_flow_indicator, marker, next_line, skip_blanks,
@@ -5,11 +7,11 @@ use super::{
 
 /// Reads the directive lines at `pos` and the `---` marker after them.
 /// Returns the position after the marker and the tag handles.
-pub(super) fn directives(
-    text: &str,
+pub(super) fn directives<'a>(
+    text: &'a str,
     mut pos: usize,
     lines: &LineIndex<'_>,
-) -> Result<(usize, Handles)> {
+) -> Result<(usize, Handles<'a>)> {
     let mut handles = Handles::new();
     let mut version = false;
     loop {
@@ -92,12 +94,12 @@ pub(super) fn directives(
                         let at = pos + content.rfind(extra).unwrap_or(0);
                         return Err(lines.error(at, "unexpected content after the tag prefix"));
                     }
-                    if handles.iter().any(|(h, _)| h == handle) {
+                    if handles.contains_key(handle) {
                         return Err(
                             lines.error(pos, format!("duplicate %TAG directive for {handle}"))
                         );
                     }
-                    handles.push((handle.to_string(), prefix.to_string()));
+                    handles.insert(handle, prefix);
                 }
                 _ => {}
             }
@@ -135,7 +137,7 @@ fn is_comment_or_empty(line: &str) -> bool {
 const NO_START_MARKER: &str = "expected a document start marker (---) after the directives";
 
 /// The tag handles of a document, from its `%TAG` directives.
-pub(super) type Handles = Vec<(String, String)>;
+pub(super) type Handles<'a> = HashMap<&'a str, &'a str>;
 
 const CORE_PREFIX: &str = "tag:yaml.org,2002:";
 
@@ -337,7 +339,7 @@ impl<'a, 'b> Parser<'a, 'b> {
                     format!("expected the rest of the tag after {handle}"),
                 ));
             }
-            if word_end > 0 && !self.handles.iter().any(|(h, _)| h == handle) {
+            if word_end > 0 && !self.handles.contains_key(handle) {
                 return Err(self.error(start, format!("undefined tag handle {handle}")));
             }
             handle
@@ -356,11 +358,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         if handle == "!" && suffix.is_empty() {
             return Ok("!".to_string());
         }
-        let directive_prefix = self
-            .handles
-            .iter()
-            .find(|(h, _)| h == handle)
-            .map(|(_, prefix)| prefix.as_str());
+        let directive_prefix = self.handles.get(handle).copied();
         if let Some(prefix) = directive_prefix
             && default_prefix(handle) != Some(prefix)
         {

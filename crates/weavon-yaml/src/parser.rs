@@ -245,7 +245,7 @@ struct Parser<'a, 'b> {
     /// a block mapping.
     key_props: Option<Props>,
     flow: FlowState,
-    handles: Handles,
+    handles: Handles<'a>,
 }
 
 impl<'a, 'b> Parser<'a, 'b> {
