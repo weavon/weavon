@@ -176,15 +176,24 @@ pub enum Inline {
 }
 
 // Derived impls are `#[inline]`, so each crate that clones or compares nodes
-// keeps its own copy of them. These impls keep one copy in the program.
+// keeps its own copy of them. The impls in this file keep one copy in the
+// program.
+
+/// Copies a text through one shared function, because `Text::clone` is long and
+/// always inline.
+#[inline(never)]
+fn copy(text: &Text) -> Text {
+    text.clone()
+}
+
 impl Clone for Block {
     fn clone(&self) -> Self {
         match self {
             Self::Plain(x) => Self::Plain(x.clone()),
             Self::Para(x) => Self::Para(x.clone()),
             Self::LineBlock(x) => Self::LineBlock(x.clone()),
-            Self::CodeBlock(x) => Self::CodeBlock(x.clone()),
-            Self::RawBlock(x) => Self::RawBlock(x.clone()),
+            Self::CodeBlock(x) => Self::CodeBlock(Box::new((x.0.clone(), copy(&x.1)))),
+            Self::RawBlock(x) => Self::RawBlock(Box::new((x.0.clone(), copy(&x.1)))),
             Self::BlockQuote(x) => Self::BlockQuote(x.clone()),
             Self::OrderedList(x) => Self::OrderedList(x.clone()),
             Self::BulletList(x) => Self::BulletList(x.clone()),
@@ -211,12 +220,12 @@ impl Clone for Inline {
             Self::SmallCaps(x) => Self::SmallCaps(x.clone()),
             Self::Quoted(kind, x) => Self::Quoted(*kind, x.clone()),
             Self::Cite(x) => Self::Cite(x.clone()),
-            Self::Code(x) => Self::Code(x.clone()),
+            Self::Code(x) => Self::Code(Box::new((x.0.clone(), copy(&x.1)))),
             Self::Space => Self::Space,
             Self::SoftBreak => Self::SoftBreak,
             Self::LineBreak => Self::LineBreak,
-            Self::Math(kind, x) => Self::Math(*kind, x.clone()),
-            Self::RawInline(x) => Self::RawInline(x.clone()),
+            Self::Math(kind, x) => Self::Math(*kind, copy(x)),
+            Self::RawInline(x) => Self::RawInline(Box::new((x.0.clone(), copy(&x.1)))),
             Self::Link(x) => Self::Link(x.clone()),
             Self::Image(x) => Self::Image(x.clone()),
             Self::Note(x) => Self::Note(x.clone()),
@@ -285,7 +294,7 @@ impl Inline {
 }
 
 /// The attributes of an element: an identifier, classes and key-value pairs.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Hash)]
+#[derive(Debug, PartialEq, Eq, Default, Hash)]
 pub struct Attr {
     /// The identifier. An empty string means no identifier.
     pub id: Text,
@@ -293,6 +302,16 @@ pub struct Attr {
     pub classes: Vec<Text>,
     /// The key-value pairs, in source order.
     pub attributes: Vec<(Text, Text)>,
+}
+
+impl Clone for Attr {
+    fn clone(&self) -> Self {
+        Self {
+            id: copy(&self.id),
+            classes: self.classes.clone(),
+            attributes: self.attributes.clone(),
+        }
+    }
 }
 
 impl Attr {
@@ -325,12 +344,21 @@ impl Attr {
 }
 
 /// The target of a link or an image: a URL and a title.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Hash)]
+#[derive(Debug, PartialEq, Eq, Default, Hash)]
 pub struct Target {
     /// The URL.
     pub url: Text,
     /// The title. An empty string means no title.
     pub title: Text,
+}
+
+impl Clone for Target {
+    fn clone(&self) -> Self {
+        Self {
+            url: copy(&self.url),
+            title: copy(&self.title),
+        }
+    }
 }
 
 impl Target {
@@ -346,8 +374,14 @@ impl Target {
 /// The name of an output format, for raw content.
 ///
 /// Two names are equal when they differ only in letter case, as in Pandoc.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct Format(pub Text);
+
+impl Clone for Format {
+    fn clone(&self) -> Self {
+        Self(copy(&self.0))
+    }
+}
 
 impl Format {
     /// Makes a format name.

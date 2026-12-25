@@ -3,19 +3,19 @@
 //! Each decoder gives the error text and the error path of the generic
 //! `aeson` instances that `pandoc-types` uses. The fields of a constructor add
 //! no path item. The items of a list and of a tuple add an index. The fields of
-//! a record and the keys of a map add a key.
+//! a record and the keys of a sorted map add a key.
 
 use std::collections::BTreeMap;
 
 use super::categories::{is_letter, is_number};
-use super::parse::{Items, Kind, Value};
+use super::parse::{Entries, Items, Kind, Value};
 use crate::keyword::{self, Names};
 use crate::slicing::SliceExt as _;
 use crate::sort::SortCold as _;
 use crate::{
     API_VERSION, Alignment, Attr, Block, Caption, Cell, Citation, CitationMode, ColSpec, ColWidth,
     Format, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, Meta, MetaValue,
-    Pandoc, QuoteType, Row, Table, TableBody, TableFoot, TableHead, Target, Text,
+    OrderedMap, Pandoc, QuoteType, Row, Table, TableBody, TableFoot, TableHead, Target, Text,
 };
 use weavon_ast_core::json::decimal::{Decimal, small_int};
 
@@ -115,6 +115,10 @@ pub trait Decode: Sized {
     /// `None` means that the caller must use the tape path: the text is not
     /// in the form that this function reads, or the type has no such path.
     fn decode_text(_text: &str, _max_depth: usize) -> Option<Self> {
+        None
+    }
+
+    fn decode_map_text(_text: &str, _max_depth: usize) -> Option<OrderedMap<Self>> {
         None
     }
 }
@@ -567,17 +571,50 @@ impl Decode for MetaValue {
     fn decode(value: Value<'_>) -> Decoded<Self> {
         decode_sum(value, "MetaValue", METAS)
     }
+
+    fn decode_map_text(text: &str, max_depth: usize) -> Option<OrderedMap<Self>> {
+        super::fast::decode_meta_map(text, max_depth)
+    }
 }
 
-/// Reads a map. The first of two equal keys wins, and the keys are read in sorted order.
-fn decode_map(value: Value<'_>) -> Decoded<BTreeMap<Text, MetaValue>> {
+fn object(value: Value<'_>) -> Decoded<Entries<'_>> {
     if value.kind() != Kind::Object {
         return Err(DecodeError::new(crate::join_text!(
             "parsing Map ~Text failed, expected Object, but encountered ",
             value.type_name()
         )));
     }
-    let mut entries: Vec<_> = value.entries().collect();
+    Ok(value.entries())
+}
+
+/// Reads an object, or an array of pairs of a key and a value. The last of two
+/// equal keys wins, at the position of the first one, and each value must be
+/// valid. An error path gives an entry of an object as a pair: `[index][1]`.
+impl<V: Decode> Decode for OrderedMap<V> {
+    fn decode(value: Value<'_>) -> Decoded<Self> {
+        let mut out = OrderedMap::new();
+        if value.kind() == Kind::Array {
+            for (index, pair) in value.items().enumerate() {
+                let (key, value) = at(index, Decode::decode(pair))?;
+                out.insert(key, value);
+            }
+            return Ok(out);
+        }
+        for (index, (key, item)) in object(value)?.enumerate() {
+            let value = at(index, at(1, V::decode(item)))?;
+            out.insert(Text::new(key), value);
+        }
+        Ok(out)
+    }
+
+    fn decode_text(text: &str, max_depth: usize) -> Option<Self> {
+        V::decode_map_text(text, max_depth)
+    }
+}
+
+/// Reads a map. The first of two equal keys wins, and the keys are read in sorted order.
+fn decode_map(value: Value<'_>) -> Decoded<BTreeMap<Text, MetaValue>> {
+    let mut entries: Vec<_> = object(value)?.collect();
     entries.sort_cold_by_key(|(key, _)| *key);
     entries.dedup_by_key(|(key, _)| *key);
     // A plain loop: an iterator chain here uses a large stack frame at each level.

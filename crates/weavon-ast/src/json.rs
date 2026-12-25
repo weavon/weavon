@@ -48,7 +48,7 @@ use parse::ParseError;
 pub const DEFAULT_MAX_DEPTH: usize = 1024;
 
 /// A type that the JSON reader can read: each type of the document model,
-/// and a `Vec` of them.
+/// and a `Vec` or an [`OrderedMap`](crate::OrderedMap) of them.
 pub trait FromJson: decode::Decode {}
 
 impl<T: decode::Decode> FromJson for T {}

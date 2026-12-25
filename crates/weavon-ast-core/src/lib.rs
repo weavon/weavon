@@ -9,6 +9,7 @@ pub mod case_fold;
 pub mod json;
 #[doc(hidden)]
 pub mod keyword;
+pub mod ordered_map;
 #[doc(hidden)]
 pub mod pairs;
 #[doc(hidden)]
@@ -16,6 +17,7 @@ pub mod slicing;
 mod types;
 pub mod ucd;
 
+pub use ordered_map::OrderedMap;
 pub use types::*;
 
 /// Anchors shared `std` / `hashbrown` / `compact_str` / AST monomorphizations
