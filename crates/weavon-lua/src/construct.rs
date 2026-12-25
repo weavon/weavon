@@ -555,7 +555,7 @@ pub(crate) fn version(cx: &Cx, value: &Value) -> Peek<Vec<i64>> {
             Node::Version(parts) => Ok(parts.get().to_vec()),
             _ => Err(crate::peek::mismatch(cx.lua, "Version", value)),
         },
-        _ => Err(crate::peek::mismatch(cx.lua, "Version", value)),
+        _ => Err(PeekError::failure("could not peek Version")),
     };
     retrieving("Version", read())
 }

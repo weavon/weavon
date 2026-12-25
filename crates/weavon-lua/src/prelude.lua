@@ -307,15 +307,13 @@ end
 pandoc.walk_block = c_wrap(call, 'walk', 'walk_block')
 pandoc.walk_inline = c_wrap(call, 'walk', 'walk_inline')
 
-local new_version = c_wrap(call, 'version', 'construct')
-
 pandoc.utils = {
   stringify = operation('stringify'),
   type = type_of,
   equals = function(first, second) return first == second end,
-  Version = new_version,
+  Version = c_wrap(call, 'version', 'construct', 'v'),
 }
-pandoc.types = { Version = new_version }
+pandoc.types = { Version = c_wrap(call, 'version', 'construct', 'version_specifier') }
 
 local function missing(name)
   return name .. ' is not implemented in Weavon'

@@ -190,6 +190,12 @@ CASES = [
      "  try('context', T.apply, template, 5)\n  try('template', T.apply, 5, {})\n"
      "  try('callback', T.meta_to_context, {a = pandoc.Inlines 'x'}, print, function() return {{}} end)\n"
      "  return table.concat(out, '\\n')\nend\n", DOC),
+    ("writer-argument-errors", "writer", [],
+     SHOW_ERRORS.replace("print(", "out[#out + 1] = table.concat({").replace("')))\n", "'))}, ' ')\n")
+     + "out = {}\nlocal types = {pandoc.utils.Version, pandoc.types.Version, pandoc.WriterOptions, pandoc.ReaderOptions, pandoc.Str, pandoc.Cell}\n"
+     "local values = {io.stdout, lpeg.P 'a', pandoc.Space(), true, print}\n"
+     "function Writer()\n  for i, f in ipairs(types) do for j, v in ipairs(values) do try(i .. ' ' .. j, f, v) end end\n"
+     "  return table.concat(out, '\\n')\nend\n", DOC),
     ("lua-arguments", "lua", ["b", "c-d"],
      "local out = {}\nfor i = -1, #arg do out[#out + 1] = i .. '=' .. (i == 1 and 'OUT' or tostring(arg[i])) end\n"
      "local rest = table.pack(...)\nout[#out + 1] = rest.n .. ' ' .. tostring(rest[2]) .. ' ' .. tostring(rest[3])\n"

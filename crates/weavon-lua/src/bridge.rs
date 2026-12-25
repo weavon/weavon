@@ -16,7 +16,7 @@ use mlua::{
     Variadic,
 };
 
-use crate::peek::{Peek, PeekError};
+use crate::peek::{LuaText as _, Peek, PeekError};
 use crate::push;
 use crate::runtime::VmControl;
 
@@ -33,6 +33,7 @@ mod ffi {
         pub(super) fn weavon_set_list_functions(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_make_object_access(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_seal_types(state: *mut lua_State) -> std::ffi::c_int;
+        pub(super) fn weavon_metatable_name(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_make_changed_objects(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_make_msgh(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_make_getenv(state: *mut lua_State) -> std::ffi::c_int;
@@ -376,6 +377,15 @@ pub(crate) fn user_home_dir() -> Option<String> {
     }
     let bytes = buf.get(..usize::try_from(len).ok()?)?;
     Some(crate::peek::text_from_bytes(bytes).into_string())
+}
+
+/// Returns the `__name` of the metatable of a userdata, for example `FILE*`.
+pub(crate) fn metatable_name(lua: &Lua, userdata: &Value) -> Option<String> {
+    let read = bridge_fn(lua, ffi::weavon_metatable_name).ok()?;
+    match push::call(&read, vec![userdata.clone()]).ok()? {
+        Value::String(name) => Some(name.text().into_string()),
+        _ => None,
+    }
 }
 
 /// Wraps one audited `src/bridge.c` function as a Lua C function.

@@ -441,6 +441,20 @@ function Writer()
 end
 --- input
 [Header 1 ("h",[],[]) [Str "Head"],Para [Emph [Str "a"],Space,Str "b"],BulletList [[Plain [Str "c"]]]]
+@@@ case writer-argument-errors writer
+--- script
+local function try(label, f, ...)
+  out[#out + 1] = table.concat({label, (tostring(select(2, pcall(f, ...))):gsub('0x%x+', 'ADDRESS'))}, ' ')
+end
+out = {}
+local types = {pandoc.utils.Version, pandoc.types.Version, pandoc.WriterOptions, pandoc.ReaderOptions, pandoc.Str, pandoc.Cell}
+local values = {io.stdout, lpeg.P 'a', pandoc.Space(), true, print}
+function Writer()
+  for i, f in ipairs(types) do for j, v in ipairs(values) do try(i .. ' ' .. j, f, v) end end
+  return table.concat(out, '\n')
+end
+--- input
+[Header 1 ("h",[],[]) [Str "Head"],Para [Emph [Str "a"],Space,Str "b"],BulletList [[Plain [Str "c"]]]]
 @@@ case lua-arguments lua b c-d
 --- script
 local out = {}

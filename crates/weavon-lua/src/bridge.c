@@ -162,6 +162,11 @@ static int weavon_value_gc(lua_State *L) {
   return 1;
 }
 
+int weavon_metatable_name(lua_State *L) {
+  luaL_getmetafield(L, 1, "__name");
+  return lua_gettop(L) - 1;
+}
+
 /* The table at index 1 has the type names as keys and the metatables as values. */
 int weavon_seal_types(lua_State *L) {
   luaL_checktype(L, 1, LUA_TTABLE);

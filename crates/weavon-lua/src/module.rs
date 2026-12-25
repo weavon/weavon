@@ -553,12 +553,13 @@ fn versions(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
         || cache_of(lua, &first).filter(|_| node_type_name(lua, &first) == Some("Version"));
     weavon_ast::match_name! { operation.as_str(),
         "construct" => {
+            let name = name_argument(arguments, 1)?;
             let call = Call {
                 cx,
                 name: "Version",
-                arguments: arguments.get(1..).unwrap_or_default(),
+                arguments: arguments.get(2..).unwrap_or_default(),
             };
-            let parts = call.required(0, "version_specifier", |v| version(cx, v))?;
+            let parts = call.required(0, &name, |v| version(cx, v))?;
             push::one(new_object(
                 lua,
                 Node::Version(SVersion::new_lua(lua, parts)?),

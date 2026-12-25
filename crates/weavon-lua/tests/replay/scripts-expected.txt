@@ -279,6 +279,115 @@ template Template expected, got number
 	while retrieving function argument template
 	while retrieving arguments for function apply
 callback Doc expected, got table
+@@@ writer-argument-errors 0
+1 1 Version expected, got FILE*
+	while retrieving Version
+	while retrieving function argument v
+	while retrieving arguments for function Version
+1 2 Version expected, got lpeg-pattern
+	while retrieving Version
+	while retrieving function argument v
+	while retrieving arguments for function Version
+1 3 Version expected, got Inline
+	while retrieving Version
+	while retrieving function argument v
+	while retrieving arguments for function Version
+1 4 could not peek Version
+	while retrieving Version
+	while retrieving function argument v
+	while retrieving arguments for function Version
+1 5 could not peek Version
+	while retrieving Version
+	while retrieving function argument v
+	while retrieving arguments for function Version
+2 1 Version expected, got FILE*
+	while retrieving Version
+	while retrieving function argument version_specifier
+	while retrieving arguments for function Version
+2 2 Version expected, got lpeg-pattern
+	while retrieving Version
+	while retrieving function argument version_specifier
+	while retrieving arguments for function Version
+2 3 Version expected, got Inline
+	while retrieving Version
+	while retrieving function argument version_specifier
+	while retrieving arguments for function Version
+2 4 could not peek Version
+	while retrieving Version
+	while retrieving function argument version_specifier
+	while retrieving arguments for function Version
+2 5 could not peek Version
+	while retrieving Version
+	while retrieving function argument version_specifier
+	while retrieving arguments for function Version
+3 1 WriterOptions expected, got FILE*
+	while retrieving WriterOptions
+	while retrieving function argument opts
+	while retrieving arguments for function WriterOptions
+3 2 WriterOptions expected, got lpeg-pattern
+	while retrieving WriterOptions
+	while retrieving function argument opts
+	while retrieving arguments for function WriterOptions
+3 3 WriterOptions expected, got Inline
+	while retrieving WriterOptions
+	while retrieving function argument opts
+	while retrieving arguments for function WriterOptions
+3 4 WriterOptions userdata or table expected, got boolean
+	while retrieving WriterOptions
+	while retrieving function argument opts
+	while retrieving arguments for function WriterOptions
+3 5 WriterOptions userdata or table expected, got function
+	while retrieving WriterOptions
+	while retrieving function argument opts
+	while retrieving arguments for function WriterOptions
+4 1 all choices failed
+	while retrieving ReaderOptions
+	while retrieving function argument opts
+	while retrieving arguments for function ReaderOptions
+4 2 all choices failed
+	while retrieving ReaderOptions
+	while retrieving function argument opts
+	while retrieving arguments for function ReaderOptions
+4 3 all choices failed
+	while retrieving ReaderOptions
+	while retrieving function argument opts
+	while retrieving arguments for function ReaderOptions
+4 4 ReaderOptions userdata or table expected, got boolean
+	while retrieving ReaderOptions
+	while retrieving function argument opts
+	while retrieving arguments for function ReaderOptions
+4 5 ReaderOptions userdata or table expected, got function
+	while retrieving ReaderOptions
+	while retrieving function argument opts
+	while retrieving arguments for function ReaderOptions
+5 1 string expected, got FILE*
+	while retrieving function argument text
+	while retrieving arguments for function Str
+5 2 string expected, got lpeg-pattern
+	while retrieving function argument text
+	while retrieving arguments for function Str
+5 3 string expected, got Inline
+	while retrieving function argument text
+	while retrieving arguments for function Str
+5 4 string expected, got boolean
+	while retrieving function argument text
+	while retrieving arguments for function Str
+5 5 string expected, got function
+	while retrieving function argument text
+	while retrieving arguments for function Str
+6 1 Block, list of Blocks, or compatible element expected, got FILE*
+	while retrieving function argument blocks
+	while retrieving arguments for function Cell
+6 2 Block, list of Blocks, or compatible element expected, got lpeg-pattern
+	while retrieving function argument blocks
+	while retrieving arguments for function Cell
+6 3 Cell ("",[],[]) AlignDefault (RowSpan 1) (ColSpan 1) [Plain [Space]]
+6 4 Block, list of Blocks, or compatible element expected, got boolean
+	while retrieving function argument blocks
+	while retrieving arguments for function Cell
+6 5 Block, list of Blocks, or compatible element expected, got function
+	while retrieving function argument blocks
+	while retrieving arguments for function Cell
 @@@ lua-arguments 0
 -1=pandoc lua
 0=s.lua

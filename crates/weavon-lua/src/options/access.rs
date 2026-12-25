@@ -40,7 +40,11 @@ fn reader_parts(cx: &Cx, value: &Value) -> Peek<Parts<ReaderOptions>> {
         return Ok((options.0.clone(), None));
     }
     let Value::Table(table) = value else {
-        return Err(mismatch(cx.lua, "ReaderOptions userdata or table", value));
+        return Err(if matches!(value, Value::UserData(_)) {
+            PeekError::failure("all choices failed")
+        } else {
+            mismatch(cx.lua, "ReaderOptions userdata or table", value)
+        });
     };
     let mut options = ReaderOptions::default();
     let mut abbreviations = std::collections::BTreeSet::new();
@@ -194,7 +198,12 @@ fn writer_parts(cx: &Cx, value: &Value) -> Peek<Parts<WriterOptions>> {
         return settle(cx, value, parts, &assigned, set_writer);
     }
     let Value::Table(table) = value else {
-        return Err(mismatch(cx.lua, "WriterOptions userdata or table", value));
+        let expected = if matches!(value, Value::UserData(_)) {
+            "WriterOptions"
+        } else {
+            "WriterOptions userdata or table"
+        };
+        return Err(mismatch(cx.lua, expected, value));
     };
     from_table(cx, table, (WriterOptions::default(), None), set_writer)
 }

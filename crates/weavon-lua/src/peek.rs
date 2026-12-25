@@ -371,8 +371,9 @@ pub(crate) fn described_type(lua: &Lua, value: &Value) -> String {
     match value {
         Value::Table(table) => metatable_name(table).unwrap_or_else(|| "table".to_string()),
         Value::UserData(_) => crate::typed::type_name(lua, value)
-            .unwrap_or("userdata")
-            .to_string(),
+            .map(str::to_owned)
+            .or_else(|| crate::bridge::metatable_name(lua, value))
+            .unwrap_or_else(|| "userdata".to_owned()),
         other => lua_type_name(other).to_string(),
     }
 }
