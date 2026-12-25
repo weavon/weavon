@@ -7,12 +7,12 @@ mod tables;
 
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use crate::CrateResult as Result;
 use weavon_ast::{Block, Inline, Pandoc};
-use weavon_core::shared::IdentifierSet;
+use weavon_core::shared::{IdentifierSet, IntoText as _};
 use weavon_core::{Context, Error, Extension, ReaderOptions, SourcePos, Sources};
 
 type Options = Vec<(String, String)>;
@@ -129,6 +129,7 @@ struct Role {
 
 struct IncludeFrame {
     name: String,
+    path_key: PathBuf,
     source: String,
     pos: SourcePos,
 }
@@ -337,4 +338,53 @@ pub(super) fn read(
     };
     let blocks = parser.blocks(&input, 0)?;
     parser.finish(blocks)
+}
+
+fn include_loop(source: &str, pos: &SourcePos) -> Error {
+    Error::Parse(
+        crate::concat_slices(&[
+            "Include file loop at ",
+            &weavon_ast::json::show_string(source),
+            " (line ",
+            &crate::u64_str(u64::from(pos.line)),
+            ", column ",
+            &crate::u64_str(u64::from(pos.column)),
+            ")",
+        ])
+        .into_text(),
+    )
+}
+
+fn resolve_include_source(source: &str, arg: &str) -> String {
+    let arg_path = Path::new(arg);
+    let is_abs = arg.starts_with('/') || arg_path.is_absolute();
+    let keep_backslash = source.contains('\\') || arg.contains('\\');
+    let joined = if is_abs {
+        arg_path.to_path_buf()
+    } else {
+        let parent = Path::new(source).parent().unwrap_or_else(|| Path::new(""));
+        parent.join(arg_path)
+    };
+    let normalized = normalize_path(&joined);
+    if keep_backslash {
+        normalized.to_string_lossy().into_owned()
+    } else {
+        normalized.to_string_lossy().replace('\\', "/")
+    }
+}
+
+fn normalize_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) =>
+            {
+                out.pop();
+            }
+            _ => out.push(part),
+        }
+    }
+    out
 }

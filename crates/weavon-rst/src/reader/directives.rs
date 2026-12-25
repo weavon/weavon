@@ -1,19 +1,18 @@
 use std::io::ErrorKind;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use weavon_ast::slicing::SliceExt as _;
-use weavon_core::shared::IntoText as _;
 
 use std::rc::Rc;
 
 use crate::CrateResult as Result;
 use weavon_ast::{Attr, Block, Caption, Format, Inline, MathType, Target, Text};
-use weavon_core::{Error, LogMessage, SourcePos};
+use weavon_core::{LogMessage, SourcePos};
 
 use super::blocks::{indented, joined, plain_first, skip_blanks};
 use super::date;
 use super::{
-    IncludeFrame, Line, Options, Parser, Role, TargetDef, expand_tabs, key, lines, str_inline,
-    too_large,
+    IncludeFrame, Line, Options, Parser, Role, TargetDef, expand_tabs, include_loop, key, lines,
+    normalize_path, resolve_include_source, str_inline, too_large,
 };
 
 pub(super) const ADMONITIONS: &[&str] = &[
@@ -781,8 +780,12 @@ impl Parser<'_> {
         pos: SourcePos,
         depth: usize,
     ) -> Result<Vec<Block>> {
-        // Pandoc checks the include names as written before it loads the file.
-        if self.include_stack.iter().any(|frame| frame.name == arg) {
+        let resolved = resolve_include_source(source, arg);
+        if self
+            .include_stack
+            .iter()
+            .any(|frame| frame.name == resolved)
+        {
             return Err(crate::BoxError::from(include_loop(&pos.source, &pos)));
         }
         let relative_to = Path::new(source).parent().unwrap_or_else(|| Path::new(""));
@@ -831,7 +834,13 @@ impl Parser<'_> {
                 .collect();
             Ok(vec![code(language, &code_fields, text)])
         } else if let Some((path_key, _)) = file {
-            // A cycle through the input file reports the position of its first include.
+            if self
+                .include_stack
+                .iter()
+                .any(|frame| frame.path_key == path_key)
+            {
+                return Err(crate::BoxError::from(include_loop(&pos.source, &pos)));
+            }
             let (root, root_pos) = self
                 .include_stack
                 .first()
@@ -840,19 +849,20 @@ impl Parser<'_> {
             {
                 let suffix = if pos.source == source { "" } else { "_chunk" };
                 return Err(crate::BoxError::from(include_loop(
-                    &crate::concat_slices(&[arg, suffix]),
+                    &crate::concat_slices(&[&resolved, suffix]),
                     root_pos,
                 )));
             }
             self.include_stack.push(IncludeFrame {
-                name: arg.into(),
+                name: resolved.clone(),
+                path_key,
                 source: source.into(),
                 pos,
             });
             let text = expand_tabs(&text, self.options.tab_stop);
             let lines: Vec<_> = lines(
                 &text,
-                arg,
+                &resolved,
                 u32::try_from(start).unwrap_or(u32::MAX).saturating_add(1),
             )
             .collect();
@@ -957,35 +967,4 @@ impl Parser<'_> {
             ))
         })
     }
-}
-
-fn include_loop(source: &str, pos: &SourcePos) -> Error {
-    Error::Parse(
-        crate::concat_slices(&[
-            "Include file loop at ",
-            &weavon_ast::json::show_string(source),
-            " (line ",
-            &crate::u64_str(u64::from(pos.line)),
-            ", column ",
-            &crate::u64_str(u64::from(pos.column)),
-            ")",
-        ])
-        .into_text(),
-    )
-}
-
-fn normalize_path(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir
-                if matches!(out.components().next_back(), Some(Component::Normal(_))) =>
-            {
-                out.pop();
-            }
-            _ => out.push(part),
-        }
-    }
-    out
 }

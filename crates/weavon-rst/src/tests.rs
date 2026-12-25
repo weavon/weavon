@@ -93,7 +93,7 @@ fn includes_use_the_host_and_stop_on_a_cycle() {
     let mut context = Context::new(Box::new(host));
     assert!(matches!(
         read(".. include:: a.rst", &mut context),
-        Err(Error::Parse(message)) if message == "Include file loop at \"./a.rst\" (line 5, column 1)"
+        Err(Error::Parse(message)) if message == "Include file loop at \"b.rst\" (line 3, column 1)"
     ));
 
     let sources = Sources(vec![Source {
@@ -105,7 +105,7 @@ fn includes_use_the_host_and_stop_on_a_cycle() {
     assert_eq!(error.exit_code(), 64);
     assert_eq!(
         error.to_string(),
-        "Include file loop at \"./a.rst\" (line 5, column 1)"
+        "Include file loop at \"a.rst\" (line 5, column 1)"
     );
 }
 
@@ -155,8 +155,8 @@ fn nested_includes_use_the_directory_of_the_source_name() {
             "docs/sub/second.rst".into(),
             b".. include:: sibling.rst\n\n.. include:: fallback.rst".to_vec(),
         ),
-        ("docs/sub/sibling.rst".into(), b"Wrong directory".to_vec()),
-        ("sub/sibling.rst".into(), b"Inner".to_vec()),
+        ("docs/sub/sibling.rst".into(), b"Inner".to_vec()),
+        ("sub/sibling.rst".into(), b"Wrong directory".to_vec()),
         ("docs/sibling.rst".into(), b"Outer".to_vec()),
         ("resources/sibling.rst".into(), b"Wrong directory".to_vec()),
         ("resources/fallback.rst".into(), b"Fallback".to_vec()),
@@ -185,8 +185,75 @@ fn nested_includes_use_the_directory_of_the_source_name() {
         context.log(),
         [(), ()].map(|()| LogMessage::CouldNotLoadIncludeFile(
             "fallback.rst".into(),
-            weavon_core::SourcePos::new("sub/second.rst", 5, 1)
+            weavon_core::SourcePos::new("docs/sub/second.rst", 5, 1)
         ))
+    );
+}
+
+#[test]
+fn nested_relative_includes_resolve_two_folders_deep_and_parent_traversal() {
+    let mut host = PureHost::default();
+    host.files.extend([
+        ("m.rst".into(), b".. include:: s/a.rst\n".to_vec()),
+        ("s/a.rst".into(), b"A\n\n.. include:: t/b.rst\n".to_vec()),
+        (
+            "s/t/b.rst".into(),
+            b"B\n\n.. include:: c.rst\n\n.. include:: ../sib.rst\n".to_vec(),
+        ),
+        ("s/t/c.rst".into(), b"C-deep\n".to_vec()),
+        ("s/sib.rst".into(), b"SIB\n".to_vec()),
+        ("c.rst".into(), b"C-top\n".to_vec()),
+        ("t/b.rst".into(), b"B-top\n".to_vec()),
+    ]);
+    let mut context = Context::new(Box::new(host));
+    let sources = Sources(vec![Source {
+        name: "m.rst".into(),
+        text: ".. include:: s/a.rst\n".into(),
+    }]);
+    let doc =
+        super::reader::read(&sources, &ReaderOptions::default(), &mut context).expect("deep rst");
+    assert_eq!(
+        doc.blocks,
+        [para("A"), para("B"), para("C-deep"), para("SIB")]
+    );
+    assert!(context.log().is_empty());
+
+    let mut host = PureHost::default();
+    host.files.extend([
+        (
+            "x.rst".into(),
+            b"ROOT-X\n\n.. include:: sub/y.rst\n".to_vec(),
+        ),
+        (
+            "sub/y.rst".into(),
+            b"SUB-Y\n\n.. include:: x.rst\n".to_vec(),
+        ),
+        ("sub/x.rst".into(), b"SUB-X\n".to_vec()),
+    ]);
+    let doc = read(".. include:: x.rst\n", &mut Context::new(Box::new(host)))
+        .expect("same filename in nested dir");
+    assert_eq!(doc.blocks, [para("ROOT-X"), para("SUB-Y"), para("SUB-X")]);
+
+    let mut host = PureHost::default();
+    host.files
+        .insert("s/a.rst".into(), b"A\n\n.. include:: a.rst\n".to_vec());
+    let err = read(".. include:: s/a.rst\n", &mut Context::new(Box::new(host)))
+        .expect_err("nested self-cycle");
+    assert_eq!(
+        err.to_string(),
+        "Include file loop at \"s/a.rst\" (line 5, column 1)"
+    );
+
+    let mut host = PureHost::default();
+    host.files.extend([
+        ("s/a.rst".into(), b"A\n\n.. include:: t/b.rst\n".to_vec()),
+        ("s/t/b.rst".into(), b"B\n\n.. include:: ../a.rst\n".to_vec()),
+    ]);
+    let err = read(".. include:: s/a.rst\n", &mut Context::new(Box::new(host)))
+        .expect_err("parent traversal cycle");
+    assert_eq!(
+        err.to_string(),
+        "Include file loop at \"s/t/b.rst\" (line 5, column 1)"
     );
 }
 
