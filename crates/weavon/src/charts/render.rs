@@ -51,7 +51,7 @@ pub(crate) fn render_chart(chart: &ResolvedChart) -> crate::StrResult<String> {
     };
     let frame = measure_chart(chart, &marks)?;
     let width = chart.width;
-    let height = chart.height;
+    let height = frame.height;
 
     let aria = chart.title.as_deref().unwrap_or(match chart.kind {
         ChartKind::Bar if chart.stacked => "Stacked bar chart",
@@ -112,7 +112,6 @@ pub(crate) fn render_chart(chart: &ResolvedChart) -> crate::StrResult<String> {
     Ok(out)
 }
 
-/// A value axis and the text of its ticks.
 struct Axis {
     scale: AxisScale,
     labels: Vec<String>,
@@ -138,10 +137,11 @@ impl Axis {
 
 struct ChartFrame {
     y: Axis,
-    /// The right-hand axis, when the chart has series on both sides.
     y2: Option<Axis>,
     x_scale: Option<AxisScale>,
     legend_rows: Vec<Vec<LegendItem>>,
+    y_label: Option<String>,
+    height: f64,
     title_h: f64,
     tick_scale: f64,
     plot_x: f64,
@@ -181,8 +181,6 @@ fn widen(span: &mut (f64, f64), v: f64) {
     span.1 = span.1.max(v);
 }
 
-/// Returns the sum of the negative and of the positive values of each
-/// category of a stacked bar chart.
 fn stack_totals(chart: &ResolvedChart) -> Vec<(f64, f64)> {
     let cat_count = category_count(chart);
     let mut totals = vec![(0.0, 0.0); cat_count];
@@ -205,6 +203,7 @@ fn stack_totals(chart: &ResolvedChart) -> Vec<(f64, f64)> {
 fn measure_chart(chart: &ResolvedChart, marks: &Marks) -> crate::StrResult<ChartFrame> {
     let empty = (f64::INFINITY, f64::NEG_INFINITY);
     let (mut left, mut right, mut xs) = (empty, empty, empty);
+    let mut y_label = chart.y_label.clone();
     match marks {
         Marks::Plain => {
             for s in &chart.series {
@@ -218,6 +217,7 @@ fn measure_chart(chart: &ResolvedChart, marks: &Marks) -> crate::StrResult<Chart
             }
             if left.0 > left.1 {
                 (left, right) = (right, empty);
+                y_label = y_label.or_else(|| chart.y2_label.clone());
             }
         }
         Marks::Stacked => {
@@ -277,7 +277,6 @@ fn measure_chart(chart: &ResolvedChart, marks: &Marks) -> crate::StrResult<Chart
     };
 
     let width = chart.width;
-    let height = chart.height;
     let tick_scale = TICK_FONT / FONT_SIZE;
 
     // Measure widest Y tick label for left margin.
@@ -306,7 +305,7 @@ fn measure_chart(chart: &ResolvedChart, marks: &Marks) -> crate::StrResult<Chart
         legend_rows.len() as f64 * 22.0 + 8.0
     };
     let margin_top = 18.0 + title_h + legend_h;
-    let y_title_w = if chart.y_label.is_some() { 22.0 } else { 0.0 };
+    let y_title_w = if y_label.is_some() { 22.0 } else { 0.0 };
     let margin_left = (16.0 + y_title_w + max_y_tick_w + 10.0).min(width * 0.35);
     let margin_right = match &y2 {
         Some(axis) => {
@@ -314,6 +313,10 @@ fn measure_chart(chart: &ResolvedChart, marks: &Marks) -> crate::StrResult<Chart
             (10.0 + axis.widest_label(tick_scale) + y2_title_w + 16.0).min(width * 0.35)
         }
         None => 24.0,
+    };
+    let height = match marks {
+        Marks::Slices(_) => pie_height(chart, margin_top),
+        _ => chart.height,
     };
     let x_title_h = if chart.x_label.is_some() { 22.0 } else { 0.0 };
     let margin_bottom = 16.0 + 22.0 + x_title_h;
@@ -323,6 +326,8 @@ fn measure_chart(chart: &ResolvedChart, marks: &Marks) -> crate::StrResult<Chart
         y2,
         x_scale,
         legend_rows,
+        y_label,
+        height,
         title_h,
         tick_scale,
         plot_x: margin_left,
@@ -332,8 +337,20 @@ fn measure_chart(chart: &ResolvedChart, marks: &Marks) -> crate::StrResult<Chart
     })
 }
 
-/// Returns the name and the color of each legend entry: the slices of a
-/// pie chart, else the series.
+const PIE_MARGIN: f64 = 16.0;
+
+fn pie_radius(width: f64, room: f64) -> f64 {
+    ((width - 48.0).min(room - PIE_MARGIN) / 2.0).max(20.0)
+}
+
+/// Returns the height of a pie chart whose plot starts at `plot_y`. The chart
+/// grows when its legend leaves less than a quarter of the radius that the pie
+/// has without a title and a legend.
+fn pie_height(chart: &ResolvedChart, plot_y: f64) -> f64 {
+    let min_radius = (pie_radius(chart.width, chart.height - 18.0) / 4.0).max(20.0);
+    chart.height.max(plot_y + 2.0 * min_radius + PIE_MARGIN)
+}
+
 fn legend_entries(chart: &ResolvedChart, marks: &Marks, dual: bool) -> Vec<(String, String)> {
     if let Marks::Slices(slices) = marks {
         return slices
@@ -369,8 +386,6 @@ fn svg_line(out: &mut String, x1: f64, y1: f64, x2: f64, y2: f64, stroke: &str, 
     out.push_str("/>\n");
 }
 
-/// Writes a `<rect>` with its position and size, then `tail`, which closes
-/// the element.
 #[inline(never)]
 fn svg_rect(out: &mut String, x: f64, y: f64, w: f64, h: f64, tail: &[&str]) {
     out.push_str("<rect");
@@ -411,7 +426,6 @@ fn svg_text(
     out.push_str("</text>\n");
 }
 
-/// Writes an axis title turned by `angle` degrees around its center.
 fn svg_axis_title(out: &mut String, cx: f64, cy: f64, angle: &str, text: &str) {
     out.push_str("<text");
     push_attr_num(out, "x", cx);
@@ -605,7 +619,6 @@ fn has_slot_numbers(series: &Series, cat_count: usize) -> bool {
     })
 }
 
-/// Returns the category of the point at `pt_idx` with the x value `x`.
 fn slot(use_slot_x: bool, x: f64, pt_idx: usize, cat_count: usize) -> usize {
     if use_slot_x {
         x.round() as usize
@@ -615,8 +628,8 @@ fn slot(use_slot_x: bool, x: f64, pt_idx: usize, cat_count: usize) -> usize {
 }
 
 fn draw_axes(out: &mut String, chart: &ResolvedChart, frame: &ChartFrame) {
-    let height = chart.height;
     let &ChartFrame {
+        height,
         plot_x,
         plot_y,
         plot_w,
@@ -655,7 +668,7 @@ fn draw_axes(out: &mut String, chart: &ResolvedChart, frame: &ChartFrame) {
             xl,
         );
     }
-    if let Some(yl) = &chart.y_label {
+    if let Some(yl) = &frame.y_label {
         svg_axis_title(out, 16.0, plot_y + plot_h / 2.0, "-90", yl);
     }
     if let Some(axis) = &frame.y2 {

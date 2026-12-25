@@ -21,7 +21,6 @@ fn render(spec: &str) -> Result<String, String> {
     render_chart_svg(spec, &ChartOptions::default(), &mut Context::pure())
 }
 
-/// Renders `spec` and checks that the result is a well-formed SVG document.
 fn svg(spec: &str) -> String {
     let svg = render(spec).unwrap_or_else(|error| panic!("{error}\n{spec}"));
     assert_well_formed(&svg);
@@ -67,7 +66,6 @@ fn assert_well_formed(svg: &str) {
 
 type Element<'a> = Vec<(&'a str, &'a str)>;
 
-/// Returns the attributes of each `<tag>` element, in document order.
 fn elements<'a>(svg: &'a str, tag: &str) -> Vec<Element<'a>> {
     svg.split('<')
         .filter_map(|chunk| {
@@ -103,7 +101,6 @@ fn has(element: &Element<'_>, key: &str, value: &str) -> bool {
     element.iter().any(|(k, v)| *k == key && *v == value)
 }
 
-/// Returns the attributes and the text of each `<text>` element.
 fn texts(svg: &str) -> Vec<(Element<'_>, &str)> {
     svg.split("<text ")
         .skip(1)
@@ -118,7 +115,6 @@ fn has_text(svg: &str, text: &str) -> bool {
     texts(svg).iter().any(|(_, t)| *t == text)
 }
 
-/// Returns the text of each data label, with its position.
 fn data_labels(svg: &str) -> Vec<(f64, f64, &str)> {
     texts(svg)
         .into_iter()
@@ -127,7 +123,6 @@ fn data_labels(svg: &str) -> Vec<(f64, f64, &str)> {
         .collect()
 }
 
-/// Returns the top and the bottom of the plot, from the left axis line.
 fn plot_rows(svg: &str) -> (f64, f64) {
     let axis = elements(svg, "line")
         .into_iter()
@@ -145,7 +140,6 @@ fn close(a: f64, b: f64) -> bool {
 const BLUE: &str = "#0072B2";
 const ORANGE: &str = "#E69F00";
 
-/// Specs of the four original chart types. Their SVG bytes must not change.
 const ORIGINAL: &[&str] = &[
     "type: bar\ntitle: Quarterly Net Income\nx_label: Quarter\ny_label: USD (M)\nlabels: [Q1, Q2, Q3, Q4]\nseries:\n  - name: \"2025\"\n    values: [12, -5, 18, 24]\n  - name: \"2026\"\n    values: [16, 4, -8, 31]\n",
     "{\"type\": \"line\", \"title\": \"Latency\", \"x_label\": \"Build\", \"y_label\": \"ms\", \"labels\": [\"v1\", \"v2\", \"v3\", \"v4\"], \"series\": [{\"name\": \"p50\", \"values\": [12.5, 11.0, 9.8, 8.4]}, {\"name\": \"p99\", \"values\": [48.2, 44.0, 39.5, 31.0]}]}",
@@ -164,7 +158,6 @@ const ORIGINAL: &[&str] = &[
     "type: bar\nlabels: [Jan, Feb, Mar]\nseries:\n  A: [1, 2, 3]\n  B: [4, 5, 6]\n  C: [7, 8, 9]\n",
 ];
 
-/// The SHA-256 of each [`ORIGINAL`] SVG, recorded before the new types.
 const ORIGINAL_SHA256: &[&str] = &[
     "7a93bb788516d8dc3859e675ba8750a1403dd625bb7a02aca94150b63b78e4cf",
     "49071b5292ae94782487cd3928bacd1c0acc3a5333e6789c2ee45bad584dd6ee",
@@ -229,14 +222,12 @@ fn stacked_bars_put_each_series_on_the_one_below() {
         let a = rects_with_fill(&svg, BLUE);
         let b = rects_with_fill(&svg, ORANGE);
         assert_eq!((a.len(), b.len()), (2, 2), "{svg}");
-        // Q1: B (4) sits on top of A (2) and is twice as tall.
         assert!(close(
             num(&b[0], "y") + num(&b[0], "height"),
             num(&a[0], "y")
         ));
         assert!(close(num(&b[0], "height"), 2.0 * num(&a[0], "height")));
         assert!(close(num(&a[0], "x"), num(&b[0], "x")));
-        // Q2: B (-1) hangs below the zero line where A (3) starts.
         assert!(close(
             num(&a[1], "y") + num(&a[1], "height"),
             num(&b[1], "y")
@@ -483,12 +474,11 @@ fn pie_charts_reject_bad_values() {
 #[test]
 fn histogram_counts_values_into_equal_bins() {
     let spec = "type: histogram\ndata_labels: true\ndata: [0, 1, 2, 3, 4, 6, 7, 8]\n";
-    // Eight values give four bins without `bins` (Sturges), as `bins: 4` does.
     for spec in [spec.to_owned(), format!("{spec}bins: 4\n")] {
         let svg = svg(&spec);
         assert_eq!(aria(&svg), "Histogram");
         let bars = rects_with_fill(&svg, BLUE);
-        assert_eq!(bars.len(), 4, "{svg}");
+        assert_eq!(bars.len(), 4, "the Sturges count of 8 values is 4: {svg}");
         let heights: Vec<f64> = bars.iter().map(|b| num(b, "height")).collect();
         assert!(close(heights[0], heights[1]) && close(heights[0], heights[2] * 2.0));
         assert!(close(heights[3], heights[2] * 3.0), "{heights:?}");
@@ -553,15 +543,12 @@ fn box_plots_draw_quartiles_whiskers_and_medians() {
         .into_iter()
         .filter(|e| has(e, "stroke-width", "2.4"))
         .collect();
-    // Control: Q1 = median = 2, Q3 = 3, so the median is the bottom of the box.
     let bottom = num(&boxes[0], "y") + num(&boxes[0], "height");
     assert!(close(num(&medians[0], "y1"), bottom));
-    // Treatment: Q1 = 4.5, median = 7, Q3 = 9.5, so the median is in the middle.
     let middle = num(&boxes[1], "y") + num(&boxes[1], "height") / 2.0;
     assert!(close(num(&medians[1], "y1"), middle));
     let labels: Vec<&str> = data_labels(&chart).into_iter().map(|l| l.2).collect();
     assert_eq!(labels, ["2", "7"]);
-    // The whiskers of Control reach 1 and 9.
     let whiskers: Vec<_> = elements(&chart, "line")
         .into_iter()
         .filter(|e| has(e, "stroke", BLUE) && has(e, "stroke-width", "1.4"))
@@ -766,9 +753,9 @@ fn data_labels_show_values_inside_the_plot() {
     assert!(labels.len() >= 10, "{}", labels.len());
     for (i, a) in labels.iter().enumerate() {
         for b in &labels[..i] {
-            // A label of four digits is a little wider than this distance.
+            let four_digits_wide = 23.0;
             assert!(
-                (a.0 - b.0).abs() > 23.0 || (a.1 - b.1).abs() >= 10.5,
+                (a.0 - b.0).abs() > four_digits_wide || (a.1 - b.1).abs() >= 10.5,
                 "{a:?} covers {b:?}"
             );
         }

@@ -26,6 +26,7 @@ pub(crate) struct SourceSpec {
     pub(crate) range: Option<String>,
     pub(crate) x_col: Option<String>,
     pub(crate) y_cols: Vec<String>,
+    pub(crate) y2_cols: Vec<String>,
     pub(crate) header: bool,
     pub(crate) limit: Option<usize>,
 }
@@ -35,8 +36,6 @@ pub(crate) struct SourceSpec {
 pub(crate) struct ParsedChartSpec {
     pub(crate) chart: ResolvedChart,
     pub(crate) source: Option<SourceSpec>,
-    /// Names of the series that use the right-hand axis.
-    pub(crate) y2: Vec<String>,
 }
 
 /// Lightweight normalized value tree shared across YAML, JSON, and key-value parsers.
@@ -186,7 +185,6 @@ pub(crate) fn parse_spec(
         ),
         None => None,
     };
-    let y2 = parse_string_list(root.get("y2"))?;
 
     let (mut labels, mut series) = (Vec::new(), Vec::new());
     let source = match root.get_any(&["source", "file"]) {
@@ -195,6 +193,16 @@ pub(crate) fn parse_spec(
             (labels, series) = parse_inline_data(&root, kind, options)?;
             if series.iter().all(|s| s.points.is_empty()) {
                 return Err("the chart has no data points".into());
+            }
+            for name in parse_string_list(root.get("y2"))? {
+                let mut named = false;
+                for series in series.iter_mut().filter(|s| s.name == name) {
+                    series.right = true;
+                    named = true;
+                }
+                if !named {
+                    return Err(unknown_y2(&name));
+                }
             }
             None
         }
@@ -218,8 +226,11 @@ pub(crate) fn parse_spec(
             series,
         },
         source,
-        y2,
     })
+}
+
+pub(crate) fn unknown_y2(name: &str) -> crate::StrErr {
+    weavon_ast::join_text!("`y2` names the unknown series '", name, "'").into()
 }
 
 const KINDS: &str = "bar, stacked-bar, line, scatter, area, pie, donut, histogram, or box";
@@ -240,7 +251,8 @@ fn parse_source(root: &Val, source: &Val, options: &ChartOptions) -> crate::StrR
         sheet: opt_text(root, &["sheet"])?,
         range: opt_text(root, &["range"])?,
         x_col: opt_text(root, X_KEYS)?,
-        y_cols: value_columns(root)?,
+        y_cols: parse_string_list(root.get_any(Y_KEYS))?,
+        y2_cols: parse_string_list(root.get("y2"))?,
         header: root.get("header").and_then(Val::as_bool).unwrap_or(true),
         limit: match root.get("limit") {
             Some(v) => {
@@ -259,8 +271,6 @@ const X_KEYS: &[&str] = &["x", "x_column", "x-column"];
 
 const Y_KEYS: &[&str] = &["y", "y_columns", "y-columns"];
 
-/// Returns the columns that `y` selects, then the columns that only `y2`
-/// names. The list is empty when `y` selects no column.
 fn value_columns(root: &Val) -> crate::StrResult<Vec<String>> {
     let mut cols = parse_string_list(root.get_any(Y_KEYS))?;
     if !cols.is_empty() {
@@ -437,7 +447,7 @@ fn parse_inline_data(
         if kind.categorical() || (kind != ChartKind::Scatter && !all_num_x && labels.is_empty()) {
             labels = str_xs;
         }
-        return Ok((labels, vec![root_series(root, "Series 1", points)]));
+        return Ok((labels, vec![root_series(root, "Series 1", points)?]));
     }
 
     // Form 3: `data:` (mapping label->value, sequence of numbers, sequence of [x,y], or sequence of row objects).
@@ -452,16 +462,22 @@ fn color_of(entry: &Val) -> Option<String> {
     sanitize_color(&entry.get("color")?.as_str()?)
 }
 
-fn root_series(root: &Val, default_name: &str, points: Vec<(f64, f64)>) -> Series {
-    Series {
-        name: root
-            .get("name")
-            .and_then(Val::as_str)
-            .unwrap_or_else(|| default_name.to_owned()),
+fn root_series(
+    root: &Val,
+    default_name: &str,
+    points: Vec<(f64, f64)>,
+) -> crate::StrResult<Series> {
+    let name = root
+        .get("name")
+        .and_then(Val::as_str)
+        .unwrap_or_else(|| default_name.to_owned());
+    check_text_len(&name)?;
+    Ok(Series {
+        name,
         color: color_of(root),
         points,
         right: false,
-    }
+    })
 }
 
 fn plain_series(
@@ -666,7 +682,7 @@ fn parse_data_field(
                     points.push((idx as f64, y));
                 }
             }
-            Ok((labels, vec![root_series(root, "Value", points)]))
+            Ok((labels, vec![root_series(root, "Value", points)?]))
         }
         Val::Seq(items) => {
             if items.is_empty() {
@@ -689,7 +705,7 @@ fn parse_data_field(
                 return parse_row_objects(root, items, kind, options);
             }
             let (points, derived_labels) = parse_points_seq(data_val, kind, options)?;
-            let series = vec![root_series(root, "Series 1", points)];
+            let series = vec![root_series(root, "Series 1", points)?];
             if labels.is_empty() {
                 labels = derived_labels;
             }

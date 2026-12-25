@@ -11,7 +11,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::json::{JsonKind, JsonTape};
 use weavon_core::{Context, PathKind};
 
-use super::parse::{MAX_TEXT_CHARS, SourceSpec};
+use super::parse::{MAX_TEXT_CHARS, SourceSpec, unknown_y2};
 use super::{ChartKind, ChartOptions, Series};
 use crate::include::data::{DataFormat, format_json_cell};
 #[cfg(feature = "format-office")]
@@ -431,7 +431,7 @@ fn build_series_from_table(
             .ok_or_else(|| format!("unknown x column '{col}' in '{}'", spec.path))?,
         None => 0,
     };
-    let y_indices: Vec<usize> = if spec.y_cols.is_empty() {
+    let mut y_indices: Vec<usize> = if spec.y_cols.is_empty() {
         (0..headers.len())
             .filter(|&i| headers.len() == 1 || i != x_idx)
             .collect()
@@ -444,6 +444,17 @@ fn build_series_from_table(
         }
         out
     };
+    let mut right = Vec::with_capacity(spec.y2_cols.len());
+    for col in &spec.y2_cols {
+        let idx = resolve_col_index(headers, col).ok_or_else(|| unknown_y2(col))?;
+        if !y_indices.contains(&idx) {
+            if spec.y_cols.is_empty() {
+                return Err(unknown_y2(col));
+            }
+            y_indices.push(idx);
+        }
+        right.push(idx);
+    }
     if y_indices.len() > options.max_series {
         return Err(weavon_ast::join_text!(
             "chart data source '",
@@ -468,7 +479,7 @@ fn build_series_from_table(
                 name,
                 color: None,
                 points: Vec::with_capacity(rows.len()),
-                right: false,
+                right: right.contains(&idx),
             }
         })
         .collect();

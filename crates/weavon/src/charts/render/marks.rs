@@ -1,23 +1,15 @@
-//! Bins, quartiles and slices, derived from the series of a chart.
-
 use super::scale::{RANGE_ERROR, format_value};
 use super::{category_count, has_slot_numbers, slot};
 use crate::charts::{ChartKind, ResolvedChart};
 
-/// What a chart draws in its plot, derived from its series.
 pub(super) enum Marks {
-    /// Bars, lines, points, or areas at the values of the series.
     Plain,
-    /// One bar per category, with the series stacked in it.
     Stacked,
     Bins(Bins),
-    /// The minimum, quartiles, and maximum of each series, or `None` for a
-    /// series with no values.
     Boxes(Vec<Option<[f64; 5]>>),
     Slices(Vec<Slice>),
 }
 
-/// Equal-width histogram bins and the count of each series in each bin.
 pub(super) struct Bins {
     pub(super) lo: f64,
     pub(super) width: f64,
@@ -30,10 +22,8 @@ pub(super) struct Slice {
     pub(super) value: f64,
 }
 
-/// The most bins a histogram gets without `bins`.
 const MAX_DEFAULT_BINS: usize = 50;
 
-/// The most slices of one pie chart, which keeps its legend readable.
 const MAX_SLICES: usize = 32;
 
 impl Marks {
@@ -112,8 +102,6 @@ fn bin_values(chart: &ResolvedChart) -> crate::StrResult<Bins> {
     })
 }
 
-/// Returns the minimum, the quartiles with linear interpolation, and the
-/// maximum of the finite values.
 fn five_numbers(points: &[(f64, f64)]) -> Option<[f64; 5]> {
     let mut values: Vec<f64> = points
         .iter()
@@ -174,7 +162,6 @@ fn pie_slices(chart: &ResolvedChart) -> crate::StrResult<Vec<Slice>> {
     Ok(slices)
 }
 
-/// Returns a copy of a box plot whose categories are its series.
 pub(super) fn box_categories(chart: &ResolvedChart) -> ResolvedChart {
     let mut boxed = chart.clone();
     boxed.labels = chart.series.iter().map(|s| s.name.clone()).collect();

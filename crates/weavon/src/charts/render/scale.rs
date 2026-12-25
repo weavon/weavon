@@ -1,5 +1,3 @@
-//! Axis scales with 1/2/5×10^k ticks, and the text of ticks and values.
-
 pub(super) const RANGE_ERROR: &str = "the chart data range exceeds finite numeric bounds";
 
 pub(super) struct AxisScale {
@@ -9,7 +7,6 @@ pub(super) struct AxisScale {
     pub(super) ticks: Vec<f64>,
 }
 
-/// Computes auto-scaled "nice" tick values with step in `{1, 2, 5} * 10^k`.
 pub(super) fn compute_nice_scale(
     raw_min: f64,
     raw_max: f64,
@@ -96,7 +93,6 @@ pub(super) fn compute_nice_scale(
     })
 }
 
-/// Rounds `rough` up to a nice interval in `{1, 2, 5} * 10^k`.
 pub(crate) fn nice_step(rough: f64) -> f64 {
     if !rough.is_finite() || rough <= 0.0 {
         return 1.0;

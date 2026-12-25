@@ -1,10 +1,8 @@
-//! Draws the series of a chart in its plot, with their data labels.
-
 use super::marks::{Bins, Slice};
 use super::scale::format_value;
 use super::{
-    ChartFrame, cat_x, category_count, has_slot_numbers, push_path_pt, series_color, slot,
-    svg_circle, svg_line, svg_rect, svg_text,
+    ChartFrame, PIE_MARGIN, cat_x, category_count, has_slot_numbers, pie_radius, push_path_pt,
+    series_color, slot, svg_circle, svg_line, svg_rect, svg_text,
 };
 use crate::charts::{ChartKind, ResolvedChart};
 use crate::diagrams::svg::{FONT_SIZE, push_num, text_width};
@@ -13,12 +11,23 @@ use crate::util::push_parts;
 const LABEL_FONT: f64 = 10.5;
 const DARK_INK: &str = "#1e293b";
 
-/// The most points of a line or scatter series that gets data labels.
 const MAX_POINT_LABELS: usize = 60;
 
-/// Returns the text color that reads on `fill`: white on a dark hex color,
-/// else dark.
+/// The CSS color names with a luma below the limit in [`ink_on`].
+const DARK_COLOR_NAMES: &str = "black blue blueviolet brown cadetblue chocolate \
+cornflowerblue crimson darkblue darkcyan darkgoldenrod darkgreen darkmagenta \
+darkolivegreen darkorchid darkred darkslateblue darkslategray darkslategrey \
+darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick \
+forestgreen fuchsia gray green grey indianred indigo lightseagreen lightslategray \
+lightslategrey lime limegreen magenta maroon mediumblue mediumorchid mediumpurple \
+mediumseagreen mediumslateblue mediumvioletred midnightblue navy olive olivedrab \
+orangered palevioletred peru purple rebeccapurple red royalblue saddlebrown seagreen \
+sienna slateblue slategray slategrey steelblue teal tomato";
+
 fn ink_on(fill: &str) -> &'static str {
+    if DARK_COLOR_NAMES.split(' ').any(|name| name == fill) {
+        return "#ffffff";
+    }
     let hex = fill.strip_prefix('#').unwrap_or_default();
     let n = hex.len() / 3;
     let channel = |i: usize| {
@@ -39,9 +48,6 @@ fn draw_value(out: &mut String, x: f64, y: f64, anchor: &str, ink: &str, text: &
     svg_text(out, x, y, anchor, LABEL_FONT, false, ink, text);
 }
 
-/// Writes the value of a bar above a positive bar or below a negative one.
-/// When the plot has no room there, the value goes inside the end of the
-/// bar. A value wider than `room` is not written.
 fn bar_label(
     out: &mut String,
     frame: &ChartFrame,
@@ -67,8 +73,6 @@ fn bar_label(
     }
 }
 
-/// Writes the value of a point above it, or below it at the top of the plot.
-/// A value that would cover one of the `placed` values is not written.
 fn point_label(
     out: &mut String,
     frame: &ChartFrame,
@@ -277,21 +281,29 @@ pub(super) fn draw_boxes(
     }
 }
 
-fn push_arc(d: &mut String, radius: f64, large: bool, sweep: &str, x: f64, y: f64) {
+type Point = (f64, f64);
+
+/// The longest arc of one path command, in turns. SVG coordinates have one
+/// decimal, which moves the center of an arc near a half turn by pixels.
+const MAX_ARC_TURN: f64 = 0.375;
+
+fn push_arc(d: &mut String, radius: f64, at: &impl Fn(f64) -> Point, from: f64, to: f64) {
+    if (to - from).abs() > MAX_ARC_TURN {
+        let mid = (from + to) / 2.0;
+        push_arc(d, radius, at, from, mid);
+        push_arc(d, radius, at, mid, to);
+        return;
+    }
+    let (x, y) = at(to);
+    if at(from) == (x, y) {
+        return;
+    }
     d.push_str(" A");
     push_num(d, radius);
     d.push(' ');
     push_num(d, radius);
-    d.push_str(if large { " 0 1 " } else { " 0 0 " });
-    d.push_str(sweep);
+    d.push_str(if to > from { " 0 0 1" } else { " 0 0 0" });
     push_path_pt(d, " ", x, y);
-}
-
-fn push_circle(d: &mut String, cx: f64, cy: f64, radius: f64) {
-    push_path_pt(d, "M", cx - radius, cy);
-    push_arc(d, radius, true, "1", cx + radius, cy);
-    push_arc(d, radius, true, "1", cx - radius, cy);
-    d.push_str(" Z");
 }
 
 pub(super) fn draw_pie(
@@ -301,10 +313,9 @@ pub(super) fn draw_pie(
     slices: &[Slice],
 ) {
     let total: f64 = slices.iter().map(|s| s.value).sum();
-    let bottom = chart.height - 16.0;
     let cx = chart.width / 2.0;
-    let cy = (frame.plot_y + bottom) / 2.0;
-    let r = ((chart.width - 48.0).min(bottom - frame.plot_y) / 2.0).max(20.0);
+    let cy = (frame.plot_y + frame.height - PIE_MARGIN) / 2.0;
+    let r = pie_radius(chart.width, frame.height - frame.plot_y);
     let inner = r * chart.hole;
     let label_r = if inner > 0.0 {
         (r + inner) / 2.0
@@ -313,39 +324,35 @@ pub(super) fn draw_pie(
     };
     let at = |radius: f64, turn: f64| {
         let angle = turn * std::f64::consts::TAU - std::f64::consts::FRAC_PI_2;
-        (cx + radius * angle.cos(), cy + radius * angle.sin())
+        let tenths = |v: f64| (v * 10.0).round() / 10.0;
+        (
+            tenths(cx + radius * angle.cos()),
+            tenths(cy + radius * angle.sin()),
+        )
     };
+    let outer_at = |turn: f64| at(r, turn);
+    let inner_at = |turn: f64| at(inner, turn);
     let mut start = 0.0_f64;
     for (i, slice) in slices.iter().enumerate() {
         let color = series_color(i, None);
         let share = slice.value / total;
         let end = start + share;
         let whole = share >= 1.0 - 1e-9;
+        let (x0, y0) = outer_at(start);
         let mut d = String::new();
-        if whole {
-            push_circle(&mut d, cx, cy, r);
-            if inner > 0.0 {
-                d.push(' ');
-                push_circle(&mut d, cx, cy, inner);
-            }
+        if inner > 0.0 || whole {
+            push_path_pt(&mut d, "M", x0, y0);
         } else {
-            let large = share > 0.5;
-            let (x0, y0) = at(r, start);
-            let (x1, y1) = at(r, end);
-            if inner > 0.0 {
-                push_path_pt(&mut d, "M", x0, y0);
-                push_arc(&mut d, r, large, "1", x1, y1);
-                let (x2, y2) = at(inner, end);
-                let (x3, y3) = at(inner, start);
-                push_path_pt(&mut d, " L", x2, y2);
-                push_arc(&mut d, inner, large, "0", x3, y3);
-            } else {
-                push_path_pt(&mut d, "M", cx, cy);
-                push_path_pt(&mut d, " L", x0, y0);
-                push_arc(&mut d, r, large, "1", x1, y1);
-            }
-            d.push_str(" Z");
+            push_path_pt(&mut d, "M", cx, cy);
+            push_path_pt(&mut d, " L", x0, y0);
         }
+        push_arc(&mut d, r, &outer_at, start, end);
+        if inner > 0.0 {
+            let (x1, y1) = inner_at(end);
+            push_path_pt(&mut d, if whole { " Z M" } else { " L" }, x1, y1);
+            push_arc(&mut d, inner, &inner_at, end, start);
+        }
+        d.push_str(" Z");
         push_parts(
             out,
             &[

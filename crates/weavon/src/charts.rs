@@ -47,12 +47,10 @@ pub(crate) enum ChartKind {
 }
 
 impl ChartKind {
-    /// Bar and pie charts name each data point with a category label.
     pub(crate) fn categorical(self) -> bool {
         matches!(self, Self::Bar | Self::Pie)
     }
 
-    /// Histograms and box plots need values only, so one column is enough.
     pub(crate) fn min_columns(self) -> usize {
         if matches!(self, Self::Histogram | Self::Box) {
             1
@@ -68,7 +66,6 @@ pub(crate) struct Series {
     pub(crate) name: String,
     pub(crate) color: Option<String>,
     pub(crate) points: Vec<(f64, f64)>,
-    /// The series uses the right-hand axis.
     pub(crate) right: bool,
 }
 
@@ -161,28 +158,10 @@ pub fn render_chart_svg(
             " bytes (the source limit)"
         ));
     }
-    let parse::ParsedChartSpec {
-        mut chart,
-        source,
-        y2,
-    } = parse::parse_spec(source, options)?;
+    let parse::ParsedChartSpec { mut chart, source } = parse::parse_spec(source, options)?;
     if let Some(source) = &source {
         (chart.labels, chart.series) =
             data::load_external_source(source, chart.kind, options, context)?;
-    }
-    for name in y2 {
-        let mut named = false;
-        for series in chart.series.iter_mut().filter(|s| s.name == name) {
-            series.right = true;
-            named = true;
-        }
-        if !named {
-            return Err(weavon_ast::join_text!(
-                "`y2` names the unknown series '",
-                name,
-                "'"
-            ));
-        }
     }
     Ok(render::render_chart(&chart)?)
 }
