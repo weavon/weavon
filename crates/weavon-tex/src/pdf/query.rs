@@ -110,7 +110,6 @@ impl Engine<'_> {
         let bytes = file.into_text();
         let bytes = bytes.get(offset..).unwrap_or_default();
         let bytes = &bytes[..bytes.len().min(length)];
-        self.charge(bytes.len())?;
         self.check_pending(2 * bytes.len())?;
         let digits: String = bytes.iter().map(|byte| format!("{byte:02X}")).collect();
         self.push_string(&digits)

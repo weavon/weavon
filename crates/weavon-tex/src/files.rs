@@ -76,14 +76,13 @@ impl Engine<'_> {
             let full_name = format!("{name}{extension}");
             let short = full_name.strip_prefix("./").unwrap_or(&full_name);
             let written = self.written.get(short).map(|bytes| Rc::from(&bytes[..]));
-            let bytes = match written {
-                Some(bytes) => Some(bytes),
-                None => self
-                    .read_host_file(name, extension)?
-                    .map(|(_, bytes)| bytes),
+            let bytes = if let Some(bytes) = written {
+                self.pay_for_file(bytes)?
+            } else if let Some((_, bytes)) = self.read_host_file(name, extension)? {
+                bytes
+            } else {
+                continue;
             };
-            let Some(bytes) = bytes else { continue };
-            self.charge(bytes.len() / BYTES_PER_STEP)?;
             return self
                 .source(&full_name, Origin::File, bytes, self.config.encoding)
                 .map(Some);
@@ -117,7 +116,15 @@ impl Engine<'_> {
         self.charge(1 + path.len() / BYTES_PER_STEP)?;
         let limit = Some(self.config.limits.file_bytes);
         let bytes = self.host.read_regular_file(path, limit);
-        Ok(bytes.ok().map(Rc::from))
+        bytes
+            .ok()
+            .map(|bytes| self.pay_for_file(bytes.into()))
+            .transpose()
+    }
+
+    fn pay_for_file(&mut self, bytes: Rc<[u8]>) -> Run<Rc<[u8]>> {
+        self.charge(bytes.len() / BYTES_PER_STEP)?;
+        Ok(bytes)
     }
 
     pub(crate) fn run_input(&mut self) -> Run<()> {

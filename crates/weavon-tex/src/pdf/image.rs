@@ -5,7 +5,6 @@ use std::rc::Rc;
 
 use crate::engine::{Engine, Run};
 use crate::error::Problem;
-use crate::files::BYTES_PER_STEP;
 use crate::node::{RUNNING, Rule};
 use crate::pdf::pages::{PageBoxes, PdfFile};
 use crate::postscript::Picture;
@@ -398,7 +397,6 @@ impl Engine<'_> {
         let Ok(page) = u32::try_from(page) else {
             return Ok(None);
         };
-        self.charge(bytes.len() / BYTES_PER_STEP)?;
         let Some(file) = PdfFile::open(self, bytes)? else {
             return Ok(None);
         };

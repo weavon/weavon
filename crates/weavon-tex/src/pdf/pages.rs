@@ -297,7 +297,6 @@ impl<'a> PdfFile<'a> {
         let mut count = 0;
         let mut page = None;
         while let Some((number, above)) = waiting.pop() {
-            engine.charge(1)?;
             let Some(index) = self.found(number) else {
                 continue;
             };

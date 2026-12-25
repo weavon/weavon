@@ -1,7 +1,7 @@
 //! Runs hostile programs and picture files in the PDF mode. Each run ends with
 //! a result, a reported problem or a limit.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::time::{Duration, Instant};
 
@@ -233,6 +233,30 @@ fn each_flood_of_pdf_commands_reaches_a_limit() -> Result<(), Halt> {
 }
 
 #[test]
+fn the_colors_of_a_stack_are_live_bytes() -> Result<(), Halt> {
+    let push = r"\hbox to1sp{\pdfcolorstack0 push{0 g}\hskip0pt minus1fil}";
+    let program = format!(r"\shipout\hbox{{\leaders{push}\hskip100pt}}");
+    let found = run_with(FileHost::default(), &program, small())?;
+    assert_eq!(found.end.err(), Some(Halt::Limit(Limit::LiveBytes)));
+    Ok(())
+}
+
+#[test]
+fn each_copy_of_a_literal_is_output() -> Result<(), Halt> {
+    let run_with_copies = |copies: usize| {
+        let longer = r"\edef\b{\b\b}".repeat(16);
+        let literal = r"\hbox to1pt{\pdfliteral{\b}\hskip0pt minus1fil}";
+        let program =
+            format!(r"\def\b{{x}}{longer}\shipout\hbox{{\leaders{literal}\hskip{copies}pt}}");
+        run_with(FileHost::default(), &program, small()).map(|found| found.end.err())
+    };
+    assert_eq!(run_with_copies(4)?, None);
+    let limit = Some(Halt::Limit(Limit::OutputBytes));
+    assert_eq!(run_with_copies(80)?, limit);
+    Ok(())
+}
+
+#[test]
 fn open_links_pay_for_each_box() -> Result<(), Halt> {
     let steps = |links: usize| {
         let open = r"\pdfstartlink goto name{x}".repeat(links);
@@ -241,7 +265,8 @@ fn open_links_pay_for_each_box() -> Result<(), Halt> {
         found.end.map(|_| found.steps)
     };
     let (none, many) = (steps(0)?, steps(1_000)?);
-    assert!(many - none > 1_000_000, "{none} {many}");
+    // Each box reads the open links at its start and at its end.
+    assert!(many - none > 2_000_000, "{none} {many}");
     Ok(())
 }
 
@@ -290,6 +315,38 @@ fn a_curve_after_a_closed_part_starts_where_the_part_starts() -> Result<(), Halt
 }
 
 #[test]
+fn each_test_for_a_primitive_pays_for_the_search() -> Result<(), Halt> {
+    let steps = |tests: usize| {
+        let found = run(&r"\ifpdfprimitive\relax\fi".repeat(tests))?;
+        found.end.map(|_| found.steps)
+    };
+    let extra = steps(1_000)? - steps(0)?;
+    assert!(extra > 64_000, "{extra}");
+    Ok(())
+}
+
+#[test]
+fn a_normal_deviate_pays_for_each_try() -> Result<(), Halt> {
+    let mut steps_of_length = BTreeMap::<usize, BTreeSet<u64>>::new();
+    for seed in 10..60 {
+        let mut host = FileHost::default();
+        let mut engine = Engine::new(&mut host, Config::default())?;
+        let number = r"\edef\x{\pdfnormaldeviate}\immediate\write16{\x}";
+        engine.push_text(
+            "test",
+            format!(r"{SETUP}\pdfsetrandomseed{seed} {number}\end"),
+        )?;
+        engine.run_text()?;
+        let digits = engine.messages().concat().len();
+        let steps = engine.steps();
+        steps_of_length.entry(digits).or_default().insert(steps);
+    }
+    let most = steps_of_length.values().map(BTreeSet::len).max();
+    assert!(most > Some(1), "{steps_of_length:?}");
+    Ok(())
+}
+
+#[test]
 fn the_numbers_of_a_literal_stay_in_their_range() -> Result<(), Halt> {
     let huge = "1".repeat(400);
     let program = format!(
@@ -300,6 +357,20 @@ fn the_numbers_of_a_literal_stay_in_their_range() -> Result<(), Halt> {
     let found = run(&program)?;
     let pages = found.end.expect("the numbers are not a limit");
     assert_eq!(pages.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn a_length_out_of_range_keeps_its_direction() -> Result<(), Halt> {
+    let found = run(r"\shipout\hbox{\pdfliteral{0 0 m 99999 0 l S}}")?;
+    let pages = found.end.expect("the line fits on a page");
+    let [DisplayItem::Graphic(Graphic::Drawing(line))] = &pages[0].items[..] else {
+        panic!("{:?} is not one line", pages[0].items);
+    };
+    let [Segment::Move(start), Segment::Line(end)] = line.path[..] else {
+        panic!("{:?} is not one line", line.path);
+    };
+    assert!(start.x < end.x, "{start:?} {end:?}");
     Ok(())
 }
 
@@ -399,24 +470,53 @@ fn a_cut_or_changed_pdf_file_has_an_end() {
     }
 }
 
+fn blank_object_stream(size: usize, header: usize) -> io::Result<Vec<u8>> {
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::best());
+    encoder.write_all(&vec![b' '; size])?;
+    let data = encoder.finish()?;
+    let keys = "/Type/ObjStm/N 1/Filter/FlateDecode";
+    let length = data.len();
+    let start = format!("%PDF-1.5\n5 0 obj\n<<{keys}/First {header}/Length {length}>>stream\n");
+    let end = "\nendstream\nendobj\ntrailer\n<</Root 1 0 R>>";
+    Ok([start.as_bytes(), &data, end.as_bytes()].concat())
+}
+
 #[test]
 fn a_stream_that_grows_much_reaches_a_limit() -> Result<(), Halt> {
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::best());
-    for _ in 0..1 << 10 {
-        encoder.write_all(&[b' '; 1 << 16]).expect("a vector grows");
-    }
-    let data = encoder.finish().expect("a vector grows");
-    assert!(data.len() < 1 << 17);
-    let mut file = format!(
-        "%PDF-1.5\n5 0 obj\n<</Type/ObjStm/N 1/First 4/Filter/FlateDecode/Length {}>>stream\n",
-        data.len()
-    )
-    .into_bytes();
-    file.extend(data);
-    file.extend(b"\nendstream\nendobj\ntrailer\n<</Root 1 0 R>>");
+    let file = blank_object_stream(1 << 26, 4).expect("a vector grows");
+    assert!(file.len() < 1 << 17);
     let host = FileHost::with("a.pdf", file);
     let found = run_with(host, r"\pdfximage{a.pdf}", small())?;
     assert_eq!(found.end.err(), Some(Halt::Limit(Limit::LiveBytes)));
+    Ok(())
+}
+
+#[test]
+fn a_picture_file_pays_for_its_parts() -> Result<(), Halt> {
+    let steps = |file: Vec<u8>| {
+        let host = FileHost::with("a.x", file);
+        let found = run_with(host, r"\pdfximage{a.x}", Limits::default())?;
+        found.end.map(|_| found.steps)
+    };
+    let junk = |start: &str| [start.as_bytes(), &[b'x'; 1 << 20]].concat();
+    let blanks = |header| blank_object_stream(1 << 20, header).expect("a vector grows");
+    let page = |blanks: usize| {
+        let page = format!("<</Type/Page{}>>", " ".repeat(blanks));
+        pdf(&[(1, "<</Pages 2 0 R>>"), (2, &page)], 1)
+    };
+    let none = steps(vec![])?;
+    for (name, file, least) in [
+        ("an unknown file", junk(""), 16_000),
+        ("a PNG file", junk("\u{89}PNG\r\n\x1a\n"), 16_000),
+        ("a PDF file", junk("%PDF-1.4\n"), 16_000),
+        ("objects", b"%PDF- obj"[..].repeat(100_000), 100_000),
+        ("a stream", blanks(4), 16_000),
+        ("a header of a stream", blanks(1 << 20), 1 << 20),
+        ("a page", page(500_000), 500_000),
+    ] {
+        let extra = steps(file)? - none;
+        assert!(extra >= least, "{name}: {extra}");
+    }
     Ok(())
 }
 

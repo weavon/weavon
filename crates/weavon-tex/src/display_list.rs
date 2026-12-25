@@ -567,8 +567,6 @@ impl DisplayPages<'_, '_> {
             }
             if let Some(form) = self.engine.pdf.form(number) {
                 waiting.extend(form.items.iter().filter_map(number_of));
-                let count = form.items.len();
-                self.engine.charge(count)?;
             }
         }
         for number in missing {

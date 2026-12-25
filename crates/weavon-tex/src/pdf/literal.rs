@@ -104,7 +104,6 @@ impl Engine<'_> {
         let mut start = None;
         let mut unknown: Option<Range<usize>> = None;
         while let Some((word, range)) = words.next() {
-            self.charge(range.len())?;
             let first = *start.get_or_insert(range.start);
             let operator = &text[range.clone()];
             match word {
