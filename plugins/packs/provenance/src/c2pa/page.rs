@@ -1,7 +1,9 @@
 use std::fmt::Write as _;
+use std::mem::ManuallyDrop;
 
 use weavon_ast::{Block, Inline};
-use weavon_plugin_kit::doc::{text_cell, words};
+use weavon_plugin_kit::doc::{Cell, words};
+use weavon_plugin_kit::work::check_fuel;
 use weavon_plugin_sdk::{Failure, Input, Output};
 
 use super::cbor::Value;
@@ -13,20 +15,26 @@ use super::store::{
 };
 use crate::digest::Budget;
 use crate::finding::Level;
-use crate::page::{Cell, Page, code, code_cell, count, text_units};
+use crate::page::{Page, code, count, text_units};
 
 /// The deepest list of the data of an assertion. A deeper value shows only
 /// its number of values.
 const MAX_LIST_DEPTH: usize = 8;
 /// The measured fuel to read a byte of the store.
 const UNITS_PER_STORE_BYTE: u64 = 2;
+/// The most fuel to read the boxes, and again to read their values. It scales with the
+/// fuel of the host, and the other fuel is for the output.
+const PARSE_UNITS: u64 = 18_000_000;
+/// The cap of the scaled number. The boxes and the values then fit in the memory of the
+/// module.
+const MAX_PARSE_UNITS: u64 = 80_000_000;
 const UNITS_PER_BOX: u64 = 4_000;
 const UNITS_PER_CONTENT: u64 = 6_000;
 /// The longest byte string that the output shows as digits.
 const MAX_SHOWN_BYTES: usize = 64;
 
 pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
-    let mut budget = Budget::credentials();
+    let mut budget = Budget::credentials(input);
     let (container, found) = container::open(input, &mut budget)?;
     let Some(found) = found else {
         let mut page = Page::start(output, "Content Credentials")?;
@@ -39,15 +47,19 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     budget
         .work()
         .spend(found.bytes.len(), UNITS_PER_STORE_BYTE)?;
-    let boxes = jumbf::parse_with(&found.bytes, budget.work())?;
+    let work = budget.work();
+    let parse_units = input.scale(PARSE_UNITS).min(MAX_PARSE_UNITS);
+    // To release the boxes and the values uses more fuel than the run can keep.
+    let boxes = work.with_cap(parse_units, || jumbf::parse_with(&found.bytes, work))?;
+    let boxes = ManuallyDrop::new(boxes);
     if !boxes.superboxes.iter().any(|found| found.kind == STORE) {
         budget.need(boxes_units(&boxes))?;
         return write_boxes(&boxes, output);
     }
-    let store = Store::parse(&boxes, &budget)?;
-    // The measured fuel of the output is below five eighths of its units.
-    let units: u64 = store.manifests.iter().map(manifest_units).sum();
-    budget.need(units / 8 * 5)?;
+    let store = work.with_cap(parse_units, || Store::parse(&boxes, &budget))?;
+    let store = ManuallyDrop::new(store);
+    let units = store.manifests.iter().map(manifest_units).sum();
+    budget.need(output_units(units))?;
     let mut asset = None;
     if container != Container::Jumbf {
         asset = Some(Asset {
@@ -76,11 +88,11 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
         "The digests of the Content Credentials have no error. The plugin does not verify the value of a signature."
     })?;
     page.facts([
-        ("Container", words(container.name())),
-        ("Manifests", words(&store.manifests.len().to_string())),
+        ("Container", Cell::text(container.name())),
+        ("Manifests", Cell::text(&store.manifests.len().to_string())),
         (
             "Manifest store",
-            words(&count(found.bytes.len(), "byte", "bytes")),
+            Cell::text(&count(found.bytes.len(), "byte", "bytes")),
         ),
     ])?;
     page.findings(&report.findings)?;
@@ -107,7 +119,12 @@ fn without_failed<'m>(
     assertions.filter(|(_, check)| *check != Check::Failed)
 }
 
-/// The measured fuel to write a value of an assertion.
+/// The measured fuel of the output is below five eighths of its `units`.
+fn output_units(units: u64) -> u64 {
+    units / 8 * 5
+}
+
+/// The units to write a value of an assertion.
 fn shown_units(value: &Value) -> u64 {
     match value {
         Value::Text(text) => 3_600 + text_units(text),
@@ -154,33 +171,33 @@ fn write_manifest(
     page: &mut Page<'_>,
 ) -> Result<(), Failure> {
     let mut facts = vec![
-        ("Label", code(manifest.label)),
-        ("Title", words(manifest.text("dc:title"))),
-        ("Format", words(manifest.text("dc:format"))),
-        ("Instance", code(manifest.text("instanceID"))),
-        ("Claim generator", words(&manifest.generator())),
+        ("Label", Cell::code(manifest.label)),
+        ("Title", Cell::text(manifest.text("dc:title"))),
+        ("Format", Cell::text(manifest.text("dc:format"))),
+        ("Instance", Cell::code(manifest.text("instanceID"))),
+        ("Claim generator", Cell::text(&manifest.generator())),
     ];
     if manifest.is_update {
-        facts.push(("Type", words("Update manifest")));
+        facts.push(("Type", Cell::text("Update manifest")));
     }
     if let Some(signature) = &manifest.signature {
         facts.push((
             "Signature algorithm",
-            words(signature.algorithm.unwrap_or("Unknown")),
+            Cell::text(signature.algorithm.unwrap_or("Unknown")),
         ));
         if let Some(signer) = signature.certificates.first() {
-            facts.push(("Signer", words(&signer.subject)));
-            facts.push(("Organization", words(&signer.organization)));
-            facts.push(("Issuer", words(&signer.issuer)));
+            facts.push(("Signer", Cell::text(&signer.subject)));
+            facts.push(("Organization", Cell::text(&signer.organization)));
+            facts.push(("Issuer", Cell::text(&signer.issuer)));
             let dates = format!("{} to {}", signer.not_before, signer.not_after);
-            facts.push(("Certificate validity", words(&dates)));
+            facts.push(("Certificate validity", Cell::text(&dates)));
         }
         let time = match &signature.time {
             TimeStamp::None => "None",
             TimeStamp::At(time) => &format!("{time}, not verified"),
             TimeStamp::Several => "Not known",
         };
-        facts.push(("Time stamp", words(time)));
+        facts.push(("Time stamp", Cell::text(time)));
     }
     page.facts(facts)?;
 
@@ -229,12 +246,12 @@ fn write_manifest(
             Content::Other => "Other".to_owned(),
         };
         vec![
-            code_cell(assertion.label),
-            text_cell(&content),
+            Cell::code(assertion.label),
+            Cell::text(&content),
             check_cell(check),
         ]
     });
-    page.table(&["Assertion", "Content", "Check"], rows.collect())?;
+    page.table(&["Assertion", "Content", "Check"], rows)?;
     for (assertion, _) in without_failed(manifest, checks) {
         write_data(assertion, page)?;
     }
@@ -247,7 +264,7 @@ fn field<'v>(value: &'v Value, name: &str) -> &'v str {
 }
 
 fn check_cell(check: Check) -> Cell {
-    text_cell(match check {
+    Cell::text(match check {
         Check::Match => "",
         Check::Failed => "failed",
         Check::NotChecked => "not checked",
@@ -265,10 +282,10 @@ fn action_row(action: &Value, check: Check) -> Vec<Cell> {
     };
     let source = field(action, "digitalSourceType");
     vec![
-        code_cell(field(action, "action")),
-        text_cell(field(action, "when")),
-        text_cell(&program),
-        text_cell(source.rsplit('/').next().unwrap_or(source)),
+        Cell::code(field(action, "action")),
+        Cell::text(field(action, "when")),
+        Cell::text(&program),
+        Cell::text(source.rsplit('/').next().unwrap_or(source)),
         check_cell(check),
     ]
 }
@@ -277,10 +294,10 @@ fn ingredient_row(ingredient: &Value, check: Check) -> Vec<Cell> {
     let label = ingredient_manifest(ingredient).map(|manifest| field(manifest, "url"));
     let label = label.and_then(|url| url.rsplit('/').next());
     vec![
-        text_cell(field(ingredient, "dc:title")),
-        text_cell(field(ingredient, "dc:format")),
-        text_cell(field(ingredient, "relationship")),
-        code_cell(label.unwrap_or_default()),
+        Cell::text(field(ingredient, "dc:title")),
+        Cell::text(field(ingredient, "dc:format")),
+        Cell::text(field(ingredient, "relationship")),
+        Cell::code(label.unwrap_or_default()),
         check_cell(check),
     ]
 }
@@ -294,6 +311,7 @@ fn write_data(assertion: &Assertion<'_>, page: &mut Page<'_>) -> Result<(), Fail
         return Ok(());
     }
     page.heading(3, assertion.label)?;
+    check_fuel(output_units(shown_units(data)))?;
     for block in blocks(data, 0) {
         page.block(&block)?;
     }

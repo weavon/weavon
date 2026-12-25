@@ -4,14 +4,13 @@
 use std::collections::{HashMap, HashSet};
 
 use weavon_archive::xml::XmlElement;
-use weavon_ast::{Block, Inline};
-use weavon_plugin_kit::doc::{text_cell, words};
+use weavon_plugin_kit::doc::{Cell, Item};
 use weavon_plugin_sdk::{Failure, Output};
 
 use super::premis::{NAMESPACE, Premis, check_digest};
 use crate::digest::Algorithm;
 use crate::finding::Findings;
-use crate::page::{Cell, Page, code, code_cell};
+use crate::page::Page;
 use crate::xml::{Writer, child_text, descendants, plain_text, value};
 
 /// A file of the file section.
@@ -367,34 +366,49 @@ impl Division<'_> {
         }
         xml.close();
     }
+}
 
-    fn blocks(&self, files: &HashMap<&str, &str>) -> Cell {
-        let mut text = Vec::new();
-        for part in [words(self.label), words(self.kind)] {
-            if part.is_empty() {
-                continue;
+/// An item of the list that shows the structural map.
+#[derive(Clone, Copy)]
+struct Part<'m> {
+    content: PartContent<'m>,
+    /// The name of each file, by its identifier.
+    names: &'m HashMap<&'m str, &'m str>,
+}
+
+#[derive(Clone, Copy)]
+enum PartContent<'m> {
+    Division(&'m Division<'m>),
+    File(&'m str),
+}
+
+impl Item for Part<'_> {
+    fn texts(&self) -> (Cell, Cell) {
+        let division = match self.content {
+            PartContent::Division(division) => division,
+            PartContent::File(id) => {
+                let name = self.names.get(id).copied().unwrap_or(id);
+                return (Cell::code(name), Cell::default());
             }
-            if text.is_empty() {
-                text = part;
-            } else {
-                text.extend([Inline::Space, Inline::Emph(part)]);
-            }
+        };
+        let label = Cell::text(division.label);
+        let kind = Cell::text(division.kind);
+        match (label.is_empty(), kind.is_empty()) {
+            (false, _) => (label, kind),
+            (true, false) => (kind, label),
+            (true, true) => (Cell::text("Division"), label),
         }
-        if text.is_empty() {
-            text = words("Division");
-        }
-        let names = self
-            .files
-            .iter()
-            .map(|id| vec![Block::Plain(code(files.get(id).unwrap_or(id)))]);
-        let items: Vec<Cell> = names
-            .chain(self.children.iter().map(|child| child.blocks(files)))
-            .collect();
-        let mut blocks = vec![Block::Plain(text)];
-        if !items.is_empty() {
-            blocks.push(Block::BulletList(items));
-        }
-        blocks
+    }
+
+    fn children(&self) -> Vec<Self> {
+        let PartContent::Division(division) = self.content else {
+            return Vec::new();
+        };
+        let files = division.files.iter().map(|id| PartContent::File(id));
+        let divisions = division.children.iter().map(PartContent::Division);
+        let contents = files.chain(divisions);
+        let names = self.names;
+        contents.map(|content| Part { content, names }).collect()
     }
 }
 
@@ -447,10 +461,10 @@ pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failur
     let title = title.into_iter().find(|text| !text.is_empty());
     let mut page = Page::start(output, title.unwrap_or_default())?;
     let mut facts = vec![
-        ("Object", code(mets.object_id)),
-        ("Type", words(mets.kind)),
-        ("Created", words(mets.created)),
-        ("Files", words(&mets.files.len().to_string())),
+        ("Object", Cell::code(mets.object_id)),
+        ("Type", Cell::text(mets.kind)),
+        ("Created", Cell::text(mets.created)),
+        ("Files", Cell::text(&mets.files.len().to_string())),
     ];
     for (role, kind, name) in &mets.agents {
         let kind = if kind.is_empty() {
@@ -459,7 +473,7 @@ pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failur
             format!(" ({})", kind.to_lowercase())
         };
         let text = format!("{name}, {}{kind}", role.to_lowercase());
-        facts.push(("Agent", words(&text)));
+        facts.push(("Agent", Cell::text(&text)));
     }
     page.facts(facts)?;
     page.findings(&mets.check())?;
@@ -468,24 +482,24 @@ pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failur
         page.facts(
             mets.description
                 .iter()
-                .map(|(name, text)| (*name, words(text))),
+                .map(|(name, text)| (*name, Cell::text(text))),
         )?;
     }
     if !mets.files.is_empty() {
         page.heading(1, "Files")?;
         let rows = mets.files.iter().map(|file| {
             vec![
-                code_cell(file.name()),
-                text_cell(file.usage),
-                text_cell(file.mime),
-                text_cell(file.size),
-                text_cell(file.algorithm),
-                code_cell(file.digest),
+                Cell::code(file.name()),
+                Cell::text(file.usage),
+                Cell::text(file.mime),
+                Cell::text(file.size),
+                Cell::text(file.algorithm),
+                Cell::code(file.digest),
             ]
         });
         page.table(
             &["File", "Use", "Media type", "Bytes", "Algorithm", "Digest"],
-            rows.collect(),
+            rows,
         )?;
     }
     if !mets.structure.is_empty() {
@@ -495,8 +509,11 @@ pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failur
             .iter()
             .map(|file| (file.id, file.name()))
             .collect();
-        let items = mets.structure.iter().map(|part| part.blocks(&names));
-        page.block(&Block::BulletList(items.collect()))?;
+        let parts = mets.structure.iter().map(|division| Part {
+            content: PartContent::Division(division),
+            names: &names,
+        });
+        page.nested_list(&parts.collect::<Vec<_>>())?;
     }
     mets.premis.write_tables(&mut page)?;
     page.finish()

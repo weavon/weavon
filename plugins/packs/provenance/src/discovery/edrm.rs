@@ -5,13 +5,13 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use weavon_archive::xml::XmlElement;
-use weavon_plugin_kit::doc::{text_cell, words};
+use weavon_plugin_kit::doc::Cell;
 use weavon_plugin_sdk::{Failure, Output};
 
 use super::concordance::{Role, id_cell};
 use crate::digest::Digest;
 use crate::finding::Findings;
-use crate::page::{Cell, Page};
+use crate::page::Page;
 use crate::xml::{Writer, child_text, descendants};
 
 /// A load file. Its texts are parts of the XML document.
@@ -424,10 +424,10 @@ pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failur
     page.facts([
         (
             "Format",
-            words(&format!("EDRM XML {}", version.trim_matches('.'))),
+            Cell::text(&format!("EDRM XML {}", version.trim_matches('.'))),
         ),
-        ("Interchange", words(package.interchange)),
-        ("Documents", words(&documents.len().to_string())),
+        ("Interchange", Cell::text(package.interchange)),
+        ("Documents", Cell::text(&documents.len().to_string())),
     ])?;
     page.findings(&package.check())?;
     let mut custodians: BTreeMap<&str, usize> = BTreeMap::new();
@@ -439,8 +439,8 @@ pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failur
         page.heading(1, "Custodians")?;
         let rows = custodians
             .iter()
-            .map(|(name, number)| vec![text_cell(name), text_cell(&number.to_string())]);
-        page.table(&["Custodian", "Documents"], rows.collect())?;
+            .map(|(name, number)| vec![Cell::text(name), Cell::text(&number.to_string())]);
+        page.table(&["Custodian", "Documents"], rows)?;
     }
     write_privilege_log(&documents, &mut page)?;
     for batch in &package.batches {
@@ -456,7 +456,7 @@ fn is_claim(text: &str) -> bool {
 }
 
 fn write_privilege_log(documents: &[&Document<'_>], page: &mut Page<'_>) -> Result<(), Failure> {
-    let rows: Vec<Vec<Cell>> = documents
+    let mut rows = documents
         .iter()
         .filter_map(|document| {
             let privilege = document
@@ -464,12 +464,12 @@ fn write_privilege_log(documents: &[&Document<'_>], page: &mut Page<'_>) -> Resu
                 .filter(|text| is_claim(text))?;
             Some(vec![
                 id_cell(document.id),
-                text_cell(document.custodian()),
-                text_cell(privilege),
+                Cell::text(document.custodian()),
+                Cell::text(privilege),
             ])
         })
-        .collect();
-    if rows.is_empty() {
+        .peekable();
+    if rows.peek().is_none() {
         return Ok(());
     }
     page.heading(1, "Privilege log")?;
@@ -501,22 +501,22 @@ fn write_batch(batch: &Batch<'_>, page: &mut Page<'_>) -> Result<(), Failure> {
             },
         )?;
         let mut facts = vec![
-            ("Type", words(document.kind)),
-            ("Media type", words(document.mime)),
-            ("Custodian", words(document.custodian())),
+            ("Type", Cell::text(document.kind)),
+            ("Media type", Cell::text(document.mime)),
+            ("Custodian", Cell::text(document.custodian())),
         ];
         for location in &document.locations {
-            facts.push(("Location", words(location.uri)));
+            facts.push(("Location", Cell::text(location.uri)));
         }
         for relationship in parents.get(document.id).into_iter().flatten() {
             let text = format!("{} ({})", relationship.parent, relationship.kind);
-            facts.push(("Parent", words(&text)));
+            facts.push(("Parent", Cell::text(&text)));
         }
         facts.extend(
             document
                 .tags
                 .iter()
-                .map(|(name, value)| (*name, words(value))),
+                .map(|(name, value)| (*name, Cell::text(value))),
         );
         page.facts(facts)?;
         let rows = document.files.iter().map(|file| {
@@ -529,26 +529,23 @@ fn write_batch(batch: &Batch<'_>, page: &mut Page<'_>) -> Result<(), Failure> {
             };
             vec![
                 id_cell(&path),
-                text_cell(file.kind),
-                text_cell(file.size),
-                text_cell(file.algorithm().map_or("", |algorithm| algorithm.name())),
+                Cell::text(file.kind),
+                Cell::text(file.size),
+                Cell::text(file.algorithm().map_or("", |algorithm| algorithm.name())),
                 id_cell(file.hash),
             ]
         });
-        page.table(
-            &["File", "Type", "Bytes", "Algorithm", "Digest"],
-            rows.collect(),
-        )?;
+        page.table(&["File", "Type", "Bytes", "Algorithm", "Digest"], rows)?;
     }
     if !batch.folders.is_empty() {
         page.heading(2, "Folders")?;
         let rows = batch.folders.iter().map(|folder| {
             vec![
-                text_cell(&folder.path.join(" / ")),
-                text_cell(&folder.documents.join(", ")),
+                Cell::text(&folder.path.join(" / ")),
+                Cell::text(&folder.documents.join(", ")),
             ]
         });
-        page.table(&["Folder", "Documents"], rows.collect())?;
+        page.table(&["Folder", "Documents"], rows)?;
     }
     Ok(())
 }

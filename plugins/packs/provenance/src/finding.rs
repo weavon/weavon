@@ -50,6 +50,9 @@ pub struct Findings {
 /// changes only the counts.
 pub const MAX_FINDINGS: usize = 500;
 
+/// The measured fuel to make [`MAX_FINDINGS`] findings.
+pub(crate) const UNITS_OF_FINDINGS: u64 = 2_000_000;
+
 impl Findings {
     /// Adds a finding. The list does not keep a finding with
     /// [`Level::Passed`].

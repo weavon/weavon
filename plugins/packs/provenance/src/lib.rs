@@ -33,6 +33,9 @@ pub mod preservation;
 pub mod spacing;
 mod xml;
 
+use std::mem::ManuallyDrop;
+
+use weavon_plugin_kit::work::check_fuel;
 use weavon_plugin_kit::xml::{MAX_XML_BYTES, SNIFF_BYTES, local, root_name};
 use weavon_plugin_kit::{read, read_all, zip};
 use weavon_plugin_sdk::{Failure, Input, Output};
@@ -73,20 +76,36 @@ pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
             "mets" => mets::write,
             _ => return Err(Failure::UnknownFormat),
         };
+        check_fuel(input.len().saturating_mul(UNITS_PER_READ_BYTE))?;
         let bytes = read_all(input, MAX_XML_BYTES)?;
-        let document = weavon_plugin_kit::xml::parse(&bytes, false)?;
+        let units = xml::units(&bytes);
+        check_fuel(units)?;
+        // The run ends after the document, so it uses no fuel to release the document.
+        let document = ManuallyDrop::new(weavon_plugin_kit::xml::parse(&bytes, false)?);
+        // The checks of the document use less than a half of these units.
+        check_fuel(units / 2)?;
         return write(document.root(), output);
     }
-    write_text(read_all(input, MAX_TEXT_BYTES)?, output)
+    check_fuel(input.len().saturating_mul(UNITS_PER_BYTE_OF_TEXT_FILE))?;
+    write_text(
+        read_all(input, MAX_TEXT_BYTES)?,
+        Budget::plugin(input),
+        output,
+    )
 }
 
+/// The measured fuel to get one byte of an XML file from the host, before the parser
+/// starts.
+const UNITS_PER_READ_BYTE: u64 = 35;
+/// The measured fuel for one byte of a text file with its output. No text file needs
+/// less.
+const UNITS_PER_BYTE_OF_TEXT_FILE: u64 = 64;
 /// The measured fuel to read one byte of a text file, and one line with no
 /// text. No line of these formats needs less.
 const UNITS_PER_TEXT_BYTE: u64 = 12;
 const UNITS_PER_LINE_END: u64 = 330;
 
-fn write_text(bytes: Vec<u8>, output: &mut Output) -> Result<(), Failure> {
-    let mut budget = Budget::plugin();
+fn write_text(bytes: Vec<u8>, mut budget: Budget, output: &mut Output) -> Result<(), Failure> {
     budget.work().spend(bytes.len(), UNITS_PER_TEXT_BYTE)?;
     let line_ends = bytes.iter().filter(|byte| matches!(byte, b'\n' | b'\r'));
     budget.work().spend(line_ends.count(), UNITS_PER_LINE_END)?;
@@ -96,7 +115,7 @@ fn write_text(bytes: Vec<u8>, output: &mut Output) -> Result<(), Failure> {
         return concordance::write(&decoded, output);
     }
     if text.trim_start().starts_with(['{', '[']) {
-        return audit::write(text, output);
+        return audit::write(text, &mut budget, output);
     }
     if bagit::manifest::detect(text).is_some() {
         return bagit::write_manifest(text, &mut budget, output);

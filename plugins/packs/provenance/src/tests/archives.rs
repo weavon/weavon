@@ -71,16 +71,17 @@ fn damaged_archive_entry_is_not_a_digest_mismatch() {
     );
 }
 
-fn verified(file: &'static [u8], budget: fn() -> Budget) -> Report {
-    use std::cell::RefCell;
+fn verified(file: &'static [u8], budget: fn(&Input) -> Budget) -> Report {
+    use std::cell::{Cell, RefCell};
+    type ForInput = fn(&Input) -> Budget;
     thread_local!(static REPORT: RefCell<Option<Report>> = const { RefCell::new(None) });
-    thread_local!(static BUDGET: RefCell<Option<Budget>> = const { RefCell::new(None) });
+    thread_local!(static BUDGET: Cell<Option<ForInput>> = const { Cell::new(None) });
     fn run(input: &Input, _: &mut Output) -> Result<(), Failure> {
-        let mut budget = BUDGET.take().ok_or(Failure::Input)?;
+        let mut budget = BUDGET.take().ok_or(Failure::Input)?(input);
         REPORT.set(Some(verify(input, &mut budget)?));
         Ok(())
     }
-    BUDGET.set(Some(budget()));
+    BUDGET.set(Some(budget));
     assert_eq!(run_on_bytes(run, file).status, 0);
     REPORT.take().expect("the bag has a report")
 }
@@ -562,7 +563,10 @@ fn budget_leaves_a_digest_unchecked_and_does_not_hide_it() {
     };
     let bag = builder(vec![note(), large]).zip().expect("the bag builds");
     let bag: &'static [u8] = bag.leak();
-    assert_eq!(verified(bag, Budget::unlimited).summary(), Summary::Valid);
+    assert_eq!(
+        verified(bag, |_| Budget::unlimited()).summary(),
+        Summary::Valid
+    );
     let report = verified(bag, Budget::plugin);
     assert_eq!(report.summary(), Summary::NotFullyChecked);
     let first = |file: usize| report.payload[file].checks[0];

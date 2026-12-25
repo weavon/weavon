@@ -4,13 +4,13 @@
 use std::collections::{HashMap, HashSet};
 
 use weavon_archive::xml::XmlElement;
-use weavon_plugin_kit::doc::{text_cell, words};
+use weavon_plugin_kit::doc::Cell;
 use weavon_plugin_kit::xml::local;
 use weavon_plugin_sdk::{Failure, Output};
 
 use crate::digest::{Algorithm, Digest};
 use crate::finding::{Findings, Level};
-use crate::page::{Page, code_cell};
+use crate::page::Page;
 use crate::xml::{Writer, child_text, descendants, value};
 
 /// A set of PREMIS entities. Its texts are parts of the XML document.
@@ -267,13 +267,13 @@ impl<'e> Premis<'e> {
                 let format = [object.format, object.format_version].join(" ");
                 let (algorithm, digest) = object.fixity.first().copied().unwrap_or_default();
                 vec![
-                    code_cell(object.name()),
-                    text_cell(object.category),
-                    text_cell(object.original_name),
-                    text_cell(format.trim()),
-                    text_cell(object.size),
-                    text_cell(algorithm),
-                    code_cell(digest),
+                    Cell::code(object.name()),
+                    Cell::text(object.category),
+                    Cell::text(object.original_name),
+                    Cell::text(format.trim()),
+                    Cell::text(object.size),
+                    Cell::text(algorithm),
+                    Cell::code(digest),
                 ]
             });
             page.table(
@@ -286,7 +286,7 @@ impl<'e> Premis<'e> {
                     "Algorithm",
                     "Digest",
                 ],
-                rows.collect(),
+                rows,
             )?;
         }
         if !self.events.is_empty() {
@@ -302,29 +302,29 @@ impl<'e> Premis<'e> {
                     .collect();
                 let objects: Vec<&str> = event.objects.iter().map(|link| link.value).collect();
                 vec![
-                    text_cell(event.time),
-                    text_cell(event.kind),
-                    text_cell(event.outcome),
-                    text_cell(event.detail),
-                    text_cell(&agents.join(", ")),
-                    text_cell(&objects.join(", ")),
+                    Cell::text(event.time),
+                    Cell::text(event.kind),
+                    Cell::text(event.outcome),
+                    Cell::text(event.detail),
+                    Cell::text(&agents.join(", ")),
+                    Cell::text(&objects.join(", ")),
                 ]
             });
             page.table(
                 &["Time", "Event", "Outcome", "Detail", "Agents", "Objects"],
-                rows.collect(),
+                rows,
             )?;
         }
         if !self.agents.is_empty() {
             page.heading(1, "Agents")?;
             let rows = self.agents.iter().map(|agent| {
                 vec![
-                    code_cell(agent.identifier.value),
-                    text_cell(agent.name),
-                    text_cell(agent.kind),
+                    Cell::code(agent.identifier.value),
+                    Cell::text(agent.name),
+                    Cell::text(agent.kind),
                 ]
             });
-            page.table(&["Agent", "Name", "Type"], rows.collect())?;
+            page.table(&["Agent", "Name", "Type"], rows)?;
         }
         Ok(())
     }
@@ -487,10 +487,10 @@ pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failur
     }
     let mut page = Page::start(output, "PREMIS preservation metadata")?;
     page.facts([
-        ("Version", words(value(root, "version"))),
-        ("Objects", words(&premis.objects.len().to_string())),
-        ("Events", words(&premis.events.len().to_string())),
-        ("Agents", words(&premis.agents.len().to_string())),
+        ("Version", Cell::text(value(root, "version"))),
+        ("Objects", Cell::text(&premis.objects.len().to_string())),
+        ("Events", Cell::text(&premis.events.len().to_string())),
+        ("Agents", Cell::text(&premis.agents.len().to_string())),
     ])?;
     page.findings(&premis.check())?;
     premis.write_tables(&mut page)?;

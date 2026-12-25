@@ -95,7 +95,7 @@ A bag can have only one payload manifest and one tag manifest for each algorithm
 
 Files that are not in the folder of the bag give a warning. The plugin compares paths with regard to case, so `data/a` and `data/A` are two files. The plugin reads the central directory of a ZIP archive, and it does not find an entry that only a local header names.
 
-The fuel of one run is not sufficient for the digests of a large bag. The plugin then checks the strongest algorithm first, gives the result `not checked` for the other digests, and does not call the bag valid. A Rust program can call `provenance::bagit::verify` with `Budget::unlimited()`.
+The digests of a large bag can need more fuel than one run has. The plugin then checks the strongest algorithm first, gives the result `not checked` for the other digests, and does not call the bag valid. A Rust program can call `provenance::bagit::verify` with `Budget::unlimited()`.
 
 ## PREMIS and METS
 
@@ -180,6 +180,7 @@ An input that passes a cap ends with the failure `Limit`.
 | Steps of a bag that give no output | `Budget::plugin` in `src/digest.rs` |
 | Size of a manifest store, and segments, chunks, tags, and boxes of an image or a video | the constants in `src/c2pa/container.rs` |
 | Places in a PDF file with the type of a manifest store | `MAX_MATCHES` in `src/c2pa/scan.rs` |
+| Boxes and values of a manifest store | `MAX_PARSE_UNITS` in `src/c2pa/page.rs` |
 | Depth of JUMBF boxes and of CBOR values | `MAX_DEPTH` in `src/c2pa/jumbf.rs` and in `src/c2pa/cbor.rs` |
 | JSON values of a C2PA assertion | `MAX_JSON_VALUES` in `src/c2pa/store.rs` |
 | Steps to read and to write Content Credentials | `Budget::credentials` in `src/digest.rs` |
@@ -187,28 +188,31 @@ An input that passes a cap ends with the failure `Limit`.
 
 ## Fuel
 
-The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. The fuel sets the largest file before the other caps.
+The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. The fuel usually sets the largest file before the other caps.
 
-| Content | Fuel | Restricted limit, 25 million | Library default, 50 million |
+| Content | Fuel | `weavon --sandbox`, 25 million | `weavon`, 500 million |
 | --- | --- | --- | --- |
-| Concordance document with 8 fields | approximately 42,000 | 550 | 1,100 |
-| Concordance document with 20 fields | approximately 140,000 | 170 | 340 |
-| Opticon page image | approximately 18,000 | 1,400 | 2,800 |
-| EDRM document with 3 tags and 2 files | approximately 300,000 | 80 | 160 |
-| PREMIS event | approximately 210,000 | 110 | 230 |
-| METS file with a page | approximately 92,000 | 270 | 540 |
-| Audit trail event | approximately 35,000 | 650 | 1,350 |
-| File of a bag with one manifest, without the digest | approximately 52,000 | 480 | 960 |
-| C2PA manifest, without its assertions | approximately 21,000 | 1,100 | the same |
-| C2PA assertion that the claim does not name | approximately 11,700 | 1,900 | the same |
-| One byte of a SHA-512 or SHA-384 digest | approximately 100 | 150,000 | the same |
-| One byte of a SHA-256 digest | approximately 140 | 105,000 | the same |
-| One byte of text in a tar archive with gzip compression, before the compression | approximately 50 | 420,000 | the same |
-| One byte of a PDF file, to find the manifest store | approximately 3 | 8,000,000 | 10,000,000 |
+| Concordance document with 8 fields | approximately 38,000 | 600 | 13,000 |
+| Concordance document with 20 fields | approximately 110,000 | 200 | 4,500 |
+| Opticon page image | approximately 19,000 | 1,150 | 26,000 |
+| EDRM document with 3 tags and 2 files | approximately 175,000 | 130 | 2,800 |
+| PREMIS event with an outcome and no detail | approximately 53,000 | 430 | 8,300 |
+| METS file with a page | approximately 57,000 | 400 | 8,600 |
+| Audit trail event | approximately 34,000 | 680 | 14,000 |
+| File of a bag with one manifest, without the digest | approximately 40,000 | 600 | 11,800 |
+| File of a bag with approximately 2,000 letters and a SHA-256 digest | approximately 305,000 | 65 | 1,300 |
+| C2PA manifest with its signature and no assertion | approximately 110,000 | 190 | 1,100 |
+| C2PA assertion that the claim does not name | approximately 19,000 | 650 | 11,000 |
+| One byte of a SHA-512 or SHA-384 digest | approximately 85 | 215,000 | 4,100,000 |
+| One byte of a SHA-256 digest | approximately 130 | 150,000 | 3,000,000 |
+| One byte of text in a tar archive with gzip compression, before the compression | approximately 16 | 1,300,000 | 4,100,000 |
+| One byte of a PDF file, to find the manifest store | approximately 2 | 10,000,000 | 180,000,000 |
 
-The plugin cannot read the fuel limit of the host. So one run has a fixed budget (`Budget::plugin` in `src/digest.rs`), which fits the restricted limit. A digest that does not fit gets the result `not checked`.
+Each number is the largest input that converts, and all its parts have the same simple content. The number for a digest is the length of one file of a bag whose digests have all their checks. A tar archive with gzip compression also has the cap `MAX_TAR_IN_MEMORY_BYTES`.
 
-The steps of a bag that give no output also use the budget, and the run ends with `Limit` when a step does not fit. Examples are a folder, a line that a manifest repeats, and the decompression of a tar archive. A step that gives output uses only a part of the budget, so a large bag can use the full limit of the host.
+The plugin reads the fuel limit of the host at the start of the run, and the budget of the run (`Budget::plugin` in `src/digest.rs`) scales with this limit. A digest that does not fit in the budget, or in the fuel that is left, gets the result `not checked`.
+
+The steps of a bag that give no output also use the budget. Examples are a folder, a line that a manifest repeats, and the decompression of a tar archive. The run ends with `Limit` when a step does not fit. The plugin also asks the host for the fuel that is left before it reads a file, a record, or an XML document, and before it writes a row. So a file that is too large ends with `Limit`.
 
 A file with Content Credentials has a different budget (`Budget::credentials`). It has the measured fuel of each box, value, key, certificate, manifest, assertion, and result. The run ends with `Limit` when these steps do not fit. The digest of a short assertion has priority over the digest of a picture.
 

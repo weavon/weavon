@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use weavon_plugin_kit::work::check_fuel;
 use weavon_plugin_sdk::{Failure, Input};
 
 use super::manifest::{self, Entry, Fetch};
@@ -90,8 +91,10 @@ impl Report {
 
 const PAYLOAD: &str = "data/";
 
-/// The fuel that the digests leave for one file or one line of a manifest.
-const RESERVED_PER_ITEM: u64 = 23_000;
+/// The fuel that the digests leave for one file or one line of a manifest, and for
+/// each byte of its path.
+const RESERVED_PER_ITEM: u64 = 5_000;
+const RESERVED_PER_PATH_BYTE: u64 = 15;
 /// The measured fuel to write one file, without its path.
 const UNITS_PER_FILE: u64 = 10_000;
 /// The measured fuel to read one line of a manifest and to write its result,
@@ -192,10 +195,14 @@ pub fn verify(input: &Input, budget: &mut Budget) -> Result<Report, Failure> {
     };
     let manifests = manifests(&mut source, &mut files, &mut report, budget)?;
     check_names(&manifests, &files.list, &mut report, budget)?;
-    let entries = manifests.iter().map(|manifest| manifest.entries.len());
-    let items = files.list.len() + entries.sum::<usize>();
-    budget.reserve(items as u64 * RESERVED_PER_ITEM);
-    budget.spend_output(report.findings.units())?;
+    let entries = manifests.iter().flat_map(|manifest| &manifest.entries);
+    let paths = files.list.iter().map(|file| &file.path);
+    let paths = paths.chain(entries.map(|(entry, _)| &entry.path));
+    let reserved = paths.map(|path| RESERVED_PER_ITEM + path.len() as u64 * RESERVED_PER_PATH_BYTE);
+    budget.reserve(reserved.sum());
+    let findings = report.findings.units();
+    budget.spend_output(findings)?;
+    budget.keep_after_digests(findings);
     digests(
         &mut source,
         &manifests,
@@ -291,6 +298,7 @@ fn manifests(
         let text = source.text(&path, budget)?.unwrap_or_default();
         let mut entries = Vec::new();
         for entry in manifest::entries(&text.text) {
+            check_fuel(0)?;
             let entry = entry?;
             if entry.digest.0.len() != algorithm.digest_len() {
                 let name = algorithm.name();
@@ -399,7 +407,9 @@ fn digests(
             let file = &mut files[*index];
             let check = match file.len {
                 None => Check::Missing,
-                Some(len) if !budget.take(algorithm, len) => Check::NotChecked,
+                Some(len) if !budget.take_after(source.read_units(*index), algorithm, len) => {
+                    Check::NotChecked
+                }
                 Some(_) => match source.read(*index) {
                     Ok(bytes) if algorithm.digest(&bytes) == entry.digest => Check::Match,
                     Ok(_) => Check::Mismatch,
