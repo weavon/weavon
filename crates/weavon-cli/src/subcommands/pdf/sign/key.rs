@@ -68,7 +68,7 @@ impl Key {
         PrivateKey::new(curve, secret).map(Key::Ecdsa)
     }
 
-    /// Returns the public key with the form that a certificate has.
+    /// Returns the public key, for an ECDSA key as an uncompressed point.
     pub(super) fn public_key(&self) -> Vec<u8> {
         match self {
             Key::Ed25519(key) => key.public_key().as_bytes().to_vec(),
@@ -129,21 +129,15 @@ impl Signer {
         let public_key = own.public_key();
         let Some(at) = found.iter().position(|one| match one.public_key() {
             PublicKey::Ed25519(bytes) => bytes[..] == public_key,
-            PublicKey::Ecdsa { point, .. } => *point == public_key,
+            PublicKey::Ecdsa { curve, point } => {
+                curve.uncompressed_point(point).as_deref() == Some(public_key.as_slice())
+            }
             _ => false,
         }) else {
-            // SEC 1 (2.3.3) starts each form of a point with one byte and x.
-            let x = &public_key[1..=public_key.len() / 2];
-            let is_compressed = found.iter().any(|one| {
-                matches!(one.public_key(), PublicKey::Ecdsa { point, .. } if point.get(1..) == Some(x))
-            });
-            return Err(match is_compressed {
-                true => failed(say!(
-                    "the certificate in {} has the compressed form of the public key. Weavon needs a certificate with the uncompressed form",
-                    place
-                )),
-                false => failed(say!("no certificate in {} belongs to the key", place)),
-            });
+            return Err(failed(say!(
+                "no certificate in {} belongs to the key",
+                place
+            )));
         };
         found[..=at].rotate_right(1);
         Ok(Signer {
