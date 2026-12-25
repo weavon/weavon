@@ -59,6 +59,7 @@ mod repl;
 mod run_filter;
 mod runtime;
 mod sandbox;
+mod scaffolding;
 mod script;
 mod show;
 mod simple_table;

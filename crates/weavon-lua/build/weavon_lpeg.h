@@ -31,6 +31,32 @@ typedef struct WeavonLpegWalk {
   WeavonLpegStop stop;
 } WeavonLpegWalk;
 
+/* An array of a running match. 'bytes' is 0 for an array on the C stack. */
+typedef struct WeavonLpegArray {
+  void *items;
+  size_t bytes;
+} WeavonLpegArray;
+
+/*
+** A running match, in the C frame of 'lp_match'. The collector marks 'code',
+** 'subject' and 'ktable' ('weavon_mark_matches').
+*/
+typedef struct WeavonLpegMatch {
+  struct WeavonLpegMatch *outer;
+  void *code;
+  void *subject;
+  void *ktable;
+  WeavonLpegArray captures;
+  WeavonLpegArray stack;
+} WeavonLpegMatch;
+
+extern WeavonLpegMatch *weavon_lpeg_running (lua_State *L);
+extern void *weavon_lpeg_object (lua_State *L, int idx);
+extern int weavon_lpeg_getvalue (lua_State *L, int key);
+extern void weavon_lpeg_run (lua_State *L, WeavonLpegMatch *m,
+                             void (*f) (lua_State *L, void *ud), void *ud);
+extern void *weavon_lpeg_grow (lua_State *L, WeavonLpegArray *a, size_t used,
+                               size_t bytes);
 extern size_t weavon_stack_left (const void *at);
 extern int weavon_call_without_gc (lua_State *L,
                                   void (*f) (lua_State *L, void *ud), void *ud);

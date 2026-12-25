@@ -49,6 +49,18 @@ void luaE_checkcstack (lua_State *L) {
 }
 "#;
 
+/// The state of Weavon in `global_State`. `weavon_debt.c` is the first file of
+/// the unity build that includes `lstate.h`, and it is in the same folder as
+/// the changed copy. So the include guard keeps the vendored file out.
+const GLOBAL_STATE: (&str, &str) = (
+    "  void *ud_warn;         /* auxiliary data to 'warnf' */\n",
+    r#"  void *ud_warn;         /* auxiliary data to 'warnf' */
+  void *weavon_ctrl;  /* the 'VmControl' of 'runtime.rs' */
+  int weavon_host_steps;  /* steps between two calls of the host hook, or 0 */
+  struct WeavonLpegMatch *weavon_match;  /* running matches, innermost first */
+"#,
+);
+
 const INSTRUMENTED_FILES: &[(&str, &[(&str, &str)])] = &[
     (
         "lstrlib.c",
@@ -300,6 +312,10 @@ const INSTRUMENTED_FILES: &[(&str, &[(&str, &str)])] = &[
                 "  pc++;  /* reference is always next instruction */\n  ci->u.l.savedpc = pc;  /* save 'pc' */\n",
                 "  pc++;  /* reference is always next instruction */\n  ci->u.l.savedpc = pc;  /* save 'pc' */\n  if (l_unlikely(weavon_any_due()))\n    weavon_pay_debt(L, ci);\n",
             ),
+            (
+                "  if (counthook)\n    luaD_hook(L, LUA_HOOKCOUNT, -1, 0, 0);  /* call count hook */\n",
+                "  if (counthook) {\n    if (!L->allowhook)  /* 'luaD_hook' would skip the hook of the host */\n      weavon_charge_work(L, (unsigned int)G(L)->weavon_host_steps);\n    luaD_hook(L, LUA_HOOKCOUNT, -1, 0, 0);  /* call count hook */\n  }\n",
+            ),
         ],
     ),
     (
@@ -320,11 +336,19 @@ const INSTRUMENTED_FILES: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "#include \"ltm.h\"\n",
-                "#include \"ltm.h\"\n\nstatic int weavon_refuses_finalizer (lua_State *L, GCObject *o, Table *mt);\n",
+                "#include \"ltm.h\"\n#include \"weavon_poll.h\"\n\nstatic int weavon_refuses_finalizer (lua_State *L, GCObject *o, Table *mt);\nstatic void weavon_mark_matches (global_State *g);\n",
+            ),
+            (
+                "  markobject(g, L);  /* mark running thread */\n",
+                "  markobject(g, L);  /* mark running thread */\n  weavon_mark_matches(g);\n",
             ),
             (
                 "  if (tofinalize(o) ||                 /* obj. is already marked... */\n",
                 "  if (tofinalize(o) ||                 /* obj. is already marked... */\n      weavon_refuses_finalizer(L, o, mt) ||\n",
+            ),
+            (
+                "      luaE_warnerror(L, \"__gc\");\n      L->top.p--;  /* pops error object */\n",
+                "      luaE_warnerror(L, \"__gc\");\n      L->top.p--;  /* pops error object */\n      if (weavon_is_stopped(L))\n        L->hookcount = 1;  /* the next instruction gives the stop again */\n",
             ),
         ],
     ),
@@ -466,6 +490,14 @@ const INSTRUMENTED_FILES: &[(&str, &[(&str, &str)])] = &[
                 "static void close_state (lua_State *L) {\n  global_State *g = G(L);\n",
                 "static void close_state (lua_State *L) {\n  global_State *g = G(L);\n  weavon_forget_debt(g);\n",
             ),
+            (
+                "  luaM_freearray(L, G(L)->strt.hash, G(L)->strt.size);\n",
+                "  weavon_ctrl_drop_rs(g->weavon_ctrl);\n  luaM_freearray(L, G(L)->strt.hash, G(L)->strt.size);\n",
+            ),
+            (
+                "  g->ud_warn = NULL;\n",
+                "  g->ud_warn = NULL;\n  g->weavon_ctrl = NULL;\n  g->weavon_host_steps = 0;\n  g->weavon_match = NULL;\n",
+            ),
         ],
     ),
     (
@@ -547,14 +579,15 @@ pub(super) fn generate(lua_dir: &Path, out: &Path) -> std::io::Result<()> {
         "extern void weavon_charge_work(lua_State *L, unsigned int steps);\n",
         "extern int weavon_is_stopped(lua_State *L);\n",
         "extern int weavon_called_by_gc(lua_State *L);\n",
+        "extern void *weavon_tagged(lua_State *L, int idx, const void *key);\n",
         "extern void weavon_taint(lua_State *L);\n",
         "extern void weavon_track_file(lua_State *L);\n",
         "extern void weavon_throw_stopped(lua_State *L);\n",
         "extern size_t weavon_stack_left(const void *at);\n",
         "extern int weavon_cstack_short(void);\n",
-        "extern void *weavon_lpeg_growcap(lua_State *L, void *capture, size_t old_copy_bytes, size_t new_bytes, int caplist_idx);\n",
-        "extern void *weavon_lpeg_caplist(lua_State *L, int caplist_idx);\n",
-        "extern void weavon_lpeg_caplist_free(lua_State *L, int caplist_idx);\n",
+        "extern void *weavon_get_ctrl(lua_State *L);\n",
+        "extern void weavon_ctrl_drop_rs(void *ctrl);\n",
+        "extern int weavon_check_alloc_rs(void *ctrl, size_t lua_used, size_t extra_bytes);\n",
         "#if defined(_MSC_VER)\n",
         "#define WEAVON_TLS __declspec(thread)\n",
         "#elif defined(__GNUC__) || defined(__clang__)\n",
@@ -625,7 +658,11 @@ pub(super) fn generate(lua_dir: &Path, out: &Path) -> std::io::Result<()> {
         .collect();
     instrument(lua_dir, out, "ldblib.c", &patches)?;
 
-    for file in ["weavon_debt.c", "weavon_finalizer.c"] {
+    let lstate_h = read_utf8_lf(&lua_dir.join("lstate.h"))?;
+    let lstate_h = patch_once(&lstate_h, "lstate.h", GLOBAL_STATE.0, GLOBAL_STATE.1)?;
+    std::fs::write(out.join("lstate.h"), lstate_h)?;
+
+    for file in ["weavon_debt.c", "weavon_finalizer.c", "weavon_state.c"] {
         std::fs::write(out.join(file), read_utf8_lf(&Path::new("src").join(file))?)?;
     }
 

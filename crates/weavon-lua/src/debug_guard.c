@@ -1,5 +1,4 @@
 static const char weavon_hooks_key = 0;
-static const char weavon_host_hook_key = 0;
 
 
 #define WEAVON_MARKS(name) \
@@ -48,9 +47,7 @@ static int weavon_db_setupvalue (lua_State *L) {
 #define WEAVON_SCRIPT_HOOK_UV 1
 
 typedef struct WeavonHook {
-  lua_Hook host;
-  int hostmask;
-  int hostcount;
+  const void *key;
   int mask;
   int count;
   int pending;
@@ -61,10 +58,32 @@ typedef struct WeavonHook {
 static void weavon_chain_hook (lua_State *L, lua_Debug *ar);
 
 
-static const WeavonHook *weavon_push_host_record (lua_State *L) {
-  if (lua_rawgetp(L, LUA_REGISTRYINDEX, &weavon_host_hook_key) == LUA_TUSERDATA)
-    return (const WeavonHook *)lua_touserdata(L, -1);
-  return NULL;
+static void weavon_host_hook (lua_State *L, lua_Debug *ar) {
+  (void)ar;
+  weavon_charge_work(L, (unsigned int)G(L)->weavon_host_steps);
+}
+
+
+static void weavon_add_host_hook (lua_State *L1, int steps) {
+  int chained = (lua_gethook(L1) == weavon_chain_hook);
+  lua_sethook(L1, chained ? weavon_chain_hook : weavon_host_hook,
+              (chained ? lua_gethookmask(L1) : 0) | LUA_MASKCOUNT, steps);
+}
+
+
+/*
+** Charges 'steps' steps to the limits after each 'steps' instructions of each
+** thread. A later thread copies the hook of its creator ('lua_newthread').
+** The hook of a script calls this hook too ('weavon_chain_hook').
+*/
+void weavon_set_host_hook (lua_State *L, int steps) {
+  global_State *g = G(L);
+  GCObject *o;
+  g->weavon_host_steps = steps;
+  weavon_add_host_hook(g->mainthread, steps);
+  for (o = g->allgc; o != NULL; o = o->next)
+    if (o->tt == LUA_VTHREAD)
+      weavon_add_host_hook(gco2th(o), steps);
 }
 
 
@@ -74,7 +93,7 @@ static const WeavonHook *weavon_push_host_record (lua_State *L) {
 */
 static WeavonHook *weavon_hook_record (lua_State *L, lua_State *L1,
                                        int create) {
-  WeavonHook *h = NULL;
+  WeavonHook *h;
   int table;
   if (lua_rawgetp(L, LUA_REGISTRYINDEX, &weavon_hooks_key) != LUA_TTABLE) {
     lua_pop(L, 1);
@@ -90,21 +109,13 @@ static WeavonHook *weavon_hook_record (lua_State *L, lua_State *L1,
   checkstack(L, L1, 1);
   lua_pushthread(L1);
   lua_xmove(L1, L, 1);
-  if (lua_rawget(L, table) == LUA_TUSERDATA)
-    h = (WeavonHook *)lua_touserdata(L, -1);
-  else if (create) {
+  lua_rawget(L, table);
+  h = (WeavonHook *)weavon_tagged(L, -1, &weavon_hooks_key);
+  if (h == NULL && create) {
     lua_pop(L, 1);
     h = (WeavonHook *)lua_newuserdatauv(L, sizeof(WeavonHook), 1);
     memset(h, 0, sizeof(WeavonHook));
-    if (lua_gethook(L1) == weavon_chain_hook) {
-      const WeavonHook *host = weavon_push_host_record(L);
-      if (host != NULL) {
-        h->host = host->host;
-        h->hostmask = host->hostmask;
-        h->hostcount = host->hostcount;
-      }
-      lua_pop(L, 1);
-    }
+    h->key = &weavon_hooks_key;
     checkstack(L, L1, 1);
     lua_pushthread(L1);
     lua_xmove(L1, L, 1);
@@ -113,16 +124,6 @@ static WeavonHook *weavon_hook_record (lua_State *L, lua_State *L1,
   }
   lua_remove(L, table);
   return h;
-}
-
-
-static void weavon_save_host (lua_State *L, const WeavonHook *h) {
-  WeavonHook *host = (WeavonHook *)lua_newuserdatauv(L, sizeof(WeavonHook), 0);
-  memset(host, 0, sizeof(WeavonHook));
-  host->host = h->host;
-  host->hostmask = h->hostmask;
-  host->hostcount = h->hostcount;
-  lua_rawsetp(L, LUA_REGISTRYINDEX, &weavon_host_hook_key);
 }
 
 
@@ -165,48 +166,29 @@ static int weavon_in_script_hook (lua_State *L) {
 }
 
 
-static int weavon_full_script_counts (WeavonHook *stored) {
-  int calls = 0;
-  stored->pending += stored->hostcount;
-  while (stored->pending >= stored->count) {
-    stored->pending -= stored->count;
-    calls++;
-  }
-  return calls;
+static int weavon_full_script_counts (WeavonHook *stored, int steps) {
+  lua_Integer pending = (lua_Integer)stored->pending + steps;
+  stored->pending = (int)(pending % stored->count);
+  return (int)(pending / stored->count);
 }
 
 
 static void weavon_chain_hook (lua_State *L, lua_Debug *ar) {
   int top = lua_gettop(L);
   int bit = weavon_event_mask(ar->event);
+  int steps = G(L)->weavon_host_steps;
   int calls = 0;
   unsigned int sets = 0;
-  lua_Hook host = NULL;
-  WeavonHook *stored = weavon_hook_record(L, L, 0);
-  if (stored == NULL) {
-    const WeavonHook *record = weavon_push_host_record(L);
-    if (record != NULL && (record->hostmask & bit))
-      host = record->host;
-  }
-  else {
+  WeavonHook *stored;
+  if (steps != 0 && ar->event == LUA_HOOKCOUNT)
+    weavon_host_hook(L, ar);
+  stored = weavon_hook_record(L, L, 0);
+  if (stored != NULL && (stored->mask & bit) && !weavon_in_script_hook(L)) {
     sets = stored->sets;
-    if (stored->hostmask & bit)
-      host = stored->host;
-    if (weavon_in_script_hook(L))
-      calls = 0;
-    else if (ar->event != LUA_HOOKCOUNT)
-      calls = (stored->mask & bit) ? 1 : 0;
-    else if (!(stored->mask & LUA_MASKCOUNT))
-      calls = 0;
-    else if (!(stored->hostmask & LUA_MASKCOUNT))
-      calls = 1;
-    else
-      calls = weavon_full_script_counts(stored);
+    calls = (steps != 0 && ar->event == LUA_HOOKCOUNT)
+              ? weavon_full_script_counts(stored, steps) : 1;
   }
   lua_settop(L, top);
-  if (host != NULL)
-    host(L, ar);
-  /* 'lua_sethook' starts the count again. */
   for (; calls > 0; calls--) {
     stored = weavon_hook_record(L, L, 0);
     if (stored == NULL || stored->sets != sets)
@@ -218,12 +200,21 @@ static void weavon_chain_hook (lua_State *L, lua_Debug *ar) {
 }
 
 
-/* 'lua_sethook' starts the count again. */
-static void weavon_set_hook (lua_State *L1, lua_Hook hook, int mask,
-                             int count, int hostmask) {
+/*
+** Sets the hook of a script with the events of the host, or only the hook of
+** the host when 'mask' is 0. 'lua_sethook' starts the count again, so a script
+** that sets hooks in a loop would never let the count of the host end.
+*/
+static void weavon_set_hook (lua_State *L1, int mask, int count) {
+  int steps = G(L1)->weavon_host_steps;
   int left = L1->hookcount;
+  lua_Hook hook = (mask != 0) ? weavon_chain_hook : weavon_host_hook;
+  if (steps != 0) {
+    mask |= LUA_MASKCOUNT;
+    count = steps;
+  }
   lua_sethook(L1, hook, mask, count);
-  if (hostmask & LUA_MASKCOUNT)
+  if (left > 0 && left < steps)
     L1->hookcount = left;
 }
 
@@ -232,7 +223,6 @@ static int weavon_db_sethook (lua_State *L) {
   int arg, mask = 0, count = 0;
   WeavonHook *h;
   lua_State *L1 = getthread(L, &arg);
-  lua_Hook current = lua_gethook(L1);
   weavon_taint(L);
   if (!lua_isnoneornil(L, arg + 1)) {
     const char *smask = luaL_checkstring(L, arg + 2);
@@ -240,34 +230,19 @@ static int weavon_db_sethook (lua_State *L) {
     count = (int)luaL_optinteger(L, arg + 3, 0);
     mask = makemask(smask, count);
   }
-  if (current != weavon_chain_hook) {
-    if (mask == 0)
-      return 0;
-    h = weavon_hook_record(L, L1, 1);
-    h->host = current;
-    h->hostmask = lua_gethookmask(L1);
-    h->hostcount = lua_gethookcount(L1);
-    weavon_save_host(L, h);
-  }
-  else
-    h = weavon_hook_record(L, L1, 1);
-  h->sets++;
-  if (mask == 0) {
-    h->mask = 0;
-    h->count = 0;
-    lua_pushnil(L);
-    lua_setiuservalue(L, -2, WEAVON_SCRIPT_HOOK_UV);
-    weavon_set_hook(L1, h->host, h->hostmask, h->hostcount, h->hostmask);
+  if (mask == 0 && lua_gethook(L1) != weavon_chain_hook)
     return 0;
-  }
-  lua_pushvalue(L, arg + 1);
-  lua_setiuservalue(L, -2, WEAVON_SCRIPT_HOOK_UV);
+  h = weavon_hook_record(L, L1, 1);
+  h->sets++;
   h->mask = mask;
   h->count = count;
   h->pending = 0;
-  weavon_set_hook(L1, weavon_chain_hook, h->hostmask | mask,
-                  (h->hostmask & LUA_MASKCOUNT) ? h->hostcount : count,
-                  h->hostmask);
+  if (mask != 0)
+    lua_pushvalue(L, arg + 1);
+  else
+    lua_pushnil(L);
+  lua_setiuservalue(L, -2, WEAVON_SCRIPT_HOOK_UV);
+  weavon_set_hook(L1, mask, count);
   return 0;
 }
 

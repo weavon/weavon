@@ -40,7 +40,11 @@ fn reader_parts(cx: &Cx, value: &Value) -> Peek<Parts<ReaderOptions>> {
         return Ok((options.0.clone(), None));
     }
     let Value::Table(table) = value else {
-        return Err(mismatch(cx.lua, "ReaderOptions userdata or table", value));
+        return Err(if matches!(value, Value::UserData(_)) {
+            PeekError::failure("all choices failed")
+        } else {
+            mismatch(cx.lua, "ReaderOptions userdata or table", value)
+        });
     };
     let mut options = ReaderOptions::default();
     let mut abbreviations = std::collections::BTreeSet::new();
@@ -194,7 +198,12 @@ fn writer_parts(cx: &Cx, value: &Value) -> Peek<Parts<WriterOptions>> {
         return settle(cx, value, parts, &assigned, set_writer);
     }
     let Value::Table(table) = value else {
-        return Err(mismatch(cx.lua, "WriterOptions userdata or table", value));
+        let expected = if matches!(value, Value::UserData(_)) {
+            "WriterOptions"
+        } else {
+            "WriterOptions userdata or table"
+        };
+        return Err(mismatch(cx.lua, expected, value));
     };
     from_table(cx, table, (WriterOptions::default(), None), set_writer)
 }
@@ -412,6 +421,11 @@ fn is_native(cx: &Cx) -> bool {
         .is_some_and(|mode| mode.is_native())
 }
 
+/// Reads the argument `opts`, with the names of its extensions.
+pub(crate) fn writer_argument(cx: &Cx, value: &Value) -> Peek<Parts<WriterOptions>> {
+    retrieving("WriterOptions", writer_parts(cx, value))
+}
+
 pub(crate) fn call(call: &Call) -> Peek<Value> {
     let cx = call.cx;
     match call.name {
@@ -422,15 +436,16 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             return reader_object(cx, &options, names.as_deref());
         }
         "WriterOptions" => {
-            let (options, names) = call.required(0, "opts", |value| {
-                retrieving("WriterOptions", writer_parts(cx, value))
-            })?;
+            let (options, names) = call.required(0, "opts", |value| writer_argument(cx, value))?;
             return writer_object(cx, &options, names.as_deref());
         }
         _ => {}
     }
     let object = call.argument(0);
-    if !matches!(object, Value::UserData(_)) {
+    let kind = type_name(cx.lua, &object);
+    let is_writer = kind == Some(LuaWriterOptions::NAME);
+    let is_read_only = kind == Some(ReadOnlyReaderOptions::NAME);
+    if !is_writer && !is_read_only && kind != Some(LuaReaderOptions::NAME) {
         return Err(mismatch(cx.lua, "ReaderOptions or WriterOptions", &object));
     }
     let key = if let Value::String(key) = call.argument(1) {
@@ -469,14 +484,14 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             return Ok(cached);
         }
     }
-    if call.name == "tostring" && type_name(cx.lua, &object) == Some(ReadOnlyReaderOptions::NAME) {
+    if call.name == "tostring" && is_read_only {
         return Err(PeekError::string_error(
             "ReaderOptions expected, got ReaderOptions (read-only)\n\twhile retrieving function argument opts\n\twhile retrieving arguments for function ".into(),
         ));
     }
     let writer;
     let reader;
-    let (fields, names) = if type_name(cx.lua, &object) == Some(LuaWriterOptions::NAME) {
+    let (fields, names) = if is_writer {
         writer = writer_parts(cx, &object)?;
         let (options, names) = &writer;
         if call.name == "tostring" {
@@ -484,10 +499,7 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             return push::text(cx.lua, &text);
         }
         (writer_fields(options), names.as_deref())
-    } else if matches!(
-        type_name(cx.lua, &object),
-        Some(LuaReaderOptions::NAME | ReadOnlyReaderOptions::NAME)
-    ) {
+    } else {
         reader = reader_parts(cx, &object)?;
         let (options, names) = &reader;
         if call.name == "tostring" {
@@ -495,8 +507,6 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             return push::text(cx.lua, &text);
         }
         (reader_fields(options), names.as_deref())
-    } else {
-        return Err(unknown_property());
     };
     match call.name {
         "keys" => {

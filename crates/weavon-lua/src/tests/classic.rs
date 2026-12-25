@@ -141,6 +141,18 @@ fn write_classic_reads_each_global_before_its_children() {
     assert_eq!(full(CALL_ORDER), CALL_ORDER_ORACLE);
 }
 
+#[test]
+fn write_classic_gives_the_format_of_raw_text_in_lower_case() {
+    let code = r#"
+        function RawInline(format, text) return format .. '=' .. text end
+        RawBlock, Para = RawInline, function(text) return text end
+        Blocksep, Doc = function() return '|' end, function(body) return body end
+        return pandoc.write_classic(pandoc.Pandoc {
+          pandoc.Para { pandoc.RawInline('HTML', '<B>') }, pandoc.RawBlock('ΟΔΟΣ İ', 'X') })
+    "#;
+    assert_eq!(full(code), "html=<B>|οδοσ i\u{307}=X");
+}
+
 /// A missing callback, results that are not strings, and bad arguments.
 const ERRORS: &str = r###"local out = {}
 local function try(...)
@@ -231,6 +243,116 @@ const TEMPLATE_ORACLE: &str = r###"P:p/y/pandoc Context/Doc
 #[test]
 fn write_classic_passes_the_variables_and_applies_the_template() {
     assert_eq!(full(TEMPLATE), TEMPLATE_ORACLE);
+}
+
+/// Documents with a `body` in the metadata, in the variables, or in both.
+const BODY: &str = r###"Blocksep = function() return '\n' end
+Str = function(s) return s end
+Para = function(s) return 'P:' .. s end
+Doc = function(body) return '[' .. body .. ']' end
+local template = pandoc.template.compile '$for(body)$<$body$>$endfor$'
+local function inlines(text) return pandoc.MetaInlines { pandoc.Str(text) } end
+local lines = {}
+local function add(name, meta, value)
+  local doc = pandoc.Pandoc({ pandoc.Para 'p' }, { body = meta })
+  local options = pandoc.WriterOptions { template = template, variables = { body = value } }
+  lines[#lines + 1] = name .. ' ' .. pandoc.write_classic(doc, options):gsub('\n', '/')
+end
+add('none')
+add('meta inlines', inlines 'm')
+add('meta blocks', pandoc.MetaBlocks { pandoc.Para 'x', pandoc.Para 'y' })
+add('meta list', pandoc.MetaList { inlines 'a', inlines 'b' })
+add('meta map', { key = inlines 'v' })
+add('meta true', true)
+add('meta false', false)
+add('meta empty list', pandoc.MetaList {})
+for name, value in pairs({
+  text = 'v', list = { 'a', 'b' }, map = { key = 'v' }, flag = true, empty = {}, number = 5,
+  doc = pandoc.layout.literal 'd',
+}) do
+  add('variable ' .. name, nil, value)
+  add('meta and variable ' .. name, inlines 'm', value)
+end
+table.sort(lines)
+return table.concat(lines, '\n')"###;
+
+const BODY_ORACLE: &str = r###"meta and variable doc <d><[P:p]>
+meta and variable empty <true><[P:p]>
+meta and variable flag <true><[P:p]>
+meta and variable list <a><b><[P:p]>
+meta and variable map <true><[P:p]>
+meta and variable number <5><[P:p]>
+meta and variable text <v><[P:p]>
+meta blocks <P:x/P:y><[P:p]>
+meta empty list <[P:p]>
+meta false <false><[P:p]>
+meta inlines <m><[P:p]>
+meta list <a><b><[P:p]>
+meta map <true><[P:p]>
+meta true <true><[P:p]>
+none <[P:p]>
+variable doc <d><[P:p]>
+variable empty <true><[P:p]>
+variable flag <true><[P:p]>
+variable list <a><b><[P:p]>
+variable map <true><[P:p]>
+variable number <5><[P:p]>
+variable text <v><[P:p]>"###;
+
+#[test]
+fn write_classic_adds_the_result_of_doc_to_the_body_of_the_context() {
+    assert_eq!(full(BODY), BODY_ORACLE);
+}
+
+/// Tables in the metadata and in the variables, with a classic writer (`w`)
+/// and with `pandoc.scaffolding.Writer` (`s`).
+const CONTEXT_TABLES: &str = r###"Blocksep = function() return '' end
+Doc = function(body) return body end
+pandoc.scaffolding.Writer.Pandoc = function() return '' end
+local lines = {}
+local function add(name, source, change, meta)
+  local shown = {}
+  for i, write in ipairs { pandoc.write_classic, pandoc.scaffolding.Writer } do
+    local options = pandoc.WriterOptions { template = pandoc.template.compile(source) }
+    if change then change(options) end
+    shown[i] = write(pandoc.Pandoc({}, meta or {}), options)
+  end
+  lines[#lines + 1] = name .. ' w ' .. shown[1] .. ' s ' .. shown[2]
+end
+local both = '$m.k$|$if(e)$Y$else$N$endif$'
+local x = '$for(x)$<$x$>$endfor$|$if(x)$Y$else$N$endif$'
+add('assign_variables', both, function(o) o.variables = { m = { k = 'v' }, e = {} } end)
+add('mutate_variables', both, function(o) o.variables.m = { k = 'v' } o.variables.e = {} end)
+add('mutate_body_map', '$for(body)$<$body.k$>$endfor$|', function(o) o.variables.body = { k = 'v' } end)
+add('mutate_x_map', x, function(o) o.variables.x = { k = 'v' } end)
+add('empty variable', x, function(o) o.variables.x = {} end)
+add('nested map', '$for(x.y)$<$x.y.k$>$endfor$', function(o) o.variables.x = { y = { k = 'v' } } end)
+add('maps in a list', x, function(o) o.variables.x = { {}, { k = 'v' } } end)
+add('empty meta list', x, nil, { x = pandoc.MetaList {} })
+add('empty meta map', x, nil, { x = pandoc.MetaMap {} })
+add('nested meta', x, nil, { x = pandoc.MetaList { pandoc.MetaList {}, pandoc.MetaMap {} } })
+add('map over meta list', x, function(o) o.variables.x = { k = 'v' } end, { x = pandoc.MetaList {} })
+add('meta list and other variable', x, function(o) o.variables.z = 'z' end, { x = pandoc.MetaList {} })
+add('false over meta', x, function(o) o.variables.x = false end, { x = true })
+return table.concat(lines, '\n')"###;
+
+const CONTEXT_TABLES_ORACLE: &str = r###"assign_variables w v|Y s v|Y
+mutate_variables w v|Y s v|Y
+mutate_body_map w <v><>| s <v><>|
+mutate_x_map w <true>|Y s <true>|Y
+empty variable w <true>|Y s <true>|Y
+nested map w <v> s <v>
+maps in a list w <true><true>|Y s <true><true>|Y
+empty meta list w |N s |N
+empty meta map w <true>|Y s <true>|Y
+nested meta w <><true>|Y s <><true>|Y
+map over meta list w <true>|Y s <true>|Y
+meta list and other variable w |N s |N
+false over meta w <false>|N s <false>|N"###;
+
+#[test]
+fn a_writer_keeps_the_maps_of_the_variables_and_the_empty_lists_of_the_metadata() {
+    assert_eq!(full(CONTEXT_TABLES), CONTEXT_TABLES_ORACLE);
 }
 
 #[test]

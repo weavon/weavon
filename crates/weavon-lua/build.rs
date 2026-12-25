@@ -436,6 +436,7 @@ fn main() -> std::io::Result<()> {
         "#include \"lutf8lib_inst.c\"\n",
         "#include \"linit.c\"\n",
         "#include \"weavon_finalizer.c\"\n",
+        "#include \"weavon_state.c\"\n",
     );
     std::fs::write(&lua_one, lua_one_src)?;
     let _ = SOURCES;
@@ -458,6 +459,7 @@ fn main() -> std::io::Result<()> {
     println!("cargo:rerun-if-changed=src/debug_guard.c");
     println!("cargo:rerun-if-changed=src/weavon_debt.c");
     println!("cargo:rerun-if-changed=src/weavon_finalizer.c");
+    println!("cargo:rerun-if-changed=src/weavon_state.c");
     println!("cargo:rerun-if-changed=src/weavon_stack.c");
     build.file("src/bridge.c");
     build.file("src/list.c");

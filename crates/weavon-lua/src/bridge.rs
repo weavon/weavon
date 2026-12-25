@@ -12,17 +12,16 @@ use std::ffi::{c_char, c_void};
 use std::rc::Rc;
 
 use mlua::{
-    FromLuaMulti, Function, IntoLua, IntoLuaMulti, LightUserData, Lua, MultiValue, Table, Value,
-    Variadic,
+    FromLuaMulti, Function, IntoLua, IntoLuaMulti, Lua, MultiValue, Table, Value, Variadic,
 };
 
-use crate::peek::{Peek, PeekError};
+use crate::peek::{LuaText as _, Peek, PeekError};
 use crate::push;
 use crate::runtime::VmControl;
 
 #[allow(
     unsafe_code,
-    reason = "declares the C functions of `bridge.c`, `list.c` and `weavon_finalizer.c`"
+    reason = "declares the C functions of `bridge.c` and of the other C files of `src`"
 )]
 mod ffi {
     use mlua_sys::lua_State;
@@ -33,10 +32,12 @@ mod ffi {
         pub(super) fn weavon_set_list_functions(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_make_object_access(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_seal_types(state: *mut lua_State) -> std::ffi::c_int;
+        pub(super) fn weavon_metatable_name(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_make_changed_objects(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_make_msgh(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_make_getenv(state: *mut lua_State) -> std::ffi::c_int;
-        pub(super) fn weavon_install_ctrl(state: *mut lua_State) -> std::ffi::c_int;
+        pub(super) fn weavon_install_ctrl(state: *mut lua_State, ctrl: *mut std::ffi::c_void);
+        pub(super) fn weavon_set_host_hook(state: *mut lua_State, steps: std::ffi::c_int);
         pub(super) fn weavon_refuse_finalizers(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_track_files(state: *mut lua_State) -> std::ffi::c_int;
         pub(super) fn weavon_close_finalizers(state: *mut lua_State);
@@ -84,8 +85,8 @@ pub(crate) extern "C" fn weavon_check_interrupt_rs(
         return 0;
     }
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // SAFETY: `ctrl` is an active `Rc<VmControl>` pointer owned by Lua's
-        // registry userdata until `__gc` runs on `lua_close`.
+        // SAFETY: `ctrl` is an active `Rc<VmControl>` pointer that the Lua
+        // state owns until `lua_close`.
         let control = unsafe { &*(ctrl as *const VmControl) };
         match control.tick(steps) {
             Some(msg) => unsafe { write_to_c_buf(&msg, buf, cap) },
@@ -106,8 +107,8 @@ pub(crate) extern "C" fn weavon_is_stopped_rs(ctrl: *mut c_void) -> std::ffi::c_
         return 0;
     }
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // SAFETY: `ctrl` is an active `Rc<VmControl>` pointer owned by Lua's
-        // registry userdata until `__gc` runs on `lua_close`.
+        // SAFETY: `ctrl` is an active `Rc<VmControl>` pointer that the Lua
+        // state owns until `lua_close`.
         let control = unsafe { &*(ctrl as *const VmControl) };
         std::ffi::c_int::from(control.is_stopped())
     }));
@@ -130,8 +131,8 @@ pub(crate) extern "C" fn weavon_stopped_message_rs(
         return 0;
     }
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // SAFETY: `ctrl` is an active `Rc<VmControl>` pointer owned by Lua's
-        // registry userdata until `__gc` runs on `lua_close`.
+        // SAFETY: `ctrl` is an active `Rc<VmControl>` pointer that the Lua
+        // state owns until `lua_close`.
         let control = unsafe { &*(ctrl as *const VmControl) };
         match control.stopped_message() {
             Some(msg) => unsafe { write_to_c_buf(&msg, buf, cap) },
@@ -157,8 +158,8 @@ pub(crate) extern "C" fn weavon_check_alloc_rs(
         return 1;
     }
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // SAFETY: `ctrl` is an active `Rc<VmControl>` pointer owned by Lua's
-        // registry userdata until `__gc` runs on `lua_close`.
+        // SAFETY: `ctrl` is an active `Rc<VmControl>` pointer that the Lua
+        // state owns until `lua_close`.
         let control = unsafe { &*(ctrl as *const VmControl) };
         std::ffi::c_int::from(control.check_alloc(lua_used, extra_bytes))
     }));
@@ -176,17 +177,17 @@ pub(crate) extern "C" fn weavon_taint_rs(ctrl: *mut c_void) {
         return;
     }
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // SAFETY: `ctrl` is an active `Rc<VmControl>` pointer owned by Lua's
-        // registry userdata until `__gc` runs on `lua_close`.
+        // SAFETY: `ctrl` is an active `Rc<VmControl>` pointer that the Lua
+        // state owns until `lua_close`.
         let control = unsafe { &*(ctrl as *const VmControl) };
         control.taint();
     }));
 }
 
-/// Releases the `Rc<VmControl>` reference owned by Lua's registry userdata on `lua_close`.
+/// Releases the `Rc<VmControl>` reference of the Lua state on `lua_close`.
 #[allow(
     unsafe_code,
-    reason = "exports an unmangled C symbol that `src/bridge.c` calls with a raw control pointer"
+    reason = "exports an unmangled C symbol that `lstate.c` calls with a raw control pointer"
 )]
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn weavon_ctrl_drop_rs(ctrl: *mut c_void) {
@@ -194,34 +195,45 @@ pub(crate) extern "C" fn weavon_ctrl_drop_rs(ctrl: *mut c_void) {
         return;
     }
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // SAFETY: `ctrl` was produced by `Rc::into_raw` in `install_control` and
-        // `weavon_ctrl_gc` nulls the slot before calling this function once.
+        // SAFETY: `ctrl` was produced by `Rc::into_raw` in `install_control`, and
+        // `close_state` calls this function once, after the last use of `ctrl`.
         unsafe {
             drop(Rc::from_raw(ctrl as *const VmControl));
         }
     }));
 }
 
-/// Installs `control` in `lua`'s registry so instrumented C loops in Lua and LPeg
+/// Gives `control` to the Lua state, so instrumented C loops in Lua and LPeg
 /// can poll deadlines, cancellation tokens, and instruction budgets.
+/// `LuaRuntime::build` calls this function one time for each state, because a
+/// second call does not release the first control.
 #[allow(
     unsafe_code,
-    reason = "takes back the `Rc` from a raw pointer when Lua does not take it"
+    reason = "calls the C function `weavon_install_ctrl` in `exec_raw`"
 )]
 pub(crate) fn install_control(lua: &Lua, control: Rc<VmControl>) -> Peek<()> {
-    let install = bridge_fn(lua, ffi::weavon_install_ctrl)?;
-    let raw = Rc::into_raw(control) as *mut c_void;
-    let argument = Value::LightUserData(LightUserData(raw));
-    if let Err(err) = push::call_all(&install, vec![argument]) {
-        // SAFETY: `weavon_install_ctrl` only writes `raw` into the GC-managed
-        // userdata after all fallible Lua operations succeed, and it returns
-        // no value that `call_all` could fail to read, so an `Err` means
-        // Lua never took ownership of `raw`.
-        unsafe {
-            drop(Rc::from_raw(raw as *const VmControl));
-        }
-        return Err(err.into());
-    }
+    // SAFETY: `weavon_install_ctrl` stores the pointer in a field of the
+    // state. It raises no error and changes no stack slot. `close_state` in
+    // `lstate.c` gives the pointer back to `weavon_ctrl_drop_rs`.
+    unsafe {
+        lua.exec_raw::<()>((), |state| {
+            ffi::weavon_install_ctrl(state, Rc::into_raw(control).cast_mut().cast());
+        })
+    }?;
+    Ok(())
+}
+
+/// Gives each thread of the state the hook that charges `steps` steps after
+/// each `steps` instructions.
+#[allow(
+    unsafe_code,
+    reason = "calls the C function `weavon_set_host_hook` in `exec_raw`"
+)]
+pub(crate) fn set_host_hook(lua: &Lua, steps: std::ffi::c_int) -> Peek<()> {
+    // SAFETY: `weavon_set_host_hook` stores `steps` in a field of the state
+    // and calls `lua_sethook` for each thread that the collector owns. These
+    // calls allocate no memory, raise no error and change no stack slot.
+    unsafe { lua.exec_raw::<()>((), |state| ffi::weavon_set_host_hook(state, steps)) }?;
     Ok(())
 }
 
@@ -345,6 +357,25 @@ pub(crate) fn hook_state(lua: &Lua) -> HookState {
     hook
 }
 
+/// Gives the hook of `lua` a count event for each instruction.
+#[cfg(test)]
+#[allow(
+    unsafe_code,
+    reason = "sets the hook of a thread with the Lua C API in `exec_raw`"
+)]
+pub(crate) fn count_each_instruction(lua: &Lua) {
+    // SAFETY: the closure gives the thread the hook and the mask that it has
+    // and only changes the count. These calls change no stack slot and raise
+    // no error.
+    let _ = unsafe {
+        lua.exec_raw::<()>((), |state| {
+            let hook = mlua::ffi::lua_gethook(state);
+            let mask = mlua::ffi::lua_gethookmask(state);
+            mlua::ffi::lua_sethook(state, hook, mask, 1);
+        })
+    };
+}
+
 #[cfg(test)]
 #[allow(
     unsafe_code,
@@ -378,14 +409,23 @@ pub(crate) fn user_home_dir() -> Option<String> {
     Some(crate::peek::text_from_bytes(bytes).into_string())
 }
 
+/// Returns the `__name` of the metatable of a userdata, for example `FILE*`.
+pub(crate) fn metatable_name(lua: &Lua, userdata: &Value) -> Option<String> {
+    let read = bridge_fn(lua, ffi::weavon_metatable_name).ok()?;
+    match push::call(&read, vec![userdata.clone()]).ok()? {
+        Value::String(name) => Some(name.text().into_string()),
+        _ => None,
+    }
+}
+
 /// Wraps one audited `src/bridge.c` function as a Lua C function.
 #[allow(
     unsafe_code,
     reason = "makes a Lua function from a C function with `create_c_function`"
 )]
 fn bridge_fn(lua: &Lua, func: mlua::ffi::lua_CFunction) -> Peek<Function> {
-    // SAFETY: `func` is one of the functions that `mod ffi` declares. They are
-    // in `src/bridge.c`, `src/list.c` and `src/weavon_finalizer.c`, and
+    // SAFETY: `func` is one of the `lua_CFunction`s that `mod ffi` declares. They
+    // are in `src/bridge.c`, `src/list.c` and `src/weavon_finalizer.c`, and
     // `build.rs` compiles them against the headers of the Lua 5.4.8 of this
     // crate. A function that a script can call checks its arguments. Only this
     // module calls the other functions, and it gives them the correct
@@ -436,6 +476,7 @@ pub(crate) fn install(lua: &Lua, native: &Table) -> Peek<()> {
     })?;
     let make_msgh = bridge_fn(lua, ffi::weavon_make_msgh)?;
     let msgh = push::expect_function(push::call(&make_msgh, vec![unwrap_error])?)?;
+    push::set_value(native, "trace", Value::Function(msgh.clone()))?;
     let make_changed_objects = bridge_fn(lua, ffi::weavon_make_changed_objects)?;
     let converters = vec![
         push::text(lua, "__toinline")?,

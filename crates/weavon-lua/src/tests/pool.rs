@@ -609,3 +609,32 @@ fn a_state_whose_init_lua_fails_leaves_the_pool() {
     let stats = pool_stats();
     assert_eq!((stats.hits, stats.misses, stats.evictions), (0, 2, 1));
 }
+
+#[test]
+fn a_pooled_state_forgets_the_options_of_the_last_scaffolding_writer() {
+    let _guard = enable_thread_pool();
+    reset_pool_stats();
+    let filter = LuaFilter {
+        path: "scaffolding.lua",
+        source: b"function Pandoc(doc)
+  local writer, seen = pandoc.scaffolding.Writer, nil
+  writer.Inline.Str = function(str, opts)
+    seen = opts and opts.columns or 'none'
+    return str.text
+  end
+  writer.Block.Para = function(para) return writer.Inlines(para.content) end
+  writer.Inline(pandoc.Str 'x')
+  local first = tostring(seen)
+  writer(doc, pandoc.WriterOptions {columns = 7})
+  return pandoc.Pandoc {pandoc.Para {pandoc.Str(first .. seen)}}
+end",
+    };
+    let mut environment = FilterEnvironment::new("html");
+    environment.limits = TEST_LIMITS;
+    for hits in 0..2 {
+        let mut doc = doc_with_text("a");
+        apply_filter(&mut doc, &filter, &environment, &mut Context::pure()).unwrap();
+        assert_eq!(first_str(&doc), "none7");
+        assert_eq!(pool_stats().hits, hits);
+    }
+}
