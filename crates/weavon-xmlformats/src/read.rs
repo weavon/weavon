@@ -209,10 +209,7 @@ fn open_tag_at(prefix: &str) -> (Option<&str>, bool) {
             Kind::Start => {
                 seen_root = true;
                 if let Some(body) = prefix.get(token.body) {
-                    let name = body
-                        .split(|c: char| matches!(c, ' ' | '\t' | '\r' | '\n'))
-                        .next()
-                        .unwrap_or("");
+                    let name = body.split([' ', '\t', '\r', '\n']).next().unwrap_or("");
                     stack.push(name);
                 }
             }
