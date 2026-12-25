@@ -13,7 +13,7 @@
   "reference_record": "benchmarks/results/size-reference/4aad83e-macos-arm64.json",
   "measured_record": "benchmarks/results/41bbdc4-macos-arm64.json",
   "targets": {
-    "aarch64-apple-darwin": {"budget": {"default": 11510672, "next": 11510672}, "goal": 11470000, "reference": 8979200, "issue": "I-SIZE-01"},
+    "aarch64-apple-darwin": {"budget": {"default": 11051024, "next": 11051024}, "goal": 11470000, "reference": 8979200, "issue": "I-SIZE-01"},
     "x86_64-apple-darwin": {"budget": {"default": 15444000, "next": 15444000}, "goal": 15500000, "reference": 11821952, "issue": "I-SIZE-01"},
     "aarch64-unknown-linux-gnu": {"budget": {"default": 11506160, "next": 11506160}, "goal": 12300000, "reference": 9195640, "issue": "I-SIZE-01"},
     "aarch64-unknown-linux-musl": {"budget": {"default": 11418088, "next": 11418088}, "goal": 12100000, "reference": 9076176, "issue": "I-SIZE-01"},
