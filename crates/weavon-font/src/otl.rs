@@ -21,8 +21,8 @@ pub(crate) enum FeatureFilter {
 
 /// Builds a [`FeatureFilter`] for `script` from the table's `ScriptList`.
 ///
-/// Selects `script` when present, else `DFLT`. When the table has no script
-/// records, returns [`FeatureFilter::All`].
+/// Selects the first present script in `[script, DFLT, dflt, latn]`. When the
+/// table has no script records, returns [`FeatureFilter::All`].
 pub(crate) fn script_feature_filter(table: &[u8], script: [u8; 4]) -> FeatureFilter {
     let Some(script_list) = u16_at(table, 4).map(usize::from) else {
         return FeatureFilter::All;
@@ -38,22 +38,20 @@ pub(crate) fn script_feature_filter(table: &[u8], script: [u8; 4]) -> FeatureFil
         return FeatureFilter::None;
     };
     let feat_count = usize::from(u16_at(table, list).unwrap_or(0));
-    let mut exact = None;
-    let mut default = None;
+    let order = [script, *b"DFLT", *b"dflt", *b"latn"];
+    let mut best: Option<(usize, usize)> = None;
     for i in 0..script_count.min(MAX_LOOKUP_REFERENCES) {
         let rec = script_list + 2 + 6 * i;
         let (Some(tag), Some(off)) = (tag_at(table, rec), u16_at(table, rec + 4)) else {
             break;
         };
-        if tag == script {
-            exact = Some(script_list + usize::from(off));
-            break;
-        }
-        if tag == *b"DFLT" && default.is_none() {
-            default = Some(script_list + usize::from(off));
+        if let Some(rank) = order.iter().position(|known| *known == tag)
+            && best.is_none_or(|(known, _)| rank < known)
+        {
+            best = Some((rank, script_list + usize::from(off)));
         }
     }
-    let Some(script_table) = exact.or(default) else {
+    let Some((_, script_table)) = best else {
         return FeatureFilter::None;
     };
     let mut allowed = vec![false; feat_count];
