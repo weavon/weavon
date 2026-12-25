@@ -18,6 +18,7 @@ use std::rc::Rc;
 use crate::budget::{Meter, MeteredVec};
 use crate::engine::{Engine, Run};
 use crate::error::Problem;
+use crate::format::{FormatError, Formatted, Reader, Stored, Writer, require};
 use crate::node::{BoxRef, Held, Rule};
 use crate::primitives::IntParam;
 use crate::scaled::Scaled;
@@ -178,8 +179,44 @@ impl PdfState {
         Ok(number)
     }
 
-    pub(crate) fn fits_in_format(&self) -> bool {
-        self.entries.is_empty() && self.stacks.len() == 1 && self.document == Document::default()
+    /// Saves the kind of the output and the random numbers. The other parts
+    /// belong to a PDF file, and a run that has one of them has no format.
+    pub(crate) fn save(&self, out: &mut Writer) -> Formatted<()> {
+        let PdfState {
+            makes_pdf,
+            entries,
+            stacks,
+            random,
+            document,
+            // Only an entry changes these fields.
+            last: _,
+            form_count: _,
+            page_objects: _,
+            font_objects: _,
+            waiting_forms: _,
+            // Only a new stack changes this field.
+            page_stacks: _,
+            // Only a page of a PDF file changes these fields and the first stack.
+            links: _,
+            link_count: _,
+            has_running_links: _,
+            destinations: _,
+            last_page_height: _,
+            // `\pdfprimitive` makes each of these names again.
+            primitives: _,
+        } = self;
+        let is_empty = entries.is_empty() && stacks.len() == 1 && *document == Document::default();
+        if !is_empty || *makes_pdf == Some(true) {
+            return Err(FormatError::NotComplete);
+        }
+        makes_pdf.save(out)?;
+        random.save(out)
+    }
+
+    pub(crate) fn load(&mut self, input: &mut Reader<'_>) -> Formatted<()> {
+        self.makes_pdf = Stored::load(input)?;
+        self.random = Stored::load(input)?;
+        require(self.makes_pdf != Some(true))
     }
 
     fn entry(&self, number: i32) -> Option<&Entry> {

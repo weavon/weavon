@@ -11,6 +11,7 @@
     reason = "the Kani verifier sets the configuration `kani`"
 )]
 
+use crate::format::{Formatted, Reader, Stored, Writer, require};
 use crate::scaled::rounded_quotient;
 
 const SIZE: usize = 55;
@@ -22,6 +23,32 @@ pub(crate) struct Random {
     pub(crate) seed: i32,
     numbers: [i32; SIZE],
     unused: usize,
+}
+
+impl Stored for Random {
+    fn save(&self, out: &mut Writer) -> Formatted<()> {
+        self.seed.save(out)?;
+        self.numbers
+            .iter()
+            .try_for_each(|number| number.save(out))?;
+        out.count(self.unused)
+    }
+
+    fn load(input: &mut Reader<'_>) -> Formatted<Self> {
+        let seed = i32::load(input)?;
+        let mut numbers = [0; SIZE];
+        for number in &mut numbers {
+            *number = i32::load(input)?;
+            require((0..MODULUS).contains(number))?;
+        }
+        let unused = u32::load(input)? as usize;
+        require(seed >= 0 && unused <= SIZE)?;
+        Ok(Random {
+            seed,
+            numbers,
+            unused,
+        })
+    }
 }
 
 impl Random {
@@ -77,7 +104,7 @@ impl Random {
     /// method does not use, which is one of four pairs.
     pub(crate) fn normal(&mut self) -> Option<i32> {
         const UNIT: f64 = 65_536.0;
-        /// The square root of 8/e.
+        /// The square root of 8/e as a multiple of 1/65536.
         const LARGEST: i64 = 112_429;
         let modulus = i64::from(MODULUS);
         let above_middle = i64::from(self.number() - MODULUS / 2);
