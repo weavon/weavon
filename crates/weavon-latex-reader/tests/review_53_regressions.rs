@@ -652,9 +652,23 @@ mod tests {
             "comment-gap option poisoned later raw block: {native}"
         );
 
+        let newline_opt_with_inner_block = "\\foo[a\n\\section{S}\n\\newpagex\n] text\n";
+        let (code, native, logs) = eval(
+            "latex+raw_tex",
+            newline_opt_with_inner_block,
+            false,
+            false,
+            &[],
+        );
+        assert_eq!((code, logs.as_str()), (0, ""));
+        assert!(
+            native.contains("RawBlock (Format \"latex\") \"\\\\newpagex\""),
+            "newline bracket option with inner command poisoned later raw block: {native}"
+        );
+
         let long_chain = format!(
             "\\documentclass{{article}}\n{} text\n\\begin{{document}}\nhi\n\\end{{document}}\n",
-            "\\unknowncmd ".repeat(4_000)
+            "\\unknowncmd ".repeat(5_000)
         );
         let result = read_latex(
             CompatMode::Pandoc3_14,
@@ -665,6 +679,38 @@ mod tests {
             },
         );
         assert_eq!(result, Ok(1));
+
+        let preamble_chains: &[(&str, &str, &str, usize)] = &[
+            ("noindent_latex", "latex", "\\foo\\noindent ", 400),
+            ("noindent_raw", "latex+raw_tex", "\\foo\\noindent ", 400),
+            ("bgroup_latex", "latex", "\\foo\\bgroup \\egroup ", 500),
+            (
+                "bgroup_raw",
+                "latex+raw_tex",
+                "\\foo\\bgroup \\egroup ",
+                500,
+            ),
+            ("opt_nl_space_raw", "latex+raw_tex", "\\foo[a\nb] ", 1_000),
+            ("opt_nl_tight_raw", "latex+raw_tex", "\\foo[a\nb]", 1_000),
+            ("grp_nl_space_raw", "latex+raw_tex", "\\foo{a\nb} ", 1_200),
+            ("grp_nl_tight_raw", "latex+raw_tex", "\\foo{a\nb}", 1_200),
+        ];
+        for &(label, from, unit, repeats) in preamble_chains {
+            let input = format!(
+                "\\documentclass{{article}}\n{} text\n\\begin{{document}}\nhi\n\\end{{document}}\n",
+                unit.repeat(repeats)
+            );
+            for compat in [CompatMode::Pandoc3_14, CompatMode::Native] {
+                let result = read_latex(compat, from, &input, |ctx| {
+                    ctx.set_deadline(Some(Instant::now() + Duration::from_secs(5)));
+                });
+                assert_eq!(
+                    result,
+                    Ok(1),
+                    "preamble chain {label} ({from}, {compat:?}) failed: {result:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -816,6 +862,27 @@ mod tests {
         assert!(
             !native.contains("MetaList"),
             "native mode doubled title: {native}"
+        );
+
+        let accent_before_end_title = "\\begin{description}\\item[a] \\'\\end{description}\\title{T}\\item[$q$] z\\end{description}\n";
+        let (code, native, logs) = eval("latex", accent_before_end_title, true, false, &[]);
+        assert_eq!((code, logs.as_str()), (0, ""));
+        assert!(
+            native.contains("\"title\" , MetaInlines [ Str \"T\" ]"),
+            "accent before \\end doubled title: {native}"
+        );
+        assert!(
+            !native.contains("MetaList"),
+            "accent before \\end doubled title: {native}"
+        );
+
+        let accent_before_end_bib =
+            "\\begin{description}\\item[a] \\bibliography{b}\\'\\end{description}\n";
+        let (code, native, logs) = eval("latex", accent_before_end_bib, true, false, &[]);
+        assert_eq!((code, logs.as_str()), (0, ""));
+        assert!(
+            native.matches("\"b.bib\"").count() <= 2,
+            "accent before \\end ran description body three times: {native}"
         );
     }
 }
