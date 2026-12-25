@@ -278,44 +278,41 @@ impl<'a, 'b> Converter<'a, 'b> {
         let BodyItem::Para(p) = &merged[idx] else {
             return idx + 1;
         };
-        if self.keep_styles() {
-            let name = primary_style_name(&p.style_names).unwrap_or("Source Code");
-            let name_text: Text = name.into_text();
-            let rule = p.rule;
-            let code = take_source_code_text(merged, idx);
-            let extra = take_extra(merged, idx);
-            blocks.push(Block::div(
-                Attr::new("", vec![], vec![("custom-style".into_text(), name_text)]),
-                vec![Block::code_block(Attr::default(), code)],
-            ));
-            if rule {
-                blocks.push(Block::HorizontalRule);
-            }
-            blocks.extend(extra);
-            return idx + 1;
-        }
+        let style = self
+            .keep_styles()
+            .then(|| Text::from(primary_style_name(&p.style_names).unwrap_or("Source Code")));
         let mut rule = p.rule;
         let mut joined = take_source_code_text(merged, idx);
-        let extra = take_extra(merged, idx);
+        let mut extra = take_extra(merged, idx);
         let mut end = idx + 1;
         while !rule && let Some(BodyItem::Para(next_p)) = merged.get_mut(end) {
             let cont = open.is_none_or(|o| {
                 self.para_list_info(next_p).is_none()
                     && is_list_continuation(next_p, o.root_ilvl, o.indent)
             });
+            let same_style = style
+                .as_deref()
+                .is_none_or(|style| primary_style_name(&next_p.style_names) == Some(style));
             if cont
+                && same_style
                 && is_source_code_style(&next_p.style_names)
                 && !next_p.style_names.is_blockquote()
             {
                 joined.push('\n');
                 append_source_code_inlines(&mut next_p.inlines, &mut joined);
                 rule = next_p.rule;
+                extra.extend(next_p.take_extra_blocks());
                 end += 1;
             } else {
                 break;
             }
         }
-        if !joined.is_empty() || self.empty_paragraphs() {
+        if let Some(style) = style {
+            blocks.push(Block::div(
+                Attr::new("", vec![], vec![("custom-style".into_text(), style)]),
+                vec![Block::code_block(Attr::default(), joined)],
+            ));
+        } else if !joined.is_empty() || self.empty_paragraphs() {
             blocks.push(Block::code_block(Attr::default(), joined));
         }
         if rule {
