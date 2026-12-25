@@ -8,7 +8,8 @@ pub(crate) struct ListItem {
     pub(crate) level: usize,
     pub(crate) ordered: Option<ListAttributes>,
     pub(crate) marker: bool,
-    /// Pandoc starts a separate list after a return from a deeper level.
+    /// Pandoc starts a separate list after a return from a deeper level, and
+    /// the last paragraph sets the numbering of the list.
     pub(crate) separate: bool,
 }
 
@@ -109,6 +110,11 @@ impl Blocks {
                 span: traced.item,
                 item: traced.item,
             });
+        }
+        if let Some(list) = self.lists.last_mut()
+            && key.separate
+        {
+            list.key.ordered = key.ordered;
         }
         if let Some(list) = self.lists.last_mut()
             && (key.marker || list.items.is_empty())
