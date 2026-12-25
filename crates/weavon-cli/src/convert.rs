@@ -74,7 +74,7 @@ use crate::template::{Includes, TemplateFiles, TemplateText, find_template};
 use ast_cache::read_cached_document;
 use input::{
     InputReader, RawInput, format_spec, guess_format, guess_output_format, input_files,
-    read_inputs, reader_options,
+    read_inputs, read_inputs_with_stdin, reader_options,
 };
 use metadata::{
     Phase, add_citation_metadata, apply_metadata, document_language, load_translations,

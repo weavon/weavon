@@ -664,11 +664,18 @@ pub(crate) fn doc_has_classified_code(doc: &Pandoc) -> bool {
 pub(super) fn drop_unused_syntax_definitions(
     doc: &Pandoc,
     writer: &super::OutputWriter,
+    embedded_pdf: bool,
     writer_options: &mut weavon::WriterOptions,
 ) {
+    let highlights = writer_options.highlight_style.is_some()
+        || (embedded_pdf
+            && !matches!(
+                writer_options.highlight_method,
+                weavon::HighlightMethod::None
+            ));
     if !writer_options.syntax_definitions.is_empty()
         && matches!(writer, super::OutputWriter::Builtin(_))
-        && (writer_options.highlight_style.is_none() || !doc_has_classified_code(doc))
+        && (!highlights || !doc_has_classified_code(doc))
     {
         writer_options.syntax_definitions.clear();
     }

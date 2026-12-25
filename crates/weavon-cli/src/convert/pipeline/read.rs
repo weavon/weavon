@@ -3,6 +3,172 @@
 
 use super::*;
 
+#[derive(Clone, PartialEq)]
+pub(super) struct ReadKey {
+    options: ReaderOptions,
+    east_asian_line_breaks: bool,
+}
+
+pub(super) fn read_key(
+    format: &FormatPlan<'_>,
+    reader: &InputReader,
+    options: &ReaderOptions,
+    east_asian_line_breaks: bool,
+) -> Option<ReadKey> {
+    let from = FormatId::from_name(&format.from_spec.name);
+    if format.needs_source_layout
+        || format.preserves_office_shadow()
+        || from == Some(FormatId::T2t)
+        || matches!(reader, InputReader::Join(join) if !join.one_read)
+    {
+        return None;
+    }
+    let mut options = options.clone();
+    let exp = options.extensions;
+    let join_expands_charts =
+        matches!(reader, InputReader::Join(_)) && exp.contains(Extension::XCharts);
+    if !exp.contains(Extension::XInclude) && !join_expands_charts {
+        if from != Some(FormatId::Ipynb) {
+            options.output_format = None;
+        }
+        let builtin = reader.is_builtin() || matches!(reader, InputReader::Join(_));
+        if builtin && from != Some(FormatId::Rst) {
+            options.standalone = false;
+        }
+    }
+    Some(ReadKey {
+        options,
+        east_asian_line_breaks,
+    })
+}
+
+#[derive(Clone)]
+struct KeptRead {
+    key: ReadKey,
+    doc: Pandoc,
+    media: weavon::MediaBag,
+    log: Vec<LogMessage>,
+}
+
+pub(in crate::convert) struct SharedRead {
+    pub(in crate::convert) from: Option<String>,
+    pub(in crate::convert) last: bool,
+    pub(in crate::convert) staged: Vec<StagedMedia>,
+    log_start: usize,
+    replayed: Option<std::ops::Range<usize>>,
+    kept: Option<KeptRead>,
+    stdin: Option<Vec<u8>>,
+    pub(super) warned_deprecated_reader: bool,
+}
+
+impl SharedRead {
+    pub(in crate::convert) fn new(context: &Context) -> Self {
+        Self {
+            from: None,
+            last: false,
+            staged: Vec::new(),
+            log_start: context.log().len(),
+            replayed: None,
+            kept: None,
+            stdin: None,
+            warned_deprecated_reader: false,
+        }
+    }
+
+    pub(in crate::convert) fn single(context: &Context) -> Self {
+        Self {
+            last: true,
+            ..Self::new(context)
+        }
+    }
+
+    pub(super) fn reuse(&mut self, key: Option<&ReadKey>, context: &mut Context) -> Option<Pandoc> {
+        let kept = self.kept.as_ref().filter(|kept| Some(&kept.key) == key)?;
+        let kept = if self.last {
+            self.kept.take()?
+        } else {
+            kept.clone()
+        };
+        let start = context.log().len();
+        context.append_log(kept.log);
+        self.replayed = Some(start..context.log().len());
+        context.media = kept.media;
+        Some(kept.doc)
+    }
+
+    pub(super) fn keep(
+        &mut self,
+        key: Option<ReadKey>,
+        doc: &Pandoc,
+        read_start: usize,
+        context: &Context,
+    ) {
+        if let Some(key) = key
+            && self.kept.is_none()
+            && !self.last
+        {
+            self.kept = Some(KeptRead {
+                key,
+                doc: doc.clone(),
+                media: context.media.clone(),
+                log: context.log().at(read_start..).to_vec(),
+            });
+        }
+    }
+
+    pub(in crate::convert) fn take_log(&mut self, context: &mut Context) -> Vec<LogMessage> {
+        let mut after_replay = Vec::new();
+        if let Some(replayed) = self.replayed.take() {
+            after_replay = context.take_log_from(replayed.end);
+            context.take_log_from(replayed.start);
+        }
+        let mut log = context.take_log_from(self.log_start);
+        log.append(&mut after_replay);
+        log
+    }
+}
+
+type StdinPlan<'a> = (Option<Vec<u8>>, Option<&'a mut Option<Vec<u8>>>, bool);
+
+pub(super) fn prepare_stdin_read<'a>(
+    shared: Option<&'a mut SharedRead>,
+    reader: &InputReader,
+    inputs: &[String],
+    later_output: bool,
+) -> Result<StdinPlan<'a>> {
+    let buffers_join_stdin = matches!(reader, InputReader::Join(_))
+        && inputs.iter().any(|input| input == "-")
+        && !inputs.iter().any(|input| is_http_url(input));
+    let (buffered_stdin, json_passthrough, save_stdin) = match shared {
+        Some(shared) => {
+            let buffered = buffers_join_stdin
+                .then(|| {
+                    if shared.last {
+                        shared.stdin.take()
+                    } else {
+                        shared.stdin.clone()
+                    }
+                })
+                .flatten();
+            let passthrough = shared.last;
+            let save = (buffers_join_stdin && !shared.last && shared.stdin.is_none())
+                .then_some(&mut shared.stdin);
+            (buffered, passthrough, save)
+        }
+        None => (None, true, None),
+    };
+    let streamed = inputs.is_empty()
+        || inputs
+            .iter()
+            .any(|input| is_http_url(input) || (input == "-" && buffered_stdin.is_none()));
+    if later_output && streamed {
+        return Err(opt_err!(
+            "weavon: these outputs need separate reads of the input, but standard input and a URL are read one time only. Give the input as a file."
+        ));
+    }
+    Ok((buffered_stdin, save_stdin, json_passthrough))
+}
+
 /// What the reader phase gets besides the job and the format plan.
 pub(super) struct ReadRequest<'r> {
     pub(super) reader: &'r mut InputReader,
@@ -10,6 +176,8 @@ pub(super) struct ReadRequest<'r> {
     pub(super) setup: &'r mut WriterSetup,
     pub(super) clipped_page: Option<clipper::ClippedPage>,
     pub(super) preloaded: Option<RawInput>,
+    pub(super) buffered_stdin: Option<Vec<u8>>,
+    pub(super) save_stdin: Option<&'r mut Option<Vec<u8>>>,
     pub(super) apply_east_asian: bool,
     pub(super) json_passthrough: bool,
     pub(super) envelope_facts: Option<&'r mut Option<Facts>>,
@@ -60,13 +228,11 @@ pub(super) fn read_document(
         settings,
         inputs,
         data_dir,
-        process_exits,
-        can_stream_json,
         active_cache,
         build_dep_hash,
+        ..
     } = *job;
     let FormatPlan {
-        output,
         standalone,
         mode,
         needs_source_layout,
@@ -80,6 +246,8 @@ pub(super) fn read_document(
         setup,
         clipped_page,
         preloaded,
+        buffered_stdin,
+        save_stdin,
         apply_east_asian,
         json_passthrough,
         envelope_facts,
@@ -145,9 +313,9 @@ pub(super) fn read_document(
             context,
         )?
     } else {
-        let raw = match preloaded {
+        let mut raw = match preloaded {
             Some(input) => vec![input],
-            None => read_inputs(inputs, context)?,
+            None => read_inputs_with_stdin(inputs, buffered_stdin, save_stdin, context)?,
         };
         let mut facts = envelope_facts.map(|slot| slot.insert(Facts::new()));
         if let Some(facts) = &mut facts {
@@ -193,33 +361,9 @@ pub(super) fn read_document(
                 loss,
                 post_process,
             )
+            && let Some(converted) = try_passthrough_json(job, format, &mut raw, context)?
         {
-            let max_depth = context.limits.max_nesting_depth.saturating_mul(2);
-            let input_bytes = &raw[0].bytes;
-            let body = input_bytes.strip_suffix(b"\n").unwrap_or(input_bytes);
-            if weavon::ast::json::is_canonical_pandoc_json(body, max_depth) {
-                if can_stream_json {
-                    finalize_log_and_warnings(settings, context)?;
-                }
-                let mut bytes = match raw.into_iter().next() {
-                    Some(item) => item.bytes,
-                    None => Vec::new(),
-                };
-                if !bytes.ends_with(b"\n") {
-                    bytes.push(b'\n');
-                }
-                if can_stream_json {
-                    write_output(output, &bytes).map_err(|e| Error::from(e).uncaught_io(mode))?;
-                    if mode.is_native() {
-                        native_steps::print_diagnostics(&settings.native, context, None);
-                    }
-                    if process_exits {
-                        std::mem::forget(bytes);
-                    }
-                    return Ok(ReadOutcome::Finished(Converted::Streamed));
-                }
-                return Ok(ReadOutcome::Finished(Converted::Bytes(bytes)));
-            }
+            return Ok(ReadOutcome::Finished(converted));
         }
         // The reader takes the input bytes, so they are freed before the writer runs.
         let mut parsed = read_scanned(reader, job, format, raw, reader_options, facts, context)?;
@@ -246,6 +390,41 @@ pub(super) fn read_document(
             read_state,
         },
     }))
+}
+
+fn try_passthrough_json(
+    job: &Job<'_>,
+    format: &FormatPlan<'_>,
+    raw: &mut Vec<RawInput>,
+    context: &mut Context,
+) -> Result<Option<Converted>> {
+    let max_depth = context.limits.max_nesting_depth.saturating_mul(2);
+    let input_bytes = &raw[0].bytes;
+    let body = input_bytes.strip_suffix(b"\n").unwrap_or(input_bytes);
+    if !weavon::ast::json::is_canonical_pandoc_json(body, max_depth) {
+        return Ok(None);
+    }
+    if job.can_stream_json {
+        finalize_log_and_warnings(job.settings, context)?;
+    }
+    let mut bytes = match raw.drain(..).next() {
+        Some(item) => item.bytes,
+        None => Vec::new(),
+    };
+    if !bytes.ends_with(b"\n") {
+        bytes.push(b'\n');
+    }
+    if job.can_stream_json {
+        write_output(format.output, &bytes).map_err(|e| Error::from(e).uncaught_io(format.mode))?;
+        if format.mode.is_native() {
+            native_steps::print_diagnostics(&job.settings.native, context, None);
+        }
+        if job.process_exits {
+            std::mem::forget(bytes);
+        }
+        return Ok(Some(Converted::Streamed));
+    }
+    Ok(Some(Converted::Bytes(bytes)))
 }
 
 fn read_scanned(

@@ -7,8 +7,9 @@ use weavon::shared::IntoText;
 mod read;
 mod transform;
 
+pub(super) use read::SharedRead;
 use read::{
-    ReadAudit, ReadDocument, ReadOutcome, ReadRequest, expand_document, read_document,
+    ReadAudit, ReadDocument, ReadOutcome, ReadRequest, expand_document, read_document, read_key,
     resolve_document,
 };
 pub(crate) use transform::apply_filters;
@@ -80,117 +81,34 @@ struct WriterSetup {
     citeproc_enabled: bool,
 }
 
-#[derive(Clone, PartialEq)]
-struct ReadKey {
-    options: ReaderOptions,
-    east_asian_line_breaks: bool,
-}
-
-fn read_key(
-    format: &FormatPlan<'_>,
-    reader: &InputReader,
-    options: &ReaderOptions,
-    east_asian_line_breaks: bool,
-) -> Option<ReadKey> {
-    let from = FormatId::from_name(&format.from_spec.name);
-    if format.needs_source_layout
-        || format.preserves_office_shadow()
-        || from == Some(FormatId::T2t)
-        || matches!(reader, InputReader::Join(join) if !join.one_read)
+fn maybe_standalone_pdf_check(
+    settings: &Settings,
+    inputs: &[String],
+    has_envelope: bool,
+    context: &mut Context,
+) -> Option<Result<Converted>> {
+    let standard = settings
+        .native
+        .mode
+        .is_native()
+        .then_some(settings.native.pdf_check)
+        .flatten()?;
+    if settings.output_file.is_some()
+        || settings.to.is_some()
+        || inputs.len() != 1
+        || inputs[0] == "-"
+        || !inputs[0].to_ascii_lowercase().ends_with(".pdf")
     {
         return None;
     }
-    let mut options = options.clone();
-    let exp = options.extensions;
-    if !exp.contains(Extension::XInclude) && !exp.contains(Extension::XCharts) {
-        if from != Some(FormatId::Ipynb) {
-            options.output_format = None;
-        }
-        let builtin = reader.is_builtin() || matches!(reader, InputReader::Join(_));
-        if builtin && from != Some(FormatId::Rst) {
-            options.standalone = false;
-        }
+    if has_envelope {
+        return Some(Err(opt_err!(
+            "weavon: --envelope needs a conversion, not the --pdf-check of a PDF file."
+        )));
     }
-    Some(ReadKey {
-        options,
-        east_asian_line_breaks,
-    })
-}
-
-#[derive(Clone)]
-struct KeptRead {
-    key: ReadKey,
-    doc: Pandoc,
-    media: weavon::MediaBag,
-    log: Vec<LogMessage>,
-}
-
-pub(super) struct SharedRead {
-    pub(super) from: Option<String>,
-    pub(super) last: bool,
-    pub(super) staged: Vec<StagedMedia>,
-    log_start: usize,
-    replayed: Option<std::ops::Range<usize>>,
-    kept: Option<KeptRead>,
-}
-
-impl SharedRead {
-    pub(super) fn new(context: &Context) -> Self {
-        Self {
-            from: None,
-            last: false,
-            staged: Vec::new(),
-            log_start: context.log().len(),
-            replayed: None,
-            kept: None,
-        }
-    }
-
-    pub(super) fn single(context: &Context) -> Self {
-        Self {
-            last: true,
-            ..Self::new(context)
-        }
-    }
-
-    fn reuse(&mut self, key: Option<&ReadKey>, context: &mut Context) -> Option<Pandoc> {
-        let kept = self.kept.as_ref().filter(|kept| Some(&kept.key) == key)?;
-        let kept = if self.last {
-            self.kept.take()?
-        } else {
-            kept.clone()
-        };
-        let start = context.log().len();
-        context.append_log(kept.log);
-        self.replayed = Some(start..context.log().len());
-        context.media = kept.media;
-        Some(kept.doc)
-    }
-
-    fn keep(&mut self, key: Option<ReadKey>, doc: &Pandoc, read_start: usize, context: &Context) {
-        if let Some(key) = key
-            && self.kept.is_none()
-            && !self.last
-        {
-            self.kept = Some(KeptRead {
-                key,
-                doc: doc.clone(),
-                media: context.media.clone(),
-                log: context.log().at(read_start..).to_vec(),
-            });
-        }
-    }
-
-    pub(super) fn take_log(&mut self, context: &mut Context) -> Vec<LogMessage> {
-        let mut after_replay = Vec::new();
-        if let Some(replayed) = self.replayed.take() {
-            after_replay = context.take_log_from(replayed.end);
-            context.take_log_from(replayed.start);
-        }
-        let mut log = context.take_log_from(self.log_start);
-        log.append(&mut after_replay);
-        log
-    }
+    Some(run_standalone_pdf_check(
+        &inputs[0], standard, settings, context,
+    ))
 }
 
 #[expect(
@@ -221,22 +139,10 @@ pub(super) fn convert_with_cache(
     if settings.native.current_folder_only {
         context.state.data_dirs.clear();
     }
-    // Standalone `--pdf-check`: when the caller passes a PDF input without `-o` or `-t`,
-    // validate that PDF directly instead of converting it to HTML.
-    if mode.is_native()
-        && let Some(standard) = settings.native.pdf_check
-        && settings.output_file.is_none()
-        && settings.to.is_none()
-        && inputs.len() == 1
-        && inputs[0] != "-"
-        && inputs[0].to_ascii_lowercase().ends_with(".pdf")
+    if let Some(checked) =
+        maybe_standalone_pdf_check(settings, inputs, envelope_facts.is_some(), context)
     {
-        if envelope_facts.is_some() {
-            return Err(opt_err!(
-                "weavon: --envelope needs a conversion, not the --pdf-check of a PDF file."
-            ));
-        }
-        return run_standalone_pdf_check(&inputs[0], standard, settings, context);
+        return checked;
     }
     let job = Job {
         settings,
@@ -256,7 +162,21 @@ pub(super) fn convert_with_cache(
         clipped_page,
         preloaded,
     } = reader_setup;
-    let mut setup = prepare_writer(&job, &format, &mut reader_options, context)?;
+    let warned_deprecated = shared
+        .as_deref()
+        .is_some_and(|shared| shared.warned_deprecated_reader);
+    let mut setup = prepare_writer(
+        &job,
+        &format,
+        &mut reader_options,
+        warned_deprecated,
+        context,
+    )?;
+    if let Some(shared) = shared.as_deref_mut()
+        && format.from_spec.name == FormatId::MarkdownGithub
+    {
+        shared.warned_deprecated_reader = true;
+    }
     configure_run(settings, &format, loss.as_deref_mut(), context)?;
     let apply_east_asian = format.east_asian_line_breaks
         && !(setup
@@ -286,23 +206,18 @@ pub(super) fn convert_with_cache(
             (doc, None, Vec::new(), ReadAudit::default())
         }
         None => {
-            let streamed = inputs.is_empty()
-                || inputs
-                    .iter()
-                    .any(|input| input == "-" || is_http_url(input));
-            if later_output && streamed {
-                return Err(opt_err!(
-                    "weavon: these outputs need separate reads of the input, but standard input and a URL are read one time only. Give the input as a file."
-                ));
-            }
+            let (buffered_stdin, save_stdin, json_passthrough) =
+                read::prepare_stdin_read(shared.as_deref_mut(), &reader, inputs, later_output)?;
             let request = ReadRequest {
                 reader: &mut reader,
                 reader_options: &reader_options,
                 setup: &mut setup,
                 clipped_page,
                 preloaded,
+                buffered_stdin,
+                save_stdin,
                 apply_east_asian,
-                json_passthrough: shared.as_ref().is_none_or(|shared| shared.last),
+                json_passthrough,
                 envelope_facts: envelope_facts.as_deref_mut(),
             };
             context.report_progress(&ProgressEvent::new(Stage::Read));
@@ -608,6 +523,7 @@ fn prepare_writer(
     job: &Job<'_>,
     format: &FormatPlan<'_>,
     reader_options: &mut ReaderOptions,
+    warned_deprecated_reader: bool,
     context: &mut Context,
 ) -> Result<WriterSetup> {
     let Job {
@@ -758,8 +674,10 @@ fn prepare_writer(
             texts.push(String::from_utf8_lossy(&clean_template(bytes)).into_owned());
         }
     }
+    if !warned_deprecated_reader {
+        input::warn_deprecated_reader(&from_spec.name, &to_spec.name, context);
+    }
     reader_options.abbreviations = abbreviations(settings, data_dir, context)?;
-    input::warn_deprecated_reader(&from_spec.name, &to_spec.name, context);
     let file_metadata = Some(if settings.metadata_files.is_empty() {
         weavon::ast::Meta::default()
     } else {
@@ -904,7 +822,7 @@ fn write_document(
     } else {
         context.report_progress(&ProgressEvent::new(Stage::Write));
     }
-    resources::drop_unused_syntax_definitions(&doc, writer, writer_options);
+    resources::drop_unused_syntax_definitions(&doc, writer, embedded_pdf, writer_options);
     if embedded_pdf {
         apply_embedded_pdf_css(settings, writer_options, context)?;
         let converted = write_embedded_pdf_output(

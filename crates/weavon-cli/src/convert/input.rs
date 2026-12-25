@@ -399,6 +399,15 @@ pub(super) fn fetch_input_url(
 /// Reads the input files (local files, standard input, or HTTP(S) URLs).
 /// An empty list or `-` is standard input.
 pub(super) fn read_inputs(inputs: &[String], context: &mut Context) -> Result<Vec<RawInput>> {
+    read_inputs_with_stdin(inputs, None, None, context)
+}
+
+pub(super) fn read_inputs_with_stdin(
+    inputs: &[String],
+    mut buffered_stdin: Option<Vec<u8>>,
+    mut save_stdin: Option<&mut Option<Vec<u8>>>,
+    context: &mut Context,
+) -> Result<Vec<RawInput>> {
     let mut stdin_used = false;
     let mut out = Vec::new();
     let max_bytes = context.limits.max_input_size;
@@ -416,9 +425,16 @@ pub(super) fn read_inputs(inputs: &[String], context: &mut Context) -> Result<Ve
                 ));
             }
             stdin_used = true;
+            let bytes = match buffered_stdin.take() {
+                Some(bytes) => bytes,
+                None => read_stdin_limited(max_bytes)?,
+            };
+            if let Some(slot) = save_stdin.take() {
+                *slot = Some(bytes.clone());
+            }
             out.push(RawInput {
                 name: String::new(),
-                bytes: read_stdin_limited(max_bytes)?,
+                bytes,
                 content_type: None,
             });
         } else if super::is_http_url(&path) {
@@ -693,20 +709,19 @@ impl ReaderSource<dyn weavon::TextReader> {
         options: &ReaderOptions,
         context: &mut Context,
     ) -> Result<Pandoc> {
-        let is_md_github = |message: &LogMessage| {
-            matches!(
-                message,
-                LogMessage::Deprecated(name, _) if name == FormatId::MarkdownGithub
-            )
-        };
-        if format != FormatId::MarkdownGithub || !context.log().iter().any(is_md_github) {
+        if format != FormatId::MarkdownGithub {
             return self.read_text(sources, options, context);
         }
         context.hold_messages();
         let result = self.read_text(sources, options, context);
         let mut skipped = false;
         for message in context.release_messages() {
-            if !skipped && is_md_github(&message) {
+            if !skipped
+                && matches!(
+                    &message,
+                    LogMessage::Deprecated(name, _) if name == FormatId::MarkdownGithub
+                )
+            {
                 skipped = true;
                 continue;
             }
