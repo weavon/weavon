@@ -508,12 +508,20 @@ fn an_archive_whose_first_entry_is_no_stored_mimetype_is_no_book() {
         ("EPUB/content.opf", package.as_str()),
         ("EPUB/toc.ncx", navigation.as_str()),
     );
+    let second = archive(&[package, MIMETYPE, navigation]);
     never_recorded(&[
         (
             "second and deflated",
             archive_with_mimetype(&[package, MIMETYPE, navigation], "ZIP_DEFLATED"),
         ),
-        ("second", archive(&[package, MIMETYPE, navigation])),
+        ("second", second.clone()),
+        (
+            "second in the file and first in the central directory",
+            second.replace(
+                "random))\n",
+                "random))\n    archive.filelist.sort(key=lambda entry: entry.filename != \"mimetype\")\n",
+            ),
+        ),
         (
             "deflated",
             archive_with_mimetype(&[MIMETYPE, package, navigation], "ZIP_DEFLATED"),
