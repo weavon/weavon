@@ -49,10 +49,38 @@ end
 
 DOC = '[Header 1 ("h",[],[]) [Str "Head"],Para [Emph [Str "a"],Space,Str "b"],BulletList [[Plain [Str "c"]]]]\n'
 
+SCAFFOLD = """local W, L = pandoc.scaffolding.Writer, pandoc.layout
+W.Inline.Str = function(s) return s.text end
+W.Inline.Space = L.space
+W.Inline.Emph = function(e) return {'_', W.Inlines(e.content), '_'} end
+W.Block.Header = function(h) return {('#'):rep(h.level), ' ', W.Inlines(h.content)} end
+W.Block.Plain = function(p) return W.Inlines(p.content) end
+W.Block.Para = W.Block.Plain
+W.Block.BulletList = function(list)
+  local items = {}
+  for i, item in ipairs(list.content) do items[i] = L.hang(W.Blocks(item, L.cr), 2, '- ') end
+  return L.concat(items, L.cr)
+end
+"""
+
 SHOW_ERRORS = """local function try(label, f, ...)
   print(label, (tostring(select(2, pcall(f, ...))):gsub('0x%x+', 'ADDRESS')))
 end
 """
+
+
+def nested(depth):
+    return (
+        SCAFFOLD
+        + f"""Writer = function(_, opts)
+  local inline = pandoc.Str 'x'
+  for _ = 1, {depth} do inline = pandoc.Emph {{inline}} end
+  local block = pandoc.Plain {{inline}}
+  for _ = 1, {depth} do block = pandoc.BulletList {{{{block}}}} end
+  return W(pandoc.Pandoc {{pandoc.Para {{inline}}, block}}, opts)
+end
+"""
+    )
 
 
 CASES = [
@@ -101,6 +129,54 @@ CASES = [
      "Para = function(text) return '[' .. text .. ']' end\nStr = function(text) return text:upper() end\n"
      "Space = function() return '_' end\nBlocksep = function() return '\\n' end\nDoc = function(body) return body end\n",
      '[Para [Str "a",Space,Str "b"]]\n'),
+    ("scaffold-elements", "writer", [], SCAFFOLD + "Writer = W\n", DOC),
+    ("scaffold-options", "writer", [],
+     SCAFFOLD + "W.Inline.Str = function(s, opts) return s.text .. opts.columns end\n"
+     "W.Block.Para = function(p, ...) return {W.Inlines(p.content), select('#', ...) .. type(...)} end\n"
+     "Writer = function(doc) return W(doc, pandoc.WriterOptions {columns = 9}) end\n",
+     '[Para [Str "one",Space,Str "two",Space,Str "three"]]\n'),
+    ("scaffold-separators", "writer", [],
+     SCAFFOLD + "W.Block.Div = function(d) return {'[', W.Blocks(d.content, ';'), ']', W.Blocks(d.content), '.'} end\n"
+     "Writer = W\n",
+     '[Div ("",[],[]) [Para [Str "a"],Para [Str "b"]],Para [Str "c"]]\n'),
+    ("scaffold-values", "writer", [],
+     SCAFFOLD + "W.Inline.Str = setmetatable({}, {__call = function(_, s) return pandoc.List {s.text, 5, '!'} end})\n"
+     "W.Inline.Space = '~'\nW.Block.Para = function(p) return W.Inlines(p.content), 'ignored' end\n"
+     "function Writer(doc, opts)\n  local text = W(doc, opts)\n"
+     "  return type(text) .. text .. L.render(W.Inline(pandoc.Str 'direct')) .. L.render(W.Blocks(doc.blocks, '|'))\nend\n",
+     '[Para [Str "a",Space,Str "b"],Para [Str "c"]]\n'),
+    ("scaffold-overrides", "writer", [],
+     SCAFFOLD + "local blocks = W.Blocks\nW.Blocks = function(list, sep) return L.concat {'<', blocks(list, sep), '>'} end\n"
+     "W.Inlines = function(list) return #list .. '' end\n"
+     "W.Pandoc = function(doc, opts) return {'P', type(opts), W.Blocks(doc.blocks)} end\nWriter = W\n", DOC),
+    ("scaffold-template", "writer", [],
+     SCAFFOLD + "function Writer(doc, opts)\n  doc.meta.title = pandoc.Inlines '*t*'\n"
+     "  doc.meta.list = {pandoc.Inlines 'x', pandoc.Blocks {pandoc.Para 'y', pandoc.Para 'z'}}\n  doc.meta.v = 'meta'\n"
+     "  opts.variables = {v = 'variable'}\n"
+     "  opts.template = pandoc.template.compile '$title$ $for(list)$($list$)$sep$,$endfor$ $v$\\n  $body$\\nend'\n"
+     "  return W(doc, opts)\nend\n", DOC),
+    ("scaffold-template-context", "writer", [],
+     SCAFFOLD + "W.Pandoc = function(doc) return W.Blocks(doc.blocks), {body = 'own', extra = L.literal 'e'} end\n"
+     "function Writer(doc, opts)\n  opts.template = pandoc.template.compile '$for(body)$[$body$]$endfor$ $extra$'\n"
+     "  return W(doc, opts)\nend\n", DOC),
+    ("scaffold-missing-block", "writer", [], "Writer = pandoc.scaffolding.Writer\n", DOC),
+    ("scaffold-missing-inline", "writer", [],
+     "Writer = pandoc.scaffolding.Writer\nWriter.Block.Header = function(h) return Writer.Inlines(h.content) end\n", DOC),
+    ("scaffold-error", "writer", [],
+     SCAFFOLD + "W.Inline.Str = function(s) error('no ' .. s.text) end\nWriter = W\n", DOC),
+    ("scaffold-error-wrapped", "writer", [],
+     SCAFFOLD + "W.Inline.Str = function(s) return s.none.text end\n"
+     "local function wrapped(doc, opts) local text = W(doc, opts) return text end\n"
+     "function Writer(doc, opts) local text = wrapped(doc, opts) return text end\n", DOC),
+    ("scaffold-bad-result", "writer", [],
+     SCAFFOLD + "W.Inline.Str = function() return {'a', {}} end\nWriter = W\n", DOC),
+    ("scaffold-yield", "writer", [],
+     SCAFFOLD + "W.Inline.Str = function() coroutine.yield() end\n"
+     "function Writer(doc, opts) return tostring(select(2, coroutine.wrap(pcall)(W, doc, opts))) end\n", DOC),
+    ("scaffold-nested", "writer", [], nested(40), DOC),
+    ("writer-deep-error", "writer", [],
+     "local function deep(n) if n == 0 then error('bottom') end return (deep(n - 1)) end\n"
+     "function Writer() return deep(40) end\n", DOC),
     ("writer-template", "writer", [],
      "local L, T = pandoc.layout, pandoc.template\n"
      "function Writer()\n  local template = T.compile '[$a$]\\n  $b$\\n$for(c)$$c$$sep$;$endfor$\\n$m.x$$m.y$'\n"

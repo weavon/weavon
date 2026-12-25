@@ -464,119 +464,93 @@ int weavon_make_changed_objects(lua_State *L) {
   return 1;
 }
 
-/* Message handler closure (`weavon_msgh`) for direct host `lua_pcall` calls,
- * preserving exact Pandoc/HsLua traceback filtering without adding a bottom
- * `[C]: in ?` frame on the Lua call stack. */
+/* The numbers of 'luaL_traceback' in lauxlib.c. It shows all levels of a stack
+ * with at most 22 levels. */
+#define WEAVON_FIRST_LEVELS 10
+#define WEAVON_LAST_LEVELS 11
+#define WEAVON_ALL_LEVELS (WEAVON_FIRST_LEVELS + WEAVON_LAST_LEVELS + 1)
 
-typedef struct FrameLine {
-  const char *ptr;
-  size_t len;
-  int is_prelude;
-  int is_c_frame;
-  int is_tail_marker;
-} FrameLine;
+/* 'lua_getstack' reads the stack from its top, so the time for all levels
+ * grows with the square of their number. */
+#define WEAVON_FILTERED_LEVELS 1000
 
-static int weavon_msgh(lua_State *L) {
-  size_t msg_len = 0;
-  const char *msg = NULL;
-  const char *tb = NULL;
-  size_t tb_len = 0;
-  const char *pos;
-  const char *end;
-  FrameLine lines[128];
-  int nlines = 0;
-  int level = 2;
-  int i;
-  int prev_dropped_prelude = 0;
-  luaL_Buffer b;
+static int weavon_is_prelude(lua_State *L, int level) {
+  lua_Debug ar;
+  return lua_getstack(L, level, &ar) && lua_getinfo(L, "S", &ar) &&
+         strcmp(ar.source, "=[weavon]") == 0;
+}
 
-  if (lua_type(L, 1) == LUA_TSTRING) {
-    msg = lua_tolstring(L, 1, &msg_len);
-  } else if (lua_type(L, 1) == LUA_TUSERDATA) {
-    /* Unwrap mlua WrappedFailure or PandocError via Rust helper upvalue 1. */
-    lua_pushvalue(L, lua_upvalueindex(1));
-    lua_pushvalue(L, 1);
-    lua_call(L, 1, 1);
-    lua_replace(L, 1);
-    msg = lua_tolstring(L, 1, &msg_len);
-  } else {
-    msg = luaL_tolstring(L, 1, &msg_len);
-    lua_replace(L, 1);
+/* Pushes the lines of one level, with a line break first. */
+static void weavon_push_level(lua_State *L, int level) {
+  static const char tail[] = "\n\t(...tail calls...)";
+  const char *line, *end;
+  luaL_traceback(L, L, NULL, level);
+  line = strchr(lua_tostring(L, -1), '\n');
+  if (line == NULL) {
+    line = "";
   }
-  if (msg == NULL) {
-    msg = "";
-    msg_len = 0;
+  end = *line == '\0' ? NULL : strchr(line + 1, '\n');
+  if (end != NULL && strncmp(end, tail, sizeof(tail) - 1) == 0) {
+    end += sizeof(tail) - 1;
   }
+  lua_pushlstring(L, line, end == NULL ? strlen(line) : (size_t)(end - line));
+  lua_remove(L, -2);
+}
 
-  luaL_traceback(L, L, NULL, 2);
-  tb = lua_tolstring(L, -1, &tb_len);
-
-  luaL_buffinit(L, &b);
-  luaL_addlstring(&b, msg, msg_len);
-  luaL_addlstring(&b, "\nstack traceback:", 17);
-
-  /* Advance past "stack traceback:" header. */
-  pos = tb;
-  end = tb + tb_len;
-  while (pos < end && *pos != '\n') {
-    pos++;
+/* Adds the traceback of the caller to the string at the top of the stack. The
+ * traceback has no Lua function of the prelude, and no C function that the
+ * prelude calls. A `weavon_c_wrap` function that runs a Lua function of the
+ * prelude stands for a function of Pandoc, so it stays when it has a name. */
+static void weavon_add_traceback(lua_State *L) {
+  int shown[WEAVON_ALL_LEVELS];
+  int count = 0, level = 2, i;
+  int runs_prelude = weavon_is_prelude(L, 1);
+  lua_Debug ar;
+  lua_pushliteral(L, "\nstack traceback:");
+  lua_concat(L, 2);
+  for (; level < WEAVON_FILTERED_LEVELS && lua_getstack(L, level, &ar); level++) {
+    int prelude = weavon_is_prelude(L, level), exported;
+    lua_getinfo(L, "f", &ar);
+    exported = runs_prelude && lua_tocfunction(L, -1) == weavon_c_dispatch;
+    if (!prelude && (exported || !lua_iscfunction(L, -1) || !weavon_is_prelude(L, level + 1))) {
+      i = count < WEAVON_FIRST_LEVELS
+              ? count
+              : WEAVON_FIRST_LEVELS + (count - WEAVON_FIRST_LEVELS) % (WEAVON_LAST_LEVELS + 1);
+      shown[i] = exported ? -level : level;
+      count++;
+    }
+    lua_pop(L, 1);
+    runs_prelude = prelude;
   }
-  if (pos < end && *pos == '\n') {
-    pos++;
-  }
-
-  while (pos < end && nlines < 128) {
-    const char *nl = (const char *)memchr(pos, '\n', (size_t)(end - pos));
-    size_t len = nl ? (size_t)(nl - pos) : (size_t)(end - pos);
-    FrameLine *fl = &lines[nlines++];
-    fl->ptr = pos;
-    fl->len = len;
-    fl->is_prelude = 0;
-    fl->is_c_frame = 0;
-    fl->is_tail_marker = 0;
-
-    if (len == 19 && memcmp(pos, "\t(...tail calls...)", 19) == 0) {
-      fl->is_tail_marker = 1;
-    } else if (len > 15 && memcmp(pos, "\t...\t(skipping ", 15) == 0) {
-      int skipped = atoi(pos + 15);
-      if (skipped > 0) {
-        level += skipped;
-      }
+  for (i = 0; i < count; i++) {
+    if (count > WEAVON_ALL_LEVELS && i == WEAVON_FIRST_LEVELS) {
+      lua_pushfstring(L, "\n\t...\t(skipping %d levels)", count - WEAVON_ALL_LEVELS);
+      i = count - WEAVON_LAST_LEVELS - 1;
     } else {
-      lua_Debug ar;
-      if (lua_getstack(L, level, &ar)) {
-        lua_getinfo(L, "S", &ar);
-        if (ar.source != NULL && strcmp(ar.source, "=[weavon]") == 0) {
-          fl->is_prelude = 1;
-        }
+      level = shown[i < WEAVON_FIRST_LEVELS
+                        ? i
+                        : WEAVON_FIRST_LEVELS + (i - WEAVON_FIRST_LEVELS) % (WEAVON_LAST_LEVELS + 1)];
+      weavon_push_level(L, level < 0 ? -level : level);
+      if (level < 0 && strcmp(lua_tostring(L, -1), "\n\t[C]: in ?") == 0) {
+        lua_pop(L, 1);
+        continue;
       }
-      if (len >= 6 && memcmp(pos, "\t[C]: ", 6) == 0) {
-        fl->is_c_frame = 1;
-      }
-      level++;
     }
-
-    pos = nl ? (nl + 1) : end;
+    lua_concat(L, 2);
   }
+}
 
-  for (i = 0; i < nlines; i++) {
-    int next_is_prelude = (i + 1 < nlines) && lines[i + 1].is_prelude;
-    int drop = lines[i].is_prelude
-      || (prev_dropped_prelude && lines[i].is_tail_marker)
-      || (lines[i].is_c_frame && next_is_prelude);
-    prev_dropped_prelude = lines[i].is_prelude;
-    if (!drop) {
-      luaL_addchar(&b, '\n');
-      luaL_addlstring(&b, lines[i].ptr, lines[i].len);
-    }
+/* The message handler of a call from the host, with the traceback of Pandoc.
+ * Upvalue 1 gives the text of a userdata error. */
+static int weavon_msgh(lua_State *L) {
+  lua_settop(L, 1);
+  if (lua_type(L, 1) == LUA_TUSERDATA) {
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_insert(L, 1);
+    lua_call(L, 1, 1);
   }
-  /* If there were more than 128 lines, append any remainder verbatim. */
-  if (pos < end) {
-    luaL_addchar(&b, '\n');
-    luaL_addlstring(&b, pos, (size_t)(end - pos));
-  }
-
-  luaL_pushresult(&b);
+  luaL_tolstring(L, 1, NULL);
+  weavon_add_traceback(L);
   return 1;
 }
 

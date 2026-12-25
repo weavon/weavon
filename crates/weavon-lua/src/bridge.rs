@@ -436,6 +436,7 @@ pub(crate) fn install(lua: &Lua, native: &Table) -> Peek<()> {
     })?;
     let make_msgh = bridge_fn(lua, ffi::weavon_make_msgh)?;
     let msgh = push::expect_function(push::call(&make_msgh, vec![unwrap_error])?)?;
+    push::set_value(native, "trace", Value::Function(msgh.clone()))?;
     let make_changed_objects = bridge_fn(lua, ffi::weavon_make_changed_objects)?;
     let converters = vec![
         push::text(lua, "__toinline")?,

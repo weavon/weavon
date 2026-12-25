@@ -225,7 +225,8 @@ fn dispatch(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
             push::one(push::text(lua, &text)?)
         },
         "construct" | "walk" | "utils" | "structure" | "layout" | "image" | "simple_table"
-        | "options" | "source" | "template" | "path" | "text" | "json" | "format" => {
+        | "options" | "source" | "template" | "scaffolding" | "path" | "text" | "json"
+        | "format" => {
             let name = name_argument(rest, 0)?;
             let call = Call {
                 cx,
@@ -261,6 +262,7 @@ fn function(call: &Call, group: &str) -> Peek<Vec<Value>> {
         "source" => crate::source::call(call)?,
         "image" => crate::image::call(call)?,
         "template" => crate::template::call(call, call.name)?,
+        "scaffolding" => crate::scaffolding::call(call)?,
         "simple_table" => crate::simple_table::call(call)?,
         _ => return json::call(call, call.name),
     })

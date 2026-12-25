@@ -156,6 +156,262 @@ Blocksep = function() return '\n' end
 Doc = function(body) return body end
 --- input
 [Para [Str "a",Space,Str "b"]]
+@@@ case scaffold-elements writer
+--- script
+local W, L = pandoc.scaffolding.Writer, pandoc.layout
+W.Inline.Str = function(s) return s.text end
+W.Inline.Space = L.space
+W.Inline.Emph = function(e) return {'_', W.Inlines(e.content), '_'} end
+W.Block.Header = function(h) return {('#'):rep(h.level), ' ', W.Inlines(h.content)} end
+W.Block.Plain = function(p) return W.Inlines(p.content) end
+W.Block.Para = W.Block.Plain
+W.Block.BulletList = function(list)
+  local items = {}
+  for i, item in ipairs(list.content) do items[i] = L.hang(W.Blocks(item, L.cr), 2, '- ') end
+  return L.concat(items, L.cr)
+end
+Writer = W
+--- input
+[Header 1 ("h",[],[]) [Str "Head"],Para [Emph [Str "a"],Space,Str "b"],BulletList [[Plain [Str "c"]]]]
+@@@ case scaffold-options writer
+--- script
+local W, L = pandoc.scaffolding.Writer, pandoc.layout
+W.Inline.Str = function(s) return s.text end
+W.Inline.Space = L.space
+W.Inline.Emph = function(e) return {'_', W.Inlines(e.content), '_'} end
+W.Block.Header = function(h) return {('#'):rep(h.level), ' ', W.Inlines(h.content)} end
+W.Block.Plain = function(p) return W.Inlines(p.content) end
+W.Block.Para = W.Block.Plain
+W.Block.BulletList = function(list)
+  local items = {}
+  for i, item in ipairs(list.content) do items[i] = L.hang(W.Blocks(item, L.cr), 2, '- ') end
+  return L.concat(items, L.cr)
+end
+W.Inline.Str = function(s, opts) return s.text .. opts.columns end
+W.Block.Para = function(p, ...) return {W.Inlines(p.content), select('#', ...) .. type(...)} end
+Writer = function(doc) return W(doc, pandoc.WriterOptions {columns = 9}) end
+--- input
+[Para [Str "one",Space,Str "two",Space,Str "three"]]
+@@@ case scaffold-separators writer
+--- script
+local W, L = pandoc.scaffolding.Writer, pandoc.layout
+W.Inline.Str = function(s) return s.text end
+W.Inline.Space = L.space
+W.Inline.Emph = function(e) return {'_', W.Inlines(e.content), '_'} end
+W.Block.Header = function(h) return {('#'):rep(h.level), ' ', W.Inlines(h.content)} end
+W.Block.Plain = function(p) return W.Inlines(p.content) end
+W.Block.Para = W.Block.Plain
+W.Block.BulletList = function(list)
+  local items = {}
+  for i, item in ipairs(list.content) do items[i] = L.hang(W.Blocks(item, L.cr), 2, '- ') end
+  return L.concat(items, L.cr)
+end
+W.Block.Div = function(d) return {'[', W.Blocks(d.content, ';'), ']', W.Blocks(d.content), '.'} end
+Writer = W
+--- input
+[Div ("",[],[]) [Para [Str "a"],Para [Str "b"]],Para [Str "c"]]
+@@@ case scaffold-values writer
+--- script
+local W, L = pandoc.scaffolding.Writer, pandoc.layout
+W.Inline.Str = function(s) return s.text end
+W.Inline.Space = L.space
+W.Inline.Emph = function(e) return {'_', W.Inlines(e.content), '_'} end
+W.Block.Header = function(h) return {('#'):rep(h.level), ' ', W.Inlines(h.content)} end
+W.Block.Plain = function(p) return W.Inlines(p.content) end
+W.Block.Para = W.Block.Plain
+W.Block.BulletList = function(list)
+  local items = {}
+  for i, item in ipairs(list.content) do items[i] = L.hang(W.Blocks(item, L.cr), 2, '- ') end
+  return L.concat(items, L.cr)
+end
+W.Inline.Str = setmetatable({}, {__call = function(_, s) return pandoc.List {s.text, 5, '!'} end})
+W.Inline.Space = '~'
+W.Block.Para = function(p) return W.Inlines(p.content), 'ignored' end
+function Writer(doc, opts)
+  local text = W(doc, opts)
+  return type(text) .. text .. L.render(W.Inline(pandoc.Str 'direct')) .. L.render(W.Blocks(doc.blocks, '|'))
+end
+--- input
+[Para [Str "a",Space,Str "b"],Para [Str "c"]]
+@@@ case scaffold-overrides writer
+--- script
+local W, L = pandoc.scaffolding.Writer, pandoc.layout
+W.Inline.Str = function(s) return s.text end
+W.Inline.Space = L.space
+W.Inline.Emph = function(e) return {'_', W.Inlines(e.content), '_'} end
+W.Block.Header = function(h) return {('#'):rep(h.level), ' ', W.Inlines(h.content)} end
+W.Block.Plain = function(p) return W.Inlines(p.content) end
+W.Block.Para = W.Block.Plain
+W.Block.BulletList = function(list)
+  local items = {}
+  for i, item in ipairs(list.content) do items[i] = L.hang(W.Blocks(item, L.cr), 2, '- ') end
+  return L.concat(items, L.cr)
+end
+local blocks = W.Blocks
+W.Blocks = function(list, sep) return L.concat {'<', blocks(list, sep), '>'} end
+W.Inlines = function(list) return #list .. '' end
+W.Pandoc = function(doc, opts) return {'P', type(opts), W.Blocks(doc.blocks)} end
+Writer = W
+--- input
+[Header 1 ("h",[],[]) [Str "Head"],Para [Emph [Str "a"],Space,Str "b"],BulletList [[Plain [Str "c"]]]]
+@@@ case scaffold-template writer
+--- script
+local W, L = pandoc.scaffolding.Writer, pandoc.layout
+W.Inline.Str = function(s) return s.text end
+W.Inline.Space = L.space
+W.Inline.Emph = function(e) return {'_', W.Inlines(e.content), '_'} end
+W.Block.Header = function(h) return {('#'):rep(h.level), ' ', W.Inlines(h.content)} end
+W.Block.Plain = function(p) return W.Inlines(p.content) end
+W.Block.Para = W.Block.Plain
+W.Block.BulletList = function(list)
+  local items = {}
+  for i, item in ipairs(list.content) do items[i] = L.hang(W.Blocks(item, L.cr), 2, '- ') end
+  return L.concat(items, L.cr)
+end
+function Writer(doc, opts)
+  doc.meta.title = pandoc.Inlines '*t*'
+  doc.meta.list = {pandoc.Inlines 'x', pandoc.Blocks {pandoc.Para 'y', pandoc.Para 'z'}}
+  doc.meta.v = 'meta'
+  opts.variables = {v = 'variable'}
+  opts.template = pandoc.template.compile '$title$ $for(list)$($list$)$sep$,$endfor$ $v$\n  $body$\nend'
+  return W(doc, opts)
+end
+--- input
+[Header 1 ("h",[],[]) [Str "Head"],Para [Emph [Str "a"],Space,Str "b"],BulletList [[Plain [Str "c"]]]]
+@@@ case scaffold-template-context writer
+--- script
+local W, L = pandoc.scaffolding.Writer, pandoc.layout
+W.Inline.Str = function(s) return s.text end
+W.Inline.Space = L.space
+W.Inline.Emph = function(e) return {'_', W.Inlines(e.content), '_'} end
+W.Block.Header = function(h) return {('#'):rep(h.level), ' ', W.Inlines(h.content)} end
+W.Block.Plain = function(p) return W.Inlines(p.content) end
+W.Block.Para = W.Block.Plain
+W.Block.BulletList = function(list)
+  local items = {}
+  for i, item in ipairs(list.content) do items[i] = L.hang(W.Blocks(item, L.cr), 2, '- ') end
+  return L.concat(items, L.cr)
+end
+W.Pandoc = function(doc) return W.Blocks(doc.blocks), {body = 'own', extra = L.literal 'e'} end
+function Writer(doc, opts)
+  opts.template = pandoc.template.compile '$for(body)$[$body$]$endfor$ $extra$'
+  return W(doc, opts)
+end
+--- input
+[Header 1 ("h",[],[]) [Str "Head"],Para [Emph [Str "a"],Space,Str "b"],BulletList [[Plain [Str "c"]]]]
+@@@ case scaffold-missing-block writer
+--- script
+Writer = pandoc.scaffolding.Writer
+--- input
+[Header 1 ("h",[],[]) [Str "Head"],Para [Emph [Str "a"],Space,Str "b"],BulletList [[Plain [Str "c"]]]]
+@@@ case scaffold-missing-inline writer
+--- script
+Writer = pandoc.scaffolding.Writer
+Writer.Block.Header = function(h) return Writer.Inlines(h.content) end
+--- input
+[Header 1 ("h",[],[]) [Str "Head"],Para [Emph [Str "a"],Space,Str "b"],BulletList [[Plain [Str "c"]]]]
+@@@ case scaffold-error writer
+--- script
+local W, L = pandoc.scaffolding.Writer, pandoc.layout
+W.Inline.Str = function(s) return s.text end
+W.Inline.Space = L.space
+W.Inline.Emph = function(e) return {'_', W.Inlines(e.content), '_'} end
+W.Block.Header = function(h) return {('#'):rep(h.level), ' ', W.Inlines(h.content)} end
+W.Block.Plain = function(p) return W.Inlines(p.content) end
+W.Block.Para = W.Block.Plain
+W.Block.BulletList = function(list)
+  local items = {}
+  for i, item in ipairs(list.content) do items[i] = L.hang(W.Blocks(item, L.cr), 2, '- ') end
+  return L.concat(items, L.cr)
+end
+W.Inline.Str = function(s) error('no ' .. s.text) end
+Writer = W
+--- input
+[Header 1 ("h",[],[]) [Str "Head"],Para [Emph [Str "a"],Space,Str "b"],BulletList [[Plain [Str "c"]]]]
+@@@ case scaffold-error-wrapped writer
+--- script
+local W, L = pandoc.scaffolding.Writer, pandoc.layout
+W.Inline.Str = function(s) return s.text end
+W.Inline.Space = L.space
+W.Inline.Emph = function(e) return {'_', W.Inlines(e.content), '_'} end
+W.Block.Header = function(h) return {('#'):rep(h.level), ' ', W.Inlines(h.content)} end
+W.Block.Plain = function(p) return W.Inlines(p.content) end
+W.Block.Para = W.Block.Plain
+W.Block.BulletList = function(list)
+  local items = {}
+  for i, item in ipairs(list.content) do items[i] = L.hang(W.Blocks(item, L.cr), 2, '- ') end
+  return L.concat(items, L.cr)
+end
+W.Inline.Str = function(s) return s.none.text end
+local function wrapped(doc, opts) local text = W(doc, opts) return text end
+function Writer(doc, opts) local text = wrapped(doc, opts) return text end
+--- input
+[Header 1 ("h",[],[]) [Str "Head"],Para [Emph [Str "a"],Space,Str "b"],BulletList [[Plain [Str "c"]]]]
+@@@ case scaffold-bad-result writer
+--- script
+local W, L = pandoc.scaffolding.Writer, pandoc.layout
+W.Inline.Str = function(s) return s.text end
+W.Inline.Space = L.space
+W.Inline.Emph = function(e) return {'_', W.Inlines(e.content), '_'} end
+W.Block.Header = function(h) return {('#'):rep(h.level), ' ', W.Inlines(h.content)} end
+W.Block.Plain = function(p) return W.Inlines(p.content) end
+W.Block.Para = W.Block.Plain
+W.Block.BulletList = function(list)
+  local items = {}
+  for i, item in ipairs(list.content) do items[i] = L.hang(W.Blocks(item, L.cr), 2, '- ') end
+  return L.concat(items, L.cr)
+end
+W.Inline.Str = function() return {'a', {}} end
+Writer = W
+--- input
+[Header 1 ("h",[],[]) [Str "Head"],Para [Emph [Str "a"],Space,Str "b"],BulletList [[Plain [Str "c"]]]]
+@@@ case scaffold-yield writer
+--- script
+local W, L = pandoc.scaffolding.Writer, pandoc.layout
+W.Inline.Str = function(s) return s.text end
+W.Inline.Space = L.space
+W.Inline.Emph = function(e) return {'_', W.Inlines(e.content), '_'} end
+W.Block.Header = function(h) return {('#'):rep(h.level), ' ', W.Inlines(h.content)} end
+W.Block.Plain = function(p) return W.Inlines(p.content) end
+W.Block.Para = W.Block.Plain
+W.Block.BulletList = function(list)
+  local items = {}
+  for i, item in ipairs(list.content) do items[i] = L.hang(W.Blocks(item, L.cr), 2, '- ') end
+  return L.concat(items, L.cr)
+end
+W.Inline.Str = function() coroutine.yield() end
+function Writer(doc, opts) return tostring(select(2, coroutine.wrap(pcall)(W, doc, opts))) end
+--- input
+[Header 1 ("h",[],[]) [Str "Head"],Para [Emph [Str "a"],Space,Str "b"],BulletList [[Plain [Str "c"]]]]
+@@@ case scaffold-nested writer
+--- script
+local W, L = pandoc.scaffolding.Writer, pandoc.layout
+W.Inline.Str = function(s) return s.text end
+W.Inline.Space = L.space
+W.Inline.Emph = function(e) return {'_', W.Inlines(e.content), '_'} end
+W.Block.Header = function(h) return {('#'):rep(h.level), ' ', W.Inlines(h.content)} end
+W.Block.Plain = function(p) return W.Inlines(p.content) end
+W.Block.Para = W.Block.Plain
+W.Block.BulletList = function(list)
+  local items = {}
+  for i, item in ipairs(list.content) do items[i] = L.hang(W.Blocks(item, L.cr), 2, '- ') end
+  return L.concat(items, L.cr)
+end
+Writer = function(_, opts)
+  local inline = pandoc.Str 'x'
+  for _ = 1, 40 do inline = pandoc.Emph {inline} end
+  local block = pandoc.Plain {inline}
+  for _ = 1, 40 do block = pandoc.BulletList {{block}} end
+  return W(pandoc.Pandoc {pandoc.Para {inline}, block}, opts)
+end
+--- input
+[Header 1 ("h",[],[]) [Str "Head"],Para [Emph [Str "a"],Space,Str "b"],BulletList [[Plain [Str "c"]]]]
+@@@ case writer-deep-error writer
+--- script
+local function deep(n) if n == 0 then error('bottom') end return (deep(n - 1)) end
+function Writer() return deep(40) end
+--- input
+[Header 1 ("h",[],[]) [Str "Head"],Para [Emph [Str "a"],Space,Str "b"],BulletList [[Plain [Str "c"]]]]
 @@@ case writer-template writer
 --- script
 local L, T = pandoc.layout, pandoc.template

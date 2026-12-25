@@ -412,6 +412,11 @@ fn is_native(cx: &Cx) -> bool {
         .is_some_and(|mode| mode.is_native())
 }
 
+/// Reads the argument `opts`, with the names of its extensions.
+pub(crate) fn writer_argument(cx: &Cx, value: &Value) -> Peek<Parts<WriterOptions>> {
+    retrieving("WriterOptions", writer_parts(cx, value))
+}
+
 pub(crate) fn call(call: &Call) -> Peek<Value> {
     let cx = call.cx;
     match call.name {
@@ -422,9 +427,7 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             return reader_object(cx, &options, names.as_deref());
         }
         "WriterOptions" => {
-            let (options, names) = call.required(0, "opts", |value| {
-                retrieving("WriterOptions", writer_parts(cx, value))
-            })?;
+            let (options, names) = call.required(0, "opts", |value| writer_argument(cx, value))?;
             return writer_object(cx, &options, names.as_deref());
         }
         _ => {}

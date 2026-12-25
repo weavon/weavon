@@ -1109,54 +1109,143 @@ pandoc.template = {
   meta_to_context = pure_op('template', 'meta_to_context'),
 }
 
+-- `pandoc.scaffolding.Writer`. The behaviour comes from black-box probes of
+-- <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. `scaffolding.rs` reads the arguments. The writer and the options of
+-- the last call `Writer(doc, opts)` stay active after the call.
 do
-  local layout = pandoc.layout
-  local function renderers(kind)
-    return setmetatable({}, {
-      __index = {},
-      __call = function(self, value)
-        local name = value.tag
-        local render = self[name]
-        if not render then
-          error(pandoc_error(("No render function for %s value '%s';\ndefine a function `Writer.%s.%s` that returns a string or Doc."):format(kind, name, kind, name)), 0)
-        end
-        return layout.literal('') .. render(value)
-      end,
+  local concat, render_text = pandoc.layout.concat, pandoc.layout.render
+  local meta_to_context = pandoc.template.meta_to_context
+  local pcall, xpcall, trace = pcall, xpcall, native.trace
+  local match, find = string.match, string.find
+  local read = operations(pure_op, 'scaffolding', {
+    'inline', 'block', 'inlines', 'blocks', 'sep', 'doc', 'opts', 'result', 'finish',
+  })
+  local TRACEBACK = '\nstack traceback:'
+  local Writer, active, options = {}
+
+  -- Each function of this block returns `true` and its results, or `false`
+  -- and an error, as `c_wrap` needs them. A nested call of `pcall` would
+  -- make the limit of nested elements smaller than the limit of Pandoc.
+  local function failed(message, what)
+    return false, pandoc_error(message .. '\n\twhile rendering ' .. what)
+  end
+
+  local function to_doc(what, value)
+    local ok, doc = pcall(read.result, value)
+    if ok then return true, doc end
+    return failed(tostring(doc), what)
+  end
+
+  -- Pandoc adds the traceback of the innermost call only.
+  local function call_traced(what, fn, ...)
+    local ok, result, extra = xpcall(fn, trace, ...)
+    if ok then return true, result, extra end
+    local first = match(result, '^(.*)' .. TRACEBACK)
+    return failed(first and find(first, TRACEBACK, 1, true) and first or result, what)
+  end
+
+  local function index(renderers, name) return renderers[name] end
+
+  local function render(kind, renderers, element, inside)
+    local name = element.tag
+    local what = kind .. ' `' .. name .. '`' .. inside
+    local ok, renderer = pcall(index, renderers, name)
+    if not ok then return false, renderer end
+    if renderer == nil then return failed('function or Doc expected, got nil', what) end
+    if is_callable(renderer) then
+      ok, renderer = call_traced(what, renderer, element, options)
+      if not ok then return false, renderer end
+    end
+    return to_doc(what, renderer)
+  end
+
+  local function table_error(value)
+    return pandoc_error('table expected, got ' .. described(value))
+  end
+
+  local function render_list(kind, elements, separator)
+    local renderers, docs, ok = active[kind], {}
+    if type(renderers) ~= 'table' then return false, table_error(renderers) end
+    for i = 1, #elements do
+      ok, docs[i] = render(kind, renderers, elements[i], '\n\twhile rendering ' .. kind .. 's')
+      if not ok then return false, docs[i] end
+    end
+    return pcall(concat, docs, separator)
+  end
+
+  local kind_of = {}
+  local missing_renderer = c_wrap(function(_, name)
+    local kind = kind_of[name]
+    if not kind then return true end
+    return false, pandoc_error(("No render function for %s value '%s';\ndefine a function `Writer.%s.%s` that returns a string or Doc."):format(kind, name, kind, name))
+  end)
+  for kind, names in pairs { Inline = INLINE_KINDS, Block = BLOCK_KINDS } do
+    for _, name in ipairs(names) do kind_of[name] = kind end
+    local to_element = read[kind:lower()]
+    Writer[kind] = setmetatable({}, {
+      __index = Writer,
+      __call = c_wrap(function(self, ...)
+        local ok, element = pcall(to_element, ...)
+        if not ok then return false, element end
+        return render(kind, self, element, '')
+      end),
     })
   end
-  local writer = { Block = renderers('Block'), Inline = renderers('Inline') }
-  local function render_list(render, items, separator)
-    local docs = {}
-    for i, item in ipairs(items) do docs[i] = render(item) end
-    return layout.concat(docs, separator)
+  local inlines = c_wrap(function(...)
+    local ok, elements = pcall(read.inlines, ...)
+    if not ok then return false, elements end
+    return render_list('Inline', elements)
+  end)
+  local function blocks_and_separator(...) return read.blocks(...), read.sep(...) end
+  local blocks = c_wrap(function(...)
+    local ok, elements, separator = pcall(blocks_and_separator, ...)
+    if not ok then return false, elements end
+    return render_list('Block', elements, separator)
+  end)
+  Writer.Inlines, Writer.Blocks = inlines, blocks
+  Writer.Pandoc = c_wrap(function(...) return true, (active.Blocks(read.doc(...).blocks)) end)
+
+  -- Rust changes an error of a callback to text with a traceback.
+  local function metadata_context(meta)
+    local failure
+    local function kept(run)
+      return function(elements)
+        local ok, result = pcall(run, elements)
+        if ok then return result end
+        failure = result
+        return ''
+      end
+    end
+    local context = meta_to_context(meta, kept(blocks), kept(inlines))
+    if failure then error(failure, 0) end
+    return context
   end
-  function writer.Inlines(items) return render_list(writer.Inline, items) end
-  function writer.Blocks(items) return render_list(writer.Block, items, layout.blankline) end
-  function writer.Pandoc(doc, opts)
-    local body = writer.Blocks(doc.blocks)
-    if not opts.template then return body end
-    local context = pandoc.template.meta_to_context(doc.meta, writer.Blocks, writer.Inlines)
-    for key, value in pairs(opts.variables) do context[key] = value end
-    context.body = body
-    return pandoc.template.apply(opts.template, context)
+
+  local function results(ok, ...)
+    if ok then return ... end
+    error((...), 0)
   end
-  pandoc.scaffolding = {
-    Writer = setmetatable(writer, {
-      __index = function(_, name)
-        if pandoc.Inline.constructor[name] then
-          return getmetatable(writer.Inline).__call({}, {tag = name})
-        end
-        if pandoc.Block.constructor[name] then
-          return getmetatable(writer.Block).__call({}, {tag = name})
-        end
-      end,
-      __call = function(self, doc, opts)
-        opts = opts or pandoc.WriterOptions {}
-        local width = opts.wrap_text == 'wrap-auto' and opts.columns or nil
-        return layout.render(self.Pandoc(doc, opts), width)
-      end,
-    }),
-  }
+
+  local function write(self, ...)
+    if type(self) ~= 'table' then error(table_error(self), 0) end
+    local doc, opts = read.doc(...), read.opts(...)
+    active, options = self, opts
+    local body, context = results(call_traced('Pandoc', self.Pandoc, doc, opts))
+    body = results(to_doc('Pandoc', body))
+    if context == nil and opts.template then
+      context = metadata_context(doc.meta)
+      for key, value in pairs(opts.variables) do context[key] = value end
+    end
+    local ok, result = pcall(read.finish, body, context, opts.template)
+    if not ok then results(failed(tostring(result), 'Pandoc')) end
+    return render_text(result, opts.wrap_text == 'wrap-auto' and opts.columns or nil)
+  end
+  active = setmetatable(Writer, {
+    __index = missing_renderer,
+    __call = c_wrap(function(...) return pcall(write, ...) end),
+  })
+  function native.forget_writer() active, options = Writer, nil end
+  pandoc.scaffolding = { Writer = Writer }
 end
 
 do

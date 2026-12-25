@@ -80,6 +80,161 @@ s.lua:2: <name> or '...' expected near <eof>
 nil nil nil table nil
 @@@ writer-classic 0
 [A_B]
+@@@ scaffold-elements 0
+# Head
+
+_a_ b
+
+- c
+@@@ scaffold-options 0
+one9 two9
+three91userdata
+@@@ scaffold-separators 0
+[a;b]a
+
+b.
+
+c
+@@@ scaffold-values 0
+stringa5!~b5!
+
+c5!direct5!a5!~b5!|c5!
+@@@ scaffold-overrides 0
+Puserdata<# 1
+
+3
+
+- <1>>
+@@@ scaffold-template 0
+*t* (x),(y
+
+z) variable
+  # Head
+
+  _a_ b
+
+  - c
+end
+@@@ scaffold-template-context 0
+[own][# Head
+
+_a_ b
+
+- c] e
+@@@ scaffold-missing-block 84
+Error running Lua:
+No render function for Block value 'Header';
+define a function `Writer.Block.Header` that returns a string or Doc.
+stack traceback:
+	[C]: in function 'pandoc.scaffolding.Writer.Pandoc'
+	while rendering Pandoc
+stack traceback:
+@@@ scaffold-missing-inline 84
+Error running Lua:
+No render function for Inline value 'Str';
+define a function `Writer.Inline.Str` that returns a string or Doc.
+stack traceback:
+	s.lua:2: in function 'pandoc.scaffolding.Writer.Block.Header'
+	[C]: in function 'pandoc.scaffolding.Writer.Blocks'
+	[C]: in function 'pandoc.scaffolding.Writer.Pandoc'
+	while rendering Block `Header`
+	while rendering Blocks
+	while rendering Pandoc
+stack traceback:
+@@@ scaffold-error 84
+Error running Lua:
+s.lua:13: no Head
+stack traceback:
+	s.lua:13: in function 'pandoc.scaffolding.Writer.Inline.Str'
+	[C]: in function 'pandoc.scaffolding.Writer.Inlines'
+	s.lua:5: in function 'pandoc.scaffolding.Writer.Block.Header'
+	[C]: in function 'pandoc.scaffolding.Writer.Blocks'
+	[C]: in function 'pandoc.scaffolding.Writer.Pandoc'
+	while rendering Inline `Str`
+	while rendering Inlines
+	while rendering Block `Header`
+	while rendering Blocks
+	while rendering Pandoc
+stack traceback:
+@@@ scaffold-error-wrapped 84
+Error running Lua:
+s.lua:13: attempt to index a nil value (field 'none')
+stack traceback:
+	[C]: in function 'pandoc.scaffolding.Writer.Inlines'
+	s.lua:5: in function 'pandoc.scaffolding.Writer.Block.Header'
+	[C]: in function 'pandoc.scaffolding.Writer.Blocks'
+	[C]: in function 'pandoc.scaffolding.Writer.Pandoc'
+	[C]: in upvalue 'W'
+	s.lua:14: in upvalue 'wrapped'
+	s.lua:15: in function 'Writer'
+	while rendering Inline `Str`
+	while rendering Inlines
+	while rendering Block `Header`
+	while rendering Blocks
+	while rendering Pandoc
+stack traceback:
+	s.lua:14: in upvalue 'wrapped'
+	s.lua:15: in function 'Writer'
+@@@ scaffold-bad-result 84
+Error running Lua:
+Doc expected, got table
+	while retrieving index 2
+	while retrieving list
+	while rendering Inline `Str`
+	while rendering Inlines
+stack traceback:
+	s.lua:5: in function 'pandoc.scaffolding.Writer.Block.Header'
+	[C]: in function 'pandoc.scaffolding.Writer.Blocks'
+	[C]: in function 'pandoc.scaffolding.Writer.Pandoc'
+	while rendering Block `Header`
+	while rendering Blocks
+	while rendering Pandoc
+stack traceback:
+@@@ scaffold-yield 0
+attempt to yield across a C-call boundary
+stack traceback:
+	s.lua:13: in function 'pandoc.scaffolding.Writer.Inline.Str'
+	[C]: in function 'pandoc.scaffolding.Writer.Inlines'
+	s.lua:5: in function 'pandoc.scaffolding.Writer.Block.Header'
+	[C]: in function 'pandoc.scaffolding.Writer.Blocks'
+	[C]: in function 'pandoc.scaffolding.Writer.Pandoc'
+	[C]: in function 'pcall'
+	while rendering Inline `Str`
+	while rendering Inlines
+	while rendering Block `Header`
+	while rendering Blocks
+	while rendering Pandoc
+@@@ scaffold-nested 0
+________________________________________x________________________________________
+
+- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - ________________________________________x________________________________________
+@@@ writer-deep-error 84
+Error running Lua:
+s.lua:1: bottom
+stack traceback:
+	s.lua:1: in upvalue 'deep'
+	s.lua:1: in upvalue 'deep'
+	s.lua:1: in upvalue 'deep'
+	s.lua:1: in upvalue 'deep'
+	s.lua:1: in upvalue 'deep'
+	s.lua:1: in upvalue 'deep'
+	s.lua:1: in upvalue 'deep'
+	s.lua:1: in upvalue 'deep'
+	s.lua:1: in upvalue 'deep'
+	s.lua:1: in upvalue 'deep'
+	...	(skipping 19 levels)
+	s.lua:1: in upvalue 'deep'
+	s.lua:1: in upvalue 'deep'
+	s.lua:1: in upvalue 'deep'
+	s.lua:1: in upvalue 'deep'
+	s.lua:1: in upvalue 'deep'
+	s.lua:1: in upvalue 'deep'
+	s.lua:1: in upvalue 'deep'
+	s.lua:1: in upvalue 'deep'
+	s.lua:1: in upvalue 'deep'
+	s.lua:1: in upvalue 'deep'
+	s.lua:1: in function <s.lua:1>
+	(...tail calls...)
 @@@ writer-template 0
 Doc
 27

@@ -173,6 +173,19 @@ pub(crate) fn read(cx: &Cx, value: &Value) -> Peek<Doc> {
     }
 }
 
+/// Reads a `Doc`, a string, a number, or a list of them.
+pub(crate) fn read_result(cx: &Cx, value: &Value) -> Peek<Doc> {
+    if !value.is_table() {
+        return read(cx, value);
+    }
+    let call = Call {
+        cx,
+        name: "",
+        arguments: std::slice::from_ref(value),
+    };
+    concat(&call).map_err(|error| error.pop_context().pop_context())
+}
+
 fn bounded_number(number: i64) -> usize {
     usize::try_from(number).unwrap_or(if number < 0 { 0 } else { usize::MAX })
 }
