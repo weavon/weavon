@@ -266,6 +266,7 @@ def run(sides, crates):
 def release_side(folder, baseline, crates):
     (folder / "src").mkdir(parents=True, exist_ok=True)
     (folder / "src" / "lib.rs").write_text("", encoding="utf-8")
+    shutil.copyfile(REPO / "rust-toolchain.toml", folder / "rust-toolchain.toml")
     dependencies = "".join(f'{crate} = "={baseline}"\n' for crate in crates)
     (folder / "Cargo.toml").write_text(
         f'[package]\nname = "api-baseline"\nedition = "2021"\n\n[workspace]\n\n[dependencies]\n{dependencies}',
