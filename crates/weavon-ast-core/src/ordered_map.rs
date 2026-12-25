@@ -56,7 +56,12 @@ impl<V> OrderedMap<V> {
     fn find(&self, key: &str) -> Result<usize, u32> {
         match &self.positions {
             Some(positions) => positions.find(key, &|at| self.entries[at].0.as_str()),
-            None => self.entries.iter().position(|(k, _)| k == key).ok_or(0),
+            // Most keys differ in length, and a check of the length needs no call.
+            None => self
+                .entries
+                .iter()
+                .position(|(k, _)| k.len() == key.len() && k == key)
+                .ok_or(0),
         }
     }
 
