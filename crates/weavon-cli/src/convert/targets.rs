@@ -34,7 +34,10 @@ pub(super) fn check(settings: &Settings, inputs: &[String]) -> Result<()> {
         } else if inputs
             .iter()
             .filter(|input| *input != "-" && !is_http_url(input))
-            .any(|input| same_file(Path::new(input), Path::new(output)))
+            .any(|input| {
+                let input = super::input_path(input, settings.native.mode);
+                same_file(Path::new(&*input), Path::new(output))
+            })
         {
             "is an input file."
         } else {

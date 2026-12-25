@@ -9,7 +9,7 @@ use std::path::{Component, Path, is_separator};
 use weavon::ast::{Inline, MetaValue, Pandoc};
 use weavon::error::io_error;
 use weavon::options::Abbreviations;
-use weavon::{Context, Error, LogMessage};
+use weavon::{CompatMode, Context, Error, LocalResource, LogMessage};
 
 use super::input::{decode_owned, utf8_decoding_error};
 use super::metadata::{data_abbreviations, data_metadata_file, stays_in_metadata_directory};
@@ -821,6 +821,21 @@ pub(super) fn find_resource(
         .find(|candidate| context.host().file_exists(candidate))
 }
 
+/// The local file name that an option value gives: the decoded path of a
+/// `file:` URI, else the value. In compat mode each `%XX` escape of a plain
+/// name is decoded too, and another URI scheme is an error, as in Pandoc.
+pub(crate) fn resource_name(value: &str, mode: CompatMode) -> weavon::Result<String> {
+    match weavon::local_resource(value, mode) {
+        LocalResource::FileUri { path, .. } => Ok(path),
+        LocalResource::Path(path) if mode.is_compat() => Ok(path),
+        LocalResource::InvalidScheme if mode.is_compat() => Err(Error::Http {
+            url: value.into_text(),
+            message: weavon::invalid_scheme_message(value).into_text(),
+        }),
+        _ => Ok(value.to_owned()),
+    }
+}
+
 /// Reads an include file as Pandoc does: an absolute name directly, a
 /// relative name at the first of its resource candidates that is a regular
 /// file. Each read is reported as a loaded resource.
@@ -831,18 +846,19 @@ pub(super) fn read_include(
     settings: &Settings,
     context: &mut Context,
 ) -> Result<Vec<u8>> {
+    let path = &resource_name(path, context.compat_mode())?;
     let found = if Path::new(path).has_root() {
         path.to_owned()
     } else {
         find_resource(path, settings, context)
-            .ok_or_else(|| Error::ResourceNotFound(path.into_text()))?
+            .ok_or_else(|| Error::ResourceNotFound(path.as_str().into_text()))?
     };
     let bytes = context
         .host()
         .read_file(&found)
         .map_err(|error| io_error(&found, "withBinaryFile", &error))?;
     context.report(LogMessage::LoadedResource(
-        path.into_text(),
+        path.as_str().into_text(),
         found.into_text(),
     ));
     Ok(bytes)

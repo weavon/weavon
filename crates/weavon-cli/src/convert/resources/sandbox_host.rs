@@ -2,6 +2,7 @@
 //! that the caller names.
 
 use super::*;
+use crate::convert::input::input_path;
 use crate::lists::PushAll as _;
 use weavon::shared::IntoText;
 
@@ -104,9 +105,13 @@ impl SandboxHost {
     /// named file and a highlighting theme file. Templates are read past
     /// this host (`TemplateFiles`).
     pub fn new(settings: &Settings, inputs: &[String], data_dir: &str) -> Self {
-        let mut permitted: HashSet<String> = inputs
+        let mode = settings.native.mode;
+        let input_paths = inputs
             .iter()
-            .chain(&settings.metadata_files)
+            .map(|input| input_path(input, mode).into_owned());
+        let mut permitted: HashSet<String> = settings
+            .metadata_files
+            .iter()
             .chain(&settings.css)
             .chain(&settings.bibliography)
             .chain(&settings.syntax_definitions)
@@ -118,6 +123,7 @@ impl SandboxHost {
             .chain(settings.csl.iter())
             .chain(settings.citation_abbreviations.iter())
             .cloned()
+            .chain(input_paths)
             .collect();
         for include in settings
             .include_in_header
@@ -125,7 +131,9 @@ impl SandboxHost {
             .chain(&settings.include_before_body)
             .chain(&settings.include_after_body)
         {
-            permitted.extend(resource_candidates(include, &settings.resource_path));
+            if let Ok(name) = resource_name(include, mode) {
+                permitted.extend(resource_candidates(&name, &settings.resource_path));
+            }
         }
         if settings.syntax_highlighting.ends_with(".theme") {
             permitted.insert(settings.syntax_highlighting.clone());

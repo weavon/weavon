@@ -47,7 +47,7 @@ pub use resources::{
 };
 pub(crate) use resources::{
     caller_font_files, doc_has_classified_code, read_outside_as_missing,
-    read_syntax_definition_paths,
+    read_syntax_definition_paths, resource_name,
 };
 pub(crate) use tracks::outputs;
 pub use tracks::{OutputFile, Step};
@@ -73,7 +73,7 @@ use crate::subsystem::Subsystem;
 use crate::template::{Includes, TemplateFiles, TemplateText, find_template};
 use ast_cache::read_cached_document;
 use input::{
-    InputReader, RawInput, format_spec, guess_format, guess_output_format, input_files,
+    InputReader, RawInput, format_spec, guess_format, guess_output_format, input_files, input_path,
     read_inputs, reader_options,
 };
 use metadata::{
@@ -755,7 +755,9 @@ fn check_written_file(
     let inputs = inputs
         .iter()
         .filter(|input| *input != "-" && !is_http_url(input))
-        .map(|input| ("an input", input));
+        .map(|input| input_path(input, settings.native.mode).into_owned())
+        .collect_vec();
+    let inputs = inputs.iter().map(|input| ("an input", input));
     let outputs = settings
         .native
         .outputs

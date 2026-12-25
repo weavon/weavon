@@ -330,16 +330,20 @@ fn resolve_formats<'a>(
             return Err(Error::ShouldNeverHappen(cold!("Expected one input file.").into()).into());
         }
     };
+    let paths = &inputs
+        .iter()
+        .map(|input| input_path(input, mode).into_owned())
+        .collect_vec();
     let mut plugin = None;
     let mut named = settings.from.clone().or_else(|| join::run_format(settings));
     if named.is_none()
         && reads_packs(settings)
-        && plugin::are_local_files(inputs)
-        && inputs
+        && plugin::are_local_files(paths)
+        && paths
             .iter()
             .all(|path| weavon::formats::native_extension_format(path).is_none())
     {
-        plugin = plugin::plugin_for_inputs(inputs, context)?;
+        plugin = plugin::plugin_for_inputs(paths, context)?;
         named = plugin.as_ref().map(|plugin| plugin.format().to_owned());
     }
     let from = match (named, &preloaded) {
@@ -370,12 +374,12 @@ fn resolve_formats<'a>(
         }
         (None, None)
             if mode.is_native()
-                && inputs
+                && paths
                     .iter()
                     .all(|path| weavon::formats::native_extension_format(path).is_none()) =>
         {
             let limit = usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX);
-            let first = inputs
+            let first = paths
                 .iter()
                 .find(|path| *path != "-" && !is_http_url(path))
                 .filter(|path| std::fs::metadata(path).is_ok_and(|meta| meta.is_file()))

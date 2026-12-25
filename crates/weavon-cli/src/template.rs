@@ -706,18 +706,20 @@ pub(crate) fn find_template(
         .iter()
         .map(|d| d.as_str().to_owned())
         .collect_vec();
-    let candidates = template_candidates_with_extra(
-        name,
-        format,
-        files.data_dir,
-        &extra_dirs,
-        files.resource_path,
-    );
+    let mode = context.compat_mode();
+    let names = template_names(name, format);
     // The first file of a name that can be read is the one attempt for that
     // name: when the attempt fails, the search goes on with the next name,
     // not with the next file of the same name.
-    for group in candidates.chunk_by(|left, right| left.name == right.name) {
-        for candidate in group {
+    for tried in &names {
+        let resource = crate::convert::resource_name(tried, mode)?;
+        for candidate in &candidates_of_name(
+            tried,
+            &resource,
+            files.data_dir,
+            &extra_dirs,
+            files.resource_path,
+        ) {
             let attempt = match files.read(&candidate.path, context) {
                 Ok(bytes) => compile_template_file(candidate, bytes, files, context),
                 Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
@@ -735,12 +737,12 @@ pub(crate) fn find_template(
             };
             match attempt {
                 Ok(found) => return Ok(found),
-                Err(_) if candidate.name == name && !has_extension(name) => break,
+                Err(_) if tried == name && names.len() > 1 => break,
                 Err(error) => return Err(error),
             }
         }
     }
-    let last = candidates.last().map_or(name, |c| c.name.as_str());
+    let last = names.last().map_or(name, String::as_str);
     Err(Error::CouldNotFindDataFile(
         weavon_data::concat2("templates/", file_name(last)).into_text(),
     )
@@ -804,36 +806,43 @@ pub fn template_candidates(
     data_dir: &str,
     resource_path: &VecDeque<String>,
 ) -> Vec<TemplateCandidate> {
-    template_candidates_with_extra(name, format, data_dir, &[], resource_path)
+    template_names(name, format)
+        .iter()
+        .flat_map(|name| candidates_of_name(name, name, data_dir, &[], resource_path))
+        .collect()
 }
 
-fn template_candidates_with_extra(
-    name: &str,
-    format: &str,
-    data_dir: &str,
-    extra_data_dirs: &[String],
-    resource_path: &VecDeque<String>,
-) -> Vec<TemplateCandidate> {
+fn template_names(name: &str, format: &str) -> Vec<String> {
     let mut names = vec![name.to_owned()];
     if !has_extension(name) {
         names.push(weavon_data::concat3(name, ".", format));
     }
+    names
+}
+
+/// The files for one template name. `resource` is the name in the resource
+/// path, which can be a decoded form of `name`.
+fn candidates_of_name(
+    name: &str,
+    resource: &str,
+    data_dir: &str,
+    extra_data_dirs: &[String],
+    resource_path: &VecDeque<String>,
+) -> Vec<TemplateCandidate> {
     let mut candidates = Vec::new();
-    for name in names {
-        for path in resource_candidates(&name, resource_path) {
-            candidates.push(TemplateCandidate {
-                name: name.clone(),
-                path,
-                in_data_dir: false,
-            });
-        }
-        for dir in std::iter::once(data_dir).chain(extra_data_dirs.iter().map(String::as_str)) {
-            candidates.push(TemplateCandidate {
-                path: data_path(dir, &weavon_data::concat2("templates/", file_name(&name))),
-                name: name.clone(),
-                in_data_dir: true,
-            });
-        }
+    for path in resource_candidates(resource, resource_path) {
+        candidates.push(TemplateCandidate {
+            name: resource.to_owned(),
+            path,
+            in_data_dir: false,
+        });
+    }
+    for dir in std::iter::once(data_dir).chain(extra_data_dirs.iter().map(String::as_str)) {
+        candidates.push(TemplateCandidate {
+            path: data_path(dir, &weavon_data::concat2("templates/", file_name(name))),
+            name: name.to_owned(),
+            in_data_dir: true,
+        });
     }
     candidates
 }

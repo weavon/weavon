@@ -973,6 +973,28 @@ fn guessed_formats_warn_for_unknown_extensions() {
 }
 
 #[test]
+fn the_format_of_a_file_uri_comes_from_its_path() {
+    let mut context = Context::pure();
+    let mut guess = |input: &str| guess_format(&[input.to_owned()], "markdown", &mut context);
+    for (input, format) in [
+        ("file:a%20b.html", "html"),
+        ("FILE:a.html?x=b.rst#c.rst", "html"),
+        ("file:a%2ehtml", "markdown"),
+        ("file:a?b.html", "markdown"),
+        ("file://host", "html"),
+        ("file:///", "html"),
+        ("", "markdown"),
+        ("a b.html", "html"),
+    ] {
+        assert_eq!(guess(input), format, "{input}");
+    }
+    assert_eq!(
+        context.log()[1],
+        LogMessage::CouldNotDeduceFormat(vec![".html".into()], "markdown".into())
+    );
+}
+
+#[test]
 fn log_text_serializes_typed_fields_for_pandoc_variants() {
     let pos = weavon::SourcePos::new("a.md", 3, 5);
     let text = log_text(&[
