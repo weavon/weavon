@@ -304,6 +304,57 @@ fn write_classic_adds_the_result_of_doc_to_the_body_of_the_context() {
     assert_eq!(full(BODY), BODY_ORACLE);
 }
 
+/// Tables in the metadata and in the variables, with a classic writer (`w`)
+/// and with `pandoc.scaffolding.Writer` (`s`).
+const CONTEXT_TABLES: &str = r###"Blocksep = function() return '' end
+Doc = function(body) return body end
+pandoc.scaffolding.Writer.Pandoc = function() return '' end
+local lines = {}
+local function add(name, source, change, meta)
+  local shown = {}
+  for i, write in ipairs { pandoc.write_classic, pandoc.scaffolding.Writer } do
+    local options = pandoc.WriterOptions { template = pandoc.template.compile(source) }
+    if change then change(options) end
+    shown[i] = write(pandoc.Pandoc({}, meta or {}), options)
+  end
+  lines[#lines + 1] = name .. ' w ' .. shown[1] .. ' s ' .. shown[2]
+end
+local both = '$m.k$|$if(e)$Y$else$N$endif$'
+local x = '$for(x)$<$x$>$endfor$|$if(x)$Y$else$N$endif$'
+add('assign_variables', both, function(o) o.variables = { m = { k = 'v' }, e = {} } end)
+add('mutate_variables', both, function(o) o.variables.m = { k = 'v' } o.variables.e = {} end)
+add('mutate_body_map', '$for(body)$<$body.k$>$endfor$|', function(o) o.variables.body = { k = 'v' } end)
+add('mutate_x_map', x, function(o) o.variables.x = { k = 'v' } end)
+add('empty variable', x, function(o) o.variables.x = {} end)
+add('nested map', '$for(x.y)$<$x.y.k$>$endfor$', function(o) o.variables.x = { y = { k = 'v' } } end)
+add('maps in a list', x, function(o) o.variables.x = { {}, { k = 'v' } } end)
+add('empty meta list', x, nil, { x = pandoc.MetaList {} })
+add('empty meta map', x, nil, { x = pandoc.MetaMap {} })
+add('nested meta', x, nil, { x = pandoc.MetaList { pandoc.MetaList {}, pandoc.MetaMap {} } })
+add('map over meta list', x, function(o) o.variables.x = { k = 'v' } end, { x = pandoc.MetaList {} })
+add('meta list and other variable', x, function(o) o.variables.z = 'z' end, { x = pandoc.MetaList {} })
+add('false over meta', x, function(o) o.variables.x = false end, { x = true })
+return table.concat(lines, '\n')"###;
+
+const CONTEXT_TABLES_ORACLE: &str = r###"assign_variables w v|Y s v|Y
+mutate_variables w v|Y s v|Y
+mutate_body_map w <v><>| s <v><>|
+mutate_x_map w <true>|Y s <true>|Y
+empty variable w <true>|Y s <true>|Y
+nested map w <v> s <v>
+maps in a list w <true><true>|Y s <true><true>|Y
+empty meta list w |N s |N
+empty meta map w <true>|Y s <true>|Y
+nested meta w <><true>|Y s <><true>|Y
+map over meta list w <true>|Y s <true>|Y
+meta list and other variable w |N s |N
+false over meta w <false>|N s <false>|N"###;
+
+#[test]
+fn a_writer_keeps_the_maps_of_the_variables_and_the_empty_lists_of_the_metadata() {
+    assert_eq!(full(CONTEXT_TABLES), CONTEXT_TABLES_ORACLE);
+}
+
 #[test]
 fn write_classic_works_in_restricted_mode() {
     let code = "Blocksep = function() return '|' end \

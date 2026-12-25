@@ -350,6 +350,123 @@ fn a_change_of_the_registry_does_not_remove_the_deadline_or_the_step_limit() {
     }
 }
 
+/// The first loop has an end after the deadline. So a state that does not stop
+/// fails the test before the endless loop starts.
+#[test]
+fn m3_hook_gc_spin() {
+    for work in ["for i = 1, 300000000 do end", "while true do end"] {
+        let lose = format!(
+            "local function lose(n) \
+               for _ = 1, n do setmetatable({{}}, {{ __gc = function() {work} end }}) end \
+             end"
+        );
+        for collect in [
+            "lose(1) collectgarbage()",
+            "lose(100) collectgarbage()",
+            "lose(1) for i = 1, 40000 do local garbage = {} end",
+            "coroutine.wrap(function() lose(1) collectgarbage() end)()",
+            "lose(1) pcall(collectgarbage)",
+            "setmetatable({}, { __gc = function() pcall(lose) end }) \
+             debug.sethook(function() end, 'l') lose(1) collectgarbage()",
+        ] {
+            let source = format!("{lose} {collect}");
+            assert_reaches_the_step_limit(&source);
+            let error = run_until_the_deadline(&source);
+            assert_eq!(error.to_string(), crate::DEADLINE_MESSAGE, "{source}");
+        }
+    }
+}
+
+/// The expected text is the output of the oracle.
+#[test]
+fn a_script_hook_gets_no_event_in_a_finalizer() {
+    let events = filter_value(
+        "local inside, events = false, 0 \
+         debug.sethook(function() if inside then events = events + 1 end end, 'crl', 1) \
+         setmetatable({}, { __gc = function() \
+           inside = true for i = 1, 5000 do end inside = false \
+         end }) \
+         collectgarbage() \
+         debug.sethook() \
+         return events .. ' ' .. tostring(inside)",
+    );
+    assert_eq!(events, "0 false");
+}
+
+fn without_limits(mode: Mode, source: &str) -> LuaRuntime {
+    let limits = RuntimeLimits {
+        max_instructions: None,
+        ..super::TEST_LIMITS
+    };
+    let runtime = LuaRuntime::with_limits(mode, limits).unwrap();
+    super::run(&runtime, source).unwrap();
+    runtime
+}
+
+/// The first loop has an end after the deadline. So a state that does not stop
+/// fails the test before the endless loop starts.
+#[test]
+fn late_interrupt_coro() {
+    for work in ["for i = 1, 300000000 do end", "while true do end"] {
+        for (mode, create) in [
+            (Mode::Restricted, "co = coroutine.create(work)"),
+            (
+                Mode::Restricted,
+                "co = coroutine.create(function() coroutine.yield() work() end) \
+                 coroutine.resume(co)",
+            ),
+            (
+                Mode::Restricted,
+                "co = coroutine.create(function() \
+                   local inner = coroutine.create(work) \
+                   coroutine.yield() \
+                   coroutine.resume(inner) \
+                 end) \
+                 coroutine.resume(co)",
+            ),
+            (
+                Mode::Full,
+                "co = coroutine.create(work) debug.sethook(co, function() end, 'l')",
+            ),
+            (
+                Mode::Full,
+                "co = coroutine.create(work) debug.sethook(co, function() end, '', 7)",
+            ),
+        ] {
+            let runtime = without_limits(mode, &format!("function work() {work} end {create}"));
+            let deadline = Instant::now() + Duration::from_millis(20);
+            runtime.set_interrupt(Some(deadline), None).unwrap();
+            let error = super::run(&runtime, "coroutine.resume(co)").unwrap_err();
+            assert!(
+                error.to_string().contains(crate::DEADLINE_MESSAGE),
+                "{create}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_late_interrupt_keeps_the_hooks_of_a_script() {
+    let runtime = without_limits(
+        Mode::Full,
+        "main, worker = 0, 0 \
+         co = coroutine.create(function()\nlocal x = 1\nx = 2\nend) \
+         debug.sethook(co, function() worker = worker + 1 end, 'l') \
+         debug.sethook(function() main = main + 1 end, '', 100)",
+    );
+    let deadline = Instant::now() + Duration::from_secs(600);
+    runtime.set_interrupt(Some(deadline), None).unwrap();
+    let calls = eval(
+        &runtime,
+        "local before = main \
+         for i = 1, 100000 do end \
+         local counted = main - before \
+         coroutine.resume(co) \
+         return tostring(counted >= 900 and counted <= 1100) .. ' ' .. worker",
+    );
+    assert_eq!(calls, "true 3");
+}
+
 /// Each instruction of the loop is one count event of the program, so the
 /// count of the script passes the range of a C `int` in a short time.
 #[test]

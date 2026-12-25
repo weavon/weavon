@@ -118,6 +118,56 @@ fn the_extensions_table_stops_at_the_deadline_and_at_a_cancellation() {
 }
 
 #[test]
+fn a_custom_script_at_the_step_limit_gives_the_exit_code_of_that_limit() {
+    let endless = |name: &str| format!("function {name}() while true do end end");
+    let load = |source: &str| {
+        let mut context = Context::pure();
+        context.limits.max_filter_steps = 500_000;
+        load_in(Mode::Sandboxed, source, &mut context)
+    };
+    let write = |source: &str| {
+        let mut script = load(source)?;
+        let options = WriterOptions::default();
+        let kind = script.writer_kind()?;
+        script.write(
+            kind,
+            &Pandoc::default(),
+            &options,
+            &[],
+            &mut Context::pure(),
+        )
+    };
+    for (place, error) in [
+        ("top level", load("while true do end").err()),
+        ("Extensions function", load(&endless("Extensions")).err()),
+        (
+            "Extensions table",
+            load(&many_extensions(20_000))
+                .unwrap()
+                .extensions(&[], "w.lua")
+                .err(),
+        ),
+        (
+            "Template",
+            load(&endless("Template"))
+                .unwrap()
+                .template(&mut Context::pure())
+                .err(),
+        ),
+        ("Writer", write(&endless("Writer")).err()),
+    ] {
+        let error = error.unwrap_or_else(|| panic!("{place}: no error"));
+        assert!(
+            error.to_string().contains(crate::INSTRUCTION_LIMIT_MESSAGE),
+            "{place}: {error}"
+        );
+        assert_eq!(error.exit_code(), 83, "{place}: {error}");
+    }
+    let error = write("function Writer() error('E') end").unwrap_err();
+    assert_eq!(error.exit_code(), 84, "{error}");
+}
+
+#[test]
 fn the_template_can_come_from_a_function_that_runs_after_extensions() {
     let mut context = Context::pure();
     let mut template = |source: &str| {
