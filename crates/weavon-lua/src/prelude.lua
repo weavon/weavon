@@ -21,6 +21,10 @@ local function operation(op)
   return c_wrap(call, op)
 end
 
+-- Calls a function of the script. A yield in that function is an error, as in
+-- Pandoc, so the caller always gets the chance to restore the earlier state.
+local call_back = c_wrap(pcall)
+
 local typename = operation('typename')
 local userdata_name = operation('userdata_name')
 
@@ -454,7 +458,7 @@ function native.system_functions(system_call)
   local leave_environment, make_temporary = op('leave_environment'), op('with_temporary_directory')
   -- Runs `callback` and then `restore`, also after an error of the callback.
   local function finally(restore, callback, ...)
-    local results = pack(pcall(callback, ...))
+    local results = pack(pcall(call_back, callback, ...))
     restore()
     if not results[1] then error(pandoc_error(tostring(results[2])), 0) end
     return unpack(results, 2, results.n)
@@ -719,7 +723,7 @@ do
   function pandoc.log.silence(...)
     if select('#', ...) == 0 then error(pandoc_error('attempt to index a nil value'), 0) end
     hold()
-    local results = pack(pcall(...))
+    local results = pack(pcall(call_back, ...))
     local messages = release()
     if not results[1] then error(pandoc_error(tostring(results[2])), 0) end
     return messages, unpack(results, 2, results.n)

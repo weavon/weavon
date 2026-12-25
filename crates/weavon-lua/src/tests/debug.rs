@@ -579,3 +579,22 @@ fn an_object_that_a_finalizer_brings_back_has_no_type() {
     );
     assert_eq!(output, ["userdata false false false"; 3].join(" "));
 }
+
+#[test]
+fn a_callback_of_the_host_cannot_yield() {
+    let output = filter_value(
+        r#"
+        local yield = coroutine.yield
+        local function message(f, ...) return tostring(select(2, coroutine.wrap(pcall)(f, ...))) end
+        local results = {
+          message(pandoc.system.with_environment, { PROBE = 'inside' }, yield),
+          tostring(os.getenv 'PROBE'),
+          message(pandoc.log.silence, yield),
+          pandoc.system.with_environment({ PROBE = 'inside' }, function() return os.getenv 'PROBE' end),
+        }
+        return table.concat(results, '|')
+        "#,
+    );
+    let refused = "attempt to yield across a C-call boundary";
+    assert_eq!(output, format!("{refused}|nil|{refused}|inside"));
+}
