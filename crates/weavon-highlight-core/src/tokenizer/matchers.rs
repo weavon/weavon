@@ -512,7 +512,6 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
     /// The fallthrough of a context without a matching rule: a run of
     /// spaces, a word that starts with an ASCII letter or digit, or one
     /// character.
-    #[inline(never)]
     pub(super) fn normal_chunk(&mut self) -> Option<Span> {
         let rest = self.rest();
         let bytes = rest.as_bytes();

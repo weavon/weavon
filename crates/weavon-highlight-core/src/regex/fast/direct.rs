@@ -51,7 +51,7 @@ impl Direct {
         })
     }
 
-    #[inline(never)]
+    #[inline]
     pub(super) fn run(
         &self,
         input: &str,
@@ -162,7 +162,7 @@ pub struct DirectCaptureAlt2 {
 }
 
 impl DirectCaptureAlt2 {
-    #[inline(never)]
+    #[inline]
     pub(super) fn run(
         &self,
         input: &str,

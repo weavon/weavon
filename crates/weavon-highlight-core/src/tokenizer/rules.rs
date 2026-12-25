@@ -276,7 +276,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         Ok(None)
     }
 
-    #[inline(never)]
+    #[inline(always)]
     fn try_keyword_group(&mut self, group: &KeywordGroup, next: usize) -> Attempt<Option<Piece>> {
         let prev_ok = match u8::try_from(self.cursor.prev_char) {
             Ok(b) if b < 128 => (group.delims_ascii >> b) & 1 == 1,
@@ -339,35 +339,41 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         match &rule.matcher {
             Matcher::IncludeRules(target) => {
                 self.bump_one_attempt()?;
+                let mut resolved_sub = None;
                 if self.including.is_empty()
                     && !rule.include_attribute
                     && self.rule_depth + 1 < limit
                     && let Some(sub) = self.target(target)
-                    && let Some(sub_index) = self.index_of(sub).filter(|sub| sub.rest.is_none())
                 {
-                    if let Some(b) = next_byte
-                        && b < 128
-                        && sub_index.ascii[usize::from(b)] == 0
-                        && self.attempts.saturating_add(sub.rules.len()) <= MAX_RULE_ATTEMPTS
-                    {
-                        self.charge(sub.rules.len());
-                        self.attempts += sub.rules.len();
-                        return Ok(LeafAttempt::Failed);
-                    }
-                    if !sub_index.has_includes {
-                        self.rule_depth += 1;
-                        let res = self.try_rules_indexed(&sub.rules, sub_index);
-                        self.rule_depth -= 1;
-                        if let Some(token) = res? {
-                            self.clear_captures();
-                            return Ok(LeafAttempt::Matched(token));
+                    resolved_sub = Some(sub);
+                    if let Some(sub_index) = self.index_of(sub).filter(|sub| sub.rest.is_none()) {
+                        if let Some(b) = next_byte
+                            && b < 128
+                            && sub_index.ascii[usize::from(b)] == 0
+                            && self.attempts.saturating_add(sub.rules.len()) <= MAX_RULE_ATTEMPTS
+                        {
+                            self.charge(sub.rules.len());
+                            self.attempts += sub.rules.len();
+                            return Ok(LeafAttempt::Failed);
                         }
-                        return Ok(LeafAttempt::Failed);
+                        if !sub_index.has_includes {
+                            self.rule_depth += 1;
+                            let res = self.try_rules_indexed(&sub.rules, sub_index);
+                            self.rule_depth -= 1;
+                            if let Some(token) = res? {
+                                self.clear_captures();
+                                return Ok(LeafAttempt::Matched(token));
+                            }
+                            return Ok(LeafAttempt::Failed);
+                        }
                     }
                 }
                 self.rule_depth += 1;
                 let include_attr = rule.include_attribute.then_some(rule.attribute);
-                let res = self.include_rules(include_attr, target);
+                let res = match resolved_sub {
+                    Some(sub) => self.include_rules_resolved(include_attr, sub),
+                    None => self.include_rules(include_attr, target, false),
+                };
                 self.rule_depth -= 1;
                 if let Some(result) = res? {
                     return Ok(LeafAttempt::Matched(result));
@@ -425,7 +431,6 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         Ok(LeafAttempt::NeedsFullAttempt)
     }
 
-    #[inline(never)]
     fn try_plain_direct_regex(
         &mut self,
         rule: &'s Rule,
@@ -498,7 +503,6 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         self.try_rule_with(rule, false)
     }
 
-    #[inline(never)]
     fn try_rule_with(&mut self, rule: &'s Rule, indexed: bool) -> Attempt<Option<Piece>> {
         self.attempts += 1;
         self.charge(1);
@@ -552,26 +556,21 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             return Ok(None);
         }
         self.rule_depth += 1;
-        let result = if self.captures.is_empty() {
-            let saved_cursor = self.cursor;
-            let saved_cont = self.line_continuation;
-            let res = self.try_rule_inner(rule, precompiled);
-            if matches!(res, Ok(None)) {
+        let before = (!self.captures.is_empty()).then(|| self.snapshot());
+        let saved_cursor = self.cursor;
+        let saved_cont = self.line_continuation;
+        let result = self.try_rule_inner(rule, precompiled, indexed);
+        if matches!(result, Ok(None)) {
+            if let Some(snap) = before {
+                self.restore(snap);
+            } else {
                 self.cursor = saved_cursor;
                 self.line_continuation = saved_cont;
                 if !self.captures.is_empty() {
                     self.captures.clear();
                 }
             }
-            res
-        } else {
-            let before = self.snapshot();
-            let res = self.try_rule_inner(rule, precompiled);
-            if matches!(res, Ok(None)) {
-                self.restore(before);
-            }
-            res
-        };
+        }
         self.rule_depth -= 1;
         result
     }
@@ -622,11 +621,11 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         }
     }
 
-    #[inline(never)]
     fn try_rule_inner(
         &mut self,
         rule: &'s Rule,
         precompiled: Option<&'s regex::Compiled>,
+        indexed: bool,
     ) -> Attempt<Option<Piece>> {
         if self.cursor.byte_pos >= self.line.len() {
             return Ok(None);
@@ -639,7 +638,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         let token = match &rule.matcher {
             Matcher::IncludeRules(target) => {
                 let include_attr = rule.include_attribute.then_some(attr);
-                match self.include_rules(include_attr, target)? {
+                match self.include_rules(include_attr, target, !indexed)? {
                     Some(t) => t,
                     None => return Ok(None),
                 }
@@ -676,13 +675,24 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         Ok(Some(token))
     }
 
-    #[inline(never)]
+    fn current_syntax(&self) -> &str {
+        self.including
+            .last()
+            .map(|c| c.syntax.as_str())
+            .or_else(|| self.top().map(|f| f.context.syntax.as_str()))
+            .unwrap_or("")
+    }
+
     fn include_rules(
         &mut self,
         include_attr: Option<TokenType>,
         target: &'s ContextName,
+        check_cross_mask: bool,
     ) -> Attempt<Option<Piece>> {
-        if let Some((sub_mask, sub_other)) = self.registry.cross_include_mask(&target.0, &target.1)
+        if check_cross_mask
+            && self.current_syntax() != target.0.as_str()
+            && let Some((sub_mask, sub_other)) =
+                self.registry.cross_include_mask(&target.0, &target.1)
         {
             let can_match = match self.line.as_bytes().get(self.cursor.byte_pos) {
                 None => false,
@@ -702,6 +712,14 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             )
             .into());
         };
+        self.include_rules_resolved(include_attr, context)
+    }
+
+    fn include_rules_resolved(
+        &mut self,
+        include_attr: Option<TokenType>,
+        context: &'s Context,
+    ) -> Attempt<Option<Piece>> {
         // An include of a context whose rules are being tried at this
         // position can only repeat the same attempts.
         if self.including.iter().any(|c| std::ptr::eq(*c, context)) {

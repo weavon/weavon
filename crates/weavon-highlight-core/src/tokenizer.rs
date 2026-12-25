@@ -759,7 +759,6 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         Ok(())
     }
 
-    #[inline(never)]
     fn switch(&mut self, switches: &'s [ContextSwitch]) -> Result<(), HighlightError> {
         for s in switches {
             match s {
@@ -789,7 +788,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
 
     /// The context of a target name. The cache key is the address of the
     /// name, which lives as long as the registry.
-    #[inline(never)]
+    #[inline]
     fn target(&mut self, target: &'s ContextName) -> Option<&'s Context> {
         let key = std::ptr::from_ref(target);
         if let Some(&(k, context)) = self.targets.first()
@@ -797,9 +796,21 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         {
             return Some(context);
         }
-        if let Some(&(_, context)) = self.targets.iter().find(|(k, _)| *k == key) {
-            return Some(context);
+        for &(k, context) in &self.targets {
+            if k == key {
+                return Some(context);
+            }
         }
+        self.target_cold(target, key)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn target_cold(
+        &mut self,
+        target: &'s ContextName,
+        key: *const ContextName,
+    ) -> Option<&'s Context> {
         if let Ok(pos) = self.more_targets.binary_search_by_key(&key, |&(k, _)| k) {
             return Some(self.more_targets[pos].1);
         }
