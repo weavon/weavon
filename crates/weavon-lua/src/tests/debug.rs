@@ -1,11 +1,9 @@
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use weavon_ast::{Block, Inline, Pandoc};
 use weavon_core::{Context, Error};
 
 use super::{environment, eval, state, unlimited};
-use crate::runtime::VmControl;
 use crate::{INSTRUCTION_LIMIT_MESSAGE, LuaFilter, LuaRuntime, Mode, RuntimeLimits, apply_filter};
 
 fn filter_output(source: &str) -> String {
@@ -317,8 +315,8 @@ fn a_script_hook_does_not_remove_the_step_limit() {
 }
 
 /// Deletes each entry of the registry that has no name, or puts the hook
-/// record of a script there. The loop has an end, because a state without the
-/// hook of the program does not stop.
+/// record of a script there. Each `work` has an end, because a state without
+/// limits does not stop.
 #[test]
 fn a_change_of_the_registry_does_not_remove_the_deadline_or_the_step_limit() {
     let delete = "for key in pairs(registry) do
@@ -335,19 +333,20 @@ fn a_change_of_the_registry_does_not_remove_the_deadline_or_the_step_limit() {
             local record = type(value) == 'table' and rawget(value, other)
             if record then for key in pairs(records) do registry[key] = record end end
         end";
+    let instructions = "debug.sethook(function() end, 'l') for i = 1, 1000000 do end";
+    let one_c_call = "string.rep('a', 30000):find('.-b')";
     for change in [delete, replace] {
-        let source = format!(
-            "local registry = debug.getregistry()
-            debug.sethook(function() end, 'l')
-            {change}
-            coroutine.wrap(function()
+        for work in [instructions, one_c_call] {
+            let source = format!(
+                "local registry = debug.getregistry()
                 debug.sethook(function() end, 'l')
-                for i = 1, 1000000 do end
-            end)()"
-        );
-        assert_reaches_the_step_limit(&source);
-        let error = run_until_the_deadline(&source);
-        assert_eq!(error.to_string(), crate::DEADLINE_MESSAGE, "{source}");
+                {change}
+                coroutine.wrap(function() {work} end)()"
+            );
+            assert_reaches_the_step_limit(&source);
+            let error = run_until_the_deadline(&source);
+            assert_eq!(error.to_string(), crate::DEADLINE_MESSAGE, "{source}");
+        }
     }
 }
 
@@ -465,45 +464,6 @@ fn an_object_with_the_metatable_of_another_type_has_no_type() {
         "#,
     );
     assert_eq!(output, "false true false false ab");
-}
-
-/// A second control block takes the place of the first one in the registry, so
-/// the value that changed is the block.
-#[test]
-fn the_control_block_is_used_only_by_its_own_type() {
-    let runtime = state(Mode::Full);
-    let control = runtime
-        .lua()
-        .app_data_ref::<Rc<VmControl>>()
-        .map(|control| Rc::clone(&control))
-        .unwrap();
-    super::run(
-        &runtime,
-        "blocks = {} for key, value in pairs(debug.getregistry()) do blocks[key] = value end",
-    )
-    .unwrap();
-    assert!(crate::bridge::install_control(runtime.lua(), control).is_ok());
-    let result = eval(
-        &runtime,
-        r#"
-        local registry, found = debug.getregistry(), 0
-        for key, value in pairs(registry) do
-          if type(key) == 'userdata' and type(value) == 'userdata' and blocks[key] ~= value then
-            found = found + 1
-            for i = 1, 20 do
-              local pattern = lpeg.P(tostring(i))
-              pattern:match('1')
-              debug.setmetatable(pattern, debug.getmetatable(value))
-            end
-            collectgarbage() collectgarbage()
-            registry[key] = lpeg.P 'a'
-          end
-        end
-        for i = 1, 10 do string.rep('a', 20000):find('b') end
-        return found
-        "#,
-    );
-    assert_eq!(result, "1");
 }
 
 /// Calls `action` in a match that has a capture list on the heap.

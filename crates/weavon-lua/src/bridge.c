@@ -610,23 +610,14 @@ int weavon_user_home(char *out, size_t cap) {
 
 /* Thread-local fast-path poll counter shared by Lua and LPeg C loops. */
 WEAVON_TLS unsigned int weavon_poll_counter = 0;
-static WEAVON_TLS int weavon_in_poll = 0;
 
 /* Rust callbacks implemented in src/bridge.rs (never panic, never longjmp). */
 extern size_t weavon_check_interrupt_rs(void *ctrl, unsigned long long steps, char *buf, size_t cap);
 extern int weavon_is_stopped_rs(void *ctrl);
 extern size_t weavon_stopped_message_rs(void *ctrl, char *buf, size_t cap);
-extern int weavon_check_alloc_rs(void *ctrl, size_t lua_used, size_t extra_bytes);
-extern void weavon_ctrl_drop_rs(void *ctrl);
 extern void weavon_taint_rs(void *ctrl);
 
-static int weavon_ctrl_key = 0;
 static int weavon_files_key = 0;
-
-typedef struct {
-  const void *key;
-  void *ctrl;
-} weavon_ctrl_block;
 
 /* Gives the block that the collector finalizes, or NULL when a script gave the
  * metatable of the block to a different userdata. */
@@ -635,62 +626,6 @@ static void *weavon_finalized(lua_State *L, const void *key) {
     luaL_error(L, "only the garbage collector calls this finalizer");
   }
   return weavon_tagged(L, 1, key);
-}
-
-static void *weavon_get_ctrl(lua_State *L) {
-  weavon_ctrl_block *block;
-  void *ctrl = NULL;
-  if (weavon_in_poll) {
-    return NULL;
-  }
-  weavon_in_poll = 1;
-  if (lua_checkstack(L, 2)) {
-    lua_rawgetp(L, LUA_REGISTRYINDEX, &weavon_ctrl_key);
-    block = (weavon_ctrl_block *)weavon_tagged(L, -1, &weavon_ctrl_key);
-    if (block != NULL) {
-      ctrl = block->ctrl;
-    }
-    lua_pop(L, 1);
-    /* 'debug.getlocal' reads a free slot below the next frame
-       ('luaG_findlocal' in ldebug.c). */
-    lua_pushnil(L);
-    lua_pop(L, 1);
-  }
-  weavon_in_poll = 0;
-  return ctrl;
-}
-
-static int weavon_ctrl_gc(lua_State *L) {
-  weavon_ctrl_block *block = (weavon_ctrl_block *)weavon_finalized(L, &weavon_ctrl_key);
-  if (block != NULL && block->ctrl != NULL) {
-    void *ctrl = block->ctrl;
-    block->ctrl = NULL;
-    weavon_ctrl_drop_rs(ctrl);
-  }
-  return 0;
-}
-
-/* Stores an owned Rust VmControl pointer (passed as lightuserdata arg 1) in
- * LUA_REGISTRYINDEX under &weavon_ctrl_key with a __gc finalizer. Ownership
- * transfers only after all fallible Lua allocations succeed. */
-int weavon_install_ctrl(lua_State *L) {
-  void *ctrl = lua_touserdata(L, 1);
-  weavon_ctrl_block *block;
-  lua_createtable(L, 0, 2);
-  lua_pushcfunction(L, weavon_ctrl_gc);
-  lua_setfield(L, -2, "__gc");
-  lua_pushboolean(L, 0);
-  lua_setfield(L, -2, "__metatable");
-  block = (weavon_ctrl_block *)lua_newuserdatauv(L, sizeof(*block), 0);
-  block->key = &weavon_ctrl_key;
-  block->ctrl = NULL;
-  lua_insert(L, -2);
-  lua_setmetatable(L, -2);
-  lua_pushvalue(L, -1);
-  lua_rawsetp(L, LUA_REGISTRYINDEX, &weavon_ctrl_key);
-  block->ctrl = ctrl;
-  lua_pop(L, 1);
-  return 0;
 }
 
 int weavon_is_stopped(lua_State *L) {

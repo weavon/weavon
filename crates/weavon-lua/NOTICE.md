@@ -111,6 +111,9 @@ changes the copy. The files in `lua-5.4.8/` stay unchanged. The comments of
   (`lgc.c`, `src/weavon_finalizer.c`).
 - The functions of `src/debug_guard.c` take the place of each function of
   `debug` except `traceback` (`ldblib.c`).
+- `global_State` has fields for the limits of the state and for the hook that
+  counts instructions. `lua_close` releases the limits (`lstate.h`,
+  `lstate.c`, `src/weavon_state.c`).
 - The pool of `src/pool.rs` closes each file that a script opened
   (`liolib.c`). A change of the locale marks the state, so the pool does
   not use it again (`loslib.c`).

@@ -49,6 +49,17 @@ void luaE_checkcstack (lua_State *L) {
 }
 "#;
 
+/// The state of Weavon in `global_State`. `weavon_debt.c` is the first file of
+/// the unity build that includes `lstate.h`, and it is in the same folder as
+/// the changed copy. So the include guard keeps the vendored file out.
+const GLOBAL_STATE: (&str, &str) = (
+    "  void *ud_warn;         /* auxiliary data to 'warnf' */\n",
+    r#"  void *ud_warn;         /* auxiliary data to 'warnf' */
+  void *weavon_ctrl;  /* the 'VmControl' of 'runtime.rs' */
+  int weavon_host_steps;  /* steps between two calls of the host hook, or 0 */
+"#,
+);
+
 const INSTRUMENTED_FILES: &[(&str, &[(&str, &str)])] = &[
     (
         "lstrlib.c",
@@ -466,6 +477,14 @@ const INSTRUMENTED_FILES: &[(&str, &[(&str, &str)])] = &[
                 "static void close_state (lua_State *L) {\n  global_State *g = G(L);\n",
                 "static void close_state (lua_State *L) {\n  global_State *g = G(L);\n  weavon_forget_debt(g);\n",
             ),
+            (
+                "  luaM_freearray(L, G(L)->strt.hash, G(L)->strt.size);\n",
+                "  weavon_ctrl_drop_rs(g->weavon_ctrl);\n  luaM_freearray(L, G(L)->strt.hash, G(L)->strt.size);\n",
+            ),
+            (
+                "  g->ud_warn = NULL;\n",
+                "  g->ud_warn = NULL;\n  g->weavon_ctrl = NULL;\n  g->weavon_host_steps = 0;\n",
+            ),
         ],
     ),
     (
@@ -556,6 +575,9 @@ pub(super) fn generate(lua_dir: &Path, out: &Path) -> std::io::Result<()> {
         "extern void *weavon_lpeg_growcap(lua_State *L, void *capture, size_t old_copy_bytes, size_t new_bytes, int caplist_idx);\n",
         "extern void *weavon_lpeg_caplist(lua_State *L, int caplist_idx);\n",
         "extern void weavon_lpeg_caplist_free(lua_State *L, int caplist_idx);\n",
+        "extern void *weavon_get_ctrl(lua_State *L);\n",
+        "extern void weavon_ctrl_drop_rs(void *ctrl);\n",
+        "extern int weavon_check_alloc_rs(void *ctrl, size_t lua_used, size_t extra_bytes);\n",
         "#if defined(_MSC_VER)\n",
         "#define WEAVON_TLS __declspec(thread)\n",
         "#elif defined(__GNUC__) || defined(__clang__)\n",
@@ -626,7 +648,11 @@ pub(super) fn generate(lua_dir: &Path, out: &Path) -> std::io::Result<()> {
         .collect();
     instrument(lua_dir, out, "ldblib.c", &patches)?;
 
-    for file in ["weavon_debt.c", "weavon_finalizer.c"] {
+    let lstate_h = read_utf8_lf(&lua_dir.join("lstate.h"))?;
+    let lstate_h = patch_once(&lstate_h, "lstate.h", GLOBAL_STATE.0, GLOBAL_STATE.1)?;
+    std::fs::write(out.join("lstate.h"), lstate_h)?;
+
+    for file in ["weavon_debt.c", "weavon_finalizer.c", "weavon_state.c"] {
         std::fs::write(out.join(file), read_utf8_lf(&Path::new("src").join(file))?)?;
     }
 
