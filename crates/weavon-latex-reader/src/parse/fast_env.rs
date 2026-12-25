@@ -685,13 +685,16 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     }
                     if w == "item" && env_stack.is_empty() && brace_depth == 0 {
                         let mut look = pos + 1;
-                        while tokens.get(look).is_some_and(|t| {
-                            matches!(
-                                t.tag(),
-                                KindTag::Space | KindTag::Newline | KindTag::Comment
-                            )
-                        }) {
-                            look += 1;
+                        let mut seen_nl = 0usize;
+                        while let Some(t) = tokens.get(look) {
+                            match t.tag() {
+                                KindTag::Space | KindTag::Comment => look += 1,
+                                KindTag::Newline if seen_nl == 0 => {
+                                    seen_nl += 1;
+                                    look += 1;
+                                }
+                                _ => break,
+                            }
                         }
                         if !tokens.get(look).is_some_and(|t| {
                             t.tag() == KindTag::Other && t.raw_payload() == u32::from(b'[')

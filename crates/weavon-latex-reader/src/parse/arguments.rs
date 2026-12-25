@@ -143,9 +143,9 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
                 tokens = after_star;
             }
         }
-        // Pandoc reads an option after one line end only, also when a
-        // comment line follows it (matrix `errors/optcomment-*`).
-        if !grammar.spaces_only && grammar.options != ArgumentOptions::None {
+        // Pandoc reads an option or braced argument after one line end only,
+        // also when a comment line follows it (matrix `errors/optcomment-*`).
+        if !grammar.spaces_only {
             skip_option_gap(&mut tokens, 1);
         } else {
             while tokens.next_if(blank).is_some() {}
@@ -446,7 +446,6 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
             ..no_options
         },
         "includegraphics" | "lstinputlisting" => ArgumentGrammar {
-            spaces_only: true,
             options: Options::Graphics,
             ..text
         },
@@ -468,8 +467,8 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
             options: Options::Hyperref,
             ..text
         },
-        "label"
-        | "ref"
+        "label" => text,
+        "ref"
         | "eqref"
         | "autoref"
         | "cref"
@@ -508,7 +507,6 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
         | "pandocfootnotemark"
         | "pandocfootnotetext"
         | "DeclareTitlecaseExclusions" => ArgumentGrammar {
-            spaces_only: true,
             braced: true,
             ..no_options
         },
@@ -585,6 +583,10 @@ fn graphics_option_misfit<'t>(
         let tok = tokens.next()?;
         match tok.kind() {
             Kind::Other(']') if !key_needed => return None,
+            Kind::Other(',') => {
+                key_needed = false;
+                continue;
+            }
             Kind::Other('=') => return Some(Misfit::KeyStart(tok)),
             Kind::Par => return Some(Misfit::BlankLine(tok)),
             _ if !is_key(&tok) => return Some(Misfit::Token(tok)),
@@ -630,9 +632,6 @@ fn graphics_option_misfit<'t>(
                     }
                 }
                 empty = false;
-            }
-            if empty {
-                return tokens.next().map(Misfit::Token);
             }
         }
         key_needed = false;

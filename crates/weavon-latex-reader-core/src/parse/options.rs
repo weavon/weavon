@@ -27,10 +27,12 @@ impl<'a, 'c> Parser<'a, 'c> {
         tokens.next().filter(|tok| tok.is_other('[')).map(|_| gap)
     }
 
-    /// The `[...]` argument of a macro. Pandoc reads it after spaces, but not
-    /// after a line end.
+    /// The `[...]` argument of a macro. Pandoc reads it after spaces, comments,
+    /// and at most one line end.
     pub fn bracket_tokens_on_line(&mut self) -> R<Option<Vec<Tok>>> {
-        if self.bracket_gap().is_some_and(|(_, line_end)| line_end) {
+        let mut look = self.ahead();
+        skip_option_gap(&mut look, 1);
+        if !look.peek().is_some_and(|tok| tok.is_other('[')) {
             return Ok(None);
         }
         self.source_bracket_tokens()

@@ -325,13 +325,21 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             EnvironmentKind::Proof => blocks.push(self.proof(name)?),
             EnvironmentKind::Sloppy => blocks.extend(self.blocks(End::Environment(name))?),
             EnvironmentKind::OtherLanguage => {
-                // Pandoc reads the language only from an option or a group
-                // directly after the name. Otherwise the environment is an
-                // unknown one. After an option, a missing group stops the
-                // document.
-                match self.peek_raw().map(|tok| tok.kind()) {
-                    Some(Kind::Open) => {}
-                    Some(Kind::Other('[')) if self.option_is_closed() == Some(true) => {
+                // Pandoc reads the language from an option or group after
+                // spaces, comments, and at most one line end. Otherwise the
+                // environment is an unknown one.
+                let mut look = self.ahead();
+                let (gap, _) = skip_option_gap(&mut look, 1);
+                match look.peek().map(|tok| tok.kind()) {
+                    Some(Kind::Open) => {
+                        for _ in 0..gap {
+                            self.bump();
+                        }
+                    }
+                    Some(Kind::Other('[')) if self.option_end_ahead(gap).is_some() => {
+                        for _ in 0..gap {
+                            self.bump();
+                        }
                         self.skip_options()?;
                         self.commit_body();
                         self.skip_blank();
@@ -593,9 +601,18 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.skip_overlay(true);
             self.skip_word_spaces();
             let term = if is_description {
-                match self.bracket_tokens()? {
-                    Some(tokens) => Some(self.option_inlines_of(tokens)?),
-                    None => None,
+                let has_term_bracket = {
+                    let mut look = self.ahead();
+                    skip_option_gap(&mut look, 1);
+                    look.peek().is_some_and(|tok| tok.is_other('['))
+                };
+                if has_term_bracket {
+                    match self.bracket_tokens()? {
+                        Some(tokens) => Some(self.option_inlines_of(tokens)?),
+                        None => None,
+                    }
+                } else {
+                    None
                 }
             } else {
                 self.scope(|parser| parser.bracket_inlines())?

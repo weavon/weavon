@@ -27,12 +27,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
 impl<'a, 'c> ColdRef<'_, 'a, 'c> {
     /// Pandoc does not expand a macro with an optional argument before a `[`
-    /// on the same line that no `]` ends.
+    /// after spaces/comments/one line end that no `]` ends.
     pub(super) fn open_option_after_word(&self) -> bool {
         let mut tokens = self.ahead_from(1);
-        let (_, line_end) = skip_option_gap(&mut tokens, usize::MAX);
+        skip_option_gap(&mut tokens, 1);
         !self.native_features
-            && !line_end
             && tokens.next_if(|tok| tok.is_other('[')).is_some()
             && self.option_end_in(&tokens, Conditionals::Source).is_none()
     }

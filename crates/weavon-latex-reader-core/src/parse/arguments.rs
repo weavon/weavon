@@ -277,11 +277,46 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
-    /// The tokens of an argument of a definition. Pandoc reads the argument
-    /// after blank lines, and stops when the input ends before the argument
-    /// or inside its braces.
+    /// The tokens of an argument of a definition. Pandoc stops at a blank line
+    /// or when the input ends before the argument or inside its braces.
     pub fn definition_argument(&mut self) -> R<Vec<Tok>> {
-        self.require_text_argument()?;
+        if self.native_features {
+            self.require_text_argument()?;
+            return self.closed_argument();
+        }
+        self.skip_spaces();
+        if let Some(tok) = self.peek_raw()
+            && tok.tag() == KindTag::Par
+        {
+            if let Some(end) = &self.package_end {
+                let nls = self.tok_text(tok).bytes().filter(|&b| b == b'\n').count();
+                let (line, col) = if nls > 2 {
+                    (self.tok_position(tok).0 + 2, 1)
+                } else {
+                    (end.line, end.column)
+                };
+                return Err(Stop::Unexpected(
+                    format!(
+                        "Error at \"{}\" (line {}, column {}):\nunexpected ()",
+                        end.source, line, col
+                    )
+                    .into(),
+                ));
+            }
+            if !self.tok_text(tok).contains("\n\n") && self.ahead().nth(1).is_none() {
+                self.ends_inside("unexpected ()")?;
+            } else {
+                let (line, _) = self.tok_position(tok);
+                self.stop_at(line + 2, 1, "unexpected ()")?;
+            }
+        } else if self.peek_raw().is_none() {
+            let msg = if self.package_end.is_some() {
+                "unexpected end of input"
+            } else {
+                "unexpected ()"
+            };
+            self.ends_inside(msg)?;
+        }
         self.closed_argument()
     }
 

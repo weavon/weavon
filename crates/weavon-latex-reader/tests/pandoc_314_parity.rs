@@ -71,7 +71,7 @@ mod tests {
             assert_err(
                 "latex",
                 input,
-                "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n",
+                "Error at (line 2, column 2):\nunexpected ()\n\n ^\n",
             );
         }
         assert_ok(
@@ -142,12 +142,12 @@ mod tests {
         assert_err(
             "latex",
             "\\newenvironment{e}\n",
-            "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n",
+            "Error at (line 2, column 2):\nunexpected ()\n\n ^\n",
         );
         assert_err(
             "latex",
             "\\newenvironment{e}{a}\n",
-            "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n",
+            "Error at (line 2, column 2):\nunexpected ()\n\n ^\n",
         );
     }
 
@@ -417,7 +417,7 @@ mod tests {
         assert_err(
             "latex",
             "\\newcommand{\\x}{\\textbf}\\x\n",
-            "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n",
+            "Error at (line 2, column 2):\nunexpected ()\n\n ^\n",
         );
         assert_ok(
             "latex",
@@ -1656,8 +1656,8 @@ mod tests {
             ("\\NewDocumentCommand{\\y}", (0, "[ Para [ Str \"xOK\" ] ]\n", "")),
             ("\\NewDocumentCommand{\\y}{m}{b#1", (0, "[ Para [ Str \"xOK\" ] ]\n", "[WARNING] Parsing include file p1 failed at p1.sty line 2 column 1\n")),
             ("A\\NewDocumentCommand \\y{m}{b#1", (0, "[ Para [ Str \"xOK\" ] ]\n", "[WARNING] Parsing include file p1 failed at p1.sty line 2 column 22\n")),
-            ("\\newcommand{\\y}\n\n", (64, "", "Error at \"p1.sty\" (line 3, column 2):\nunexpected end of input\n")),
-            ("\\newcommand{\\y}\n  \n  \n", (64, "", "Error at \"p1.sty\" (line 4, column 4):\nunexpected end of input\n")),
+            ("\\newcommand{\\y}\n\n", (64, "", "Error at \"p1.sty\" (line 3, column 2):\nunexpected ()\n")),
+            ("\\newcommand{\\y}\n  \n  \n", (64, "", "Error at \"p1.sty\" (line 4, column 1):\nunexpected ()\n")),
             ("\\let\\y= %c\n", (64, "", "Error at \"p1.sty\" (line 2, column 12):\nunexpected end of input\n")),
         ];
         for (definition, (code, stdout, stderr)) in package {
@@ -1673,8 +1673,8 @@ mod tests {
             ("a\\def\n\\y{b} c\\y\n", (64, "", "Error at (line 1, column 6):\nunexpected \n\na\\def\n     ^\n")),
             ("a\\newcommand %\n\\y{b} c\\y\n", (64, "", "Error at (line 1, column 14):\nunexpected %\na\\newcommand %\n             ^\n")),
             ("a\\newcommand{\\y\n}{b} c\\y\n", (0, "[ Para [ Str \"a\" , Space , Str \"cb\" ] ]\n", "")),
-            ("a\\newcommand{\\y}\n", (64, "", "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n")),
-            ("a\\newcommand{\\y}[1]\n", (64, "", "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n")),
+            ("a\\newcommand{\\y}\n", (64, "", "Error at (line 2, column 2):\nunexpected ()\n\n ^\n")),
+            ("a\\newcommand{\\y}[1]\n", (64, "", "Error at (line 2, column 2):\nunexpected ()\n\n ^\n")),
             ("a\\let\\y=\n", (64, "", "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n")),
             ("a\\newcommand{\\y}[1{b} c\\y\n", (0, "[ Para\n    [ Str \"a1\"\n    , Span ( \"\" , [] , [] ) [ Str \"b\" ]\n    , Space\n    , Str \"c[\"\n    ]\n]\n", "")),
             ("a\\newenvironment{e}[1{b}{c}\\begin{e}x\\end{e}\n", (0, "[ Para\n    [ Str \"a\"\n    , Span ( \"\" , [] , [] ) [ Str \"b\" ]\n    , Span ( \"\" , [] , [] ) [ Str \"c\" ]\n    , Span ( \"\" , [] , [] ) [ Str \"[x1\" ]\n    ]\n]\n", "")),
@@ -1683,7 +1683,7 @@ mod tests {
             ("a\\global\n", (64, "", "Error at (line 1, column 9):\nunexpected \n\na\\global\n        ^\n")),
             ("a\\newcommand{\\y\n", (64, "", "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n")),
             ("a\\newcommand{\n", (64, "", "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n")),
-            ("a\\newcommand{\\y}\n\n{b} c\\y\n", (0, "[ Para [ Str \"a\" , Space , Str \"cb\" ] ]\n", "")),
+            ("a\\newcommand{\\y}\n\n{b} c\\y\n", (64, "", "Error at (line 3, column 1):\nunexpected ()\n{b} c\\y\n^\n")),
             ("a\\let\\y=\n\n\\textbf c\\y{d}\n", (0, "[ Para [ Str \"ac\" , Strong [ Str \"d\" ] ] ]\n", "")),
         ];
         for (input, expected) in document {
@@ -1790,7 +1790,15 @@ mod tests {
     #[test]
     fn graphics_options_are_a_key_value_list() {
         let image = "[ Para\n    [ Str \"x\"\n    , Space\n    , Image ( \"\" , [] , [] ) [ Str \"image\" ] ( \"a\" , \"\" )\n    ]\n]\n";
-        for options in ["a b=1,c-d_e=x{,}y, ", "%c\na=1,", "a=1\n\nb", "a=\n\nb"] {
+        for options in [
+            "a b=1,c-d_e=x{,}y, ",
+            "%c\na=1,",
+            "a=1\n\nb",
+            "a=\n\nb",
+            "a=1,, b",
+            "a=,b",
+            "a=1, %x\n,b",
+        ] {
             assert_ok(
                 "latex",
                 &format!("x \\includegraphics[{options}]{{a}}\n"),
@@ -1798,10 +1806,6 @@ mod tests {
             );
         }
         let cases = [
-            (
-                "a=1,, b",
-                "Error at (line 1, column 24):\nunexpected ,\nx \\includegraphics[a=1,, b]{a}\n                       ^\n",
-            ),
             (
                 " ",
                 "Error at (line 1, column 21):\nunexpected ]\nx \\includegraphics[ ]{a}\n                    ^\n",
@@ -1813,14 +1817,6 @@ mod tests {
             (
                 "{a},b",
                 "Error at (line 1, column 20):\nunexpected {\nx \\includegraphics[{a},b]{a}\n                   ^\n",
-            ),
-            (
-                "a=,b",
-                "Error at (line 1, column 22):\nunexpected ,\nx \\includegraphics[a=,b]{a}\n                     ^\n",
-            ),
-            (
-                "a=1, %x\n,b",
-                "Error at (line 2, column 1):\nunexpected ,\n,b]{a}\n^\n",
             ),
             (
                 "a=}",

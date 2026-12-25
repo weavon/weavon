@@ -270,6 +270,13 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     self.unread(vec![token]);
                     return Ok(());
                 }
+                "csname" => {
+                    if self.expand_csname(macros, depth)? {
+                        expanded_any = true;
+                        continue;
+                    }
+                    return Ok(());
+                }
                 "expandafter" => {
                     expanded_any = true;
                     self.bump();
@@ -406,6 +413,71 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.recorders.truncate(recorded);
             self.push_macro(&name, depth, &definition, &arguments, call)?;
         }
+    }
+
+    /// Expands `\csname ... \endcsname` when a matching `\endcsname` follows
+    /// with non-empty content. Known commands and macros expand to `\<name>`;
+    /// unknown names become a single frozen control word holding the full raw
+    /// `\csname ... \endcsname` spelling so unknown-command rules handle them.
+    #[inline(never)]
+    fn expand_csname(&mut self, macros: bool, depth: u32) -> R<bool> {
+        let mut look = self.ahead_from(1);
+        let mut leading_spaces = 0usize;
+        while look.next_if(|tok| tok.tag() == KindTag::Space).is_some() {
+            leading_spaces += 1;
+        }
+        let mut inner_len = None;
+        for (idx, tok) in look.take(MAX_OPTION_TOKENS).enumerate() {
+            if tok.tag() == KindTag::Word && self.is_word(tok, "endcsname") {
+                inner_len = Some(idx);
+                break;
+            }
+        }
+        let Some(inner_len) = inner_len else {
+            return Ok(false);
+        };
+        if inner_len == 0 {
+            return Ok(false);
+        }
+        self.bump();
+        for _ in 0..leading_spaces {
+            self.bump();
+        }
+        let mut inner = Text::default();
+        for i in 0..inner_len {
+            if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                return Err(Stop::Late);
+            }
+            if let Some(tok) = self.bump() {
+                inner.push_str(self.tok_text(&tok));
+            }
+        }
+        self.bump();
+        let trimmed = inner.trim();
+        let is_plain_word = !trimmed.is_empty() && trimmed.chars().all(char::is_alphabetic);
+        let resolves = is_plain_word
+            && ((macros && self.macros.contains_key(trimmed))
+                || !is_latex_unknown_command(trimmed, self.native_features)
+                || self.is_active_definition(trimmed));
+        if resolves {
+            let mut word = Text::with_capacity(1 + trimmed.len());
+            word.push('\\');
+            word.push_str(trimmed);
+            let tok = self.synthetic(Kind::Word, &word)?;
+            self.push_tokens("csname", depth, vec![tok])?;
+            return Ok(true);
+        }
+        let mut raw = Text::with_capacity("\\csname \\endcsname".len() + inner.len());
+        raw.push_str("\\csname");
+        if !inner.starts_with('*') && !inner.starts_with('[') {
+            raw.push(' ');
+        }
+        raw.push_str(&inner);
+        raw.push_str("\\endcsname");
+        let mut tok = self.synthetic(Kind::Word, &raw)?;
+        tok.frozen = true;
+        self.unread(vec![tok]);
+        Ok(false)
     }
 
     /// Expands the token after the next token, then puts the next token back.

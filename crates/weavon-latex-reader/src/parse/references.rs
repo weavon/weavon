@@ -69,6 +69,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 if self.raw_tex() {
                     self.unknown_inline(source, out)?;
                 } else {
+                    self.skip_options()?;
                     let label = self.argument_text()?;
                     if let Some(float) = self.floats.last_mut() {
                         float.label = Some(label.clone());

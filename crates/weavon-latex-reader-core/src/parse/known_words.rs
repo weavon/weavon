@@ -243,6 +243,10 @@ const KNOWN_WORDS: &[&str] = &[
     // other_inline_command
     "centering",
     "noindent",
+    "newpage",
+    "clearpage",
+    "pagebreak",
+    "csname",
     "footnotemark",
     "footnotetext",
     "pandocfootnotemark",

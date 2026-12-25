@@ -380,6 +380,7 @@ pub struct TheoremDefinition {
     pub title: Arc<[Tok]>,
     pub counter: Text,
     pub style: TheoremStyle,
+    pub numbered: bool,
 }
 
 #[derive(Default)]
@@ -455,6 +456,7 @@ pub fn is_builtin_expandable_prefix(b0: u8, b1: u8, len: usize) -> bool {
         && match (b0, b1) {
             (b't', b'o') => len >= 10,
             (b'b', b'g')
+            | (b'c', b's')
             | (b'e', b'g' | b'x')
             | (b'x', b's')
             | (b'i', b'f' | b'n')

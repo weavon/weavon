@@ -202,6 +202,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             .is_some_and(|tok| self.is_word(tok, "label"))
         {
             self.bump();
+            self.skip_options()?;
             attr.id = self.argument_text()?;
             self.identifiers.register(&attr.id);
             if let Some(number) = number {

@@ -376,6 +376,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 self.check_argument("label", 1)?;
                 self.bump();
                 self.star();
+                self.skip_options()?;
                 let label = self.argument_text()?;
                 if let Some(float) = self.floats.last_mut() {
                     float.label = Some(label);

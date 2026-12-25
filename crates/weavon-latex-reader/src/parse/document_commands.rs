@@ -23,6 +23,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return Ok(true);
         }
         let handled = weavon_ast::match_name! { name,
+            "newpage" | "clearpage" | "pagebreak" => {
+                Some(self.no_arg_block_command(name, blocks))
+            },
             "rule" => Some(self.rule_command(blocks)),
             "hypertarget" => Some(self.hypertarget_command(blocks)),
             "centerline" => Some(self.centerline_command(blocks)),
@@ -130,6 +133,17 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         } else {
             Ok(false)
         }
+    }
+
+    fn no_arg_block_command(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<bool> {
+        let source = self
+            .bump()
+            .map(|tok| self.tok_text_cow(&tok))
+            .unwrap_or_default();
+        if let Some(raw) = self.consume_no_arg_command(&source, name == "pagebreak")? {
+            push_raw_latex(blocks, raw);
+        }
+        Ok(true)
     }
 
     pub(super) fn consume_rule_args(&mut self) -> R<()> {
@@ -306,10 +320,15 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn caption_command(&mut self) -> R<bool> {
         self.bump();
         self.star();
-        let short = if self.bracket_gap().is_some_and(|(_, line_end)| line_end) {
-            None
-        } else {
+        let has_short = {
+            let mut look = self.ahead();
+            skip_option_gap(&mut look, 1);
+            look.peek().is_some_and(|tok| tok.is_other('['))
+        };
+        let short = if has_short {
             self.inlines_until_bracket(false)?
+        } else {
+            None
         };
         self.skip_blank();
         // Pandoc reads one token as the caption, and a `}` is not one.
@@ -337,6 +356,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if takes_label {
             self.bump();
             self.star();
+            self.skip_options()?;
             let label = self.argument_text()?;
             if let Some(float) = self.floats.last_mut() {
                 float.label = Some(label);
@@ -348,6 +368,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn figure_label_command(&mut self) -> R<bool> {
         self.bump();
         self.star();
+        self.skip_options()?;
         let label = self.argument_text()?;
         if let Some(float) = self.floats.last_mut() {
             float.label = Some(label);

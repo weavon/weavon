@@ -631,7 +631,7 @@ mod tests {
             ("\\newcommand{\\x}[1]{y}\\x".to_owned(), vec![]),
             (
                 "\\newcommand{\\x}[1]{y}\\x\n\nb".to_owned(),
-                para(vec![str("y")]),
+                para(vec![str("yb")]),
             ),
             (
                 "\\newcommand{\\x}[10]{y}\\x {a} {b} c".to_owned(),
@@ -728,12 +728,12 @@ mod tests {
                 "Error at (line 3, column 1):\nunexpected ()\n\n^",
             ),
             (
-                "a \\label\n{a}\n",
-                "Error at (line 1, column 9):\nunexpected \n\na \\label\n        ^",
+                "a \\label\n\n{a}\n",
+                "Error at (line 3, column 1):\nunexpected ()\n{a}\n^",
             ),
             (
-                "a \\url%c\n{a}\n",
-                "Error at (line 1, column 7):\nunexpected %c\na \\url%c\n      ^",
+                "a \\url%c\n%d\n{a}\n",
+                "Error at (line 2, column 3):\nunexpected \n\n%d\n  ^",
             ),
         ] {
             let error = convert(input, "latex").expect_err(input);
@@ -769,15 +769,16 @@ mod tests {
             "\\includegraphics[width=1cm]%c\n  {a.png}\n",
             "\\includegraphics[width=1cm] %c\n{a.png}\n",
             "\\includegraphics[width=1cm]\n{a.png}\n",
+            "\\includegraphics[width=1cm]\n%c\n{a.png}\n",
         ] {
             let tree = convert(input, "latex").expect(input);
             assert_eq!(tree.blocks, image("a.png"), "{input:?}");
         }
-        let error = convert("\\includegraphics[width=1cm]\n%c\n{a.png}\n", "latex")
-            .expect_err("second line end");
+        let error =
+            convert("\\includegraphics[width=1cm]\n\n{a.png}\n", "latex").expect_err("blank line");
         assert_eq!(
             error,
-            Error::Parse("Error at (line 2, column 3):\nunexpected \n\n%c\n  ^".into())
+            Error::Parse("Error at (line 3, column 1):\nunexpected ()\n{a.png}\n^".into())
         );
         let tree = convert("\\section%c\n[s]{t}\n", "latex").expect("section");
         assert!(

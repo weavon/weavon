@@ -254,12 +254,35 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             if examined.get() & (DEADLINE_STEPS - 1) == 0 && self.is_late() {
                 return (false, found, examined.get());
             }
-            let Some(tok) = tokens.next() else {
+            let mut seen_nl = 0usize;
+            let mut extra_nl = false;
+            let mut next = None;
+            for tok in tokens.by_ref() {
+                match tok.literal_kind() {
+                    Kind::Space | Kind::Comment => {}
+                    Kind::Newline => {
+                        if seen_nl >= 1 {
+                            extra_nl = true;
+                        }
+                        seen_nl += 1;
+                    }
+                    _ => {
+                        next = Some(tok);
+                        break;
+                    }
+                }
+            }
+            let Some(tok) = next else {
                 return (false, found, examined.get());
             };
+            if extra_nl && tok.literal_kind() != Kind::Open {
+                return (false, found, examined.get());
+            }
             match tok.literal_kind() {
-                Kind::Space | Kind::Newline | Kind::Comment | Kind::Par => {}
                 Kind::Close => return (false, found, examined.get()),
+                Kind::Par if self.tok_text(tok) == "\n" => {
+                    return (false, found, examined.get());
+                }
                 Kind::Dollar if self.math_mode == Some(true) => {
                     return (false, found, examined.get());
                 }
@@ -291,27 +314,20 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         (true, found, examined.get())
     }
 
-    /// The arguments of a macro use. The option of an environment must
-    /// follow its name directly; the option of a command can follow spaces.
+    /// The arguments of a macro or user environment use.
     pub(super) fn macro_arguments(
         &mut self,
         count: usize,
         default: Option<Vec<Tok>>,
-        option_after_spaces: bool,
+        _option_after_spaces: bool,
     ) -> R<Vec<Vec<Tok>>> {
         let mut arguments = Vec::new();
         if let Some(default) = default {
-            let gap = self.bracket_gap().is_some_and(|(skip, _)| skip > 0);
-            let option = if gap && !option_after_spaces {
-                None
-            } else {
-                self.bracket_tokens_on_line()?
-            };
+            let option = self.bracket_tokens_on_line()?;
             arguments.push(option.unwrap_or(default));
         }
         while arguments.len() < count {
-            self.skip_blank();
-            let Some(argument) = self.argument_tokens() else {
+            let Some(argument) = self.macro_argument_tokens() else {
                 if self.late.get() {
                     return Err(Stop::Late);
                 }
@@ -323,5 +339,47 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             arguments.push(argument);
         }
         Ok(arguments)
+    }
+
+    /// Reads one required macro argument: a braced `{...}` group after any
+    /// spaces/comments/newlines, or one token (including `Par`) after spaces,
+    /// comments, and at most one newline.
+    fn macro_argument_tokens(&mut self) -> Option<Vec<Tok>> {
+        let mut look = self.ahead();
+        let (one_line_gap, _) = skip_option_gap(&mut look, 1);
+        let mut full_gap = one_line_gap;
+        while look
+            .next_if(|tok| {
+                matches!(
+                    tok.tag(),
+                    KindTag::Space | KindTag::Newline | KindTag::Comment
+                )
+            })
+            .is_some()
+        {
+            full_gap += 1;
+        }
+        let next = look.peek()?;
+        if next.literal_tag() == KindTag::Open {
+            for _ in 0..full_gap {
+                self.bump();
+            }
+            return self.argument_tokens();
+        }
+        if full_gap > one_line_gap {
+            return None;
+        }
+        for _ in 0..one_line_gap {
+            self.bump();
+        }
+        if let Some(tok) = self.peek_raw()
+            && tok.tag() == KindTag::Par
+        {
+            if self.tok_text(tok) == "\n" {
+                return None;
+            }
+            return self.bump().map(|tok| vec![tok]);
+        }
+        self.argument_tokens()
     }
 }
