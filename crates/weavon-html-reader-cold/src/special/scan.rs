@@ -8,38 +8,102 @@ pub(super) fn skip_spaces(chars: &[char], mut at: usize) -> usize {
     at
 }
 
-/// Returns the end of a number argument of a TeX command at `at`: an
-/// optional `-`, then ASCII digits with an optional `.` and digits, or a `.`
-/// and digits. The digits are a whole word: a letter or a digit that is not
-/// ASCII after them fails the number. A `.` that no word follows ends the
-/// number before it.
-pub(super) fn number_end(chars: &[char], start: usize) -> Option<usize> {
-    let word_end = |from: usize| {
-        let mut at = from;
-        while chars.get(at).is_some_and(|&c| is_haskell_alphanum(c)) {
-            at += 1;
-        }
+/// Returns the index after spaces/tabs, an optional single newline, and more
+/// spaces/tabs.
+pub(super) fn skip_spnl(chars: &[char], at: usize) -> usize {
+    let at = skip_spaces(chars, at);
+    if chars.get(at) == Some(&'\n') {
+        skip_spaces(chars, at + 1)
+    } else {
         at
-    };
-    let digits = |from: usize| {
-        let end = word_end(from);
-        let all_digits = chars
-            .get(from..end)
-            .is_some_and(|word| word.iter().all(char::is_ascii_digit));
-        (end > from && all_digits).then_some(end)
-    };
+    }
+}
+
+fn is_dimen_unit(pair: [char; 2]) -> bool {
+    matches!(
+        pair,
+        ['p', 't']
+            | ['e', 'm']
+            | ['e', 'x']
+            | ['p', 'c']
+            | ['i', 'n']
+            | ['b', 'p']
+            | ['c', 'm']
+            | ['m', 'm']
+            | ['d', 'd']
+            | ['c', 'c']
+            | ['s', 'p']
+            | ['m', 'u']
+            | ['p', 'x']
+    )
+}
+
+/// Returns the end of a number or TeX dimen argument of a TeX command at `at`:
+/// zero or more `+`/`-` signs (with optional inline whitespace/single newline),
+/// then ASCII digits with an optional `.` and digits (or `.` and digits),
+/// optionally followed by a TeX unit (`pt`, `em`, etc., with optional `true`).
+pub(super) fn number_end(chars: &[char], start: usize) -> Option<usize> {
     let mut at = start;
-    if chars.get(at) == Some(&'-') {
+    while matches!(chars.get(at), Some('+' | '-')) {
+        at = skip_spnl(chars, at + 1);
+    }
+    let num_start = at;
+    while chars.get(at).is_some_and(char::is_ascii_digit) {
         at += 1;
     }
+    let has_int = at > num_start;
+    let mut trailing_dot = false;
+    let mut has_dot = false;
     if chars.get(at) == Some(&'.') {
-        return digits(at + 1);
+        let after_dot = at + 1;
+        let mut frac = after_dot;
+        while chars.get(frac).is_some_and(char::is_ascii_digit) {
+            frac += 1;
+        }
+        if frac > after_dot {
+            at = frac;
+            has_dot = true;
+        } else if has_int {
+            at = after_dot;
+            trailing_dot = true;
+            has_dot = true;
+        } else {
+            return None;
+        }
+    } else if !has_int {
+        return None;
     }
-    let end = digits(at)?;
-    if chars.get(end) != Some(&'.') || word_end(end + 1) == end + 1 {
+    let check_unit = |pos: usize| -> Option<usize> {
+        let [a, b] = [*chars.get(pos)?, *chars.get(pos + 1)?];
+        if !is_dimen_unit([a, b]) {
+            return None;
+        }
+        let end = pos + 2;
+        if chars.get(end).is_some_and(|&c| is_haskell_alphanum(c)) {
+            return None;
+        }
+        if !has_dot
+            && chars.get(end) == Some(&'.')
+            && chars.get(end + 1).is_some_and(|&c| is_haskell_alphanum(c))
+        {
+            return None;
+        }
+        Some(end)
+    };
+    let after_spnl = skip_spnl(chars, at);
+    if chars.get(after_spnl..after_spnl + 4) == Some(&['t', 'r', 'u', 'e']) {
+        let unit_pos = skip_spnl(chars, after_spnl + 4);
+        if let Some(end) = check_unit(unit_pos) {
+            return Some(end);
+        }
+    }
+    if let Some(end) = check_unit(at) {
         return Some(end);
     }
-    digits(end + 1)
+    if chars.get(at).is_some_and(|&c| is_haskell_alphanum(c)) {
+        return None;
+    }
+    Some(if trailing_dot { at - 1 } else { at })
 }
 
 /// For each index of the text, the index of the first `}` at or after it.

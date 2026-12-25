@@ -30,12 +30,17 @@ const fn unit(name: &'static str, numerator: u32, denominator: u32) -> Unit {
     }
 }
 
-/// One em is 12 points, a sixth of an inch and 0.42 centimetres.
-static UNITS: [Unit; 4] = [
+/// Conversion factors into em.
+static UNITS: [Unit; 9] = [
     unit("em", 1, 1),
     unit("pt", 1, 12),
     unit("in", 6, 1),
     unit("cm", 50, 21),
+    unit("mm", 5, 21),
+    unit("ex", 43, 100),
+    unit("mu", 1, 18),
+    unit("pc", 1, 1),
+    unit("bp", 1, 12),
 ];
 
 /// The width of `\hspace`: an exact decimal number in a unit.
@@ -50,15 +55,26 @@ struct Width {
 }
 
 impl Parser<'_> {
-    /// `\hspace{WIDTH}`.
+    /// `\hspace{WIDTH}` and `\hspace*{WIDTH}`.
     pub(super) fn hspace_command(&mut self, _name: &str) -> Parsed<Option<Exp>> {
         self.skip_space()?;
+        let starred = self.peek() == Some('*');
+        if starred {
+            self.pos += 1;
+            self.skip_space()?;
+        }
         if self.peek() != Some('{') {
+            if starred {
+                return self.fail_at_cursor(Expect::Follow {
+                    letter: false,
+                    next: Follow::Brace,
+                });
+            }
             return self.fail_expect(
                 "unexpected control sequence \\hspace",
                 Expect::Follow {
                     letter: false,
-                    next: Follow::Brace,
+                    next: Follow::StarOrBrace,
                 },
             );
         }
@@ -69,10 +85,13 @@ impl Parser<'_> {
         let negative = self.peek() == Some('-');
         if negative {
             self.pos += 1;
+            self.skip_space()?;
         }
         let mut digits = self.digits();
-        let mut part = if negative || !digits.is_empty() {
+        let mut part = if !digits.is_empty() {
             WidthPart::Number
+        } else if negative {
+            WidthPart::AfterMinus
         } else {
             WidthPart::Start { spaced }
         };
@@ -87,18 +106,22 @@ impl Parser<'_> {
             digits.extend(fraction);
             part = WidthPart::Fraction;
         }
+        if digits.is_empty() {
+            return self.fail_at_cursor(Expect::Width(part));
+        }
+        let before_unit = self.pos;
+        self.skip_plain_space();
+        if self.pos > before_unit {
+            part = WidthPart::SpacedUnit;
+        }
         let first = self.peek();
-        let Some(unit) = UNITS.iter().find(|unit| unit.name.chars().next() == first) else {
+        let second = self.peek_at(1);
+        let Some(unit) = UNITS.iter().find(|unit| {
+            let mut chars = unit.name.chars();
+            chars.next() == first && chars.next() == second
+        }) else {
             return self.fail_at_cursor(Expect::Width(part));
         };
-        // The oracle names the character after the first letter of the unit,
-        // and reports the place of that letter.
-        if self.peek_at(1) != unit.name.chars().nth(1) {
-            self.pos += 1;
-            let found = self.found();
-            self.pos -= 1;
-            return self.fail_expect(&found, Expect::Width(WidthPart::Unit(unit.name)));
-        }
         self.pos += 2;
         self.skip_space()?;
         self.skip_plain_space();
@@ -200,6 +223,9 @@ impl Width {
     /// The text of the inline list. `None`: the space has more than
     /// `MAX_QUADS` em quads.
     fn inline(&self) -> Option<String> {
+        if self.negative || self.digits.iter().all(|&d| d == 0) {
+            return Some("\u{200b}".to_string());
+        }
         // The magnitude in eighteenths of an em: the whole part, and whether
         // the value is whole.
         let product = times(&self.digits, 18 * self.unit.numerator);
@@ -212,44 +238,35 @@ impl Width {
             quads = quads.wrapping_mul(10).wrapping_add(value / divisor);
             remainder = value % divisor;
         }
-        let quads = if self.negative {
-            quads.wrapping_neg()
-        } else {
-            quads
-        };
-        if quads.cast_signed() < 0 {
-            return Some("\u{200b}".to_string());
-        }
-        if quads > MAX_QUADS {
+        let signed_quads = quads.cast_signed();
+        if signed_quads > MAX_QUADS as i64 {
             return None;
         }
+        let quad_count = signed_quads.max(0) as usize;
         let exact = fraction.iter().all(|&d| d == 0) && remainder % denominator == 0;
-        // A negative width gives the narrowest space before its quads.
-        let mut rest = if self.negative {
-            0
-        } else {
-            remainder / denominator
-        };
+        let mut rest = remainder / denominator;
         let mut text = String::new();
-        if rest > 9 || (rest == 9 && !exact) {
-            text.push('\u{2000}');
-            rest -= 9;
+        if rest > 0 || !exact {
+            if rest > 9 || (rest == 9 && !exact) {
+                text.push('\u{2000}');
+                rest -= 9;
+            }
+            let at_most = |limit| rest < limit || (rest == limit && exact);
+            text.push(if at_most(2) {
+                '\u{200a}'
+            } else if at_most(3) {
+                '\u{2006}'
+            } else if at_most(4) {
+                '\u{a0}'
+            } else if at_most(5) {
+                '\u{2005}'
+            } else if at_most(7) {
+                '\u{2004}'
+            } else {
+                '\u{2000}'
+            });
         }
-        let at_most = |limit| rest < limit || (rest == limit && exact);
-        text.push(if at_most(2) {
-            '\u{200a}'
-        } else if at_most(3) {
-            '\u{2006}'
-        } else if at_most(4) {
-            '\u{a0}'
-        } else if at_most(5) {
-            '\u{2005}'
-        } else if at_most(7) {
-            '\u{2004}'
-        } else {
-            '\u{2000}'
-        });
-        text.extend(std::iter::repeat_n('\u{2001}', quads as usize));
+        text.extend(std::iter::repeat_n('\u{2001}', quad_count));
         Some(text)
     }
 }

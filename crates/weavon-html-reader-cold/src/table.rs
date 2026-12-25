@@ -319,11 +319,7 @@ fn row_head_columns(rows: &[ReadRow], column_count: usize) -> usize {
 fn body(attr: Attr, mut rows: Vec<ReadRow>, column_count: usize) -> TableBody {
     let head_count = rows
         .iter()
-        .take_while(|row| {
-            row.1
-                .iter()
-                .all(|cell| cell.is_header && !cell.spans_to_group_end)
-        })
+        .take_while(|row| row.1.iter().all(|cell| cell.is_header))
         .count();
     let body_rows = rows.split_from(head_count);
     let row_head = row_head_columns(&body_rows, column_count);

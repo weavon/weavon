@@ -131,12 +131,16 @@ pub(crate) fn write_with_slides(
                 let (mut writer, _) = start(context)?;
                 writer.may_be_indented = true;
                 writer.document_body(&doc.blocks, min_level)?;
-                Ok(writer.out.into_tape())
+                let mut body = writer.out.into_tape();
+                body.newline();
+                Ok(body)
             };
             #[cfg(test)]
             let recorded = context.render_template_body(template, fields.clone(), record()?, width);
             let (text, tape) = if out.is_recorder() {
-                (None, Some(out.into_tape()))
+                let mut body = out.into_tape();
+                body.newline();
+                (None, Some(body))
             } else {
                 (out.finish(), None)
             };
@@ -604,7 +608,7 @@ impl<'a> Html<'a> {
 
     fn known_body_line_ends(&self, blocks: &[Block]) -> Option<usize> {
         if self.slides.is_some() {
-            return self.last_group_ends().map(|count| count.clamp(1, 2));
+            return self.last_group_ends();
         }
         match blocks.last()? {
             Block::RawBlock(b) if self.raw_accepted(&b.0) => {

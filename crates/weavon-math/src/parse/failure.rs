@@ -45,8 +45,8 @@ fn part(name: u8) -> &'static str {
         b'D' => r##"digit, ".", #O, "_", "^", "'", "\\left", "\\lVert""##,
         b'A' => "letter, #D, #H, #T",
         b'H' => r##""\\hyperref", "``", "''", "`", "~""##,
-        b'U' => r##""em", "pt", "in" or "cm""##,
-        b'N' => r##""+", "-", ",", "+-", "i", "e", "x", " ""##,
+        b'U' => r##""em", "pt", "in", "cm", "mm", "ex", "mu", "pc" or "bp""##,
+        b'N' => r##""+-", "+", "-", ",", "i", "x", " ""##,
         _ => "",
     }
 }
@@ -104,14 +104,16 @@ pub(super) enum Braces {
 pub(super) enum WidthPart {
     /// Before the number. `spaced`: after white space.
     Start { spaced: bool },
-    /// After the sign or a digit before the decimal point.
+    /// After a minus sign before any digit.
+    AfterMinus,
+    /// After a digit before the decimal point.
     Number,
     /// After the decimal point.
     Dot,
     /// After a digit after the decimal point.
     Fraction,
-    /// After the first letter of a unit.
-    Unit(&'static str),
+    /// After white space between the number and unit.
+    SpacedUnit,
     /// After the unit.
     Close,
 }
@@ -218,6 +220,10 @@ pub(super) enum Expect {
         read: bool,
         spaced: bool,
     },
+    /// After a recognized delimiter token inside braces in `\genfrac`.
+    BracedDelimiterSkip,
+    /// After an incomplete text command name at EOF inside `\text{...}`.
+    TextCommandPrefix,
     EndAfter,
     EndStart,
     Modulo,
@@ -228,6 +234,8 @@ pub(super) enum Expect {
     EquationStart,
     EquationAfter,
     Dollar,
+    DoubleDollar,
+    BracketMathClose,
     /// A list in brackets, such as the index of `\sqrt`.
     Bracket {
         lead: Lead,
@@ -280,7 +288,9 @@ pub(super) fn expecting(kind: Expect) -> String {
             letter: false,
             next: Follow::Nothing,
         } => SKIP_ONLY,
-        Expect::Delimiter => r##"#S, "\\", ".", "<" or ">""##,
+        Expect::Delimiter => {
+            r##"#S, "\\", ".", "<", ">", "/", "\\backslash", "\\uparrow", "\\downarrow", "\\updownarrow", "\\Uparrow", "\\Downarrow" or "\\Updownarrow""##
+        }
         Expect::SizedDelimiter => r##"#S, "\\" or #O"##,
         Expect::Columns => r##"#S, white space or "{""##,
         Expect::Braced { lead, braces } => {
@@ -295,6 +305,11 @@ pub(super) fn expecting(kind: Expect) -> String {
             (true, false) => r##"white space or "}""##,
             (true, true) => r##"space or "}""##,
         },
+        Expect::BracedDelimiterSkip => r##"#S, white space or "}""##,
+        Expect::TextCommandPrefix => {
+            s.push_str("text, ");
+            SKIP_ONLY
+        }
         Expect::EndAfter => r##""\\", "{", "\\operatorname", #A or end of input"##,
         Expect::EndStart => r##"#S, "\\", "{", "\\operatorname", #A or end of input"##,
         Expect::Modulo => r##"#S, "\\", "{", "\\operatorname", letter, #D, #H or #T"##,
@@ -323,6 +338,8 @@ pub(super) fn expecting(kind: Expect) -> String {
             r##""\\", "\\\\", "\\cr", "{", "\\operatorname", #A, white space or "\\end""##
         }
         Expect::Dollar => r##""\\", "{", "\\operatorname", #A or "$""##,
+        Expect::DoubleDollar => r##""\\", "{", "\\operatorname", #A or "$$""##,
+        Expect::BracketMathClose => r##""\\", "{", "\\operatorname", #A or "\\]""##,
         Expect::Bracket { lead } => match lead {
             Lead::Start => {
                 r##"white space, "\\", "]", "{", "\\operatorname", letter, #D, #H or #T"##
@@ -353,34 +370,35 @@ pub(super) fn expecting(kind: Expect) -> String {
             r##"#S, "\\operatorname", "{", letter, digit, #O, "_", "^", "'", "\\left", "\\lVert", "\\", #H or #T"##
         }
         Expect::TextArgument => r##"#S, "{", #T or "\\""##,
-        Expect::Text => r##"text, "}", "\\", "{", "$", "$$", "\\(" or "\\[""##,
+        Expect::Text => r##"text, "}", "\\", "{", "$$", "$", "\\(" or "\\[""##,
         Expect::TextStart | Expect::EofAfterSpaceCommand => {
-            r##""}", text, "\\", "{", "$", "$$", "\\(" or "\\[""##
+            r##""}", text, "\\", "{", "$$", "$", "\\(" or "\\[""##
         }
         Expect::EofAfterTextWord => {
-            r##"letter, white space, "{", text, "}", "\\", "$", "$$", "\\(" or "\\[""##
+            r##"letter, white space, "{", text, "}", "\\", "$$", "$", "\\(" or "\\[""##
         }
         Expect::EofAfterTextSymbol => {
-            r##"white space, "{", text, "}", "\\", "$", "$$", "\\(" or "\\[""##
+            r##"white space, "{", text, "}", "\\", "$$", "$", "\\(" or "\\[""##
         }
-        Expect::EofAfterEmptyGroup => r##""{", text, "}", "\\", "$", "$$", "\\(" or "\\[""##,
-        Expect::EofAfterTextSpace => r##"space, "{", text, "}", "\\", "$", "$$", "\\(" or "\\[""##,
+        Expect::EofAfterEmptyGroup => r##""{", text, "}", "\\", "$$", "$", "\\(" or "\\[""##,
+        Expect::EofAfterTextSpace => r##"space, "{", text, "}", "\\", "$$", "$", "\\(" or "\\[""##,
         Expect::EofAfterTextBackslash => r##"text, " ", "!", ",", ":", ";" or ">""##,
         Expect::Bare(name) => {
             s.push_str(name);
             ""
         }
         Expect::Width(part) => match part {
-            WidthPart::Start { spaced: true } => r##"space, "-", digit, ".", #U"##,
-            WidthPart::Start { spaced: false } => r##"white space, "-", digit, ".", #U"##,
-            WidthPart::Number => r##"digit, ".", #U"##,
-            WidthPart::Dot => "digit",
-            WidthPart::Fraction => "digit, #U",
-            WidthPart::Unit(name) => {
-                s.push('"');
-                s.push_str(name);
-                "\""
+            WidthPart::Start { spaced: true } => {
+                "space, \"-\", digit or \".\"\n  expected a number"
             }
+            WidthPart::Start { spaced: false } => {
+                "white space, \"-\", digit or \".\"\n  expected a number"
+            }
+            WidthPart::AfterMinus => "#S, digit or \".\"\n  expected a number",
+            WidthPart::Number => r##"digit, ".", white space, #U"##,
+            WidthPart::Dot => "digit",
+            WidthPart::Fraction => "digit, white space, #U",
+            WidthPart::SpacedUnit => "space, #U",
             WidthPart::Close => r##"#S, white space or "}""##,
         },
         Expect::Number(part) => match part {

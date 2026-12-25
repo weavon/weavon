@@ -2,12 +2,10 @@ use weavon_ast::Text;
 
 use super::arguments::Gap;
 use super::commands::{
-    MEDIUM, NEGATIVE, NORMAL, TEXT_EDGE, THICK, THIN, lookup_alphabet, symbol, symbol_text_command,
+    MEDIUM, NEGATIVE, NORMAL, TEXT_EDGE, THICK, THIN, lookup_text_style, symbol_text_command,
 };
-use super::failure::{Before, Expect, Parsed, Slot};
-use super::text_commands::{
-    Skipped, TextCommand, accented, longest_word_prefix, starts_command_name, text_command,
-};
+use super::failure::{Before, Expect, Follow, Parsed, Slot};
+use super::text_commands::{Skipped, TextCommand, accented, starts_text_command, text_command};
 use super::{Parser, Stop, char_text, is_tex_space, quoted, single, takes_limits};
 use crate::render::{variant_char, variant_chars};
 use crate::tree::{Alphabet, Class, Exp};
@@ -48,23 +46,7 @@ impl Parser<'_> {
         })
     }
 
-    /// The content of `\mathop{...}` as a function name of the class `class`.
-    pub(super) fn operator(&mut self, class: Class) -> Parsed<Exp> {
-        self.skip_plain_space();
-        if self.peek() != Some('{') {
-            return self.unbraced_operator(class);
-        }
-        let (start, depth) = (self.pos, self.depth);
-        self.pos += 1;
-        let mut name = Text::default();
-        if self.operator_text(&mut name)? {
-            return Ok(Exp::Sym(function_class(class, &name), name));
-        }
-        (self.pos, self.depth) = (start, depth);
-        self.fail("this operator has no conversion")
-    }
-
-    /// The argument of `\mathop` or `\operatorname` without braces.
+    /// The argument of `\operatorname` without braces.
     fn unbraced_operator(&mut self, class: Class) -> Parsed<Exp> {
         match self.peek() {
             Some(c) if c.is_ascii_alphanumeric() => {
@@ -84,70 +66,6 @@ impl Parser<'_> {
             }
             _ => self.unexpected(),
         }
-    }
-
-    /// Reads a group as the text of an operator name, up to the closing
-    /// brace. `false`: the content is not text, and the cursor has no
-    /// meaning.
-    fn operator_text(&mut self, out: &mut Text) -> Parsed<bool> {
-        self.enter()?;
-        loop {
-            let Some(c) = self.peek() else {
-                return self.fail("unexpected eof");
-            };
-            self.pos += 1;
-            match c {
-                '}' => break,
-                '{' => {}
-                c if is_tex_space(c) => continue,
-                '\\' => {
-                    let name = self.control_name()?;
-                    let alphabet = lookup_alphabet(&name).map(|alphabet| alphabet.other);
-                    match (name.as_str(), alphabet, symbol(&name)) {
-                        (",", _, _) => out.push('\u{2006}'),
-                        (" ", _, _) => out.push('\u{a0}'),
-                        ("text" | "textrm" | "mbox", _, _) | (_, Some(_), _) => {
-                            // The crate has oracle results only for letters
-                            // and digits in a nested group.
-                            if self.peek() != Some('{') {
-                                return Ok(false);
-                            }
-                            self.pos += 1;
-                            let pairs = alphabet.map_or(&[][..], variant_chars);
-                            loop {
-                                match self.peek() {
-                                    Some('}') => break,
-                                    Some(c) if c.is_ascii_alphanumeric() => {
-                                        out.push(variant_char(pairs, c));
-                                    }
-                                    _ => return Ok(false),
-                                }
-                                self.pos += 1;
-                            }
-                            self.pos += 1;
-                        }
-                        (_, _, Some((_, text))) => out.push_str(text),
-                        (name, _, None) => match text_command(name) {
-                            Some(command) => out.push_str(&self.math_text_command(name, command)?),
-                            None => return Ok(false),
-                        },
-                    }
-                    continue;
-                }
-                '^' | '_' | '&' | '$' | '#' | '%' | '~' | '"' | '\0'..='\u{1f}' | '\u{7f}' => {
-                    return Ok(false);
-                }
-                c => {
-                    out.push(c);
-                    continue;
-                }
-            }
-            if !self.operator_text(out)? {
-                return Ok(false);
-            }
-        }
-        self.depth -= 1;
-        Ok(true)
     }
 
     /// `\text{...}` and its relatives: text with math in `$...$` or `\(...\)`.
@@ -214,11 +132,17 @@ impl Parser<'_> {
                 }
                 '$' => {
                     flush(&mut text, pieces);
+                    let (stop, expect) = if self.peek() == Some('$') {
+                        self.pos += 1;
+                        (Stop::DoubleDollar, Expect::DoubleDollar)
+                    } else {
+                        (Stop::Dollar, Expect::Dollar)
+                    };
                     // Math in text cannot start with white space or a comment.
                     if let Some(c) = self.peek().filter(|c| *c == '%' || is_tex_space(*c)) {
                         return self.fail_expect(
                             &weavon_ast::join_text!("unexpected ", quoted(c)),
-                            Expect::Dollar,
+                            expect,
                         );
                     }
                     // Nor with a command that the oracle reads as white space.
@@ -230,7 +154,7 @@ impl Parser<'_> {
                         let name = self.control_name()?;
                         return self.unknown(&name);
                     }
-                    pieces.push(single(self.list(Stop::Dollar)?));
+                    pieces.push(single(self.list(stop)?));
                 }
                 '\\' => {
                     let Some(next) = self.peek() else {
@@ -243,12 +167,18 @@ impl Parser<'_> {
                             pieces.push(single(self.list(Stop::MathClose)?));
                             continue;
                         }
+                        '[' => {
+                            self.pos += 1;
+                            flush(&mut text, pieces);
+                            pieces.push(single(self.list(Stop::BracketMathClose)?));
+                            continue;
+                        }
                         ',' => THIN,
                         '!' => NEGATIVE,
                         ':' | '>' => MEDIUM,
                         ';' => THICK,
                         _ => {
-                            self.text_mode_command(&mut text)?;
+                            self.text_mode_command(style, &mut text, pieces)?;
                             continue;
                         }
                     };
@@ -329,19 +259,41 @@ impl Parser<'_> {
         ))
     }
 
-    fn text_mode_command(&mut self, text: &mut Text) -> Parsed<()> {
-        let start = self.pos;
+    fn text_mode_command(
+        &mut self,
+        style: Option<&'static Alphabet>,
+        text: &mut Text,
+        pieces: &mut Vec<Exp>,
+    ) -> Parsed<()> {
         let name = self.control_name()?;
+        if weavon_ast::is_name!(
+            name.as_str(),
+            "text" | "mbox" | "textrm" | "textbf" | "textit" | "textsf" | "texttt"
+        ) {
+            if !text.is_empty() {
+                pieces.push(padded_text(style, std::mem::take(text)));
+            }
+            self.skip_space()?;
+            if self.peek() != Some('{') {
+                return self.fail_at_cursor(Expect::Follow {
+                    letter: false,
+                    next: Follow::Brace,
+                });
+            }
+            self.pos += 1;
+            let nested_style = weavon_ast::match_name! { name.as_str(),
+                "text" | "mbox" | "textrm" => None,
+                _ => lookup_text_style(&name),
+            };
+            self.text_pieces(nested_style, pieces)?;
+            return Ok(());
+        }
         let Some(command) = text_command(&name) else {
-            if let Some(prefix) = longest_word_prefix(&name) {
-                self.pos = start + prefix.chars().count();
-                return self.fail("expecting text");
+            self.skip_space()?;
+            if self.peek().is_none() && starts_text_command(&name) {
+                return self.fail_at_cursor(Expect::TextCommandPrefix);
             }
-            if self.peek().is_none() && starts_command_name(&name) {
-                return self.fail_expect("unexpected eof", Expect::Bare("text"));
-            }
-            self.pos = start;
-            return self.unexpected_escape();
+            return self.fail_at_cursor(Expect::Space);
         };
         if let TextCommand::Char = command {
             text.push(self.char_argument()?);
@@ -398,7 +350,7 @@ pub(super) fn padded_text(style: Option<&'static Alphabet>, text: Text) -> Exp {
 
 /// The class of the function name `name`: a function name that takes its
 /// scripts above and below keeps them.
-fn function_class(class: Class, name: &str) -> Class {
+pub(super) fn function_class(class: Class, name: &str) -> Class {
     if takes_limits(name) {
         Class::FuncLimits
     } else {
@@ -410,15 +362,23 @@ fn function_class(class: Class, name: &str) -> Class {
 /// the argument is not text.
 fn name_text(items: &[Exp]) -> Option<Text> {
     let mut text = Text::default();
-    push_name_text(&mut text, items, &[])?;
+    push_name_text(&mut text, items, &[], 1)?;
+    Some(text)
+}
+
+/// The argument of `\mathop` as the text of a function name, flattening one
+/// level of nested brace groups. `None`: the argument is not text.
+pub(super) fn mathop_name_text(items: &[Exp]) -> Option<Text> {
+    let mut text = Text::default();
+    push_name_text(&mut text, items, &[], 0)?;
     Some(text)
 }
 
 /// Appends the text of `items` in the alphabet of `pairs`.
-fn push_name_text(out: &mut Text, items: &[Exp], pairs: &[(char, char)]) -> Option<()> {
-    // A group of other than one item next to other items is not text.
+fn push_name_text(out: &mut Text, items: &[Exp], pairs: &[(char, char)], depth: u8) -> Option<()> {
+    // At depth >= 1, a group of other than one item next to other items is not text.
     let odd_group = |item: &Exp| matches!(item, Exp::Group(inner) if inner.len() != 1);
-    if items.len() > 1 && items.iter().any(odd_group) {
+    if depth >= 1 && items.len() > 1 && items.iter().any(odd_group) {
         return None;
     }
     for item in items {
@@ -430,9 +390,15 @@ fn push_name_text(out: &mut Text, items: &[Exp], pairs: &[(char, char)]) -> Opti
                 push_name_chars(out, text, pairs);
             }
             Exp::Styled(alphabet, inner) => {
-                push_name_text(out, inner, variant_chars(alphabet.other))?;
+                push_name_text(out, inner, variant_chars(alphabet.other), 1)?;
             }
-            Exp::Group(inner) | Exp::PaddedText(inner) => push_name_text(out, inner, pairs)?,
+            Exp::Group(inner) => {
+                if depth >= 1 && inner.len() != 1 {
+                    return None;
+                }
+                push_name_text(out, inner, pairs, depth.saturating_add(1))?;
+            }
+            Exp::PaddedText(inner) => push_name_text(out, inner, pairs, depth)?,
             _ => return None,
         }
     }

@@ -82,12 +82,18 @@ impl MathError {
         match self {
             MathError::Unsupported => String::new(),
             MathError::Parse { column, message } => {
-                let (line, place) = parsec_place(&macros::expand(tex).0, *column);
+                let expanded = macros::expand(tex).0;
+                let (lead, line, place) = parsec_place(&expanded, *column);
                 // The oracle shows 40 characters of the line, with at most
                 // 19 columns before the place of the problem.
                 let start = place.saturating_sub(19);
-                let text = tex.split('\n').nth(line).unwrap_or_default();
-                let shown: String = text.chars().skip(start).take(40).collect();
+                let line_chars = expanded
+                    .get(lead..)
+                    .unwrap_or_default()
+                    .split(|&c| c == '\n')
+                    .nth(line)
+                    .unwrap_or_default();
+                let shown: String = line_chars.iter().skip(start).take(40).collect();
                 let caret = " ".repeat(place - start);
                 // Remove the parser indent from continuation lines.
                 let message = message.replace("\n  ", "\n");
@@ -102,7 +108,7 @@ impl MathError {
 /// The oracle parses the formula with no white space and no comments at its
 /// start, and a tab moves the column to the next multiple of 8. It shows the
 /// line with this number of the original formula.
-fn parsec_place(text: &[char], offset: usize) -> (usize, usize) {
+fn parsec_place(text: &[char], offset: usize) -> (usize, usize, usize) {
     let mut lead = 0;
     while let Some(&c) = text.get(lead) {
         match c {
@@ -124,7 +130,7 @@ fn parsec_place(text: &[char], offset: usize) -> (usize, usize) {
             _ => place += 1,
         }
     }
-    (line, place)
+    (lead, line, place)
 }
 
 fn parse(
@@ -147,7 +153,7 @@ fn parse(
 /// let mathml = weavon_math::to_mathml(MathType::InlineMath, "x^2", 128).unwrap();
 /// assert_eq!(
 ///     mathml,
-///     "<math display=\"inline\" xmlns=\"http://www.w3.org/1998/Math/MathML\"><semantics>\
+///     "<math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"inline\"><semantics>\
 ///      <msup><mi>x</mi><mn>2</mn></msup>\
 ///      <annotation encoding=\"application/x-tex\">x^2</annotation></semantics></math>"
 /// );
@@ -216,13 +222,23 @@ pub fn to_mathml_flavor_into(
 fn try_simple_html_mathml(display: bool, tex: &str, out: &mut String) -> bool {
     let bytes = tex.as_bytes();
     let mut tokens = 0usize;
+    let mut prev_eq = false;
     let mut i = 0;
     while i < bytes.len() {
         let b = bytes[i];
-        if b.is_ascii_alphabetic() || b == b'=' {
+        if b == b'=' {
+            if prev_eq {
+                return false;
+            }
+            prev_eq = true;
+            tokens += 1;
+            i += 1;
+        } else if b.is_ascii_alphabetic() {
+            prev_eq = false;
             tokens += 1;
             i += 1;
         } else if b.is_ascii_digit() {
+            prev_eq = false;
             tokens += 1;
             while i < bytes.len() && bytes[i].is_ascii_digit() {
                 i += 1;
@@ -235,9 +251,9 @@ fn try_simple_html_mathml(display: bool, tex: &str, out: &mut String) -> bool {
     }
     out.reserve(170 + tex.len().saturating_mul(6));
     out.push_str(if display {
-        "<math display=\"block\" xmlns=\"http://www.w3.org/1998/Math/MathML\"><semantics>"
+        "<math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><semantics>"
     } else {
-        "<math display=\"inline\" xmlns=\"http://www.w3.org/1998/Math/MathML\"><semantics>"
+        "<math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"inline\"><semantics>"
     });
     let wrap_mrow = tokens != 1;
     if wrap_mrow {
@@ -454,7 +470,7 @@ mod tests {
             assert_eq!(symbols::symbol(name), Some((class, mathml)));
             assert_eq!(symbols::symbol(&format!("{name}\0")), None);
         }
-        assert_eq!(value, 0xce2b_77f7_a655_ff16);
+        assert_eq!(value, 0x73fd_b279_4b38_1cfe);
         assert_eq!(symbols::symbols().count(), 596);
         assert_eq!(symbols::symbol(""), None);
     }
@@ -513,7 +529,7 @@ mod tests {
         assert_eq!(
             html,
             concat!(
-                r#"<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics>"#,
+                r#"<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics>"#,
                 r#"<msup><mi>x</mi><mn>2</mn></msup>"#,
                 r#"<annotation encoding="application/x-tex">x^2</annotation></semantics></math>"#,
             )
@@ -525,7 +541,7 @@ mod tests {
         assert_eq!(
             to_mathml_flavor(InlineMath, "x^2", DEFAULT_DEPTH, Jats)?,
             concat!(
-                r#"<mml:math display="inline" xmlns:mml="http://www.w3.org/1998/Math/MathML">"#,
+                r#"<mml:math xmlns:mml="http://www.w3.org/1998/Math/MathML" display="inline">"#,
                 "<mml:msup><mml:mi>x</mml:mi><mml:mn>2</mml:mn></mml:msup></mml:math>",
             )
         );
@@ -537,7 +553,7 @@ mod tests {
         assert_eq!(
             to_mathml_flavor(DisplayMath, boxed, DEFAULT_DEPTH, Jats)?,
             concat!(
-                r#"<mml:math display="block" xmlns:mml="http://www.w3.org/1998/Math/MathML">"#,
+                r#"<mml:math xmlns:mml="http://www.w3.org/1998/Math/MathML" display="block">"#,
                 r#"<mml:menclose notation="box"><mml:mi>x</mml:mi></mml:menclose></mml:math>"#,
             )
         );
@@ -584,14 +600,7 @@ mod tests {
     #[test]
     fn a_chain_of_commands_gives_an_error() {
         on_small_stack(|| {
-            for command in [
-                "\\hat ",
-                "\\sqrt ",
-                "\\mathbf ",
-                "\\frac ",
-                "\\bmod ",
-                "\\mathop ",
-            ] {
+            for command in ["\\hat ", "\\sqrt ", "\\mathbf ", "\\frac ", "\\bmod "] {
                 for levels in [2, 10_000, 100_000] {
                     let tex = nested(command, "x", " y", levels);
                     assert!(
@@ -862,8 +871,8 @@ mod tests {
         let tex = " \\sqrt{ ";
         let error = to_inlines(MathType::DisplayMath, tex, DEFAULT_DEPTH).unwrap_err();
         let detail = error.detail(tex);
-        assert!(detail.starts_with(" \\sqrt{ \n       ^\nunexpected eof\nexpecting space, "));
-        assert!(detail.ends_with(r#", white space or "}""#));
+        assert!(detail.starts_with("\\sqrt{\n      ^\nunexpected eof\nexpecting white space, "));
+        assert!(detail.ends_with(r#" or "}""#));
 
         let tex = r"\sqrt{";
         let error = to_inlines(MathType::DisplayMath, tex, DEFAULT_DEPTH).unwrap_err();
@@ -927,15 +936,15 @@ mod tests {
             .detail(tex)
         };
         assert_eq!(
-            at(6, "\ta\t\tx^"),
-            format!("\ta\t\tx^\n{}^\nm", " ".repeat(18))
+            at(5, "\ta\t\tx^"),
+            format!("a\t\tx^\n{}^\nm", " ".repeat(18))
         );
-        assert_eq!(at(7, "{x\n\ta\t\t"), format!("\n{}^\nm", " ".repeat(19)));
-        assert_eq!(at(3, "\nx^"), "\n  ^\nm");
-        assert_eq!(at(10, "  \n  \\foo\nz"), "  \\foo\n^\nm");
+        assert_eq!(at(5, "{x\n\ta\t\t"), format!("\ta\n{}^\nm", " ".repeat(9)));
+        assert_eq!(at(2, "\nx^"), "x^\n  ^\nm");
+        assert_eq!(at(5, "  \n  \\foo\nz"), "z\n^\nm");
         assert_eq!(
-            at(12, "\ta\t\t\\frac{a}"),
-            format!("frac{{a}}\n{}^\nm", " ".repeat(19))
+            at(11, "\ta\t\t\\frac{a}"),
+            format!("rac{{a}}\n{}^\nm", " ".repeat(19))
         );
     }
 
@@ -1058,7 +1067,7 @@ mod tests {
 
         for (tex, expected_body, expected_inline) in cases {
             let expected_mathml = format!(
-                r#"<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics>{expected_body}<annotation encoding="application/x-tex">{tex}</annotation></semantics></math>"#
+                r#"<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics>{expected_body}<annotation encoding="application/x-tex">{tex}</annotation></semantics></math>"#
             );
             assert_eq!(
                 to_mathml(MathType::InlineMath, tex, DEFAULT_DEPTH)?,
@@ -1091,7 +1100,7 @@ mod tests {
             let bb = format!(r"\mathbb{{{arg}}}");
 
             let expected_mathml = format!(
-                r#"<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><{tag} mathvariant="double-struck">{glyph}</{tag}><annotation encoding="application/x-tex">{ds}</annotation></semantics></math>"#
+                r#"<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics><{tag} mathvariant="double-struck">{glyph}</{tag}><annotation encoding="application/x-tex">{ds}</annotation></semantics></math>"#
             );
             assert_eq!(
                 to_mathml(MathType::InlineMath, &ds, DEFAULT_DEPTH)?,
@@ -1118,7 +1127,7 @@ mod tests {
             assert_eq!(
                 to_mathml_flavor(MathType::InlineMath, &ds, DEFAULT_DEPTH, MathMlFlavor::Odt)?,
                 format!(
-                    "<math display=\"inline\" xmlns=\"http://www.w3.org/1998/Math/MathML\"><semantics><{tag} mathvariant=\"double-struck\">{glyph}</{tag}><annotation encoding=\"StarMath 5.0\">nitalic {glyph}\n%% TeX: {ds}</annotation></semantics></math>"
+                    "<math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"inline\"><semantics><{tag} mathvariant=\"double-struck\">{glyph}</{tag}><annotation encoding=\"StarMath 5.0\">nitalic {glyph}\n%% TeX: {ds}</annotation></semantics></math>"
                 )
             );
             assert_eq!(
@@ -1155,7 +1164,7 @@ mod tests {
                 r"\operatorname{\mathds{R}}",
                 DEFAULT_DEPTH
             )?,
-            r#"<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">ℝ</mi><annotation encoding="application/x-tex">\operatorname{\mathds{R}}</annotation></semantics></math>"#
+            r#"<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics><mi mathvariant="normal">ℝ</mi><annotation encoding="application/x-tex">\operatorname{\mathds{R}}</annotation></semantics></math>"#
         );
         assert_eq!(
             to_inlines(MathType::InlineMath, r"\mathds x", DEFAULT_DEPTH)?,
@@ -1181,7 +1190,7 @@ mod tests {
             assert_eq!(
                 to_mathml(MathType::InlineMath, &expr, DEFAULT_DEPTH)?,
                 format!(
-                    r#"<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>a</mi><mo>{mml_glyph}</mo><mi>b</mi></mrow><annotation encoding="application/x-tex">{expr}</annotation></semantics></math>"#
+                    r#"<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics><mrow><mi>a</mi><mo>{mml_glyph}</mo><mi>b</mi></mrow><annotation encoding="application/x-tex">{expr}</annotation></semantics></math>"#
                 )
             );
             assert_eq!(
@@ -1211,7 +1220,7 @@ mod tests {
             assert_eq!(
                 to_mathml(MathType::InlineMath, alias, DEFAULT_DEPTH)?,
                 format!(
-                    r#"<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mo>{mml_glyph}</mo><annotation encoding="application/x-tex">{alias}</annotation></semantics></math>"#
+                    r#"<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics><mo>{mml_glyph}</mo><annotation encoding="application/x-tex">{alias}</annotation></semantics></math>"#
                 )
             );
             assert_eq!(
@@ -1231,11 +1240,11 @@ mod tests {
         );
         assert_eq!(
             to_mathml(MathType::InlineMath, r"\not\less", DEFAULT_DEPTH)?,
-            r#"<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mo>≮</mo><annotation encoding="application/x-tex">\not\less</annotation></semantics></math>"#
+            r#"<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics><mo>≮</mo><annotation encoding="application/x-tex">\not\less</annotation></semantics></math>"#
         );
         assert_eq!(
             to_mathml(MathType::InlineMath, r"\not\greater", DEFAULT_DEPTH)?,
-            r#"<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mo>≯</mo><annotation encoding="application/x-tex">\not\greater</annotation></semantics></math>"#
+            r#"<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics><mo>≯</mo><annotation encoding="application/x-tex">\not\greater</annotation></semantics></math>"#
         );
 
         // Neither `\less`/`\greater` nor `\lt`/`\gt` is accepted as a delimiter.
@@ -1321,7 +1330,7 @@ mod tests {
         // Empty body after `\tag*{...}` yields empty `<mrow></mrow>` and empty inlines.
         assert_eq!(
             to_mathml(MathType::InlineMath, r"\tag*{1}", DEFAULT_DEPTH)?,
-            r#"<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow></mrow><annotation encoding="application/x-tex">\tag*{1}</annotation></semantics></math>"#
+            r#"<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics><mrow></mrow><annotation encoding="application/x-tex">\tag*{1}</annotation></semantics></math>"#
         );
         assert!(to_inlines(MathType::InlineMath, r"\tag*{1}", DEFAULT_DEPTH)?.is_empty());
 
@@ -1333,7 +1342,7 @@ mod tests {
                 r"\text{$x \tag*{1} y$}",
                 DEFAULT_DEPTH
             )?,
-            r#"<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>x</mi><mi>y</mi></mrow><annotation encoding="application/x-tex">\text{$x \tag*{1} y$}</annotation></semantics></math>"#
+            r#"<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics><mrow><mi>x</mi><mi>y</mi></mrow><annotation encoding="application/x-tex">\text{$x \tag*{1} y$}</annotation></semantics></math>"#
         );
         assert!(to_mathml(MathType::InlineMath, r"\text{$\tag*{1} x$}", DEFAULT_DEPTH).is_err());
 

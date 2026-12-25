@@ -42,6 +42,10 @@ impl Parser<'_> {
         loop {
             match self.peek() {
                 Some(' ') => self.pos += 1,
+                Some('+') if self.peek_at(1) == Some('-') => {
+                    self.pos += 2;
+                    items.push(Exp::Text(None, Text::const_new("\u{a0}\u{b1}\u{a0}")));
+                }
                 Some(',') => {
                     self.pos += 1;
                     items.push(Exp::Num(Text::const_new(".")));
@@ -54,7 +58,7 @@ impl Parser<'_> {
                     self.pos += 1;
                     items.push(times());
                 }
-                Some('e') => {
+                Some('e' | 'E') => {
                     self.pos += 1;
                     let Some(exponent) = self.signed_digits()? else {
                         return self.fail_at_cursor(Expect::Bare(r#""+" or "-""#));

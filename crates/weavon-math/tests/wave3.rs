@@ -180,7 +180,7 @@ fn typst_formats_cases_and_upright_bold() {
     let tex = r#"\begin{cases}\mathbf{x}&\text{if }x>0\\0&\text{otherwise}\end{cases}"#;
     assert_eq!(
         to_typst(DisplayMath, tex, 128),
-        Ok(r#"cases(delim: "{", upright(bold(x)) & upright("if ") x > 0, 0 & upright("otherwise"))"#.into())
+        Ok(r#"cases(delim: "{", bold(upright(x)) & upright("if ") x > 0, 0 & upright("otherwise"))"#.into())
     );
 }
 
@@ -189,7 +189,7 @@ fn eqn_formats_ragged_columns_and_accents() {
     let tex = r"\begin{array}{rl}a&\hat{b}\\c\end{array}";
     assert_eq!(
         to_eqn(InlineMath, tex, 128),
-        Ok("matrix{\nrcol{ a above c }\nlcol{ {b to \\[u0302]} }\n}".into())
+        Ok("matrix{\nrcol{ a above c }\nlcol{ {b hat} above {\"\"} }\n}".into())
     );
 }
 
@@ -200,7 +200,7 @@ fn omml_keeps_a_sized_pair_inside_the_nary_operand() {
         Ok(concat!(
             "<m:oMath><m:nary><m:naryPr><m:chr m:val=\"∑\" /><m:limLoc m:val=\"undOvr\" />",
             "<m:subHide m:val=\"off\" /><m:supHide m:val=\"on\" /></m:naryPr>",
-            "<m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>\u{200b}</m:t></m:r></m:sup>",
+            "<m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup />",
             "<m:e><m:d><m:dPr><m:begChr m:val=\"(\" /><m:sepChr m:val=\"\" /><m:endChr m:val=\")\" />",
             "<m:grow /></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d></m:e></m:nary></m:oMath>",
         ).into())
