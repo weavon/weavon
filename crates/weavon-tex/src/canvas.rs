@@ -111,6 +111,8 @@ pub(crate) struct Canvas {
     state: State,
     outer: MeteredVec<State>,
     path: MeteredVec<Segment>,
+    /// The start of the last part of the path, where `h` goes back to.
+    part_start: Point,
     clip: Option<FillRule>,
     /// Only the PDF mode has it. pdfTeX puts the origin of a literal here after a
     /// glyph, and the text has the color of `g`, `rg` and `k`.
@@ -129,6 +131,7 @@ impl Canvas {
             state: State::new(Point::default()),
             outer: MeteredVec::new(meter),
             path: MeteredVec::new(meter),
+            part_start: Point::default(),
             clip: None,
             text_origin: None,
             resources: "".into(),
@@ -199,13 +202,10 @@ impl Canvas {
     }
 
     pub(crate) fn current_point(&self) -> Option<Point> {
-        match *self.path.last()? {
-            Segment::Move(end) | Segment::Line(end) | Segment::Curve(_, _, end) => Some(end),
-            Segment::Close => self.path.iter().rev().find_map(|segment| match segment {
-                Segment::Move(start) => Some(*start),
-                _ => None,
-            }),
-        }
+        Some(match *self.path.last()? {
+            Segment::Move(end) | Segment::Line(end) | Segment::Curve(_, _, end) => end,
+            Segment::Close => self.part_start,
+        })
     }
 
     pub(crate) fn add_text(&mut self, item: Item, color: Color) -> Run<()> {
@@ -262,7 +262,9 @@ impl Canvas {
     }
 
     pub(crate) fn extend(&mut self, segment: Segment) -> Run<bool> {
-        if self.path.is_empty() && !matches!(segment, Segment::Move(_)) {
+        if let Segment::Move(start) = segment {
+            self.part_start = start;
+        } else if self.path.is_empty() {
             return Ok(false);
         }
         self.path.push(segment)?;

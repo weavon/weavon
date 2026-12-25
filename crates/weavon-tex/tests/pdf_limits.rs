@@ -3,11 +3,14 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
+use std::time::{Duration, Instant};
 
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
 use weavon_core::{Host, Timestamp};
-use weavon_tex::{Config, DisplayItem, DisplayPage, Engine, Halt, Limit, Limits, Problem};
+use weavon_tex::{
+    Config, DisplayItem, DisplayPage, Engine, Graphic, Halt, Limit, Limits, Problem, Segment,
+};
 
 const SETUP: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \pdfoutput=1 \font\f=wvtext \f ";
 
@@ -239,6 +242,50 @@ fn open_links_pay_for_each_box() -> Result<(), Halt> {
     };
     let (none, many) = (steps(0)?, steps(1_000)?);
     assert!(many - none > 1_000_000, "{none} {many}");
+    Ok(())
+}
+
+#[test]
+fn a_closed_path_has_its_current_point_at_once() -> Result<(), Halt> {
+    let time_of = |operator: &str| -> Result<Duration, Halt> {
+        let line = format!("{operator} 1 1 1 1 v ").repeat(1 << 12);
+        let longer = r"\edef\b{\b\b}".repeat(5);
+        let program =
+            format!(r"\def\b{{{line}}}{longer}\shipout\hbox{{\pdfliteral{{0 0 m \b n}}}}");
+        let start = Instant::now();
+        assert!(run(&program)?.end.is_ok());
+        Ok(start.elapsed())
+    };
+    let (open, closed) = (time_of("0 0 l")?, time_of("h")?);
+    assert!(closed < 20 * open, "{open:?} {closed:?}");
+    Ok(())
+}
+
+#[test]
+fn a_curve_after_a_closed_part_starts_where_the_part_starts() -> Result<(), Halt> {
+    let part = |x: u32| format!("{x} 0 m 5 5 l h 6 6 7 7 v h 8 8 9 9 v ");
+    let found = run(&format!(
+        r"\shipout\hbox{{\pdfliteral{{{}{}S}}}}",
+        part(1),
+        part(2)
+    ))?;
+    let pages = found.end.expect("the path fits on a page");
+    let [DisplayItem::Graphic(Graphic::Drawing(drawing))] = &pages[0].items[..] else {
+        panic!("{:?} is not one path", pages[0].items);
+    };
+    let mut start = None;
+    let mut curves = 0;
+    for segment in drawing.path.iter() {
+        match segment {
+            Segment::Move(at) => start = Some(*at),
+            Segment::Curve(first, ..) => {
+                assert_eq!(Some(*first), start);
+                curves += 1;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(curves, 4);
     Ok(())
 }
 
