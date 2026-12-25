@@ -1,6 +1,9 @@
 //! `%TAG` directive expansion budget, handle lookup, and flow explicit key
 //! errors match the Pandoc oracle.
 
+use std::fmt::Write as _;
+use std::time::{Duration, Instant};
+
 use weavon_yaml::{Kind, Limits, Mark, Node, Value, parse, parse_all};
 
 fn expanded_tag_bytes(node: &Node) -> usize {
@@ -236,5 +239,41 @@ fn flow_mapping_bare_question_mark_matches_pandoc_error() {
         let err = parse(yaml, Limits::default()).unwrap_err();
         assert_eq!(err.error.mark, mark, "{yaml:?}");
         assert_eq!(err.error.message, message, "{yaml:?}");
+    }
+}
+
+#[test]
+fn ten_thousand_tag_handles_parse_within_timing_budget() {
+    let mut yaml = String::with_capacity(300_000);
+    for i in 0..10_000 {
+        let _ = writeln!(yaml, "%TAG !h{i}! tag:e:");
+    }
+    yaml.push_str("---\n");
+    for i in 0..10_000 {
+        let _ = writeln!(yaml, "- !h{i}!x");
+    }
+
+    let started = Instant::now();
+    let node = parse(&yaml, Limits::default()).unwrap_or_else(|e| panic!("{e}"));
+    let elapsed = started.elapsed();
+
+    let Kind::Sequence(items) = &node.kind else {
+        panic!("expected sequence of 10,000 tagged items");
+    };
+    assert_eq!(items.len(), 10_000);
+    assert_eq!(
+        items.first().and_then(|item| item.tag.as_deref()),
+        Some("!<tag:e:x>")
+    );
+    assert_eq!(
+        items.last().and_then(|item| item.tag.as_deref()),
+        Some("!<tag:e:x>")
+    );
+
+    if std::env::var_os("WEAVON_TIMING").is_some() {
+        assert!(
+            elapsed < Duration::from_millis(200),
+            "10,000 %TAG handles took {elapsed:?}",
+        );
     }
 }
