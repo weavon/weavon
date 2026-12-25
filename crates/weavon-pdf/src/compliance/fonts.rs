@@ -80,7 +80,7 @@ fn appearance_resources(doc: &mut Document<'_>, pages: &[Page]) -> Vec<Rc<Dict>>
     found
 }
 
-pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> (bool, String, bool, String) {
+pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> [Verdict; 2] {
     let mut visited_resources: HashSet<u32> = HashSet::new();
     let mut visited_fonts: HashSet<u32> = HashSet::new();
     let mut total_fonts = 0usize;
@@ -178,7 +178,7 @@ pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> (bool, Stri
             "Resource traversal exceeded {}-node limit; font compliance audit is incomplete.",
             MAX_RESOURCE_NODES
         );
-        return (false, msg.clone(), false, msg);
+        return [(false, msg.clone()), (false, msg)];
     }
 
     let embed_ok = unembedded.is_empty();
@@ -199,7 +199,7 @@ pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> (bool, Stri
             missing_to_unicode.join(", ")
         )
     };
-    (embed_ok, embed_msg, tu_ok, tu_msg)
+    [(embed_ok, embed_msg), (tu_ok, tu_msg)]
 }
 
 pub(super) fn check_type0_embedded(doc: &mut Document<'_>, fdict: &Dict) -> bool {

@@ -319,28 +319,17 @@ pub(super) fn audit_resources_recursive(
                             &join_text!(xobj_loc, ":xmp"),
                             surface,
                         );
-                        match doc.decode_stream(&stream) {
-                            Ok(Ok(form_bytes)) => {
+                        match doc.data(&stream, ": Form XObject stream ") {
+                            Ok(form_bytes) => {
                                 let form_text =
                                     scan_audit_content_stream(doc, &form_bytes, &xobj_loc, surface);
                                 if !form_text.trim().is_empty() {
                                     surface.raw_stream_texts.push((page_num, form_text));
                                 }
                             }
-                            Ok(Err(msg)) => {
-                                surface.incomplete_reasons.push(say!(
-                                    "{}: Form XObject stream decode failed: {}",
-                                    xobj_loc,
-                                    msg
-                                ));
-                            }
-                            Err(err) => {
-                                surface.incomplete_reasons.push(say!(
-                                    "{}: Form XObject stream budget error: {}",
-                                    xobj_loc,
-                                    err
-                                ));
-                            }
+                            Err(reason) => surface
+                                .incomplete_reasons
+                                .push([xobj_loc.as_str(), &reason].concat()),
                         }
                         match doc.lookup(&stream.dict, "Resources") {
                             Ok(Object::Dict(sub_res)) => {
@@ -400,19 +389,14 @@ pub fn extract_pdf_audit_surface(bytes: &[u8]) -> Result<PdfAuditSurface> {
     // Inspect Catalog `/Metadata` XMP stream and fail closed if present but undecodable.
     match doc.lookup(&catalog, "Metadata") {
         Ok(Object::Null) => {}
-        Ok(Object::Stream(stream)) => match doc.decode_stream(&stream) {
-            Ok(Ok(decoded)) => match decode_xmp_text(&decoded) {
+        Ok(Object::Stream(stream)) => match doc.data(&stream, "pdf:xmp: catalog /Metadata ") {
+            Ok(decoded) => match decode_xmp_text(&decoded) {
                 Some(xml) => surface.xmp_metadata = Some(xml),
                 None => surface.incomplete_reasons.push(say!(
                     "pdf:xmp: catalog /Metadata stream is not valid UTF-8 or UTF-16"
                 )),
             },
-            Ok(Err(msg)) => surface
-                .incomplete_reasons
-                .push(say!("pdf:xmp: catalog /Metadata decode failed: {}", msg)),
-            Err(err) => surface
-                .incomplete_reasons
-                .push(say!("pdf:xmp: catalog /Metadata budget error: {}", err)),
+            Err(reason) => surface.incomplete_reasons.push(reason),
         },
         Ok(_) => {}
         Err(err) => surface.incomplete_reasons.push(say!(

@@ -73,6 +73,17 @@ enum Section {
     Range,
 }
 
+impl Section {
+    fn of(name: &[u8]) -> Option<Self> {
+        Some(match name {
+            b"codespacerange" => Self::Codespace,
+            b"bfchar" => Self::Char,
+            b"bfrange" => Self::Range,
+            _ => return None,
+        })
+    }
+}
+
 /// Each code space, each `bfchar` pair and each code of a `bfrange` takes
 /// one step, a duplicate code too. So a range such as `<0000> <FFFF>`
 /// that repeats many times cannot do unlimited work. Each destination is
@@ -118,20 +129,15 @@ pub(crate) fn parse_cmap(data: &[u8], steps: &mut Steps<'_>, max_text: usize) ->
                 }
             }
             Token::Keyword(word) => {
-                match word {
-                    b"begincodespacerange" => section = Some(Section::Codespace),
-                    b"beginbfchar" => section = Some(Section::Char),
-                    b"beginbfrange" => section = Some(Section::Range),
-                    b"endcodespacerange" | b"endbfchar" | b"endbfrange" => {
-                        if let Some(kind) = section.take()
-                            && !apply(&mut cmap, kind, &operands, steps, max_text)?
-                        {
-                            cmap.truncated = true;
-                            cmap.finish();
-                            return Ok(cmap);
-                        }
-                    }
-                    _ => {}
+                if let Some(kind) = word.strip_prefix(b"begin").and_then(Section::of) {
+                    section = Some(kind);
+                } else if word.strip_prefix(b"end").and_then(Section::of).is_some()
+                    && let Some(kind) = section.take()
+                    && !apply(&mut cmap, kind, &operands, steps, max_text)?
+                {
+                    cmap.truncated = true;
+                    cmap.finish();
+                    return Ok(cmap);
                 }
                 operands.clear();
                 array = None;

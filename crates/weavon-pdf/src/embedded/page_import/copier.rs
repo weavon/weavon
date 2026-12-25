@@ -40,7 +40,10 @@ impl<'s, 'a> Copier<'s, 'a> {
         }
     }
 
-    pub(super) fn copy_resources(&mut self, obj: &Obj) -> IResult<Obj> {
+    pub(super) fn copy_resources(&mut self, obj: Option<&Obj>) -> IResult<Obj> {
+        let Some(obj) = obj else {
+            return Ok(Obj::Dict(Vec::new()));
+        };
         if let Obj::Ref(number) = obj {
             self.resources_dict_refs.insert(*number);
         }

@@ -183,11 +183,13 @@ impl Object {
     }
 
     /// Returns the dictionary of a dictionary or of a stream.
+    #[inline(never)]
     pub(crate) fn as_dict(&self) -> Option<&Dict> {
         self.shared_dict().map(|dict| &**dict)
     }
 
     /// Returns the shared dictionary of a dictionary or of a stream.
+    #[inline(never)]
     pub(crate) fn shared_dict(&self) -> Option<&Rc<Dict>> {
         match self {
             Object::Dict(dict) => Some(dict),

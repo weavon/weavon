@@ -397,20 +397,22 @@ impl Font {
                 .get("DW")
                 .and_then(Object::as_f64)
                 .unwrap_or(1000.0);
-            let widths = cid_metrics(document, metrics_dict, "W")?;
-            let widths = widths.into_iter().map(|(cid, [width])| (cid, width));
+            let widths = cid_metrics(document, metrics_dict, "W", 1)?;
+            let widths = widths.into_iter().map(|(cid, [width, ..])| (cid, width));
             font.widths = Widths::Composite {
                 default,
                 widths: widths.collect(),
             };
             if vertical {
                 let default = match document.lookup(metrics_dict, "DW2")? {
-                    Object::Array(items) => numbers(&items).unwrap_or(DEFAULT_DW2),
+                    Object::Array(items) if items.len() == 2 => {
+                        numbers(&items).map_or(DEFAULT_DW2, |[vy, w1y, _]| [vy, w1y])
+                    }
                     _ => DEFAULT_DW2,
                 };
                 font.vertical = Some(VerticalMetrics {
                     default,
-                    metrics: cid_metrics(document, metrics_dict, "W2")?,
+                    metrics: cid_metrics(document, metrics_dict, "W2", 3)?,
                 });
             }
             if metrics_dict.get("Subtype").and_then(Object::as_name) == Some("CIDFontType2")
@@ -780,12 +782,13 @@ fn simple_widths(
 /// vertical metrics for each CID. A group is `c [v1 v2 ...]` with `N`
 /// values for each CID from `c`, or `c_first c_last v` with the `N`
 /// values `v` for each CID of the range (ISO 32000-1, 9.7.4.3).
-fn cid_metrics<const N: usize>(
+fn cid_metrics(
     document: &mut Document<'_>,
     dict: &Dict,
     key: &str,
-) -> Result<Vec<(u32, [f64; N])>> {
-    let mut out: Vec<(u32, [f64; N])> = Vec::new();
+    size: usize,
+) -> Result<Vec<(u32, [f64; 3])>> {
+    let mut out: Vec<(u32, [f64; 3])> = Vec::new();
     let Object::Array(items) = document.lookup(dict, key)? else {
         return Ok(out);
     };
@@ -803,7 +806,7 @@ fn cid_metrics<const N: usize>(
             .transpose()?
         {
             Some(Object::Array(values)) => {
-                for (offset, values) in values.as_chunks::<N>().0.iter().enumerate() {
+                for (offset, values) in values.chunks_exact(size).enumerate() {
                     if !steps.step()? {
                         break 'groups;
                     }
@@ -816,7 +819,7 @@ fn cid_metrics<const N: usize>(
             Some(last) => {
                 let (Some(last), Some(values)) = (
                     last.as_i64().and_then(|v| u32::try_from(v).ok()),
-                    items.get(index + 2..index + 2 + N).and_then(numbers),
+                    items.get(index + 2..index + 2 + size).and_then(numbers),
                 ) else {
                     break;
                 };
@@ -831,7 +834,7 @@ fn cid_metrics<const N: usize>(
                         None => break,
                     };
                 }
-                index += 2 + N;
+                index += 2 + size;
             }
             None => break,
         }
@@ -849,11 +852,9 @@ fn cid_metrics<const N: usize>(
     Ok(out)
 }
 
-fn numbers<const N: usize>(items: &[Object]) -> Option<[f64; N]> {
-    if items.len() != N {
-        return None;
-    }
-    let mut out = [0.0; N];
+/// The numbers of at most three objects.
+fn numbers(items: &[Object]) -> Option<[f64; 3]> {
+    let mut out = [0.0; 3];
     for (value, item) in out.iter_mut().zip(items) {
         *value = item.as_f64()?;
     }

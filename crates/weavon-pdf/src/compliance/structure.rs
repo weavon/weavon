@@ -115,7 +115,7 @@ impl RoleMap {
 fn each_element(
     doc: &mut Document<'_>,
     root: &Dict,
-    mut visit: impl FnMut(&mut Document<'_>, &Dict, Option<&str>),
+    visit: &mut dyn FnMut(&mut Document<'_>, &Dict, Option<&str>),
 ) -> bool {
     let mut visited: HashSet<u32> = HashSet::new();
     let mut nodes = 0usize;
@@ -158,7 +158,7 @@ fn each_element(
     true
 }
 
-pub(super) fn check_struct_tree_root(doc: &mut Document<'_>, catalog: &Dict) -> (bool, String) {
+pub(super) fn check_struct_tree_root(doc: &mut Document<'_>, catalog: &Dict) -> Verdict {
     let Ok(root_obj) = doc.lookup(catalog, "StructTreeRoot") else {
         return (
             false,
@@ -196,7 +196,7 @@ pub(super) fn check_struct_tree_root(doc: &mut Document<'_>, catalog: &Dict) -> 
 
 /// Checks the structure tree of a file of level A (ISO 19005-2, 6.7.3 and
 /// 6.7.4). The tree can be empty.
-pub(super) fn check_archive_structure(doc: &mut Document<'_>, catalog: &Dict) -> (bool, String) {
+pub(super) fn check_archive_structure(doc: &mut Document<'_>, catalog: &Dict) -> Verdict {
     let Ok(Object::Dict(root)) = doc.lookup(catalog, "StructTreeRoot") else {
         return (
             false,
@@ -222,7 +222,7 @@ fn element_defect(
     let mut wrong: Vec<String> = Vec::new();
     let mut has_untyped = false;
     let mut languages_are_correct = true;
-    let is_complete = each_element(doc, root, |doc, element, tag| {
+    let is_complete = each_element(doc, root, &mut |doc, element, tag| {
         languages_are_correct &= !rulebook.has_wrong_language(doc, element);
         match tag {
             Some(tag)
@@ -273,14 +273,14 @@ pub(super) fn walk_struct_tree(
     doc: &mut Document<'_>,
     catalog: &Dict,
     audit: &str,
-    mut visit: impl FnMut(&mut Document<'_>, &Dict, &mut RoleMap, &str, &Dict),
+    visit: &mut dyn FnMut(&mut Document<'_>, &Dict, &mut RoleMap, &str, &Dict),
 ) -> std::result::Result<(), String> {
     let root = doc.lookup(catalog, "StructTreeRoot").ok();
     let Some(root) = root.as_ref().and_then(Object::as_dict) else {
         return Err(say!("Missing /StructTreeRoot; cannot verify {}.", audit));
     };
     let mut role_map = RoleMap::read(doc, root);
-    let is_complete = each_element(doc, root, |doc, element, tag| {
+    let is_complete = each_element(doc, root, &mut |doc, element, tag| {
         if let Some(role) = tag.and_then(|tag| role_map.role(tag)) {
             visit(doc, root, &mut role_map, role, element);
         }
@@ -301,7 +301,7 @@ pub(super) fn incomplete(doc: &mut Document<'_>, audit: &str) -> String {
     )
 }
 
-pub(super) fn check_heading_hierarchy(doc: &mut Document<'_>, catalog: &Dict) -> (bool, String) {
+pub(super) fn check_heading_hierarchy(doc: &mut Document<'_>, catalog: &Dict) -> Verdict {
     let mut prev_level: Option<u8> = None;
     let mut heading_count = 0usize;
     let mut skips: Vec<String> = Vec::new();
@@ -309,7 +309,7 @@ pub(super) fn check_heading_hierarchy(doc: &mut Document<'_>, catalog: &Dict) ->
         doc,
         catalog,
         cold!("heading hierarchy"),
-        |_, _, _, tag, _| {
+        &mut |_, _, _, tag, _| {
             let Some(level) = numbered_heading_level(tag) else {
                 return;
             };
@@ -349,20 +349,25 @@ pub(super) fn check_heading_hierarchy(doc: &mut Document<'_>, catalog: &Dict) ->
 
 /// Checks that a table of contents has only entries, lists of entries and a
 /// caption (ISO 14289-1, 7.2).
-pub(super) fn check_contents_lists(doc: &mut Document<'_>, catalog: &Dict) -> (bool, String) {
+pub(super) fn check_contents_lists(doc: &mut Document<'_>, catalog: &Dict) -> Verdict {
     const AUDIT: &str = "table of contents";
     let mut budget = MAX_STEPS;
     let mut issues: Vec<String> = Vec::new();
-    let walk = walk_struct_tree(doc, catalog, AUDIT, |doc, _, role_map, tag, contents| {
-        if tag != "TOC" {
-            return;
-        }
-        for (tag, _) in children(doc, role_map, contents, &mut budget) {
-            if !weavon_ast::is_name!(tag, "TOC" | "TOCI" | "Caption") {
-                list(&mut issues, tag.to_owned());
+    let walk = walk_struct_tree(
+        doc,
+        catalog,
+        AUDIT,
+        &mut |doc, _, role_map, tag, contents| {
+            if tag != "TOC" {
+                return;
             }
-        }
-    });
+            for (tag, _) in children(doc, role_map, contents, &mut budget) {
+                if !weavon_ast::is_name!(tag, "TOC" | "TOCI" | "Caption") {
+                    list(&mut issues, tag.to_owned());
+                }
+            }
+        },
+    );
     if let Err(message) = walk {
         return (false, message);
     }
@@ -658,8 +663,8 @@ impl MarkedContent {
         place: &str,
         scope: Scope,
     ) -> bool {
-        match doc.decode_stream(stream) {
-            Ok(Ok(content)) => {
+        match doc.data(stream, ": stream ") {
+            Ok(content) => {
                 if scope.is_repeat {
                     self.repeated_form_bytes += content.len() + BYTES_FOR_EACH_REPEAT;
                     if self.repeated_form_bytes > MAX_REPEATED_FORM_BYTES {
@@ -672,13 +677,7 @@ impl MarkedContent {
                 let resources = own.as_ref().or(font_resources).unwrap_or(&page);
                 return self.scan(doc, &content, resources, place, scope);
             }
-            Ok(Err(reason)) => {
-                self.issues
-                    .push(say!("{}: stream decode failed: {}", place, reason))
-            }
-            Err(error) => self
-                .issues
-                .push(say!("{}: stream budget error: {}", place, error)),
+            Err(reason) => self.issues.push([place, &reason].concat()),
         }
         false
     }
@@ -833,10 +832,7 @@ impl MarkedContent {
     }
 }
 
-pub(super) fn check_balanced_marked_content(
-    doc: &mut Document<'_>,
-    pages: &[Page],
-) -> (bool, String) {
+pub(super) fn check_balanced_marked_content(doc: &mut Document<'_>, pages: &[Page]) -> Verdict {
     let rules = Rules::TagsAndLanguages;
     let issues = MarkedContent::scan_pages(Rulebook::PdfUa1, rules, doc, pages);
     if issues.is_empty() {
@@ -857,7 +853,7 @@ pub(super) fn check_balanced_marked_content(
 
 /// Checks the languages of the marked content (ISO 19005-2, 6.7.4) and the
 /// private use characters of the text (6.2.11.7.3).
-pub(super) fn check_archive_content(doc: &mut Document<'_>, pages: &[Page]) -> (bool, String) {
+pub(super) fn check_archive_content(doc: &mut Document<'_>, pages: &[Page]) -> Verdict {
     let issues = MarkedContent::scan_pages(Rulebook::PdfA2a, Rules::Languages, doc, pages);
     if issues.is_empty() {
         let message = cold!(
@@ -883,26 +879,14 @@ pub(super) fn page_content_bytes(
     let mut out = Vec::new();
     match contents {
         Object::Null => {}
-        Object::Stream(stream) => match doc.decode_stream(&stream) {
-            Ok(Ok(data)) => out.extend_from_slice(&data),
-            Ok(Err(msg)) => return Err(say!("stream decode failed: {}", msg)),
-            Err(err) => return Err(say!("stream budget error: {}", err)),
-        },
+        Object::Stream(stream) => return doc.data(&stream, "stream "),
         Object::Array(items) => {
             for item in items.iter() {
                 let Ok(Object::Stream(stream)) = doc.resolve(item) else {
                     continue;
                 };
-                match doc.decode_stream(&stream) {
-                    Ok(Ok(data)) => {
-                        out.extend_from_slice(&data);
-                        out.push(b'\n');
-                    }
-                    Ok(Err(msg)) => {
-                        return Err(say!("stream decode failed: {}", msg));
-                    }
-                    Err(err) => return Err(say!("stream budget error: {}", err)),
-                }
+                out.extend_from_slice(&doc.data(&stream, "stream ")?);
+                out.push(b'\n');
             }
         }
         _ => {}

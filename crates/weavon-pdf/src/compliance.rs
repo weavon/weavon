@@ -188,7 +188,7 @@ impl ComplianceReport {
     }
 }
 
-/// Reads for the checks: an object that cannot be read is null.
+/// Reads for the checks. An object that cannot be read is null.
 impl Document<'_> {
     #[inline(never)]
     fn value(&mut self, object: &Object) -> Object {
@@ -239,31 +239,24 @@ fn shown(names: &[String], separator: &str) -> String {
     names.get(..6).unwrap_or(names).join(separator)
 }
 
-#[inline(never)]
-fn push_check(
-    checks: &mut Vec<ComplianceCheck>,
-    id: &str,
+/// Whether a check passes, and why.
+type Verdict = (bool, String);
+
+struct Checks {
     standard: &'static str,
-    passed: bool,
-    message: String,
-) {
-    checks.push(ComplianceCheck {
-        id: id.to_owned(),
-        standard,
-        passed,
-        message,
-    });
+    list: Vec<ComplianceCheck>,
 }
 
-#[inline(never)]
-fn push_check_str(
-    checks: &mut Vec<ComplianceCheck>,
-    id: &str,
-    standard: &'static str,
-    passed: bool,
-    message: &str,
-) {
-    push_check(checks, id, standard, passed, message.to_owned());
+impl Checks {
+    #[inline(never)]
+    fn push(&mut self, id: &str, (passed, message): Verdict) {
+        self.list.push(ComplianceCheck {
+            id: id.to_owned(),
+            standard: self.standard,
+            passed,
+            message,
+        });
+    }
 }
 
 /// Validates PDF bytes against PDF/A-2u, PDF/UA-1, or both.
@@ -341,7 +334,9 @@ fn report(bytes: &[u8], standard: ComplianceStandard, context: &Context) -> Comp
     }
 }
 
-type PageCheck = fn(&mut Document<'_>, &[Page]) -> (bool, String);
+const UA_LABEL: &str = "pdfua-1";
+
+type DocumentCheck = fn(&mut Document<'_>, &Dict, &[Page]) -> Verdict;
 
 fn run_checks(
     bytes: &[u8],
@@ -349,186 +344,111 @@ fn run_checks(
     run_ua1: bool,
     context: &Context,
 ) -> Vec<ComplianceCheck> {
-    let std_label = level.map_or("pdfua-1", ArchiveLevel::label);
-    let mut checks = Vec::new();
-
-    if let Some(level) = level {
-        let (ok, msg) = check_header_and_binary_comment(bytes);
-        push_check(&mut checks, "pdfa.header", level.label(), ok, msg);
-    }
-
-    let mut doc = match Document::open_raw(bytes, context) {
-        Ok(doc) => doc,
-        Err(err) => {
-            push_check(
-                &mut checks,
-                "pdf.parse",
-                std_label,
-                false,
-                say!("PDF structure could not be parsed: {}", err),
-            );
-            return checks;
-        }
+    let mut checks = Checks {
+        standard: level.map_or(UA_LABEL, ArchiveLevel::label),
+        list: Vec::new(),
     };
+    if level.is_some() {
+        checks.push("pdfa.header", check_header_and_binary_comment(bytes));
+    }
+    match Document::open_raw(bytes, context) {
+        Ok(mut doc) => check_document(&mut checks, &mut doc, level, run_ua1),
+        Err(err) => {
+            let message = say!("PDF structure could not be parsed: {}", err);
+            checks.push("pdf.parse", (false, message));
+        }
+    }
+    checks.list
+}
 
+fn check_document(
+    checks: &mut Checks,
+    doc: &mut Document<'_>,
+    level: Option<ArchiveLevel>,
+    run_ua1: bool,
+) {
     doc.part_tokens = MAX_CHECK_TOKENS;
     doc.start_part();
 
     let encrypted = doc.is_encrypted();
-    if let Some(level) = level {
-        let pdfa_label = level.label();
-        push_check_str(
-            &mut checks,
-            "pdfa.no_encryption",
-            pdfa_label,
-            !encrypted,
-            if encrypted {
-                cold!("Trailer contains /Encrypt; PDF/A-2 forbids encryption.")
-            } else {
-                cold!("No /Encrypt dictionary present.")
-            },
-        );
-        let (id_ok, id_msg) = check_trailer_id(&mut doc);
-        push_check(&mut checks, "pdfa.trailer_id", pdfa_label, id_ok, id_msg);
+    if level.is_some() {
+        let message = if encrypted {
+            note!("Trailer contains /Encrypt; PDF/A-2 forbids encryption.")
+        } else {
+            note!("No /Encrypt dictionary present.")
+        };
+        checks.push("pdfa.no_encryption", (!encrypted, message.into()));
+        checks.push("pdfa.trailer_id", check_trailer_id(doc));
     }
 
     if encrypted {
-        push_encrypted_checks(&mut checks, level, run_ua1);
-        return checks;
+        push_encrypted_checks(checks, level, run_ua1);
+        return;
     }
 
     let catalog = match doc.catalog() {
-        Ok(cat) => cat,
+        Ok(catalog) => catalog,
         Err(err) => {
-            push_check(
-                &mut checks,
-                "pdf.catalog",
-                std_label,
-                false,
-                say!("Document catalog is invalid: {}", err),
-            );
-            return checks;
+            let message = say!("Document catalog is invalid: {}", err);
+            checks.push("pdf.catalog", (false, message));
+            return;
         }
     };
 
     let pages = match doc.pages() {
         Ok(pages) => pages,
         Err(err) => {
-            push_check(
-                &mut checks,
-                "pdf.pages",
-                std_label,
-                false,
-                say!("Page tree is invalid: {}", err),
-            );
-            return checks;
+            let message = say!("Page tree is invalid: {}", err);
+            checks.push("pdf.pages", (false, message));
+            return;
         }
     };
 
     doc.part_tokens = doc.tokens_left;
     doc.start_part();
-    let xmp = extract_xmp(&mut doc, &catalog);
-    let font_check = (level.is_some() || run_ua1).then(|| check_fonts(&mut doc, &pages));
+    let xmp = extract_xmp(doc, &catalog);
+    let fonts = (level.is_some() || run_ua1).then(|| check_fonts(doc, &pages));
 
     if let Some(level) = level {
-        let pdfa_label = level.label();
-        let (xmp_ok, xmp_msg) = check_pdfa_xmp(&xmp, level);
-        push_check(
-            &mut checks,
-            "pdfa.xmp_metadata",
-            pdfa_label,
-            xmp_ok,
-            xmp_msg,
-        );
-
+        checks.push("pdfa.xmp_metadata", check_pdfa_xmp(&xmp, level));
         doc.start_part();
-        let (oi_ok, oi_msg) = check_output_intents(&mut doc, &catalog, &pages);
-        push_check(
-            &mut checks,
+        checks.push(
             "pdfa.output_intents",
-            pdfa_label,
-            oi_ok,
-            oi_msg,
+            check_output_intents(doc, &catalog, &pages),
         );
-
-        if let Some((embed_ok, ref embed_msg, tounicode_ok, ref tounicode_msg)) = font_check {
-            push_check(
-                &mut checks,
-                "pdfa.fonts_embedded",
-                pdfa_label,
-                embed_ok,
-                embed_msg.clone(),
-            );
+        if let Some([embedded, to_unicode]) = fonts.clone() {
+            checks.push("pdfa.fonts_embedded", embedded);
             if level != ArchiveLevel::B {
-                push_check(
-                    &mut checks,
-                    "pdfa.fonts_to_unicode",
-                    pdfa_label,
-                    tounicode_ok,
-                    tounicode_msg.clone(),
-                );
+                checks.push("pdfa.fonts_to_unicode", to_unicode);
             }
         }
-
-        doc.start_part();
-        let (act_ok, act_msg) = check_no_forbidden_actions(&mut doc, &catalog, &pages);
-        push_check(
-            &mut checks,
-            "pdfa.no_forbidden_actions",
-            pdfa_label,
-            act_ok,
-            act_msg,
-        );
-
-        let page_checks: [(&str, PageCheck); 2] = [
-            ("pdfa.annotations", check_annotations),
-            ("pdfa.graphics", check_graphics),
-        ];
-        for (id, check) in page_checks {
+        let last = if level == ArchiveLevel::A {
+            LEVEL_A_CHECKS.len()
+        } else {
+            0
+        };
+        for (id, check) in LEVEL_B_CHECKS.iter().chain(&LEVEL_A_CHECKS[..last]) {
             doc.start_part();
-            let (ok, message) = check(&mut doc, &pages);
-            push_check(&mut checks, id, pdfa_label, ok, message);
-        }
-        if level == ArchiveLevel::A {
-            for (id, check) in LEVEL_A_CHECKS {
-                doc.start_part();
-                let (ok, message) = check(&mut doc, &catalog, &pages);
-                push_check(&mut checks, id, pdfa_label, ok, message);
-            }
+            checks.push(id, check(doc, &catalog, &pages));
         }
     }
 
-    if run_ua1
-        && let Err(err) =
-            run_pdfua_checks(&mut checks, &mut doc, &catalog, &pages, &xmp, font_check)
-    {
-        push_check(
-            &mut checks,
-            "pdfua.stopped",
-            "pdfua-1",
-            false,
-            say!("The PDF/UA-1 checks stopped: {}", err),
-        );
+    if run_ua1 {
+        let standard = std::mem::replace(&mut checks.standard, UA_LABEL);
+        if let Err(err) = run_pdfua_checks(checks, doc, &catalog, &pages, &xmp, fonts) {
+            let message = say!("The PDF/UA-1 checks stopped: {}", err);
+            checks.push("pdfua.stopped", (false, message));
+        }
+        checks.standard = standard;
     }
 
     if doc.limited {
-        push_check_str(
-            &mut checks,
-            "pdf.limits",
-            std_label,
-            false,
-            cold!("A limit stopped a part of the work, so the checks are not complete."),
-        );
+        let message = say!("A limit stopped a part of the work, so the checks are not complete.");
+        checks.push("pdf.limits", (false, message));
     }
-
-    checks
 }
 
-fn push_encrypted_checks(
-    checks: &mut Vec<ComplianceCheck>,
-    level: Option<ArchiveLevel>,
-    run_ua1: bool,
-) {
+fn push_encrypted_checks(checks: &mut Checks, level: Option<ArchiveLevel>, run_ua1: bool) {
     if let Some(level) = level {
         let level_a = LEVEL_A_CHECKS.iter().map(|(id, _)| *id);
         let level_a = level_a.filter(|_| level == ArchiveLevel::A);
@@ -537,35 +457,29 @@ fn push_encrypted_checks(
             "pdfa.output_intents",
             "pdfa.fonts_embedded",
             "pdfa.fonts_to_unicode",
-            "pdfa.no_forbidden_actions",
-            "pdfa.annotations",
-            "pdfa.graphics",
         ];
-        for id in ids.into_iter().chain(level_a) {
+        let level_b = LEVEL_B_CHECKS.iter().map(|(id, _)| *id);
+        for id in ids.into_iter().chain(level_b).chain(level_a) {
             if id == "pdfa.fonts_to_unicode" && level == ArchiveLevel::B {
                 continue;
             }
-            push_check_str(
-                checks,
-                id,
-                level.label(),
-                false,
-                cold!("Skipped because the PDF is encrypted."),
-            );
+            checks.push(id, (false, say!("Skipped because the PDF is encrypted.")));
         }
     }
     if run_ua1 {
-        push_check_str(
-            checks,
-            "pdfua.no_encryption",
-            "pdfua-1",
-            false,
-            cold!("PDF is encrypted and cannot be validated for PDF/UA-1."),
-        );
+        let message = say!("PDF is encrypted and cannot be validated for PDF/UA-1.");
+        checks.standard = UA_LABEL;
+        checks.push("pdfua.no_encryption", (false, message));
     }
 }
 
-type DocumentCheck = fn(&mut Document<'_>, &Dict, &[Page]) -> (bool, String);
+const LEVEL_B_CHECKS: [(&str, DocumentCheck); 3] = [
+    ("pdfa.no_forbidden_actions", check_no_forbidden_actions),
+    ("pdfa.annotations", |doc, _, pages| {
+        check_annotations(doc, pages)
+    }),
+    ("pdfa.graphics", |doc, _, pages| check_graphics(doc, pages)),
+];
 
 const LEVEL_A_CHECKS: [(&str, DocumentCheck); 4] = [
     ("pdfa.mark_info", |doc, catalog, _| {
@@ -582,86 +496,60 @@ const LEVEL_A_CHECKS: [(&str, DocumentCheck); 4] = [
     }),
 ];
 
+const UA_CHECKS: [(&str, DocumentCheck); 8] = [
+    ("pdfua.struct_tree_root", |doc, catalog, _| {
+        check_struct_tree_root(doc, catalog)
+    }),
+    ("pdfua.heading_hierarchy", |doc, catalog, _| {
+        check_heading_hierarchy(doc, catalog)
+    }),
+    ("pdfua.table_regularity", |doc, catalog, _| {
+        check_table_regularity(doc, catalog)
+    }),
+    ("pdfua.contents_list", |doc, catalog, _| {
+        check_contents_lists(doc, catalog)
+    }),
+    ("pdfua.figure_alt", check_figure_alt),
+    ("pdfua.link_annotations", |doc, _, pages| {
+        check_tagged_annotations(doc, pages)
+    }),
+    ("pdfua.page_tabs", |doc, _, pages| {
+        check_page_tabs(doc, pages)
+    }),
+    ("pdfua.balanced_marked_content", |doc, _, pages| {
+        check_balanced_marked_content(doc, pages)
+    }),
+];
+
 fn run_pdfua_checks(
-    checks: &mut Vec<ComplianceCheck>,
+    checks: &mut Checks,
     doc: &mut Document<'_>,
     catalog: &Dict,
     pages: &[Page],
     xmp: &xmp::Packet,
-    font_check: Option<(bool, String, bool, String)>,
+    fonts: Option<[Verdict; 2]>,
 ) -> Result<()> {
-    let (ua_xmp_ok, ua_xmp_msg) = check_pdfua_xmp(xmp);
-    push_check(
-        checks,
-        "pdfua.xmp_metadata",
-        "pdfua-1",
-        ua_xmp_ok,
-        ua_xmp_msg,
+    checks.push("pdfua.xmp_metadata", check_pdfua_xmp(xmp));
+    checks.push("pdfua.mark_info", check_mark_info(doc, catalog));
+    checks.push(
+        "pdfua.viewer_preferences",
+        check_viewer_preferences(doc, catalog),
     );
-
-    let (mark_ok, mark_msg) = check_mark_info(doc, catalog);
-    push_check(checks, "pdfua.mark_info", "pdfua-1", mark_ok, mark_msg);
-
-    let (vp_ok, vp_msg) = check_viewer_preferences(doc, catalog);
-    push_check(checks, "pdfua.viewer_preferences", "pdfua-1", vp_ok, vp_msg);
-
-    let (lang_ok, lang_msg) = check_catalog_lang(doc, catalog);
-    push_check(checks, "pdfua.lang", "pdfua-1", lang_ok, lang_msg);
-
-    let (title_ok, title_msg) = check_xmp_title(xmp);
-    push_check(checks, "pdfua.xmp_title", "pdfua-1", title_ok, title_msg);
-
-    if let Some((embed_ok, embed_msg, tounicode_ok, tounicode_msg)) = font_check {
-        push_check(
-            checks,
-            "pdfua.fonts_embedded",
-            "pdfua-1",
-            embed_ok,
-            embed_msg,
-        );
-        push_check(
-            checks,
-            "pdfua.fonts_to_unicode",
-            "pdfua-1",
-            tounicode_ok,
-            tounicode_msg,
-        );
+    checks.push("pdfua.lang", check_catalog_lang(doc, catalog));
+    checks.push("pdfua.xmp_title", check_xmp_title(xmp));
+    if let Some([embedded, to_unicode]) = fonts {
+        checks.push("pdfua.fonts_embedded", embedded);
+        checks.push("pdfua.fonts_to_unicode", to_unicode);
     }
-
-    let document_checks: [(&str, DocumentCheck); 8] = [
-        ("pdfua.struct_tree_root", |doc, catalog, _| {
-            check_struct_tree_root(doc, catalog)
-        }),
-        ("pdfua.heading_hierarchy", |doc, catalog, _| {
-            check_heading_hierarchy(doc, catalog)
-        }),
-        ("pdfua.table_regularity", |doc, catalog, _| {
-            check_table_regularity(doc, catalog)
-        }),
-        ("pdfua.contents_list", |doc, catalog, _| {
-            check_contents_lists(doc, catalog)
-        }),
-        ("pdfua.figure_alt", check_figure_alt),
-        ("pdfua.link_annotations", |doc, _, pages| {
-            check_tagged_annotations(doc, pages)
-        }),
-        ("pdfua.page_tabs", |doc, _, pages| {
-            check_page_tabs(doc, pages)
-        }),
-        ("pdfua.balanced_marked_content", |doc, _, pages| {
-            check_balanced_marked_content(doc, pages)
-        }),
-    ];
-    for (id, check) in document_checks {
+    for (id, check) in UA_CHECKS {
         doc.check_deadline()?;
         doc.start_part();
-        let (passed, message) = check(doc, catalog, pages);
-        push_check(checks, id, "pdfua-1", passed, message);
+        checks.push(id, check(doc, catalog, pages));
     }
     Ok(())
 }
 
-fn check_header_and_binary_comment(bytes: &[u8]) -> (bool, String) {
+fn check_header_and_binary_comment(bytes: &[u8]) -> Verdict {
     let valid_version = bytes.len() >= 8
         && bytes.starts_with(b"%PDF-1.")
         && matches!(bytes[7], b'4'..=b'7')
@@ -721,7 +609,7 @@ fn check_header_and_binary_comment(bytes: &[u8]) -> (bool, String) {
     )
 }
 
-fn check_trailer_id(doc: &mut Document<'_>) -> (bool, String) {
+fn check_trailer_id(doc: &mut Document<'_>) -> Verdict {
     let Some(id_obj) = doc.trailer.get("ID").cloned() else {
         return (false, say!("Trailer is missing required /ID array."));
     };
@@ -831,17 +719,21 @@ mod tests {
         let mut doc = Document::open_raw(&pdf, &context).unwrap();
         let catalog = doc.catalog().unwrap();
         let pages = doc.pages().unwrap();
-        let mut checks = Vec::new();
+        let mut checks = Checks {
+            standard: UA_LABEL,
+            list: Vec::new(),
+        };
         let xmp = Err(String::new());
         let done = run_pdfua_checks(&mut checks, &mut doc, &catalog, &pages, &xmp, None);
         assert!(done.is_ok());
-        assert!(checks.iter().any(|check| check.id == "pdfua.figure_alt"));
+        let has_figures = |checks: &Checks| checks.list.iter().any(|c| c.id == "pdfua.figure_alt");
+        assert!(has_figures(&checks));
 
         token.cancel();
-        checks.clear();
+        checks.list.clear();
         let stopped = run_pdfua_checks(&mut checks, &mut doc, &catalog, &pages, &xmp, None);
         assert!(matches!(stopped, Err(weavon_core::Error::Cancelled)));
-        assert!(checks.iter().all(|check| check.id != "pdfua.figure_alt"));
+        assert!(!has_figures(&checks));
     }
 
     #[test]

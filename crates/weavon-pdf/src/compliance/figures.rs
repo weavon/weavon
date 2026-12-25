@@ -232,11 +232,7 @@ fn is_figure_mcid(
         .any(|pg| figure_mcids.contains(&FigureMcid { pg, stm, mcid }))
 }
 
-pub(super) fn check_figure_alt(
-    doc: &mut Document<'_>,
-    catalog: &Dict,
-    pages: &[Page],
-) -> (bool, String) {
+pub(super) fn check_figure_alt(doc: &mut Document<'_>, catalog: &Dict, pages: &[Page]) -> Verdict {
     let Some(root) = doc.entry_dict(catalog, "StructTreeRoot") else {
         return (
             false,

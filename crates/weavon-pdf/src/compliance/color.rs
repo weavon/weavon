@@ -261,7 +261,7 @@ pub(super) fn check_output_intents(
     doc: &mut Document<'_>,
     catalog: &Dict,
     pages: &[Page],
-) -> (bool, String) {
+) -> Verdict {
     let Ok(intents) = doc.lookup(catalog, "OutputIntents") else {
         return (false, say!("Catalog /OutputIntents could not be resolved."));
     };

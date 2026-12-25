@@ -2,11 +2,11 @@ use std::io;
 
 use weavon_ast::{MetaValue, Pandoc};
 use weavon_core::shared::{text_from, text_owned, text_words};
-use weavon_core::{Context, Error, Limits, Output, ProcessOutput, ProcessRequest, Result, Text};
+use weavon_core::{Context, Error, Limits, Output, ProcessOutput, ProcessRequest, Text};
 
 use crate::plan::Engine;
 use crate::staging::{Staging, join, read_optional};
-use crate::{PdfOptions, PdfPlan, check_size};
+use crate::{PdfOptions, PdfPlan, PdfResult as Result, check_size, file_error, pdf_err};
 
 pub(crate) fn intermediate_bytes(
     engine: Engine,
@@ -174,11 +174,9 @@ impl Invocation<'_> {
         doc: &Pandoc,
         options: &PdfOptions<'_>,
     ) -> Result<()> {
-        let extension = engine.temp_file_extension().ok_or_else(|| {
-            Error::Pdf(text_from(cold!(
-                "The engine has no intermediate file extension."
-            )))
-        })?;
+        let extension = engine
+            .temp_file_extension()
+            .ok_or_else(|| pdf_err(cold!("The engine has no intermediate file extension.")))?;
         let source = staging.caller_file(&weavon_ast::join_text!("0.", extension), input)?;
         let output = staging.caller_file("1.pdf", &[])?;
         match engine {
@@ -235,7 +233,7 @@ impl Invocation<'_> {
                 continue;
             }
             if output.exit_code != 0 {
-                return Err(Error::Pdf(diagnostic(
+                return Err(pdf_err(diagnostic(
                     log.as_deref(),
                     &output,
                     options.stderr.is_some(),
@@ -244,11 +242,11 @@ impl Invocation<'_> {
 
             return match &self.output {
                 Some(path) => read_optional(staging.host, path, limits.max_input_size)?
-                    .ok_or_else(|| Error::Pdf(Text::default())),
+                    .ok_or_else(|| pdf_err(Text::default())),
                 None => Ok(output.stdout),
             };
         }
-        Err(Error::Pdf(text_from(cold!("The PDF engine did not run."))))
+        Err(pdf_err(cold!("The PDF engine did not run.")))
     }
 }
 
@@ -262,9 +260,9 @@ pub(crate) fn run_process(
     let program = request.program;
     let output = staging.run_process(request).map_err(|err| {
         if err.kind() == io::ErrorKind::NotFound {
-            Error::PdfProgramNotFound(text_owned(weavon_ast::join_text!("'", program, "'")))
+            Error::PdfProgramNotFound(text_owned(weavon_ast::join_text!("'", program, "'"))).into()
         } else {
-            Error::Pdf(text_owned(weavon_ast::join_text!(program, ": ", err)))
+            file_error(program, err)
         }
     })?;
     check_process_output(&output, options, limits, pdf_on_stdout)?;

@@ -3,7 +3,6 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
-use weavon_core::shared::IntoText;
 #[macro_use]
 mod messages;
 mod assembly;
@@ -44,7 +43,7 @@ use std::collections::BTreeMap;
 use std::io::{self, Write};
 
 use weavon_ast::Pandoc;
-use weavon_core::{Context, Error, Output, Reader, Result, Text, Writer, WriterOptions};
+use weavon_core::{Context, Output, Reader, Result, Text, Writer, WriterOptions};
 
 pub(crate) use weavon_core::error::BoxError;
 pub(crate) use weavon_typeset::{PdfResult, pdf_err};
@@ -108,9 +107,7 @@ pub fn make_pdf(
     render: impl FnOnce(&Pandoc, &WriterOptions, &mut Context) -> Result<Output>,
 ) -> Result<Vec<u8>> {
     if host.is_sandboxed() {
-        return Err(Error::Pdf(
-            cold!("The sandbox does not permit PDF engine execution.").into_text(),
-        ));
+        return Err(pdf_err(cold!("The sandbox does not permit PDF engine execution.")).into());
     }
 
     let mut staging = Staging::new(host, plan.engine, context.start_guard())?;
@@ -130,20 +127,25 @@ pub fn make_pdf(
         limits.max_input_size,
         cold!("Intermediate document"),
     )?;
-    driver::run(plan, doc, &input, &mut staging, &mut options, limits)
+    Ok(driver::run(
+        plan,
+        doc,
+        &input,
+        &mut staging,
+        &mut options,
+        limits,
+    )?)
 }
 
-fn check_size(size: usize, limit: u64, label: &str) -> Result<()> {
+fn check_size(size: usize, limit: u64, label: &str) -> PdfResult<()> {
     if size as u64 > limit {
-        return Err(Error::Pdf(
-            say!("{} exceeds {} bytes.", label, limit).into(),
-        ));
+        return Err(pdf_err(say!("{} exceeds {} bytes.", label, limit)));
     }
     Ok(())
 }
 
-fn file_error(path: &str, error: io::Error) -> Error {
-    Error::Pdf(weavon_ast::join_text!(path, ": ", error).into())
+fn file_error(path: &str, error: io::Error) -> BoxError {
+    pdf_err(weavon_ast::join_text!(path, ": ", error))
 }
 
 /// Returns a reader for the requested format, if available.

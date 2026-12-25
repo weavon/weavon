@@ -56,7 +56,7 @@ pub(super) fn metadata_defect(doc: &mut Document<'_>, dict: &Dict) -> Option<Str
     }
 }
 
-pub(super) fn check_pdfa_xmp(xmp: &Packet, level: ArchiveLevel) -> (bool, String) {
+pub(super) fn check_pdfa_xmp(xmp: &Packet, level: ArchiveLevel) -> Verdict {
     let xmp = match xmp {
         Ok(xmp) => xmp,
         Err(reason) => return (false, reason.clone()),
@@ -89,7 +89,7 @@ pub(super) fn check_pdfa_xmp(xmp: &Packet, level: ArchiveLevel) -> (bool, String
     (true, message)
 }
 
-pub(super) fn check_pdfua_xmp(xmp: &Packet) -> (bool, String) {
+pub(super) fn check_pdfua_xmp(xmp: &Packet) -> Verdict {
     let xmp = match xmp {
         Ok(xmp) => xmp,
         Err(reason) => return (false, reason.clone()),
@@ -104,7 +104,7 @@ pub(super) fn check_pdfua_xmp(xmp: &Packet) -> (bool, String) {
     (true, say!("XMP metadata declares pdfuaid:part=1."))
 }
 
-pub(super) fn check_xmp_title(xmp: &Packet) -> (bool, String) {
+pub(super) fn check_xmp_title(xmp: &Packet) -> Verdict {
     let xmp = match xmp {
         Ok(xmp) => xmp,
         Err(reason) => return (false, reason.clone()),
@@ -141,22 +141,10 @@ pub(super) fn extract_stream_xmp(
     let Object::Stream(stream) = meta_obj else {
         return;
     };
-    let decoded = match doc.decode_stream(&stream) {
-        Ok(Ok(bytes)) => bytes,
-        Ok(Err(msg)) => {
-            surface.incomplete_reasons.push(say!(
-                "{}: /Metadata stream decode failed: {}",
-                loc,
-                msg
-            ));
-            return;
-        }
-        Err(err) => {
-            surface.incomplete_reasons.push(say!(
-                "{}: /Metadata stream budget error: {}",
-                loc,
-                err
-            ));
+    let decoded = match doc.data(&stream, ": /Metadata stream ") {
+        Ok(decoded) => decoded,
+        Err(reason) => {
+            surface.incomplete_reasons.push([loc, &reason].concat());
             return;
         }
     };

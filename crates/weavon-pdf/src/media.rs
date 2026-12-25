@@ -9,14 +9,13 @@ use weavon_ast::walk::walk_inlines_mut;
 use weavon_ast::{Attr, Inline, Pandoc};
 use weavon_core::shared::{text_from, text_owned, text_words};
 use weavon_core::{
-    CommonState, CompatMode, Context, Error, Host, LogMessage, MediaItem, ProcessRequest, Result,
-    Text,
+    CommonState, CompatMode, Context, Host, LogMessage, MediaItem, ProcessRequest, Text,
 };
 
 use crate::driver::check_process_output;
 use crate::plan::Engine;
 use crate::staging::{Staging, join};
-use crate::{PdfOptions, PdfPlan, check_size, file_error};
+use crate::{BoxError, PdfOptions, PdfPlan, PdfResult as Result, check_size, file_error, pdf_err};
 
 pub(crate) fn prepare<'a>(
     doc: &'a Pandoc,
@@ -82,9 +81,7 @@ impl Media<'_, '_> {
             i
         } else {
             if self.urls.len() >= self.context.limits.max_archive_entries {
-                return Err(Error::Pdf(text_from(cold!(
-                    "The document has too many image resources."
-                ))));
+                return Err(pdf_err(cold!("The document has too many image resources.")));
             }
             let replacement = self.resolve(&target.url, options)?;
             self.urls.push((target.url.clone(), replacement));
@@ -266,10 +263,7 @@ impl Media<'_, '_> {
                 text_from(cold!("conversion from SVG failed"))
             }
             Err(error) if error.kind() == std::io::ErrorKind::FileTooLarge => {
-                return Err(Error::Pdf(text_owned(weavon_ast::join_text!(
-                    "rsvg-convert: ",
-                    error
-                ))));
+                return Err(file_error("rsvg-convert", error));
             }
             Err(error) => text_owned(weavon_ast::join_text!(
                 "check that rsvg-convert is in path.\n  rsvg-convert: ",
@@ -310,11 +304,8 @@ fn stage_item(
     Ok(path)
 }
 
-fn staging_collision(path: &str) -> Error {
-    Error::Pdf(text_owned(say!(
-        "Image resources use the same staging path {}.",
-        path
-    )))
+fn staging_collision(path: &str) -> BoxError {
+    pdf_err(say!("Image resources use the same staging path {}.", path))
 }
 
 fn load(

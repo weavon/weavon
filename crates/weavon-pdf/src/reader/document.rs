@@ -115,6 +115,8 @@ pub(crate) struct Filters {
     pub(crate) crypt: Option<Rc<str>>,
 }
 
+type PageVisitor<'v, 'a> = dyn FnMut(&mut Document<'a>, PageNode, Rc<Dict>) -> Result<()> + 'v;
+
 /// An open PDF file.
 pub(crate) struct Document<'a> {
     input: Input<'a>,
@@ -768,7 +770,7 @@ impl<'a> Document<'a> {
         let left = self.tokens_left;
         let cap = left.min(MAX_PAGE_TREE_TOKENS);
         self.tokens_left = cap;
-        let walked = self.walk_pages(|document, node, dict| {
+        let walked = self.walk_pages(&mut |document, node, dict| {
             pages.push(document.page_of(&node, dict)?);
             Ok(())
         });
@@ -778,7 +780,7 @@ impl<'a> Document<'a> {
 
     pub(crate) fn page_nodes(&mut self) -> Result<Vec<PageNode>> {
         let mut nodes = Vec::new();
-        self.walk_pages(|document, node, _| {
+        self.walk_pages(&mut |document, node, _| {
             nodes.push(node);
             document.trim_cache();
             Ok(())
@@ -808,10 +810,7 @@ impl<'a> Document<'a> {
     /// applies before the kids of a node go on the stack. The inherited
     /// attributes are shared objects, so a node with many kids copies
     /// pointers only.
-    fn walk_pages(
-        &mut self,
-        mut leaf: impl FnMut(&mut Self, PageNode, Rc<Dict>) -> Result<()>,
-    ) -> Result<()> {
+    fn walk_pages(&mut self, leaf: &mut PageVisitor<'_, 'a>) -> Result<()> {
         let catalog = self.catalog()?;
         let Some(root) = catalog.get("Pages").cloned() else {
             return Err(parse_error(note!(

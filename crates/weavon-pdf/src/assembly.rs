@@ -12,6 +12,7 @@ use weavon_cos::{
 
 use crate::compliance::{ComplianceReport, ComplianceStandard, check_pdf_compliance_in};
 use crate::embedded::{self, EmbeddedPdfOptions, MAX_ASSEMBLY_BYTES, PdfStandard};
+use crate::{BoxError, PdfResult, pdf_err};
 
 const UNTAGGED: &str = "W_PDF_ASSEMBLY_UNTAGGED";
 const NOT_ARCHIVE: &str = "W_PDF_ASSEMBLY_NON_PDFA";
@@ -126,7 +127,7 @@ pub fn write_embedded_pdf(
         request.claim.settle(start, context);
         return Ok(pdf);
     }
-    attached.finish(pdf, &request, start, context)
+    Ok(attached.finish(pdf, &request, start, context)?)
 }
 
 /// Writes a document as PDF with the embedded engine and settings from the
@@ -198,7 +199,7 @@ pub fn write_embedded_pdf_from_writer_options_with_assembly(
         append_pdfs.clone(),
         context,
     )?;
-    attached.finish(pdf, &request, start, context)
+    Ok(attached.finish(pdf, &request, start, context)?)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -368,10 +369,13 @@ fn refuse(
     is_asked: bool,
     reason: &str,
     context: &mut Context,
-) -> Result<()> {
+) -> PdfResult<()> {
     if is_asked {
-        return Err(crate::pdf_err(say!("{} (--pdf-standard) is not possible with these --pdf-prepend and --pdf-append files, because {}.", standard, reason))
-        .into());
+        return Err(pdf_err(say!(
+            "{} (--pdf-standard) is not possible with these --pdf-prepend and --pdf-append files, because {}.",
+            standard,
+            reason
+        )));
     }
     context.emit_diagnostic(
         Diagnostic::warning(
@@ -394,7 +398,7 @@ impl Attached<'_> {
         request: &Request,
         start: usize,
         context: &mut Context,
-    ) -> Result<Vec<u8>> {
+    ) -> PdfResult<Vec<u8>> {
         drop_diagnostics(UNTAGGED, start, context);
         let limits = CosLimits {
             policy: ParsePolicy::Repair,
@@ -461,7 +465,7 @@ impl Attached<'_> {
         is_asked: bool,
         limits: &CosLimits,
         context: &mut Context,
-    ) -> Result<Vec<u8>> {
+    ) -> PdfResult<Vec<u8>> {
         let source = SliceSource(&pdf[..]);
         let main = CosDoc::open(&source, limits.clone()).map_err(cos_err)?;
         let claims = StandardClaims::of(&main).map_err(cos_err)?;
@@ -529,8 +533,8 @@ impl Attached<'_> {
     }
 }
 
-fn cos_err(error: CosError) -> weavon_core::Error {
-    crate::pdf_err(error.to_string()).into()
+fn cos_err(error: CosError) -> BoxError {
+    pdf_err(error.to_string())
 }
 
 fn sources(files: &[Vec<u8>]) -> Vec<SliceSource<&[u8]>> {
