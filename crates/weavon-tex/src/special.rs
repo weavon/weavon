@@ -1,10 +1,11 @@
-//! The specials that describe the paper, a link or a destination.
+//! The specials that describe the paper, a link, a destination or a picture.
 //!
 //! - `papersize=WIDTH,HEIGHT` is a special of dvips.
-//! - `ps:SDict begin ... end` is a special of hyperref in the DVI mode. It has
-//!   an operation `pdfmark` or a PostScript procedure of hyperref, which is
-//!   `H.S`, `H.L`, `H.A` or `H.R`.
+//! - [`postscript`](crate::postscript) reads the programs in PostScript and the
+//!   pictures of dvips.
 //! - `pdf:bann`, `pdf:eann`, `pdf:ann` and `pdf:dest` are specials of dvipdfmx.
+//! - `html:<a href="...">`, `html:<a name="...">` and `html:</a>` are specials
+//!   of HyperTeX.
 //!
 //! A link of the PDF mode has the same entries, so this module reads them too.
 
@@ -13,6 +14,7 @@ use std::rc::Rc;
 use crate::color::color_of;
 use crate::drawing::Color;
 use crate::pdf::Anchor;
+use crate::postscript::{Picture, postscript_mark, read_picture};
 use crate::scaled::Scaled;
 use crate::scan::UNITS;
 use crate::ship::rounded;
@@ -130,6 +132,39 @@ pub(crate) enum Mark {
         depth: Scaled,
     },
     DestinationHere(Rc<str>),
+    /// An anchor of HyperTeX with a target.
+    OpenTarget(Target),
+    /// An anchor of HyperTeX with a name.
+    OpenName(Rc<str>),
+    CloseAnchor,
+    /// The address and the border of the next part of a link of breakurl.
+    UrlAddress(Rc<str>),
+    UrlBorder(Option<Border>),
+    UrlStart,
+    UrlEnd,
+    UrlClose,
+    Outline {
+        title: Rc<str>,
+        target: Target,
+        count: i32,
+    },
+    /// The entries of the information dictionary.
+    Information(Rc<str>),
+    /// The entries of the catalog.
+    Catalog(Rc<str>),
+    /// The parts of the window and the place that a viewer shows first.
+    FirstView {
+        mode: Option<Rc<str>>,
+        place: Option<Place>,
+    },
+    /// The new directions of `x` and `y`, which go right and up, around the
+    /// current point.
+    Directions {
+        directions: [f64; 4],
+        starts_scope: bool,
+    },
+    EndScope,
+    Picture(Picture),
 }
 
 /// It limits the memory for the values of one special.
@@ -148,39 +183,29 @@ pub(crate) fn read_mark(text: &str) -> Option<Mark> {
     if let Some(operation) = text.strip_prefix("pdf:") {
         return pdf_mark(operation.trim_ascii());
     }
-    let program = text.strip_prefix("ps:SDict begin ")?.strip_suffix(" end")?;
-    postscript_mark(program.trim_ascii())
+    if let Some(tag) = text.strip_prefix("html:") {
+        return html_mark(tag.trim_ascii());
+    }
+    if let Some(program) = text.strip_prefix("ps:") {
+        return postscript_mark(program);
+    }
+    read_picture(text).map(Mark::Picture)
 }
 
-/// hyperref puts the corner lower than the height of the line by this size.
-const HEIGHT_MARGIN: f64 = 2.0;
-
-fn postscript_mark(program: &str) -> Option<Mark> {
-    if let Some(values) = program.strip_prefix('[') {
-        let values = all_values(values.strip_suffix("pdfmark")?)?;
-        let (Value::Name(kind), values) = values.split_last()? else {
-            return None;
-        };
-        return match *kind {
-            "ANN" => link_form(values).map(Mark::Link),
-            "DEST" => entry(values, &["Dest"])?.to_text().map(Mark::Destination),
-            _ => None,
-        };
+fn html_mark(tag: &str) -> Option<Mark> {
+    if tag == "</a>" {
+        return Some(Mark::CloseAnchor);
     }
-    let above = |size: &str, moves_destination| {
-        let height = size.trim_ascii().parse::<f64>().ok()? - HEIGHT_MARGIN;
-        height.is_finite().then_some(Mark::EndAbove {
-            height,
-            moves_destination,
-        })
-    };
-    match program {
-        "H.S" => Some(Mark::Start),
-        "H.R" => Some(Mark::End),
-        _ => match program.strip_suffix("H.L") {
-            Some(size) => above(size, false),
-            None => above(program.strip_suffix("H.A")?, true),
-        },
+    let attribute = tag.strip_prefix("<a ")?.strip_suffix('>')?;
+    let (key, value) = attribute.trim_ascii().split_once('=')?;
+    let value = value.strip_prefix('"')?.strip_suffix('"')?;
+    match key {
+        "name" => Some(Mark::OpenName(value.into())),
+        "href" => Some(Mark::OpenTarget(match value.strip_prefix('#') {
+            Some(name) => Target::Destination(name.into()),
+            None => Target::Uri(value.into()),
+        })),
+        _ => None,
     }
 }
 
@@ -238,7 +263,7 @@ fn read_size(text: &str) -> Option<Scaled> {
     is_size.then(|| rounded(size))
 }
 
-fn link_form(values: &[Value]) -> Option<LinkForm> {
+pub(crate) fn link_form(values: &[Value]) -> Option<LinkForm> {
     if entry(values, &["Subtype"]) != Some(&Value::Name("Link")) {
         return None;
     }
@@ -290,7 +315,7 @@ fn target_of_kind(kind: &str, values: &[Value]) -> Option<Target> {
     })
 }
 
-fn place_of_values(values: &[Value]) -> Option<Place> {
+pub(crate) fn place_of_values(values: &[Value]) -> Option<Place> {
     /// PDF counts the pages of a different file from zero.
     fn page_after(number: f64) -> i32 {
         (number as i32).saturating_add(1)

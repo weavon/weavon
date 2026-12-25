@@ -54,7 +54,9 @@ pub struct PdfObject {
 
 /// The parts of a PDF file that do not belong to one page.
 ///
-/// A text has entries of a PDF dictionary, as the program wrote them.
+/// A text has entries of a PDF dictionary, as the program wrote them. In the
+/// DVI mode, [`Engine::display_pages`] finds the outlines, the information and
+/// the catalog in the specials of hyperref.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Document {
     /// The entries of the information dictionary, from `\pdfinfo`.
@@ -123,7 +125,7 @@ fn title_of(text: &str) -> Rc<str> {
 }
 
 impl Engine<'_> {
-    pub(super) fn add_document_text(&mut self, command: PdfMode, text: Rc<str>) -> Run<()> {
+    pub(crate) fn add_document_text(&mut self, command: PdfMode, text: Rc<str>) -> Run<()> {
         let document = &mut self.pdf.document;
         let entries = match command {
             PdfMode::Info => &mut document.info,
@@ -159,9 +161,19 @@ impl Engine<'_> {
         let target = self.link_form(&TokenList::default(), action)?.target;
         let title = self.host_text(title)?;
         let attributes = self.host_text(attributes)?;
+        self.push_outline(title_of(&title), target, count, attributes)
+    }
+
+    pub(crate) fn push_outline(
+        &mut self,
+        title: Rc<str>,
+        target: Target,
+        count: i32,
+        attributes: Rc<str>,
+    ) -> Run<()> {
         self.add_output(size_of::<Outline>() + title.len() + attributes.len())?;
         let document = &mut self.pdf.document;
-        document.push_outline(title_of(&title), target, count, attributes);
+        document.push_outline(title, target, count, attributes);
         Ok(())
     }
 }

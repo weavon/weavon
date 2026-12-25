@@ -26,6 +26,7 @@ use crate::store::Value;
 use crate::token::{Name, Token, TokenList};
 
 pub use document::{Anchor, Document, Outline, PdfObject};
+pub(crate) use image::BIG_POINT;
 pub use image::{Image, ImageKind};
 pub(crate) use node::{Late, LiteralMode, PdfNode};
 pub(crate) use random::Random;

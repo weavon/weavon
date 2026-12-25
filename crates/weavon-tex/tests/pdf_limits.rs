@@ -172,6 +172,10 @@ fn each_flood_of_pdf_commands_reaches_a_limit() -> Result<(), Halt> {
         let small = format!(r"\hbox to1sp{{{body}\hskip0pt minus1fil}}");
         format!(r"\shipout\hbox{{\leaders{small}\hskip16000pt}}")
     };
+    let pages_with = |special: &str| {
+        let page = loop_over(&format!(r"\shipout\hbox{{\special{{{special}}}}}"));
+        format!(r"\pdfoutput=0 {page}")
+    };
     for program in [
         in_box(r"\pdfcolorstack0 push{0 g}"),
         in_box(r"\pdfliteral{q}"),
@@ -197,6 +201,10 @@ fn each_flood_of_pdf_commands_reaches_a_limit() -> Result<(), Halt> {
         many(r"\pdfannot{x}"),
         many(r"\pdfliteral{0 0 m 1 1 l 2 2 l S /x gs}"),
         many(r"\pdfliteral direct{}\pdfrefximage\count9 "),
+        pages_with("ps:SDict begin [/Dest (a) cvn/Title (b) /OUT pdfmark end"),
+        pages_with("ps:SDict begin [/Title (b) /DOCINFO pdfmark end"),
+        pages_with("psfile=a.png llx=0 lly=0 urx=1 ury=1"),
+        pages_with(r#"html:<a name="b">"#),
     ] {
         let image = [
             &b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0"[..],

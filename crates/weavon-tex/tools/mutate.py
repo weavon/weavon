@@ -603,6 +603,13 @@ FAULTS = [
         "if !is_complete || !self.pdf.is_new() {",
         "if !is_complete {",
     ),
+    (
+        "T81",
+        "a program of graphics can end a scope that it did not start",
+        "display_list.rs",
+        "        let Some(left) = self.open_scopes.checked_sub(1) else {\n            return false;\n        };\n",
+        "        let left = self.open_scopes.saturating_sub(1);\n",
+    ),
 ]
 
 # A line that is a complete statement and only pays or checks.

@@ -38,9 +38,12 @@
 //!   painter. The page has a [`TextRun`] for the glyphs with one font on one
 //!   baseline, an [`Image`] for each picture and a [`Form`] for each part that
 //!   the program uses again. It also has a [`Link`], a [`Destination`] and an
-//!   [`Annotation`] for the commands of pdfTeX and for the specials of hyperref
-//!   and of dvipdfmx. The operators of a `\pdfliteral` become a typed
-//!   [`Drawing`] when the engine knows them.
+//!   [`Annotation`] for the commands of pdfTeX. The operators of a
+//!   `\pdfliteral` become a typed [`Drawing`] when the engine knows them.
+//! - In the DVI mode, the display pages have the links, the pictures and the
+//!   transformations of the specials of hyperref, breakurl, HyperTeX, graphics,
+//!   dvips and dvipdfmx. A special that the engine does not know stays a
+//!   [`DisplayItem::Special`].
 //! - [`Engine::document`] gives the parts of a PDF file that belong to no page,
 //!   for example the outlines, the information dictionary and the objects.
 //! - [`Encoding::Utf8`] makes each character one token. The LaTeX kernel reads
@@ -107,6 +110,7 @@ mod pack;
 mod page;
 mod paragraph;
 mod pdf;
+mod postscript;
 mod primitives;
 mod protrusion;
 mod scaled;

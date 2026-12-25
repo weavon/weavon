@@ -1,5 +1,5 @@
-//! The files of `\pdfximage`. The engine reads the size of a picture and not
-//! its contents.
+//! The files of `\pdfximage` and of the special `psfile`. The engine reads the
+//! size of a picture and not its contents.
 
 use std::rc::Rc;
 
@@ -8,11 +8,12 @@ use crate::error::Problem;
 use crate::files::BYTES_PER_STEP;
 use crate::node::{RUNNING, Rule};
 use crate::pdf::pages::{PageBoxes, PdfFile};
+use crate::postscript::Picture;
 use crate::primitives::IntParam;
 use crate::scaled::{Scaled, rounded_quotient};
 
 /// The number of scaled points in a point of PDF, which is 1/72 inch.
-pub(super) const BIG_POINT: f64 = 7227.0 * 65_536.0 / 7200.0;
+pub(crate) const BIG_POINT: f64 = 7227.0 * 65_536.0 / 7200.0;
 
 /// The format of the file of an [`Image`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,9 +24,11 @@ pub enum ImageKind {
     Jpeg,
     /// One page of a PDF file.
     Pdf,
+    /// An encapsulated PostScript file. Only the DVI mode has it.
+    PostScript,
 }
 
-/// A picture file that `\pdfximage` read.
+/// A picture file, from `\pdfximage` or from the special `psfile` of dvips.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Image {
     /// The name with which the [`Host`](weavon_core::Host) found the file.
@@ -41,7 +44,8 @@ pub struct Image {
     /// The natural height.
     pub height: Scaled,
     /// The left, lower, right and upper side of the part that the image shows.
-    /// The unit is a pixel, or a point of PDF for a page of a PDF file.
+    /// The unit is a pixel, or a point of PDF for a page of a PDF file and for
+    /// a PostScript file.
     pub bounds: [f64; 4],
     /// The clockwise turn of the page in degrees, which is 0, 90, 180 or 270.
     pub rotation: u16,
@@ -66,7 +70,7 @@ impl Image {
                     .map(|side| natural(side * BIG_POINT));
                 [x, y, x + width, y + height]
             }
-            ImageKind::Png | ImageKind::Jpeg => [Scaled::ZERO; 4],
+            _ => [Scaled::ZERO; 4],
         }
     }
 
@@ -75,8 +79,8 @@ impl Image {
     fn ratio(&self) -> (i64, i64) {
         let [_, _, columns, rows] = self.bounds;
         match self.kind {
-            ImageKind::Pdf => (self.width.0.into(), self.height.0.into()),
             ImageKind::Png | ImageKind::Jpeg => (columns as i64, rows as i64),
+            _ => (self.width.0.into(), self.height.0.into()),
         }
     }
 
@@ -164,6 +168,9 @@ struct Bitmap {
 }
 
 const PNG_START: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+/// The start of a PostScript file, and of one that has a picture for the screen.
+const POSTSCRIPT_STARTS: [&[u8]; 2] = [b"%!", b"\xc5\xd0\xd3\xc6"];
 
 fn number_at<const N: usize>(bytes: &[u8], at: usize) -> Option<u32> {
     let bytes: &[u8; N] = bytes.get(at..)?.first_chunk()?;
@@ -282,21 +289,82 @@ impl Engine<'_> {
             self.report(Problem::FileNotFound, name)?;
             return Ok(None);
         };
+        let image = self.image_of(path, &bytes, &request)?;
+        if image.is_none() {
+            self.report(Problem::BadImage, name)?;
+        }
+        Ok(image)
+    }
+
+    fn image_of(
+        &mut self,
+        path: String,
+        bytes: &[u8],
+        request: &ImageRequest,
+    ) -> Run<Option<Image>> {
         self.add_output(path.len() + size_of::<Image>())?;
-        let image = if let Some(start) = pdf_start(&bytes) {
-            self.read_pdf_page(&bytes[start..], &request, path.into())?
+        let image = if let Some(start) = pdf_start(bytes) {
+            self.read_pdf_page(&bytes[start..], request, path.into())?
         } else {
-            self.read_bitmap(&bytes, &request, path.into())
+            self.read_bitmap(bytes, request, path.into())
         };
         let is_usable = |image: &Image| {
             let sizes = [image.width, image.height];
             sizes.iter().all(|size| Scaled::ZERO < *size)
         };
-        let image = image.filter(is_usable);
-        if image.is_none() {
-            self.report(Problem::BadImage, name)?;
+        Ok(image.filter(is_usable))
+    }
+
+    /// Reads the file of the special `psfile`. The special gives the part of the
+    /// picture, because a PostScript file has no size that is always correct.
+    pub(crate) fn read_picture(&mut self, picture: &Picture) -> Run<Option<Image>> {
+        let Some((path, bytes)) = self.read_host_file(&picture.path, "")? else {
+            return Ok(None);
+        };
+        let [left, lower, right, upper] = picture.bounds;
+        let [width, height] = [right - left, upper - lower].map(|size| natural(size * BIG_POINT));
+        if POSTSCRIPT_STARTS
+            .iter()
+            .any(|start| bytes.starts_with(start))
+        {
+            self.add_output(path.len() + size_of::<Image>())?;
+            return Ok(Some(Image {
+                path: path.into(),
+                kind: ImageKind::PostScript,
+                page: 1,
+                pages: 1,
+                width,
+                height,
+                bounds: picture.bounds,
+                rotation: 0,
+                attributes: "".into(),
+                color_depth: 0,
+            }));
         }
-        Ok(image)
+        let request = ImageRequest {
+            path: picture.path.clone(),
+            page: PageChoice::Number(1),
+            page_box: None,
+            attributes: "".into(),
+        };
+        let image = self.image_of(path, &bytes, &request)?;
+        Ok(image.map(|image| {
+            let [_, _, columns, rows] = image.bounds;
+            let in_pixels = |size: Scaled, count: f64| count * BIG_POINT / f64::from(size.0);
+            let (x, y) = match image.kind {
+                ImageKind::Pdf | ImageKind::PostScript => (1.0, 1.0),
+                ImageKind::Png | ImageKind::Jpeg => (
+                    in_pixels(image.width, columns),
+                    in_pixels(image.height, rows),
+                ),
+            };
+            Image {
+                width,
+                height,
+                bounds: [left * x, lower * y, right * x, upper * y],
+                ..image
+            }
+        }))
     }
 
     fn read_bitmap(
