@@ -3,6 +3,8 @@
 //! `build.rs` packs with this file and the layout unpacks with it, so the two
 //! sides make the same predictions.
 
+use std::hint::select_unpredictable;
+
 /// The start or the end of a word. It comes before the letters of a language.
 pub(crate) const BORDER: u8 = 0;
 
@@ -20,9 +22,6 @@ pub(crate) const NO_LETTER: u8 = 63;
 
 /// The letters a, e, i, o, u and y.
 const VOWELS: u64 = 0x0220_8222;
-
-/// The number of a node that does not exist.
-const NO_NODE: u32 = u32::MAX;
 
 /// A start of some patterns. Its children have consecutive numbers, and its
 /// levels end at the first level of the next node.
@@ -126,7 +125,8 @@ pub(crate) struct Model<C> {
 }
 
 impl<C: Coder> Model<C> {
-    /// Makes a model with 2 to the power of `size` slots for its contexts.
+    /// Makes a model with 2 to the power of `size` slots for its contexts, and
+    /// slots for the last group of decisions.
     pub(crate) fn new(coder: C, size: u32) -> Self {
         let unknown = Chance {
             value: 0x8000,
@@ -134,7 +134,7 @@ impl<C: Coder> Model<C> {
         };
         Self {
             coder,
-            chances: vec![unknown; 1 << size],
+            chances: vec![unknown; (1 << size) + 64],
             shift: u64::BITS - size,
         }
     }
@@ -147,6 +147,7 @@ impl<C: Coder> Model<C> {
         while self.decide(
             key!([13, kind, digits]),
             key!([13, kind, digits]),
+            0,
             wanted >> digits > 1,
         ) {
             digits += 1;
@@ -155,16 +156,19 @@ impl<C: Coder> Model<C> {
         for place in (0..digits).rev() {
             let high = (number as u8).min(63);
             let context = key!([14, kind, digits, place, high]);
-            let digit = self.decide(context, context, (wanted >> place) & 1 != 0);
+            let digit = self.decide(context, context, 0, (wanted >> place) & 1 != 0);
             number = (number << 1) | u32::from(digit);
         }
         number - 1
     }
 
-    /// Codes one decision with the mean of the chances in two contexts.
+    /// Codes one decision with the mean of the chances in two contexts. `at` is
+    /// its place in a group of up to 64 decisions that share their contexts. The
+    /// slots of a group are neighbours, so most of them are in the cache.
     #[inline(never)]
-    fn decide(&mut self, first: u64, second: u64, wanted: bool) -> bool {
-        let (first, second) = (self.slot(first), self.slot(second));
+    fn decide(&mut self, first: u64, second: u64, at: u8, wanted: bool) -> bool {
+        let first = self.slot(first) + usize::from(at);
+        let second = self.slot(second) + usize::from(at);
         let chances = self.chances.as_mut_slice();
         let (a, b) = (chances[first], chances[second]);
         let chance = if a.count == 0 {
@@ -185,12 +189,13 @@ impl<C: Coder> Model<C> {
         (context.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> self.shift) as usize
     }
 
-    /// Codes the levels of the pattern `letters`. A level is higher than the
-    /// level that the shorter patterns give to its place.
-    fn levels(&mut self, trie: &mut Trie, letters: &[u8], wanted: &[u8]) {
-        let mut below = [0; MAX_LETTERS + 1];
-        trie.raise_levels(letters, &mut below);
-        let highest = below.iter().copied().max().unwrap_or_default();
+    /// Codes the levels of the pattern `letters`, and returns `known` with them.
+    /// A level is higher than the known level that the shorter patterns give to
+    /// its place.
+    fn levels(&mut self, trie: &mut Trie, letters: &[u8], wanted: &[u8], known: Levels) -> Levels {
+        let mut levels = known;
+        let highest = (0..16).map(|place| known.at(place)).max();
+        let highest = highest.unwrap_or_default();
         let length = letters.len() as u8;
         let (mut last, mut seen) = (0, 0);
         let start = if letters.first() == Some(&BORDER) {
@@ -200,17 +205,19 @@ impl<C: Coder> Model<C> {
         };
         let around = letters.iter().copied().chain([NO_LETTER]);
         let mut before = NO_LETTER;
-        for ((place, after), below) in around.enumerate().zip(below) {
+        for (place, after) in around.enumerate() {
             let left = std::mem::replace(&mut before, after);
             if place < start {
                 continue;
             }
             let wanted = wanted.get(place).copied().unwrap_or_default();
             let place = place as u8;
+            let below = known.at(place);
             if !(seen == 0 && place == length)
                 && !self.decide(
-                    key!([1, length, place, below, highest, seen]),
-                    key!([2, left, after, below, seen.min(1)]),
+                    key!([1, length, highest, seen]),
+                    key!([2, left, after]),
+                    place.min(5) * 10 + below,
                     wanted != 0,
                 )
             {
@@ -219,17 +226,51 @@ impl<C: Coder> Model<C> {
             let mut level = below + 1;
             while level < 9
                 && !self.decide(
-                    key!([3, level, below, length, place]),
-                    key!([4, level, below, highest, last, length]),
+                    key!([3, below, length, place]),
+                    key!([4, below, highest, last, length]),
+                    level,
                     wanted == level,
                 )
             {
                 level += 1;
             }
             trie.levels.push((place, level));
+            levels = levels.highest(Levels::one(place, level));
             last = level;
             seen = (seen + 1).min(2);
         }
+        levels
+    }
+}
+
+/// The levels of the first 16 places of some letters, with 4 bits for each.
+#[derive(Clone, Copy, Default)]
+struct Levels(u64);
+
+impl Levels {
+    fn one(place: u8, level: u8) -> Self {
+        Self(level.into()).after(place)
+    }
+
+    fn at(self, place: u8) -> u8 {
+        let levels = self.0.checked_shr(4 * u32::from(place));
+        levels.unwrap_or_default() as u8 & 15
+    }
+
+    /// The same levels after `letters` more letters.
+    fn after(self, letters: u8) -> Self {
+        let levels = self.0.checked_shl(4 * u32::from(letters));
+        Self(levels.unwrap_or_default())
+    }
+
+    fn highest(self, other: Self) -> Self {
+        let (mut levels, mut rest) = (self.0, other.0);
+        while rest != 0 {
+            let place = 15 << (rest.trailing_zeros() & !3);
+            levels = (levels & !place) | (levels & place).max(rest & place);
+            rest &= !place;
+        }
+        Self(levels)
     }
 }
 
@@ -237,8 +278,34 @@ impl<C: Coder> Model<C> {
 struct Way {
     parent: u32,
     letter: u8,
-    /// The node of the same letters without the first one.
-    tail: u32,
+    /// The number of letters before the letters of `suffix`.
+    skipped: u8,
+    /// The node of the longest part of the letters that ends with them.
+    suffix: u32,
+    /// The levels that all patterns inside the letters give.
+    levels: Levels,
+}
+
+impl Way {
+    /// The way from `node` to its child with `letter`.
+    fn new(trie: &Trie, ways: &[Way], node: usize, letter: u8) -> Self {
+        let (mut suffix, mut skipped, mut at) = (0, 0, node);
+        while let Some(way) = ways.get(at).filter(|_| at != 0) {
+            skipped += way.skipped;
+            if let Some(child) = trie.child(way.suffix, letter) {
+                suffix = child;
+                break;
+            }
+            at = way.suffix as usize;
+        }
+        Self {
+            parent: node as u32,
+            letter,
+            skipped: if at == 0 { skipped + 1 } else { skipped },
+            suffix,
+            levels: Levels::default(),
+        }
+    }
 }
 
 /// Reads or writes a trie with letter numbers below `letters` through `coder`.
@@ -249,10 +316,12 @@ pub(crate) fn code<C: Coder>(coder: C, letters: u8, size: u32) -> (Trie, C) {
     let mut ways = vec![Way {
         parent: 0,
         letter: BORDER,
-        tail: NO_NODE,
+        skipped: 0,
+        suffix: 0,
+        levels: Levels::default(),
     }];
     let mut node = 0;
-    while let Some(&Way { tail, .. }) = ways.get(node) {
+    while let Some(way) = ways.get(node) {
         let mut path = [NO_LETTER; MAX_LETTERS];
         let mut start = MAX_LETTERS;
         let mut at = node;
@@ -268,28 +337,39 @@ pub(crate) fn code<C: Coder>(coder: C, letters: u8, size: u32) -> (Trie, C) {
         let path = &path[start..];
         let length = path.len() as u8;
         let wanted = model.coder.wanted(path);
-        let tail_letters = trie.nodes.get(tail as usize).map(|node| node.letters);
+        let tail = trie.nodes.get(way.suffix as usize);
+        let tail_letters = tail.filter(|_| way.skipped == 1).map(|node| node.letters);
         let tail_count = tail_letters.map_or(9, |letters| letters.count_ones().min(3) as u8);
 
         let first_level = trie.levels.len() as u32;
+        let known = |node: u32| {
+            ways.get(node as usize)
+                .map_or(Levels::default(), |way| way.levels)
+        };
+        let mut levels = known(way.parent).highest(known(way.suffix).after(way.skipped));
         let mut more = true;
         if node != 0 {
             more = model.decide(
                 key!([5, length, tail_count]),
                 key!([6, length, last]),
+                0,
                 wanted.letters != 0,
             );
             if !more
                 || model.decide(
                     key!([7, length, tail_count]),
                     key!([8, length, last]),
+                    0,
                     !wanted.levels.is_empty(),
                 )
             {
-                model.levels(&mut trie, path, &wanted.levels);
+                levels = model.levels(&mut trie, path, &wanted.levels, levels);
             }
         }
 
+        if let Some(way) = ways.get_mut(node) {
+            way.levels = levels;
+        }
         let children = ways.len() as u32;
         let mut found = 0u64;
         let mut open = (1u64 << letters) - 1;
@@ -308,12 +388,12 @@ pub(crate) fn code<C: Coder>(coder: C, letters: u8, size: u32) -> (Trie, C) {
                         model.decide(
                             key!([
                                 9,
-                                tree,
                                 last,
                                 previous >> 1,
                                 u8::from((VOWELS >> before) & 1 != 0)
                             ]),
-                            key!([10, tree, previous, tail, length.min(7)]),
+                            key!([10, previous, tail, length.min(7)]),
+                            tree,
                             (next >> step) & 1 != 0,
                         )
                     };
@@ -323,16 +403,7 @@ pub(crate) fn code<C: Coder>(coder: C, letters: u8, size: u32) -> (Trie, C) {
             }
             let letter = tree & 63;
             found |= 1 << letter;
-            let tail = if node == 0 {
-                0
-            } else {
-                trie.child(tail, letter).unwrap_or(NO_NODE)
-            };
-            ways.push(Way {
-                parent: node as u32,
-                letter,
-                tail,
-            });
+            ways.push(Way::new(&trie, &ways, node, letter));
             previous = letter;
             open = (1u64 << letters) - (2 << letter);
             more = open != 0
@@ -345,6 +416,7 @@ pub(crate) fn code<C: Coder>(coder: C, letters: u8, size: u32) -> (Trie, C) {
                         tail_count,
                         letter >> 3
                     ]),
+                    0,
                     wanted.letters & open != 0,
                 );
         }
@@ -394,11 +466,8 @@ impl Coder for Unpacker<'_> {
     fn code(&mut self, chance: u32, _: bool) -> bool {
         let last = split(self.low, self.high, chance);
         let bit = self.value <= last;
-        if bit {
-            self.high = last;
-        } else {
-            self.low = last + 1;
-        }
+        self.high = select_unpredictable(bit, last, self.high);
+        self.low = select_unpredictable(bit, self.low, last.wrapping_add(1));
         while (self.low ^ self.high) >> 24 == 0 {
             self.low <<= 8;
             self.high = (self.high << 8) | 0xFF;
