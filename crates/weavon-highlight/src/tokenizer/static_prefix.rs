@@ -414,11 +414,13 @@ impl<'a> StaticRegexParser<'a> {
         val
     }
 
-    fn code_point_prefix(&self, cp: u32) -> Prefix2 {
+    fn code_point_prefix(&self, cp: u32) -> Option<Prefix2> {
         if cp < 128 {
-            self.literal(cp as u8)
+            Some(self.literal(cp as u8))
+        } else if !self.case_sensitive {
+            None
         } else {
-            Prefix2::single(0, true)
+            Some(Prefix2::single(0, true))
         }
     }
 
@@ -444,15 +446,15 @@ impl<'a> StaticRegexParser<'a> {
             b'v' => Some((self.literal(0x0b), false)),
             b'0' => {
                 let cp = self.parse_octal(0);
-                Some((self.code_point_prefix(cp), false))
+                Some((self.code_point_prefix(cp)?, false))
             }
             b'x' => {
                 let cp = self.parse_hex_escape(None)?;
-                Some((self.code_point_prefix(cp), false))
+                Some((self.code_point_prefix(cp)?, false))
             }
             b'z' => {
                 let cp = self.parse_hex_escape(Some(4))?;
-                Some((self.code_point_prefix(cp), false))
+                Some((self.code_point_prefix(cp)?, false))
             }
             b'{' => {
                 let save = self.pos;
@@ -649,11 +651,17 @@ impl<'a> StaticRegexParser<'a> {
                     ascii |= (u128::MAX >> (127 - hi)) & (u128::MAX << c);
                 }
                 if d >= 128 {
+                    if !self.case_sensitive {
+                        return None;
+                    }
                     wide = true;
                 }
             } else if c < 128 {
                 ascii |= 1u128 << c;
             } else {
+                if !self.case_sensitive {
+                    return None;
+                }
                 wide = true;
             }
         }
