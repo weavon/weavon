@@ -4,8 +4,8 @@
 mod fixtures;
 
 use weavon_plugin_kit::testing::{
-    Module, canonical_outline, check_no_host_error, check_pack, check_statuses, convert, module,
-    returned, run, status, usual_limits,
+    Module, canonical_outline, check_low_fuel, check_no_host_error, check_pack, check_statuses,
+    convert, module, returned, run, status, usual_limits,
 };
 use weavon_plugin_sdk::Failure;
 use weavon_wasm_filter::PluginError;
@@ -106,6 +106,84 @@ fn paragraph_with_many_words_ends_with_a_status_in_each_limit() {
     });
     let files: Vec<_> = files.collect();
     check_no_host_error(regional(), &files);
+}
+
+/// An Ichitaro document and an HWP document with one paragraph.
+fn documents_of(text: &str, is_bold: bool) -> [(&'static str, Vec<u8>); 2] {
+    let units = jtd::text(&format!("{text}\n"));
+    let (events, paragraph) = if is_bold {
+        let paragraph = para("").run(text, hwp::STRONG);
+        (jtd::change(jtd::BOLD), paragraph)
+    } else {
+        (Vec::new(), para(text))
+    };
+    let stream = jtd::text_stream(&units, &events);
+    let ichitaro = fixtures::cfb(&[("DocumentText", jtd::store(&[stream]))]);
+    [("Ichitaro", ichitaro), ("HWP", hwp::hwp(&[paragraph]))]
+}
+
+#[test]
+fn paragraph_with_short_words_or_quotes_ends_with_a_status_in_each_limit() {
+    let texts = [
+        ("a ", 28_000, true),
+        ("a ", 32_000, false),
+        ("a ", 280_000, true),
+        ("\"", 60_000, false),
+        ("\"", 110_000, false),
+        ("\"", 130_000, false),
+    ];
+    let files = texts.into_iter().flat_map(|(part, count, is_bold)| {
+        let files = documents_of(&part.repeat(count), is_bold);
+        files.map(|(format, file)| (format!("{format}, {count} of {part:?}"), file))
+    });
+    let files: Vec<_> = files.collect();
+    check_no_host_error(regional(), &files);
+}
+
+/// A Hangul document with a table of one column and `rows` rows.
+fn table_of(rows: u16) -> Vec<u8> {
+    let mut table = vec![hwp::table_properties(rows, 1, false)];
+    table.extend((0..rows).flat_map(|row| hwp::cell([0, row, 1, 1], vec![para("a")])));
+    hwp::hwp(&[para("").table(table)])
+}
+
+#[test]
+fn document_with_many_parts_ends_with_a_status_in_each_limit() {
+    let files = [2_000_u16, 4_201, 16_831, 30_000]
+        .into_iter()
+        .flat_map(|count| {
+            let paragraphs = |shape| vec![para("a b").shaped(shape); count.into()];
+            let ichitaro = jtd::text(&"a b\n".repeat(count.into()));
+            let page = (0..count).map(|line| text(20.0, 30.0 * f32::from(line), 3.0, "a b"));
+            let page = Content::default().text(&page.collect::<Vec<_>>());
+            let files = [
+                ("paragraphs", hwp::hwp(&paragraphs(0))),
+                ("list items", hwp::hwp(&paragraphs(hwp::BULLET))),
+                ("cells", table_of(count)),
+                (
+                    "paragraphs in a note",
+                    hwp::hwp(&[para("a").footnote(paragraphs(0))]),
+                ),
+                ("Ichitaro paragraphs", jtd::jtd(&ichitaro)),
+                ("OFD paragraphs", ofd::ofd(&[page])),
+            ];
+            files.map(|(name, file)| (format!("{count} {name}"), file))
+        });
+    let mut files: Vec<_> = files.collect();
+    let items = vec![para("a b").shaped(hwp::BULLET); 180_000];
+    files.push(("180000 list items".into(), hwp::hwp(&items)));
+    check_no_host_error(regional(), &files);
+}
+
+#[test]
+fn files_end_with_a_status_in_a_host_with_little_fuel() {
+    let files = damage::complete_files();
+    let names = ["HWP", "OFD", "Ichitaro"].map(String::from);
+    let mut files: Vec<_> = names.into_iter().zip(files).collect();
+    let equations = damage::cases().into_iter();
+    let equations = equations.filter(|(name, ..)| name.contains("equation"));
+    files.extend(equations.map(|(name, file, _)| (name.to_owned(), file)));
+    check_low_fuel(regional(), &files);
 }
 
 #[test]

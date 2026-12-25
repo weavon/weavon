@@ -755,7 +755,7 @@ pub fn text_cell(text: &str) -> Vec<Block> {
 
 #[cfg(test)]
 mod tests {
-    use weavon_ast::json::to_json;
+    use weavon_ast::json::{from_json, to_json};
     use weavon_ast::{Attr, Block, Inline, ListAttributes, Meta, Pandoc};
 
     use super::{
@@ -934,31 +934,50 @@ mod tests {
 
     #[test]
     fn nested_list_has_the_bytes_of_a_list_of_blocks() {
-        struct Node(usize);
+        #[derive(Clone)]
+        struct Node(&'static str, &'static str, Vec<Node>);
         impl Item for Node {
             fn texts(&self) -> (Cell, Cell) {
-                let emphasis = if self.0 == 1 { "" } else { "some words" };
-                (Cell::text("a b"), Cell::text(emphasis))
+                (Cell::text(self.0), Cell::text(self.1))
             }
             fn children(&self) -> Vec<Self> {
-                (0..self.0).map(Node).collect()
+                self.2.clone()
             }
         }
         fn blocks(node: &Node) -> Vec<Block> {
-            let mut text = words("a b");
-            if node.0 != 1 {
-                text.extend([Inline::Space, Inline::Emph(words("some words"))]);
+            let mut text = words(node.0);
+            let emphasis = words(node.1);
+            if !text.is_empty() && !emphasis.is_empty() {
+                text.push(Inline::Space);
             }
-            let children = node.children();
+            if !emphasis.is_empty() {
+                text.push(Inline::Emph(emphasis));
+            }
             let mut item = vec![Block::Plain(text)];
-            if !children.is_empty() {
-                item.push(Block::BulletList(children.iter().map(blocks).collect()));
+            if !node.2.is_empty() {
+                item.push(Block::BulletList(node.2.iter().map(blocks).collect()));
             }
             item
         }
-        let nodes = [Node(3), Node(0), Node(1)];
+        let leaves = vec![
+            Node("a b", "some words", Vec::new()),
+            Node("", "some words", Vec::new()),
+            Node("a b", "", Vec::new()),
+            Node("", "", Vec::new()),
+        ];
+        let nodes = [Node("a", "", leaves.clone()), Node("", "b", leaves)];
         let list = Block::BulletList(nodes.iter().map(blocks).collect());
         let expected = written(|doc| doc.block(&list).unwrap());
-        assert_eq!(written(|doc| doc.nested_list(&nodes).unwrap()), expected);
+        let actual = written(|doc| doc.nested_list(&nodes).unwrap());
+        assert_eq!(actual, expected);
+        from_json(&actual).unwrap();
+    }
+
+    #[test]
+    fn table_with_no_column_has_no_header_row() {
+        let expected = written(|doc| doc.block(&table(Vec::new(), Vec::new())).unwrap());
+        let actual = written(|doc| doc.table(&[], []).unwrap());
+        assert_eq!(actual, expected);
+        from_json(&actual).unwrap();
     }
 }

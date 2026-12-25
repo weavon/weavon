@@ -8,15 +8,15 @@ use provenance::digest::Algorithm;
 use weavon_core::byte_source::ByteSource;
 use weavon_core::{Context, PureHost};
 use weavon_plugin_kit::testing::{
-    Module, canonical_outline, check_no_host_error, check_pack, check_statuses, convert, module,
-    returned, run, status, usual_limits,
+    Module, canonical_outline, check_low_fuel, check_no_host_error, check_pack, check_statuses,
+    convert, module, returned, run, status, usual_limits,
 };
 use weavon_plugin_sdk::{Failure, run_on_bytes};
 use weavon_wasm_filter::{PluginError, PluginLimits, run_plugin_to_writer_with_context};
 
 use fixtures::archive::{FILE, PAX, gzip, pax, tar, tar_entry};
 use fixtures::tampered::{self, FORGED, Tampered, bag_tar, borrowed};
-use fixtures::{complete_files, damage, long, trail};
+use fixtures::{complete_files, damage, long, namespaces, trail};
 
 const LIMIT: i32 = Failure::Limit.status();
 
@@ -243,6 +243,26 @@ fn files_with_much_work_and_little_output_end_with_a_status_in_a_restricted_run(
 #[test]
 fn files_with_one_long_part_end_with_a_status_in_each_limit() {
     check_no_host_error(provenance(), &long::cases());
+}
+
+#[test]
+fn files_with_many_namespaces_end_with_a_status_in_each_limit() {
+    check_no_host_error(provenance(), &namespaces::cases());
+}
+
+#[test]
+fn files_end_with_a_status_in_a_host_with_little_fuel() {
+    let files = complete_files().into_iter();
+    let mut files: Vec<_> = files.map(|(name, file)| (name.to_owned(), file)).collect();
+    files.extend(long::cases());
+    let text = " \n".repeat(4 << 20);
+    let mut archive = gzip(text.as_bytes());
+    files.push(("a gzip file".into(), archive.clone()));
+    archive.splice(3..4, [1 << 4]);
+    let comment = b" ".repeat(4 << 20);
+    archive.splice(10..10, [&comment[..], &[0]].concat());
+    files.push(("a gzip file with a long comment".into(), archive));
+    check_low_fuel(provenance(), &files);
 }
 
 /// The digests must leave sufficient fuel for the output.

@@ -564,6 +564,10 @@ fn in_each_limit(check: &(dyn Fn(&PluginLimits) + Sync)) {
         PluginLimits::default(),
         usual_limits(),
     ];
+    with_limits(limits, check);
+}
+
+fn with_limits(limits: [PluginLimits; 3], check: &(dyn Fn(&PluginLimits) + Sync)) {
     std::thread::scope(|scope| {
         for limits in limits {
             scope.spawn(move || check(&limits));
@@ -575,17 +579,31 @@ fn in_each_limit(check: &(dyn Fn(&PluginLimits) + Sync)) {
 /// of [`check_statuses`]. The run must succeed or end with [`Failure::Limit`]. It must
 /// not use all the fuel or all the memory of the host.
 pub fn check_no_host_error(module: &Module, files: &[(String, Vec<u8>)]) {
-    in_each_limit(&|limits| {
-        for (name, input) in files {
-            let (result, _) = run_with(module, input, limits);
-            let is_correct = match &result {
-                Ok(_) => true,
-                Err(PluginError::PluginReturned(status)) => *status == Failure::Limit.status(),
-                Err(_) => false,
-            };
-            assert!(is_correct, "{name}, {} units: {result:?}", limits.max_fuel);
-        }
+    in_each_limit(&|limits| no_host_error(module, files, limits));
+}
+
+/// Runs `module` on each of `files`, which are a name and an input, in hosts that have
+/// less fuel than [`PluginLimits::restricted`]. The run must succeed or end with
+/// [`Failure::Limit`].
+pub fn check_low_fuel(module: &Module, files: &[(String, Vec<u8>)]) {
+    let limits = [10_000, 100_000, 1_000_000].map(|fuel| {
+        let mut limits = PluginLimits::restricted();
+        limits.max_fuel = fuel;
+        limits
     });
+    with_limits(limits, &|limits| no_host_error(module, files, limits));
+}
+
+fn no_host_error(module: &Module, files: &[(String, Vec<u8>)], limits: &PluginLimits) {
+    for (name, input) in files {
+        let (result, _) = run_with(module, input, limits);
+        let is_correct = match &result {
+            Ok(_) => true,
+            Err(PluginError::PluginReturned(status)) => *status == Failure::Limit.status(),
+            Err(_) => false,
+        };
+        assert!(is_correct, "{name}, {} units: {result:?}", limits.max_fuel);
+    }
 }
 
 /// The outline of the output of `module` for `input`. The run must succeed.

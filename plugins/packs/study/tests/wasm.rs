@@ -5,8 +5,8 @@ mod fixtures;
 
 use study::package::{self, Card, Content, Deck};
 use weavon_plugin_kit::testing::{
-    Module, canonical_outline, check_no_host_error, check_pack, check_statuses, convert, module,
-    returned, run, status, usual_limits,
+    Module, canonical_outline, check_low_fuel, check_no_host_error, check_pack, check_statuses,
+    convert, module, returned, run, status, usual_limits,
 };
 use weavon_plugin_sdk::Failure;
 use weavon_wasm_filter::{PluginError, PluginLimits};
@@ -109,12 +109,39 @@ fn quiz_of_one_thousand_questions_fits_only_the_usual_limits() {
 }
 
 #[test]
+fn files_with_too_many_notes_or_questions_end_with_a_status_in_each_limit() {
+    let files = [
+        ("notes", package_of(1_320, "A question", BACK)),
+        ("notes", package_of(1_330, "A question", BACK)),
+        ("questions", fixtures::quiz_of(350).into_bytes()),
+        ("questions", fixtures::quiz_of(7_100).into_bytes()),
+    ];
+    let files = files.map(|(name, file)| (format!("{name}, {} bytes", file.len()), file));
+    check_no_host_error(study(), &files);
+}
+
+#[test]
 fn note_with_one_long_text_ends_with_a_status_in_each_limit() {
     let files = [1_575_000, 3_000_000].map(|len: usize| {
         let file = package_of(1, FRONT, &"a b ".repeat(len / 4));
         (format!("{len} bytes"), file)
     });
     check_no_host_error(study(), &files);
+}
+
+#[test]
+fn files_end_with_a_status_in_a_host_with_little_fuel() {
+    let quiz = fixtures::quiz_of(1_000).into_bytes();
+    let blank = [QUIZ.as_bytes(), &b"\n".repeat(3 << 20)].concat();
+    let files = [
+        ("a new package", NEW.to_vec()),
+        ("an old package", OLD.to_vec()),
+        ("a quiz", QUIZ.into()),
+        ("a long quiz", quiz),
+        ("a quiz with empty lines", blank),
+    ];
+    let files = files.map(|(name, file)| (name.to_owned(), file));
+    check_low_fuel(study(), &files);
 }
 
 #[test]

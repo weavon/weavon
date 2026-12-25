@@ -360,3 +360,26 @@ impl<'b> Elements<'b> {
         self.next()?.time().ok_or(Failure::Malformed)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{BMP_STRING, Element};
+
+    /// A `BMPString` has only characters of the basic multilingual plane (X.680,
+    /// section 41.15).
+    #[test]
+    fn bmp_string_has_no_surrogate() {
+        let text = |units: &[u16]| {
+            let content: Vec<u8> = units.iter().flat_map(|unit| unit.to_be_bytes()).collect();
+            let tag = BMP_STRING;
+            let content = &content;
+            Element { tag, content }.text()
+        };
+        let plane = [0x41, 0xD7FF, 0xE000, 0xFFFD];
+        assert_eq!(text(&plane).as_deref(), Some("A\u{D7FF}\u{E000}\u{FFFD}"));
+        let emoji: Vec<u16> = "\u{1F600}".encode_utf16().collect();
+        for units in [&emoji[..], &[0xD83D], &[0x41, 0xDE00]] {
+            assert_eq!(text(units), None, "{units:X?}");
+        }
+    }
+}

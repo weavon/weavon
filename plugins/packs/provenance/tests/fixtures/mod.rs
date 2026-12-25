@@ -13,6 +13,7 @@ pub(crate) mod der;
 pub(crate) mod headers;
 pub(crate) mod long;
 pub(crate) mod names;
+pub(crate) mod namespaces;
 pub(crate) mod signed;
 pub(crate) mod tampered;
 
