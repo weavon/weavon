@@ -442,44 +442,7 @@ enum BodyItem {
 /// `w:tc` in the table.
 type CellSources = Vec<(PandocCell, u32)>;
 
-/// Only active levels need storage. A nested list can finish before its parent.
-#[derive(Default)]
-struct ListCounters {
-    levels: Vec<(i64, Vec<(Text, i64)>)>,
-}
-
-impl ListCounters {
-    fn reset_deeper(&mut self, level: i64) {
-        while self.levels.last().is_some_and(|(n, _)| *n > level) {
-            self.levels.pop();
-        }
-    }
-
-    fn previous(&self, level: i64, id: &str) -> Option<i64> {
-        let index = self.levels.binary_search_by_key(&level, |&(n, _)| n).ok()?;
-        self.levels
-            .at(index)
-            .1
-            .iter()
-            .find_map(|(k, v)| (k.as_str() == id).then_some(*v))
-    }
-
-    fn record(&mut self, level: i64, id: Text, value: i64) {
-        let index = match self.levels.binary_search_by_key(&level, |&(n, _)| n) {
-            Ok(index) => index,
-            Err(index) => {
-                self.levels.insert_at(index, (level, Vec::new()));
-                index
-            }
-        };
-        let entries = &mut self.levels.at_mut(index).1;
-        if let Some((_, existing)) = entries.iter_mut().find(|(k, _)| *k == id) {
-            *existing = value;
-        } else {
-            entries.push((id, value));
-        }
-    }
-}
+use blocks::ListCounters;
 
 /// Returns true when `last` is an empty paragraph equal to `before`. The
 /// blocks skip each empty paragraph, so the second one changes no output.
@@ -1001,25 +964,4 @@ fn has_edge_ws(text: &str) -> bool {
     let bytes = text.as_bytes();
     matches!(bytes.first(), Some(b' ' | b'\t' | b'\n' | b'\r'))
         || matches!(bytes.last(), Some(b' ' | b'\t' | b'\n' | b'\r'))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::ListCounters;
-
-    #[test]
-    fn a_parent_resets_only_deeper_list_counters() {
-        let mut counters = ListCounters::default();
-        counters.record(i64::MAX, "child".into(), 3);
-        counters.record(0, "first".into(), 4);
-        counters.record(0, "second".into(), 7);
-        counters.record(0, "first".into(), 5);
-        counters.reset_deeper(i64::MAX);
-        assert_eq!(counters.previous(i64::MAX, "child"), Some(3));
-
-        counters.reset_deeper(0);
-        assert_eq!(counters.previous(i64::MAX, "child"), None);
-        assert_eq!(counters.previous(0, "first"), Some(5));
-        assert_eq!(counters.previous(0, "second"), Some(7));
-    }
 }

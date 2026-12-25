@@ -126,7 +126,7 @@ impl Renderer<'_> {
 
     /// Returns the `w:author` value of a comment. A comment with no `author`
     /// pair gets the author `unknown` with native tracked changes, because
-    /// OOXML requires the attribute. Compat mode omits it, as Pandoc 3.14
+    /// OOXML requires the attribute. Compat mode omits it, as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->
     /// does.
     pub(super) fn comment_author<'a>(&self, attr: &'a Attr) -> Option<&'a str> {
         attr.get("author")
@@ -236,7 +236,7 @@ impl Renderer<'_> {
         result.map(|()| true)
     }
 
-    /// Writes an `insertion` or `deletion` span as Pandoc 3.14 does: the
+    /// Writes an `insertion` or `deletion` span as <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> does: the
     /// span bookmark around one `w:ins` or `w:del` element with the span
     /// content. The text of a deletion and of its notes becomes
     /// `w:delText`. Returns `false`, and writes nothing, for another span.
@@ -330,7 +330,7 @@ impl Renderer<'_> {
     /// `false`, and writes nothing, when neither native mode nor
     /// `x_criticmarkup` is active or the span has no `comment` class. Without
     /// native mode or `x_criticmarkup`, the span text stays in the body, as in
-    /// Pandoc 3.14.
+    /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
     pub(super) fn comment_span(
         &mut self,
         out: &mut Xml,

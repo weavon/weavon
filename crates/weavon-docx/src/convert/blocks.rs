@@ -9,13 +9,14 @@ use weavon_core::shared::stringify;
 use weavon_core::{Error, TrackChanges};
 
 use super::formatting::{is_space, trim_para_edges_in_place};
-use super::{BodyItem, Converter, ListCounters, ParaMarkChange, ParsedPara};
+use super::{BodyItem, Converter, ParaMarkChange, ParsedPara};
 use crate::numbering::{ListKind, ResolvedListItem};
 use crate::styles::{StyleNames, heading_info};
 
 mod lists;
 mod mark_merge;
 
+pub(super) use self::lists::ListCounters;
 use self::lists::{ListRoot, OpenItem, is_list_continuation};
 
 impl<'a, 'b> Converter<'a, 'b> {
