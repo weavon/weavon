@@ -1449,15 +1449,23 @@ and the [local licence](../third_party/licences/typst-codex.txt).
   (MIT) has a safe interface for them, but it panics on some results of the
   system (`expect` in `Acl::len`, `Acl::get_ace` and `Acl::revision_level`),
   and its last release is from 2021.
-- **Why.** `exacl` on macOS and `rustix` on Linux give each fact through a
-  safe interface, so the workspace keeps `#![forbid(unsafe_code)]`. The
+- **Why.** `exacl` on macOS and `rustix` on Linux give each fact of a path
+  through a safe interface, so `weavon-core` keeps `#![forbid(unsafe_code)]`. The
   Linux format of the extended attribute is small and stable (version 2,
   8-byte entries), and its parser has a unit test. All facts of an entry on
   Linux come from one open file, and Weavon reads its list through
-  `/proc/self/fd`. For an entry of an open folder on macOS, `exacl` reads the
-  path `/.vol/DEVICE/INODE`, which names the file itself. A second file that
-  takes the place of the entry during the check then gives no mix of the
-  facts of two files.
+  `/proc/self/fd`. For an entry of an open folder on macOS, `getattrlistat`
+  gives the list, the device and the inode number in one call that starts at
+  the open folder. A second file that takes the place of the entry during the
+  check then gives no mix of the facts of two files. The path
+  `/.vol/DEVICE/INODE` does not have this property. macOS 15 finds the path of
+  the inode first and then opens that path, so the list can come from a
+  different file. `exacl` reads only a path, and `acl_get_fd_np` needs an open
+  file, which an entry without the read permission does not give. So
+  `crates/weavon-alloc/src/macos_acl.rs` declares `getattrlistat` and
+  `mbr_uuid_to_id`, and `weavon-core` reads the buffer with safe code. The
+  tests compare each result with `exacl`, which still reads the list for
+  `NativeHost`.
 - **Licence.** `exacl` is MIT and brings `uuid` (Apache-2.0 OR MIT) on
   macOS. `rustix` and `linux-raw-sys` are Apache-2.0 WITH LLVM-exception OR
   Apache-2.0 OR MIT; Weavon uses them under MIT. No code is copied.

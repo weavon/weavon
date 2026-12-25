@@ -716,6 +716,8 @@ boundary.
   memory limit.
   `crates/weavon-alloc/src/lazy_imports.rs` calls the C code of the program for
   Apple silicon that finds macOS functions at their first call.
+  `crates/weavon-alloc/src/macos_acl.rs` calls the two macOS functions that
+  read an access control list through an open folder.
 
 `--sandbox` restricts file and network access, as in Pandoc. In <!-- fact:weavon_version_v -->v0.3.2<!-- /fact -->, the
 sandbox also applies to Typst and Org include directives. The HTML writer is

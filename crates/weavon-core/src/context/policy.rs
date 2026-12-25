@@ -155,8 +155,8 @@ impl CapabilityPolicy {
 /// an entry outside the roots. A method that acts on a link itself, such as
 /// [`Host::remove_file`], needs the link and its target in a root.
 /// [`Host::entry_access`] reads the access control list of the open entry on
-/// Linux. On macOS, it finds the list by the device and the inode number of
-/// the entry, and checks that the entry is still in the open folder.
+/// Linux. On macOS, one call in the open folder gives the list and the inode
+/// number of the entry, and the host refuses the list of a different entry.
 ///
 /// On Windows, a read refuses a link that takes the place of the file. The
 /// host cannot prevent this race for another access on Windows, on other
