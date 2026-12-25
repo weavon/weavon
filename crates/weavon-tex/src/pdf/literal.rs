@@ -9,7 +9,7 @@ use crate::drawing::{Color, Segment};
 use crate::engine::{Engine, Run};
 use crate::error::Problem;
 use crate::pdf::image::BIG_POINT;
-use crate::values::{Value, entry};
+use crate::values::{Value, entry, token_size};
 
 const KNOWN: [&str; 34] = [
     "m", "l", "c", "v", "y", "re", "h", "W", "W*", "n", "S", "s", "f", "F", "f*", "B", "B*", "b",
@@ -30,25 +30,23 @@ struct Words<'a> {
 }
 
 impl Words<'_> {
-    fn end_of_group(&self) -> usize {
-        let bytes = &self.text.as_bytes()[self.at..];
+    /// Returns the end of a string or of a dictionary.
+    fn end_of_operand(&self) -> usize {
+        let bytes = self.text.as_bytes();
+        let mut at = self.at;
         let mut depth = 0_usize;
-        let mut escaped = false;
-        for (index, byte) in bytes.iter().enumerate() {
-            match byte {
-                _ if escaped => escaped = false,
-                b'\\' => escaped = true,
-                b'(' | b'<' => depth += 1,
-                b')' | b'>' => {
-                    depth = depth.saturating_sub(1);
-                    if depth == 0 {
-                        return self.at + index + 1;
-                    }
-                }
+        while let Some(size) = token_size(&bytes[at..]) {
+            match &bytes[at..at + size] {
+                b"<<" => depth += 1,
+                b">>" => depth -= 1,
                 _ => {}
             }
+            at += size;
+            if depth == 0 {
+                return at;
+            }
         }
-        self.text.len()
+        bytes.len()
     }
 }
 
@@ -65,7 +63,7 @@ impl Iterator for Words<'_> {
         self.at = start;
         let first = rest.chars().next()?;
         let (word, end) = match first {
-            '(' | '<' => (Word::Operand, self.end_of_group()),
+            '(' | '<' => (Word::Operand, self.end_of_operand()),
             '[' | ']' | '{' | '}' | ')' | '>' => (Word::Operator, start + 1),
             _ => {
                 let is_end = |ch: char| ch.is_ascii_whitespace() || "()<>[]{}/%".contains(ch);

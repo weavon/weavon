@@ -18,7 +18,7 @@ use crate::scaled::Scaled;
 use crate::ship::{EnclosingBox, Item, Medium, Point, Shipper};
 use crate::special::{LinkForm, Place, Target, action_target, border_of, target_of};
 use crate::token::TokenList;
-use crate::values::{Value, first_value};
+use crate::values::{Value, unescaped};
 
 #[derive(Debug)]
 pub(crate) enum PageMark {
@@ -443,14 +443,8 @@ impl Engine<'_> {
     fn anchor_of(&mut self, name: &Identifier) -> Run<Anchor> {
         Ok(match name {
             Identifier::Number(number) => Anchor::Number(*number),
-            Identifier::Name(name) => {
-                let name = self.host_text(name)?;
-                // The name has the escapes of a PDF string.
-                match first_value(&format!("({name})")) {
-                    Some(Value::Text(name)) => Anchor::Name(name.into()),
-                    _ => Anchor::Name(name),
-                }
-            }
+            // The name has the escapes of a PDF string.
+            Identifier::Name(name) => Anchor::Name(unescaped(&self.host_text(name)?).into()),
         })
     }
 

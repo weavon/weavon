@@ -122,8 +122,10 @@ impl<'a> Reader<'a> {
             Value::Dictionary(self.values(">>", depth)?)
         } else if self.skips("[") {
             Value::List(self.values("]", depth)?)
-        } else if self.skips("(") {
-            Value::Text(self.string()?)
+        } else if self.rest.starts_with('(') {
+            let (string, rest) = self.rest.split_at(string_size(self.rest.as_bytes())?);
+            self.rest = rest;
+            Value::Text(unescaped(&string[1..string.len() - 1]))
         } else if self.skips("<") {
             let (digits, rest) = self.rest.split_once('>')?;
             self.rest = rest;
@@ -152,35 +154,60 @@ impl<'a> Reader<'a> {
         self.rest = rest;
         word
     }
+}
 
-    fn string(&mut self) -> Option<String> {
-        let mut text = Vec::new();
-        let mut depth = 1;
-        let bytes = self.rest.as_bytes();
-        let mut at = 0;
-        loop {
-            let byte = *bytes.get(at)?;
-            at += 1;
-            match byte {
-                b'(' => depth += 1,
-                b')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        self.rest = self.rest.get(at..)?;
-                        return Some(text_of(text));
-                    }
-                }
-                b'\\' => {
-                    let (escaped, size) = escape(bytes.get(at..)?)?;
-                    text.extend(escaped);
-                    at += size;
-                    continue;
-                }
-                _ => {}
+/// Returns the size of the string at the start of `bytes`, with its
+/// parentheses. Returns `None` when the string has no end.
+fn string_size(bytes: &[u8]) -> Option<usize> {
+    let mut depth = 0_usize;
+    let mut is_escaped = false;
+    let end = bytes.iter().position(|byte| {
+        match byte {
+            _ if is_escaped => {
+                is_escaped = false;
+                return false;
             }
-            text.push(byte);
+            b'\\' => is_escaped = true,
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            _ => {}
         }
+        depth == 0
+    })?;
+    Some(end + 1)
+}
+
+/// Returns the size of the first token of `bytes`. A blank is a token. Returns
+/// `None` at the end of the bytes and for a string that has no end.
+pub(crate) fn token_size(bytes: &[u8]) -> Option<usize> {
+    let size_to = |is_end: fn(u8) -> bool| {
+        let rest = bytes.iter().skip(1);
+        1 + rest.take_while(|byte| !is_end(**byte)).count()
+    };
+    let ends_word = |byte: u8| is_word_end(char::from(byte));
+    match bytes {
+        [b'(', ..] => string_size(bytes),
+        [b'<', b'<', ..] | [b'>', b'>', ..] => Some(2),
+        [b'<', ..] => Some(1 + bytes.iter().position(|byte| *byte == b'>')?),
+        [b'%', ..] => Some(size_to(|byte| matches!(byte, b'\r' | b'\n'))),
+        [b'/', ..] => Some(size_to(ends_word)),
+        [first, ..] if ends_word(*first) => Some(1),
+        [_, ..] => Some(size_to(ends_word)),
+        [] => None,
     }
+}
+
+/// Reads the text between the parentheses of a string.
+pub(crate) fn unescaped(text: &str) -> String {
+    let mut rest = text.as_bytes();
+    let mut bytes = Vec::new();
+    while let [byte, after @ ..] = rest {
+        let escape = (*byte == b'\\').then(|| escape(after)).flatten();
+        let (byte, size) = escape.unwrap_or((Some(*byte), 0));
+        bytes.extend(byte);
+        rest = &after[size..];
+    }
+    text_of(bytes)
 }
 
 fn is_word_end(ch: char) -> bool {
@@ -219,7 +246,7 @@ fn hexadecimal(digits: &str) -> Option<String> {
     Some(text_of(bytes.collect()))
 }
 
-pub(crate) fn text_of(bytes: Vec<u8>) -> String {
+fn text_of(bytes: Vec<u8>) -> String {
     // The mark of the byte order starts a text in UTF-16.
     if let Some(units) = bytes.strip_prefix(b"\xfe\xff") {
         let (units, _) = units.as_chunks::<2>();

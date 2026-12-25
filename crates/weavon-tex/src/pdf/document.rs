@@ -8,7 +8,7 @@ use crate::pdf::node::Action;
 use crate::primitives::PdfMode;
 use crate::special::Target;
 use crate::token::TokenList;
-use crate::values::{Value, all_values, entry, first_value, text_of};
+use crate::values::{all_values, entry, unescaped};
 
 /// The identifier of a destination or of a thread.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -115,14 +115,6 @@ impl Document {
     }
 }
 
-/// Reads a title, which has the escapes of a PDF string.
-fn title_of(text: &str) -> Rc<str> {
-    match first_value(&format!("({text})")) {
-        Some(Value::Text(title)) => title.into(),
-        _ => text_of(text.as_bytes().to_vec()).into(),
-    }
-}
-
 impl Engine<'_> {
     pub(crate) fn add_document_text(&mut self, command: PdfMode, text: Rc<str>) -> Run<()> {
         let document = &mut self.pdf.document;
@@ -158,9 +150,10 @@ impl Engine<'_> {
         title: &TokenList,
     ) -> Run<()> {
         let target = self.link_form(&TokenList::default(), action)?.target;
-        let title = self.host_text(title)?;
+        // The title has the escapes of a PDF string.
+        let title = unescaped(&self.host_text(title)?).into();
         let attributes = self.host_text(attributes)?;
-        self.push_outline(title_of(&title), target, count, attributes)
+        self.push_outline(title, target, count, attributes)
     }
 
     pub(crate) fn push_outline(

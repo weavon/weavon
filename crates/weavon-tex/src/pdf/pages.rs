@@ -10,7 +10,7 @@ use flate2::bufread::ZlibDecoder;
 use crate::budget::MeteredVec;
 use crate::engine::{Engine, Run};
 use crate::files::BYTES_PER_STEP;
-use crate::values::{Value, entry, first_value};
+use crate::values::{Value, entry, first_value, token_size};
 
 const MAX_OBJECT_BYTES: usize = 1 << 20;
 
@@ -50,13 +50,35 @@ struct Inherited {
     rotation: Option<f64>,
 }
 
-fn find(bytes: &[u8], word: &[u8]) -> Option<usize> {
-    bytes.windows(word.len()).position(|window| window == word)
+/// Returns the first place of one of the words, and this word.
+fn find<'w>(bytes: &[u8], words: &[&'w [u8]]) -> Option<(usize, &'w [u8])> {
+    (0..bytes.len()).find_map(|at| {
+        let word = words.iter().find(|word| bytes[at..].starts_with(word))?;
+        Some((at, *word))
+    })
 }
 
-fn stream_or_object_end(bytes: &[u8]) -> usize {
-    let is_end = |window: &[u8]| window == b"stream" || window == b"endobj";
-    bytes.windows(6).position(is_end).unwrap_or(bytes.len())
+/// Returns the end of the values of an object or of a trailer. A word in a
+/// string, in a name or in a comment is not the end.
+fn end_of_values(engine: &mut Engine, bytes: &[u8]) -> Run<usize> {
+    const ENDS: [&[u8]; 5] = [b"stream", b"endstream", b"endobj", b"trailer", b"startxref"];
+    let mut at = 0;
+    while let rest @ [first, ..] = &bytes[at..] {
+        let size = match token_size(rest) {
+            Some(size) => size,
+            None => {
+                engine.charge(rest.len())?;
+                1
+            }
+        };
+        if !matches!(first, b'(' | b'/' | b'%')
+            && let Some((end, _)) = find(&rest[..size], &ENDS)
+        {
+            return Ok(at + end);
+        }
+        at += size;
+    }
+    Ok(at)
 }
 
 /// Reads the number `7` from the end of the text `7 0 `.
@@ -90,14 +112,20 @@ impl<'a> PdfFile<'a> {
             root: 0,
         };
         let mut at = 0;
-        while let Some(next) = find(&bytes[at..], b"obj") {
+        while let Some((next, word)) = find(&bytes[at..], &[b"obj", b"trailer"]) {
             engine.charge(1)?;
-            let word = at + next;
-            at = word + 3;
-            let Some(number) = object_number(&bytes[..word]) else {
+            let before = &bytes[..at + next];
+            at += next + word.len();
+            if word == b"trailer" {
+                let end = at + end_of_values(engine, &bytes[at..])?;
+                file.read_trailer(engine, &bytes[at..end])?;
+                at = end;
+                continue;
+            }
+            let Some(number) = object_number(before) else {
                 continue;
             };
-            let end = at + stream_or_object_end(&bytes[at..]);
+            let end = at + end_of_values(engine, &bytes[at..])?;
             file.objects.push(Found {
                 number,
                 stream: None,
@@ -110,7 +138,6 @@ impl<'a> PdfFile<'a> {
             };
         }
         file.objects.sort_by_key(|found| found.number);
-        file.read_trailers(engine)?;
         Ok((file.root > 0).then_some(file))
     }
 
@@ -126,7 +153,7 @@ impl<'a> PdfFile<'a> {
         let get = |name: &str| values.and_then(|values| entry(values, &[name]));
         let size = match number_of(get("Length")).map(|size| size as usize) {
             Some(size) if ends_stream(after.get(size..).unwrap_or(&[])) => size,
-            _ => find(after, b"endstream").unwrap_or(after.len()),
+            _ => find(after, &[b"endstream"]).map_or(after.len(), |(end, _)| end),
         };
         match get("Type") {
             Some(Value::Name("XRef")) => {
@@ -135,16 +162,20 @@ impl<'a> PdfFile<'a> {
                 }
             }
             Some(Value::Name("ObjStm")) => {
-                let has_filter = match get("Filter") {
-                    Some(Value::Name("FlateDecode")) => true,
-                    Some(Value::List(names)) => names[..] == [Value::Name("FlateDecode")],
-                    _ => false,
+                let filters = match get("Filter") {
+                    None | Some(Value::Other) => &[],
+                    Some(Value::List(names)) => &names[..],
+                    Some(name) => std::slice::from_ref(name),
                 };
-                let numbers = [number_of(get("N")), number_of(get("First"))];
-                if let ([Some(count), Some(first)], true, None) =
-                    (numbers, has_filter, get("DecodeParms"))
-                {
-                    let objects = inflate(engine, &after[..size])?;
+                let contents = &after[..size];
+                let objects = match (filters, get("DecodeParms")) {
+                    ([], _) => read_all(engine, contents)?,
+                    ([Value::Name("FlateDecode")], None) => {
+                        read_all(engine, ZlibDecoder::new(contents))?
+                    }
+                    _ => return Ok(data + size),
+                };
+                if let [Some(count), Some(first)] = [get("N"), get("First")].map(number_of) {
                     self.add_objects(engine, objects, count as usize, first as usize)?;
                 }
             }
@@ -185,20 +216,12 @@ impl<'a> PdfFile<'a> {
         Ok(())
     }
 
-    fn read_trailers(&mut self, engine: &mut Engine) -> Run<()> {
-        let bytes = self.bytes;
-        let mut at = 0;
-        while let Some(next) = find(&bytes[at..], b"trailer") {
-            at += next + "trailer".len();
-            let end = find(&bytes[at..], b"startxref").map_or(bytes.len(), |size| at + size);
-            let text = lossy_text_of(engine, &bytes[at..end])?;
-            let value = text.as_deref().and_then(first_value);
-            let values = value.as_ref().and_then(Value::as_dictionary);
-            if let Some(Value::Reference(root)) = values.and_then(|values| entry(values, &["Root"]))
-            {
-                self.root = *root;
-            }
-            at = end;
+    fn read_trailer(&mut self, engine: &mut Engine, bytes: &[u8]) -> Run<()> {
+        let text = lossy_text_of(engine, bytes)?;
+        let value = text.as_deref().and_then(first_value);
+        let values = value.as_ref().and_then(Value::as_dictionary);
+        if let Some(Value::Reference(root)) = values.and_then(|values| entry(values, &["Root"])) {
+            self.root = *root;
         }
         Ok(())
     }
@@ -398,11 +421,10 @@ fn lossy_text_of<'b>(
     Ok(Some(String::from_utf8_lossy(bytes)))
 }
 
-fn inflate(engine: &mut Engine, bytes: &[u8]) -> Run<MeteredVec<u8>> {
+fn read_all(engine: &mut Engine, mut data: impl Read) -> Run<MeteredVec<u8>> {
     let mut out = MeteredVec::new(&engine.meter);
-    let mut decoder = ZlibDecoder::new(bytes);
     let mut chunk = [0; 4096];
-    while let Ok(size) = decoder.read(&mut chunk)
+    while let Ok(size) = data.read(&mut chunk)
         && size > 0
     {
         engine.charge(1 + size / BYTES_PER_STEP)?;
