@@ -281,9 +281,18 @@ fn to_u32(n: usize, t: [u8; 4]) -> Result<u32, FontError> {
 /// Returns searchRange, entrySelector and rangeShift for `n` items of `size`
 /// bytes.
 fn search_params(n: u16, size: u16) -> [u16; 3] {
-    let sel = n.checked_ilog2().unwrap_or(0) as u16;
-    let range = if n == 0 { 0 } else { size << sel };
-    [range, sel, n.saturating_mul(size).saturating_sub(range)]
+    let sel = n.checked_ilog2().unwrap_or(0);
+    let total = u32::from(n) * u32::from(size);
+    let range = if n == 0 {
+        0
+    } else {
+        u32::from(size).checked_shl(sel).unwrap_or(u32::MAX)
+    };
+    [
+        u16::try_from(range).unwrap_or(u16::MAX),
+        sel as u16,
+        u16::try_from(total.saturating_sub(range)).unwrap_or(u16::MAX),
+    ]
 }
 
 /// The traversal state of one glyph in [`closure`].
