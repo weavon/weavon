@@ -3,7 +3,7 @@ use super::*;
 const UTF8_CHECKPOINT_SHIFT: u32 = 12;
 const UTF8_CHECKPOINT_STRIDE: usize = 1 << UTF8_CHECKPOINT_SHIFT;
 
-#[inline]
+#[inline(never)]
 fn count_utf8_chars(bytes: &[u8]) -> usize {
     const HI: u64 = 0x8080_8080_8080_8080;
     let (chunks, remainder) = bytes.as_chunks::<8>();
@@ -49,7 +49,7 @@ fn build_utf8_checkpoints(bytes: &[u8], context: &Context) -> Option<Vec<usize>>
     Some(checkpoints)
 }
 
-#[inline]
+#[inline(never)]
 fn utf8_prefix_chars(checkpoints: &[usize], bytes: &[u8], offset: usize) -> usize {
     let block = offset >> UTF8_CHECKPOINT_SHIFT;
     let block_start = block << UTF8_CHECKPOINT_SHIFT;

@@ -100,35 +100,35 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.restore_numbers(numbers);
     }
 
-    fn fast_list_env(&mut self, environment: &str, blocks: &mut Vec<Block>) -> R<bool> {
-        if !plain_scans()
-            && self
-                .source_position()
-                .is_some_and(|at| self.div_rule.failed.get(at).is_some())
-        {
-            return Ok(false);
-        }
+    fn run_fast_list_group(&mut self, environment: &str, blocks: &mut Vec<Block>) -> R<bool> {
         let saved_pos = self.position;
         let saved_bumps = self.bumps;
         let saved_unread = self.unread;
         let saved_quotes = self.quote_kinds.len();
         let numbers = self.number_mark();
         let prev_len = blocks.len();
-        let res = self.group(|parser| match parser.fast_list(environment, blocks) {
-            Ok(handled) => Ok(handled),
-            Err(Stop::Unexpected(_)) => {
-                blocks.truncate(prev_len);
-                parser.rollback_fast_env(saved_pos, saved_bumps, None, saved_quotes, numbers);
-                if parser.native_features {
-                    parser.skip_raw_environment(environment, RawEnd::Own)?;
-                    return Ok(true);
+        let res = self.group(|parser| {
+            let parsed = if environment == "description" {
+                parser.fast_description_inner(blocks)
+            } else {
+                parser.fast_list(environment, blocks)
+            };
+            match parsed {
+                Ok(handled) => Ok(handled),
+                Err(Stop::Unexpected(_)) => {
+                    blocks.truncate(prev_len);
+                    parser.rollback_fast_env(saved_pos, saved_bumps, None, saved_quotes, numbers);
+                    if parser.native_features {
+                        parser.skip_raw_environment(environment, RawEnd::Own)?;
+                        return Ok(true);
+                    }
+                    if let Some(position) = parser.source_position() {
+                        parser.div_rule.failed.insert(position, ());
+                    }
+                    Ok(false)
                 }
-                if let Some(position) = parser.source_position() {
-                    parser.div_rule.failed.insert(position, ());
-                }
-                Ok(false)
+                Err(err) => Err(err),
             }
-            Err(err) => Err(err),
         });
         match res {
             Ok(true) => Ok(true),
@@ -148,6 +148,17 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 Err(err)
             }
         }
+    }
+
+    fn fast_list_env(&mut self, environment: &str, blocks: &mut Vec<Block>) -> R<bool> {
+        if !plain_scans()
+            && self
+                .source_position()
+                .is_some_and(|at| self.div_rule.failed.get(at).is_some())
+        {
+            return Ok(false);
+        }
+        self.run_fast_list_group(environment, blocks)
     }
 
     fn fast_shaded_env(&mut self, environment: &str, blocks: &mut Vec<Block>) -> R<()> {
@@ -549,6 +560,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(FastStep::Continue)
     }
 
+    #[inline(never)]
     fn can_fast_description(&self) -> R<bool> {
         let tokens = &self.tokens;
         let input = self.input;
@@ -696,46 +708,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         {
             return Ok(false);
         }
-        let start_pos = self.position;
-        let start_bumps = self.bumps;
-        let start_unread = self.unread;
-        let saved_quotes = self.quote_kinds.len();
-        let numbers = self.number_mark();
-        let prev_len = blocks.len();
-        let res = self.group(|parser| match parser.fast_description_inner(blocks) {
-            Ok(handled) => Ok(handled),
-            Err(Stop::Unexpected(_)) => {
-                blocks.truncate(prev_len);
-                parser.rollback_fast_env(start_pos, start_bumps, None, saved_quotes, numbers);
-                if parser.native_features {
-                    parser.skip_raw_environment("description", RawEnd::Own)?;
-                    return Ok(true);
-                }
-                if let Some(position) = parser.source_position() {
-                    parser.div_rule.failed.insert(position, ());
-                }
-                Ok(false)
-            }
-            Err(err) => Err(err),
-        });
-        match res {
-            Ok(true) => Ok(true),
-            Ok(false) => {
-                blocks.truncate(prev_len);
-                self.rollback_fast_env(
-                    start_pos,
-                    start_bumps,
-                    Some(start_unread),
-                    saved_quotes,
-                    numbers,
-                );
-                Ok(false)
-            }
-            Err(err) => {
-                blocks.truncate(prev_len);
-                Err(err)
-            }
-        }
+        self.run_fast_list_group("description", blocks)
     }
 
     fn fast_description_inner(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
@@ -927,49 +900,24 @@ fn source_env_arg_name<'a>(tokens: &[Tok], pos: usize, input: &'a str) -> Option
 }
 
 fn is_fast_description_unsafe_word(w: &str) -> bool {
-    w.starts_with("if")
+    is_definition(w)
+        || w.starts_with("if")
         || weavon_ast::is_name!(
             w,
             "else"
                 | "fi"
                 | "or"
-                | "input"
-                | "include"
                 | "subfile"
                 | "endinput"
                 | "usepackage"
                 | "documentclass"
                 | "catcode"
-                | "expandafter"
                 | "csname"
-                | "def"
-                | "gdef"
-                | "edef"
-                | "xdef"
-                | "let"
                 | "futurelet"
-                | "global"
                 | "long"
                 | "protected"
                 | "outer"
-                | "newcommand"
-                | "renewcommand"
-                | "providecommand"
-                | "NewDocumentCommand"
-                | "RenewDocumentCommand"
-                | "ProvideDocumentCommand"
-                | "DeclareDocumentCommand"
-                | "DeclareRobustCommand"
-                | "newenvironment"
-                | "renewenvironment"
-                | "NewDocumentEnvironment"
-                | "RenewDocumentEnvironment"
-                | "newif"
-                | "newtoggle"
-                | "toggletrue"
-                | "togglefalse"
                 | "settoggle"
-                | "iftoggle"
                 | "makeatletter"
                 | "makeatother"
         )
