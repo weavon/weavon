@@ -43,10 +43,16 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             layout::userdata(lua, layout::read_result(cx, &value)?)
         },
         _ => {
-            let (body, context) = (call.argument(0), call.argument(1));
-            let mut context = match &context {
-                value if is_none_or_nil(value) => weavon_templates::Context::new(),
-                value => template::context(cx, value, call.argument(3) == Value::Boolean(true))?,
+            let (body, context, variables) =
+                (call.argument(0), call.argument(1), call.argument(3));
+            let mut context = if is_none_or_nil(&context) {
+                weavon_templates::Context::new()
+            } else if is_none_or_nil(&variables) {
+                template::context(cx, &context)?
+            } else {
+                let mut merged = template::metadata_context(cx, &context)?;
+                merged.0.extend(template::context(cx, &variables)?.0);
+                merged
             };
             let source = call.argument(2);
             if is_none_or_nil(&source) {

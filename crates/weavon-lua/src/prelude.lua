@@ -780,7 +780,8 @@ local function is_callable(value)
   return type(mt) == 'table' and rawget(mt, '__call') ~= nil
 end
 
--- Adds a body to a template context and fills the template.
+-- Adds a body to a template context and fills the template. The variables are
+-- given only with a context from `meta_to_context`.
 local finish = pure_op('scaffolding', 'finish')
 
 -- `pandoc.write_classic`: a classic custom writer. The behaviour comes from
@@ -990,8 +991,7 @@ do
     end)
     if not options.template then return result end
     local context = pandoc.template.meta_to_context(doc.meta, render_blocks, render_inlines)
-    for key, value in pairs(options.variables) do context[key] = value end
-    return pandoc.layout.render(finish(result, context, options.template, true))
+    return pandoc.layout.render(finish(result, context, options.template, options.variables))
   end
 
   function pandoc.write_classic(...)
@@ -1232,12 +1232,11 @@ do
     active, options = self, opts
     local body, context = results(call_traced('Pandoc', self.Pandoc, doc, opts))
     body = results(to_doc('Pandoc', body))
-    local own = context == nil
-    if own and opts.template then
-      context = metadata_context(doc.meta)
-      for key, value in pairs(opts.variables) do context[key] = value end
+    local variables
+    if context == nil and opts.template then
+      context, variables = metadata_context(doc.meta), opts.variables
     end
-    local ok, result = pcall(finish, body, context, opts.template, own)
+    local ok, result = pcall(finish, body, context, opts.template, variables)
     if not ok then results(failed(tostring(result), 'Pandoc')) end
     return render_text(result, opts.wrap_text == 'wrap-auto' and opts.columns or nil)
   end
