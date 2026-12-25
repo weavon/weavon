@@ -415,10 +415,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
     }
 
-    /// Expands `\csname ... \endcsname` when a matching `\endcsname` follows
-    /// with non-empty content. Known commands and macros expand to `\<name>`;
-    /// unknown names become a single frozen control word holding the full raw
-    /// `\csname ... \endcsname` spelling so unknown-command rules handle them.
     #[inline(never)]
     fn expand_csname(&mut self, macros: bool, depth: u32) -> R<bool> {
         let mut look = self.ahead_from(1);

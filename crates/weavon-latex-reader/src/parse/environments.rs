@@ -471,6 +471,15 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     self.argument_tokens();
                 }
             }
+        } else if name == "adjustbox" {
+            self.skip_options()?;
+            self.skip_spaces();
+            if self
+                .peek_raw()
+                .is_some_and(|tok| tok.tag() == KindTag::Open)
+            {
+                self.argument_tokens();
+            }
         } else if name != "center" {
             self.skip_options()?;
         }
@@ -790,6 +799,7 @@ pub(crate) const ENVIRONMENTS: &[(&str, Environment)] = {
         ("RTL", Environment::new(Direction("rtl"), Semantic)),
         ("Verbatim", Environment::new(Verbatim, Semantic)),
         ("abstract", Environment::new(Abstract, Semantic)),
+        ("adjustbox", Environment::new(Div, Semantic)),
         ("align", Environment::new(Math, Retry)),
         ("align*", Environment::new(Math, Retry)),
         ("alignat", Environment::new(Math, Retry)),
@@ -837,6 +847,7 @@ pub(crate) const ENVIRONMENTS: &[(&str, Environment)] = {
         ("tikzpicture", Environment::new(Tikz, RawRetry)),
         ("verbatim", Environment::new(Verbatim, Semantic)),
         ("verse", Environment::new(Quote, Semantic)),
+        ("xltabular", Environment::new(Tabular, Retry)),
     ]
 };
 
@@ -857,13 +868,15 @@ pub(crate) fn environment_class(name: &str, literate_haskell: bool, native: bool
         },
         "abstract" => Some(Environment::new(Abstract, Semantic)),
         "alltt" => Some(Environment::new(Alltt, Semantic)),
-        "center" | "minipage" => Some(Environment::new(Div, Semantic)),
+        "adjustbox" | "center" | "minipage" => Some(Environment::new(Div, Semantic)),
         "description" | "enumerate" | "itemize" => Some(Environment::new(List, Retry)),
         "document" => Some(Environment::new(Document, Semantic)),
         "figure" | "figure*" | "subfigure" => Some(Environment::new(Figure, Semantic)),
         "filecontents" | "filecontents*" => Some(Environment::new(FileContents, RawRetry)),
         "letter" => Some(Environment::new(Div, Raw)),
-        "longtable" | "tabular" | "tabular*" | "tabularx" => Some(Environment::new(Tabular, Retry)),
+        "longtable" | "tabular" | "tabular*" | "tabularx" | "xltabular" => {
+            Some(Environment::new(Tabular, Retry))
+        },
         "obeylines" => Some(Environment::new(ObeyLines, Semantic)),
         "otherlanguage" => Some(Environment::new(OtherLanguage, Semantic)),
         "proof" => Some(Environment::new(Proof, Semantic)),

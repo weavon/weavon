@@ -340,7 +340,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         (true, found, examined.get())
     }
 
-    /// The arguments of a macro or user environment use.
     pub(super) fn macro_arguments(
         &mut self,
         count: usize,
@@ -367,9 +366,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(arguments)
     }
 
-    /// Reads one required macro argument: a braced `{...}` group after any
-    /// spaces/comments/newlines, or one token (including `Par`) after spaces,
-    /// comments, and at most one newline.
     fn macro_argument_tokens(&mut self) -> Option<Vec<Tok>> {
         let mut look = self.ahead();
         let (one_line_gap, _) = skip_option_gap(&mut look, 1);

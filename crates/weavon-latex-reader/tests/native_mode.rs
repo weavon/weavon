@@ -240,7 +240,7 @@ mod tests {
             "a\\vskip -\\parskip b\n",
             "a\\hskip\\fill b\n",
         ] {
-            assert_native(input, "[ Para [ Str \"a\" , Space , Str \"b\" ] ]\n");
+            assert_native(input, "[ Para [ Str \"ab\" ] ]\n");
         }
     }
 }

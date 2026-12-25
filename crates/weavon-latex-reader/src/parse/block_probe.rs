@@ -9,10 +9,6 @@ pub(super) enum ArgBlockProbe {
 }
 
 impl<'a, 'c> ColdRef<'_, 'a, 'c> {
-    /// Classifies how the group opened at the cursor is parsed: inline (`Span`),
-    /// block group (contains a block or unmatched `\end`), or unclosed bare `{`
-    /// with no block inside (parsed as a block group so `\end{document}` closes
-    /// it and EOF reports `unexpected ()\nexpecting \end{document}`).
     pub(super) fn group_mode(&self) -> GroupMode {
         let is_group_word = self.peek_raw().is_some_and(Tok::is_group_word);
         if is_group_word
@@ -73,8 +69,6 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         self.tokens_group_mode(self.ahead(), is_group_word)
     }
 
-    /// True when one of the 15 inline commands or `\centerline` at the cursor
-    /// has a `{...}` argument holding block content (only when `!raw_tex`).
     pub(super) fn inline_cmd_holds_block(&self, name: &str) -> bool {
         self.probe_inline_cmd_block(name) == ArgBlockProbe::Block
     }
@@ -160,8 +154,6 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         self.probe_argument_block_at(skip)
     }
 
-    /// True when the `{...}` argument starting at `skip` tokens from the cursor
-    /// holds a paragraph break or block command/environment.
     pub(super) fn argument_holds_block_at(&self, skip: usize) -> bool {
         self.probe_argument_block_at(skip) == ArgBlockProbe::Block
     }
@@ -449,8 +441,6 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         (next, has_conditionals)
     }
 
-    /// True when an environment name is either a built-in inline environment
-    /// (math) or a user environment whose begin/end code contains no block tokens.
     fn is_non_block_environment(&self, name: &str) -> bool {
         if is_inline_environment(name) {
             return true;

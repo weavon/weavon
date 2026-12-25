@@ -1854,10 +1854,8 @@ mod tests {
             vec![Block::Plain(vec![Inline::Str("Title".into())])]
         );
         assert_eq!(table.head.rows.len(), 1);
-        assert_eq!(table.bodies[0].body.len(), 2);
+        assert_eq!(table.bodies[0].body.len(), 1);
 
-        // Rows between `\endfirsthead` and `\endhead` are preserved in the body,
-        // matching <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
         let distinct = convert(
             "\\begin{longtable}{l} First\\\\\\endfirsthead Repeated\\\\\\endhead Body\\\\\\end{longtable}\n",
             "latex",
@@ -1871,14 +1869,76 @@ mod tests {
             table.head.rows[0].cells[0].content,
             vec![Block::Plain(vec![Inline::Str("First".into())])]
         );
-        assert_eq!(table.bodies[0].body.len(), 2);
+        assert_eq!(table.bodies[0].body.len(), 1);
         assert_eq!(
             table.bodies[0].body[0].cells[0].content,
-            vec![Block::Plain(vec![Inline::Str("Repeated".into())])]
-        );
-        assert_eq!(
-            table.bodies[0].body[1].cells[0].content,
             vec![Block::Plain(vec![Inline::Str("Body".into())])]
+        );
+    }
+
+    #[test]
+    fn pandoc_315_reader_constructs() {
+        let doc = convert(
+            "\\institute{I \\and J}\\begin{document}\\path{/a/b_c%d} \\font\\foo=cmr10 scaled 1200 a \\resizebox{\\textwidth}{!}{b} \\scalebox{2}{c} \\rotatebox{90}{d} \\adjustbox{x}{e}\\end{document}\n",
+            "latex",
+        )
+        .expect("path, font, institute, and box wrappers");
+        assert!(doc.meta.0.contains_key("institute"));
+        assert_eq!(
+            doc.blocks,
+            vec![Block::Para(vec![
+                Inline::code(Attr::default(), "/a/b_c%d".into()),
+                Inline::Space,
+                Inline::Str("a".into()),
+                Inline::Space,
+                Inline::Str("b".into()),
+                Inline::Space,
+                Inline::Str("c".into()),
+                Inline::Space,
+                Inline::Str("d".into()),
+                Inline::Space,
+                Inline::Str("e".into()),
+            ])]
+        );
+
+        let tbl = convert(
+            "\\begin{xltabular}{\\textwidth}{lX} H & I \\\\ \\endfirsthead h & i \\\\ \\endhead f & g \\\\ \\endfoot l & m \\\\ \\endlastfoot a & b \\\\ \\end{xltabular}\n",
+            "latex",
+        )
+        .expect("xltabular head and foot");
+        let [Block::Table(table)] = tbl.blocks.as_slice() else {
+            panic!("expected table: {:?}", tbl.blocks);
+        };
+        assert_eq!(table.head.rows.len(), 1);
+        assert_eq!(table.bodies[0].body.len(), 1);
+        assert_eq!(table.foot.rows.len(), 1);
+
+        let cite = convert("\\cite<see>[p.~3]{a#b;c~d/e:f}\n", "latex")
+            .expect("apacite prefix and extended cite key");
+        let [Block::Para(inlines)] = cite.blocks.as_slice() else {
+            panic!("expected para: {:?}", cite.blocks);
+        };
+        let [Inline::Cite(b)] = inlines.as_slice() else {
+            panic!("expected cite: {inlines:?}");
+        };
+        assert_eq!(b.0[0].id.as_str(), "a#b;c~d/e:f");
+        assert_eq!(b.0[0].prefix, vec![Inline::Str("see".into())]);
+        assert_eq!(b.0[0].suffix, vec![Inline::Str("p.\u{a0}3".into())]);
+
+        let skipped = convert(
+            "\\newcolumntype{L}[1]{>{\\raggedright}p{#1}}\\newtcolorbox{mb}[1]{title=#1}\\titleformat*{\\section}{\\itshape}\\titleformat{\\section}[block]{\\bf}{\\thesection}{1em}{}[\\hrule] a\\vskip\\baselineskip b\\hskip - 2 true pt c\\kern+-3pt d\n",
+            "latex",
+        )
+        .expect("body defs, titleformat, signs, true, and length registers");
+        assert_eq!(
+            skipped.blocks,
+            vec![Block::Para(vec![
+                Inline::Str("ab".into()),
+                Inline::Space,
+                Inline::Str("c".into()),
+                Inline::Space,
+                Inline::Str("d".into()),
+            ])]
         );
     }
 }

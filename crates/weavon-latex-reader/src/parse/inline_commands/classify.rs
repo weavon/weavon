@@ -31,7 +31,10 @@ pub(in super::super) fn is_latex_block_only(name: &str) -> bool {
         return false;
     }
     is_block_only(name)
-        || weavon_ast::is_name!(name, "minisec" | "endinput" | "subfile" | "epigraph")
+        || weavon_ast::is_name!(
+            name,
+            "minisec" | "endinput" | "subfile" | "epigraph" | "and"
+        )
 }
 
 pub(in super::super) fn is_latex_unknown_command(name: &str, native: bool) -> bool {
@@ -61,6 +64,7 @@ pub(in super::super) fn is_meta_command(name: &str) -> bool {
         "title"
             | "subtitle"
             | "author"
+            | "institute"
             | "date"
             | "address"
             | "dedication"
@@ -104,6 +108,10 @@ pub(crate) fn is_block_only(name: &str) -> bool {
                 | "blockquote"
                 | "blockcquote"
                 | "foreignblockquote"
+                | "newcolumntype"
+                | "newtcolorbox"
+                | "renewtcolorbox"
+                | "titleformat"
         )
 }
 
@@ -190,6 +198,7 @@ fn is_unknown_command_for_mode(name: &str, native: bool) -> bool {
                 | "textnormal"
                 | "vbox"
                 | "nolinkurl"
+                | "path"
                 | "hyperlink"
                 | "hyperref"
                 | "hypertarget"
@@ -232,6 +241,11 @@ fn is_unknown_command_for_mode(name: &str, native: bool) -> bool {
                 | "hskip"
                 | "vskip"
                 | "kern"
+                | "font"
+                | "resizebox"
+                | "scalebox"
+                | "rotatebox"
+                | "adjustbox"
                 | "mbox"
                 | "hbox"
                 | "rule"

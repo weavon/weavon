@@ -69,6 +69,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             "blockquote" | "blockcquote" | "foreignblockquote" => {
                 Some(self.blockquote_command(name, blocks))
             },
+            "newcolumntype" => Some(self.newcolumntype_command(blocks)),
+            "newtcolorbox" | "renewtcolorbox" => Some(self.tcolorbox_def_command(blocks)),
+            "titleformat" => Some(self.titleformat_command(blocks)),
+            "and" => Some(self.and_command(blocks)),
             "DeclareTitlecaseExclusions" => Some(self.titlecase_exclusions_command()),
             "ExplSyntaxOn" | "ExplSyntaxOff" => {
                 (!self.raw_tex()).then(|| self.expl_syntax_command())
@@ -263,7 +267,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn meta_command(&mut self, name: &str) -> R<bool> {
         self.start_command_options()?;
         let value = match name {
-            "author" => self.author_meta_value()?,
+            "author" | "institute" => self.author_meta_value()?,
             "title" => {
                 if self.as_ref().argument_holds_block_at(0) {
                     MetaValue::MetaBlocks(self.argument_blocks()?)
@@ -739,6 +743,106 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.bump();
         self.skip_spaces();
         Ok(true)
+    }
+
+    fn newcolumntype_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
+        self.start_record();
+        self.bump();
+        self.argument_tokens();
+        self.skip_options()?;
+        self.argument_tokens();
+        let raw = self.stop_record();
+        if self.raw_tex() {
+            push_raw_latex(blocks, raw);
+        }
+        Ok(true)
+    }
+
+    fn tcolorbox_def_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
+        self.start_record();
+        self.bump();
+        self.star();
+        self.skip_options()?;
+        self.argument_tokens();
+        self.skip_options()?;
+        self.argument_tokens();
+        let raw = self.stop_record();
+        if self.raw_tex() {
+            push_raw_latex(blocks, raw);
+        }
+        Ok(true)
+    }
+
+    fn titleformat_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
+        self.start_record();
+        self.bump();
+        let starred = self.star();
+        if starred {
+            self.argument_tokens();
+            self.argument_tokens();
+        } else {
+            self.argument_tokens();
+            let _ = self.skip_bracket_tokens()?;
+            for _ in 0..4 {
+                self.argument_tokens();
+            }
+            if self.skip_bracket_tokens()? {
+                self.skip_word_spaces();
+            }
+        }
+        let raw = self.stop_record();
+        if self.raw_tex() {
+            push_raw_latex(blocks, raw);
+        }
+        Ok(true)
+    }
+
+    fn and_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
+        self.start_record();
+        self.bump();
+        self.skip_word_spaces();
+        let raw = self.stop_record();
+        let at_line_end = |parser: &Self| {
+            matches!(
+                parser.peek_raw().map(|tok| tok.tag()),
+                None | Some(KindTag::Newline | KindTag::Par | KindTag::Comment)
+            )
+        };
+        if at_line_end(self) {
+            if self.raw_tex() {
+                push_raw_latex(blocks, raw);
+            }
+            return Ok(true);
+        }
+        if let Some(tok) = self.peek_raw()
+            && tok.tag() == KindTag::Word
+        {
+            let next_word = self.tok_word_cow(tok).unwrap_or_default();
+            if next_word != "and" && next_word != "begin" && next_word != "end" {
+                let is_unknown = is_latex_unknown_command(&next_word, self.native_features)
+                    && !self.is_active_definition(&next_word);
+                if self.raw_tex() {
+                    push_raw_latex(blocks, raw);
+                }
+                if is_unknown {
+                    let next_raw = self.unknown_command_raw()?;
+                    if self.raw_tex() {
+                        push_raw_latex(blocks, next_raw);
+                    }
+                } else {
+                    self.check_argument(&next_word, 1)?;
+                    if !self.block_command(&next_word, blocks)? {
+                        return Err(self.unexpected_word());
+                    }
+                }
+                self.skip_word_spaces();
+                if at_line_end(self) {
+                    return Ok(true);
+                }
+                return Err(self.unexpected_word());
+            }
+        }
+        Err(self.unexpected_word())
     }
 
     fn active_definition_command(&mut self, name: &str) -> R<bool> {

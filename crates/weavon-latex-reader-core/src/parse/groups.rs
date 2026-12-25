@@ -100,7 +100,6 @@ pub struct GroupDepths {
     least_from: Vec<i64>,
     /// The position of each open, in order.
     opens: Vec<usize>,
-    /// Last token index that is `\end`, or `None`.
     last_end: Option<usize>,
 }
 

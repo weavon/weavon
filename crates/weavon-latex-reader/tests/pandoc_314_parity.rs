@@ -53,15 +53,15 @@ mod tests {
             "\\cite{\\foo}\n",
             "Error at (line 1, column 7):\nunexpected \\foo\n\\cite{\\foo}\n      ^\n",
         );
-        assert_err(
+        assert_ok(
             "latex",
             "\\cite{a{b}}\n",
-            "Error at (line 1, column 8):\nunexpected {\n\\cite{a{b}}\n       ^\n",
+            "[ Para\n    [ Cite\n        [ Citation\n            { citationId = \"a{b}\"\n            , citationPrefix = []\n            , citationSuffix = []\n            , citationMode = NormalCitation\n            , citationNoteNum = 0\n            , citationHash = 0\n            }\n        ]\n        [ RawInline (Format \"latex\") \"\\\\cite{a{b}}\" ]\n    ]\n]\n",
         );
-        assert_err(
+        assert_ok(
             "latex",
             "\\cite{a$b}\n",
-            "Error at (line 1, column 8):\nunexpected $\n\\cite{a$b}\n       ^\n",
+            "[ Para\n    [ Cite\n        [ Citation\n            { citationId = \"a$b\"\n            , citationPrefix = []\n            , citationSuffix = []\n            , citationMode = NormalCitation\n            , citationNoteNum = 0\n            , citationHash = 0\n            }\n        ]\n        [ RawInline (Format \"latex\") \"\\\\cite{a$b}\" ]\n    ]\n]\n",
         );
     }
 
@@ -714,12 +714,12 @@ mod tests {
         assert_ok(
             "latex",
             "\\begin{longtable}{ll}\nA & B\\\\\n\\endhead\n\\endlastfoot\n1 & 2\\\\\n\\end{longtable}\n",
-            "[ Table\n    ( \"\" , [] , [] )\n    (Caption Nothing [])\n    [ ( AlignLeft , ColWidthDefault )\n    , ( AlignLeft , ColWidthDefault )\n    ]\n    (TableHead\n       ( \"\" , [] , [] )\n       [ Row\n           ( \"\" , [] , [] )\n           [ Cell\n               ( \"\" , [] , [] )\n               AlignDefault\n               (RowSpan 1)\n               (ColSpan 1)\n               [ Plain [ Str \"A\" ] ]\n           , Cell\n               ( \"\" , [] , [] )\n               AlignDefault\n               (RowSpan 1)\n               (ColSpan 1)\n               [ Plain [ Str \"B\" ] ]\n           ]\n       ])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] ) AlignDefault (RowSpan 1) (ColSpan 1) []\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"2\" ] ]\n            ]\n        ]\n    ]\n    (TableFoot ( \"\" , [] , [] ) [])\n]\n",
+            "[ Table\n    ( \"\" , [] , [] )\n    (Caption Nothing [])\n    [ ( AlignLeft , ColWidthDefault )\n    , ( AlignLeft , ColWidthDefault )\n    ]\n    (TableHead\n       ( \"\" , [] , [] )\n       [ Row\n           ( \"\" , [] , [] )\n           [ Cell\n               ( \"\" , [] , [] )\n               AlignDefault\n               (RowSpan 1)\n               (ColSpan 1)\n               [ Plain [ Str \"A\" ] ]\n           , Cell\n               ( \"\" , [] , [] )\n               AlignDefault\n               (RowSpan 1)\n               (ColSpan 1)\n               [ Plain [ Str \"B\" ] ]\n           ]\n       ])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"1\" ] ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"2\" ] ]\n            ]\n        ]\n    ]\n    (TableFoot ( \"\" , [] , [] ) [])\n]\n",
         );
         assert_ok(
             "latex+raw_tex",
             "\\begin{longtable}{ll}\nA & B\\\\\n\\endlastfoot\n\\end{longtable}\n",
-            "[ Table\n    ( \"\" , [] , [] )\n    (Caption Nothing [])\n    [ ( AlignLeft , ColWidthDefault )\n    , ( AlignLeft , ColWidthDefault )\n    ]\n    (TableHead ( \"\" , [] , [] ) [])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Para [ Str \"A\" ] ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Para [ Str \"B\" ] ]\n            ]\n        , Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ RawBlock (Format \"latex\") \"\\\\endlastfoot\" ]\n            , Cell\n                ( \"\" , [] , [] ) AlignDefault (RowSpan 1) (ColSpan 1) []\n            ]\n        ]\n    ]\n    (TableFoot ( \"\" , [] , [] ) [])\n]\n",
+            "[ Table\n    ( \"\" , [] , [] )\n    (Caption Nothing [])\n    [ ( AlignLeft , ColWidthDefault )\n    , ( AlignLeft , ColWidthDefault )\n    ]\n    (TableHead ( \"\" , [] , [] ) [])\n    [ TableBody ( \"\" , [] , [] ) (RowHeadColumns 0) [] [] ]\n    (TableFoot\n       ( \"\" , [] , [] )\n       [ Row\n           ( \"\" , [] , [] )\n           [ Cell\n               ( \"\" , [] , [] )\n               AlignDefault\n               (RowSpan 1)\n               (ColSpan 1)\n               [ Plain [ Str \"A\" ] ]\n           , Cell\n               ( \"\" , [] , [] )\n               AlignDefault\n               (RowSpan 1)\n               (ColSpan 1)\n               [ Plain [ Str \"B\" ] ]\n           ]\n       ])\n]\n",
         );
         assert_ok(
             "latex",
@@ -1754,6 +1754,10 @@ mod tests {
                 "a\\hskip3pt plus 1pt minus 2pt plus 3pt x\n",
                 "[ Para [ Str \"a\" , Space , Str \"x\" ] ]\n",
             ),
+            (
+                "a\\hskip+3pt y\n",
+                "[ Para [ Str \"a\" , Space , Str \"y\" ] ]\n",
+            ),
         ];
         for (input, expected) in cases {
             assert_ok("latex", input, expected);
@@ -1765,15 +1769,11 @@ mod tests {
             ),
             (
                 "a\\hskip3.5x y\n",
-                "Error at (line 1, column 8):\nunexpected 3\na\\hskip3.5x y\n       ^\n",
+                "Error at (line 1, column 10):\nunexpected 5x\na\\hskip3.5x y\n         ^\n",
             ),
             (
                 "a\\hskip. y\n",
                 "Error at (line 1, column 9):\nunexpected  \na\\hskip. y\n        ^\n",
-            ),
-            (
-                "a\\hskip+3pt y\n",
-                "Error at (line 1, column 8):\nunexpected +\na\\hskip+3pt y\n       ^\n",
             ),
         ];
         for (input, stderr) in errors {

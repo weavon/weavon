@@ -149,7 +149,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             match tok.kind() {
                 Kind::Open => break,
                 Kind::Par if !self.native_features => break,
-                // TeX skips newlines and comments in parameter text.
                 Kind::Space | Kind::Newline | Kind::Par | Kind::Comment if self.native_features => {
                 }
                 Kind::Newline | Kind::Comment => {}
@@ -331,8 +330,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(())
     }
 
-    /// The name of the macro in `\def` or `\let`. Non-control-sequence active
-    /// or punctuation tokens (`~`, `<`, `*`, `[`) are consumed as no-ops.
     fn defined_def_name(&mut self) -> R<Text> {
         self.skip_spaces();
         if let Some(&tok) = self.peek_raw() {
@@ -357,7 +354,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(Text::default())
     }
 
-    /// The name of the macro in `\newcommand{\name}` or nested braces `\newcommand{{\name}}`.
     pub(super) fn defined_name(&mut self) -> R<Text> {
         self.skip_spaces();
         if let Some(&tok) = self.peek_raw() {

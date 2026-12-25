@@ -156,6 +156,33 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
             // The rule of the command checks the arguments after its notes.
             return Ok(());
         }
+        if grammar.options == ArgumentOptions::Citation
+            && tokens.peek().is_some_and(|tok| tok.is_other('<'))
+        {
+            let mut look = tokens.clone();
+            look.next();
+            let mut depth = 0usize;
+            let mut found = false;
+            for (i, next) in look.by_ref().enumerate() {
+                if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                    return Err(Stop::Late);
+                }
+                match next.literal_kind() {
+                    Kind::Open => depth += 1,
+                    Kind::Close => depth = depth.saturating_sub(1),
+                    Kind::Other('>') if depth == 0 => {
+                        found = true;
+                        break;
+                    }
+                    Kind::Par => break,
+                    _ => {}
+                }
+            }
+            if found {
+                tokens = look;
+                skip_option_gap(&mut tokens, 1);
+            }
+        }
         let mut options = 0;
         let mut after_line_end = false;
         if grammar.options != ArgumentOptions::None {
@@ -422,18 +449,12 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
     }
 }
 
-/// What must come after a command, after its star and options.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum ArgumentRule {
-    /// A `{...}` group.
     Group,
-    /// A control sequence.
     Name,
-    /// Control sequence or active character followed by parameter text and `{`.
     DefTarget,
-    /// Control sequence or active character followed by `=?\cs`.
     LetTarget,
-    /// A control sequence, alone or in nested `{...}` groups.
     NameOrGroup,
 }
 
@@ -454,6 +475,7 @@ fn is_active_char(tok: &Tok) -> bool {
 enum ArgumentOptions {
     None,
     Brackets,
+    Citation,
     Hyperref,
     Graphics,
     MultiCitation,
@@ -566,6 +588,7 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
         | "url"
         | "href"
         | "nolinkurl"
+        | "path"
         | "hyperlink"
         | "hypertarget"
         | "foreignquote"
@@ -609,9 +632,9 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
         | "include" | "textcolor" | "colorbox" | "SI" | "SIrange" | "qtyrange" | "num"
         | "numlist" | "numrange" | "qty" | "ang" | "parbox" | "setmainlanguage"
         | "setdefaultlanguage" | "subfile" | "expandableinput" | "blockcquote" => text,
-        "nocite" | "footnote" | "footnotetext" | "title" | "author" | "thanks" | "footcite"
-        | "minisec" | "part" | "chapter" | "section" | "subsection" | "subsubsection"
-        | "paragraph" | "subparagraph" => group,
+        "nocite" | "footnote" | "footnotetext" | "title" | "author" | "institute" | "thanks"
+        | "footcite" | "minisec" | "part" | "chapter" | "section" | "subsection"
+        | "subsubsection" | "paragraph" | "subparagraph" => group,
         _ => {
             if multi_citation_mode(name).is_some() {
                 ArgumentGrammar {
@@ -619,7 +642,10 @@ fn argument_grammar(name: &str) -> Option<ArgumentGrammar> {
                     ..group
                 }
             } else if citation_mode(name).is_some() {
-                group
+                ArgumentGrammar {
+                    options: Options::Citation,
+                    ..group
+                }
             } else {
                 return None;
             }

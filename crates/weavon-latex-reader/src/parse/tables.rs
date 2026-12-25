@@ -118,7 +118,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// the rows end at `\\` and the cells at `&` also inside a group, but
     /// not inside a nested environment, and each cell is read alone.
     fn tabular(&mut self, name: &str) -> R<Block> {
-        let is_longtable = name == "longtable";
+        let is_longtable = matches!(name, "longtable" | "xltabular");
         if is_longtable {
             self.floats.push(Float::default());
         }
@@ -154,21 +154,43 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             &self.pool,
         )?;
         let columns = specifications.len();
-        let mut rows = Vec::new();
+        let mut rows: Vec<Vec<Cell>> = Vec::new();
+        let mut head_section: Vec<Vec<Cell>> = Vec::new();
+        let mut foot_section: Vec<Vec<Cell>> = Vec::new();
+        let mut has_firsthead = false;
+        let mut saw_explicit_head = false;
         let mut head_rows = None;
         let mut rounds = Rounds::default();
         loop {
             self.round(&mut rounds)?;
             self.skip_blank();
             let plain_empty = self.peek_raw().is_some_and(|tok| tok.is_symbol('\\'));
-            let rule = self.skip_rules(is_longtable)?;
-            if rule && !rows.is_empty() && head_rows.is_none() {
+            let marker = self.skip_rules(is_longtable)?;
+            if marker.end_first_head {
+                head_section = std::mem::take(&mut rows);
+                has_firsthead = true;
+                saw_explicit_head = true;
+            }
+            if marker.end_head {
+                if !has_firsthead {
+                    head_section = std::mem::take(&mut rows);
+                } else {
+                    rows.clear();
+                }
+                saw_explicit_head = true;
+            }
+            if marker.end_foot || marker.end_last_foot {
+                foot_section = std::mem::take(&mut rows);
+            }
+            let rule = marker.saw_rule;
+            if rule && !saw_explicit_head && !rows.is_empty() && head_rows.is_none() {
                 head_rows = Some(rows.len());
             }
             if self.peek_raw().is_none() || self.at_end_of(name) {
                 break;
             }
-            let available = cell_limit.saturating_sub(rows.len().saturating_mul(columns));
+            let total_rows = head_section.len() + foot_section.len() + rows.len();
+            let available = cell_limit.saturating_sub(total_rows.saturating_mul(columns));
             if available < columns.max(1) {
                 return Err(Stop::TableLimit);
             }
@@ -209,23 +231,33 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             rows.push(cells);
         }
-        if rows.iter().any(|cells| cells.len() > columns) {
+        if head_section
+            .iter()
+            .chain(rows.iter())
+            .chain(foot_section.iter())
+            .any(|cells| cells.len() > columns)
+        {
             return Err(Stop::Unexpected(text_from(
                 "a row has more cells than the table has columns",
             )));
         }
-        let simple = rows
+        let simple = head_section
             .iter()
+            .chain(rows.iter())
+            .chain(foot_section.iter())
             .flatten()
             .all(|cell| matches!(cell.content.as_slice(), [] | [Block::Para(_)]));
-        // Pandoc makes a head only of one row before the first rule (or
-        // `\endfirsthead` / `\endhead`), preserving any subsequent rows in body.
-        let head_cells = match head_rows {
-            Some(1) => rows.drain(..1).collect(),
-            _ => Vec::new(),
+        let head_cells = if saw_explicit_head {
+            head_section
+        } else {
+            match head_rows {
+                Some(1) => rows.drain(..1).collect(),
+                _ => Vec::new(),
+            }
         };
         let head = fit_section(head_cells, columns, simple);
         let rows = fit_section(rows, columns, simple);
+        let foot = fit_section(foot_section, columns, simple);
         Ok(Block::Table(Box::new(Table {
             col_specs: specifications.into_iter().map(|(spec, _)| spec).collect(),
             head: TableHead {
@@ -236,6 +268,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 body: rows,
                 ..TableBody::default()
             }],
+            foot: weavon_ast::TableFoot {
+                attr: Attr::default(),
+                rows: foot,
+            },
             ..Table::default()
         })))
     }
@@ -252,6 +288,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn row_tokens(&mut self, name: &str, cell_limit: usize) -> R<Vec<Vec<Tok>>> {
         let mut cells = vec![Vec::new()];
         let mut open: Vec<Text> = Vec::new();
+        let mut cur_cell_pct_url = false;
+        let mut pct_leaks: Vec<(usize, Tok)> = Vec::new();
         while let Some(&tok) = self.peek_raw() {
             let is_row_end = open.is_empty()
                 && ((tok.tag() == KindTag::Symbol && tok.is_symbol('\\'))
@@ -292,12 +330,32 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         }
                         continue;
                     }
+                    Some("url" | "href" | "nolinkurl")
+                        if open.is_empty() && !self.native_features =>
+                    {
+                        let mut look = self.ahead_from(1);
+                        while look.next_if(|t| t.tag() == KindTag::Space).is_some() {}
+                        if look.next().is_some_and(|t| t.tag() == KindTag::Open)
+                            && let Some(body) = look.next()
+                            && matches!(body.kind(), Kind::Verb { .. })
+                            && self.tok_text(body).contains('%')
+                        {
+                            cur_cell_pct_url = true;
+                        }
+                    }
                     _ => {}
                 },
+                KindTag::Newline | KindTag::Par if open.is_empty() => {
+                    cur_cell_pct_url = false;
+                }
                 KindTag::Tab if open.is_empty() => {
                     if cells.len() == cell_limit {
                         return Err(Stop::TableLimit);
                     }
+                    if !self.native_features && cur_cell_pct_url {
+                        pct_leaks.push((cells.len() - 1, tok));
+                    }
+                    cur_cell_pct_url = false;
                     self.bump();
                     cells.push(Vec::new());
                     continue;
@@ -306,6 +364,23 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             if let (Some(tok), Some(cell)) = (self.bump(), cells.last_mut()) {
                 cell.push(tok);
+            }
+        }
+        // Compat mode replicates upstream tabular comment-token spill when `%`
+        // appears inside `\url`, `\href`, or `\nolinkurl`.
+        if !pct_leaks.is_empty() {
+            for (cell_idx, tab_tok) in pct_leaks {
+                let mut extra = Vec::new();
+                'cells: for cell in &cells[cell_idx + 1..] {
+                    extra.push(tab_tok);
+                    for &tok in cell {
+                        if matches!(tok.tag(), KindTag::Newline | KindTag::Par) {
+                            break 'cells;
+                        }
+                        extra.push(tok);
+                    }
+                }
+                cells[cell_idx].extend(extra);
             }
         }
         Ok(cells)
@@ -430,39 +505,65 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     /// Skips the spaces, rules, and `longtable` section markers between rows.
-    /// Returns true when a rule or header boundary (`\endfirsthead` / `\endhead`) was seen.
-    fn skip_rules(&mut self, is_longtable: bool) -> R<bool> {
-        let mut rule = false;
+    fn skip_rules(&mut self, is_longtable: bool) -> R<TableRuleMarker> {
+        let mut marker = TableRuleMarker::default();
         let mut rounds = Rounds::default();
         loop {
             self.round(&mut rounds)?;
             self.skip_blank();
             if self.peek_tag()? != Some(KindTag::Word) {
-                return Ok(rule);
+                return Ok(marker);
             }
             let Some(word) = self.peek_raw().and_then(|tok| self.tok_word(tok)) else {
-                return Ok(rule);
+                return Ok(marker);
             };
             weavon_ast::match_name! { word,
                 "hline" | "toprule" | "midrule" | "bottomrule" => {
                     self.bump();
-                    rule = true;
+                    marker.saw_rule = true;
                 },
                 "noalign" => {
                     self.bump();
                     self.argument_tokens();
                 },
-                "endfirsthead" | "endhead" => {
+                "endfirsthead" => {
                     if is_longtable {
                         self.bump();
-                        rule = true;
+                        marker.end_first_head = true;
+                        marker.saw_rule = true;
                     } else {
-                        return Ok(rule);
+                        return Ok(marker);
+                    }
+                },
+                "endhead" => {
+                    if is_longtable {
+                        self.bump();
+                        marker.end_head = true;
+                        marker.saw_rule = true;
+                    } else {
+                        return Ok(marker);
+                    }
+                },
+                "endfoot" => {
+                    if is_longtable {
+                        self.bump();
+                        marker.end_foot = true;
+                    } else {
+                        return Ok(marker);
+                    }
+                },
+                "endlastfoot" => {
+                    if is_longtable {
+                        self.bump();
+                        marker.end_last_foot = true;
+                    } else {
+                        return Ok(marker);
                     }
                 },
                 "cline" => {
                     self.bump();
-                    return Ok(true);
+                    marker.saw_rule = true;
+                    return Ok(marker);
                 },
                 "cmidrule" => {
                     self.bump();
@@ -486,12 +587,22 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                             }
                         }
                     }
-                    return Ok(true);
+                    marker.saw_rule = true;
+                    return Ok(marker);
                 },
-                _ => return Ok(rule),
+                _ => return Ok(marker),
             }
         }
     }
+}
+
+#[derive(Default)]
+struct TableRuleMarker {
+    saw_rule: bool,
+    end_first_head: bool,
+    end_head: bool,
+    end_foot: bool,
+    end_last_foot: bool,
 }
 
 /// Fits all rows of a table section (`head` or `body`) to the column count:
