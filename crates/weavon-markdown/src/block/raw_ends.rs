@@ -46,6 +46,20 @@ pub(crate) struct RawEnds {
     tex_indexes: BTreeMap<usize, Rc<TexIndex>>,
 }
 
+impl RawEnds {
+    pub(crate) fn clear(&mut self) {
+        if !self.ends.is_empty() {
+            self.ends.clear();
+        }
+        if !self.kept.is_empty() {
+            self.kept.clear();
+        }
+        if !self.tex_indexes.is_empty() {
+            self.tex_indexes.clear();
+        }
+    }
+}
+
 /// Tells whether the element `name` holds verbatim text: its first closing
 /// tag ends it, and no other tag nests in it.
 pub(super) fn is_verbatim(name: &str) -> bool {

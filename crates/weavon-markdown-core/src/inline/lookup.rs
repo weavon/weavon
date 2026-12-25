@@ -20,7 +20,7 @@ impl TablesCell {
     }
 
     #[inline(always)]
-    pub(super) fn reset(&self) {
+    pub(crate) fn reset(&self) {
         let mut t = self.0.write_ref();
         if t.dirty {
             t.reset();

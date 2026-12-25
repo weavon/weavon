@@ -35,12 +35,13 @@ pub(crate) struct ColdState {
     pub(crate) kept_sources: Vec<Arc<str>>,
     pub(crate) no_raw_end: FastHashMap<(usize, usize, bool), (usize, usize)>,
     pub(crate) no_marker_below: FastHashMap<(usize, usize, Text), (usize, usize)>,
-    pub(crate) macros: weavon_latex_reader::Macros,
+    pub(crate) macros: Option<weavon_latex_reader::Macros>,
+    pub(crate) macro_limits: weavon_core::Limits,
     pub(crate) spans: Option<spans::SpanState>,
 }
 
 impl ColdState {
-    fn new(options: &ReaderOptions) -> Self {
+    fn new(options: &ReaderOptions, macro_limits: weavon_core::Limits) -> Self {
         Self {
             yaml_resolve: weavon_yaml::ResolveOptions {
                 preserve_scalar_lexemes: options.preserve_yaml_types,
@@ -51,9 +52,31 @@ impl ColdState {
             kept_sources: Vec::new(),
             no_raw_end: FastHashMap::default(),
             no_marker_below: FastHashMap::default(),
-            macros: weavon_latex_reader::Macros::default(),
+            macros: None,
+            macro_limits,
             spans: None,
         }
+    }
+
+    fn reset(&mut self) {
+        if !self.div_close.is_empty() {
+            self.div_close.clear();
+        }
+        if !self.html_close.is_empty() {
+            self.html_close.clear();
+        }
+        self.raw_ends.clear();
+        if !self.kept_sources.is_empty() {
+            self.kept_sources.clear();
+        }
+        if !self.no_raw_end.is_empty() {
+            self.no_raw_end.clear();
+        }
+        if !self.no_marker_below.is_empty() {
+            self.no_marker_below.clear();
+        }
+        self.macros = None;
+        self.spans = None;
     }
 }
 
@@ -116,6 +139,7 @@ impl ColdRef<'_> {
 }
 
 /// Constructs a `Parser` wired with cold hooks from `weavon-markdown`.
+#[cfg(test)]
 pub(crate) fn new_parser(
     options: &ReaderOptions,
     abbreviation_ends: Arc<AbbreviationEnds>,
@@ -128,7 +152,29 @@ pub(crate) fn new_parser(
         source,
         max_depth,
         &COLD_HOOKS,
-        Box::new(ColdState::new(options)),
+        Box::new(ColdState::new(options, weavon_core::Limits::default())),
+    )
+}
+
+/// Constructs a `Parser` reusing precomputed byte-class tables and macro limits.
+pub(crate) fn new_parser_with_tables(
+    options: &ReaderOptions,
+    plain_table: [u8; 256],
+    seq_table: [u8; 256],
+    abbreviation_ends: Arc<AbbreviationEnds>,
+    source: &str,
+    max_depth: usize,
+    macro_limits: weavon_core::Limits,
+) -> Parser {
+    Parser::new_with_tables(
+        options,
+        plain_table,
+        seq_table,
+        abbreviation_ends,
+        source,
+        max_depth,
+        &COLD_HOOKS,
+        Box::new(ColdState::new(options, macro_limits)),
     )
 }
 
@@ -343,6 +389,10 @@ fn hook_take_span_recorder(p: &mut Parser) -> Option<weavon_core::SpanRecorder> 
         .map(spans::SpanState::finish)
 }
 
+fn hook_reset_cold_state(p: &mut Parser) {
+    Cold(p).cold_state_mut().reset();
+}
+
 fn hook_inline_caret(inl: &mut crate::inline::Inl<'_, '_>, out: &mut Vec<Inline>) -> bool {
     crate::inline::ColdInl(inl).caret(out)
 }
@@ -465,4 +515,5 @@ pub(crate) static COLD_HOOKS: ColdHooks = ColdHooks {
     span_take_text: hook_span_take_text,
     span_add_inlines: hook_span_add_inlines,
     take_span_recorder: hook_take_span_recorder,
+    reset_cold_state: hook_reset_cold_state,
 };

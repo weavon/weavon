@@ -241,6 +241,8 @@ pub struct Parser {
     /// An escaped period emitted `ESCAPED_PERIOD` under `Smart`, so the final
     /// cleanup walk is needed.
     pub has_escaped_period: bool,
+    /// True once raw TeX may have defined a LaTeX macro for `latex_macros`.
+    pub has_macros: bool,
     /// The macro definitions of the raw TeX read so far (`latex_macros`).
     /// The blocks being read are in an HTML element with Markdown content
     /// that `markdown_attribute` gave: an element without the attribute
@@ -372,14 +374,37 @@ impl Parser {
         cold: &'static ColdHooks,
         cold_state: Box<dyn std::any::Any>,
     ) -> Self {
+        Self::new_with_tables(
+            options,
+            crate::inline::build_plain_table(options.extensions),
+            crate::inline::build_seq_table(options.extensions),
+            abbreviation_ends,
+            source,
+            max_depth,
+            cold,
+            cold_state,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_tables(
+        options: &ReaderOptions,
+        plain_table: [u8; 256],
+        seq_table: [u8; 256],
+        abbreviation_ends: Arc<crate::inline::AbbreviationEnds>,
+        source: &str,
+        max_depth: usize,
+        cold: &'static ColdHooks,
+        cold_state: Box<dyn std::any::Any>,
+    ) -> Self {
         Parser {
             cold,
             cold_state,
             has_spans: false,
             inline_sink: None,
             exts: options.extensions,
-            plain_table: crate::inline::build_plain_table(options.extensions),
-            seq_table: crate::inline::build_seq_table(options.extensions),
+            plain_table,
+            seq_table,
             abbreviation_ends,
             columns: usize::try_from(options.columns).unwrap_or(72),
             tab_stop: usize::try_from(options.tab_stop).unwrap_or(4).clamp(1, 256),
@@ -415,6 +440,7 @@ impl Parser {
             kept_html: false,
             graphicspath_texts: Vec::new(),
             has_escaped_period: false,
+            has_macros: false,
             markdown_inside: false,
             in_fenced_div: false,
             split_budget: 0,
@@ -581,7 +607,11 @@ impl Parser {
         self.check_now()?;
         let tab_stop = self.tab_stop;
         let body = text.strip_suffix('\n').unwrap_or(text);
-        let mut lines: Vec<Ln> = Vec::with_capacity(body.len() / 24 + 16);
+        let mut lines = self.take_ln_buf();
+        let want = body.len() / 24 + 16;
+        if lines.capacity() < want {
+            lines.reserve(want - lines.len());
+        }
         if !text.is_empty() {
             let doc_src: Arc<str> = Arc::from(body);
             if self.track_spans {
@@ -615,6 +645,7 @@ impl Parser {
         if lines.last().is_some_and(Ln::was_read) {
             self.doubt();
         }
+        self.put_ln_buf(lines);
         blocks
     }
 

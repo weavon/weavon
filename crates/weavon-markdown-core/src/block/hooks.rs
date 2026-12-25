@@ -78,4 +78,5 @@ pub struct ColdHooks {
     pub span_take_text: fn(&mut Parser, &str) -> Option<Box<dyn std::any::Any>>,
     pub span_add_inlines: fn(&mut Parser, Box<dyn std::any::Any>, InlineSink),
     pub take_span_recorder: fn(&mut Parser) -> Option<weavon_core::SpanRecorder>,
+    pub reset_cold_state: fn(&mut Parser),
 }
