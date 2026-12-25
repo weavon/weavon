@@ -299,8 +299,10 @@ impl LatexWriter<'_> {
             }
             Inline::Math(kind, math) => {
                 self.usage.cancel |= uses_cancel(math);
-                if *kind == MathType::DisplayMath && has_display_environment(math) {
-                    self.out.text(math);
+                if has_display_environment(math) {
+                    self.out.cr();
+                    self.out.text(math.trim());
+                    self.out.cr();
                     return Ok(());
                 }
                 // A comment hides the rest of its line, also the delimiter.
