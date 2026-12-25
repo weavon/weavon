@@ -420,12 +420,9 @@ impl Cold<'_> {
         out: &mut Vec<Block>,
     ) -> Result<Option<usize>> {
         let (tag, tag_lines, open_byte) = (t.tag, t.tag_lines, t.open_byte);
-        // With no closing tag, for an element that can be inline, and
-        // for a self-closing tag, the raw block is the tag alone
-        // (oracle: `<pre/>`, `x`, `</pre>` gives three blocks).
         let inline_element = !verbatim
             && (NON_INTERRUPTING_TAGS.contains(&t.name) || MID_LINE_INLINE_TAGS.contains(&t.name));
-        let end = if inline_element || tag.ends_with("/>") {
+        let end = if inline_element || holds_nothing(t.name, tag) {
             None
         } else {
             let body_byte = match tag.rfind('\n') {

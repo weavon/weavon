@@ -16,6 +16,18 @@ const DEFINITIONS: &[&str] = &[
     "\\DeclareMathOperator",
     "\\newenvironment",
     "\\renewenvironment",
+    "\\NewDocumentCommand",
+    "\\RenewDocumentCommand",
+    "\\ProvideDocumentCommand",
+    "\\DeclareDocumentCommand",
+    "\\NewExpandableDocumentCommand",
+    "\\RenewExpandableDocumentCommand",
+    "\\ProvideExpandableDocumentCommand",
+    "\\DeclareExpandableDocumentCommand",
+    "\\NewDocumentEnvironment",
+    "\\RenewDocumentEnvironment",
+    "\\ProvideDocumentEnvironment",
+    "\\DeclareDocumentEnvironment",
 ];
 
 /// How the arguments of the last command of a text can continue on the
@@ -82,15 +94,7 @@ pub(in super::super) fn raw_tex_commands(
         let in_group = groups.open();
         // A line of arguments counts when the command before it takes them.
         let args = if !in_group && lead.starts_with(['{', '[']) {
-            let open = match kept_open {
-                Some(open) => open,
-                // A comment after a bare `\parbox` ends it (oracle:
-                // `\parbox%`, `{a}{b}` is text).
-                None if comment.is_some() && last.trim_end().ends_with("\\parbox") => {
-                    Arguments::Closed
-                }
-                None => arguments_after(last),
-            };
+            let open = kept_open.unwrap_or_else(|| arguments_after(last));
             (open != Arguments::Closed).then(|| (open, argument_groups(content)))
         } else {
             None
@@ -106,10 +110,17 @@ pub(in super::super) fn raw_tex_commands(
         {
             break;
         }
+        let def_target = !in_group && lead.starts_with('\\') && is_definition_head(last);
         // The comment before arguments is a part of the space before them.
-        let space = comment.filter(|_| args.is_some());
+        let space = comment.filter(|_| args.is_some() || def_target);
         if k == budget {
-            if !commands_reach_end(&parsed, space, &groups, in_group || args.is_some(), clock) {
+            if !commands_reach_end(
+                &parsed,
+                space,
+                &groups,
+                in_group || args.is_some() || def_target,
+                clock,
+            ) {
                 break;
             }
             budget *= 2;
@@ -118,10 +129,13 @@ pub(in super::super) fn raw_tex_commands(
         if let Some((from, to)) = space {
             blank_bytes(&mut parsed, from, to);
         }
-        parsed.push(match args {
-            Some((Arguments::AfterSpace, _)) => ' ',
-            _ => '\n',
-        });
+        parsed.push(
+            if def_target || matches!(args, Some((Arguments::AfterSpace, _))) {
+                ' '
+            } else {
+                '\n'
+            },
+        );
         let line_start = parsed.len();
         parsed.push_str(t);
         joined.push('\n');
@@ -130,7 +144,9 @@ pub(in super::super) fn raw_tex_commands(
         comment = sign.map(|k| (line_start + k, line_start + t.len()));
         blank_group_comment(&mut parsed, &groups, &mut comment);
         last = content;
-        kept_open = args.and_then(|(open, only)| only.then_some(open));
+        kept_open = args
+            .and_then(|(open, only)| only.then_some(open))
+            .or_else(|| def_target.then_some(Arguments::AfterSpace));
     }
     let (end, raw_len) = crate::raw_tex::block_commands(&parsed, clock)?;
     // The raw TeX is a part of the text; it keeps the line breaks.
@@ -257,13 +273,24 @@ fn blank_group_comment(parsed: &mut String, groups: &Groups, comment: &mut Optio
     }
 }
 
+/// Tells whether `line` ends with a bare macro-definition command (other than
+/// `\let`) whose defined control sequence can follow on the next line.
+fn is_definition_head(line: &str) -> bool {
+    let s = line.trim_end_matches([' ', '\t', '*']);
+    let name_start = s.trim_end_matches(char::is_alphabetic);
+    let name = s.get(name_start.len()..).unwrap_or("");
+    name_start.ends_with('\\')
+        && !name.is_empty()
+        && name != "let"
+        && DEFINITIONS.iter().any(|d| d.get(1..) == Some(name))
+}
+
 /// Tells how the arguments of the command at the end of `line` can
 /// continue on the next line. Only a star, options and argument groups
 /// follow the command on the line.
 fn arguments_after(line: &str) -> Arguments {
     let mut s = line.trim_end_matches([' ', '\t']);
     crate::step(s.len());
-    let mut groups = 0;
     loop {
         let (open, close) = match s.as_bytes().last() {
             Some(b'}') => (b'{', b'}'),
@@ -291,7 +318,6 @@ fn arguments_after(line: &str) -> Arguments {
             return Arguments::Closed;
         };
         s = s.get(..start).unwrap_or("").trim_end_matches([' ', '\t']);
-        groups += 1;
     }
     let name_start = s.trim_end_matches(char::is_alphabetic);
     let name = s.get(name_start.len()..).unwrap_or("");
@@ -315,9 +341,7 @@ fn arguments_after(line: &str) -> Arguments {
         || weavon_latex_reader::command_class(name) == weavon_latex_reader::CommandClass::Block
     {
         Arguments::AfterSpace
-    } else if groups > 0 && DEFINITIONS.iter().any(|d| d.get(1..) == Some(name)) {
-        // The first argument of a definition is on its line (oracle:
-        // `\renewcommand`, `{\x}`, `{y}` is text).
+    } else if DEFINITIONS.iter().any(|d| d.get(1..) == Some(name)) {
         Arguments::AfterLineBreak
     } else {
         Arguments::Closed

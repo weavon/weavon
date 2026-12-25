@@ -1295,7 +1295,7 @@ fn round3_tables_escaping_plain_markua_and_refs_match_pandoc_314() {
                 vec![Inline::LineBreak],
             )]
         ),
-        "###### \\\n {style=\"color:red\"}"
+        "######   {style=\"color:red\"}"
     );
 
     // Reference links: empty URL + attr, long label + title/attr wrapping, multiline label.

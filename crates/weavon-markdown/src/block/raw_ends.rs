@@ -208,12 +208,50 @@ fn marker_end(lines: &[Ln], mut p: Pos, marker: &str) -> Option<Pos> {
     }
 }
 
-/// Tells whether `s` starts with a tag of the element `name`, and whether
-/// it is a closing tag.
-fn element_tag(s: &str, name: &str) -> Option<bool> {
-    html_tag_name(s)
-        .filter(|(found, _)| found.as_str() == name)
-        .map(|(_, closing)| closing)
+/// Tells whether an opening tag of `inner` implicitly closes a raw `open`
+/// HTML element in Pandoc's Markdown reader.
+fn implicitly_closes(open: &str, inner: &str) -> bool {
+    match open {
+        "p" => weavon_ast::is_name!(
+            inner,
+            "address"
+                | "article"
+                | "aside"
+                | "blockquote"
+                | "dir"
+                | "div"
+                | "dl"
+                | "fieldset"
+                | "footer"
+                | "form"
+                | "h1"
+                | "h2"
+                | "h3"
+                | "h4"
+                | "h5"
+                | "h6"
+                | "header"
+                | "hr"
+                | "main"
+                | "menu"
+                | "nav"
+                | "ol"
+                | "p"
+                | "pre"
+                | "section"
+                | "table"
+                | "ul"
+        ),
+        "li" => inner == "li",
+        "dt" | "dd" => weavon_ast::is_name!(inner, "dt" | "dd"),
+        "tr" => inner == "tr",
+        "td" | "th" => weavon_ast::is_name!(inner, "tr" | "td" | "th"),
+        "thead" => weavon_ast::is_name!(inner, "tbody" | "tfoot"),
+        "tbody" | "tfoot" => inner == "tbody",
+        "colgroup" => weavon_ast::is_name!(inner, "tr" | "thead" | "tbody" | "tfoot"),
+        "head" => inner == "body",
+        _ => false,
+    }
 }
 
 /// Records that a search in the index went past the last line of `lines`.
@@ -289,7 +327,17 @@ impl RawEnds {
             crate::step(k);
             at.1 += k;
             let rest = t.get(k..).unwrap_or("");
-            match element_tag(rest, name) {
+            let tag = html_tag_name(rest);
+            if !verbatim
+                && matches!(&tag, Some((inner, false)) if implicitly_closes(name, inner.as_str()))
+            {
+                break None;
+            }
+            let same_element = tag
+                .as_ref()
+                .filter(|(found, _)| found.as_str() == name)
+                .map(|(_, closing)| *closing);
+            match same_element {
                 Some(true) if verbatim => break Some(after_gt(lines, at)),
                 Some(true) => {
                     let end = after_gt(lines, at);
@@ -341,7 +389,7 @@ impl RawEnds {
                     }
                 }
                 _ if verbatim => at.1 += 1,
-                _ if html_tag_name(rest).is_some() => match tag_end_in(lines, at) {
+                _ if tag.is_some() => match tag_end_in(lines, at) {
                     Ok(end) => at = end,
                     Err((true, _)) => break None,
                     Err((false, _)) => at.1 += 1,

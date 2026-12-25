@@ -740,3 +740,91 @@ fn a_div_reads_attributes_over_two_lines_without_the_attributes_extension() {
         assert!(json.contains(expected), "{format}: {json}");
     }
 }
+
+#[test]
+fn short_html_comments_end_on_line_one() {
+    for (input, strip_comments, expected) in [
+        (
+            "<!-->\n",
+            false,
+            serde_json::json!([{"t": "RawBlock", "c": ["html", "<!-->\n"]}]),
+        ),
+        (
+            "<!--> a\n\nb\n",
+            false,
+            serde_json::json!([
+                {"t": "RawBlock", "c": ["html", "<!--> a\n"]},
+                {"t": "Para", "c": [{"t": "Str", "c": "b"}]}
+            ]),
+        ),
+        (
+            "<!--->\n\nb\n",
+            false,
+            serde_json::json!([
+                {"t": "RawBlock", "c": ["html", "<!--->\n"]},
+                {"t": "Para", "c": [{"t": "Str", "c": "b"}]}
+            ]),
+        ),
+        (
+            "  <!-->\n\nb\n",
+            false,
+            serde_json::json!([
+                {"t": "RawBlock", "c": ["html", "  <!-->\n"]},
+                {"t": "Para", "c": [{"t": "Str", "c": "b"}]}
+            ]),
+        ),
+        (
+            "   <!--->\n\nb\n",
+            false,
+            serde_json::json!([
+                {"t": "RawBlock", "c": ["html", "   <!--->\n"]},
+                {"t": "Para", "c": [{"t": "Str", "c": "b"}]}
+            ]),
+        ),
+        (
+            "<!-->\nx\n",
+            false,
+            serde_json::json!([
+                {"t": "RawBlock", "c": ["html", "<!-->\n"]},
+                {"t": "Para", "c": [{"t": "Str", "c": "x"}]}
+            ]),
+        ),
+        (
+            "<!-->\n\nb\n",
+            true,
+            serde_json::json!([
+                {"t": "RawBlock", "c": ["html", "<!-->\n"]},
+                {"t": "Para", "c": [{"t": "Str", "c": "b"}]}
+            ]),
+        ),
+    ] {
+        let mut options = ReaderOptions::default();
+        options.strip_comments = strip_comments;
+        let json = read_json_with("commonmark", input, options).unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            doc["blocks"], expected,
+            "{input:?} (strip={strip_comments})"
+        );
+    }
+}
+
+#[test]
+fn link_destinations_allow_surrounding_whitespace() {
+    for (input, kind, url) in [
+        ("[a](b )\n", "Link", "b"),
+        ("[a]( b )\n", "Link", "b"),
+        ("[a](<f> )\n", "Link", "f"),
+        ("[a](<> )\n", "Link", ""),
+        ("[a](b\n)\n", "Link", "b"),
+        ("[a]( )\n", "Link", ""),
+        ("[a](\n)\n", "Link", ""),
+        ("![h](i )\n", "Image", "i"),
+    ] {
+        let json = read_json("commonmark", input).unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let inline = &doc["blocks"][0]["c"][0];
+        assert_eq!(inline["t"], kind, "{input:?}: {json}");
+        assert_eq!(inline["c"][2][0], url, "{input:?}: {json}");
+    }
+}
