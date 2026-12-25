@@ -298,9 +298,6 @@ impl Parser<'_> {
     /// `commonmark` parser reads the raw input. Returns the attributes and the
     /// number of later lines that the group holds.
     fn multiline_attributes(&self, offset: usize) -> Option<(attrs::Pairs, usize)> {
-        if !self.config.attributes {
-            return None;
-        }
         let start = self.line_start + offset;
         let (end, pairs) = attrs::parse_attributes(self.full, start)?;
         let line_end = self
@@ -317,9 +314,6 @@ impl Parser<'_> {
 
     /// Returns `true` when an attribute group starts at `offset` of this line and ends on a later line.
     fn attribute_group_ends(&self, offset: usize) -> bool {
-        if !self.config.attributes {
-            return false;
-        }
         let start = self.line_start + offset;
         let line_end = self
             .full

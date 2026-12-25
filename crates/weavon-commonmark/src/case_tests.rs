@@ -729,3 +729,14 @@ fn a_run_with_an_element_after_it_matches_no_later_closer() {
         assert!(json.contains(expected), "{input}: {json}");
     }
 }
+
+#[test]
+fn a_div_reads_attributes_over_two_lines_without_the_attributes_extension() {
+    let input = "::: {.a\n.b}\nx\n:::\n";
+    for format in ["commonmark+fenced_divs", "commonmark_x-attributes"] {
+        let json = read_json(format, input).unwrap();
+        let expected =
+            r#"{"t":"Div","c":[["",["a","b"],[]],[{"t":"Para","c":[{"t":"Str","c":"x"}]}]]}"#;
+        assert!(json.contains(expected), "{format}: {json}");
+    }
+}
