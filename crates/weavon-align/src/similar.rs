@@ -188,6 +188,24 @@ fn is_short_pair(src_tokens: usize, tree_tokens: usize) -> bool {
     src_tokens <= SHORT_BLOCK_TOKENS || tree_tokens <= SHORT_BLOCK_TOKENS
 }
 
+fn is_container(role: Role) -> bool {
+    matches!(
+        role,
+        Role::Table | Role::BulletList | Role::OrderedList | Role::DefinitionList
+    )
+}
+
+fn allows_positional_fallback(
+    ctx: &PairCtx<'_>,
+    role: Role,
+    src_tokens: usize,
+    tree_tokens: usize,
+) -> bool {
+    ctx.positional == Positional::Relaxed
+        || is_container(role)
+        || is_short_pair(src_tokens, tree_tokens)
+}
+
 struct PairCtx<'a> {
     src: &'a Units<'a>,
     tree: &'a Units<'a>,
@@ -205,15 +223,19 @@ fn pair_equal_count(
 ) -> Option<(Vec<u32>, Vec<u32>)> {
     if left_src.len() == 1 {
         let (s, t) = (left_src.copy_at(0), left_tree.copy_at(0));
-        if same_role(ctx.src, ctx.tree, s, t)
-            && (ctx.positional == Positional::Relaxed || {
+        if same_role(ctx.src, ctx.tree, s, t) {
+            let role = ctx.src.roles.copy_at(s as usize);
+            if ctx.positional == Positional::Relaxed || is_container(role) {
+                out.push((s, t, How::Edited));
+            } else {
                 let s_bag = bags(Side::Source, s, budget);
                 let t_bag = bags(Side::Tree, t, budget);
-                is_short_pair(s_bag.tokens().len(), t_bag.tokens().len())
+                if is_short_pair(s_bag.tokens().len(), t_bag.tokens().len())
                     || ctx.rarity.percent(&s_bag, &t_bag, budget) >= POSITIONAL_FLOOR_PERCENT
-            })
-        {
-            out.push((s, t, How::Edited));
+                {
+                    out.push((s, t, How::Edited));
+                }
+            }
         }
         return None;
     }
@@ -236,7 +258,12 @@ fn pair_equal_count(
     if next_src.len() <= 1 {
         if let ([s], [t]) = (next_src.as_slice(), next_tree.as_slice())
             && same_role(ctx.src, ctx.tree, *s, *t)
-            && (ctx.positional == Positional::Relaxed || is_short_pair(last_lens.0, last_lens.1))
+            && allows_positional_fallback(
+                ctx,
+                ctx.src.roles.copy_at(*s as usize),
+                last_lens.0,
+                last_lens.1,
+            )
         {
             out.push((*s, *t, How::Edited));
         }
@@ -266,8 +293,12 @@ fn pair_leftovers(
         let candidate = candidates.at(ci);
         let item = scored.at(ti);
         if same_role(ctx.src, ctx.tree, candidate.unit, item.tree)
-            && (ctx.positional == Positional::Relaxed
-                || is_short_pair(candidate.tokens.len(), item.bag.tokens().len()))
+            && allows_positional_fallback(
+                ctx,
+                ctx.src.roles.copy_at(candidate.unit as usize),
+                candidate.tokens.len(),
+                item.bag.tokens().len(),
+            )
         {
             out.push((candidate.unit, item.tree, How::Edited));
         }

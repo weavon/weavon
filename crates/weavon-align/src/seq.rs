@@ -3,6 +3,7 @@
 use weavon_ast::SortCold as _;
 use weavon_ast::align::Budget;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_scene::Role;
 
 use crate::chain::{Pair, chain};
 use crate::similar::{Bag, How, Positional, Rarity, Side, Units, pair_gap};
@@ -18,6 +19,26 @@ struct Gap {
     tree: Vec<u32>,
 }
 
+fn is_translatable(role: Role) -> bool {
+    !matches!(role, Role::Code | Role::Rule | Role::Raw)
+}
+
+fn is_whole_rewrite(src: &Units<'_>, chained: &[Pair]) -> bool {
+    let prose_total = src
+        .roles
+        .iter()
+        .filter(|&&role| is_translatable(role))
+        .count();
+    if prose_total == 0 {
+        return chained.len() < src.keys.len().div_ceil(2);
+    }
+    let prose_chained = chained
+        .iter()
+        .filter(|&&(s, _)| is_translatable(src.roles.copy_at(s as usize)))
+        .count();
+    prose_chained < prose_total.div_ceil(2)
+}
+
 pub(crate) fn align(
     src: &Units<'_>,
     tree: &Units<'_>,
@@ -28,7 +49,7 @@ pub(crate) fn align(
 ) -> Alignment {
     let mut pairs: Vec<Option<(u32, How)>> = vec![None; tree.keys.len()];
     let chained = chain(src.keys, tree.keys, budget);
-    let whole_rewrite = chained.len() < src.keys.len().div_ceil(2);
+    let whole_rewrite = is_whole_rewrite(src, &chained);
     let positional = if in_cell || whole_rewrite {
         Positional::Relaxed
     } else {

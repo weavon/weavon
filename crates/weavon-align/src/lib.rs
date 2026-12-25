@@ -46,10 +46,14 @@
 //!    least 0.25. Leftover blocks match through the inverted index below,
 //!    with each tree block taking the source with the highest Dice score of
 //!    rarity-weighted tokens at 0.40 or more, the later source on a tie. A
-//!    token in more than 32 sources of the gap finds no candidate. Remaining
-//!    unmatched equal-count pairs with matching roles pair by position when
-//!    at least one side has at most one token, when the sequence is inside a
-//!    paired table, or when fewer than half of the source units chained.
+//!    token in more than 32 sources of the gap finds no candidate. When no
+//!    join occurred in the gap, remaining unmatched equal-count pairs with
+//!    matching roles pair by position when at least one side has at most
+//!    one token, when the role is a structural container (`Table`,
+//!    `BulletList`, `OrderedList`, or `DefinitionList`), when the sequence
+//!    is inside a paired table, or when fewer than half of the translatable
+//!    source units chained (excluding `Code`, `Rule`, and `Raw`, or all
+//!    source units when none are translatable).
 //! 5. **Splits and joins**, before the Dice score. A join holds at least
 //!    half of the own tokens (weighted) of two or more sources and takes
 //!    the last of them, because Word keeps the format of the last paragraph
