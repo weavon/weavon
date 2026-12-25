@@ -215,11 +215,10 @@ fn check_texts(edit: &TextEdit) -> EditResult<()> {
 /// Refuses text that a `w:t` cannot hold, and a CR, which a `w:t` holds
 /// only as a reference.
 pub(super) fn check_new_text(text: &str) -> EditResult<()> {
-    let invalid = first_invalid_xml_char(text)
-        .map(|(offset, _)| offset)
-        .into_iter()
-        .chain(text.find('\r'))
-        .min();
+    let mut invalid = first_invalid_xml_char(text).map(|(offset, _)| offset);
+    if let Some(cr) = text.find('\r') {
+        invalid = Some(invalid.map_or(cr, |at| at.min(cr)));
+    }
     match invalid {
         Some(offset) => Err(DocxEditError::replace_err(ReplaceError::InvalidChar {
             offset,
@@ -277,19 +276,23 @@ pub(super) fn resolve<'p>(
         paragraphs: 0..package.paragraphs(part).len(),
     };
     match target {
-        EditTarget::WholeDocument(scope) => Ok(package
-            .parts
-            .iter()
-            .filter(|part| match scope {
-                EditScope::Body => part.kind == PartKind::Document,
-                EditScope::BodyHeadersFooters => matches!(
-                    part.kind,
-                    PartKind::Document | PartKind::Header | PartKind::Footer
-                ),
-                EditScope::AllParts => part.kind != PartKind::Other,
-            })
-            .map(whole)
-            .collect()),
+        EditTarget::WholeDocument(scope) => {
+            let mut out = Vec::new();
+            for part in &package.parts {
+                let keep = match scope {
+                    EditScope::Body => part.kind == PartKind::Document,
+                    EditScope::BodyHeadersFooters => matches!(
+                        part.kind,
+                        PartKind::Document | PartKind::Header | PartKind::Footer
+                    ),
+                    EditScope::AllParts => part.kind != PartKind::Other,
+                };
+                if keep {
+                    out.push(whole(part));
+                }
+            }
+            Ok(out)
+        }
         EditTarget::Part(path) => Ok(vec![whole(part(package, path)?)]),
         EditTarget::Block(block) => {
             let main = package.main_part()?;

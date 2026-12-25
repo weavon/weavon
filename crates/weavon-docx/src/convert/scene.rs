@@ -189,18 +189,18 @@ impl SceneFill {
             owners,
             mut paras,
         } = self.story_table(ns, tbl, self.b.body())?;
-        let cells = sources
-            .iter()
-            .filter_map(|&(pandoc, tc)| {
-                let word = owners.get(tc as usize).copied().flatten()?;
-                let paras = std::mem::take(paras.get_mut(word as usize)?);
-                Some(SourceCell {
+        let mut cells = Vec::new();
+        for &(pandoc, tc) in sources {
+            if let Some(word) = owners.get(tc as usize).copied().flatten()
+                && let Some(cell_paras) = paras.get_mut(word as usize)
+            {
+                cells.push(SourceCell {
                     pandoc,
                     word,
-                    paras,
-                })
-            })
-            .collect();
+                    paras: std::mem::take(cell_paras),
+                });
+            }
+        }
         Some(SourceItem::Table { table, cells })
     }
 
@@ -217,20 +217,23 @@ impl SceneFill {
         };
         let outer = std::mem::take(&mut self.base);
         let mut paras = vec![Vec::new(); stories.len()];
-        let tcs = collect_table_children(tbl, ns, "tr")
-            .into_iter()
-            .flat_map(|tr| collect_table_children(tr, ns, "tc"));
-        for (tc, owner) in tcs.zip(&source.owners) {
-            let Some(at) = owner.map(|at| at as usize) else {
-                continue;
-            };
-            if let (Some(&story), Some(found), Some(&regions)) =
-                (stories.get(at), paras.get_mut(at), source.regions.get(at))
-            {
-                let mut base = (self.styles.para.clone(), self.styles.run.clone());
-                style.text(regions, &mut base.0, &mut base.1);
-                self.base = base;
-                self.story_items(ns, tc, story, found);
+        let mut owners = source.owners.iter();
+        for tr in collect_table_children(tbl, ns, "tr") {
+            for tc in collect_table_children(tr, ns, "tc") {
+                let Some(owner) = owners.next() else {
+                    break;
+                };
+                let Some(at) = owner.map(|at| at as usize) else {
+                    continue;
+                };
+                if let (Some(&story), Some(found), Some(&regions)) =
+                    (stories.get(at), paras.get_mut(at), source.regions.get(at))
+                {
+                    let mut base = (self.styles.para.clone(), self.styles.run.clone());
+                    style.text(regions, &mut base.0, &mut base.1);
+                    self.base = base;
+                    self.story_items(ns, tc, story, found);
+                }
             }
         }
         self.base = outer;

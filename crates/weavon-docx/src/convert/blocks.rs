@@ -630,9 +630,14 @@ pub(super) fn is_source_code_style(names: &StyleNames) -> bool {
 }
 
 fn caption_blocks(p: &ParsedPara) -> Vec<Block> {
-    let text = (!p.inlines.is_empty()).then(|| Block::Para(p.inlines.clone()));
-    let rule = p.rule.then_some(Block::HorizontalRule);
-    text.into_iter().chain(rule).collect()
+    let mut out = Vec::new();
+    if !p.inlines.is_empty() {
+        out.push(Block::Para(p.inlines.clone()));
+    }
+    if p.rule {
+        out.push(Block::HorizontalRule);
+    }
+    out
 }
 
 #[inline]
@@ -700,12 +705,12 @@ fn join_definitions(
             [Block::Para(inlines) | Block::Plain(inlines)] => inlines.clone(),
             _ => Vec::new(),
         };
-        let definition: Vec<Block> = tail[index + 1..end]
-            .iter()
-            .filter_map(|block| definition_part(block, "Definition"))
-            .flatten()
-            .cloned()
-            .collect();
+        let mut definition: Vec<Block> = Vec::new();
+        for block in &tail[index + 1..end] {
+            if let Some(inner) = definition_part(block, "Definition") {
+                definition.extend_from_slice(inner);
+            }
+        }
         let range = (index..end)
             .map(origin)
             .collect::<Option<Vec<_>>>()

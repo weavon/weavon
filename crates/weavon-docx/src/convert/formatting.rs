@@ -179,8 +179,10 @@ fn render_code_run(
             RunAtom::Inline(inl) => images.push(*inl),
         }
     }
-    let code = (!text.is_empty()).then(|| Inline::code(Attr::default(), text));
-    let mut parts = joiner.parts_iter(&mut code.into_iter().chain(images));
+    if !text.is_empty() {
+        images.insert(0, Inline::code(Attr::default(), text));
+    }
+    let mut parts = joiner.parts_iter(&mut images.into_iter());
     match props.vert_align() {
         Some(VertAlign::Superscript) => {
             parts = joiner.wrap(Inline::Superscript(Vec::new()), parts);

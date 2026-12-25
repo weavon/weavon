@@ -196,7 +196,16 @@ impl ParaProps {
                     };
                 },
                 "jc" => p.align = w("val").map(align),
-                "tabs" => p.tabs = ns.w_children(child, "tab").filter_map(|t| tab_stop(ns, t)).collect(),
+                "tabs" => {
+                    p.tabs.clear();
+                    for t in child.elements() {
+                        if ns.is_w(t, "tab")
+                            && let Some(stop) = tab_stop(ns, t)
+                        {
+                            p.tabs.push(stop);
+                        }
+                    }
+                },
                 "pBdr" => p.borders = table::sides(ns, child),
                 "numPr" => {
                     let val = |name| decimal(ns.w_attr_val(ns.w_child(child, name)?));
@@ -577,21 +586,20 @@ fn columns(ns: &DocxNs, cols: ElemRef<'_>) -> ColumnLayout {
     let gap = w("space")
         .and_then(twips)
         .map_or(Length::twips(720), length);
-    let custom: Vec<Column> = if w("equalWidth").is_some_and(|v| !truthy(v)) {
-        cols.elements()
-            .filter(|c| ns.is_w(*c, "col"))
-            .filter_map(|c| {
-                let width = c.attr_w(ns.w_uri, "w").and_then(positive)?;
+    let mut custom: Vec<Column> = Vec::new();
+    if w("equalWidth").is_some_and(|v| !truthy(v)) {
+        for c in cols.elements() {
+            if ns.is_w(c, "col")
+                && let Some(width) = c.attr_w(ns.w_uri, "w").and_then(positive)
+            {
                 let after = c
                     .attr_w(ns.w_uri, "space")
                     .and_then(twips)
                     .map_or(Length::ZERO, length);
-                Some(Column::new(width, after))
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+                custom.push(Column::new(width, after));
+            }
+        }
+    }
     layout.columns = match NonEmpty::new(custom) {
         Some(columns) => Columns::Custom { columns },
         None => {

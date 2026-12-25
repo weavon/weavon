@@ -622,7 +622,8 @@ fn relationships_dyn<'a>(
         return out.into_string();
     };
     out.raw(">");
-    for rel in std::iter::once(first_rel).chain(relations) {
+    let mut pending = Some(first_rel);
+    while let Some(rel) = pending.take().or_else(|| relations.next()) {
         let (first, second) = if type_first(rel) {
             (("Type", &rel.kind), ("Id", &rel.id))
         } else {
@@ -886,13 +887,9 @@ fn content_types(
     )) {
         content_type(&mut out, name, &expand_mime(mime));
     }
-    let parts = reference
-        .order
-        .iter()
-        .filter(|name| reference.parts.iter().any(|(k, _)| k == *name));
-    for name in parts.chain(media.iter().map(|(name, _)| name)) {
-        if COPIED.contains(&name.as_str()) || name.ends_with(".rels") {
-            continue;
+    let mut write_override = |name: &str| {
+        if COPIED.contains(&name) || name.ends_with(".rels") {
+            return;
         }
         let mime = get_pair(&reference.types, name)
             .or_else(|| mime_from_extension(name))
@@ -908,6 +905,14 @@ fn content_types(
                 }
             });
         content_type(&mut out, name, mime);
+    };
+    for name in &reference.order {
+        if reference.parts.iter().any(|(k, _)| k == name) {
+            write_override(name);
+        }
+    }
+    for (name, _) in media {
+        write_override(name);
     }
     out.raw("</Types>");
     out.into_string()

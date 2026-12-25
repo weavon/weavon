@@ -81,7 +81,7 @@ pub(in crate::convert) fn apply_identifiers_and_bookmarks(
         meta_blocks,
         bookmark_cursor: 0,
         id_set: DocxIdSet::with_capacity(est_headings),
-        retarget: HashMap::new(),
+        retarget: RetargetMap::default(),
         scratch: Text::default(),
         stripped: 0,
     };
@@ -130,7 +130,7 @@ struct HeadingIds<'o> {
     meta_blocks: usize,
     bookmark_cursor: usize,
     id_set: DocxIdSet,
-    retarget: HashMap<Text, Text>,
+    retarget: RetargetMap,
     scratch: Text,
     stripped: usize,
 }
@@ -267,7 +267,7 @@ impl HeadingIds<'_> {
         // Pandoc keeps the spaces that were next to the anchors.
         let mut found_anchors = Vec::new();
         if self.has_anchors {
-            strip_anchors_recursive(inlines, &mut found_anchors);
+            strip_anchors(inlines, None, &mut found_anchors);
             self.stripped += found_anchors.len();
         }
 
@@ -296,28 +296,25 @@ impl HeadingIds<'_> {
         }
     }
 
+    fn table_rows(&mut self, rows: &mut [weavon_ast::Row], walk_inlines: bool) {
+        for row in rows {
+            for cell in &mut row.cells {
+                self.blocks(&mut cell.content, walk_inlines);
+            }
+        }
+    }
+
     fn table(&mut self, table: &mut Table, walk_inlines: bool) {
         if walk_inlines && let Some(short) = &mut table.caption.short {
             self.inlines(short);
         }
         self.blocks(&mut table.caption.long, walk_inlines);
-        for row in &mut table.head.rows {
-            for cell in &mut row.cells {
-                self.blocks(&mut cell.content, walk_inlines);
-            }
-        }
+        self.table_rows(&mut table.head.rows, walk_inlines);
         for body in &mut table.bodies {
-            for row in body.head.iter_mut().chain(body.body.iter_mut()) {
-                for cell in &mut row.cells {
-                    self.blocks(&mut cell.content, walk_inlines);
-                }
-            }
+            self.table_rows(&mut body.head, walk_inlines);
+            self.table_rows(&mut body.body, walk_inlines);
         }
-        for row in &mut table.foot.rows {
-            for cell in &mut row.cells {
-                self.blocks(&mut cell.content, walk_inlines);
-            }
-        }
+        self.table_rows(&mut table.foot.rows, walk_inlines);
     }
 
     fn inlines(&mut self, inlines: &mut [Inline]) {

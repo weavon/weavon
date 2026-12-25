@@ -7,6 +7,7 @@ use self::parts::{Chain, Part, with_children};
 use super::document::is_change;
 use super::formatting::{is_space, push_merging_space};
 
+mod deque;
 mod layers;
 mod parts;
 
@@ -54,8 +55,11 @@ impl Joiner {
         let last = left.pop_if(|last| self.wrapper_children(last).is_some());
         let mut parts = self.parts_iter(&mut last.into_iter());
         self.join(&mut parts, self.parts_one(first));
-        for inline in parts.into_inlines().into_iter().chain(right.next()) {
+        for inline in parts.into_inlines() {
             self.push(left, inline);
+        }
+        if let Some(next) = right.next() {
+            self.push(left, next);
         }
         left.extend(right);
     }

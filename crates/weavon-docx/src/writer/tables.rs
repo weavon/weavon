@@ -34,7 +34,7 @@ impl Renderer<'_> {
         depth: usize,
     ) -> Result<()> {
         let cols = table.col_specs.len();
-        let num_rows = super::limits::rows(table).count();
+        let num_rows = super::limits::row_count(table);
         self.charge_cells(num_rows, cols)?;
         self.table_count += 1;
         let above = self.options.table_caption_position == CaptionPosition::CaptionAbove;
@@ -609,20 +609,21 @@ pub(super) fn caption_anchors(caption: &Caption) -> Vec<&str> {
 
 /// Returns the identifiers of the anchors at the start of `inlines`.
 fn label_anchors(inlines: &[Inline]) -> Vec<&str> {
-    inlines
-        .iter()
-        .map_while(|inline| match inline {
+    let mut out = Vec::new();
+    for inline in inlines {
+        match inline {
             Inline::Span(b)
                 if !b.0.id.is_empty()
                     && b.1.is_empty()
                     && b.0.attributes.is_empty()
                     && b.0.classes.iter().all(|class| class == "anchor") =>
             {
-                Some(b.0.id.as_str())
+                out.push(b.0.id.as_str());
             }
-            _ => None,
-        })
-        .collect()
+            _ => break,
+        }
+    }
+    out
 }
 
 /// Returns the caption blocks with a span for each bookmark of `names`

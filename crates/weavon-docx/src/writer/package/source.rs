@@ -827,7 +827,9 @@ pub(in crate::writer) fn write_source(
     if let Some(bytes) = &shadow.archive {
         context.check_deadline()?;
         if shadow.package.entries.len() > context.limits.max_archive_entries {
-            return Err(crate::writer::parse_err("DOCX archive entry limit exceeded.").into());
+            return Err(
+                crate::writer::parse_err(crate::cold::get(crate::cold::ERR_ENTRY_LIMIT)).into(),
+            );
         }
         let limit = to_usize(context.limits.max_archive_size);
         if bytes.len() > limit
@@ -851,22 +853,26 @@ fn write_package(
     let mut changed_sorted: Vec<(&String, &Vec<u8>)> =
         changed.iter().map(|(k, v)| (k, v)).collect();
     changed_sorted.sort_cold_by(|a, b| a.0.cmp(b.0));
-    for (index, (name, bytes)) in changed_sorted
-        .into_iter()
-        .chain(
-            package
-                .entries
-                .iter()
-                .filter(|(name, _)| !changed.iter().any(|(k, _)| k == *name)),
-        )
-        .enumerate()
-    {
+    let mut index = 0usize;
+    let mut write_entry = |name: &str, bytes: &[u8]| -> Result<()> {
         if index >= context.limits.max_archive_entries {
-            return Err(crate::writer::parse_err("DOCX archive entry limit exceeded.").into());
+            return Err(
+                crate::writer::parse_err(crate::cold::get(crate::cold::ERR_ENTRY_LIMIT)).into(),
+            );
         }
+        index += 1;
         writer
             .write_deflated_checked(name, bytes, Some(stamp), || context.check_deadline())?
             .map_err(zip_error)?;
+        Ok(())
+    };
+    for (name, bytes) in changed_sorted {
+        write_entry(name, bytes)?;
+    }
+    for (name, bytes) in &package.entries {
+        if !changed.iter().any(|(k, _)| k == name) {
+            write_entry(name, bytes)?;
+        }
     }
     let bytes = writer.finish().map_err(zip_error)?;
     if bytes.len() > to_usize(limit) {

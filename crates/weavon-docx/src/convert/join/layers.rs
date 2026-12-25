@@ -1,9 +1,11 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::ops::Range;
 
 use weavon_ast::Inline;
 use weavon_ast::SortCold as _;
+
+use super::deque::Deque;
 
 const MAX_SCAN: usize = 8;
 
@@ -32,7 +34,7 @@ pub(super) struct Layers {
     /// A removed layer leaves an empty slot, so that the places of the other
     /// layers stay valid until `drop_empty_slots`. After it, the first and the
     /// last slot are never empty.
-    slots: VecDeque<Option<Layer>>,
+    slots: Deque<Option<Layer>>,
     first: i64,
     layer_count: usize,
     index: Option<Box<Index>>,
@@ -49,8 +51,8 @@ impl Layers {
         self.depth
     }
 
-    pub(super) fn into_innermost_first(self) -> impl Iterator<Item = Layer> {
-        self.slots.into_iter().rev().flatten()
+    pub(super) fn into_innermost_first(self) -> Vec<Layer> {
+        self.slots.into_rev_vec().into_iter().flatten().collect()
     }
 
     pub(super) fn push(&mut self, edge: Edge, layer: Layer) {
@@ -64,9 +66,6 @@ impl Layers {
         {
             beside.count += layer.count;
             return;
-        }
-        if self.layer_count == 0 {
-            self.slots.reserve_exact(1);
         }
         self.layer_count += 1;
         self.needing_content += usize::from(layer.needs_content);
@@ -91,19 +90,16 @@ impl Layers {
 
     fn make_index(&mut self) {
         let mut index = Box::new(Index::new());
-        for (place, layer) in self.layers() {
-            add_place(&mut index, place, &layer.wrapper);
+        for at in 0..self.slots.len() {
+            if let Some(Some(layer)) = self.slots.get(at) {
+                add_place(&mut index, self.first + at as i64, &layer.wrapper);
+            }
         }
         self.index = Some(index);
     }
 
     fn places(&self) -> Range<i64> {
         self.first..self.first + self.slots.len() as i64
-    }
-
-    fn layers(&self) -> impl DoubleEndedIterator<Item = (i64, &Layer)> {
-        let slots = self.slots.iter().enumerate();
-        slots.filter_map(|(at, slot)| Some((self.first + at as i64, slot.as_ref()?)))
     }
 
     fn slot(&self, place: i64) -> usize {
@@ -121,7 +117,7 @@ impl Layers {
             }
             *self = inner;
         } else {
-            for layer in inner.slots.into_iter().flatten() {
+            for layer in inner.slots.into_vec().into_iter().flatten() {
                 self.push(Edge::End, layer);
             }
         }
@@ -132,20 +128,24 @@ impl Layers {
         other: &Layers,
         is_shared: &dyn Fn(&Inline) -> bool,
     ) -> Vec<i64> {
-        if self.layer_count <= other.layer_count {
-            let shares = |layer: &Layer| {
-                is_shared(&layer.wrapper) && other.first_place(&layer.wrapper).is_some()
-            };
-            let own = self.layers();
-            return own
-                .filter_map(|(place, layer)| shares(layer).then_some(place))
-                .collect();
-        }
         let mut places = Vec::new();
-        for (place, layer) in other.layers() {
-            let is_first = other.first_place(&layer.wrapper) == Some(place);
-            if is_first && is_shared(&layer.wrapper) {
-                places.extend(self.places_of(&layer.wrapper));
+        if self.layer_count <= other.layer_count {
+            for at in 0..self.slots.len() {
+                if let Some(Some(layer)) = self.slots.get(at)
+                    && is_shared(&layer.wrapper)
+                    && other.first_place(&layer.wrapper).is_some()
+                {
+                    places.push(self.first + at as i64);
+                }
+            }
+            return places;
+        }
+        for at in 0..other.slots.len() {
+            if let Some(Some(layer)) = other.slots.get(at) {
+                let place = other.first + at as i64;
+                if other.first_place(&layer.wrapper) == Some(place) && is_shared(&layer.wrapper) {
+                    self.push_places(&layer.wrapper, &mut places);
+                }
             }
         }
         places.sort_cold();
@@ -153,18 +153,17 @@ impl Layers {
     }
 
     pub(super) fn copies_missing_from(&self, places: &[i64], other: &Layers) -> usize {
-        let copies = |layers: &Layers, wrapper: &Inline| -> usize {
-            let places = layers.places_of(wrapper);
-            places
-                .filter_map(|place| Some(layers.get(place)?.count))
-                .sum()
-        };
-        let layers = places.iter().filter_map(|place| {
-            let wrapper = &self.get(*place)?.wrapper;
-            let is_first = self.first_place(wrapper) == Some(*place);
-            is_first.then(|| copies(self, wrapper).saturating_sub(copies(other, wrapper)))
-        });
-        layers.sum()
+        let mut missing = 0;
+        for &place in places {
+            if let Some(layer) = self.get(place)
+                && self.first_place(&layer.wrapper) == Some(place)
+            {
+                let own = self.copy_count(&layer.wrapper);
+                let theirs = other.copy_count(&layer.wrapper);
+                missing += own.saturating_sub(theirs);
+            }
+        }
+        missing
     }
 
     #[inline(never)]
@@ -227,17 +226,29 @@ impl Layers {
 
     pub(super) fn remove_needing_content(&mut self) {
         if self.needing_content > 0 {
-            let layers = self.layers();
-            let places: Vec<i64> = layers
-                .filter_map(|(place, layer)| layer.needs_content.then_some(place))
-                .collect();
+            let mut places = Vec::new();
+            for at in 0..self.slots.len() {
+                if let Some(Some(layer)) = self.slots.get(at)
+                    && layer.needs_content
+                {
+                    places.push(self.first + at as i64);
+                }
+            }
             self.remove_all(&mut places.into_iter());
         }
     }
 
     pub(super) fn split_after(&mut self, ends: fn(&Inline) -> bool) -> Layers {
-        let end = self.layers().rev().find(|(_, layer)| ends(&layer.wrapper));
-        let Some(end) = end.map(|(place, _)| place) else {
+        let mut end = None;
+        for at in (0..self.slots.len()).rev() {
+            if let Some(Some(layer)) = self.slots.get(at)
+                && ends(&layer.wrapper)
+            {
+                end = Some(self.first + at as i64);
+                break;
+            }
+        }
+        let Some(end) = end else {
             return std::mem::take(self);
         };
         let mut inner = Layers::default();
@@ -252,23 +263,58 @@ impl Layers {
     }
 
     fn first_place(&self, wrapper: &Inline) -> Option<i64> {
-        self.places_of(wrapper).next()
+        if let Some(index) = &self.index {
+            for &place in index.get(&hash(index, wrapper))? {
+                if self.get(place).is_some_and(|l| l.wrapper == *wrapper) {
+                    return Some(place);
+                }
+            }
+            return None;
+        }
+        self.places()
+            .find(|&place| self.get(place).is_some_and(|l| l.wrapper == *wrapper))
     }
 
-    fn places_of<'a>(&'a self, wrapper: &'a Inline) -> impl Iterator<Item = i64> + 'a {
-        let indexed = self.index.as_ref().map(|index| {
-            let places = index.get(&hash(index, wrapper));
-            places.into_iter().flatten().copied()
-        });
-        let all = self.index.is_none().then(|| self.places());
-        let places = indexed
-            .into_iter()
-            .flatten()
-            .chain(all.into_iter().flatten());
-        places.filter(|place| {
-            let layer = self.get(*place);
-            layer.is_some_and(|layer| layer.wrapper == *wrapper)
-        })
+    fn push_places(&self, wrapper: &Inline, out: &mut Vec<i64>) {
+        if let Some(index) = &self.index {
+            if let Some(places) = index.get(&hash(index, wrapper)) {
+                for &place in places {
+                    if self.get(place).is_some_and(|l| l.wrapper == *wrapper) {
+                        out.push(place);
+                    }
+                }
+            }
+            return;
+        }
+        for place in self.places() {
+            if self.get(place).is_some_and(|l| l.wrapper == *wrapper) {
+                out.push(place);
+            }
+        }
+    }
+
+    fn copy_count(&self, wrapper: &Inline) -> usize {
+        let mut total = 0;
+        if let Some(index) = &self.index {
+            if let Some(places) = index.get(&hash(index, wrapper)) {
+                for &place in places {
+                    if let Some(layer) = self.get(place)
+                        && layer.wrapper == *wrapper
+                    {
+                        total += layer.count;
+                    }
+                }
+            }
+            return total;
+        }
+        for place in self.places() {
+            if let Some(layer) = self.get(place)
+                && layer.wrapper == *wrapper
+            {
+                total += layer.count;
+            }
+        }
+        total
     }
 }
 

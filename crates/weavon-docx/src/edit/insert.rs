@@ -154,13 +154,14 @@ impl<'p> New<'p> {
         };
         let mut origins: Vec<Origin> = base.iter().enumerate().map(kept).collect();
         let before = base.partition_point(|paragraph| paragraph.xml_range.start < self.at);
-        origins.splice(
-            before..before,
-            self.texts.into_iter().map(|text_sha256| Origin {
+        let mut tail = origins.split_off(before);
+        for text_sha256 in self.texts {
+            origins.push(Origin {
                 source_paragraph: None,
                 text_sha256,
-            }),
-        );
+            });
+        }
+        origins.append(&mut tail);
         Ok(PartEdit {
             path: part.path.clone(),
             kind: part.kind,

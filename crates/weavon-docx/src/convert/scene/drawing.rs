@@ -157,20 +157,21 @@ struct Xfrm {
 impl Xfrm {
     fn read(ns: &DocxNs, properties: ElemRef<'_>) -> Self {
         let mut out = Self::default();
-        let xfrm = properties.elements().find(|c| ns.is_a(*c, "xfrm"));
-        for el in xfrm.into_iter().flat_map(ElemRef::elements) {
-            let (slot, names) = weavon_ast::match_name! { el.local(),
-                "off" => (&mut out.off, ["x", "y"]),
-                "ext" => (&mut out.ext, ["cx", "cy"]),
-                "chOff" => (&mut out.child_off, ["x", "y"]),
-                "chExt" => (&mut out.child_ext, ["cx", "cy"]),
-                _ => continue,
-            };
-            *slot = names.map(|name| {
-                let value = el.attr_unqualified(name);
-                let emu: Option<i64> = value.and_then(|value| value.trim().parse().ok());
-                emu.unwrap_or_default() as f64
-            });
+        if let Some(xfrm) = properties.elements().find(|c| ns.is_a(*c, "xfrm")) {
+            for el in xfrm.elements() {
+                let (slot, names) = weavon_ast::match_name! { el.local(),
+                    "off" => (&mut out.off, ["x", "y"]),
+                    "ext" => (&mut out.ext, ["cx", "cy"]),
+                    "chOff" => (&mut out.child_off, ["x", "y"]),
+                    "chExt" => (&mut out.child_ext, ["cx", "cy"]),
+                    _ => continue,
+                };
+                *slot = names.map(|name| {
+                    let value = el.attr_unqualified(name);
+                    let emu: Option<i64> = value.and_then(|value| value.trim().parse().ok());
+                    emu.unwrap_or_default() as f64
+                });
+            }
         }
         out
     }

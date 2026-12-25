@@ -320,35 +320,32 @@ struct Frame {
 }
 
 fn build_items(template: &PartTemplate) -> (Vec<Item>, Vec<usize>) {
-    let mut tag_paragraphs: Vec<usize> = template
-        .sections
-        .iter()
-        .filter(|section| section.shape == Shape::Paragraphs)
-        .flat_map(|section| [section.open.unit, section.close.unit])
-        .collect();
+    let mut tag_paragraphs: Vec<usize> = Vec::new();
+    for section in &template.sections {
+        if section.shape == Shape::Paragraphs {
+            tag_paragraphs.push(section.open.unit);
+            tag_paragraphs.push(section.close.unit);
+        }
+    }
     tag_paragraphs.sort_cold();
     tag_paragraphs.dedup();
-    let mut entries: Vec<Entry> = template
-        .sections
-        .iter()
-        .enumerate()
-        .filter(|(_, section)| section.shape != Shape::Inline)
-        .map(|(at, section)| Entry {
-            range: section.extent.clone(),
-            kind: EntryKind::Section(at),
-        })
-        .chain(
-            template
-                .units
-                .iter()
-                .enumerate()
-                .filter(|(at, _)| tag_paragraphs.binary_search(at).is_err())
-                .map(|(at, unit)| Entry {
-                    range: unit.range.clone(),
-                    kind: EntryKind::Unit(at),
-                }),
-        )
-        .collect();
+    let mut entries: Vec<Entry> = Vec::new();
+    for (at, section) in template.sections.iter().enumerate() {
+        if section.shape != Shape::Inline {
+            entries.push(Entry {
+                range: section.extent.clone(),
+                kind: EntryKind::Section(at),
+            });
+        }
+    }
+    for (at, unit) in template.units.iter().enumerate() {
+        if tag_paragraphs.binary_search(&at).is_err() {
+            entries.push(Entry {
+                range: unit.range.clone(),
+                kind: EntryKind::Unit(at),
+            });
+        }
+    }
     entries.sort_cold_by_key(|entry| {
         let sections_first = match entry.kind {
             EntryKind::Section(section) => (0, section),
