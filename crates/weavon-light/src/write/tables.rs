@@ -104,11 +104,13 @@ impl<'a, 'd> State<'a, 'd> {
             .map(|spec| spec.align)
             .collect::<Vec<_>>();
         let result = match mode {
-            TableMode::Textile => cells
-                .iter()
-                .zip(&headers)
-                .map(|(row, header)| {
-                    let mut line = String::from("|");
+            TableMode::Textile => {
+                let mut out = String::new();
+                for (index, (row, header)) in cells.iter().zip(&headers).enumerate() {
+                    if index > 0 {
+                        out.push('\n');
+                    }
+                    out.push('|');
                     for (i, field) in row.iter().enumerate() {
                         let prefix = if *header {
                             "_. "
@@ -120,14 +122,13 @@ impl<'a, 'd> State<'a, 'd> {
                                 Alignment::AlignDefault => "",
                             }
                         };
-                        line.push_str(prefix);
-                        line.push_str(field.trim_end_matches('\n'));
-                        line.push('|');
+                        out.push_str(prefix);
+                        out.push_str(field.trim_end_matches('\n'));
+                        out.push('|');
                     }
-                    line
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
+                }
+                out
+            }
             TableMode::T2t => {
                 for (width, align) in widths.iter_mut().zip(&aligns) {
                     *width += if *align == Alignment::AlignDefault {
@@ -139,52 +140,63 @@ impl<'a, 'd> State<'a, 'd> {
                     };
                 }
                 self.check_table_width(&widths, cells.len(), 1)?;
-                let mut lines = Vec::new();
+                let mut out = String::new();
+                let mut first = true;
                 if !caption.is_empty() {
-                    lines.push(caption);
+                    out.push_str(&caption);
+                    first = false;
                 }
                 for row in cells {
-                    lines.push(weavon_data::concat3(
-                        "|",
-                        &(row
-                            .iter()
-                            .enumerate()
-                            .map(|(i, s)| pad(s, widths.copy_at(i), aligns.copy_at(i)))
-                            .collect::<Vec<_>>()
-                            .join("|")),
-                        "|",
-                    ));
+                    if !first {
+                        out.push('\n');
+                    }
+                    first = false;
+                    out.push('|');
+                    for (i, s) in row.iter().enumerate() {
+                        if i > 0 {
+                            out.push('|');
+                        }
+                        out.push_str(&pad(s, widths.copy_at(i), aligns.copy_at(i)));
+                    }
+                    out.push('|');
                 }
-                lines.join("\n")
+                out
             }
             TableMode::Muse => {
                 self.check_table_width(&widths, cells.len(), 4)?;
-                let mut lines = Vec::new();
+                let mut out = String::new();
+                let mut first = true;
                 for (row, header) in cells.iter().zip(&headers) {
-                    let rendered = row
-                        .iter()
-                        .enumerate()
-                        .map(|(i, s)| {
-                            if i + 1 == columns {
-                                s.clone()
-                            } else {
-                                pad(s, widths.copy_at(i), Alignment::AlignLeft)
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                        .join(if *header {
-                            " || "
-                        } else if headers.first() == Some(&true) {
-                            " |  "
+                    if !first {
+                        out.push('\n');
+                    }
+                    first = false;
+                    out.push(' ');
+                    let sep = if *header {
+                        " || "
+                    } else if headers.first() == Some(&true) {
+                        " |  "
+                    } else {
+                        " | "
+                    };
+                    for (i, s) in row.iter().enumerate() {
+                        if i > 0 {
+                            out.push_str(sep);
+                        }
+                        if i + 1 == columns {
+                            out.push_str(s);
                         } else {
-                            " | "
-                        });
-                    lines.push(weavon_data::concat2(" ", &rendered));
+                            out.push_str(&pad(s, widths.copy_at(i), Alignment::AlignLeft));
+                        }
+                    }
                 }
                 if !caption.is_empty() {
-                    lines.push(weavon_data::concat3(" |+ ", &caption, " +|"));
+                    if !first {
+                        out.push('\n');
+                    }
+                    weavon_data::push3(&mut out, " |+ ", &caption, " +|");
                 }
-                lines.join("\n")
+                out
             }
             TableMode::Vimdoc => self.vim_table(table, &cells, &headers, &caption, widths)?,
         };

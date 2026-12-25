@@ -160,12 +160,16 @@ impl State<'_> {
             }) {
                 end += 1;
             }
-            let value = std::iter::once(first)
-                .chain(lines.at(start + 1..end).iter().copied())
-                .map(|part| trim_line(Format::Muse, part))
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>()
-                .join("\n");
+            let mut value = String::new();
+            for part in std::iter::once(first).chain(lines.at(start + 1..end).iter().copied()) {
+                let part = trim_line(Format::Muse, part);
+                if !part.is_empty() {
+                    if !value.is_empty() {
+                        value.push('\n');
+                    }
+                    value.push_str(part);
+                }
+            }
             if value.is_empty() {
                 return Err(MetadataError::Syntax {
                     line: start,

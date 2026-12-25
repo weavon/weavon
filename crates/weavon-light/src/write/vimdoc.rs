@@ -143,18 +143,17 @@ impl<'a, 'd> State<'a, 'd> {
                     out.push('\n');
                 }
                 out.push_str("    ");
-                let line = wrapped
-                    .iter()
-                    .enumerate()
-                    .map(|(i, lines)| {
-                        pad(
-                            lines.get(y).map_or("", String::as_str),
-                            widths.copy_at(i),
-                            table.col_specs.at(i).align,
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                let mut line = String::new();
+                for (i, lines) in wrapped.iter().enumerate() {
+                    if i > 0 {
+                        line.push(' ');
+                    }
+                    line.push_str(&pad(
+                        lines.get(y).map_or("", String::as_str),
+                        widths.copy_at(i),
+                        table.col_specs.at(i).align,
+                    ));
+                }
                 out.push_str(line.trim_end());
                 if *header && y + 1 == height {
                     out.push_str(if wrapped.last().is_some_and(|lines| lines.len() <= y) {
@@ -186,11 +185,16 @@ pub(super) fn vim_variables(
             .unwrap_or_default()
     };
     let author = match doc.meta.get("author") {
-        Some(MetaValue::MetaList(authors)) => authors
-            .iter()
-            .map(weavon_core::shared::stringify_meta)
-            .collect::<Vec<_>>()
-            .join(", "),
+        Some(MetaValue::MetaList(authors)) => {
+            let mut out = String::new();
+            for (index, item) in authors.iter().enumerate() {
+                if index > 0 {
+                    out.push_str(", ");
+                }
+                out.push_str(&weavon_core::shared::stringify_meta(item));
+            }
+            out
+        }
         _ => text("author").into_string(),
     };
     let title = text("title");
