@@ -199,9 +199,12 @@ fn text_that_is_no_version_4_notebook_has_no_random_cell_id() {
 
 #[test]
 fn only_the_book_identifier_is_random_in_a_book() {
-    let source =
-        |id: &str| package(&format!("{IDENTIFIER}<dc:source>urn:uuid:{id}</dc:source>"));
-    let text = |id: &str| navigation(&format!("{UID}<meta name=\"x\" content=\"urn:uuid:{id}\" />"));
+    let source = |id: &str| package(&format!("{IDENTIFIER}<dc:source>urn:uuid:{id}</dc:source>"));
+    let text = |id: &str| {
+        navigation(&format!(
+            "{UID}<meta name=\"x\" content=\"urn:uuid:{id}\" />"
+        ))
+    };
     never_recorded(&[
         ("source", book(&source("%U"), &navigation(UID))),
         ("text", book(&package(IDENTIFIER), &text("%U"))),
@@ -233,15 +236,15 @@ fn only_the_book_identifier_is_random_in_a_book() {
 fn a_random_book_identifier_never_becomes_a_value_of_the_book() {
     let fixture = Fixture::new();
     one_command(&fixture, "");
-    let with_source =
-        |source: &str| package(&format!("{IDENTIFIER}<dc:source>urn:uuid:{source}</dc:source>"));
+    let with_source = |source: &str| {
+        package(&format!(
+            "{IDENTIFIER}<dc:source>urn:uuid:{source}</dc:source>"
+        ))
+    };
     let oracle = fixture.program("oracle", &book(&with_source(FIRST), &navigation(UID)));
     assert!(records(&fixture, &oracle));
     assert_eq!(status(&fixture, &oracle, &oracle), "pass");
-    let one_value = fixture.program(
-        "one-value",
-        &book(&with_source("%U"), &navigation(UID)),
-    );
+    let one_value = fixture.program("one-value", &book(&with_source("%U"), &navigation(UID)));
     assert_eq!(status(&fixture, &oracle, &one_value), "fail");
 }
 
@@ -351,10 +354,7 @@ fn an_identifier_in_a_compressed_entry_of_a_fixture_is_not_random() {
     let folder = fixture.root.join("conformance/fixtures");
     fs::create_dir_all(&folder).unwrap();
     let make = |name: &str, text: &str| {
-        fixture.program(
-            name,
-            &book(&package(IDENTIFIER).replace("%U", text), ""),
-        )
+        fixture.program(name, &book(&package(IDENTIFIER).replace("%U", text), ""))
     };
     let input = std::process::Command::new(make("make-input", CONSTANT))
         .output()
@@ -408,7 +408,8 @@ fn a_book_whose_archive_metadata_changes_is_never_recorded() {
         ),
     ]
     .map(|(name, change)| {
-        let random_package = serde_json::to_string(&package(IDENTIFIER).replace("%U", "%s")).unwrap();
+        let random_package =
+            serde_json::to_string(&package(IDENTIFIER).replace("%U", "%s")).unwrap();
         let body = format!(
             "{VERSION}python3 -I -c '
 import io, struct, sys, uuid, zipfile
@@ -434,52 +435,67 @@ fn a_lookalike_of_the_book_identifier_is_not_random() {
     let with_package = |metadata: &str| book(&package(metadata), &uid);
     let with_navigation = |head: &str| book(&package(IDENTIFIER), &navigation(head));
     never_recorded(&[
+        ("comment", with_package(&format!("<!--{IDENTIFIER}-->"))),
         (
-            "4G comment",
-            with_package(&format!("<!--{IDENTIFIER}-->")),
+            "CDATA section",
+            with_package(&format!(
+                "<dc:subject><![CDATA[{IDENTIFIER}]]></dc:subject>"
+            )),
         ),
         (
-            "4H CDATA section",
-            with_package(&format!("<dc:subject><![CDATA[{IDENTIFIER}]]></dc:subject>")),
-        ),
-        (
-            "4I data-content attribute",
+            "data-content attribute",
             with_navigation(&format!(
                 "<meta name=\"dtb:uid\" data-content=\"urn:uuid:%U\" content=\"urn:uuid:{CONSTANT}\" />"
             )),
         ),
         (
-            "4K data-name attribute",
+            "comment before the real element",
+            with_navigation(&format!(
+                "<!-- {UID} --><meta\tname=\"dtb:uid\" content=\"urn:uuid:{CONSTANT}\" />"
+            )),
+        ),
+        (
+            "second element after a tab",
+            with_navigation(&format!(
+                "{UID}<meta\tname=\"dtb:uid\" content=\"urn:uuid:{CONSTANT}\" />"
+            )),
+        ),
+        (
+            "unbound prefix before a comment",
+            book(&format!("{IDENTIFIER}<!-- </dc:identifier> -->"), &uid),
+        ),
+        (
+            "data-name attribute",
             with_navigation("<meta data-name=\"dtb:uid\" content=\"urn:uuid:%U\" />"),
         ),
         (
-            "4M broken XML",
+            "broken XML",
             book(
                 &package(IDENTIFIER).replace("</metadata></package>", "</metadata><broken"),
                 &uid,
             ),
         ),
         (
-            "4U name in another attribute",
+            "name in another attribute",
             with_navigation("<meta data-x='name=\"dtb:uid\"' content=\"urn:uuid:%U\" />"),
         ),
         (
-            "4V extra end tag",
+            "extra end tag",
             with_package(&format!("{IDENTIFIER}</dc:identifier>")),
         ),
         (
-            "4W another namespace",
+            "another namespace",
             book(
                 &package(IDENTIFIER).replace("/dc/elements/1.1/", "/not-dc/"),
                 &uid,
             ),
         ),
         (
-            "4Y navigation comment",
+            "navigation comment",
             with_navigation(&format!("<!--{UID}-->")),
         ),
         (
-            "4Z navigation CDATA section",
+            "navigation CDATA section",
             with_navigation(&format!("<![CDATA[{UID}]]>")),
         ),
     ]);
@@ -494,7 +510,7 @@ fn an_archive_whose_first_entry_is_no_stored_mimetype_is_no_book() {
     );
     never_recorded(&[
         (
-            "4P second and deflated",
+            "second and deflated",
             archive_with_mimetype(&[package, MIMETYPE, navigation], "ZIP_DEFLATED"),
         ),
         ("second", archive(&[package, MIMETYPE, navigation])),

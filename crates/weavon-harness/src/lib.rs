@@ -17,6 +17,7 @@ mod records;
 mod run;
 mod scratch;
 mod skips;
+mod xml;
 
 use std::collections::BTreeMap;
 use std::fs;

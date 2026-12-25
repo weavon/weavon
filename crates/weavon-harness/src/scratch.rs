@@ -97,7 +97,7 @@ mod cleanup {
 use POSIX ();
 my @files = 3 .. 255;
 if (opendir my $open, "/dev/fd") {
-    push @files, grep { /^[0-9]+$/ && $_ > 2 } readdir $open;
+    push @files, grep { /^[0-9]+\z/ && $_ > 2 } readdir $open;
     closedir $open;
 }
 POSIX::close($_) for @files;
@@ -107,7 +107,7 @@ my (%folders, %groups);
 while (my $message = <STDIN>) {
     last unless chomp $message;
     my ($change, $kind, $name) = $message =~ /^([+-])([fg])(.+)$/s or next;
-    next if $kind eq "g" && ($name !~ /^[0-9]+$/ || $name < 2);
+    next if $kind eq "g" && ($name !~ /^[0-9]+\z/ || $name < 2);
     my $list = $kind eq "f" ? \%folders : \%groups;
     if ($change eq "+") { $list->{$name} = 1 } else { delete $list->{$name} }
 }
