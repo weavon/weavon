@@ -1,16 +1,14 @@
 //! A capability policy and a host that applies it (ADR 30).
 
-use crate::shared::text_from;
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io;
-use std::net::IpAddr;
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 
 use weavon_ast::Text;
 
 use crate::byte_source::ByteSource;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::logging::LogMessage;
 
 #[cfg(unix)]
@@ -18,11 +16,15 @@ mod pinned_folder;
 mod pinned_root;
 #[cfg(unix)]
 mod real_files;
+mod resolve;
 
 pub use pinned_root::PinnedRoot;
 use pinned_root::Rule;
+use resolve::{fetch_dyn, resolve};
+#[cfg(test)]
+use {crate::error::Error, resolve::url_host, std::path::PathBuf};
 
-use super::files::{is_plain_file_name, is_windows_device_name, not_found, read_open_file};
+use super::files::{is_plain_file_name, not_found, read_open_file};
 use super::{
     Accounts, ConfiguredNativeHost, EntryAccess, FetchRequest, FetchResponse, GuardedNativeHost,
     Host, NativeHost, PathKind, PathTimes, ProcessOutput, ProcessRequest, ScopedNativeHost,
@@ -634,47 +636,6 @@ fn check_below_write_root_dyn(
 }
 
 #[inline(never)]
-fn check_url(policy: &CapabilityPolicy, url: &str) -> Result<()> {
-    let permitted = url_host(url).is_some_and(|host| {
-        let host = canonical_host(&host);
-        policy
-            .allow_network_hosts
-            .iter()
-            .any(|allowed| canonical_host(allowed) == host)
-    });
-    if permitted {
-        Ok(())
-    } else {
-        Err(Error::Http {
-            url: text_from(url),
-            message: text_from(cold!("the capability policy does not permit this fetch")),
-        })
-    }
-}
-
-#[inline(never)]
-fn fetch_dyn(
-    inner: &mut dyn Host,
-    policy: &CapabilityPolicy,
-    request: &FetchRequest<'_>,
-    idle_timeout: Option<std::time::Duration>,
-) -> Result<FetchResponse> {
-    if !inner.supports_single_hop_fetch() {
-        return Err(Error::Http {
-            url: text_from(request.url),
-            message: text_from(cold!(
-                "the capability policy cannot check the redirects of this host"
-            )),
-        });
-    }
-    super::net::follow_redirects(
-        request,
-        |hop| inner.fetch_with_idle(hop, idle_timeout),
-        |url| check_url(policy, url),
-    )
-}
-
-#[inline(never)]
 fn ensure_writable_regular_dyn(inner: &mut dyn Host, path: &str) -> io::Result<()> {
     match inner.path_kind(path, false) {
         Ok(PathKind::Missing) => Ok(()),
@@ -722,125 +683,6 @@ fn denied(subject: &str, what: &str) -> io::Error {
             what
         ),
     )
-}
-
-/// Returns the canonical form of `path`: absolute when the host has a
-/// working directory, with each `.` and `..` part and each symbolic link
-/// resolved by the host. A missing end of the path stays as text after the
-/// canonical form of its nearest existing parent; a `..` part in that end
-/// gives `None`. A path with a dangling symbolic link or a link loop
-/// gives `None`. A host without real files gives the form without `.` and
-/// `..`, or `None` for a relative path that leaves its start with `..`.
-#[inline(never)]
-fn resolve(host: &mut dyn Host, path: &str) -> Option<PathBuf> {
-    let given = Path::new(path);
-    let absolute = if given.is_absolute() {
-        given.to_path_buf()
-    } else {
-        match host.working_directory() {
-            Ok(directory) => Path::new(&directory).join(given),
-            Err(_) => given.to_path_buf(),
-        }
-    };
-    // The host resolves `..` after a link to the parent of the link
-    // target, so the text form must not replace the host form here.
-    let mut existing = absolute.as_path();
-    let mut missing = Vec::new();
-    loop {
-        let text = existing.to_str()?;
-        match host.canonical_path(if text.is_empty() { "." } else { text }) {
-            Ok(canonical) => {
-                let mut out = PathBuf::from(canonical);
-                out.extend(missing.iter().rev());
-                return Some(out);
-            }
-            Err(error) if error.kind() == io::ErrorKind::Unsupported => {
-                return normalize(&absolute);
-            }
-            Err(_) => {
-                // A path that exists but has no canonical form is a dangling
-                // symbolic link or a link loop. A write through it can
-                // create a file outside the root, so the path has no form.
-                if host
-                    .path_kind(text, false)
-                    .is_ok_and(|kind| kind != PathKind::Missing)
-                {
-                    return None;
-                }
-                let name = existing.file_name()?;
-                if cfg!(windows) && name.to_str().is_some_and(is_windows_device_name) {
-                    return None;
-                }
-                missing.push(name.to_owned());
-                existing = existing.parent()?;
-            }
-        }
-    }
-}
-
-/// Removes each `.` part and resolves each `..` part as text. Returns
-/// `None` when a `..` part leaves the start of a relative path.
-fn normalize(path: &Path) -> Option<PathBuf> {
-    let mut out = PathBuf::new();
-    let mut depth = 0usize;
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if depth == 0 {
-                    if path.has_root() {
-                        continue;
-                    }
-                    return None;
-                }
-                out.pop();
-                depth -= 1;
-            }
-            Component::Normal(name) => {
-                out.push(name);
-                depth += 1;
-            }
-            Component::RootDir | Component::Prefix(_) => out.push(component),
-        }
-    }
-    Some(out)
-}
-
-/// Returns the canonical form of a host name: the standard text of an IP
-/// address, or the lowercase name without a final dot.
-fn canonical_host(host: &str) -> String {
-    let host = host.trim_end_matches('.');
-    let bare = host
-        .strip_prefix('[')
-        .and_then(|h| h.strip_suffix(']'))
-        .unwrap_or(host);
-    match bare.parse::<IpAddr>() {
-        Ok(address) => address.to_string(),
-        Err(_) => host.to_ascii_lowercase(),
-    }
-}
-
-/// Returns the lowercase host name of an `http` or `https` URL, without
-/// the user information and the port. An authority with `\`, an ASCII
-/// control character or white space gives `None`, because a WHATWG URL
-/// parser reads such an authority differently.
-fn url_host(url: &str) -> Option<String> {
-    let (scheme, rest) = url.split_once("://")?;
-    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
-        return None;
-    }
-    let authority = rest.split(['/', '?', '#']).next()?;
-    if authority.contains(|c: char| c == '\\' || c.is_ascii_control() || c.is_whitespace()) {
-        return None;
-    }
-    let host_port = authority.rsplit('@').next()?;
-    let host = if let Some(bracketed) = host_port.strip_prefix('[') {
-        bracketed.split(']').next()?
-    } else {
-        host_port.split(':').next()?
-    };
-    let host = host.trim_end_matches('.');
-    (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
 impl<H: Host> Host for PolicyHost<H> {

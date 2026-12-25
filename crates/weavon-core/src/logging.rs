@@ -235,12 +235,64 @@ impl LogMessage {
         }
     }
 
+    fn text_resource(&self) -> Option<Text> {
+        use LogMessage::*;
+        Some(match self {
+            CouldNotFetchResource(resource, detail) if detail.is_empty() => {
+                say_text!("Could not fetch resource {}", resource.as_str())
+            }
+            CouldNotFetchResource(resource, detail) => say_text!(
+                "Could not fetch resource {}: {}",
+                resource.as_str(),
+                detail.as_str()
+            ),
+            CouldNotDetermineImageSize(image, detail) if detail.is_empty() => {
+                say_text!("Could not determine image size for {}", image.as_str())
+            }
+            CouldNotDetermineImageSize(image, detail) => say_text!(
+                "Could not determine image size for {}: {}",
+                image.as_str(),
+                detail.as_str()
+            ),
+            CouldNotConvertImage(image, detail) if detail.is_empty() => {
+                say_text!("Could not convert image {}", image.as_str())
+            }
+            CouldNotConvertImage(image, detail) => say_text!(
+                "Could not convert image {}: {}",
+                image.as_str(),
+                detail.as_str()
+            ),
+            CouldNotDetermineMimeType(file) => {
+                say_text!("Could not determine mime type for {}", file.as_str())
+            }
+            CouldNotConvertTexMath(math, detail) if detail.is_empty() => say_text!(
+                "Could not convert TeX math {}, rendering as TeX",
+                math.as_str()
+            ),
+            CouldNotConvertTexMath(math, detail) => say_text!(
+                "Could not convert TeX math {}, rendering as TeX:\n{}",
+                math.as_str(),
+                detail.as_str()
+            ),
+            CouldNotParseCss(detail) => say_text!("Could not parse CSS:\n{}", detail.as_str()),
+            Fetching(resource) => say_text!("Fetching {}...", resource.as_str()),
+            Extracting(file) => say_text!("Extracting {}...", file.as_str()),
+            LoadedResource(original, found) => {
+                say_text!("Loaded {} from {}", original.as_str(), found.as_str())
+            }
+            _ => return None,
+        })
+    }
+
     /// Returns the message text without the level label.
     #[cold]
     #[inline(never)]
     pub fn text(&self) -> Text {
         use crate::cold_text::Quoted;
         use LogMessage::*;
+        if let Some(text) = self.text_resource() {
+            return text;
+        }
         match self {
             SkippedContent(content, pos) => say_text!("Skipped '{}' at {}", display: content, pos),
             IgnoredElement(element) => say_text!("Ignored element {}", element.as_str()),
@@ -293,52 +345,15 @@ impl LogMessage {
                 say_text!("Powerpoint template warning: {}", detail.as_str())
             }
             IgnoredIoError(detail) => say_text!("IO Error (ignored): {}", detail.as_str()),
-            CouldNotFetchResource(resource, detail) if detail.is_empty() => {
-                say_text!("Could not fetch resource {}", resource.as_str())
-            }
-            CouldNotFetchResource(resource, detail) => {
-                say_text!(
-                    "Could not fetch resource {}: {}",
-                    resource.as_str(),
-                    detail.as_str()
-                )
-            }
-            CouldNotDetermineImageSize(image, detail) if detail.is_empty() => {
-                say_text!("Could not determine image size for {}", image.as_str())
-            }
-            CouldNotDetermineImageSize(image, detail) => say_text!(
-                "Could not determine image size for {}: {}",
-                image.as_str(),
-                detail.as_str()
-            ),
-            CouldNotConvertImage(image, detail) if detail.is_empty() => {
-                say_text!("Could not convert image {}", image.as_str())
-            }
-            CouldNotConvertImage(image, detail) => say_text!(
-                "Could not convert image {}: {}",
-                image.as_str(),
-                detail.as_str()
-            ),
-            CouldNotDetermineMimeType(file) => {
-                say_text!("Could not determine mime type for {}", file.as_str())
-            }
-            CouldNotConvertTexMath(math, detail) if detail.is_empty() => {
-                say_text!(
-                    "Could not convert TeX math {}, rendering as TeX",
-                    math.as_str()
-                )
-            }
-            CouldNotConvertTexMath(math, detail) => say_text!(
-                "Could not convert TeX math {}, rendering as TeX:\n{}",
-                math.as_str(),
-                detail.as_str()
-            ),
-            CouldNotParseCss(detail) => say_text!("Could not parse CSS:\n{}", detail.as_str()),
-            Fetching(resource) => say_text!("Fetching {}...", resource.as_str()),
-            Extracting(file) => say_text!("Extracting {}...", file.as_str()),
-            LoadedResource(original, found) => {
-                say_text!("Loaded {} from {}", original.as_str(), found.as_str())
-            }
+            CouldNotFetchResource(..)
+            | CouldNotDetermineImageSize(..)
+            | CouldNotConvertImage(..)
+            | CouldNotDetermineMimeType(..)
+            | CouldNotConvertTexMath(..)
+            | CouldNotParseCss(..)
+            | Fetching(..)
+            | Extracting(..)
+            | LoadedResource(..) => unreachable!(),
             ScriptingInfo(detail, pos) | ScriptingWarning(detail, pos) => {
                 let label = if matches!(self, ScriptingInfo(..)) {
                     cold!("Scripting info")

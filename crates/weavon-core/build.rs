@@ -315,7 +315,7 @@ fn collect_messages(path: &Path, texts: &mut BTreeSet<String>) -> io::Result<()>
         for name in DIRECT_MACROS {
             for (at, _) in source.match_indices(name) {
                 if let Some(literal) = source[at + name.len()..].trim_start().strip_prefix('"') {
-                    texts.insert(string_value(literal).ok_or_else(|| {
+                    texts.insert(parse_string_literal(literal).ok_or_else(|| {
                         io::Error::other(format!("{}: bad text after {name}", path.display()))
                     })?);
                 }
@@ -327,7 +327,7 @@ fn collect_messages(path: &Path, texts: &mut BTreeSet<String>) -> io::Result<()>
                 if let Some((_, rest)) = after.split_once(',')
                     && let Some(literal) = rest.trim_start().strip_prefix('"')
                 {
-                    texts.insert(string_value(literal).ok_or_else(|| {
+                    texts.insert(parse_string_literal(literal).ok_or_else(|| {
                         io::Error::other(format!("{}: bad text after {name}", path.display()))
                     })?);
                 }
@@ -337,26 +337,41 @@ fn collect_messages(path: &Path, texts: &mut BTreeSet<String>) -> io::Result<()>
     Ok(())
 }
 
-fn string_value(literal: &str) -> Option<String> {
-    let mut value = String::new();
-    let mut rest = literal.chars();
-    loop {
-        match rest.next()? {
-            '"' => return Some(value),
-            '\\' => match rest.next()? {
-                'n' => value.push('\n'),
-                't' => value.push('\t'),
-                'x' => {
-                    let digits = [rest.next()?, rest.next()?].iter().collect::<String>();
-                    value.push(char::from(u8::from_str_radix(&digits, 16).ok()?));
+fn parse_string_literal(literal: &str) -> Option<String> {
+    let bytes = literal.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => return String::from_utf8(out).ok(),
+            b'\\' => {
+                i += 1;
+                let esc = *bytes.get(i)?;
+                i += 1;
+                match esc {
+                    b'n' => out.push(b'\n'),
+                    b't' => out.push(b'\t'),
+                    b'"' | b'\\' | b'\'' => out.push(esc),
+                    b'x' => {
+                        let hex = std::str::from_utf8(bytes.get(i..i + 2)?).ok()?;
+                        out.push(u8::from_str_radix(hex, 16).ok()?);
+                        i += 2;
+                    }
+                    b'\n' => {
+                        while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
+                            i += 1;
+                        }
+                    }
+                    _ => return None,
                 }
-                '\n' => rest = rest.as_str().trim_start().chars(),
-                same @ ('"' | '\\' | '\'') => value.push(same),
-                _ => return None,
-            },
-            same => value.push(same),
+            }
+            byte => {
+                out.push(byte);
+                i += 1;
+            }
         }
     }
+    None
 }
 
 fn pack_messages(manifest: &Path, out_dir: &Path) -> io::Result<()> {

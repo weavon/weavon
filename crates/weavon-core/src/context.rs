@@ -8,6 +8,7 @@ mod host;
 mod lent;
 mod limits;
 mod native;
+mod native_pipe;
 mod net;
 mod open_folder;
 #[cfg(any(unix, windows))]

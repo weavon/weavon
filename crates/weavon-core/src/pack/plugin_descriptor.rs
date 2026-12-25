@@ -18,7 +18,7 @@ const MAX_EXTENSION_LEN: usize = 16;
 /// | --- | --- |
 /// | `abi` | `"weavon-plugin-1"`, the plugin interface of `docs/adr/0013-pack-signatures.md` |
 /// | `output` | `"pandoc-json"`. The plugin writes the document as Pandoc JSON. |
-/// | `formats` | 1 to [`PluginDescriptor::MAX_FORMATS`] objects with exactly the keys `name`, `extensions` and `module` |
+/// | `formats` | A non-empty list (at most [`PluginDescriptor::MAX_FORMATS`]) of objects with exactly the keys `name`, `extensions` and `module` |
 ///
 /// - `name` is a lowercase ASCII letter and at most 31 more lowercase ASCII
 ///   letters, digits, `_` and `-`.
@@ -26,10 +26,10 @@ const MAX_EXTENSION_LEN: usize = 16;
 ///   extensions with no dot. An extension is a lowercase ASCII letter or
 ///   digit and at most 15 more lowercase ASCII letters, digits, `_` and `-`.
 /// - `module` is the path of a WebAssembly module in the pack. It follows
-///   the path rule of the manifest and ends with `.wasm`. Two formats can
-///   have the same module.
+///   the path rule of the manifest and ends with `.wasm`. Separate format
+///   entries can share the same module.
 ///
-/// No two formats have the same name, and no two extensions are the same.
+/// Each format entry must have a unique name, and each extension must be unique.
 ///
 /// ```
 /// use weavon_core::pack::PluginDescriptor;

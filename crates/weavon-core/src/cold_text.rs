@@ -9,47 +9,55 @@ static MESSAGE_BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/messages.
 
 const MESSAGES: &[&str] = include!(concat!(env!("OUT_DIR"), "/messages.rs"));
 
-#[inline]
-const fn precedes(a: &[u8], b: &[u8]) -> bool {
-    let mut i = 0;
-    while i < a.len() && i < b.len() {
-        if a[i] != b[i] {
-            return a[i] < b[i];
-        }
-        i += 1;
-    }
-    a.len() < b.len()
-}
-
 #[derive(Clone, Copy)]
 pub(crate) struct MessageId(u16);
 
 #[inline]
 pub(crate) const fn message_id(text: &str, values: usize) -> MessageId {
     let bytes = text.as_bytes();
-    let (mut i, mut holes) = (0, 0);
+    let mut i = 0;
+    let mut holes = 0;
     while i + 1 < bytes.len() {
         if bytes[i] == b'{' && bytes[i + 1] == b'}' {
             holes += 1;
             i += 2;
-            continue;
+        } else {
+            i += 1;
         }
-        i += 1;
     }
     assert!(holes == values, "each {{}} needs one value");
-    let (mut low, mut high) = (0, MESSAGES.len());
+    let mut low = 0;
+    let mut high = MESSAGES.len();
     while low < high {
-        let middle = (low + high) / 2;
-        if precedes(MESSAGES[middle].as_bytes(), bytes) {
-            low = middle + 1;
+        let mid = low + (high - low) / 2;
+        let cand = MESSAGES[mid].as_bytes();
+        let mut k = 0;
+        let less = loop {
+            if k == cand.len() || k == bytes.len() {
+                break cand.len() < bytes.len();
+            }
+            if cand[k] != bytes[k] {
+                break cand[k] < bytes[k];
+            }
+            k += 1;
+        };
+        if less {
+            low = mid + 1;
         } else {
-            high = middle;
+            high = mid;
         }
     }
+    assert!(low < MESSAGES.len(), "build.rs did not find this text");
+    let found = MESSAGES[low].as_bytes();
     assert!(
-        low < MESSAGES.len() && !precedes(bytes, MESSAGES[low].as_bytes()),
+        found.len() == bytes.len(),
         "build.rs did not find this text"
     );
+    let mut k = 0;
+    while k < bytes.len() {
+        assert!(found[k] == bytes[k], "build.rs did not find this text");
+        k += 1;
+    }
     assert!(low <= u16::MAX as usize);
     MessageId(low as u16)
 }
@@ -71,13 +79,19 @@ pub(crate) fn message(id: MessageId) -> &'static str {
 #[cold]
 #[inline(never)]
 pub(crate) fn filled_message(id: MessageId, values: &[&str]) -> String {
-    let mut pieces = message(id).split("{}");
-    let mut text = pieces.next().unwrap_or_default().to_owned();
-    for (value, piece) in values.iter().zip(pieces) {
-        text.push_str(value);
-        text.push_str(piece);
+    let mut rest = message(id);
+    let extra: usize = values.iter().map(|v| v.len()).sum();
+    let mut out = String::with_capacity(rest.len() + extra);
+    for &value in values {
+        let Some((head, tail)) = rest.split_once("{}") else {
+            break;
+        };
+        out.push_str(head);
+        out.push_str(value);
+        rest = tail;
     }
-    text
+    out.push_str(rest);
+    out
 }
 
 #[cold]
