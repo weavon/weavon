@@ -4,7 +4,7 @@ Usage: weavon setup [pandoc [--undo] | --fonts PACK] [--from DIR] [--dir DIR] [-
 
 Without an argument, prints whether drop-in mode is on and the commands that
 turn it on and install the shell completions. In drop-in mode a program
-named pandoc runs Weavon, and the name pandoc selects Pandoc 3.14 mode.
+named pandoc runs Weavon, and the name pandoc selects Pandoc 3.15 mode.
 
 Commands:
   pandoc           Make a pandoc link to weavon. The link goes next to
