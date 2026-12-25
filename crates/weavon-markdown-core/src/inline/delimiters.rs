@@ -1,6 +1,5 @@
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_core::shared::text_from;
 
 impl Inl<'_, '_> {
     pub fn code_closer(&mut self, after: usize, n: usize) -> Option<usize> {
@@ -130,7 +129,7 @@ impl Inl<'_, '_> {
                 && !matches!(bytes[inner_start], b' ' | b'\t' | b'\n')
                 && !matches!(bytes[k - 1], b' ' | b'\t' | b'\n')
                 && let Some(inner) = self.s.slice(inner_start..k)
-                && let Some(parsed) = self.p.try_parse_plain_inlines(inner)
+                && let Some(parsed) = self.p.try_parse_plain_trimmed(inner, inner.len())
             {
                 self.i = k + n;
                 self.word_end = (self.i, true);
@@ -318,18 +317,35 @@ impl Inl<'_, '_> {
             };
             let raw = self.slice(open + n, k);
             // Trim leading/trailing ASCII space or newline (newlines become spaces).
-            let trimmed = raw.trim_matches([' ', '\n']);
-            let body = if trimmed.contains('\n') {
+            let raw_bytes = raw.as_bytes();
+            let mut lo = 0usize;
+            while lo < raw_bytes.len() && matches!(raw_bytes[lo], b' ' | b'\n') {
+                lo += 1;
+            }
+            let mut hi = raw_bytes.len();
+            while hi > lo && matches!(raw_bytes[hi - 1], b' ' | b'\n') {
+                hi -= 1;
+            }
+            let trimmed = raw.get(lo..hi).unwrap_or("");
+            let body = if trimmed.as_bytes().contains(&b'\n') {
                 Text::new(trimmed.replace('\n', " "))
             } else {
-                text_from(trimmed)
+                Text::new(trimmed)
             };
             self.i = k + n;
-            let attr = self.trailing_attr(Extension::InlineCodeAttributes);
+            let has_brace = self.cur_byte() == Some(b'{');
+            let attr = if has_brace {
+                self.trailing_attr(Extension::InlineCodeAttributes)
+            } else {
+                None
+            };
             if skip > 0 {
                 out.push(Inline::Str(self.text(start, start + skip)));
             }
-            if let Some(format) = self.trailing_raw_attr() {
+            if has_brace
+                && self.cur_byte() == Some(b'{')
+                && let Some(format) = self.trailing_raw_attr()
+            {
                 out.push(Inline::raw_inline(self.p.raw_format(&format, &body), body));
             } else {
                 out.push(Inline::code(attr.unwrap_or_default(), body));

@@ -214,6 +214,28 @@ pub fn is_space(c: Option<char>) -> bool {
     matches!(c, Some(' ' | '\t' | '\n') | None)
 }
 
+#[inline]
+fn inner_may_have_abbrev(xs: &[Inline], only_dot: bool) -> bool {
+    let len = xs.len();
+    for (idx, item) in xs.iter().enumerate() {
+        match item {
+            Inline::Emph(_)
+            | Inline::Strong(_)
+            | Inline::Strikeout(_)
+            | Inline::Superscript(_)
+            | Inline::Subscript(_)
+            | Inline::Quoted(..) => return true,
+            Inline::Str(s) if idx + 1 < len => {
+                if !only_dot || s.as_bytes().last() == Some(&b'.') {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 impl<'p, 's> Inl<'p, 's> {
     pub fn new(p: &'p mut Parser, s: Slice<'s>, ix: Index, in_link: bool, depth: usize) -> Self {
         let buf = p.emphasis_buffers.pop().unwrap_or_default();
@@ -403,20 +425,22 @@ impl<'s> Inl<'_, 's> {
             let hi = self.s.hi;
             if allow_fast {
                 let seq_table = &self.p.seq_table;
-                let b = bytes.copy_at(self.i);
+                let b = bytes[self.i];
                 let cls = seq_table[usize::from(b)];
                 if cls == 0 || (cls == 1 && Self::is_plain_lookahead(bytes, self.i, hi, look_flags))
                 {
                     let start = self.i;
                     let mut k = start + 1;
                     loop {
-                        while k < hi && seq_table[usize::from(bytes.copy_at(k))] == 0 {
+                        let mut c = 0u8;
+                        while k < hi {
+                            c = seq_table[usize::from(bytes[k])];
+                            if c != 0 {
+                                break;
+                            }
                             k += 1;
                         }
-                        if k < hi
-                            && seq_table[usize::from(bytes[k])] == 1
-                            && Self::is_plain_lookahead(bytes, k, hi, look_flags)
-                        {
+                        if k < hi && c == 1 && Self::is_plain_lookahead(bytes, k, hi, look_flags) {
                             k += 1;
                             continue;
                         }
@@ -430,11 +454,11 @@ impl<'s> Inl<'_, 's> {
                     {
                         prev.push_str(slice);
                     } else {
-                        out.push(Inline::Str(weavon_core::shared::text_from(slice)));
+                        out.push(Inline::Str(Text::new(slice)));
                         prev_kind = 1;
                     }
                     if smart {
-                        let last_b = bytes.copy_at(k - 1);
+                        let last_b = bytes[k - 1];
                         if only_dot {
                             if last_b == b'.' && k < hi && matches!(bytes[k], b' ' | b'\t') {
                                 maybe_abbrev = true;
@@ -444,7 +468,7 @@ impl<'s> Inl<'_, 's> {
                         }
                     }
                     if k + 1 < hi {
-                        let sep = bytes.copy_at(k);
+                        let sep = bytes[k];
                         if sep == b' ' && !matches!(bytes[k + 1], b' ' | b'\t' | b'\n') {
                             self.i = k + 1;
                             crate::step(1);
@@ -505,20 +529,27 @@ impl<'s> Inl<'_, 's> {
                         if s.is_empty() {
                             needs_join = true;
                         }
-                        if smart {
-                            maybe_abbrev = true;
+                        if smart && !maybe_abbrev {
+                            if only_dot {
+                                if s.as_bytes().last() == Some(&b'.') {
+                                    maybe_abbrev = true;
+                                }
+                            } else {
+                                maybe_abbrev = true;
+                            }
                         }
                     }
-                    Inline::Emph(_)
-                    | Inline::Strong(_)
-                    | Inline::Underline(_)
-                    | Inline::Strikeout(_)
-                    | Inline::Superscript(_)
-                    | Inline::Subscript(_)
-                    | Inline::Quoted(..)
-                        if smart =>
+                    Inline::Emph(inner)
+                    | Inline::Strong(inner)
+                    | Inline::Strikeout(inner)
+                    | Inline::Superscript(inner)
+                    | Inline::Subscript(inner)
+                    | Inline::Quoted(_, inner)
+                        if smart && !maybe_abbrev =>
                     {
-                        maybe_abbrev = true;
+                        if inner_may_have_abbrev(inner, only_dot) {
+                            maybe_abbrev = true;
+                        }
                     }
                     _ => {}
                 }
@@ -741,9 +772,8 @@ impl<'s> Inl<'_, 's> {
                 }
                 self.i = k;
                 crate::step(1 + (k - start));
-                self.buf.push(Inline::Str(weavon_core::shared::text_from(
-                    self.s.all.get(start..k).unwrap_or(""),
-                )));
+                self.buf
+                    .push(Inline::Str(Text::new(self.s.all.get(start..k).unwrap_or(""))));
                 return;
             }
             if b == b' ' && self.i + 1 < hi && !matches!(bytes[self.i + 1], b' ' | b'\t' | b'\n') {

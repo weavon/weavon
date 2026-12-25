@@ -20,7 +20,7 @@ impl<'s> Inl<'_, 's> {
             let limit = (from + 1 + 256).min(hi);
             let mut k = from + 1;
             while k < limit {
-                match bytes.copy_at(k) {
+                match bytes[k] {
                     b'>' => return (k + 1).min(hi),
                     b'<' => return k.min(hi),
                     b'"' | b'\'' => break,
@@ -231,6 +231,7 @@ impl<'s> Inl<'_, 's> {
         tables.brackets_ready = true;
     }
 
+    #[inline(always)]
     pub fn trailing_attr(&mut self, extension: Extension) -> Option<Attr> {
         if !self.ext(extension) || self.cur_byte() != Some(b'{') {
             return None;
@@ -264,7 +265,7 @@ impl<'s> Inl<'_, 's> {
         let limit = (open + 1 + 96).min(self.s.hi);
         let mut k = open + 1;
         while k < limit {
-            match bytes.copy_at(k) {
+            match bytes[k] {
                 b']' => return Some(k),
                 b'\\' | b'`' | b'<' | b'$' | b'[' => return None,
                 _ => k += 1,
@@ -395,22 +396,24 @@ impl<'s> Inl<'_, 's> {
             }
             return NoteBracket::Rejected;
         }
-        if let Some(&(_, bytes)) = self.p.known().notes.get(key_str) {
+        let found = self.p.known().notes.get(key_str).map(|(body, bytes)| {
+            let plain = match body {
+                crate::block::NoteBody::PlainLine(src, start, end) => {
+                    Some((std::sync::Arc::clone(src), *start, *end))
+                }
+                crate::block::NoteBody::Blocks(_) => None,
+            };
+            (plain, *bytes)
+        });
+        if let Some((plain, bytes)) = found {
             self.i = close + 1;
-            self.p.used_notes.push(text_from(key_str));
+            self.p.used_notes.push(Text::new(key_str));
             if self.p.counting {
                 self.p.note_number += 1;
                 return NoteBracket::Read;
             }
-            let copied = self.p.charge_expansion(bytes);
-            let note = self.p.known().notes.get(key_str).filter(|_| copied);
-            match note.map(|(body, _)| body.clone()) {
-                None => {}
-                Some(crate::block::NoteBody::Blocks(blocks)) => {
-                    let note = self.note(blocks);
-                    out.push(note);
-                }
-                Some(crate::block::NoteBody::PlainLine(src, start, end)) => {
+            if self.p.charge_expansion(bytes) {
+                if let Some((src, start, end)) = plain {
                     self.p.note_number += 1;
                     let text = src.get(start..end).unwrap_or("");
                     let saved_depth = self.p.depth;
@@ -418,6 +421,12 @@ impl<'s> Inl<'_, 's> {
                     let inlines = self.p.parse_inlines(text);
                     self.p.depth = saved_depth;
                     out.push(Inline::Note(vec![Block::Para(inlines)]));
+                } else if let Some((crate::block::NoteBody::Blocks(blocks), _)) =
+                    self.p.known().notes.get(key_str)
+                {
+                    let blocks = blocks.clone();
+                    let note = self.note(blocks);
+                    out.push(note);
                 }
             }
             return NoteBracket::Read;
@@ -592,7 +601,7 @@ impl<'s> Inl<'_, 's> {
             let inner = if body.as_bytes().contains(&b'&') {
                 text_from(decode_entities_cow(body).as_ref())
             } else {
-                text_from(body)
+                Text::new(body)
             };
             let (class, url) = if !email {
                 ("uri", text_from(escape_uri_cow(&inner).as_ref()))

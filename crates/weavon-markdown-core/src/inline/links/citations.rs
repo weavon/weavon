@@ -156,13 +156,44 @@ impl Inl<'_, '_> {
     /// With `after_key`, the brackets follow an author-in-text citation. They
     /// can start with its locator, and they belong to its note.
     pub fn cite_group(&mut self, open: usize, close: usize, after_key: bool) -> Option<CiteGroup> {
+        if self.p.failed_cite_budget == 0 {
+            return None;
+        }
+        // Direct fast path for simple single bare citations `[@key]` / `[-@key]`.
+        if !after_key
+            && self.p.open_cite_groups == 0
+            && close > open + 2
+            && self.p.can_read()
+        {
+            let body = self.slice(open + 1, close);
+            let (mode, key_slice) = match body.strip_prefix('-') {
+                Some(rest) => (CitationMode::SuppressAuthor, rest),
+                None => (CitationMode::NormalCitation, body),
+            };
+            if key_slice.starts_with('@')
+                && let Some((id, len)) = bare_key(key_slice)
+                && len == key_slice.len()
+            {
+                let note = self.cite_note_num();
+                return Some(CiteGroup {
+                    locator: None,
+                    cites: vec![Citation {
+                        id,
+                        prefix: Vec::new(),
+                        suffix: Vec::new(),
+                        mode,
+                        note_num: note,
+                        hash: 0,
+                    }],
+                });
+            }
+        }
         let miss = MemoKey {
             at: open,
             construct: Construct::CiteGroup(after_key),
             flags: 0,
         };
-        if self.p.failed_cite_budget == 0 || self.ix.tables.borrow().cite_misses.contains_key(&miss)
-        {
+        if self.ix.tables.borrow().cite_misses.contains_key(&miss) {
             return None;
         }
         let checkpoint = self.p.checkpoint();
@@ -231,7 +262,11 @@ impl Inl<'_, '_> {
                     break;
                 }
             };
-            let prefix = self.p.finish_inlines(text, Window::Text, true, true);
+            let prefix = if text.is_empty() {
+                text
+            } else {
+                self.p.finish_inlines(text, Window::Text, true, true)
+            };
             let spaced = self.skip_white_space();
             let (text, end) = self.cite_part(close, false)?;
             cites.push(Citation {
@@ -305,6 +340,9 @@ impl Inl<'_, '_> {
     }
 
     fn suffix(&mut self, spaced: bool, text: Vec<Inline>) -> Vec<Inline> {
+        if text.is_empty() {
+            return text;
+        }
         // A trailing abbreviation keeps its space as a no-break space.
         let mut out = trim_inlines(self.p.finish_inlines(text, Window::Content, true, true));
         if spaced && !out.is_empty() {

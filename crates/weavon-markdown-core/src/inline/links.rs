@@ -221,7 +221,7 @@ impl Inl<'_, '_> {
             let unescaped = unescape_cow(&spaced);
             text_from(escape_uri_cow(&decode_entities_cow(&unescaped)).as_ref())
         } else {
-            text_from(raw)
+            Text::new(raw)
         };
         let title = target
             .title
@@ -269,9 +269,17 @@ impl Inl<'_, '_> {
         }
         // Single-pass length + ASCII normalization check (avoids double scan
         // and prevents nested brackets from copying oversized labels).
-        let longest = self.p.known().longest_key;
+        let known = self.p.known();
         let slice = self.s.slice(key_range.clone()).unwrap_or("");
         let bytes = slice.as_bytes();
+        if let Some(&first) = bytes.first()
+            && first > b' '
+            && first < 128
+            && !known.may_have_ref_starting_ascii(first.to_ascii_lowercase())
+        {
+            return false;
+        }
+        let longest = known.longest_key;
         let mut already_normal =
             !bytes.is_empty() && bytes[0] > b' ' && bytes[bytes.len() - 1] > b' ';
         let mut non_ws = 0usize;
@@ -467,8 +475,21 @@ impl Inl<'_, '_> {
             b')' => (None, next),
             quote @ (b'"' | b'\'') => {
                 let start = next + 1;
-                let end = self.find(Find::TitleEnd(quote), start)?;
-                let paren = self.find(Find::Char(')'), end)?;
+                let end = if let Some(p) = paren
+                    && p - close <= SHORT_TARGET
+                    && let Some(found) = self.scan_find(Find::TitleEnd(quote), start, p)
+                {
+                    found
+                } else {
+                    self.find(Find::TitleEnd(quote), start)?
+                };
+                let mut close_paren = end + 1;
+                while matches!(self.s.byte(close_paren), Some(b' ' | b'\n')) {
+                    close_paren += 1;
+                }
+                if self.s.byte(close_paren) != Some(b')') {
+                    return None;
+                }
                 let is_space = |c: Option<char>| c.is_some_and(char::is_whitespace);
                 if end > start
                     && (is_space(self.s.char_at(start))
@@ -476,7 +497,7 @@ impl Inl<'_, '_> {
                 {
                     return None;
                 }
-                (Some(start..end), paren)
+                (Some(start..end), close_paren)
             }
             _ => return None,
         };
@@ -534,7 +555,7 @@ fn link_title(raw: &str) -> Text {
         .bytes()
         .any(|b| matches!(b, b'\\' | b'\n' | b'&') || b >= 0x80)
     {
-        return text_from(raw);
+        return Text::new(raw);
     }
     let lines = title_lines(&raw.replace('\u{a0}', " "));
     text_from(&decode_entities_cow(&unescape_cow(&lines)))

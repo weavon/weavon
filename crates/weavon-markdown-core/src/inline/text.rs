@@ -220,19 +220,25 @@ impl Inl<'_, '_> {
         };
         self.i = span.end;
         let body_str = self.slice(span.body.start, span.body.end);
-        let inline = if span.display {
-            let body = (self.p.cold.expand_math)(self.p, body_str.trim_matches(SPACE));
-            Inline::Math(MathType::DisplayMath, body)
+        let (kind, slice) = if span.display {
+            (MathType::DisplayMath, Parser::trim_space(body_str))
         } else {
             let slice = if span.after_comment {
-                body_str.trim_end_matches(SPACE)
+                Parser::trim_end_space(body_str)
             } else {
                 body_str
             };
-            let body = (self.p.cold.expand_math)(self.p, slice);
-            Inline::Math(MathType::InlineMath, body)
+            (MathType::InlineMath, slice)
         };
-        out.push(inline);
+        let body = if self.p.has_macros
+            && self.ext(Extension::LatexMacros)
+            && slice.as_bytes().contains(&b'\\')
+        {
+            (self.p.cold.expand_math)(self.p, slice)
+        } else {
+            Text::new(slice)
+        };
+        out.push(Inline::Math(kind, body));
         true
     }
 
@@ -456,6 +462,13 @@ impl Inl<'_, '_> {
 
 pub fn raw_content(raw: &str) -> Vec<Inline> {
     let bytes = raw.as_bytes();
+    if !bytes.iter().any(|&b| matches!(b, b' ' | b'\n')) {
+        return if raw.is_empty() {
+            Vec::new()
+        } else {
+            vec![Inline::Str(Text::new(raw))]
+        };
+    }
     // Fast count of tokens (words + separators).
     let mut tokens = 0usize;
     let mut i = 0usize;
