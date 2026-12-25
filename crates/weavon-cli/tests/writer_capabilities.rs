@@ -253,23 +253,22 @@ fn standalone_output_preserves_the_oracle_result_or_reports_the_scope_gap() {
         let custom = matches!(record.request.as_str(), "template" | "both");
         let titled = record.document == "titled";
         // These outputs omit the oracle's final newline. See I-CLI-36.
-        if (record.writer == "xml" && record.request != "none")
-            || custom
-                && (matches!(record.writer.as_str(), "djot" | "vimdoc")
-                    || record.writer == "texinfo" && !titled
-                    || titled
-                        && matches!(
-                            record.writer.as_str(),
-                            "asciidoc"
-                                | "asciidoc_legacy"
-                                | "asciidoctor"
-                                | "context"
-                                | "haddock"
-                                | "mediawiki"
-                                | "muse"
-                                | "org"
-                                | "typst"
-                        ))
+        if custom
+            && (matches!(record.writer.as_str(), "djot" | "vimdoc")
+                || record.writer == "texinfo" && !titled
+                || titled
+                    && matches!(
+                        record.writer.as_str(),
+                        "asciidoc"
+                            | "asciidoc_legacy"
+                            | "asciidoctor"
+                            | "context"
+                            | "haddock"
+                            | "mediawiki"
+                            | "muse"
+                            | "org"
+                            | "typst"
+                    ))
         {
             assert_eq!(expected.1.pop(), Some(b'\n'));
         }

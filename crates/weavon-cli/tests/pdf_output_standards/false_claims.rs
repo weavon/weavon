@@ -261,6 +261,111 @@ fn only_a_tagged_file_keeps_a_claim_of_level_a() {
     }
 }
 
+#[test]
+fn valid_pdfa_2a_keeps_level_a_claim_without_strict_pdfua_rules() {
+    let work = Work::new("level-a-valid");
+    std::fs::write(work.0.join("doc.md"), DOCUMENT).unwrap();
+    work.ok(".", &["doc.md", "-o", "a.pdf"]);
+    let path = |name: &str| work.0.join(name);
+    let mark = |text: &str| parse_object(text.as_bytes(), &CosLimits::default()).unwrap();
+    let set_level_a = |packet: &mut String| {
+        let old = "<pdfaid:conformance>U<";
+        assert!(packet.contains(old), "{packet}");
+        *packet = packet.replace(old, "<pdfaid:conformance>A<");
+    };
+
+    type CatalogEdit<'c> = &'c dyn Fn(&mut Dict);
+    let catalog_cases: [(&str, CatalogEdit<'_>); 3] = [
+        ("absent /Lang", &|catalog| {
+            catalog.remove(b"Lang");
+        }),
+        ("empty /Lang", &|catalog| {
+            catalog.insert("Lang", mark("()"));
+        }),
+        ("/Suspects true", &|catalog| {
+            catalog.insert("MarkInfo", mark("<</Marked true /Suspects true>>"));
+        }),
+    ];
+    for (case, change) in catalog_cases {
+        with_catalog(&path("a.pdf"), &path("in.pdf"), |catalog, packet| {
+            set_level_a(packet);
+            change(catalog);
+        });
+        work.ok(
+            ".",
+            &[
+                "pdf", "set-info", "in.pdf", "Author", "Ann", "-o", "out.pdf",
+            ],
+        );
+        let out = path("out.pdf");
+        let level = claims(&out).pdfa.map(|claim| claim.conformance);
+        assert_eq!(level.as_deref(), Some("A"), "{case}");
+        let checks = weavon_pdf::check_pdfa_2a(&std::fs::read(&out).unwrap());
+        assert!(checks.iter().all(|c| c.passed), "{case}: {checks:?}");
+        std::fs::remove_file(out).unwrap();
+    }
+
+    with_structure(
+        &path("a.pdf"),
+        &path("role.pdf"),
+        ["", "/RoleMap <</P /H1>>", "", ""],
+    );
+    with_catalog(&path("role.pdf"), &path("in.pdf"), |_, packet| {
+        set_level_a(packet);
+    });
+    work.ok(
+        ".",
+        &[
+            "pdf", "set-info", "in.pdf", "Author", "Ann", "-o", "out.pdf",
+        ],
+    );
+    let level = claims(&path("out.pdf")).pdfa.map(|claim| claim.conformance);
+    assert_eq!(level.as_deref(), Some("A"), "standard role map");
+    std::fs::remove_file(path("out.pdf")).unwrap();
+
+    let source = SliceSource(std::fs::read(path("a.pdf")).unwrap());
+    let doc = CosDoc::open(&source, CosLimits::default()).unwrap();
+    let tree_ref = first(&doc, b"Type", b"StructTreeRoot");
+    let mut empty_tree = Dict::new();
+    empty_tree.insert("Type", Object::Name("StructTreeRoot".into()));
+    let mut edit = IncrementalWriter::new(&doc).unwrap();
+    edit.set_object(tree_ref, Object::Dict(empty_tree));
+    let mut empty_bytes = Vec::new();
+    edit.write_to(&mut empty_bytes).unwrap();
+    std::fs::write(path("empty-tree.pdf"), empty_bytes).unwrap();
+    with_catalog(&path("empty-tree.pdf"), &path("in.pdf"), |_, packet| {
+        set_level_a(packet);
+    });
+    work.ok(
+        ".",
+        &[
+            "pdf", "set-info", "in.pdf", "Author", "Ann", "-o", "out.pdf",
+        ],
+    );
+    let level = claims(&path("out.pdf")).pdfa.map(|claim| claim.conformance);
+    assert_eq!(level.as_deref(), Some("A"), "empty structure tree");
+    std::fs::remove_file(path("out.pdf")).unwrap();
+
+    with_streams(
+        &path("a.pdf"),
+        &path("unmarked.pdf"),
+        &[("", b"0 0 1 1 re f".to_vec())],
+        "/Contents @0",
+    );
+    with_catalog(&path("unmarked.pdf"), &path("in.pdf"), |_, packet| {
+        set_level_a(packet);
+    });
+    work.ok(
+        ".",
+        &[
+            "pdf", "set-info", "in.pdf", "Author", "Ann", "-o", "out.pdf",
+        ],
+    );
+    let level = claims(&path("out.pdf")).pdfa.map(|claim| claim.conformance);
+    assert_eq!(level.as_deref(), Some("A"), "unmarked content");
+    std::fs::remove_file(path("out.pdf")).unwrap();
+}
+
 fn first(doc: &CosDoc<'_>, key: &[u8], name: &[u8]) -> ObjRef {
     let mut objects = (1..doc.size()).map(|num| ObjRef::new(num, 0));
     let found = objects.find(|r| {

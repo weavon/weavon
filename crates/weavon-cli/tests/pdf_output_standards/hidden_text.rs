@@ -571,3 +571,51 @@ fn a_removal_of_the_metadata_leaves_no_author_in_a_page_a_form_or_an_image() {
         }
     }
 }
+
+#[test]
+fn xmp_br_split_email_is_caught_by_verify_and_redacted() {
+    let work = Work::new("xmp-br-verify");
+    std::fs::write(work.0.join("doc.md"), "# Terms\n\nPlain text.\n").unwrap();
+    work.ok(".", &["doc.md", "-o", "a.pdf"]);
+    let (from, to) = (work.0.join("a.pdf"), work.0.join("in.pdf"));
+    with_catalog(&from, &to, |_, packet| {
+        let more = "<rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\
+             <dc:source>alice<br/>@secret.example</dc:source></rdf:Description></rdf:RDF>";
+        *packet = packet.replace("</rdf:RDF>", more);
+    });
+
+    let pii = RedactOptions {
+        profile: weavon::redact::RedactProfile::Pii,
+        ..RedactOptions::default()
+    };
+    let unredacted = std::fs::read(&to).unwrap();
+    let before = verify_redacted_output(&unredacted, "pdf", &pii, &[], &[]).unwrap();
+    assert!(
+        !before.passed,
+        "unredacted XMP <br/> split email must fail verification: {before:?}"
+    );
+    assert!(
+        before.leaks.iter().any(|leak| leak.location == "pdf:xmp"),
+        "expected pdf:xmp leak for <br/> split email: {:?}",
+        before.leaks
+    );
+
+    work.ok(
+        ".",
+        &[
+            "redact",
+            "in.pdf",
+            "--profile",
+            "pii",
+            "--verify",
+            "-o",
+            "out.pdf",
+        ],
+    );
+    let redacted = std::fs::read(work.0.join("out.pdf")).unwrap();
+    let after = verify_redacted_output(&redacted, "pdf", &pii, &[], &[]).unwrap();
+    assert!(
+        after.passed,
+        "redacted PDF must pass verification: {after:?}"
+    );
+}

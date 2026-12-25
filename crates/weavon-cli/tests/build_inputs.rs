@@ -426,6 +426,62 @@ fn an_include_line_in_an_input_without_includes_stays_text() {
 }
 
 #[test]
+fn a_build_takes_chart_data_from_the_folder_of_each_input() {
+    let work = Work::new("charts");
+    work.write("weavon.yaml", "from: markdown+x_charts\n");
+    work.write("a/s.csv", "X,AlphaSeries\n1,10\n");
+    work.write("b/s.csv", "X,BetaSeries\n1,20\n");
+    work.write(
+        "a/a.md",
+        "# A\n\n```chart\ntype: bar\ntitle: ChartA\nsource: s.csv\n```\n",
+    );
+    work.write(
+        "b/b.md",
+        "# B\n\n```chart\ntype: bar\ntitle: ChartB\nsource: s.csv\n```\n",
+    );
+    work.write(
+        "b/b.html",
+        "<pre class=\"chart\"><code>type: bar\ntitle: FromHtml\nsource: s.csv\n</code></pre>\n",
+    );
+    work.run(&["trust"]);
+
+    let html_no_leak = work.html(&["a/a.md", "b/b.html"]);
+    assert!(html_no_leak.contains("ChartA"), "{html_no_leak}");
+    assert!(
+        !html_no_leak.contains("aria-label=\"FromHtml\""),
+        "{html_no_leak}"
+    );
+    assert!(html_no_leak.contains("FromHtml"), "{html_no_leak}");
+
+    let html_both = work.html(&["a/a.md", "b/b.md"]);
+    assert_eq!(
+        html_both
+            .matches("<svg xmlns=\"http://www.w3.org/2000/svg\"")
+            .count(),
+        2,
+        "{html_both}"
+    );
+    assert!(html_both.contains("ChartA"), "{html_both}");
+    assert!(html_both.contains("ChartB"), "{html_both}");
+    assert!(html_both.contains("10"), "{html_both}");
+    assert!(html_both.contains("20"), "{html_both}");
+
+    work.run(&[
+        "build", "a/a.md", "b/b.md", "-o", "out.html", "-o", "out.tex",
+    ]);
+    let out_html = fs::read_to_string(work.0.join("out.html")).unwrap();
+    let out_tex = fs::read_to_string(work.0.join("out.tex")).unwrap();
+    assert_eq!(
+        out_html
+            .matches("<svg xmlns=\"http://www.w3.org/2000/svg\"")
+            .count(),
+        2,
+        "{out_html}"
+    );
+    assert_eq!(out_tex.matches("\\includegraphics").count(), 2, "{out_tex}");
+}
+
+#[test]
 fn a_given_format_reads_each_input_and_a_project_format_reads_markdown() {
     let work = Work::new("from");
     work.write("plain.txt", "x,y\n1,2\n");
