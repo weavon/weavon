@@ -85,7 +85,6 @@ impl<'a, 'c> Parser<'a, 'c> {
     pub fn offset_line_column(&self, offset: usize) -> (u32, u32) {
         offset_line_column_in(
             self.input,
-            self.input_is_ascii,
             &self.line_cursor,
             &self.line_offsets,
             &self.last_line_idx,
@@ -575,6 +574,13 @@ impl<'a, 'c> Parser<'a, 'c> {
     #[inline(never)]
     fn end_scope(&mut self, level: u32) {
         self.group_level = level;
+        if !self.environments.has_saved_above(level)
+            && !self.macros.has_saved_above(level)
+            && !self.flags.has_saved_above(level)
+            && !self.toggles.has_saved_above(level)
+        {
+            return;
+        }
         self.environments.end_groups(level);
         let before = self.conditional_state();
         let words = &mut self.changed_words;
@@ -745,9 +751,17 @@ impl EnvironmentMarks {
 }
 
 #[inline]
+fn line_column_count(input: &str, line_start: usize, clamped: usize) -> usize {
+    match input.get(line_start..clamped) {
+        Some(s) if s.is_ascii() => s.len(),
+        Some(s) => s.chars().count(),
+        None => 0,
+    }
+}
+
+#[inline]
 pub fn advance_line_cursor(
     input: &str,
-    input_is_ascii: bool,
     cursor: &mut (usize, u32, usize),
     line_offsets: &std::cell::OnceCell<Vec<usize>>,
     last_line_idx: &std::cell::Cell<usize>,
@@ -793,24 +807,10 @@ pub fn advance_line_cursor(
             *line_start = *cur_off + last_nl + 1;
         }
         *cur_off = clamped;
-        let col = if input_is_ascii {
-            clamped - *line_start
-        } else {
-            input
-                .get(*line_start..clamped)
-                .map_or(0, |s| s.chars().count())
-        };
+        let col = line_column_count(input, *line_start, clamped);
         return (*line, u32::try_from(col + 1).unwrap_or(u32::MAX));
     }
-    offset_line_column_slow(
-        input,
-        input_is_ascii,
-        cursor,
-        line_offsets,
-        last_line_idx,
-        clamped,
-        context,
-    )
+    offset_line_column_slow(input, cursor, line_offsets, last_line_idx, clamped, context)
 }
 
 #[inline(never)]
@@ -882,7 +882,6 @@ fn line_starts_checked(input: &str, context: &Context) -> Option<Vec<usize>> {
 #[inline(never)]
 fn offset_line_column_slow(
     input: &str,
-    input_is_ascii: bool,
     cursor: &mut (usize, u32, usize),
     line_offsets: &std::cell::OnceCell<Vec<usize>>,
     last_line_idx: &std::cell::Cell<usize>,
@@ -920,20 +919,13 @@ fn offset_line_column_slow(
     *line_start = offsets.get(line_idx).copied().unwrap_or(0);
     *line = u32::try_from(line_idx + 1).unwrap_or(u32::MAX);
     *cur_off = clamped;
-    let col = if input_is_ascii {
-        clamped.saturating_sub(*line_start)
-    } else {
-        input
-            .get(*line_start..clamped)
-            .map_or(0, |s| s.chars().count())
-    };
+    let col = line_column_count(input, *line_start, clamped);
     (*line, u32::try_from(col + 1).unwrap_or(u32::MAX))
 }
 
 #[inline]
 pub fn offset_line_column_in(
     input: &str,
-    input_is_ascii: bool,
     line_cursor: &std::cell::Cell<(usize, u32, usize)>,
     line_offsets: &std::cell::OnceCell<Vec<usize>>,
     last_line_idx: &std::cell::Cell<usize>,
@@ -943,7 +935,6 @@ pub fn offset_line_column_in(
     let mut cursor = line_cursor.get();
     let res = advance_line_cursor(
         input,
-        input_is_ascii,
         &mut cursor,
         line_offsets,
         last_line_idx,

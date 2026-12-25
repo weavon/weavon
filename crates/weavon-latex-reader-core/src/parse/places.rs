@@ -224,9 +224,14 @@ impl ClosesTables {
         self.source.truncate(kept);
     }
 
+    #[inline]
     pub fn truncate_pending(&mut self, len: usize) {
-        self.evaluated.truncate_pending(len);
-        self.source.truncate_pending(len);
+        if !self.evaluated.pending.get_mut().is_empty() {
+            self.evaluated.truncate_pending(len);
+        }
+        if !self.source.pending.get_mut().is_empty() {
+            self.source.truncate_pending(len);
+        }
     }
 
     /// True when a conditional word of `pending` is below the first `len` tokens

@@ -658,6 +658,31 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     pub fn end_environment(&mut self) {
+        if !self.finished
+            && self.pending.is_empty()
+            && self.skips.is_empty()
+            && self.recorders.is_empty()
+            && self.spans.is_none()
+            && let Some([word, open, inner, close]) =
+                self.tokens.get(self.position..self.position + 4)
+            && word.tag() == KindTag::Word
+            && word.span.is_source()
+            && word.span.len() == 4
+            && self
+                .input
+                .as_bytes()
+                .get(word.span.byte_start()..word.span.byte_start() + 4)
+                == Some(b"\\end")
+            && open.literal_tag() == KindTag::Open
+            && !matches!(inner.literal_tag(), KindTag::Open | KindTag::Close)
+            && close.literal_tag() == KindTag::Close
+        {
+            let inner_bumps = inner.bump_count();
+            self.position += 4;
+            self.bumps += 3 + inner_bumps;
+            self.expansion_call = None;
+            return;
+        }
         if self.peek_raw().is_some_and(|tok| self.is_word(tok, "end")) {
             self.bump();
             self.skip_argument_tokens();
@@ -770,11 +795,16 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// An argument that a macro or a conditional can give is not checked.
     /// The end of the input, or a paragraph break, is `unexpected ()`.
     pub fn check_argument(&self, name: &str, skip: usize) -> R<()> {
-        let skip = skip + self.overlay_len(skip, true).unwrap_or(0);
-        if weavon_ast::is_name!(
+        if self.native_features || !known_words::is_maybe_known_word_for(name.as_bytes(), false) {
+            return Ok(());
+        }
+        if matches!(
             name,
             "item"
                 | "end"
+                | "tightlist"
+                | "protect"
+                | "phantomsection"
                 | "textbar"
                 | "textless"
                 | "textgreater"
@@ -782,13 +812,10 @@ impl<'a, 'c> Parser<'a, 'c> {
                 | "textasciitilde"
                 | "textquotesingle"
                 | "textasciigrave"
-                | "tightlist"
-                | "protect"
-                | "phantomsection"
-        ) || !known_words::is_maybe_known_word_for(name.as_bytes(), self.native_features)
-        {
+        ) {
             return Ok(());
         }
+        let skip = skip + self.overlay_len(skip, true).unwrap_or(0);
         if !self.finished
             && self.pending.is_empty()
             && self.skips.is_empty()
@@ -801,7 +828,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                     if !matches!(
                         b0,
                         b'd' | b'g' | b'e' | b'x' | b'l' | b'n' | b'r' | b'p' | b'D' | b'i'
-                    ) || !weavon_ast::is_name!(
+                    ) || !matches!(
                         name,
                         "includegraphics"
                             | "def"
@@ -818,7 +845,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                     }
                 }
                 KindTag::Word | KindTag::Symbol
-                    if weavon_ast::is_name!(name, "def" | "gdef" | "edef" | "xdef" | "let") =>
+                    if matches!(name, "def" | "gdef" | "edef" | "xdef" | "let") =>
                 {
                     return Ok(());
                 }

@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use super::*;
+use weavon_ast::slicing::SliceExt as _;
 
 impl<'a, 'c> Parser<'a, 'c> {
     /// The number of tokens before the `[` of an optional argument, and
@@ -38,12 +39,99 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// Skips each `[...]` argument that follows, as Pandoc does after a
     /// footnote, a section, a table and most environments.
     pub fn skip_options(&mut self) -> R<()> {
+        if !plain_scans()
+            && !self.finished
+            && self.pending.is_empty()
+            && self.skips.is_empty()
+            && self.recorders.is_empty()
+            && !self.macros_open
+            && self.spans.is_none()
+            && self.try_skip_options_fast()?
+        {
+            return Ok(());
+        }
         let mut rounds = Rounds::default();
         loop {
             self.round(&mut rounds)?;
             if !self.skip_bracket_tokens()? {
                 return Ok(());
             }
+        }
+    }
+
+    fn try_skip_options_fast(&mut self) -> R<bool> {
+        let mut steps = 0usize;
+        let mut skipped_opts = 0usize;
+        loop {
+            let tokens = &self.tokens;
+            let input = self.input;
+            let mut look = self.position;
+            while tokens.get(look).is_some_and(|t| {
+                matches!(
+                    t.tag(),
+                    KindTag::Space | KindTag::Newline | KindTag::Comment
+                )
+            }) {
+                look += 1;
+                steps += 1;
+                if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
+                    return Err(Stop::Late);
+                }
+            }
+            if !tokens
+                .get(look)
+                .is_some_and(|t| t.tag() == KindTag::Other && t.raw_payload() == u32::from(b'['))
+            {
+                return Ok(true);
+            }
+            if skipped_opts >= 64 {
+                return Ok(false);
+            }
+            let mut pos = look + 1;
+            let limit = tokens.len().min(pos + MAX_OPTION_TOKENS);
+            let mut depth = 0usize;
+            let mut extra_bumps = 0usize;
+            let mut closed_at = None;
+            while pos < limit {
+                steps += 1;
+                if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
+                    return Err(Stop::Late);
+                }
+                let tok = tokens[pos];
+                match tok.literal_tag() {
+                    KindTag::Open => depth += 1,
+                    KindTag::Close => depth = depth.saturating_sub(1),
+                    KindTag::Other if depth == 0 && tok.raw_payload() == u32::from(b']') => {
+                        closed_at = Some(pos + 1);
+                        break;
+                    }
+                    KindTag::TextRun => {
+                        extra_bumps += tok.raw_payload() as usize * 2 - 2;
+                    }
+                    KindTag::Word => {
+                        if !tok.span.is_source() {
+                            return Ok(false);
+                        }
+                        let s = tok.span.byte_start();
+                        let wb = input.at(s..s + tok.span.len()).as_bytes();
+                        if wb.len() >= 3
+                            && matches!((wb[1], wb[2]), (b'i', b'f') | (b'e', b'l') | (b'f', b'i'))
+                        {
+                            return Ok(false);
+                        }
+                    }
+                    _ => {}
+                }
+                pos += 1;
+            }
+            let Some(next_pos) = closed_at else {
+                return Ok(false);
+            };
+            self.bumps += (next_pos - self.position) + extra_bumps;
+            self.position = next_pos;
+            self.expansion_call = None;
+            self.mark_body_progress();
+            skipped_opts += 1;
         }
     }
 

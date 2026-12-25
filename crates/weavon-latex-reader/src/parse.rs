@@ -4,6 +4,7 @@
 
 mod arguments;
 mod attempts;
+mod block_probe;
 mod conditionals;
 mod definitions;
 mod document_commands;
@@ -31,9 +32,9 @@ pub(crate) use weavon_latex_reader_core::parse::{
     SPECULATIVE_ROUNDS_PER_TOKEN, SectionUnit, Sectioning, Series, Signature, Stop,
     TheoremDefinition, TheoremStyle, TokenPattern, URL_ESCAPES, Until, after_document,
     auto_identifier_checked, code_inlines_into, is_declaration, is_option_space, is_stream_noop,
-    is_tex_conditional, letter_symbol, name_in, parameter_count, plain_cell_inlines, plain_scans,
-    push_extracting_spaces_from, skip_option_gap, tokens_text_in, unescape, unescape_checked,
-    without_comments,
+    is_tex_conditional, known_words, letter_symbol, name_in, parameter_count, plain_cell_inlines,
+    plain_scans, push_extracting_spaces_from, skip_option_gap, tokens_text_in, unescape,
+    unescape_checked, without_comments,
 };
 #[cfg(test)]
 pub(crate) use weavon_latex_reader_core::parse::{BASE_ROUNDS, PLAIN_SCANS, ROUNDS_PER_TOKEN};

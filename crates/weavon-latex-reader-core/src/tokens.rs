@@ -61,27 +61,6 @@ pub struct Tokenized {
     pub has_text_runs: bool,
     pub has_part: bool,
     pub has_chapter: bool,
-    pub input_is_ascii: bool,
-}
-
-/// Checks whether `input` is pure ASCII, polling the deadline on large inputs.
-fn is_ascii_checked(input: &str, context: &Context) -> R<bool> {
-    if context.check_deadline().is_err() {
-        return Err(Stop::Late);
-    }
-    let bytes = input.as_bytes();
-    if bytes.len() <= 65_536 {
-        return Ok(bytes.is_ascii());
-    }
-    for chunk in bytes.chunks(65_536) {
-        if context.check_deadline().is_err() {
-            return Err(Stop::Late);
-        }
-        if !chunk.is_ascii() {
-            return Ok(false);
-        }
-    }
-    Ok(true)
 }
 
 /// Splits the primary input into tokens with source spans pointing into `input`.
@@ -91,8 +70,10 @@ pub fn tokenize(
     literate_haskell: bool,
     context: &Context,
 ) -> R<Tokenized> {
+    if context.check_deadline().is_err() {
+        return Err(Stop::Late);
+    }
     let base_start = TextSpan::try_source(0, input.len())?.start;
-    let input_is_ascii = is_ascii_checked(input, context)?;
     let capacity = input.len() / 4 + 32;
     let mut tokenizer = Tokenizer {
         context,
@@ -102,7 +83,6 @@ pub fn tokenize(
         at_letter: false,
         expl_syntax: false,
         literate_haskell,
-        input_is_ascii,
         coalesce_text_runs: !literate_haskell,
         extra_logical_tokens: 0,
         has_text_runs: false,
@@ -125,7 +105,6 @@ pub fn tokenize(
         has_text_runs: tokenizer.has_text_runs,
         has_part: tokenizer.has_part,
         has_chapter: tokenizer.has_chapter,
-        input_is_ascii,
     })
 }
 
@@ -137,6 +116,9 @@ pub fn tokenize_into_arena(
     literate_haskell: bool,
     context: &Context,
 ) -> R<Vec<Tok>> {
+    if context.check_deadline().is_err() {
+        return Err(Stop::Late);
+    }
     if text.is_empty() {
         return Ok(Vec::new());
     }
@@ -152,7 +134,6 @@ pub fn tokenize_into_arena(
         at_letter: false,
         expl_syntax: false,
         literate_haskell,
-        input_is_ascii: text.is_ascii(),
         coalesce_text_runs: false,
         extra_logical_tokens: 0,
         has_text_runs: false,
@@ -182,6 +163,9 @@ pub fn tokenize_for_include(
     literate_haskell: bool,
     context: &Context,
 ) -> R<Vec<Tok>> {
+    if context.check_deadline().is_err() {
+        return Err(Stop::Late);
+    }
     if text.is_empty() {
         return Ok(Vec::new());
     }
@@ -195,7 +179,6 @@ pub fn tokenize_for_include(
         at_letter: false,
         expl_syntax: false,
         literate_haskell,
-        input_is_ascii: text.is_ascii(),
         coalesce_text_runs: false,
         extra_logical_tokens: 0,
         has_text_runs: false,

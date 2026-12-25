@@ -205,6 +205,11 @@ impl<V> Scoped<V> {
         }
     }
 
+    #[inline]
+    pub fn has_saved_above(&self, level: u32) -> bool {
+        self.saved.last().is_some_and(|saved| saved.level > level)
+    }
+
     /// Ends each group deeper than `level`: each local definition there
     /// gives back the value before it. A value that a global definition
     /// set stays. It gives true when a local definition ended.

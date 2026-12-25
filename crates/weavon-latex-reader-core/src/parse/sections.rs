@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::fmt::Write as _;
+use std::collections::hash_map::Entry;
 
 use super::{BYTES_PER_DEADLINE_CHECK, DEADLINE_STEPS, Parser, R, Stop};
 use weavon_ast::{Inline, Text, join_text};
@@ -87,11 +87,24 @@ impl SectionCounter {
         self.counts[level] = self.counts[level].saturating_add(1);
         self.counts[level + 1..].fill(0);
         let mut number = Text::with_capacity(4 * (level + 1));
-        for (index, count) in self.counts[..=level].iter().enumerate() {
+        for (index, &count) in self.counts[..=level].iter().enumerate() {
             if index > 0 {
                 number.push_cold('.');
             }
-            let _ = write!(number, "{count}");
+            let mut buf = [0u8; 20];
+            let mut pos = buf.len();
+            let mut value = count;
+            loop {
+                pos -= 1;
+                buf[pos] = b'0' + (value % 10) as u8;
+                value /= 10;
+                if value == 0 {
+                    break;
+                }
+            }
+            if let Ok(s) = std::str::from_utf8(&buf[pos..]) {
+                number.push_str(s);
+            }
         }
         Some(number)
     }
@@ -154,8 +167,13 @@ struct Added {
 
 impl Identifiers {
     pub fn register(&mut self, id: &str) {
-        if !self.next_suffix.contains_key(id) {
-            self.add(text_from(id), None);
+        let owned = text_from(id);
+        if let Entry::Vacant(entry) = self.next_suffix.entry(owned.clone()) {
+            entry.insert(1);
+            self.added.push(Added {
+                id: owned,
+                suffix_before: None,
+            });
         }
     }
 

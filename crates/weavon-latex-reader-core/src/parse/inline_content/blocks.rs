@@ -173,140 +173,43 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
         }
         if word == "begin" {
-            let environment = self.environment_name_ahead_cow().unwrap_or_default();
-            if environment == "document"
-                && (matches!(end, End::Item(_))
-                    || self.copies == self.cell_copies && self.copies > 0)
-            {
-                return Err(Stop::NestedDocument);
-            }
-            if !self.raw_tex()
-                && matches!(&*environment, "enumerate" | "itemize")
-                && !self.environments.contains_key(&environment)
-                && !self.theorems.contains(&environment)
-                && self.pending.is_empty()
-                && self.recorders.is_empty()
-                && self.skips.is_empty()
-                && self.spans.is_none()
-                && !self.finished
-            {
-                let saved_pos = self.position;
-                let saved_bumps = self.bumps;
-                let saved_quotes = self.quote_kinds.len();
-                let numbers = self.number_mark();
-                let prev_len = blocks.len();
-                let res = self.group(|parser| match parser.fast_list(&environment, blocks) {
-                    Ok(handled) => Ok(handled),
-                    Err(Stop::Unexpected(_)) => {
-                        blocks.truncate(prev_len);
-                        parser.position = saved_pos;
-                        parser.pending.clear();
-                        parser.pending_origins.clear();
-                        parser.last_origin = None;
-                        parser.expansion_call = None;
-                        parser.truncate_pending_tables(0);
-                        parser.math_failed = false;
-                        parser.quote_kinds.truncate(saved_quotes);
-                        parser.restore_numbers(numbers);
-                        if parser.native_features {
-                            parser.skip_raw_environment(&environment, RawEnd::Own)?;
-                            return Ok(true);
-                        }
-                        if let Some(position) = parser.source_position() {
-                            parser.div_rule.failed.insert(position, ());
-                        }
-                        Ok(false)
-                    }
-                    Err(err) => Err(err),
-                });
-                match res {
-                    Ok(true) => return Ok(LoopStep::Continue),
-                    Ok(false) => {
-                        blocks.truncate(prev_len);
-                        self.position = saved_pos;
-                        self.bumps = saved_bumps;
-                        self.overlay_end = usize::MAX;
-                        self.pending.clear();
-                        self.pending_origins.clear();
-                        self.last_origin = None;
-                        self.expansion_call = None;
-                        self.truncate_pending_tables(0);
-                        self.quote_kinds.truncate(saved_quotes);
-                        self.restore_numbers(numbers);
-                    }
-                    Err(err) => {
-                        blocks.truncate(prev_len);
-                        return Err(err);
-                    }
-                }
-            }
-            if !self.raw_tex()
-                && matches!(&*environment, "Shaded" | "Highlighting")
-                && !self.environments.contains_key(&environment)
-                && !self.theorems.contains(&environment)
-                && self.pending.is_empty()
-                && self.recorders.is_empty()
-                && self.skips.is_empty()
-                && self.spans.is_none()
-                && !self.finished
-            {
-                let saved_pos = self.position;
-                let saved_quotes = self.quote_kinds.len();
-                let numbers = self.number_mark();
-                let prev_len = blocks.len();
-                let res = self.group(|parser| {
-                    let body_res: R<()> = (|| {
-                        parser.bump();
-                        parser.skip_argument_tokens();
-                        parser.skip_options()?;
-                        let inner = parser.blocks(End::Environment(&environment))?;
-                        blocks.push(Block::div(
-                            Attr::new("", vec![text_from(&environment)], vec![]),
-                            inner,
-                        ));
-                        if parser.peek_raw().is_none() {
-                            parser.ends_inside(&format!(
-                                "unexpected end of input\nexpecting \\end{{{environment}}}"
-                            ))?;
-                        }
-                        parser.end_environment();
-                        Ok(())
-                    })();
-                    match body_res {
-                        Ok(()) => Ok(()),
-                        Err(Stop::Unexpected(_)) => {
-                            blocks.truncate(prev_len);
-                            parser.position = saved_pos;
-                            parser.pending.clear();
-                            parser.pending_origins.clear();
-                            parser.last_origin = None;
-                            parser.expansion_call = None;
-                            parser.truncate_pending_tables(0);
-                            parser.math_failed = false;
-                            parser.quote_kinds.truncate(saved_quotes);
-                            parser.restore_numbers(numbers);
-                            let end = if parser.native_features {
-                                RawEnd::Own
-                            } else {
-                                RawEnd::First
-                            };
-                            parser.skip_raw_environment(&environment, end)
-                        }
-                        Err(err) => Err(err),
-                    }
-                });
-                if let Err(err) = res {
-                    blocks.truncate(prev_len);
-                    return Err(err);
-                }
-                return Ok(LoopStep::Continue);
-            }
-            if (self.cold.begin_environment)(self, &environment, blocks)? {
-                self.paragraph(blocks)?;
-            }
+            self.begin_block_environment(blocks, end)?;
             return Ok(LoopStep::Continue);
         }
         if let Some(unit) = SectionUnit::from_name(&word) {
+            if !plain_scans()
+                && self.pending.is_empty()
+                && self.skips.is_empty()
+                && self.recorders.is_empty()
+                && self.spans.is_none()
+                && !self.finished
+                && self.field.is_none()
+                && self.flags.is_empty()
+                && !self.macros_open
+                && self.code_text == 0
+                && self
+                    .tokens
+                    .get(self.position + 1)
+                    .is_some_and(|t| t.tag() == KindTag::Open && t.span.len() == 1)
+                && let Some((close_pos, inner_extra, inner)) = plain_scan::scan_plain_group_inlines(
+                    &self.tokens,
+                    self.input,
+                    self.position + 2,
+                    false,
+                )
+            {
+                let next_pos = close_pos + 1;
+                self.bumps += (next_pos - self.position) + inner_extra;
+                self.position = next_pos;
+                self.expansion_call = None;
+                self.heading_fast(
+                    unit.header_level() + self.level_offset,
+                    Some(Sectioning { unit, star: false }),
+                    inner.0,
+                    blocks,
+                )?;
+                return Ok(LoopStep::Continue);
+            }
             self.bump();
             self.skip_overlay(true);
             self.skip_word_spaces();
@@ -321,6 +224,41 @@ impl<'a, 'c> Parser<'a, 'c> {
             )?;
             return Ok(LoopStep::Continue);
         }
+        if !plain_scans()
+            && word == "def"
+            && self.extensions.contains(Extension::LatexMacros)
+            && !self.global
+            && self.pending.is_empty()
+            && self.skips.is_empty()
+            && self.recorders.is_empty()
+            && self.spans.is_none()
+            && !self.finished
+            && self.field.is_none()
+            && matches!(self.fast_def()?, LoopStep::Continue)
+        {
+            return Ok(LoopStep::Continue);
+        }
+        if !plain_scans()
+            && !self.raw_tex()
+            && !self.in_preamble
+            && !self.context.records_info()
+            && self.flags.is_empty()
+            && self.toggles.is_empty()
+            && self.pending.is_empty()
+            && self.skips.is_empty()
+            && self.recorders.is_empty()
+            && self.spans.is_none()
+            && self.field.is_none()
+            && !self.finished
+            && self.copies == 0
+            && !known_words::is_maybe_known_word_for(word.as_bytes(), self.native_features)
+            && let Some(consumed_block) = self.try_fast_unknown_block_command()?
+        {
+            if !consumed_block {
+                self.paragraph(blocks)?;
+            }
+            return Ok(LoopStep::Continue);
+        }
         if !weavon_ast::is_name!(
             &*word,
             "emph" | "textbf" | "textit" | "texttt" | "href" | "url" | "cite" | "footnote"
@@ -330,6 +268,368 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
         self.paragraph(blocks)?;
         Ok(LoopStep::Continue)
+    }
+
+    #[inline(never)]
+    fn begin_block_environment(&mut self, blocks: &mut Vec<Block>, end: End) -> R<()> {
+        let environment = self.environment_name_ahead_cow().unwrap_or_default();
+        if environment == "document"
+            && (matches!(end, End::Item(_)) || self.copies == self.cell_copies && self.copies > 0)
+        {
+            return Err(Stop::NestedDocument);
+        }
+        if matches!(&*environment, "tabular" | "longtable")
+            && self.try_fast_table(&environment, blocks)?
+        {
+            return Ok(());
+        }
+        let plain_env = !self.raw_tex()
+            && !self.environments.contains_key(&environment)
+            && !self.theorems.contains(&environment)
+            && self.pending.is_empty()
+            && self.recorders.is_empty()
+            && self.skips.is_empty()
+            && self.spans.is_none()
+            && !self.finished;
+        if plain_env {
+            match &*environment {
+                "description" if !plain_scans() && !self.in_list => {
+                    if self.fast_description(blocks)? {
+                        return Ok(());
+                    }
+                }
+                "quote" | "quotation" if !plain_scans() => {
+                    if self.fast_quote(&environment, blocks)? {
+                        return Ok(());
+                    }
+                }
+                "enumerate" | "itemize" => {
+                    if self.fast_list_env(&environment, blocks)? {
+                        return Ok(());
+                    }
+                }
+                "Shaded" | "Highlighting" => {
+                    self.fast_shaded_env(&environment, blocks)?;
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+        if (self.cold.begin_environment)(self, &environment, blocks)? {
+            self.paragraph(blocks)?;
+        }
+        Ok(())
+    }
+
+    fn fast_list_env(&mut self, environment: &str, blocks: &mut Vec<Block>) -> R<bool> {
+        let saved_pos = self.position;
+        let saved_bumps = self.bumps;
+        let saved_quotes = self.quote_kinds.len();
+        let numbers = self.number_mark();
+        let prev_len = blocks.len();
+        let res = self.group(|parser| match parser.fast_list(environment, blocks) {
+            Ok(handled) => Ok(handled),
+            Err(Stop::Unexpected(_)) => {
+                blocks.truncate(prev_len);
+                parser.position = saved_pos;
+                parser.pending.clear();
+                parser.pending_origins.clear();
+                parser.last_origin = None;
+                parser.expansion_call = None;
+                parser.truncate_pending_tables(0);
+                parser.math_failed = false;
+                parser.quote_kinds.truncate(saved_quotes);
+                parser.restore_numbers(numbers);
+                if parser.native_features {
+                    parser.skip_raw_environment(environment, RawEnd::Own)?;
+                    return Ok(true);
+                }
+                if let Some(position) = parser.source_position() {
+                    parser.div_rule.failed.insert(position, ());
+                }
+                Ok(false)
+            }
+            Err(err) => Err(err),
+        });
+        match res {
+            Ok(true) => Ok(true),
+            Ok(false) => {
+                blocks.truncate(prev_len);
+                self.position = saved_pos;
+                self.bumps = saved_bumps;
+                self.overlay_end = usize::MAX;
+                self.pending.clear();
+                self.pending_origins.clear();
+                self.last_origin = None;
+                self.expansion_call = None;
+                self.truncate_pending_tables(0);
+                self.quote_kinds.truncate(saved_quotes);
+                self.restore_numbers(numbers);
+                Ok(false)
+            }
+            Err(err) => {
+                blocks.truncate(prev_len);
+                Err(err)
+            }
+        }
+    }
+
+    fn fast_shaded_env(&mut self, environment: &str, blocks: &mut Vec<Block>) -> R<()> {
+        let saved_pos = self.position;
+        let saved_quotes = self.quote_kinds.len();
+        let numbers = self.number_mark();
+        let prev_len = blocks.len();
+        let res = self.group(|parser| {
+            let body_res: R<()> = (|| {
+                parser.bump();
+                parser.skip_argument_tokens();
+                parser.skip_options()?;
+                let inner = parser.blocks(End::Environment(environment))?;
+                blocks.push(Block::div(
+                    Attr::new("", vec![text_from(environment)], vec![]),
+                    inner,
+                ));
+                if parser.peek_raw().is_none() {
+                    parser.ends_inside(&format!(
+                        "unexpected end of input\nexpecting \\end{{{environment}}}"
+                    ))?;
+                }
+                parser.end_environment();
+                Ok(())
+            })();
+            match body_res {
+                Ok(()) => Ok(()),
+                Err(Stop::Unexpected(_)) => {
+                    blocks.truncate(prev_len);
+                    parser.position = saved_pos;
+                    parser.pending.clear();
+                    parser.pending_origins.clear();
+                    parser.last_origin = None;
+                    parser.expansion_call = None;
+                    parser.truncate_pending_tables(0);
+                    parser.math_failed = false;
+                    parser.quote_kinds.truncate(saved_quotes);
+                    parser.restore_numbers(numbers);
+                    let end = if parser.native_features {
+                        RawEnd::Own
+                    } else {
+                        RawEnd::First
+                    };
+                    parser.skip_raw_environment(environment, end)
+                }
+                Err(err) => Err(err),
+            }
+        });
+        if let Err(err) = res {
+            blocks.truncate(prev_len);
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn fast_quote(&mut self, environment: &str, blocks: &mut Vec<Block>) -> R<bool> {
+        let saved_pos = self.position;
+        let saved_bumps = self.bumps;
+        let saved_quotes = self.quote_kinds.len();
+        let numbers = self.number_mark();
+        let prev_len = blocks.len();
+        let res = self.group(|parser| {
+            parser.bump();
+            parser.skip_argument_tokens();
+            let inner = parser.blocks(End::Environment(environment))?;
+            if parser.peek_raw().is_none() {
+                parser.ends_inside(&format!(
+                    "unexpected end of input\nexpecting \\end{{{environment}}}"
+                ))?;
+            }
+            parser.end_environment();
+            blocks.push(Block::BlockQuote(inner));
+            Ok(())
+        });
+        match res {
+            Ok(()) => Ok(true),
+            Err(Stop::Unexpected(_)) => {
+                blocks.truncate(prev_len);
+                self.position = saved_pos;
+                self.bumps = saved_bumps;
+                self.overlay_end = usize::MAX;
+                self.pending.clear();
+                self.pending_origins.clear();
+                self.last_origin = None;
+                self.expansion_call = None;
+                self.truncate_pending_tables(0);
+                self.math_failed = false;
+                self.quote_kinds.truncate(saved_quotes);
+                self.restore_numbers(numbers);
+                Ok(false)
+            }
+            Err(err) => {
+                blocks.truncate(prev_len);
+                Err(err)
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn try_fast_unknown_block_command(&mut self) -> R<Option<bool>> {
+        let tokens = &self.tokens;
+        let input = self.input;
+        let start_pos = self.position;
+        let mut pos = start_pos;
+        let mut extra_bumps = 0usize;
+        let mut steps = 0usize;
+        let mut cmd_count = 0usize;
+        loop {
+            steps += 1;
+            if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
+            let Some(&tok) = tokens.get(pos) else {
+                return Ok(None);
+            };
+            if tok.tag() != KindTag::Word || !tok.span.is_source() || tok.frozen {
+                return Ok(None);
+            }
+            let s = tok.span.byte_start();
+            let src = input.at(s..s + tok.span.len());
+            if !self.word_bytes_cannot_expand(src.as_bytes()) {
+                return Ok(None);
+            }
+            let w = src.strip_prefix('\\').unwrap_or(src);
+            let wb = w.as_bytes();
+            if known_words::is_maybe_known_word_for(wb, self.native_features)
+                || (cmd_count > 0 && wb.starts_with(b"start"))
+            {
+                return Ok(None);
+            }
+            let b0 = wb.first().copied().unwrap_or(0);
+            pos += 1;
+            cmd_count += 1;
+            if b0.is_ascii_alphabetic() || b0 == b'@' || b0 >= 0x80 {
+                while tokens.get(pos).is_some_and(|t| t.tag() == KindTag::Space) {
+                    pos += 1;
+                    steps += 1;
+                    if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
+                        return Err(Stop::Late);
+                    }
+                }
+            }
+            if !tokens
+                .get(pos)
+                .is_some_and(|t| t.literal_tag() == KindTag::Open)
+            {
+                if tokens.get(pos).is_some_and(|t| {
+                    t.tag() == KindTag::Other && matches!(t.raw_payload(), 0x2A | 0x3C)
+                }) {
+                    return Ok(None);
+                }
+                let Some(after_opts) =
+                    raw_fast::raw_options_end(tokens, pos, self.option_source(), &mut extra_bumps)?
+                else {
+                    return Ok(None);
+                };
+                pos = after_opts;
+                if raw_fast::may_start_raw_dimension(tokens, pos, input, &self.pool) {
+                    return Ok(None);
+                }
+            }
+            while let Some(&t) = tokens.get(pos) {
+                if t.literal_tag() != KindTag::Open {
+                    break;
+                }
+                pos += 1;
+                let mut nesting = 0usize;
+                let mut closed = false;
+                while let Some(&inner) = tokens.get(pos) {
+                    pos += 1;
+                    steps += 1;
+                    if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
+                        return Err(Stop::Late);
+                    }
+                    match inner.literal_tag() {
+                        KindTag::Open => nesting += 1,
+                        KindTag::Close if nesting == 0 => {
+                            closed = true;
+                            break;
+                        }
+                        KindTag::Close => nesting -= 1,
+                        KindTag::TextRun => {
+                            extra_bumps += inner.raw_payload() as usize * 2 - 2;
+                        }
+                        _ => {}
+                    }
+                }
+                if !closed {
+                    return Ok(None);
+                }
+            }
+            // Check whether another unknown command joins the raw-block attempt.
+            let Some(&next) = tokens.get(pos) else {
+                break;
+            };
+            if next.is_group_word() {
+                return Ok(None);
+            }
+            if next.tag() == KindTag::Word {
+                if !next.span.is_source() || next.frozen {
+                    return Ok(None);
+                }
+                let ns = next.span.byte_start();
+                let nsrc = input.at(ns..ns + next.span.len());
+                if !self.word_bytes_cannot_expand(nsrc.as_bytes()) {
+                    return Ok(None);
+                }
+                let nw = nsrc.strip_prefix('\\').unwrap_or(nsrc);
+                if nw == "global" && !self.native_features {
+                    return Ok(None);
+                }
+                if !known_words::is_maybe_known_word_for(nw.as_bytes(), self.native_features)
+                    && !nw.starts_with("start")
+                {
+                    continue;
+                }
+            }
+            break;
+        }
+        // Check `raw_blocks_end_ahead`: skip spaces, then check terminator.
+        let mut look = pos;
+        while tokens.get(look).is_some_and(|t| t.tag() == KindTag::Space) {
+            look += 1;
+            steps += 1;
+            if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
+        }
+        let ends_raw_block = match tokens.get(look) {
+            None => false,
+            Some(tok) if matches!(tok.tag(), KindTag::Par | KindTag::Newline) => true,
+            Some(tok) if tok.tag() == KindTag::Word => {
+                if !tok.span.is_source() || tok.frozen {
+                    return Ok(None);
+                }
+                let ns = tok.span.byte_start();
+                let nsrc = input.at(ns..ns + tok.span.len());
+                if !self.word_bytes_cannot_expand(nsrc.as_bytes()) {
+                    return Ok(None);
+                }
+                let nw = nsrc.strip_prefix('\\').unwrap_or(nsrc);
+                nw.starts_with("start")
+                    || ((self.cold.is_latex_block_only)(nw) && !matches!(nw, "begin" | "end"))
+            }
+            Some(tok) if tok.tag() == KindTag::Symbol && self.can_expand(tok) => {
+                return Ok(None);
+            }
+            Some(_) => false,
+        };
+        if ends_raw_block {
+            self.bumps += (pos - start_pos) + extra_bumps;
+            self.position = pos;
+            self.expansion_call = None;
+            Ok(Some(true))
+        } else {
+            Ok(Some(false))
+        }
     }
 
     fn finish_span_round(
@@ -378,7 +678,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// that calls it ends.
     pub fn paragraph(&mut self, blocks: &mut Vec<Block>) -> R<()> {
         let before = self.bumps;
-        let mut inlines = self.take_inlines();
+        let mut inlines = self.take_inlines_cap(64);
         let read = self.inlines_into_trimmed(&mut inlines, Until::Paragraph);
         let trimmed = self.finish_inlines_trimmed(inlines);
         if !trimmed.is_empty() {
@@ -418,6 +718,23 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// and is not empty. An overlay of only letters must be the name of one
     /// Beamer mode, such as `handout`.
     pub fn overlay_len(&self, skip: usize, after_word: bool) -> Option<usize> {
+        if !self.finished && self.pending.is_empty() && self.skips.is_empty() {
+            let mut at = self.position + skip;
+            if after_word {
+                while self
+                    .tokens
+                    .get(at)
+                    .is_some_and(|tok| tok.tag() == KindTag::Space)
+                {
+                    at += 1;
+                }
+            }
+            if !self.tokens.get(at).is_some_and(|tok| {
+                tok.tag() == KindTag::Other && tok.raw_payload() == u32::from(b'<')
+            }) {
+                return None;
+            }
+        }
         const MODES: [&str; 6] = [
             "beamer",
             "second",

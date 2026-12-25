@@ -309,23 +309,13 @@ impl<'a> Tokenizer<'a, '_> {
         }
         self.push_ascii(Kind::Open, 1);
         debug_assert_eq!(self.pos, body_start);
-        if self.input.at(body_start..body_end).is_ascii() {
-            self.push_ascii(
-                Kind::Verb {
-                    trim_start: 0,
-                    trim_end: 0,
-                },
-                body_end - body_start,
-            );
-        } else {
-            self.take_to(
-                Kind::Verb {
-                    trim_start: 0,
-                    trim_end: 0,
-                },
-                body_end,
-            );
-        }
+        self.take_to(
+            Kind::Verb {
+                trim_start: 0,
+                trim_end: 0,
+            },
+            body_end,
+        );
         self.push_ascii(Kind::Close, 1);
     }
 
@@ -338,21 +328,28 @@ impl<'a> Tokenizer<'a, '_> {
             return;
         }
         let name_start = space_end + 1;
+        let Some(&first_b) = bytes.get(name_start) else {
+            return;
+        };
+        if !matches!(first_b, b'V' | b'c' | b'l' | b'm' | b'v' | b'f') {
+            return;
+        }
+        let max_end = (name_start + MAX_NAME_LENGTH).min(bytes.len());
         let mut name_end = None;
-        for (chars_seen, (offset, ch)) in self.input.at(name_start..).char_indices().enumerate() {
-            if ch == '}' {
-                name_end = Some(name_start + offset);
+        for (i, &b) in bytes[name_start..max_end].iter().enumerate() {
+            if b == b'}' {
+                name_end = Some(name_start + i);
                 break;
             }
-            if ch == '\n' || chars_seen >= MAX_NAME_LENGTH {
-                break;
+            if b == b'\n' || b >= 0x80 {
+                return;
             }
         }
         let Some(name_end) = name_end else {
             return;
         };
         let name = self.input.at(name_start..name_end);
-        let is_verbatim_env = weavon_ast::is_name!(
+        let is_verbatim_env = matches!(
             name,
             "Verbatim"
                 | "comment"

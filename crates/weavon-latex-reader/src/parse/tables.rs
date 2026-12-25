@@ -515,6 +515,29 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 /// column, and pads short rows with empty cells. In a table where each cell
 /// holds one paragraph at most, the paragraphs are plain.
 fn fit_section(rows: Vec<Vec<Cell>>, columns: usize, simple: bool) -> Vec<Row> {
+    if rows.iter().all(|cells| {
+        cells.len() == columns && cells.iter().all(|c| c.row_span <= 1 && c.col_span <= 1)
+    }) {
+        return rows
+            .into_iter()
+            .map(|mut cells| {
+                for cell in &mut cells {
+                    cell.col_span = 1;
+                    cell.row_span = 1;
+                    if simple
+                        && let [block] = cell.content.as_mut_slice()
+                        && let Block::Para(inlines) = block
+                    {
+                        *block = Block::Plain(std::mem::take(inlines));
+                    }
+                }
+                Row {
+                    attr: Attr::default(),
+                    cells,
+                }
+            })
+            .collect();
+    }
     let total_rows = rows.len();
     let mut occupied = vec![0usize; columns];
     let mut out = Vec::with_capacity(total_rows);

@@ -415,18 +415,18 @@ pub struct ColdHooks {
     pub begin_environment: for<'a, 'c> fn(&mut Parser<'a, 'c>, &str, &mut Vec<Block>) -> R<bool>,
 }
 
-/// Returns `true` if a control word starting with `(b0, b1)` (with length >= 5)
+/// Returns `true` if a control word starting with `(b0, b1)` (with length `len >= 5`)
 /// can match any built-in expandable command in `expand_slow`.
 #[inline(always)]
-pub fn is_builtin_expandable_prefix(b0: u8, b1: u8) -> bool {
-    matches!(
-        (b0, b1),
-        (b'b', b'g')
+pub fn is_builtin_expandable_prefix(b0: u8, b1: u8, len: usize) -> bool {
+    len >= 5
+        && match (b0, b1) {
+            (b't', b'o') => len >= 10,
+            (b'b', b'g')
             | (b'e', b'g' | b'x')
             | (b'x', b's')
             | (b'i', b'f' | b'n')
             | (b'n', b'e')
-            | (b't', b'o')
             | (b'd', b'i')
             | (b'f', b'p')
             | (b's', b'k')
@@ -435,8 +435,9 @@ pub fn is_builtin_expandable_prefix(b0: u8, b1: u8) -> bool {
             | (b'I', b'f')
             | (b'P', b'r')
             | (b'S', b'h')
-            | (b'U', b's')
-    )
+            | (b'U', b's') => true,
+            _ => false,
+        }
 }
 
 #[inline]
@@ -500,7 +501,6 @@ pub struct Parser<'a, 'c> {
     pub max_input_bytes: usize,
     pub included_bytes: usize,
     pub line_offsets: std::cell::OnceCell<Vec<usize>>,
-    pub input_is_ascii: bool,
     pub last_line_idx: std::cell::Cell<usize>,
     pub line_cursor: std::cell::Cell<(usize, u32, usize)>,
     pub inline_bufs: Vec<Vec<Inline>>,
@@ -526,6 +526,8 @@ pub struct Parser<'a, 'c> {
     pub closes: ClosesTables,
     /// For each input token, the index of the next token that starts a block.
     pub next_block_tokens: std::cell::OnceCell<Vec<u32>>,
+    /// Budget for bounded local block-group scans before building `next_block_tokens`.
+    pub group_block_scans: std::cell::Cell<usize>,
     pub failed_arguments: Option<(usize, usize, usize)>,
     /// By [`Delimiters::id`], the places where the macro has no match.
     pub failed_delimiters: HashMap<usize, RangeInclusive<usize>>,
@@ -656,7 +658,6 @@ impl<'a, 'c> Parser<'a, 'c> {
             max_input_bytes,
             included_bytes: 0,
             line_offsets: std::cell::OnceCell::new(),
-            input_is_ascii: tokenized.input_is_ascii,
             last_line_idx: std::cell::Cell::new(0),
             line_cursor: std::cell::Cell::new((0, 1, 0)),
             inline_bufs: Vec::new(),
@@ -674,6 +675,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             group_depths: std::cell::OnceCell::new(),
             closes: ClosesTables::default(),
             next_block_tokens: std::cell::OnceCell::new(),
+            group_block_scans: std::cell::Cell::new(0),
             failed_arguments: None,
             failed_delimiters: HashMap::new(),
             next_delimiter_id: 0,
@@ -718,10 +720,15 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     #[inline]
     pub fn take_inlines(&mut self) -> Inlines {
+        self.take_inlines_cap(16)
+    }
+
+    #[inline]
+    pub fn take_inlines_cap(&mut self, cap: usize) -> Inlines {
         Inlines(
             self.inline_bufs
                 .pop()
-                .unwrap_or_else(|| Vec::with_capacity(32)),
+                .unwrap_or_else(|| Vec::with_capacity(cap)),
         )
     }
 
@@ -734,10 +741,15 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     #[inline]
-    pub fn finish_inlines(&mut self, mut inlines: Inlines) -> Vec<Inline> {
-        if inlines.0.len() >= 4096 {
+    pub fn finish_inlines(&mut self, inlines: Inlines) -> Vec<Inline> {
+        if inlines.0.is_empty() {
+            self.recycle_inlines(inlines);
+            return Vec::new();
+        }
+        if inlines.0.capacity() <= inlines.0.len().saturating_mul(2).max(32) {
             return inlines.0;
         }
+        let mut inlines = inlines;
         let exact = inlines.drain_exact();
         self.recycle_inlines(inlines);
         exact
@@ -745,11 +757,20 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     #[inline]
     pub fn finish_inlines_trimmed(&mut self, mut inlines: Inlines) -> Vec<Inline> {
+        let is_space = |inline: &Inline| matches!(inline, Inline::Space | Inline::SoftBreak);
+        while inlines.0.last().is_some_and(is_space) {
+            inlines.0.pop();
+        }
+        if inlines.0.is_empty() {
+            self.recycle_inlines(inlines);
+            return Vec::new();
+        }
+        if !inlines.0.first().is_some_and(is_space)
+            && inlines.0.capacity() <= inlines.0.len().saturating_mul(2).max(32)
+        {
+            return inlines.0;
+        }
         if inlines.0.len() >= 4096 {
-            let is_space = |inline: &Inline| matches!(inline, Inline::Space | Inline::SoftBreak);
-            while inlines.0.last().is_some_and(is_space) {
-                inlines.0.pop();
-            }
             let lead = inlines.0.iter().take_while(|i| is_space(i)).count();
             if lead > 0 {
                 inlines.0.drain(..lead);
@@ -839,6 +860,24 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
+    #[inline]
+    pub fn is_env_name_ahead(&self, expected: &str) -> bool {
+        if !self.finished
+            && self.pending.is_empty()
+            && self.skips.is_empty()
+            && let Some([open, letters, close]) =
+                self.tokens.get(self.position + 1..self.position + 4)
+            && open.tag() == KindTag::Open
+            && letters.tag() == KindTag::Letters
+            && letters.span.is_source()
+            && close.tag() == KindTag::Close
+        {
+            let s = letters.span.byte_start();
+            return self.input.at(s..s + letters.span.len()) == expected;
+        }
+        self.environment_name_ahead_cow().as_deref() == Some(expected)
+    }
+
     pub fn environment_name_ahead_cow(&self) -> Option<std::borrow::Cow<'a, str>> {
         if !self.finished
             && self.pending.is_empty()
@@ -883,7 +922,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         if !self.environments.is_empty() && matches!(b0, b'b' | b'e') {
             return false;
         }
-        w.len() < 5 || !is_builtin_expandable_prefix(b0, w[1])
+        w.len() < 5 || !is_builtin_expandable_prefix(b0, w[1], w.len())
     }
 
     #[inline]

@@ -10,6 +10,8 @@ pub enum RawEnd {
     Own,
 }
 
+type DefinitionItems = Vec<(Vec<Inline>, Vec<Vec<Block>>)>;
+
 impl<'a, 'c> Parser<'a, 'c> {
     pub(super) fn fast_list(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<bool> {
         self.bump();
@@ -46,7 +48,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                         "unexpected end of input\nexpecting \\end{{{name}}}"
                     ))?;
                 }
-                if self.environment_name_ahead_cow().as_deref() != Some(name) {
+                if !self.is_env_name_ahead(name) {
                     return Err(Stop::Unexpected(
                         format!("expecting \\end{{{name}}}").into(),
                     ));
@@ -78,7 +80,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             self.bumps == opened
         };
         let counted = self.bumps;
-        let mut items = Vec::new();
+        let mut items = Vec::with_capacity(4);
         let mut lead = Vec::new();
         let mut rounds = Rounds::default();
         loop {
@@ -319,9 +321,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                         self.word_bytes_cannot_expand(nsrc.as_bytes())
                             && match nsrc.strip_prefix('\\') {
                                 Some("item") => true,
-                                Some("end") => {
-                                    self.environment_name_ahead_cow().as_deref() == Some(name)
-                                }
+                                Some("end") => self.is_env_name_ahead(name),
                                 _ => false,
                             }
                     }
@@ -344,8 +344,190 @@ impl<'a, 'c> Parser<'a, 'c> {
         Ok(LoopStep::Continue)
     }
 
+    #[inline(never)]
+    pub(super) fn fast_description(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
+        let start_pos = self.position;
+        let start_bumps = self.bumps;
+        let saved_quotes = self.quote_kinds.len();
+        let numbers = self.number_mark();
+        let res = self.group(|parser| parser.fast_description_inner(blocks));
+        match res {
+            Ok(true) => Ok(true),
+            Ok(false) => {
+                self.position = start_pos;
+                self.bumps = start_bumps;
+                self.overlay_end = usize::MAX;
+                self.pending.clear();
+                self.pending_origins.clear();
+                self.last_origin = None;
+                self.expansion_call = None;
+                self.truncate_pending_tables(0);
+                self.math_failed = false;
+                self.quote_kinds.truncate(saved_quotes);
+                self.restore_numbers(numbers);
+                Ok(false)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn fast_description_inner(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
+        self.bump();
+        self.skip_argument_tokens();
+        self.skip_spaces();
+        if self.peek_raw().is_some_and(|tok| tok.is_other('[')) {
+            return Ok(false);
+        }
+        let in_list = std::mem::replace(&mut self.in_list, true);
+        let outer = self.body.take();
+        let result = self.fast_description_body();
+        self.body = outer;
+        self.in_list = in_list;
+        match result {
+            Ok(Some(defs)) => {
+                if self.peek_raw().is_none() || !self.is_env_name_ahead("description") {
+                    return Ok(false);
+                }
+                blocks.push(Block::DefinitionList(defs));
+                self.end_environment();
+                Ok(true)
+            }
+            Ok(None) | Err(Stop::Unexpected(_)) => Ok(false),
+            Err(err) => Err(err),
+        }
+    }
+
+    fn fast_description_body(&mut self) -> R<Option<DefinitionItems>> {
+        let mut defs: DefinitionItems = Vec::with_capacity(4);
+        let mut rounds = Rounds::default();
+        loop {
+            self.round(&mut rounds)?;
+            while self.peek_raw().is_some_and(|tok| {
+                matches!(
+                    tok.tag(),
+                    KindTag::Space | KindTag::Newline | KindTag::Comment
+                ) || (tok.tag() == KindTag::Par
+                    && (!defs.is_empty() || self.tok_text(tok) != "\\par"))
+            }) {
+                self.bump();
+            }
+            if self.finished
+                || !self.pending.is_empty()
+                || !self.skips.is_empty()
+                || !self.recorders.is_empty()
+            {
+                return Ok(None);
+            }
+            let Some(&tok) = self.tokens.get(self.position) else {
+                return Ok(None);
+            };
+            if tok.tag() != KindTag::Word || !tok.span.is_source() || tok.frozen {
+                return Ok(None);
+            }
+            let s = tok.span.byte_start();
+            let src = self.input.at(s..s + tok.span.len());
+            if !self.word_bytes_cannot_expand(src.as_bytes()) {
+                return Ok(None);
+            }
+            let w = src.strip_prefix('\\').unwrap_or(src);
+            if w == "end" {
+                return Ok((!defs.is_empty()).then_some(defs));
+            }
+            if w != "item" {
+                return Ok(None);
+            }
+            let mut look = self.position + 1;
+            while self.tokens.get(look).is_some_and(|t| {
+                matches!(
+                    t.tag(),
+                    KindTag::Space | KindTag::Newline | KindTag::Comment
+                )
+            }) {
+                look += 1;
+            }
+            if !self
+                .tokens
+                .get(look)
+                .is_some_and(|t| t.tag() == KindTag::Other && t.raw_payload() == u32::from(b'['))
+            {
+                return Ok(None);
+            }
+            let term_start = look + 1;
+            let mut term_buf = Inlines(Vec::with_capacity(4));
+            let end = self.tokens.len().min(term_start + MAX_FAST_SCAN_TOKENS);
+            let (after_term, term_extra) = plain_scan::scan_plain_inlines(
+                &self.tokens,
+                self.input,
+                term_start..end,
+                u32::from(b']'),
+                self.code_text > 0,
+                &mut term_buf,
+            );
+            if !self
+                .tokens
+                .get(after_term)
+                .is_some_and(|t| t.tag() == KindTag::Other && t.raw_payload() == u32::from(b']'))
+            {
+                return Ok(None);
+            }
+            let term = term_buf.drain_trimmed_exact();
+            let mut body_pos = after_term + 1;
+            let window = self.scan_window();
+            while window.get(body_pos).is_some_and(|t| {
+                matches!(
+                    t.tag(),
+                    KindTag::Space | KindTag::Newline | KindTag::Comment
+                )
+            }) {
+                body_pos += 1;
+            }
+            self.bumps += (body_pos - self.position) + term_extra;
+            self.position = body_pos;
+            self.expansion_call = None;
+            let mut inlines = self.take_inlines();
+            let read = self.inlines_into_trimmed(&mut inlines, Until::Paragraph);
+            let trimmed = self.finish_inlines_trimmed(inlines);
+            read?;
+            self.skip_blank();
+            let single_para = !self.finished
+                && self.pending.is_empty()
+                && self.skips.is_empty()
+                && self.recorders.is_empty()
+                && self.tokens.get(self.position).is_some_and(|next_tok| {
+                    next_tok.tag() == KindTag::Word
+                        && next_tok.span.is_source()
+                        && !next_tok.frozen
+                        && {
+                            let ns = next_tok.span.byte_start();
+                            let nsrc = self.input.at(ns..ns + next_tok.span.len());
+                            self.word_bytes_cannot_expand(nsrc.as_bytes())
+                                && match nsrc.strip_prefix('\\') {
+                                    Some("item") => true,
+                                    Some("end") => self.is_env_name_ahead("description"),
+                                    _ => false,
+                                }
+                        }
+                });
+            let content = if single_para {
+                if trimmed.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![Block::Para(trimmed)]
+                }
+            } else {
+                let mut content = Vec::with_capacity(2);
+                if !trimmed.is_empty() {
+                    content.push(Block::Para(trimmed));
+                }
+                self.blocks_into(&mut content, End::Item("description"))?;
+                content
+            };
+            defs.push((term, vec![content]));
+        }
+    }
+
     #[inline(always)]
-    fn fast_def(&mut self) -> R<LoopStep> {
+    pub(super) fn fast_def(&mut self) -> R<LoopStep> {
         let mut scan = self.position + 1;
         while self
             .tokens
@@ -371,9 +553,10 @@ impl<'a, 'c> Parser<'a, 'c> {
             let mut idx = body_start;
             let mut nesting = 0usize;
             let mut close_pos = None;
+            let mut has_cond = false;
             let tokens = self.scan_window();
             while let Some(&t) = tokens.get(idx) {
-                match t.tag() {
+                match t.literal_tag() {
                     KindTag::TextRun => break,
                     KindTag::Open => nesting += 1,
                     KindTag::Close if nesting == 0 => {
@@ -381,6 +564,9 @@ impl<'a, 'c> Parser<'a, 'c> {
                         break;
                     }
                     KindTag::Close => nesting -= 1,
+                    KindTag::Word if !has_cond => {
+                        has_cond = self.conditional_word(&t).is_some();
+                    }
                     _ => {}
                 }
                 idx += 1;
@@ -395,7 +581,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                         body: std::sync::Arc::from(self.tokens.at(body_start..end_idx)),
                         delimiters: None,
                         from_package: self.package_end.is_some(),
-                        facts: BodyFacts::default(),
+                        facts: BodyFacts::with_conditional_word(has_cond),
                     },
                     self.group_level,
                     false,
@@ -474,6 +660,56 @@ impl<'a, 'c> Parser<'a, 'c> {
             attr.classes.push("unnumbered".into());
         }
         let number = section.and_then(|section| self.sections.count(section));
+        if !plain_scans()
+            && self.pending.is_empty()
+            && self.skips.is_empty()
+            && self.recorders.is_empty()
+            && self.spans.is_none()
+            && !self.finished
+        {
+            let mut pos = self.position;
+            let tokens = self.scan_window();
+            while tokens.get(pos).is_some_and(|t| {
+                matches!(
+                    t.tag(),
+                    KindTag::Space | KindTag::Newline | KindTag::Comment | KindTag::Par
+                )
+            }) {
+                pos += 1;
+            }
+            if pos > self.position {
+                self.bumps += pos - self.position;
+                self.position = pos;
+                self.expansion_call = None;
+            }
+            if let Some(&tok) = self.tokens.get(self.position)
+                && tok.tag() == KindTag::Word
+                && tok.span.is_source()
+                && !tok.frozen
+                && self
+                    .input
+                    .at(tok.span.byte_start()..tok.span.byte_start() + tok.span.len())
+                    == "\\label"
+                && self
+                    .tokens
+                    .get(self.position + 1)
+                    .is_some_and(|t| t.tag() == KindTag::Open && t.span.len() == 1)
+                && let Some((close_pos, inner_extra, label_slice)) =
+                    plain_scan::scan_plain_arg_text(&self.tokens, self.input, self.position + 2)
+            {
+                let next_pos = close_pos + 1;
+                self.bumps += (next_pos - self.position) + inner_extra;
+                self.position = next_pos;
+                self.expansion_call = None;
+                attr.id = text_from(label_slice);
+                self.identifiers.register(&attr.id);
+                if let Some(number) = number {
+                    self.section_numbers.push((attr.id.clone(), number));
+                }
+                blocks.push(Block::header(level, attr, title));
+                return Ok(());
+            }
+        }
         self.skip_blank();
         if self
             .peek_raw()

@@ -7,33 +7,42 @@ const MAX_TEXT_RUN: usize = 512;
 
 const CLS_OTHER: u8 = 0;
 
-const CLS_ALNUM: u8 = 1;
+const CLS_DOLLAR: u8 = 1;
 
-const CLS_SPACE: u8 = 2;
+const CLS_TAB: u8 = 2;
 
-const CLS_BACKSLASH: u8 = 3;
+const CLS_SUP: u8 = 3;
 
-const CLS_NEWLINE: u8 = 4;
+const CLS_SUB: u8 = 4;
 
-const CLS_OPEN: u8 = 5;
+const CLS_TILDE: u8 = 5;
 
-const CLS_CLOSE: u8 = 6;
+const CLS_ALNUM: u8 = 6;
 
-const CLS_DOLLAR: u8 = 7;
+const CLS_SPACE: u8 = 7;
 
-const CLS_TAB: u8 = 8;
+const CLS_BACKSLASH: u8 = 8;
 
-const CLS_SUP: u8 = 9;
+const CLS_NEWLINE: u8 = 9;
 
-const CLS_SUB: u8 = 10;
+const CLS_OPEN: u8 = 10;
 
-const CLS_TILDE: u8 = 11;
+const CLS_CLOSE: u8 = 11;
 
 const CLS_HASH: u8 = 12;
 
 const CLS_PERCENT: u8 = 13;
 
 const CLS_NON_ASCII: u8 = 14;
+
+const ONE_BYTE_TAGS: [KindTag; 6] = [
+    KindTag::Other,
+    KindTag::Dollar,
+    KindTag::Tab,
+    KindTag::Sup,
+    KindTag::Sub,
+    KindTag::Tilde,
+];
 
 const BYTE_CLASS: [u8; 256] = {
     let mut t = [CLS_OTHER; 256];
@@ -88,25 +97,27 @@ const IS_ASCII_ALPHA: [bool; 256] = {
     t
 };
 
-/// Returns `true` if a control word beginning with `(b0, b1)` may require special
-/// tokenizer handling (`begingroup`, `begin`, `chapter`, `endgroup`, `ExplSyntax*`,
-/// `href`, `lstinline`, `makeat*`, `mintinline`, `nolinkurl`, `par`, `part`, `url`, `verb`).
+/// Returns `true` if a control word beginning with `(b0, b1)` of length `word_len`
+/// may require special tokenizer handling (`begingroup`, `begin`, `chapter`,
+/// `endgroup`, `ExplSyntax*`, `href`, `lstinline`, `makeat*`, `mintinline`,
+/// `nolinkurl`, `par`, `part`, `url`, `verb`).
 #[inline(always)]
-fn is_tokenizer_special_word(b0: u8, b1: u8) -> bool {
-    matches!(
-        (b0, b1),
-        (b'b', b'e')
-            | (b'c', b'h')
-            | (b'e', b'n')
-            | (b'E', b'x')
-            | (b'h', b'r')
-            | (b'l', b's')
-            | (b'm', b'a' | b'i')
-            | (b'n', b'o')
-            | (b'p', b'a')
-            | (b'u', b'r')
-            | (b'v', b'e')
-    )
+fn is_tokenizer_special_word(b0: u8, b1: u8, word_len: usize) -> bool {
+    match (b0, b1) {
+        (b'b', b'e') => matches!(word_len, 5 | 10),
+        (b'c', b'h') => word_len == 7,
+        (b'e', b'n') => word_len == 8,
+        (b'E', b'x') => matches!(word_len, 12 | 13),
+        (b'h', b'r') => word_len == 4,
+        (b'l', b's') => word_len == 9,
+        (b'm', b'a') => matches!(word_len, 11 | 12),
+        (b'm', b'i') => word_len == 10,
+        (b'n', b'o') => word_len == 9,
+        (b'p', b'a') => matches!(word_len, 3 | 4),
+        (b'u', b'r') => word_len == 3,
+        (b'v', b'e') => word_len == 4,
+        _ => false,
+    }
 }
 
 pub(super) struct Tokenizer<'a, 'p> {
@@ -117,7 +128,6 @@ pub(super) struct Tokenizer<'a, 'p> {
     pub(super) at_letter: bool,
     pub(super) expl_syntax: bool,
     pub(super) literate_haskell: bool,
-    pub(super) input_is_ascii: bool,
     pub(super) coalesce_text_runs: bool,
     pub(super) extra_logical_tokens: usize,
     pub(super) has_text_runs: bool,
@@ -220,16 +230,30 @@ impl<'a> Tokenizer<'a, '_> {
                 break;
             }
             let next_check = len.min(pos + BYTES_PER_DEADLINE_CHECK);
-            while pos < next_check {
-                let b = bytes[pos];
-                match BYTE_CLASS[usize::from(b)] {
+            let window = &bytes[..next_check];
+            while pos < window.len() {
+                let b = window[pos];
+                let cls = BYTE_CLASS[usize::from(b)];
+                if cls <= CLS_TILDE {
+                    prev_escaped_nl = false;
+                    let payload = if cls == CLS_OTHER { u32::from(b) } else { 0 };
+                    pos = self.one_byte(&mut out, ONE_BYTE_TAGS[usize::from(cls)], payload, pos);
+                    continue;
+                }
+                match cls {
                     CLS_ALNUM => {
                         prev_escaped_nl = false;
-                        pos = self.alnum_run(&mut out, pos);
+                        pos = self.alnum_run(&mut out, pos, window);
                     }
-                    CLS_SPACE => pos = self.space_run(&mut out, pos),
+                    CLS_SPACE => pos = self.space_run(&mut out, pos, window),
                     CLS_BACKSLASH => {
-                        pos = self.backslash(&mut out, pos, &mut fast_bs, &mut prev_escaped_nl);
+                        pos = self.backslash(
+                            &mut out,
+                            pos,
+                            window,
+                            &mut fast_bs,
+                            &mut prev_escaped_nl,
+                        );
                     }
                     CLS_NEWLINE => pos = self.newline(&mut out, pos, &mut prev_escaped_nl),
                     CLS_OPEN => {
@@ -245,30 +269,6 @@ impl<'a> Tokenizer<'a, '_> {
                             self.open_groups = self.open_groups.saturating_sub(1);
                         }
                         pos = self.one_byte(&mut out, KindTag::Close, 0, pos);
-                    }
-                    CLS_OTHER => {
-                        prev_escaped_nl = false;
-                        pos = self.one_byte(&mut out, KindTag::Other, u32::from(b), pos);
-                    }
-                    CLS_DOLLAR => {
-                        prev_escaped_nl = false;
-                        pos = self.one_byte(&mut out, KindTag::Dollar, 0, pos);
-                    }
-                    CLS_TAB => {
-                        prev_escaped_nl = false;
-                        pos = self.one_byte(&mut out, KindTag::Tab, 0, pos);
-                    }
-                    CLS_SUP => {
-                        prev_escaped_nl = false;
-                        pos = self.one_byte(&mut out, KindTag::Sup, 0, pos);
-                    }
-                    CLS_SUB => {
-                        prev_escaped_nl = false;
-                        pos = self.one_byte(&mut out, KindTag::Sub, 0, pos);
-                    }
-                    CLS_TILDE => {
-                        prev_escaped_nl = false;
-                        pos = self.one_byte(&mut out, KindTag::Tilde, 0, pos);
                     }
                     CLS_HASH => {
                         prev_escaped_nl = false;
@@ -307,16 +307,21 @@ impl<'a> Tokenizer<'a, '_> {
     }
 
     #[inline(always)]
-    fn alnum_run(&mut self, out: &mut Vec<Tok>, mut pos: usize) -> usize {
+    fn alnum_run(&mut self, out: &mut Vec<Tok>, mut pos: usize, window: &'a [u8]) -> usize {
         let bytes = self.bytes;
         let len = bytes.len();
         let base_start = self.base_start;
-        let is_ascii = self.input_is_ascii;
         let start = pos;
-        pos = self.run_end(pos + 1, |bytes, at| {
-            BYTE_CLASS[usize::from(bytes[at])] == CLS_ALNUM
-        });
-        if !is_ascii && pos < len && bytes[pos] >= 0x80 {
+        pos += 1;
+        while pos < window.len() && BYTE_CLASS[usize::from(window[pos])] == CLS_ALNUM {
+            pos += 1;
+        }
+        if pos == window.len() && pos < len {
+            pos = self.run_end(pos, |bytes, at| {
+                BYTE_CLASS[usize::from(bytes[at])] == CLS_ALNUM
+            });
+        }
+        if pos < len && bytes[pos] >= 0x80 {
             self.out = std::mem::take(out);
             self.pos = start;
             self.letters_unicode(pos);
@@ -324,21 +329,44 @@ impl<'a> Tokenizer<'a, '_> {
             *out = std::mem::take(&mut self.out);
         } else if self.coalesce_text_runs
             && pos + 1 < len
-            && bytes.copy_at(pos) == b' '
+            && bytes[pos] == b' '
             && BYTE_CLASS[usize::from(bytes[pos + 1])] == CLS_ALNUM
         {
             let mut run_end = pos;
             let mut words = 1u32;
             let mut scan = pos;
             let run_limit = len.min(start + MAX_TEXT_RUN);
-            while scan + 1 < run_limit
-                && bytes.copy_at(scan) == b' '
-                && BYTE_CLASS[usize::from(bytes[scan + 1])] == CLS_ALNUM
+            let run_window = &bytes[..run_limit];
+            let fast_window = &bytes[..run_limit.min(window.len())];
+            while scan + 1 < run_window.len()
+                && run_window[scan] == b' '
+                && BYTE_CLASS[usize::from(run_window[scan + 1])] == CLS_ALNUM
             {
-                let w_end = self.run_end(scan + 2, |bytes, at| {
-                    BYTE_CLASS[usize::from(bytes[at])] == CLS_ALNUM
-                });
-                if !is_ascii && w_end < len && bytes[w_end] >= 0x80 {
+                let mut w_end = scan + 2;
+                while w_end < fast_window.len()
+                    && BYTE_CLASS[usize::from(fast_window[w_end])] == CLS_ALNUM
+                {
+                    w_end += 1;
+                }
+                if w_end < fast_window.len() {
+                    let b = fast_window[w_end];
+                    if b >= 0x80 {
+                        break;
+                    }
+                    run_end = w_end;
+                    words += 1;
+                    if b != b' ' {
+                        break;
+                    }
+                    scan = w_end;
+                    continue;
+                }
+                if w_end < len {
+                    w_end = self.run_end(w_end, |bytes, at| {
+                        BYTE_CLASS[usize::from(bytes[at])] == CLS_ALNUM
+                    });
+                }
+                if w_end < len && bytes[w_end] >= 0x80 {
                     break;
                 }
                 run_end = w_end;
@@ -377,15 +405,21 @@ impl<'a> Tokenizer<'a, '_> {
                 },
             ));
             if pos < len && bytes[pos] == b' ' {
-                pos = self.space_run(out, pos);
+                pos = self.space_run(out, pos, window);
             }
         }
         pos
     }
 
     #[inline(always)]
-    fn space_run(&mut self, out: &mut Vec<Tok>, start: usize) -> usize {
-        let pos = self.skip_spaces_from(start + 1);
+    fn space_run(&mut self, out: &mut Vec<Tok>, start: usize, window: &'a [u8]) -> usize {
+        let mut pos = start + 1;
+        while pos < window.len() && matches!(window[pos], b' ' | b'\t') {
+            pos += 1;
+        }
+        if pos == window.len() && pos < self.bytes.len() {
+            pos = self.spaces_end(pos);
+        }
         out.push(Tok::from_raw(
             KindTag::Space,
             0,
@@ -402,6 +436,7 @@ impl<'a> Tokenizer<'a, '_> {
         &mut self,
         out: &mut Vec<Tok>,
         pos: usize,
+        window: &'a [u8],
         fast_bs: &mut bool,
         prev_escaped_nl: &mut bool,
     ) -> usize {
@@ -410,10 +445,14 @@ impl<'a> Tokenizer<'a, '_> {
         let base_start = self.base_start;
         if *fast_bs {
             let start = pos;
-            let end = self.run_end(start + 1, |bytes, at| {
-                IS_ASCII_ALPHA[usize::from(bytes[at])]
-            });
-            if end == len || bytes.copy_at(end) < 0x80 {
+            let mut end = start + 1;
+            while end < window.len() && IS_ASCII_ALPHA[usize::from(window[end])] {
+                end += 1;
+            }
+            if end == window.len() && end < len {
+                end = self.run_end(end, |bytes, at| IS_ASCII_ALPHA[usize::from(bytes[at])]);
+            }
+            if end == len || bytes[end] < 0x80 {
                 let word_len = end - (start + 1);
                 if word_len == 0 {
                     if end < len {
@@ -432,10 +471,14 @@ impl<'a> Tokenizer<'a, '_> {
                         }
                     }
                 } else if word_len < 3
-                    || !is_tokenizer_special_word(
-                        bytes.copy_at(start + 1),
-                        bytes.copy_at(start + 2),
-                    )
+                    || !is_tokenizer_special_word(bytes[start + 1], bytes[start + 2], word_len)
+                    || (word_len == 5
+                        && &bytes[start + 1..end] == b"begin"
+                        && bytes.get(end) == Some(&b'{')
+                        && !matches!(
+                            bytes.get(end + 1),
+                            Some(b'V' | b'c' | b'l' | b'm' | b'v' | b'f')
+                        ))
                 {
                     *prev_escaped_nl = false;
                     out.push(Tok::from_raw(
@@ -651,7 +694,9 @@ impl<'a> Tokenizer<'a, '_> {
             return;
         }
         self.take_to(Kind::Word, end);
-        weavon_ast::match_name! { name,
+        match name {
+            "begin" => self.verbatim_environment(),
+            "url" | "href" | "nolinkurl" => self.verbatim_argument(),
             "part" => self.has_part = true,
             "chapter" => self.has_chapter = true,
             "makeatletter" => self.at_letter = true,
@@ -660,8 +705,6 @@ impl<'a> Tokenizer<'a, '_> {
             "ExplSyntaxOff" => self.expl_syntax = false,
             "verb" => self.verb(),
             "lstinline" | "mintinline" => self.inline_listing(name),
-            "begin" => self.verbatim_environment(),
-            "url" | "href" | "nolinkurl" => self.verbatim_argument(),
             _ => {}
         }
     }

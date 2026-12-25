@@ -7,15 +7,19 @@ const TOKENS_PER_DEADLINE_CHECK: usize = 256;
 pub(super) struct FastRun<'r> {
     pub(super) tokens: &'r [Tok],
     pub(super) input: &'r str,
-    pub(super) input_is_ascii: bool,
     pub(super) code_text: bool,
     pub(super) fast_symbols: bool,
     pub(super) macro_mask: u128,
+    pub(super) macros_open: bool,
+    pub(super) flags_empty: bool,
     pub(super) env_non_empty: bool,
     pub(super) fast_unknown: bool,
     pub(super) native_features: bool,
     pub(super) can_inline_cmd: bool,
     pub(super) can_fast_label: bool,
+    pub(super) can_fast_footnote: bool,
+    pub(super) dollar_math_ok: bool,
+    pub(super) note_count: &'r mut u64,
     pub(super) below_max_depth: bool,
     pub(super) delimiter: u32,
     pub(super) is_quote: bool,
@@ -138,8 +142,44 @@ impl FastRun<'_> {
                 {
                     self.symbol_char(tok, out, 3);
                 }
+                KindTag::Dollar if self.dollar_math_ok => {
+                    if !self.try_fast_inline_math(true, out) {
+                        break;
+                    }
+                }
+                KindTag::Symbol
+                    if self.fast_symbols
+                        && !self.macros_open
+                        && self.flags_empty
+                        && tok.raw_payload() == u32::from(b'(')
+                        && (self.macro_mask & ((1u128 << b'(') | (1u128 << b')'))) == 0
+                        && !overlay_may_follow(tokens, pos) =>
+                {
+                    if !self.try_fast_inline_math(false, out) {
+                        break;
+                    }
+                }
                 KindTag::TextRun if tok.span.is_source() => self.text_run_token(tok, out),
                 KindTag::Letters if tok.span.is_source() => self.letters_token(tok, out),
+                KindTag::Other
+                    if !self.code_text
+                        && tok.raw_payload() == u32::from(b'-')
+                        && self.delimiter != u32::from(b'-')
+                        && tokens.get(pos + 1).is_some_and(|t| {
+                            t.tag() == KindTag::Other && t.raw_payload() == u32::from(b'-')
+                        }) =>
+                {
+                    let is_em = tokens.get(pos + 2).is_some_and(|t| {
+                        t.tag() == KindTag::Other && t.raw_payload() == u32::from(b'-')
+                    });
+                    push_text(
+                        out,
+                        self.last_inline,
+                        if is_em { "\u{2014}" } else { "\u{2013}" },
+                    );
+                    self.last_inline = LastInline::NonEmptyStr;
+                    self.pos += if is_em { 3 } else { 2 };
+                }
                 KindTag::Other
                     if tok.span.is_source()
                         && is_plain_other_payload(
@@ -172,7 +212,7 @@ impl FastRun<'_> {
             let b0 = w[0];
             let cannot_expand = (self.macro_mask & (1u128 << b0.min(127))) == 0
                 && !(self.env_non_empty && matches!(b0, b'b' | b'e'))
-                && (w.len() < 5 || !is_builtin_expandable_prefix(b0, w[1]));
+                && !is_builtin_expandable_prefix(b0, w.get(1).copied().unwrap_or(0), w.len());
             if cannot_expand
                 && self.fast_unknown
                 && !known_words::is_maybe_known_word_for(w, self.native_features)
@@ -191,6 +231,8 @@ impl FastRun<'_> {
                     pos + 2,
                     self.code_text,
                     self.can_fast_label,
+                    self.can_fast_footnote,
+                    Some(&mut *self.note_count),
                     out,
                 )
             {
@@ -203,7 +245,27 @@ impl FastRun<'_> {
         Ok(ControlFlow::Break(()))
     }
 
-    #[inline(always)]
+    #[inline]
+    fn try_fast_inline_math(&mut self, is_dollar: bool, out: &mut Inlines) -> bool {
+        let Some((next_pos, extra, math)) = plain_scan::scan_fast_inline_math(
+            self.tokens,
+            self.input,
+            self.pos,
+            is_dollar,
+            true,
+            self.macro_mask,
+            self.env_non_empty,
+        ) else {
+            return false;
+        };
+        out.0.push(Inline::Math(MathType::InlineMath, math));
+        self.last_inline = LastInline::Other;
+        self.extra_bumps += extra;
+        self.pos = next_pos;
+        true
+    }
+
+    #[inline(never)]
     fn skip_unknown_command(
         &mut self,
         word_start: usize,
@@ -242,20 +304,26 @@ impl FastRun<'_> {
                 }
             }
         }
-        let source = raw_fast::OptionSource {
-            input: self.input,
-            pool: self.pool,
-            context: self.context,
-            macros_open: false,
-        };
-        let Some(end) = raw_fast::raw_options_end(tokens, scan, source, &mut suffix_extra)? else {
-            return Ok(ControlFlow::Break(()));
-        };
-        scan = end;
-        let mut closed_ok = true;
-        if raw_fast::may_start_raw_dimension(tokens, scan, self.input, self.pool) {
-            return Ok(ControlFlow::Break(()));
+        if !tokens
+            .get(scan)
+            .is_some_and(|t| t.literal_tag() == KindTag::Open)
+        {
+            let source = raw_fast::OptionSource {
+                input: self.input,
+                pool: self.pool,
+                context: self.context,
+                macros_open: false,
+            };
+            let Some(end) = raw_fast::raw_options_end(tokens, scan, source, &mut suffix_extra)?
+            else {
+                return Ok(ControlFlow::Break(()));
+            };
+            scan = end;
+            if raw_fast::may_start_raw_dimension(tokens, scan, self.input, self.pool) {
+                return Ok(ControlFlow::Break(()));
+            }
         }
+        let mut closed_ok = true;
         while let Some(&t) = tokens.get(scan) {
             if t.literal_tag() == KindTag::Open {
                 scan += 1;
@@ -314,13 +382,13 @@ impl FastRun<'_> {
         Ok(ControlFlow::Break(()))
     }
 
-    #[inline(always)]
+    #[cold]
+    #[inline(never)]
     fn report_skipped(&mut self, word_start: usize, suffix_end: usize, next_start: usize) {
         if self.records_info {
             let raw = Text::new(&self.input[word_start..suffix_end]);
             let (line, column) = stream::advance_line_cursor(
                 self.input,
-                self.input_is_ascii,
                 &mut self.lc,
                 self.line_offsets,
                 self.last_line_idx,
@@ -407,27 +475,19 @@ impl FastRun<'_> {
         self.extra_bumps += words * 2 - 2;
         out.0.reserve(words * 2);
         let run_bytes = run.as_bytes();
-        let mut w_start = 0usize;
-        let mut first_word = true;
-        for (idx, &b) in run_bytes.iter().enumerate() {
-            if b == b' ' {
-                let word = &run[w_start..idx];
-                if first_word {
-                    first_word = false;
-                    push_text(out, self.last_inline, word);
-                } else {
-                    out.0.push(Inline::Space);
-                    out.0.push(Inline::Str(Text::new(word)));
-                }
-                w_start = idx + 1;
-            }
+        let mut i = 0usize;
+        while i < run_bytes.len() && run_bytes[i] != b' ' {
+            i += 1;
         }
-        let tail = &run[w_start..];
-        if first_word {
-            push_text(out, self.last_inline, tail);
-        } else {
+        push_text(out, self.last_inline, &run[..i]);
+        while i < run_bytes.len() {
+            let w_start = i + 1;
+            i = w_start;
+            while i < run_bytes.len() && run_bytes[i] != b' ' {
+                i += 1;
+            }
             out.0.push(Inline::Space);
-            out.0.push(Inline::Str(Text::new(tail)));
+            out.0.push(Inline::Str(Text::new(&run[w_start..i])));
         }
         self.last_inline = LastInline::NonEmptyStr;
         self.pos += 1;

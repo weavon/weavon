@@ -4,6 +4,7 @@ use weavon_ast::slicing::SliceExt as _;
 mod blocks;
 mod fast_list;
 mod fast_run;
+mod fast_table;
 mod plain_scan;
 mod symbols;
 mod words;
@@ -55,7 +56,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         };
         let mut open_quotes: Vec<(QuoteType, Inlines, usize)> = Vec::new();
         let mut result = self.inlines_into_loop(out, &mut open_quotes, until, trim_leading);
-        if !matches!(result, Err(Stop::TooDeep | Stop::Late))
+        if !open_quotes.is_empty()
+            && !matches!(result, Err(Stop::TooDeep | Stop::Late))
             && let Err(err) = self.flush_open_quotes(out, &mut open_quotes)
         {
             result = Err(err);
@@ -277,12 +279,22 @@ impl<'a, 'c> Parser<'a, 'c> {
             && self.depth < self.max_depth
             && self.flags.is_empty()
             && !self.macros_open;
+        let can_fast_footnote = fast_symbols
+            && !self.extensions.contains(Extension::RawTex)
+            && self.depth + 3 <= self.max_depth
+            && self.active_note.is_none();
+        let dollar_math_ok = fast_symbols
+            && !self.macros_open
+            && self.flags.is_empty()
+            && self.math_mode != Some(true)
+            && self
+                .body
+                .is_none_or(|body| body.committed || self.depth > body.depth);
         let context = &mut *self.context;
         let records_info = context.records_info();
         let mut run = FastRun {
             tokens: &self.tokens,
             input: self.input,
-            input_is_ascii: self.input_is_ascii,
             code_text: self.code_text > 0,
             fast_symbols,
             macro_mask: if self.extensions.contains(Extension::LatexMacros) {
@@ -290,11 +302,16 @@ impl<'a, 'c> Parser<'a, 'c> {
             } else {
                 0
             },
+            macros_open: self.macros_open,
+            flags_empty: self.flags.is_empty(),
             env_non_empty: !self.environments.is_empty(),
             fast_unknown,
             native_features: self.native_features,
             can_inline_cmd: fast_symbols && self.depth + 2 <= self.max_depth,
             can_fast_label: fast_unknown && self.floats.is_empty() && self.active_note.is_none(),
+            can_fast_footnote,
+            dollar_math_ok,
+            note_count: &mut self.note_count,
             below_max_depth: self.depth < self.max_depth,
             delimiter,
             is_quote,
@@ -583,11 +600,12 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     fn starts_block(&self, name: &str) -> bool {
-        weavon_ast::match_name! { name,
+        match name {
+            "item" | "end" | "section" | "subsection" | "subsubsection" | "paragraph"
+            | "subparagraph" | "chapter" | "part" => true,
             "begin" => self
                 .environment_name_ahead_cow()
                 .is_none_or(|environment| !(self.cold.is_inline_environment)(&environment)),
-            "end" => true,
             "textcolor" | "colorbox" => (self.cold.color_holds_block)(self),
             "write" => self.write_stream(),
             _ => self.fast_is_latex_block_only(name),
