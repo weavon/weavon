@@ -1,6 +1,5 @@
 use super::static_prefix::{
-    ASCII_DIGITS_MASK, ASCII_IDENT_MASK, ASCII_OCT_DIGITS_MASK, ASCII_SPACES_MASK,
-    CSTRING_ESC_MASK, static_regex_prefix,
+    ASCII_DIGITS_MASK, ASCII_IDENT_MASK, ASCII_SPACES_MASK, static_regex_prefix_full,
 };
 use crate::regex;
 use crate::syntax::{
@@ -8,6 +7,24 @@ use crate::syntax::{
 };
 use weavon_ast::slicing::SliceExt as _;
 use weavon_highlight_core::SyntaxLookup;
+
+const ASCII_OCT_DIGITS_MASK: u128 = 0x00ffu128 << b'0';
+
+const CSTRING_ESC_MASK: u128 = (1u128 << b'x')
+    | (1u128 << b'X')
+    | (1u128 << b'0')
+    | (1u128 << b'a')
+    | (1u128 << b'b')
+    | (1u128 << b'e')
+    | (1u128 << b'f')
+    | (1u128 << b'n')
+    | (1u128 << b'r')
+    | (1u128 << b't')
+    | (1u128 << b'v')
+    | (1u128 << b'"')
+    | (1u128 << b'\'')
+    | (1u128 << b'?')
+    | (1u128 << b'\\');
 
 fn plain_keyword_delims(rule: &Rule) -> Option<u128> {
     if rule.column.is_some()
@@ -265,8 +282,10 @@ fn rule_prefix_masks(rule: &Rule) -> (u128, SecondFilter) {
         Matcher::RegExpr(re) => {
             if rule.dynamic {
                 (u128::MAX, SecondFilter::ANY)
-            } else if let Some(prefix) = static_regex_prefix(&re.source, re.case_sensitive) {
-                prefix
+            } else if let Some((ascii, _, second)) =
+                static_regex_prefix_full(&re.source, re.case_sensitive)
+            {
+                (ascii, second)
             } else {
                 match re.compiled_with(regex::compile) {
                     Ok(compiled) => {

@@ -3,19 +3,13 @@ use weavon_highlight_core::regex::characters::{
 };
 use weavon_highlight_core::syntax::SecondFilter;
 
-#[allow(dead_code, reason = "used by tokenizer/rule_index.rs, not build.rs")]
 pub(crate) const ASCII_DIGITS_MASK: u128 = 0x03ffu128 << b'0';
 
-#[allow(dead_code, reason = "used by tokenizer/rule_index.rs, not build.rs")]
-pub(crate) const ASCII_OCT_DIGITS_MASK: u128 = 0x00ffu128 << b'0';
-
-#[allow(dead_code, reason = "used by tokenizer/rule_index.rs, not build.rs")]
 pub(crate) const ASCII_SPACES_MASK: u128 =
     (1u128 << 9) | (1u128 << 10) | (1u128 << 11) | (1u128 << 12) | (1u128 << 13) | (1u128 << 32);
 
 const ASCII_HSPACE_MASK: u128 = (1u128 << 9) | (1u128 << 32);
 
-#[allow(dead_code, reason = "used by tokenizer/rule_index.rs, not build.rs")]
 pub(crate) const ASCII_IDENT_MASK: u128 =
     (0x03ff_ffffu128 << b'A') | (0x03ff_ffffu128 << b'a') | (1u128 << b'_');
 
@@ -30,23 +24,6 @@ const ASCII_WIDE_FOLD_MASK: u128 = (1u128 << b'i')
     | (1u128 << b'K')
     | (1u128 << b's')
     | (1u128 << b'S');
-
-#[allow(dead_code, reason = "used by tokenizer/rule_index.rs, not build.rs")]
-pub(crate) const CSTRING_ESC_MASK: u128 = (1u128 << b'x')
-    | (1u128 << b'X')
-    | (1u128 << b'0')
-    | (1u128 << b'a')
-    | (1u128 << b'b')
-    | (1u128 << b'e')
-    | (1u128 << b'f')
-    | (1u128 << b'n')
-    | (1u128 << b'r')
-    | (1u128 << b't')
-    | (1u128 << b'v')
-    | (1u128 << b'"')
-    | (1u128 << b'\'')
-    | (1u128 << b'?')
-    | (1u128 << b'\\');
 
 #[inline(always)]
 fn fold_ascii_mask(m: u128) -> u128 {
@@ -694,9 +671,6 @@ impl<'a> StaticRegexParser<'a> {
     }
 }
 
-/// Conservative `(first_ascii, allow_non_ascii, second_filter)` masks computed
-/// directly from `source` without compiling the regex AST. Returns `None` for
-/// non-ASCII or complex syntax so the caller falls back to full compilation.
 #[cold]
 #[inline(never)]
 pub(crate) fn static_regex_prefix_full(
@@ -728,15 +702,4 @@ pub(crate) fn static_regex_prefix_full(
         SecondFilter::ANY
     };
     Some((p.b0_ascii, p.b0_wide, second))
-}
-
-/// Conservative first- and second-byte masks computed directly from `source`
-/// without compiling the regex AST. Returns `None` for non-ASCII or complex
-/// syntax so the caller falls back to full compilation.
-#[allow(dead_code, reason = "build.rs only calls static_regex_prefix_full")]
-pub(crate) fn static_regex_prefix(
-    source: &str,
-    case_sensitive: bool,
-) -> Option<(u128, SecondFilter)> {
-    static_regex_prefix_full(source, case_sensitive).map(|(ascii, _, second)| (ascii, second))
 }

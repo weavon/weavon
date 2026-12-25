@@ -1,6 +1,3 @@
-//! Hot backtracking matcher execution for compiled [`Fast`] patterns.
-//! Construction and soundness analysis live in `weavon-highlight` (`opt-level = "z"`).
-
 use super::Limit;
 use super::characters::CharPred;
 
@@ -138,8 +135,6 @@ pub struct Fast {
 }
 
 impl Fast {
-    /// Constructs a [`Fast`] matcher from pre-analyzed parts built by
-    /// `weavon-highlight`.
     pub fn from_parts(
         root: Node,
         direct: Option<Direct>,

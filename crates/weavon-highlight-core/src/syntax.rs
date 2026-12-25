@@ -25,8 +25,6 @@ pub struct KeywordAttr {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CharSet {
     ascii: u128,
-    /// Sorted, deduplicated non-ASCII characters (empty without heap allocation
-    /// for the common ASCII-only case).
     other: Vec<char>,
 }
 
@@ -111,24 +109,14 @@ impl FromIterator<char> for CharSet {
     }
 }
 
-/// Number of cold lookups on a [`PackedWordSet`] before it promotes to an
-/// [`OwnedWordSet`] open-addressing hash table for warm multi-block workloads.
 const PACKED_PROMOTE_HITS: u8 = 32;
 
-/// Number of cold keyword-rule hits in a [`LazyKeywordGroup`] before it builds
-/// the merged open-addressing [`KeywordGroup`] table.
 pub const KW_GROUP_PROMOTE_HITS: u8 = 48;
 
-/// List header flag: plain list in strictly ascending UTF-8 byte order with
-/// `0x01` restart markers for zero-allocation binary search.
 pub const LIST_FLAG_SORTED: u8 = 1;
 
-/// List header flag: every word in the list is ASCII without uppercase letters,
-/// so the packed stream serves both case-sensitive and case-insensitive lookups.
 pub const LIST_FLAG_ASCII_LOWER: u8 = 2;
 
-/// A set of words stored in one contiguous string with an open-addressing hash
-/// table (or sorted slice fallback when a probe chain exceeds [`MAX_WORD_PROBES`]).
 #[derive(Debug, Clone)]
 pub struct OwnedWordSet {
     /// The words, one after another.
@@ -152,13 +140,8 @@ pub struct OwnedWordSet {
     firsts: u128,
 }
 
-/// Callback that promotes a [`PackedWordSet`] into an [`OwnedWordSet`] once
-/// the warm hit count passes the promotion threshold.
 pub type PromotePackedFn = fn(&'static str, bool) -> OwnedWordSet;
 
-/// A sorted prefix-compressed built-in keyword list residing in the decoded
-/// group text. Cold highlights query it directly with zero heap allocations;
-/// after repeated warm lookups it promotes once to [`OwnedWordSet`].
 #[derive(Debug)]
 pub struct PackedWordSet {
     raw: &'static str,
@@ -182,7 +165,6 @@ impl Clone for PackedWordSet {
     }
 }
 
-/// A set of words, compared with or without case folding.
 #[derive(Debug, Clone)]
 pub enum WordSet {
     Owned(OwnedWordSet),
@@ -212,7 +194,6 @@ impl PartialEq for WordSet {
     }
 }
 
-/// The value of an empty slot in an [`OwnedWordSet`] hash table.
 pub const EMPTY_SLOT: (u32, u32) = (u32::MAX, u32::MAX);
 
 /// The longest ASCII word that [`WordSet::contains`] folds without an
@@ -237,14 +218,11 @@ pub fn word_hash(word: &[u8]) -> u64 {
     h ^ h >> 32
 }
 
-/// Maximum probe length allowed in an [`OwnedWordSet`] hash table before falling back to
-/// sorted binary search so adversarial keyword collisions stay O(n) to build
-/// and O(log n) to query.
 pub const MAX_WORD_PROBES: usize = 16;
 
-/// Scans `0x01` restart markers in a prefix-compressed sorted word stream to
-/// collect the exact 128-bit mask of first bytes. Any change of first byte
-/// shares zero prefix bytes with the previous word and therefore carries `0x01`.
+const PACKED_RESTART: u8 = 1;
+const MAX_PACKED_MARK: u8 = 30;
+
 #[inline(never)]
 fn packed_firsts(raw: &[u8]) -> u128 {
     const ONES: u64 = 0x0101_0101_0101_0101;
@@ -267,7 +245,7 @@ fn packed_firsts(raw: &[u8]) -> u128 {
         while hits != 0 {
             let off = (hits.trailing_zeros() / 8) as usize;
             let at = i + off;
-            if raw[at] == 1 {
+            if raw[at] == PACKED_RESTART {
                 let b = match raw.get(at + 1) {
                     Some(&b) if b >= b' ' => b.min(127),
                     _ => 0,
@@ -279,7 +257,7 @@ fn packed_firsts(raw: &[u8]) -> u128 {
         i += 8;
     }
     while i < raw.len() {
-        if raw[i] == 1 {
+        if raw[i] == PACKED_RESTART {
             let b = match raw.get(i + 1) {
                 Some(&b) if b >= b' ' => b.min(127),
                 _ => 0,
@@ -307,20 +285,18 @@ fn cmp_prefixed(prefix: &[u8], suffix: &[u8], target: &[u8]) -> std::cmp::Orderi
     }
 }
 
-/// Zero-allocation binary search over `0x01` restart markers in a sorted
-/// prefix-compressed word stream, followed by a bounded prefix-decoded scan.
 #[inline(never)]
 fn packed_contains(raw: &[u8], target: &[u8]) -> bool {
-    if raw.first() != Some(&1) {
+    if raw.first() != Some(&PACKED_RESTART) {
         return false;
     }
     let mut lo = 0usize;
     let mut hi = raw.len();
     while hi - lo > 64 {
         let mid = lo + (hi - lo) / 2;
-        let restart = match raw[mid..hi].iter().position(|&b| b == 1) {
+        let restart = match raw[mid..hi].iter().position(|&b| b == PACKED_RESTART) {
             Some(off) => mid + off,
-            None => match raw[lo + 1..mid].iter().rposition(|&b| b == 1) {
+            None => match raw[lo + 1..mid].iter().rposition(|&b| b == PACKED_RESTART) {
                 Some(off) => lo + 1 + off,
                 None => break,
             },
@@ -342,10 +318,10 @@ fn packed_contains(raw: &[u8], target: &[u8]) -> bool {
     let mut pos = lo;
     while pos < hi {
         let mark = raw[pos];
-        if !(1..=30).contains(&mark) {
+        if !(PACKED_RESTART..=MAX_PACKED_MARK).contains(&mark) {
             return false;
         }
-        let shared = usize::from(mark - 1);
+        let shared = usize::from(mark - PACKED_RESTART);
         if shared > prefix_len {
             return false;
         }
@@ -369,17 +345,16 @@ fn packed_contains(raw: &[u8], target: &[u8]) -> bool {
     false
 }
 
-/// Calls `f` with each word decoded from a plain prefix-compressed stream.
 pub fn for_each_packed_word(raw: &str, mut f: impl FnMut(&str)) {
     let bytes = raw.as_bytes();
     let mut buf = String::new();
     let mut pos = 0usize;
     while pos < bytes.len() {
         let mark = bytes[pos];
-        if !(1..=30).contains(&mark) {
+        if !(PACKED_RESTART..=MAX_PACKED_MARK).contains(&mark) {
             break;
         }
-        let shared = usize::from(mark - 1);
+        let shared = usize::from(mark - PACKED_RESTART);
         if shared > buf.len() || !buf.is_char_boundary(shared) {
             break;
         }
@@ -482,7 +457,10 @@ impl PackedWordSet {
     }
 
     fn len(&self) -> usize {
-        self.raw.bytes().filter(|&b| (1..=30).contains(&b)).count()
+        self.raw
+            .bytes()
+            .filter(|&b| (PACKED_RESTART..=MAX_PACKED_MARK).contains(&b))
+            .count()
     }
 
     fn holds(&self, word: &str) -> bool {
@@ -505,13 +483,10 @@ impl PackedWordSet {
 }
 
 impl WordSet {
-    /// Wraps a strictly sorted prefix-compressed built-in word stream without
-    /// allocating or hashing words on cold use.
     pub fn from_packed(raw: &'static str, folded: bool, promote: PromotePackedFn) -> WordSet {
         WordSet::Packed(PackedWordSet::new(raw, folded, promote))
     }
 
-    /// The number of words.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -523,7 +498,6 @@ impl WordSet {
         }
     }
 
-    /// Tests whether the set holds `word`, as it is.
     pub fn holds(&self, word: &str) -> bool {
         match self {
             Self::Owned(s) => s.holds(word),
@@ -567,7 +541,6 @@ impl WordSet {
         }
     }
 
-    /// Calls `f` for every word stored in this set without allocating per word.
     pub fn for_each_word(&self, mut f: impl FnMut(&str)) {
         match self {
             Self::Owned(s) => {
@@ -811,9 +784,6 @@ impl KeywordGroup {
     }
 }
 
-/// Deferred merged lookup table for a consecutive run of plain case-sensitive
-/// keyword rules sharing identical ASCII delimiters. Stays unbuilt on short
-/// cold code blocks and promotes once after [`KW_GROUP_PROMOTE_HITS`] hits.
 pub struct LazyKeywordGroup {
     pub start_rule: u8,
     pub len: u8,
@@ -913,12 +883,9 @@ pub struct FirstCharIndex {
     pub plain_leaf_mask: u64,
     /// True when any rule (or child rule) in the context is `IncludeRules`.
     pub has_includes: bool,
-    /// True when this index incorporated embedded cross-syntax start masks
-    /// (invalid if reused under a custom registry with overlays).
     pub used_embedded_cross_masks: bool,
     /// Per-rule conservative second-byte filter (`len == rules.len()`).
     pub second_filter: Box<[SecondFilter]>,
-    /// Deferred merged lookup tables for consecutive plain keyword rules.
     pub kw_groups: Box<[LazyKeywordGroup]>,
     /// For rule index `i < 64`, the index in `kw_groups` or `u8::MAX`.
     pub kw_group_of: [u8; 64],
@@ -955,39 +922,83 @@ pub enum ListItem {
     IncludeList(String, String),
 }
 
-/// Lazy backing data for a built-in syntax decoded on demand from `syntaxes.bin`.
-pub struct LazySyntax {
-    pub delims: CharSet,
-    /// Sorted list names in this syntax.
-    pub list_names: Box<[&'static str]>,
-    /// Raw prefix-compressed word stream slice for each list.
-    pub list_raws: Box<[&'static str]>,
-    /// Per-list flags (`LIST_FLAG_SORTED`, `LIST_FLAG_ASCII_LOWER`).
-    pub list_flags: Box<[u8]>,
-    /// Lazily resolved word sets per list: `[0]` case-sensitive, `[1]` folded.
-    pub list_cache: Box<[[OnceLock<Arc<WordSet>>; 2]]>,
-    /// Context names: index `0` is `starting_context`, `1..` are sorted.
-    pub ctx_names: Box<[&'static str]>,
-    /// Per-context slices `[text, code, chars, targets]` into the group text.
-    pub ctx_streams: Box<[[&'static str; 4]]>,
-    /// Lazily decoded contexts.
-    pub ctx_slots: Box<[OnceLock<Option<Box<Context>>>]>,
+pub struct LazyListCache {
+    pub case_sensitive: OnceLock<Arc<WordSet>>,
+    pub folded: OnceLock<Arc<WordSet>>,
 }
 
-impl LazySyntax {
+impl LazyListCache {
+    pub fn new() -> Self {
+        Self {
+            case_sensitive: OnceLock::new(),
+            folded: OnceLock::new(),
+        }
+    }
+
+    pub fn slot(&self, case_sensitive: bool) -> &OnceLock<Arc<WordSet>> {
+        if case_sensitive {
+            &self.case_sensitive
+        } else {
+            &self.folded
+        }
+    }
+}
+
+impl Default for LazyListCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct LazyContextStreams {
+    pub text: &'static str,
+    pub code: &'static str,
+    pub chars: &'static str,
+    pub targets: &'static str,
+}
+
+pub struct LazyContexts {
+    pub names: Box<[&'static str]>,
+    pub streams: Box<[LazyContextStreams]>,
+    pub slots: Box<[OnceLock<Option<Box<Context>>>]>,
+}
+
+impl LazyContexts {
     #[inline]
-    pub fn find_context(&self, name: &str) -> Option<usize> {
-        let &first = self.ctx_names.first()?;
+    pub fn find(&self, name: &str) -> Option<usize> {
+        let &first = self.names.first()?;
         if name.is_empty() || name == first {
             return Some(0);
         }
-        self.ctx_names
+        self.names
             .get(1..)?
             .binary_search(&name)
             .ok()
             .map(|i| i + 1)
     }
+}
 
+impl Clone for LazyContexts {
+    fn clone(&self) -> Self {
+        Self {
+            names: self.names.clone(),
+            streams: self.streams.clone(),
+            slots: (0..self.names.len()).map(|_| OnceLock::new()).collect(),
+        }
+    }
+}
+
+pub struct LazySyntax {
+    pub delims: CharSet,
+    pub list_names: Box<[&'static str]>,
+    pub list_raws: Box<[&'static str]>,
+    pub list_flags: Box<[u8]>,
+    pub list_cache: Box<[LazyListCache]>,
+    pub contexts: Option<LazyContexts>,
+}
+
+impl LazySyntax {
     #[inline]
     pub fn find_list(&self, name: &str) -> Option<usize> {
         self.list_names.binary_search(&name).ok()
@@ -997,18 +1008,15 @@ impl LazySyntax {
 impl Clone for LazySyntax {
     fn clone(&self) -> Self {
         let list_cache = (0..self.list_names.len())
-            .map(|_| [OnceLock::new(), OnceLock::new()])
+            .map(|_| LazyListCache::new())
             .collect();
-        let ctx_slots = (0..self.ctx_names.len()).map(|_| OnceLock::new()).collect();
         Self {
             delims: self.delims.clone(),
             list_names: self.list_names.clone(),
             list_raws: self.list_raws.clone(),
             list_flags: self.list_flags.clone(),
             list_cache,
-            ctx_names: self.ctx_names.clone(),
-            ctx_streams: self.ctx_streams.clone(),
-            ctx_slots,
+            contexts: self.contexts.clone(),
         }
     }
 }
@@ -1017,7 +1025,10 @@ impl std::fmt::Debug for LazySyntax {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LazySyntax")
             .field("lists", &self.list_names.len())
-            .field("contexts", &self.ctx_names.len())
+            .field(
+                "contexts",
+                &self.contexts.as_ref().map_or(0, |c| c.names.len()),
+            )
             .finish()
     }
 }

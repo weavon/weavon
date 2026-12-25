@@ -1,24 +1,11 @@
-//! Cold analysis and construction of [`fast::Fast`] patterns compiled at
-//! `opt-level = "z"`.
-//!
-//! The set search takes the final state with the smallest path. For the
-//! patterns of [`compile_fast`], that state is the first final state of a
-//! depth-first search that tries the choices in path order:
-//!
-//! - each repetition has a body of one character, and the offsets of its
-//!   entry states never grow in path order (see `check`);
-//! - no back-reference, subroutine call, `%N` or look-behind occurs.
-
 use weavon_ast::slicing::SliceExt as _;
 
 use super::characters::{CharClass, CharPred};
 use super::fast::{Direct, DirectCaptureAlt2, Fast, GROUPS, Node, Pred};
 use super::{Direction, MAX_FIRST_DEPTH, Regex};
 
-/// The deepest pattern tree that [`compile_fast`] accepts.
 const MAX_TREE_DEPTH: usize = 64;
 
-/// False when `pred` matches ASCII characters only.
 pub(crate) fn may_be_wide(pred: &CharPred) -> bool {
     match pred {
         CharPred::Is(x) => *x >= 128,
@@ -32,8 +19,6 @@ pub(crate) fn may_be_wide(pred: &CharPred) -> bool {
     }
 }
 
-/// Builds a [`Fast`] matcher for `re`, or `None` when depth-first search could
-/// disagree with the set search.
 #[cold]
 #[inline(never)]
 pub(crate) fn compile_fast(re: &Regex) -> Option<Fast> {
@@ -56,8 +41,6 @@ fn pred_new(pred: Option<&CharPred>) -> Pred {
     }
 }
 
-/// A set of characters for the analysis of [`check`]: the ASCII characters
-/// as a bitmap, and whether the set can hold other characters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Chars {
     ascii: u128,

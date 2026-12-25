@@ -383,8 +383,6 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
         self.take_bytes(end)
     }
 
-    /// Calls `f` with each piece of `s` after replacing `%N` with capture N.
-    /// Returns `None` when a referenced capture is missing.
     #[cold]
     #[inline(never)]
     fn for_dynamic_pieces<'a>(&'a self, s: &'a str, f: &mut dyn FnMut(&'a str)) -> Option<()> {

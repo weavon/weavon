@@ -7,8 +7,9 @@ use std::sync::{Arc, OnceLock};
 #[cfg(test)]
 use crate::syntax::ListItem;
 use crate::syntax::{
-    CharSet, Context, ContextName, ContextSwitch, KeywordAttr, KeywordList, LazySyntax, Matcher,
-    NameMap, Re, Rule, RuleIndex, Syntax, WordSet, standard_delims,
+    CharSet, Context, ContextName, ContextSwitch, KeywordAttr, KeywordList, LazyContextStreams,
+    LazyContexts, LazyListCache, LazySyntax, Matcher, NameMap, Re, Rule, RuleIndex, Syntax,
+    WordSet, standard_delims,
 };
 use crate::token::TokenType;
 
@@ -26,8 +27,6 @@ const INCLUDED_LIST: usize = 31;
 /// writer has no deeper context stack.
 const MAX_POPS: usize = 128;
 
-/// Decodes only the lightweight header of a built-in syntax, slicing each
-/// keyword list and each context stream for on-demand decoding.
 #[inline(never)]
 pub(crate) fn decode_lazy<'a>(
     name: &str,
@@ -81,16 +80,17 @@ pub(crate) fn decode_lazy<'a>(
         ctx_names.push(take_text(&mut text)?);
     }
     let starting_context = (*ctx_names.first()?).to_owned();
-    let list_cache = (0..list_count)
-        .map(|_| [OnceLock::new(), OnceLock::new()])
-        .collect();
+    let list_cache = (0..list_count).map(|_| LazyListCache::new()).collect();
     let mut contexts = NameMap::default();
-    let mut ctx_streams = Vec::new();
-    let mut ctx_slots = Vec::new();
-    if ctx_count == 1 || has_ctx_lens {
-        ctx_streams.reserve(ctx_count);
+    let lazy_contexts = if ctx_count == 1 || has_ctx_lens {
+        let mut streams = Vec::with_capacity(ctx_count);
         if ctx_count == 1 {
-            ctx_streams.push([text, code, chars, targets]);
+            streams.push(LazyContextStreams {
+                text,
+                code,
+                chars,
+                targets,
+            });
         } else {
             let n = ctx_count - 1;
             let mut lens = vec![[0usize; 4]; n];
@@ -108,11 +108,26 @@ pub(crate) fn decode_lazy<'a>(
                 code = rest_c;
                 chars = rest_ch;
                 targets = rest_tgt;
-                ctx_streams.push([ct, cc, cch, ctgt]);
+                streams.push(LazyContextStreams {
+                    text: ct,
+                    code: cc,
+                    chars: cch,
+                    targets: ctgt,
+                });
             }
-            ctx_streams.push([text, code, chars, targets]);
+            streams.push(LazyContextStreams {
+                text,
+                code,
+                chars,
+                targets,
+            });
         }
-        ctx_slots = (0..ctx_count).map(|_| OnceLock::new()).collect();
+        let slots = (0..ctx_count).map(|_| OnceLock::new()).collect();
+        Some(LazyContexts {
+            names: ctx_names.into_boxed_slice(),
+            streams: streams.into_boxed_slice(),
+            slots,
+        })
     } else {
         let mut r = ContextReader {
             text,
@@ -129,7 +144,8 @@ pub(crate) fn decode_lazy<'a>(
         for &ctx_name in &ctx_names {
             contexts.insert(ctx_name.to_owned(), r.context(ctx_name)?);
         }
-    }
+        None
+    };
 
     Some(Syntax {
         name: name.to_owned(),
@@ -148,47 +164,41 @@ pub(crate) fn decode_lazy<'a>(
             list_raws: list_raws.into_boxed_slice(),
             list_flags: list_flags.into_boxed_slice(),
             list_cache,
-            ctx_names: ctx_names.into_boxed_slice(),
-            ctx_streams: ctx_streams.into_boxed_slice(),
-            ctx_slots: ctx_slots.into_boxed_slice(),
+            contexts: lazy_contexts,
         })),
     })
 }
 
-/// Decodes a single context `idx` from a [`LazySyntax`], calling `resolve_list`
-/// for top-level keyword rules that name a list of this syntax.
 #[inline(never)]
 pub(crate) fn decode_lazy_context(
     syntax_name: &str,
     lazy: &LazySyntax,
+    lazy_ctxs: &LazyContexts,
     idx: usize,
     resolve_list: &mut dyn FnMut(usize, bool) -> Option<Arc<WordSet>>,
 ) -> Option<Context> {
-    let &[text, code, chars, targets] = lazy.ctx_streams.get(idx)?;
-    let name = *lazy.ctx_names.get(idx)?;
+    let streams = *lazy_ctxs.streams.get(idx)?;
+    let name = *lazy_ctxs.names.get(idx)?;
     let mut r = ContextReader {
-        text,
-        code,
-        chars,
-        targets,
+        text: streams.text,
+        code: streams.code,
+        chars: streams.chars,
+        targets: streams.targets,
         syntax: syntax_name,
         delims: &lazy.delims,
         lists: &lazy.list_names,
-        contexts: &lazy.ctx_names,
+        contexts: &lazy_ctxs.names,
         rules: Vec::new(),
         resolve_list: Some(resolve_list),
     };
     r.context(name)
 }
 
-/// One item yielded while scanning a packed built-in keyword list slice.
 pub(crate) enum PackedListEntry<'a> {
     Word(&'a str),
     Include(&'a str, &'a str),
 }
 
-/// Iterates over items of a single packed keyword list slice without allocating
-/// a `String` per word. Stops early when `on_entry` returns `false`.
 pub(crate) fn for_each_packed_list_item(
     mut rest: &str,
     mut on_entry: impl FnMut(PackedListEntry<'_>) -> bool,
@@ -220,8 +230,6 @@ pub(crate) fn for_each_packed_list_item(
     }
 }
 
-/// Returns `Some((syntax, list))` when `raw` consists of a single `IncludeList`
-/// item and no own words.
 pub(crate) fn single_included_list(raw: &str) -> Option<(&str, &str)> {
     let bytes = raw.as_bytes();
     if bytes.first() != Some(&(INCLUDED_LIST as u8)) {

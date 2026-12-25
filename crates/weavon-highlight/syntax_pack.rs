@@ -24,18 +24,9 @@ pub(crate) struct Packed {
     /// one more than the number of bytes that the word shares with the word
     /// before it. NUL ends a list.
     words: String,
-    /// The metadata, the delimiters, the names of the lists and contexts, and
-    /// the per-context strings of the rules. Each has a NUL at the end.
     text: String,
-    /// The header (flags, list metadata, per-context stream lengths) and the
-    /// per-context structure of the contexts and rules.
     code: String,
-    /// The characters of the rules that match one or two characters, grouped by
-    /// context.
     chars: String,
-    /// The targets of switches and includes, grouped by context. A number is
-    /// the position of the context name from 1, and 0 stands for a string in
-    /// `text`.
     targets: String,
 }
 
@@ -79,7 +70,6 @@ pub(crate) struct ParsedRule {
     pub(crate) chars: [Option<u64>; 2],
     pub(crate) string: Option<String>,
     pub(crate) list: Option<String>,
-    /// `(syntax, context)` where an empty `syntax` means the enclosing syntax.
     pub(crate) included: Option<(String, String)>,
     pub(crate) attribute: u8,
     pub(crate) flags: u8,
@@ -102,7 +92,6 @@ pub(crate) struct ParsedSyntax {
     pub(crate) flags: u8,
     pub(crate) header_texts: Vec<String>,
     pub(crate) lists: Vec<ParsedList>,
-    /// Index 0 is `starting_context`; indices `1..` are sorted by `name`.
     pub(crate) contexts: Vec<ParsedContext>,
 }
 
@@ -119,12 +108,6 @@ pub(crate) fn put_text(out: &mut String, text: &str) -> io::Result<()> {
     out.push_str(text);
     out.push('\0');
     Ok(())
-}
-
-#[allow(dead_code, reason = "used by tests/syntax_pack.rs")]
-pub(crate) fn pack_syntax(encoded: &[u8]) -> io::Result<Packed> {
-    let parsed = parse_encoded("", encoded, true)?;
-    pack_parsed(&parsed, true)
 }
 
 pub(crate) fn parse_and_pack_syntax(
@@ -166,9 +149,6 @@ fn parse_encoded(
     if !dec.rest.is_empty() {
         return Err(io::Error::other("an encoded syntax has more data"));
     }
-    // Preserve starting_context at index 0, deduplicate keeping last (like NameMap),
-    // and sort contexts 1.. alphabetically only for lazy-context syntaxes so the
-    // other 176 syntaxes retain author locality for tighter compression.
     let mut contexts = Vec::with_capacity(raw_contexts.len());
     if !raw_contexts.is_empty() {
         let start_name = raw_contexts[0].name.clone();

@@ -429,7 +429,6 @@ fn resolve_keywords_within(syntaxes: &mut [Syntax], mut budget: KeywordBudget) {
     }
 }
 
-/// Raw backing storage for a keyword list during cross-syntax list expansion.
 #[derive(Clone, Copy)]
 pub(crate) enum ListSource<'a> {
     Items(&'a [ListItem]),
@@ -468,9 +467,6 @@ fn push_word(text: &mut String, word: &str) -> Option<(u32, u32)> {
     Some((start, end))
 }
 
-/// Builds an [`OwnedWordSet`] from pre-validated unique words already pushed into
-/// `text`/`ranges`, hashing into an open-addressing table or falling back to
-/// sorted binary search on long probe chains.
 #[cold]
 #[inline(never)]
 fn finish_owned_word_set(
@@ -513,8 +509,6 @@ fn finish_owned_word_set(
     )
 }
 
-/// Promotes a sorted prefix-compressed built-in word stream into an
-/// [`OwnedWordSet`] hash table (compiled at `opt-level = "z"`).
 #[cold]
 #[inline(never)]
 pub(crate) fn promote_packed_words(raw: &'static str, folded: bool) -> OwnedWordSet {
@@ -531,8 +525,6 @@ pub(crate) fn promote_packed_words(raw: &'static str, folded: bool) -> OwnedWord
     finish_owned_word_set(text, ranges, lengths, firsts, folded, true)
 }
 
-/// Builds a [`WordSet`] holding the first words that fit in `word_budget` and
-/// `byte_budget`, compiled at `opt-level = "z"`.
 #[cold]
 #[inline(never)]
 pub(crate) fn build_word_set_within_budget<S: AsRef<str>>(
@@ -612,8 +604,6 @@ pub(crate) fn word_set_case_insensitive<S: AsRef<str>>(words: &[S]) -> WordSet {
     build_word_set_within_budget(words, true, &mut wb, &mut bb)
 }
 
-/// Builds a merged [`KeywordGroup`] for a consecutive run of plain case-sensitive
-/// keyword rules sharing identical ASCII delimiters (compiled at `opt-level = "z"`).
 #[cold]
 #[inline(never)]
 pub(crate) fn build_keyword_group(

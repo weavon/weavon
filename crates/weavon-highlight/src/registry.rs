@@ -345,11 +345,8 @@ impl Registry {
         }
         let meta = builtins().get(idx)?;
         let resolved = parse_builtin_lazy(meta).map(|mut syntax| {
-            // Non-common group syntaxes without per-context stream offsets
-            // decode contexts up front; resolve their top-level keyword rules
-            // against `lazy` (keeping packed word sets and lazy cross-lists).
-            if !syntax.contexts.is_empty()
-                && let Some(lazy) = syntax.lazy.as_deref()
+            if let Some(lazy) = syntax.lazy.as_deref()
+                && lazy.contexts.is_none()
             {
                 for context in syntax.contexts.values_mut() {
                     for rule in &mut context.rules {
@@ -384,7 +381,7 @@ impl Registry {
         syntax: &'a Syntax,
         name: &str,
     ) -> Option<&'a Context> {
-        let Some(lazy) = syntax.lazy.as_deref().filter(|l| !l.ctx_slots.is_empty()) else {
+        let Some(lazy) = syntax.lazy.as_deref() else {
             return if name.is_empty() {
                 if syntax.starting_context.is_empty() {
                     None
@@ -395,15 +392,27 @@ impl Registry {
                 syntax.contexts.get(name)
             };
         };
-        let idx = lazy.find_context(name)?;
-        let slot = lazy.ctx_slots.get(idx)?;
+        let Some(lazy_ctxs) = lazy.contexts.as_ref() else {
+            return if name.is_empty() {
+                if syntax.starting_context.is_empty() {
+                    None
+                } else {
+                    syntax.contexts.get(&syntax.starting_context)
+                }
+            } else {
+                syntax.contexts.get(name)
+            };
+        };
+        let idx = lazy_ctxs.find(name)?;
+        let slot = lazy_ctxs.slots.get(idx)?;
         if let Some(cached) = slot.get() {
             return cached.as_deref();
         }
-        let decoded = clean::decode_lazy_context(&syntax.name, lazy, idx, &mut |list_idx, cs| {
-            self.resolve_lazy_list(&syntax.name, lazy, list_idx, cs, 0)
-        })
-        .map(Box::new);
+        let decoded =
+            clean::decode_lazy_context(&syntax.name, lazy, lazy_ctxs, idx, &mut |list_idx, cs| {
+                self.resolve_lazy_list(&syntax.name, lazy, list_idx, cs, 0)
+            })
+            .map(Box::new);
         let _ = slot.set(decoded);
         slot.get()?.as_deref()
     }
@@ -416,10 +425,7 @@ impl Registry {
         case_sensitive: bool,
         depth: usize,
     ) -> Option<Arc<WordSet>> {
-        let slot = lazy
-            .list_cache
-            .get(list_idx)?
-            .get(usize::from(!case_sensitive))?;
+        let slot = lazy.list_cache.get(list_idx)?.slot(case_sensitive);
         if let Some(cached) = slot.get() {
             return Some(Arc::clone(cached));
         }
@@ -517,8 +523,9 @@ impl Registry {
 
     #[cfg(test)]
     pub(crate) fn all_contexts<'a>(&'a self, syntax: &'a Syntax) -> Vec<&'a Context> {
-        if let Some(lazy) = syntax.lazy.as_deref().filter(|l| !l.ctx_slots.is_empty()) {
-            lazy.ctx_names
+        if let Some(lazy_ctxs) = syntax.lazy.as_deref().and_then(|l| l.contexts.as_ref()) {
+            lazy_ctxs
+                .names
                 .iter()
                 .filter_map(|name| self.resolve_context(syntax, name))
                 .collect()
@@ -537,12 +544,17 @@ impl Registry {
             let items = clean::decode_list_items(raw).unwrap_or_default();
             lists.insert(name.to_owned(), items);
         }
-        let mut contexts = syntax::NameMap::default();
-        for &name in &lazy.ctx_names {
-            if let Some(ctx) = self.resolve_context(syntax, name) {
-                contexts.insert(name.to_owned(), ctx.clone());
+        let contexts = if let Some(lazy_ctxs) = lazy.contexts.as_ref() {
+            let mut contexts = syntax::NameMap::default();
+            for &name in &lazy_ctxs.names {
+                if let Some(ctx) = self.resolve_context(syntax, name) {
+                    contexts.insert(name.to_owned(), ctx.clone());
+                }
             }
-        }
+            contexts
+        } else {
+            syntax.contexts.clone()
+        };
         Syntax {
             name: syntax.name.clone(),
             filename: syntax.filename.clone(),
@@ -1577,7 +1589,6 @@ mod tests {
                         s.name,
                         lazy.list_names[idx]
                     );
-                    // Probe before and after the promotion threshold (32 hits).
                     for round in 0..2 {
                         for w in &words {
                             assert!(
@@ -1757,7 +1768,6 @@ mod tests {
                 assert!(allow_other, "CROSS_MASK non-ASCII miss for {ctx}##{syn}");
             }
         }
-        // Key cross-syntax targets must be filtered.
         let dox = builtin::cross_include_mask("Doxygen", "").expect("Doxygen mask");
         assert_eq!(dox, (1u128 << b'/', false));
         let comments = builtin::cross_include_mask("Comments", "").expect("Comments mask");

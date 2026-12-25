@@ -65,8 +65,6 @@ const COMMON_GROUPS: &[&[&str]] = &[
     ],
 ];
 
-/// Syntaxes that carry per-context stream offsets and word-list restart
-/// markers for fast lazy first-use highlighting.
 const LAZY_CONTEXT_SYNTAXES: &[&str] = &[
     "C",
     "C++",
@@ -146,7 +144,6 @@ fn keyword_list_mask(
         .iter()
         .any(|l| l.name == list_name);
     if !list_exists {
-        // Unresolved keyword list errors at runtime; never skip it statically.
         return None;
     }
     let mut ascii = 0u128;
@@ -305,9 +302,6 @@ fn direct_rule_mask(
     Some(res)
 }
 
-/// Computes conservative `(syn_idx, context, ascii_mask, allow_non_ascii)`
-/// start masks for sparse cross-syntax `IncludeRules` targets across the
-/// bundled definitions.
 fn compute_cross_start_masks(defs: &[OwnedDefinition]) -> Vec<(usize, String, u128, bool)> {
     let syn_idx_by_name: HashMap<&str, usize> = defs
         .iter()
@@ -326,7 +320,6 @@ fn compute_cross_start_masks(defs: &[OwnedDefinition]) -> Vec<(usize, String, u1
         })
         .collect();
 
-    // Base mask and validity for each (syn_idx, ctx_idx).
     let mut valid: Vec<Vec<bool>> = defs
         .iter()
         .map(|d| vec![true; d.parsed.contexts.len()])
@@ -378,7 +371,6 @@ fn compute_cross_start_masks(defs: &[OwnedDefinition]) -> Vec<(usize, String, u1
         }
     }
 
-    // Fixed-point propagation over IncludeRules edges.
     loop {
         let mut changed = false;
         for si in 0..defs.len() {
@@ -655,8 +647,6 @@ fn main() -> io::Result<()> {
 const ZLIB_GROUPS: usize = {zlib_groups};
 /// The end of each group in `syntaxes.bin` and the length of its text.
 const GROUPS: [(u32, u32); {}] = [{table}];
-/// Compact conservative start masks for sparse cross-syntax `IncludeRules`
-/// targets in the embedded registry, sorted by `(syn_idx, context)`.
 const CROSS_MASK_SYN: [u8; {}] = [{cross_syns}];
 const CROSS_MASK_CTXS: &str = {cross_ctxs:?};
 const CROSS_MASK_ASCII: [u128; {}] = [{cross_ascii}];

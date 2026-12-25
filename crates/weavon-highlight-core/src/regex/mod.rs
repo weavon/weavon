@@ -20,14 +20,12 @@ pub type MatchBudgetedFn =
 pub type SubstituteDynamicFn =
     for<'a> fn(&Regex, &dyn Fn(usize) -> Option<&'a str>) -> Result<Option<Regex>, String>;
 
-/// Rule-index builder callback supplied by `weavon-highlight`.
 pub type BuildRuleIndexFn = fn(
     &str,
     &[crate::syntax::Rule],
     &dyn crate::tokenizer::SyntaxLookup,
 ) -> Option<Box<crate::syntax::FirstCharIndex>>;
 
-/// Merged keyword-group builder callback supplied by `weavon-highlight`.
 pub type BuildKeywordGroupFn =
     fn(usize, &[crate::syntax::Rule], u128) -> Option<crate::syntax::KeywordGroup>;
 
@@ -139,9 +137,7 @@ pub struct Compiled {
     pub must_have: Option<u128>,
     /// Fast backtracking matcher when applicable.
     pub fast: Option<fast::Fast>,
-    /// Whether ordered search applies (`None` when deferred for fast-engine patterns).
     pub ordered: Option<bool>,
-    /// Whether dead-end probe applies (`None` when deferred for fast-engine patterns).
     pub probe: Option<bool>,
     pub program: ProgramCell,
 }
@@ -422,9 +418,7 @@ pub struct RegexMatch {
 pub struct Search<'a> {
     /// The work budget of the call in steps.
     pub max_steps: usize,
-    /// Whether ordered search runs first (`None` computes lazily on fallback).
     pub ordered: Option<bool>,
-    /// Whether the probe runs first (`None` computes lazily on fallback).
     pub probe: Option<bool>,
     /// The program of the ordered matcher, or `None` for the set search alone.
     pub program: Option<&'a ProgramCell>,
@@ -439,7 +433,6 @@ pub struct Search<'a> {
 /// 8 steps for each byte.
 const MAX_WASTED_STEPS: usize = 512;
 
-/// The deepest pattern tree that first-char analysis looks into.
 pub const MAX_FIRST_DEPTH: usize = 64;
 
 pub const DEADLINE_STEPS: usize = 1 << 16;

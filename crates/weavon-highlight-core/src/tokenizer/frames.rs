@@ -58,8 +58,6 @@ impl Captures<'_> {
 pub(super) struct Frame<'s, 'l> {
     pub(super) context: &'s Context,
     pub(super) captures: Captures<'l>,
-    /// The dynamic patterns of the context with these captures, by the
-    /// address of the rule pattern. Empty until a dynamic regex runs in this frame.
     pub(super) dynamic: Vec<(*const Re, Option<Rc<Dynamic>>)>,
     /// Cached stop mask for this frame (`None` = uncomputed, `Some(mask)` = cached).
     pub(super) stop_mask: Option<Option<u128>>,

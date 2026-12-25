@@ -33,8 +33,6 @@ pub(crate) use match_set::set_search;
 pub(crate) use search::with_probe_check;
 use search::{ordered_search_applies, probe_applies};
 
-/// Cold regex compilation, fallback set matching, dynamic substitution, and
-/// cold index/table building hooks passed into `weavon-highlight-core`.
 pub(crate) const COLD_HOOKS: RegexHooks = RegexHooks {
     compile,
     match_budgeted,
@@ -44,9 +42,6 @@ pub(crate) const COLD_HOOKS: RegexHooks = RegexHooks {
     build_keyword_group: crate::syntax::build_keyword_group,
 };
 
-/// The first characters of the matches of `re`, or `None` when the pattern
-/// can match the empty string, or when its first step is not one simple
-/// character.
 pub(crate) fn first_chars(re: &Regex) -> Option<FirstChars> {
     let mut preds = Vec::new();
     first_into(re, &mut preds, 0).then(|| FirstChars::new(preds))
@@ -98,8 +93,6 @@ pub(crate) fn compile(
                 .is_none_or(|f| (f.ascii & !mask) != 0 || f.preds.iter().any(may_be_wide))
     });
     let fast = compile_fast(&expression);
-    // `Fast::new` rejects subroutines and dynamic placeholders, so `groups`,
-    // `ordered`, and `probe` are only needed when falling back to `match_budgeted`.
     let (groups, ordered, probe) = if fast.is_some() {
         (HashMap::new(), None, None)
     } else {
