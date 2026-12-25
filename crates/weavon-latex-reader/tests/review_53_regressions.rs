@@ -1,4 +1,4 @@
-//! Regression tests for LaTeX reader correctness, parity, and resilience.
+//! Regression tests for LaTeX reader fast paths, preamble handling, and symbols.
 
 mod support;
 
@@ -6,9 +6,7 @@ mod support;
 mod tests {
     use std::time::{Duration, Instant};
 
-    use weavon_core::{
-        CompatMode, Context, Error, FormatSpec, Reader, ReaderOptions, Sources,
-    };
+    use weavon_core::{CompatMode, Context, Error, FormatSpec, Reader, ReaderOptions, Sources};
 
     use crate::support::{eval, eval_in};
 
@@ -149,7 +147,6 @@ mod tests {
             assert_eq!(logs, expected_logs, "body: {body}");
         }
 
-        // Also cover plain labels when an earlier item introduces a conditional skip.
         let plain_labels_with_cond = concat!(
             "\\begin{description}\n",
             "\\item[a] \\iffalse hidden\\else shown\\fi \\title{T}\n",
@@ -381,7 +378,12 @@ mod tests {
     #[test]
     fn textquotesingle_and_textasciigrave_match_pandoc_314() {
         let cases: &[(&str, &str, &str, &str)] = &[
-            ("latex", "it\\textquotesingle{}s", "[ Para [ Str \"it's\" ] ]\n", ""),
+            (
+                "latex",
+                "it\\textquotesingle{}s",
+                "[ Para [ Str \"it's\" ] ]\n",
+                "",
+            ),
             (
                 "latex",
                 "x \\textquotesingle{hello} y",
@@ -485,8 +487,14 @@ mod tests {
             assert_eq!(logs, expected_logs, "[{from}] {input}");
         }
 
-        let (code, native, logs) =
-            eval_in(CompatMode::Native, "latex", "it\\textquotesingle{}s", false, false, &[]);
+        let (code, native, logs) = eval_in(
+            CompatMode::Native,
+            "latex",
+            "it\\textquotesingle{}s",
+            false,
+            false,
+            &[],
+        );
         assert_eq!((code, logs.as_str()), (0, ""));
         assert_eq!(native, "[ Para [ Str \"it's\" ] ]\n");
     }

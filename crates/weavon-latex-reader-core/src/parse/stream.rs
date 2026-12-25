@@ -846,10 +846,6 @@ fn utf8_prefix_chars(checkpoints: &[usize], bytes: &[u8], offset: usize) -> usiz
 }
 
 #[inline]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "internal incremental cursor borrowing parser caches"
-)]
 pub fn advance_line_cursor(
     input: &str,
     cursor: &mut (usize, u32, usize, u32),
@@ -964,10 +960,6 @@ fn line_starts(input: &str, context: &Context) -> (Vec<usize>, bool) {
 
 #[cold]
 #[inline(never)]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "internal slow path borrowing parser line and UTF-8 caches"
-)]
 fn offset_line_column_slow(
     input: &str,
     cursor: &mut (usize, u32, usize, u32),
@@ -1025,8 +1017,11 @@ fn offset_line_column_slow(
         let built = build_utf8_checkpoints(bytes, context)?;
         Some(utf8_checkpoints.get_or_init(|| built))
     }) {
-        let c = utf8_prefix_chars(checkpoints, bytes, clamped)
-            .saturating_sub(utf8_prefix_chars(checkpoints, bytes, new_line_start));
+        let c = utf8_prefix_chars(checkpoints, bytes, clamped).saturating_sub(utf8_prefix_chars(
+            checkpoints,
+            bytes,
+            new_line_start,
+        ));
         *col = u32::try_from(c).unwrap_or(u32::MAX);
     } else {
         *col = count_utf8_chars_checked(&bytes[new_line_start..clamped], context);
@@ -1038,10 +1033,6 @@ fn offset_line_column_slow(
 }
 
 #[inline]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "internal cursor entrypoint borrowing parser caches"
-)]
 pub fn offset_line_column_in(
     input: &str,
     line_cursor: &std::cell::Cell<(usize, u32, usize, u32)>,
@@ -1101,7 +1092,6 @@ mod tests {
         let context = Context::pure();
 
         let start = Instant::now();
-        // Alternating small backward jumps and wide ping-pong jumps across the 360 KB line.
         for i in (1..=4_000).rev() {
             let hi = (reps - 1 - (i % 50)) * unit_bytes;
             let lo = hi - 3 * unit_bytes;
