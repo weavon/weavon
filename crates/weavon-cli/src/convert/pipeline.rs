@@ -978,7 +978,8 @@ fn write_document(
                     FormatId::from_name(to_spec.name.as_str()),
                     Some(FormatId::Bibtex | FormatId::Biblatex)
                 );
-            if !standalone && !empty_bibliography && !text.ends_with('\n') {
+            let wants_nl = !standalone || to_spec.name == FormatId::Xml;
+            if wants_nl && !empty_bibliography && !text.ends_with('\n') {
                 text.push('\n');
             }
             if settings.eol.is_crlf() {
