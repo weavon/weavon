@@ -447,6 +447,11 @@ impl LuaRuntime {
         &self.lua
     }
 
+    /// Returns the message of the limit, deadline, or cancellation that stopped this state.
+    pub(crate) fn stop(&self) -> Option<&'static str> {
+        self.control.stopped.get()
+    }
+
     /// Returns `true` when this state stopped on a limit, deadline, cancel, or fatal error.
     pub(crate) fn is_stopped(&self) -> bool {
         self.control.is_stopped()
@@ -606,16 +611,6 @@ pub(crate) fn message(error: &mlua::Error) -> String {
 
 fn script_error(error: &PeekError) -> Error {
     Error::Lua(error.text().into())
-}
-
-/// Converts the error of [`charge_host_work`] in a function that has no
-/// [`weavon_core::Context`].
-pub(crate) fn stop_error(error: &PeekError) -> Error {
-    match error.text().as_str() {
-        DEADLINE_MESSAGE => Error::Timeout,
-        CANCELLED_MESSAGE => Error::Cancelled,
-        _ => script_error(error),
-    }
 }
 
 /// Converts an `mlua` error to the error of a Lua script.

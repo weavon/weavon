@@ -22,7 +22,7 @@ use crate::filter::{
     with_state,
 };
 use crate::peek::{Cx, LuaText, Peek, PeekError};
-use crate::runtime::LuaRuntime;
+use crate::runtime::{CANCELLED_MESSAGE, DEADLINE_MESSAGE, INSTRUCTION_LIMIT_MESSAGE, LuaRuntime};
 use crate::{options, push};
 
 /// Registry key of the `pcall`-wrapped classic writer runner from the prelude.
@@ -67,7 +67,8 @@ pub struct CustomScript {
 impl CustomScript {
     /// Runs the top-level code of a script in a new state, as Pandoc loads
     /// a custom reader or writer: without `FORMAT` and the option globals.
-    /// An error of the script is [`Error::Lua`] (exit code 84).
+    /// An error of the script is [`Error::Lua`] (exit code 84). In each method, a
+    /// stop at the step limit is [`Error::Filter`] (exit code 83).
     pub fn load(
         script: &LuaFilter,
         environment: FilterEnvironment,
@@ -100,11 +101,8 @@ impl CustomScript {
             )
         })
         .map_err(|error| {
-            fatal_or(
-                &error,
-                context,
-                Error::Lua(weavon_core::shared::text_owned(error.text())),
-            )
+            let failure = script_error(&runtime, script.path, &error);
+            fatal_or(&error, context, failure)
         })?;
         Ok(CustomScript {
             runtime,
@@ -212,7 +210,7 @@ impl CustomScript {
                 };
                 let steps = 64u64.saturating_add(name.len() as u64);
                 crate::runtime::charge_host_work(cx.lua, steps)
-                    .map_err(|error| crate::runtime::stop_error(&error))?;
+                    .map_err(|error| script_error(&self.runtime, &self.path, &error))?;
                 let default_on = match on {
                     Value::Boolean(flag) => flag,
                     Value::String(text) => match text.text().as_str() {
@@ -390,12 +388,24 @@ impl CustomScript {
 
     fn run<T>(&self, context: &mut Context, body: impl FnOnce(&Cx) -> Peek<T>) -> Result<T, Error> {
         in_scope(&self.runtime, &self.environment, context, body).map_err(|error| {
-            fatal_or(
-                &error,
-                context,
-                Error::Lua(weavon_core::shared::text_owned(error.text())),
-            )
+            let failure = script_error(&self.runtime, &self.path, &error);
+            fatal_or(&error, context, failure)
         })
+    }
+}
+
+/// Converts an error of the script `path`. A state that a limit stopped gives
+/// the error of that limit.
+fn script_error(runtime: &LuaRuntime, path: &str, error: &PeekError) -> Error {
+    let message = weavon_core::shared::text_owned(error.text());
+    match runtime.stop() {
+        Some(DEADLINE_MESSAGE) => Error::Timeout,
+        Some(CANCELLED_MESSAGE) => Error::Cancelled,
+        Some(INSTRUCTION_LIMIT_MESSAGE) => Error::Filter {
+            filter: weavon_core::shared::text_from(path),
+            message,
+        },
+        _ => Error::Lua(message),
     }
 }
 
