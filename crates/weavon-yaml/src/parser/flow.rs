@@ -130,7 +130,7 @@ impl Parser<'_, '_> {
             b'[' | b'{' => self.flow_collection(depth)?,
             b'"' | b'\'' => self.flow_quoted(next)?,
             b'*' => self.flow_alias(place)?,
-            b'?' if !self.plain_indicator() => return Err(self.unexpected_here()),
+            b'?' if !self.plain_indicator() => return Err(self.expected(next)),
             _ => self.flow_plain(),
         };
         self.finish_node(node, props);
@@ -290,9 +290,6 @@ impl Parser<'_, '_> {
         while self.flow_entry(KIND, start)? {
             let entry = self.pos;
             let explicit = self.flow_explicit_key();
-            if explicit && self.peek() == b'?' && !self.plain_indicator() {
-                return Err(self.expected(KIND.next()));
-            }
             let mut item = self.flow_node(depth + 1, KIND.next(), FlowPlace::SequenceKey)?;
             self.skip_flow_space();
             let colon = self.peek() == b':';
