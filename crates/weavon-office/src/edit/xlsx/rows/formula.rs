@@ -7,7 +7,7 @@ use weavon_core::locator::{ColNo, RowNo};
 
 use super::RowEdit;
 use crate::edit::types::EditResult;
-use crate::messages::Quoted;
+use crate::texts::Quoted;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {

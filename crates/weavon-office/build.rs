@@ -1,31 +1,34 @@
-//! Packs the message texts of the edits and the charts.
+//! Packs the message texts and the XML texts.
 //!
 //! The pack replaces the most frequent pair of codes by a new code until each
-//! byte value is in use. `src/messages.rs` reads it.
+//! byte value is in use. `src/texts.rs` reads it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
-const MACROS: [&str; 3] = ["edit_err!(", "chart_err!(", "say!("];
-const HOLE: char = '\u{1}';
+const TABLES: [(&str, &[&str]); 2] = [
+    ("messages", &["edit_err!(", "chart_err!(", "say!("]),
+    ("xml", &["xml!(", "fill!(", "filled!("]),
+];
 
-fn collect(path: &Path, texts: &mut BTreeSet<String>) -> io::Result<()> {
+fn collect(path: &Path, macros: &[&str], texts: &mut BTreeSet<String>) -> io::Result<()> {
     if path.is_dir() {
         for entry in std::fs::read_dir(path)? {
-            collect(&entry?.path(), texts)?;
+            collect(&entry?.path(), macros, texts)?;
         }
     } else if path.extension().is_some_and(|extension| extension == "rs") {
         let source = std::fs::read_to_string(path)?.replace("\r\n", "\n");
-        for name in MACROS {
+        for name in macros {
             for (at, _) in source.match_indices(name) {
                 let call = source[at + name.len()..].split_once('"');
-                if let Some((kind, literal)) = call
-                    && kind
-                        .chars()
-                        .all(|c| c.is_ascii_alphabetic() || c.is_whitespace() || c == ',')
+                if let Some((before, literal)) = call
+                    && !before.contains([')', ';', '$'])
                 {
-                    texts.insert(string_value(literal).ok_or_else(|| {
+                    let raw = before.ends_with("r#");
+                    let end = literal.find("\"#").filter(|_| raw);
+                    let value = end.map(|end| literal[..end].to_owned());
+                    texts.insert(value.or_else(|| string_value(literal)).ok_or_else(|| {
                         io::Error::other(format!("{}: bad text after {name}", path.display()))
                     })?);
                 }
@@ -56,7 +59,8 @@ fn pack(texts: &[String]) -> Vec<u8> {
     let raw: Vec<char> = texts
         .iter()
         .flat_map(|text| {
-            text.replace("{}", &HOLE.to_string())
+            text.replace("{}", "\u{1}")
+                .replace("{0}", "\u{2}")
                 .chars()
                 .chain(['\0'])
                 .collect::<Vec<_>>()
@@ -109,10 +113,14 @@ fn main() -> io::Result<()> {
             .map(PathBuf::from)
             .ok_or_else(|| io::Error::other(format!("{name} is missing")))
     };
-    let mut texts = BTreeSet::new();
-    collect(&folder("CARGO_MANIFEST_DIR")?.join("src"), &mut texts)?;
-    let texts: Vec<String> = texts.into_iter().collect();
+    let sources = folder("CARGO_MANIFEST_DIR")?.join("src");
     let out = folder("OUT_DIR")?;
-    std::fs::write(out.join("messages.rs"), format!("&{texts:?}"))?;
-    std::fs::write(out.join("messages.bin"), pack(&texts))
+    for (table, macros) in TABLES {
+        let mut texts = BTreeSet::new();
+        collect(&sources, macros, &mut texts)?;
+        let texts: Vec<String> = texts.into_iter().collect();
+        std::fs::write(out.join(format!("{table}.rs")), format!("&{texts:?}"))?;
+        std::fs::write(out.join(format!("{table}.bin")), pack(&texts))?;
+    }
+    Ok(())
 }

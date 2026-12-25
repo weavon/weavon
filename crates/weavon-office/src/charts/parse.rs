@@ -6,7 +6,7 @@ use super::model::{
     ChartError, ChartGrouping, ChartKind, ChartSeries, ChartSpec, LegendPosition, MAX_SERIES,
 };
 use super::value::{Val, from_json, from_yaml};
-use crate::messages::Quoted;
+use crate::texts::Quoted;
 use vega::vega_lite;
 
 mod vega;

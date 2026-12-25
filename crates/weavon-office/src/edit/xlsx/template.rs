@@ -11,7 +11,7 @@ use super::sheet::{
 use crate::edit::fill::{self, Tally};
 use crate::edit::session::Parts;
 use crate::edit::types::{Budget, CellValue, EditResult};
-use crate::messages::Quoted;
+use crate::texts::Quoted;
 
 pub(super) type FillPlan = Vec<(SheetRef, Vec<(Cell, CellValue)>)>;
 

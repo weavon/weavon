@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use weavon_ast::json::{JsonKind, JsonTape, JsonValue};
 
 use super::model::ChartError;
-use crate::messages::Quoted;
+use crate::texts::Quoted;
 
 pub(crate) const MAX_DEPTH: usize = 64;
 

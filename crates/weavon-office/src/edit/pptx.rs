@@ -15,7 +15,7 @@ mod new_slide;
 mod slides;
 mod text;
 
-use crate::messages::Quoted;
+use crate::texts::Quoted;
 use deck::{Deck, Holder, SlideText, block};
 use text::{SlideChange, TextOp};
 

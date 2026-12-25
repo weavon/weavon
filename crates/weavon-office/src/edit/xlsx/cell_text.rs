@@ -11,7 +11,7 @@ use crate::edit::markup;
 use crate::edit::session::Session;
 use crate::edit::tree::{Tree, Vocab};
 use crate::edit::types::EditResult;
-use crate::messages::Quoted;
+use crate::texts::Quoted;
 
 enum Item {
     Shared { index: usize },

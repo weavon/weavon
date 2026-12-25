@@ -4,7 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 #[macro_use]
-mod messages;
+mod texts;
 
 pub mod charts;
 pub mod edit;

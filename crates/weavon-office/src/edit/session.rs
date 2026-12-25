@@ -11,7 +11,7 @@ use super::types::{
     SEGMENTATION_VERSION,
 };
 use super::verify::{self, ReadDocument};
-use crate::messages::Quoted;
+use crate::texts::Quoted;
 
 pub(super) struct Parts<'a> {
     overlay: ArchiveOverlay<'a>,

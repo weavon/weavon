@@ -9,7 +9,7 @@ use crate::edit::opc::{CONTENT_TYPES, ContentTypes, Rels, is_rels_part};
 use crate::edit::session::{Parts, Session, text_digest};
 use crate::edit::tree::{Tree, Vocab};
 use crate::edit::types::EditResult;
-use crate::messages::Quoted;
+use crate::texts::Quoted;
 
 mod formula;
 

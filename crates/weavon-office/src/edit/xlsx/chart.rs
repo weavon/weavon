@@ -12,7 +12,7 @@ use crate::edit::opc::{ContentTypes, Rels, free_number, next_shape_id, refuse_st
 use crate::edit::session::{Parts, Session, archive_error};
 use crate::edit::tree::{Tree, Vocab};
 use crate::edit::types::{EditError, EditOptions, EditOutcome, EditResult};
-use crate::messages::Quoted;
+use crate::texts::Quoted;
 use crate::xlsx::read_without_tables;
 
 /// The children of `worksheet` that come after `drawing`, in schema order.

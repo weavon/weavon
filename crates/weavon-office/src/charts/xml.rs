@@ -14,12 +14,6 @@ pub(crate) const WORKBOOK_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 pub(crate) const REL_NS: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-const PACKAGE_RELS_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
-const CONTENT_TYPES_NS: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
-const SML_NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-const SML_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml";
-const CHART_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
-const DRAWINGML_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 pub(crate) const SHEET_DRAWING_NS: &str =
     "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
 const XML_DECLARATION: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
@@ -233,49 +227,52 @@ pub(crate) fn table(spec: &ChartSpec) -> Vec<Vec<CellValue>> {
 
 fn rich(out: &mut String, title: &str, vertical: bool) {
     let body = if vertical {
-        r#"<a:bodyPr rot="-5400000" vert="horz"/>"#
+        xml!(r#"<a:bodyPr rot="-5400000" vert="horz"/>"#)
     } else {
         "<a:bodyPr/>"
     };
-    let _ = write!(
+    fill!(
         out,
-        r#"<c:title><c:tx><c:rich>{body}<a:lstStyle/><a:p><a:r><a:t>{}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>"#,
+        r#"<c:title><c:tx><c:rich>{}<a:lstStyle/><a:p><a:r><a:t>{}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>"#,
+        body,
         text(title)
     );
 }
 
 fn str_ref<'a>(out: &mut String, formula: &str, texts: impl ExactSizeIterator<Item = &'a str>) {
-    let _ = write!(
+    fill!(
         out,
         r#"<c:strRef><c:f>{}</c:f><c:strCache><c:ptCount val="{}"/>"#,
         text(formula),
         texts.len()
     );
     for (idx, value) in texts.enumerate() {
-        let _ = write!(
+        fill!(
             out,
-            r#"<c:pt idx="{idx}"><c:v>{}</c:v></c:pt>"#,
+            r#"<c:pt idx="{}"><c:v>{}</c:v></c:pt>"#,
+            idx,
             text(value)
         );
     }
-    out.push_str("</c:strCache></c:strRef>");
+    out.push_str(xml!("</c:strCache></c:strRef>"));
 }
 
 fn num_ref(out: &mut String, formula: &str, values: &[f64]) {
-    let _ = write!(
+    fill!(
         out,
         r#"<c:numRef><c:f>{}</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="{}"/>"#,
         text(formula),
         values.len()
     );
     for (idx, value) in values.iter().enumerate() {
-        let _ = write!(
+        fill!(
             out,
-            r#"<c:pt idx="{idx}"><c:v>{}</c:v></c:pt>"#,
+            r#"<c:pt idx="{}"><c:v>{}</c:v></c:pt>"#,
+            idx,
             number(*value)
         );
     }
-    out.push_str("</c:numCache></c:numRef>");
+    out.push_str(xml!("</c:numCache></c:numRef>"));
 }
 
 fn rgb(color: [u8; 3]) -> String {
@@ -285,16 +282,17 @@ fn rgb(color: [u8; 3]) -> String {
 
 fn series(out: &mut String, spec: &ChartSpec, placed: &Placed) {
     for (idx, (series, refs)) in spec.series.iter().zip(&placed.refs).enumerate() {
-        let _ = write!(
+        fill!(
             out,
-            r#"<c:ser><c:idx val="{idx}"/><c:order val="{idx}"/><c:tx>"#
+            r#"<c:ser><c:idx val="{}"/><c:order val="{0}"/><c:tx>"#,
+            idx
         );
         str_ref(out, &refs.name, std::iter::once(series.name.as_str()));
         out.push_str("</c:tx>");
         let color = series.color_rgb.map(rgb);
         let fill = |out: &mut String| {
             if let Some(color) = &color {
-                let _ = write!(out, "<c:spPr><a:solidFill>{color}</a:solidFill></c:spPr>");
+                fill!(out, "<c:spPr><a:solidFill>{}</a:solidFill></c:spPr>", color);
             }
         };
         let categories = |out: &mut String| {
@@ -304,25 +302,26 @@ fn series(out: &mut String, spec: &ChartSpec, placed: &Placed) {
                 &refs.category,
                 spec.categories.iter().map(String::as_str),
             );
-            out.push_str("</c:cat><c:val>");
+            out.push_str(xml!("</c:cat><c:val>"));
             num_ref(out, &refs.values, &series.values);
             out.push_str("</c:val>");
         };
         match spec.kind {
             ChartKind::Bar | ChartKind::Column => {
                 fill(out);
-                out.push_str(r#"<c:invertIfNegative val="0"/>"#);
+                out.push_str(xml!(r#"<c:invertIfNegative val="0"/>"#));
                 categories(out);
             }
             ChartKind::Line => {
                 if let Some(color) = &color {
-                    let _ = write!(
+                    fill!(
                         out,
-                        r#"<c:spPr><a:ln w="28575" cap="rnd"><a:solidFill>{color}</a:solidFill><a:round/></a:ln></c:spPr><c:marker><c:spPr><a:solidFill>{color}</a:solidFill><a:ln><a:solidFill>{color}</a:solidFill></a:ln></c:spPr></c:marker>"#
+                        r#"<c:spPr><a:ln w="28575" cap="rnd"><a:solidFill>{}</a:solidFill><a:round/></a:ln></c:spPr><c:marker><c:spPr><a:solidFill>{0}</a:solidFill><a:ln><a:solidFill>{0}</a:solidFill></a:ln></c:spPr></c:marker>"#,
+                        color
                     );
                 }
                 categories(out);
-                out.push_str(r#"<c:smooth val="0"/>"#);
+                out.push_str(xml!(r#"<c:smooth val="0"/>"#));
             }
             ChartKind::Area => {
                 fill(out);
@@ -330,18 +329,19 @@ fn series(out: &mut String, spec: &ChartSpec, placed: &Placed) {
             }
             ChartKind::Pie => categories(out),
             ChartKind::Scatter => {
-                out.push_str(r#"<c:spPr><a:ln w="19050"><a:noFill/></a:ln></c:spPr><c:marker><c:symbol val="circle"/><c:size val="5"/>"#);
+                out.push_str(xml!(r#"<c:spPr><a:ln w="19050"><a:noFill/></a:ln></c:spPr><c:marker><c:symbol val="circle"/><c:size val="5"/>"#));
                 if let Some(color) = &color {
-                    let _ = write!(
+                    fill!(
                         out,
-                        "<c:spPr><a:solidFill>{color}</a:solidFill><a:ln><a:solidFill>{color}</a:solidFill></a:ln></c:spPr>"
+                        "<c:spPr><a:solidFill>{}</a:solidFill><a:ln><a:solidFill>{0}</a:solidFill></a:ln></c:spPr>",
+                        color
                     );
                 }
-                out.push_str("</c:marker><c:xVal>");
+                out.push_str(xml!("</c:marker><c:xVal>"));
                 num_ref(out, &refs.x, series.x_values.as_deref().unwrap_or_default());
-                out.push_str("</c:xVal><c:yVal>");
+                out.push_str(xml!("</c:xVal><c:yVal>"));
                 num_ref(out, &refs.values, &series.values);
-                out.push_str(r#"</c:yVal><c:smooth val="0"/>"#);
+                out.push_str(xml!(r#"</c:yVal><c:smooth val="0"/>"#));
             }
         }
         out.push_str("</c:ser>");
@@ -358,7 +358,9 @@ fn grouping(spec: &ChartSpec) -> &'static str {
 }
 
 fn axis_ids(out: &mut String) {
-    let _ = write!(out, r#"<c:axId val="{X_AXIS}"/><c:axId val="{Y_AXIS}"/>"#);
+    out.push_str(xml!(
+        r#"<c:axId val="500000001"/><c:axId val="500000002"/>"#
+    ));
 }
 
 fn plot(out: &mut String, spec: &ChartSpec, placed: &Placed) {
@@ -370,76 +372,76 @@ fn plot(out: &mut String, spec: &ChartSpec, placed: &Placed) {
             } else {
                 "col"
             };
-            let _ = write!(
+            fill!(
                 out,
-                r#"<c:barChart><c:barDir val="{dir}"/><c:grouping val="{group}"/><c:varyColors val="0"/>"#
+                r#"<c:barChart><c:barDir val="{}"/><c:grouping val="{}"/><c:varyColors val="0"/>"#,
+                dir,
+                group
             );
             series(out, spec, placed);
-            out.push_str(r#"<c:gapWidth val="150"/>"#);
+            out.push_str(xml!(r#"<c:gapWidth val="150"/>"#));
             if spec.grouping.is_stacked() {
-                out.push_str(r#"<c:overlap val="100"/>"#);
+                out.push_str(xml!(r#"<c:overlap val="100"/>"#));
             }
             axis_ids(out);
             out.push_str("</c:barChart>");
         }
         ChartKind::Line => {
-            let _ = write!(
+            fill!(
                 out,
-                r#"<c:lineChart><c:grouping val="{group}"/><c:varyColors val="0"/>"#
+                r#"<c:lineChart><c:grouping val="{}"/><c:varyColors val="0"/>"#,
+                group
             );
             series(out, spec, placed);
-            out.push_str(r#"<c:marker val="1"/>"#);
+            out.push_str(xml!(r#"<c:marker val="1"/>"#));
             axis_ids(out);
-            out.push_str("</c:lineChart>");
+            out.push_str(xml!("</c:lineChart>"));
         }
         ChartKind::Area => {
-            let _ = write!(
+            fill!(
                 out,
-                r#"<c:areaChart><c:grouping val="{group}"/><c:varyColors val="0"/>"#
+                r#"<c:areaChart><c:grouping val="{}"/><c:varyColors val="0"/>"#,
+                group
             );
             series(out, spec, placed);
             axis_ids(out);
-            out.push_str("</c:areaChart>");
+            out.push_str(xml!("</c:areaChart>"));
         }
         ChartKind::Pie => {
-            out.push_str(r#"<c:pieChart><c:varyColors val="1"/>"#);
+            out.push_str(xml!(r#"<c:pieChart><c:varyColors val="1"/>"#));
             series(out, spec, placed);
-            out.push_str(r#"<c:firstSliceAng val="0"/></c:pieChart>"#);
+            out.push_str(xml!(r#"<c:firstSliceAng val="0"/></c:pieChart>"#));
         }
         ChartKind::Scatter => {
-            out.push_str(
-                r#"<c:scatterChart><c:scatterStyle val="lineMarker"/><c:varyColors val="0"/>"#,
-            );
+            out.push_str(xml!(
+                r#"<c:scatterChart><c:scatterStyle val="lineMarker"/><c:varyColors val="0"/>"#
+            ));
             series(out, spec, placed);
             axis_ids(out);
-            out.push_str("</c:scatterChart>");
+            out.push_str(xml!("</c:scatterChart>"));
         }
     }
 }
 
 fn axis_start(out: &mut String, id: u32, position: &str, gridlines: bool, title: Option<&str>) {
-    let _ = write!(
+    fill!(
         out,
-        r#"<c:axId val="{id}"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="{position}"/>"#
+        r#"<c:axId val="{}"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="{}"/>"#,
+        id,
+        position
     );
     if gridlines {
-        out.push_str("<c:majorGridlines/>");
+        out.push_str(xml!("<c:majorGridlines/>"));
     }
     if let Some(title) = title {
         rich(out, title, position == "l");
     }
 }
 
-const TICKS: &str =
-    r#"<c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>"#;
-
 fn category_axis(out: &mut String, position: &str, title: Option<&str>) {
     out.push_str("<c:catAx>");
     axis_start(out, X_AXIS, position, false, title);
-    let _ = write!(
-        out,
-        r#"<c:numFmt formatCode="General" sourceLinked="1"/>{TICKS}<c:crossAx val="{Y_AXIS}"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>"#
-    );
+    out.push_str(xml!(r#"<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="500000002"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>"#));
 }
 
 struct ValueAxis<'a> {
@@ -456,14 +458,16 @@ fn value_axis(out: &mut String, axis: &ValueAxis<'_>) {
     out.push_str("<c:valAx>");
     axis_start(out, axis.id, axis.position, axis.gridlines, axis.title);
     let format = if axis.percent {
-        r#"<c:numFmt formatCode="0%" sourceLinked="0"/>"#
+        xml!(r#"<c:numFmt formatCode="0%" sourceLinked="0"/>"#)
     } else {
-        r#"<c:numFmt formatCode="General" sourceLinked="1"/>"#
+        xml!(r#"<c:numFmt formatCode="General" sourceLinked="1"/>"#)
     };
-    let _ = write!(
+    fill!(
         out,
-        r#"{format}{TICKS}<c:crossAx val="{}"/><c:crosses val="autoZero"/><c:crossBetween val="{}"/></c:valAx>"#,
-        axis.cross, axis.between
+        r#"{}<c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="{}"/><c:crosses val="autoZero"/><c:crossBetween val="{}"/></c:valAx>"#,
+        format,
+        axis.cross,
+        axis.between
     );
 }
 
@@ -512,16 +516,15 @@ fn axes(out: &mut String, spec: &ChartSpec) {
 }
 
 pub(crate) fn chart_space(spec: &ChartSpec, placed: &Placed, workbook_rel: Option<&str>) -> String {
-    let mut out = format!(
-        r#"{XML_DECLARATION}<c:chartSpace xmlns:c="{CHART_NS}" xmlns:a="{DRAWINGML_NS}" xmlns:r="{REL_NS}"><c:date1904 val="0"/><c:roundedCorners val="0"/><c:chart>"#
-    );
+    let mut out = xml!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:date1904 val="0"/><c:roundedCorners val="0"/><c:chart>"#).to_owned();
     if let Some(title) = &spec.title {
         rich(&mut out, title, false);
     }
     let deleted = u8::from(spec.title.is_none());
-    let _ = write!(
-        out,
-        r#"<c:autoTitleDeleted val="{deleted}"/><c:plotArea><c:layout/>"#
+    fill!(
+        &mut out,
+        r#"<c:autoTitleDeleted val="{}"/><c:plotArea><c:layout/>"#,
+        deleted
     );
     plot(&mut out, spec, placed);
     axes(&mut out, spec);
@@ -534,48 +537,61 @@ pub(crate) fn chart_space(spec: &ChartSpec, placed: &Placed, workbook_rel: Optio
         LegendPosition::Left => Some("l"),
     };
     if let Some(position) = position {
-        let _ = write!(
-            out,
-            r#"<c:legend><c:legendPos val="{position}"/><c:overlay val="0"/></c:legend>"#
+        fill!(
+            &mut out,
+            r#"<c:legend><c:legendPos val="{}"/><c:overlay val="0"/></c:legend>"#,
+            position
         );
     }
-    out.push_str(r#"<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart>"#);
+    out.push_str(xml!(
+        r#"<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart>"#
+    ));
     if let Some(id) = workbook_rel {
-        let _ = write!(
-            out,
+        fill!(
+            &mut out,
             r#"<c:externalData r:id="{}"><c:autoUpdate val="0"/></c:externalData>"#,
             attr(id)
         );
     }
-    out.push_str("</c:chartSpace>");
+    out.push_str(xml!("</c:chartSpace>"));
     out
 }
 
 fn chart_reference(rel_id: &str) -> String {
-    format!(
-        r#"<a:graphic><a:graphicData uri="{CHART_NS}"><c:chart xmlns:c="{CHART_NS}" xmlns:r="{REL_NS}" r:id="{}"/></a:graphicData></a:graphic>"#,
+    filled!(
+        r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="{}"/></a:graphicData></a:graphic>"#,
         attr(rel_id)
     )
 }
 
 pub(crate) fn anchor(prefix: &str, (col, row): (u32, u32), id: u32, rel_id: &str) -> String {
     let (to_col, to_row) = (col + ANCHOR_COLS, row + ANCHOR_ROWS);
-    format!(
-        r#"<{prefix}twoCellAnchor xmlns:a="{DRAWINGML_NS}"><{prefix}from><{prefix}col>{col}</{prefix}col><{prefix}colOff>0</{prefix}colOff><{prefix}row>{row}</{prefix}row><{prefix}rowOff>0</{prefix}rowOff></{prefix}from><{prefix}to><{prefix}col>{to_col}</{prefix}col><{prefix}colOff>0</{prefix}colOff><{prefix}row>{to_row}</{prefix}row><{prefix}rowOff>0</{prefix}rowOff></{prefix}to><{prefix}graphicFrame macro=""><{prefix}nvGraphicFramePr><{prefix}cNvPr id="{id}" name="Chart {id}"/><{prefix}cNvGraphicFramePr/></{prefix}nvGraphicFramePr><{prefix}xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></{prefix}xfrm>{}</{prefix}graphicFrame><{prefix}clientData/></{prefix}twoCellAnchor>"#,
+    filled!(
+        r#"<{}twoCellAnchor xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><{0}from><{0}col>{}</{0}col><{0}colOff>0</{0}colOff><{0}row>{}</{0}row><{0}rowOff>0</{0}rowOff></{0}from><{0}to><{0}col>{}</{0}col><{0}colOff>0</{0}colOff><{0}row>{}</{0}row><{0}rowOff>0</{0}rowOff></{0}to><{0}graphicFrame macro=""><{0}nvGraphicFramePr><{0}cNvPr id="{}" name="Chart {}"/><{0}cNvGraphicFramePr/></{0}nvGraphicFramePr><{0}xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></{0}xfrm>{}</{0}graphicFrame><{0}clientData/></{0}twoCellAnchor>"#,
+        prefix,
+        col,
+        row,
+        to_col,
+        to_row,
+        id,
+        id,
         chart_reference(rel_id)
     )
 }
 
 pub(crate) fn drawing(at: (u32, u32), id: u32, rel_id: &str) -> String {
-    format!(
-        r#"{XML_DECLARATION}<xdr:wsDr xmlns:xdr="{SHEET_DRAWING_NS}" xmlns:a="{DRAWINGML_NS}">{}</xdr:wsDr>"#,
+    filled!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{}</xdr:wsDr>"#,
         anchor("xdr:", at, id, rel_id)
     )
 }
 
 pub(crate) fn graphic_frame(prefix: &str, id: u32, frame: ChartFrame, rel_id: &str) -> String {
-    format!(
-        r#"<{prefix}graphicFrame xmlns:a="{DRAWINGML_NS}"><{prefix}nvGraphicFramePr><{prefix}cNvPr id="{id}" name="Chart {id}"/><{prefix}cNvGraphicFramePr/><{prefix}nvPr/></{prefix}nvGraphicFramePr><{prefix}xfrm><a:off x="{}" y="{}"/><a:ext cx="{}" cy="{}"/></{prefix}xfrm>{}</{prefix}graphicFrame>"#,
+    filled!(
+        r#"<{}graphicFrame xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><{0}nvGraphicFramePr><{0}cNvPr id="{}" name="Chart {}"/><{0}cNvGraphicFramePr/><{0}nvPr/></{0}nvGraphicFramePr><{0}xfrm><a:off x="{}" y="{}"/><a:ext cx="{}" cy="{}"/></{0}xfrm>{}</{0}graphicFrame>"#,
+        prefix,
+        id,
+        id,
         frame.x,
         frame.y,
         frame.width,
@@ -585,17 +601,17 @@ pub(crate) fn graphic_frame(prefix: &str, id: u32, frame: ChartFrame, rel_id: &s
 }
 
 pub(crate) fn rels(list: &[(&str, &str, &str)]) -> String {
-    let mut out = format!(r#"{XML_DECLARATION}<Relationships xmlns="{PACKAGE_RELS_NS}">"#);
+    let mut out = xml!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#).to_owned();
     for (id, kind, target) in list {
-        let _ = write!(
-            out,
+        fill!(
+            &mut out,
             r#"<Relationship Id="{}" Type="{}" Target="{}"/>"#,
             attr(id),
             attr(kind),
             attr(target)
         );
     }
-    out.push_str("</Relationships>");
+    out.push_str(xml!("</Relationships>"));
     out
 }
 
@@ -623,33 +639,39 @@ fn worksheet(rows: &[Vec<CellValue>]) -> String {
             let name = cell_name(col + 1, number_of_row);
             match value {
                 CellValue::Text(value) => {
-                    let _ = write!(
-                        data,
-                        r#"<c r="{name}" t="inlineStr"><is><t xml:space="preserve">{}</t></is></c>"#,
+                    fill!(
+                        &mut data,
+                        r#"<c r="{}" t="inlineStr"><is><t xml:space="preserve">{}</t></is></c>"#,
+                        name,
                         text(value)
                     );
                 }
                 CellValue::Number(value) => {
-                    let _ = write!(data, r#"<c r="{name}"><v>{}</v></c>"#, number(*value));
+                    fill!(
+                        &mut data,
+                        r#"<c r="{}"><v>{}</v></c>"#,
+                        name,
+                        number(*value)
+                    );
                 }
                 _ => {}
             }
         }
         data.push_str("</row>");
     }
-    format!(
-        r#"{XML_DECLARATION}<worksheet xmlns="{SML_NS}" xmlns:r="{REL_NS}"><dimension ref="{dimension}"/><sheetData>{data}</sheetData><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>"#
+    filled!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="{}"/><sheetData>{}</sheetData><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>"#,
+        dimension,
+        data
     )
 }
 
 const STYLES: &str = r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#;
 
 pub(crate) fn workbook(sheet: &str, rows: &[Vec<CellValue>]) -> Result<Vec<u8>, ArchiveError> {
-    let types = format!(
-        r#"{XML_DECLARATION}<Types xmlns="{CONTENT_TYPES_NS}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="{SML_TYPE}.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="{SML_TYPE}.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="{SML_TYPE}.styles+xml"/></Types>"#
-    );
-    let book = format!(
-        r#"{XML_DECLARATION}<workbook xmlns="{SML_NS}" xmlns:r="{REL_NS}"><bookViews><workbookView/></bookViews><sheets><sheet name="{}" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    let types = xml!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>"#).to_owned();
+    let book = filled!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView/></bookViews><sheets><sheet name="{}" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
         attr(sheet)
     );
     let entries = [

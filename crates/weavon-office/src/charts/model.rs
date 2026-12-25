@@ -5,7 +5,7 @@ use weavon_archive::xml::first_invalid_xml_char;
 use weavon_core::Limits;
 use weavon_core::diagnostics::{Diagnostic, DiagnosticEntry};
 
-use crate::messages::{self, MessageId};
+use crate::texts;
 
 /// The most series that one spreadsheet chart holds.
 pub(crate) const MAX_SERIES: usize = 255;
@@ -405,10 +405,10 @@ struct ErrorParts {
 impl ChartError {
     #[cold]
     #[inline(never)]
-    pub(crate) fn said(kind: ChartErrorKind, id: MessageId, values: &[&dyn fmt::Display]) -> Self {
+    pub(crate) fn said(kind: ChartErrorKind, id: u16, values: &[&dyn fmt::Display]) -> Self {
         ChartError(Box::new(ErrorParts {
             kind,
-            message: messages::text(id, values),
+            message: texts::said(id, values),
         }))
     }
 

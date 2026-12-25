@@ -7,7 +7,7 @@ use weavon_core::locator::{Loc, Locator, PlainPath};
 use weavon_core::revision::{Receipt, Sha256Digest};
 
 use crate::charts::{ChartError, ChartErrorKind};
-use crate::messages::{self, MessageId};
+use crate::texts;
 
 /// The version of the block division that numbers the blocks `pN/bM` of a
 /// PPTX file in an edit. It is the `segmentation_version` of the revisions
@@ -237,8 +237,8 @@ impl EditError {
 
     #[cold]
     #[inline(never)]
-    pub(crate) fn said(kind: EditErrorKind, id: MessageId, values: &[&dyn fmt::Display]) -> Self {
-        EditError::new(kind, messages::text(id, values))
+    pub(crate) fn said(kind: EditErrorKind, id: u16, values: &[&dyn fmt::Display]) -> Self {
+        EditError::new(kind, texts::said(id, values))
     }
 
     pub(super) fn at(mut self, locator: Locator) -> Self {

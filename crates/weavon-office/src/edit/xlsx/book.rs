@@ -7,7 +7,7 @@ use crate::edit::opc::{ContentTypes, Rels};
 use crate::edit::session::{Parts, Session};
 use crate::edit::tree::{Vocab, XmlPart};
 use crate::edit::types::EditResult;
-use crate::messages::Quoted;
+use crate::texts::Quoted;
 
 /// The children of `workbook` that come after `calcPr`, in schema order.
 const AFTER_CALC: &[&str] = &[
