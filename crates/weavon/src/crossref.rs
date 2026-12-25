@@ -19,7 +19,7 @@
 //! `lstTitle`, `eqTitle`, `secTitle`, `figPrefix`, `tblPrefix`, `eqPrefix`,
 //! `lstPrefix`, `secPrefix` and `eqnIndexTemplate` (default `($$i$$)`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::IntoText;
 
@@ -321,6 +321,7 @@ pub fn resolve_crossrefs_with_cache(
         labels: &labels,
         stats: &mut stats,
         unresolved: Vec::new(),
+        seen: HashSet::new(),
     };
     resolver.blocks(&mut doc.blocks);
     for id in resolver.unresolved {
@@ -665,6 +666,7 @@ struct Resolver<'a> {
     labels: &'a BTreeMap<String, Label>,
     stats: &'a mut CrossrefStats,
     unresolved: Vec<String>,
+    seen: HashSet<String>,
 }
 
 impl Resolver<'_> {
@@ -810,7 +812,7 @@ impl Resolver<'_> {
         let kind = Kind::from_prefix(prefix)?;
         let Some(label) = self.labels.get(&target).filter(|label| label.kind == kind) else {
             self.stats.unresolved += 1;
-            if !self.unresolved.contains(&target) {
+            if self.seen.insert(target.clone()) {
                 self.unresolved.push(target);
             }
             return None;

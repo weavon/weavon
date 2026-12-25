@@ -26,6 +26,7 @@ pub(crate) struct SourceSpec {
     pub(crate) range: Option<String>,
     pub(crate) x_col: Option<String>,
     pub(crate) y_cols: Vec<String>,
+    pub(crate) y2_cols: Vec<String>,
     pub(crate) header: bool,
     pub(crate) limit: Option<usize>,
 }
@@ -126,17 +127,26 @@ pub(crate) fn parse_spec(
     let kind_raw = root
         .get_any(&["type", "chart", "kind"])
         .and_then(Val::as_str)
-        .ok_or("the chart specification is missing `type` (bar, line, scatter, or area)")?;
-    let kind = weavon_ast::match_name! { kind_raw.trim().to_ascii_lowercase().as_str(),
-        "bar" | "bars" | "column" => ChartKind::Bar,
-        "line" | "lines" => ChartKind::Line,
-        "scatter" | "points" | "xy" => ChartKind::Scatter,
-        "area" => ChartKind::Area,
+        .ok_or_else(|| {
+            weavon_ast::join_text!("the chart specification is missing `type` (", KINDS, ")")
+        })?;
+    let (kind, stacked, hole) = weavon_ast::match_name! { kind_raw.trim().to_ascii_lowercase().as_str(),
+        "bar" | "bars" | "column" => (ChartKind::Bar, false, 0.0),
+        "stacked-bar" | "stacked_bar" | "stacked" => (ChartKind::Bar, true, 0.0),
+        "line" | "lines" => (ChartKind::Line, false, 0.0),
+        "scatter" | "points" | "xy" => (ChartKind::Scatter, false, 0.0),
+        "area" => (ChartKind::Area, false, 0.0),
+        "pie" => (ChartKind::Pie, false, 0.0),
+        "donut" | "doughnut" => (ChartKind::Pie, false, 0.55),
+        "histogram" | "hist" => (ChartKind::Histogram, false, 0.0),
+        "box" | "boxplot" | "box-plot" | "box_plot" => (ChartKind::Box, false, 0.0),
         other => {
             return Err(weavon_ast::join_text!(
                 "unsupported chart type '",
                 other,
-                "' (expected bar, line, scatter, or area)"
+                "' (expected ",
+                KINDS,
+                ")"
             )
             .into());
         }
@@ -145,6 +155,7 @@ pub(crate) fn parse_spec(
     let title = opt_text(&root, &["title"])?;
     let x_label = opt_text(&root, &["x_label", "x-label", "xlabel"])?;
     let y_label = opt_text(&root, &["y_label", "y-label", "ylabel"])?;
+    let y2_label = opt_text(&root, &["y2_label", "y2-label", "y2label"])?;
     let width = root
         .get("width")
         .and_then(Val::as_f64)
@@ -155,6 +166,25 @@ pub(crate) fn parse_spec(
         .map_or(options.height, |h| h.clamp(180.0, 1600.0));
     let show_grid = root.get("grid").and_then(Val::as_bool).unwrap_or(true);
     let show_legend = root.get("legend").and_then(Val::as_bool);
+    let stacked = kind == ChartKind::Bar && (stacked || flag(&root, &["stacked"]).unwrap_or(false));
+    let data_labels = flag(&root, &["data_labels", "data-labels", "labels"]).unwrap_or(false);
+    let hole = root
+        .get_any(&["inner_radius", "inner-radius", "hole"])
+        .and_then(Val::as_f64)
+        .map_or(hole, |r| r.clamp(0.0, 0.9));
+    let bins = match root.get("bins") {
+        Some(v) => Some(
+            v.as_f64()
+                .filter(|n| *n >= 1.0 && *n <= options.max_rows as f64 && n.fract() == 0.0)
+                .ok_or_else(|| {
+                    weavon_ast::join_text!(
+                        "`bins` must be a whole number from 1 to ",
+                        options.max_rows
+                    )
+                })? as usize,
+        ),
+        None => None,
+    };
 
     let (mut labels, mut series) = (Vec::new(), Vec::new());
     let source = match root.get_any(&["source", "file"]) {
@@ -163,6 +193,16 @@ pub(crate) fn parse_spec(
             (labels, series) = parse_inline_data(&root, kind, options)?;
             if series.iter().all(|s| s.points.is_empty()) {
                 return Err("the chart has no data points".into());
+            }
+            for name in parse_string_list(root.get("y2"))? {
+                let mut named = false;
+                for series in series.iter_mut().filter(|s| s.name == name) {
+                    series.right = true;
+                    named = true;
+                }
+                if !named {
+                    return Err(unknown_y2(&name));
+                }
             }
             None
         }
@@ -173,15 +213,30 @@ pub(crate) fn parse_spec(
             title,
             x_label,
             y_label,
+            y2_label,
             width,
             height,
             show_grid,
             show_legend,
+            stacked,
+            data_labels,
+            hole,
+            bins,
             labels,
             series,
         },
         source,
     })
+}
+
+pub(crate) fn unknown_y2(name: &str) -> crate::StrErr {
+    weavon_ast::join_text!("`y2` names the unknown series '", name, "'").into()
+}
+
+const KINDS: &str = "bar, stacked-bar, line, scatter, area, pie, donut, histogram, or box";
+
+fn flag(root: &Val, keys: &[&str]) -> Option<bool> {
+    root.get_any(keys).and_then(Val::as_bool)
 }
 
 fn parse_source(root: &Val, source: &Val, options: &ChartOptions) -> crate::StrResult<SourceSpec> {
@@ -197,6 +252,7 @@ fn parse_source(root: &Val, source: &Val, options: &ChartOptions) -> crate::StrR
         range: opt_text(root, &["range"])?,
         x_col: opt_text(root, X_KEYS)?,
         y_cols: parse_string_list(root.get_any(Y_KEYS))?,
+        y2_cols: parse_string_list(root.get("y2"))?,
         header: root.get("header").and_then(Val::as_bool).unwrap_or(true),
         limit: match root.get("limit") {
             Some(v) => {
@@ -214,6 +270,18 @@ fn parse_source(root: &Val, source: &Val, options: &ChartOptions) -> crate::StrR
 const X_KEYS: &[&str] = &["x", "x_column", "x-column"];
 
 const Y_KEYS: &[&str] = &["y", "y_columns", "y-columns"];
+
+fn value_columns(root: &Val) -> crate::StrResult<Vec<String>> {
+    let mut cols = parse_string_list(root.get_any(Y_KEYS))?;
+    if !cols.is_empty() {
+        for col in parse_string_list(root.get("y2"))? {
+            if !cols.contains(&col) {
+                cols.push(col);
+            }
+        }
+    }
+    Ok(cols)
+}
 
 fn opt_text(root: &Val, keys: &[&str]) -> crate::StrResult<Option<String>> {
     root.get_any(keys).map_or(Ok(None), label_text)
@@ -368,7 +436,7 @@ fn parse_inline_data(
                 .as_f64()
                 .ok_or_else(|| weavon_ast::join_text!("non-numeric y value at index ", i))?;
             let x = if kind == ChartKind::Scatter
-                || (kind != ChartKind::Bar && all_num_x && labels.is_empty())
+                || (!kind.categorical() && all_num_x && labels.is_empty())
             {
                 numeric_xs.get(i).copied().unwrap_or(i as f64)
             } else {
@@ -376,11 +444,10 @@ fn parse_inline_data(
             };
             points.push((x, y));
         }
-        if kind == ChartKind::Bar || (kind != ChartKind::Scatter && !all_num_x && labels.is_empty())
-        {
+        if kind.categorical() || (kind != ChartKind::Scatter && !all_num_x && labels.is_empty()) {
             labels = str_xs;
         }
-        return Ok((labels, vec![root_series(root, "Series 1", points)]));
+        return Ok((labels, vec![root_series(root, "Series 1", points)?]));
     }
 
     // Form 3: `data:` (mapping label->value, sequence of numbers, sequence of [x,y], or sequence of row objects).
@@ -395,15 +462,22 @@ fn color_of(entry: &Val) -> Option<String> {
     sanitize_color(&entry.get("color")?.as_str()?)
 }
 
-fn root_series(root: &Val, default_name: &str, points: Vec<(f64, f64)>) -> Series {
-    Series {
-        name: root
-            .get("name")
-            .and_then(Val::as_str)
-            .unwrap_or_else(|| default_name.to_owned()),
+fn root_series(
+    root: &Val,
+    default_name: &str,
+    points: Vec<(f64, f64)>,
+) -> crate::StrResult<Series> {
+    let name = root
+        .get("name")
+        .and_then(Val::as_str)
+        .unwrap_or_else(|| default_name.to_owned());
+    check_text_len(&name)?;
+    Ok(Series {
+        name,
         color: color_of(root),
         points,
-    }
+        right: false,
+    })
 }
 
 fn plain_series(
@@ -413,12 +487,12 @@ fn plain_series(
     options: &ChartOptions,
 ) -> crate::StrResult<(Series, Vec<String>)> {
     let (points, labels) = parse_points_seq(values, kind, options)?;
-    let color = None;
     Ok((
         Series {
             name,
-            color,
+            color: None,
             points,
+            right: false,
         },
         labels,
     ))
@@ -458,7 +532,7 @@ fn parse_series_entry(
             let mut derived_labels = Vec::new();
             for (i, (xv, yv)) in xs.iter().zip(ys.iter()).enumerate() {
                 let y = yv.as_f64().ok_or_else(|| non_numeric("y", i))?;
-                let x = if kind == ChartKind::Bar {
+                let x = if kind.categorical() {
                     let lbl = xv.as_str().unwrap_or_else(|| (i + 1).to_string());
                     check_text_len(&lbl)?;
                     derived_labels.push(lbl);
@@ -478,11 +552,32 @@ fn parse_series_entry(
             parse_points_seq(values, kind, options)?
         };
     let color = color_of(entry);
+    let right = match entry
+        .get_any(&["axis", "y_axis", "y-axis"])
+        .and_then(Val::as_str)
+    {
+        None => false,
+        Some(axis) => weavon_ast::match_name! { axis.trim().to_ascii_lowercase().as_str(),
+            "right" | "y2" | "secondary" => true,
+            "left" | "y" | "y1" | "primary" => false,
+            _ => {
+                return Err(weavon_ast::join_text!(
+                    "series '",
+                    name,
+                    "' has the unknown axis '",
+                    axis,
+                    "' (expected left or right)"
+                )
+                .into());
+            }
+        },
+    };
     Ok((
         Series {
             name,
             color,
             points,
+            right,
         },
         labels,
     ))
@@ -536,7 +631,7 @@ fn parse_points_seq(
             })
         };
         let y = number(y, "y")?;
-        let x = if kind == ChartKind::Bar {
+        let x = if kind.categorical() {
             let lbl = match x.and_then(Val::as_str) {
                 Some(lbl) => lbl,
                 None if is_pair => (idx + 1).to_string(),
@@ -587,7 +682,7 @@ fn parse_data_field(
                     points.push((idx as f64, y));
                 }
             }
-            Ok((labels, vec![root_series(root, "Value", points)]))
+            Ok((labels, vec![root_series(root, "Value", points)?]))
         }
         Val::Seq(items) => {
             if items.is_empty() {
@@ -610,7 +705,7 @@ fn parse_data_field(
                 return parse_row_objects(root, items, kind, options);
             }
             let (points, derived_labels) = parse_points_seq(data_val, kind, options)?;
-            let series = vec![root_series(root, "Series 1", points)];
+            let series = vec![root_series(root, "Series 1", points)?];
             if labels.is_empty() {
                 labels = derived_labels;
             }
@@ -646,14 +741,18 @@ fn parse_row_objects(
             }
         }
     }
-    if keys.len() < 2 {
+    if keys.len() < kind.min_columns() {
         return Err("tabular `data` needs at least two columns".into());
     }
     let x_col =
         opt_text(root, X_KEYS)?.unwrap_or_else(|| keys.first().cloned().unwrap_or_default());
-    let mut y_cols = parse_string_list(root.get_any(Y_KEYS))?;
+    let mut y_cols = value_columns(root)?;
     if y_cols.is_empty() {
-        y_cols = keys.iter().filter(|k| *k != &x_col).cloned().collect();
+        y_cols = keys
+            .iter()
+            .filter(|k| keys.len() == 1 || *k != &x_col)
+            .cloned()
+            .collect();
     }
     check_series_count(y_cols.len(), options)?;
 
@@ -664,6 +763,7 @@ fn parse_row_objects(
             name: col.clone(),
             color: None,
             points: Vec::with_capacity(rows.len()),
+            right: false,
         })
         .collect();
 
@@ -689,7 +789,7 @@ fn parse_row_objects(
 }
 
 fn fill_default_labels(kind: ChartKind, labels: &mut Vec<String>, series: &[Series]) {
-    if kind == ChartKind::Bar && labels.is_empty() {
+    if kind.categorical() && labels.is_empty() {
         number_labels(
             labels,
             series.iter().map(|s| s.points.len()).max().unwrap_or(0),
