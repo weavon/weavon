@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 
 use trie::{BORDER, LETTERS, MIN_BEFORE_BREAK, NO_LETTER, Trie, Unpacker};
 
-mod trie;
+pub(crate) mod trie;
 
 /// One language, in the order of [`HyphenLang`].
 struct Language {

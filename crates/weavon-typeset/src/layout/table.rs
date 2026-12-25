@@ -147,21 +147,12 @@ impl<'d> Layout<'d, '_> {
 
         if truncated_columns || bands.len() > 1 || too_narrow || finite_overflow {
             self.defer(
-                Diagnostic::warning(
-                    "W_PDF_TABLE_OVERFLOW",
-                    {
-                        let mut nw = String::new();
-                        push_num(&mut nw, w);
-                        cat_us(
-                            "Table with ",
-                            columns as u64,
-                            " columns exceeds the available width (",
-                            &nw,
-                            "pt); columns were wrapped or split across horizontal bands.",
-                        )
-                    },
-                )
-                .with_help("Use landscape orientation (-V geometry:landscape) or fewer columns for wide tables."),
+                Diagnostic::warning("W_PDF_TABLE_OVERFLOW", {
+                    let mut nw = String::new();
+                    push_num(&mut nw, w);
+                    message(cold_tables::TABLE_OVERFLOW, &[&columns.to_string(), &nw])
+                })
+                .with_help(cold_tables::text(cold_tables::TABLE_OVERFLOW_HELP)),
             );
         }
 

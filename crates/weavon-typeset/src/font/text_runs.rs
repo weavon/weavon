@@ -434,28 +434,21 @@ impl Fonts {
             context.emit_diagnostic(
                 Diagnostic::warning(
                     "W_PDF_FONT_OUTLINED",
-                    weavon_ast::join_text!(
-                        "The license of the font ",
-                        face.data.postscript_name().unwrap_or("without a name"),
-                        " does not permit embedding, so the PDF draws its text as outlines."
+                    message(
+                        cold_tables::FONT_OUTLINED,
+                        &[face.data.postscript_name().unwrap_or("without a name")],
                     ),
                 )
-                .with_help("Use a font that permits embedding to make the PDF smaller."),
+                .with_help(cold_tables::text(cold_tables::FONT_OUTLINED_HELP)),
             );
         }
         for script in &self.complex {
             context.emit_diagnostic(
                 Diagnostic::warning(
                     "W_PDF_SCRIPT_NEEDS_SHAPER",
-                    weavon_ast::join_text!(
-                        "The embedded PDF engine has no complex shaper for ",
-                        script,
-                        " text. Rendered glyphs appear without reordering or conjuncts."
-                    ),
+                    message(cold_tables::SHAPER_MISSING, &[script]),
                 )
-                .with_help(
-                    "Use an external engine, for example --pdf-engine=lualatex, for this script.",
-                ),
+                .with_help(cold_tables::text(cold_tables::SHAPER_HELP)),
             );
         }
         type MissingGroup = ((Script, Option<&'static str>), Vec<char>);
@@ -487,11 +480,16 @@ impl Fonts {
             context.emit_diagnostic(
                 Diagnostic::warning(
                     "W_PDF_GLYPH_MISSING",
-                    format!(
-                        "No embedded font has a glyph for {count} distinct {} {noun} ({}{more}); missing font: {}. The PDF shows `?`.",
-                        script.name(),
-                        shown.join(", "),
-                        script.missing_font_name()
+                    message(
+                        cold_tables::GLYPH_MISSING,
+                        &[
+                            &count.to_string(),
+                            script.name(),
+                            noun,
+                            &shown.join(", "),
+                            more,
+                            script.missing_font_name(),
+                        ],
                     ),
                 )
                 .with_help(script.help_for(pack)),

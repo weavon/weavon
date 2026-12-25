@@ -6,7 +6,7 @@ use flate2::read::ZlibDecoder;
 
 #[path = "../src/hyphen/trie.rs"]
 #[allow(dead_code, reason = "the layout uses the part that unpacks a trie")]
-mod trie;
+pub(crate) mod trie;
 
 use trie::{BORDER, Coder, LETTERS, MAX_LETTERS, MIN_BEFORE_BREAK, Wanted, code, split};
 
@@ -16,15 +16,30 @@ const MIN_WORD: usize = 5;
 /// Patterns as letter numbers, with a level before each letter and at the end.
 type Patterns = BTreeMap<Vec<u8>, Vec<u8>>;
 
-struct Packer<'a> {
-    patterns: &'a Patterns,
-    children: BTreeMap<&'a [u8], u64>,
+/// Writes the decisions that `trie::Unpacker` reads.
+pub(crate) struct Encoder {
     low: u32,
     high: u32,
     out: Vec<u8>,
 }
 
-impl Coder for Packer<'_> {
+impl Encoder {
+    pub(crate) fn new() -> Self {
+        Self {
+            low: 0,
+            high: u32::MAX,
+            out: Vec::new(),
+        }
+    }
+
+    pub(crate) fn finish(mut self) -> Vec<u8> {
+        // The unpacker reads 0xFF after the end, so this byte selects a value in the range.
+        self.out.push((self.low >> 24) as u8);
+        self.out
+    }
+}
+
+impl Coder for Encoder {
     fn code(&mut self, chance: u32, wanted: bool) -> bool {
         let last = split(self.low, self.high, chance);
         if wanted {
@@ -38,6 +53,22 @@ impl Coder for Packer<'_> {
             self.high = (self.high << 8) | 0xFF;
         }
         wanted
+    }
+
+    fn wanted(&self, _: &[u8]) -> Wanted {
+        Wanted::default()
+    }
+}
+
+struct Packer<'a> {
+    patterns: &'a Patterns,
+    children: BTreeMap<&'a [u8], u64>,
+    encoder: Encoder,
+}
+
+impl Coder for Packer<'_> {
+    fn code(&mut self, chance: u32, wanted: bool) -> bool {
+        self.encoder.code(chance, wanted)
     }
 
     fn wanted(&self, letters: &[u8]) -> Wanted {
@@ -58,14 +89,9 @@ fn pack(patterns: &Patterns, letters: u8, size: u32) -> Vec<u8> {
     let packer = Packer {
         patterns,
         children,
-        low: 0,
-        high: u32::MAX,
-        out: Vec::new(),
+        encoder: Encoder::new(),
     };
-    let (_, mut packer) = code(packer, letters, size);
-    // The unpacker reads 0xFF after the end, so this byte selects a value in the range.
-    packer.out.push((packer.low >> 24) as u8);
-    packer.out
+    code(packer, letters, size).1.encoder.finish()
 }
 
 /// The highest level that the patterns inside `word` give to each place.

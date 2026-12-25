@@ -119,13 +119,48 @@ macro_rules! key {
     }};
 }
 
-struct Model<C> {
-    coder: C,
+pub(crate) struct Model<C> {
+    pub(crate) coder: C,
     chances: Vec<Chance>,
     shift: u32,
 }
 
 impl<C: Coder> Model<C> {
+    /// Makes a model with 2 to the power of `size` slots for its contexts.
+    pub(crate) fn new(coder: C, size: u32) -> Self {
+        let unknown = Chance {
+            value: 0x8000,
+            count: 0,
+        };
+        Self {
+            coder,
+            chances: vec![unknown; 1 << size],
+            shift: u64::BITS - size,
+        }
+    }
+
+    /// Codes a number, first the count of its binary digits and then the digits.
+    /// The numbers of a `kind` have similar sizes.
+    pub(crate) fn number(&mut self, kind: u8, wanted: u32) -> u32 {
+        let wanted = wanted + 1;
+        let mut digits = 0;
+        while self.decide(
+            key!([13, kind, digits]),
+            key!([13, kind, digits]),
+            wanted >> digits > 1,
+        ) {
+            digits += 1;
+        }
+        let mut number = 1;
+        for place in (0..digits).rev() {
+            let high = (number as u8).min(63);
+            let context = key!([14, kind, digits, place, high]);
+            let digit = self.decide(context, context, (wanted >> place) & 1 != 0);
+            number = (number << 1) | u32::from(digit);
+        }
+        number - 1
+    }
+
     /// Codes one decision with the mean of the chances in two contexts.
     #[inline(never)]
     fn decide(&mut self, first: u64, second: u64, wanted: bool) -> bool {
@@ -209,15 +244,7 @@ struct Way {
 /// Reads or writes a trie with letter numbers below `letters` through `coder`.
 /// Shorter patterns come first, because they predict the levels of a longer one.
 pub(crate) fn code<C: Coder>(coder: C, letters: u8, size: u32) -> (Trie, C) {
-    let unknown = Chance {
-        value: 0x8000,
-        count: 0,
-    };
-    let mut model = Model {
-        coder,
-        chances: vec![unknown; 1 << size],
-        shift: u64::BITS - size,
-    };
+    let mut model = Model::new(coder, size);
     let mut trie = Trie::default();
     let mut ways = vec![Way {
         parent: 0,

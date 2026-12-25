@@ -673,10 +673,7 @@ impl FontIndex {
             };
             let lower_fam = face.family.to_ascii_lowercase();
             let lower_ps = face.postscript.to_ascii_lowercase();
-            let fam_key: String = lower_fam
-                .chars()
-                .filter(|c| c.is_ascii_alphanumeric())
-                .collect();
+            let fam_key = ascii_key(&lower_fam);
             let same_family =
                 prefer_family_key.is_some_and(|pref| !pref.is_empty() && fam_key == pref);
             let matches_doc_lang = matches!(
@@ -754,11 +751,7 @@ impl FontIndex {
         family: &str,
         want_weight: u16,
     ) -> Option<(String, usize)> {
-        let target_key: String = family
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric())
-            .map(|c| c.to_ascii_lowercase())
-            .collect();
+        let target_key = ascii_key(family);
         if target_key.is_empty() {
             return None;
         }
@@ -768,29 +761,19 @@ impl FontIndex {
                 if face.style.italic || !face.style.is_bold() {
                     return None;
                 }
-                let key: String = face
-                    .family
-                    .chars()
-                    .filter(|c| c.is_ascii_alphanumeric())
-                    .map(|c| c.to_ascii_lowercase())
-                    .collect();
-                if key != target_key {
+                if ascii_key(&face.family) != target_key {
                     return None;
                 }
-                let path = self.paths.get(face.path_id as usize)?;
                 Some((
-                    (
-                        u8::from(face.is_hidden_ui),
-                        face.style.weight.abs_diff(want_weight),
-                        face.style.width.abs_diff(5),
-                        path.as_str(),
-                        face.face_index,
-                    ),
-                    (path.clone(), usize::from(face.face_index)),
+                    u64::from(face.is_hidden_ui) << 32
+                        | u64::from(face.style.weight.abs_diff(want_weight)) << 16
+                        | u64::from(face.style.width.abs_diff(FaceStyle::REGULAR.width)),
+                    self.paths.get(face.path_id as usize)?,
+                    face.face_index,
                 ))
             })
-            .min_by(|a, b| a.0.cmp(&b.0))
-            .map(|(_, hit)| hit)
+            .min()
+            .map(|(.., path, face_index)| (path.clone(), usize::from(face_index)))
     }
 
     /// Returns the faces of the family that `name` names. Each style
@@ -855,14 +838,18 @@ impl FontIndex {
     }
 }
 
+fn ascii_key(name: &str) -> String {
+    let mut key = name.to_ascii_lowercase();
+    key.retain(|c| c.is_ascii_alphanumeric());
+    key
+}
+
 /// Orders the faces of a family for a wanted style. The slope comes first,
 /// then the width, then the weight.
-fn style_distance(style: FaceStyle, want: FaceStyle) -> (bool, u16, u16) {
-    (
-        style.italic != want.italic,
-        style.width.abs_diff(want.width),
-        style.weight.abs_diff(want.weight),
-    )
+pub(crate) fn style_distance(style: FaceStyle, want: FaceStyle) -> u64 {
+    u64::from(style.italic != want.italic) << 32
+        | u64::from(style.width.abs_diff(want.width)) << 16
+        | u64::from(style.weight.abs_diff(want.weight))
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! The classes, the spaces and the character forms of math symbols.
 
 use super::tree::{Form, Operator, OperatorSize};
+use crate::cold_tables;
 
 /// The class of an atom of a formula. The order is the order of the rows and
 /// columns of [`SPACES`].
@@ -52,50 +53,12 @@ pub(super) fn class_of(operator: &Operator) -> Class {
         (Some(Form::Infix), _) | (None, OperatorSize::Fixed(_)) => return Class::Ordinary,
         (None, _) => {}
     }
-    match operator.symbol {
-        ',' | ';' => Class::Punctuation,
-        '\u{2140}'
-        | '\u{220F}'..='\u{2211}'
-        | '\u{222B}'..='\u{2233}'
-        | '\u{22C0}'..='\u{22C3}'
-        | '\u{27D5}'..='\u{27D7}'
-        | '\u{2A00}'..='\u{2A21}'
-        | '\u{2AFC}'
-        | '\u{2AFF}' => Class::Large,
-        '!' | '/' | '.' | '\u{2032}'..='\u{2037}' | '\u{2057}' => Class::Ordinary,
-        '+'
-        | '*'
-        | '\u{B1}'
-        | '\u{B7}'
-        | '\u{D7}'
-        | '\u{F7}'
-        | '\u{2020}'..='\u{2022}'
-        | '\u{2040}'..='\u{204E}'
-        | '\u{214B}'
-        | '\u{2212}'..='\u{2219}'
-        | '\u{2227}'..='\u{222A}'
-        | '\u{2238}'
-        | '\u{223E}'
-        | '\u{2240}'
-        | '\u{228C}'..='\u{228E}'
-        | '\u{2293}'..='\u{22A1}'
-        | '\u{22BA}'..='\u{22BD}'
-        | '\u{22C4}'..='\u{22C7}'
-        | '\u{22C9}'..='\u{22CC}'
-        | '\u{22CE}'..='\u{22CF}'
-        | '\u{22D2}'..='\u{22D3}'
-        | '\u{2305}'..='\u{2306}'
-        | '\u{25B3}'..='\u{25C3}'
-        | '\u{25CB}'
-        | '\u{25EB}'
-        | '\u{27C7}'
-        | '\u{27D1}'
-        | '\u{27E0}'..='\u{27E5}'
-        | '\u{29B5}'..='\u{29C8}'
-        | '\u{29F5}'..='\u{29FF}'
-        | '\u{2A22}'..='\u{2A65}'
-        | '\u{2A71}'..='\u{2A72}' => Class::Binary,
-        _ => Class::Relation,
+    match cold_tables::class(cold_tables::OPERATORS, operator.symbol) {
+        Some(0) => Class::Ordinary,
+        Some(1) => Class::Large,
+        Some(2) => Class::Binary,
+        Some(_) => Class::Punctuation,
+        None => Class::Relation,
     }
 }
 

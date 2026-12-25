@@ -10,7 +10,7 @@
 use weavon_tagsoup::TokenKind;
 
 use super::{Element, Sequence, TagClass, classify, tag_name};
-use crate::{PdfResult, pdf_err};
+use crate::{PdfResult, cold_tables, pdf_err};
 
 /// A token of a raw node of a sequence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,9 +154,7 @@ impl Parser<'_> {
             return Ok(None);
         }
         if self.stack.len() >= self.room {
-            return Err(pdf_err(
-                "The raw HTML nests deeper than the nesting limit of the document.",
-            ));
+            return Err(pdf_err(cold_tables::text(cold_tables::HTML_NESTING)));
         }
         self.stack.push(Frame {
             element,

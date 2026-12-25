@@ -43,6 +43,7 @@ use weavon_scene::FontId;
 
 use super::cjk::tategaki::UprightGraphics;
 use super::cjk::{self, EmphasisPosition, EmphasisStyle, TextAutospace, TextSpacingTrim};
+use super::cold_tables::{self, message};
 use super::css::{
     self, AlignItems, BoxRule, BreakAfter, BreakBefore, BreakInside, ContentItem, CounterStyle,
     Display, FlexBasis, FlexDirection, FlexWrap, FontFamily, JustifyContent, LeaderKind,
@@ -61,7 +62,7 @@ use super::math::{self, tex_to_text};
 use super::page_size::{PageSize, parse_points};
 use super::source::{BlankLine, BlockFormat, Edge, Pad, SourceLayout};
 use super::tags::{Attributes, HEADINGS, HeaderScope, Mark, StructTree, Tagger};
-use super::text::{cat_u, cat_u2, cat_us, cat2, cat3, concat_parts, push_num};
+use super::text::{cat_u, cat_u2, cat_us, cat2, cat3, push_num};
 use super::workers::serve;
 use weavon_data::push_u64;
 
@@ -369,7 +370,11 @@ impl DivStyle {
 
     /// Resolves the padding and the inner content width for a box of outer
     /// width `w`, scaling the horizontal insets when they leave no content.
+    /// Without a box, the padding is 0 and the content has the width `w`.
     fn content_padding(&self, w: f64) -> (BoxPadding, f64) {
+        if !self.has_box() {
+            return (BoxPadding::default(), w);
+        }
         let mut padding = self.resolved_padding();
         let max_total = (w - MIN_COLUMN_WIDTH.min(w * 0.5)).max(0.0);
         let total = padding.left + padding.right;
@@ -749,10 +754,9 @@ fn render_passes<'d>(
             if !converged {
                 layout.defer(Diagnostic::warning(
                     "W_PDF_TARGET_COUNTER_UNCONVERGED",
-                    cat_u(
-                        "CSS target-counter page numbers did not stabilize after ",
-                        MAX_TARGET_COUNTER_PASSES as u64,
-                        " layout passes; some page references may be approximate.",
+                    message(
+                        cold_tables::COUNTER_UNCONVERGED,
+                        &[&MAX_TARGET_COUNTER_PASSES.to_string()],
                     ),
                 ));
             }

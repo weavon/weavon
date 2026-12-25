@@ -157,9 +157,7 @@ impl Fonts {
         let entries = normal.1.len() + cjk_first.as_ref().map_or(0, |chain| chain.1.len());
         self.chain_entries = self.chain_entries.saturating_add(entries);
         if self.chain_entries > MAX_CHAIN_ENTRIES {
-            return Err(pdf_err(
-                "The document has too many different font-family lists.",
-            ));
+            return Err(pdf_err(cold_tables::text(cold_tables::FAMILY_LISTS_LIMIT)));
         }
         self.css_stacks.insert(
             key,
@@ -209,18 +207,17 @@ impl Fonts {
     /// counts first, then the width, then the weight. A missing style takes
     /// the nearest face, which [`Fonts::variant`] then styles.
     fn best_style(&self, faces: &[FaceId], font: Font) -> Option<usize> {
-        let weight = if font.bold() { 700 } else { 400 };
+        let want = FaceStyle {
+            weight: if font.bold() { 700 } else { 400 },
+            italic: font.italic(),
+            ..FaceStyle::REGULAR
+        };
         faces
             .iter()
             .filter_map(|face| {
                 let entry = self.faces.get(face.0)?;
                 let style = entry.data.face().style();
-                let rank = (
-                    style.italic != font.italic(),
-                    style.width.abs_diff(5),
-                    style.weight.abs_diff(weight),
-                );
-                Some((rank, face.0))
+                Some((font_index::style_distance(style, want), face.0))
             })
             .min()
             .map(|(_, index)| index)
