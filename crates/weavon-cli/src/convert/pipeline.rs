@@ -759,6 +759,7 @@ fn prepare_writer(
         }
     }
     reader_options.abbreviations = abbreviations(settings, data_dir, context)?;
+    input::warn_deprecated_reader(&from_spec.name, &to_spec.name, context);
     let file_metadata = Some(if settings.metadata_files.is_empty() {
         weavon::ast::Meta::default()
     } else {
