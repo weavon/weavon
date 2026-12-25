@@ -311,7 +311,31 @@ impl<'a> Layout<'a> {
                 &[][..],
             ),
         };
-        self.run(text, font, math_font, pairs, size, 0.0)
+        let rendered: String = text
+            .chars()
+            .map(|c| render::variant_char(pairs, c))
+            .collect();
+        let m = self.measure_glyph_run(text, &rendered, math_font, size);
+        let mut out = LayoutBox {
+            width: m.width,
+            ascent: m.ascent,
+            descent: m.descent,
+            elems: Vec::new(),
+        };
+        if !rendered.is_empty() {
+            self.emit(1)?;
+            out.elems.push(Elem::Text {
+                x: m.width / 2.0,
+                y: 0.0,
+                width: m.width,
+                size,
+                stretch: 1.0,
+                font,
+                math_font,
+                text: rendered,
+            });
+        }
+        Ok(out)
     }
 
     /// Measures a glyph run, keeping pre-mapping heuristic spacing for
@@ -333,44 +357,6 @@ impl<'a> Layout<'a> {
         } else {
             measured
         }
-    }
-
-    /// A glyph run with its baseline `shift` below the baseline of the box.
-    fn run(
-        &mut self,
-        text: &str,
-        font: Font,
-        math_font: MathFont,
-        pairs: &[(char, char)],
-        size: f64,
-        shift: f64,
-    ) -> Result<LayoutBox, Unsupported> {
-        let rendered: String = text
-            .chars()
-            .map(|c| render::variant_char(pairs, c))
-            .collect();
-        let m = self.measure_glyph_run(text, &rendered, math_font, size);
-        let width = m.width;
-        let mut out = LayoutBox {
-            width,
-            ascent: m.ascent - shift,
-            descent: m.descent + shift,
-            elems: Vec::new(),
-        };
-        if !rendered.is_empty() {
-            self.emit(1)?;
-            out.elems.push(Elem::Text {
-                x: width / 2.0,
-                y: shift,
-                width,
-                size,
-                stretch: 1.0,
-                font,
-                math_font,
-                text: rendered,
-            });
-        }
-        Ok(out)
     }
 
     fn text(
@@ -396,15 +382,16 @@ impl<'a> Layout<'a> {
         } else {
             s
         };
-        let (font, math_font, pairs) =
-            variant.map_or((Font::default(), MathFont::Roman, &[][..]), variant_font);
-        let rendered: String = text
-            .chars()
-            .map(|c| render::variant_char(pairs, c))
-            .collect();
-        let m = self.measure_glyph_run(text, &rendered, math_font, size);
-        let shift = (m.ascent - m.descent) / 2.0 - ctx.axis();
-        self.run(text, font, math_font, pairs, size, shift)
+        let glyph = self.glyph(text, variant, false, size)?;
+        let shift = (glyph.ascent - glyph.descent) / 2.0 - ctx.axis();
+        let mut out = LayoutBox {
+            width: glyph.width,
+            ascent: glyph.ascent - shift,
+            descent: glyph.descent + shift,
+            elems: Vec::new(),
+        };
+        out.put(glyph, 0.0, shift);
+        Ok(out)
     }
 
     fn scripts(
@@ -525,16 +512,8 @@ impl<'a> Layout<'a> {
             descent: body.descent.max(bottom + t),
             elems: vec![shapes::radical(sign, body.width + pad, top, bottom, s)],
         };
-        if x0 > 0.0 {
-            let elems = std::mem::take(&mut out.elems);
-            out.put(
-                LayoutBox {
-                    elems,
-                    ..LayoutBox::default()
-                },
-                x0,
-                0.0,
-            );
+        for elem in &mut out.elems {
+            elem.shift(x0, 0.0);
         }
         out.put(body, x0 + sign, 0.0);
         if let (Some(index), Some((x, y))) = (index, index_at) {
