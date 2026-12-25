@@ -930,6 +930,143 @@ fn a_joined_file_build_with_x_charts_warns_once_across_outputs() {
 }
 
 #[test]
+fn a_joined_build_with_project_rst_or_ipynb_reuses_run_format_parts_across_outputs() {
+    use std::io::{Read as _, Write as _};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::thread;
+
+    let rst_body = b"Remote\n======\n\nRemote *rst* body.\n".to_vec();
+    let nb_body = br#"{"cells":[{"cell_type":"markdown","metadata":{},"source":["Remote notebook"]}],"metadata":{},"nbformat":4,"nbformat_minor":5}"#.to_vec();
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_flag = Arc::clone(&stop);
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_server = Arc::clone(&hits);
+    let server = thread::spawn(move || {
+        for incoming in listener.incoming() {
+            if stop_flag.load(Ordering::Acquire) {
+                break;
+            }
+            let Ok(mut stream) = incoming else {
+                break;
+            };
+            if stop_flag.load(Ordering::Acquire) {
+                break;
+            }
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            if n == 0 {
+                continue;
+            }
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let path = req
+                .lines()
+                .next()
+                .and_then(|line| line.split_whitespace().nth(1))
+                .unwrap_or("");
+            hits_server.fetch_add(1, Ordering::AcqRel);
+            let (status, content_type, body): (&str, &str, &[u8]) = match path {
+                "/a.md" => ("200 OK", "text/plain; charset=utf-8", &rst_body),
+                "/nb.md" => ("200 OK", "application/json; charset=utf-8", &nb_body),
+                _ => ("404 Not Found", "text/plain", b"not found"),
+            };
+            let header = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(header.as_bytes());
+            let _ = stream.write_all(body);
+        }
+    });
+    struct StopServer(
+        std::net::SocketAddr,
+        Arc<AtomicBool>,
+        Option<thread::JoinHandle<()>>,
+    );
+    impl Drop for StopServer {
+        fn drop(&mut self) {
+            self.1.store(true, Ordering::Release);
+            let _ = TcpStream::connect(self.0);
+            if let Some(handle) = self.2.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+    let _guard = StopServer(addr, stop, Some(server));
+    let base = format!("http://{addr}");
+
+    let rst_work = Work::new("project-rst-url");
+    rst_work.write("weavon.yaml", "from: rst\n");
+    rst_work.run(&["trust"]);
+    rst_work.write("b.md", "Local\n=====\n\nLocal *rst* body.\n");
+    let rst_url = format!("{base}/a.md");
+    hits.store(0, Ordering::Release);
+    let (code, _, stderr) =
+        rst_work.output(&["build", &rst_url, "b.md", "-o", "o.html", "-o", "o.tex"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(hits.load(Ordering::Acquire), 1, "URL must be fetched once");
+    let rst_html = fs::read_to_string(rst_work.0.join("o.html")).unwrap();
+    let rst_tex = fs::read_to_string(rst_work.0.join("o.tex")).unwrap();
+    assert_in_order(&rst_html, &["Remote", "<em>rst</em>", "Local"]);
+    assert_in_order(&rst_tex, &["Remote", "\\emph{rst}", "Local"]);
+
+    fs::write(rst_work.0.join("latin1.md"), b"h\xe9llo *rst*\n").unwrap();
+    let (warn_code, _, warn_stderr) = rst_work.output(&[
+        "build",
+        "latin1.md",
+        "b.md",
+        "-o",
+        "warn.html",
+        "-o",
+        "warn.tex",
+    ]);
+    assert_eq!(warn_code, 0, "{warn_stderr}");
+    assert_eq!(
+        warn_stderr.matches("W_NOT_UTF8_ENCODED").count(),
+        1,
+        "{warn_stderr}"
+    );
+    let warn_html = fs::read_to_string(rst_work.0.join("warn.html")).unwrap();
+    let warn_tex = fs::read_to_string(rst_work.0.join("warn.tex")).unwrap();
+    assert!(warn_html.contains("<em>rst</em>"), "{warn_html}");
+    assert!(warn_tex.contains("\\emph{rst}"), "{warn_tex}");
+
+    let nb_work = Work::new("project-ipynb-url");
+    nb_work.write("weavon.yaml", "from: ipynb\n");
+    nb_work.run(&["trust"]);
+    nb_work.write(
+        "local.md",
+        r#"{"cells":[{"cell_type":"markdown","metadata":{},"source":["Local notebook"]}],"metadata":{},"nbformat":4,"nbformat_minor":5}"#,
+    );
+    let nb_url = format!("{base}/nb.md");
+    hits.store(0, Ordering::Release);
+    let (nb_code, _, nb_stderr) = nb_work.output(&[
+        "build", &nb_url, "local.md", "-o", "nb1.html", "-o", "nb2.html",
+    ]);
+    assert_eq!(nb_code, 0, "{nb_stderr}");
+    assert_eq!(hits.load(Ordering::Acquire), 1, "URL must be fetched once");
+    let nb1_html = fs::read_to_string(nb_work.0.join("nb1.html")).unwrap();
+    let nb2_html = fs::read_to_string(nb_work.0.join("nb2.html")).unwrap();
+    assert_in_order(&nb1_html, &["Remote notebook", "Local notebook"]);
+    assert_in_order(&nb2_html, &["Remote notebook", "Local notebook"]);
+
+    let (diff_code, _, diff_stderr) = nb_work.output(&[
+        "build",
+        &nb_url,
+        "local.md",
+        "-o",
+        "nb_diff.html",
+        "-o",
+        "nb_diff.tex",
+    ]);
+    assert_eq!(diff_code, 6, "{diff_stderr}");
+}
+
+#[test]
 fn a_given_format_reads_each_input_and_a_project_format_reads_markdown() {
     let work = Work::new("from");
     work.write("plain.txt", "x,y\n1,2\n");
