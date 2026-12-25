@@ -143,7 +143,16 @@ fn expression(exp: &Exp) -> String {
             }
         }
         Exp::Limits(body) | Exp::Display(_, body) => expression(body),
-        Exp::Sized(size, body) => format!("#scale(x: {size}, y: {size})[${}$]", expression(body)),
+        Exp::Sized(size, body) => [
+            "#scale(x: ",
+            size,
+            ", y: ",
+            size,
+            ")[$",
+            &expression(body),
+            "$]",
+        ]
+        .concat(),
         Exp::Enclose(notation, body) => {
             let body = expression(body);
             let (open, close) = weavon_ast::match_name! { *notation,
@@ -152,7 +161,7 @@ fn expression(exp: &Exp) -> String {
                 "downdiagonalstrike" => ("cancel(", ", inverted: #true)"),
                 _ => ("cancel(", ", cross: #true)"),
             };
-            format!("{open}{body}{close}")
+            [open, &body, close].concat()
         }
         Exp::Phantom(body) => weavon_ast::join_text!("#hide[$", expression(body), "$]"),
         Exp::Table { rows, .. } => table_rows(rows, " & ", "\\\n"),
@@ -184,7 +193,7 @@ fn scripts(
             _ => None,
         };
         if let Some((name, label)) = script {
-            return format!("{name}({}, {})", expression(body), expression(label));
+            return [name, "(", &expression(body), ", ", &expression(label), ")"].concat();
         }
     }
     let mut output = base_text.map_or_else(|| expression(base), str::to_owned);
@@ -240,7 +249,7 @@ fn accent(body: &Exp, mark: &str) -> String {
                 "⏜" => "^paren.t",
                 _ => "_paren.b",
             };
-            return format!("{}{suffix}", expression(body));
+            return weavon_ast::join_text!(expression(body), suffix);
         },
         _ => "",
     };
@@ -322,12 +331,12 @@ fn fenced(open: Option<&str>, body: &[Exp], close: Option<&str>) -> String {
             unpaired_delimiter(close).into(),
         ),
     };
-    format!("{open}{value}{close}")
+    [&*open, &value, &*close].concat()
 }
 
 fn unpaired_delimiter(text: &str) -> String {
     weavon_ast::match_name! { text,
-        "(" | ")" | "[" | "]" | "|" => format!("\\{text}"),
+        "(" | ")" | "[" | "]" | "|" => weavon_ast::join_text!("\\", text),
         _ => text.into(),
     }
 }
@@ -348,7 +357,7 @@ fn styled(style: &str, body: &str) -> String {
         "monospace" => ("mono(", ")"),
         _ => return body.into(),
     };
-    format!("{open}{body}{close}")
+    [open, body, close].concat()
 }
 
 fn quote(text: &str) -> String {
@@ -371,7 +380,7 @@ fn symbol(text: &str) -> String {
     weavon_ast::match_name! { text,
         // `\setminus` is a backslash: <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> escapes it with no spaces.
         "(" | ")" | "[" | "]" | "|" | "," | ";" | "/" | "$" | "#" | "_" | "^" | "\\" => {
-            format!("\\{text}")
+            weavon_ast::join_text!("\\", text)
         },
         _ => crate::typst_symbols::name(text).unwrap_or(text).into(),
     }

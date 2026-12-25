@@ -380,33 +380,39 @@ fn pdf_size(bytes: &[u8]) -> Option<ImageSize> {
     None
 }
 
+/// Reads the size from one WebP chunk. The outer `None` means that a chunk of
+/// this `kind` has no size.
+pub(crate) fn webp_frame(kind: &[u8], data: &[u8]) -> Option<Option<ImageSize>> {
+    let sides: fn(&[u8]) -> Option<(u32, u32)> = match kind {
+        b"VP8X" => |data| {
+            let side = |offset| -> Option<u32> {
+                let [a, b, c] = take(data, offset)?;
+                Some(u32::from_le_bytes([a, b, c, 0]) + 1)
+            };
+            Some((side(4)?, side(7)?))
+        },
+        b"VP8L" if data.first() == Some(&0x2f) => |data| {
+            let bits = u32::from_le_bytes(take(data, 1)?);
+            Some(((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1))
+        },
+        b"VP8 " if data.get(3..6) == Some(&[0x9d, 0x01, 0x2a]) => |data| {
+            let side = |offset| -> Option<u32> {
+                Some(u32::from(u16::from_le_bytes(take(data, offset)?) & 0x3fff))
+            };
+            Some((side(6)?, side(8)?))
+        },
+        _ => return None,
+    };
+    Some(sides(data).map(|(width, height)| ImageSize::pixels(width, height)))
+}
+
 fn webp_size(bytes: &[u8]) -> Option<ImageSize> {
     let mut chunks = bytes.get(12..)?;
     while let Some(header) = chunks.get(..8) {
         let len = u32::from_le_bytes(take(header, 4)?) as usize;
         let data = chunks.get(8..)?.get(..len)?;
-        match &header[..4] {
-            b"VP8X" => {
-                let read = |offset| -> Option<u32> {
-                    let [a, b, c] = take(data, offset)?;
-                    Some(u32::from_le_bytes([a, b, c, 0]) + 1)
-                };
-                return Some(ImageSize::pixels(read(4)?, read(7)?));
-            }
-            b"VP8L" if data.first() == Some(&0x2f) => {
-                let bits = u32::from_le_bytes(take(data, 1)?);
-                return Some(ImageSize::pixels(
-                    (bits & 0x3fff) + 1,
-                    ((bits >> 14) & 0x3fff) + 1,
-                ));
-            }
-            b"VP8 " if data.get(3..6) == Some(&[0x9d, 0x01, 0x2a]) => {
-                let dim = |offset| -> Option<u32> {
-                    Some(u32::from(u16::from_le_bytes(take(data, offset)?) & 0x3fff))
-                };
-                return Some(ImageSize::pixels(dim(6)?, dim(8)?));
-            }
-            _ => {}
+        if let Some(size) = webp_frame(&header[..4], data) {
+            return size;
         }
         chunks = chunks.get(8..)?.get(len..)?.get(len % 2..)?;
     }

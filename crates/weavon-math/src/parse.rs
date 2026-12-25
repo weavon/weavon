@@ -96,9 +96,12 @@ const STYLES: &[&str] = &[
 ];
 
 /// Function names that take their scripts above and below in display math.
-const LIMIT_FUNCS: &[&str] = &[
-    "Pr", "det", "gcd", "inf", "lim", "liminf", "limsup", "max", "min", "sup",
-];
+fn takes_limits(name: &str) -> bool {
+    weavon_ast::is_name!(
+        name,
+        "Pr" | "det" | "gcd" | "inf" | "lim" | "liminf" | "limsup" | "max" | "min" | "sup"
+    )
+}
 
 /// The nesting levels that one command counts. The function that reads a
 /// command uses much more stack than the function that reads a group. With
@@ -164,23 +167,21 @@ pub(crate) fn is_tex_space(c: char) -> bool {
 }
 
 /// The names of the control characters in the messages of the oracle.
-const ESCAPES: [&str; 32] = [
-    "NUL", "SOH", "STX", "ETX", "EOT", "ENQ", "ACK", "a", "b", "t", "n", "v", "f", "r", "SO", "SI",
-    "DLE", "DC1", "DC2", "DC3", "DC4", "NAK", "SYN", "ETB", "CAN", "EM", "SUB", "ESC", "FS", "GS",
-    "RS", "US",
-];
+const ESCAPES: &str = "\
+    NUL SOH STX ETX EOT ENQ ACK a b t n v f r SO SI DLE DC1 DC2 DC3 DC4 NAK SYN ETB \
+    CAN EM SUB ESC FS GS RS US";
 
 /// The name of a control character in a message of the oracle.
 fn escape(c: char) -> Option<&'static str> {
     match c {
         '\u{7f}' => Some("DEL"),
-        c => ESCAPES.get(c as usize).copied(),
+        c => ESCAPES.split(' ').nth(c as usize),
     }
 }
 
 /// Reports whether `c` cannot stand in a list or as a script.
 fn is_stray(c: char) -> bool {
-    matches!(c, '}' | '&' | '$' | '#' | '"') || (escape(c).is_some() && !is_tex_space(c))
+    matches!(c, '}' | '&' | '$' | '#' | '"') || ((c < ' ' || c == '\u{7f}') && !is_tex_space(c))
 }
 
 /// A character as the oracle shows it in a message.

@@ -99,7 +99,7 @@ impl W<'_> {
                 }
                 Doc::default()
             }
-            None => tape_to_doc(&self.tape(|w| w.document(blocks))?),
+            None => tape_to_doc(&self.tape(&mut |w| w.document(blocks))?),
         };
         context
             .0
@@ -231,119 +231,6 @@ fn div_section(mut blocks: &[Block]) -> Option<i64> {
     }
 }
 
-/// Returns the lowest heading level anywhere in `blocks`, including inside
-/// containers and footnotes, matching Pandoc's `query` over headings for TOC
-/// section numbering.
-fn lowest_level(blocks: &[Block]) -> Option<i64> {
-    enum Work<'a> {
-        Blocks(&'a [Block]),
-        Inlines(&'a [Inline]),
-    }
-    let mut lowest: Option<i64> = None;
-    let mut stack = vec![Work::Blocks(blocks)];
-    while let Some(item) = stack.pop() {
-        match item {
-            Work::Blocks(list) => {
-                for block in list {
-                    match block {
-                        Block::Header(b) => {
-                            let (level, _, inlines) = &**b;
-                            lowest = Some(lowest.map_or(*level, |l| l.min(*level)));
-                            stack.push(Work::Inlines(inlines));
-                        }
-                        Block::Plain(inlines) | Block::Para(inlines) => {
-                            stack.push(Work::Inlines(inlines));
-                        }
-                        Block::LineBlock(lines) => {
-                            for line in lines {
-                                stack.push(Work::Inlines(line));
-                            }
-                        }
-                        Block::BlockQuote(inner) => stack.push(Work::Blocks(inner)),
-                        Block::Div(b) => stack.push(Work::Blocks(&b.1)),
-                        Block::BulletList(items) => {
-                            for item in items {
-                                stack.push(Work::Blocks(item));
-                            }
-                        }
-                        Block::OrderedList(b) => {
-                            for item in &b.1 {
-                                stack.push(Work::Blocks(item));
-                            }
-                        }
-                        Block::DefinitionList(items) => {
-                            for (term, defs) in items {
-                                stack.push(Work::Inlines(term));
-                                for def in defs {
-                                    stack.push(Work::Blocks(def));
-                                }
-                            }
-                        }
-                        Block::Figure(b) => {
-                            let (_, caption, inner) = &**b;
-                            if let Some(short) = &caption.short {
-                                stack.push(Work::Inlines(short));
-                            }
-                            stack.push(Work::Blocks(&caption.long));
-                            stack.push(Work::Blocks(inner));
-                        }
-                        Block::Table(table) => {
-                            if let Some(short) = &table.caption.short {
-                                stack.push(Work::Inlines(short));
-                            }
-                            stack.push(Work::Blocks(&table.caption.long));
-                            for row in &table.head.rows {
-                                for cell in &row.cells {
-                                    stack.push(Work::Blocks(&cell.content));
-                                }
-                            }
-                            for body in &table.bodies {
-                                for row in body.head.iter().chain(body.body.iter()) {
-                                    for cell in &row.cells {
-                                        stack.push(Work::Blocks(&cell.content));
-                                    }
-                                }
-                            }
-                            for row in &table.foot.rows {
-                                for cell in &row.cells {
-                                    stack.push(Work::Blocks(&cell.content));
-                                }
-                            }
-                        }
-                        Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => {}
-                    }
-                }
-            }
-            Work::Inlines(list) => {
-                for inline in list {
-                    match inline {
-                        Inline::Note(inner) => stack.push(Work::Blocks(inner)),
-                        Inline::Emph(c)
-                        | Inline::Underline(c)
-                        | Inline::Strong(c)
-                        | Inline::Strikeout(c)
-                        | Inline::Superscript(c)
-                        | Inline::Subscript(c)
-                        | Inline::SmallCaps(c)
-                        | Inline::Quoted(_, c) => stack.push(Work::Inlines(c)),
-                        Inline::Link(b) | Inline::Image(b) => stack.push(Work::Inlines(&b.1)),
-                        Inline::Span(b) => stack.push(Work::Inlines(&b.1)),
-                        Inline::Cite(b) => {
-                            for cit in &b.0 {
-                                stack.push(Work::Inlines(&cit.prefix));
-                                stack.push(Work::Inlines(&cit.suffix));
-                            }
-                            stack.push(Work::Inlines(&b.1));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-    }
-    lowest
-}
-
 impl<'d> TocScan<'d> {
     /// Counts a numbered heading.
     fn advance(&mut self, level: i64) {
@@ -389,16 +276,17 @@ impl W<'_> {
             open: Vec::new(),
             entries: Vec::new(),
             counters: Vec::new(),
-            base: lowest_level(blocks).unwrap_or(1),
+            // The oracle also counts the headings in the notes.
+            base: crate::headings_and_breaks(blocks).0.unwrap_or(1),
             section_id: None,
         };
         self.toc_scan(blocks, &mut scan)?;
         let mut index = 0;
-        let toc = self.tape(|w| {
+        let toc = self.tape(&mut |w| {
             let start = w.out.mark();
             w.toc_items(&scan.entries, &mut index, 0)?;
             if w.opts.reference_location == ReferenceLocation::EndOfBlock
-                && w.below(start, true, |w| {
+                && w.below(start, true, &mut |w| {
                     let start = w.out.mark();
                     w.write_pending(&[])?;
                     w.out.chomp(start);
@@ -548,7 +436,7 @@ impl W<'_> {
     fn toc_entry(&mut self, entry: &TocEntry<'_>) -> Result<()> {
         let outer = std::mem::replace(&mut self.in_toc, true);
         let images = self.images;
-        let inner = self.tape(|w| w.toc_entry_text(entry));
+        let inner = self.tape(&mut |w| w.toc_entry_text(entry));
         self.in_toc = outer;
         let inner = inner?;
         let has_image = self.images != images;

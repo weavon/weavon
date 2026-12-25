@@ -72,7 +72,8 @@ impl W<'_> {
         let inner = if same_as_url {
             Tape::default()
         } else {
-            self.repeated(true, |w| w.write_inlines(content, false))?.0
+            self.repeated(true, &mut |w| w.write_inlines(content, false))?
+                .0
         };
         let has_nested = self.images != images || self.links != links;
         if self.is_wikilink_image(attr) {
@@ -105,7 +106,7 @@ impl W<'_> {
         same_as_url: bool,
     ) -> Result<()> {
         self.images += 1;
-        let (first, second) = self.repeated(true, |w| w.write_inlines(content, false))?;
+        let (first, second) = self.repeated(true, &mut |w| w.write_inlines(content, false))?;
         if self.opts.reference_links {
             let label = if same_as_url {
                 String::new()
@@ -170,7 +171,7 @@ impl W<'_> {
     pub(crate) fn repeated(
         &mut self,
         label: bool,
-        render: impl Fn(&mut Self) -> Result<()>,
+        render: &mut dyn FnMut(&mut Self) -> Result<()>,
     ) -> Result<(Tape, Option<Tape>)> {
         // Each repeat can double the number of notes in a nested image label.
         const MAX_REPEAT_DEPTH: usize = 3;
@@ -179,7 +180,7 @@ impl W<'_> {
         let messages = self.messages.len();
         let depth = self.image_label_depth;
         self.image_label_depth += usize::from(label);
-        let first = self.tape(&render)?;
+        let first = self.tape(render)?;
         let mut second = None;
         if (self.note_count != notes
             || self
@@ -193,7 +194,7 @@ impl W<'_> {
             self.image_label_depth = depth + 1;
             self.image_label_repeats += 1;
             let messages = self.messages.len();
-            second = Some(self.tape(&render)?);
+            second = Some(self.tape(render)?);
             let repeated = self.messages.split_from(messages);
             self.messages.extend(repeated.into_iter().filter(|message| {
                 !matches!(

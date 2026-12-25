@@ -103,7 +103,7 @@ impl W<'_> {
             return self.enclosed(note, "{>>", "<<}");
         }
         // The notes of the comment take their numbers before the range.
-        let note = self.tape(|w| w.enclosed(note, "{>>", "<<}"))?;
+        let note = self.tape(&mut |w| w.enclosed(note, "{>>", "<<}"))?;
         let range = match range {
             [Inline::Span(b)]
                 if b.0.id.is_empty()

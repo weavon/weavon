@@ -6,10 +6,10 @@ use super::groups::paired_bars;
 use super::text::padded_text;
 use super::text_commands::text_command;
 use super::{
-    LIMIT_FUNCS, Parser, Stop, Target, char_class, char_text, classed, compound_operator, flatten,
-    is_tex_space, primes, quoted, single,
+    Parser, Stop, Target, char_class, char_text, classed, compound_operator, flatten, is_tex_space,
+    primes, quoted, single, takes_limits,
 };
-use crate::symbols::negation;
+use crate::symbols::{is_delimiter, negation};
 use crate::tree::{Aligns, Alphabet, Class, Exp, Mark, Space, Wrap};
 
 const fn space(width: &'static str, text: &'static str) -> Space {
@@ -165,24 +165,20 @@ fn lookup_size(name: &str) -> Option<&'static str> {
     })
 }
 
-/// The class and the text of the delimiter command `name`, when the sorted
-/// list `accepted` holds it.
-pub(super) fn delimiter_command(
-    name: &str,
-    is_accepted: fn(&str) -> bool,
-) -> Option<(Class, &'static str)> {
+/// The class and the text of the delimiter command `name`.
+pub(super) fn delimiter_command(name: &str) -> Option<(Class, &'static str)> {
     weavon_ast::match_name! { name,
         "{" => Some((Class::Open, "{")),
         "}" => Some((Class::Close, "}")),
         "|" => Some((Class::Close, "\u{2225}")),
-        _ => is_accepted(name).then(|| symbol(name)).flatten(),
+        _ => is_delimiter(name).then(|| symbol(name)).flatten(),
     }
 }
 
 pub(super) fn symbol(name: &str) -> Option<(Class, &'static str)> {
     let (class, text) = crate::symbols::symbol(name)?;
     let class = match class {
-        Class::Func if LIMIT_FUNCS.contains(&name) => Class::FuncLimits,
+        Class::Func if takes_limits(name) => Class::FuncLimits,
         other => other,
     };
     Some((class, text))

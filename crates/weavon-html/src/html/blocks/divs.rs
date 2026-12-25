@@ -110,15 +110,7 @@ impl Html<'_> {
             attr.classes.first().map(Text::as_str),
             content.split_first(),
         ) {
-            let (level, heading, inlines) = &**b;
-            let section = LooseSection {
-                level: *level,
-                heading,
-                inlines,
-                rest,
-                rest_spans: None,
-            };
-            return self.loose_section(attr, &section, depth, extra);
+            return self.loose_section(attr, b, rest, depth, extra);
         }
         // Pandoc writes a wrapper div with one block as that block, with the
         // attributes of the div after its own. On the section path, one
@@ -127,7 +119,10 @@ impl Html<'_> {
         let one_section = || {
             sections
                 && matches!(content.first(), Some(Block::Header(..)))
-                && self.section_spans(content).first() == Some(&content.len())
+                && self
+                    .placed(content)
+                    .first()
+                    .is_some_and(|first| first.span == content.len())
         };
         if wrapper_value(attr) == Some("1") && (content.len() == 1 || one_section()) {
             // Pandoc computes the attributes of the wrapper after its block,
@@ -135,9 +130,9 @@ impl Html<'_> {
             let (attrs, later) = self.warn_later(|w| w.wrapper_attrs(attr, extra));
             let written = if sections {
                 self.enter(depth).and_then(|depth| {
-                    let spans = self.section_spans(content);
-                    match self.section_unit(content, &spans, 0) {
-                        Some(unit) => self.unit_at_level(unit, depth, &attrs),
+                    let content = self.placed(content);
+                    match self.section_unit(&content, 0) {
+                        Some(unit) => self.unit_at_level(&unit, depth, &attrs),
                         None => Ok(()),
                     }
                 })
@@ -185,12 +180,10 @@ impl Html<'_> {
         if self.options.table_of_contents && self.options.template.is_some() {
             self.toc_hidden = hidden || self.section_unit_count(content) != 1;
         }
-        let pauses = self.slides.is_some() && content.iter().any(slides::is_pause);
-        let body = match (sections, pauses) {
-            (true, true) => self.section_content(content, None, depth, separator, &[]),
-            (true, false) => self.section_units(content, None, depth, separator, &[]),
-            (false, true) => self.block_content(content, depth, separator, &[]),
-            (false, false) => self.lines(content, depth, separator, &[]),
+        let body = if sections {
+            self.section_content(&self.placed(content), depth, separator, &[])
+        } else {
+            self.block_content(content, depth, separator, &[])
         };
         self.toc_hidden = hidden;
         self.plain_paragraphs = outer_plain;
@@ -229,7 +222,7 @@ impl Html<'_> {
         pairs.extend(callout.extra_attrs.iter().cloned());
         // The attributes come after the content in Pandoc, and so do their warnings.
         let (mut attrs, later) =
-            self.warn_later(|w| w.attrs(&Attr::new(callout.id.clone(), classes, pairs)));
+            self.attrs_warn_later(&Attr::new(callout.id.clone(), classes, pairs));
         attrs.extend(extra);
         let title = match &callout.title {
             Some(title) => self.escape(title),

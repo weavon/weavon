@@ -34,23 +34,16 @@ impl LatexWriter<'_> {
         });
         let suffix = clean_suffix(suffix, labels);
         let suffix_tape = self.record(|w| w.write_inlines(&suffix))?;
-        match (prefix_tape.is_empty(), suffix_tape.is_empty()) {
-            (true, true) => {
-                self.out.recycle(prefix_tape);
-                self.out.recycle(suffix_tape);
-            }
-            (true, false) => {
-                self.out.recycle(prefix_tape);
+        // A prefix without a suffix still needs both pairs of brackets.
+        let mut shown = false;
+        for tape in [prefix_tape, suffix_tape] {
+            shown |= !tape.is_empty();
+            if shown {
                 self.out.text("[");
-                self.emit(suffix_tape);
+                self.emit(tape);
                 self.out.text("]");
-            }
-            (false, _) => {
-                self.out.text("[");
-                self.emit(prefix_tape);
-                self.out.text("][");
-                self.emit(suffix_tape);
-                self.out.text("]");
+            } else {
+                self.out.recycle(tape);
             }
         }
         self.out.text_parts(&["{", key, "}"]);

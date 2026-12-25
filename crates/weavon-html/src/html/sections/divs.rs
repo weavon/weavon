@@ -16,16 +16,17 @@ pub(in super::super) fn holds_a_section_div(blocks: &[Block]) -> bool {
     false
 }
 
-/// The part that a div plays on the section path.
+/// The part that a div plays on the section path. The boxes keep it small,
+/// because each block of the path passes through a [`Unit`].
 pub(in super::super) enum DivPart<'a> {
     /// A `div` (or a `section` element for the class `section` in HTML5)
     /// whose blocks group their own sections.
     Block,
     /// The div adds nothing to its first heading but an identifier, so the
     /// heading starts its own section with these attributes.
-    Heading(LeadingHeading<'a>),
+    Heading(Box<LeadingHeading<'a>>),
     /// The div is the section element of its first heading.
-    Section(SectionAttr, LeadingHeading<'a>),
+    Section(Box<(SectionAttr, LeadingHeading<'a>)>),
 }
 
 /// Decides the part of a div on the section path. `tools/sections.py`
@@ -81,12 +82,12 @@ pub(in super::super) fn div_part<'a>(
         if attr.id.is_empty() {
             attr.id.clone_from(&div.id);
         }
-        return DivPart::Heading(LeadingHeading {
+        return DivPart::Heading(Box::new(LeadingHeading {
             level,
             attr,
             inlines,
             rest,
-        });
+        }));
     }
     // A heading with the identifier of the div gives it to the section only.
     let (section_id, header_id) = if div.id.is_empty() || div.id == header.id {
@@ -109,7 +110,7 @@ pub(in super::super) fn div_part<'a>(
         .filter(|(key, value)| !is_section_key(key, value))
         .cloned()
         .collect();
-    DivPart::Section(
+    DivPart::Section(Box::new((
         SectionAttr {
             id: section_id,
             classes: section_classes,
@@ -122,15 +123,14 @@ pub(in super::super) fn div_part<'a>(
             inlines,
             rest,
         },
-    )
+    )))
 }
 
 impl Html<'_> {
     /// Renders a div that is the section element of its first heading.
     pub(super) fn div_section(
         &mut self,
-        section: &SectionAttr,
-        heading: &LeadingHeading<'_>,
+        (section, heading): &(SectionAttr, LeadingHeading<'_>),
         depth: usize,
         extra: &[(String, String)],
     ) -> Result<()> {
@@ -140,6 +140,7 @@ impl Html<'_> {
             inlines,
             rest,
         } = heading;
+        let rest = self.placed(rest);
         let number = self.next_section_number(level, header)?;
         let id = if section.id.is_empty() {
             &header.id
@@ -152,8 +153,7 @@ impl Html<'_> {
                 level,
                 heading: header,
                 inlines,
-                rest,
-                rest_spans: None,
+                rest: &rest,
             };
             let attrs = self.div_section_attrs(section, level, number.as_ref(), extra);
             return self.slide_section(slides, &slide, &attrs, number.as_ref(), depth);
@@ -166,9 +166,11 @@ impl Html<'_> {
         self.out.newline();
         self.header(level, header, Attrs::new(), number.as_ref(), inlines, depth)?;
         self.flush_after_block(false, &[])?;
-        self.stream_section_children(rest, |w| w.section_children(rest, None, depth, &[]))?;
+        self.stream_section_children(&mut unplaced(&rest), &mut |w| {
+            w.section_content(&rest, depth, "\n", &[])
+        })?;
         self.toc_open.pop();
-        self.flush_leaf_section_notes(rest, &[])?;
+        self.flush_leaf_section_notes(&rest, &[])?;
         self.out.newline();
         self.close(name);
         self.report_later(later);

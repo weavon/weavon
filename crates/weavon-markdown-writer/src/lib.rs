@@ -549,7 +549,7 @@ impl<'a> W<'a> {
         Ok(text.into_text())
     }
 
-    pub(crate) fn tape(&mut self, write: impl FnOnce(&mut Self) -> Result<()>) -> Result<Tape> {
+    pub(crate) fn tape(&mut self, write: &mut dyn FnMut(&mut Self) -> Result<()>) -> Result<Tape> {
         let outer = self.out.begin();
         let result = write(self);
         let tape = self.out.end(outer);
@@ -562,7 +562,7 @@ impl<'a> W<'a> {
         &mut self,
         start: Mark,
         blank: bool,
-        write: impl FnOnce(&mut Self) -> Result<()>,
+        write: &mut dyn FnMut(&mut Self) -> Result<()>,
     ) -> Result<bool> {
         let before = self.out.mark();
         let gap = self
@@ -589,7 +589,7 @@ impl<'a> W<'a> {
             max_depth,
             &mut |blocks| {
                 let mut w = writer.write_ref();
-                w.tape(|w| match w.opts.reference_location {
+                w.tape(&mut |w| match w.opts.reference_location {
                     ReferenceLocation::EndOfDocument => w.write_blocks(blocks),
                     _ => w.write_with_notes(blocks, &[], true),
                 })
@@ -635,7 +635,7 @@ impl<'a> W<'a> {
             let previous = index.checked_sub(1).and_then(|i| blocks.get(i));
             self.block_with_spacing(previous, block, blocks.get(index + 1))?;
             if location == ReferenceLocation::EndOfBlock
-                && self.below(start, true, |w| w.write_pending(outer))?
+                && self.below(start, true, &mut |w| w.write_pending(outer))?
             {
                 self.out.blankline();
             }
@@ -654,13 +654,13 @@ impl<'a> W<'a> {
             let lead = self.opts.table_of_contents && self.opts.template.is_some();
             self.write_with_notes(blocks, &[], lead)?;
         }
-        self.below(start, true, |w| w.write_pending(&[]))?;
+        self.below(start, true, &mut |w| w.write_pending(&[]))?;
         Ok(())
     }
 
     #[cfg(test)]
     fn document_doc(&mut self, blocks: &[Block]) -> Result<weavon_layout::Doc> {
-        self.tape(|w| w.document(blocks))
+        self.tape(&mut |w| w.document(blocks))
             .map(|tape| tape_to_doc(&tape))
     }
 
@@ -676,7 +676,7 @@ impl<'a> W<'a> {
         if refs.is_empty() {
             return Ok(());
         }
-        self.below(start, true, |w| {
+        self.below(start, true, &mut |w| {
             w.out.open_nest(2);
             for (index, reference) in refs.iter().enumerate() {
                 w.step()?;
@@ -706,29 +706,17 @@ impl<'a> W<'a> {
         if notes.is_empty() {
             return Ok(());
         }
-        let mut copies = Vec::new();
-        let mut sources = Vec::with_capacity(notes.len());
-        for PendingNote { body, state } in notes {
-            sources.push(match body {
-                NoteBody::Owned(blocks) => {
-                    copies.push(blocks);
-                    (None, state)
-                }
-                NoteBody::Inner(key) => (Some(key), state),
-            });
-        }
-        let mut copy = copies.iter();
-        let mut items = Vec::with_capacity(sources.len());
-        for (key, state) in sources {
-            let blocks = match key {
-                None => copy.next().map(Vec::as_slice),
-                Some(key) => outer
-                    .binary_search_by_key(&key, |(key, _)| *key)
+        let mut items = Vec::with_capacity(notes.len());
+        for PendingNote { body, state } in &notes {
+            let blocks = match body {
+                NoteBody::Owned(blocks) => blocks.as_slice(),
+                NoteBody::Inner(key) => outer
+                    .binary_search_by_key(key, |(key, _)| *key)
                     .ok()
                     .and_then(|index| outer.get(index))
-                    .map(|(_, blocks)| *blocks),
+                    .map(|(_, blocks)| *blocks)
+                    .ok_or_else(|| Error::App(text_from("A waiting note is lost")))?,
             };
-            let blocks = blocks.ok_or_else(|| Error::App(text_from("A waiting note is lost")))?;
             items.push((blocks, state));
         }
         let mut inner = Vec::new();
@@ -739,7 +727,7 @@ impl<'a> W<'a> {
         let next_keys = inner.iter().map(|(key, _)| *key).collect();
         let saved_keys = std::mem::replace(&mut self.note_keys, next_keys);
         for (blocks, state) in &items {
-            self.below(start, true, |w| w.note_item(&inner, blocks, state))?;
+            self.below(start, true, &mut |w| w.note_item(&inner, blocks, state))?;
         }
         self.note_keys = saved_keys;
         let next = std::mem::take(&mut self.notes);
@@ -836,10 +824,13 @@ enum Level<'t> {
     Inlines(&'t [Inline]),
 }
 
-/// A part directly below a list: a list, or a note with its content.
+/// A part directly below a list: a list, a note with its content, the level
+/// of a heading, or a hard line break.
 enum Child<'t> {
     Level(Level<'t>),
     Note(&'t Inline, &'t [Block]),
+    Heading(i64),
+    LineBreak,
 }
 
 #[cfg(test)]
@@ -849,9 +840,7 @@ thread_local! {
 }
 
 /// Gives each part directly below a list to `child`.
-fn for_each_child<'t>(level: Level<'t>, mut child: impl FnMut(Child<'t>)) {
-    #[cfg(test)]
-    NOTE_WALK.with(|count| count.set(count.get() + 1));
+fn for_each_child<'t>(level: Level<'t>, child: &mut dyn FnMut(Child<'t>)) {
     match level {
         Level::Blocks(list) => {
             for block in list {
@@ -860,7 +849,8 @@ fn for_each_child<'t>(level: Level<'t>, mut child: impl FnMut(Child<'t>)) {
                         child(Child::Level(Level::Inlines(inlines)));
                     }
                     Block::Header(b) => {
-                        let (_, _, inlines) = &**b;
+                        let (level, _, inlines) = &**b;
+                        child(Child::Heading(*level));
                         child(Child::Level(Level::Inlines(inlines)));
                     }
                     Block::LineBlock(lines) => {
@@ -954,10 +944,10 @@ fn for_each_child<'t>(level: Level<'t>, mut child: impl FnMut(Child<'t>)) {
                         }
                     }
                     Inline::Note(inner) => child(Child::Note(inline, inner)),
+                    Inline::LineBreak => child(Child::LineBreak),
                     Inline::Str(_)
                     | Inline::Space
                     | Inline::SoftBreak
-                    | Inline::LineBreak
                     | Inline::Code(..)
                     | Inline::Math(..)
                     | Inline::RawInline(..) => {}
@@ -976,12 +966,12 @@ pub(crate) fn deeper_than(blocks: &[Block], limit: usize) -> bool {
         if depth > limit {
             return true;
         }
-        for_each_child(level, |child| {
-            let list = match child {
-                Child::Level(list) => list,
-                Child::Note(_, inner) => Level::Blocks(inner),
-            };
-            stack.push((list, depth + 1));
+        #[cfg(test)]
+        NOTE_WALK.with(|count| count.set(count.get() + 1));
+        for_each_child(level, &mut |child| match child {
+            Child::Level(list) => stack.push((list, depth + 1)),
+            Child::Note(_, inner) => stack.push((Level::Blocks(inner), depth + 1)),
+            Child::Heading(_) | Child::LineBreak => {}
         });
     }
     false
@@ -993,11 +983,31 @@ pub(crate) fn deeper_than(blocks: &[Block], limit: usize) -> bool {
 fn outer_notes<'b>(blocks: &'b [Block], notes: &mut Vec<(usize, &'b [Block])>) {
     let mut stack = vec![Level::Blocks(blocks)];
     while let Some(level) = stack.pop() {
-        for_each_child(level, |child| match child {
+        #[cfg(test)]
+        NOTE_WALK.with(|count| count.set(count.get() + 1));
+        for_each_child(level, &mut |child| match child {
             Child::Level(list) => stack.push(list),
             Child::Note(note, inner) => notes.push((note_key(note), inner)),
+            Child::Heading(_) | Child::LineBreak => {}
         });
     }
+}
+
+/// Returns the lowest heading level in `blocks`, and `true` when they hold a
+/// hard line break. The walk goes into the notes and uses no recursion.
+pub(crate) fn headings_and_breaks(blocks: &[Block]) -> (Option<i64>, bool) {
+    let mut lowest: Option<i64> = None;
+    let mut breaks = false;
+    let mut stack = vec![Level::Blocks(blocks)];
+    while let Some(level) = stack.pop() {
+        for_each_child(level, &mut |child| match child {
+            Child::Level(list) => stack.push(list),
+            Child::Note(_, inner) => stack.push(Level::Blocks(inner)),
+            Child::Heading(level) => lowest = Some(lowest.map_or(level, |l| l.min(level))),
+            Child::LineBreak => breaks = true,
+        });
+    }
+    (lowest, breaks)
 }
 
 /// The key of a note element in [`W::note_keys`]: its address.

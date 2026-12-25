@@ -162,52 +162,33 @@ pub fn mime_from_extension(path: &str) -> Option<&'static str> {
     None
 }
 
+/// MIME types with their preferred filename extensions.
+const EXTENSIONS: &str = "\
+    image/png=png image/jpeg=jpg image/jpg=jpg image/gif=gif image/svg+xml=svg \
+    image/webp=webp image/bmp=bmp image/tiff=tif image/avif=avif image/x-icon=ico \
+    image/vnd.microsoft.icon=ico image/emf=emf image/x-emf=emf image/wmf=wmf \
+    image/x-wmf=wmf application/postscript=eps audio/mpeg=mp3 audio/mp4=m4a audio/ogg=ogg \
+    audio/wav=wav audio/x-wav=wav audio/webm=weba audio/flac=flac video/mp4=mp4 \
+    video/mpeg=mpeg video/ogg=ogv video/webm=webm font/ttf=ttf application/x-font-ttf=ttf \
+    font/otf=otf application/x-font-opentype=otf font/woff=woff application/font-woff=woff \
+    font/woff2=woff2 text/plain=txt text/css=css text/html=html text/xml=xml \
+    application/xml=xml application/xhtml+xml=xhtml application/pdf=pdf \
+    application/epub+zip=epub application/rtf=rtf text/rtf=rtf application/msword=doc \
+    application/vnd.openxmlformats-officedocument.wordprocessingml.document=docx \
+    application/vnd.openxmlformats-officedocument.spreadsheetml.sheet=xlsx \
+    application/vnd.openxmlformats-officedocument.presentationml.presentation=pptx \
+    application/vnd.oasis.opendocument.text=odt \
+    application/vnd.oasis.opendocument.spreadsheet=ods \
+    application/vnd.oasis.opendocument.presentation=odp";
+
 /// Returns the preferred filename extension for a MIME type.
 pub fn extension_for_mime(mime: &str) -> Option<&'static str> {
-    weavon_ast::match_name! { mime.split(';').next()?.trim().to_ascii_lowercase().as_str(),
-        "image/png" => Some("png"),
-        "image/jpeg" | "image/jpg" => Some("jpg"),
-        "image/gif" => Some("gif"),
-        "image/svg+xml" => Some("svg"),
-        "image/webp" => Some("webp"),
-        "image/bmp" => Some("bmp"),
-        "image/tiff" => Some("tif"),
-        "image/avif" => Some("avif"),
-        "image/x-icon" | "image/vnd.microsoft.icon" => Some("ico"),
-        "image/emf" | "image/x-emf" => Some("emf"),
-        "image/wmf" | "image/x-wmf" => Some("wmf"),
-        "application/postscript" => Some("eps"),
-        "audio/mpeg" => Some("mp3"),
-        "audio/mp4" => Some("m4a"),
-        "audio/ogg" => Some("ogg"),
-        "audio/wav" | "audio/x-wav" => Some("wav"),
-        "audio/webm" => Some("weba"),
-        "audio/flac" => Some("flac"),
-        "video/mp4" => Some("mp4"),
-        "video/mpeg" => Some("mpeg"),
-        "video/ogg" => Some("ogv"),
-        "video/webm" => Some("webm"),
-        "font/ttf" | "application/x-font-ttf" => Some("ttf"),
-        "font/otf" | "application/x-font-opentype" => Some("otf"),
-        "font/woff" | "application/font-woff" => Some("woff"),
-        "font/woff2" => Some("woff2"),
-        "text/plain" => Some("txt"),
-        "text/css" => Some("css"),
-        "text/html" => Some("html"),
-        "text/xml" | "application/xml" => Some("xml"),
-        "application/xhtml+xml" => Some("xhtml"),
-        "application/pdf" => Some("pdf"),
-        "application/epub+zip" => Some("epub"),
-        "application/rtf" | "text/rtf" => Some("rtf"),
-        "application/msword" => Some("doc"),
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => Some("docx"),
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => Some("xlsx"),
-        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => Some("pptx"),
-        "application/vnd.oasis.opendocument.text" => Some("odt"),
-        "application/vnd.oasis.opendocument.spreadsheet" => Some("ods"),
-        "application/vnd.oasis.opendocument.presentation" => Some("odp"),
-        _ => None,
-    }
+    let mime = mime.split(';').next()?.trim().to_ascii_lowercase();
+    EXTENSIONS
+        .split(' ')
+        .filter_map(|row| row.split_once('='))
+        .find(|(known, _)| *known == mime)
+        .map(|(_, extension)| extension)
 }
 
 /// Detects the pixel dimensions `(width, height)` and MIME type of an image
@@ -300,34 +281,8 @@ fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 fn webp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
-    if bytes.len() < 16 {
-        return None;
-    }
-    match &bytes[12..16] {
-        b"VP8X" if bytes.len() >= 30 => {
-            let w = 1
-                + (u32::from(bytes[24])
-                    | (u32::from(bytes[25]) << 8)
-                    | (u32::from(bytes[26]) << 16));
-            let h = 1
-                + (u32::from(bytes[27])
-                    | (u32::from(bytes[28]) << 8)
-                    | (u32::from(bytes[29]) << 16));
-            Some((w, h))
-        }
-        b"VP8L" if bytes.len() >= 25 && bytes[20] == 0x2F => {
-            let bits = u32::from_le_bytes([bytes[21], bytes[22], bytes[23], bytes[24]]);
-            let w = (bits & 0x3FFF) + 1;
-            let h = ((bits >> 14) & 0x3FFF) + 1;
-            Some((w, h))
-        }
-        b"VP8 " if bytes.len() >= 30 && bytes[23..26] == [0x9D, 0x01, 0x2A] => {
-            let w = u32::from(u16::from_le_bytes([bytes[26], bytes[27]]) & 0x3FFF);
-            let h = u32::from(u16::from_le_bytes([bytes[28], bytes[29]]) & 0x3FFF);
-            Some((w, h))
-        }
-        _ => None,
-    }
+    let size = crate::image::webp_frame(bytes.get(12..16)?, bytes.get(20..)?)??;
+    Some((size.width, size.height))
 }
 
 fn svg_dimensions(tag: &str, name_end: usize) -> Option<(u32, u32)> {

@@ -5,14 +5,14 @@ use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::{Attr, Block, Caption, Inline, ListAttributes, ListNumberDelim, ListNumberStyle};
 use weavon_core::shared::stringify;
-use weavon_core::{Extension, LogMessage, Result, TopLevelDivision};
+use weavon_core::{Extension, LogMessage, TopLevelDivision};
 
-use crate::LatexWriter;
 use crate::beamer::{is_section_div, leading_heading};
 use crate::escape::{StringContext, to_label};
 use crate::highlight::highlight_escape;
 use crate::inlines::is_plain_text;
 use crate::shared::blocks_any;
+use crate::{LatexWriter, Result};
 
 mod figures;
 mod languages;
@@ -43,12 +43,20 @@ impl LatexWriter<'_> {
         dir: Option<&str>,
         body: impl FnOnce(&mut Self) -> Result<()>,
     ) -> Result<()> {
+        let lang = lang.and_then(crate::lang::babel_name);
         let dir = match dir {
             Some("rtl") => Some("RTL"),
             Some("ltr") => Some("LTR"),
             _ => None,
         };
-        let lang = lang.and_then(crate::lang::babel_name);
+        self.open_environments(lang, dir);
+        let result = body(self);
+        self.close_environments(lang, dir);
+        result
+    }
+
+    #[inline(never)]
+    fn open_environments(&mut self, lang: Option<&str>, dir: Option<&str>) {
         if let Some(dir) = dir {
             self.out.text_parts(&["\\begin{", dir, "}"]);
             self.out.cr();
@@ -57,7 +65,10 @@ impl LatexWriter<'_> {
             self.out.text_parts(&["\\begin{otherlanguage}{", name, "}"]);
             self.out.blankline();
         }
-        let result = body(self);
+    }
+
+    #[inline(never)]
+    fn close_environments(&mut self, lang: Option<&str>, dir: Option<&str>) {
         if lang.is_some() {
             self.out.blankline();
             self.out.text("\\end{otherlanguage}");
@@ -66,7 +77,6 @@ impl LatexWriter<'_> {
             self.out.cr();
             self.out.text_parts(&["\\end{", dir, "}"]);
         }
-        result
     }
 
     /// Writes one item of a `vsep` sequence into `self.out`.
@@ -95,16 +105,16 @@ impl LatexWriter<'_> {
     /// Renders a slice of blocks into `self.out`, separated by blank lines.
     pub(crate) fn write_blocks(&mut self, blocks: &[Block]) -> Result<()> {
         let mut wrote = false;
-        self.write_blocks_after(&mut wrote, blocks)
+        self.write_blocks_after(&mut wrote, &mut blocks.iter())
     }
 
     /// Appends blocks to a `vsep` sequence already tracked by `wrote`.
-    pub(crate) fn write_blocks_after<'b>(
+    pub(crate) fn write_blocks_after(
         &mut self,
         wrote: &mut bool,
-        blocks: impl IntoIterator<Item = &'b Block>,
+        blocks: &mut dyn Iterator<Item = &Block>,
     ) -> Result<()> {
-        let mut blocks = blocks.into_iter().peekable();
+        let mut blocks = blocks.peekable();
         while let Some(block) = blocks.next() {
             match block {
                 Block::Header(b)
@@ -123,8 +133,8 @@ impl LatexWriter<'_> {
                         w.write_section(
                             attr.get("lang"),
                             attr.get("dir"),
-                            |w| w.write_block_with_notes(block),
-                            section,
+                            &mut |w| w.write_block_with_notes(block),
+                            &mut section.into_iter(),
                         )
                     })?;
                 }
@@ -138,8 +148,8 @@ impl LatexWriter<'_> {
         &mut self,
         lang: Option<&str>,
         dir: Option<&str>,
-        heading: impl FnOnce(&mut Self) -> Result<()>,
-        blocks: impl IntoIterator<Item = &'b Block>,
+        heading: &mut dyn FnMut(&mut Self) -> Result<()>,
+        blocks: &mut dyn Iterator<Item = &'b Block>,
     ) -> Result<()> {
         self.enter()?;
         let result = self.write_environments(lang, dir, |w| {
@@ -226,7 +236,7 @@ impl LatexWriter<'_> {
                     }
                     inlines.extend(line);
                 }
-                self.write_inline_seq(inlines.into_iter())
+                self.write_inline_seq(&mut inlines.into_iter())
             }
             Block::CodeBlock(b) => {
                 let (attr, code) = &**b;
@@ -645,7 +655,7 @@ impl LatexWriter<'_> {
         if wrap_csl {
             self.usage.csl_refs = true;
         }
-        let render_body = |w: &mut Self| -> Result<()> {
+        let mut render_body = |w: &mut Self| -> Result<()> {
             let render_blocks = |w: &mut Self| -> Result<()> {
                 let Some((Block::Header(b), rest)) =
                     blocks.split_first().filter(|_| moved_id || section)
@@ -675,7 +685,7 @@ impl LatexWriter<'_> {
                     w.write_section(
                         lang,
                         dir,
-                        |w| {
+                        &mut |w| {
                             w.empty_line = true;
                             w.enter()?;
                             let sections = std::mem::take(&mut w.language_sections);
@@ -686,10 +696,10 @@ impl LatexWriter<'_> {
                             w.flush_block_notes();
                             Ok(())
                         },
-                        rest.at(..end),
+                        &mut rest.at(..end).iter(),
                     )
                 })?;
-                w.write_blocks_after(&mut wrote, rest.at(end..))
+                w.write_blocks_after(&mut wrote, &mut rest.at(end..).iter())
             };
             if wrap_csl {
                 let hanging = if attr.has_class("hanging-indent") {
@@ -710,7 +720,7 @@ impl LatexWriter<'_> {
             }
         };
         let result = if self.beamer {
-            self.write_beamer_div(attr, |w| w.write_language_and_direction(attr, render_body))
+            self.write_beamer_div(attr, &mut render_body)
         } else if section {
             render_body(self)
         } else {

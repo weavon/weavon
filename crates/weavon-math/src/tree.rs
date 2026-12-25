@@ -5,7 +5,7 @@ use weavon_ast::Text;
 pub(crate) use crate::class::Class;
 
 /// A space command: the MathML width and the text of the inline list.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Space {
     pub(crate) width: Text,
     /// `None`: the inline list cannot show the space.
@@ -50,7 +50,7 @@ pub(crate) struct Alphabet {
 }
 
 /// The column alignment of a table.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Aligns {
     /// Each column has this alignment.
     All(&'static str),
@@ -71,7 +71,7 @@ pub(crate) enum Aligns {
 pub(crate) type Row = Vec<Vec<Exp>>;
 
 /// One expression.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Exp {
     /// A number, for example `3.14`.
     Num(Text),

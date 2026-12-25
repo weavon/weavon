@@ -368,20 +368,20 @@ impl W<'_> {
     pub(super) fn span_grid_lines(&mut self, g: &Grid<'_>, l: &Layout<'_>) -> Result<Vec<Text>> {
         // Pandoc evaluates grid-table sections in head -> foot -> body order.
         let mut docs: Vec<Option<Doc>> = vec![None; l.cells.len()];
-        let is_foot = |p: &Placed<'_>| l.foot_start.is_some_and(|f| p.row >= f);
-        for (index, placed) in l.cells.iter().enumerate() {
-            if placed.row < l.head_rows {
-                *docs.at_mut(index) = Some(self.cell_doc(placed.cell)?);
+        let section = |p: &Placed<'_>| {
+            if p.row < l.head_rows {
+                0
+            } else if l.foot_start.is_some_and(|f| p.row >= f) {
+                1
+            } else {
+                2
             }
-        }
-        for (index, placed) in l.cells.iter().enumerate() {
-            if is_foot(placed) {
-                *docs.at_mut(index) = Some(self.cell_doc(placed.cell)?);
-            }
-        }
-        for (index, placed) in l.cells.iter().enumerate() {
-            if placed.row >= l.head_rows && !is_foot(placed) {
-                *docs.at_mut(index) = Some(self.cell_doc(placed.cell)?);
+        };
+        for part in 0..3 {
+            for (doc, placed) in docs.iter_mut().zip(&l.cells) {
+                if section(placed) == part {
+                    *doc = Some(self.cell_doc(placed.cell)?);
+                }
             }
         }
         let docs: Vec<Doc> = docs.into_iter().map(Option::unwrap_or_default).collect();
@@ -399,33 +399,25 @@ impl W<'_> {
     }
 
     fn grid_cell_docs(&mut self, g: &Grid<'_>) -> Result<CellDocs> {
-        let mut head = None;
-        if let Some(row) = &g.head {
-            let mut cells = Vec::new();
-            for cell in row {
-                cells.push(self.cell_doc(cell)?);
-            }
-            head = Some(cells);
-        }
-        let foot_start = g.foot_start.unwrap_or(g.body.len());
-        let mut foot_rows = Vec::with_capacity(g.body.len().saturating_sub(foot_start));
-        for row in g.body.at(foot_start..) {
-            let mut cells = Vec::new();
-            for cell in row {
-                cells.push(self.cell_doc(cell)?);
-            }
-            foot_rows.push(cells);
-        }
-        let mut body = Vec::with_capacity(g.body.len());
-        for row in g.body.at(..foot_start) {
-            let mut cells = Vec::new();
-            for cell in row {
-                cells.push(self.cell_doc(cell)?);
-            }
-            body.push(cells);
-        }
-        body.extend(foot_rows);
+        let (body, foot) = g.body.split_at(g.foot_start.unwrap_or(g.body.len()));
+        let head = self.row_docs(g.head.as_slice())?.pop();
+        let foot = self.row_docs(foot)?;
+        let mut body = self.row_docs(body)?;
+        body.extend(foot);
         Ok((head, body))
+    }
+
+    #[inline(never)]
+    fn row_docs(&mut self, rows: &[Vec<&Cell>]) -> Result<Vec<Vec<Doc>>> {
+        let mut docs = Vec::with_capacity(rows.len());
+        for row in rows {
+            let mut cells = Vec::with_capacity(row.len());
+            for cell in row {
+                cells.push(self.cell_doc(cell)?);
+            }
+            docs.push(cells);
+        }
+        Ok(docs)
     }
 
     pub(super) fn grid_lines(&mut self, g: &Grid<'_>) -> Result<Vec<Text>> {

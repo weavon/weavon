@@ -1,326 +1,256 @@
 //! Lookups in the compressed math symbol tables.
 
 use std::{io::Read, sync::OnceLock};
-use weavon_ast::slicing::SliceExt as _;
 
 use crate::tree::Class;
 
 /// Lists the symbol commands in name order with their class, MathML text, and inline text.
 pub(crate) fn symbols() -> impl Iterator<Item = (&'static str, Class, &'static str, &'static str)> {
     let table = table();
-    table.symbols.iter().map(|&(name, class, mathml, inline)| {
-        (
-            table.text(name),
-            class,
-            table.text(mathml),
-            table.text(inline),
-        )
-    })
+    let texts = table.mathml.iter().zip(&table.inline);
+    (table.names.words.iter().zip(&table.classes))
+        .zip(texts)
+        .map(|((&name, &class), (&mathml, &inline))| {
+            let inline = if inline.is_empty() { mathml } else { inline };
+            (name, class, mathml, inline)
+        })
 }
 
 /// Returns the class and MathML text of a symbol command.
 pub(crate) fn symbol(name: &str) -> Option<(Class, &'static str)> {
     let table = table();
-    let key = name_key(name);
-    let first = table.symbol_keys.partition_point(|&other| other < key);
-    let keys = table.symbol_keys.get(first..)?;
-    let symbols = table.symbols.get(first..)?;
-    for (&other, &(text, class, mathml, _)) in keys.iter().zip(symbols) {
-        if other != key {
-            break;
-        }
-        if table.text(text) == name {
-            return Some((class, table.text(mathml)));
-        }
-    }
-    None
-}
-
-/// The first bytes of `name` as a number that sorts as the bytes do.
-fn name_key(name: &str) -> u64 {
-    let mut key = [0; 8];
-    for (slot, &byte) in key.iter_mut().zip(name.as_bytes()) {
-        *slot = byte;
-    }
-    u64::from_be_bytes(key)
+    let index = table.names.find(name)?;
+    Some((*table.classes.get(index)?, *table.mathml.get(index)?))
 }
 
 /// Returns the class of a character in the symbol table.
 pub(crate) fn char_class(c: char) -> Option<Class> {
     let table = table();
-    let index = table.chars.binary_search_by_key(&c, |&(key, _)| key).ok()?;
-    table.chars.get(index).map(|&(_, class)| class)
+    let index = table.chars.binary_search(&u32::from(c)).ok()?;
+    table.char_classes.get(index).copied()
 }
 
 /// Returns the character pairs of a `mathvariant` value.
 pub(crate) fn variant_chars(variant: &str) -> &'static [(char, char)] {
     let table = table();
-    table
-        .find(&table.variants, variant)
-        .and_then(|(start, end)| {
-            table
-                .variant_chars
-                .get(usize::from(start)..usize::from(end))
-        })
-        .unwrap_or(&[])
+    let pairs = || {
+        let index = table.variants.binary_search(&variant).ok()?;
+        let end_at = |index| table.variant_ends.get(index).map(|&end| end as usize);
+        let start = index.checked_sub(1).map_or(Some(0), end_at)?;
+        table.variant_chars.get(start..end_at(index)?)
+    };
+    pairs().unwrap_or_default()
 }
 
 /// Returns the symbol that `\not` makes from a symbol.
 pub(crate) fn negation(base: &str) -> Option<&'static str> {
-    let table = table();
-    table
-        .find(&table.negations, base)
-        .map(|span| table.text(span))
+    table().negations.get(base)
 }
 
 /// Returns `true` when `symbol` is an accent above or below a base.
 pub(crate) fn is_accent_symbol(symbol: &str) -> bool {
-    let table = table();
-    table.contains(&table.accents, symbol)
+    table().accents.binary_search(&symbol).is_ok()
 }
 
-/// Returns `true` when `name` is accepted by `\left`, `\right` or `\middle`.
+/// Returns `true` when `\left`, `\right`, `\middle` or a size command such as
+/// `\big` accepts `name`.
 pub(crate) fn is_delimiter(name: &str) -> bool {
-    let table = table();
-    table.contains(&table.delimiters, name)
-}
-
-/// Returns `true` when a sizing command such as `\big` accepts `name`.
-pub(crate) fn is_sized_delimiter(name: &str) -> bool {
-    let table = table();
-    table.contains(&table.sized, name)
+    table().delimiters.binary_search(&name).is_ok()
 }
 
 /// Returns `true` when `code` is in the MathML unprintable range table.
 pub(crate) fn is_unprintable(code: u32) -> bool {
-    table()
-        .unprintable
-        .binary_search_by(|&(start, end)| {
-            if end < code {
-                std::cmp::Ordering::Less
-            } else if start > code {
-                std::cmp::Ordering::Greater
-            } else {
-                std::cmp::Ordering::Equal
-            }
-        })
-        .is_ok()
+    let bounds = &table().unprintable;
+    let index = bounds.partition_point(|&bound| bound < code);
+    // An odd index is between the start and the end of a range.
+    index % 2 == 1 || bounds.get(index) == Some(&code)
 }
 
 /// Returns the Typst symbol spelling for `text`, if mapped.
 pub(crate) fn typst_name(text: &str) -> Option<&'static str> {
-    let table = table();
-    table.find_extra(&table.typst, text)
+    table().typst.get(text)
 }
 
 /// Returns the eqn symbol spelling for `text`, if mapped.
 pub(crate) fn eqn_name(text: &str) -> Option<&'static str> {
-    let table = table();
-    table.find_extra(&table.eqn, text)
+    table().eqn.get(text)
 }
 
 /// Returns the StarMath symbol spelling for `text`, if mapped.
 pub(crate) fn starmath_name(text: &str) -> Option<&'static str> {
-    let table = table();
-    table.find_extra(&table.starmath, text)
-}
-
-type Span = (u16, u16);
-
-struct ExtraRow {
-    key: u64,
-    name: Span,
-    text: Span,
+    table().starmath.get(text)
 }
 
 static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/symbols.zlib"));
 
+type Words = Vec<&'static str>;
+
+/// Sorted words with their first bytes, so that a search compares numbers.
+#[derive(Default)]
+struct Keys {
+    starts: Vec<u64>,
+    words: Words,
+}
+
+impl Keys {
+    #[inline(never)]
+    fn read(input: &mut &'static [u8]) -> Option<Self> {
+        let words = words(input)?;
+        let starts = words.iter().map(|word| start(word)).collect();
+        Some(Self { starts, words })
+    }
+
+    #[inline(never)]
+    fn find(&self, word: &str) -> Option<usize> {
+        let start = start(word);
+        let first = self.starts.partition_point(|&other| other < start);
+        let same = self
+            .starts
+            .iter()
+            .skip(first)
+            .take_while(|&&other| other == start);
+        let words = self.words.iter().skip(first);
+        let place = same.zip(words).position(|(_, &other)| other == word)?;
+        Some(first + place)
+    }
+}
+
+/// The first bytes of `word` as a number that sorts as the bytes do.
+fn start(word: &str) -> u64 {
+    let mut start = [0; 8];
+    for (slot, &byte) in start.iter_mut().zip(word.as_bytes()) {
+        *slot = byte;
+    }
+    u64::from_be_bytes(start)
+}
+
+/// Pairs of words, sorted by the first word.
+#[derive(Default)]
+struct WordMap {
+    keys: Keys,
+    values: Words,
+}
+
+impl WordMap {
+    fn read(input: &mut &'static [u8]) -> Option<Self> {
+        Some(Self {
+            keys: Keys::read(input)?,
+            values: words(input)?,
+        })
+    }
+
+    fn get(&self, key: &str) -> Option<&'static str> {
+        self.values.get(self.keys.find(key)?).copied()
+    }
+}
+
+/// The columns of the tables, in the order of `build.rs`.
 #[derive(Default)]
 struct Table {
-    text: String,
-    symbols: Vec<(Span, Class, Span, Span)>,
-    symbol_keys: Vec<u64>,
-    chars: Vec<(char, Class)>,
+    names: Keys,
+    classes: Vec<Class>,
+    mathml: Words,
+    /// The inline text of each symbol, or no text when it is the MathML text.
+    inline: Words,
+    chars: Vec<u32>,
+    char_classes: Vec<Class>,
+    variants: Words,
+    /// The end of the characters of each variant. The next variant starts there.
+    variant_ends: Vec<u32>,
     variant_chars: Vec<(char, char)>,
-    variants: Vec<(Span, Span)>,
-    negations: Vec<(Span, Span)>,
-    accents: Vec<Span>,
-    delimiters: Vec<Span>,
-    sized: Vec<Span>,
-    unprintable: Vec<(u32, u32)>,
-    extra_text: String,
-    typst: Vec<ExtraRow>,
-    eqn: Vec<ExtraRow>,
-    starmath: Vec<ExtraRow>,
+    negations: WordMap,
+    accents: Words,
+    delimiters: Words,
+    /// The first and the last character of each range.
+    unprintable: Vec<u32>,
+    typst: WordMap,
+    eqn: WordMap,
+    starmath: WordMap,
 }
 
 fn table() -> &'static Table {
+    static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
     static TABLE: OnceLock<Box<Table>> = OnceLock::new();
-    TABLE.get_or_init(|| Table::load().unwrap_or_default())
+    TABLE.get_or_init(|| {
+        let bytes = BYTES.get_or_init(|| {
+            let mut bytes = Vec::new();
+            // A failure leaves a short column, which `load` refuses.
+            let _ = flate2::read::ZlibDecoder::new(BLOB).read_to_end(&mut bytes);
+            bytes
+        });
+        Table::load(bytes).unwrap_or_default()
+    })
 }
 
 impl Table {
     #[inline(never)]
-    fn load() -> Option<Box<Self>> {
-        let mut bytes = Vec::new();
-        flate2::read::ZlibDecoder::new(BLOB)
-            .read_to_end(&mut bytes)
-            .ok()?;
-        let mut input = bytes.as_slice();
-        let len = read_usize(&mut input)?;
-        let (text, rest) = input.split_at_checked(len)?;
-        let text = std::str::from_utf8(text).ok()?.to_owned();
-        input = rest;
-
-        let sym_count = read_usize(&mut input)?;
-        let (sym_flags, rest) = input.split_at_checked(sym_count)?;
-        input = rest;
-        let sym_names = read_spans_col(&mut input)?;
-        let sym_mathml = read_spans_col(&mut input)?;
-        let sym_inline_diff = read_spans_col(&mut input)?;
-        if sym_names.len() != sym_count || sym_mathml.len() != sym_count {
-            return None;
-        }
-        let mut symbols = Vec::with_capacity(sym_count);
-        let mut diff_i = 0usize;
-        for (i, &flag) in sym_flags.iter().enumerate() {
-            let cls = class(flag & 0x7F)?;
-            let mathml = sym_mathml.copy_at(i);
-            let inline = if flag & 0x80 != 0 {
-                mathml
-            } else {
-                let sp = *sym_inline_diff.get(diff_i)?;
-                diff_i += 1;
-                sp
-            };
-            symbols.push((sym_names.copy_at(i), cls, mathml, inline));
-        }
-        if diff_i != sym_inline_diff.len() {
-            return None;
-        }
-
-        let char_count = read_usize(&mut input)?;
-        let mut char_codes = Vec::with_capacity(char_count);
-        let mut prev_c = 0u32;
-        for _ in 0..char_count {
-            prev_c = prev_c.checked_add(read_varint(&mut input)?)?;
-            char_codes.push(char::from_u32(prev_c)?);
-        }
-        let (char_classes, rest) = input.split_at_checked(char_count)?;
-        input = rest;
-        let mut chars = Vec::with_capacity(char_count);
-        for (c, &tag) in char_codes.into_iter().zip(char_classes) {
-            chars.push((c, class(tag)?));
-        }
-
-        let vc_count = read_usize(&mut input)?;
-        let mut vc_a = Vec::with_capacity(vc_count);
-        let mut prev_a = 0i64;
-        for _ in 0..vc_count {
-            prev_a = prev_a.checked_add(read_zigzag(&mut input)?)?;
-            vc_a.push(char::from_u32(u32::try_from(prev_a).ok()?)?);
-        }
-        let mut variant_chars = Vec::with_capacity(vc_count);
-        let mut prev_b = 0i64;
-        for plain in vc_a {
-            prev_b = prev_b.checked_add(read_zigzag(&mut input)?)?;
-            let styled = char::from_u32(u32::try_from(prev_b).ok()?)?;
-            variant_chars.push((plain, styled));
-        }
-
-        let variants = read_span_pairs_col(&mut input)?;
-        let negations = read_span_pairs_col(&mut input)?;
-        let accents = read_spans_col(&mut input)?;
-        let delimiters = read_spans_col(&mut input)?;
-        let sized = read_spans_col(&mut input)?;
-
-        let unprintable_count = read_usize(&mut input)?;
-        let mut unprintable = Vec::with_capacity(unprintable_count);
-        let mut prev = 0u32;
-        for _ in 0..unprintable_count {
-            let gap = read_varint(&mut input)?;
-            let span_len = read_varint(&mut input)?;
-            let start = prev.checked_add(gap)?;
-            let end = start.checked_add(span_len)?;
-            unprintable.push((start, end));
-            prev = end;
-        }
-
-        let mut extra_text = String::new();
-        let typst = read_nul_pairs(&mut input, &mut extra_text)?;
-        let eqn = read_nul_pairs(&mut input, &mut extra_text)?;
-        let starmath = read_nul_pairs(&mut input, &mut extra_text)?;
-        if !input.is_empty() {
-            return None;
-        }
+    fn load(mut input: &'static [u8]) -> Option<Box<Self>> {
+        let input = &mut input;
         Some(Box::new(Self {
-            symbol_keys: symbols
-                .iter()
-                .map(|&((start, end), ..)| {
-                    name_key(text.get(start.into()..end.into()).unwrap_or_default())
-                })
-                .collect(),
-            text,
-            symbols,
-            chars,
-            variant_chars,
-            variants,
-            negations,
-            accents,
-            delimiters,
-            sized,
-            unprintable,
-            extra_text,
-            typst,
-            eqn,
-            starmath,
+            names: Keys::read(input)?,
+            classes: classes(input)?,
+            mathml: words(input)?,
+            inline: words(input)?,
+            chars: numbers(input)?,
+            char_classes: classes(input)?,
+            variants: words(input)?,
+            variant_ends: numbers(input)?,
+            variant_chars: {
+                let plain = numbers(input)?;
+                let pairs = plain.into_iter().zip(numbers(input)?);
+                pairs
+                    .map(|(plain, styled)| Some((char::from_u32(plain)?, char::from_u32(styled)?)))
+                    .collect::<Option<_>>()?
+            },
+            negations: WordMap::read(input)?,
+            accents: words(input)?,
+            delimiters: words(input)?,
+            unprintable: numbers(input)?,
+            typst: WordMap::read(input)?,
+            eqn: WordMap::read(input)?,
+            starmath: WordMap::read(input)?,
         }))
     }
-
-    fn text(&self, (start, end): Span) -> &str {
-        self.text
-            .get(usize::from(start)..usize::from(end))
-            .unwrap_or_default()
-    }
-
-    fn extra(&self, (start, end): Span) -> &str {
-        self.extra_text
-            .get(usize::from(start)..usize::from(end))
-            .unwrap_or_default()
-    }
-
-    fn find(&self, rows: &[(Span, Span)], name: &str) -> Option<Span> {
-        let index = rows
-            .binary_search_by(|&(key, _)| self.text(key).cmp(name))
-            .ok()?;
-        rows.get(index).map(|&(_, value)| value)
-    }
-
-    fn find_extra(&self, rows: &[ExtraRow], name: &str) -> Option<&str> {
-        let key = name_key(name);
-        let first = rows.partition_point(|row| row.key < key);
-        for row in rows.get(first..)? {
-            if row.key != key {
-                break;
-            }
-            if self.extra(row.name) == name {
-                return Some(self.extra(row.text));
-            }
-        }
-        None
-    }
-
-    fn contains(&self, rows: &[Span], name: &str) -> bool {
-        rows.binary_search_by(|&key| self.text(key).cmp(name))
-            .is_ok()
-    }
 }
 
-fn read_usize(input: &mut &[u8]) -> Option<usize> {
-    usize::try_from(read_varint(input)?).ok()
+#[inline(never)]
+fn column(input: &mut &'static [u8]) -> Option<&'static [u8]> {
+    let len = varint(input)? as usize;
+    let (column, rest) = input.split_at_checked(len)?;
+    *input = rest;
+    Some(column)
 }
 
-fn read_varint(input: &mut &[u8]) -> Option<u32> {
+#[inline(never)]
+fn words(input: &mut &'static [u8]) -> Option<Words> {
+    Some(
+        std::str::from_utf8(column(input)?)
+            .ok()?
+            .split('\0')
+            .collect(),
+    )
+}
+
+#[inline(never)]
+fn classes(input: &mut &'static [u8]) -> Option<Vec<Class>> {
+    let class = |&tag: &u8| Class::ALL.get(usize::from(tag)).copied();
+    column(input)?.iter().map(class).collect()
+}
+
+#[inline(never)]
+fn numbers(input: &mut &'static [u8]) -> Option<Vec<u32>> {
+    let mut data = column(input)?;
+    let mut out = Vec::with_capacity(data.len());
+    let mut last = 0u32;
+    while !data.is_empty() {
+        let delta = varint(&mut data)?;
+        last = last.wrapping_add((delta >> 1) ^ (delta & 1).wrapping_neg());
+        out.push(last);
+    }
+    Some(out)
+}
+
+fn varint(input: &mut &[u8]) -> Option<u32> {
     let mut value = 0u32;
     let mut shift = 0u32;
     loop {
@@ -331,77 +261,18 @@ fn read_varint(input: &mut &[u8]) -> Option<u32> {
             return Some(value);
         }
         shift += 7;
-        if shift >= 32 {
-            return None;
-        }
     }
-}
-
-fn read_zigzag(input: &mut &[u8]) -> Option<i64> {
-    let zz = u64::from(read_varint(input)?);
-    let mag = (zz >> 1) as i64;
-    Some(if zz & 1 == 0 { mag } else { -(mag + 1) })
-}
-
-fn read_spans_col(input: &mut &[u8]) -> Option<Vec<Span>> {
-    let count = read_usize(input)?;
-    let (lo, rest) = input.split_at_checked(count)?;
-    let (hi, rest) = rest.split_at_checked(count)?;
-    *input = rest;
-    let mut out = Vec::with_capacity(count);
-    for (&l, &h) in lo.iter().zip(hi) {
-        let start = u16::from_le_bytes([l, h]);
-        let len = u16::try_from(read_varint(input)?).ok()?;
-        let end = start.checked_add(len)?;
-        out.push((start, end));
-    }
-    Some(out)
-}
-
-fn read_span_pairs_col(input: &mut &[u8]) -> Option<Vec<(Span, Span)>> {
-    let firsts = read_spans_col(input)?;
-    let seconds = read_spans_col(input)?;
-    if firsts.len() != seconds.len() {
-        return None;
-    }
-    Some(firsts.into_iter().zip(seconds).collect())
-}
-
-fn read_nul_str<'a>(input: &mut &'a [u8]) -> Option<&'a str> {
-    let pos = input.iter().position(|&b| b == 0)?;
-    let (head, tail) = input.split_at(pos);
-    *input = tail.get(1..)?;
-    std::str::from_utf8(head).ok()
-}
-
-fn read_nul_pairs(input: &mut &[u8], pool: &mut String) -> Option<Vec<ExtraRow>> {
-    let count = read_usize(input)?;
-    let mut out = Vec::with_capacity(count);
-    for _ in 0..count {
-        let k = read_nul_str(input)?;
-        let ks = u16::try_from(pool.len()).ok()?;
-        pool.push_str(k);
-        let ke = u16::try_from(pool.len()).ok()?;
-        let v = read_nul_str(input)?;
-        let vs = u16::try_from(pool.len()).ok()?;
-        pool.push_str(v);
-        let ve = u16::try_from(pool.len()).ok()?;
-        out.push(ExtraRow {
-            key: name_key(k),
-            name: (ks, ke),
-            text: (vs, ve),
-        });
-    }
-    Some(out)
-}
-
-fn class(tag: u8) -> Option<Class> {
-    Class::ALL.get(usize::from(tag)).copied()
 }
 
 #[cfg(test)]
+#[path = "../data/format_symbols.rs"]
+mod format_symbols;
+#[cfg(test)]
 #[path = "../data/symbols.rs"]
 mod original;
+#[cfg(test)]
+#[path = "../data/unprintable.rs"]
+mod unprintable;
 
 #[cfg(test)]
 mod tests {
@@ -409,16 +280,9 @@ mod tests {
 
     #[test]
     fn compressed_table_preserves_each_lookup() {
-        let table = table();
-        assert_eq!(table.text, original::SYMBOL_TEXT);
-        assert_eq!(table.symbols, original::SYMBOLS);
-        assert_eq!(table.chars, original::CHARS);
-        assert_eq!(table.variant_chars, original::VARIANT_CHARS);
-        assert_eq!(table.variants, original::VARIANTS);
-        assert_eq!(table.negations, original::NEGATIONS);
-        assert_eq!(table.accents, original::ACCENT_SYMBOLS);
-        assert_eq!(table.delimiters, original::DELIMITERS);
-        assert_eq!(table.sized, original::SIZED);
+        let rows = SYMBOLS
+            .map(|(name, class, mathml, inline)| (text(name), class, text(mathml), text(inline)));
+        assert!(symbols().eq(rows));
         for (name, class, mathml, _) in symbols() {
             assert_eq!(symbol(name), Some((class, mathml)), "{name}");
         }
@@ -427,21 +291,21 @@ mod tests {
         }
         for (key, (start, end)) in original::VARIANTS {
             assert_eq!(
-                variant_chars(table.text(key)),
+                variant_chars(text(key)),
                 &original::VARIANT_CHARS[usize::from(start)..usize::from(end)]
             );
         }
         for (key, value) in original::NEGATIONS {
-            assert_eq!(negation(table.text(key)), Some(table.text(value)));
+            assert_eq!(negation(text(key)), Some(text(value)));
         }
         for key in original::ACCENT_SYMBOLS {
-            assert!(is_accent_symbol(table.text(key)));
+            assert!(is_accent_symbol(text(key)));
         }
         for key in original::DELIMITERS {
-            assert!(is_delimiter(table.text(key)));
+            assert!(is_delimiter(text(key)));
         }
         for key in original::SIZED {
-            assert!(is_sized_delimiter(table.text(key)));
+            assert!(is_delimiter(text(key)));
         }
         assert_eq!(symbol("\0"), None);
         assert_eq!(char_class('\0'), None);
@@ -449,13 +313,43 @@ mod tests {
         assert!(variant_chars("\0").is_empty());
         assert!(!is_accent_symbol("\0"));
         assert!(!is_delimiter("\0"));
-        assert!(!is_sized_delimiter("\0"));
+    }
+
+    #[test]
+    fn unprintable_ranges_include_both_ends() {
+        let ranges = unprintable::UNPRINTABLE;
+        let known = |code| {
+            ranges
+                .iter()
+                .any(|&(start, end)| (start..=end).contains(&code))
+        };
+        for &(start, end) in ranges {
+            for code in [start - 1, start, end, end + 1] {
+                assert_eq!(is_unprintable(code), known(code), "{code:x}");
+            }
+        }
+    }
+
+    #[test]
+    fn each_format_name_is_the_one_of_the_unpacked_table() {
+        type Lookup = fn(&str) -> Option<&'static str>;
+        let formats: [(_, Lookup); 3] = [
+            (format_symbols::TYPST, typst_name),
+            (format_symbols::EQN, eqn_name),
+            (format_symbols::STARMATH, starmath_name),
+        ];
+        for (rows, lookup) in formats {
+            for &(text, name) in rows {
+                assert_eq!(lookup(text), Some(name), "{text}");
+            }
+            assert_eq!(lookup("not-in-table"), None);
+        }
     }
 
     use original::{ACCENT_SYMBOLS, DELIMITERS, NEGATIONS, SIZED, SYMBOL_TEXT, SYMBOLS, VARIANTS};
 
-    fn text(span: Span) -> &'static str {
-        table().text(span)
+    fn text((start, end): (u16, u16)) -> &'static str {
+        &SYMBOL_TEXT[usize::from(start)..usize::from(end)]
     }
 
     fn feed_bytes(fp: &mut u64, bytes: &[u8]) {
@@ -520,7 +414,7 @@ mod tests {
         assert_eq!(fp, 0x3d92_f2a9_5022_4ccd);
         assert_eq!(negation("unknown"), None);
 
-        let check_list = |table: &[Span], lookup: fn(&str) -> bool, expected: u64| {
+        let check_list = |table: &[(u16, u16)], lookup: fn(&str) -> bool, expected: u64| {
             assert!(table.windows(2).all(|w| text(w[0]) < text(w[1])));
             let mut fp = 0xcbf2_9ce4_8422_2325_u64;
             for &sp in table {
@@ -536,6 +430,6 @@ mod tests {
         };
         check_list(&ACCENT_SYMBOLS, is_accent_symbol, 0x2894_87ca_ec15_bf81);
         check_list(&DELIMITERS, is_delimiter, 0x8fcb_7c0d_c23a_db57);
-        check_list(&SIZED, is_sized_delimiter, 0x8fcb_7c0d_c23a_db57);
+        check_list(&SIZED, is_delimiter, 0x8fcb_7c0d_c23a_db57);
     }
 }

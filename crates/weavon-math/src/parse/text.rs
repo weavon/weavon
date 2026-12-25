@@ -8,7 +8,7 @@ use super::failure::{Before, Expect, Parsed, Slot};
 use super::text_commands::{
     Skipped, TextCommand, accented, longest_word_prefix, starts_command_name, text_command,
 };
-use super::{LIMIT_FUNCS, Parser, Stop, char_text, is_tex_space, quoted, single};
+use super::{Parser, Stop, char_text, is_tex_space, quoted, single, takes_limits};
 use crate::render::{variant_char, variant_chars};
 use crate::tree::{Alphabet, Class, Exp};
 
@@ -364,11 +364,11 @@ impl Parser<'_> {
                     return self.fail_expect("unexpected eof", at_end);
                 }
             }
-            TextCommand::Accent(pairs) => {
+            TextCommand::Accent(letters) => {
                 let Some(base) = self.accent_base() else {
                     return self.fail_expect("unexpected eof", at_end);
                 };
-                match accented(pairs, base) {
+                match accented(letters, base) {
                     Some(value) => text.push_str(value),
                     None => text.push(base),
                 }
@@ -399,7 +399,7 @@ pub(super) fn padded_text(style: Option<&'static Alphabet>, text: Text) -> Exp {
 /// The class of the function name `name`: a function name that takes its
 /// scripts above and below keeps them.
 fn function_class(class: Class, name: &str) -> Class {
-    if LIMIT_FUNCS.contains(&name) {
+    if takes_limits(name) {
         Class::FuncLimits
     } else {
         class

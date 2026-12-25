@@ -322,7 +322,7 @@ pub(super) enum Elem {
 }
 
 impl Elem {
-    fn shift(&mut self, dx: f64, dy: f64) {
+    pub(super) fn shift(&mut self, dx: f64, dy: f64) {
         match self {
             Elem::Text { x, y, .. }
             | Elem::Rect { x, y, .. }

@@ -4,7 +4,6 @@ use weavon_ast::Text;
 use super::commands::{delimiter_command, sym};
 use super::failure::{Braces, Expect, Follow, Lead, Parsed, RowStart};
 use super::{Parser, Stop, char_text, is_tex_space, quoted, single};
-use crate::symbols::{is_delimiter, is_sized_delimiter};
 use crate::tree::{Aligns, Exp, Row};
 
 struct Environment {
@@ -37,30 +36,10 @@ fn environment(name: &str) -> Option<Environment> {
 }
 
 /// The environments that the oracle knows.
-const ENVIRONMENTS: [&str; 22] = [
-    "Bmatrix",
-    "Vmatrix",
-    "align",
-    "alignat",
-    "aligned",
-    "alignedat",
-    "array",
-    "bmatrix",
-    "cases",
-    "eqnarray",
-    "equation",
-    "flalign",
-    "flaligned",
-    "gather",
-    "gathered",
-    "matrix",
-    "multline",
-    "multlined",
-    "pmatrix",
-    "smallmatrix",
-    "split",
-    "vmatrix",
-];
+pub(super) const ENVIRONMENTS: &str = "\
+    Bmatrix Vmatrix align alignat aligned alignedat array bmatrix cases eqnarray \
+    equation flalign flaligned gather gathered matrix multline multlined pmatrix \
+    smallmatrix split vmatrix";
 
 pub(super) enum Delimiter {
     Missing,
@@ -135,7 +114,7 @@ impl Parser<'_> {
             Some('\\') => {
                 self.pos += 1;
                 let command = self.control_name()?;
-                match delimiter_command(&command, is_sized_delimiter) {
+                match delimiter_command(&command) {
                     Some((class, text)) => sym(class, text),
                     None => return self.not_a_delimiter(),
                 }
@@ -169,7 +148,7 @@ impl Parser<'_> {
             '>' => Text::const_new("\u{27e9}"),
             '\\' => {
                 let name = self.control_name()?;
-                match delimiter_command(&name, is_delimiter) {
+                match delimiter_command(&name) {
                     Some((_, text)) => Text::new(text),
                     None if strict => return self.not_a_delimiter(),
                     None => {
@@ -266,8 +245,8 @@ impl Parser<'_> {
         let spaced = self.skip_white_space();
         let name_start = self.pos;
         // The oracle reads the longest name that it knows.
-        let Some(&base) = ENVIRONMENTS
-            .iter()
+        let Some(base) = ENVIRONMENTS
+            .split(' ')
             .filter(|name| self.at_text(name))
             .max_by_key(|name| name.len())
         else {

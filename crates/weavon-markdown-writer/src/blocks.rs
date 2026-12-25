@@ -463,7 +463,7 @@ impl W<'_> {
         let literate = self.has(Extension::LiterateHaskell);
         let markua = self.variant == Variant::Markua;
         let recorded = if underlined || literate {
-            Some(self.tape(|w| w.heading_text(inlines))?)
+            Some(self.tape(&mut |w| w.heading_text(inlines))?)
         } else {
             None
         };
@@ -810,7 +810,7 @@ impl W<'_> {
         let inner = if same_as_url {
             Tape::default()
         } else {
-            self.repeated(true, |w| {
+            self.repeated(true, &mut |w| {
                 w.caption_lines(&caption.long, (false, true)).map(|_| ())
             })?
             .0
