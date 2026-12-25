@@ -245,6 +245,65 @@ fn write_classic_passes_the_variables_and_applies_the_template() {
     assert_eq!(full(TEMPLATE), TEMPLATE_ORACLE);
 }
 
+/// Documents with a `body` in the metadata, in the variables, or in both.
+const BODY: &str = r###"Blocksep = function() return '\n' end
+Str = function(s) return s end
+Para = function(s) return 'P:' .. s end
+Doc = function(body) return '[' .. body .. ']' end
+local template = pandoc.template.compile '$for(body)$<$body$>$endfor$'
+local function inlines(text) return pandoc.MetaInlines { pandoc.Str(text) } end
+local lines = {}
+local function add(name, meta, value)
+  local doc = pandoc.Pandoc({ pandoc.Para 'p' }, { body = meta })
+  local options = pandoc.WriterOptions { template = template, variables = { body = value } }
+  lines[#lines + 1] = name .. ' ' .. pandoc.write_classic(doc, options):gsub('\n', '/')
+end
+add('none')
+add('meta inlines', inlines 'm')
+add('meta blocks', pandoc.MetaBlocks { pandoc.Para 'x', pandoc.Para 'y' })
+add('meta list', pandoc.MetaList { inlines 'a', inlines 'b' })
+add('meta map', { key = inlines 'v' })
+add('meta true', true)
+add('meta false', false)
+add('meta empty list', pandoc.MetaList {})
+for name, value in pairs({
+  text = 'v', list = { 'a', 'b' }, map = { key = 'v' }, flag = true, empty = {}, number = 5,
+  doc = pandoc.layout.literal 'd',
+}) do
+  add('variable ' .. name, nil, value)
+  add('meta and variable ' .. name, inlines 'm', value)
+end
+table.sort(lines)
+return table.concat(lines, '\n')"###;
+
+const BODY_ORACLE: &str = r###"meta and variable doc <d><[P:p]>
+meta and variable empty <true><[P:p]>
+meta and variable flag <true><[P:p]>
+meta and variable list <a><b><[P:p]>
+meta and variable map <true><[P:p]>
+meta and variable number <5><[P:p]>
+meta and variable text <v><[P:p]>
+meta blocks <P:x/P:y><[P:p]>
+meta empty list <[P:p]>
+meta false <false><[P:p]>
+meta inlines <m><[P:p]>
+meta list <a><b><[P:p]>
+meta map <true><[P:p]>
+meta true <true><[P:p]>
+none <[P:p]>
+variable doc <d><[P:p]>
+variable empty <true><[P:p]>
+variable flag <true><[P:p]>
+variable list <a><b><[P:p]>
+variable map <true><[P:p]>
+variable number <5><[P:p]>
+variable text <v><[P:p]>"###;
+
+#[test]
+fn write_classic_adds_the_result_of_doc_to_the_body_of_the_context() {
+    assert_eq!(full(BODY), BODY_ORACLE);
+}
+
 #[test]
 fn write_classic_works_in_restricted_mode() {
     let code = "Blocksep = function() return '|' end \

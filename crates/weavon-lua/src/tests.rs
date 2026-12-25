@@ -10,6 +10,7 @@ mod lpeg;
 mod polls;
 mod pool;
 mod promise;
+mod running_match;
 mod sandbox;
 mod script;
 

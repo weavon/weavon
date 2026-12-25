@@ -6,7 +6,7 @@ use weavon_core::{Context, Error};
 
 use super::{environment, eval, state, unlimited};
 use crate::runtime::VmControl;
-use crate::{INSTRUCTION_LIMIT_MESSAGE, LuaFilter, Mode, apply_filter};
+use crate::{INSTRUCTION_LIMIT_MESSAGE, LuaFilter, LuaRuntime, Mode, RuntimeLimits, apply_filter};
 
 fn filter_output(source: &str) -> String {
     let mut doc = Pandoc {
@@ -284,31 +284,90 @@ fn a_script_hook_does_not_remove_the_deadline() {
     }
 }
 
+fn assert_reaches_the_step_limit(source: &str) {
+    let filter_source = format!("function Pandoc(doc)\n{source}\nend");
+    let filter = LuaFilter {
+        path: "endless-hook.lua",
+        source: filter_source.as_bytes(),
+    };
+    let mut context = Context::pure();
+    context.limits.max_filter_steps = 50_000;
+    let error = apply_filter(
+        &mut Pandoc::default(),
+        &filter,
+        &unlimited(Mode::Full),
+        &mut context,
+    )
+    .unwrap_err();
+    assert_eq!(error.exit_code(), 83, "{source}: {error}");
+    assert!(
+        error.to_string().contains(INSTRUCTION_LIMIT_MESSAGE),
+        "{source}: {error}"
+    );
+}
+
 #[test]
 fn a_script_hook_does_not_remove_the_step_limit() {
     for source in [
-        "function Pandoc(doc) debug.sethook() while true do end end",
-        "function Pandoc(doc) debug.sethook(function() end, 'l') while true do end end",
+        "debug.sethook() while true do end",
+        "debug.sethook(function() end, 'l') while true do end",
     ] {
-        let filter = LuaFilter {
-            path: "endless-hook.lua",
-            source: source.as_bytes(),
-        };
-        let mut context = Context::pure();
-        context.limits.max_filter_steps = 50_000;
-        let error = apply_filter(
-            &mut Pandoc::default(),
-            &filter,
-            &unlimited(Mode::Full),
-            &mut context,
-        )
-        .unwrap_err();
-        assert_eq!(error.exit_code(), 83, "{source}: {error}");
-        assert!(
-            error.to_string().contains(INSTRUCTION_LIMIT_MESSAGE),
-            "{source}: {error}"
-        );
+        assert_reaches_the_step_limit(source);
     }
+}
+
+/// Deletes each entry of the registry that has no name, or puts the hook
+/// record of a script there. The loop has an end, because a state without the
+/// hook of the program does not stop.
+#[test]
+fn a_change_of_the_registry_does_not_remove_the_deadline_or_the_step_limit() {
+    let delete = "for key in pairs(registry) do
+            if type(key) == 'userdata' then registry[key] = nil end
+        end";
+    let replace = "local other = coroutine.create(function() end)
+        local records = {}
+        for key, value in pairs(registry) do
+            if type(key) == 'userdata' and type(value) == 'userdata' then records[key] = value end
+        end
+        for key in pairs(records) do registry[key] = nil end
+        debug.sethook(other, function() end, 'l')
+        for key, value in pairs(registry) do
+            local record = type(value) == 'table' and rawget(value, other)
+            if record then for key in pairs(records) do registry[key] = record end end
+        end";
+    for change in [delete, replace] {
+        let source = format!(
+            "local registry = debug.getregistry()
+            debug.sethook(function() end, 'l')
+            {change}
+            coroutine.wrap(function()
+                debug.sethook(function() end, 'l')
+                for i = 1, 1000000 do end
+            end)()"
+        );
+        assert_reaches_the_step_limit(&source);
+        let error = run_until_the_deadline(&source);
+        assert_eq!(error.to_string(), crate::DEADLINE_MESSAGE, "{source}");
+    }
+}
+
+/// Each instruction of the loop is one count event of the program, so the
+/// count of the script passes the range of a C `int` in a short time.
+#[test]
+fn a_script_hook_with_the_largest_count_runs_after_that_count() {
+    let limits = RuntimeLimits {
+        max_instructions: Some(u64::MAX),
+        ..super::TEST_LIMITS
+    };
+    let runtime = LuaRuntime::with_limits(Mode::Full, limits).unwrap();
+    super::run(
+        &runtime,
+        "calls = 0 debug.sethook(function() calls = calls + 1 end, '', 2147483647)",
+    )
+    .unwrap();
+    crate::bridge::count_each_instruction(runtime.lua());
+    let calls = eval(&runtime, "for i = 1, 2200000 do end return calls");
+    assert_eq!(calls, "1");
 }
 
 #[test]

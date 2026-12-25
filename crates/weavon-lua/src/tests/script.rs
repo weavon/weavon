@@ -2,18 +2,26 @@
 //! expected value is what <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> shows for the same
 //! script.
 
+use std::time::{Duration, Instant};
 use weavon_ast::{Pandoc, Text};
-use weavon_core::{Context, Error, Output, WriterOptions};
+
+use weavon_core::{CancelToken, Context, Error, Output, WriterOptions};
 
 use super::environment;
-use crate::{CustomScript, LuaFilter};
+use crate::{CustomScript, LuaFilter, Mode};
 
 fn load(source: &str) -> Result<CustomScript, Error> {
+    load_in(Mode::Full, source, &mut Context::pure())
+}
+
+fn load_in(mode: Mode, source: &str, context: &mut Context) -> Result<CustomScript, Error> {
     let filter = LuaFilter {
         path: "w.lua",
         source: source.as_bytes(),
     };
-    CustomScript::load(&filter, environment(), &mut Context::pure())
+    let mut environment = environment();
+    environment.mode = mode;
+    CustomScript::load(&filter, environment, context)
 }
 
 fn names(source: &str, changes: &[(bool, &str)]) -> Result<String, String> {
@@ -51,6 +59,62 @@ fn a_bad_extensions_function_gives_the_error_of_pandoc() {
         error.contains("w.lua:1: E\nstack traceback:\n\tw.lua:1: in function 'Extensions'"),
         "{error}"
     );
+}
+
+/// The global `Extensions` with `count` names. Each second one is on.
+fn many_extensions(count: usize) -> String {
+    format!(
+        "Extensions = {{}} \
+         for i = 1, {count} do Extensions[string.format('own%05d', i)] = i % 2 == 0 end"
+    )
+}
+
+#[test]
+fn a_large_extensions_table_gives_each_name_in_order() {
+    for count in [10_000, 20_000] {
+        let script = load_in(
+            Mode::Sandboxed,
+            &many_extensions(count),
+            &mut Context::pure(),
+        )
+        .unwrap();
+        let changes = [(false, "own00002".into()), (true, "own00003".into())];
+        let start = Instant::now();
+        let (names, _) = script.extensions(&changes, "w.lua").unwrap();
+        if std::env::var_os("WEAVON_TIMING").is_some() {
+            assert!(start.elapsed() < Duration::from_millis(200), "{count}");
+        }
+        let expected: Vec<Text> = std::iter::once(3)
+            .chain((4..=count).step_by(2))
+            .map(|i| format!("own{i:05}").into())
+            .collect();
+        assert_eq!(names, expected);
+    }
+}
+
+#[test]
+fn the_extensions_table_stops_at_the_deadline_and_at_a_cancellation() {
+    let mut context = Context::pure();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    context.set_deadline(Some(deadline));
+    let script = load_in(Mode::Sandboxed, &many_extensions(10), &mut context).unwrap();
+    assert!(script.extensions(&[], "w.lua").is_ok());
+    std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+    assert!(matches!(
+        script.extensions(&[], "w.lua"),
+        Err(Error::Timeout)
+    ));
+
+    let mut context = Context::pure();
+    let token = CancelToken::new();
+    context.set_cancel_token(Some(token.clone()));
+    let script = load_in(Mode::Sandboxed, &many_extensions(10), &mut context).unwrap();
+    assert!(script.extensions(&[], "w.lua").is_ok());
+    token.cancel();
+    assert!(matches!(
+        script.extensions(&[], "w.lua"),
+        Err(Error::Cancelled)
+    ));
 }
 
 #[test]

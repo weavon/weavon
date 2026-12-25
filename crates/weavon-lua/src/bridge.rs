@@ -346,6 +346,25 @@ pub(crate) fn hook_state(lua: &Lua) -> HookState {
     hook
 }
 
+/// Gives the hook of `lua` a count event for each instruction.
+#[cfg(test)]
+#[allow(
+    unsafe_code,
+    reason = "sets the hook of a thread with the Lua C API in `exec_raw`"
+)]
+pub(crate) fn count_each_instruction(lua: &Lua) {
+    // SAFETY: the closure gives the thread the hook and the mask that it has
+    // and only changes the count. These calls change no stack slot and raise
+    // no error.
+    let _ = unsafe {
+        lua.exec_raw::<()>((), |state| {
+            let hook = mlua::ffi::lua_gethook(state);
+            let mask = mlua::ffi::lua_gethookmask(state);
+            mlua::ffi::lua_sethook(state, hook, mask, 1);
+        })
+    };
+}
+
 #[cfg(test)]
 #[allow(
     unsafe_code,
