@@ -8,7 +8,7 @@ use weavon_archive::xml::escape_xml_text;
 use weavon_ast::SortCold as _;
 use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
 
-use super::error::DocxEditError;
+use super::error::{DocxEditError, EditResult};
 use super::output::Sink;
 
 /// The characters that an application can drop at the ends of a text
@@ -96,7 +96,7 @@ impl Runs {
         path: &str,
         tree: &super::scan::PartTree,
         group: &Group<'_>,
-    ) -> Result<Self, DocxEditError> {
+    ) -> EditResult<Self> {
         let paragraphs = group.ranges;
         let scope = paragraphs.first().cloned().unwrap_or_default();
         let run_text = extract_run_text_with_namespaces(
@@ -110,11 +110,7 @@ impl Runs {
                 RunTextError::Syntax { offset, detail } => (offset, detail.to_owned()),
                 other => (scope.start, other.to_string()),
             };
-            DocxEditError::MalformedPart {
-                part: path.to_owned(),
-                offset,
-                detail,
-            }
+            DocxEditError::malformed(path, offset, &detail)
         })?;
         let mut own = vec![OwnText::default(); paragraphs.len()];
         let end = |at: usize| paragraphs.get(at).map_or(0, |range| range.end);
@@ -221,8 +217,8 @@ impl Runs {
         &self,
         part: &[u8],
         cuts: &Cuts<'_>,
-        sink: &mut impl Sink,
-    ) -> Result<(), DocxEditError> {
+        sink: &mut dyn Sink,
+    ) -> EditResult<()> {
         let pieces = self.run_text.pieces();
         let touched = piece_cuts(pieces, &cuts.0);
         let removed = self.removed_runs(part, &touched);
@@ -290,8 +286,8 @@ impl Runs {
         part: &[u8],
         piece: &RunPiece,
         cuts: &[PieceCut<'_>],
-        sink: &mut impl Sink,
-    ) -> Result<(), DocxEditError> {
+        sink: &mut dyn Sink,
+    ) -> EditResult<()> {
         let text = self.run_text.text();
         let mut atoms = Vec::new();
         let mut at = piece.text.start;
@@ -480,7 +476,7 @@ fn with_preserve(tag: &[u8]) -> Option<Vec<u8>> {
 
 /// Writes `text` as character data. A CR is a reference, so a parser does
 /// not change it into a LF (XML 1.0 section 2.11).
-fn push_escaped(sink: &mut impl Sink, text: &str) -> Result<(), DocxEditError> {
+fn push_escaped(sink: &mut dyn Sink, text: &str) -> EditResult<()> {
     let mut data = String::new();
     for (at, line) in text.split('\r').enumerate() {
         if at > 0 {

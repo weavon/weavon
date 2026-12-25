@@ -54,7 +54,14 @@ impl Renderer<'_> {
             .find(|(k, _)| k == id)
             .map(|(_, v)| v)?
         {
-            CrossRef::Caption => (self.bookmark_target(self.caption_bookmarks.get(id)?), false),
+            CrossRef::Caption => (
+                self.bookmark_target(
+                    self.caption_bookmarks
+                        .iter()
+                        .find_map(|(k, v)| (k == id).then_some(v.as_str()))?,
+                ),
+                false,
+            ),
             CrossRef::Bookmark => (self.bookmark_target(id), false),
             CrossRef::Heading {
                 text,
@@ -125,9 +132,9 @@ impl Renderer<'_> {
         // element, so that Word accepts or rejects the whole field. A
         // deletion gets `w:delInstrText`.
         self.tracked(out, |_, out| {
-            out.raw(r#"<w:r><w:fldChar w:fldCharType="begin" /></w:r><w:r><w:instrText xml:space="preserve"> "#);
+            out.raw_cold(crate::cold::FIELD_BEGIN);
             out.escaped(instruction);
-            out.raw(r#" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate" /></w:r>"#);
+            out.raw_cold(crate::cold::FIELD_SEP);
             Ok(())
         })?;
         let children = match children {
@@ -137,7 +144,7 @@ impl Renderer<'_> {
         };
         self.inlines(out, children, run, depth)?;
         self.tracked(out, |_, out| {
-            out.raw(r#"<w:r><w:fldChar w:fldCharType="end" /></w:r>"#);
+            out.raw_cold(crate::cold::FIELD_END);
             Ok(())
         })
     }

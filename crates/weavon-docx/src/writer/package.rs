@@ -3,8 +3,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
 mod source;
 
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::fmt::Write;
+use std::collections::{HashMap, HashSet};
 use weavon_ast::SortCold as _;
 
 use crate::Result;
@@ -20,7 +19,7 @@ pub(super) use source::{IdKind, for_each_word_id, write_source};
 use super::Renderer;
 use super::media::{fetch_url, is_file, is_web_url, resource_path};
 use super::xml::{
-    A, Budget, DECL, R, W, WORD_NAMESPACES, Xml, size_error, write_elements, write_pretty,
+    Arg, Budget, DECL, R, W, Xml, size_error, word_namespaces, write_elements, write_pretty,
 };
 
 const DOC: &str = "word/document.xml";
@@ -33,11 +32,6 @@ const NUMBERING: &str = "word/numbering.xml";
 const RELS_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 
 const STANDARD_RELS_COUNT: usize = 8;
-const STANDARD_RELS: &str = concat!(
-    "comments\0comments.xml\0footnotes\0footnotes.xml\0theme\0theme/theme1.xml\0",
-    "fontTable\0fontTable.xml\0webSettings\0webSettings.xml\0settings\0settings.xml\0",
-    "styles\0styles.xml\0numbering\0numbering.xml",
-);
 
 const OOXML_DOC_PREFIX: &str = "application/vnd.openxmlformats-officedocument.";
 
@@ -71,16 +65,6 @@ const SETTINGS: &str = "word/settings.xml";
 
 type PartReader<'a> = dyn FnMut(&str, &mut Context) -> Result<Option<Vec<u8>>> + 'a;
 
-const SETTINGS_NAMESPACES: &str = concat!(
-    r#"xmlns:o="urn:schemas-microsoft-com:office:office" "#,
-    r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
-    r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" "#,
-    r#"xmlns:v="urn:schemas-microsoft-com:vml" "#,
-    r#"xmlns:w10="urn:schemas-microsoft-com:office:word" "#,
-    r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
-    r#"xmlns:sl="http://schemas.openxmlformats.org/schemaLibrary/2006/main""#,
-);
-
 const COPIED: [&str; 5] = [
     SETTINGS,
     "docProps/app.xml",
@@ -88,10 +72,6 @@ const COPIED: [&str; 5] = [
     "word/fontTable.xml",
     "word/webSettings.xml",
 ];
-
-/// The section properties of the default reference document. The text
-/// nodes inside `w:footnotePr` stay in the output.
-const FALLBACK_SECTION: &str = "<w:sectPr><w:footnotePr>\n        <w:numRestart w:val=\"eachSect\" />\n      </w:footnotePr></w:sectPr>";
 
 pub(super) struct Reference {
     pub(super) section: String,
@@ -103,7 +83,7 @@ pub(super) struct Reference {
     /// parts of the reference in this order.
     order: Vec<String>,
     relations: Vec<Relationship>,
-    types: HashMap<String, String>,
+    types: StringMap,
     width: i64,
     /// The text width in points that <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses for images, from the
     /// first `w:sectPr` of the document.
@@ -141,7 +121,7 @@ impl Reference {
             parts: Vec::new(),
             order: Vec::new(),
             relations: Vec::new(),
-            types: HashMap::new(),
+            types: StringMap::default(),
             width: 7920,
             page_points: None,
             used: 0,
@@ -153,7 +133,7 @@ impl Reference {
             "<w:document xmlns:w=\"",
             W,
             "\"><w:body>",
-            FALLBACK_SECTION,
+            crate::cold::get(crate::cold::FALLBACK_SECTION),
             "</w:body></w:document>",
         );
         reference.read_section(&parse_part(fallback.as_bytes(), DOC, context)?, context)?;
@@ -254,7 +234,7 @@ impl Reference {
                 self.numbering = xml;
             }
         }
-        let mut defaults = HashMap::new();
+        let mut defaults = StringMap::default();
         if let Some(types) = part(TYPES, context)? {
             for element in types.root.elements() {
                 if let Some(mime) = element.attr_unqualified("ContentType") {
@@ -262,15 +242,15 @@ impl Reference {
                         .attr_unqualified("PartName")
                         .and_then(|name| name.strip_prefix('/'))
                     {
-                        self.types.insert(name.to_owned(), mime.to_owned());
+                        self.types.set(name.to_owned(), mime.to_owned());
                     } else if let Some(extension) = element.attr_unqualified("Extension") {
-                        defaults.insert(extension.to_ascii_lowercase(), mime.to_owned());
+                        defaults.set(extension.to_ascii_lowercase(), mime.to_owned());
                     }
                 }
             }
         }
         for name in COPIED {
-            let kind = pairs(STANDARD_RELS)
+            let kind = pairs(crate::cold::get(crate::cold::STANDARD_RELS))
                 .find(|(_, target)| name.strip_prefix("word/") == Some(*target))
                 .map_or("", |(kind, _)| kind);
             let path = self.part_path(&doc_path, name, kind);
@@ -300,15 +280,18 @@ impl Reference {
                 );
             }
         }
-        let mut queue = VecDeque::new();
+        let mut queue = Vec::new();
         for rel in &self.relations {
             if !rel.external {
-                queue.push_back(checked_target(DOC, &rel.target)?);
+                queue.push(checked_target(DOC, &rel.target)?);
             }
         }
         queue.extend(media);
         let mut seen = HashSet::new();
-        while let Some(path) = queue.pop_front() {
+        let mut head = 0usize;
+        while head < queue.len() {
+            let path = std::mem::take(&mut queue[head]);
+            head += 1;
             if self.parts.iter().any(|(k, _)| k == &path)
                 || is_generated(&path)
                 || !seen.insert(path.clone())
@@ -323,7 +306,7 @@ impl Reference {
                 let doc = parse_part_with(&rels, &rels_path, &budget)?;
                 for rel in parse_relationships(&doc) {
                     if !rel.external {
-                        queue.push_back(checked_target(&path, &rel.target)?);
+                        queue.push(checked_target(&path, &rel.target)?);
                     }
                 }
                 if !is_generated(&rels_path) && !self.parts.iter().any(|(k, _)| k == &rels_path) {
@@ -332,10 +315,9 @@ impl Reference {
             }
             if let Some(extension) = path.rsplit('.').next()
                 && let Some(mime) = defaults.get(&extension.to_ascii_lowercase())
+                && self.types.get(&path).is_none()
             {
-                self.types
-                    .entry(path.clone())
-                    .or_insert_with(|| mime.clone());
+                self.types.set(path.clone(), mime.to_owned());
             }
             self.copy(path, bytes, context)?;
         }
@@ -391,7 +373,9 @@ impl Reference {
 
     fn copy(&mut self, name: String, bytes: Vec<u8>, context: &Context) -> Result<()> {
         if self.parts.len() >= context.limits.max_archive_entries {
-            return Err(crate::writer::parse_err("DOCX archive entry limit exceeded.").into());
+            return Err(
+                crate::writer::parse_err(crate::cold::get(crate::cold::ERR_ENTRY_LIMIT)).into(),
+            );
         }
         self.used = self
             .used
@@ -469,7 +453,7 @@ impl Reference {
             return (self.relations.clone(), id);
         }
         let mut result = Vec::new();
-        for (kind, target) in pairs(STANDARD_RELS) {
+        for (kind, target) in pairs(crate::cold::get(crate::cold::STANDARD_RELS)) {
             result.push(relationship(id, kind, target, false));
             id += 1;
         }
@@ -534,8 +518,11 @@ fn checked_target(owner: &str, target: &str) -> Result<String> {
     resolve_target(owner, target)
         .filter(|path| is_safe_media_path(path))
         .ok_or_else(|| {
-            crate::writer::parse_err_fmt(format_args!("Invalid DOCX relationship target: {target}"))
-                .into()
+            crate::writer::parse_err(&weavon_data::concat2(
+                crate::cold::get(crate::cold::ERR_INVALID_REL),
+                target,
+            ))
+            .into()
         })
 }
 
@@ -582,7 +569,10 @@ fn parse_part_with(bytes: &[u8], name: &str, budget: &XmlBudget) -> Result<XmlDo
 }
 
 fn zip_error(error: ArchiveError) -> Error {
-    crate::writer::parse_err_fmt(format_args!("Could not process DOCX archive: {error}"))
+    crate::writer::parse_err(&weavon_data::concat2(
+        crate::cold::get(crate::cold::ERR_ARCHIVE_PROC),
+        &error.to_string(),
+    ))
 }
 
 fn is_kind(relation: &Relationship, kind: &str) -> bool {
@@ -622,13 +612,14 @@ fn relationships_dyn<'a>(
 ) -> Result<String> {
     let mut out = budget.xml();
     out.raw(DECL);
-    let _ = write!(out, "<Relationships xmlns=\"{RELS_NS}\"");
+    out.fill("<Relationships xmlns=\"\0\"", &[Arg::Raw(RELS_NS)]);
     let Some(first_rel) = relations.next() else {
         out.raw(" />");
         return out.into_string();
     };
     out.raw(">");
-    for rel in std::iter::once(first_rel).chain(relations) {
+    let mut pending = Some(first_rel);
+    while let Some(rel) = pending.take().or_else(|| relations.next()) {
         let (first, second) = if type_first(rel) {
             (("Type", &rel.kind), ("Id", &rel.id))
         } else {
@@ -654,14 +645,14 @@ fn relationships_dyn<'a>(
 fn wrapped(budget: &Budget, tag: &str, prefix: &str, inner: Xml) -> Result<String> {
     let mut out = budget.xml();
     out.raw(DECL);
-    let _ = write!(out, "<w:{tag} {WORD_NAMESPACES}");
+    out.fill("<w:\0 \0", &[Arg::Raw(tag), Arg::Raw(word_namespaces())]);
     if prefix.is_empty() && inner.is_empty() {
         out.raw(" />");
     } else {
         out.raw(">");
         out.raw(prefix);
         out.append(inner);
-        let _ = write!(out, "</w:{tag}>");
+        out.fill("</w:\0>", &[Arg::Raw(tag)]);
     }
     out.into_string()
 }
@@ -682,20 +673,22 @@ impl Renderer<'_> {
             return Err(size_error());
         }
         let base_rel_count = STANDARD_RELS_COUNT + reference.relations.len();
-        let sources: HashMap<&str, &str> = self
+        let mut sources: Vec<(&str, &str)> = self
             .media
             .iter()
             .map(|(source, image)| (image.target.as_str(), source.as_str()))
             .collect();
+        sources.sort_cold_by(|a, b| a.0.cmp(b.0));
         self.relations
             .at_mut(base_rel_count..)
             .sort_cold_by(|a, b| {
                 let key = |rel: &Relationship| {
                     // Image relationships precede hyperlinks.
-                    (
-                        usize::from(rel.external),
-                        sources.get(rel.target.as_str()).copied(),
-                    )
+                    let source = sources
+                        .binary_search_by(|(target, _)| target.cmp(&rel.target.as_str()))
+                        .ok()
+                        .map(|idx| sources[idx].1);
+                    (usize::from(rel.external), source)
                 };
                 key(a).cmp(&key(b)).then_with(|| a.target.cmp(&b.target))
             });
@@ -706,14 +699,14 @@ impl Renderer<'_> {
         let mut media: Vec<(String, Vec<u8>)> = Vec::with_capacity(images.len());
         for (_, image) in images {
             let path = weavon_data::concat2("word/", &(image.target));
-            reference.types.insert(path.clone(), image.mime);
+            reference.types.set(path.clone(), image.mime);
             media.push((path, image.bytes));
         }
         let root_rels = [
             relationship(1, "officeDocument", DOC, false),
             relationship(4, "extended-properties", "docProps/app.xml", false),
             Relationship {
-                kind: "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties".into_text(),
+                kind: crate::cold::get(crate::cold::REL_CORE).into_text(),
                 ..relationship(3, "core-properties", "docProps/core.xml", false)
             },
             relationship(5, "custom-properties", "docProps/custom.xml", false),
@@ -731,7 +724,9 @@ impl Renderer<'_> {
             .saturating_add(media.len())
             > max_entries
         {
-            return Err(crate::writer::parse_err("DOCX archive entry limit exceeded.").into());
+            return Err(
+                crate::writer::parse_err(crate::cold::get(crate::cold::ERR_ENTRY_LIMIT)).into(),
+            );
         }
         let mut archive = ArchiveWriter::with_input_limit(total);
         let mut write = |name: &str, bytes: &[u8]| {
@@ -799,7 +794,7 @@ impl Renderer<'_> {
         )?;
         write(
             "word/footnotes.xml",
-            wrapped(budget, "footnotes", super::notes::SEPARATORS, self.notes)?.as_bytes(),
+            wrapped(budget, "footnotes", super::notes::separators(), self.notes)?.as_bytes(),
         )?;
         write(
             "word/comments.xml",
@@ -860,14 +855,14 @@ fn settings_part(budget: &Budget, reference: &XmlDoc) -> Result<String> {
     let mut out = budget.xml();
     out.raw(DECL);
     out.raw("<w:settings ");
-    out.raw(SETTINGS_NAMESPACES);
+    out.raw_cold(crate::cold::SETTINGS_NAMESPACES);
     out.raw(">");
     for name in weavon_data::cold::get(weavon_data::cold::DOCX_SETTINGS_CHILDREN).split(' ') {
-        let children: Vec<_> = reference.root.children_ns(W, name).collect();
-        if name == "rsids" && children.is_empty() {
+        let mut children = reference.root.children_ns(W, name).peekable();
+        if name == "rsids" && children.peek().is_none() {
             out.raw("<w:rsids>\n  </w:rsids>");
         }
-        write_elements(&mut out, children);
+        write_elements(&mut out, &mut children);
     }
     out.raw("</w:settings>");
     out.into_string()
@@ -888,24 +883,19 @@ fn content_types(
     )) {
         content_type(&mut out, name, &expand_mime(mime));
     }
-    let parts = reference
-        .order
-        .iter()
-        .filter(|name| reference.parts.iter().any(|(k, _)| k == *name));
-    for name in parts.chain(media.iter().map(|(name, _)| name)) {
-        if COPIED.contains(&name.as_str()) || name.ends_with(".rels") {
-            continue;
+    let mut write_override = |name: &str| {
+        if COPIED.contains(&name) || name.ends_with(".rels") {
+            return;
         }
         let mime = reference
             .types
             .get(name)
-            .map(String::as_str)
             .or_else(|| mime_from_extension(name))
             .unwrap_or_else(|| {
                 if name.starts_with("word/header") {
-                    "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"
+                    crate::cold::get(crate::cold::MIME_HEADER)
                 } else if name.starts_with("word/footer") {
-                    "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"
+                    crate::cold::get(crate::cold::MIME_FOOTER)
                 } else if name.ends_with(".xml") {
                     "application/xml"
                 } else {
@@ -913,9 +903,41 @@ fn content_types(
                 }
             });
         content_type(&mut out, name, mime);
+    };
+    for name in &reference.order {
+        if reference.parts.iter().any(|(k, _)| k == name) {
+            write_override(name);
+        }
+    }
+    for (name, _) in media {
+        write_override(name);
     }
     out.raw("</Types>");
     out.into_string()
+}
+
+#[derive(Default)]
+struct StringMap {
+    index: HashMap<String, usize>,
+    values: Vec<String>,
+}
+
+impl StringMap {
+    fn set(&mut self, key: String, value: String) {
+        if let Some(&slot) = self.index.get(&key) {
+            if let Some(existing) = self.values.get_mut(slot) {
+                *existing = value;
+            }
+        } else {
+            let slot = self.values.len();
+            self.values.push(value);
+            self.index.insert(key, slot);
+        }
+    }
+
+    fn get(&self, key: &str) -> Option<&str> {
+        self.values.get(*self.index.get(key)?).map(String::as_str)
+    }
 }
 
 fn content_type(out: &mut Xml, name: &str, mime: &str) {
@@ -929,71 +951,34 @@ fn content_type(out: &mut Xml, name: &str, mime: &str) {
 /// Word opens a file with no `compatibilityMode` in compatibility mode and
 /// lays it out with the rules of Word 2007.
 fn native_settings() -> String {
-    format!(
-        r#"{DECL}<w:settings xmlns:w="{W}"><w:footnotePr><w:footnote w:id="-1" /><w:footnote w:id="0" /></w:footnotePr><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15" /></w:compat></w:settings>"#
-    )
+    crate::cold::get(crate::cold::NATIVE_SETTINGS_XML).to_owned()
 }
 
 fn fallback(name: &str) -> String {
-    weavon_ast::match_name! { name,
-        "word/settings.xml" => format!(
-            r#"{DECL}<w:settings xmlns:w="{W}"><w:footnotePr><w:footnote w:id="-1" /><w:footnote w:id="0" /></w:footnotePr></w:settings>"#
-        ),
-        "docProps/app.xml" => format!(
-            r#"{DECL}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" />"#
-        ),
-        "word/theme/theme1.xml" => theme(),
-        "word/fontTable.xml" => format!(
-            r#"{DECL}<w:fonts xmlns:w="{W}"><w:font w:name="Courier New" /><w:font w:name="Symbol" /></w:fonts>"#
-        ),
-        _ => format!(r#"{DECL}<w:webSettings xmlns:w="{W}" />"#),
-    }
+    let slot = weavon_ast::match_name! { name,
+        "word/settings.xml" => crate::cold::FALLBACK_SETTINGS_XML,
+        "docProps/app.xml" => crate::cold::FALLBACK_APP_XML,
+        "word/theme/theme1.xml" => crate::cold::THEME_XML,
+        "word/fontTable.xml" => crate::cold::FALLBACK_FONT_TABLE_XML,
+        _ => crate::cold::FALLBACK_WEB_SETTINGS_XML,
+    };
+    crate::cold::get(slot).to_owned()
 }
 
-fn theme() -> String {
-    let mut out = format!(
-        r#"{DECL}<a:theme xmlns:a="{A}" name="Default"><a:themeElements><a:clrScheme name="Default">"#
-    );
-    for (name, color) in [
-        ("dk1", "000000"),
-        ("lt1", "FFFFFF"),
-        ("dk2", "222222"),
-        ("lt2", "EEEEEE"),
-        ("accent1", "0066AA"),
-        ("accent2", "AA4422"),
-        ("accent3", "557733"),
-        ("accent4", "664488"),
-        ("accent5", "228888"),
-        ("accent6", "AA7733"),
-        ("hlink", "0563C1"),
-        ("folHlink", "7030A0"),
-    ] {
-        let _ = write!(out, "<a:{name}><a:srgbClr val=\"{color}\" /></a:{name}>");
-    }
-    out.push_str("</a:clrScheme><a:fontScheme name=\"Default\">");
-    for (tag, font) in [("majorFont", "Arial"), ("minorFont", "Arial")] {
-        let _ = write!(
-            out,
-            "<a:{tag}><a:latin typeface=\"{font}\" /><a:ea typeface=\"\" /><a:cs typeface=\"\" /></a:{tag}>"
-        );
-    }
-    out.push_str("</a:fontScheme><a:fmtScheme name=\"Default\">");
-    for tag in [
-        "fillStyleLst",
-        "lnStyleLst",
-        "effectStyleLst",
-        "bgFillStyleLst",
-    ] {
-        let _ = write!(out, "<a:{tag}>");
-        for _ in 0..3 {
-            match tag {
-                "lnStyleLst" => out.push_str(r#"<a:ln w="9525"><a:solidFill><a:schemeClr val="phClr" /></a:solidFill></a:ln>"#),
-                "effectStyleLst" => out.push_str("<a:effectStyle><a:effectLst /></a:effectStyle>"),
-                _ => out.push_str(r#"<a:solidFill><a:schemeClr val="phClr" /></a:solidFill>"#),
-            }
+#[cfg(test)]
+mod tests {
+    use super::StringMap;
+
+    #[test]
+    fn string_map_inserts_overwrites_and_reads_entries() {
+        let mut map = StringMap::default();
+        for i in 0..128 {
+            map.set(format!("word/media/img{i}.png"), format!("image/png;{i}"));
         }
-        let _ = write!(out, "</a:{tag}>");
+        map.set("word/media/img42.png".to_owned(), "image/gif".to_owned());
+        assert_eq!(map.get("word/media/img0.png"), Some("image/png;0"));
+        assert_eq!(map.get("word/media/img42.png"), Some("image/gif"));
+        assert_eq!(map.get("word/media/img127.png"), Some("image/png;127"));
+        assert_eq!(map.get("word/media/missing.png"), None);
     }
-    out.push_str("</a:fmtScheme></a:themeElements></a:theme>");
-    out
 }

@@ -30,13 +30,7 @@ impl SymbolFont {
     }
 
     fn char(self, code: u8) -> Option<char> {
-        let table = match self {
-            Self::Symbol => SYMBOL,
-            Self::Wingdings => WINGDINGS,
-            Self::Wingdings2 => WINGDINGS_2,
-            Self::Wingdings3 => WINGDINGS_3,
-            Self::Webdings => WEBDINGS,
-        };
+        let table = crate::cold::get(crate::cold::SYM_SYMBOL + self as usize);
         let at = code.checked_sub(FIRST_CODE)?;
         table.chars().nth(usize::from(at)).filter(|c| *c != '\0')
     }
@@ -181,96 +175,9 @@ fn common_form(c: char) -> char {
     }
 }
 
-// The characters of the codes 0x20 to 0xFF, in rows of 16. `\0` marks a code
-// with no Unicode character.
-//
-// Provenance: each table is the observed output of the
-// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> binary for a document with one `w:sym` for each code. The Symbol
-// table agrees with the Unicode Consortium mapping
-// `MAPPINGS/VENDORS/ADOBE/symbol.txt`, licensed under the Unicode License v3
-// (`Unicode-3.0`, see `third_party/licences/Unicode.txt`).
-
-const SYMBOL: &str = concat!(
-    "\u{A0}!∀#∃%&∋()∗+,−./",
-    "0123456789:;<=>?",
-    "≅ΑΒΧ∆ΕΦΓΗΙϑΚΛΜΝΟ",
-    "ΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_",
-    "\u{F8E5}αβχδεφγηιϕκλμνο",
-    "πθρστυϖωξψζ{|}∼\0",
-    "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
-    "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
-    "€ϒ′≤∕∞ƒ♣♦♥♠↔←↑→↓",
-    "°±″≥×∝∂•÷≠≡≈…\u{F8E6}\u{F8E7}↵",
-    "ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉",
-    "∠∇\u{F6DA}\u{F6D9}\u{F6DB}∏√⋅¬∧∨⇔⇐⇑⇒⇓",
-    "◊〈\u{F8E8}\u{F8E9}\u{F8EA}∑\u{F8EB}\u{F8EC}\u{F8ED}\u{F8EE}\u{F8EF}\u{F8F0}\u{F8F1}\u{F8F2}\u{F8F3}\u{F8F4}",
-    "\0〉∫⌠\u{F8F5}⌡\u{F8F6}\u{F8F7}\u{F8F8}\u{F8F9}\u{F8FA}\u{F8FB}\u{F8FC}\u{F8FD}\u{F8FE}\0",
-);
-
-const WINGDINGS: &str = concat!(
-    "\0🖉✂✁👓🕭🕮🕯🕿✆🖂🖃📪📫📬📭",
-    "📁📂📄🗏🗐🗄⌛🖮🖰🖲🖳🖴🖫🖬✇✍",
-    "🖎✌👌👍👎☜☞☝☟🖐☺😐☹💣☠🏳",
-    "🏱✈☼💧❄🕆✞🕈✠✡☪☯ॐ☸♈♉",
-    "♊♋♌♍♎♏♐♑♒♓🙰🙵●🔾■□",
-    "🞐❑❒⬧⧫◆❖⬥⌧⮹⌘🏵🏶🙶🙷\0",
-    "⓪①②③④⑤⑥⑦⑧⑨⑩⓿❶❷❸❹",
-    "❺❻❼❽❾❿🙢🙠🙡🙣🙞🙜🙝🙟·•",
-    "\0⚪🞆🞈◉◎🔿▪◻🟂✦★✶✴✹✵",
-    "⯐⌖⟡⌑⯑✪✰🕐🕑🕒🕓🕔🕕🕖🕗🕘",
-    "🕙🕚🕛⮰⮱⮲⮳⮴⮵⮶⮷🙪🙫🙕🙔🙗",
-    "🙖🙐🙑🙒🙓⌫⌦⮘⮚⮙⮛⮈⮊⮉⮋🡨",
-    "🡪🡩🡫🡬🡭🡯🡮🡸🡺🡹🡻🡼🡽🡿🡾⇦",
-    "⇨⇧⇩⬄⇳⬀⬁⬃⬂🢬🢭🗶✔🗷🗹\0",
-);
-
-const WINGDINGS_2: &str = concat!(
-    "\0🖊🖋🖌🖍✄✀🕾🕽🗅🗆🗇🗈🗉🗊🗋",
-    "🗌🗍📋🗑🗔🖵🖶🖷🖸🖭🖯🖱🖒🖓🖘🖙",
-    "🖚🖛👈👉🖜🖝🖞🖟🖠🖡👆👇🖢🖣🖑🗴",
-    "✓🗵☑☒☒⮾⮿⦸⦸🙱🙴🙲🙳‽🙹🙺",
-    "🙻🙦🙤🙥🙧🙚🙘🙙🙛⓪①②③④⑤⑥",
-    "⑦⑧⑨⑩⓿❶❷❸❹❺❻❼❽❾❿\0",
-    "☉🌕☽☾⸿✝🕇🕜🕝🕞🕟🕠🕡🕢🕣🕤",
-    "🕥🕦🕧🙨🙩•●⚫⬤🞅🞆🞇🞈🞊⦿◾",
-    "\0◼⬛⬜🞑🞒🞓🞔▣🞕🞖🞗⬩⬥◆◇",
-    "🞚◈🞛🞜🞝⬪⬧⧫◊🞠◖◗⯊⯋◼⬥",
-    "⬟⯂⬣⬢⯃⯄🞡🞢🞣🞤🞥🞦🞧🞨🞩🞪",
-    "🞫🞬🞭🞮🞯🞰🞱🞲🞳🞴🞵🞶🞷🞸🞹🞺",
-    "🞻🞼🞽🞾🞿🟀🟂🟄✦🟉★✶🟋✷🟏🟒",
-    "✹🟃🟇✯🟍🟔⯌⯍※⁂\0\0\0\0\0\0",
-);
-
-const WINGDINGS_3: &str = concat!(
-    "\0⭠⭢⭡⭣⭦⭧⭩⭨⭰⭲⭱⭳⭶⭸⭻",
-    "⭽⭤⭥⭪⭬⭫⭭⭍⮠⮡⮢⮣⮤⮥⮦⮧",
-    "⮐⮑⮒⮓⮀⮃⭾⭿⮄⮆⮅⮇⮏⮍⮎⮌",
-    "⭮⭯⎋⌤⌃⌥⎵⍽⇪⮸🢠🢡🢢🢣🢤🢥",
-    "🢦🢧🢨🢩🢪🢫←→↑↓↖↗↙↘🡘🡙",
-    "▲▼△▽◄►◁▷◣◢◤◥🞀🞂🞁\0",
-    "🞃▲▼◀▶⮜⮞⮝⮟🠐🠒🠑🠓🠔🠖🠕",
-    "🠗🠘🠚🠙🠛🠜🠞🠝🠟🠀🠂🠁🠃🠄🠆🠅",
-    "\0🠈🠊🠉🠋🠠🠢🠤🠦🠨🠪🠬🢜🢝🢞🢟",
-    "🠮🠰🠲🠴🠶🠸🠺🠹🠻🢘🢚🢙🢛🠼🠾🠽",
-    "🠿🡀🡂🡁🡃🡄🡆🡅🡇⮨⮩⮪⮫⮬⮭⮮",
-    "⮯🡠🡢🡡🡣🡤🡥🡧🡦🡰🡲🡱🡳🡴🡵🡷",
-    "🡶🢀🢂🢁🢃🢄🢅🢇🢆🢐🢒🢑🢓🢔🢖🢕",
-    "🢗\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
-);
-
-const WEBDINGS: &str = concat!(
-    "\0🕷🕸🕲🕶🏆🎖🖇🗨🗩🗰🗱🌶🎗🙾🙼",
-    "🗕🗖🗗⏴⏵⏶⏷⏪⏩⏮⏭⏸⏹⏺🗚🗳",
-    "🛠🏗🏘🏙🏚🏜🏭🏛🏠🏖🏝🛣🔍🏔👁👂",
-    "🏞🏕🛤🏟🛳🕬🕫🕨🔈🎔🎕🗬🙽🗭🗪🗫",
-    "⮔✔🚲□🛡📦🛱■🚑🛈🛩🛰🟈🕴⚫🛥",
-    "🚔🗘🗙❓🛲🚇🚍⛳🛇⊖🚭🗮|🗯🗲\0",
-    "🚹🚺🛉🛊🚼👽🏋⛷🏂🏌🏊🏄🏍🏎🚘🗠",
-    "🛢💰🏷💳👪🗡🗢🗣✯🖄🖅🖃🖆🖹🖺🖻",
-    "\0🕰🖽🖾📋🗒🗓📖📚🗞🗟🗃🗂🖼🎭🎜",
-    "🎘🎙🎧💿🎞📷🎟🎬📽📹📾📻🎚🎛📺💻",
-    "🖥🖦🖧🕹🎮🕻🕼📟🖁🖀🖨🖩🖿🖪🗜🔒",
-    "🔓🗝📥📤🕳🌣🌤🌥🌦☁🌧🌨🌩🌪🌬🌫",
-    "🌜🌡🛋🛏🍽🍸🛎🛍Ⓟ♿🛆🖈🎓🗤🗥🗦",
-    "🗧🛪🐿🐦🐟🐕🐈🙬🙮🙭🙯🗺🌍🌏🌎🕊",
-);
+// Provenance of the 5 symbol tables stored in `crate::cold` (`SYM_SYMBOL`..=`SYM_WEBDINGS`):
+// each table is the observed output of the <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> binary for a
+// document with one `w:sym` for each code 0x20 to 0xFF. The Symbol table agrees
+// with the Unicode Consortium mapping `MAPPINGS/VENDORS/ADOBE/symbol.txt`,
+// licensed under the Unicode License v3 (`Unicode-3.0`, see
+// `third_party/licences/Unicode.txt`).

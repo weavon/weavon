@@ -505,7 +505,9 @@ impl<'a, 'b> Converter<'a, 'b> {
             .as_mut()
             .filter(|loose| !loose.is_empty())
         {
-            inlines.splice(0..0, loose.drain(..));
+            let mut combined = std::mem::take(loose);
+            combined.append(&mut inlines);
+            inlines = combined;
         }
 
         out.push(BodyItem::Para(ParsedPara {

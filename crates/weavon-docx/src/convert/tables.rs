@@ -256,7 +256,9 @@ impl<'a, 'b> Converter<'a, 'b> {
                 BodyItem::Table(_, level, _) => *level,
             })
             .min();
-        *list_level = (*list_level).into_iter().chain(cell_list_level).min();
+        if let Some(level) = cell_list_level {
+            *list_level = Some(list_level.map_or(level, |cur| cur.min(level)));
+        }
         let align = infer_cell_alignment(&items);
         let blocks = self.build_blocks(items, false, true)?;
         Ok(RawCell {

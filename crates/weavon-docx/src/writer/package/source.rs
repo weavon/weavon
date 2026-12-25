@@ -1,5 +1,4 @@
-use std::collections::{HashMap, HashSet};
-use std::fmt::Write;
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
 use weavon_ast::SortCold as _;
@@ -25,8 +24,6 @@ use crate::writer::{LinkPart, PartLinks};
 use crate::xml::CompactDoc;
 
 const CORE_PATH: &str = "docProps/core.xml";
-const CORE_REL_KIND: &str =
-    "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
 const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
 const CP_NS: &str = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties";
 const DCTERMS_NS: &str = "http://purl.org/dc/terms/";
@@ -72,8 +69,9 @@ pub(super) fn load(package: &SourcePackage, context: &Context) -> Result<Referen
     let core = root_rels
         .as_deref()
         .and_then(|rels| {
-            rels.iter()
-                .find(|rel| !rel.external && rel.kind.as_str() == CORE_REL_KIND)
+            rels.iter().find(|rel| {
+                !rel.external && rel.kind.as_str() == crate::cold::get(crate::cold::REL_CORE)
+            })
         })
         .and_then(|rel| resolve_target("", &rel.target))
         .filter(|path| is_safe_media_path(path))
@@ -200,7 +198,7 @@ pub(super) fn load(package: &SourcePackage, context: &Context) -> Result<Referen
         settings: None,
         parts: Vec::new(),
         order: Vec::new(),
-        types: HashMap::new(),
+        types: super::StringMap::default(),
         used: 0,
         source: None,
     };
@@ -326,7 +324,10 @@ fn append_children(original: &[u8], root: &XmlElement, children: &str) -> Result
         .ok_or_else(size_error)?;
     let end = start + opening_end(xml.at(start..)).ok_or_else(size_error)?;
     let empty = xml.at(..end).strip_suffix('/').ok_or_else(size_error)?;
-    Ok(format!("{empty}>{children}</{name}>{}", &xml[end + 1..]).into_bytes())
+    Ok(
+        weavon_data::concat_slices(&[empty, ">", children, "</", &name, ">", &xml[end + 1..]])
+            .into_bytes(),
+    )
 }
 
 fn merge_namespaces(target: &mut String, tag: &str, source: &XmlElement) {
@@ -346,7 +347,7 @@ fn merge_namespaces(target: &mut String, tag: &str, source: &XmlElement) {
             .at(start..end)
             .contains(&weavon_data::concat2(&name, "="))
         {
-            let _ = write!(extra, " {name}=\"");
+            weavon_data::push3(&mut extra, " ", &name, "=\"");
             escape_xml_attr(uri, &mut extra);
             extra.push('"');
         }
@@ -360,7 +361,7 @@ fn merge_namespaces(target: &mut String, tag: &str, source: &XmlElement) {
             .at(start..end)
             .contains(&weavon_data::concat2(&name, "="))
         {
-            let _ = write!(extra, " {name}=\"");
+            weavon_data::push3(&mut extra, " ", &name, "=\"");
             escape_xml_attr(value, &mut extra);
             extra.push('"');
         }
@@ -436,7 +437,7 @@ pub(super) fn finish(
             kind: "footnotes",
             part: LinkPart::Footnotes,
             path: new_parts.footnotes,
-            prefix: crate::writer::notes::SEPARATORS,
+            prefix: crate::writer::notes::separators(),
             content: renderer.notes,
         },
     ];
@@ -639,10 +640,9 @@ impl PackageUpdate<'_> {
             if let Some(original_root_rels) = self.package.get("_rels/.rels") {
                 let root = parse_part(original_root_rels, "_rels/.rels", self.context)?;
                 let existing = parse_relationships(&root);
-                if !existing
-                    .iter()
-                    .any(|rel| !rel.external && rel.kind.as_str() == CORE_REL_KIND)
-                {
+                if !existing.iter().any(|rel| {
+                    !rel.external && rel.kind.as_str() == crate::cold::get(crate::cold::REL_CORE)
+                }) {
                     let next_id = existing
                         .iter()
                         .filter_map(|rel| rel.id.strip_prefix("rId")?.parse::<u64>().ok())
@@ -650,7 +650,7 @@ impl PackageUpdate<'_> {
                         .map_or(1, |id| id.saturating_add(1));
                     let rel = Relationship {
                         id: weavon_ast::join_text!("rId", next_id).into_text(),
-                        kind: CORE_REL_KIND.into_text(),
+                        kind: crate::cold::get(crate::cold::REL_CORE).into_text(),
                         target: core.to_owned().into_text(),
                         external: false,
                     };
@@ -827,7 +827,9 @@ pub(in crate::writer) fn write_source(
     if let Some(bytes) = &shadow.archive {
         context.check_deadline()?;
         if shadow.package.entries.len() > context.limits.max_archive_entries {
-            return Err(crate::writer::parse_err("DOCX archive entry limit exceeded.").into());
+            return Err(
+                crate::writer::parse_err(crate::cold::get(crate::cold::ERR_ENTRY_LIMIT)).into(),
+            );
         }
         let limit = to_usize(context.limits.max_archive_size);
         if bytes.len() > limit
@@ -851,22 +853,26 @@ fn write_package(
     let mut changed_sorted: Vec<(&String, &Vec<u8>)> =
         changed.iter().map(|(k, v)| (k, v)).collect();
     changed_sorted.sort_cold_by(|a, b| a.0.cmp(b.0));
-    for (index, (name, bytes)) in changed_sorted
-        .into_iter()
-        .chain(
-            package
-                .entries
-                .iter()
-                .filter(|(name, _)| !changed.iter().any(|(k, _)| k == *name)),
-        )
-        .enumerate()
-    {
+    let mut index = 0usize;
+    let mut write_entry = |name: &str, bytes: &[u8]| -> Result<()> {
         if index >= context.limits.max_archive_entries {
-            return Err(crate::writer::parse_err("DOCX archive entry limit exceeded.").into());
+            return Err(
+                crate::writer::parse_err(crate::cold::get(crate::cold::ERR_ENTRY_LIMIT)).into(),
+            );
         }
+        index += 1;
         writer
             .write_deflated_checked(name, bytes, Some(stamp), || context.check_deadline())?
             .map_err(zip_error)?;
+        Ok(())
+    };
+    for (name, bytes) in changed_sorted {
+        write_entry(name, bytes)?;
+    }
+    for (name, bytes) in &package.entries {
+        if !changed.iter().any(|(k, _)| k == name) {
+            write_entry(name, bytes)?;
+        }
     }
     let bytes = writer.finish().map_err(zip_error)?;
     if bytes.len() > to_usize(limit) {

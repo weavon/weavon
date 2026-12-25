@@ -81,12 +81,69 @@ pub enum DocxEditError {
     },
 }
 
+pub(super) type EditResult<T> = std::result::Result<T, Box<DocxEditError>>;
+
 impl DocxEditError {
+    #[cfg(test)]
     pub(super) fn verify(part: Option<&str>, detail: impl Into<String>) -> Self {
         DocxEditError::Verify {
             part: part.map(str::to_owned),
             detail: detail.into(),
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn verify_cold(part: Option<&str>, slot: usize) -> Box<Self> {
+        Self::verify_box(part, crate::cold::get(slot))
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn verify_box(part: Option<&str>, detail: &str) -> Box<Self> {
+        Box::new(DocxEditError::Verify {
+            part: part.map(str::to_owned),
+            detail: detail.to_owned(),
+        })
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn verify_owned(part: Option<&str>, detail: String) -> Box<Self> {
+        Box::new(DocxEditError::Verify {
+            part: part.map(str::to_owned),
+            detail,
+        })
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn missing_part(part: &str) -> Box<Self> {
+        Box::new(DocxEditError::MissingPart {
+            part: part.to_owned(),
+        })
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn malformed(part: &str, offset: usize, detail: &str) -> Box<Self> {
+        Box::new(DocxEditError::MalformedPart {
+            part: part.to_owned(),
+            offset,
+            detail: detail.to_owned(),
+        })
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn source_id(error: LocatorError) -> Box<Self> {
+        Box::new(DocxEditError::SourceId(error))
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn replace_err(error: ReplaceError) -> Box<Self> {
+        Box::new(DocxEditError::Replace(error))
     }
 }
 
@@ -96,53 +153,66 @@ impl From<ArchiveError> for DocxEditError {
     }
 }
 
+impl From<ArchiveError> for Box<DocxEditError> {
+    #[cold]
+    #[inline(never)]
+    fn from(error: ArchiveError) -> Self {
+        Box::new(DocxEditError::Archive(error))
+    }
+}
+
 impl From<StaleAddress> for DocxEditError {
     fn from(stale: StaleAddress) -> Self {
         DocxEditError::Stale(Box::new(stale))
     }
 }
 
+impl From<StaleAddress> for Box<DocxEditError> {
+    #[cold]
+    #[inline(never)]
+    fn from(stale: StaleAddress) -> Self {
+        Box::new(DocxEditError::Stale(Box::new(stale)))
+    }
+}
+
 impl fmt::Display for DocxEditError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use crate::cold::{self, write_fmt};
         match self {
-            DocxEditError::Archive(error) => write!(f, "the DOCX package is not valid ({error})"),
-            DocxEditError::SourceId(error) => {
-                write!(f, "the source identifier is not valid ({error})")
+            DocxEditError::Archive(error) => write_fmt(f, cold::FMT_EDIT_ARCHIVE, &[error]),
+            DocxEditError::SourceId(error) => write_fmt(f, cold::FMT_EDIT_SOURCE_ID, &[error]),
+            DocxEditError::MissingPart { part } => {
+                write_fmt(f, cold::FMT_EDIT_MISSING_PART, &[part])
             }
-            DocxEditError::MissingPart { part } => write!(f, "the package has no part {part}"),
             DocxEditError::MalformedPart {
                 part,
                 offset,
                 detail,
-            } => write!(
-                f,
-                "the part {part} is not valid at byte {offset} ({detail})"
-            ),
+            } => write_fmt(f, cold::FMT_EDIT_MALFORMED_PART, &[part, offset, detail]),
             DocxEditError::Stale(stale) => stale.fmt(f),
-            DocxEditError::NoMatch => f.write_str("the text to find does not occur"),
+            DocxEditError::NoMatch => f.write_str(cold::get(cold::FMT_EDIT_NO_MATCH)),
             DocxEditError::ManyMatches { count, .. } => {
-                write!(f, "the text to find occurs {count} times, not once")
+                write_fmt(f, cold::FMT_EDIT_MANY_MATCHES, &[count])
             }
             DocxEditError::Replace(error) => error.fmt(f),
             DocxEditError::Template(issues) => match issues.as_slice() {
                 [issue] => issue.fmt(f),
-                _ => write!(f, "the template has {} problems", issues.len()),
+                _ => write_fmt(f, cold::FMT_EDIT_TEMPLATE_MANY, &[&issues.len()]),
             },
             DocxEditError::TemplateData {
                 key,
                 locator,
                 problem,
-            } => write!(f, "the tag {key} in {locator} {problem}"),
+            } => write_fmt(f, cold::FMT_EDIT_TEMPLATE_DATA, &[key, locator, problem]),
             DocxEditError::TableRow { table, detail } => {
-                write!(f, "table {table} cannot take the new row ({detail})")
+                write_fmt(f, cold::FMT_EDIT_TABLE_ROW, &[table, detail])
             }
-            DocxEditError::CommentOutsideBody { part } => write!(
-                f,
-                "a comment can mark only text of the main document part, and the anchor is in {part}"
-            ),
+            DocxEditError::CommentOutsideBody { part } => {
+                write_fmt(f, cold::FMT_EDIT_COMMENT_OUTSIDE, &[part])
+            }
             DocxEditError::Verify { part, detail } => match part {
-                Some(part) => write!(f, "the written part {part} failed the check ({detail})"),
-                None => write!(f, "the written package failed the check ({detail})"),
+                Some(part) => write_fmt(f, cold::FMT_EDIT_VERIFY_PART, &[part, detail]),
+                None => write_fmt(f, cold::FMT_EDIT_VERIFY_PKG, &[detail]),
             },
         }
     }
@@ -234,37 +304,35 @@ impl StaleAddress {
 
 impl fmt::Display for StaleAddress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use crate::cold::{self, Hex8, write_fmt};
         match self {
             StaleAddress::SourceDigest {
                 expected, actual, ..
-            } => write!(
-                f,
-                "the source has the SHA-256 {actual}, and the edit expects {expected}"
-            ),
-            StaleAddress::MissingBlock { block, blocks, .. } => write!(
-                f,
-                "the main document part has {blocks} paragraphs and no block {block}"
-            ),
+            } => write_fmt(f, cold::FMT_STALE_SOURCE_DIGEST, &[actual, expected]),
+            StaleAddress::MissingBlock { block, blocks, .. } => {
+                write_fmt(f, cold::FMT_STALE_MISSING_BLOCK, &[blocks, block])
+            }
             StaleAddress::MissingParaId { para_id, .. } => {
-                write!(f, "no paragraph has the w14:paraId {para_id:08X}")
+                write_fmt(f, cold::FMT_STALE_MISSING_PARA_ID, &[&Hex8(*para_id)])
             }
             StaleAddress::DuplicateParaId {
                 para_id,
                 candidates,
                 ..
-            } => write!(
+            } => write_fmt(
                 f,
-                "{} paragraphs have the w14:paraId {para_id:08X}",
-                candidates.len()
+                cold::FMT_STALE_DUP_PARA_ID,
+                &[&candidates.len(), &Hex8(*para_id)],
             ),
             StaleAddress::TextDigest {
                 para_id,
                 locator,
                 expected,
                 actual,
-            } => write!(
+            } => write_fmt(
                 f,
-                "the text of the paragraph {locator} with the w14:paraId {para_id:08X} has the SHA-256 {actual}, and the edit expects {expected}"
+                cold::FMT_STALE_TEXT_DIGEST,
+                &[locator, &Hex8(*para_id), actual, expected],
             ),
         }
     }

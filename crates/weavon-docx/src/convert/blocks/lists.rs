@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use super::*;
 use weavon_core::shared::{IntoText, text_from};
 
@@ -139,9 +141,9 @@ impl<'a, 'b> Converter<'a, 'b> {
                     indent: item_indent,
                 };
                 if is_source_code_style(&p.style_names) && !p.style_names.is_blockquote() {
-                    idx = self.continue_with_code(items, idx, open, last);
+                    idx = self.emit_source_code_with(items, idx, Some(open), last);
                 } else if p.style_names.is_blockquote() {
-                    idx = self.continue_with_quote(items, idx, open, last);
+                    idx = self.emit_blockquote_with(items, idx, Some(open), last).0;
                 } else {
                     continue_with_para(p, last);
                     idx += 1;
@@ -205,155 +207,6 @@ impl<'a, 'b> Converter<'a, 'b> {
         entry.extend(p.take_extra_blocks());
         entry
     }
-
-    fn continue_with_code(
-        &self,
-        items: &mut [BodyItem],
-        idx: usize,
-        open: OpenItem,
-        last: &mut Vec<Block>,
-    ) -> usize {
-        let BodyItem::Para(p) = &items[idx] else {
-            return idx + 1;
-        };
-        if self.keep_styles() {
-            let name = primary_style_name(&p.style_names).unwrap_or("Source Code");
-            let name_text: Text = name.into_text();
-            let rule = p.rule;
-            let code = take_source_code_text(items, idx);
-            let extra = take_extra(items, idx);
-            last.push(Block::div(
-                Attr::new("", vec![], vec![("custom-style".into_text(), name_text)]),
-                vec![Block::code_block(Attr::default(), code)],
-            ));
-            if rule {
-                last.push(Block::HorizontalRule);
-            }
-            last.extend(extra);
-            return idx + 1;
-        }
-        let mut rule = p.rule;
-        let mut joined = take_source_code_text(items, idx);
-        let extra = take_extra(items, idx);
-        let mut end = idx + 1;
-        while !rule && let Some(BodyItem::Para(next_p)) = items.get_mut(end) {
-            if self.para_list_info(next_p).is_none()
-                && is_source_code_style(&next_p.style_names)
-                && !next_p.style_names.is_blockquote()
-                && is_list_continuation(next_p, open.root_ilvl, open.indent)
-            {
-                joined.push('\n');
-                append_source_code_inlines(&mut next_p.inlines, &mut joined);
-                rule = next_p.rule;
-                end += 1;
-            } else {
-                break;
-            }
-        }
-        if !joined.is_empty() || self.empty_paragraphs() {
-            last.push(Block::code_block(Attr::default(), joined));
-        }
-        if rule {
-            last.push(Block::HorizontalRule);
-        }
-        last.extend(extra);
-        end
-    }
-
-    fn continue_with_quote(
-        &self,
-        items: &mut [BodyItem],
-        idx: usize,
-        open: OpenItem,
-        last: &mut Vec<Block>,
-    ) -> usize {
-        let BodyItem::Para(p) = items.at(idx) else {
-            return idx + 1;
-        };
-        let is_cont_para =
-            |cand: &ParsedPara| is_list_continuation(cand, open.root_ilvl, open.indent);
-        let style_name = primary_style_name(&p.style_names).map(Text::new);
-        let explicit = p.props.has_explicit_style;
-        let mut rule = p.rule;
-        let mut quote_paras: Vec<Block> = Vec::new();
-        let mut extras: Vec<Block> = Vec::new();
-        let mut end = idx;
-        if self.keep_styles() {
-            if is_source_code_style(&p.style_names) {
-                let code = take_source_code_text(items, idx);
-                quote_paras.push(Block::code_block(Attr::default(), code));
-            } else {
-                let mut first_inlines = take_inlines(items, idx);
-                trim_para_edges_in_place(&mut first_inlines);
-                quote_paras.push(Block::Para(first_inlines));
-            }
-            extras.extend(take_extra(items, idx));
-            end = idx + 1;
-        } else {
-            while let Some(BodyItem::Para(cur_p)) = items.get(end) {
-                if end > idx
-                    && !(self.para_list_info(cur_p).is_none()
-                        && cur_p.style_names.is_blockquote()
-                        && is_cont_para(cur_p)
-                        && (is_source_code_style(&cur_p.style_names) || !cur_p.inlines.is_empty()))
-                {
-                    break;
-                }
-                let is_code = is_source_code_style(&cur_p.style_names);
-                rule = cur_p.rule;
-                if is_code {
-                    let mut joined = take_source_code_text(items, end);
-                    extras.extend(take_extra(items, end));
-                    end += 1;
-                    while !rule && let Some(BodyItem::Para(next_p)) = items.get_mut(end) {
-                        if self.para_list_info(next_p).is_none()
-                            && is_source_code_style(&next_p.style_names)
-                            && next_p.style_names.is_blockquote()
-                            && is_cont_para(next_p)
-                        {
-                            joined.push('\n');
-                            append_source_code_inlines(&mut next_p.inlines, &mut joined);
-                            rule = next_p.rule;
-                            extras.extend(next_p.take_extra_blocks());
-                            end += 1;
-                        } else {
-                            break;
-                        }
-                    }
-                    if !joined.is_empty() || self.empty_paragraphs() {
-                        quote_paras.push(Block::code_block(Attr::default(), joined));
-                    }
-                } else {
-                    let mut inlines = take_inlines(items, end);
-                    trim_para_edges_in_place(&mut inlines);
-                    quote_paras.push(Block::Para(inlines));
-                    extras.extend(take_extra(items, end));
-                    end += 1;
-                }
-                if rule {
-                    break;
-                }
-            }
-        }
-        let bq = Block::BlockQuote(quote_paras);
-        if self.keep_styles()
-            && explicit
-            && let Some(sn) = style_name
-            && !is_compact_style_name(&sn)
-        {
-            last.push(Block::div(
-                Attr::new("", vec![], vec![("custom-style".into_text(), sn)]),
-                vec![bq],
-            ));
-        } else {
-            last.push(bq);
-        }
-        if rule {
-            last.push(Block::HorizontalRule);
-        }
-        last.extend(extras);
-        end
-    }
 }
 
 pub(super) struct ListRoot<'n, 's> {
@@ -362,10 +215,57 @@ pub(super) struct ListRoot<'n, 's> {
     pub(super) resolved: ResolvedListItem<'s>,
 }
 
+#[derive(Default)]
+struct LevelCounters {
+    index: HashMap<Text, usize>,
+    values: Vec<i64>,
+}
+
+#[derive(Default)]
+pub(in crate::convert) struct ListCounters {
+    levels: Vec<(i64, LevelCounters)>,
+}
+
+impl ListCounters {
+    pub(in crate::convert) fn reset_deeper(&mut self, level: i64) {
+        while self.levels.last().is_some_and(|(n, _)| *n > level) {
+            self.levels.pop();
+        }
+    }
+
+    pub(in crate::convert) fn previous(&self, level: i64, id: &str) -> Option<i64> {
+        let index = self.levels.binary_search_by_key(&level, |&(n, _)| n).ok()?;
+        let counters = &self.levels.at(index).1;
+        let &slot = counters.index.get(id)?;
+        counters.values.get(slot).copied()
+    }
+
+    pub(in crate::convert) fn record(&mut self, level: i64, id: Text, value: i64) {
+        let index = match self.levels.binary_search_by_key(&level, |&(n, _)| n) {
+            Ok(index) => index,
+            Err(index) => {
+                self.levels
+                    .insert_at(index, (level, LevelCounters::default()));
+                index
+            }
+        };
+        let counters = &mut self.levels.at_mut(index).1;
+        if let Some(&slot) = counters.index.get(id.as_str()) {
+            if let Some(existing) = counters.values.get_mut(slot) {
+                *existing = value;
+            }
+        } else {
+            let slot = counters.values.len();
+            counters.values.push(value);
+            counters.index.insert(id, slot);
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
-struct OpenItem {
-    root_ilvl: i64,
-    indent: Option<i64>,
+pub(super) struct OpenItem {
+    pub(super) root_ilvl: i64,
+    pub(super) indent: Option<i64>,
 }
 
 fn list_start_number(resolved: &ResolvedListItem<'_>, ilvl: i64, counters: &ListCounters) -> i64 {
@@ -383,7 +283,11 @@ fn list_start_number(resolved: &ResolvedListItem<'_>, ilvl: i64, counters: &List
     }
 }
 
-fn is_list_continuation(p: &ParsedPara, root_ilvl: i64, item_indent: Option<i64>) -> bool {
+pub(super) fn is_list_continuation(
+    p: &ParsedPara,
+    root_ilvl: i64,
+    item_indent: Option<i64>,
+) -> bool {
     !p.style_names.is_heading()
         && (p
             .props
@@ -412,4 +316,44 @@ fn continue_with_para(p: &mut ParsedPara, last: &mut Vec<Block>) {
         last.push(Block::HorizontalRule);
     }
     last.extend(extra);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ListCounters;
+
+    #[test]
+    fn a_parent_resets_only_deeper_list_counters() {
+        let mut counters = ListCounters::default();
+        counters.record(i64::MAX, "child".into(), 3);
+        counters.record(0, "first".into(), 4);
+        counters.record(0, "second".into(), 7);
+        counters.record(0, "first".into(), 5);
+        counters.reset_deeper(i64::MAX);
+        assert_eq!(counters.previous(i64::MAX, "child"), Some(3));
+
+        counters.reset_deeper(0);
+        assert_eq!(counters.previous(i64::MAX, "child"), None);
+        assert_eq!(counters.previous(0, "first"), Some(5));
+        assert_eq!(counters.previous(0, "second"), Some(7));
+    }
+
+    #[test]
+    fn list_counters_track_many_abstract_ids_and_overwrites() {
+        let mut counters = ListCounters::default();
+        for i in 0..256i64 {
+            let id = format!("abs-{i}").into();
+            counters.record(0, id, i * 2);
+        }
+        for i in (0..256i64).step_by(3) {
+            let id = format!("abs-{i}").into();
+            counters.record(0, id, i * 10 + 1);
+        }
+        for i in 0..256i64 {
+            let id = format!("abs-{i}");
+            let expected = if i % 3 == 0 { i * 10 + 1 } else { i * 2 };
+            assert_eq!(counters.previous(0, &id), Some(expected));
+        }
+        assert_eq!(counters.previous(0, "absent"), None);
+    }
 }

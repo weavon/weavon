@@ -1,10 +1,8 @@
-use std::fmt::Write;
-
 use crate::Result;
 use weavon_archive::xml::XmlDoc;
 use weavon_ast::{ListAttributes, ListNumberDelim, ListNumberStyle};
 
-use super::xml::{Budget, DECL, W, Xml, end_tag, start_tag, write_elements};
+use super::xml::{Arg, Budget, DECL, W, Xml, end_tag, start_tag, write_elements};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Marker {
@@ -86,44 +84,46 @@ impl Numbering {
     /// that it does not use, and no other child of the reference root.
     pub(super) fn finish(self, reference: Option<XmlDoc>, budget: &Budget) -> Result<String> {
         let native = self.native_offsets.is_some();
-        let kept = |local: &'static str, attr: &'static str, limit: i64| {
-            reference.iter().flat_map(move |reference| {
-                reference.root.children_ns(W, local).filter(move |el| {
-                    el.attr(W, attr)
-                        .and_then(|id| id.parse::<i64>().ok())
-                        .is_some_and(|id| native || id < limit)
-                })
-            })
-        };
-        let abstracts = kept("abstractNum", "abstractNumId", 990);
-        let nums = kept("num", "numId", 1000);
         let mut out = budget.xml();
         out.raw(DECL);
         match &reference {
             Some(reference) => start_tag(&mut out, &reference.root),
-            None => {
-                let _ = write!(out, "<w:numbering xmlns:w=\"{W}\"");
-            }
+            None => out.fill("<w:numbering xmlns:w=\"\0\"", &[Arg::Raw(W)]),
         }
         out.raw(">");
-        if native && let Some(reference) = &reference {
-            write_elements(&mut out, reference.root.children_ns(W, "numPicBullet"));
+        if let Some(reference) = &reference {
+            if native {
+                let mut bullets = reference.root.children_ns(W, "numPicBullet");
+                write_elements(&mut out, &mut bullets);
+            }
+            let mut abstracts = reference.root.children_ns(W, "abstractNum").filter(|el| {
+                el.attr(W, "abstractNumId")
+                    .and_then(|id| id.parse::<i64>().ok())
+                    .is_some_and(|id| native || id < 990)
+            });
+            write_elements(&mut out, &mut abstracts);
         }
-        write_elements(&mut out, abstracts);
         for (id, marker) in self.definitions {
             definition(&mut out, id, marker);
         }
-        write_elements(&mut out, nums);
+        if let Some(reference) = &reference {
+            let mut nums = reference.root.children_ns(W, "num").filter(|el| {
+                el.attr(W, "numId")
+                    .and_then(|id| id.parse::<i64>().ok())
+                    .is_some_and(|id| native || id < 1000)
+            });
+            write_elements(&mut out, &mut nums);
+        }
         for (id, abstract_id, start) in self.instances {
-            let _ = write!(
-                out,
-                "<w:num w:numId=\"{id}\"><w:abstractNumId w:val=\"{abstract_id}\" />"
+            out.fill(
+                "<w:num w:numId=\"\0\"><w:abstractNumId w:val=\"\0\" />",
+                &[Arg::I64(id), Arg::I64(abstract_id)],
             );
             if let Some(start) = start {
-                for level in 0..9 {
-                    let _ = write!(
-                        out,
-                        "<w:lvlOverride w:ilvl=\"{level}\"><w:startOverride w:val=\"{start}\" /></w:lvlOverride>"
+                for level in 0..9u64 {
+                    out.fill_cold(
+                        crate::cold::LVL_OVERRIDE,
+                        &[Arg::U64(level), Arg::I64(start)],
                     );
                 }
             }
@@ -152,33 +152,40 @@ fn ordered_id(attr: ListAttributes) -> i64 {
         ListNumberDelim::OneParen => 2,
         ListNumberDelim::TwoParens => 3,
     };
-    format!("99{style}{delim}{}", attr.start)
-        .parse()
-        .unwrap_or(100_000)
+    let mut raw = String::with_capacity(16);
+    weavon_data::push_u64(&mut raw, 9900 + style * 10 + delim);
+    weavon_data::push_i64(&mut raw, attr.start);
+    weavon_data::parse_i64(&raw).unwrap_or(100_000)
 }
 
 fn definition(out: &mut Xml, id: i64, marker: Marker) {
-    let nsid = weavon_ast::join_text!("A", id);
-    let _ = write!(
-        out,
-        "<w:abstractNum w:abstractNumId=\"{id}\"><w:nsid w:val=\"{nsid:0>8}\" /><w:multiLevelType w:val=\"multilevel\" />"
+    let digits = weavon_data::i64_str(id);
+    let mut nsid = String::with_capacity(8.max(1 + digits.len()));
+    for _ in (1 + digits.len())..8 {
+        nsid.push('0');
+    }
+    nsid.push('A');
+    nsid.push_str(&digits);
+    out.fill_cold(
+        crate::cold::ABSTRACT_NUM_OPEN,
+        &[Arg::I64(id), Arg::Raw(&nsid)],
     );
     for level in 0..9 {
-        let _ = write!(out, "<w:lvl w:ilvl=\"{level}\">");
+        out.fill("<w:lvl w:ilvl=\"\0\">", &[Arg::U64(level as u64)]);
         match marker {
             Marker::None => out.raw(r#"<w:numFmt w:val="bullet" /><w:lvlText w:val=" " />"#),
             Marker::Bullet => {
                 let marker = ["\u{f0b7}", "o", "\u{f0a7}"][level % 3];
-                let _ = write!(
-                    out,
-                    "<w:numFmt w:val=\"bullet\" /><w:lvlText w:val=\"{marker}\" />"
+                out.fill(
+                    "<w:numFmt w:val=\"bullet\" /><w:lvlText w:val=\"\0\" />",
+                    &[Arg::Raw(marker)],
                 );
             }
             Marker::Task(checked) => {
                 let marker = if checked { "☒" } else { "☐" };
-                let _ = write!(
-                    out,
-                    "<w:numFmt w:val=\"bullet\" /><w:lvlText w:val=\"{marker}\" />"
+                out.fill(
+                    "<w:numFmt w:val=\"bullet\" /><w:lvlText w:val=\"\0\" />",
+                    &[Arg::Raw(marker)],
                 );
             }
             Marker::Ordered(attr) => {
@@ -189,29 +196,28 @@ fn definition(out: &mut Xml, id: i64, marker: Marker) {
                     ListNumberStyle::UpperAlpha => "upperLetter",
                     _ => "decimal",
                 };
-                let number = level + 1;
-                let label = match attr.delim {
-                    ListNumberDelim::OneParen => weavon_ast::join_text!("%", number, ")"),
-                    ListNumberDelim::TwoParens => weavon_ast::join_text!("(%", number, ")"),
-                    _ => weavon_ast::join_text!("%", number, "."),
+                let number = (level + 1) as u64;
+                let (pre, suf) = match attr.delim {
+                    ListNumberDelim::OneParen => ("%", ")"),
+                    ListNumberDelim::TwoParens => ("(%", ")"),
+                    _ => ("%", "."),
                 };
-                let _ = write!(
-                    out,
-                    "<w:start w:val=\"{}\" /><w:numFmt w:val=\"{format}\" /><w:lvlText w:val=\"{label}\" />",
-                    attr.start
+                let label = weavon_data::wrap_u64(pre, number, suf);
+                out.fill(
+                    "<w:start w:val=\"\0\" /><w:numFmt w:val=\"\0\" /><w:lvlText w:val=\"\0\" />",
+                    &[Arg::I64(attr.start), Arg::Raw(format), Arg::Raw(&label)],
                 );
             }
         }
-        let _ = write!(
-            out,
-            "<w:lvlJc w:val=\"left\" /><w:pPr><w:ind w:left=\"{}\" w:hanging=\"360\" /></w:pPr>",
-            720 * (level + 1)
+        out.fill_cold(
+            crate::cold::LVL_IND,
+            &[Arg::U64((720 * (level + 1)) as u64)],
         );
         if marker == Marker::Bullet {
             let font = ["Symbol", "Courier New", "Wingdings"][level % 3];
-            let _ = write!(
-                out,
-                "<w:rPr><w:rFonts w:ascii=\"{font}\" w:hAnsi=\"{font}\" w:cs=\"{font}\" w:hint=\"default\" /></w:rPr>"
+            out.fill_cold(
+                crate::cold::LVL_RFONTS,
+                &[Arg::Raw(font), Arg::Raw(font), Arg::Raw(font)],
             );
         }
         out.raw("</w:lvl>");

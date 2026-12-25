@@ -1,4 +1,3 @@
-use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use weavon_archive::ooxml::RunPiece;
@@ -7,10 +6,10 @@ use weavon_ast::SortCold as _;
 use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
 
 use super::super::attribution::Attribution;
-use super::super::error::DocxEditError;
+use super::super::error::{DocxEditError, EditResult};
 use super::super::index::{FreshIds, PackagePart};
 use super::super::insert::push_text;
-use super::super::output::Sink;
+use super::super::output::{Sink, concat_parts, push_parts, push_u64};
 use super::super::scan::{PartTree, WordPrefix};
 use super::{Cut, Cuts, Runs, XML_SPACE, element, is_symbol};
 
@@ -57,8 +56,8 @@ impl Runs {
         cuts: &Cuts<'_>,
         markup: Markup<'_>,
         ids: &mut FreshIds,
-        sink: &mut impl Sink,
-    ) -> Result<(), DocxEditError> {
+        sink: &mut dyn Sink,
+    ) -> EditResult<()> {
         let cuts = cuts.0.as_slice();
         let pieces = self.run_text.pieces();
         let mut writer = Writer {
@@ -92,26 +91,30 @@ impl Runs {
 }
 
 fn touched_runs(pieces: &[RunPiece], cuts: &[Cut<'_>]) -> Vec<(Range<usize>, Vec<usize>)> {
-    let mut starts = BTreeSet::new();
+    let mut starts = Vec::new();
     for cut in cuts {
         let first = pieces.partition_point(|piece| piece.text.end <= cut.range.start);
         for piece in pieces.get(first..).unwrap_or_default() {
             if piece.text.start >= cut.range.end {
                 break;
             }
-            starts.insert(piece.run_bytes.start);
+            starts.push(piece.run_bytes.start);
         }
     }
-    let mut runs: BTreeMap<usize, (Range<usize>, Vec<usize>)> = BTreeMap::new();
+    starts.sort_cold();
+    starts.dedup();
+    let mut runs: Vec<(Range<usize>, Vec<usize>)> = vec![(0..0, Vec::new()); starts.len()];
     for (at, piece) in pieces.iter().enumerate() {
-        if starts.contains(&piece.run_bytes.start) {
-            runs.entry(piece.run_bytes.start)
-                .or_insert_with(|| (piece.run_bytes.clone(), Vec::new()))
-                .1
-                .push(at);
+        if let Ok(slot) = starts.binary_search(&piece.run_bytes.start)
+            && let Some((range, indices)) = runs.get_mut(slot)
+        {
+            if indices.is_empty() {
+                *range = piece.run_bytes.clone();
+            }
+            indices.push(at);
         }
     }
-    runs.into_values().collect()
+    runs
 }
 
 struct Writer<'w, 'c> {
@@ -137,13 +140,13 @@ impl Writer<'_, '_> {
         run: Range<usize>,
         own: &[&RunPiece],
         text: &str,
-        sink: &impl Sink,
-    ) -> Result<(), DocxEditError> {
+        sink: &dyn Sink,
+    ) -> EditResult<()> {
         let (Some(first), Some(last)) = (own.first(), own.last()) else {
             return Ok(());
         };
         let head = head(self.part, self.tree, run.clone()).ok_or_else(|| {
-            DocxEditError::verify(None, "a run with text has no start tag and end tag")
+            DocxEditError::verify_box(None, "a run with text has no start tag and end tag")
         })?;
         let leading_blank = self.blank(head.content_start..element(self.part, first).start);
         let trailing_blank = self.blank(element(self.part, last).end..head.end_tag_start);
@@ -204,7 +207,7 @@ impl Writer<'_, '_> {
             }
         }
         if let Some(Class::Delete(cut)) = state.open {
-            state.out.push_str(&format!("</{}del>", head.word.prefix));
+            push_parts(&mut state.out, &["</", &head.word.prefix, "del>"]);
             self.push_insert(&mut state, cut)?;
         }
         let ends_at_run_end = pieces
@@ -221,8 +224,8 @@ impl Writer<'_, '_> {
         &mut self,
         state: &mut RunState<'_>,
         gap: Range<usize>,
-        sink: &impl Sink,
-    ) -> Result<(), DocxEditError> {
+        sink: &dyn Sink,
+    ) -> EditResult<()> {
         if self.blank(gap) || state.open == Some(Class::Keep) {
             return Ok(());
         }
@@ -286,8 +289,8 @@ impl Writer<'_, '_> {
         &mut self,
         at: Range<usize>,
         state: &mut RunState<'_>,
-        sink: &impl Sink,
-    ) -> Result<(), DocxEditError> {
+        sink: &dyn Sink,
+    ) -> EditResult<()> {
         self.check(state, sink)?;
         if !(at.is_empty() && state.out.is_empty()) {
             self.written += state.out.len();
@@ -299,18 +302,19 @@ impl Writer<'_, '_> {
         Ok(())
     }
 
-    fn check(&self, state: &RunState<'_>, sink: &impl Sink) -> Result<(), DocxEditError> {
+    fn check(&self, state: &RunState<'_>, sink: &dyn Sink) -> EditResult<()> {
         sink.check_fits(self.written.saturating_add(state.out.len()))
     }
 
-    fn close(&mut self, state: &mut RunState<'_>, sink: &impl Sink) -> Result<(), DocxEditError> {
+    fn close(&mut self, state: &mut RunState<'_>, sink: &dyn Sink) -> EditResult<()> {
         let prefix = &state.head.prefix;
         match state.open.take() {
-            Some(Class::Keep) => state.out.push_str(&format!("</{prefix}r>")),
+            Some(Class::Keep) => push_parts(&mut state.out, &["</", prefix, "r>"]),
             Some(Class::Delete(cut)) => {
-                state
-                    .out
-                    .push_str(&format!("</{prefix}r></{}del>", state.head.word.prefix));
+                push_parts(
+                    &mut state.out,
+                    &["</", prefix, "r></", &state.head.word.prefix, "del>"],
+                );
                 self.push_insert(state, cut)?;
             }
             None => {}
@@ -318,12 +322,7 @@ impl Writer<'_, '_> {
         self.check(state, sink)
     }
 
-    fn open(
-        &mut self,
-        state: &mut RunState<'_>,
-        class: Class,
-        sink: &impl Sink,
-    ) -> Result<(), DocxEditError> {
+    fn open(&mut self, state: &mut RunState<'_>, class: Class, sink: &dyn Sink) -> EditResult<()> {
         if let Class::Delete(_) = class {
             self.push_del_start(state, sink)?;
         }
@@ -333,7 +332,7 @@ impl Writer<'_, '_> {
             match props.change.as_ref().and_then(|change| change.id.as_ref()) {
                 Some(id) => {
                     state.out.push_str(self.text(props.range.start..id.start));
-                    state.out.push_str(&self.ids.take()?.to_string());
+                    push_u64(&mut state.out, u64::from(self.ids.take()?));
                     state.out.push_str(self.text(id.end..props.range.end));
                 }
                 None => state.out.push_str(self.text(props.range.clone())),
@@ -343,21 +342,17 @@ impl Writer<'_, '_> {
         self.check(state, sink)
     }
 
-    fn push_del_start(
-        &mut self,
-        state: &mut RunState<'_>,
-        sink: &impl Sink,
-    ) -> Result<(), DocxEditError> {
+    fn push_del_start(&mut self, state: &mut RunState<'_>, sink: &dyn Sink) -> EditResult<()> {
         if let Markup::Track(by) = self.markup {
             let word = &state.head.word;
-            state.out.push_str(&format!("<{}del", word.prefix));
+            push_parts(&mut state.out, &["<", &word.prefix, "del"]);
             by.push_attributes(word, self.ids.take()?, &mut state.out);
             state.out.push('>');
         }
         self.check(state, sink)
     }
 
-    fn push_insert(&mut self, state: &mut RunState<'_>, cut: usize) -> Result<(), DocxEditError> {
+    fn push_insert(&mut self, state: &mut RunState<'_>, cut: usize) -> EditResult<()> {
         let (Markup::Track(by), Some(done), Some(cut)) =
             (self.markup, self.inserted.get_mut(cut), self.cuts.get(cut))
         else {
@@ -369,7 +364,7 @@ impl Writer<'_, '_> {
         let id = self.ids.take()?;
         let head = state.head;
         let prefix = &head.prefix;
-        state.out.push_str(&format!("<{}ins", head.word.prefix));
+        push_parts(&mut state.out, &["<", &head.word.prefix, "ins"]);
         by.push_attributes(&head.word, id, &mut state.out);
         state.out.push('>');
         state.out.push_str(self.text(head.start_tag.clone()));
@@ -385,9 +380,10 @@ impl Writer<'_, '_> {
             }
         }
         push_text(prefix, cut.insert, &mut state.out);
-        state
-            .out
-            .push_str(&format!("</{prefix}r></{}ins>", head.word.prefix));
+        push_parts(
+            &mut state.out,
+            &["</", prefix, "r></", &head.word.prefix, "ins>"],
+        );
         Ok(())
     }
 
@@ -431,14 +427,14 @@ impl Writer<'_, '_> {
         } else {
             ""
         };
-        state.out.push_str(&format!("<{prefix}{name}{space}>"));
+        push_parts(&mut state.out, &["<", prefix, name, space, ">"]);
         for (at, line) in text.split('\r').enumerate() {
             if at > 0 {
                 state.out.push_str("&#13;");
             }
             escape_xml_text(line, &mut state.out);
         }
-        state.out.push_str(&format!("</{prefix}{name}>"));
+        push_parts(&mut state.out, &["</", prefix, name, ">"]);
     }
 
     fn text(&self, range: Range<usize>) -> &str {
@@ -454,7 +450,18 @@ pub(in crate::edit) fn comment_start(word: &WordPrefix, id: u32) -> String {
         prefix,
         declaration,
     } = word;
-    format!(r#"<{prefix}commentRangeStart{declaration} {prefix}id="{id}"/>"#)
+    let mut out = concat_parts(&[
+        "<",
+        prefix,
+        "commentRangeStart",
+        declaration,
+        " ",
+        prefix,
+        "id=\"",
+    ]);
+    push_u64(&mut out, u64::from(id));
+    out.push_str("\"/>");
+    out
 }
 
 pub(in crate::edit) fn comment_end(word: &WordPrefix, id: u32) -> String {
@@ -462,9 +469,31 @@ pub(in crate::edit) fn comment_end(word: &WordPrefix, id: u32) -> String {
         prefix,
         declaration,
     } = word;
-    format!(
-        r#"<{prefix}commentRangeEnd{declaration} {prefix}id="{id}"/><{prefix}r{declaration}><{prefix}commentReference {prefix}id="{id}"/></{prefix}r>"#
-    )
+    let mut id_buf = String::new();
+    push_u64(&mut id_buf, u64::from(id));
+    concat_parts(&[
+        "<",
+        prefix,
+        "commentRangeEnd",
+        declaration,
+        " ",
+        prefix,
+        "id=\"",
+        &id_buf,
+        "\"/><",
+        prefix,
+        "r",
+        declaration,
+        "><",
+        prefix,
+        "commentReference ",
+        prefix,
+        "id=\"",
+        &id_buf,
+        "\"/></",
+        prefix,
+        "r>",
+    ])
 }
 
 fn head(part: &[u8], tree: &PartTree, run: Range<usize>) -> Option<Head> {
@@ -480,7 +509,7 @@ fn head(part: &[u8], tree: &PartTree, run: Range<usize>) -> Option<Head> {
     let prefix = if prefix.is_empty() {
         String::new()
     } else {
-        format!("{prefix}:")
+        concat_parts(&[prefix, ":"])
     };
     let start_tag = run.start..run.start + scanner.position();
     let (props, content_start) = loop {
