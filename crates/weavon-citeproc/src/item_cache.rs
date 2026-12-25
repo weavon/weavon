@@ -14,7 +14,7 @@ use crate::disambiguate::universe;
 use crate::eval::{self, EvalError};
 use crate::output::{self, Output, Tag};
 use crate::reference::{Date, Name, Val};
-use crate::types::{Formatting, ItemType, NameOptions, Position};
+use crate::types::{ItemType, NameOptions, Position};
 
 /// `DisambData`: the parts of a rendered item that make it ambiguous.
 /// The derived order is the order of upstream.
@@ -166,7 +166,7 @@ impl ItemCache {
             positions: used.positions.get().then(|| positions.to_vec()),
             first_note: used.first_note.get().then_some(first_note),
             steps: left - engine.budget.remaining,
-            output: output::formatted(Formatting::default(), xs),
+            output: output::plain(xs),
             analysis: None,
         });
         Ok(entries.last_mut())
@@ -203,7 +203,7 @@ impl ItemCache {
         }
         let layout = &engine.style.citation;
         let (xs, _) = engine.eval_item(layout, name_options, positions, item, false)?;
-        let x = output::formatted(Formatting::default(), xs);
+        let x = output::plain(xs);
         Ok(Some(Rc::new(Analysis::new(&item.id, &x))))
     }
 

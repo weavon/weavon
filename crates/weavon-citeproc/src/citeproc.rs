@@ -492,7 +492,7 @@ impl<'a> Engine<'a> {
                 let inlines = output::render_output(
                     RenderOptions::default(),
                     self.locale,
-                    &output::formatted(Formatting::default(), xs),
+                    &output::plain(xs),
                     self.max_depth,
                 )?;
                 let words = sort::normalize_sort_key(&output::stringify(&inlines));
