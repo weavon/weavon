@@ -32,18 +32,56 @@ struct Number {
     span: Range<usize>,
 }
 
+/// The spans of the amounts found so far, which never overlap. `run` holds
+/// the latest spans in the order of their starts, and `settled` holds the
+/// earlier spans sorted by start. A span that starts before the last span
+/// of `run`, as at the start of a new pass over the text, first moves `run`
+/// into `settled`.
+#[derive(Default)]
+struct Taken {
+    settled: Vec<Range<usize>>,
+    run: Vec<Range<usize>>,
+}
+
+impl Taken {
+    fn take_if_free(&mut self, span: &Range<usize>) -> bool {
+        if self.run.last().is_some_and(|last| span.start < last.start) {
+            self.settle();
+        }
+        let overlaps = |spans: &[Range<usize>]| {
+            let after = spans.partition_point(|taken| taken.end <= span.start);
+            spans.get(after).is_some_and(|taken| taken.start < span.end)
+        };
+        if overlaps(&self.settled) || overlaps(&self.run) {
+            return false;
+        }
+        self.run.push(span.clone());
+        true
+    }
+
+    fn settle(&mut self) {
+        let earlier = std::mem::take(&mut self.settled);
+        let mut run = std::mem::take(&mut self.run).into_iter().peekable();
+        self.settled.reserve_exact(earlier.len() + run.len());
+        for span in earlier {
+            while let Some(next) = run.next_if(|next| next.start < span.start) {
+                self.settled.push(next);
+            }
+            self.settled.push(span);
+        }
+        self.settled.extend(run);
+    }
+}
+
 pub(super) fn amounts(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<()> {
     if !scan.has_digit {
         return Ok(());
     }
-    let mut taken = Vec::new();
+    let mut taken = Taken::default();
     let mut push = |span: Range<usize>, code: &str, number: &Number, scale: u32| {
-        taken.resize(scan.text.len(), false);
-        let bytes = taken.at_mut(span.clone());
-        if bytes.contains(&true) {
+        if !taken.take_if_free(&span) {
             return Ok(());
         }
-        bytes.fill(true);
         found.push(scan.entity(
             EntityKind::Amount,
             format!("{code} {}", value(number, scale as usize)),
