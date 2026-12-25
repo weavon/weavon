@@ -272,7 +272,7 @@ fn set_writer(
         },
         "wrap_text" => o.wrap_text = named(&WRAP_OPTIONS, "wrap method", value)?,
         "variables" => {
-            o.variables = crate::template::context(cx, value).map_err(|error| {
+            o.variables = crate::template::context(cx, value, false).map_err(|error| {
                 if error.is_failure() {
                     error.thrown()
                 } else {

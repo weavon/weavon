@@ -780,6 +780,9 @@ local function is_callable(value)
   return type(mt) == 'table' and rawget(mt, '__call') ~= nil
 end
 
+-- Adds a body to a template context and fills the template.
+local finish = pure_op('scaffolding', 'finish')
+
 -- `pandoc.write_classic`: a classic custom writer. The behaviour comes from
 -- black-box probes of <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> (`tools/classic-probe.py`).
 -- Each element calls the global function of its name (normal indexing, so
@@ -988,8 +991,7 @@ do
     if not options.template then return result end
     local context = pandoc.template.meta_to_context(doc.meta, render_blocks, render_inlines)
     for key, value in pairs(options.variables) do context[key] = value end
-    context.body = result
-    return pandoc.layout.render(pandoc.template.apply(options.template, context))
+    return pandoc.layout.render(finish(result, context, options.template, true))
   end
 
   function pandoc.write_classic(...)
@@ -1116,7 +1118,7 @@ do
   local pcall, xpcall, trace = pcall, xpcall, native.trace
   local match, find = string.match, string.find
   local read = operations(pure_op, 'scaffolding', {
-    'inline', 'block', 'inlines', 'blocks', 'sep', 'doc', 'opts', 'result', 'finish',
+    'inline', 'block', 'inlines', 'blocks', 'sep', 'doc', 'opts', 'result',
   })
   local TRACEBACK = '\nstack traceback:'
   local Writer, active, options = {}
@@ -1230,11 +1232,12 @@ do
     active, options = self, opts
     local body, context = results(call_traced('Pandoc', self.Pandoc, doc, opts))
     body = results(to_doc('Pandoc', body))
-    if context == nil and opts.template then
+    local own = context == nil
+    if own and opts.template then
       context = metadata_context(doc.meta)
       for key, value in pairs(opts.variables) do context[key] = value end
     end
-    local ok, result = pcall(read.finish, body, context, opts.template)
+    local ok, result = pcall(finish, body, context, opts.template, own)
     if not ok then results(failed(tostring(result), 'Pandoc')) end
     return render_text(result, opts.wrap_text == 'wrap-auto' and opts.columns or nil)
   end

@@ -46,7 +46,7 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             let (body, context) = (call.argument(0), call.argument(1));
             let mut context = match &context {
                 value if is_none_or_nil(value) => weavon_templates::Context::new(),
-                value => template::context(cx, value)?,
+                value => template::context(cx, value, call.argument(3) == Value::Boolean(true))?,
             };
             let source = call.argument(2);
             if is_none_or_nil(&source) {

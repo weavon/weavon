@@ -96,6 +96,7 @@ impl HostType for LuaTemplate {
 struct ContextBudget {
     nodes: Cell<usize>,
     bytes: Cell<usize>,
+    own: bool,
 }
 
 impl ContextBudget {
@@ -134,7 +135,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
         },
         "apply" => {
             let template = call.required(0, "template", |v| extract_template(cx, v))?;
-            let context = call.required(1, "context", |v| context(cx, v))?;
+            let context = call.required(1, "context", |v| context(cx, v, false))?;
             apply(cx, &template, &context)
         },
         "meta_to_context" => {
@@ -355,8 +356,15 @@ fn compile(
 }
 
 /// The template context of a table: each string key with its value.
-pub(crate) fn context(cx: &Cx, value: &Value) -> Peek<TemplateContext> {
-    context_map(cx, value, 1, &ContextBudget::default())
+///
+/// `own` tells that the prelude made the table from metadata and variables.
+/// Then an empty table without a metatable is an empty list ([`meta_value`]).
+pub(crate) fn context(cx: &Cx, value: &Value, own: bool) -> Peek<TemplateContext> {
+    let budget = ContextBudget {
+        own,
+        ..ContextBudget::default()
+    };
+    context_map(cx, value, 1, &budget)
 }
 
 fn context_map(
@@ -398,7 +406,9 @@ fn template_value(cx: &Cx, value: &Value, level: usize, budget: &ContextBudget) 
             budget.charge(0, text.len())?;
             Val::text(text)
         }
-        Value::Table(table) if table.raw_len() > 0 => {
+        Value::Table(table)
+            if table.raw_len() > 0 || (budget.own && table.metatable().is_none()) =>
+        {
             Val::List(cx.list(value, |item| template_value(cx, item, level + 1, budget))?)
         }
         Value::Table(_) => Val::Map(context_map(cx, value, level + 1, budget)?),
