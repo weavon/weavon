@@ -1,4 +1,4 @@
-//! Literal inline token boundaries compiled at `opt-level = "z"`.
+//! Literal inline token boundaries.
 
 use std::cell::Cell;
 use std::cmp::Reverse;
@@ -652,7 +652,6 @@ impl TokenIndex {
         {
             return None;
         }
-        // Fast reject when no closing `>` exists anywhere after `<`.
         self.next(view, view.advance(at, 1), Mark::Byte(b'>'), false)?;
         let mut p = view.advance(at, 1 + usize::from(closing) + name_end);
         loop {

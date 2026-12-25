@@ -1,5 +1,5 @@
-//! Slow pipe-table row splitter and multiline HTML processing-instruction join,
-//! compiled at `opt-level = "z"` in `weavon-markdown`.
+//! Fallback pipe-table row splitter and multiline HTML processing-instruction
+//! join.
 
 use super::closers::{
     InlineDollarCache, chunked_contains_byte, chunked_is_blank, chunked_rsplit_once_pi,

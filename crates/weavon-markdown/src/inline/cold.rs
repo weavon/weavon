@@ -1,5 +1,4 @@
-//! Cold inline parsers moved out of `weavon-markdown-core` (`"s"`) into
-//! `weavon-markdown` (`"z"`): superscript/subscript, strikeout, mark, smart
+//! Cold inline parsers: superscript/subscript, strikeout, mark, smart
 //! quotes/dashes, standalone `@cite`, bare URIs, raw TeX, backslash math,
 //! HTML entities, emoji, attribute blocks, HTML comment stripping, and
 //! abbreviation joining.

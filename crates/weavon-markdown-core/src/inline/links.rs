@@ -579,7 +579,7 @@ fn link_title(raw: &str) -> Text {
 
 /// Matches `char::is_whitespace` for ASCII bytes (including U+000B vertical tab).
 #[inline]
-fn is_ascii_unicode_whitespace(b: u8) -> bool {
+pub fn is_ascii_unicode_whitespace(b: u8) -> bool {
     b == b' ' || (0x09..=0x0D).contains(&b)
 }
 

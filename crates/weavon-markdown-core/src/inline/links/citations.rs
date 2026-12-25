@@ -159,7 +159,6 @@ impl Inl<'_, '_> {
         if self.p.failed_cite_budget == 0 {
             return None;
         }
-        // Direct fast path for simple single bare citations `[@key]` / `[-@key]`.
         if !after_key && self.p.open_cite_groups == 0 && close > open + 2 && self.p.can_read() {
             let body = self.slice(open + 1, close);
             let (mode, key_slice) = match body.strip_prefix('-') {

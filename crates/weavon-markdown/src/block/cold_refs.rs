@@ -1,6 +1,5 @@
 //! Cold reference, footnote definition, MultiMarkdown attribute, implicit
-//! figure, log sorting, and final document cleanup routines compiled at
-//! `opt-level = "z"`.
+//! figure, log sorting, and final document cleanup routines.
 
 use super::*;
 use weavon_ast::slicing::SliceExt as _;

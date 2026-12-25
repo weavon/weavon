@@ -11,7 +11,7 @@ mod slice;
 mod spans;
 mod text;
 
-pub use links::CiteGroup;
+pub use links::{CiteGroup, is_ascii_unicode_whitespace};
 pub use text::trim_inlines;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use text::unescape;

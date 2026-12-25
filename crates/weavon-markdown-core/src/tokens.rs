@@ -1,5 +1,4 @@
-//! Fast same-line literal token checks and shared view/rule types for
-//! `weavon-markdown`'s cold `TokenIndex`.
+//! Same-line literal token checks and shared view/rule types for `TokenIndex`.
 
 use weavon_core::{Extension, Extensions};
 

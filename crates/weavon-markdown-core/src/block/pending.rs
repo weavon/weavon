@@ -133,7 +133,7 @@ impl Parser {
             .any(|&b| matches!(b, b'[' | b'@' | b'\\' | b'$' | b'<' | b'^' | b'{'))
     }
 
-    /// Fast byte-level trim of Markdown `SPACE` (`' '`, `'\t'`, `'\n'`, `'\r'`).
+    /// Trims leading Markdown `SPACE` (`' '`, `'\t'`, `'\n'`, `'\r'`).
     #[inline]
     pub fn trim_start_space(s: &str) -> &str {
         let bytes = s.as_bytes();
@@ -144,7 +144,7 @@ impl Parser {
         s.get(i..).unwrap_or("")
     }
 
-    /// Fast byte-level trim of leading and trailing Markdown `SPACE`.
+    /// Trims leading and trailing Markdown `SPACE`.
     #[inline]
     pub fn trim_space(s: &str) -> &str {
         let bytes = s.as_bytes();
@@ -159,7 +159,7 @@ impl Parser {
         s.get(start..end).unwrap_or("")
     }
 
-    /// Fast byte-level trim of trailing Markdown `SPACE`.
+    /// Trims trailing Markdown `SPACE`.
     #[inline]
     pub fn trim_end_space(s: &str) -> &str {
         let bytes = s.as_bytes();

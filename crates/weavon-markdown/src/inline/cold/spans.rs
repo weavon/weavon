@@ -1,5 +1,5 @@
 //! Cold angle-bracket, native-span, bracketed-span, bracket-table, and
-//! autolink/email scanners compiled at `opt-level = "z"`.
+//! autolink/email scanners.
 
 use super::*;
 use crate::block::{Parser, escape_uri_cow};
@@ -407,10 +407,6 @@ fn is_email(s: &str) -> bool {
         && domain
             .chars()
             .all(|c| c.is_alphanumeric() || c == '.' || c == '-')
-}
-
-fn is_ascii_unicode_whitespace(b: u8) -> bool {
-    b == b' ' || (0x09..=0x0D).contains(&b)
 }
 
 fn autolink_info(s: &str, html_tag_len: fn(&str) -> Option<usize>) -> Option<(usize, bool)> {
