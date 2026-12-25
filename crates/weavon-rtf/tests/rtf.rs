@@ -652,7 +652,7 @@ fn a_tex_parse_error_reports_its_place_and_an_unsupported_formula_does_not() {
     assert_eq!(
         details,
         [
-            "\\text{\\'{\\i}}\n          ^\nunexpected \"i\"\nexpecting \" \", \"!\", \",\", \":\", \";\" or \">\"",
+            "\\text{\\'{\\i}}\n           ^\nunexpected \"}\"\nexpecting \"%\", \"\\\\label\", \"\\\\tag\", \"\\\\nonumber\", whitespace or \"\\\\allowbreak\"",
             ""
         ]
     );

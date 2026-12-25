@@ -1353,8 +1353,8 @@ fn icml_writes_each_str_of_math_as_one_run() {
             })
             .collect::<Vec<_>>()
     };
-    assert_eq!(contents(r"\quad"), ["\u{200a}\u{2001}"]);
-    assert_eq!(contents(r"\text{a\quad b}"), ["a\u{2000}b"]);
+    assert_eq!(contents(r"\quad"), ["\u{2001}"]);
+    assert_eq!(contents(r"\text{a\quad b}"), ["a\u{2003}b"]);
 }
 
 #[test]
