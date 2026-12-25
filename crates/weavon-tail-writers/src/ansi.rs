@@ -478,7 +478,7 @@ impl Renderer<'_> {
             && self
                 .highlighter
                 .as_ref()
-                .is_some_and(|(registry, _)| registry.lookup_classes(&attr.classes).is_some())
+                .is_some_and(|(registry, _)| registry.lookup_classes_lazy(&attr.classes).is_some())
     }
 
     fn code_block(&mut self, attr: &weavon_ast::Attr, code: &str) -> Doc {

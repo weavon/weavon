@@ -684,6 +684,11 @@ impl Registry {
     /// assert_eq!(registry.lookup_classes(&classes).map(|s| s.name()), Some("Zig"));
     /// ```
     pub fn lookup_classes<S: AsRef<str>>(&self, classes: &[S]) -> Option<&Syntax> {
+        classes.iter().find_map(|c| self.lookup(c.as_ref()))
+    }
+
+    #[doc(hidden)]
+    pub fn lookup_classes_lazy<S: AsRef<str>>(&self, classes: &[S]) -> Option<&Syntax> {
         classes.iter().find_map(|c| self.lookup_lazy(c.as_ref()))
     }
 
@@ -752,7 +757,7 @@ impl Registry {
         max_depth: usize,
         deadline: Option<Instant>,
     ) -> Option<Result<HighlightedCode, HighlightError>> {
-        match self.lookup_classes(classes) {
+        match self.lookup_classes_lazy(classes) {
             Some(syntax) => Some(
                 crate::highlight_with_deadline(self, syntax, code, max_depth, deadline).map(
                     |lines| HighlightedCode {
@@ -1308,7 +1313,7 @@ mod tests {
             .lines;
         assert_eq!(from_lookup, from_classes);
 
-        let lazy_py = registry.lookup_classes(&["python"]).unwrap();
+        let lazy_py = registry.lookup_classes_lazy(&["python"]).unwrap();
         let mut custom = registry.clone();
         custom.add_definition("tiny.xml", TINY).unwrap();
         let from_custom = crate::highlight(&custom, lazy_py, code, 64).unwrap();
@@ -1395,11 +1400,7 @@ mod tests {
                 .lookup_classes(&[full.name()])
                 .unwrap_or_else(|| panic!("lookup_classes({})", full.name()));
             assert_eq!(found, full, "{}", full.name());
-            assert!(
-                !found.contexts.is_empty(),
-                "{} contexts empty",
-                full.name()
-            );
+            assert!(!found.contexts.is_empty(), "{} contexts empty", full.name());
             assert!(
                 found.context(&found.starting_context).is_some(),
                 "{} starting context missing",
