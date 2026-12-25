@@ -349,20 +349,36 @@ fn build_caption(
     let Some(text) = text else {
         return (Attr::default(), Caption::default());
     };
+    let caption = |inlines| Caption {
+        short: None,
+        long: vec![Block::Plain(inlines)],
+    };
     let (text, attr) = if options.extensions.contains(Extension::TableAttributes) {
-        split_attributes(text, parser)
+        let (before, attr) = split_attributes(text, parser);
+        if may_own_attributes(before, text) {
+            let inlines = parser.inlines(text);
+            if !matches!(inlines.last(), Some(Inline::Str(end)) if end.ends_with('}')) {
+                return (Attr::default(), caption(inlines));
+            }
+        }
+        (before, attr)
     } else {
         (text, Attr::default())
     };
     let caption = if text.is_empty() {
         Caption::default()
     } else {
-        Caption {
-            short: None,
-            long: vec![Block::Plain(parser.inlines(text))],
-        }
+        caption(parser.inlines(text))
     };
     (attr, caption)
+}
+
+/// Returns true when the attributes after `before` can belong to its last inline.
+fn may_own_attributes(before: &str, text: &str) -> bool {
+    before.ends_with([']', ')', '`', '>'])
+        && text
+            .strip_prefix(before)
+            .is_some_and(|end| end.starts_with('{'))
 }
 
 /// Splits valid `{...}` attributes from the end of a caption text.
@@ -372,9 +388,13 @@ fn split_attributes<'a>(text: &'a str, parser: &mut dyn CellParser) -> (&'a str,
             let Some(candidate) = text.get(index..) else {
                 continue;
             };
+            let before = text.get(..index).unwrap_or("");
+            let escapes = before.len() - before.trim_end_matches('\\').len();
+            if escapes % 2 == 1 {
+                continue;
+            }
             if let Some(attr) = parser.attributes(candidate) {
-                let before = text.get(..index).unwrap_or("").trim_end_matches(SPACE);
-                return (before, attr);
+                return (before.trim_end_matches(SPACE), attr);
             }
         }
     }
