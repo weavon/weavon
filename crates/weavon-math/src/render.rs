@@ -217,12 +217,13 @@ pub(crate) fn mathml_into(
         if flavor == MathMlFlavor::Odt
             && let Ok(star) = crate::starmath::render(items, display)
         {
+            let commented = tex.strip_suffix('\n').unwrap_or(tex).replace('\n', "\n%% ");
             writer.token(
                 "annotation",
                 &[("encoding", "StarMath 5.0")],
                 None,
                 // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> starts each line of the TeX with the comment mark.
-                &format!("{star}\n%% TeX: {}", tex.replace('\n', "\n%% ")),
+                &format!("{star}\n%% TeX: {commented}"),
             );
         } else {
             writer.token(
