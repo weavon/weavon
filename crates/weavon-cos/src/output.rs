@@ -53,9 +53,75 @@ impl StreamBytes<'_> {
     }
 }
 
+#[inline(never)]
+pub(crate) fn push_u64(out: &mut Vec<u8>, mut value: u64) {
+    let mut buf = [0u8; 20];
+    let mut at = buf.len();
+    loop {
+        at -= 1;
+        buf[at] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    out.extend_from_slice(&buf[at..]);
+}
+
+#[inline(never)]
+pub(crate) fn push_padded(out: &mut Vec<u8>, mut value: u64, width: usize) {
+    let mut buf = [b'0'; 20];
+    let mut at = buf.len();
+    loop {
+        at -= 1;
+        buf[at] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    let start = at.min(buf.len().saturating_sub(width));
+    out.extend_from_slice(&buf[start..]);
+}
+
+#[inline(never)]
+pub(crate) fn push_hex4(out: &mut Vec<u8>, value: u16) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    out.extend_from_slice(&[
+        HEX[((value >> 12) & 0xF) as usize],
+        HEX[((value >> 8) & 0xF) as usize],
+        HEX[((value >> 4) & 0xF) as usize],
+        HEX[(value & 0xF) as usize],
+    ]);
+}
+
+#[inline(never)]
+pub(crate) fn push_obj_header(out: &mut Vec<u8>, num: u32, generation: u16) {
+    push_u64(out, u64::from(num));
+    out.push(b' ');
+    push_u64(out, u64::from(generation));
+    out.extend_from_slice(b" obj\n");
+}
+
+#[inline(never)]
+pub(crate) fn push_startxref(out: &mut Vec<u8>, offset: u64) {
+    out.extend_from_slice(b"startxref\n");
+    push_u64(out, offset);
+    out.extend_from_slice(b"\n%%EOF\n");
+}
+
+fn decimal_len(mut value: u64) -> u64 {
+    let mut digits = 1u64;
+    while value >= 10 {
+        value /= 10;
+        digits += 1;
+    }
+    digits
+}
+
 impl Body<'_> {
     pub(crate) fn len(&self, num: u32) -> u64 {
-        let head = header(num).len() as u64;
+        let head = decimal_len(u64::from(num)) + b" 0 obj\n".len() as u64;
         let rest = match self {
             Body::Object(bytes) => (bytes.len() + OBJECT_END.len()) as u64,
             Body::Stream { dict, data } => ((dict.len() + STREAM_START.len() + STREAM_END.len())
@@ -74,10 +140,6 @@ pub(crate) struct Trailer {
     pub(crate) first_id: Option<PdfString>,
 }
 
-fn header(num: u32) -> String {
-    format!("{num} 0 obj\n")
-}
-
 pub(crate) fn write_file(
     bodies: &[Body<'_>],
     version: Version,
@@ -93,7 +155,11 @@ pub(crate) fn write_file(
 }
 
 fn file_header(version: Version) -> Vec<u8> {
-    let mut head = format!("%PDF-{version}\n").into_bytes();
+    let mut head = b"%PDF-".to_vec();
+    push_u64(&mut head, u64::from(version.major));
+    head.push(b'.');
+    push_u64(&mut head, u64::from(version.minor));
+    head.push(b'\n');
     head.extend_from_slice(BINARY_MARK);
     head
 }
@@ -119,9 +185,12 @@ fn plain(
         ));
     }
     let size = bodies.len() + 1;
-    let mut xref = format!("xref\n0 {size}\n0000000000 65535 f\r\n").into_bytes();
-    for offset in &offsets {
-        xref.extend_from_slice(format!("{offset:010} 00000 n\r\n").as_bytes());
+    let mut xref = b"xref\n0 ".to_vec();
+    push_u64(&mut xref, size as u64);
+    xref.extend_from_slice(b"\n0000000000 65535 f\r\n");
+    for &offset in &offsets {
+        push_padded(&mut xref, offset, 10);
+        xref.extend_from_slice(b" 00000 n\r\n");
     }
     let placeholder = PdfString::hex(vec![0; ID_LEN]);
     let tail_len = table_trailer(trailer, size, &placeholder, end).len() as u64;
@@ -194,7 +263,7 @@ fn packed(
     let xref = xref_stream(&rows, size, trailer, &placeholder)?;
     let total = end
         .saturating_add(xref.len(xref_num))
-        .saturating_add(startxref(end).len() as u64);
+        .saturating_add(startxref_len(end));
     if total > limits.max_output_len {
         return Err(CosError::Limit(Limit::OutputLen));
     }
@@ -207,23 +276,25 @@ fn packed(
     let xref = xref_stream(&rows, size, trailer, &digest)?;
     let mut tail = Vec::new();
     Sink::new(&mut tail, limits).body(xref_num, &xref)?;
-    tail.extend_from_slice(startxref(end).as_bytes());
+    push_startxref(&mut tail, end);
     sink.out.write_all(&tail)?;
     limits.check()
 }
 
 fn object_stream<'s>(chunk: &[(u32, &[u8])]) -> Result<Body<'s>> {
-    let mut head = String::new();
+    let mut head = Vec::new();
     let mut body = Vec::new();
     for &(num, bytes) in chunk {
-        head.push_str(&format!("{num} {} ", body.len()));
+        push_u64(&mut head, u64::from(num));
+        head.push(b' ');
+        push_u64(&mut head, body.len() as u64);
+        head.push(b' ');
         body.extend_from_slice(bytes);
         body.push(b'\n');
     }
     let first = head.len();
-    let mut data = head.into_bytes();
-    data.extend_from_slice(&body);
-    let data = flate_encode(&data)?;
+    head.extend_from_slice(&body);
+    let data = flate_encode(&head)?;
     let mut dict = Dict::new();
     dict.insert_name("Type", "ObjStm");
     dict.insert("N", Object::Int(chunk.len() as i64));
@@ -275,8 +346,8 @@ fn byte_width(value: u64) -> usize {
     (8 - value.leading_zeros() as usize / 8).max(1)
 }
 
-fn startxref(offset: u64) -> String {
-    format!("startxref\n{offset}\n%%EOF\n")
+fn startxref_len(offset: u64) -> u64 {
+    b"startxref\n\n%%EOF\n".len() as u64 + decimal_len(offset)
 }
 
 struct Sink<'o, 'l> {
@@ -304,7 +375,9 @@ impl<'o, 'l> Sink<'o, 'l> {
 
     fn body(&mut self, num: u32, body: &Body<'_>) -> Result<()> {
         self.limits.check()?;
-        self.emit(header(num).as_bytes())?;
+        let mut head = Vec::with_capacity(20);
+        push_obj_header(&mut head, num, 0);
+        self.emit(&head)?;
         match body {
             Body::Object(bytes) => {
                 self.emit(bytes)?;
@@ -371,6 +444,6 @@ fn table_trailer(trailer: &Trailer, size: usize, id: &PdfString, xref_offset: u6
     let mut out = b"trailer\n".to_vec();
     write_object(&Object::Dict(trailer_dict(trailer, size, id)), &mut out);
     out.push(b'\n');
-    out.extend_from_slice(startxref(xref_offset).as_bytes());
+    push_startxref(&mut out, xref_offset);
     out
 }

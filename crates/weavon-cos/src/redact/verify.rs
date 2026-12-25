@@ -629,12 +629,12 @@ impl Check<'_> {
         }
         let place = self.shown_at(owners);
         let order = reading_order(glyphs);
+        let in_order_texts: Vec<&str> = glyphs.iter().map(|glyph| glyph.text.as_str()).collect();
+        let read_texts: Vec<&str> = order.iter().map(|&at| glyphs[at].text.as_str()).collect();
         for (index, pattern) in self.patterns.iter().enumerate() {
             let one = std::slice::from_ref(pattern);
-            let in_order =
-                !pattern::find(one, glyphs.iter().map(|glyph| glyph.text.as_str())).is_empty();
-            let read =
-                !pattern::find(one, order.iter().map(|&at| glyphs[at].text.as_str())).is_empty();
+            let in_order = !pattern::find(one, &in_order_texts).is_empty();
+            let read = !pattern::find(one, &read_texts).is_empty();
             if in_order || read {
                 self.leak(index, place);
             }

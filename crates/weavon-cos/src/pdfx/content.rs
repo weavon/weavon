@@ -201,6 +201,11 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
     }
 
     fn report(&mut self, rule: PdfXRuleId, object: Option<ObjRef>, message: impl Into<String>) {
+        self.report_inner(rule, object, message.into());
+    }
+
+    #[inline(never)]
+    fn report_inner(&mut self, rule: PdfXRuleId, object: Option<ObjRef>, message: String) {
         let place = Place::page(self.page, object);
         self.check.report(rule, place, message);
     }

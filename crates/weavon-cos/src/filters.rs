@@ -4,9 +4,10 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 
 use flate2::Compression;
 use flate2::read::{DeflateDecoder, ZlibDecoder};
-
 use flate2::write::ZlibEncoder;
+use weavon_core::byte_source::{ByteSource, SliceSource};
 
+use crate::cursor::RangeReader;
 use crate::error::{CosError, Result};
 use crate::limits::{CosLimits, Limit};
 use crate::object::Dict;
@@ -114,23 +115,29 @@ impl Filter {
         limits: &CosLimits,
         out: &mut Vec<u8>,
     ) -> Result<DataEnd> {
-        self.decode_from(|| Checked::new(data, limits), parms, limits, out)
+        self.decode_source(&SliceSource(data), 0, data.len() as u64, parms, limits, out)
     }
 
-    pub(crate) fn decode_from<R: Read>(
+    #[inline(never)]
+    pub(crate) fn decode_source(
         self,
-        open_input: impl Fn() -> R,
+        src: &dyn ByteSource,
+        offset: u64,
+        len: u64,
         parms: &FilterParms,
         limits: &CosLimits,
         out: &mut Vec<u8>,
     ) -> Result<DataEnd> {
-        let result = self.read(&mut open_input(), parms, limits, out);
+        let mut reader = Checked::new(RangeReader::new(src, offset, len), limits);
+        let result = self.read(&mut reader, parms, limits, out);
         if self == Filter::Flate
             && limits.policy == ParsePolicy::Repair
             && out.is_empty()
             && matches!(result, Err(CosError::Malformed { .. }))
         {
-            return inflate(&mut DeflateDecoder::new(open_input()), limits, out);
+            let mut retry = Checked::new(RangeReader::new(src, offset, len), limits);
+            let input: &mut dyn Read = &mut retry;
+            return inflate(&mut DeflateDecoder::new(input), limits, out);
         }
         result
     }
@@ -261,8 +268,9 @@ pub fn flate_len(data: &[u8], limits: &CosLimits) -> (u64, Result<DataEnd>) {
         return (out.len() as u64, end);
     }
     let cap = limits.max_decoded_len;
-    let data = Checked::new(data, limits);
-    let mut input = ZlibDecoder::new(data).take(cap.saturating_add(1));
+    let mut data = Checked::new(data, limits);
+    let reader: &mut dyn Read = &mut data;
+    let mut input = ZlibDecoder::new(reader).take(cap.saturating_add(1));
     let mut buffer = [0; 16 * 1024];
     let mut len = 0;
     let end = loop {

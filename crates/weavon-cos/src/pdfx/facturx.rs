@@ -176,6 +176,11 @@ struct Invoice {
 
 impl Check<'_, '_> {
     fn report(&mut self, rule: FacturXRuleId, place: Place, message: impl Into<String>) {
+        self.report_inner(rule, place, message.into());
+    }
+
+    #[inline(never)]
+    fn report_inner(&mut self, rule: FacturXRuleId, place: Place, message: String) {
         self.findings.add(rule, rule.severity(), place, message);
     }
 

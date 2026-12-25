@@ -103,6 +103,7 @@ impl<'d, 's> Overlay<'d, 's> {
         self.info = info;
     }
 
+    #[inline(never)]
     pub(crate) fn get(&self, r: ObjRef) -> Result<Node> {
         if let Some(node) = self.changes.get(&r) {
             return Ok(node.clone());
@@ -110,6 +111,7 @@ impl<'d, 's> Overlay<'d, 's> {
         Ok(node_of(self.doc.get_object(r)?))
     }
 
+    #[inline(never)]
     pub(crate) fn resolve(&self, object: &Object) -> Result<Node> {
         let mut current = object.clone();
         let mut seen = Vec::new();
@@ -131,6 +133,7 @@ impl<'d, 's> Overlay<'d, 's> {
         }
     }
 
+    #[inline(never)]
     pub(crate) fn object(&self, value: Option<&Object>) -> Result<Option<Object>> {
         let Some(value) = value else {
             return Ok(None);
@@ -141,6 +144,7 @@ impl<'d, 's> Overlay<'d, 's> {
         })
     }
 
+    #[inline(never)]
     pub(crate) fn dict(&self, value: Option<&Object>) -> Result<Option<Dict>> {
         Ok(match self.object(value)? {
             Some(Object::Dict(dict)) => Some(dict),
@@ -148,10 +152,12 @@ impl<'d, 's> Overlay<'d, 's> {
         })
     }
 
+    #[inline(never)]
     pub(crate) fn dict_at(&self, r: ObjRef) -> Result<Dict> {
         Ok(self.dict(Some(&Object::Ref(r)))?.unwrap_or_default())
     }
 
+    #[inline(never)]
     pub(crate) fn set_entry(&mut self, r: ObjRef, key: &str, value: Object) -> Result<()> {
         if let Some(mut dict) = self.dict(Some(&Object::Ref(r)))? {
             dict.insert(key, value);
@@ -160,6 +166,7 @@ impl<'d, 's> Overlay<'d, 's> {
         Ok(())
     }
 
+    #[inline(never)]
     pub(crate) fn array(&self, value: Option<&Object>) -> Result<Option<Vec<Object>>> {
         Ok(match self.object(value)? {
             Some(Object::Array(items)) => Some(items),
@@ -167,6 +174,7 @@ impl<'d, 's> Overlay<'d, 's> {
         })
     }
 
+    #[inline(never)]
     pub(crate) fn stream(&self, value: Option<&Object>) -> Result<Option<(ObjRef, Stream)>> {
         let Some(Object::Ref(r)) = value else {
             return Ok(None);
@@ -177,14 +185,17 @@ impl<'d, 's> Overlay<'d, 's> {
         })
     }
 
+    #[inline(never)]
     pub(crate) fn set(&mut self, r: ObjRef, node: Node) {
         self.changes.insert(r, node);
     }
 
+    #[inline(never)]
     pub(crate) fn set_object(&mut self, r: ObjRef, object: Object) {
         self.set(r, Node::Object(object));
     }
 
+    #[inline(never)]
     pub(crate) fn add(&mut self, node: Node) -> Result<ObjRef> {
         self.limits().check()?;
         if self.next_num >= self.limits().max_objects {

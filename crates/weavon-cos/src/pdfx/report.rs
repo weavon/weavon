@@ -76,12 +76,17 @@ impl<R: Copy + Eq + Hash> Findings<R> {
         place: Place,
         message: impl Into<String>,
     ) {
+        self.add_inner(rule, severity, place, message.into());
+    }
+
+    #[inline(never)]
+    fn add_inner(&mut self, rule: R, severity: CheckSeverity, place: Place, message: String) {
         let finding = CheckFinding {
             rule,
             severity,
             page: place.page,
             object: place.object,
-            message: message.into(),
+            message,
         };
         if self.seen.insert(finding.clone()) {
             self.list.push(finding);

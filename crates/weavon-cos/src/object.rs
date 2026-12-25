@@ -129,6 +129,7 @@ impl Dict {
 
     /// Returns the value of `key`. A key with the value `null` counts as
     /// absent (ISO 32000-1, 7.3.7).
+    #[inline(never)]
     pub fn get(&self, key: &[u8]) -> Option<&Object> {
         self.0
             .iter()
@@ -140,7 +141,11 @@ impl Dict {
     /// Sets the value of `key`, and returns the old value. A key that
     /// exists keeps its place in the order.
     pub fn insert(&mut self, key: impl Into<Name>, value: Object) -> Option<Object> {
-        let key = key.into();
+        self.insert_inner(key.into(), value)
+    }
+
+    #[inline(never)]
+    fn insert_inner(&mut self, key: Name, value: Object) -> Option<Object> {
         match self.0.iter_mut().find(|(name, _)| *name == key) {
             Some((_, slot)) => Some(std::mem::replace(slot, value)),
             None => {
@@ -150,11 +155,13 @@ impl Dict {
         }
     }
 
+    #[inline(never)]
     pub(crate) fn insert_name(&mut self, key: &str, name: &str) {
-        self.insert(key, Object::Name(name.into()));
+        self.insert_inner(Name::from(key), Object::Name(Name::from(name)));
     }
 
     /// Removes `key`, and returns its value.
+    #[inline(never)]
     pub fn remove(&mut self, key: &[u8]) -> Option<Object> {
         let index = self.0.iter().position(|(name, _)| name.as_bytes() == key)?;
         Some(self.0.remove(index).1)
@@ -166,21 +173,25 @@ impl Dict {
     }
 
     /// Returns the value of `key` when it is an integer.
+    #[inline(never)]
     pub fn get_int(&self, key: &[u8]) -> Option<i64> {
         self.get(key).and_then(Object::as_int)
     }
 
     /// Returns the value of `key` when it is a name.
+    #[inline(never)]
     pub fn get_name(&self, key: &[u8]) -> Option<&Name> {
         self.get(key).and_then(Object::as_name)
     }
 
     /// Returns the value of `key` when it is an indirect reference.
+    #[inline(never)]
     pub fn get_ref(&self, key: &[u8]) -> Option<ObjRef> {
         self.get(key).and_then(Object::as_reference)
     }
 
     /// Returns `true` when `key` has the name `name`, as in `/Type /Page`.
+    #[inline(never)]
     pub fn has_name(&self, key: &[u8], name: &[u8]) -> bool {
         self.get_name(key)
             .is_some_and(|found| found.as_bytes() == name)

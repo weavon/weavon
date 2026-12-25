@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::fmt::{self, Write as _};
+use std::fmt;
 
 use weavon_core::shared::sha256;
 
@@ -8,6 +8,7 @@ use crate::filters::flate_encode;
 use crate::font::{Font, StandardFont};
 use crate::geometry::number;
 use crate::object::{Dict, Name, ObjRef, Object, PdfString};
+use crate::output::{push_hex4, push_u64};
 use crate::overlay::{Node, Overlay, Stream};
 use crate::sort::sorted_by;
 
@@ -280,23 +281,25 @@ impl EmbeddedFont {
 
 /// See ISO 32000-1, 9.10.3.
 fn to_unicode(by_glyph: &[(u16, char, f64)]) -> Vec<u8> {
-    let mut out = String::from(
-        "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
+    let mut out = b"/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
          /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n\
          /CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n\
-         1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n",
-    );
+         1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n"
+        .to_vec();
     for block in by_glyph.chunks(100) {
-        let _ = writeln!(out, "{} beginbfchar", block.len());
+        push_u64(&mut out, block.len() as u64);
+        out.extend_from_slice(b" beginbfchar\n");
         for &(glyph, c, _) in block {
-            let _ = write!(out, "<{glyph:04X}> <");
+            out.push(b'<');
+            push_hex4(&mut out, glyph);
+            out.extend_from_slice(b"> <");
             for unit in c.encode_utf16(&mut [0; 2]) {
-                let _ = write!(out, "{unit:04X}");
+                push_hex4(&mut out, *unit);
             }
-            out.push_str(">\n");
+            out.extend_from_slice(b">\n");
         }
-        out.push_str("endbfchar\n");
+        out.extend_from_slice(b"endbfchar\n");
     }
-    out.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
-    out.into_bytes()
+    out.extend_from_slice(b"endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
+    out
 }

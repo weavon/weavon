@@ -1,6 +1,4 @@
-use std::io::Read;
-
-use weavon_core::byte_source::ByteSource;
+use weavon_core::byte_source::{ByteSource, SliceSource};
 
 use crate::cursor::{RangeReader, find_forward, read_range};
 use crate::error::{CosError, Result};
@@ -59,10 +57,17 @@ pub(crate) struct Step {
 }
 
 impl Step {
-    fn run<R: Read>(&self, input: impl Fn() -> R, limits: &CosLimits) -> Result<Vec<u8>> {
+    #[inline(never)]
+    fn run(
+        &self,
+        src: &dyn ByteSource,
+        offset: u64,
+        len: u64,
+        limits: &CosLimits,
+    ) -> Result<Vec<u8>> {
         let mut out = Vec::new();
         self.filter
-            .decode_from(input, &self.parms, limits, &mut out)?;
+            .decode_source(src, offset, len, &self.parms, limits, &mut out)?;
         self.filter.undo_predictor(out, &self.parms, limits)
     }
 }
@@ -95,28 +100,36 @@ pub(crate) fn split_at_image_codec(
     let names = match dict.get(b"Filter").map(&mut *resolve).transpose()? {
         None | Some(Object::Null) => return Ok((Vec::new(), Vec::new())),
         Some(Object::Name(name)) => vec![name],
-        Some(Object::Array(items)) => items
-            .iter()
-            .map(|item| match resolve(item)? {
-                Object::Name(name) => Ok(name),
-                _ => Err(malformed("a /Filter array has an item that is not a name")),
-            })
-            .collect::<Result<_>>()?,
+        Some(Object::Array(items)) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in &items {
+                match resolve(item)? {
+                    Object::Name(name) => out.push(name),
+                    _ => return Err(malformed("a /Filter array has an item that is not a name")),
+                }
+            }
+            out
+        }
         Some(_) => return Err(malformed("the /Filter value is not a name or an array")),
     };
     let parms = match dict.get(b"DecodeParms").map(&mut *resolve).transpose()? {
         None | Some(Object::Null) => Vec::new(),
         Some(Object::Dict(parms)) => vec![Some(parms)],
-        Some(Object::Array(items)) => items
-            .iter()
-            .map(|item| match resolve(item)? {
-                Object::Dict(parms) => Ok(Some(parms)),
-                Object::Null => Ok(None),
-                _ => Err(malformed(
-                    "a /DecodeParms array has an item that is not a dictionary",
-                )),
-            })
-            .collect::<Result<_>>()?,
+        Some(Object::Array(items)) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in &items {
+                match resolve(item)? {
+                    Object::Dict(parms) => out.push(Some(parms)),
+                    Object::Null => out.push(None),
+                    _ => {
+                        return Err(malformed(
+                            "a /DecodeParms array has an item that is not a dictionary",
+                        ));
+                    }
+                }
+            }
+            out
+        }
         Some(_) => {
             return Err(malformed(
                 "the /DecodeParms value is not a dictionary or an array",
@@ -129,16 +142,14 @@ pub(crate) fn split_at_image_codec(
         .iter()
         .position(|(name, _)| is_one_of(name.as_bytes(), IMAGE_CODECS))
         .map_or_else(Vec::new, |at| filters.split_off(at));
-    let steps = filters
-        .into_iter()
-        .map(|(name, parms)| {
-            Ok(Step {
-                filter: Filter::from_name(name.as_bytes())
-                    .ok_or(CosError::UnsupportedFilter(name))?,
-                parms: FilterParms::of(parms.as_ref()),
-            })
-        })
-        .collect::<Result<_>>()?;
+    let mut steps = Vec::with_capacity(filters.len());
+    for (name, parms) in filters {
+        let filter = Filter::from_name(name.as_bytes()).ok_or(CosError::UnsupportedFilter(name))?;
+        steps.push(Step {
+            filter,
+            parms: FilterParms::of(parms.as_ref()),
+        });
+    }
     Ok((steps, codec))
 }
 
@@ -149,15 +160,17 @@ pub(crate) fn decode_data(
     chain: &[Step],
     limits: &CosLimits,
 ) -> Result<Vec<u8>> {
-    let raw = || Checked::new(RangeReader::new(src, data_offset, data_len), limits);
     let Some((first, rest)) = chain.split_first() else {
-        return read_capped(&mut raw(), limits);
+        let mut raw = Checked::new(RangeReader::new(src, data_offset, data_len), limits);
+        return read_capped(&mut raw, limits);
     };
-    let first = first.run(raw, limits);
-    rest.iter()
-        .fold(first, |data, step| {
-            let data = data?;
-            step.run(|| Checked::new(data.as_slice(), limits), limits)
-        })
-        .map_err(|error| error.after(data_offset))
+    let mut data = first
+        .run(src, data_offset, data_len, limits)
+        .map_err(|error| error.after(data_offset))?;
+    for step in rest {
+        data = step
+            .run(&SliceSource(&data), 0, data.len() as u64, limits)
+            .map_err(|error| error.after(data_offset))?;
+    }
+    Ok(data)
 }

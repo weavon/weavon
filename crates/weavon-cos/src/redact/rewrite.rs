@@ -391,15 +391,13 @@ impl<'p> Redactor<'p> {
         if self.patterns.is_empty() {
             return removed;
         }
-        for range in pattern::find(
-            self.patterns,
-            glyphs.iter().map(|glyph| glyph.text.as_str()),
-        ) {
+        let glyph_texts: Vec<&str> = glyphs.iter().map(|glyph| glyph.text.as_str()).collect();
+        for range in pattern::find(self.patterns, &glyph_texts) {
             removed[range].fill(true);
         }
         let order = reading_order(glyphs);
-        let texts = order.iter().map(|&at| glyphs[at].text.as_str());
-        for range in pattern::find(self.patterns, texts) {
+        let texts: Vec<&str> = order.iter().map(|&at| glyphs[at].text.as_str()).collect();
+        for range in pattern::find(self.patterns, &texts) {
             for &at in &order[range] {
                 removed[at] = true;
             }

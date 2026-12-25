@@ -3,7 +3,7 @@
 //! Standard `BTreeMap` and `BTreeSet` generate large per-type node, split,
 //! balance, and drop routines for every distinct `(K, V)` pair. This module
 //! keeps all probing, growth, rehashing, and backward-shift removal in one
-//! non-generic [`HashIndex`] while preserving $O(1)$ average lookup, insert,
+//! non-generic [`HashIndex`] while preserving O(1) average lookup, insert,
 //! and remove with keyed SipHash hashing. Deterministic sorted output uses
 //! [`SortCold`].
 
@@ -280,6 +280,20 @@ impl<K: Hash + Eq, V> CosMap<K, V> {
             .find(hash, &mut |i| self.entries[i].0.borrow() == key)
     }
 
+    fn locate(&self, key: &K) -> Result<usize, u64> {
+        let hash = hash_key(key);
+        match self.index.find(hash, &mut |i| self.entries[i].0 == *key) {
+            Some(i) => Ok(i),
+            None => Err(hash),
+        }
+    }
+
+    fn push_new(&mut self, hash: u64, key: K, value: V) -> usize {
+        let i = self.index.insert_new(hash);
+        self.entries.push((key, value));
+        i
+    }
+
     pub(crate) fn contains_key<Q: Hash + Eq + ?Sized>(&self, key: &Q) -> bool
     where
         K: Borrow<Q>,
@@ -302,33 +316,31 @@ impl<K: Hash + Eq, V> CosMap<K, V> {
     }
 
     pub(crate) fn insert(&mut self, key: K, value: V) -> Option<V> {
-        let hash = hash_key(&key);
-        if let Some(i) = self.index.find(hash, &mut |i| self.entries[i].0 == key) {
-            return Some(std::mem::replace(&mut self.entries[i].1, value));
+        match self.locate(&key) {
+            Ok(i) => Some(std::mem::replace(&mut self.entries[i].1, value)),
+            Err(hash) => {
+                self.push_new(hash, key, value);
+                None
+            }
         }
-        self.index.insert_new(hash);
-        self.entries.push((key, value));
-        None
     }
 
     pub(crate) fn get_or_insert(&mut self, key: K, value: V) -> &mut V {
-        let hash = hash_key(&key);
-        if let Some(i) = self.index.find(hash, &mut |i| self.entries[i].0 == key) {
-            return &mut self.entries[i].1;
-        }
-        let i = self.index.insert_new(hash);
-        self.entries.push((key, value));
+        let i = match self.locate(&key) {
+            Ok(i) => i,
+            Err(hash) => self.push_new(hash, key, value),
+        };
         &mut self.entries[i].1
     }
 
     pub(crate) fn get_or_insert_with(&mut self, key: K, value: impl FnOnce() -> V) -> &mut V {
-        let hash = hash_key(&key);
-        if let Some(i) = self.index.find(hash, &mut |i| self.entries[i].0 == key) {
-            return &mut self.entries[i].1;
-        }
-        let val = value();
-        let i = self.index.insert_new(hash);
-        self.entries.push((key, val));
+        let i = match self.locate(&key) {
+            Ok(i) => i,
+            Err(hash) => {
+                let val = value();
+                self.push_new(hash, key, val)
+            }
+        };
         &mut self.entries[i].1
     }
 
@@ -336,7 +348,11 @@ impl<K: Hash + Eq, V> CosMap<K, V> {
     where
         V: Default,
     {
-        self.get_or_insert_with(key, V::default)
+        let i = match self.locate(&key) {
+            Ok(i) => i,
+            Err(hash) => self.push_new(hash, key, V::default()),
+        };
+        &mut self.entries[i].1
     }
 
     pub(crate) fn remove<Q: Hash + Eq + ?Sized>(&mut self, key: &Q) -> Option<V>
@@ -466,11 +482,9 @@ mod tests {
         for i in 0u32..500 {
             assert_eq!(map.get(&i), Some(&(i * 2)));
         }
-        // Overwrite existing values.
         for i in (0u32..500).step_by(3) {
             assert_eq!(map.insert(i, i * 3), Some(i * 2));
         }
-        // Remove every second element to exercise backward-shift deletion and swap_remove.
         for i in (0u32..500).step_by(2) {
             let expected = if i % 3 == 0 { i * 3 } else { i * 2 };
             assert_eq!(map.remove(&i), Some(expected));
@@ -485,7 +499,6 @@ mod tests {
                 assert_eq!(map.get(&i), Some(&expected));
             }
         }
-        // Re-insert removed items and verify sorted output.
         for i in (0u32..500).step_by(2) {
             assert_eq!(map.insert(i, i), None);
         }

@@ -10,6 +10,7 @@ use crate::error::{CosError, Result};
 use crate::limits::Limit;
 use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, ObjRef, Object, PdfString};
+use crate::output::{push_obj_header, push_padded, push_startxref, push_u64};
 use crate::serialize::{write_dict, write_object};
 use crate::xref::{self, XrefEntry, XrefKind};
 
@@ -242,7 +243,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
                 self.write_xref_stream(rows.to_vec(), size, id, xref_offset, &mut out)
             }
         }
-        out.extend_from_slice(format!("startxref\n{xref_offset}\n%%EOF\n").as_bytes());
+        push_startxref(&mut out, xref_offset);
         out
     }
 
@@ -333,17 +334,19 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
     fn write_table(&self, rows: &[(u32, Row)], size: u32, id: [PdfString; 2], out: &mut Vec<u8>) {
         out.extend_from_slice(b"xref\n");
         for run in runs(rows) {
-            out.extend_from_slice(format!("{} {}\n", run[0].0, run.len()).as_bytes());
+            push_u64(out, u64::from(run[0].0));
+            out.push(b' ');
+            push_u64(out, run.len() as u64);
+            out.push(b'\n');
             for (_, row) in run {
-                let line = match *row {
-                    Row::InUse { offset, generation } => {
-                        format!("{offset:010} {generation:05} n\r\n")
-                    }
-                    Row::Free { next, generation } => {
-                        format!("{next:010} {generation:05} f\r\n")
-                    }
+                let (field, generation, tag) = match *row {
+                    Row::InUse { offset, generation } => (offset, generation, b" n\r\n"),
+                    Row::Free { next, generation } => (u64::from(next), generation, b" f\r\n"),
                 };
-                out.extend_from_slice(line.as_bytes());
+                push_padded(out, field, 10);
+                out.push(b' ');
+                push_padded(out, u64::from(generation), 5);
+                out.extend_from_slice(tag);
             }
         }
         out.extend_from_slice(b"trailer\n");
@@ -511,7 +514,7 @@ fn copy_source(doc: &CosDoc<'_>, out: &mut dyn Write, digest: bool) -> Result<Op
 }
 
 fn write_header(num: u32, generation: u16, out: &mut Vec<u8>) {
-    out.extend_from_slice(format!("{num} {generation} obj\n").as_bytes());
+    push_obj_header(out, num, generation);
 }
 
 fn write_stream(num: u32, generation: u16, dict: &Dict, data: &[u8], out: &mut Vec<u8>) {

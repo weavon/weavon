@@ -78,7 +78,6 @@ impl CMap {
             }
         }
         cmap.chars = sorted_by(cmap.chars, |a, b| a.0.cmp(&b.0));
-        // Keep the last entry for duplicate codes (matching `BTreeMap::insert`).
         let mut write = 0;
         for read in 0..cmap.chars.len() {
             let last = read + 1 == cmap.chars.len() || cmap.chars[read].0 != cmap.chars[read + 1].0;
