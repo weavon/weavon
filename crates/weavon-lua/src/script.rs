@@ -210,6 +210,9 @@ impl CustomScript {
                 } else {
                     name
                 };
+                let steps = 64u64.saturating_add(name.len() as u64);
+                crate::runtime::charge_host_work(cx.lua, steps)
+                    .map_err(|error| crate::runtime::stop_error(&error))?;
                 let default_on = match on {
                     Value::Boolean(flag) => flag,
                     Value::String(text) => match text.text().as_str() {
@@ -227,41 +230,33 @@ impl CustomScript {
                                  \twhile retrieving key-value pair")));
                     }
                 };
-                if default_on && !enabled.contains(&name) {
+                if default_on {
                     enabled.push(name.clone());
                 }
-                if !supported.contains(&name) {
-                    supported.push(name);
-                }
+                supported.push(name);
             }
         }
+        supported.sort_cold();
         // Pandoc collects disables and enables into sets and applies disables
         // before enables, so repeated toggles like `+other-other` or `-a+a-a`
         // leave the extension enabled.
-        let mut to_enable: Vec<Text> = Vec::new();
-        let mut to_disable: Vec<Text> = Vec::new();
+        let mut added: Vec<Text> = Vec::new();
+        let mut disabled: Vec<Text> = Vec::new();
         for (on, name) in changes {
-            if !supported.contains(name) {
+            if supported.binary_search(name).is_err() {
                 return Err(Error::UnsupportedExtension {
                     extension: name.clone(),
                     format: tf(format),
                 });
             }
-            if *on {
-                if !to_enable.contains(name) {
-                    to_enable.push(name.clone());
-                }
-            } else if !to_disable.contains(name) {
-                to_disable.push(name.clone());
-            }
+            let names = if *on { &mut added } else { &mut disabled };
+            names.push(name.clone());
         }
-        enabled.retain(|name| !to_disable.contains(name));
-        for name in to_enable {
-            if !enabled.contains(&name) {
-                enabled.push(name);
-            }
-        }
+        disabled.sort_cold();
+        enabled.retain(|name| disabled.binary_search(name).is_err());
+        enabled.append(&mut added);
         enabled.sort_cold();
+        enabled.dedup();
         let mut known = Extensions::empty();
         let mut custom = Vec::new();
         for name in enabled {

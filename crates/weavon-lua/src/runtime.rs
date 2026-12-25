@@ -616,6 +616,16 @@ fn script_error(error: &PeekError) -> Error {
     Error::Lua(error.text().into())
 }
 
+/// Converts the error of [`charge_host_work`] in a function that has no
+/// [`weavon_core::Context`].
+pub(crate) fn stop_error(error: &PeekError) -> Error {
+    match error.text().as_str() {
+        DEADLINE_MESSAGE => Error::Timeout,
+        CANCELLED_MESSAGE => Error::Cancelled,
+        _ => script_error(error),
+    }
+}
+
 /// Converts an `mlua` error to the error of a Lua script.
 pub(crate) fn to_error(error: &mlua::Error) -> Error {
     Error::Lua(weavon_ast::Text::from(message(error)))
