@@ -291,10 +291,7 @@ impl<'a> CloserScan<'a> {
             self.ext(Extension::MarkdownInHtmlBlocks)
         };
         Some(if verbatim || !in_markdown {
-            // A self-closing tag holds nothing (oracle: `<section/>`, `x`,
-            // `</section>` gives three blocks), but a raw `<hr>` reads up to
-            // a `</hr>`.
-            if tag.ends_with("/>")
+            if holds_nothing(name, tag)
                 || !verbatim
                     && (NON_INTERRUPTING_TAGS.contains(&name)
                         || MID_LINE_INLINE_TAGS.contains(&name))

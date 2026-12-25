@@ -374,3 +374,175 @@ fn math_spans_keep_outer_newlines_and_trailing_backslash_space() {
         );
     }
 }
+
+fn read_spec(input: &str, format: &str) -> Vec<Block> {
+    let mut options = ReaderOptions::default();
+    options.extensions = weavon_core::FormatSpec::parse(format).extensions().unwrap();
+    let mut context = Context::pure();
+    read_markdown(input, "", &options, &mut context)
+        .unwrap()
+        .blocks
+}
+
+#[test]
+fn raw_void_html_tags_do_not_search_for_closers() {
+    let html = |s: &str| Block::raw_block(Format::new("html"), s.into());
+    assert_eq!(
+        read_spec(
+            "<div markdown=1>\n<hr>\n</div>\n</hr>\n</div>\n",
+            "markdown+markdown_attribute"
+        ),
+        [
+            Block::div(
+                Attr::new("", vec![], vec![("markdown".into(), "1".into())]),
+                vec![html("<hr>")]
+            ),
+            html("</hr>"),
+            html("</div>"),
+        ]
+    );
+    for tag in ["hr", "col", "meta"] {
+        let input = format!("<{tag}>\nx\n</{tag}>\n");
+        let got = read_spec(&input, "markdown_strict");
+        assert_eq!(
+            got,
+            [
+                html(&format!("<{tag}>")),
+                Block::Para(vec![
+                    Inline::Str("x".into()),
+                    Inline::SoftBreak,
+                    Inline::raw_inline(Format::new("html"), format!("</{tag}>").into()),
+                ]),
+            ],
+            "{tag}"
+        );
+    }
+}
+
+#[test]
+fn raw_html_blocks_close_implicitly_on_incompatible_open_tags() {
+    let html = |s: &str| Block::raw_block(Format::new("html"), s.into());
+    assert_eq!(
+        read_spec(
+            "<p><div>x</div></p>\n\n<ul><li>a<li>b</ul>\n\n<table><tr><td>a<tr><td>b</table>\n\n<p>q<p>r\n\nend\n",
+            "markdown_strict"
+        ),
+        [
+            html("<p>"),
+            html("<div>x</div>"),
+            html("</p>"),
+            html("<ul><li>a<li>b</ul>"),
+            html("<table><tr><td>a<tr><td>b</table>"),
+            html("<p>"),
+            Block::Para(vec![
+                Inline::Str("q".into()),
+                Inline::raw_inline(Format::new("html"), "<p>".into()),
+                Inline::Str("r".into()),
+            ]),
+            Block::Para(vec![Inline::Str("end".into())]),
+        ]
+    );
+    assert_eq!(
+        read_spec("<p>\n<p/>\n</p>\n", "markdown_strict"),
+        [html("<p>"), html("<p/>"), html("</p>")]
+    );
+    assert_eq!(
+        read_spec(
+            "<thead>\n<thead>\n<tbody>\n</thead>\n</thead>\n",
+            "markdown_strict"
+        ),
+        [
+            html("<thead>"),
+            html("<thead>"),
+            html("<tbody>"),
+            html("</thead>"),
+            html("</thead>"),
+        ]
+    );
+    assert_eq!(
+        read_spec("<colgroup>\n<tr>\n</colgroup>\n", "markdown_strict"),
+        [html("<colgroup>"), html("<tr>"), html("</colgroup>")]
+    );
+    assert_eq!(
+        read_spec("<head>\n<body>\n</head>\n", "markdown_strict"),
+        [html("<head>"), html("<body>"), html("</head>")]
+    );
+    assert_eq!(
+        read_spec("<td>a\n<tr>b\n</td>\n", "markdown_strict"),
+        [
+            html("<td>"),
+            Block::Para(vec![
+                Inline::Str("a".into()),
+                Inline::SoftBreak,
+                Inline::raw_inline(Format::new("html"), "<tr>".into()),
+                Inline::Str("b".into()),
+                Inline::SoftBreak,
+                Inline::raw_inline(Format::new("html"), "</td>".into()),
+            ]),
+        ]
+    );
+    assert_eq!(
+        read_spec("<dt>a\n<dd>b\n</dt>\n", "markdown_strict"),
+        [
+            html("<dt>"),
+            Block::Para(vec![
+                Inline::Str("a".into()),
+                Inline::SoftBreak,
+                Inline::raw_inline(Format::new("html"), "<dd>".into()),
+                Inline::Str("b".into()),
+                Inline::SoftBreak,
+                Inline::raw_inline(Format::new("html"), "</dt>".into()),
+            ]),
+        ]
+    );
+    assert_eq!(
+        read_spec(
+            "<p>\n*x*\n<div>y</div>\n</p>\n",
+            "markdown+markdown_attribute"
+        ),
+        [
+            html("<p>"),
+            Block::Plain(vec![Inline::Emph(vec![Inline::Str("x".into())])]),
+            Block::div(
+                Attr::default(),
+                vec![Block::Plain(vec![Inline::Str("y".into())])]
+            ),
+            html("</p>"),
+        ]
+    );
+    for kept in [
+        "<p>\n<!-- <div> -->\n</p>",
+        "<p>\n</div>\n</p>",
+        "<p>\n<span title=\"<div>\">\n</p>",
+    ] {
+        assert_eq!(
+            read_spec(&format!("{kept}\n"), "markdown_strict"),
+            [html(kept)],
+            "{kept:?}"
+        );
+    }
+}
+
+#[test]
+fn raw_tex_commands_accept_multiline_definition_and_parbox_arguments() {
+    for raw in [
+        "\\renewcommand\n{\\y}\n{</div>}",
+        "\\parbox%\n{a}{b}",
+        "\\NewDocumentCommand\n{\\y}\n{m}\n{#1}",
+        "\\NewDocumentEnvironment\n{foo}\n{m}\n{a}\n{b}",
+        "\\def\n\\y\n{a}",
+        "\\renewcommand\n\\y\n{a}",
+    ] {
+        assert_eq!(
+            blocks(&format!("{raw}\n")),
+            [Block::raw_block(Format::new("tex"), raw.into())],
+            "{raw:?}"
+        );
+    }
+    for text in ["\\def\n{\\y}\n{a}\n", "\\let\n\\y\n\\z\n"] {
+        assert!(
+            matches!(blocks(text).as_slice(), [Block::Para(_)]),
+            "{text:?}"
+        );
+    }
+}
