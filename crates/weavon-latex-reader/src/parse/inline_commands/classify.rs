@@ -79,8 +79,6 @@ pub(crate) fn is_block_only(name: &str) -> bool {
         || weavon_ast::is_name!(
             name,
             "item"
-                | "rule"
-                | "centerline"
                 | "maketitle"
                 | "caption"
                 | "documentclass"
@@ -236,6 +234,8 @@ fn is_unknown_command_for_mode(name: &str, native: bool) -> bool {
                 | "kern"
                 | "mbox"
                 | "hbox"
+                | "rule"
+                | "centerline"
                 | "LaTeX"
                 | "TeX"
                 | "ldots"

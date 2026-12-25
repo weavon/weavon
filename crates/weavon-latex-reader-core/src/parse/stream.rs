@@ -608,6 +608,18 @@ impl<'a, 'c> Parser<'a, 'c> {
         ))
     }
 
+    #[cold]
+    #[inline(never)]
+    pub fn raw_unclosed_env(&self, name: &str) -> R<()> {
+        self.ends_inside(&weavon_ast::join_text!(
+            "unexpected end of input\nexpecting \\end{",
+            name,
+            "} or \\begin{",
+            name,
+            "}"
+        ))
+    }
+
     /// Runs a rule on a token list instead of the input.
     pub fn with_tokens<T>(
         &mut self,
@@ -732,7 +744,7 @@ struct SavedStream {
     depths: std::cell::OnceCell<GroupDepths>,
     closes: ClosesTables,
     state: ConditionalState,
-    block_tokens: std::cell::OnceCell<Vec<u32>>,
+    block_tokens: std::cell::OnceCell<(Vec<u32>, bool)>,
     failed: Option<(usize, usize, usize)>,
     failed_unknown_block_end: usize,
     delimiters: Vec<Option<RangeInclusive<usize>>>,

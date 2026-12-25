@@ -429,7 +429,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             self.bump();
         }
-        self.unclosed_env(name)
+        self.raw_unclosed_env(name)
     }
 
     fn pass_to_end(&mut self, name: &str) {

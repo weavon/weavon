@@ -853,7 +853,7 @@ mod tests {
     fn a_failure_in_the_first_element_of_an_environment_reads_it_as_raw() {
         let unclosed = |name: &str| {
             format!(
-                "Error at (line 2, column 2):\nunexpected end of input\nexpecting \\end{{{name}}}\n\n ^\n"
+                "Error at (line 2, column 2):\nunexpected end of input\nexpecting \\end{{{name}}} or \\begin{{{name}}}\n\n ^\n"
             )
         };
         for body in [
@@ -1111,7 +1111,7 @@ mod tests {
         assert_ok(
             "latex",
             "a \\centerline{b} c\n",
-            "[ Para [ Str \"a\" ] , Para [ Str \"b\" ] , Para [ Str \"c\" ] ]\n",
+            "[ Para [ Str \"a\" , Space , Str \"b\" , Space , Str \"c\" ] ]\n",
         );
         assert_ok(
             "latex",
@@ -1140,15 +1140,20 @@ mod tests {
         assert_ok(
             "latex",
             "\\begin{itemize}\\item x \\centerline{y} z\\end{itemize}\n",
-            "[ BulletList\n    [ [ Para [ Str \"x\" ] , Para [ Str \"y\" ] , Para [ Str \"z\" ] ]\n    ]\n]\n",
+            "[ BulletList\n    [ [ Para [ Str \"x\" , Space , Str \"y\" , Space , Str \"z\" ] ] ]\n]\n",
         );
         assert_ok(
             "latex+raw_tex",
             "a \\centerline{b} c\n",
-            "[ Para [ Str \"a\" ] , Para [ Str \"b\" ] , Para [ Str \"c\" ] ]\n",
+            "[ Para [ Str \"a\" , Space , Str \"b\" , Space , Str \"c\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\centerline{a\n\nb}\n",
+            "[ Div\n    ( \"\" , [ \"center\" ] , [] )\n    [ Para [ Str \"a\" ] , Para [ Str \"b\" ] ]\n]\n",
         );
         assert_err(
-            "latex",
+            "latex+raw_tex",
             "\\centerline{a\n\nb}\n",
             "Error at (line 3, column 1):\nunexpected ()\nb}\n^\n",
         );
@@ -1496,12 +1501,18 @@ mod tests {
                 "[ Para [ Str \"c\" ] ]\n",
             ),
             ("\\begingroup x\n", "[ Para [ Str \"x\" ] ]\n"),
-            ("a\\begingroup b\n", "[ Para [ Str \"a\" ] , Para [ Str \"b\" ] ]\n"),
+            (
+                "a\\begingroup b\n",
+                "[ Para [ Str \"a\" ] , Para [ Str \"b\" ] ]\n",
+            ),
             (
                 "a\\begingroup\\def\\x{B}\\x\n",
                 "[ Para [ Str \"a\" ] , Para [ Str \"B\" ] ]\n",
             ),
-            ("x\\endgroup y\n", "[ Para [ Str \"x\" ] , Para [ Str \"y\" ] ]\n"),
+            (
+                "x\\endgroup y\n",
+                "[ Para [ Str \"x\" ] , Para [ Str \"y\" ] ]\n",
+            ),
             (
                 "\\textbf\\begingroup x\\endgroup y\n",
                 "[ Para [ Strong [ Str \"x\" ] , Str \"y\" ] ]\n",

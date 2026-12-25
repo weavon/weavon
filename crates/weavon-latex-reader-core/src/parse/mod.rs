@@ -204,7 +204,7 @@ pub struct Branch {
 /// The state of a figure or a table environment.
 #[derive(Debug, Default)]
 pub struct Float {
-    pub caption: Option<(Option<Vec<Inline>>, Vec<Inline>)>,
+    pub caption: Option<(Option<Vec<Inline>>, Vec<Block>)>,
     pub label: Option<Text>,
     pub is_figure: bool,
 }
@@ -427,6 +427,7 @@ pub struct ColdHooks {
     pub field_definition_name: for<'a, 'c> fn(&Parser<'a, 'c>) -> Option<Text>,
     pub consume_field_definition: for<'a, 'c> fn(&mut Parser<'a, 'c>, &str) -> R<()>,
     pub group_mode: for<'a, 'c> fn(&Parser<'a, 'c>) -> GroupMode,
+    pub inline_cmd_holds_block: for<'a, 'c> fn(&Parser<'a, 'c>, &str) -> bool,
     pub color_holds_block: for<'a, 'c> fn(&Parser<'a, 'c>) -> bool,
     pub raw_inline_suffix: for<'a, 'c> fn(&mut Parser<'a, 'c>) -> R<()>,
     pub expands_raw_token: for<'a, 'c> fn(&Parser<'a, 'c>, &Tok) -> bool,
@@ -552,8 +553,9 @@ pub struct Parser<'a, 'c> {
     /// The [`GroupDepths`] of the input tokens.
     pub group_depths: std::cell::OnceCell<GroupDepths>,
     pub closes: ClosesTables,
-    /// For each input token, the index of the next token that starts a block.
-    pub next_block_tokens: std::cell::OnceCell<Vec<u32>>,
+    /// For each input token, the index of the next token that starts a block,
+    /// plus whether any conditional or include command appears in the input.
+    pub next_block_tokens: std::cell::OnceCell<(Vec<u32>, bool)>,
     /// Budget for bounded local block-group scans before building `next_block_tokens`.
     pub group_block_scans: std::cell::Cell<usize>,
     pub failed_arguments: Option<(usize, usize, usize)>,

@@ -868,7 +868,7 @@ mod tests {
         assert_err(
             "latex",
             "\\begin{figure}x $a}b$\n\nd\n",
-            "Error at (line 4, column 2):\nunexpected end of input\nexpecting \\end{figure}\n\n ^\n",
+            "Error at (line 4, column 2):\nunexpected end of input\nexpecting \\end{figure} or \\begin{figure}\n\n ^\n",
         );
     }
 

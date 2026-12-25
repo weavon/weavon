@@ -38,7 +38,8 @@ impl Parser<'_, '_> {
                         if let Some(frame) = open.pop() {
                             let unmatched = frame.min_env_depth < frame.env_depth;
                             if let Some(parent) = open.last_mut() {
-                                parent.min_env_depth = parent.min_env_depth.min(frame.min_env_depth);
+                                parent.min_env_depth =
+                                    parent.min_env_depth.min(frame.min_env_depth);
                             }
                             if let Some(end) = ends.get_mut(frame.index) {
                                 let encoded = index | if unmatched { UNMATCHED_END_BIT } else { 0 };
@@ -175,7 +176,10 @@ impl GroupEnds {
 
     pub fn entry(&self, open: usize) -> Option<(usize, bool)> {
         let raw = (*self.0.get(open)?)?.get();
-        Some(((raw & END_INDEX_MASK) as usize, raw & UNMATCHED_END_BIT != 0))
+        Some((
+            (raw & END_INDEX_MASK) as usize,
+            raw & UNMATCHED_END_BIT != 0,
+        ))
     }
 
     pub fn closes_cleanly(&self, open: usize) -> bool {

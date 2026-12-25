@@ -185,7 +185,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let raw = self.stop_record();
         let (_, closed) = closed?;
         if !closed {
-            self.unclosed(name)?;
+            self.raw_unclosed_env(name)?;
         }
         push_raw_latex(blocks, raw);
         Ok(())
@@ -282,7 +282,16 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 return self.unknown_environment(name, blocks);
             }
             EnvironmentKind::Verbatim => {
+                if name != "minted" {
+                    self.commit_body();
+                }
                 if let Some(block) = self.verbatim(name) {
+                    if name == "minted"
+                        && let Block::CodeBlock(cb) = &block
+                        && !cb.0.classes.is_empty()
+                    {
+                        self.commit_body();
+                    }
                     blocks.push(block);
                 }
             }
@@ -290,7 +299,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             EnvironmentKind::Tikz => {
                 let (_, closed) = self.environment_body_tokens(name)?;
                 if !closed {
-                    self.unclosed(name)?;
+                    self.raw_unclosed_env(name)?;
                 }
                 return Ok(());
             }

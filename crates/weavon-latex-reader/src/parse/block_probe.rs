@@ -1,6 +1,13 @@
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ArgBlockProbe {
+    Inline,
+    Block,
+    HasInclude,
+}
+
 impl<'a, 'c> ColdRef<'_, 'a, 'c> {
     /// Classifies how the group opened at the cursor is parsed: inline (`Span`),
     /// block group (contains a block or unmatched `\end`), or unclosed bare `{`
@@ -28,12 +35,10 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                 {
                     return answer;
                 }
-                let next_block = self
+                let (next_blocks, _) = self
                     .next_block_tokens
-                    .get_or_init(|| self.next_block_tokens())
-                    .get(base)
-                    .copied()
-                    .unwrap_or(u32::MAX);
+                    .get_or_init(|| self.next_block_tokens());
+                let next_block = next_blocks.get(base).copied().unwrap_or(u32::MAX);
                 let ends = self.group_ends();
                 return match ends.entry(base) {
                     Some((end, unmatched_end)) => {
@@ -66,6 +71,261 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
             }
         }
         self.tokens_group_mode(self.ahead(), is_group_word)
+    }
+
+    /// True when one of the 15 inline commands or `\centerline` at the cursor
+    /// has a `{...}` argument holding block content (only when `!raw_tex`).
+    pub(super) fn inline_cmd_holds_block(&self, name: &str) -> bool {
+        self.probe_inline_cmd_block(name) == ArgBlockProbe::Block
+    }
+
+    pub(super) fn probe_inline_cmd_block(&self, name: &str) -> ArgBlockProbe {
+        if self.field.is_some() {
+            return ArgBlockProbe::Inline;
+        }
+        if name == "rule" {
+            let mut tokens = self.ahead_from(1);
+            if let Some(len) = self.overlay_len(1, true) {
+                tokens.nth(len - 1);
+            }
+            while tokens.next_if(|tok| tok.tag() == KindTag::Space).is_some() {}
+            let _ = tokens.next_if(|tok| tok.is_other('*'));
+            loop {
+                skip_option_gap(&mut tokens, usize::MAX);
+                if tokens.next_if(|tok| tok.is_other('[')).is_some() {
+                    let Some(end) = self.option_end_of(&tokens) else {
+                        return ArgBlockProbe::Block;
+                    };
+                    tokens.nth(end);
+                } else {
+                    break;
+                }
+            }
+            while tokens
+                .next_if(|tok| {
+                    matches!(
+                        tok.tag(),
+                        KindTag::Space | KindTag::Newline | KindTag::Comment
+                    )
+                })
+                .is_some()
+            {}
+            return if tokens.peek().is_some_and(|tok| tok.tag() == KindTag::Open) {
+                ArgBlockProbe::Inline
+            } else {
+                ArgBlockProbe::Block
+            };
+        }
+        if self.raw_tex() {
+            return ArgBlockProbe::Inline;
+        }
+        let mut skip = 1usize;
+        let mut tokens = self.ahead_from(1);
+        if let Some(len) = self.overlay_len(1, true) {
+            skip += len;
+            tokens.nth(len - 1);
+        }
+        while tokens.next_if(|tok| tok.tag() == KindTag::Space).is_some() {
+            skip += 1;
+        }
+        if tokens.next_if(|tok| tok.is_other('*')).is_some() {
+            skip += 1;
+        }
+        if name == "centerline" {
+            loop {
+                let (gap, _) = skip_option_gap(&mut tokens, usize::MAX);
+                skip += gap;
+                if tokens.next_if(|tok| tok.is_other('[')).is_some() {
+                    let Some(end) = self.option_end_of(&tokens) else {
+                        return ArgBlockProbe::Inline;
+                    };
+                    tokens.nth(end);
+                    skip += end + 2;
+                } else {
+                    break;
+                }
+            }
+        }
+        while tokens
+            .next_if(|tok| {
+                matches!(
+                    tok.tag(),
+                    KindTag::Space | KindTag::Newline | KindTag::Comment | KindTag::Par
+                )
+            })
+            .is_some()
+        {
+            skip += 1;
+        }
+        self.probe_argument_block_at(skip)
+    }
+
+    /// True when the `{...}` argument starting at `skip` tokens from the cursor
+    /// holds a paragraph break or block command/environment.
+    pub(super) fn argument_holds_block_at(&self, skip: usize) -> bool {
+        self.probe_argument_block_at(skip) == ArgBlockProbe::Block
+    }
+
+    pub(super) fn probe_argument_block_at(&self, mut skip: usize) -> ArgBlockProbe {
+        let mut tokens = self.ahead_from(skip);
+        while tokens
+            .next_if(|tok| {
+                matches!(
+                    tok.tag(),
+                    KindTag::Space | KindTag::Newline | KindTag::Comment
+                )
+            })
+            .is_some()
+        {
+            skip += 1;
+        }
+        if !tokens.peek().is_some_and(|tok| tok.tag() == KindTag::Open) {
+            return ArgBlockProbe::Inline;
+        }
+        if !self.finished && self.pending.is_empty() && self.skips.is_empty() && !plain_scans() {
+            let base = self.position + skip;
+            if self
+                .tokens
+                .get(base)
+                .is_some_and(|tok| tok.tag() == KindTag::Open)
+            {
+                if self.next_block_tokens.get().is_none()
+                    && self.group_ends.get().is_none()
+                    && let Some(answer) = self.fast_arg_holds_block(base)
+                {
+                    return answer;
+                }
+                let (next_blocks, has_dynamic) = self
+                    .next_block_tokens
+                    .get_or_init(|| self.next_block_tokens());
+                if !*has_dynamic {
+                    let next_block = next_blocks.get(base).copied().unwrap_or(u32::MAX);
+                    let holds = match self.group_ends().of(base) {
+                        Some(end) => (next_block as usize) < end,
+                        None => next_block != u32::MAX,
+                    };
+                    return if holds {
+                        ArgBlockProbe::Block
+                    } else {
+                        ArgBlockProbe::Inline
+                    };
+                }
+            }
+        }
+        let after_open = self.ahead_from(skip + 1);
+        let mut chosen = self.chosen(&after_open, usize::MAX, Conditionals::Evaluated);
+        let mut nesting = 1usize;
+        let mut saw_include = false;
+        while let Some((_, tok)) = chosen.next() {
+            match self.group_kind(tok) {
+                Kind::Open => nesting += 1,
+                Kind::Close => {
+                    nesting -= 1;
+                    if nesting == 0 {
+                        return if saw_include {
+                            ArgBlockProbe::HasInclude
+                        } else {
+                            ArgBlockProbe::Inline
+                        };
+                    }
+                }
+                _ if self.is_block_token(tok, chosen.clone().map(|(_, t)| t)) => {
+                    return ArgBlockProbe::Block;
+                }
+                Kind::Word if matches!(self.tok_word(tok), Some("input" | "expandableinput")) => {
+                    saw_include = true;
+                }
+                _ => {}
+            }
+        }
+        if saw_include {
+            ArgBlockProbe::HasInclude
+        } else {
+            ArgBlockProbe::Inline
+        }
+    }
+
+    fn fast_arg_holds_block(&self, base: usize) -> Option<ArgBlockProbe> {
+        const LOCAL_LIMIT: usize = 64;
+        let total_budget = (self.tokens.len() / 2).max(4096);
+        let used = self.group_block_scans.get();
+        if used >= total_budget {
+            return None;
+        }
+        let tokens = &self.tokens;
+        let end = tokens.len().min(base + 1 + LOCAL_LIMIT);
+        let mut nesting = 1usize;
+        let mut saw_include = false;
+        let mut pos = base + 1;
+        while pos < end {
+            let tok = tokens[pos];
+            if tok.is_group_word() {
+                self.group_block_scans.set(used + (pos - base));
+                return None;
+            }
+            match tok.tag() {
+                KindTag::Open => nesting += 1,
+                KindTag::Close => {
+                    nesting -= 1;
+                    if nesting == 0 {
+                        self.group_block_scans.set(used + (pos - base));
+                        return Some(if saw_include {
+                            ArgBlockProbe::HasInclude
+                        } else {
+                            ArgBlockProbe::Inline
+                        });
+                    }
+                }
+                KindTag::Par if tok.span.len() > 1 || self.tok_text(&tok) != "\n" => {
+                    self.group_block_scans.set(used + (pos - base));
+                    return Some(ArgBlockProbe::Block);
+                }
+                KindTag::Word => {
+                    if let Some(word) = self.tok_word(&tok) {
+                        if self.conditional_word(&tok).is_some()
+                            || (!self.native_features && matches!(word, "bgroup" | "egroup"))
+                        {
+                            self.group_block_scans.set(used + (pos - base));
+                            return None;
+                        }
+                        if matches!(word, "input" | "expandableinput") {
+                            saw_include = true;
+                        } else if word == "begin" {
+                            let is_block = if let Some([open, letters, close]) =
+                                tokens.get(pos + 1..pos + 4)
+                                && open.tag() == KindTag::Open
+                                && letters.tag() == KindTag::Letters
+                                && letters.span.is_source()
+                                && close.tag() == KindTag::Close
+                            {
+                                let s = letters.span.byte_start();
+                                !self.is_non_block_environment(
+                                    self.input.at(s..s + letters.span.len()),
+                                )
+                            } else {
+                                name_in(
+                                    tokens.get(pos + 1..).unwrap_or_default().iter().take(64),
+                                    self.input,
+                                    &self.pool,
+                                )
+                                .is_some_and(|env| !self.is_non_block_environment(&env))
+                            };
+                            if is_block {
+                                self.group_block_scans.set(used + (pos - base));
+                                return Some(ArgBlockProbe::Block);
+                            }
+                        } else if is_latex_block_only(word) {
+                            self.group_block_scans.set(used + (pos - base));
+                            return Some(ArgBlockProbe::Block);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            pos += 1;
+        }
+        self.group_block_scans.set(used + (pos - base));
+        None
     }
 
     fn fast_group_mode(&self, base: usize) -> Option<GroupMode> {
@@ -143,10 +403,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                                 return Some(GroupMode::Block);
                             }
                             env_depth += 1;
-                        } else if SectionUnit::from_name(word).is_some()
-                            || is_meta_command(word)
-                            || word == "rule"
-                        {
+                        } else if is_latex_block_only(word) {
                             self.group_block_scans.set(used + (pos - base));
                             return Some(GroupMode::Block);
                         }
@@ -164,24 +421,32 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
     }
 
     /// For each input token, the index of the first token at or after it
-    /// that is a block for [`Self::group_mode`], or `u32::MAX`.
-    fn next_block_tokens(&self) -> Vec<u32> {
+    /// that is a block for [`Self::group_mode`], or `u32::MAX`, plus whether
+    /// any conditional or include command appears in the input.
+    fn next_block_tokens(&self) -> (Vec<u32>, bool) {
         let mut next = vec![u32::MAX; self.tokens.len()];
         let mut after = u32::MAX;
         let mut at = next.len();
+        let mut has_conditionals = false;
         for part in self.tokens.rchunks(DEADLINE_STEPS) {
             if self.is_late() {
                 break;
             }
             for tok in part.iter().rev() {
                 at -= 1;
+                if tok.tag() == KindTag::Word
+                    && (self.conditional_word(tok).is_some()
+                        || matches!(self.tok_word(tok), Some("input" | "expandableinput")))
+                {
+                    has_conditionals = true;
+                }
                 if self.is_block_token(tok, self.tokens.get(at + 1..).unwrap_or_default().iter()) {
                     after = u32::try_from(at).unwrap_or(u32::MAX);
                 }
                 *next.at_mut(at) = after;
             }
         }
-        next
+        (next, has_conditionals)
     }
 
     /// True when an environment name is either a built-in inline environment
@@ -207,9 +472,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                     name_in(rest.take(64), self.input, &self.pool)
                         .is_some_and(|name| !is_inline_environment(&name))
                 } else {
-                    SectionUnit::from_name(name).is_some()
-                        || is_meta_command(name)
-                        || name == "rule"
+                    is_latex_block_only(name)
                 }
             }),
             _ => false,
@@ -226,9 +489,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                     name_in(rest.take(64), self.input, &self.pool)
                         .is_some_and(|name| !self.is_non_block_environment(&name))
                 } else {
-                    SectionUnit::from_name(name).is_some()
-                        || is_meta_command(name)
-                        || name == "rule"
+                    is_latex_block_only(name)
                 }
             }),
             _ => false,

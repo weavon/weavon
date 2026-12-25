@@ -538,6 +538,9 @@ impl<'a, 'c> Parser<'a, 'c> {
                 .is_none_or(|environment| !(self.cold.is_inline_environment)(&environment)),
             "textcolor" | "colorbox" => (self.cold.color_holds_block)(self),
             "write" => self.write_stream(),
+            "rule" | "centerline" | "emph" | "textit" | "textsl" | "textbf" | "underline"
+            | "textsc" | "textsf" | "textrm" | "textup" | "textmd" | "textnormal" | "texttt"
+            | "mbox" | "hbox" | "vbox" => (self.cold.inline_cmd_holds_block)(self, name),
             _ => self.fast_is_latex_block_only(name),
         }
     }

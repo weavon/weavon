@@ -65,10 +65,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 .push(("latex-placement".into_text(), placement));
         }
         let caption = match float.caption {
-            Some((short, long)) => Caption {
-                short,
-                long: vec![Block::Plain(long)],
-            },
+            Some((short, long)) => Caption { short, long },
             None => Caption::default(),
         };
         let mut content = content;
@@ -94,10 +91,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             if let Block::Table(table) = block {
                 tables += 1;
                 if let Some((short, long)) = float.caption.clone() {
-                    table.caption = Caption {
-                        short,
-                        long: vec![Block::Plain(long)],
-                    };
+                    table.caption = Caption { short, long };
                 }
                 if let Some(label) = &float.label {
                     table.attr.id = label.clone();
@@ -137,10 +131,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let mut block = result?;
         if is_longtable && let Block::Table(table) = &mut block {
             if let Some((short, long)) = float.caption {
-                table.caption = Caption {
-                    short,
-                    long: vec![Block::Plain(long)],
-                };
+                table.caption = Caption { short, long };
             }
             if let Some(label) = float.label {
                 self.number_float(Series::Table, &label, 1);

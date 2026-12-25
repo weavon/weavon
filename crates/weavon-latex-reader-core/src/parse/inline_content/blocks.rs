@@ -167,7 +167,9 @@ impl<'a, 'c> Parser<'a, 'c> {
             if matches!(end, End::Environment(n) | End::Item(n) if Some(n) == ahead.as_deref()) {
                 return Ok(LoopStep::Break);
             }
-            if end == End::BlockGroup && !self.native_features && ahead.as_deref() == Some("document")
+            if end == End::BlockGroup
+                && !self.native_features
+                && ahead.as_deref() == Some("document")
             {
                 return Ok(LoopStep::Break);
             }
@@ -207,10 +209,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
             return Ok(LoopStep::Continue);
         }
-        if !weavon_ast::is_name!(
-            &*word,
-            "emph" | "textbf" | "textit" | "texttt" | "href" | "url" | "cite" | "footnote"
-        ) && (self.cold.block_command)(self, &word, blocks)?
+        if !weavon_ast::is_name!(&*word, "href" | "url" | "cite" | "footnote")
+            && (self.cold.block_command)(self, &word, blocks)?
         {
             return Ok(LoopStep::Continue);
         }

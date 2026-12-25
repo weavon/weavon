@@ -7,7 +7,7 @@ mod classify;
 mod glue;
 mod language;
 
-use accents::code_inlines_into;
+pub(super) use accents::code_inlines_into;
 pub(crate) use accents::letter_symbol;
 use classify::is_size_or_fill;
 pub(crate) use classify::{is_block_only, is_unknown_command};
@@ -267,6 +267,23 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         _ => {}
                     });
                     out.append(Inlines(content));
+                }
+            },
+            "centerline" => {
+                self.star();
+                self.skip_options()?;
+                let content = self.argument_inlines()?;
+                out.append(Inlines(content));
+            },
+            "rule" => {
+                if self.raw_tex() {
+                    self.start_record();
+                    let res = self.consume_rule_args();
+                    let rest = self.stop_record();
+                    res?;
+                    push_raw_latex_inline(out, weavon_ast::join_text!(source, rest).into());
+                } else {
+                    self.consume_rule_args()?;
                 }
             },
             "newline" => {

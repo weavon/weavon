@@ -388,12 +388,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         match self.peek_raw() {
             Some(tok) if tok.tag() != KindTag::Open => self.error_at(
                 tok,
-                &weavon_ast::join_text!(
-                    "unexpected ",
-                    self.tok_first_text(tok),
-                    "\n",
-                    expecting
-                ),
+                &weavon_ast::join_text!("unexpected ", self.tok_first_text(tok), "\n", expecting),
             ),
             _ => {
                 self.argument_tokens();

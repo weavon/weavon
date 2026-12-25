@@ -33,9 +33,8 @@ pub(crate) use weavon_latex_reader_core::parse::{
     CondMark, ConditionalMarks, Conditionals, DEADLINE_STEPS, Delimiter, Delimiters,
     EXPANDED_PER_INPUT_TOKEN, End, EnvironmentMacro, EnvironmentMarks, FOOTNOTE_MARK, FiProfile,
     Float, GroupMode, MAX_EXPANSION_DEPTH, MAX_OPTION_TOKENS, Macro, MacroState, NBSP, NO_LIST,
-    Nesting,
-    NumberMark, Origin, Parameter, ParameterKind, Parser, Processor, R, RecordMark, Role, Rounds,
-    SPECULATIVE_ROUNDS_PER_TOKEN, SectionUnit, Sectioning, Series, Signature, Stop,
+    Nesting, NumberMark, Origin, Parameter, ParameterKind, Parser, Processor, R, RecordMark, Role,
+    Rounds, SPECULATIVE_ROUNDS_PER_TOKEN, SectionUnit, Sectioning, Series, Signature, Stop,
     TheoremDefinition, TheoremStyle, TokenPattern, URL_ESCAPES, Until, after_document,
     is_declaration, is_option_space, is_stream_noop, is_tex_conditional, known_words, name_in,
     parameter_count, plain_cell_inlines, plain_scans, push_extracting_spaces_from,
@@ -53,8 +52,8 @@ pub(crate) use environments::{EnvironmentKind, environment_class, is_inline_envi
 use expansion::{substitute, token_cost_checked};
 use fast_env::RawEnd;
 use inline_commands::{
-    babel_language, dir_attr, is_latex_block_only, is_latex_unknown_command, is_meta_command,
-    is_unknown_to_pandoc, language_attr,
+    babel_language, code_inlines_into, dir_attr, is_latex_block_only, is_latex_unknown_command,
+    is_meta_command, is_unknown_to_pandoc, language_attr,
 };
 pub(crate) use inline_commands::{is_block_only, is_unknown_command, letter_symbol};
 use raw_content::{code_attributes, listing_extension};
@@ -259,6 +258,7 @@ pub(crate) static COLD_HOOKS: ColdHooks = ColdHooks {
     field_definition_name: |p| ColdRef(p).field_definition_name(),
     consume_field_definition: |p, name| Cold(p).consume_field_definition(name),
     group_mode: |p| ColdRef(p).group_mode(),
+    inline_cmd_holds_block: |p, name| ColdRef(p).inline_cmd_holds_block(name),
     color_holds_block: |p| ColdRef(p).color_holds_block(),
     raw_inline_suffix: |p| Cold(p).raw_inline_suffix(),
     expands_raw_token: |p, tok| ColdRef(p).expands_raw_token(tok),
