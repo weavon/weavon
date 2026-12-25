@@ -1356,6 +1356,67 @@ mod tests {
     }
 
     #[test]
+    fn lookup_classes_populates_all_embedded_languages_and_clones_highlight() {
+        let registry = Registry::embedded();
+        let py = registry.lookup_classes(&["python"]).expect("python syntax");
+        let full_py = registry.lookup("python").expect("python lookup");
+        assert_eq!(py.contexts.len(), 77);
+        assert_eq!(py.lists.len(), 8);
+        assert!(py.context(&py.starting_context).is_some());
+        assert_eq!(py, full_py);
+        let cloned_py = py.clone();
+        assert_eq!(
+            crate::highlight(registry, &cloned_py, "x = 1", 64),
+            crate::highlight(registry, full_py, "x = 1", 64),
+        );
+
+        let mut custom = registry.clone();
+        custom.add_definition("tiny.xml", TINY).unwrap();
+        for lang in ["python", "javascript", "cpp"] {
+            let from_custom = custom
+                .lookup_classes(&[lang])
+                .unwrap_or_else(|| panic!("{lang}"));
+            let expected = crate::highlight(
+                registry,
+                registry.lookup(lang).unwrap_or_else(|| panic!("{lang}")),
+                "x = 1",
+                64,
+            );
+            assert_eq!(
+                crate::highlight(registry, from_custom, "x = 1", 64),
+                expected,
+                "{lang} from overlay registry",
+            );
+        }
+
+        let mut checked = 0usize;
+        for full in registry.syntaxes() {
+            let found = registry
+                .lookup_classes(&[full.name()])
+                .unwrap_or_else(|| panic!("lookup_classes({})", full.name()));
+            assert_eq!(found, full, "{}", full.name());
+            assert!(
+                !found.contexts.is_empty(),
+                "{} contexts empty",
+                full.name()
+            );
+            assert!(
+                found.context(&found.starting_context).is_some(),
+                "{} starting context missing",
+                full.name()
+            );
+            let cloned = found.clone();
+            assert!(
+                crate::highlight(registry, &cloned, "x = 1", 64).is_ok(),
+                "{} clone highlight failed",
+                full.name()
+            );
+            checked += 1;
+        }
+        assert_eq!(checked, 195);
+    }
+
+    #[test]
     fn embedded_regexes_all_compile() {
         let registry = Registry::embedded();
         let mut failures = Vec::new();
