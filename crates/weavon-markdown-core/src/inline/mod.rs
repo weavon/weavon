@@ -772,8 +772,9 @@ impl<'s> Inl<'_, 's> {
                 }
                 self.i = k;
                 crate::step(1 + (k - start));
-                self.buf
-                    .push(Inline::Str(Text::new(self.s.all.get(start..k).unwrap_or(""))));
+                self.buf.push(Inline::Str(Text::new(
+                    self.s.all.get(start..k).unwrap_or(""),
+                )));
                 return;
             }
             if b == b' ' && self.i + 1 < hi && !matches!(bytes[self.i + 1], b' ' | b'\t' | b'\n') {

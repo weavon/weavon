@@ -35,9 +35,9 @@ impl Parser {
             && !(b1 == 0
                 && self.ext(Extension::DefinitionLists)
                 && rest.get(1).is_some_and(Ln::is_blank)
-                && rest.get(2).is_some_and(|l| {
-                    matches!(l.t().as_bytes().get(l.indent()), Some(b':' | b'~'))
-                }))
+                && rest
+                    .get(2)
+                    .is_some_and(|l| matches!(l.t().as_bytes().get(l.indent()), Some(b':' | b'~'))))
             && !may_start_ordered_list(s.as_bytes(), ind, first_byte)
             && !(matches!(first_byte, b'T' | b't') && s.as_bytes().get(ind + 5) == Some(&b':'))
         {

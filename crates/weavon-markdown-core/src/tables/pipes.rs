@@ -80,6 +80,16 @@ impl<T: Copy> SmallBuf<T> {
     }
 }
 
+const PIPE_PLAIN_STOP: [u8; 256] = {
+    let mut t = [0u8; 256];
+    t[b'|' as usize] = 1;
+    t[b'\\' as usize] = 2;
+    t[b'`' as usize] = 2;
+    t[b'<' as usize] = 3;
+    t[b'$' as usize] = 4;
+    t
+};
+
 /// Single-pass fast splitter for short (`<= 256` bytes) pipe rows free of
 /// escapes, code spans, `$` (when `tex_math_dollars` is enabled), and `<`
 /// (when `raw_html` is enabled).
@@ -92,36 +102,52 @@ pub(super) fn split_pipes_plain(
     out: &mut SmallBuf<(usize, usize)>,
 ) -> Option<bool> {
     let bytes = line.as_bytes();
-    if bytes.len() > 256 {
+    let len = bytes.len();
+    if len > 256 {
         return None;
     }
     out.clear();
     let mut i = 0usize;
-    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
+    while i < len && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
         i += 1;
     }
     let mut pipes = 0usize;
     let mut cell_start = 0usize;
-    if i < bytes.len() && bytes[i] == b'|' {
+    if i < len && bytes[i] == b'|' {
         pipes = 1;
         i += 1;
         cell_start = i;
     }
-    while i < bytes.len() {
-        match bytes[i] {
-            b'|' => {
+    while i < len {
+        while i + 4 <= len
+            && (PIPE_PLAIN_STOP[usize::from(bytes[i])]
+                | PIPE_PLAIN_STOP[usize::from(bytes[i + 1])]
+                | PIPE_PLAIN_STOP[usize::from(bytes[i + 2])]
+                | PIPE_PLAIN_STOP[usize::from(bytes[i + 3])])
+                == 0
+        {
+            i += 4;
+        }
+        while i < len && PIPE_PLAIN_STOP[usize::from(bytes[i])] == 0 {
+            i += 1;
+        }
+        if i >= len {
+            break;
+        }
+        match PIPE_PLAIN_STOP[usize::from(bytes[i])] {
+            1 => {
                 pipes += 1;
                 out.push((cell_start, i));
                 cell_start = i + 1;
             }
-            b'\\' | b'`' => return None,
-            b'<' if raw_html => return None,
-            b'$' if tex_math_dollars => return None,
+            2 => return None,
+            3 if raw_html => return None,
+            4 if tex_math_dollars => return None,
             _ => {}
         }
         i += 1;
     }
-    crate::step(bytes.len());
+    crate::step(len);
     if pipes == 0 {
         return Some(false);
     }
@@ -131,7 +157,7 @@ pub(super) fn split_pipes_plain(
         .iter()
         .any(|&b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
     {
-        out.push((cell_start, bytes.len()));
+        out.push((cell_start, len));
     }
     Some(true)
 }

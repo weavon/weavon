@@ -207,11 +207,25 @@ impl Inl<'_, '_> {
         };
         self.i = target.end;
         let raw = self.slice(target.url.start, target.url.end);
-        let url = if raw.bytes().any(is_special_in_url) {
-            let spaced = if target.angled {
-                Cow::Borrowed(raw)
+        let raw_trimmed = if !target.angled {
+            let bytes = raw.as_bytes();
+            let mut end = bytes.len();
+            while end > 0 && matches!(bytes[end - 1], b' ' | b'\t' | b'\n' | b'\r') {
+                end -= 1;
+            }
+            if end < bytes.len() && (end == 0 || bytes[end - 1] != b'\\') {
+                raw.at(..end)
             } else {
-                Cow::Owned(single_spaces(raw))
+                raw
+            }
+        } else {
+            raw
+        };
+        let url = if raw_trimmed.bytes().any(is_special_in_url) {
+            let spaced = if target.angled {
+                Cow::Borrowed(raw_trimmed)
+            } else {
+                Cow::Owned(single_spaces(raw_trimmed))
             };
             let spaced = if spaced.contains(['\n', '\u{a0}']) {
                 Cow::Owned(spaced.replace(['\n', '\u{a0}'], " "))
@@ -221,7 +235,7 @@ impl Inl<'_, '_> {
             let unescaped = unescape_cow(&spaced);
             text_from(escape_uri_cow(&decode_entities_cow(&unescaped)).as_ref())
         } else {
-            Text::new(raw)
+            Text::new(raw_trimmed)
         };
         let title = target
             .title
@@ -530,6 +544,8 @@ fn is_special_in_url(b: u8) -> bool {
 
 /// Replaces each run of white space in a URL with one space. White space
 /// after a backslash stays, and white space at the end goes.
+#[cold]
+#[inline(never)]
 fn single_spaces(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars();

@@ -520,14 +520,20 @@ fn bracket_label(s: &str) -> Option<(&str, &str)> {
 }
 
 /// Parses a link title at the start of `s`, borrowing when no backslash escapes appear.
+#[inline]
 fn title_of_cow(s: &str) -> Option<(Cow<'_, str>, &str)> {
-    let bytes = s.as_bytes();
-    let close = match *bytes.first()? {
+    let close = match *s.as_bytes().first()? {
         b'"' => b'"',
         b'\'' => b'\'',
         b'(' => b')',
         _ => return None,
     };
+    title_of_cow_inner(s, close)
+}
+
+#[cold]
+#[inline(never)]
+fn title_of_cow_inner(s: &str, close: u8) -> Option<(Cow<'_, str>, &str)> {
     let inner = s.at(1..);
     let ib = inner.as_bytes();
     let mut last = None;

@@ -88,6 +88,15 @@ impl Parser {
             let word_start = i;
             let mut cls;
             loop {
+                while i + 4 <= len
+                    && (plain_table[usize::from(bytes[i])]
+                        | plain_table[usize::from(bytes[i + 1])]
+                        | plain_table[usize::from(bytes[i + 2])]
+                        | plain_table[usize::from(bytes[i + 3])])
+                        == 0
+                {
+                    i += 4;
+                }
                 loop {
                     if i >= len {
                         cls = 0;
@@ -293,9 +302,11 @@ impl Parser {
         needs_join: bool,
         maybe_abbrev: bool,
     ) -> Vec<Inline> {
-        if needs_join {
-            join_in_place(&mut out);
-        }
+        let joined_str_abbrev = if needs_join {
+            join_in_place(&mut out, self.abbreviation_ends.is_only_dot())
+        } else {
+            false
+        };
         if matches!(kind, Window::Text | Window::Label) {
             while matches!(out.last(), Some(Inline::Space | Inline::SoftBreak)) {
                 out.pop();
@@ -312,7 +323,7 @@ impl Parser {
             out.retain(|x| !matches!(x, Inline::RawInline(b) if b.0.as_str() == NOTHING));
         }
         if self.ext(Extension::Smart)
-            && (maybe_abbrev || needs_join || self.abbreviation_ends.has_empty())
+            && (maybe_abbrev || joined_str_abbrev || self.abbreviation_ends.has_empty())
         {
             return (self.cold.join_abbreviations)(out, &self.abbreviation_ends);
         }
