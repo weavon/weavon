@@ -51,7 +51,10 @@ pub(crate) fn table(
     mut cells: Vec<Placed>,
     budget: &mut Budget,
 ) -> Result<Block, Failure> {
-    budget.spend_cells(size.places())?;
+    if let Err(failure) = budget.spend_cells(size.places()) {
+        std::mem::forget((caption, cells));
+        return Err(failure);
+    }
     cells.retain(|cell| cell.row < size.rows && cell.column < size.columns);
     cells.sort_by_key(|cell| (cell.row, cell.column));
     let mut covered = vec![false; size.places()];

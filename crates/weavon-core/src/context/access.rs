@@ -131,14 +131,18 @@ pub struct WindowsAccounts {
     pub user: Text,
 }
 
+#[cfg(target_os = "macos")]
+mod macos;
 mod windows;
 
 #[cfg(target_os = "linux")]
 pub(super) use unix::open_entry_access;
 #[cfg(unix)]
 pub(super) use unix::{accounts, entry_access};
+#[cfg(target_os = "macos")]
+use unix::{group_name, user_name};
 #[cfg(all(unix, not(target_os = "linux")))]
-pub(super) use unix::{open_volume, unmoved_entry_access};
+pub(super) use unix::{open_acl_writers, open_volume, unmoved_entry_access};
 #[cfg(windows)]
 pub(super) use windows::{accounts, entry_access};
 
@@ -232,15 +236,17 @@ mod unix {
         }
     }
 
-    /// Calls `entry` before and after the read, and returns `None` when its
-    /// two results differ.
+    /// Calls `entry` before and after the other reads, and returns `None`
+    /// when its two results differ.
     #[cfg(not(target_os = "linux"))]
     pub(crate) fn unmoved_entry_access(
         entry: impl Fn() -> io::Result<Entry>,
         volume: impl FnOnce(Entry) -> io::Result<Volume>,
+        acl_writers: impl Fn(Entry, &Volume) -> io::Result<Vec<Principal>>,
     ) -> io::Result<Option<EntryAccess>> {
         let before = entry()?;
-        let access = access_by_number(before, || volume(before));
+        let access = volume(before)
+            .and_then(|volume| facts(before, &volume, &mut |_| acl_writers(before, &volume)));
         // APFS and HFS+ give an inode number to a second file only after
         // they used each other number, so an equal number is the same file.
         if entry()?.is_unchanged_from(before) {
@@ -250,48 +256,49 @@ mod unix {
         }
     }
 
+    /// Reads the list of the entry `name` of the open folder `folder`, or
+    /// returns `None` when that entry is not `entry`.
     #[cfg(target_os = "macos")]
-    fn access_by_number(
+    pub(crate) fn open_acl_writers(
+        folder: std::os::fd::BorrowedFd<'_>,
+        name: &std::ffi::OsStr,
         entry: Entry,
-        volume: impl FnOnce() -> io::Result<Volume>,
-    ) -> io::Result<EntryAccess> {
-        // The kernel gives no entry in `/.vol` for a volume of these types,
-        // and the volume has no access control lists.
+        volume: &Volume,
+    ) -> io::Result<Option<Vec<Principal>>> {
+        use std::os::unix::ffi::OsStrExt as _;
+        // A volume of these types has no access control lists. The number
+        // that `getattrlistat` gives on `msdos` is not the inode number.
         const NO_LISTS: [&str; 3] = ["devfs", "exfat", "msdos"];
-        if entry.kind() == PathKind::SymbolicLink {
-            return facts(entry, &volume()?, &mut |_| Ok(Vec::new()));
+        if NO_LISTS.contains(&volume.filesystem_type_name()) {
+            return Ok(Some(Vec::new()));
         }
-        let path = number_path(entry.stat());
-        match volume_of(&path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let volume = volume()?;
-                facts(entry, &volume, &mut |_| {
-                    if NO_LISTS.contains(&volume.filesystem_type_name()) {
-                        Ok(Vec::new())
-                    } else {
-                        Err(io::Error::other(cold!(
-                            "the volume does not give the access control list of an open entry"
-                        )))
-                    }
-                })
-            }
-            volume => facts(entry, &volume?, &mut |group| acl_writers(&path, group)),
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    fn number_path(stat: &nix::sys::stat::FileStat) -> String {
-        weavon_ast::join_text!("/.vol/", stat.st_dev.cast_unsigned(), "/", stat.st_ino)
+        super::macos::writers(folder, name.as_bytes(), entry.stat())
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    fn access_by_number(
-        entry: Entry,
-        volume: impl FnOnce() -> io::Result<Volume>,
-    ) -> io::Result<EntryAccess> {
-        facts(entry, &volume()?, &mut |group| {
-            acl_writers("the entry", group)
-        })
+    pub(crate) fn open_acl_writers(
+        _folder: std::os::fd::BorrowedFd<'_>,
+        _name: &std::ffi::OsStr,
+        _entry: Entry,
+        _volume: &Volume,
+    ) -> io::Result<Option<Vec<Principal>>> {
+        acl_writers("the entry", "").map(Some)
+    }
+
+    pub(super) fn user_name(uid: u32) -> String {
+        use nix::unistd::{Uid, User};
+        User::from_uid(Uid::from_raw(uid))
+            .ok()
+            .flatten()
+            .map_or_else(|| uid.to_string(), |user| user.name)
+    }
+
+    pub(super) fn group_name(gid: u32) -> String {
+        use nix::unistd::{Gid, Group};
+        Group::from_gid(Gid::from_raw(gid))
+            .ok()
+            .flatten()
+            .map_or_else(|| gid.to_string(), |group| group.name)
     }
 
     #[inline(never)]
@@ -300,16 +307,9 @@ mod unix {
         volume: &Volume,
         acl_writers: &mut dyn FnMut(&str) -> io::Result<Vec<Principal>>,
     ) -> io::Result<EntryAccess> {
-        use nix::unistd::{Gid, Group, Uid, User};
         let (kind, stat) = (entry.kind(), entry.stat());
-        let owner_name = User::from_uid(Uid::from_raw(stat.st_uid))
-            .ok()
-            .flatten()
-            .map_or_else(|| stat.st_uid.to_string(), |user| user.name);
-        let group_name = Group::from_gid(Gid::from_raw(stat.st_gid))
-            .ok()
-            .flatten()
-            .map_or_else(|| stat.st_gid.to_string(), |group| group.name);
+        let owner_name = user_name(stat.st_uid);
+        let group_name = group_name(stat.st_gid);
         if network_volume(volume) {
             return Err(io::Error::other(cold!(
                 "the entry is on a network volume, and only its server knows who can change it"
@@ -536,14 +536,6 @@ mod unix {
         }
         let other = name_proc(io::ErrorKind::InvalidData.into());
         assert_eq!(other.kind(), io::ErrorKind::InvalidData);
-    }
-
-    #[cfg(all(test, target_os = "macos"))]
-    #[test]
-    fn a_device_number_with_the_high_bit_has_no_sign_in_its_path() {
-        let mut stat = nix::sys::stat::lstat("/").expect("the root has facts");
-        (stat.st_dev, stat.st_ino) = (-2, 5);
-        assert_eq!(number_path(&stat), "/.vol/4294967294/5");
     }
 
     /// A Unix system with no ACL support in this build gives an error, so

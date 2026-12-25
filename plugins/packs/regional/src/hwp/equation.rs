@@ -7,7 +7,7 @@
 use std::iter::Peekable;
 use std::vec::IntoIter;
 
-use weavon_plugin_kit::work::Work;
+use weavon_plugin_kit::work::{Work, check_fuel};
 use weavon_plugin_sdk::Failure;
 
 use crate::Budget;
@@ -32,7 +32,11 @@ fn tokens(script: &str, work: &Work) -> Result<Vec<Token>, Failure> {
     let mut tokens = Vec::new();
     let mut chars = script.chars().peekable();
     while let Some(ch) = chars.next() {
-        work.spend(1, UNITS_PER_TOKEN)?;
+        if let Err(failure) = work.spend(1, UNITS_PER_TOKEN) {
+            // The run ends here, and the release of the tokens needs more fuel than it has.
+            std::mem::forget(tokens);
+            return Err(failure);
+        }
         let mut take = |first: Option<char>, accepts: fn(char) -> bool| {
             let mut text = String::from_iter(first);
             while let Some(ch) = chars.next_if(|&ch| accepts(ch)) {
@@ -116,6 +120,7 @@ struct Parser<'b> {
 pub(crate) fn latex(script: &str, budget: &mut Budget) -> Result<Option<String>, Failure> {
     budget.work.spend(script.len(), UNITS_PER_BYTE)?;
     let tokens = tokens(script, &budget.work)?;
+    check_fuel(tokens.len() as u64 * UNITS_PER_TOKEN)?;
     let parser = Parser {
         tokens: tokens.into_iter().peekable(),
         depth: 0,

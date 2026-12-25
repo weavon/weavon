@@ -17,7 +17,7 @@
     "x86_64-apple-darwin": {"budget": {"default": 15444000, "next": 15444000}, "goal": 15500000, "reference": 11821952, "issue": "I-SIZE-01"},
     "aarch64-unknown-linux-gnu": {"budget": {"default": 11506160, "next": 11506160}, "goal": 12300000, "reference": 9195640, "issue": "I-SIZE-01"},
     "aarch64-unknown-linux-musl": {"budget": {"default": 11418088, "next": 11418088}, "goal": 12100000, "reference": 9076176, "issue": "I-SIZE-01"},
-    "x86_64-unknown-linux-gnu": {"budget": {"default": 14998888, "next": 14998888}, "goal": 14400000, "reference": 11938760, "issue": "I-SIZE-01"},
+    "x86_64-unknown-linux-gnu": {"budget": {"default": 14457864, "next": 14457992}, "goal": 14400000, "reference": 11938760, "issue": "I-SIZE-01"},
     "x86_64-unknown-linux-musl": {"budget": {"default": 14557456, "next": 14557456}, "goal": 15400000, "reference": 11821032, "issue": "I-SIZE-01"},
     "x86_64-pc-windows-msvc": {"budget": {"default": 15917000, "next": 15917000}, "goal": 16000000, "reference": 12153856, "issue": "I-SIZE-01"}
   },

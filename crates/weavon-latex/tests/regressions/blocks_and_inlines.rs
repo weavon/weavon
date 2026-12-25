@@ -1823,3 +1823,10 @@ fn a_line_break_after_a_note_with_a_table_depends_on_the_last_cell() {
         }
     }
 }
+
+#[test]
+fn math_display_environments_get_own_lines_and_trim() {
+    let input = r###"{"pandoc-api-version": [1, 23, 1, 2], "meta": {}, "blocks": [{"t": "Para", "c": [{"t": "Str", "c": "a"}, {"t": "Space"}, {"t": "Math", "c": [{"t": "DisplayMath"}, "\\begin{equation}\nx\n\\end{equation}"]}, {"t": "Space"}, {"t": "Str", "c": "b"}]}, {"t": "Para", "c": [{"t": "Math", "c": [{"t": "DisplayMath"}, " \\begin{align*} a &= b \\end{align*} "]}]}, {"t": "Para", "c": [{"t": "Str", "c": "q"}, {"t": "Space"}, {"t": "Math", "c": [{"t": "InlineMath"}, "\\begin{equation}y\\end{equation}"]}, {"t": "Space"}, {"t": "Str", "c": "r"}]}]}"###;
+    let expected = "a\n\\begin{equation}\nx\n\\end{equation}\nb\n\n\\begin{align*} a &= b \\end{align*}\n\nq\n\\begin{equation}y\\end{equation}\nr";
+    assert_eq!(render(input, "latex", |_| {}), expected);
+}

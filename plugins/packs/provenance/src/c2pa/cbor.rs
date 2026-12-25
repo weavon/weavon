@@ -2,6 +2,7 @@
 //! values, and written with the shortest form of each integer and length.
 
 use std::borrow::Cow;
+use std::mem::ManuallyDrop;
 
 use weavon_plugin_kit::compare;
 use weavon_plugin_kit::work::Work;
@@ -337,16 +338,17 @@ impl Reader<'_> {
             }
             (4, len) => {
                 self.work.spend(1, UNITS_PER_LIST)?;
-                let mut items = Vec::new();
+                // After a failure the run ends, so it uses no fuel to release the values.
+                let mut items = ManuallyDrop::new(Vec::new());
                 self.list(len, &mut |reader| {
                     items.push(reader.value(depth + 1)?);
                     Ok(())
                 })?;
-                Value::Array(items)
+                Value::Array(ManuallyDrop::into_inner(items))
             }
             (5, len) => {
                 self.work.spend(1, UNITS_PER_LIST)?;
-                let mut entries = Vec::new();
+                let mut entries = ManuallyDrop::new(Vec::new());
                 self.list(len, &mut |reader| {
                     let before = reader.rest.len();
                     let key = reader.value(depth + 1)?;
@@ -360,7 +362,7 @@ impl Reader<'_> {
                 if has_equal_keys(&entries, self.work)? {
                     return Err(Failure::Malformed);
                 }
-                Value::Map(entries)
+                Value::Map(ManuallyDrop::into_inner(entries))
             }
             (6, Len::Known(tag)) => {
                 self.work.spend(1, UNITS_PER_TAG)?;

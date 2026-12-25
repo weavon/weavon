@@ -11,8 +11,10 @@ use crate::flow::{Item, Marker, Role};
 use crate::inline::{Script, Style};
 
 const LEVELS: usize = 7;
-/// This value is not measured. It limits the memory of all numberings together.
+/// This value is above the measured fuel.
 const UNITS_PER_NUMBERING: u64 = 4_000;
+/// This number limits the memory of all numberings together.
+const MAX_NUMBERINGS: usize = 1 << 14;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Head {
@@ -51,6 +53,9 @@ impl Styles {
                 CHAR_SHAPE => styles.characters.push(character(data).unwrap_or_default()),
                 NUMBERING => {
                     work.spend(1, UNITS_PER_NUMBERING)?;
+                    if styles.numberings.len() == MAX_NUMBERINGS {
+                        return Err(Failure::Limit);
+                    }
                     styles.numberings.push(numbering(data));
                 }
                 PARA_SHAPE => styles.paragraphs.push(head(data).unwrap_or(Head::None)),

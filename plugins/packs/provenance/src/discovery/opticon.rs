@@ -4,14 +4,15 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use weavon_plugin_kit::doc::{text_cell, words};
+use weavon_plugin_kit::doc::Cell;
+use weavon_plugin_kit::work::check_fuel;
 use weavon_plugin_sdk::{Failure, Output};
 
 use super::bates::Bates;
 use super::concordance::id_cell;
 use crate::MAX_ROWS;
-use crate::finding::Findings;
-use crate::page::{Cell, Page};
+use crate::finding::{Findings, UNITS_OF_FINDINGS};
+use crate::page::Page;
 
 /// One page image.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +75,7 @@ impl<'t> Image<'t> {
 pub fn parse(text: &str) -> Result<Vec<Image<'_>>, Failure> {
     let mut images = Vec::new();
     for line in text.lines() {
+        check_fuel(0)?;
         if line.trim_matches(['\u{1A}', ' ']).is_empty() {
             continue;
         }
@@ -169,53 +171,60 @@ pub fn check(images: &[Image<'_>]) -> Findings {
     findings
 }
 
+/// The measured fuel to check one image.
+const UNITS_PER_IMAGE: u64 = 3_000;
+
 pub(crate) fn write(text: &str, output: &mut Output) -> Result<(), Failure> {
     let images = parse(text)?;
+    check_fuel(images.len() as u64 * UNITS_PER_IMAGE + UNITS_OF_FINDINGS)?;
     let volumes: BTreeSet<&str> = images.iter().map(|image| image.volume).collect();
     let volumes: Vec<&str> = volumes.into_iter().filter(|v| !v.is_empty()).collect();
+    let count = documents(&images).count();
     let mut page = Page::start(output, "Opticon image load file")?;
     page.facts([
-        ("Documents", words(&documents(&images).count().to_string())),
-        ("Images", words(&images.len().to_string())),
-        ("Volumes", words(&volumes.join(", "))),
+        ("Documents", Cell::text(&count.to_string())),
+        ("Images", Cell::text(&images.len().to_string())),
+        ("Volumes", Cell::text(&volumes.join(", "))),
     ])?;
     page.findings(&check(&images))?;
     page.heading(1, "Documents")?;
+    let has_volume = !volumes.is_empty();
     let rows = documents(&images).filter_map(|document| {
         let (first, last) = (document.first()?, document.last()?);
         let pages = match first.pages {
             Some(pages) if document.len() == 1 => pages as usize,
             _ => document.len(),
         };
-        Some(vec![
+        let mut row = vec![
             id_cell(first.key),
             id_cell(last.key),
-            text_cell(&pages.to_string()),
-            text_cell(first.volume),
-        ])
+            Cell::text(&pages.to_string()),
+        ];
+        row.extend(has_volume.then(|| Cell::text(first.volume)));
+        Some(row)
     });
-    page.table(
-        &["First image", "Last image", "Pages", "Volume"],
-        rows.collect(),
-    )?;
+    let mut head = vec!["First image", "Last image", "Pages"];
+    head.extend(has_volume.then_some("Volume"));
+    page.long_table(&head, count, rows)?;
     page.heading(1, "Images")?;
-    let rows = images.iter().map(|image| {
+    let starts = |image: &Image<'_>| {
         let starts = [
             (image.is_box_start, "box"),
             (image.is_folder_start, "folder"),
             (image.is_document_start, "document"),
         ];
-        let starts: Vec<&str> = starts
-            .into_iter()
-            .filter_map(|(is_set, name)| is_set.then_some(name))
-            .collect();
-        let row: Vec<Cell> = vec![
-            id_cell(image.key),
-            id_cell(image.path),
-            text_cell(&starts.join(", ")),
-        ];
+        let starts = starts.into_iter();
+        let starts = starts.filter_map(|(is_set, name)| is_set.then_some(name));
+        starts.collect::<Vec<&str>>().join(", ")
+    };
+    let has_start = images.iter().any(|image| !starts(image).is_empty());
+    let rows = images.iter().map(|image| {
+        let mut row = vec![id_cell(image.key), id_cell(image.path)];
+        row.extend(has_start.then(|| Cell::text(&starts(image))));
         row
     });
-    page.table(&["Image", "File", "Starts a"], rows.collect())?;
+    let mut head = vec!["Image", "File"];
+    head.extend(has_start.then_some("Starts a"));
+    page.long_table(&head, images.len(), rows)?;
     page.finish()
 }

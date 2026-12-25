@@ -1,14 +1,20 @@
 use std::collections::BTreeMap;
+use std::mem::ManuallyDrop;
 
-use weavon_plugin_kit::doc::{text_cell, words};
+use weavon_plugin_kit::doc::Cell;
+use weavon_plugin_kit::work::check_fuel;
 use weavon_plugin_sdk::{Failure, Output};
 
 use super::{Entry, Event, Trail};
 use crate::digest::Budget;
-use crate::page::{Page, code_cell};
+use crate::page::Page;
 
-pub(crate) fn write(text: &str, output: &mut Output) -> Result<(), Failure> {
-    let trail = Trail::parse(text)?;
+/// The measured fuel to check one entry, without the digest of its line.
+const UNITS_PER_CHECKED_ENTRY: u64 = 6_000;
+
+pub(crate) fn write(text: &str, budget: &mut Budget, output: &mut Output) -> Result<(), Failure> {
+    // The run ends after the trail, so it uses no fuel to release the trail.
+    let trail = ManuallyDrop::new(Trail::parse(text)?);
     let title = match (trail.title.as_str(), trail.events.is_empty()) {
         ("", true) => "Privilege log",
         ("", false) => "Audit trail",
@@ -16,17 +22,25 @@ pub(crate) fn write(text: &str, output: &mut Output) -> Result<(), Failure> {
     };
     let mut page = Page::start(output, title)?;
     let number = |number: usize| match number {
-        0 => Vec::new(),
-        number => words(&number.to_string()),
+        0 => Cell::default(),
+        number => Cell::text(&number.to_string()),
     };
     let times = || trail.events.iter().map(|event| event.time.as_str());
     page.facts([
         ("Events", number(trail.events.len())),
-        ("First event", words(times().next().unwrap_or_default())),
-        ("Last event", words(times().next_back().unwrap_or_default())),
+        (
+            "First event",
+            Cell::text(times().next().unwrap_or_default()),
+        ),
+        (
+            "Last event",
+            Cell::text(times().next_back().unwrap_or_default()),
+        ),
         ("Privilege log entries", number(trail.privileges.len())),
     ])?;
-    page.findings(&trail.check(&mut Budget::plugin()))?;
+    let entries = trail.events.len() + trail.privileges.len();
+    check_fuel(entries as u64 * UNITS_PER_CHECKED_ENTRY)?;
+    page.findings(&trail.check(budget))?;
     if !trail.events.is_empty() {
         let actions = trail.events.iter().map(|event| event.action.as_str());
         write_totals("Actions", ["Action", "Events"], actions, &mut page)?;
@@ -55,43 +69,43 @@ fn write_totals<'v>(
     page.heading(1, title)?;
     let rows = totals.iter().map(|(name, total)| {
         let name = if name.is_empty() { "(none)" } else { name };
-        vec![text_cell(name), text_cell(&total.to_string())]
+        vec![Cell::text(name), Cell::text(&total.to_string())]
     });
-    page.table(&head, rows.collect())
+    page.table(&head, rows)
 }
 
 fn write_events(events: &[Event], page: &mut Page<'_>) -> Result<(), Failure> {
     page.heading(1, "Events")?;
     let rows = events.iter().enumerate().map(|(index, event)| {
         vec![
-            text_cell(&(index + 1).to_string()),
-            text_cell(&event.time),
-            text_cell(&event.actor),
-            text_cell(&event.action),
-            code_cell(&event.object),
-            text_cell(&event.detail),
-            code_cell(&event.before),
-            code_cell(&event.after),
+            Cell::text(&(index + 1).to_string()),
+            Cell::text(&event.time),
+            Cell::text(&event.actor),
+            Cell::text(&event.action),
+            Cell::code(&event.object),
+            Cell::text(&event.detail),
+            Cell::code(&event.before),
+            Cell::code(&event.after),
         ]
     });
     let head = [
         "Event", "Time", "Actor", "Action", "Object", "Detail", "Before", "After",
     ];
-    page.table(&head, rows.collect())
+    page.table(&head, rows)
 }
 
 fn write_entries(entries: &[Entry], page: &mut Page<'_>) -> Result<(), Failure> {
     page.heading(1, "Privilege log")?;
     let rows = entries.iter().map(|entry| {
         vec![
-            code_cell(&entry.control_number),
-            text_cell(&entry.date),
-            text_cell(&entry.kind),
-            text_cell(&entry.author),
-            text_cell(&entry.recipients),
-            text_cell(&entry.basis),
-            text_cell(&entry.treatment),
-            text_cell(&entry.description),
+            Cell::code(&entry.control_number),
+            Cell::text(&entry.date),
+            Cell::text(&entry.kind),
+            Cell::text(&entry.author),
+            Cell::text(&entry.recipients),
+            Cell::text(&entry.basis),
+            Cell::text(&entry.treatment),
+            Cell::text(&entry.description),
         ]
     });
     let head = [
@@ -104,5 +118,5 @@ fn write_entries(entries: &[Entry], page: &mut Page<'_>) -> Result<(), Failure> 
         "Treatment",
         "Description",
     ];
-    page.table(&head, rows.collect())
+    page.table(&head, rows)
 }

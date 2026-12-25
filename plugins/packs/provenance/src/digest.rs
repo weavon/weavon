@@ -7,8 +7,8 @@ use std::fmt;
 use weavon_archive::media::sha1_hex;
 use weavon_core::pack::{Sha512Hasher, sha384};
 use weavon_core::shared::Sha256Hasher;
-use weavon_plugin_kit::work::Work;
-use weavon_plugin_sdk::Failure;
+use weavon_plugin_kit::work::{Work, check_fuel};
+use weavon_plugin_sdk::{Failure, Input};
 
 /// A digest algorithm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -184,8 +184,9 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 
 const SHORT_BYTES: u64 = 8 << 10;
 
-/// The part of `fuel` that makes the budget of a run equal to the default limit
-/// of the host, less a small margin.
+/// The part of the measured `fuel` that a step with output takes from the budget.
+/// The measured fuel is that of the largest step, and a usual step uses less. The
+/// writer of the output also asks the host for the fuel that is left.
 fn part_of_output(fuel: u64) -> u64 {
     fuel / 20 * 9
 }
@@ -201,27 +202,31 @@ pub struct Budget {
     /// The fuel of `work` that steps with output used. It does not decrease the
     /// fuel for digests, because `reserved` has the fuel of the output.
     output: u64,
-    /// The fuel that is not for a new digest.
+    /// The fuel that is not for a digest.
     reserved: u64,
+    /// The fuel that the earlier digests took.
+    digested: u64,
+    /// The fuel that the host must still have after a digest, for the later steps.
+    after_digests: u64,
     /// The fuel that new digests can use.
     digests: u64,
     kept_for_short: u64,
 }
 
 impl Budget {
-    /// The budget of a run in the plugin host with the limits of
-    /// `weavon --sandbox`.
-    pub fn plugin() -> Budget {
-        Budget::new(22_000_000)
+    /// The budget of the run of `input`. It scales with the fuel of the host.
+    pub fn plugin(input: &Input) -> Budget {
+        Budget::new(input.scale(22_000_000))
     }
 
     /// The budget of a run that reads Content Credentials. Each cost of such a
     /// run is at least one tenth above the measured fuel, so this budget can be
-    /// above the limit of `weavon --sandbox`.
-    pub(crate) fn credentials() -> Budget {
+    /// above the limit of the host.
+    pub(crate) fn credentials(input: &Input) -> Budget {
+        const ABOVE_LIMIT: u64 = 4_000_000;
         Budget {
-            digests: 22_000_000,
-            ..Budget::new(26_000_000)
+            digests: input.scale(22_000_000),
+            ..Budget::new(input.scale(22_000_000) + ABOVE_LIMIT)
         }
     }
 
@@ -235,6 +240,8 @@ impl Budget {
             work: Work::new(fuel),
             output: 0,
             reserved: 0,
+            digested: 0,
+            after_digests: 0,
             digests: fuel,
             kept_for_short: 0,
         }
@@ -248,12 +255,19 @@ impl Budget {
     /// run does not stop when the budget is too small.
     pub(crate) fn reserve(&mut self, fuel: u64) {
         self.reserved = self.reserved.saturating_add(fuel);
+        self.keep_after_digests(fuel);
     }
 
-    /// Takes `fuel` for a step that gives output. A run that gives output can
-    /// use the default limit of the host, which is two times the limit of
-    /// `weavon --sandbox`. So the budget loses only a part of `fuel`.
+    /// Tells that a step after the digests uses `fuel`, which the budget does not
+    /// lose here.
+    pub(crate) fn keep_after_digests(&mut self, fuel: u64) {
+        self.after_digests = self.after_digests.saturating_add(fuel);
+    }
+
+    /// Takes `fuel` for a step that gives output. The budget loses only a part of
+    /// `fuel`, but the host must have all of it.
     pub(crate) fn spend_output(&mut self, fuel: u64) -> Result<(), Failure> {
+        check_fuel(fuel)?;
         let part = part_of_output(fuel);
         self.work.spend(1, part)?;
         self.output += part;
@@ -270,7 +284,7 @@ impl Budget {
     /// The fuel that the digests and the reserves leave.
     fn left(&self) -> u64 {
         let left = self.work.left().saturating_add(self.output);
-        left.saturating_sub(self.reserved)
+        left.saturating_sub(self.reserved.saturating_add(self.digested))
     }
 
     /// Takes `fuel` for a step that the run cannot leave out.
@@ -278,6 +292,7 @@ impl Budget {
         if fuel > self.left() {
             return Err(Failure::Limit);
         }
+        check_fuel(fuel)?;
         self.reserve(fuel);
         Ok(())
     }
@@ -290,12 +305,19 @@ impl Budget {
     /// Takes the fuel of one digest of `bytes` bytes. It gives `false`, and
     /// takes nothing, when the budget is too small.
     pub fn take(&mut self, algorithm: Algorithm, bytes: u64) -> bool {
+        self.take_after(0, algorithm, bytes)
+    }
+
+    /// Takes the fuel of one digest as [`Budget::take`] does. The host must also have
+    /// the fuel `read` to get the bytes, which the budget does not lose here.
+    pub(crate) fn take_after(&mut self, read: u64, algorithm: Algorithm, bytes: u64) -> bool {
         let fuel = algorithm.fuel(bytes);
         let is_short = bytes <= SHORT_BYTES;
         let kept = if is_short { 0 } else { self.kept_for_short };
-        let fits = self.left().min(self.digests) >= fuel.saturating_add(kept);
+        let fits = self.left().min(self.digests) >= fuel.saturating_add(kept)
+            && check_fuel(read.saturating_add(fuel).saturating_add(self.after_digests)).is_ok();
         if fits {
-            self.reserve(fuel);
+            self.digested += fuel;
             self.digests -= fuel;
             if is_short {
                 self.kept_for_short = self.kept_for_short.saturating_sub(fuel);

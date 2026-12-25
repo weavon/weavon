@@ -43,15 +43,6 @@ impl ScriptMarker {
 
 impl Parser<'_> {
     pub(super) fn scripts_on(&mut self, base: Exp) -> Parsed<Exp> {
-        self.scripts_with(base, Self::read_script)
-    }
-
-    /// The scripts after `base`, each read with `read`.
-    pub(super) fn scripts_with(
-        &mut self,
-        base: Exp,
-        read: fn(&mut Self, ScriptMarker) -> Parsed<Exp>,
-    ) -> Parsed<Exp> {
         let mut limits = None;
         self.skip_space()?;
         if self.peek() == Some('\\')
@@ -66,12 +57,12 @@ impl Parser<'_> {
         let Some(marker) = self.script_marker() else {
             return Ok(base);
         };
-        let arg = read(self, marker)?;
+        let arg = self.read_script(marker)?;
         self.skip_space()?;
         let other = self
             .script_marker()
             .filter(|other| other.side() != marker.side())
-            .map(|other| read(self, other))
+            .map(|other| self.read_script(other))
             .transpose()?;
         Ok(marker.side().apply(base, arg, other, limits))
     }
@@ -137,12 +128,5 @@ impl Parser<'_> {
             }
             _ => self.expression(),
         }
-    }
-
-    /// A script in a table cell after `&`.
-    pub(super) fn cell_script(&mut self, marker: ScriptMarker) -> Parsed<Exp> {
-        let start = self.pos;
-        self.read_script(marker)
-            .or_else(|failure| self.cell_end_at(start, failure))
     }
 }

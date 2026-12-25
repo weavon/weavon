@@ -7,7 +7,7 @@ mod table;
 mod uri;
 
 use crate::CrateResult as Result;
-use inline::{Breaks, Font};
+use inline::{Breaks, Font, InlineContext};
 use weavon_ast::{
     Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MetaValue, Pandoc,
 };
@@ -53,6 +53,7 @@ pub(crate) fn write(
         first_para: true,
         font: Font::ROMAN,
         heading_font: Font::ROMAN,
+        inline_context: InlineContext::Normal,
         breaks: Breaks::Sentences,
         sentence_end: false,
         level: 0,
@@ -109,6 +110,7 @@ struct Renderer<'a> {
     first_para: bool,
     font: Font,
     heading_font: Font,
+    inline_context: InlineContext,
     breaks: Breaks,
     sentence_end: bool,
     level: usize,
@@ -415,16 +417,17 @@ impl Renderer<'_> {
     fn header(&mut self, heading: &(i64, Attr, Vec<Inline>)) -> Result<()> {
         let (n, attr, text) = heading;
         if self.format == Format::Man {
+            let stripped = inline::strip_man_macros(text, self.limit)?;
             self.put(if *n == 1 { ".SH " } else { ".SS " });
-            return self.unwrapped(text, Breaks::Lines);
+            self.heading_font = Font::BOLD;
+            let result = self.unwrapped(&stripped, Breaks::None);
+            self.heading_font = Font::ROMAN;
+            return result;
         }
         let start = self.out.mark();
-        let request =
-            if self.options.number_sections && !attr.classes.iter().any(|c| c == "unnumbered") {
-                ".NH "
-            } else {
-                ".SH "
-            };
+        let numbered =
+            self.options.number_sections && !attr.classes.iter().any(|c| c == "unnumbered");
+        let request = if numbered { ".NH " } else { ".SH " };
         let number = weavon_data::i64_str(*n);
         self.put(&weavon_data::concat2(request, &number));
         self.first_para = true;
@@ -433,25 +436,72 @@ impl Renderer<'_> {
         self.heading_font = Font::ROMAN;
         self.first_para = true;
         if self.pdf {
-            let title = weavon_data::concat5(
-                ".pdfhref O ",
-                &number,
-                " \"",
-                &self.escape(&stringify(text)),
-                "\"",
-            );
+            let bookmark = self.pdf_bookmark_text(text, numbered);
+            let title = weavon_data::concat5(".pdfhref O ", &number, " \"", &bookmark, "\"");
             self.line(start, &title);
             self.line(start, &self.anchor(&attr.id));
+            if self.options.table_of_contents && *n <= self.options.toc_depth {
+                self.heading_font = Font::BOLD;
+                let outer_ctx = std::mem::replace(&mut self.inline_context, InlineContext::Toc);
+                let toc_tape = self.recorded(|out| out.unwrapped(text, Breaks::None))?;
+                self.inline_context = outer_ctx;
+                self.heading_font = Font::ROMAN;
+                let tabs = "\t".repeat(usize::try_from((*n).max(0)).unwrap_or(0));
+                let num_prefix = if numbered { "\\*[SN]\\~\\~" } else { "" };
+                self.line(start, ".XS");
+                self.line(
+                    start,
+                    &weavon_data::concat5(
+                        ".pdfhref L -D \"",
+                        &self.options.identifier_prefix,
+                        &self.escape(&attr.id),
+                        "\" \\\n -- \"",
+                        &weavon_data::concat2(&tabs, num_prefix),
+                    ),
+                );
+                self.out.append(&toc_tape);
+                self.out.recycle(toc_tape);
+                self.put("\"");
+                self.line(start, ".XE");
+            }
         }
         Ok(())
+    }
+
+    fn pdf_bookmark_text(&self, text: &[Inline], numbered: bool) -> String {
+        let plain = bookmark_stringify(text, self.limit);
+        let is_pdfroff = self
+            .options
+            .variables
+            .get("pdf-engine")
+            .and_then(|v| match v {
+                Val::Simple(doc) => Some(doc.render(None)),
+                _ => None,
+            })
+            .is_some_and(|engine| engine == "pdfroff");
+        let encoded = if is_pdfroff
+            && plain
+                .chars()
+                .any(|c| !c.is_ascii() || matches!(c, '"' | '\\'))
+        {
+            encode_pdf_utf16be(&plain)
+        } else {
+            plain
+        };
+        if numbered {
+            weavon_data::concat2("\\*[SN]  ", &encoded)
+        } else {
+            encoded
+        }
     }
 
     fn definition_list(&mut self, items: &[(Vec<Inline>, Vec<Vec<Block>>)]) -> Result<()> {
         let start = self.out.mark();
         for (term, definitions) in items {
             if self.format == Format::Man {
+                let stripped = inline::strip_man_macros(term, self.limit)?;
                 self.line(start, ".TP");
-                self.below(start, |out| out.unwrapped(term, Breaks::Lines))?;
+                self.below(start, |out| out.unwrapped(&stripped, Breaks::None))?;
                 let mut blocks = definitions.iter().flatten().peekable();
                 if let Some(first) = blocks.next() {
                     self.below(start, |out| out.bare_block(first))?;
@@ -465,11 +515,28 @@ impl Renderer<'_> {
                 }
                 continue;
             }
+            let (cleaned_term, term_notes) = inline::extract_ms_term_notes(term, self.limit)?;
+            for index in 1..=term_notes.len() {
+                let name = weavon_data::prefix_u64("pandoc*fn", index as u64);
+                self.line(start, &weavon_data::concat2(".box ", &name));
+                self.line(start, &weavon_data::concat2(".ev ", &name));
+                self.line(start, "\\**");
+                self.line(start, ".br");
+                self.line(start, ".ev");
+                self.line(start, ".box");
+                self.line(start, &weavon_data::concat2(".chop ", &name));
+            }
+            let saved_notes = std::mem::take(&mut self.waiting_notes);
             self.line(start, ".IP \"");
             self.switch(Font::BOLD);
-            self.unwrapped(term, Breaks::None)?;
+            let outer_ctx = std::mem::replace(&mut self.inline_context, InlineContext::SingleLine);
+            let term_res = self.unwrapped(&cleaned_term, Breaks::None);
+            self.inline_context = outer_ctx;
+            term_res?;
             self.switch(Font::BOLD);
             self.put("\" 3");
+            self.waiting_notes = saved_notes;
+            self.waiting_notes.extend(term_notes);
             for definition in definitions {
                 let (first, rest) = definition.split_at(definition.len().min(1));
                 // The rest comes first, because it sets `first_para` for the first block.
@@ -477,8 +544,10 @@ impl Renderer<'_> {
                     let start = out.out.mark();
                     out.blocks(rest, start)
                 })?;
-                for block in first {
+                if let Some(block) = first.first() {
                     self.below(start, |out| out.bare_block(block))?;
+                } else if !self.waiting_notes.is_empty() {
+                    self.flush_notes()?;
                 }
                 self.line(start, ".RS 3");
                 self.tape_below(start, rest)?;
@@ -503,7 +572,8 @@ impl Renderer<'_> {
         let tagged = tag.is_some();
         let paragraph = tagged || matches!(first, Block::Para(_) | Block::Plain(_));
         if !paragraph {
-            self.line(start, &weavon_data::concat2("\\(bu .RS ", &indent));
+            self.line(start, &weavon_data::concat2(".IP \\(bu ", &indent));
+            self.line(start, &weavon_data::concat2(".RS ", &indent));
             self.below(start, |out| out.bare_block(first))?;
             self.blocks(rest, start)?;
             self.line(start, ".RE");
@@ -513,11 +583,7 @@ impl Renderer<'_> {
         self.line(start, &weavon_data::concat4(".IP ", tag, " ", &indent));
         self.below(start, |out| out.bare_block(first))?;
         if !rest.is_empty() {
-            if tagged && self.format == Format::Man {
-                self.line(start, ".RS 4");
-            } else {
-                self.line(start, &weavon_data::concat2(".RS ", &indent));
-            }
+            self.line(start, &weavon_data::concat2(".RS ", &indent));
             self.blocks(rest, start)?;
             self.line(start, ".RE");
         }
@@ -610,6 +676,136 @@ impl Renderer<'_> {
         self.level -= 1;
         Ok(value)
     }
+}
+
+fn bookmark_stringify(inlines: &[Inline], limit: usize) -> String {
+    let mut out = String::new();
+    bookmark_collect(inlines, limit.saturating_add(1), &mut out);
+    out
+}
+
+fn bookmark_collect(inlines: &[Inline], remaining: usize, out: &mut String) {
+    let Some(next) = remaining.checked_sub(1) else {
+        return;
+    };
+    for inline in inlines {
+        match inline {
+            Inline::Math(kind, tex) => {
+                if let Ok(converted) = weavon_math::to_inlines(*kind, tex, next) {
+                    bookmark_collect(&converted, next, out);
+                } else {
+                    out.push_str(tex);
+                }
+            }
+            Inline::Superscript(content) => {
+                let text = bookmark_stringify(content, next);
+                if text.chars().all(|c| unicode_super(c).is_some()) {
+                    for ch in text.chars() {
+                        if let Some(sup) = unicode_super(ch) {
+                            out.push(sup);
+                        }
+                    }
+                } else {
+                    out.push('^');
+                    out.push('(');
+                    out.push_str(&text);
+                    out.push(')');
+                }
+            }
+            Inline::Subscript(content) => {
+                let text = bookmark_stringify(content, next);
+                if text.chars().all(|c| unicode_sub(c).is_some()) {
+                    for ch in text.chars() {
+                        if let Some(sub) = unicode_sub(ch) {
+                            out.push(sub);
+                        }
+                    }
+                } else {
+                    out.push('_');
+                    out.push('(');
+                    out.push_str(&text);
+                    out.push(')');
+                }
+            }
+            Inline::Emph(v)
+            | Inline::Underline(v)
+            | Inline::Strong(v)
+            | Inline::Strikeout(v)
+            | Inline::SmallCaps(v) => bookmark_collect(v, next, out),
+            Inline::Span(b) => bookmark_collect(&b.1, next, out),
+            Inline::Cite(b) => bookmark_collect(&b.1, next, out),
+            Inline::Link(b) | Inline::Image(b) => bookmark_collect(&b.1, next, out),
+            Inline::Quoted(kind, v) => {
+                let (open, close) = match kind {
+                    weavon_ast::QuoteType::SingleQuote => ('\u{2018}', '\u{2019}'),
+                    weavon_ast::QuoteType::DoubleQuote => ('\u{201C}', '\u{201D}'),
+                };
+                out.push(open);
+                bookmark_collect(v, next, out);
+                out.push(close);
+            }
+            Inline::Note(_) | Inline::RawInline(_) => {}
+            other => out.push_str(&stringify(std::slice::from_ref(other))),
+        }
+    }
+}
+
+fn unicode_super(ch: char) -> Option<char> {
+    Some(match ch {
+        '0' => '⁰',
+        '1' => '¹',
+        '2' => '²',
+        '3' => '³',
+        '4' => '⁴',
+        '5' => '⁵',
+        '6' => '⁶',
+        '7' => '⁷',
+        '8' => '⁸',
+        '9' => '⁹',
+        '+' => '⁺',
+        '-' | '−' => '⁻',
+        '=' => '⁼',
+        '(' => '⁽',
+        ')' => '⁾',
+        'n' => 'ⁿ',
+        'i' => 'ⁱ',
+        _ => return None,
+    })
+}
+
+fn unicode_sub(ch: char) -> Option<char> {
+    Some(match ch {
+        '0' => '₀',
+        '1' => '₁',
+        '2' => '₂',
+        '3' => '₃',
+        '4' => '₄',
+        '5' => '₅',
+        '6' => '₆',
+        '7' => '₇',
+        '8' => '₈',
+        '9' => '₉',
+        '+' => '₊',
+        '-' | '−' => '₋',
+        '=' => '₌',
+        '(' => '₍',
+        ')' => '₎',
+        _ => return None,
+    })
+}
+
+fn encode_pdf_utf16be(text: &str) -> String {
+    let mut out = String::from("\\376\\377");
+    for unit in text.encode_utf16() {
+        for byte in unit.to_be_bytes() {
+            if matches!(byte, b' '..=b'~') && !matches!(byte, b'\\' | b'(' | b')') {
+                out.push(char::from(byte));
+            } else {
+                out.push_str(&format!("\\{byte:03o}"));
+            }
+        }
+    }
+    out
 }
 
 fn man_title(title: &str, vars: &mut Vars) {

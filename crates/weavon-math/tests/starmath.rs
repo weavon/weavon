@@ -96,4 +96,17 @@ fn accent_operands_keep_the_annotation() {
             "{tex}: {xml}"
         );
     }
+    let multiline = to_mathml_flavor(
+        MathType::DisplayMath,
+        "\na + b\n= c\n",
+        128,
+        MathMlFlavor::Odt,
+    )
+    .unwrap();
+    assert!(
+        multiline.contains(
+            "<annotation encoding=\"StarMath 5.0\">a + b = c\n%% TeX: \n%% a + b\n%% = c</annotation>"
+        ),
+        "{multiline}"
+    );
 }

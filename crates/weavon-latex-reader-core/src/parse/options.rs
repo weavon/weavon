@@ -8,8 +8,12 @@ use weavon_ast::slicing::SliceExt as _;
 
 impl<'a, 'c> Parser<'a, 'c> {
     /// The number of tokens before the `[` of an optional argument, and
-    /// true when a line end is among them.
+    /// true when a line end is among them (at most one line end).
     pub fn bracket_gap(&self) -> Option<(usize, bool)> {
+        self.bracket_gap_with_newlines(1)
+    }
+
+    pub fn bracket_gap_with_newlines(&self, max_newlines: usize) -> Option<(usize, bool)> {
         let first = self.peek_raw()?;
         match first.kind() {
             Kind::Other('[') => {
@@ -23,14 +27,16 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
         }
         let mut tokens = self.ahead();
-        let gap = skip_option_gap(&mut tokens, usize::MAX);
+        let gap = skip_option_gap(&mut tokens, max_newlines);
         tokens.next().filter(|tok| tok.is_other('[')).map(|_| gap)
     }
 
-    /// The `[...]` argument of a macro. Pandoc reads it after spaces, but not
-    /// after a line end.
+    /// The `[...]` argument of a macro. Pandoc reads it after spaces, comments,
+    /// and at most one line end.
     pub fn bracket_tokens_on_line(&mut self) -> R<Option<Vec<Tok>>> {
-        if self.bracket_gap().is_some_and(|(_, line_end)| line_end) {
+        let mut look = self.ahead();
+        skip_option_gap(&mut look, 1);
+        if !look.peek().is_some_and(|tok| tok.is_other('[')) {
             return Ok(None);
         }
         self.source_bracket_tokens()
@@ -74,7 +80,13 @@ impl<'a, 'c> Parser<'a, 'c> {
             let tokens = &self.tokens;
             let input = self.input;
             let mut look = self.position;
-            while tokens.get(look).is_some_and(|t| is_option_space(t.tag())) {
+            let mut newlines = 0usize;
+            while let Some(t) = tokens.get(look) {
+                match t.tag() {
+                    KindTag::Space | KindTag::Comment => {}
+                    KindTag::Newline if newlines == 0 => newlines = 1,
+                    _ => break,
+                }
                 look += 1;
                 steps += 1;
                 if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
@@ -179,7 +191,11 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// `None` when no `[` comes next. Pandoc reads a `[` that no `]` ends as
     /// text.
     pub fn option_is_closed(&self) -> Option<bool> {
-        let (gap, _) = self.bracket_gap()?;
+        self.option_is_closed_with_newlines(1)
+    }
+
+    pub fn option_is_closed_with_newlines(&self, max_newlines: usize) -> Option<bool> {
+        let (gap, _) = self.bracket_gap_with_newlines(max_newlines)?;
         Some(self.option_end_ahead(gap).is_some())
     }
 

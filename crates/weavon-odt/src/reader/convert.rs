@@ -15,7 +15,7 @@ use crate::gather::Gather as _;
 use weavon_archive::xml::{XmlElement, XmlNode};
 use weavon_archive::zip::Archive;
 use weavon_ast::{Attr, Block, Caption, Inline, Meta, Pandoc};
-use weavon_core::shared::{IdentifierSet, auto_identifier, stringify};
+use weavon_core::shared::{IdentifierSet, auto_identifier};
 use weavon_core::{Context, ReaderOptions};
 
 use self::inlines::{
@@ -286,12 +286,9 @@ impl<'a, 'b> Converter<'a, 'b> {
             .map(|name| self.styles.paragraph_flags(name))
             .unwrap_or_default();
 
-        // Preformatted code block paragraph.
-        // Pandoc reads its inlines and keeps their plain text, so a line
-        // break or a tab becomes one space.
         if flags.preformatted {
-            let inlines = self.convert_inlines(el, depth + 1)?;
-            out.push(RawBlock::CodeLine((stringify(&inlines)).into_string()));
+            let line = self.convert_code_text(el, depth + 1)?;
+            out.push(RawBlock::CodeLine(line));
             return Ok(());
         }
 

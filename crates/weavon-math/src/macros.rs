@@ -13,7 +13,7 @@ const MAX_PASSES: usize = 32;
 
 /// The largest expanded text: this number of characters plus 4 times the
 /// input.
-const MAX_GROWTH: usize = 65_536;
+const MAX_GROWTH: usize = 40_000;
 
 struct Macro {
     params: usize,
@@ -113,9 +113,7 @@ impl<'a> Reader<'a> {
         loop {
             self.reach = self.reach.max(i);
             let c = *self.chars.get(i)?;
-            // A comment runs to the line end, also after a backslash: the
-            // oracle reads `\%` here as the start of a comment.
-            if c == '%' || (c == '\\' && self.chars.get(i + 1) == Some(&'%')) {
+            if c == '%' {
                 while self.chars.get(i).is_some_and(|c| *c != '\n') {
                     i += 1;
                 }
@@ -234,19 +232,21 @@ impl<'a> Reader<'a> {
             text.push('}');
             body = text;
         }
+        let braced = !operator && !has_unbraced_command(&body);
         let definition = Macro {
             params,
             default,
             body,
-            braced: !operator,
+            braced,
         };
         Some((name, definition))
     }
 }
 
 /// Reads the definitions at the start of `tex` and returns the rest of the
-/// text with each macro use expanded. The second value is `tex` when it is
-/// ASCII and has no definitions, and otherwise an empty string.
+/// text with each macro use expanded and outer unescaped whitespace trimmed.
+/// The second value is the trimmed slice when it is ASCII and has no
+/// definitions, and otherwise an empty string.
 pub(crate) fn expand(tex: &str) -> (Vec<char>, &str) {
     let ascii = if tex.is_ascii() { tex } else { "" };
     let mut chars: Vec<char> = if ascii.is_empty() {
@@ -256,7 +256,7 @@ pub(crate) fn expand(tex: &str) -> (Vec<char>, &str) {
     };
     let start = tex.trim_start_matches(crate::parse::is_tex_space);
     if !start.starts_with(['%', '\\']) {
-        return (chars, ascii);
+        return trim_expanded(chars, ascii);
     }
     let mut macros: Vec<(Vec<char>, Macro)> = Vec::new();
     let mut reader = Reader::new(&chars);
@@ -275,7 +275,7 @@ pub(crate) fn expand(tex: &str) -> (Vec<char>, &str) {
         rest = reader.pos;
     }
     if macros.is_empty() {
-        return (chars, ascii);
+        return trim_expanded(chars, ascii);
     }
     let limit = MAX_GROWTH + 4 * chars.len();
     let original = chars.split_off(rest);
@@ -283,13 +283,73 @@ pub(crate) fn expand(tex: &str) -> (Vec<char>, &str) {
     for _ in 0..MAX_PASSES {
         match pass(&text, &macros, limit) {
             Some((next, true)) => text = next,
-            Some((next, false)) => return (next, ""),
+            Some((next, false)) => return trim_expanded(next, ""),
             None => break,
         }
     }
     // The oracle gives up on a macro that uses itself, and reads the text
     // with no expansion. The crate does the same at its limits.
-    (original, "")
+    trim_expanded(original, "")
+}
+
+/// Reports whether `body` contains `\begin`, `\end`, `\left`, or `\right`,
+/// which must not be wrapped in braces on expansion.
+fn has_unbraced_command(body: &[char]) -> bool {
+    let mut i = 0;
+    while i < body.len() {
+        if body[i] == '\\' {
+            let start = i + 1;
+            let mut end = start;
+            while body.get(end).is_some_and(char::is_ascii_alphabetic) {
+                end += 1;
+            }
+            if matches!(
+                body.get(start..end),
+                Some(['b', 'e', 'g', 'i', 'n'])
+                    | Some(['e', 'n', 'd'])
+                    | Some(['l', 'e', 'f', 't'])
+                    | Some(['r', 'i', 'g', 'h', 't'])
+            ) {
+                return true;
+            }
+            i = end.max(start + 1);
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+/// Trims leading whitespace and trailing unescaped whitespace. Trailing
+/// whitespace immediately preceded by an odd number of backslashes (such as
+/// `\ ` or `\\\n`) is a control sequence and stays intact.
+fn trim_expanded(mut chars: Vec<char>, ascii: &str) -> (Vec<char>, &str) {
+    let mut end = chars.len();
+    while end > 0 && crate::parse::is_tex_space(chars[end - 1]) {
+        let slashes = chars[..end - 1]
+            .iter()
+            .rev()
+            .take_while(|&&c| c == '\\')
+            .count();
+        if slashes % 2 == 1 {
+            break;
+        }
+        end -= 1;
+    }
+    chars.truncate(end);
+    let start = chars
+        .iter()
+        .position(|&c| !crate::parse::is_tex_space(c))
+        .unwrap_or(chars.len());
+    if start > 0 {
+        chars.drain(..start);
+    }
+    let ascii = if ascii.is_empty() {
+        ""
+    } else {
+        ascii.get(start..end).unwrap_or("")
+    };
+    (chars, ascii)
 }
 
 /// Expands each macro use of `text` one time. `None`: the result, or the

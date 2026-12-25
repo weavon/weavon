@@ -5,7 +5,7 @@ use weavon_archive::xml::{self, XmlBudget, XmlElement, XmlNode, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveError};
 use weavon_ast::{Attr, Citation, CitationMode, Inline, MathType, Target};
 use weavon_core::shared::IntoText as _;
-use weavon_core::shared::{auto_identifier, percent_decode, stringify, text_owned};
+use weavon_core::shared::{auto_identifier, percent_decode, text_owned};
 use weavon_core::{CompatMode, Extensions, MediaItem};
 
 use super::{Converter, Source};
@@ -32,6 +32,49 @@ impl<'a, 'b> Converter<'a, 'b> {
         depth: usize,
     ) -> Result<Vec<Inline>> {
         Ok(normalize_inlines(self.convert_inlines_raw(parent, depth)?))
+    }
+
+    pub(super) fn convert_code_text(
+        &mut self,
+        parent: &XmlElement,
+        depth: usize,
+    ) -> Result<String> {
+        let mut out = String::new();
+        self.collect_code_text(parent, depth, &mut out)?;
+        Ok(out)
+    }
+
+    fn collect_code_text(
+        &mut self,
+        parent: &XmlElement,
+        depth: usize,
+        out: &mut String,
+    ) -> Result<()> {
+        self.check_depth(depth)?;
+        for node in &parent.children {
+            match node {
+                XmlNode::Text(text) => {
+                    self.charge_repeated_bytes(text.len().saturating_mul(4))?;
+                    push_collapsed_code_text(text, out);
+                }
+                XmlNode::Element(el) => {
+                    self.check_depth(depth + 1)?;
+                    self.charge_repeated_element(el)?;
+                    if is_el(el, TEXT, "s") {
+                        let count = space_count(el);
+                        self.charge_spaces(count)?;
+                        out.extend(std::iter::repeat_n(' ', count));
+                    } else if is_el(el, TEXT, "tab") {
+                        out.push('\t');
+                    } else if is_el(el, TEXT, "line-break") {
+                        out.push(' ');
+                    } else if !is_code_skipped_element(el) {
+                        self.collect_code_text(el, depth + 1, out)?;
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn convert_inline_node(
@@ -64,8 +107,8 @@ impl<'a, 'b> Converter<'a, 'b> {
         if is_el(el, TEXT, "span") {
             let style_name = el.attr(TEXT, "style-name");
             if style_name.is_some_and(|sn| self.styles.is_inline_code(sn)) {
-                let inlines = self.convert_inlines(el, depth + 1)?;
-                out.push(Inline::code(Attr::default(), stringify(&inlines)));
+                let code = self.convert_code_text(el, depth + 1)?;
+                out.push(Inline::code(Attr::default(), code.into_text()));
                 return Ok(());
             }
             let props = style_name
@@ -595,6 +638,21 @@ pub(super) fn apply_text_props(mut inlines: Vec<Inline>, props: TextProps) -> Ve
     inlines
 }
 
+fn push_collapsed_code_text(text: &str, out: &mut String) {
+    let mut in_ws = false;
+    for ch in text.chars() {
+        if matches!(ch, ' ' | '\t' | '\n' | '\r') {
+            if !in_ws {
+                out.push(' ');
+                in_ws = true;
+            }
+        } else {
+            in_ws = false;
+            out.push(ch);
+        }
+    }
+}
+
 fn push_prose_text(text: &str, out: &mut Vec<Inline>) {
     let mut word = weavon_ast::Text::default();
     let mut in_space = matches!(
@@ -757,6 +815,38 @@ fn space_count(el: &XmlElement) -> usize {
         count
     };
     count.clamp(0, 1_000) as usize
+}
+
+fn is_code_skipped_element(el: &XmlElement) -> bool {
+    is_el(el, TEXT, "soft-page-break")
+        || is_el(el, TEXT, "bookmark")
+        || is_el(el, TEXT, "bookmark-start")
+        || is_el(el, TEXT, "bookmark-end")
+        || is_el(el, TEXT, "reference-mark")
+        || is_el(el, TEXT, "reference-mark-start")
+        || is_el(el, TEXT, "reference-mark-end")
+        || is_el(el, TEXT, "note")
+        || is_el(el, OFFICE, "annotation")
+        || is_el(el, TEXT, "change-start")
+        || is_el(el, TEXT, "change-end")
+        || is_el(el, TEXT, "change")
+        || el.name.ns.as_deref() == Some(DRAW)
+        || (el
+            .attr(TEXT, "display")
+            .is_some_and(|v| v.eq_ignore_ascii_case("none"))
+            && (is_el(el, TEXT, "sequence")
+                || is_el(el, TEXT, "chapter")
+                || is_el(el, TEXT, "variable-set")
+                || is_el(el, TEXT, "variable-get")
+                || is_el(el, TEXT, "user-field-get")
+                || is_el(el, TEXT, "expression")
+                || is_el(el, TEXT, "page-number")
+                || is_el(el, TEXT, "page-count")
+                || is_el(el, TEXT, "date")
+                || is_el(el, TEXT, "time")
+                || is_el(el, TEXT, "title")
+                || is_el(el, TEXT, "author-name")
+                || is_el(el, TEXT, "sequence-ref")))
 }
 
 fn ext_for_mime(mime: &str) -> &'static str {

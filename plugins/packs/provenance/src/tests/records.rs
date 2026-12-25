@@ -76,16 +76,16 @@ fn mets_file_gives_its_parts() {
 #[test]
 fn preservation_writers_keep_each_field() {
     let document = parse(PREMIS, false).expect("the file reads");
-    let premis = Premis::parse(document.root());
+    let premis = Premis::parse(document.root()).expect("the host has fuel");
     let written = premis.to_xml();
     let copy = parse(written.as_bytes(), false).expect("the copy reads");
-    assert_eq!(Premis::parse(copy.root()), premis);
+    assert_eq!(Premis::parse(copy.root()), Ok(premis));
 
     let document = parse(METS, false).expect("the file reads");
-    let mets = Mets::parse(document.root());
+    let mets = Mets::parse(document.root()).expect("the host has fuel");
     let written = mets.to_xml().expect("the file writes");
     let copy = parse(written.as_bytes(), false).expect("the copy reads");
-    assert_eq!(Mets::parse(copy.root()), mets);
+    assert_eq!(Mets::parse(copy.root()), Ok(mets));
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn digest_with_an_unknown_algorithm_is_not_checked_and_not_lost() {
     let row = "Not checked | page1.tif | The plugin does not know the algorithm TIGER.";
     assert!(found.ends_with(row), "{found}");
     let document = parse(changed.as_bytes(), false).expect("the file reads");
-    let mets = Mets::parse(document.root());
+    let mets = Mets::parse(document.root()).expect("the host has fuel");
     assert_eq!(mets.to_xml(), Err(Failure::Malformed));
 }
 

@@ -229,3 +229,87 @@ fn a_policy_gives_the_facts_of_the_native_host_for_each_type_and_mode_of_an_entr
     assert!(failures.is_empty(), "{failures:#?}");
     assert_eq!(lists, 11, "entries with a writer");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_policy_gives_each_account_that_a_list_lets_change_the_entry() {
+    let dir = scratch("acl-writers");
+    let daemon = || Principal::User("daemon".into());
+    let group = |name: &str| Principal::Group(name.into());
+    let cases = [
+        ("none.md", vec![], vec![]),
+        ("read.md", vec!["daemon allow read"], vec![]),
+        ("execute.md", vec!["daemon allow execute"], vec![]),
+        ("readattr.md", vec!["daemon allow readattr"], vec![]),
+        ("readextattr.md", vec!["daemon allow readextattr"], vec![]),
+        ("readsecurity.md", vec!["daemon allow readsecurity"], vec![]),
+        ("write.md", vec!["daemon allow write"], vec![daemon()]),
+        ("append.md", vec!["daemon allow append"], vec![daemon()]),
+        ("delete.md", vec!["daemon allow delete"], vec![daemon()]),
+        (
+            "writeattr.md",
+            vec!["daemon allow writeattr"],
+            vec![daemon()],
+        ),
+        (
+            "writeextattr.md",
+            vec!["daemon allow writeextattr"],
+            vec![daemon()],
+        ),
+        (
+            "writesecurity.md",
+            vec!["daemon allow writesecurity"],
+            vec![daemon()],
+        ),
+        ("chown.md", vec!["daemon allow chown"], vec![daemon()]),
+        ("deny.md", vec!["daemon deny write"], vec![]),
+        (
+            "more.md",
+            vec![
+                "daemon allow write",
+                "daemon deny append",
+                "group:staff allow append",
+            ],
+            vec![group("staff"), daemon()],
+        ),
+        (
+            "add",
+            vec!["everyone allow add_file"],
+            vec![group("everyone")],
+        ),
+        (
+            "delete-child",
+            vec!["everyone allow delete_child"],
+            vec![group("everyone")],
+        ),
+        (
+            "inherit",
+            vec!["everyone allow add_file,only_inherit,directory_inherit"],
+            vec![],
+        ),
+    ];
+    let mut below = host(&dir);
+    let mut failures = Vec::new();
+    for (name, list, expected) in cases {
+        let path = dir.join(name);
+        if name.ends_with(".md") {
+            std::fs::write(&path, "a").unwrap();
+        } else {
+            std::fs::create_dir(&path).unwrap();
+        }
+        for entry in list {
+            let chmod = std::process::Command::new("/bin/chmod")
+                .args(["+a", entry])
+                .arg(&path)
+                .status();
+            assert!(chmod.unwrap().success(), "{entry}");
+        }
+        let native = facts(&mut NativeHost, &path).unwrap();
+        let policy = facts(&mut below, &path).unwrap();
+        if writers(&policy) != expected || policy != native {
+            failures.push((name, expected, policy, native));
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(failures.is_empty(), "{failures:#?}");
+}

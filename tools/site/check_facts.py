@@ -1392,6 +1392,8 @@ _STRUCTURED_PANDOC_FILES: tuple[str, ...] = (
     ".claude/skills/verify/scripts/suites_cli.py",
     ".github/ISSUE_TEMPLATE/difference.yml",
     ".github/workflows/benchmarks.yml",
+    ".github/workflows/ci.yml",
+    ".github/workflows/ignored-tests.yml",
     ".github/workflows/speed-probe.yml",
     "CITATION.cff",
     "Dockerfile",
@@ -1447,6 +1449,8 @@ _STRUCTURED_WEAVON_FILES: tuple[str, ...] = (
     "Dockerfile",
     "README.md",
     "action.yml",
+    "devcontainer-feature/weavon/devcontainer-feature.json",
+    "devcontainer-feature/weavon/install.sh",
     "docs/INTEGRATIONS.md",
     "install.ps1",
     "install.sh",
@@ -1731,12 +1735,26 @@ def _check_structured_manifests(
         p = root / rel
         if p.is_file():
             check_val("weavon_version", rel, 1, str(key_fn(p.read_text(encoding="utf-8"))), ver)
+    dc_rel = "devcontainer-feature/weavon/devcontainer-feature.json"
+    dc_path = root / dc_rel
+    if dc_path.is_file():
+        dc_text = dc_path.read_text(encoding="utf-8")
+        dc = json.loads(dc_text)
+        dc_lines = dc_text.splitlines()
+        for key, found in (
+            ("version", str(dc.get("version", ""))),
+            ("default", str(dc.get("options", {}).get("version", {}).get("default", ""))),
+        ):
+            needle = f'"{key}": "{found}"'
+            ln = next((i for i, line in enumerate(dc_lines, 1) if needle in line), 1)
+            check_val("weavon_version", dc_rel, ln, found, ver)
 
     # 5. Installers & docker workflow
     vtag = f"v{ver}"
     for rel, pattern in (
         ("install.sh", r'WEAVON_VERSION="\$\{WEAVON_VERSION:-([^}]+)\}"'),
         ("install.ps1", r'\$Version\s*=\s*"([^"]+)"'),
+        ("devcontainer-feature/weavon/install.sh", r"^version=\$\{VERSION:-([^}]+)\}$"),
         (".github/workflows/docker.yml", r"example\s+(v\d+\.\d+\.\d+)"),
     ):
         p = root / rel

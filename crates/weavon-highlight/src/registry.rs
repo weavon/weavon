@@ -783,20 +783,17 @@ impl Registry {
     }
 
     /// The names that `--list-highlight-languages` prints: the lower-case
-    /// short names, sorted. <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> leaves out `alert` (the `Alerts`
-    /// syntax), although a code block with the class `alert` highlights;
-    /// the list does the same.
+    /// short names, sorted.
     ///
     /// ```
     /// let names = weavon_highlight::Registry::embedded().language_names();
     /// assert!(names.contains(&"rust".to_string()));
-    /// assert!(!names.contains(&"alert".to_string()));
+    /// assert!(names.contains(&"alert".to_string()));
     /// ```
     pub fn language_names(&self) -> Vec<String> {
         let mut names: Vec<String> = self
             .merged_entries()
             .map(|entry| entry.short_name().to_lowercase())
-            .filter(|name| name != "alert")
             .collect();
         weavon_ast::SortCold::sort_cold(names.as_mut_slice());
         names.dedup();
@@ -1553,6 +1550,48 @@ mod tests {
         assert_eq!(name("ddl").as_deref(), Some("SQL"));
         assert_eq!(name("pm").as_deref(), Some("Perl"));
         assert_eq!(name("golang"), None);
+        assert_eq!(name("alert").as_deref(), Some("Alerts"));
+    }
+
+    #[test]
+    fn alert_language_is_listed_and_highlights_keywords() {
+        let registry = Registry::embedded();
+        let names = registry.language_names();
+        assert_eq!(names.len(), 195);
+        assert!(names.binary_search(&"alert".to_string()).is_ok());
+        let sample = "ALERT TODO FIXME NOTE WARNING noqa: ### {{{ }}} BEGIN END plain todo";
+        let highlighted = registry
+            .highlight_classes(&["alert"], sample, 64)
+            .expect("alert syntax resolves")
+            .expect("alert syntax highlights");
+        assert_eq!(highlighted.language, "alert");
+        assert_eq!(
+            highlighted.lines,
+            vec![vec![
+                (TokenType::Alert, "ALERT".to_string()),
+                (TokenType::Normal, " ".to_string()),
+                (TokenType::Alert, "TODO".to_string()),
+                (TokenType::Normal, " ".to_string()),
+                (TokenType::Alert, "FIXME".to_string()),
+                (TokenType::Normal, " ".to_string()),
+                (TokenType::Alert, "NOTE".to_string()),
+                (TokenType::Normal, " ".to_string()),
+                (TokenType::Alert, "WARNING".to_string()),
+                (TokenType::Normal, " ".to_string()),
+                (TokenType::Alert, "noqa:".to_string()),
+                (TokenType::Normal, " ".to_string()),
+                (TokenType::Alert, "###".to_string()),
+                (TokenType::Normal, " ".to_string()),
+                (TokenType::RegionMarker, "{{{".to_string()),
+                (TokenType::Normal, " ".to_string()),
+                (TokenType::RegionMarker, "}}}".to_string()),
+                (TokenType::Normal, " ".to_string()),
+                (TokenType::RegionMarker, "BEGIN".to_string()),
+                (TokenType::Normal, " ".to_string()),
+                (TokenType::RegionMarker, "END".to_string()),
+                (TokenType::Normal, " plain todo".to_string()),
+            ]]
+        );
     }
 
     #[test]

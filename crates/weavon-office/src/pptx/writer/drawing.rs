@@ -41,6 +41,7 @@ struct Builder<'a, 'b, 'c> {
     suppress_notes: bool,
     used_placeholders: Vec<usize>,
     has_math: bool,
+    hidden: bool,
 }
 
 pub(super) fn draw_slide<'d>(
@@ -52,6 +53,7 @@ pub(super) fn draw_slide<'d>(
     headings: &[Heading<'d>],
 ) -> Result<SlideOutput> {
     let mut builder = Builder::new(state, reference, index, slide.layout);
+    builder.hidden = slide.attr.is_some_and(|attr| attr.has_class("hidden"));
     let layout = slide.layout;
     let mut shapes = String::new();
     let background = if let Some(url) = slide.attr.and_then(|attr| attr.get("background-image")) {
@@ -268,6 +270,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
             suppress_notes: false,
             used_placeholders: Vec::new(),
             has_math: false,
+            hidden: false,
         }
     }
 
@@ -448,8 +451,13 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         } else {
             (NAMESPACES.to_owned(), COLOR_OVERRIDE)
         };
+        let open = if self.hidden {
+            "<p:sld show=\"0\" "
+        } else {
+            "<p:sld "
+        };
         let xml = weavon_data::concat_slices(&[
-            "<p:sld ",
+            open,
             &namespaces,
             "><p:cSld>",
             background,

@@ -1,4 +1,5 @@
 mod limits;
+mod pandoc315;
 
 use weavon_ast::{
     Alignment, Attr, Block, ColSpec, Inline, MathType, Pandoc, Row, Table, TableBody,
@@ -303,7 +304,6 @@ fn man_reader_limits_recursion_on_a_two_mib_stack() {
             ".de a\n.a\n..\n.a\n".into(),
             ".de a\n.b\n..\n.de b\n.a\n..\n.a\n".into(),
             ".ds a \\*b\n.ds b \\*a\n\\*a\n".into(),
-            ".so cycle.1\n".into(),
             format!("{}text\n{}", ".RS\n".repeat(200), ".RE\n".repeat(200)),
         ] {
             assert!(matches!(
@@ -311,6 +311,11 @@ fn man_reader_limits_recursion_on_a_two_mib_stack() {
                 Err(Error::Parse(_))
             ));
         }
+        assert!(read("man", &Sources::from_text(".so cycle.1\n"), &mut ctx).is_ok());
+        assert!(matches!(
+            ctx.log(),
+            [LogMessage::CircularReference(file, _)] if file == "cycle.1"
+        ));
     });
 }
 
@@ -485,15 +490,18 @@ fn man_detects_include_size_errors_by_kind() {
 }
 
 #[test]
-fn man_names_the_include_cycle() {
+fn man_warns_on_include_cycle() {
     let mut host = PureHost::default();
     host.files.insert("./a.man".into(), b".so b.man\n".to_vec());
     host.files.insert("./b.man".into(), b".so a.man\n".to_vec());
     let mut ctx = Context::new(Box::new(host));
-    let error = read("man", &Sources::from_text(".so a.man\n"), &mut ctx).unwrap_err();
-    assert!(
-        matches!(error, Error::Parse(message) if message.contains("include cycle") && message.contains("a.man"))
-    );
+    let doc = read("man", &Sources::from_text(".so a.man\n"), &mut ctx).unwrap();
+    assert!(doc.blocks.is_empty());
+    assert!(matches!(
+        ctx.log(),
+        [LogMessage::CircularReference(file, pos)]
+            if file == "a.man" && pos.source == "b.man" && pos.line == 1 && pos.column == 1
+    ));
 }
 
 #[test]
@@ -557,44 +565,33 @@ fn ms_uses_plain_code_for_an_unknown_language() {
         ..Pandoc::default()
     };
     let text = render("ms", &doc, &WriterOptions::default(), &mut Context::pure()).unwrap();
-    assert_eq!(text, ".IP\n.nf\n\\f[C]\nprint(1)\n\\f[]\n.fi");
+    assert_eq!(text, ".IP\n.nf\n\\f[CR]\nprint(1)\n\\f[]\n.fi");
 }
 
 #[test]
-fn mdoc_keeps_a_final_synopsis_only_in_native_mode() {
+fn mdoc_keeps_a_final_synopsis_in_compat_and_native_mode() {
     for body in ["", ".Nm x\n", ".Nm x\n.Bl -bullet\n.It\nitem\n.El\n"] {
         let input = format!(".Sh SYNOPSIS\n{body}");
-        let mut native = Context::pure();
-        native.set_compat_mode(CompatMode::Native);
-        let at_end = read("mdoc", &Sources::from_text(input.as_str()), &mut native).unwrap();
         let followed = parse("mdoc", &format!("{input}.Sh DESCRIPTION\n"));
-        assert_eq!(at_end.blocks, followed.blocks[..followed.blocks.len() - 1]);
-        if body.starts_with(".Nm") {
-            assert!(matches!(at_end.blocks.get(1), Some(Block::LineBlock(_))));
+        for mode in [CompatMode::default(), CompatMode::Native] {
+            let mut ctx = Context::pure();
+            ctx.set_compat_mode(mode);
+            let at_end = read("mdoc", &Sources::from_text(input.as_str()), &mut ctx).unwrap();
+            assert_eq!(at_end.blocks, followed.blocks[..followed.blocks.len() - 1]);
+            if body.starts_with(".Nm") {
+                assert!(matches!(at_end.blocks.get(1), Some(Block::LineBlock(_))));
+            }
         }
     }
 }
 
 #[test]
-fn mdoc_stops_like_pandoc_when_a_synopsis_section_reaches_the_end_in_compat_mode() {
-    // Each input and its exit code are from <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.
-    let stops = [
+fn mdoc_accepts_final_synopsis_sections_in_compat_mode() {
+    for input in [
         ".Sh SYNOPSIS\n",
         ".Sh SYNOPSIS\n.Nm a\n.Bl -tag -width x\n.It x\ny\n.El\nmore text\n",
         ".Sh \"SYNOPSIS\"\n.Nm pump\n",
         ".Sh SYNOPSIS\n.Nm a\n.Sh X\n.Sh SYNOPSIS\n.Nm b\n",
-    ];
-    for input in stops {
-        let error = read("mdoc", &Sources::from_text(input), &mut Context::pure()).unwrap_err();
-        assert_eq!(error.exit_code(), 1, "{input}");
-        assert!(
-            error.to_string().starts_with(
-                "pandoc: Text.ParserCombinators.Parsec.Prim.many: combinator 'many' is applied to a parser that accepts an empty string.\nCallStack (from HasCallStack):\n"
-            ),
-            "{input}"
-        );
-    }
-    for input in [
         ".Sh SYNOPSIS\n.Nm a\n.Sh\n",
         ".Sh SYNOPSIS X\n.Nm pump\n",
         ".Sh Synopsis\n.Nm pump\n",
@@ -802,7 +799,7 @@ fn roff_writers_match_pandoc_on_block_edge_spaces_and_breaks() {
                 vec![Inline::LineBreak, Inline::Str("x".into())],
             )],
         ),
-        ".SH \n.PD 0\n.P\n.PD\nx"
+        ".SH  x"
     );
     assert_eq!(
         run(
@@ -822,7 +819,7 @@ fn roff_writers_match_pandoc_on_block_edge_spaces_and_breaks() {
                 vec![Inline::Str("b".into())],
             ])],
         ),
-        ".PP\n\\ x\n.PD 0\n.P\n.PD\nb"
+        ".PP\n\\ x\n.br\nb"
     );
     assert_eq!(
         run(
@@ -903,17 +900,15 @@ fn ms_figure_center_count_ignores_caption_wrapping() {
         run(&figure(words)),
         "\\\" .IMAGE \"a.png\"\n.ce 3\naaaa bbbb cccc dddd\neeee\n.br\nx\n.sp 1"
     );
-    // The spaces of a term do not break, but `.ce` counts the lines of the
-    // caption as if they did.
     let caption = vec![Inline::Space, Inline::LineBreak, Inline::Str("x".into())];
     let term = vec![Inline::Note(figure(caption).blocks)];
     let list = Pandoc {
-        blocks: vec![Block::DefinitionList(vec![(term, vec![])])],
+        blocks: vec![Block::DefinitionList(vec![(term, vec![vec![]])])],
         ..Pandoc::default()
     };
     assert_eq!(
         run(&list),
-        ".IP \"\\f[B]\\**\n.FS\n\\\" .IMAGE \"a.png\"\n.ce 2\n \n.br\nx\n.sp 1\n.FE\n\\f[R]\" 3"
+        ".box pandoc*fn1\n.ev pandoc*fn1\n\\**\n.br\n.ev\n.box\n.chop pandoc*fn1\n.IP \"\\f[B]\\*[pandoc*fn1]\\f[R]\" 3\n.FS\n\\\" .IMAGE \"a.png\"\n.ce 2\n.br\nx\n.sp 1\n.FE\n.RS 3\n.RE"
     );
 }
 
@@ -935,7 +930,10 @@ fn a_leading_dot_of_metadata_is_escaped_where_it_starts_an_output_line() {
     for (format, expected) in [
         (
             "man",
-            &[".TH \"\\&.so x\" \"\" \".DA\" \"\"\n", "\nA; .B.\n"][..],
+            &[
+                ".TH \"\\&.so x\" \"\" \".DA\" \"\"\n",
+                "\nA\\c\n\\&;\n\\&.B\\c\n\\&.\n",
+            ][..],
         ),
         ("ms", &[".TL\n\\&.so x\n.AU\nA\n.AU\n\\&.B\n", "\n\\&.DA\n"]),
     ] {

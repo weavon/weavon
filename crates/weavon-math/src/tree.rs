@@ -45,8 +45,10 @@ pub(crate) struct Alphabet {
     /// The inline list holds the characters of the alphabet, not the plain
     /// characters.
     pub(crate) inline_chars: bool,
-    /// The math alphabet uses upright bold in Typst and eqn.
-    pub(crate) upright_bold: bool,
+    /// True for font-family commands (`\mathrm`, `\mathbf`, `\mathsf`, etc.)
+    /// that break out of an enclosing font-family command; false for bold
+    /// modifiers (`\bm`, `\boldsymbol`, `\pmb`).
+    pub(crate) font_command: bool,
 }
 
 /// The column alignment of a table.

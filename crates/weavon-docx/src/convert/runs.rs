@@ -35,6 +35,10 @@ pub(super) enum RawInline {
         title: Text,
         items: Vec<RawInline>,
     },
+    Dir {
+        dir: &'static str,
+        items: Vec<RawInline>,
+    },
     FldBegin,
     FldSeparate,
     FldEnd,
@@ -143,7 +147,21 @@ impl<'a, 'b> Converter<'a, 'b> {
                 KnownTag::SmartTag | KnownTag::CustomXml => {
                     self.parse_inline_children(el, scope, mode, out, extra)?;
                 }
-                _ => {}
+                KnownTag::Other if matches!(el.local(), "dir" | "bdo") => {
+                    let dir = match ns.w_attr(el, "val") {
+                        Some("rtl") => Some("rtl"),
+                        Some("ltr") => Some("ltr"),
+                        _ => None,
+                    };
+                    if let Some(dir) = dir {
+                        let mut inner = Vec::new();
+                        self.parse_inline_children(el, scope, mode, &mut inner, extra)?;
+                        out.push(RawInline::Dir { dir, items: inner });
+                    } else {
+                        self.parse_inline_children(el, scope, mode, out, extra)?;
+                    }
+                }
+                _ => self.report_skipped_element(el, ns),
             }
         } else if el.known_tag() == KnownTag::OMath && ns.in_m(el) {
             let tex = omml_to_tex(el, ns, self.context.limits.max_nesting_depth);
@@ -160,6 +178,8 @@ impl<'a, 'b> Converter<'a, 'b> {
             && let Some(chosen) = choose_alternate_content(el, ns)
         {
             self.parse_inline_children(chosen, scope, mode, out, extra)?;
+        } else {
+            self.report_skipped_element(el, ns);
         }
         Ok(())
     }
@@ -257,6 +277,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             TrackChanges::RejectChanges
         };
         if self.options.track_changes == drop_when {
+            self.report_skipped_element(el, scope.ns);
             self.push_removed(out);
             return Ok(());
         }
@@ -436,6 +457,11 @@ impl<'a, 'b> Converter<'a, 'b> {
 
         for child in el.elements() {
             if !ns.in_w(child) {
+                if !(child.known_tag() == KnownTag::AlternateContent
+                    && ns.is_mc(child, "AlternateContent"))
+                {
+                    self.report_skipped_element(child, ns);
+                }
                 continue;
             }
             let tag = child.known_tag();
@@ -526,11 +552,34 @@ impl<'a, 'b> Converter<'a, 'b> {
             {
                 push_run_atom(&mut self.run_atoms, out, props, RunAtom::Tab);
             }
-            KnownTag::Other
-                if child.local() == "ruby" && self.context.compat_mode().is_native() =>
-            {
-                if let Some(base) = ns.w_child(child, "rubyBase") {
-                    self.parse_inline_children(base, scope, mode, out, extra)?;
+            KnownTag::Other if child.local() == "ruby" => {
+                if self.context.compat_mode().is_native() {
+                    if let Some(base) = ns.w_child(child, "rubyBase") {
+                        self.parse_inline_children(base, scope, mode, out, extra)?;
+                    }
+                } else {
+                    let mut combined = String::new();
+                    if let Some(base) = ns.w_child(child, "rubyBase") {
+                        self.collect_ruby_text(base, ns, &mut combined)?;
+                    }
+                    if let Some(rt) = ns.w_child(child, "rt") {
+                        let mut rt_text = String::new();
+                        self.collect_ruby_text(rt, ns, &mut rt_text)?;
+                        if !rt_text.is_empty() {
+                            combined.push('(');
+                            combined.push_str(&rt_text);
+                            combined.push(')');
+                        }
+                    }
+                    if !combined.is_empty() {
+                        push_run_plain_str(
+                            &mut self.run_atoms,
+                            &mut self.run_text_buf,
+                            out,
+                            props,
+                            &combined,
+                        );
+                    }
                 }
             }
             KnownTag::Br | KnownTag::Cr => {
@@ -615,10 +664,94 @@ impl<'a, 'b> Converter<'a, 'b> {
                     push_run_atom(&mut self.run_atoms, out, props, atom);
                 }
             }
-            _ => {}
+            _ => self.report_skipped_element(child, ns),
         }
         Ok(())
     }
+
+    pub(super) fn report_skipped_element(&mut self, el: ElemRef<'_>, ns: &DocxNs) {
+        if !self.context.records_info() {
+            return;
+        }
+        let Some(preview) = collect_skipped_text(el, ns) else {
+            return;
+        };
+        let content = if let Some(prefix) = el.prefix() {
+            weavon_data::concat_slices(&[
+                "<",
+                prefix,
+                ":",
+                el.local(),
+                "> containing \"",
+                &preview,
+                "\"",
+            ])
+        } else {
+            weavon_data::concat_slices(&["<", el.local(), "> containing \"", &preview, "\""])
+        };
+        self.context.report(weavon_core::LogMessage::SkippedContent(
+            content.into_text(),
+            weavon_core::SourcePos::new("word/document.xml", 1, 1),
+        ));
+    }
+
+    fn collect_ruby_text(
+        &mut self,
+        root: ElemRef<'_>,
+        ns: &DocxNs,
+        out: &mut String,
+    ) -> Result<()> {
+        let mut stack = vec![root];
+        while let Some(el) = stack.pop() {
+            if ns.is_w_tag(el, KnownTag::T) {
+                out.push_str(&self.run_text(el)?);
+                continue;
+            }
+            let start = stack.len();
+            stack.extend(el.elements());
+            stack[start..].reverse();
+        }
+        Ok(())
+    }
+}
+
+fn collect_skipped_text(root: ElemRef<'_>, ns: &DocxNs) -> Option<String> {
+    let mut stack = vec![root];
+    let mut preview = String::new();
+    let mut chars_collected = 0usize;
+    let mut truncated = false;
+    let mut has_non_ws = false;
+    while let Some(el) = stack.pop() {
+        if ns.is_w_tag(el, KnownTag::T) {
+            let text = el.text_cow();
+            for ch in text.chars() {
+                if !ch.is_whitespace() {
+                    has_non_ws = true;
+                }
+                if chars_collected < 40 {
+                    preview.push(ch);
+                    chars_collected += 1;
+                } else {
+                    truncated = true;
+                    if has_non_ws {
+                        preview.push_str("...");
+                        return Some(preview);
+                    }
+                }
+            }
+            continue;
+        }
+        let start = stack.len();
+        stack.extend(el.elements());
+        stack[start..].reverse();
+    }
+    if !has_non_ws {
+        return None;
+    }
+    if truncated {
+        preview.push_str("...");
+    }
+    Some(preview)
 }
 
 fn push_run_atom(
@@ -679,7 +812,7 @@ pub(super) fn strip_hyperlink_underline(mut items: Vec<RawInline>) -> Vec<RawInl
             RawInline::Run { props, .. } if props.is_hyperlink() => {
                 props.set(RunFlag::Underline, None);
             }
-            RawInline::Group(inner) => {
+            RawInline::Group(inner) | RawInline::Dir { items: inner, .. } => {
                 *inner = strip_hyperlink_underline(std::mem::take(inner));
             }
             _ => {}

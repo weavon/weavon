@@ -58,7 +58,7 @@ cargo test -p weavon-cli --test plugin_conversion -- --ignored
 
 The crate `weavon-plugin-kit` has a Pandoc JSON writer, bounded XML and ZIP readers, and a converter from XML elements to Pandoc blocks. Its feature `testing` adds the helpers that run a release module in `weavon_wasm_filter`.
 
-Only `weavon-plugin-sdk/src/abi.rs` has unsafe code. It declares the three host functions and is compiled only for WebAssembly. The status of `weavon_plugin_run` is 0 for success, or the status of the `Failure` of the entry.
+Only `weavon-plugin-sdk/src/abi.rs` has unsafe code. It declares the four host functions and is compiled only for WebAssembly. The status of `weavon_plugin_run` is 0 for success, or the status of the `Failure` of the entry.
 
 | `Failure` | Status | Meaning |
 | --- | --- | --- |
@@ -68,6 +68,16 @@ Only `weavon-plugin-sdk/src/abi.rs` has unsafe code. It declares the three host 
 | `Input` | 4 | The host refused a read. |
 | `Output` | 5 | The host refused a write. |
 | `Encrypted` | 6 | The input is encrypted, for example a book with DRM, and the plugin has no key. |
+
+### The fuel of a run
+
+The host gives each run a fuel limit, and it stops a run that uses all of its fuel. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. The user then gets `PluginError::OutOfFuel` and no reason from the plugin. So a plugin asks the host for its fuel with the import `remaining_fuel` of `weavon-plugin-1`.
+
+- `Input::scale` changes a budget that fits the restricted limit to the fuel at the start of the run. A run with more fuel can thus read a larger file. A run in `weavon --sandbox` keeps the budget for the restricted limit.
+- `check_fuel` in `weavon-plugin-kit/src/work.rs` asks for the fuel that is left before a large step. When the fuel is not sufficient, the plugin ends with the failure `Limit`.
+- A plugin that has less than 300,000 fuel at its start ends with `Limit` before it reads the input.
+
+A plugin can only read the fuel. It cannot get more fuel than the limit of the host. When the host answers 0 or a negative number, the plugin uses the budget for the restricted limit. A Weavon that does not have the import refuses the module before the run, because each import of a WebAssembly module is necessary.
 
 ## The mail plugin
 

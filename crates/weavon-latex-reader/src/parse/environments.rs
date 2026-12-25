@@ -185,7 +185,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let raw = self.stop_record();
         let (_, closed) = closed?;
         if !closed {
-            self.unclosed(name)?;
+            self.raw_unclosed_env(name)?;
         }
         push_raw_latex(blocks, raw);
         Ok(())
@@ -282,7 +282,16 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 return self.unknown_environment(name, blocks);
             }
             EnvironmentKind::Verbatim => {
+                if name != "minted" {
+                    self.commit_body();
+                }
                 if let Some(block) = self.verbatim(name) {
+                    if name == "minted"
+                        && let Block::CodeBlock(cb) = &block
+                        && !cb.0.classes.is_empty()
+                    {
+                        self.commit_body();
+                    }
                     blocks.push(block);
                 }
             }
@@ -290,7 +299,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             EnvironmentKind::Tikz => {
                 let (_, closed) = self.environment_body_tokens(name)?;
                 if !closed {
-                    self.unclosed(name)?;
+                    self.raw_unclosed_env(name)?;
                 }
                 return Ok(());
             }
@@ -316,13 +325,21 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             EnvironmentKind::Proof => blocks.push(self.proof(name)?),
             EnvironmentKind::Sloppy => blocks.extend(self.blocks(End::Environment(name))?),
             EnvironmentKind::OtherLanguage => {
-                // Pandoc reads the language only from an option or a group
-                // directly after the name. Otherwise the environment is an
-                // unknown one. After an option, a missing group stops the
-                // document.
-                match self.peek_raw().map(|tok| tok.kind()) {
-                    Some(Kind::Open) => {}
-                    Some(Kind::Other('[')) if self.option_is_closed() == Some(true) => {
+                // Pandoc reads the language from an option or group after
+                // spaces, comments, and at most one line end. Otherwise the
+                // environment is an unknown one.
+                let mut look = self.ahead();
+                let (gap, _) = skip_option_gap(&mut look, 1);
+                match look.peek().map(|tok| tok.kind()) {
+                    Some(Kind::Open) => {
+                        for _ in 0..gap {
+                            self.bump();
+                        }
+                    }
+                    Some(Kind::Other('[')) if self.option_end_ahead(gap).is_some() => {
+                        for _ in 0..gap {
+                            self.bump();
+                        }
                         self.skip_options()?;
                         self.commit_body();
                         self.skip_blank();
@@ -454,6 +471,15 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     self.argument_tokens();
                 }
             }
+        } else if name == "adjustbox" {
+            self.skip_options()?;
+            self.skip_spaces();
+            if self
+                .peek_raw()
+                .is_some_and(|tok| tok.tag() == KindTag::Open)
+            {
+                self.argument_tokens();
+            }
         } else if name != "center" {
             self.skip_options()?;
         }
@@ -584,9 +610,18 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.skip_overlay(true);
             self.skip_word_spaces();
             let term = if is_description {
-                match self.bracket_tokens()? {
-                    Some(tokens) => Some(self.option_inlines_of(tokens)?),
-                    None => None,
+                let has_term_bracket = {
+                    let mut look = self.ahead();
+                    skip_option_gap(&mut look, 1);
+                    look.peek().is_some_and(|tok| tok.is_other('['))
+                };
+                if has_term_bracket {
+                    match self.bracket_tokens()? {
+                        Some(tokens) => Some(self.option_inlines_of(tokens)?),
+                        None => None,
+                    }
+                } else {
+                    None
                 }
             } else {
                 self.scope(|parser| parser.bracket_inlines())?
@@ -764,6 +799,7 @@ pub(crate) const ENVIRONMENTS: &[(&str, Environment)] = {
         ("RTL", Environment::new(Direction("rtl"), Semantic)),
         ("Verbatim", Environment::new(Verbatim, Semantic)),
         ("abstract", Environment::new(Abstract, Semantic)),
+        ("adjustbox", Environment::new(Div, Semantic)),
         ("align", Environment::new(Math, Retry)),
         ("align*", Environment::new(Math, Retry)),
         ("alignat", Environment::new(Math, Retry)),
@@ -811,6 +847,7 @@ pub(crate) const ENVIRONMENTS: &[(&str, Environment)] = {
         ("tikzpicture", Environment::new(Tikz, RawRetry)),
         ("verbatim", Environment::new(Verbatim, Semantic)),
         ("verse", Environment::new(Quote, Semantic)),
+        ("xltabular", Environment::new(Tabular, Retry)),
     ]
 };
 
@@ -831,13 +868,15 @@ pub(crate) fn environment_class(name: &str, literate_haskell: bool, native: bool
         },
         "abstract" => Some(Environment::new(Abstract, Semantic)),
         "alltt" => Some(Environment::new(Alltt, Semantic)),
-        "center" | "minipage" => Some(Environment::new(Div, Semantic)),
+        "adjustbox" | "center" | "minipage" => Some(Environment::new(Div, Semantic)),
         "description" | "enumerate" | "itemize" => Some(Environment::new(List, Retry)),
         "document" => Some(Environment::new(Document, Semantic)),
         "figure" | "figure*" | "subfigure" => Some(Environment::new(Figure, Semantic)),
         "filecontents" | "filecontents*" => Some(Environment::new(FileContents, RawRetry)),
         "letter" => Some(Environment::new(Div, Raw)),
-        "longtable" | "tabular" | "tabular*" | "tabularx" => Some(Environment::new(Tabular, Retry)),
+        "longtable" | "tabular" | "tabular*" | "tabularx" | "xltabular" => {
+            Some(Environment::new(Tabular, Retry))
+        },
         "obeylines" => Some(Environment::new(ObeyLines, Semantic)),
         "otherlanguage" => Some(Environment::new(OtherLanguage, Semantic)),
         "proof" => Some(Environment::new(Proof, Semantic)),

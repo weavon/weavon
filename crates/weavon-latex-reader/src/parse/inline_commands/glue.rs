@@ -24,25 +24,22 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// wrong unit stops the document. A clause that is not a glue clause
     /// stays in the text.
     pub(super) fn skip_glue(&mut self) -> R<()> {
+        self.split_text_runs();
         let mut words = Vec::new();
         for tok in self.ahead().take(MAX_GLUE_TOKENS) {
-            let text = self.tok_text(tok);
-            if tok.tag() == KindTag::TextRun {
-                for (index, word) in text.split(' ').enumerate() {
-                    if index > 0 {
-                        words.push((Kind::Space, " "));
-                    }
-                    words.push((Kind::Letters, word));
-                }
-            } else {
-                words.push((tok.kind(), text));
-            }
+            words.push((tok.kind(), self.tok_text(tok)));
         }
         let (count, stops) = match glue_len(&words) {
             Ok(count) => (count, false),
-            // TeX also reads a register such as `\baselineskip` as a glue.
-            Err(_) if self.native_features => (glue_register_len(&words), false),
-            Err(Stops(index)) => (index, true),
+            Err(Stops(index)) => {
+                if let Some(reg_len) = glue_register_len(&words) {
+                    (reg_len, false)
+                } else if self.native_features {
+                    (0, false)
+                } else {
+                    (index, true)
+                }
+            }
         };
         for _ in 0..count {
             self.bump();
@@ -52,11 +49,153 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         Ok(())
     }
+
+    pub(in super::super) fn skip_dimension(
+        &mut self,
+        name: &str,
+        source: &str,
+        out: &mut Inlines,
+    ) -> R<()> {
+        if name == "kern" && !self.has_tex_length_ahead(0, true) {
+            return self.unknown_inline(source, out);
+        }
+        self.start_record();
+        let result: R<()> = (|| {
+            if name == "kern" {
+                self.skip_options()?;
+                return self.tex_length();
+            }
+            self.skip_glue()
+        })();
+        let captured = self.stop_record();
+        result?;
+        if self.raw_tex() {
+            let mut raw = Text::with_capacity(source.len() + captured.len());
+            raw.push_str(source);
+            raw.push_str(&captured);
+            push_raw_latex_inline(out, raw);
+        }
+        Ok(())
+    }
+
+    pub(super) fn font_declaration(&mut self, source: &str, out: &mut Inlines) -> R<()> {
+        self.split_text_runs();
+        self.start_record();
+        self.skip_word_spaces();
+        if !self
+            .peek_raw()
+            .is_some_and(|tok| matches!(tok.kind(), Kind::Word | Kind::Symbol(_)))
+        {
+            let _ = self.stop_record();
+            return self.unknown_inline(source, out);
+        }
+        self.bump();
+        self.skip_word_spaces();
+        if self.peek_raw().is_some_and(|tok| tok.is_other('=')) {
+            self.bump();
+            self.skip_word_spaces();
+        }
+        let mut rounds = Rounds::default();
+        while let Some(&tok) = self.peek_raw() {
+            self.round(&mut rounds)?;
+            if matches!(
+                tok.tag(),
+                KindTag::Space
+                    | KindTag::Newline
+                    | KindTag::Par
+                    | KindTag::Comment
+                    | KindTag::Open
+                    | KindTag::Close
+            ) {
+                break;
+            }
+            self.bump();
+        }
+        let mut look = self.ahead();
+        let mut sp = 0usize;
+        while look.next_if(|tok| tok.tag() == KindTag::Space).is_some() {
+            sp += 1;
+        }
+        if let Some(kw) = look.next()
+            && kw.kind() == Kind::Letters
+        {
+            let kw_text = self.tok_text(kw);
+            if kw_text == "scaled" {
+                let mut sp2 = 0usize;
+                while look.next_if(|tok| tok.tag() == KindTag::Space).is_some() {
+                    sp2 += 1;
+                }
+                let valid = match look.next() {
+                    Some(tok) if tok.kind() == Kind::Letters => {
+                        let t = self.tok_text(tok);
+                        !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())
+                    }
+                    Some(tok) if tok.tag() == KindTag::Word => true,
+                    _ => false,
+                };
+                if valid {
+                    for _ in 0..sp + 1 + sp2 {
+                        self.bump();
+                    }
+                    if let Some(tok) = self.bump()
+                        && tok.tag() == KindTag::Word
+                        && self.peek_raw().is_some_and(|t| {
+                            t.kind() == Kind::Letters
+                                && self.tok_text(t).bytes().all(|b| b.is_ascii_digit())
+                        })
+                    {
+                        self.bump();
+                    }
+                }
+            } else if kw_text == "at" && self.has_tex_length_ahead(sp + 1, false) {
+                for _ in 0..sp + 1 {
+                    self.bump();
+                }
+                self.tex_length()?;
+            }
+        }
+        let captured = self.stop_record();
+        if self.raw_tex() {
+            let mut raw = Text::with_capacity(source.len() + captured.len());
+            raw.push_str(source);
+            raw.push_str(&captured);
+            push_raw_latex_inline(out, raw);
+        }
+        Ok(())
+    }
+
+    pub(super) fn box_command(&mut self, name: &str, source: &str, out: &mut Inlines) -> R<()> {
+        if self.raw_tex() {
+            return self.unknown_inline(source, out);
+        }
+        match name {
+            "resizebox" => {
+                self.star();
+                self.argument_tokens();
+                self.argument_tokens();
+            }
+            "scalebox" => {
+                self.argument_tokens();
+                self.skip_options()?;
+            }
+            "rotatebox" => {
+                self.skip_options()?;
+                self.argument_tokens();
+            }
+            "adjustbox" => {
+                self.argument_tokens();
+            }
+            _ => {}
+        }
+        let content = self.argument_inlines_untrimmed()?;
+        out.append(Inlines(content));
+        Ok(())
+    }
 }
 
 /// The number of tokens of the glue at the start of `words`.
 fn glue_len(words: &[(Kind, &str)]) -> Result<usize, Stops> {
-    let mut end = length(words, 0)?.ok_or_else(|| Stops(skip_blank(words, 0)))?;
+    let mut end = length(words, 0)?.ok_or_else(|| Stops(skip_signs_and_blank(words, 0)))?;
     loop {
         let at = skip_spaces(words, end);
         if !matches!(words.get(at), Some((Kind::Letters, "plus" | "minus"))) {
@@ -69,46 +208,69 @@ fn glue_len(words: &[(Kind, &str)]) -> Result<usize, Stops> {
     }
 }
 
-/// The end of the length that starts at `start`, or `None` when no number
-/// is there. A wrong unit after a `.` stops the document at the start of
-/// the length, and a wrong unit after digits only at the next token.
-fn length(words: &[(Kind, &str)], start: usize) -> Result<Option<usize>, Stops> {
-    let start = skip_blank(words, start);
-    let mut at = start;
-    if matches!(words.get(at), Some((Kind::Other('-'), _))) {
-        at += 1;
+fn skip_signs_and_blank(words: &[(Kind, &str)], mut at: usize) -> usize {
+    loop {
+        at = skip_blank(words, at);
+        if matches!(words.get(at), Some((Kind::Other('+' | '-'), _))) {
+            at += 1;
+        } else {
+            return at;
+        }
     }
+}
+
+fn length(words: &[(Kind, &str)], start: usize) -> Result<Option<usize>, Stops> {
+    let mut at = skip_signs_and_blank(words, start);
     let point = |at: usize| match (words.get(at), words.get(at + 1)) {
         (Some((Kind::Other('.'), _)), Some(&(Kind::Letters, text))) => Some(Some(text)),
         (Some((Kind::Other('.'), _)), _) => Some(None),
         _ => None,
     };
-    let (unit, after_point) = match words.get(at) {
+    let (unit, frac_at) = match words.get(at) {
         Some(&(Kind::Letters, text)) if text.starts_with(|c: char| c.is_ascii_digit()) => {
             at += 1;
             match (without_digits(text), point(at)) {
                 ("", Some(Some(fraction))) => {
+                    let frac_tok = at + 1;
                     at += 2;
-                    (without_digits(fraction), true)
+                    (without_digits(fraction), Some(frac_tok))
                 }
-                (unit, _) => (unit, false),
+                (unit, _) => (unit, None),
             }
         }
         _ => match point(at) {
             Some(Some(fraction)) => {
+                let frac_tok = at + 1;
                 at += 2;
-                (without_digits(fraction), true)
+                (without_digits(fraction), Some(frac_tok))
             }
             Some(None) => return Err(Stops(at + 1)),
             None => return Ok(None),
         },
     };
     if !unit.is_empty() {
-        return match (UNITS.contains(&unit), after_point) {
-            (true, _) => Ok(Some(at)),
-            (false, true) => Err(Stops(start)),
-            (false, false) => Err(Stops(at)),
-        };
+        let stripped = unit.strip_prefix("true").unwrap_or(unit);
+        if unit == "true" {
+            let after_sp = skip_spaces(words, at);
+            if let Some(&(Kind::Letters, next_unit)) = words.get(after_sp)
+                && UNITS.contains(&next_unit)
+            {
+                return Ok(Some(after_sp + 1));
+            }
+        }
+        if UNITS.contains(&stripped) {
+            return Ok(Some(at));
+        }
+        return Err(Stops(frac_at.unwrap_or(at)));
+    }
+    let after_sp = skip_spaces(words, at);
+    if matches!(words.get(after_sp), Some((Kind::Letters, "true"))) {
+        let after_true = skip_spaces(words, after_sp + 1);
+        if let Some(&(Kind::Letters, next_unit)) = words.get(after_true)
+            && UNITS.contains(&next_unit)
+        {
+            return Ok(Some(after_true + 1));
+        }
     }
     if matches!(words.get(at), Some((Kind::Word, _))) {
         return Ok(Some(skip_spaces(words, at + 1)));
@@ -138,15 +300,13 @@ fn skip_blank(words: &[(Kind, &str)], mut at: usize) -> usize {
     at
 }
 
-/// The number of tokens of a glue register at the start of `words`, after
-/// its spaces and its sign: one control word, or none.
-fn glue_register_len(words: &[(Kind, &str)]) -> usize {
-    let mut at = skip_spaces(words, 0);
+fn glue_register_len(words: &[(Kind, &str)]) -> Option<usize> {
+    let mut at = skip_blank(words, 0);
     if matches!(words.get(at), Some((Kind::Other('-'), _))) {
         at += 1;
     }
     match words.get(at) {
-        Some((Kind::Word, _)) => at + 1,
-        _ => 0,
+        Some((Kind::Word, _)) => Some(skip_spaces(words, at + 1)),
+        _ => None,
     }
 }

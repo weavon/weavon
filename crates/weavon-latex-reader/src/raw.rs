@@ -139,7 +139,23 @@ fn raw_tex_with_letters(
                     scan.options_with_spaces();
                 }
                 _ if class == CommandClass::Inline => scan.known_arguments(name)?,
-                _ => scan.unknown_arguments()?,
+                _ => {
+                    let require_first_group = class == CommandClass::Block
+                        && !weavon_ast::is_name!(
+                            name,
+                            "item"
+                                | "maketitle"
+                                | "bibliographystyle"
+                                | "usepackage"
+                                | "listoffigures"
+                                | "listoftables"
+                                | "raggedright"
+                                | "include"
+                                | "ExplSyntaxOn"
+                                | "ExplSyntaxOff"
+                        );
+                    scan.unknown_arguments(require_first_group)?;
+                }
             }
             RawKind::Command(class)
         }
@@ -370,13 +386,21 @@ impl<'t, 'c> Scan<'t, 'c> {
     }
 
     /// Options, a dimension if present, then adjacent argument groups.
-    /// A group without its end makes the command text.
-    fn unknown_arguments(&mut self) -> Option<()> {
+    /// Stops before an unclosed group unless `require_first_group` is set and
+    /// no group has been read yet.
+    fn unknown_arguments(&mut self, require_first_group: bool) -> Option<()> {
         self.options_with_spaces();
         self.take(dimension_len(self.rest()));
+        let mut groups = 0usize;
         while self.rest().starts_with('{') {
-            let len = self.group_len()?;
+            let Some(len) = self.group_len() else {
+                if require_first_group && groups == 0 {
+                    return None;
+                }
+                break;
+            };
             self.take(len);
+            groups += 1;
         }
         Some(())
     }
@@ -877,7 +901,19 @@ mod tests {
         assert_eq!(raw("\\foo{a}[b]{c}"), Some((7, "\\foo{a}".into(), unknown)));
         assert_eq!(raw("\\foo[a] y"), Some((8, "\\foo[a] ".into(), unknown)));
         assert_eq!(raw("\\foo[a y"), Some((4, "\\foo".into(), unknown)));
-        assert_eq!(raw("\\foo{a y"), None);
+        assert_eq!(raw("\\foo{a y"), Some((4, "\\foo".into(), unknown)));
+        assert_eq!(raw("\\frac{1$"), Some((5, "\\frac".into(), unknown)));
+        assert_eq!(raw("\\frac{1}{2$"), Some((8, "\\frac{1}".into(), unknown)));
+        let block = RawKind::Command(CommandClass::Block);
+        assert_eq!(raw("\\section{open"), None);
+        assert_eq!(
+            raw("\\section{a}{open"),
+            Some((11, "\\section{a}".into(), block))
+        );
+        assert_eq!(
+            raw("\\usepackage{open"),
+            Some((11, "\\usepackage".into(), block))
+        );
         let inline = RawKind::Command(CommandClass::Inline);
         assert_eq!(raw("\\b  c d"), Some((5, "\\b  c".into(), inline)));
         assert_eq!(

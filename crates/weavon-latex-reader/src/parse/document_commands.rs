@@ -11,7 +11,7 @@ pub(super) fn class_div(class: &str, content: Vec<Block>) -> Block {
 }
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
-    fn start_command_options(&mut self) -> R<()> {
+    pub(super) fn start_command_options(&mut self) -> R<()> {
         self.bump();
         self.star();
         self.skip_options()
@@ -23,6 +23,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return Ok(true);
         }
         let handled = weavon_ast::match_name! { name,
+            "newpage" | "clearpage" | "pagebreak" => {
+                Some(self.no_arg_block_command(name, blocks))
+            },
             "rule" => Some(self.rule_command(blocks)),
             "hypertarget" => Some(self.hypertarget_command(blocks)),
             "centerline" => Some(self.centerline_command(blocks)),
@@ -66,9 +69,22 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             "blockquote" | "blockcquote" | "foreignblockquote" => {
                 Some(self.blockquote_command(name, blocks))
             },
+            "newcolumntype" => Some(self.newcolumntype_command(blocks)),
+            "newtcolorbox" | "renewtcolorbox" => Some(self.tcolorbox_def_command(blocks)),
+            "titleformat" => Some(self.titleformat_command(blocks)),
+            "and" => Some(self.and_command(blocks)),
             "DeclareTitlecaseExclusions" => Some(self.titlecase_exclusions_command()),
             "ExplSyntaxOn" | "ExplSyntaxOff" => {
                 (!self.raw_tex()).then(|| self.expl_syntax_command())
+            },
+            "emph" | "textit" | "textsl" | "textbf" | "underline" | "textsc" | "textsf"
+            | "textrm" | "textup" | "textmd" | "textnormal" | "texttt" | "mbox" | "hbox"
+            | "vbox" => match self.as_ref().probe_inline_cmd_block(name) {
+                block_probe::ArgBlockProbe::Inline => None,
+                block_probe::ArgBlockProbe::Block => Some(self.block_inline_command(name, blocks)),
+                block_probe::ArgBlockProbe::HasInclude => {
+                    Some(self.try_block_inline_with_include(name, blocks))
+                }
             },
             _ => None,
         };
@@ -93,7 +109,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 return Ok(true);
             }
             self.active_definition_command(name)
-        } else if is_definition(name) {
+        } else if is_definition(name) && name != "global" {
             self.definition_command(blocks)
         } else if is_latex_unknown_command(name, self.native_features) {
             if !plain_scans()
@@ -123,8 +139,20 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
     }
 
-    fn rule_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
-        self.start_command_options()?;
+    fn no_arg_block_command(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<bool> {
+        let source = self
+            .bump()
+            .map(|tok| self.tok_text_cow(&tok))
+            .unwrap_or_default();
+        if let Some(raw) = self.consume_no_arg_command(&source, name == "pagebreak")? {
+            push_raw_latex(blocks, raw);
+        }
+        Ok(true)
+    }
+
+    pub(super) fn consume_rule_args(&mut self) -> R<()> {
+        self.star();
+        self.skip_options()?;
         for _ in 0..2 {
             self.skip_spaces();
             match self.peek_raw() {
@@ -144,7 +172,61 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 }
             }
         }
+        Ok(())
+    }
+
+    fn rule_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
+        self.bump();
+        self.consume_rule_args()?;
         blocks.push(Block::HorizontalRule);
+        Ok(true)
+    }
+
+    fn try_block_inline_with_include(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<bool> {
+        let Some(snapshot) = self.snapshot() else {
+            return Ok(false);
+        };
+        let trial = (|| -> R<()> {
+            self.bump();
+            self.skip_overlay(true);
+            self.skip_word_spaces();
+            self.star();
+            self.skip_blank();
+            let buf = self.argument_inlines_buf()?;
+            self.recycle_inlines(buf);
+            Ok(())
+        })();
+        self.restore(snapshot);
+        match trial {
+            Ok(()) => Ok(false),
+            Err(Stop::Unexpected(_)) => self.block_inline_command(name, blocks),
+            Err(err) => Err(err),
+        }
+    }
+
+    fn block_inline_command(&mut self, name: &str, blocks: &mut Vec<Block>) -> R<bool> {
+        self.bump();
+        self.skip_overlay(true);
+        self.skip_word_spaces();
+        self.star();
+        self.skip_blank();
+        let mut body = if name == "texttt" {
+            self.code_text += 1;
+            let res = self.argument_blocks();
+            self.code_text -= 1;
+            res?
+        } else {
+            self.argument_blocks()?
+        };
+        if !matches!(name, "mbox" | "hbox" | "vbox") {
+            let wrap = BlockInlineWrap::from_name(name);
+            walk_blocks_mut(&mut body, |block| {
+                if let Block::Para(inlines) | Block::Plain(inlines) = block {
+                    wrap.apply(inlines);
+                }
+            });
+        }
+        blocks.extend(body);
         Ok(true)
     }
 
@@ -182,36 +264,28 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(true)
     }
 
-    fn meta_command(&mut self, name: &str) -> R<bool> {
-        self.start_command_options()?;
-        let value = match name {
-            "author" => self.author_meta_value()?,
-            "title" => {
-                let tokens = self.argument_tokens().unwrap_or_default();
-                MetaValue::MetaInlines(self.inlines_of_untrimmed(tokens)?)
-            }
-            _ => {
-                let tokens = self.meta_argument_tokens()?;
-                MetaValue::MetaInlines(self.inlines_of_untrimmed(tokens)?)
-            }
-        };
-        self.append_meta(name, value);
-        Ok(true)
-    }
-
     fn centerline_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
         self.start_command_options()?;
-        blocks.push(Block::Para(self.argument_inlines()?));
+        if !self.raw_tex() && self.as_ref().argument_holds_block_at(0) {
+            blocks.push(class_div("center", self.argument_blocks()?));
+        } else {
+            blocks.push(Block::Para(self.argument_inlines()?));
+        }
         Ok(true)
     }
 
     fn caption_command(&mut self) -> R<bool> {
         self.bump();
         self.star();
-        let short = if self.bracket_gap().is_some_and(|(_, line_end)| line_end) {
-            None
-        } else {
+        let has_short = {
+            let mut look = self.ahead();
+            skip_option_gap(&mut look, 1);
+            look.peek().is_some_and(|tok| tok.is_other('['))
+        };
+        let short = if has_short {
             self.inlines_until_bracket(false)?
+        } else {
+            None
         };
         self.skip_blank();
         // Pandoc reads one token as the caption, and a `}` is not one.
@@ -222,7 +296,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             Some(_) => {}
         }
-        let long = self.argument_inlines_untrimmed()?;
+        let long = if self.as_ref().argument_holds_block_at(0) {
+            self.argument_blocks()?
+        } else {
+            vec![Block::Plain(self.argument_inlines_untrimmed()?)]
+        };
         if let Some(float) = self.floats.last_mut() {
             float.caption = Some((short, long));
         }
@@ -235,6 +313,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if takes_label {
             self.bump();
             self.star();
+            self.skip_options()?;
             let label = self.argument_text()?;
             if let Some(float) = self.floats.last_mut() {
                 float.label = Some(label);
@@ -246,6 +325,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn figure_label_command(&mut self) -> R<bool> {
         self.bump();
         self.star();
+        self.skip_options()?;
         let label = self.argument_text()?;
         if let Some(float) = self.floats.last_mut() {
             float.label = Some(label);
@@ -632,147 +712,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         Ok(true)
     }
 
-    #[inline(never)]
-    fn author_meta_value(&mut self) -> R<MetaValue> {
-        self.skip_spaces();
-        if !self
-            .peek_raw()
-            .is_some_and(|tok| tok.tag() == KindTag::Open)
-        {
-            let tokens = self.argument_tokens().unwrap_or_default();
-            if tokens.is_empty() {
-                return Ok(MetaValue::MetaList(Vec::new()));
-            }
-            return Ok(MetaValue::MetaList(vec![MetaValue::MetaInlines(
-                self.inlines_of(tokens)?,
-            )]));
-        }
-        self.bump();
-        let mut tokens = Vec::new();
-        let mut close_tok = None;
-        let mut depth = 0usize;
-        let mut rounds = Rounds::default();
-        while let Some(tok) = self.bump() {
-            self.round(&mut rounds)?;
-            match tok.kind() {
-                Kind::Open => {
-                    depth += 1;
-                    tokens.push(tok);
-                }
-                Kind::Close if depth == 0 => {
-                    close_tok = Some(tok);
-                    break;
-                }
-                Kind::Close => {
-                    depth -= 1;
-                    tokens.push(tok);
-                }
-                _ => tokens.push(tok),
-            }
-        }
-        if tokens.is_empty() {
-            return Ok(MetaValue::MetaList(Vec::new()));
-        }
-        let mut has_and = false;
-        for (i, tok) in tokens.iter().enumerate() {
-            if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1
-                && self.context.check_deadline().is_err()
-            {
-                return Err(Stop::Late);
-            }
-            if tok.tag() == KindTag::Word && tok.is_word("and", self.input, &self.pool) {
-                has_and = true;
-                break;
-            }
-        }
-        if !has_and {
-            return Ok(MetaValue::MetaList(vec![MetaValue::MetaInlines(
-                self.inlines_of(tokens)?,
-            )]));
-        }
-        let mut parts: Vec<Vec<Tok>> = vec![Vec::new()];
-        let mut brace_depth = 0usize;
-        let mut after_and = false;
-        let mut idx = 0usize;
-        while idx < tokens.len() {
-            if idx & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1
-                && self.context.check_deadline().is_err()
-            {
-                return Err(Stop::Late);
-            }
-            let tok = tokens[idx];
-            if after_and
-                && matches!(
-                    tok.tag(),
-                    KindTag::Space | KindTag::Newline | KindTag::Comment
-                )
-            {
-                idx += 1;
-                continue;
-            }
-            if tok.is_word("and", self.input, &self.pool) {
-                let trailing_space = tokens
-                    .get(idx + 1)
-                    .is_some_and(|next| next.tag() == KindTag::Space);
-                let msg = if trailing_space {
-                    "unexpected \\and "
-                } else {
-                    "unexpected \\and"
-                };
-                if brace_depth > 0 || after_and || parts.last().is_some_and(Vec::is_empty) {
-                    return Err(self.error_at(&tok, msg));
-                }
-                parts.push(Vec::new());
-                after_and = true;
-                idx += 1;
-                continue;
-            }
-            after_and = false;
-            match tok.kind() {
-                Kind::Open => brace_depth += 1,
-                Kind::Close => brace_depth = brace_depth.saturating_sub(1),
-                _ => {}
-            }
-            if let Some(part) = parts.last_mut() {
-                part.push(tok);
-            }
-            idx += 1;
-        }
-        if after_and {
-            if let Some(tok) = close_tok {
-                return Err(self.error_at(&tok, "unexpected }"));
-            }
-            self.ends_inside("unexpected end of input")?;
-        }
-        let mut authors = Vec::with_capacity(parts.len());
-        for (i, part) in parts.into_iter().enumerate() {
-            if i & 255 == 255 && self.context.check_deadline().is_err() {
-                return Err(Stop::Late);
-            }
-            authors.push(MetaValue::MetaInlines(self.inlines_of(part)?));
-        }
-        Ok(MetaValue::MetaList(authors))
-    }
-
-    pub(super) fn append_meta(&mut self, name: &str, value: MetaValue) {
-        use weavon_ast::ordered_map::Entry;
-        match self.meta.0.entry(name.into_text()) {
-            Entry::Vacant(entry) => {
-                entry.insert(value);
-            }
-            Entry::Occupied(mut entry) => match entry.get_mut() {
-                MetaValue::MetaList(values) => match value {
-                    MetaValue::MetaList(more) => values.extend(more),
-                    value => values.push(value),
-                },
-                current => {
-                    let previous = std::mem::replace(current, MetaValue::MetaList(Vec::new()));
-                    *current = MetaValue::MetaList(vec![previous, value]);
-                }
-            },
-        }
-    }
-
     /// The file name of `\input name`, without braces. TeX reads it up to
     /// a space, a line end or a command.
     fn bare_file_name(&mut self) -> Text {
@@ -916,7 +855,7 @@ impl Cold<'_, '_, '_> {
     /// Pandoc reads the argument after spaces, comments, line ends and blank
     /// lines, as one group or one token. It stops at the end of the input and
     /// at a blank line in the group.
-    fn meta_argument_tokens(&mut self) -> R<Vec<Tok>> {
+    pub(super) fn meta_argument_tokens(&mut self) -> R<Vec<Tok>> {
         let mut line_ends = 0;
         while let Some(tok) = self.peek_raw().filter(|tok| {
             matches!(
@@ -941,5 +880,74 @@ impl Cold<'_, '_, '_> {
             self.stop_at(line + 2, 1, "unexpected ()")?;
         }
         Ok(tokens)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum BlockInlineWrap {
+    Emph,
+    Strong,
+    Underline,
+    SmallCaps,
+    SansSerif,
+    Roman,
+    Upright,
+    Medium,
+    Nodecor,
+    Code,
+}
+
+impl BlockInlineWrap {
+    fn from_name(name: &str) -> Self {
+        match name {
+            "emph" | "textit" | "textsl" => Self::Emph,
+            "textbf" => Self::Strong,
+            "underline" => Self::Underline,
+            "textsc" => Self::SmallCaps,
+            "textsf" => Self::SansSerif,
+            "textrm" => Self::Roman,
+            "textup" => Self::Upright,
+            "textmd" => Self::Medium,
+            "textnormal" => Self::Nodecor,
+            _ => Self::Code,
+        }
+    }
+
+    fn apply(self, inlines: &mut Vec<Inline>) {
+        if inlines.is_empty() {
+            return;
+        }
+        match self {
+            Self::Code => {
+                let mut out = Inlines::default();
+                code_inlines_into(inlines, &mut out);
+                *inlines = out.0;
+            }
+            other => {
+                let taken = std::mem::take(inlines);
+                let wrapped = match other {
+                    Self::Emph => Inline::Emph(taken),
+                    Self::Strong => Inline::Strong(taken),
+                    Self::Underline => Inline::Underline(taken),
+                    Self::SmallCaps => Inline::SmallCaps(taken),
+                    Self::SansSerif => {
+                        Inline::span(Attr::new("", vec!["sans-serif".into_text()], vec![]), taken)
+                    }
+                    Self::Roman => {
+                        Inline::span(Attr::new("", vec!["roman".into_text()], vec![]), taken)
+                    }
+                    Self::Upright => {
+                        Inline::span(Attr::new("", vec!["upright".into_text()], vec![]), taken)
+                    }
+                    Self::Medium => {
+                        Inline::span(Attr::new("", vec!["medium".into_text()], vec![]), taken)
+                    }
+                    Self::Nodecor | Self::Code => {
+                        Inline::span(Attr::new("", vec!["nodecor".into_text()], vec![]), taken)
+                    }
+                };
+                inlines.push(wrapped);
+            }
+        }
     }
 }

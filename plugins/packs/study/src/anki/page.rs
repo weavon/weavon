@@ -8,11 +8,11 @@ use weavon_ast::json::ToJson;
 use weavon_ast::json::value_to_json;
 use weavon_ast::{Attr, Block, PANDOC_API_VERSION};
 use weavon_plugin_kit::doc::{text_cell, words};
-use weavon_plugin_kit::work::Work;
+use weavon_plugin_kit::work::{Work, check_fuel};
 use weavon_plugin_sdk::Failure;
 
-use super::collection::{Collection, DeckPath, Note, NoteType};
-use super::field::{self, is_mark};
+use super::collection::{Collection, Note, NoteType};
+use super::field;
 
 const MAX_LEVEL: usize = 6;
 const FLUSH_BYTES: usize = 64 << 10;
@@ -33,7 +33,7 @@ struct Page<'a> {
 }
 
 pub(super) fn write(
-    collection: Collection,
+    collection: &Collection,
     work: &Work,
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
@@ -47,10 +47,10 @@ pub(super) fn write(
         json: start.into_bytes(),
         work,
     };
-    let mut last = DeckPath::new();
+    let mut last: &[String] = &[];
     let mut is_first = true;
     for (path, notes) in decks {
-        let mut names = path.iter().zip(&last);
+        let mut names = path.iter().zip(last);
         let same = names.position(|(name, last)| name != last);
         let same = same.unwrap_or(path.len().min(last.len()));
         for (level, name) in path.iter().enumerate().skip(same) {
@@ -61,7 +61,7 @@ pub(super) fn write(
             encode(&heading, &mut page.json);
         }
         last = path;
-        let mut by_type: BTreeMap<i64, Vec<Note>> = BTreeMap::new();
+        let mut by_type: BTreeMap<i64, Vec<&Note>> = BTreeMap::new();
         for note in notes {
             by_type.entry(note.note_type).or_default().push(note);
         }
@@ -91,17 +91,24 @@ impl Page<'_> {
         result.map_err(|_| Failure::Output)
     }
 
-    fn table(&mut self, note_type: Option<&NoteType>, notes: &[Note]) -> Result<(), Failure> {
+    fn flush_large(&mut self) -> Result<(), Failure> {
+        if self.json.len() > FLUSH_BYTES {
+            self.flush()?;
+        }
+        Ok(())
+    }
+
+    fn table(&mut self, note_type: Option<&NoteType>, notes: &[&Note]) -> Result<(), Failure> {
         let mut has_text: Vec<bool> = Vec::new();
         for note in notes {
-            for (at, field) in note.fields().enumerate() {
+            for (at, field) in note.fields().map(|(field, _)| field).enumerate() {
                 match has_text.get_mut(at) {
                     Some(has_text) => *has_text |= !field.is_empty(),
                     None => has_text.push(!field.is_empty()),
                 }
             }
         }
-        let has_tags = notes.iter().any(Note::has_tags);
+        let has_tags = notes.iter().any(|note| note.has_tags());
         let shown = has_text.iter().filter(|has_text| **has_text).count();
         let columns = shown + usize::from(has_tags);
 
@@ -115,23 +122,18 @@ impl Page<'_> {
         let names = note_type.map_or(&[][..], |note_type| &note_type.fields);
         let name_bytes = caption.len() + names.iter().map(String::len).sum::<usize>();
         self.work.spend(name_bytes, UNITS_PER_NAME_BYTE)?;
-        let names = names.iter().map(String::as_str);
-        let names = names.chain(std::iter::repeat("")).take(has_text.len());
-        self.row(
-            names,
-            has_tags.then_some("Tags"),
-            &has_text,
-            false,
-            |name| Ok(text_cell(name)),
-        )?;
+        let names = names.iter().map(|name| (name.as_str(), true));
+        let tags = has_tags.then_some(("Tags", false));
+        self.row(names, tags, &has_text, |name| Ok(text_cell(name)))?;
         self.push(&format!("]],[[{ATTR},0,[],["));
         let work = self.work;
         for (at, note) in notes.iter().enumerate() {
             if at > 0 {
                 self.push(",");
             }
-            let tags = has_tags.then_some(note.tags.as_str());
-            self.row(note.fields(), tags, &has_text, !note.has_marks, |text| {
+            check_fuel(note.units)?;
+            let tags = has_tags.then_some(note.tags());
+            self.row(note.fields(), tags, &has_text, |text| {
                 field::blocks(text, work)
             })?;
         }
@@ -141,49 +143,47 @@ impl Page<'_> {
 
     fn row<'f>(
         &mut self,
-        fields: impl Iterator<Item = &'f str>,
-        tags: Option<&str>,
+        fields: impl Iterator<Item = (&'f str, bool)>,
+        tags: Option<(&'f str, bool)>,
         has_text: &[bool],
-        is_words: bool,
         blocks: impl Fn(&str) -> Result<Vec<Block>, Failure>,
     ) -> Result<(), Failure> {
         self.push(r#"[["",[],[]],["#);
         let mut is_first = true;
-        let fields = fields.chain(std::iter::repeat("")).zip(has_text);
+        let fields = fields.chain(std::iter::repeat(("", false))).zip(has_text);
         let fields = fields.filter(|(_, has_text)| **has_text);
-        for text in fields.map(|(field, _)| field).chain(tags) {
+        for (text, has_mark) in fields.map(|(field, _)| field).chain(tags) {
             self.separate(&mut is_first);
             self.push(r#"[["",[],[]],{"t":"AlignDefault"},1,1,"#);
-            if is_words || !text.bytes().any(is_mark) {
-                self.push("[");
-                self.push_words(text);
-                self.push("]]");
-            } else {
+            if has_mark {
                 encode(&blocks(text)?, &mut self.json);
                 self.push("]");
+            } else {
+                self.push("[");
+                self.push_words(text)?;
+                self.push("]]");
             }
         }
         self.push("]]");
-        if self.json.len() > FLUSH_BYTES {
-            self.flush()?;
-        }
-        Ok(())
+        self.flush_large()
     }
 
-    fn push_words(&mut self, text: &str) {
+    fn push_words(&mut self, text: &str) -> Result<(), Failure> {
         let words = text
             .as_bytes()
-            .split(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r'))
-            .filter(|word| !word.is_empty());
-        let mut start: &[u8] = br#"{"t":"Plain","c":[{"t":"Str","c":""#;
+            .split(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r'));
+        let mut words = words.filter(|word| !word.is_empty());
+        let Some(first) = words.next() else {
+            return Ok(());
+        };
+        self.push(r#"{"t":"Plain","c":[{"t":"Str","c":""#);
+        self.json.extend_from_slice(first);
         for word in words {
-            self.json.extend_from_slice(start);
+            self.push(r#""},{"t":"Space"},{"t":"Str","c":""#);
             self.json.extend_from_slice(word);
-            self.json.extend_from_slice(br#""}"#);
-            start = br#",{"t":"Space"},{"t":"Str","c":""#;
+            self.flush_large()?;
         }
-        if start.starts_with(b",") {
-            self.json.extend_from_slice(b"]}");
-        }
+        self.push(r#""}]}"#);
+        Ok(())
     }
 }

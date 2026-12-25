@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use weavon_plugin_kit::work::Work;
+use weavon_plugin_kit::work::{Work, check_fuel};
 use weavon_plugin_sdk::Failure;
 
 use crate::grow;
@@ -26,6 +26,8 @@ const UNITS_PER_PAGE: u64 = 700;
 /// The measured fuel of a row with no value, and of each byte of its header.
 const UNITS_PER_ROW: u64 = 200;
 const UNITS_PER_HEADER_BYTE: u64 = 50;
+/// The measured fuel to scan one byte of a long record.
+const UNITS_PER_OVERFLOW_BYTE: u64 = 6;
 /// The measured fuel to read a byte of a text and to find its fields.
 const UNITS_PER_ASCII_BYTE: u64 = 16;
 const UNITS_PER_UTF8_BYTE: u64 = 34;
@@ -439,6 +441,7 @@ impl<'w, 'a> Walk<'w, 'a> {
             grow(&mut payload, count, len)?;
             payload.extend_from_slice(content.get(..count).unwrap_or_default());
         }
+        check_fuel(len as u64 * UNITS_PER_OVERFLOW_BYTE)?;
         Ok(payload)
     }
 

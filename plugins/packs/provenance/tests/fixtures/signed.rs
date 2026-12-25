@@ -5,9 +5,10 @@ use super::credential::sized;
 use super::der::{
     CertificateParts, GENERALIZED_TIME, StampParts, UTC_TIME, certificate, certificate_from,
     certificate_with, certificate_with_fields, common_name, element, extensions, ocsp_response,
-    ocsp_response_at, ocsp_response_with, ocsp_response_with_data, ocsp_response_with_fields,
-    ocsp_response_with_no_answer, organization, revocation_list, rsassa_pss, sequence, stamp,
-    stamp_from, stamp_info, stamp_response, stamp_response_with, stamp_with,
+    ocsp_response_at, ocsp_response_of, ocsp_response_with, ocsp_response_with_data,
+    ocsp_response_with_fields, ocsp_response_with_no_answer, organization, revocation_list,
+    rsassa_pss, sequence, stamp, stamp_from, stamp_info, stamp_response, stamp_response_with,
+    stamp_with,
 };
 use super::tampered::{FORGED, signed_with, signed_with_parts};
 
@@ -148,7 +149,7 @@ pub(crate) fn wrong_structures() -> Vec<(&'static str, Value)> {
         let attribute = sequence(&[b"\x06\x03\x2A\x03\x04", &element(0x31, value)]);
         element(0xA1, &attribute)
     };
-    vec![
+    let mut structures = vec![
         (
             "a certificate check with a text in the place of its data",
             answer(ocsp_response_with_data(&long)),
@@ -288,7 +289,13 @@ pub(crate) fn wrong_structures() -> Vec<(&'static str, Value)> {
                 ..StampParts::default()
             }),
         ),
-    ]
+    ];
+    structures.extend(
+        names_with_a_number()
+            .iter()
+            .flat_map(|name| structures_with_name(name)),
+    );
+    structures
 }
 
 /// A time stamp and a certificate check with each part that is optional.
@@ -305,11 +312,12 @@ pub(crate) fn full_structures() -> Vec<(&'static str, Value)> {
         &element(0xA1, &extensions[2..]),
     ];
     let info = stamp_info(TIME, &last.concat());
+    let name = [common_name(0x0C, b"A name"), organization(0x13, b"A place")].concat();
     let attribute = sequence(&[b"\x06\x03\x2A\x03\x04", &element(0x31, &extensions)]);
     let parts = StampParts {
         digest_parameter: &[5, 0],
         signature_parameters: &rsassa_pss(),
-        revocations: &element(0xA1, &revocation_list(&extensions)),
+        revocations: &element(0xA1, &revocation_list(b"", &extensions)),
         attributes: &element(0xA1, &attribute),
         ..StampParts::default()
     };
@@ -317,7 +325,8 @@ pub(crate) fn full_structures() -> Vec<(&'static str, Value)> {
     let next_time = element(0xA0, &element(GENERALIZED_TIME, LATER_TIME));
     let more = [next_time, element(0xA1, &extensions)].concat();
     let answer = revocation(ocsp_response_with_fields(&more));
-    vec![
+    let mut structures = structures_with_name(&name).to_vec();
+    structures.extend([
         (
             "a time stamp with each part",
             Value::map([("sigTst2", stamps([stamp_from(&info, &parts)]))]),
@@ -343,7 +352,47 @@ pub(crate) fn full_structures() -> Vec<(&'static str, Value)> {
             "a certificate check with each part",
             Value::map([("rVals", answer)]),
         ),
+    ]);
+    structures
+}
+
+/// Each structure that has a name which the output does not show. `name` has the
+/// parts of the name.
+fn structures_with_name(name: &[u8]) -> [(&'static str, Value); 4] {
+    let stamp2 = |stamp| Value::map([("sigTst2", stamps([stamp]))]);
+    let from = |parts: StampParts| stamp2(stamp_from(&stamp_info(TIME, b""), &parts));
+    let authority = element(0xA0, &element(0xA4, &sequence(&[name])));
+    let extensions = extensions(b"\x03\x02\x07\x80");
+    [
+        (
+            "a certificate check with the name of its authority",
+            Value::map([("rVals", revocation(ocsp_response_of(name)))]),
+        ),
+        (
+            "a time stamp with the name of its authority",
+            stamp2(stamp_with(&stamp_info(TIME, &authority), b"")),
+        ),
+        (
+            "a time stamp with the name of the issuer of its signer",
+            from(StampParts {
+                issuer: name,
+                ..StampParts::default()
+            }),
+        ),
+        (
+            "a time stamp with the name of the issuer of its revocation list",
+            from(StampParts {
+                revocations: &element(0xA1, &revocation_list(name, &extensions)),
+                ..StampParts::default()
+            }),
+        ),
     ]
+}
+
+/// A name whose common name, or whose organization, is a number.
+fn names_with_a_number() -> [Vec<u8>; 2] {
+    const INTEGER: u8 = 2;
+    [common_name(INTEGER, &[5]), organization(INTEGER, &[5])]
 }
 
 pub(crate) fn full_certificate() -> Vec<u8> {
@@ -536,8 +585,19 @@ pub(crate) fn wrong_unsigned_certificates() -> Vec<(&'static str, Vec<u8>)> {
         ("a text in the place of a certificate", FORGED.into()),
         ("an empty list of certificates", Value::Array(Vec::new())),
     ];
+    let numbers = names_with_a_number().map(|name| {
+        let certificate = certificate_from(&CertificateParts {
+            name: &name,
+            ..CertificateParts::default()
+        });
+        (
+            "a certificate with a number in its name",
+            Value::Bytes(certificate),
+        )
+    });
+    let cases = cases.into_iter().chain(numbers);
     let cases = cases.map(|(name, certificate)| (name, unsigned_certificate(certificate)));
-    cases.into()
+    cases.collect()
 }
 
 pub(crate) fn two_times() -> Vec<(&'static str, Value)> {

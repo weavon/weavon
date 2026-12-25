@@ -372,14 +372,14 @@ fn write_note(
 ) -> Result<(), Failure> {
     let title = note.child_local("title").map(text).unwrap_or_default();
     let id = format!("note-{number}");
-    doc.block(&Block::header(
+    doc.block(Block::header(
         1,
         Attr::new(id, vec![], vec![]),
         words(&title),
     ))?;
     let fields = fields(note);
     if !fields.is_empty() {
-        doc.block(&Block::DefinitionList(fields))?;
+        doc.block(Block::DefinitionList(fields))?;
     }
     let resources: Vec<Resource> = note
         .children_local("resource")
@@ -396,7 +396,7 @@ fn write_note(
     if resources.is_empty() {
         return Ok(());
     }
-    doc.block(&Block::header(2, Attr::default(), words("Attachments")))?;
+    doc.block(Block::header(2, Attr::default(), words("Attachments")))?;
     let items = resources
         .iter()
         .map(|resource| {
@@ -415,7 +415,7 @@ fn write_note(
             vec![Block::Plain(inlines)]
         })
         .collect();
-    doc.block(&Block::BulletList(items))
+    doc.block(Block::BulletList(items))
 }
 
 pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {

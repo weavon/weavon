@@ -2,17 +2,22 @@
 //! the files of one digital object, their metadata, and their structure.
 
 use std::collections::{HashMap, HashSet};
+use std::mem::ManuallyDrop;
 
 use weavon_archive::xml::XmlElement;
-use weavon_ast::{Block, Inline};
-use weavon_plugin_kit::doc::{text_cell, words};
+use weavon_plugin_kit::doc::{Cell, Item};
 use weavon_plugin_sdk::{Failure, Output};
 
 use super::premis::{NAMESPACE, Premis, check_digest};
 use crate::digest::Algorithm;
 use crate::finding::Findings;
-use crate::page::{Cell, Page, code, code_cell};
-use crate::xml::{Writer, child_text, descendants, plain_text, value};
+use crate::page::{Page, Value};
+use crate::xml::{
+    Writer, check_read, check_texts, child_text, descendants, plain_text, sort_by_text, value,
+};
+
+/// The measured fuel to read an element, without the PREMIS metadata.
+const UNITS_PER_ELEMENT: u64 = 700;
 
 /// A file of the file section.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -88,7 +93,7 @@ impl<'e> Division<'e> {
         }
     }
 
-    fn collect_files(&self, found: &mut HashSet<&'e str>) {
+    fn collect_files(&self, found: &mut Vec<&'e str>) {
         found.extend(&self.files);
         for child in &self.children {
             child.collect_files(found);
@@ -127,10 +132,17 @@ fn files<'e>(element: &'e XmlElement, usage: &'e str, found: &mut Vec<File<'e>>)
 
 impl<'e> Mets<'e> {
     /// Reads the element `mets`.
-    pub fn parse(root: &'e XmlElement) -> Mets<'e> {
+    ///
+    /// # Errors
+    ///
+    /// [`Failure::Limit`] when the host does not have the fuel to read the element, and
+    /// the errors of [`Premis::parse`].
+    pub fn parse(root: &'e XmlElement) -> Result<Mets<'e>, Failure> {
+        check_read(root, UNITS_PER_ELEMENT)?;
         let header = root.child_local("metsHdr");
         let agents = header.into_iter().flat_map(|h| h.children_local("agent"));
-        let mut mets = Mets {
+        // After a failure the run ends, so it uses no fuel to release the document.
+        let mut mets = ManuallyDrop::new(Mets {
             object_id: value(root, "OBJID"),
             label: value(root, "LABEL"),
             kind: value(root, "TYPE"),
@@ -150,28 +162,34 @@ impl<'e> Mets<'e> {
                 .map(Division::parse)
                 .collect(),
             ..Mets::default()
-        };
+        });
         for section in root.children_local("dmdSec") {
             dublin_core(section, &mut mets.description);
-        }
-        for section in root.children_local("amdSec") {
-            for data in descendants(section, "xmlData") {
-                mets.premis.read(data);
-            }
         }
         for section in root.children_local("fileSec") {
             files(section, "", &mut mets.files);
         }
-        mets
+        for section in root.children_local("amdSec") {
+            check_read(section, UNITS_PER_ELEMENT)?;
+            for data in descendants(section, "xmlData") {
+                mets.premis.read(data)?;
+            }
+        }
+        Ok(ManuallyDrop::into_inner(mets))
     }
 
     /// Checks the identifiers of the files, the digests, the structural map,
     /// and the preservation metadata.
-    pub fn check(&self) -> Findings {
+    ///
+    /// # Errors
+    ///
+    /// [`Failure::Limit`] when the host does not have the fuel for the checks.
+    pub fn check(&self) -> Result<Findings, Failure> {
         let mut findings = Findings::default();
-        let mut ids = HashSet::new();
+        let mut ids = HashSet::with_capacity(self.files.len());
         for file in &self.files {
             let item = file.name();
+            check_texts(&[item, file.id])?;
             if !file.id.is_empty() && !ids.insert(file.id) {
                 findings.error(item, "Two files have the same identifier.");
             }
@@ -180,28 +198,37 @@ impl<'e> Mets<'e> {
             }
             match (file.algorithm, file.digest) {
                 (_, "") => findings.warning(item, "The file has no digest."),
-                (algorithm, digest) => check_digest(item, algorithm, digest, &mut findings),
+                (algorithm, digest) => check_digest(item, algorithm, digest, &mut findings)?,
             }
         }
         if self.structure.is_empty() {
             findings.error("structMap", "The document has no structural map.");
         }
-        let mut used = HashSet::new();
+        let mut named = Vec::new();
         for division in &self.structure {
-            division.collect_files(&mut used);
+            division.collect_files(&mut named);
         }
-        let mut unknown: Vec<&&str> = used.iter().filter(|id| !ids.contains(**id)).collect();
-        unknown.sort_unstable();
+        let mut used = HashSet::with_capacity(named.len());
+        let mut unknown = Vec::new();
+        for id in named {
+            check_texts(&[id])?;
+            if used.insert(id) && !ids.contains(id) {
+                unknown.push(id);
+            }
+        }
+        sort_by_text(&mut unknown, |id| id)?;
         for id in unknown {
-            findings.error(*id, "The structural map names a file that does not exist.");
+            check_texts(&[id])?;
+            findings.error(id, "The structural map names a file that does not exist.");
         }
         for file in &self.files {
+            check_texts(&[file.name(), file.id])?;
             if !self.structure.is_empty() && !used.contains(file.id) {
                 findings.warning(file.name(), "The structural map does not name the file.");
             }
         }
-        self.premis.check_into(&mut findings);
-        findings
+        self.premis.check_into(&mut findings)?;
+        Ok(findings)
     }
 
     /// Writes the document as METS 1 with PREMIS 3 metadata.
@@ -367,34 +394,49 @@ impl Division<'_> {
         }
         xml.close();
     }
+}
 
-    fn blocks(&self, files: &HashMap<&str, &str>) -> Cell {
-        let mut text = Vec::new();
-        for part in [words(self.label), words(self.kind)] {
-            if part.is_empty() {
-                continue;
+/// An item of the list that shows the structural map.
+#[derive(Clone, Copy)]
+struct Part<'m> {
+    content: PartContent<'m>,
+    /// The name of each file, by its identifier.
+    names: &'m HashMap<&'m str, &'m str>,
+}
+
+#[derive(Clone, Copy)]
+enum PartContent<'m> {
+    Division(&'m Division<'m>),
+    File(&'m str),
+}
+
+impl Item for Part<'_> {
+    fn texts(&self) -> (Cell, Cell) {
+        let division = match self.content {
+            PartContent::Division(division) => division,
+            PartContent::File(id) => {
+                let name = self.names.get(id).copied().unwrap_or(id);
+                return (Cell::code(name), Cell::default());
             }
-            if text.is_empty() {
-                text = part;
-            } else {
-                text.extend([Inline::Space, Inline::Emph(part)]);
-            }
+        };
+        let label = Cell::text(division.label);
+        let kind = Cell::text(division.kind);
+        match (label.is_empty(), kind.is_empty()) {
+            (false, _) => (label, kind),
+            (true, false) => (kind, label),
+            (true, true) => (Cell::text("Division"), label),
         }
-        if text.is_empty() {
-            text = words("Division");
-        }
-        let names = self
-            .files
-            .iter()
-            .map(|id| vec![Block::Plain(code(files.get(id).unwrap_or(id)))]);
-        let items: Vec<Cell> = names
-            .chain(self.children.iter().map(|child| child.blocks(files)))
-            .collect();
-        let mut blocks = vec![Block::Plain(text)];
-        if !items.is_empty() {
-            blocks.push(Block::BulletList(items));
-        }
-        blocks
+    }
+
+    fn children(&self) -> Vec<Self> {
+        let PartContent::Division(division) = self.content else {
+            return Vec::new();
+        };
+        let files = division.files.iter().map(|id| PartContent::File(id));
+        let divisions = division.children.iter().map(PartContent::Division);
+        let contents = files.chain(divisions);
+        let names = self.names;
+        contents.map(|content| Part { content, names }).collect()
     }
 }
 
@@ -442,61 +484,61 @@ fn dublin_core<'e>(element: &'e XmlElement, found: &mut Vec<(&'e str, &'e str)>)
 }
 
 pub(crate) fn write(root: &XmlElement, output: &mut Output) -> Result<(), Failure> {
-    let mets = Mets::parse(root);
+    let mets = ManuallyDrop::new(Mets::parse(root)?);
     let title = [mets.label, mets.object_id, "METS document"];
     let title = title.into_iter().find(|text| !text.is_empty());
     let mut page = Page::start(output, title.unwrap_or_default())?;
-    let mut facts = vec![
-        ("Object", code(mets.object_id)),
-        ("Type", words(mets.kind)),
-        ("Created", words(mets.created)),
-        ("Files", words(&mets.files.len().to_string())),
+    let facts = [
+        ("Object", Cell::code(mets.object_id)),
+        ("Type", Cell::text(mets.kind)),
+        ("Created", Cell::text(mets.created)),
+        ("Files", Cell::text(&mets.files.len().to_string())),
     ];
-    for (role, kind, name) in &mets.agents {
+    let agents = mets.agents.iter().map(|(role, kind, name)| {
         let kind = if kind.is_empty() {
             String::new()
         } else {
             format!(" ({})", kind.to_lowercase())
         };
         let text = format!("{name}, {}{kind}", role.to_lowercase());
-        facts.push(("Agent", words(&text)));
-    }
-    page.facts(facts)?;
-    page.findings(&mets.check())?;
+        ("Agent", Cell::text(&text))
+    });
+    page.facts(facts.into_iter().chain(agents))?;
+    page.findings(&mets.check()?)?;
     if !mets.description.is_empty() {
         page.heading(1, "Description")?;
         page.facts(
             mets.description
                 .iter()
-                .map(|(name, text)| (*name, words(text))),
+                .map(|(name, text)| (*name, Cell::text(text))),
         )?;
     }
     if !mets.files.is_empty() {
         page.heading(1, "Files")?;
-        let rows = mets.files.iter().map(|file| {
-            vec![
-                code_cell(file.name()),
-                text_cell(file.usage),
-                text_cell(file.mime),
-                text_cell(file.size),
-                text_cell(file.algorithm),
-                code_cell(file.digest),
+        let head = ["File", "Use", "Media type", "Bytes", "Algorithm", "Digest"];
+        page.table_of(head, &mets.files, |file| {
+            [
+                Value::code(file.name()),
+                Value::text(file.usage),
+                Value::text(file.mime),
+                Value::text(file.size),
+                Value::text(file.algorithm),
+                Value::code(file.digest),
             ]
-        });
-        page.table(
-            &["File", "Use", "Media type", "Bytes", "Algorithm", "Digest"],
-            rows.collect(),
-        )?;
+        })?;
     }
     if !mets.structure.is_empty() {
         page.heading(1, "Structure")?;
-        let names = mets
-            .files
-            .iter()
-            .map(|file| (file.id, file.name()))
-            .collect();
-        let items = mets.structure.iter().map(|part| part.blocks(&names));
-        page.block(&Block::BulletList(items.collect()))?;
+        let mut names = HashMap::with_capacity(mets.files.len());
+        for file in &mets.files {
+            check_texts(&[file.id])?;
+            names.insert(file.id, file.name());
+        }
+        let parts = mets.structure.iter().map(|division| Part {
+            content: PartContent::Division(division),
+            names: &names,
+        });
+        page.nested_list(&parts.collect::<Vec<_>>())?;
     }
     mets.premis.write_tables(&mut page)?;
     page.finish()

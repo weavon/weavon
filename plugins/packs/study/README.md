@@ -152,22 +152,21 @@ The content of an HTML element in more elements than `MAX_DEPTH` in `src/anki/fi
 
 The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. A collection that needs more memory than the limit of the host ends with `Limit` when the plugin decompresses it.
 
-The plugin cannot read the fuel limit of the host. So the steps that can give no text have a fixed budget (`UNITS` in `src/anki/mod.rs`), which fits the restricted limit. Examples of these steps are a row, a card, and each code of the compressed data. Each step takes its measured fuel from the budget, and a collection that needs more ends with `Limit`.
+The plugin reads the fuel limit of the host at the start of the run, and its budgets scale with this limit. The steps that can give no text have the budget `Caps::budget` in `src/anki/fuel.rs`. Examples of these steps are a row, a card, and each code of the compressed data. Each step takes its measured fuel from the budget, and a collection that needs more ends with `Limit`.
 
-The plugin reads all notes before it writes the first text, and it adds the measured fuel to write each note (`src/anki/fuel.rs`). A collection of usual notes can use more fuel than the budget, but not more than the default limit gives. A usual note has two cards or less, and its text, marks, and fields need little fuel. When too much of the fuel is not for usual notes, the full collection must fit the budget. The other result is `Limit`. The plugin does these checks with each limit of the host, so a limit of 500 million does not permit a larger collection.
+The plugin reads all notes before it writes the first text, and it adds the measured fuel to write each note (`src/anki/fuel.rs`). A collection of usual notes can use more fuel than the budget. A usual note has two cards or less, and its text, marks, and fields need little fuel. When too much of the fuel is not for usual notes, the full collection must fit the budget. The other result is `Limit`. Before each row of the output, the plugin also asks the host for the fuel that is left. So a collection with too many notes ends with `Limit`.
 
-- With the default limit, a collection ends with success or with a `Failure`.
-- With the restricted limit, a collection of too many usual notes ends with `OutOfFuel`, also when it has an error after its notes.
+A quiz has a budget to read it and a check before its first text (`src/quiz/fuel.rs`). The budget has a price for each byte and for each mark, for example a comma or a line end. The check adds the measured fuel to read the quiz and to write its texts, marks, bubbles, and tables. The largest total scales with the fuel limit of the host, and it is larger for a usual quiz. A quiz that does not fit ends with `Limit`. The plugin takes the fuel to add the values of YAML aliases, and the fuel of the `%TAG` lines, from the budget to read. So a quiz with too many aliases or too long tags ends with `Limit`, also when it has an error.
 
-A quiz has a budget to read it and a check before its first text (`src/quiz/fuel.rs`). The budget has a price for each byte and for each mark, for example a comma or a line end. The check adds the measured fuel to read the quiz and to write its texts, marks, bubbles, and tables. A usual quiz must fit the default limit, and a different quiz must fit the restricted limit. The other result is `Limit`. A limit of 500 million does not permit a longer quiz. With the restricted limit, a quiz with too many usual questions ends with `OutOfFuel`, also when it has an error. The plugin takes the fuel to add the values of YAML aliases, and the fuel of the `%TAG` lines, from the budget to read. So a quiz with too many aliases or too long tags ends with `Limit`, also when it has an error.
-
-| Content | Fuel | Restricted limit, 25 million | Library default, 50 million |
+| Content | Fuel | `weavon --sandbox`, 25 million | `weavon`, 500 million |
 | --- | --- | --- | --- |
-| One note with two short fields and no HTML | approximately 17,000 to 18,000 | 1,300 notes | 2,000 notes |
-| One note with two fields of 8 words and no HTML | approximately 32,000 to 33,000 | 700 notes | 1,100 notes |
-| One note with two short fields and one bold word | approximately 28,000 | 800 notes | 1,500 notes |
-| One byte of a collection with no compression | approximately 12 | 1,800,000 | the same |
-| One question of 13 words with four choices | approximately 165,000 | 150 questions | 300 questions |
+| One note with two short fields and no HTML | approximately 17,500 | 1,350 notes | 28,000 notes |
+| One note with two fields of 8 words and no HTML | approximately 25,000 | 950 notes | 20,000 notes |
+| One note with two short fields and one bold word | approximately 30,500 | 750 notes | 16,000 notes |
+| One byte of a collection with no compression, without its notes | approximately 12 | 1,800,000 | 28,000,000 |
+| One question of 13 words with four choices | approximately 120,000 | 190 questions | 1,950 questions |
+
+The text of a note uses approximately 85 to 130 fuel for each byte. A collection with four million letters converts with 500 million when most of its words are long. When most of its words are short, or when each note has HTML, the result can be `Limit`.
 
 A media file uses approximately 200 fuel, because the plugin reads only its name in the package.
 

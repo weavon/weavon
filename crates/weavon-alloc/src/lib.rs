@@ -13,6 +13,8 @@ mod lazy_imports;
 pub use lazy_imports::lazy_imports;
 
 pub mod arena;
+#[cfg(target_os = "macos")]
+pub mod macos_acl;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::num::NonZeroUsize;

@@ -371,7 +371,7 @@ mod tests {
         );
         assert_eq!(
             parse_locale("", 128).unwrap_err().to_string(),
-            "CiteprocXMLError: Missing root element"
+            "CiteprocXMLError: 1:1: expected the root element"
         );
     }
 }

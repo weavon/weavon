@@ -21,6 +21,7 @@ use weavon_core::pack::{
     SigningKey, verify_pack,
 };
 use weavon_core::{Context, PureHost};
+use weavon_plugin_sdk::{Entry, Failure, run_on_bytes_with_fuel};
 use weavon_wasm_filter::{PluginError, PluginLimits, run_plugin_to_writer_with_context};
 
 use crate::zip::LOCAL;
@@ -481,19 +482,128 @@ pub fn module(package: &str) -> &'static Module {
     module
 }
 
-/// Runs `module` on `input` with `PluginLimits::restricted()`, and gives
-/// the fuel that the run used, or its error, and the output.
-pub fn run(module: &Module, input: &[u8]) -> (Result<u64, PluginError>, Vec<u8>) {
+/// The limits of `weavon` without `--sandbox`.
+pub fn usual_limits() -> PluginLimits {
+    let mut limits = PluginLimits::default();
+    limits.max_fuel = 500_000_000;
+    limits
+}
+
+/// Runs `module` on `input` with `limits`, and gives the fuel that the run used,
+/// or its error, and the output.
+pub fn run_with(
+    module: &Module,
+    input: &[u8],
+    limits: &PluginLimits,
+) -> (Result<u64, PluginError>, Vec<u8>) {
     let context = Context::new(Box::new(PureHost::sandboxed()));
     let mut output = Vec::new();
     let result = run_plugin_to_writer_with_context(
         &module.bytes,
         &SliceSource(input),
         &mut output,
-        &PluginLimits::restricted(),
+        limits,
         &context,
     );
     (result.map(|stats| stats.fuel_used), output)
+}
+
+/// Runs `module` on `input` with `PluginLimits::restricted()`.
+pub fn run(module: &Module, input: &[u8]) -> (Result<u64, PluginError>, Vec<u8>) {
+    run_with(module, input, &PluginLimits::restricted())
+}
+
+/// The status that `module` gives for `input` with `limits`, and the output. The
+/// run must end with a status, not with an error of the host.
+pub fn status(module: &Module, input: &[u8], limits: &PluginLimits) -> (i32, Vec<u8>) {
+    match run_with(module, input, limits) {
+        (Ok(_), output) => (0, output),
+        (Err(PluginError::PluginReturned(status)), output) => (status, output),
+        (Err(error), _) => panic!("the plugin gives a status, not {error:?}"),
+    }
+}
+
+/// The words "limit of one run." in Pandoc JSON.
+const PARTIAL: &str = concat!(
+    r#"{"t":"Str","c":"limit"},{"t":"Space"},{"t":"Str","c":"of"},{"t":"Space"},"#,
+    r#"{"t":"Str","c":"one"},{"t":"Space"},{"t":"Str","c":"run."}"#
+);
+
+/// Runs `module` and its native `entry` on each of `files`, which are a name, an
+/// input, and a status. The restricted limits, the default limits of the host, and
+/// [`usual_limits`] must give this status and the output of the native entry.
+///
+/// Two differences are correct. A file with the status [`Failure::Limit`] must give it
+/// only in a restricted run. The native entry counts no fuel, so the module can do
+/// fewer checks, and its output then has the text `PARTIAL`.
+pub fn check_statuses(module: &Module, entry: Entry, files: &[(&str, Vec<u8>, i32)]) {
+    const LIMIT: i32 = Failure::Limit.status();
+    let restricted = PluginLimits::restricted();
+    let check = |limits: &PluginLimits| {
+        let units = limits.max_fuel;
+        for (name, input, expected) in files {
+            let native = run_on_bytes_with_fuel(entry, input, units);
+            let (status, output) = status(module, input, limits);
+            if *expected != LIMIT || units == restricted.max_fuel {
+                assert_eq!(status, *expected, "{name}, {units} units");
+            }
+            if status != LIMIT {
+                assert_eq!(status, native.status, "{name}, {units} units");
+                let is_partial = String::from_utf8_lossy(&output).contains(PARTIAL);
+                let is_same = is_partial || output == native.output;
+                assert!(is_same, "{name}, {units} units: the output is different");
+            }
+        }
+    };
+    in_each_limit(&check);
+}
+
+fn in_each_limit(check: &(dyn Fn(&PluginLimits) + Sync)) {
+    let limits = [
+        PluginLimits::restricted(),
+        PluginLimits::default(),
+        usual_limits(),
+    ];
+    with_limits(limits, check);
+}
+
+fn with_limits(limits: [PluginLimits; 3], check: &(dyn Fn(&PluginLimits) + Sync)) {
+    std::thread::scope(|scope| {
+        for limits in limits {
+            scope.spawn(move || check(&limits));
+        }
+    });
+}
+
+/// Runs `module` on each of `files`, which are a name and an input, with the limits
+/// of [`check_statuses`]. The run must succeed or end with [`Failure::Limit`]. It must
+/// not use all the fuel or all the memory of the host.
+pub fn check_no_host_error(module: &Module, files: &[(String, Vec<u8>)]) {
+    in_each_limit(&|limits| no_host_error(module, files, limits));
+}
+
+/// Runs `module` on each of `files`, which are a name and an input, in hosts that have
+/// less fuel than [`PluginLimits::restricted`]. The run must succeed or end with
+/// [`Failure::Limit`].
+pub fn check_low_fuel(module: &Module, files: &[(String, Vec<u8>)]) {
+    let limits = [10_000, 100_000, 1_000_000].map(|fuel| {
+        let mut limits = PluginLimits::restricted();
+        limits.max_fuel = fuel;
+        limits
+    });
+    with_limits(limits, &|limits| no_host_error(module, files, limits));
+}
+
+fn no_host_error(module: &Module, files: &[(String, Vec<u8>)], limits: &PluginLimits) {
+    for (name, input) in files {
+        let (result, _) = run_with(module, input, limits);
+        let is_correct = match &result {
+            Ok(_) => true,
+            Err(PluginError::PluginReturned(status)) => *status == Failure::Limit.status(),
+            Err(_) => false,
+        };
+        assert!(is_correct, "{name}, {} units: {result:?}", limits.max_fuel);
+    }
 }
 
 /// The outline of the output of `module` for `input`. The run must succeed.
@@ -503,13 +613,9 @@ pub fn convert(module: &Module, input: &[u8]) -> String {
     canonical_outline(&output)
 }
 
-/// The status that `module` returns for `input`. The run must end with a
-/// status, not with an error of the host.
+/// The status that `module` gives for `input` with `PluginLimits::restricted()`.
 pub fn returned(module: &Module, input: &[u8]) -> i32 {
-    match run(module, input) {
-        (Err(PluginError::PluginReturned(status)), _) => status,
-        (other, _) => panic!("the plugin gives a status, not {other:?}"),
-    }
+    status(module, input, &PluginLimits::restricted()).0
 }
 
 /// Puts `descriptor` and `module` in a signed pack named `name`, verifies

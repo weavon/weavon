@@ -640,6 +640,7 @@ impl Html<'_> {
                 self.close("eq");
             }
             HtmlMathMethod::WebTex(url) => {
+                let tex = tex.trim();
                 let style = match kind {
                     MathType::InlineMath => "\\textstyle",
                     MathType::DisplayMath => "\\displaystyle",

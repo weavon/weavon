@@ -53,15 +53,15 @@ mod tests {
             "\\cite{\\foo}\n",
             "Error at (line 1, column 7):\nunexpected \\foo\n\\cite{\\foo}\n      ^\n",
         );
-        assert_err(
+        assert_ok(
             "latex",
             "\\cite{a{b}}\n",
-            "Error at (line 1, column 8):\nunexpected {\n\\cite{a{b}}\n       ^\n",
+            "[ Para\n    [ Cite\n        [ Citation\n            { citationId = \"a{b}\"\n            , citationPrefix = []\n            , citationSuffix = []\n            , citationMode = NormalCitation\n            , citationNoteNum = 0\n            , citationHash = 0\n            }\n        ]\n        [ RawInline (Format \"latex\") \"\\\\cite{a{b}}\" ]\n    ]\n]\n",
         );
-        assert_err(
+        assert_ok(
             "latex",
             "\\cite{a$b}\n",
-            "Error at (line 1, column 8):\nunexpected $\n\\cite{a$b}\n       ^\n",
+            "[ Para\n    [ Cite\n        [ Citation\n            { citationId = \"a$b\"\n            , citationPrefix = []\n            , citationSuffix = []\n            , citationMode = NormalCitation\n            , citationNoteNum = 0\n            , citationHash = 0\n            }\n        ]\n        [ RawInline (Format \"latex\") \"\\\\cite{a$b}\" ]\n    ]\n]\n",
         );
     }
 
@@ -71,7 +71,7 @@ mod tests {
             assert_err(
                 "latex",
                 input,
-                "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n",
+                "Error at (line 2, column 2):\nunexpected ()\n\n ^\n",
             );
         }
         assert_ok(
@@ -142,12 +142,12 @@ mod tests {
         assert_err(
             "latex",
             "\\newenvironment{e}\n",
-            "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n",
+            "Error at (line 2, column 2):\nunexpected ()\n\n ^\n",
         );
         assert_err(
             "latex",
             "\\newenvironment{e}{a}\n",
-            "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n",
+            "Error at (line 2, column 2):\nunexpected ()\n\n ^\n",
         );
     }
 
@@ -417,7 +417,7 @@ mod tests {
         assert_err(
             "latex",
             "\\newcommand{\\x}{\\textbf}\\x\n",
-            "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n",
+            "Error at (line 2, column 2):\nunexpected ()\n\n ^\n",
         );
         assert_ok(
             "latex",
@@ -499,26 +499,22 @@ mod tests {
             "\\newcommand{\\x}[2]{#1}\\[\\x{a}\\] b\n",
             "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n",
         );
-        assert_err(
+        assert_ok(
             "latex",
             "\\def\\x#1 #2.{<#1|#2>}\\x a b.\n",
-            "Error at (line 1, column 9):\nunexpected  \n\\def\\x#1 #2.{<#1|#2>}\\x a b.\n        ^\n",
-        );
-        assert_err(
-            "latex",
-            "\\def\\x#1\\foo#2.{<#1|#2>}\\x a\\foo b.\n",
-            "Error at (line 1, column 13):\nunexpected Tok (line 1, column 13) (Arg 2) \"#2\"\nexpecting end of input\n\\def\\x#1\\foo#2.{<#1|#2>}\\x a\\foo b.\n            ^\n",
-        );
-        assert_err(
-            "latex",
-            "\\def\\x#1\\foo{#1}\\x a\\foo\n",
-            "Error at (line 1, column 14):\nunexpected #1\n\\def\\x#1\\foo{#1}\\x a\\foo\n             ^\n",
+            "[ Para [ Str \"<a|b>\" ] ]\n",
         );
         assert_ok(
             "latex",
-            "\\def\\x\\textbf\\x{hi}\n",
-            "[ Para [ Strong [ Str \"hi\" ] ] ]\n",
+            "\\def\\x#1\\foo#2.{<#1|#2>}\\x a\\foo b.\n",
+            "[ Para [ Str \"<a|b>\" ] ]\n",
         );
+        assert_ok(
+            "latex",
+            "\\def\\x#1\\foo{#1}\\x a\\foo\n",
+            "[ Para [ Str \"a\" ] ]\n",
+        );
+        assert_ok("latex", "\\def\\x\\textbf\\x{hi}\n", "[]\n");
         assert_err(
             "latex",
             "hello #1\n",
@@ -718,12 +714,12 @@ mod tests {
         assert_ok(
             "latex",
             "\\begin{longtable}{ll}\nA & B\\\\\n\\endhead\n\\endlastfoot\n1 & 2\\\\\n\\end{longtable}\n",
-            "[ Table\n    ( \"\" , [] , [] )\n    (Caption Nothing [])\n    [ ( AlignLeft , ColWidthDefault )\n    , ( AlignLeft , ColWidthDefault )\n    ]\n    (TableHead\n       ( \"\" , [] , [] )\n       [ Row\n           ( \"\" , [] , [] )\n           [ Cell\n               ( \"\" , [] , [] )\n               AlignDefault\n               (RowSpan 1)\n               (ColSpan 1)\n               [ Plain [ Str \"A\" ] ]\n           , Cell\n               ( \"\" , [] , [] )\n               AlignDefault\n               (RowSpan 1)\n               (ColSpan 1)\n               [ Plain [ Str \"B\" ] ]\n           ]\n       ])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] ) AlignDefault (RowSpan 1) (ColSpan 1) []\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"2\" ] ]\n            ]\n        ]\n    ]\n    (TableFoot ( \"\" , [] , [] ) [])\n]\n",
+            "[ Table\n    ( \"\" , [] , [] )\n    (Caption Nothing [])\n    [ ( AlignLeft , ColWidthDefault )\n    , ( AlignLeft , ColWidthDefault )\n    ]\n    (TableHead\n       ( \"\" , [] , [] )\n       [ Row\n           ( \"\" , [] , [] )\n           [ Cell\n               ( \"\" , [] , [] )\n               AlignDefault\n               (RowSpan 1)\n               (ColSpan 1)\n               [ Plain [ Str \"A\" ] ]\n           , Cell\n               ( \"\" , [] , [] )\n               AlignDefault\n               (RowSpan 1)\n               (ColSpan 1)\n               [ Plain [ Str \"B\" ] ]\n           ]\n       ])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"1\" ] ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Plain [ Str \"2\" ] ]\n            ]\n        ]\n    ]\n    (TableFoot ( \"\" , [] , [] ) [])\n]\n",
         );
         assert_ok(
             "latex+raw_tex",
             "\\begin{longtable}{ll}\nA & B\\\\\n\\endlastfoot\n\\end{longtable}\n",
-            "[ Table\n    ( \"\" , [] , [] )\n    (Caption Nothing [])\n    [ ( AlignLeft , ColWidthDefault )\n    , ( AlignLeft , ColWidthDefault )\n    ]\n    (TableHead ( \"\" , [] , [] ) [])\n    [ TableBody\n        ( \"\" , [] , [] )\n        (RowHeadColumns 0)\n        []\n        [ Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Para [ Str \"A\" ] ]\n            , Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ Para [ Str \"B\" ] ]\n            ]\n        , Row\n            ( \"\" , [] , [] )\n            [ Cell\n                ( \"\" , [] , [] )\n                AlignDefault\n                (RowSpan 1)\n                (ColSpan 1)\n                [ RawBlock (Format \"latex\") \"\\\\endlastfoot\" ]\n            , Cell\n                ( \"\" , [] , [] ) AlignDefault (RowSpan 1) (ColSpan 1) []\n            ]\n        ]\n    ]\n    (TableFoot ( \"\" , [] , [] ) [])\n]\n",
+            "[ Table\n    ( \"\" , [] , [] )\n    (Caption Nothing [])\n    [ ( AlignLeft , ColWidthDefault )\n    , ( AlignLeft , ColWidthDefault )\n    ]\n    (TableHead ( \"\" , [] , [] ) [])\n    [ TableBody ( \"\" , [] , [] ) (RowHeadColumns 0) [] [] ]\n    (TableFoot\n       ( \"\" , [] , [] )\n       [ Row\n           ( \"\" , [] , [] )\n           [ Cell\n               ( \"\" , [] , [] )\n               AlignDefault\n               (RowSpan 1)\n               (ColSpan 1)\n               [ Plain [ Str \"A\" ] ]\n           , Cell\n               ( \"\" , [] , [] )\n               AlignDefault\n               (RowSpan 1)\n               (ColSpan 1)\n               [ Plain [ Str \"B\" ] ]\n           ]\n       ])\n]\n",
         );
         assert_ok(
             "latex",
@@ -853,7 +849,7 @@ mod tests {
     fn a_failure_in_the_first_element_of_an_environment_reads_it_as_raw() {
         let unclosed = |name: &str| {
             format!(
-                "Error at (line 2, column 2):\nunexpected end of input\nexpecting \\end{{{name}}}\n\n ^\n"
+                "Error at (line 2, column 2):\nunexpected end of input\nexpecting \\end{{{name}}} or \\begin{{{name}}}\n\n ^\n"
             )
         };
         for body in [
@@ -1111,7 +1107,7 @@ mod tests {
         assert_ok(
             "latex",
             "a \\centerline{b} c\n",
-            "[ Para [ Str \"a\" ] , Para [ Str \"b\" ] , Para [ Str \"c\" ] ]\n",
+            "[ Para [ Str \"a\" , Space , Str \"b\" , Space , Str \"c\" ] ]\n",
         );
         assert_ok(
             "latex",
@@ -1140,15 +1136,20 @@ mod tests {
         assert_ok(
             "latex",
             "\\begin{itemize}\\item x \\centerline{y} z\\end{itemize}\n",
-            "[ BulletList\n    [ [ Para [ Str \"x\" ] , Para [ Str \"y\" ] , Para [ Str \"z\" ] ]\n    ]\n]\n",
+            "[ BulletList\n    [ [ Para [ Str \"x\" , Space , Str \"y\" , Space , Str \"z\" ] ] ]\n]\n",
         );
         assert_ok(
             "latex+raw_tex",
             "a \\centerline{b} c\n",
-            "[ Para [ Str \"a\" ] , Para [ Str \"b\" ] , Para [ Str \"c\" ] ]\n",
+            "[ Para [ Str \"a\" , Space , Str \"b\" , Space , Str \"c\" ] ]\n",
+        );
+        assert_ok(
+            "latex",
+            "\\centerline{a\n\nb}\n",
+            "[ Div\n    ( \"\" , [ \"center\" ] , [] )\n    [ Para [ Str \"a\" ] , Para [ Str \"b\" ] ]\n]\n",
         );
         assert_err(
-            "latex",
+            "latex+raw_tex",
             "\\centerline{a\n\nb}\n",
             "Error at (line 3, column 1):\nunexpected ()\nb}\n^\n",
         );
@@ -1496,9 +1497,18 @@ mod tests {
                 "[ Para [ Str \"c\" ] ]\n",
             ),
             ("\\begingroup x\n", "[ Para [ Str \"x\" ] ]\n"),
-            ("a\\begingroup b\n", "[ Para [ Str \"ab\" ] ]\n"),
-            ("a\\begingroup\\def\\x{B}\\x\n", "[ Para [ Str \"aB\" ] ]\n"),
-            ("x\\endgroup y\n", "[ Para [ Str \"xy\" ] ]\n"),
+            (
+                "a\\begingroup b\n",
+                "[ Para [ Str \"a\" ] , Para [ Str \"b\" ] ]\n",
+            ),
+            (
+                "a\\begingroup\\def\\x{B}\\x\n",
+                "[ Para [ Str \"a\" ] , Para [ Str \"B\" ] ]\n",
+            ),
+            (
+                "x\\endgroup y\n",
+                "[ Para [ Str \"x\" ] , Para [ Str \"y\" ] ]\n",
+            ),
             (
                 "\\textbf\\begingroup x\\endgroup y\n",
                 "[ Para [ Strong [ Str \"x\" ] , Str \"y\" ] ]\n",
@@ -1532,24 +1542,22 @@ mod tests {
         let cases = [
             (
                 "\\newcommand{\\@LN}[2]{}z\n",
-                "Error at (line 1, column 15):\nunexpected LN\n\\newcommand{\\@LN}[2]{}z\n              ^\n",
+                "Error at (line 1, column 18):unknown parse error\n\\newcommand{\\@LN}[2]{}z\n                 ^\n",
             ),
             (
                 "\\newcommand{\\xa@}{A}z\n",
-                "Error at (line 1, column 16):\nunexpected @\n\\newcommand{\\xa@}{A}z\n               ^\n",
-            ),
-            (
-                "\\def\\xc\n{A}\\xc\n",
-                "Error at (line 1, column 8):\nunexpected \n\n\\def\\xc\n       ^\n",
-            ),
-            (
-                "\\def\\xc %\n{A}\\xc\n",
-                "Error at (line 1, column 9):\nunexpected %\n\\def\\xc %\n        ^\n",
+                "Error at (line 1, column 18):unknown parse error\n\\newcommand{\\xa@}{A}z\n                 ^\n",
             ),
         ];
         for (input, stderr) in cases {
             assert_err("latex", input, stderr);
         }
+        assert_ok("latex", "\\def\\xc\n{A}\\xc\n", "[ Para [ Str \"A\" ] ]\n");
+        assert_ok(
+            "latex",
+            "\\def\\xc %\n{A}\\xc\n",
+            "[ Para [ Str \"A\" ] ]\n",
+        );
     }
 
     /// A package that stops the document fails the `\usepackage` item of
@@ -1626,12 +1634,12 @@ mod tests {
         #[rustfmt::skip]
         let package = [
             ("\\def", (64, "", "Error at \"p1.sty\" (line 2, column 5):\nunexpected end of input\n")),
-            ("\\def\n", (64, "", "Error at \"p1.sty\" (line 2, column 5):\nunexpected \n\n")),
+            ("\\def\n", (64, "", "Error at \"p1.sty\" (line 2, column 6):\nunexpected end of input\n")),
             ("\\def\\y", (64, "", "Error at \"p1.sty\" (line 2, column 7):\nunexpected end of input\n")),
-            ("\\gdef %x\n\\y{b}", (64, "", "Error at \"p1.sty\" (line 2, column 7):\nunexpected %x\n")),
+            ("\\gdef %x\n\\y{b}", (0, "[ Para [ Str \"xOK\" ] ]\n", "")),
             ("\\let\\y", (64, "", "Error at \"p1.sty\" (line 2, column 7):\nunexpected end of input\n")),
             ("\\let\\y=", (64, "", "Error at \"p1.sty\" (line 2, column 8):\nunexpected end of input\n")),
-            ("\\global", (64, "", "Error at \"p1.sty\" (line 2, column 8):\nunexpected end of input\n")),
+            ("\\global", (0, "[ Para [ Str \"xOK\" ] ]\n", "")),
             ("\\global\\def", (64, "", "Error at \"p1.sty\" (line 2, column 12):\nunexpected end of input\n")),
             ("\\newcommand{\\y", (64, "", "Error at \"p1.sty\" (line 2, column 15):\nunexpected end of input\n")),
             ("\\newcommand{\\y}", (64, "", "Error at \"p1.sty\" (line 2, column 16):\nunexpected end of input\n")),
@@ -1642,8 +1650,8 @@ mod tests {
             ("\\NewDocumentCommand{\\y}", (0, "[ Para [ Str \"xOK\" ] ]\n", "")),
             ("\\NewDocumentCommand{\\y}{m}{b#1", (0, "[ Para [ Str \"xOK\" ] ]\n", "[WARNING] Parsing include file p1 failed at p1.sty line 2 column 1\n")),
             ("A\\NewDocumentCommand \\y{m}{b#1", (0, "[ Para [ Str \"xOK\" ] ]\n", "[WARNING] Parsing include file p1 failed at p1.sty line 2 column 22\n")),
-            ("\\newcommand{\\y}\n\n", (64, "", "Error at \"p1.sty\" (line 3, column 2):\nunexpected end of input\n")),
-            ("\\newcommand{\\y}\n  \n  \n", (64, "", "Error at \"p1.sty\" (line 4, column 4):\nunexpected end of input\n")),
+            ("\\newcommand{\\y}\n\n", (64, "", "Error at \"p1.sty\" (line 3, column 2):\nunexpected ()\n")),
+            ("\\newcommand{\\y}\n  \n  \n", (64, "", "Error at \"p1.sty\" (line 4, column 1):\nunexpected ()\n")),
             ("\\let\\y= %c\n", (64, "", "Error at \"p1.sty\" (line 2, column 12):\nunexpected end of input\n")),
         ];
         for (definition, (code, stdout, stderr)) in package {
@@ -1656,20 +1664,20 @@ mod tests {
         }
         #[rustfmt::skip]
         let document = [
-            ("a\\def\n\\y{b} c\\y\n", (64, "", "Error at (line 1, column 6):\nunexpected \n\na\\def\n     ^\n")),
-            ("a\\newcommand %\n\\y{b} c\\y\n", (64, "", "Error at (line 1, column 14):\nunexpected %\na\\newcommand %\n             ^\n")),
+            ("a\\def\n\\y{b} c\\y\n", (0, "[ Para [ Str \"a\" , Space , Str \"cb\" ] ]\n", "")),
+            ("a\\newcommand %\n\\y{b} c\\y\n", (0, "[ Para [ Str \"a\" , Space , Str \"cb\" ] ]\n", "")),
             ("a\\newcommand{\\y\n}{b} c\\y\n", (0, "[ Para [ Str \"a\" , Space , Str \"cb\" ] ]\n", "")),
-            ("a\\newcommand{\\y}\n", (64, "", "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n")),
-            ("a\\newcommand{\\y}[1]\n", (64, "", "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n")),
-            ("a\\let\\y=\n", (64, "", "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n")),
+            ("a\\newcommand{\\y}\n", (64, "", "Error at (line 2, column 2):\nunexpected ()\n\n ^\n")),
+            ("a\\newcommand{\\y}[1]\n", (64, "", "Error at (line 2, column 2):\nunexpected ()\n\n ^\n")),
+            ("a\\let\\y=\n", (64, "", "Error at (line 2, column 2):\nunexpected ()\n\n ^\n")),
             ("a\\newcommand{\\y}[1{b} c\\y\n", (0, "[ Para\n    [ Str \"a1\"\n    , Span ( \"\" , [] , [] ) [ Str \"b\" ]\n    , Space\n    , Str \"c[\"\n    ]\n]\n", "")),
             ("a\\newenvironment{e}[1{b}{c}\\begin{e}x\\end{e}\n", (0, "[ Para\n    [ Str \"a\"\n    , Span ( \"\" , [] , [] ) [ Str \"b\" ]\n    , Span ( \"\" , [] , [] ) [ Str \"c\" ]\n    , Span ( \"\" , [] , [] ) [ Str \"[x1\" ]\n    ]\n]\n", "")),
             ("a\\let\\y\n\\textbf c\\y{d}\n", (0, "[ Para [ Str \"ac\" , Strong [ Str \"d\" ] ] ]\n", "")),
             ("a\\NewDocumentCommand{\\y\n", (64, "", "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n")),
-            ("a\\global\n", (64, "", "Error at (line 1, column 9):\nunexpected \n\na\\global\n        ^\n")),
+            ("a\\global\n", (0, "[ Para [ Str \"a\" ] ]\n", "")),
             ("a\\newcommand{\\y\n", (64, "", "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n")),
             ("a\\newcommand{\n", (64, "", "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n")),
-            ("a\\newcommand{\\y}\n\n{b} c\\y\n", (0, "[ Para [ Str \"a\" , Space , Str \"cb\" ] ]\n", "")),
+            ("a\\newcommand{\\y}\n\n{b} c\\y\n", (64, "", "Error at (line 3, column 1):\nunexpected ()\n{b} c\\y\n^\n")),
             ("a\\let\\y=\n\n\\textbf c\\y{d}\n", (0, "[ Para [ Str \"ac\" , Strong [ Str \"d\" ] ] ]\n", "")),
         ];
         for (input, expected) in document {
@@ -1684,14 +1692,14 @@ mod tests {
             "a\n\\input{inc}\n",
             false,
             false,
-            &[("inc.tex", "\\def\\m{\\global\\xx}\nb\n\\m\n")],
+            &[("inc.tex", "\\def\\m{\\def| b}\nb\n\\m\n")],
         );
         assert_eq!(
             result,
             (
                 64,
                 String::new(),
-                "Error at \"inc.tex\" (line 3, column 1):\nunexpected \\xx\n".into()
+                "Error at \"inc.tex\" (line 3, column 1):\nunexpected |\n".into()
             )
         );
     }
@@ -1746,6 +1754,10 @@ mod tests {
                 "a\\hskip3pt plus 1pt minus 2pt plus 3pt x\n",
                 "[ Para [ Str \"a\" , Space , Str \"x\" ] ]\n",
             ),
+            (
+                "a\\hskip+3pt y\n",
+                "[ Para [ Str \"a\" , Space , Str \"y\" ] ]\n",
+            ),
         ];
         for (input, expected) in cases {
             assert_ok("latex", input, expected);
@@ -1757,15 +1769,11 @@ mod tests {
             ),
             (
                 "a\\hskip3.5x y\n",
-                "Error at (line 1, column 8):\nunexpected 3\na\\hskip3.5x y\n       ^\n",
+                "Error at (line 1, column 10):\nunexpected 5x\na\\hskip3.5x y\n         ^\n",
             ),
             (
                 "a\\hskip. y\n",
                 "Error at (line 1, column 9):\nunexpected  \na\\hskip. y\n        ^\n",
-            ),
-            (
-                "a\\hskip+3pt y\n",
-                "Error at (line 1, column 8):\nunexpected +\na\\hskip+3pt y\n       ^\n",
             ),
         ];
         for (input, stderr) in errors {
@@ -1776,7 +1784,15 @@ mod tests {
     #[test]
     fn graphics_options_are_a_key_value_list() {
         let image = "[ Para\n    [ Str \"x\"\n    , Space\n    , Image ( \"\" , [] , [] ) [ Str \"image\" ] ( \"a\" , \"\" )\n    ]\n]\n";
-        for options in ["a b=1,c-d_e=x{,}y, ", "%c\na=1,", "a=1\n\nb", "a=\n\nb"] {
+        for options in [
+            "a b=1,c-d_e=x{,}y, ",
+            "%c\na=1,",
+            "a=1\n\nb",
+            "a=\n\nb",
+            "a=1,, b",
+            "a=,b",
+            "a=1, %x\n,b",
+        ] {
             assert_ok(
                 "latex",
                 &format!("x \\includegraphics[{options}]{{a}}\n"),
@@ -1784,10 +1800,6 @@ mod tests {
             );
         }
         let cases = [
-            (
-                "a=1,, b",
-                "Error at (line 1, column 24):\nunexpected ,\nx \\includegraphics[a=1,, b]{a}\n                       ^\n",
-            ),
             (
                 " ",
                 "Error at (line 1, column 21):\nunexpected ]\nx \\includegraphics[ ]{a}\n                    ^\n",
@@ -1799,14 +1811,6 @@ mod tests {
             (
                 "{a},b",
                 "Error at (line 1, column 20):\nunexpected {\nx \\includegraphics[{a},b]{a}\n                   ^\n",
-            ),
-            (
-                "a=,b",
-                "Error at (line 1, column 22):\nunexpected ,\nx \\includegraphics[a=,b]{a}\n                     ^\n",
-            ),
-            (
-                "a=1, %x\n,b",
-                "Error at (line 2, column 1):\nunexpected ,\n,b]{a}\n^\n",
             ),
             (
                 "a=}",

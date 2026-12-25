@@ -86,7 +86,7 @@ The host stops a plugin that uses more fuel than its limit, and the result is `P
 
 | Input | Fuel for each input byte | Restricted limit, 25 million | Library default, 50 million |
 | --- | --- | --- | --- |
-| OpenAPI in YAML | approximately 350 to 510 | 80 operations with 80 schemas | 160 operations with 160 schemas |
+| OpenAPI in YAML | approximately 360 to 530 | 70 operations with 70 schemas | 140 operations with 140 schemas |
 | GraphQL | approximately 650 | 200 types of three fields | 400 types of three fields |
 | Protocol Buffers | approximately 700 | 180 messages of three fields | 370 messages of three fields |
 | SQL | approximately 740 | 100 tables of four columns | 200 tables of four columns |

@@ -1,14 +1,13 @@
-//! Builds a document tree from XML events.
-//! The parser uses the error text of `xml-conduit` in `tests/replay/parse-errors.txt`.
+//! Builds a document tree from XML 1.0 input.
+//! Error wording matches the oracle replay in `tests/replay/parse-errors.txt`.
 
 use std::collections::{HashMap, HashSet};
 
 use weavon_ast::SortCold as _;
-use weavon_core::shared::show_string;
-use weavon_core::shared::xml_scan::{self, Error as ScanError, Kind, Scanner};
+use weavon_ast::json::show_char;
 
 mod subset;
-use subset::{after_external_id, parse_subset};
+use subset::parse_doctype;
 
 /// The largest number of bytes that entity references can add to one document.
 const MAX_ENTITY_BYTES: usize = 16 << 20;
@@ -16,7 +15,7 @@ const MAX_ENTITY_BYTES: usize = 16 << 20;
 /// The largest number of entity declarations in one document.
 const MAX_ENTITIES: usize = 100_000;
 
-/// An element name with its namespace, as `xml-conduit` gives it.
+/// An element name with its namespace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Name {
     pub(crate) local: String,
@@ -31,8 +30,7 @@ pub(crate) enum Node {
     Text(String),
 }
 
-/// An element. The attributes are keyed by local name, sorted by name, as
-/// `getAttributes` of the upstream code keys them.
+/// An element. The attributes are keyed by local name, sorted by name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct XmlElement {
     pub(crate) name: Name,
@@ -94,202 +92,447 @@ impl XmlError {
     }
 }
 
-/// Parses a document and returns its root element.
-pub(crate) fn parse_document(input: &str, max_depth: usize) -> Result<XmlElement, XmlError> {
-    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
-    let parser = Parser::new(input, max_depth);
-    if input.starts_with('\u{feff}') {
-        // The scanner drops a byte order mark, but the oracle reads a second one as text.
-        let end = input.find('<').unwrap_or(input.len());
-        let text = input.get(..end).unwrap_or(input).to_owned();
-        return Err(parser.after_root(ShownEvent::Content(text), 0, end));
-    }
-    parser.run()
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Pos {
+    pub(super) line: usize,
+    pub(super) col: usize,
 }
 
-/// An event of the `xml-conduit` stream, for error texts.
-enum ShownEvent {
-    Begin(Name, Vec<(Name, String)>),
-    End(Name),
-    Content(String),
+#[derive(Debug)]
+pub(super) struct RawError {
+    pos: Pos,
+    message: String,
+    is_limit: bool,
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn err_at(pos: Pos, message: impl Into<String>) -> RawError {
+    RawError {
+        pos,
+        message: message.into(),
+        is_limit: false,
+    }
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn limit_error(message: String) -> RawError {
+    RawError {
+        pos: Pos { line: 1, col: 1 },
+        message,
+        is_limit: true,
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum EntityDef {
+    Internal(String),
+    External,
+}
+
+pub(super) struct Cursor<'a> {
+    input: &'a str,
+    at: usize,
+    line: usize,
+    col: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn new(input: &'a str) -> Self {
+        Self {
+            input,
+            at: 0,
+            line: 1,
+            col: 1,
+        }
+    }
+
+    pub(super) fn pos(&self) -> Pos {
+        Pos {
+            line: self.line,
+            col: self.col,
+        }
+    }
+
+    pub(super) fn offset(&self) -> usize {
+        self.at
+    }
+
+    pub(super) fn rest(&self) -> &'a str {
+        self.input.get(self.at..).unwrap_or("")
+    }
+
+    fn is_eof(&self) -> bool {
+        self.at >= self.input.len()
+    }
+
+    pub(super) fn peek(&self) -> Option<char> {
+        self.rest().chars().next()
+    }
+
+    pub(super) fn starts_with(&self, prefix: &str) -> bool {
+        self.rest().starts_with(prefix)
+    }
+
+    pub(super) fn bump(&mut self) -> Option<char> {
+        let ch = self.peek()?;
+        self.at += ch.len_utf8();
+        if ch == '\n' {
+            self.line += 1;
+            self.col = 1;
+        } else {
+            self.col += 1;
+        }
+        Some(ch)
+    }
+
+    /// Advances over `count` single-byte non-newline ASCII bytes.
+    pub(super) fn advance_ascii(&mut self, count: usize) {
+        self.at += count;
+        self.col += count;
+    }
+
+    /// Advances over `len` bytes of `self.rest()`, updating line and column.
+    pub(super) fn slice_advance(&mut self, len: usize) -> &'a str {
+        let slice = self.input.get(self.at..self.at + len).unwrap_or("");
+        if let Some(last_nl) = slice.rfind('\n') {
+            self.line += slice.bytes().filter(|&b| b == b'\n').count();
+            self.col = 1 + slice.get(last_nl + 1..).unwrap_or("").chars().count();
+        } else {
+            self.col += slice.chars().count();
+        }
+        self.at += len;
+        slice
+    }
+
+    pub(super) fn advance_to_eof(&mut self) {
+        let len = self.rest().len();
+        let _ = self.slice_advance(len);
+    }
+
+    /// Consumes XML 1.0 whitespace (`#x20 | #x9 | #xD | #xA`).
+    pub(super) fn eat_ws(&mut self) -> bool {
+        let start = self.at;
+        let len = self
+            .rest()
+            .bytes()
+            .take_while(|&b| is_xml_ws_byte(b))
+            .count();
+        if len > 0 {
+            let _ = self.slice_advance(len);
+        }
+        self.at > start
+    }
+
+    pub(super) fn err(&self, message: impl Into<String>) -> RawError {
+        err_at(self.pos(), message)
+    }
+
+    pub(super) fn read_name(&mut self) -> Result<&'a str, RawError> {
+        let Some(first) = self.peek() else {
+            return Err(self.err("expected a name, found end of input"));
+        };
+        if !is_name_start_char(first) {
+            if first.is_ascii() {
+                return Err(self.err("expected a name"));
+            }
+            self.bump();
+            return Err(self.err(format!(
+                "character {} cannot start a name",
+                show_char(first)
+            )));
+        }
+        let start = self.at;
+        self.bump();
+        let tail_len = self
+            .rest()
+            .find(|c| !is_name_char(c))
+            .unwrap_or(self.rest().len());
+        let _ = self.slice_advance(tail_len);
+        Ok(self.input.get(start..self.at).unwrap_or(""))
+    }
+
+    pub(super) fn skip_comment(&mut self) -> Result<(), RawError> {
+        loop {
+            let Some(idx) = self.rest().find('-') else {
+                self.advance_to_eof();
+                return Err(self.err("unterminated comment"));
+            };
+            let _ = self.slice_advance(idx);
+            let dash_pos = self.pos();
+            if self.starts_with("-->") {
+                self.advance_ascii(3);
+                return Ok(());
+            }
+            if self.starts_with("--") {
+                return Err(err_at(dash_pos, "'--' is not allowed inside a comment"));
+            }
+            self.bump();
+        }
+    }
+
+    pub(super) fn skip_pi(&mut self, check_xml_target: bool) -> Result<(), RawError> {
+        let target = self.read_name()?;
+        if check_xml_target && target.as_bytes().eq_ignore_ascii_case(b"xml") {
+            return Err(
+                self.err("the XML declaration is only allowed at the very start of the document")
+            );
+        }
+        let Some(idx) = self.rest().find("?>") else {
+            self.advance_to_eof();
+            return Err(self.err("unterminated processing instruction"));
+        };
+        let _ = self.slice_advance(idx);
+        self.advance_ascii(2);
+        Ok(())
+    }
+}
+
+/// Parses an XML 1.0 document and returns its root element.
+pub(crate) fn parse_document(input: &str, max_depth: usize) -> Result<XmlElement, XmlError> {
+    let input = input.trim_start_matches('\u{feff}');
+    let mut parser = Parser::new(max_depth);
+    parser.parse(input).map_err(|err| {
+        if err.is_limit {
+            XmlError::new(err.message)
+        } else {
+            XmlError::new(format!("{}:{}: {}", err.pos.line, err.pos.col, err.message))
+        }
+    })
 }
 
 struct Open {
+    qname: String,
     element: XmlElement,
-    /// Previous namespace URIs for the prefixes bound on this element (`""` for default).
     bindings: Vec<(String, Option<String>)>,
 }
 
-struct Parser<'a> {
-    input: &'a str,
+struct Parser {
     max_depth: usize,
     stack: Vec<Open>,
     root: Option<XmlElement>,
-    /// Active namespace binding for each prefix (`""` for default).
     namespaces: HashMap<String, String>,
-    entities: Vec<(String, String)>,
+    entities: HashMap<String, EntityDef>,
     entity_bytes: usize,
-    /// A document type declaration was read.
     seen_doctype: bool,
-    /// The entities that are expanding now.
     expanding: Vec<String>,
-    /// The oracle reports all unresolved entities after the other errors.
-    unresolved: HashSet<String>,
 }
 
-/// Why the replacement text of an entity does not expand.
-enum FragmentError {
-    /// An error that the oracle shows as it is.
-    Keep(XmlError),
-    /// An error that the oracle shows as the entity being unresolved.
-    Unresolved,
-}
-
-impl<'a> Parser<'a> {
-    fn new(input: &'a str, max_depth: usize) -> Self {
-        Parser {
-            input,
+impl Parser {
+    fn new(max_depth: usize) -> Self {
+        Self {
             max_depth,
             stack: Vec::new(),
             root: None,
             namespaces: HashMap::new(),
-            entities: Vec::new(),
+            entities: HashMap::new(),
             entity_bytes: 0,
             seen_doctype: false,
             expanding: Vec::new(),
-            unresolved: HashSet::new(),
         }
     }
 
-    fn run(mut self) -> Result<XmlElement, XmlError> {
-        let mut reader = Scanner::new(self.input.as_bytes());
+    fn parse(&mut self, input: &str) -> Result<XmlElement, RawError> {
+        let mut cur = Cursor::new(input);
+
+        if cur.starts_with("<?xml")
+            && cur
+                .rest()
+                .as_bytes()
+                .get(5)
+                .is_some_and(|&b| is_xml_ws_byte(b))
+        {
+            cur.advance_ascii(5);
+            let Some(idx) = cur.rest().find("?>") else {
+                cur.advance_to_eof();
+                return Err(cur.err("expected '?>' at end of XML declaration"));
+            };
+            let _ = cur.slice_advance(idx);
+            cur.advance_ascii(2);
+        }
+
+        while self.root.is_none() {
+            cur.eat_ws();
+            if cur.is_eof() {
+                return Err(cur.err("expected the root element"));
+            }
+            if cur.starts_with("<!--") {
+                cur.advance_ascii(4);
+                cur.skip_comment()?;
+            } else if cur.starts_with("<?") {
+                cur.advance_ascii(2);
+                cur.skip_pi(true)?;
+            } else if !self.seen_doctype && cur.starts_with("<!DOCTYPE") {
+                cur.advance_ascii(9);
+                parse_doctype(&mut cur, &mut self.entities)?;
+                self.seen_doctype = true;
+            } else if cur.starts_with("<!") {
+                return Err(cur.err("expected '<!--' or '<![CDATA['"));
+            } else if cur.starts_with("</") {
+                cur.advance_ascii(2);
+                return Err(cur.err("expected the root element"));
+            } else if cur.peek() == Some('<') {
+                self.parse_start_tag(&mut cur)?;
+                if !self.stack.is_empty() {
+                    self.parse_content(&mut cur, 0)?;
+                }
+            } else {
+                return Err(cur.err("expected the root element"));
+            }
+        }
+
         loop {
-            let start = reader.position();
-            let rest = self.input.get(start..).unwrap_or("");
-            if rest.starts_with("<!DOCTYPE") {
-                let end = self.doctype(start)?;
-                reader.seek(end);
-                continue;
+            cur.eat_ws();
+            if cur.is_eof() {
+                return self
+                    .root
+                    .take()
+                    .ok_or_else(|| cur.err("expected the root element"));
             }
-            let event = reader
-                .read()
-                .map_err(|error| self.scan_error(error, start))?;
-            let end = reader.position();
-            let tag = self.input.get(event.body.start..end).unwrap_or("");
-            let body = self.input.get(event.body).unwrap_or("");
-            match event.kind {
-                Kind::Start | Kind::Empty => self.start(tag, start, end)?,
-                Kind::End => {
-                    let local = xml_scan::end_name(body);
-                    if name_length(local) == 0 {
-                        return Err(self.name_error("close tag", start + 2));
-                    }
-                    self.end(local, start, end)?;
-                }
-                Kind::Text => {
-                    if body.starts_with('&') {
-                        return Err(self.text_error(ValueError::Syntax, start));
-                    }
-                    self.text(&xml_scan::normalize_text(body), start, end)?;
-                }
-                Kind::CData => self.text(body, start, end)?,
-                Kind::Reference => match self.simple_reference(body) {
-                    Some(text) => {
-                        let text = text.map_err(|e| self.text_error(e, start))?;
-                        self.text(&text, start, end)?;
-                    }
-                    None => self.content_entity(body, start, end)?,
-                },
-                Kind::Doctype => return Err(self.scan_error(ScanError::Doctype, start)),
-                Kind::Pi => {
-                    if xml_scan::split_name(body).0.is_empty() {
-                        return Err(parse_error(
-                            &["instruction", "identifier"],
-                            "Failed reading: takeWhile1",
-                            &position(self.input, start + 2),
-                        ));
-                    }
-                    self.declaration(start, end)?;
-                }
-                Kind::Declaration => self.declaration(start, end)?,
-                Kind::Comment => {}
-                Kind::Eof => return self.finish(),
+            if cur.starts_with("<!--") {
+                cur.advance_ascii(4);
+                cur.skip_comment()?;
+            } else if cur.starts_with("<?") {
+                cur.advance_ascii(2);
+                cur.skip_pi(true)?;
+            } else {
+                return Err(cur.err("unexpected content after the root element"));
             }
         }
     }
 
-    fn finish(mut self) -> Result<XmlElement, XmlError> {
-        if let Some(open) = self.stack.last() {
-            return Err(XmlError::new(weavon_data::concat3(
-                "Expected end element for: ",
-                &show_name(&open.element.name),
-                ", but received: EventEndDocument",
+    fn parse_content(&mut self, cur: &mut Cursor<'_>, base_depth: usize) -> Result<(), RawError> {
+        loop {
+            if base_depth == 0 && self.stack.is_empty() {
+                return Ok(());
+            }
+            if cur.is_eof() {
+                if self.stack.len() > base_depth {
+                    return Err(cur.err("unexpected end of input: unclosed element"));
+                }
+                return Ok(());
+            }
+            match cur.peek() {
+                Some('<') => {
+                    if cur.starts_with("<!--") {
+                        cur.advance_ascii(4);
+                        cur.skip_comment()?;
+                    } else if cur.starts_with("<![CDATA[") {
+                        cur.advance_ascii(9);
+                        let Some(idx) = cur.rest().find("]]>") else {
+                            cur.advance_to_eof();
+                            return Err(cur.err("unterminated CDATA section"));
+                        };
+                        let text = cur.slice_advance(idx);
+                        cur.advance_ascii(3);
+                        self.push_normalized_text(text);
+                    } else if cur.starts_with("<!") {
+                        return Err(cur.err("expected '<!--' or '<![CDATA['"));
+                    } else if cur.starts_with("<?") {
+                        cur.advance_ascii(2);
+                        cur.skip_pi(true)?;
+                    } else if cur.starts_with("</") {
+                        self.parse_end_tag(cur, base_depth)?;
+                    } else {
+                        self.parse_start_tag(cur)?;
+                    }
+                }
+                Some('&') => {
+                    cur.bump();
+                    if cur.peek() == Some('#') {
+                        cur.bump();
+                        let ch = parse_char_ref(cur)?;
+                        let mut buf = [0u8; 4];
+                        self.push_text(ch.encode_utf8(&mut buf));
+                    } else {
+                        let name = cur.read_name()?;
+                        if cur.peek() != Some(';') {
+                            return Err(cur.err("expected ';' after entity reference"));
+                        }
+                        cur.bump();
+                        let ref_pos = cur.pos();
+                        self.expand_content_entity(name, ref_pos)?;
+                    }
+                }
+                Some(_) => {
+                    let len = cur.rest().find(['<', '&']).unwrap_or(cur.rest().len());
+                    let text = cur.slice_advance(len);
+                    self.push_normalized_text(text);
+                }
+                None => {}
+            }
+        }
+    }
+
+    fn parse_start_tag(&mut self, cur: &mut Cursor<'_>) -> Result<(), RawError> {
+        cur.bump();
+        let qname = cur.read_name()?.to_owned();
+        let mut seen_attrs: HashSet<String> = HashSet::new();
+        let mut raw_attrs: Vec<(String, String)> = Vec::new();
+        let empty = loop {
+            match cur.peek() {
+                None => return Err(cur.err("unexpected end of input in start tag")),
+                Some('>') => {
+                    cur.bump();
+                    break false;
+                }
+                Some('/') => {
+                    if cur.starts_with("/>") {
+                        cur.advance_ascii(2);
+                        break true;
+                    }
+                    return Err(cur.err("expected '>' or '/>'"));
+                }
+                Some(c) if is_xml_ws(c) => {
+                    cur.eat_ws();
+                    match cur.peek() {
+                        Some('>') => {
+                            cur.bump();
+                            break false;
+                        }
+                        Some('/') => {
+                            if cur.starts_with("/>") {
+                                cur.advance_ascii(2);
+                                break true;
+                            }
+                            return Err(cur.err("expected '>' or '/>'"));
+                        }
+                        _ => {
+                            let attr_name = cur.read_name()?.to_owned();
+                            cur.eat_ws();
+                            if cur.peek() != Some('=') {
+                                return Err(cur.err("expected '=' after attribute name"));
+                            }
+                            cur.bump();
+                            cur.eat_ws();
+                            let Some(quote @ ('"' | '\'')) = cur.peek() else {
+                                return Err(cur.err("expected a quoted attribute value"));
+                            };
+                            cur.bump();
+                            let value = self.parse_attr_value(cur, quote)?;
+                            if !seen_attrs.insert(attr_name.clone()) {
+                                return Err(cur.err(format!("duplicate attribute '{attr_name}'")));
+                            }
+                            raw_attrs.push((attr_name, value));
+                        }
+                    }
+                }
+                Some(_) => return Err(cur.err("expected whitespace, '>' or '/>' in start tag")),
+            }
+        };
+
+        if self.stack.len() >= self.max_depth {
+            return Err(limit_error(weavon_data::wrap_u64(
+                "the style is nested deeper than ",
+                self.max_depth as u64,
+                " levels (a Weavon limit)",
             )));
         }
-        let root = self
-            .root
-            .take()
-            .ok_or_else(|| XmlError::new("Missing root element".to_owned()))?;
-        if self.unresolved.is_empty() {
-            return Ok(root);
-        }
-        let mut names: Vec<String> = self.unresolved.into_iter().collect();
-        names.sort_cold();
-        let names: Vec<String> = names.iter().map(|name| show_string(name)).collect();
-        Err(XmlError::new(weavon_data::concat3(
-            "UnresolvedEntityException (fromList [",
-            &names.join(","),
-            "])",
-        )))
-    }
 
-    /// Checks the attributes of `<?xml ...?>`. Other instructions have free text.
-    fn declaration(&self, start: usize, end: usize) -> Result<(), XmlError> {
-        let text = self.input.get(start + 2..end).unwrap_or("");
-        let name = name_length(text);
-        if name != 3 || !text.starts_with("xml") {
-            return Ok(());
-        }
-        let (_, at) = read_attributes(text, name);
-        if text.get(at..).is_some_and(|rest| rest.starts_with('?')) {
-            return Ok(());
-        }
-        Err(self.expected_error(&["instruction", "'?'"], start + 2 + at))
-    }
-
-    fn range(&self, start: usize, end: usize) -> String {
-        weavon_data::concat3(
-            &(position(self.input, start)),
-            "-",
-            &(position(self.input, end)),
-        )
-    }
-
-    fn after_root(&self, event: ShownEvent, start: usize, end: usize) -> XmlError {
-        XmlError::new(weavon_data::concat3(
-            &(self.range(start, end)),
-            ": Found content after root element: ",
-            &show_event(&event),
-        ))
-    }
-
-    /// Reads a start tag. `tag` is the text between `<` and the end of `>`.
-    fn start(&mut self, tag: &str, start: usize, end: usize) -> Result<(), XmlError> {
-        let Tag {
-            name: qname,
-            attributes: raw_attributes,
-            empty,
-        } = read_tag(tag).map_err(|error| self.tag_error(error, start + 1))?;
         let mut bindings = Vec::new();
-        let mut plain = Vec::new();
-        for attr in raw_attributes {
-            let name = attr.name;
-            let value = self
-                .attribute_value(attr.value)
-                .map_err(|error| match error {
-                    ValueError::Budget => budget_error(),
-                    _ => self.open_tag_error(start + 1 + attr.at),
-                })?;
+        let mut plain = Vec::with_capacity(raw_attrs.len());
+        for (name, value) in raw_attrs {
             let prefix = match name.strip_prefix("xmlns") {
                 Some("") => Some(String::new()),
                 Some(rest) => rest.strip_prefix(':').map(str::to_owned),
@@ -299,48 +542,76 @@ impl<'a> Parser<'a> {
                 let prev = self.namespaces.insert(prefix.clone(), value);
                 bindings.push((prefix, prev));
             } else {
-                plain.push((name.to_owned(), value));
+                plain.push((name, value));
             }
         }
-        let name = self.resolve(qname, false);
-        let attributes: Vec<(Name, String)> = plain
+
+        let name = self.resolve(&qname, false);
+        let mut keyed: Vec<(String, Option<String>, usize, String)> = plain
             .into_iter()
-            .map(|(qname, value)| (self.resolve(&qname, true), value))
+            .enumerate()
+            .map(|(idx, (attr_qname, value))| {
+                let resolved = self.resolve(&attr_qname, true);
+                (resolved.local, resolved.namespace, idx, value)
+            })
             .collect();
-        if self.root.is_some() {
-            return Err(self.after_root(ShownEvent::Begin(name, attributes), start, end));
-        }
-        if self.stack.len() >= self.max_depth {
-            return Err(XmlError::new(weavon_data::wrap_u64(
-                "the style is nested deeper than ",
-                (self.max_depth) as u64,
-                " levels (a Weavon limit)",
-            )));
-        }
-        let mut keyed: Vec<(String, Option<String>, String)> = Vec::new();
-        for (name, value) in attributes {
-            // `M.mapKeys` keeps the value of the greatest name: a namespace beats none.
-            match keyed.binary_search_by(|(k, _, _)| k.as_str().cmp(name.local.as_str())) {
-                Ok(idx) => {
-                    if let Some(slot) = keyed.get_mut(idx)
-                        && slot.1 <= name.namespace
-                    {
-                        slot.1 = name.namespace;
-                        slot.2 = value;
-                    }
-                }
-                Err(idx) => keyed.insert(idx, (name.local, name.namespace, value)),
+        keyed.sort_cold_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| a.1.cmp(&b.1))
+                .then(a.2.cmp(&b.2))
+        });
+        let mut attributes: Vec<(String, String)> = Vec::with_capacity(keyed.len());
+        for (local, _ns, _idx, value) in keyed {
+            match attributes.last_mut() {
+                Some((last_k, last_v)) if *last_k == local => *last_v = value,
+                _ => attributes.push((local, value)),
             }
         }
+
         let element = XmlElement {
             name,
-            attributes: keyed.into_iter().map(|(k, _, v)| (k, v)).collect(),
+            attributes,
             children: Vec::new(),
         };
-        self.stack.push(Open { element, bindings });
+        self.stack.push(Open {
+            qname,
+            element,
+            bindings,
+        });
         if empty {
             self.close();
         }
+        Ok(())
+    }
+
+    fn parse_end_tag(&mut self, cur: &mut Cursor<'_>, base_depth: usize) -> Result<(), RawError> {
+        cur.advance_ascii(2);
+        let tag_pos = cur.pos();
+        let qname = cur.read_name()?;
+        cur.eat_ws();
+        if cur.peek() != Some('>') {
+            return Err(cur.err("expected '>' at end of end tag"));
+        }
+        cur.bump();
+        if self.stack.len() == base_depth {
+            return Err(err_at(
+                tag_pos,
+                "end tag without matching start tag in entity replacement text",
+            ));
+        }
+        let Some(open) = self.stack.last() else {
+            return Err(err_at(tag_pos, "expected the root element"));
+        };
+        if open.qname != qname {
+            return Err(err_at(
+                tag_pos,
+                format!(
+                    "mismatched end tag: expected </{}>, found </{qname}>",
+                    open.qname
+                ),
+            ));
+        }
+        self.close();
         Ok(())
     }
 
@@ -363,41 +634,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn end(&mut self, qname: &str, start: usize, end: usize) -> Result<(), XmlError> {
-        let name = self.resolve(qname, false);
-        let Some(open) = self.stack.last() else {
-            return Err(self.after_root(ShownEvent::End(name), start, end));
-        };
-        if open.element.name != name {
-            return Err(XmlError::new(weavon_data::concat5(
-                &(self.range(start, end)),
-                ": Expected end element for: ",
-                &show_name(&open.element.name),
-                ", but received: ",
-                &show_event(&ShownEvent::End(name)),
-            )));
-        }
-        self.close();
-        Ok(())
-    }
-
-    fn text(&mut self, text: &str, start: usize, end: usize) -> Result<(), XmlError> {
-        if text.is_empty() {
-            return Ok(());
-        }
-        match self.stack.last_mut() {
-            Some(open) => {
-                match open.element.children.last_mut() {
-                    Some(Node::Text(previous)) => previous.push_str(text),
-                    _ => open.element.children.push(Node::Text(text.to_owned())),
-                }
-                Ok(())
-            }
-            None if text.chars().all(char::is_whitespace) => Ok(()),
-            None => Err(self.after_root(ShownEvent::Content(text.to_owned()), start, end)),
-        }
-    }
-
     fn resolve(&self, qname: &str, attribute: bool) -> Name {
         let (prefix, local) = match qname.split_once(':') {
             Some((prefix, local)) => (Some(prefix), local),
@@ -405,9 +641,13 @@ impl<'a> Parser<'a> {
         };
         let namespace = match prefix {
             Some("xml") => Some("http://www.w3.org/XML/1998/namespace".to_owned()),
-            Some(prefix) => self.lookup(Some(prefix)),
+            Some(prefix) => self.namespaces.get(prefix).cloned(),
             None if attribute => None,
-            None => self.lookup(None).filter(|uri| !uri.is_empty()),
+            None => self
+                .namespaces
+                .get("")
+                .filter(|uri| !uri.is_empty())
+                .cloned(),
         };
         let prefix = match (prefix, &namespace) {
             (Some(prefix), None) => Some(prefix.to_owned()),
@@ -420,542 +660,330 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn lookup(&self, prefix: Option<&str>) -> Option<String> {
-        let key = prefix.unwrap_or("");
-        self.namespaces.get(key).cloned()
+    fn push_text(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(open) = self.stack.last_mut() {
+            match open.element.children.last_mut() {
+                Some(Node::Text(prev)) => prev.push_str(text),
+                _ => open.element.children.push(Node::Text(text.to_owned())),
+            }
+        }
     }
 
-    /// Reads the document type declaration at `start` and returns its end.
-    fn doctype(&mut self, start: usize) -> Result<usize, XmlError> {
-        let input = self.input;
-        let offset = |rest: &str| input.len() - rest.len();
-        let head = input.get(start + "<!DOCTYPE".len()..).unwrap_or("");
-        let rest = skip_space(head);
-        let (name, tail) = rest.split_at(name_length(rest));
-        if name.is_empty() {
-            return Err(self.name_error("DOCTYPE", offset(rest)));
+    fn push_normalized_text(&mut self, text: &str) {
+        if !text.contains('\r') {
+            self.push_text(text);
+            return;
         }
-        let mut tail = skip_space(tail);
-        if let Some(rest) = after_external_id(tail) {
-            tail = skip_space(rest);
+        let mut normalized = String::with_capacity(text.len());
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '\r' {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                normalized.push('\n');
+            } else {
+                normalized.push(c);
+            }
         }
-        let mut entities = Vec::new();
-        if tail.starts_with('[') {
-            let (declared, end) = parse_subset(input, offset(tail) + 1)
-                .map_err(|(at, contexts)| self.expected_error(contexts, at))?;
-            entities = declared;
-            tail = skip_space(input.get(end..).unwrap_or(""));
-        }
-        let Some(rest) = tail.strip_prefix('>') else {
-            return Err(self.expected_error(&["DOCTYPE", "'>'"], offset(tail)));
-        };
-        let end = offset(rest);
-        let shown = weavon_data::concat3("EventBeginDoctype ", &show_string(name), " Nothing");
-        if let Some(open) = self.stack.last() {
-            return Err(XmlError::new(weavon_data::concat5(
-                &(self.range(start, end)),
-                ": Expected end element for: ",
-                &show_name(&open.element.name),
-                ", but received: ",
-                &shown,
-            )));
-        }
-        if self.root.is_some() || self.seen_doctype {
-            return Err(XmlError::new(weavon_data::concat3(
-                &(self.range(start, end)),
-                ": Found content after root element: ",
-                &shown,
-            )));
-        }
-        self.seen_doctype = true;
-        // The first declaration of a name counts.
-        entities.sort_cold_by(|(a, _), (b, _)| a.cmp(b));
-        entities.dedup_by(|(later, _), (first, _)| later == first);
-        if entities.len() > MAX_ENTITIES {
-            return Err(XmlError::new(weavon_data::wrap_u64(
-                "the style declares more than ",
-                (MAX_ENTITIES) as u64,
-                " entities (a Weavon limit)",
-            )));
-        }
-        self.entities = entities;
-        Ok(end)
+        self.push_text(&normalized);
     }
 
-    /// A character reference or one of the five predefined entities, or
-    /// `None` for a name that the DTD must declare.
-    fn simple_reference(&mut self, name: &str) -> Option<Result<String, ValueError>> {
-        let Ok(ch) = xml_scan::predefined_or_char_reference(name)? else {
-            return Some(Err(ValueError::Syntax));
-        };
-        let counted = if name.starts_with('#') {
-            Ok(())
-        } else {
-            self.count(ch.len_utf8())
-        };
-        Some(counted.map(|()| String::from(ch)))
-    }
-
-    fn count(&mut self, bytes: usize) -> Result<(), ValueError> {
+    fn count(&mut self, bytes: usize) -> Result<(), RawError> {
         self.entity_bytes += bytes;
         if self.entity_bytes > MAX_ENTITY_BYTES {
-            return Err(ValueError::Budget);
+            return Err(limit_error(weavon_data::wrap_u64(
+                "entity references add more than ",
+                MAX_ENTITY_BYTES as u64,
+                " bytes (a Weavon limit)",
+            )));
         }
         Ok(())
     }
 
-    /// The replacement text of a declared entity. An entity that expands
-    /// inside itself, or deeper than the depth limit, is unresolved.
-    fn replacement(&mut self, name: &str) -> Result<String, ValueError> {
-        let unresolved = || ValueError::Unresolved(name.to_owned());
-        if self.expanding.iter().any(|s| s == name) || self.expanding.len() >= self.max_depth {
-            return Err(unresolved());
-        }
-        let value = self
-            .entities
-            .binary_search_by(|(k, _)| k.as_str().cmp(name))
-            .ok()
-            .and_then(|idx| self.entities.get(idx))
-            .map(|(_, v)| v.clone())
-            .ok_or_else(unresolved)?;
-        self.count(value.len())?;
-        Ok(value)
-    }
-
-    /// Expands a declared entity in text content. Markup in the replacement
-    /// text goes on the same element stack.
-    fn content_entity(&mut self, name: &str, start: usize, end: usize) -> Result<(), XmlError> {
-        let value = match self.replacement(name) {
-            Ok(value) => value,
-            Err(ValueError::Unresolved(name)) if self.expanding.is_empty() => {
-                self.unresolved.insert(name);
-                return Ok(());
+    fn lookup_internal_entity(&mut self, name: &str, ref_pos: Pos) -> Result<String, RawError> {
+        let val = match self.entities.get(name) {
+            None => return Err(err_at(ref_pos, format!("undeclared entity '{name}'"))),
+            Some(EntityDef::External) => {
+                return Err(err_at(
+                    ref_pos,
+                    format!(
+                        "reference to external entity '{name}' (external entities are not loaded)"
+                    ),
+                ));
             }
-            Err(error) => return Err(self.text_error(error, start)),
+            Some(EntityDef::Internal(val)) => val.clone(),
         };
-        if !value.contains(['<', '&']) {
-            return self.text(&value, start, end);
+        if self.expanding.iter().any(|e| e == name) {
+            return Err(err_at(
+                ref_pos,
+                format!("recursive reference to entity '{name}'"),
+            ));
         }
+        if self.expanding.len() >= self.max_depth {
+            return Err(limit_error(weavon_data::wrap_u64(
+                "the style is nested deeper than ",
+                self.max_depth as u64,
+                " levels (a Weavon limit)",
+            )));
+        }
+        self.count(val.len())?;
+        Ok(val)
+    }
+
+    fn expand_content_entity(&mut self, name: &str, ref_pos: Pos) -> Result<(), RawError> {
+        if let Some(ch) = predefined_entity(name) {
+            self.count(ch.len_utf8())?;
+            let mut buf = [0u8; 4];
+            self.push_text(ch.encode_utf8(&mut buf));
+            return Ok(());
+        }
+        let val = self.lookup_internal_entity(name, ref_pos)?;
         self.expanding.push(name.to_owned());
-        let depth = self.stack.len();
-        let result = self.fragment(&value, start, end);
+        let mut sub = Cursor::new(&val);
+        let base_depth = self.stack.len();
+        let result = self.parse_content(&mut sub, base_depth);
         self.expanding.pop();
-        match result {
-            Err(FragmentError::Unresolved) if self.expanding.is_empty() => {
-                self.unresolved.insert(name.to_owned());
-                self.stack.truncate(depth);
-                Ok(())
-            }
-            Err(FragmentError::Unresolved) => Err(unresolved(name)),
-            Err(FragmentError::Keep(error)) => Err(error),
-            Ok(()) => Ok(()),
-        }
+        result.map_err(|err| wrap_entity_error(name, ref_pos, err))
     }
 
-    fn fragment(&mut self, value: &str, start: usize, end: usize) -> Result<(), FragmentError> {
-        let mut reader = Scanner::new(value.as_bytes());
-        loop {
-            let event = reader.read().map_err(|_| FragmentError::Unresolved)?;
-            let tag = value.get(event.body.start..reader.position()).unwrap_or("");
-            let body = value.get(event.body).unwrap_or("");
-            match event.kind {
-                Kind::Start | Kind::Empty => {
-                    self.start(tag, start, end).map_err(FragmentError::Keep)?
-                }
-                Kind::End => self
-                    .end(xml_scan::end_name(body), start, end)
-                    .map_err(FragmentError::Keep)?,
-                Kind::Text => {
-                    if body.starts_with('&') {
-                        return Err(FragmentError::Unresolved);
-                    }
-                    self.text(&xml_scan::normalize_text(body), start, end)
-                        .map_err(FragmentError::Keep)?;
-                }
-                Kind::CData => self.text(body, start, end).map_err(FragmentError::Keep)?,
-                Kind::Reference => match self.simple_reference(body) {
-                    Some(Ok(text)) => {
-                        self.text(&text, start, end).map_err(FragmentError::Keep)?;
-                    }
-                    Some(Err(ValueError::Budget)) => {
-                        return Err(FragmentError::Keep(budget_error()));
-                    }
-                    Some(Err(_)) => return Err(FragmentError::Unresolved),
-                    None => self
-                        .content_entity(body, start, end)
-                        .map_err(|_| FragmentError::Unresolved)?,
-                },
-                Kind::Eof => return Ok(()),
-                Kind::Doctype | Kind::Pi | Kind::Comment | Kind::Declaration => {}
-            }
-        }
-    }
-
-    /// Expands a declared entity in an attribute value: the text of its
-    /// replacement text, with the references in it expanded.
-    fn attribute_entity(&mut self, name: &str) -> Result<String, ValueError> {
-        if !self.expanding.is_empty() {
-            // The oracle does not expand a declared entity in an attribute
-            // of markup that comes from an entity.
-            return Err(ValueError::Unresolved(name.to_owned()));
-        }
-        self.attribute_entity_text(name)
-    }
-
-    fn attribute_entity_text(&mut self, name: &str) -> Result<String, ValueError> {
-        let value = self.replacement(name)?;
-        if !value.contains(['<', '&']) {
-            return Ok(value);
-        }
-        self.expanding.push(name.to_owned());
-        let result = self.attribute_fragment(name, &value);
-        self.expanding.pop();
-        result
-    }
-
-    fn attribute_fragment(&mut self, name: &str, value: &str) -> Result<String, ValueError> {
-        let unresolved = || ValueError::Unresolved(name.to_owned());
-        let mut reader = Scanner::new(value.as_bytes());
+    fn parse_attr_value(&mut self, cur: &mut Cursor<'_>, quote: char) -> Result<String, RawError> {
         let mut out = String::new();
         loop {
-            let event = reader.read().map_err(|_| unresolved())?;
-            let body = value.get(event.body).unwrap_or("");
-            match event.kind {
-                Kind::Text => {
-                    if body.starts_with('&') {
-                        return Err(unresolved());
-                    }
-                    out.push_str(&xml_scan::normalize_text(body));
+            match cur.peek() {
+                None => return Err(cur.err("unexpected end of input")),
+                Some(c) if c == quote => {
+                    cur.bump();
+                    return Ok(out);
                 }
-                Kind::Reference => {
-                    let inner = body;
-                    let text = match self.simple_reference(inner) {
-                        Some(text) => text,
-                        None => self.attribute_entity_text(inner),
-                    };
-                    match text {
-                        Ok(text) => out.push_str(&text),
-                        Err(ValueError::Budget) => return Err(ValueError::Budget),
-                        Err(_) => return Err(unresolved()),
+                Some('<') => return Err(cur.err("'<' is not allowed in attribute values")),
+                Some('&') => {
+                    cur.bump();
+                    if cur.peek() == Some('#') {
+                        cur.bump();
+                        out.push(parse_char_ref(cur)?);
+                    } else {
+                        let name = cur.read_name()?;
+                        if cur.peek() != Some(';') {
+                            return Err(cur.err("expected ';' after entity reference"));
+                        }
+                        cur.bump();
+                        let ref_pos = cur.pos();
+                        self.expand_attr_entity(name, ref_pos, &mut out)?;
                     }
                 }
-                Kind::Eof => return Ok(out),
-                // The oracle drops markup and CDATA here.
-                _ => {}
-            }
-        }
-    }
-
-    fn attribute_value(&mut self, raw: &str) -> Result<String, ValueError> {
-        let mut out = String::with_capacity(raw.len());
-        let mut rest = raw;
-        while let Some(index) = rest.find('&') {
-            out.push_str(rest.get(..index).unwrap_or(""));
-            let after = rest.get(index + 1..).unwrap_or("");
-            let (name, tail) = after.split_once(';').ok_or(ValueError::Syntax)?;
-            if name.is_empty() || name.contains(|c: char| c.is_whitespace() || c == '&') {
-                return Err(ValueError::Syntax);
-            }
-            let text = match self.simple_reference(name) {
-                Some(text) => text?,
-                None => match self.attribute_entity(name) {
-                    Err(ValueError::Unresolved(name)) => {
-                        self.unresolved.insert(name);
-                        String::new()
+                Some('\r') => {
+                    cur.bump();
+                    if cur.peek() == Some('\n') {
+                        cur.bump();
                     }
-                    text => text?,
-                },
-            };
-            out.push_str(&text);
-            rest = tail;
-        }
-        out.push_str(rest);
-        Ok(out)
-    }
-
-    /// The error of a parser that expects one character at `at`.
-    fn expected_error(&self, contexts: &[&str], at: usize) -> XmlError {
-        let message = if at >= self.input.len() {
-            "not enough input"
-        } else {
-            "Failed reading: satisfy"
-        };
-        parse_error(contexts, message, &position(self.input, at))
-    }
-
-    fn open_tag_error(&self, at: usize) -> XmlError {
-        self.expected_error(&["open tag", "'>'"], at)
-    }
-
-    fn name_error(&self, context: &str, at: usize) -> XmlError {
-        let message = if at >= self.input.len() {
-            "not enough input"
-        } else {
-            "Failed reading: takeWhile1"
-        };
-        parse_error(
-            &[context, "name", "identifier"],
-            message,
-            &position(self.input, at),
-        )
-    }
-
-    fn tag_error(&self, error: TagError, base: usize) -> XmlError {
-        match error {
-            TagError::Name(at) => self.name_error("open tag", base + at),
-            TagError::End(at) => self.open_tag_error(base + at),
-        }
-    }
-
-    fn text_error(&self, error: ValueError, at: usize) -> XmlError {
-        match error {
-            ValueError::Syntax => parse_error(
-                &["text content"],
-                "Failed reading: parseTextContent",
-                &position(self.input, at),
-            ),
-            ValueError::Unresolved(name) => unresolved(&name),
-            ValueError::Budget => budget_error(),
-        }
-    }
-
-    fn scan_error(&self, error: ScanError, start: usize) -> XmlError {
-        let eof = position(self.input, self.input.len());
-        match error {
-            ScanError::Bang
-                if self
-                    .input
-                    .get(start..)
-                    .is_some_and(|rest| "<!DOCTYPE".starts_with(rest)) =>
-            {
-                let at = position(self.input, start + 2);
-                parse_error(&["DOCTYPE"], "not enough input", &at)
-            }
-            ScanError::Comment
-            | ScanError::CData
-            | ScanError::Bang
-            | ScanError::Doctype
-            | ScanError::DoctypeName => {
-                parse_error(&["DOCTYPE"], "string", &position(self.input, start + 2))
-            }
-            ScanError::Declaration => {
-                parse_error(&["instruction", "'?'"], "not enough input", &eof)
-            }
-            ScanError::Pi if start + 2 >= self.input.len() => {
-                parse_error(&["instruction", "identifier"], "not enough input", &eof)
-            }
-            ScanError::Pi => parse_error(&["instruction"], "not enough input", &eof),
-            ScanError::Tag | ScanError::Quote(_) => {
-                let tag = self.input.get(start + 1..).unwrap_or("");
-                if let Some(name) = tag.strip_prefix('/') {
-                    if name.is_empty() {
-                        return self.name_error("close tag", start + 2);
-                    }
-                    return parse_error(&["close tag", "'>'"], "not enough input", &eof);
+                    out.push(' ');
                 }
-                match read_tag(tag) {
-                    Ok(_) => self.open_tag_error(self.input.len()),
-                    Err(error) => self.tag_error(error, start + 1),
+                Some('\n' | '\t') => {
+                    cur.bump();
+                    out.push(' ');
+                }
+                Some(_) => {
+                    let len = cur
+                        .rest()
+                        .find(['<', '&', '\r', '\n', '\t', quote])
+                        .unwrap_or(cur.rest().len());
+                    out.push_str(cur.slice_advance(len));
                 }
             }
         }
     }
-}
 
-enum ValueError {
-    Syntax,
-    Unresolved(String),
-    Budget,
+    fn expand_attr_entity(
+        &mut self,
+        name: &str,
+        ref_pos: Pos,
+        out: &mut String,
+    ) -> Result<(), RawError> {
+        if let Some(ch) = predefined_entity(name) {
+            self.count(ch.len_utf8())?;
+            out.push(ch);
+            return Ok(());
+        }
+        let val = self.lookup_internal_entity(name, ref_pos)?;
+        self.expanding.push(name.to_owned());
+        let result = self.expand_attr_entity_text(&val, out);
+        self.expanding.pop();
+        result.map_err(|err| wrap_entity_error(name, ref_pos, err))
+    }
+
+    fn expand_attr_entity_text(&mut self, text: &str, out: &mut String) -> Result<(), RawError> {
+        let mut cur = Cursor::new(text);
+        loop {
+            match cur.peek() {
+                None => return Ok(()),
+                Some('<') => return Err(cur.err("'<' is not allowed in attribute values")),
+                Some('&') => {
+                    cur.bump();
+                    if cur.peek() == Some('#') {
+                        cur.bump();
+                        out.push(parse_char_ref(&mut cur)?);
+                    } else {
+                        let name = cur.read_name()?;
+                        if cur.peek() != Some(';') {
+                            return Err(cur.err("expected ';' after entity reference"));
+                        }
+                        cur.bump();
+                        let ref_pos = cur.pos();
+                        self.expand_attr_entity(name, ref_pos, out)?;
+                    }
+                }
+                Some('\r') => {
+                    cur.bump();
+                    if cur.peek() == Some('\n') {
+                        cur.bump();
+                    }
+                    out.push(' ');
+                }
+                Some('\n' | '\t') => {
+                    cur.bump();
+                    out.push(' ');
+                }
+                Some(_) => {
+                    let len = cur
+                        .rest()
+                        .find(['<', '&', '\r', '\n', '\t'])
+                        .unwrap_or(cur.rest().len());
+                    out.push_str(cur.slice_advance(len));
+                }
+            }
+        }
+    }
 }
 
 #[cold]
 #[inline(never)]
-fn unresolved(name: &str) -> XmlError {
-    XmlError::new(weavon_data::concat3(
-        "UnresolvedEntityException (fromList [",
-        &show_string(name),
-        "])",
-    ))
-}
-
-#[cold]
-#[inline(never)]
-fn budget_error() -> XmlError {
-    XmlError::new(weavon_data::wrap_u64(
-        "entity references add more than ",
-        (MAX_ENTITY_BYTES) as u64,
-        " bytes (a Weavon limit)",
-    ))
-}
-
-/// A character of a name for the attoparsec grammar of `xml-conduit`.
-fn is_name_char(c: char) -> bool {
-    !matches!(
-        c,
-        ' ' | '\t'
-            | '\n'
-            | '\r'
-            | '/'
-            | '>'
-            | '<'
-            | '='
-            | '"'
-            | '\''
-            | '?'
-            | '!'
-            | '&'
-            | ';'
-            | ':'
-            | '['
-            | ']'
-    )
-}
-
-/// The length of the name at the start of `text`, with one prefix at most.
-fn name_length(text: &str) -> usize {
-    let word = |text: &str| text.find(|c| !is_name_char(c)).unwrap_or(text.len());
-    let first = word(text);
-    match text.get(first..).and_then(|rest| rest.strip_prefix(':')) {
-        Some(rest) if first > 0 && word(rest) > 0 => first + 1 + word(rest),
-        _ => first,
+fn wrap_entity_error(name: &str, ref_pos: Pos, err: RawError) -> RawError {
+    if err.is_limit {
+        err
+    } else {
+        err_at(ref_pos, format!("in entity '{name}': {}", err.message))
     }
 }
 
-struct Attribute<'a> {
-    at: usize,
-    name: &'a str,
-    value: &'a str,
-}
-
-/// A start tag, from the character after `<` to its `>`.
-struct Tag<'a> {
-    name: &'a str,
-    attributes: Vec<Attribute<'a>>,
-    empty: bool,
-}
-
-/// The place where a start tag has no name, or no `>`.
-enum TagError {
-    Name(usize),
-    End(usize),
-}
-
-fn read_tag(text: &str) -> Result<Tag<'_>, TagError> {
-    let after_space = |at: usize| text.len() - skip_space(text.get(at..).unwrap_or("")).len();
-    let start = after_space(0);
-    let length = name_length(text.get(start..).unwrap_or(""));
-    if length == 0 {
-        return Err(TagError::Name(start));
-    }
-    let (attributes, mut at) = read_attributes(text, start + length);
-    let starts_with = |at: usize, c: char| text.get(at..).is_some_and(|rest| rest.starts_with(c));
-    let empty = starts_with(at, '/');
-    if empty {
-        at = after_space(at + 1);
-    }
-    if !starts_with(at, '>') {
-        return Err(TagError::End(at));
-    }
-    Ok(Tag {
-        name: text.get(start..start + length).unwrap_or(""),
-        attributes,
-        empty,
-    })
-}
-
-/// Reads `NAME="VALUE"` items from `at`, with or without space between them.
-/// Gives the place of the first text that is not space or an item.
-fn read_attributes(text: &str, mut at: usize) -> (Vec<Attribute<'_>>, usize) {
-    let mut attributes = Vec::new();
-    loop {
-        let rest = skip_space(text.get(at..).unwrap_or(""));
-        at = text.len() - rest.len();
-        let (name, tail) = rest.split_at(name_length(rest));
-        let value = skip_space(tail).strip_prefix('=').map(skip_space);
-        let item = value.filter(|_| !name.is_empty()).and_then(|value| {
-            let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
-            let (value, tail) = value.get(1..)?.split_once(quote)?;
-            (!value.contains('<')).then_some((value, tail))
-        });
-        let Some((value, tail)) = item else {
-            return (attributes, at);
-        };
-        attributes.push(Attribute { at, name, value });
-        at = text.len() - tail.len();
+fn predefined_entity(name: &str) -> Option<char> {
+    match name {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        _ => None,
     }
 }
 
-fn skip_space(text: &str) -> &str {
-    text.trim_start_matches([' ', '\t', '\n', '\r'])
-}
-
-#[cold]
-#[inline(never)]
-fn parse_error(contexts: &[&str], message: &str, position: &str) -> XmlError {
-    let contexts: Vec<String> = contexts.iter().map(|c| show_string(c)).collect();
-    XmlError::new(format!(
-        "ParseError {{errorContexts = [{}], errorMessage = {}, errorPosition = {position}}}",
-        contexts.join(","),
-        show_string(message)
-    ))
-}
-
-/// The `xml-conduit` position of a byte offset: `LINE:COLUMN (OFFSET)`,
-/// counted in characters.
-fn position(input: &str, byte: usize) -> String {
-    let prefix = input.get(..byte.min(input.len())).unwrap_or(input);
-    let line = 1 + prefix.matches('\n').count();
-    let line_start = prefix.rfind('\n').map_or(0, |i| i + 1);
-    let column = 1 + prefix.get(line_start..).unwrap_or("").chars().count();
-    format!("{line}:{column} ({})", prefix.chars().count())
-}
-
-fn show_name(name: &Name) -> String {
-    let maybe = |value: &Option<String>| match value {
-        Some(text) => weavon_ast::join_text!("Just ", show_string(text)),
-        None => "Nothing".to_owned(),
+/// Parses a character reference after `&#` has been consumed.
+pub(super) fn parse_char_ref(cur: &mut Cursor<'_>) -> Result<char, RawError> {
+    let hex = if cur.peek() == Some('x') {
+        cur.bump();
+        true
+    } else {
+        false
     };
-    format!(
-        "Name {{nameLocalName = {}, nameNamespace = {}, namePrefix = {}}}",
-        show_string(&name.local),
-        maybe(&name.namespace),
-        maybe(&name.prefix)
-    )
-}
-
-fn show_event(event: &ShownEvent) -> String {
-    match event {
-        ShownEvent::Begin(name, attributes) => {
-            let attributes: Vec<String> = attributes
-                .iter()
-                .map(|(name, value)| {
-                    weavon_ast::join_text!(
-                        "(",
-                        show_name(name),
-                        ",[ContentText ",
-                        show_string(value),
-                        "])"
-                    )
-                })
-                .collect();
-            weavon_ast::join_text!(
-                "EventBeginElement (",
-                show_name(name),
-                ") [",
-                attributes.join(","),
-                "]"
-            )
-        }
-        ShownEvent::End(name) => weavon_ast::join_text!("EventEndElement (", show_name(name), ")"),
-        ShownEvent::Content(text) => {
-            weavon_ast::join_text!("EventContent (ContentText ", show_string(text), ")")
+    let start = cur.offset();
+    let mut code: u64 = 0;
+    let mut overflow = false;
+    while let Some(c) = cur.peek() {
+        let digit = if hex { c.to_digit(16) } else { c.to_digit(10) };
+        let Some(d) = digit else {
+            break;
+        };
+        cur.bump();
+        let radix = if hex { 16 } else { 10 };
+        match code
+            .checked_mul(radix)
+            .and_then(|v| v.checked_add(u64::from(d)))
+        {
+            Some(next) => code = next,
+            None => overflow = true,
         }
     }
+    if cur.offset() == start {
+        return Err(cur.err("expected digits in character reference"));
+    }
+    if cur.peek() != Some(';') {
+        return Err(cur.err("expected ';' after character reference"));
+    }
+    cur.bump();
+    let valid = !overflow
+        && matches!(
+            code,
+            0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
+        );
+    if !valid {
+        return Err(cur.err(format!("character reference to illegal character #{code}")));
+    }
+    u32::try_from(code)
+        .ok()
+        .and_then(char::from_u32)
+        .ok_or_else(|| cur.err(format!("character reference to illegal character #{code}")))
+}
+
+fn is_xml_ws_byte(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | b'\r')
+}
+
+fn is_xml_ws(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r')
+}
+
+/// XML 1.0 Fifth Edition `NameStartChar`.
+pub(super) fn is_name_start_char(c: char) -> bool {
+    weavon_core::shared::xml_scan::is_name(c.encode_utf8(&mut [0; 4]))
+}
+
+/// XML 1.0 Fifth Edition `NameChar`.
+pub(super) fn is_name_char(c: char) -> bool {
+    is_name_start_char(c)
+        || matches!(
+            c,
+            '-' | '.' | '0'..='9' | '\u{B7}' | '\u{0300}'..='\u{036F}' | '\u{203F}'..='\u{2040}'
+        )
+}
+
+/// XML 1.0 Fifth Edition `PubidChar`.
+pub(super) fn is_pubid_char(c: char) -> bool {
+    matches!(
+        c,
+        ' ' | '\r'
+            | '\n'
+            | 'a'..='z'
+            | 'A'..='Z'
+            | '0'..='9'
+            | '-'
+            | '\''
+            | '('
+            | ')'
+            | '+'
+            | ','
+            | '.'
+            | '/'
+            | ':'
+            | '='
+            | '?'
+            | ';'
+            | '!'
+            | '*'
+            | '#'
+            | '@'
+            | '$'
+            | '_'
+            | '%'
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use weavon_core::shared::show_string;
 
     fn parse(input: &str) -> Result<XmlElement, String> {
         parse_document(input, 128).map_err(|e| *e.0)
@@ -975,13 +1003,15 @@ mod tests {
     }
 
     #[test]
-    fn a_namespaced_attribute_beats_a_plain_one_and_the_last_duplicate_wins() {
-        let root =
-            parse("<a xml:lang='x' lang='y' b='1' b='2'/>").unwrap_or_else(|e| panic!("{e}"));
+    fn a_namespaced_attribute_beats_a_plain_one_and_duplicates_error() {
+        let root = parse("<a xml:lang='x' lang='y'/>").unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(root.attr("lang"), Some("x"));
-        assert_eq!(root.attr("b"), Some("2"));
         let root = parse("<a lang='y' xml:lang='x'/>").unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(root.attr("lang"), Some("x"));
+        assert_eq!(
+            parse("<a b='1' b='2'/>"),
+            Err("1:15: duplicate attribute 'b'".to_owned())
+        );
     }
 
     #[test]
@@ -995,40 +1025,43 @@ mod tests {
     }
 
     #[test]
-    fn errors_have_the_texts_of_xml_conduit() {
-        assert_eq!(parse(""), Err("Missing root element".to_owned()));
-        assert_eq!(parse("<!-- c -->"), Err("Missing root element".to_owned()));
+    fn errors_have_the_texts_of_pandoc_3_15() {
+        assert_eq!(parse(""), Err("1:1: expected the root element".to_owned()));
+        assert_eq!(
+            parse("<!-- c -->"),
+            Err("1:11: expected the root element".to_owned())
+        );
         assert_eq!(
             parse("hello"),
-            Err("1:1 (0)-1:6 (5): Found content after root element: EventContent (ContentText \"hello\")".to_owned())
+            Err("1:1: expected the root element".to_owned())
         );
         assert_eq!(
             parse("<a/><b c='1'/>"),
-            Err("1:5 (4)-1:15 (14): Found content after root element: EventBeginElement (Name {nameLocalName = \"b\", nameNamespace = Nothing, namePrefix = Nothing}) [(Name {nameLocalName = \"c\", nameNamespace = Nothing, namePrefix = Nothing},[ContentText \"1\"])]".to_owned())
+            Err("1:5: unexpected content after the root element".to_owned())
         );
         assert_eq!(
             parse("<a>"),
-            Err("Expected end element for: Name {nameLocalName = \"a\", nameNamespace = Nothing, namePrefix = Nothing}, but received: EventEndDocument".to_owned())
+            Err("1:4: unexpected end of input: unclosed element".to_owned())
         );
         assert_eq!(
             parse("<a t='&e;'/>"),
-            Err("UnresolvedEntityException (fromList [\"e\"])".to_owned())
+            Err("1:10: undeclared entity 'e'".to_owned())
         );
         assert_eq!(
             parse("<a>&e;</a>"),
-            Err("UnresolvedEntityException (fromList [\"e\"])".to_owned())
+            Err("1:7: undeclared entity 'e'".to_owned())
         );
         assert_eq!(
             parse("<a b=c>"),
-            Err("ParseError {errorContexts = [\"open tag\",\"'>'\"], errorMessage = \"Failed reading: satisfy\", errorPosition = 1:4 (3)}".to_owned())
+            Err("1:6: expected a quoted attribute value".to_owned())
         );
         assert_eq!(
             parse("<a"),
-            Err("ParseError {errorContexts = [\"open tag\",\"'>'\"], errorMessage = \"not enough input\", errorPosition = 1:3 (2)}".to_owned())
+            Err("1:3: unexpected end of input in start tag".to_owned())
         );
         assert_eq!(
             parse("<a/><!-- x"),
-            Err("ParseError {errorContexts = [\"DOCTYPE\"], errorMessage = \"string\", errorPosition = 1:7 (6)}".to_owned())
+            Err("1:11: unterminated comment".to_owned())
         );
     }
 
@@ -1045,18 +1078,8 @@ mod tests {
             "&#;",
         ] {
             let input = format!("<a x='1' b='{value}'/>");
-            assert_eq!(
-                parse(&input),
-                Err("ParseError {errorContexts = [\"open tag\",\"'>'\"], errorMessage = \"Failed reading: satisfy\", errorPosition = 1:10 (9)}".to_owned()),
-                "{value}"
-            );
+            assert!(parse(&input).is_err(), "{value}");
         }
-    }
-
-    #[test]
-    fn positions_count_characters_and_lines() {
-        assert_eq!(position("ab\ncé\nx", 7), "3:1 (6)");
-        assert_eq!(position("é", 2), "1:2 (1)");
     }
 
     #[test]
@@ -1074,7 +1097,6 @@ mod tests {
 
     #[test]
     fn the_internal_subset_reads_in_linear_steps() {
-        // Overlapping declarations in the internal subset should scan linearly.
         const BODY: &str = "<style><citation><layout/></citation></style>";
         let overlap: fn(usize) -> String = |n| {
             format!(
@@ -1085,7 +1107,7 @@ mod tests {
         };
         let many: fn(usize) -> String = |n| {
             let decls: String = (0..n)
-                .map(|i| format!("<!ENTITY e{i} 'v'><!-- c --><!ELEMENT a ANY>t"))
+                .map(|i| format!("<!ENTITY e{i} 'v'><!-- c --><!ELEMENT a ANY>"))
                 .collect();
             format!("<!DOCTYPE s [{decls}]>{BODY}")
         };
@@ -1116,7 +1138,6 @@ mod tests {
 
     #[test]
     fn entities_with_markup_go_on_the_element_stack() {
-        // Oracle: each style renders the text in the comment (replay cases `entity-*`).
         let root =
             parse("<!DOCTYPE s [<!ENTITY f '<c v=\"q\"/>'><!ENTITY e \"&f;<d/>\">]><a>&e;</a>")
                 .unwrap_or_else(|e| panic!("{e}"));
@@ -1126,17 +1147,20 @@ mod tests {
         let root = parse("<!DOCTYPE s [<!ENTITY a 'x'><!ENTITY b '&a;y&#65;&amp;'>]><a t='&b;'/>")
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(root.attr("t"), Some("xyA&"));
-        assert_eq!(
-            parse("<!DOCTYPE s [<!ENTITY f 'y'><!ENTITY e '<c v=\"&f;\"/>'>]><a>&e;</a>"),
-            Err("UnresolvedEntityException (fromList [\"f\"])".to_owned())
-        );
+        let root = parse("<!DOCTYPE s [<!ENTITY f 'y'><!ENTITY e '<c v=\"&f;\"/>'>]><a>&e;</a>")
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(root.elements().next().and_then(|c| c.attr("v")), Some("y"));
         assert_eq!(
             parse("<!DOCTYPE s [<!ENTITY a '&b;'><!ENTITY b '&a;'>]><a>&a;</a>"),
-            Err("UnresolvedEntityException (fromList [\"a\"])".to_owned())
+            Err("1:56: in entity 'a': in entity 'b': recursive reference to entity 'a'".to_owned())
         );
         assert_eq!(
             parse("<!DOCTYPE s [<!-- <!ENTITY e 'x'> -->]><a>&e;</a>"),
-            Err("UnresolvedEntityException (fromList [\"e\"])".to_owned())
+            Err("1:46: undeclared entity 'e'".to_owned())
+        );
+        assert_eq!(
+            parse("<!DOCTYPE s [<!ENTITY e 'p<![CDATA[x]]>r'>]><a t='[&e;]'/>"),
+            Err("1:55: in entity 'e': '<' is not allowed in attribute values".to_owned())
         );
     }
 

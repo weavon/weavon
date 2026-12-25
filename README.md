@@ -67,6 +67,7 @@ On <!-- fact:bench_where -->a GitHub Actions macOS ARM64 runner<!-- /fact -->, `
 <!-- fact:speed_range -->22x to 115x<!-- /fact -->. Markdown to HTML takes
 <!-- fact:wall.md-html.weavon_ms -->30.99 ms<!-- /fact -->, and DOCX to JSON takes <!-- fact:wall.docx-json.weavon_ms -->32.57 ms<!-- /fact -->. The shipped macOS ARM64 binary is
 <!-- fact:binary_size_mb -->11.36 MB<!-- /fact -->.
+Weavon targets a sub-10 MB binary by `v0.4.0`.
 See the [native features guide](docs/NATIVE_FEATURES.md) for syntax and
 copy-paste examples.
 
@@ -716,6 +717,8 @@ boundary.
   memory limit.
   `crates/weavon-alloc/src/lazy_imports.rs` calls the C code of the program for
   Apple silicon that finds macOS functions at their first call.
+  `crates/weavon-alloc/src/macos_acl.rs` calls the two macOS functions that
+  read an access control list through an open folder.
 
 `--sandbox` restricts file and network access, as in Pandoc. In <!-- fact:weavon_version_v -->v0.3.2<!-- /fact -->, the
 sandbox also applies to Typst and Org include directives. The HTML writer is

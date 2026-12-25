@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use weavon_server::preview::{PreviewConfig, PreviewFormat, PreviewHandle, start_preview};
+use weavon_server::ws;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -86,6 +87,8 @@ fn get(addr: SocketAddr, path: &str) -> Result<String> {
     Ok(body.to_owned())
 }
 
+const MASK: [u8; 4] = [0x37, 0xFA, 0x21, 0x3D];
+
 struct Socket(TcpStream);
 
 impl Socket {
@@ -106,6 +109,27 @@ impl Socket {
     }
 
     fn message(&mut self) -> Result<String> {
+        loop {
+            let (opcode, payload) = self.frame()?;
+            match opcode {
+                ws::TEXT => return Ok(String::from_utf8(payload)?),
+                ws::PING => self.pong(&payload)?,
+                ws::PONG => {}
+                _ => {
+                    return Err(format!("the preview sent a frame with the opcode {opcode}").into());
+                }
+            }
+        }
+    }
+
+    fn pong(&mut self, payload: &[u8]) -> Result<()> {
+        let mut frame = vec![0x80 | ws::PONG, 0x80 | u8::try_from(payload.len())?];
+        frame.extend(MASK);
+        frame.extend(payload.iter().zip(MASK.iter().cycle()).map(|(a, b)| a ^ b));
+        Ok(self.0.write_all(&frame)?)
+    }
+
+    fn frame(&mut self) -> Result<(u8, Vec<u8>)> {
         let mut head = [0; 2];
         self.0.read_exact(&mut head)?;
         let len = match head[1] & 0x7F {
@@ -123,7 +147,7 @@ impl Socket {
         };
         let mut payload = vec![0; usize::try_from(len)?];
         self.0.read_exact(&mut payload)?;
-        Ok(String::from_utf8(payload)?)
+        Ok((head[0] & 0x0F, payload))
     }
 }
 

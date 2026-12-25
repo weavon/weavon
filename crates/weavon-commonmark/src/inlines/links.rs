@@ -346,14 +346,12 @@ impl<'a, 'e> Parser<'a, 'e> {
                 let mut q = skip_spnl(self.s, dest_end);
                 let mut title = Text::default();
                 let space_before = q > dest_end;
-                let mut has_title = false;
                 if space_before && let Some((title_end, raw)) = scan_link_title(self.s, q) {
                     let raw_str = std::str::from_utf8(raw).unwrap_or("");
                     title = text_from(unescape_str(raw_str).as_ref());
                     q = skip_spnl(self.s, title_end);
-                    has_title = true;
                 }
-                if self.byte(q) == b')' && (has_title || !space_before) {
+                if self.byte(q) == b')' {
                     let dest_str = std::str::from_utf8(dest).unwrap_or("");
                     let unescaped = unescape_destination_str(dest_str);
                     let rebased = crate::rebase::rebase_path_cow(self.env.dir, unescaped);

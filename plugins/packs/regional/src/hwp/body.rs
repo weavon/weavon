@@ -18,10 +18,13 @@ use crate::bytes::{counted_text, push_utf16, u16_at, u32_at, units};
 use crate::flow::{Flow, cell_content};
 use crate::grid::{self, Placed, Size};
 use crate::inline::{Line, Style, push_ruby};
-use crate::{Budget, MAX_NESTING};
+use crate::{Budget, Kept, MAX_NESTING, check_text};
 
 /// The number of UTF-16 units of a control in the text of a paragraph.
 const CONTROL_UNITS: usize = 8;
+
+/// The number of paragraphs between two checks of the memory.
+const PARAGRAPHS_PER_CHECK: usize = 256;
 
 /// The measured fuel of a paragraph with one space.
 const UNITS_PER_PARAGRAPH: u64 = 1_300;
@@ -54,6 +57,7 @@ pub(crate) struct Reader<'b> {
     budget: &'b mut Budget,
     flow: Flow,
     nesting: usize,
+    paragraphs: usize,
 }
 
 impl<'b> Reader<'b> {
@@ -63,6 +67,7 @@ impl<'b> Reader<'b> {
             budget,
             flow: Flow::default(),
             nesting: 0,
+            paragraphs: 0,
         }
     }
 
@@ -71,25 +76,20 @@ impl<'b> Reader<'b> {
         mut records: &[Record<'_>],
         doc: &mut DocumentWriter<'_>,
     ) -> Result<(), Failure> {
-        let mut flow = std::mem::take(&mut self.flow);
+        let mut flow = Kept::new(std::mem::take(&mut self.flow));
         while let Some((record, below, after)) = split_tree(records) {
             if record.tag == PARA_HEADER {
                 self.paragraph(record.data, below, &mut flow)?;
-                for block in flow.take_complete() {
-                    doc.block(&block)?;
-                }
+                doc.blocks(flow.take_complete())?;
             }
             records = after;
         }
-        self.flow = flow;
+        self.flow = Kept::into_inner(flow);
         Ok(())
     }
 
     pub(crate) fn finish(self, doc: &mut DocumentWriter<'_>) -> Result<(), Failure> {
-        for block in self.flow.finish() {
-            doc.block(&block)?;
-        }
-        Ok(())
+        doc.blocks(self.flow.finish())
     }
 
     fn blocks(&mut self, mut records: &[Record<'_>]) -> Result<Vec<Block>, Failure> {
@@ -99,7 +99,7 @@ impl<'b> Reader<'b> {
         self.nesting += 1;
         let work = &self.budget.work;
         work.spend(records.len(), UNITS_PER_NESTED_RECORD)?;
-        let mut flow = Flow::default();
+        let mut flow = Kept::new(Flow::default());
         while let Some((record, below, after)) = split_tree(records) {
             if record.tag == PARA_HEADER {
                 self.paragraph(record.data, below, &mut flow)?;
@@ -107,7 +107,7 @@ impl<'b> Reader<'b> {
             records = after;
         }
         self.nesting -= 1;
-        Ok(flow.finish())
+        Ok(Kept::into_inner(flow).finish())
     }
 
     fn paragraph(
@@ -120,14 +120,18 @@ impl<'b> Reader<'b> {
         let Some(text) = data(PARA_TEXT) else {
             return Ok(());
         };
+        self.budget.spend_text(text.data.len() / 2)?;
+        if self.paragraphs.is_multiple_of(PARAGRAPHS_PER_CHECK) {
+            check_memory(self.paragraphs)?;
+        }
+        self.paragraphs += 1;
         let text: Vec<u16> = units(text.data).collect();
-        self.budget.spend_text(text.len())?;
         self.budget.work.spend(1, UNITS_PER_PARAGRAPH)?;
         let shapes = data(PARA_CHAR_SHAPE).map_or(&[][..], |record| record.data);
-        let mut line = Line::default();
-        let mut objects = Vec::new();
+        let mut line = Kept::new(Line::default());
+        let mut objects = Kept::new(Vec::new());
         self.text(&text, shapes, controls(below), &mut line, &mut objects)?;
-        let mut inlines = line.finish();
+        let mut inlines = Kept::into_inner(line).finish()?;
         if let [Inline::Math(kind, _)] = inlines.as_mut_slice() {
             *kind = MathType::DisplayMath;
         }
@@ -137,7 +141,7 @@ impl<'b> Reader<'b> {
             let role = self.styles.role(shape, style);
             flow.paragraph(role, inlines);
         }
-        for block in objects {
+        for block in Kept::into_inner(objects) {
             flow.block(block);
         }
         Ok(())
@@ -172,22 +176,22 @@ impl<'b> Reader<'b> {
                     .unwrap_or(run.len());
                 let run = run.get(..len).unwrap_or_default();
                 self.budget.spend_repeated_spaces(run)?;
-                push_utf16(line.text(style), run.iter().copied());
+                push_utf16(line.text(style)?, run.iter().copied());
                 at += len.max(1);
                 continue;
             }
             self.budget.work.spend(1, UNITS_PER_CONTROL)?;
             match unit {
-                10 => line.inline(Inline::LineBreak),
-                24 => line.text(style).push('-'),
-                30 => line.text(style).push('\u{A0}'),
-                9 | 31 => line.text(style).push(' '),
-                4 => line.close_field(),
+                10 => line.inline(Inline::LineBreak)?,
+                24 => line.text(style)?.push('-'),
+                30 => line.text(style)?.push('\u{A0}'),
+                9 | 31 => line.text(style)?.push(' '),
+                4 => line.close_field()?,
                 1..=3 | 11 | 12 | 14..=18 | 21..=23 => {
                     if let Some((control, below)) = controls.next() {
                         self.control(control.data, below, style, line, objects)?;
                     } else if unit == 3 {
-                        line.open_field(None);
+                        line.open_field(None)?;
                     }
                 }
                 _ => {}
@@ -211,8 +215,8 @@ impl<'b> Reader<'b> {
         let id = u32_at(data, 0).unwrap_or_default();
         let is_field = id >> 24 == u32::from(b'%');
         match id {
-            HYPERLINK => line.open_field(link(data)),
-            _ if is_field => line.open_field(None),
+            HYPERLINK => line.open_field(link(data))?,
+            _ if is_field => line.open_field(None)?,
             TABLE_CONTROL => {
                 if let Some(table) = self.table(below)? {
                     objects.push(table);
@@ -224,31 +228,31 @@ impl<'b> Reader<'b> {
                 }
             }
             FOOTNOTE | ENDNOTE => {
-                let mut note = Vec::new();
+                let mut note = Kept::new(Vec::new());
                 for list in lists(below) {
                     note.extend(self.blocks(list.records)?);
                 }
                 if !note.is_empty() {
-                    line.inline(Inline::Note(note));
+                    line.inline(Inline::Note(Kept::into_inner(note)))?;
                 }
             }
             EQUATION => self.equation(below, line)?,
             AUTO_NUMBER => {
                 if let Some(number) = auto_number(data) {
-                    line.text(style).push_str(&number);
+                    line.text(style)?.push_str(&number);
                 }
             }
             RUBY => {
                 if let Some((base, end)) = counted_text(data, 4) {
                     let reading = counted_text(data, end).map(|(reading, _)| reading);
-                    let text = line.text(style);
+                    let text = line.text(style)?;
                     text.push_str(&base);
                     push_ruby(text, &reading.unwrap_or_default());
                 }
             }
             OVERLAP => {
                 if let Some((text, _)) = counted_text(data, 4) {
-                    line.text(style).push_str(&text);
+                    line.text(style)?.push_str(&text);
                 }
             }
             _ => {}
@@ -257,17 +261,20 @@ impl<'b> Reader<'b> {
     }
 
     fn equation(&mut self, below: &[Record<'_>], line: &mut Line) -> Result<(), Failure> {
-        let equation = below.iter().find(|record| record.tag == EQEDIT);
-        let Some((script, _)) = equation.and_then(|record| counted_text(record.data, 4)) else {
+        let Some(record) = below.iter().find(|record| record.tag == EQEDIT) else {
+            return Ok(());
+        };
+        check_text(u16_at(record.data, 4).unwrap_or_default().into())?;
+        let Some((script, _)) = counted_text(record.data, 4) else {
             return Ok(());
         };
         self.budget.spend_text(script.len())?;
         match equation::latex(&script, self.budget)? {
             Some(latex) if latex.is_empty() => {}
-            Some(latex) => line.inline(Inline::Math(MathType::InlineMath, latex.into())),
+            Some(latex) => line.inline(Inline::Math(MathType::InlineMath, latex.into()))?,
             None => {
                 for word in words(&script) {
-                    line.inline(word);
+                    line.inline(word)?;
                 }
             }
         }
@@ -286,8 +293,8 @@ impl<'b> Reader<'b> {
         let size = Size { rows, columns };
         let attributes = u32_at(table.data, 0).unwrap_or_default();
         let header_rows = usize::from(attributes & REPEATS_HEADER != 0 && rows > 1);
-        let mut caption = Vec::new();
-        let mut cells = Vec::new();
+        let mut caption = Kept::new(Vec::new());
+        let mut cells = Kept::new(Vec::new());
         for list in lists(below) {
             let blocks = self.blocks(list.records)?;
             if list.comes_after_table {
@@ -301,8 +308,20 @@ impl<'b> Reader<'b> {
         if size.places() == 0 {
             return Ok(None);
         }
+        let (caption, cells) = (Kept::into_inner(caption), Kept::into_inner(cells));
         grid::table(size, header_rows, caption, cells, self.budget).map(Some)
     }
+}
+
+/// Tells whether the host still has the memory for the next paragraphs. A list or a
+/// table keeps its paragraphs until its end. When it grows, it needs one part of the
+/// memory that is as large as two times all of them.
+fn check_memory(paragraphs: usize) -> Result<(), Failure> {
+    const KEPT_BYTES: usize = 512 << 10;
+    const BYTES_PER_PARAGRAPH: usize = 128;
+    let bytes = KEPT_BYTES + paragraphs * BYTES_PER_PARAGRAPH;
+    let mut kept: Vec<u8> = Vec::new();
+    kept.try_reserve_exact(bytes).map_err(|_| Failure::Limit)
 }
 
 /// The controls of a paragraph, in the order of their characters in its text.

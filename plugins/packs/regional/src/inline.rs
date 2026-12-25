@@ -1,5 +1,8 @@
 use weavon_ast::{Attr, Inline, Target};
-use weavon_plugin_kit::doc::{push_words, trim_end};
+use weavon_plugin_kit::doc::{push_long_text, push_words, trim_end};
+use weavon_plugin_sdk::Failure;
+
+use crate::Kept;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Script {
@@ -61,53 +64,54 @@ impl Line {
         }
     }
 
-    fn flush(&mut self) {
+    fn flush(&mut self) -> Result<(), Failure> {
         if self.text.is_empty() {
-            return;
+            return Ok(());
         }
         let text = std::mem::take(&mut self.text);
         let style = self.style;
-        let out = self.out();
         if style == Style::default() {
-            push_words(out, &text);
-        } else {
-            let mut inner = Vec::new();
-            push_words(&mut inner, &text);
-            push_wrapped(out, inner, text.starts_with([' ', '\t']), |inner| {
-                style.wrap(inner)
-            });
+            return push_long_text(self.out(), &text);
         }
+        let mut inner = Vec::new();
+        push_long_text(&mut inner, &text)?;
+        push_wrapped(self.out(), inner, text.starts_with([' ', '\t']), |inner| {
+            style.wrap(inner)
+        });
+        Ok(())
     }
 
-    pub(crate) fn text(&mut self, style: Style) -> &mut String {
+    pub(crate) fn text(&mut self, style: Style) -> Result<&mut String, Failure> {
         if self.style != style {
-            self.flush();
+            self.flush()?;
             self.style = style;
         }
-        &mut self.text
+        Ok(&mut self.text)
     }
 
-    pub(crate) fn inline(&mut self, inline: Inline) {
-        self.flush();
+    pub(crate) fn inline(&mut self, inline: Inline) -> Result<(), Failure> {
+        self.flush()?;
         let out = self.out();
         if inline == Inline::LineBreak {
             trim_end(out);
         }
         out.push(inline);
+        Ok(())
     }
 
-    pub(crate) fn open_field(&mut self, url: Option<String>) {
-        self.flush();
+    pub(crate) fn open_field(&mut self, url: Option<String>) -> Result<(), Failure> {
+        self.flush()?;
         self.fields.push(Field {
             url,
             inlines: Vec::new(),
         });
+        Ok(())
     }
 
-    pub(crate) fn close_field(&mut self) {
-        self.flush();
+    pub(crate) fn close_field(&mut self) -> Result<(), Failure> {
+        self.flush()?;
         let Some(Field { url, inlines }) = self.fields.pop() else {
-            return;
+            return Ok(());
         };
         match url {
             None => self.out().extend(inlines),
@@ -119,18 +123,21 @@ impl Line {
                 vec![Inline::link(Attr::default(), inner, target)]
             }),
         }
+        Ok(())
     }
 
-    pub(crate) fn finish(mut self) -> Vec<Inline> {
-        while !self.fields.is_empty() {
-            self.close_field();
+    pub(crate) fn finish(self) -> Result<Vec<Inline>, Failure> {
+        let mut line = Kept::new(self);
+        while !line.fields.is_empty() {
+            line.close_field()?;
         }
-        self.flush();
-        trim_end(&mut self.inlines);
-        if self.inlines.iter().all(is_blank) {
-            self.inlines.clear();
+        line.flush()?;
+        let mut inlines = Kept::into_inner(line).inlines;
+        trim_end(&mut inlines);
+        if inlines.iter().all(is_blank) {
+            inlines.clear();
         }
-        self.inlines
+        Ok(inlines)
     }
 }
 

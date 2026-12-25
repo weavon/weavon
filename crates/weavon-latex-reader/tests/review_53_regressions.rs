@@ -193,7 +193,7 @@ mod tests {
             assert_eq!(
                 logs,
                 format!(
-                    "Error at (line 2, column 2):\nunexpected end of input\nexpecting \\end{{{env}}}\n\n ^\n"
+                    "Error at (line 2, column 2):\nunexpected end of input\nexpecting \\end{{{env}}} or \\begin{{{env}}}\n\n ^\n"
                 ),
                 "{env}"
             );

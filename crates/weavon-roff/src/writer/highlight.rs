@@ -23,7 +23,7 @@ impl Renderer<'_> {
         let (open, close) = if self.format == Format::Man {
             (".IP\n.EX", ".EE")
         } else {
-            (".IP\n.nf\n\\f[C]", "\\f[]\n.fi")
+            (".IP\n.nf\n\\f[CR]", "\\f[]\n.fi")
         };
         let start = self.out.mark();
         self.put(open);
@@ -138,7 +138,7 @@ impl Renderer<'_> {
             }
             macros.push_str("\\\\$1");
             if style.bold || style.italic {
-                macros.push_str("\\\\f[C]");
+                macros.push_str("\\\\f[CR]");
             }
             if style.color.is_some() {
                 macros.push_str("\\\\m[]");

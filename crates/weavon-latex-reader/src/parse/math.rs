@@ -95,7 +95,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let second = self.ahead().nth(1).copied();
         let mut text = Text::default();
         let mut previous_word = false;
-        let mut escaped_space_end = 0;
         let mut groups = 0usize;
         let mut rounds = Rounds::default();
         loop {
@@ -128,11 +127,41 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             previous_word = tok.depth > 0 && tok.tag() == KindTag::Word;
             text.push_str(self.tok_text(&tok));
-            if matches!(tok.kind(), Kind::Symbol(' ' | '\n' | '\t')) {
-                escaped_space_end = text.len();
-            }
         }
-        text.truncate(text.trim_end().len().max(escaped_space_end));
-        Ok(text_from(text.trim_start()))
+        Ok(trim_latex_math(&text))
     }
+}
+
+fn trim_latex_math(raw: &str) -> Text {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return if raw.contains('\n') {
+            Text::new("\n")
+        } else {
+            Text::default()
+        };
+    }
+    let lead_nl = raw
+        .get(..raw.len() - raw.trim_start().len())
+        .is_some_and(|head| head.contains('\n'));
+    let tail_nl = raw
+        .get(raw.trim_end().len()..)
+        .is_some_and(|tail| tail.contains('\n'));
+    let trail_space = !tail_nl && trimmed.ends_with('\\');
+    if !lead_nl && !tail_nl && !trail_space {
+        return text_from(trimmed);
+    }
+    let mut out = Text::with_capacity(
+        usize::from(lead_nl) + trimmed.len() + usize::from(tail_nl || trail_space),
+    );
+    if lead_nl {
+        out.push('\n');
+    }
+    out.push_str(trimmed);
+    if tail_nl {
+        out.push('\n');
+    } else if trail_space {
+        out.push(' ');
+    }
+    out
 }

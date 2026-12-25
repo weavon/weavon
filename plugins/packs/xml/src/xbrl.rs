@@ -311,18 +311,18 @@ fn write_tables<const N: usize>(
             .sum::<usize>();
         chunk.push(row.iter().map(|text| text_cell(text)).collect());
         if chunk.len() == MAX_TABLE_ROWS || count > MAX_TABLE_WORDS {
-            doc.block(&table(head.clone(), std::mem::take(&mut chunk)))?;
+            doc.block(table(head.clone(), std::mem::take(&mut chunk)))?;
             count = 0;
         }
     }
     if !chunk.is_empty() {
-        doc.block(&table(head, chunk))?;
+        doc.block(table(head, chunk))?;
     }
     Ok(())
 }
 
 fn header(doc: &mut DocumentWriter<'_>, level: i64, text: &str) -> Result<(), Failure> {
-    doc.block(&Block::header(level, Attr::default(), words(text)))
+    doc.block(Block::header(level, Attr::default(), words(text)))
 }
 
 #[derive(Default)]

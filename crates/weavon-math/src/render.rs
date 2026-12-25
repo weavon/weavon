@@ -7,8 +7,53 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline};
 
 use crate::MathMlFlavor;
+use crate::parse::commands::{
+    BOLD_FRAKTUR, BOLD_ITALIC, BOLD_SANS, BOLD_SCRIPT, NORMAL, SANS, SANS_BOLD_ITALIC, SANS_ITALIC,
+    UPRIGHT_BOLD,
+};
 use crate::symbols::{is_accent_symbol, is_unprintable, symbols};
 use crate::tree::{Aligns, Alphabet, Class, Exp, Row, Wrap};
+
+/// Combines an enclosing math alphabet `outer` with a nested `inner` alphabet.
+pub(crate) fn compose_style(
+    outer: &'static Alphabet,
+    inner: &'static Alphabet,
+) -> &'static Alphabet {
+    match outer.ident {
+        "normal" => match inner.ident {
+            "italic" => &NORMAL,
+            "bold-italic" => &UPRIGHT_BOLD,
+            "sans-serif-italic" => &SANS,
+            "sans-serif-bold-italic" => &BOLD_SANS,
+            _ => inner,
+        },
+        "bold-italic" if outer.other == "bold" => match inner.ident {
+            "normal" => &UPRIGHT_BOLD,
+            "italic" => &BOLD_ITALIC,
+            "script" => &BOLD_SCRIPT,
+            "fraktur" => &BOLD_FRAKTUR,
+            "sans-serif" => &BOLD_SANS,
+            "sans-serif-italic" => &SANS_BOLD_ITALIC,
+            _ => inner,
+        },
+        "bold" => match inner.ident {
+            "normal" | "italic" | "bold-italic" => &UPRIGHT_BOLD,
+            "script" => &BOLD_SCRIPT,
+            "fraktur" => &BOLD_FRAKTUR,
+            "sans-serif" | "sans-serif-italic" => &BOLD_SANS,
+            "sans-serif-bold-italic" => &BOLD_SANS,
+            _ => inner,
+        },
+        "italic" => match inner.ident {
+            "normal" => outer,
+            "bold" | "bold-italic" => &BOLD_ITALIC,
+            "sans-serif" => &SANS_ITALIC,
+            "bold-sans-serif" => &SANS_BOLD_ITALIC,
+            _ => inner,
+        },
+        _ => outer,
+    }
+}
 
 /// Large operators that take their scripts above and below in display math.
 const LIMIT_OPS: &[&str] = &[
@@ -161,23 +206,24 @@ pub(crate) fn mathml_into(
     let display_attr = ("display", if display { "block" } else { "inline" });
     match flavor {
         MathMlFlavor::Html | MathMlFlavor::Odt => {
-            writer.open_with_attrs("math", &[display_attr, ("xmlns", NS)]);
+            writer.open_with_attrs("math", &[("xmlns", NS), display_attr]);
             writer.open("semantics");
         }
         MathMlFlavor::DocBook => writer.open("math"),
-        MathMlFlavor::Jats => writer.open_with_attrs("math", &[display_attr, ("xmlns:mml", NS)]),
+        MathMlFlavor::Jats => writer.open_with_attrs("math", &[("xmlns:mml", NS), display_attr]),
     }
-    writer.list(items);
+    writer.root_list(items);
     if matches!(flavor, MathMlFlavor::Html | MathMlFlavor::Odt) {
         if flavor == MathMlFlavor::Odt
             && let Ok(star) = crate::starmath::render(items, display)
         {
+            let commented = tex.strip_suffix('\n').unwrap_or(tex).replace('\n', "\n%% ");
             writer.token(
                 "annotation",
                 &[("encoding", "StarMath 5.0")],
                 None,
                 // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> starts each line of the TeX with the comment mark.
-                &format!("{star}\n%% TeX: {}", tex.replace('\n', "\n%% ")),
+                &format!("{star}\n%% TeX: {commented}"),
             );
         } else {
             writer.token(
@@ -260,13 +306,28 @@ impl MathMl<'_> {
         self.style.map(|style| style.other)
     }
 
+    fn root_list(&mut self, items: &[Exp]) {
+        if let [
+            Exp::Table {
+                aligns,
+                rows,
+                cells_in_mrow,
+            },
+        ] = items
+        {
+            self.table(aligns, rows, *cells_in_mrow, true);
+            return;
+        }
+        self.list(items);
+    }
+
     fn list(&mut self, items: &[Exp]) {
         if let [exp] = items {
             let class = match class_of(exp) {
                 Class::Bin => Class::Ord,
                 class => class,
             };
-            self.exp(exp, class, true);
+            self.exp(exp, class, true, false, false);
             return;
         }
         self.open("mrow");
@@ -280,17 +341,19 @@ impl MathMl<'_> {
         let mut prev_raw_punct = false;
         for (i, exp) in items.iter().enumerate() {
             let (class, raw_punct) = step_class(items, i, prev, prev_raw_punct);
+            let prev_rel = prev == Some(Class::Rel);
+            let next_rel = items.get(i + 1).map(class_of) == Some(Class::Rel);
             prev = Some(class);
             prev_raw_punct = raw_punct;
-            self.exp(exp, class, all_last || i == last);
+            self.exp(exp, class, all_last || i == last, prev_rel, next_rel);
         }
     }
 
-    fn exp(&mut self, exp: &Exp, class: Class, last: bool) {
+    fn exp(&mut self, exp: &Exp, class: Class, last: bool, prev_rel: bool, next_rel: bool) {
         match exp {
             Exp::Num(n) => self.token("mn", &[], self.other_variant(), n),
             Exp::Sym(Class::Func | Class::FuncLimits, name) if !last => self.func(name),
-            Exp::Sym(sym, text) => self.sym(*sym, class, text),
+            Exp::Sym(sym, text) => self.sym(*sym, class, text, prev_rel, next_rel),
             Exp::Group(items) | Exp::PaddedText(items) => self.list(items),
             Exp::Scripts {
                 base,
@@ -355,11 +418,14 @@ impl MathMl<'_> {
             }
             Exp::Text(style, text) => self.text(*style, text),
             Exp::Styled(alphabet, items) => {
-                let outer = self.style.replace(alphabet);
+                let effective = self
+                    .style
+                    .map_or(*alphabet, |outer| compose_style(outer, alphabet));
+                let outer = self.style.replace(effective);
                 self.list(items);
                 self.style = outer;
             }
-            Exp::Limits(base) => self.exp(base, class, last),
+            Exp::Limits(base) => self.exp(base, class, last, prev_rel, next_rel),
             Exp::Sized(percent, delimiter) => self.sized(percent, delimiter),
             Exp::Display(on, body) => {
                 let displaystyle = if *on { "true" } else { "false" };
@@ -375,7 +441,7 @@ impl MathMl<'_> {
                 aligns,
                 rows,
                 cells_in_mrow,
-            } => self.table(aligns, rows, *cells_in_mrow),
+            } => self.table(aligns, rows, *cells_in_mrow, false),
         }
     }
 
@@ -437,18 +503,16 @@ impl MathMl<'_> {
     }
 
     fn func_name(&mut self, name: &str) {
-        let variant = self.ident_variant().unwrap_or("normal");
+        let variant = self.other_variant().unwrap_or("normal");
         self.token("mi", &[], Some(variant), name);
     }
 
     fn text(&mut self, style: Option<&'static Alphabet>, text: &str) {
-        let variant = style
-            .or(self.style)
-            .map_or("normal", |alphabet| alphabet.other);
+        let variant = style.map_or("normal", |alphabet| alphabet.other);
         self.token("mtext", &[], Some(variant), text);
     }
 
-    fn sym(&mut self, sym: Class, class: Class, text: &str) {
+    fn sym(&mut self, sym: Class, class: Class, text: &str, prev_rel: bool, next_rel: bool) {
         let ident = self.ident_variant();
         let other = self.other_variant();
         match (sym, class) {
@@ -471,6 +535,15 @@ impl MathMl<'_> {
                     other,
                     text,
                 );
+            }
+            (Class::Rel, _) if prev_rel || next_rel => {
+                let attrs: &[(&str, &str)] = match (next_rel, prev_rel) {
+                    (true, true) => &[("rspace", "0em"), ("lspace", "0em")],
+                    (true, false) => &[("rspace", "0em")],
+                    (false, true) => &[("lspace", "0em")],
+                    (false, false) => &[],
+                };
+                self.token("mo", attrs, other, text);
             }
             (Class::Bin | Class::Rel | Class::Punct | Class::Op, _) => {
                 self.token("mo", &[], other, text);
@@ -543,11 +616,23 @@ impl MathMl<'_> {
         self.close(name);
     }
 
-    fn table(&mut self, aligns: &Aligns, rows: &[Row], cells_in_mrow: bool) {
+    fn table(&mut self, aligns: &Aligns, rows: &[Row], cells_in_mrow: bool, root: bool) {
         let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
         let pairs_padded = columns % 2 == 0;
         let first_row = rows.first().map_or(0, Vec::len);
-        self.open("mtable");
+        let display_table = root
+            && self.display
+            && columns > 0
+            && (columns == 1 || columns % 2 == 0)
+            && (0..columns).all(|col| {
+                let want = if col % 2 == 0 { "right" } else { "left" };
+                column_alignment(aligns, col, rows) == want
+            });
+        if display_table {
+            self.open_with_attrs("mtable", &[("displaystyle", "true")]);
+        } else {
+            self.open("mtable");
+        }
         for row in rows {
             self.open("mtr");
             for (i, cell) in row.iter().enumerate() {
@@ -675,7 +760,11 @@ fn ident(text: &str, style: Option<&Alphabet>, out: &mut Vec<Inline>) {
     }
 }
 
-fn list(items: &[Exp], style: Option<&Alphabet>, out: &mut Vec<Inline>) -> Result<(), Unsupported> {
+fn list(
+    items: &[Exp],
+    style: Option<&'static Alphabet>,
+    out: &mut Vec<Inline>,
+) -> Result<(), Unsupported> {
     let classes = classes(items);
     let last = items.len().saturating_sub(1);
     for (i, (exp, class)) in items.iter().zip(&classes).enumerate() {
@@ -722,7 +811,7 @@ fn list(items: &[Exp], style: Option<&Alphabet>, out: &mut Vec<Inline>) -> Resul
 
 fn exp_inlines(
     exp: &Exp,
-    style: Option<&Alphabet>,
+    style: Option<&'static Alphabet>,
     out: &mut Vec<Inline>,
 ) -> Result<(), Unsupported> {
     match exp {
@@ -794,7 +883,10 @@ fn exp_inlines(
                 Some(kind) => wrap(kind, vec![str_(text.as_str())], out),
             }
         }
-        Exp::Styled(alphabet, items) => list(items, Some(alphabet), out)?,
+        Exp::Styled(alphabet, items) => {
+            let effective = style.map_or(*alphabet, |outer| compose_style(outer, alphabet));
+            list(items, Some(effective), out)?
+        }
         Exp::Limits(base) => exp_inlines(base, style, out)?,
         Exp::Sized(_, delimiter) => match delimiter.as_ref() {
             Exp::Sym(_, text) => leaf(text, style, out),
@@ -817,7 +909,7 @@ fn ends_with_space(out: &[Inline]) -> bool {
 }
 
 /// The content of a script. A function name alone has no space after it.
-fn script(exp: &Exp, style: Option<&Alphabet>) -> Result<Vec<Inline>, Unsupported> {
+fn script(exp: &Exp, style: Option<&'static Alphabet>) -> Result<Vec<Inline>, Unsupported> {
     let mut inner = Vec::new();
     match exp {
         Exp::Sym(Class::Func | Class::FuncLimits, name) => leaf(name, style, &mut inner),

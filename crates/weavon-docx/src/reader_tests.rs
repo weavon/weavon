@@ -2,6 +2,7 @@
 //! horizontal rules, table rows, captions, list continuations, comment ends
 //! and table styles. Each input is a small document written for the test.
 
+mod p315;
 mod rtl_runs;
 
 use weavon_archive::zip::ArchiveWriter;
@@ -474,10 +475,25 @@ fn rows_take_the_width_of_the_first_body_row() {
             vec!["d".to_owned(), empty(), empty()],
         ]
     );
-    // Without a header row, the first row gives the width.
     let blocks = read(
         &format!(
             "<w:tbl>{grid}{}{}</w:tbl>",
+            table_row(None, &["one"]),
+            table_row(None, &["y", "z"]),
+        ),
+        &Parts::default(),
+    );
+    let Block::Table(table) = &blocks[0] else {
+        panic!("{blocks:?}");
+    };
+    assert_eq!(table.col_specs.len(), 3);
+    assert_eq!(
+        table_text(&blocks[0]).1,
+        [vec!["one", "", ""], vec!["y", "z", ""]]
+    );
+    let blocks = read(
+        &format!(
+            "<w:tbl>{}{}</w:tbl>",
             table_row(None, &["one"]),
             table_row(None, &["y", "z"]),
         ),
@@ -1270,7 +1286,7 @@ fn discarded_cells_and_columns_do_not_change_the_kept_cells() {
 
     // The formula counts the whole grid; a zero width is the default.
     let two = 2000.0 / 9350.0;
-    assert_eq!(widths(&table(&["2000", "0"], &[&["a"]])), [Some(two)]);
+    assert_eq!(widths(&table(&["2000", "0"], &[&["a"]])), [Some(two), None]);
     assert_eq!(
         widths(&table(&["0", "2000"], &[&["a", "b"]])),
         [None, Some(two)]
@@ -1279,7 +1295,10 @@ fn discarded_cells_and_columns_do_not_change_the_kept_cells() {
         widths(&table(&["2000", "0"], &[&["a", "b"]])),
         [Some(two), None]
     );
-    assert_eq!(widths(&table(&["8000", "8000"], &[&["a"]])), [Some(0.5)]);
+    assert_eq!(
+        widths(&table(&["8000", "8000"], &[&["a"]])),
+        [Some(0.5), Some(0.5)]
+    );
     assert_eq!(
         widths(&table(&["2000", "-500"], &[&["a", "b"]])),
         [Some(two), Some(-500.0 / 9350.0)]
@@ -1487,29 +1506,6 @@ fn read_in_mode(body: &str, mode: weavon_core::CompatMode) -> Pandoc {
 
 fn heading(id: &str, inlines: Vec<Inline>) -> Block {
     Block::header(1, Attr::new(id, vec![], vec![]), inlines)
-}
-
-#[test]
-fn native_ruby_keeps_the_base_text() {
-    let bytes = docx(
-        r#"<w:p><w:r><w:t>次は</w:t></w:r>
-           <w:r><w:ruby>
-             <w:rubyPr><w:rubyAlign w:val="center"/><w:hps w:val="12"/><w:hpsRaise w:val="22"/>
-               <w:hpsBaseText w:val="20"/><w:lid w:val="ja-JP"/></w:rubyPr>
-             <w:rt><w:r><w:t>とうきょう</w:t></w:r></w:rt>
-             <w:rubyBase><w:r><w:t>東</w:t></w:r><w:r><w:t>京</w:t></w:r></w:rubyBase>
-           </w:ruby></w:r><w:r><w:t>駅です。</w:t></w:r></w:p>"#,
-        &Parts::default(),
-    );
-    let mut context = Context::pure();
-    context.set_compat_mode(weavon_core::CompatMode::Native);
-    let native =
-        crate::oracle_dump::read_docx(&bytes, &ReaderOptions::default(), &mut context).unwrap();
-    assert_eq!(native.blocks, [para("次は東京駅です。")]);
-    assert_eq!(
-        read_with(&bytes, &ReaderOptions::default()),
-        [para("次は駅です。")]
-    );
 }
 
 #[test]

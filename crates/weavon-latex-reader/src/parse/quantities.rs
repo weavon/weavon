@@ -171,19 +171,23 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 }
             }
         }
-        while tokens.peek().is_some_and(|tok| {
-            matches!(
-                tok.tag(),
-                KindTag::Space | KindTag::Newline | KindTag::Comment
-            )
-        }) {
-            tokens.next();
-        }
-        if tokens
-            .peek()
-            .is_some_and(|tok| matches!(tok.kind(), Kind::Other('+' | '-')))
-        {
-            tokens.next();
+        loop {
+            while tokens.peek().is_some_and(|tok| {
+                matches!(
+                    tok.tag(),
+                    KindTag::Space | KindTag::Newline | KindTag::Comment
+                )
+            }) {
+                tokens.next();
+            }
+            if tokens
+                .peek()
+                .is_some_and(|tok| matches!(tok.kind(), Kind::Other('+' | '-')))
+            {
+                tokens.next();
+            } else {
+                break;
+            }
         }
         let is_digits = |tok: &&Tok| {
             tok.kind() == Kind::Letters
@@ -199,21 +203,38 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return false;
         };
         let tok_text = self.tok_first_text(tok);
-        let unit = tok_text.trim_start_matches(|c: char| c.is_ascii_digit());
-        !(!integer && unit == tok_text)
-            && weavon_ast::is_name!(
-                unit,
-                "pt" | "pc" | "in" | "bp" | "cm" | "mm" | "dd" | "cc" | "sp" | "em" | "ex" | "mu"
-            )
+        let after_digits = tok_text.trim_start_matches(|c: char| c.is_ascii_digit());
+        let had_digits = integer || after_digits != tok_text;
+        if !had_digits {
+            return false;
+        }
+        let unit = if after_digits == "true" {
+            while tokens.next_if(|tok| tok.tag() == KindTag::Space).is_some() {}
+            let Some(next) = tokens.next() else {
+                return false;
+            };
+            self.tok_first_text(next)
+        } else {
+            after_digits.strip_prefix("true").unwrap_or(after_digits)
+        };
+        weavon_ast::is_name!(
+            unit,
+            "pt" | "pc" | "in" | "bp" | "cm" | "mm" | "dd" | "cc" | "sp" | "em" | "ex" | "mu"
+        )
     }
 
     pub(super) fn tex_length(&mut self) -> R<()> {
-        self.skip_spaces();
-        if self
-            .peek_raw()
-            .is_some_and(|tok| matches!(tok.kind(), Kind::Other('+' | '-')))
-        {
-            self.bump();
+        self.split_text_runs();
+        loop {
+            self.skip_spaces();
+            if self
+                .peek_raw()
+                .is_some_and(|tok| matches!(tok.kind(), Kind::Other('+' | '-')))
+            {
+                self.bump();
+            } else {
+                break;
+            }
         }
         let is_digits = |parser: &Self| {
             parser.peek_raw().is_some_and(|tok| {
@@ -240,13 +261,31 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return self.ends_inside("unexpected ()");
         };
         let tok_text = self.tok_first_text(tok);
-        let unit = tok_text.trim_start_matches(|c: char| c.is_ascii_digit());
-        if (!integer && unit == tok_text)
-            || !weavon_ast::is_name!(
+        let after_digits = tok_text.trim_start_matches(|c: char| c.is_ascii_digit());
+        if !integer && after_digits == tok_text {
+            return Err(self.unexpected_word());
+        }
+        if after_digits == "true" {
+            self.bump();
+            self.skip_word_spaces();
+            let Some(unit_tok) = self.peek_raw() else {
+                return self.ends_inside("unexpected ()");
+            };
+            let unit = self.tok_first_text(unit_tok);
+            if !weavon_ast::is_name!(
                 unit,
                 "pt" | "pc" | "in" | "bp" | "cm" | "mm" | "dd" | "cc" | "sp" | "em" | "ex" | "mu"
-            )
-        {
+            ) {
+                return Err(self.unexpected_word());
+            }
+            self.bump();
+            return Ok(());
+        }
+        let unit = after_digits.strip_prefix("true").unwrap_or(after_digits);
+        if !weavon_ast::is_name!(
+            unit,
+            "pt" | "pc" | "in" | "bp" | "cm" | "mm" | "dd" | "cc" | "sp" | "em" | "ex" | "mu"
+        ) {
             return Err(self.unexpected_word());
         }
         self.bump();

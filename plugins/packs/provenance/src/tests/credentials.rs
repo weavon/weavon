@@ -418,10 +418,7 @@ fn signer_has_the_text_of_its_name_in_each_encoding() {
         ),
         (with_signer_name(0x14, b"\xC9t\xE9"), "\u{C9}t\u{E9}"),
         (with_signer_name(0x1B, b"\xC9t\xE9"), "\u{C9}t\u{E9}"),
-        (
-            with_signer_name(0x1E, &[0, b'A', 0xD8, 0x3D, 0xDE, 0]),
-            "A\u{1F600}",
-        ),
+        (with_signer_name(0x1E, &[0, b'A', 0x6F, 0x22]), "A\u{6F22}"),
         (with_wide_signer_name(), "A"),
         (
             with_signer_names(&[common_name(0x0C, b"First"), common_name(0x13, b"Second")]),

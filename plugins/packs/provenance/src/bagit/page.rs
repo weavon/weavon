@@ -1,17 +1,24 @@
-use weavon_plugin_kit::doc::{text_cell, words};
+use std::mem::ManuallyDrop;
+
+use weavon_plugin_kit::doc::Cell;
+use weavon_plugin_kit::work::check_fuel;
 use weavon_plugin_sdk::{Failure, Input, Output};
 
 use super::manifest;
 use super::verify::{Check, FileReport, Summary, verify};
 use crate::digest::Budget;
-use crate::page::{Page, code_cell, count, text_units};
+use crate::page::{Page, count, text_units};
 
 /// The measured fuel to read one line of a manifest and to write its row,
 /// without the path.
 const UNITS_PER_ENTRY: u64 = 22_000;
+/// The measured fuel for one byte of a manifest with its output. No manifest needs
+/// less.
+const UNITS_PER_MANIFEST_BYTE: u64 = 100;
 
 pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
-    let report = verify(input, &mut Budget::plugin())?;
+    // The run ends after the report, so it uses no fuel to release the report.
+    let report = ManuallyDrop::new(verify(input, &mut Budget::plugin(input))?);
     let title = report
         .info
         .iter()
@@ -28,15 +35,15 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
     let (files, bytes) = report.payload_size();
     let algorithms: Vec<&str> = report.algorithms.iter().map(|known| known.name()).collect();
     let mut facts = vec![
-        ("BagIt version", words(&report.version)),
+        ("BagIt version", Cell::text(&report.version)),
         (
             "Payload",
-            words(&format!("{}, {bytes} bytes", count(files, "file", "files"))),
+            Cell::text(&format!("{}, {bytes} bytes", count(files, "file", "files"))),
         ),
-        ("Algorithms", words(&algorithms.join(", "))),
+        ("Algorithms", Cell::text(&algorithms.join(", "))),
     ];
     let info = report.info.iter();
-    facts.extend(info.map(|(label, value)| (label.as_str(), words(value))));
+    facts.extend(info.map(|(label, value)| (label.as_str(), Cell::text(value))));
     page.facts(facts)?;
     page.findings(&report.findings)?;
     write_files("Payload files", &report.payload, &mut page)?;
@@ -46,12 +53,12 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
         let rows = report.fetch.iter().map(|file| {
             let len = file.len.map(|len| len.to_string());
             vec![
-                code_cell(&file.path),
-                text_cell(&len.unwrap_or_default()),
-                code_cell(&file.url),
+                Cell::code(&file.path),
+                Cell::text(&len.unwrap_or_default()),
+                Cell::code(&file.url),
             ]
         });
-        page.table(&["File", "Bytes", "Address"], rows.collect())?;
+        page.table(&["File", "Bytes", "Address"], rows)?;
     }
     page.finish()
 }
@@ -78,12 +85,12 @@ fn write_files(title: &str, files: &[FileReport], page: &mut Page<'_>) -> Result
             .collect();
         let len = file.len.map(|len| len.to_string());
         vec![
-            code_cell(&file.path),
-            text_cell(&len.unwrap_or_default()),
-            text_cell(&checks.join(", ")),
+            Cell::code(&file.path),
+            Cell::text(&len.unwrap_or_default()),
+            Cell::text(&checks.join(", ")),
         ]
     });
-    page.table(&["File", "Bytes", "Fixity"], rows.collect())
+    page.table(&["File", "Bytes", "Fixity"], rows)
 }
 
 /// Writes a manifest that is not in a bag. There are no files to check.
@@ -92,7 +99,8 @@ pub(crate) fn write_manifest(
     budget: &mut Budget,
     output: &mut Output,
 ) -> Result<(), Failure> {
-    let mut entries = Vec::new();
+    check_fuel(text.len() as u64 * UNITS_PER_MANIFEST_BYTE)?;
+    let mut entries = ManuallyDrop::new(Vec::new());
     for entry in manifest::entries(text) {
         let entry = entry?;
         budget.spend_output(UNITS_PER_ENTRY + text_units(&entry.path))?;
@@ -101,12 +109,15 @@ pub(crate) fn write_manifest(
     let algorithm = manifest::detect(text).ok_or(Failure::UnknownFormat)?;
     let mut page = Page::start(output, "BagIt manifest")?;
     page.facts([
-        ("Algorithm", words(algorithm.name())),
-        ("Files", words(&entries.len().to_string())),
+        ("Algorithm", Cell::text(algorithm.name())),
+        ("Files", Cell::text(&entries.len().to_string())),
     ])?;
-    let rows = entries
-        .iter()
-        .map(|entry| vec![code_cell(&entry.path), code_cell(&entry.digest.to_string())]);
-    page.table(&["File", "Digest"], rows.collect())?;
+    let rows = entries.iter().map(|entry| {
+        vec![
+            Cell::code(&entry.path),
+            Cell::code(&entry.digest.to_string()),
+        ]
+    });
+    page.table(&["File", "Digest"], rows)?;
     page.finish()
 }

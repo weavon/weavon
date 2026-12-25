@@ -331,22 +331,8 @@ impl<'c> Parser<'c> {
                 self.add_table_row(container);
             } else if container_accepts_lines {
                 self.add_line();
-                // On the first line of a comment, the end `-->` comes after `<!--`.
-                let skip = if html_block_type == Some(2)
-                    && self
-                        .nodes
-                        .get(container)
-                        .is_some_and(|n| n.start_line == self.line_number)
-                {
-                    self.line
-                        .get(self.offset..)
-                        .and_then(|rest| rest.find("<!--"))
-                        .map_or(self.offset, |at| self.offset + at + 4)
-                } else {
-                    self.offset
-                };
                 if let Some(t @ 1..=5) = html_block_type
-                    && html_block_ends(t, self.line.get(skip..).unwrap_or(""))
+                    && html_block_ends(t, self.line.get(self.offset..).unwrap_or(""))
                 {
                     let continued = self
                         .nodes

@@ -14,7 +14,7 @@ use weavon_archive::xml::{QName, XmlElement, XmlNode};
 use weavon_ast::{Block, Inline, MathType};
 use weavon_core::shared::{named_entity, numeric_entity};
 use weavon_plugin_kit::doc::{text_cell, trim_end, words};
-use weavon_plugin_kit::markup::{Dialect, Role, Walker, html_role};
+use weavon_plugin_kit::markup::{Dialect, MAX_NODES, Role, Walker, html_role};
 use weavon_plugin_kit::work::Work;
 use weavon_plugin_sdk::Failure;
 
@@ -67,13 +67,32 @@ const HAS_UNITS: [bool; 256] = {
     has_units
 };
 
+/// The texts of a note that have a mark. The other texts are only words.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Marks {
+    /// One bit for each field. The last bit is for field 63 and all the fields after it.
+    fields: u64,
+    pub(super) in_tags: bool,
+}
+
+impl Marks {
+    const fn bit(field: usize) -> u64 {
+        const LAST: usize = 63;
+        1 << if field < LAST { field } else { LAST }
+    }
+
+    pub(super) const fn has(self, field: usize) -> bool {
+        self.fields & Marks::bit(field) != 0
+    }
+}
+
 /// The measured fuel to write the texts of a note.
 #[derive(Debug, Default)]
 pub(super) struct Units {
     /// The fuel of the words and the marks.
     pub(super) steps: u64,
     pub(super) fields: usize,
-    pub(super) has_marks: bool,
+    pub(super) marks: Marks,
     /// A name needs the table of [`entity::needs_table`].
     pub(super) needs_table: bool,
     bytes: usize,
@@ -89,6 +108,19 @@ impl Units {
         {
             text = text.get(text.len() - rest..).unwrap_or_default();
         }
+    }
+
+    /// Adds the tags of the note.
+    pub(super) fn add_tags(&mut self, tags: &str, max: u64) {
+        let of_fields = std::mem::take(&mut self.marks);
+        let fields = self.fields;
+        self.add(tags, max);
+        // The mark between two fields is not a word.
+        let has_field_mark = self.fields > fields + 1;
+        self.marks = Marks {
+            in_tags: has_field_mark || self.marks != Marks::default(),
+            ..of_fields
+        };
     }
 
     /// Adds the first field, and gives the length of the text after its end.
@@ -145,16 +177,24 @@ impl Units {
         } else {
             text.len()
         };
-        self.fields += 1;
-        self.has_marks |= is_tree;
         if is_tree {
-            self.steps += UNITS_PER_TREE + words * UNITS_PER_TREE_WORD + marks;
+            self.marks.fields |= Marks::bit(self.fields);
+            self.steps += if words > MAX_NODES as u64 {
+                max
+            } else {
+                UNITS_PER_TREE + words * UNITS_PER_TREE_WORD + marks
+            };
             self.tree_bytes += len;
         } else {
             self.steps += words * UNITS_PER_WORD + marks;
             self.bytes += len;
         }
+        self.fields += 1;
         has_end.then_some(rest.len())
+    }
+
+    pub(super) fn total(&self) -> u64 {
+        self.steps + self.of_bytes(usize::MAX)
     }
 
     /// The bytes, but `max` or less.
@@ -171,7 +211,7 @@ impl Units {
 }
 
 /// A text with one of these bytes is not only words.
-pub(super) const fn is_mark(byte: u8) -> bool {
+const fn is_mark(byte: u8) -> bool {
     matches!(byte, 0..=0x08 | 0x0B | 0x0C | 0x0E..0x20 | b'"' | b'&' | b'<' | b'[' | b'\\' | b'{')
 }
 

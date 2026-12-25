@@ -7,15 +7,15 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use weavon_ast::Inline;
 use weavon_core::DecodedText;
-use weavon_plugin_kit::doc::words;
+use weavon_plugin_kit::doc::Cell;
+use weavon_plugin_kit::work::check_fuel;
 use weavon_plugin_sdk::{Failure, Output};
 
 use super::bates::{Bates, Break, Range, breaks};
 use crate::MAX_ROWS;
-use crate::finding::Findings;
-use crate::page::{Cell, Page, code, code_cell, count};
+use crate::finding::{Findings, UNITS_OF_FINDINGS};
+use crate::page::{Page, count};
 
 /// The largest number of fields of a load file.
 pub const MAX_FIELDS: usize = 512;
@@ -288,6 +288,7 @@ impl<'t> LoadFile<'t> {
         let fields = records.next()?.ok_or(Failure::UnknownFormat)?;
         let mut documents = Vec::new();
         while let Some(values) = records.next()? {
+            check_fuel(0)?;
             if documents.len() == MAX_ROWS {
                 return Err(Failure::Limit);
             }
@@ -501,30 +502,39 @@ fn check_family(
     }
 }
 
-fn character(c: char) -> Vec<Inline> {
+fn character(c: char) -> Cell {
     match c {
-        '\0'..='\u{1F}' => words(&format!("U+{:04X}", u32::from(c))),
-        c => code(c.encode_utf8(&mut [0; 4])),
+        '\0'..='\u{1F}' => Cell::text(&format!("U+{:04X}", u32::from(c))),
+        c => Cell::code(c.encode_utf8(&mut [0; 4])),
     }
 }
 
+/// The measured fuel for one byte of a load file with its output. No load file needs
+/// less.
+const UNITS_PER_BYTE: u64 = 80;
+/// The measured fuel to check one document.
+const UNITS_PER_DOCUMENT: u64 = 9_000;
+
 pub(crate) fn write(decoded: &DecodedText, output: &mut Output) -> Result<(), Failure> {
+    check_fuel(decoded.text.len() as u64 * UNITS_PER_BYTE)?;
     let file = LoadFile::parse(&decoded.text)?;
+    let documents = file.documents.len() as u64;
+    check_fuel(documents * UNITS_PER_DOCUMENT + UNITS_OF_FINDINGS)?;
     let report = file.report();
     let mut page = Page::start(output, "Concordance load file")?;
     page.facts([
-        ("Documents", words(&file.documents.len().to_string())),
+        ("Documents", Cell::text(&file.documents.len().to_string())),
         (
             "Pages",
             match report.pages {
-                0 => Vec::new(),
-                pages => words(&pages.to_string()),
+                0 => Cell::default(),
+                pages => Cell::text(&pages.to_string()),
             },
         ),
-        ("Fields", words(&file.fields.len().to_string())),
+        ("Fields", Cell::text(&file.fields.len().to_string())),
         ("Field separator", character(file.delimiters.column)),
         ("Text qualifier", character(file.delimiters.quote)),
-        ("Encoding", words(decoded.encoding.name())),
+        ("Encoding", Cell::text(decoded.encoding.name())),
     ])?;
     page.findings(&report.findings)?;
     if !report.custodians.is_empty() {
@@ -534,12 +544,12 @@ pub(crate) fn write(decoded: &DecodedText, output: &mut Output) -> Result<(), Fa
                 value_cell(name, &file.delimiters),
                 value_cell(&total.documents.to_string(), &file.delimiters),
                 match total.pages {
-                    0 => Cell::new(),
+                    0 => Cell::default(),
                     pages => value_cell(&pages.to_string(), &file.delimiters),
                 },
             ]
         });
-        page.table(&["Custodian", "Documents", "Pages"], rows.collect())?;
+        page.table(&["Custodian", "Documents", "Pages"], rows)?;
     }
     if !report.privileges.is_empty() {
         page.heading(1, "Privilege")?;
@@ -549,7 +559,7 @@ pub(crate) fn write(decoded: &DecodedText, output: &mut Output) -> Result<(), Fa
                 value_cell(&total.documents.to_string(), &file.delimiters),
             ]
         });
-        page.table(&["Privilege", "Documents"], rows.collect())?;
+        page.table(&["Privilege", "Documents"], rows)?;
     }
     if !file.documents.is_empty() {
         page.heading(1, "Documents")?;
@@ -558,28 +568,8 @@ pub(crate) fn write(decoded: &DecodedText, output: &mut Output) -> Result<(), Fa
     page.finish()
 }
 
-fn value_inlines(value: &str, delimiters: &Delimiters) -> Vec<Inline> {
-    let mut inlines = Vec::new();
-    for line in value.split([delimiters.newline, '\n']) {
-        let line = words(line);
-        if line.is_empty() {
-            continue;
-        }
-        if !inlines.is_empty() {
-            inlines.push(Inline::LineBreak);
-        }
-        inlines.extend(line);
-    }
-    inlines
-}
-
 fn value_cell(value: &str, delimiters: &Delimiters) -> Cell {
-    let inlines = value_inlines(value, delimiters);
-    if inlines.is_empty() {
-        Cell::new()
-    } else {
-        vec![weavon_ast::Block::Plain(inlines)]
-    }
+    Cell::lines(value.split([delimiters.newline, '\n']))
 }
 
 fn write_documents(file: &LoadFile<'_>, page: &mut Page<'_>) -> Result<(), Failure> {
@@ -599,7 +589,7 @@ fn write_documents(file: &LoadFile<'_>, page: &mut Page<'_>) -> Result<(), Failu
                 .map(|value| value_cell(value.unwrap_or_default(), &file.delimiters))
                 .collect()
         });
-        return page.table(&head, rows.collect());
+        return page.long_table(&head, file.documents.len(), rows);
     }
     let first = file.columns().get(&Role::First).copied();
     for (index, values) in file.documents.iter().enumerate() {
@@ -615,12 +605,12 @@ fn write_documents(file: &LoadFile<'_>, page: &mut Page<'_>) -> Result<(), Failu
             values
                 .iter()
                 .enumerate()
-                .map(|(index, value)| (field(index), value_inlines(value, &file.delimiters))),
+                .map(|(index, value)| (field(index), value_cell(value, &file.delimiters))),
         )?;
     }
     Ok(())
 }
 
 pub(super) fn id_cell(text: &str) -> Cell {
-    code_cell(text.trim())
+    Cell::code(text.trim())
 }

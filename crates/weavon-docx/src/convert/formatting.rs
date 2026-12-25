@@ -69,6 +69,14 @@ impl<'a, 'b> Converter<'a, 'b> {
                     let link = Inline::link(Attr::default(), Vec::new(), target);
                     joiner.join(&mut out, joiner.wrap(link, inner));
                 }
+                RawInline::Dir { dir, mut items } => {
+                    let inner = self.render_items(&mut items, atoms, joiner.inside(1));
+                    let span = Inline::span(
+                        Attr::new("", vec![], vec![("dir".into_text(), dir.into_text())]),
+                        Vec::new(),
+                    );
+                    joiner.join(&mut out, joiner.wrap(span, inner));
+                }
                 RawInline::Group(mut items) => {
                     let inner = self.render_items(&mut items, atoms, joiner);
                     joiner.join(&mut out, inner);
@@ -357,6 +365,7 @@ pub(super) fn flatten_code_inlines(
                 }
                 RawInline::Tracked { items, .. }
                 | RawInline::Link { items, .. }
+                | RawInline::Dir { items, .. }
                 | RawInline::Group(items) => {
                     collect(items, atoms, text_buf, out);
                 }

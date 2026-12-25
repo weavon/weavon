@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packaging"))
 
-from update_manifests import HASH, HOMEBREW_TARGETS, RELEASES, SCOOP_TARGET, archive_name  # noqa: E402
+from update_manifests import AUR_TARGETS, HASH, HOMEBREW_TARGETS, RELEASES, SCOOP_TARGET, archive_name  # noqa: E402
 
 REPO = RELEASES.removeprefix("https://github.com/").removesuffix("/releases/download")
 SOURCE = "github-release"
@@ -32,9 +32,10 @@ SCOOP = "packaging/scoop/weavon.json"
 WINGET_VERSION = "packaging/winget/Weavon.Weavon.yaml"
 WINGET_INSTALLER = "packaging/winget/Weavon.Weavon.installer.yaml"
 WINGET_LOCALE = "packaging/winget/Weavon.Weavon.locale.en-US.yaml"
+AUR = "packaging/aur/PKGBUILD"
 README = "README.md"
 RESULTS = "benchmarks/results"
-MANIFESTS = (HOMEBREW, HOMEBREW_CORE, SCOOP, WINGET_VERSION, WINGET_INSTALLER, WINGET_LOCALE)
+MANIFESTS = (HOMEBREW, HOMEBREW_CORE, SCOOP, WINGET_VERSION, WINGET_INSTALLER, WINGET_LOCALE, AUR)
 BADGE_MARK = "img.shields.io/badge/release-"
 
 HOMEBREW_BLOCKS = {
@@ -43,7 +44,7 @@ HOMEBREW_BLOCKS = {
     ("linux", "arm"): "aarch64-unknown-linux-gnu",
     ("linux", "intel"): "x86_64-unknown-linux-gnu",
 }
-REQUIRED_TARGETS = (*HOMEBREW_TARGETS, SCOOP_TARGET)
+REQUIRED_TARGETS = (*HOMEBREW_TARGETS, SCOOP_TARGET, *AUR_TARGETS.values())
 
 
 @dataclass(frozen=True)
@@ -233,6 +234,20 @@ def _winget(root: Path, release: PublishedRelease, release_date: str) -> list[Ch
     return checks
 
 
+def _aur(root: Path, release: PublishedRelease) -> list[Check]:
+    lines = _lines(root, AUR)
+    pkgvers = _field(lines, r"^pkgver=(\S*)$", "pkgver line")
+    checks = [compare(AUR, ln, v, release.version) for ln, v in pkgvers]
+    pkgver = pkgvers[0][1] if pkgvers[0][0] else ""
+    for arch, target in AUR_TARGETS.items():
+        for ln, url in _field(lines, rf'^source_{arch}=\("([^"]*)"\)$', f"source_{arch} line"):
+            expanded = url.replace("${pkgver}", pkgver).replace("$pkgver", pkgver)
+            checks.append(compare(AUR, ln, expanded, release.url(target)))
+        for ln, digest in _field(lines, rf"^sha256sums_{arch}=\('([^']*)'\)$", f"sha256sums_{arch} line"):
+            checks.append(compare(AUR, ln, digest, release.sha256(target)))
+    return checks
+
+
 def _badge(root: Path, release: PublishedRelease) -> list[Check]:
     checks: list[Check] = []
     for ln, line in enumerate(_lines(root, README), 1):
@@ -251,5 +266,6 @@ def check_files(root: Path, release: PublishedRelease, release_date: str) -> lis
         *_homebrew_core(root, release),
         *_scoop(root, release),
         *_winget(root, release, release_date),
+        *_aur(root, release),
         *_badge(root, release),
     ]
