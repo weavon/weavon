@@ -11,6 +11,7 @@ use weavon_scene::Role;
 use crate::positions::Positions;
 
 pub(crate) const THRESHOLD_PERCENT: u64 = 40;
+pub(crate) const POSITIONAL_FLOOR_PERCENT: u32 = 25;
 pub(crate) const SPLIT_IN_PERCENT: u64 = 80;
 pub(crate) const SPLIT_COVER_PERCENT: u64 = 50;
 pub(crate) const JOIN_OWN_PERCENT: u64 = 50;
@@ -206,7 +207,7 @@ pub(crate) fn pair_gap(
         }
     }
     budget.spend(gap_src.len() + gap_tree.len());
-    let left_src: Vec<u32> = gap_src
+    let mut left_src: Vec<u32> = gap_src
         .iter()
         .zip(used)
         .filter(|&(_, used)| !used)
@@ -216,12 +217,27 @@ pub(crate) fn pair_gap(
         return out;
     }
     if by_position && left_tree.len() == left_src.len() {
+        let mut next_src = Vec::new();
+        let mut next_tree = Vec::new();
         for (&s, &t) in left_src.iter().zip(&left_tree) {
-            if src.roles.copy_at(s as usize) == tree.roles.copy_at(t as usize) {
+            let same_role = src.roles.copy_at(s as usize) == tree.roles.copy_at(t as usize);
+            let close = same_role && {
+                let s_bag = bags(Side::Source, s, budget);
+                let t_bag = bags(Side::Tree, t, budget);
+                rarity.percent(&s_bag, &t_bag, budget) >= POSITIONAL_FLOOR_PERCENT
+            };
+            if close {
                 out.push((s, t, How::Edited));
+            } else {
+                next_src.push(s);
+                next_tree.push(t);
             }
         }
-        return out;
+        if next_src.len() <= 1 {
+            return out;
+        }
+        left_src = next_src;
+        left_tree = next_tree;
     }
     let (mut tokens, mut owners) = (Vec::new(), Vec::new());
     let mut candidates: Vec<Candidate> = Vec::with_capacity(left_src.len());
