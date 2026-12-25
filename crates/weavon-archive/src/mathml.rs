@@ -155,8 +155,21 @@ fn token_text(el: &XmlElement) -> String {
             XmlNode::Element(_) => None,
         })
         .collect();
-    text.trim_matches(|ch: char| ch.is_ascii_whitespace())
-        .to_owned()
+    let trimmed = text.trim_matches(|ch: char| ch.is_ascii_whitespace());
+    let mut out = String::with_capacity(trimmed.len());
+    let mut in_space = false;
+    for ch in trimmed.chars() {
+        if ch.is_ascii_whitespace() {
+            if !in_space {
+                out.push(' ');
+                in_space = true;
+            }
+        } else {
+            out.push(ch);
+            in_space = false;
+        }
+    }
+    out
 }
 
 /// `before` and then `body` in braces.
@@ -495,6 +508,10 @@ impl MmlCtx {
     fn parse_mfenced(&mut self, el: &XmlElement, depth: usize, out: &mut Vec<Tok>) {
         let open = el.attr_local("open").unwrap_or("(");
         let close = el.attr_local("close").unwrap_or(")");
+        if open.is_empty() || close.is_empty() {
+            self.unsupported = true;
+            return;
+        }
         let separators = el.attr_local("separators").unwrap_or(",");
         let mut separators = separators.chars().filter(|ch| !ch.is_whitespace());
         let mut separator = separators.next();

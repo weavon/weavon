@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::ops::Range;
 
 use weavon_archive::mathml::{is_supported, mathml_content_to_tex};
@@ -27,8 +26,8 @@ pub(crate) fn math_element_to_tex(
         .map(|tex| text_from(&tex)))
 }
 
-/// Makes the element tree of the tokens. A close tag ends all elements in
-/// the element that it names. Without such an element, it is text.
+/// Makes the element tree of the tokens. A close tag must match the
+/// innermost open element, matching Pandoc 3.15 strict XML parsing.
 fn element_tree(
     input: &str,
     tokens: &CompactTokens,
@@ -37,7 +36,6 @@ fn element_tree(
     mut on_node: impl FnMut(NodeCost) -> Parse<()>,
 ) -> Parse<Option<XmlElement>> {
     let mut open: Vec<XmlElement> = Vec::new();
-    let mut open_names: Option<HashMap<Text, usize>> = None;
     for index in range {
         let text = match tokens.view(input, index) {
             Some(CompactTokenView::Open(name, attributes)) => {
@@ -66,42 +64,20 @@ fn element_tree(
                     ns_decls: Vec::new(),
                     children: Vec::new(),
                 });
-                if let Some(names) = &mut open_names {
-                    *names.entry(text_from(name)).or_default() += 1;
-                }
                 continue;
             }
             Some(CompactTokenView::Close(name)) => {
-                let is_innermost = open.last().is_some_and(|last| last.name.local == name);
-                let names_open_element = is_innermost || {
-                    let names = open_names.get_or_insert_with(|| {
-                        let mut names = HashMap::new();
-                        for element in &open {
-                            *names.entry(element.name.local.clone()).or_default() += 1;
-                        }
-                        names
-                    });
-                    names.get(name).is_some_and(|count| *count > 0)
-                };
-                if names_open_element {
-                    while let Some(ended) = open.pop() {
-                        let found = ended.name.local == name;
-                        if let Some(names) = &mut open_names
-                            && let Some(count) = names.get_mut(ended.name.local.as_str())
-                        {
-                            *count -= 1;
-                        }
-                        let Some(parent) = open.last_mut() else {
-                            return Ok(Some(ended));
-                        };
-                        parent.children.push(XmlNode::Element(ended));
-                        if found {
-                            break;
-                        }
-                    }
-                    continue;
+                if !open.last().is_some_and(|last| last.name.local == name) {
+                    return Ok(None);
                 }
-                text_from(&weavon_ast::join_text!("</", name, ">"))
+                let Some(ended) = open.pop() else {
+                    return Ok(None);
+                };
+                let Some(parent) = open.last_mut() else {
+                    return Ok(Some(ended));
+                };
+                parent.children.push(XmlNode::Element(ended));
+                continue;
             }
             Some(CompactTokenView::Text(text)) => text_from(text),
             Some(CompactTokenView::Comment(_)) => continue,

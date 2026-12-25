@@ -247,12 +247,11 @@ pub(super) fn styled_unicode_ident(s: &str) -> Option<String> {
 
 pub(super) fn escape_tex_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
+    for c in s.chars() {
         let command = match c {
-            '\\' => "\\textbackslash",
-            '^' => "\\textasciicircum",
-            '~' => "\\textasciitilde",
+            '\\' => "\\textbackslash{}",
+            '^' => "\\textasciicircum{}",
+            '~' => "\\textasciitilde{}",
             '\u{2003}' => "\\quad ",
             '\u{a0}' => "~",
             '{' | '}' | '#' | '$' | '%' | '&' | '_' => {
@@ -266,9 +265,6 @@ pub(super) fn escape_tex_text(s: &str) -> String {
             }
         };
         out.push_str(command);
-        if command.starts_with("\\text") && chars.peek().is_some_and(|c| c.is_alphanumeric()) {
-            out.push(' ');
-        }
     }
     out
 }
