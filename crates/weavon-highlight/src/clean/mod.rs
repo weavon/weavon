@@ -1184,7 +1184,7 @@ mod tests {
     fn all_new_languages_resolve_and_tokenize_cleanly() {
         let registry = Registry::embedded();
         assert_eq!(NEW_LANGUAGE_SAMPLES.len(), 58);
-        assert_eq!(registry.language_names().len(), 194);
+        assert_eq!(registry.language_names().len(), 195);
         for &(lang, sample) in NEW_LANGUAGE_SAMPLES {
             let syntax = registry
                 .lookup(lang)

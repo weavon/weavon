@@ -1075,3 +1075,124 @@ fn mediawiki_code_block_keeps_each_highlight_language() {
         );
     }
 }
+
+#[test]
+fn mediawiki_table_row_start_templates_match_pandoc_3_15() {
+    let error_cases = [
+        (
+            "{|\n|-\n{{foo|x}}\n| a\n|}\n",
+            "Error at (line 4, column 2):\nunexpected ' '\n| a\n ^",
+        ),
+        (
+            "{|\n|-\n{{row|a|b}}\n|-\n| c\n|}\n",
+            "Error at (line 4, column 2):\nunexpected '-'\n|-\n ^",
+        ),
+        (
+            "{|\n|-\n{{foo|x}}\n! a\n|}\n",
+            "Error at (line 4, column 1):\nunexpected '!'\n! a\n^",
+        ),
+        (
+            "{|\n|-\n{{foo|x}} | a\n|}\n",
+            "Error at (line 3, column 12):\nunexpected ' '\n{{foo|x}} | a\n           ^",
+        ),
+        (
+            "{|\n|-\n{{foo|x}} hello\n| a\n|}\n",
+            "Error at (line 3, column 11):\nunexpected 'h'\n{{foo|x}} hello\n          ^",
+        ),
+        (
+            "{|\n|-\n  {{foo|x}}\n| a\n|}\n",
+            "Error at (line 3, column 3):\nunexpected '{'\n  {{foo|x}}\n  ^",
+        ),
+        (
+            "{|\n|-\n{{foo|x}}\n{{bar|y}}\n| a\n|}\n",
+            "Error at (line 4, column 1):\nunexpected '{'\n{{bar|y}}\n^",
+        ),
+        (
+            "{|\n|-\n{{foo\n|x}}\n| a\n|}\n",
+            "Error at (line 5, column 2):\nunexpected ' '\n| a\n ^",
+        ),
+        (
+            "{|\n|-\n<!-- c -->\n| a\n|}\n",
+            "Error at (line 4, column 2):\nunexpected ' '\n| a\n ^",
+        ),
+        (
+            "{|\n|-\nhello\n| a\n|}\n",
+            "Error at (line 3, column 1):\nunexpected 'h'\nhello\n^",
+        ),
+    ];
+    for (input, expected) in error_cases {
+        let err = read("mediawiki", input, &mut Context::pure()).expect_err(input);
+        assert_eq!(err.exit_code(), 64, "{input:?}");
+        assert_eq!(err.to_string(), expected, "{input:?}");
+    }
+
+    assert!(
+        read(
+            "mediawiki",
+            "{|\n|-\n{{foo|x\n| a\n|}\n",
+            &mut Context::pure()
+        )
+        .is_err()
+    );
+
+    let single = read("mediawiki", "{|\n|-\n{{foo|x}}\n|}\n", &mut Context::pure()).unwrap();
+    let Block::Table(table) = &single.blocks[0] else {
+        panic!("expected table");
+    };
+    assert_eq!(table.bodies[0].body.len(), 1);
+    assert_eq!(
+        table.bodies[0].body[0].cells[0].content,
+        vec![Block::raw_block(
+            Format::new("mediawiki"),
+            "{{foo|x}}".into()
+        )]
+    );
+
+    let multi = read(
+        "mediawiki",
+        "{|\n|-\n{{foo|x}}{{bar|y}} || a\n| b\n|}\n",
+        &mut Context::pure(),
+    )
+    .unwrap();
+    let Block::Table(table) = &multi.blocks[0] else {
+        panic!("expected table");
+    };
+    assert_eq!(table.bodies[0].body[0].cells.len(), 4);
+    assert_eq!(
+        table.bodies[0].body[0].cells[0].content,
+        vec![Block::raw_block(
+            Format::new("mediawiki"),
+            "{{foo|x}}".into()
+        )]
+    );
+    assert_eq!(
+        table.bodies[0].body[0].cells[1].content,
+        vec![Block::raw_block(
+            Format::new("mediawiki"),
+            "{{bar|y}}".into()
+        )]
+    );
+
+    let before_row = read(
+        "mediawiki",
+        "{|\n{{foo|x}}\n| a\n|}\n",
+        &mut Context::pure(),
+    )
+    .unwrap();
+    let Block::Table(table) = &before_row.blocks[0] else {
+        panic!("expected table");
+    };
+    assert_eq!(table.bodies[0].body.len(), 1);
+    assert_eq!(table.bodies[0].body[0].cells.len(), 1);
+
+    let after_cell = read(
+        "mediawiki",
+        "{|\n|-\n| a\n{{foo|x}}\n| b\n|}\n",
+        &mut Context::pure(),
+    )
+    .unwrap();
+    let Block::Table(table) = &after_cell.blocks[0] else {
+        panic!("expected table");
+    };
+    assert_eq!(table.bodies[0].body[0].cells.len(), 2);
+}
