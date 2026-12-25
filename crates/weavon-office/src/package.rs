@@ -5,7 +5,9 @@ use weavon_ast::slicing::SliceExt as _;
 use crate::CrateResult as Result;
 use crate::gather::Gather as _;
 use weavon_archive::opc::{self, Relationship};
-use weavon_archive::xml::{self, XmlBudget, XmlDoc, XmlElement, XmlOptions, XmlParseError};
+use weavon_archive::xml::{
+    self, XmlBudget, XmlDoc, XmlElement, XmlError, XmlOptions, XmlParseError,
+};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveOpenError};
 use weavon_ast::{Block, ColSpec, Row, Table, TableBody, TableHead, Text};
 use weavon_core::{Context, Error, Limits, PathKind, SourcePackage};
@@ -131,6 +133,22 @@ impl<'a> Package<'a> {
                 .unwrap_or_else(|| self.error(error.format_pandoc()))
         }))
         .map_err(Into::into)
+    }
+
+    /// Reads the part `name`, or returns `None` when it is missing or is not
+    /// well-formed XML. A limit of the reader stays an error.
+    pub(crate) fn optional_xml(&mut self, name: &str) -> Result<Option<PartXml>> {
+        if !self.contains(name) {
+            return Ok(None);
+        }
+        let bytes = self.read(name)?;
+        match PartXml::from_bytes(&bytes, &self.xml_budget) {
+            Err(XmlParseError::Xml(
+                XmlError::Syntax { .. } | XmlError::UnknownEntity { .. } | XmlError::NotUtf8 { .. },
+            )) => Ok(None),
+            Err(_) => self.parse(&bytes).map(Some),
+            Ok(part) => Ok(Some(part)),
+        }
     }
 
     pub(crate) fn relationships(&mut self, part: &str) -> Result<Vec<Relationship>> {

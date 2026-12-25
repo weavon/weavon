@@ -6,6 +6,7 @@
 #[macro_use]
 mod texts;
 
+mod chart_table;
 pub mod charts;
 pub mod edit;
 mod gather;

@@ -372,7 +372,9 @@ fn plain_item(text: &str) -> Vec<Block> {
     vec![Block::Plain(words(text))]
 }
 
+mod charts;
 mod pptx;
+mod pptx_bullets;
 mod pptx_cell_alignment;
 mod pptx_cell_lists;
 mod pptx_default_deck;

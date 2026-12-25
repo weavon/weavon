@@ -4,6 +4,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_scene::tree::PandocCell;
 
 use crate::CrateResult as Result;
+use crate::chart_table::{CHART, chart_block};
 use crate::gather::Keep as _;
 use weavon_archive::opc::Relationship;
 use weavon_archive::xml::{XmlElement, XmlNode};
@@ -222,8 +223,18 @@ fn read_xlsx_inner(bytes: &[u8], context: &mut Context, tables: Tables) -> Resul
                 blocks.push(table);
             }
         }
+        let has_table = blocks.len() > table_index;
+        if tables == Tables::Dense {
+            sheet_charts(
+                &mut book,
+                &path,
+                &xml.root,
+                &mut remaining_cells,
+                &mut blocks,
+            )?;
+        }
         if let Some(fill) = &mut scene {
-            let table = places.filter(|_| blocks.len() > table_index);
+            let table = places.filter(|_| has_table);
             let sheet = Sheet {
                 index,
                 name: &name,
@@ -242,6 +253,59 @@ fn read_xlsx_inner(bytes: &[u8], context: &mut Context, tables: Tables) -> Resul
     };
     context.scene = scene.map(|scene| Arc::new(scene.finish(&doc)));
     Ok(doc)
+}
+
+/// Adds a block for each chart of the drawing of a sheet, in the order of the
+/// drawing. A chart part that is missing or broken gives no block.
+fn sheet_charts(
+    book: &mut Book<'_>,
+    sheet: &str,
+    root: &XmlElement,
+    remaining_cells: &mut usize,
+    blocks: &mut Vec<Block>,
+) -> Result<()> {
+    let Some(id) = (root.child(&book.ns, "drawing")).and_then(|drawing| rel_attr(drawing, "id"))
+    else {
+        return Ok(());
+    };
+    let sheet_rels = rel_index(book.package.relationships(sheet)?);
+    let Some(drawing) = sheet_rels
+        .get(id)
+        .and_then(|rel| internal_target(sheet, rel))
+    else {
+        return Ok(());
+    };
+    let Some(document) = book.package.optional_xml(&drawing)? else {
+        return Ok(());
+    };
+    let rels = rel_index(book.package.relationships(&drawing)?);
+    let mut open = vec![document.root.elements()];
+    while let Some(elements) = open.last_mut() {
+        let Some(element) = elements.next() else {
+            open.pop();
+            continue;
+        };
+        open.push(element.elements());
+        if element.name.local != "chart" || element.name.ns.as_deref() != Some(CHART) {
+            continue;
+        }
+        let part = rel_attr(element, "id")
+            .and_then(|id| rels.get(id))
+            .and_then(|rel| internal_target(&drawing, rel));
+        let Some(part) = part else {
+            continue;
+        };
+        let Some(chart) = book.package.optional_xml(&part)? else {
+            continue;
+        };
+        let block = chart_block(&chart.root, |cells| {
+            *remaining_cells = (remaining_cells.checked_sub(cells))
+                .ok_or_else(|| book.package.error("Table exceeds the cell limit"))?;
+            Ok(())
+        })?;
+        blocks.extend(block);
+    }
+    Ok(())
 }
 
 /// Resolves the target of `rel` from the part `owner`.
@@ -304,6 +368,7 @@ fn parse_clipped_merges(
     last_row: usize,
     first_col: usize,
     last_col: usize,
+    native: bool,
 ) -> ClippedMerges {
     let mut spans: Vec<(CellPos, (usize, usize))> = Vec::new();
     let mut rects = Vec::new();
@@ -325,7 +390,12 @@ fn parse_clipped_merges(
                 continue;
             }
             let row_start = r1.max(first_row);
-            let row_end = r2.min(last_row);
+            // In Pandoc a header cell ends with the header.
+            let row_end = if row_start == first_row && !native {
+                first_row
+            } else {
+                r2.min(last_row)
+            };
             let col_start = c1.max(first_col);
             let col_end = c2.min(last_col);
             let has_anchor_at_start = r1 == row_start && c1 == col_start;
@@ -440,6 +510,7 @@ fn sheet_table(
         last_nonempty,
         first_col,
         last_col,
+        book.native,
     );
     let mut spans = merges.spans.into_iter().peekable();
     let mut active: Vec<MergeRect> = Vec::new();
@@ -740,7 +811,7 @@ enum TextPart<'a> {
     Break,
 }
 
-fn text_inlines(text: &str) -> Vec<Inline> {
+pub(crate) fn text_inlines(text: &str) -> Vec<Inline> {
     cell_text_inlines(text, false)
 }
 
@@ -1201,6 +1272,10 @@ mod tests {
         zip.finish().unwrap()
     }
 
+    fn native_context() -> Context {
+        Context::pure().with_compat(weavon_core::CompatMode::Native)
+    }
+
     pub(super) fn read_xlsx_table(
         bytes: &[u8],
         context: &mut Context,
@@ -1228,7 +1303,7 @@ mod tests {
 </mergeCells>
 </worksheet>"#
         );
-        let normal_table = read_xlsx_table(&build_workbook(&normal_xml), &mut Context::pure())
+        let normal_table = read_xlsx_table(&build_workbook(&normal_xml), &mut native_context())
             .unwrap()
             .unwrap();
         assert_eq!(normal_table.col_specs.len(), 3);
@@ -1258,7 +1333,7 @@ mod tests {
 </mergeCells>
 </worksheet>"#
         );
-        let overlap_table = read_xlsx_table(&build_workbook(&overlap_xml), &mut Context::pure())
+        let overlap_table = read_xlsx_table(&build_workbook(&overlap_xml), &mut native_context())
             .unwrap()
             .unwrap();
         assert_eq!(overlap_table.head.rows[0].cells.len(), 1);
@@ -1276,13 +1351,21 @@ mod tests {
 <mergeCells count="1"><mergeCell ref="A1:XFD1048576"/></mergeCells>
 </worksheet>"#
         );
-        let oob_table = read_xlsx_table(&build_workbook(&oob_xml), &mut Context::pure())
+        let oob_table = read_xlsx_table(&build_workbook(&oob_xml), &mut native_context())
             .unwrap()
             .unwrap();
         assert_eq!(oob_table.head.rows[0].cells.len(), 1);
         assert_eq!(oob_table.head.rows[0].cells[0].row_span, 2);
         assert_eq!(oob_table.head.rows[0].cells[0].col_span, 2);
         assert_eq!(oob_table.bodies[0].body[0].cells.len(), 0);
+
+        // In compat mode a header cell ends with the header, and the columns stay merged.
+        let compat_table = read_xlsx_table(&build_workbook(&normal_xml), &mut Context::pure())
+            .unwrap()
+            .unwrap();
+        assert_eq!(compat_table.head.rows[0].cells[0].row_span, 1);
+        assert_eq!(compat_table.head.rows[0].cells[0].col_span, 2);
+        assert_eq!(compat_table.bodies[0].body[0].cells.len(), 3);
 
         // Empty sheet with gigantic merge produces no table and no allocation blowup.
         let empty_merge_xml = format!(
@@ -1308,7 +1391,7 @@ mod tests {
 </worksheet>"#
         );
         let tight_bytes = build_workbook(&tight_xml);
-        let mut ctx = Context::pure();
+        let mut ctx = native_context();
         ctx.limits.max_table_cells = 10;
         let err = read_xlsx_table(&tight_bytes, &mut ctx).unwrap_err();
         assert!(err.to_string().contains("cell limit"), "{err}");
