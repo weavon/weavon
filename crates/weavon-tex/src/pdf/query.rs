@@ -34,7 +34,11 @@ impl Engine<'_> {
 
     pub(crate) fn run_pdf_expandable(&mut self, code: Expand) -> Run<()> {
         let number = match code {
-            Expand::FileDump => return self.push_file_dump(),
+            Expand::FileDump => {
+                let part = self.scan_file_part()?;
+                let name = self.scan_string()?;
+                return self.push_file_dump(name, part);
+            }
             // The host gives no time of a file. This is also the result of
             // pdfTeX for a file that does not exist.
             Expand::FileDate => return self.scan_string().map(drop),
@@ -90,7 +94,8 @@ impl Engine<'_> {
         self.push_string(&text)
     }
 
-    fn push_file_dump(&mut self) -> Run<()> {
+    /// Scans the offset and the length of a part of a file.
+    fn scan_file_part(&mut self) -> Run<[usize; 2]> {
         let mut sizes = [0_usize; 2];
         for (word, size) in ["offset", "length"].into_iter().zip(&mut sizes) {
             if self.keyword(word)? {
@@ -101,8 +106,10 @@ impl Engine<'_> {
                 }
             }
         }
-        let [offset, length] = sizes;
-        let name = self.scan_string()?;
+        Ok(sizes)
+    }
+
+    fn push_file_dump(&mut self, name: String, [offset, length]: [usize; 2]) -> Run<()> {
         let name = self.config.encoding.to_host_text(name);
         let Some(file) = self.open_file(&name)? else {
             return Ok(());
