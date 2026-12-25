@@ -181,7 +181,7 @@ class ClientTest(unittest.TestCase):
 
         client = WeavonClient.__new__(WeavonClient)
         client._lib = OldLibrary()  # type: ignore[assignment]
-        with self.assertRaisesRegex(WeavonInvalidArgError, "0.4.0 or newer"):
+        with self.assertRaisesRegex(WeavonInvalidArgError, "0.3.3 or newer"):
             client.convert("a", "html", "markdown", progress=print)
 
 

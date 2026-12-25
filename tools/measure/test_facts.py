@@ -83,14 +83,18 @@ def _build_minimal_repo_copy(dst_root: Path) -> None:
         "tools/fetch-csl-locales.sh",
         ".github/workflows/release.yml",
         ".github/workflows/ci.yml",
+        ".github/workflows/ignored-tests.yml",
         ".github/workflows/pages.yml",
         ".github/workflows/docker.yml",
+        "devcontainer-feature/weavon/devcontainer-feature.json",
+        "devcontainer-feature/weavon/install.sh",
         "crates/weavon/src/lib.rs",
         "bindings/python/pyproject.toml",
         "bindings/python/native/Cargo.toml",
         "bindings/node/package.json",
         "bindings/node/native/Cargo.toml",
         "plugins/vscode/package.json",
+        "packaging/aur/PKGBUILD",
         "packaging/homebrew/weavon.rb",
         "packaging/homebrew-core/weavon.rb",
         "packaging/scoop/weavon.json",
@@ -372,7 +376,7 @@ class TestSingleSourceFacts(unittest.TestCase):
             "README.md",
             lambda text: text.replace(
                 self._DEMO_LINE,
-                "The demo oracle is <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->.",
+                f"The demo oracle is <!-- fact:pandoc_version -->Pandoc {D.PANDOC_VERSION}<!-- /fact -->.",
             ),
         )
         _, findings = check_facts.check_repo(self.tmp_root)
@@ -477,7 +481,7 @@ class TestSingleSourceFacts(unittest.TestCase):
             ("ver_15_issues_open", "docs/ISSUES.md", "## Open divergences", "## Open divergences\n\nWeavon 0.2.0 is the current release, compatible with Pandoc 3.13."),
             ("ver_20_og_card_76_out", "site/assets/og-card.svg", "77 out", "76 out"),
             ("ver_21_readme_lua_bound", "README.md", "<!-- fact:lua_of -->468 of 468<!-- /fact -->", "<!-- fact:lua_of -->460 of 468<!-- /fact -->"),
-            ("ver_22_readme_hl_bound", "README.md", "<!-- fact:highlight_languages -->194<!-- /fact -->", "<!-- fact:highlight_languages -->190<!-- /fact -->"),
+            ("ver_22_readme_hl_bound", "README.md", f"<!-- fact:highlight_languages -->{D._REPO['highlightLanguages']}<!-- /fact -->", "<!-- fact:highlight_languages -->190<!-- /fact -->"),
             ("ver_23_manifest_926", "site/manifest.webmanifest", f"binary is {binary_size_mb()}", "binary is 9.26 MB"),
             ("ver_24_feed_date", "site/feed.xml", "2026-12-07T", "2026-12-01T"),
         ]
@@ -504,10 +508,41 @@ class TestSingleSourceFacts(unittest.TestCase):
             "packaging/scoop/weavon.json",
             lambda text: text.replace(f'"version": "{json.loads(text)["version"]}"', '"version": "0.2.0"', 1),
         )
+        self._mutate_file(
+            "packaging/aur/PKGBUILD",
+            lambda text: text.replace(f"pkgver={D.WEAVON_VERSION}", "pkgver=0.2.0", 1),
+        )
         _, findings = check_facts.check_repo(self.tmp_root)
         stale = {(f.fact, f.path) for f in findings if f.status == "stale"}
         self.assertIn(("weavon_version", "bindings/python/pyproject.toml"), stale)
         self.assertIn(("published_release", "packaging/scoop/weavon.json"), stale)
+        self.assertIn(("published_release", "packaging/aur/PKGBUILD"), stale)
+
+    def test_devcontainer_feature_drift_fails(self) -> None:
+        """A stale release version in devcontainer-feature.json or install.sh fails check_repo."""
+        ver = D.WEAVON_VERSION
+        cases = (
+            ("devcontainer-feature/weavon/devcontainer-feature.json", f'"version": "{ver}"', '"version": "0.2.0"'),
+            ("devcontainer-feature/weavon/devcontainer-feature.json", f'"default": "{ver}"', '"default": "0.2.0"'),
+            ("devcontainer-feature/weavon/install.sh", f"version=${{VERSION:-{ver}}}", "version=${VERSION:-0.2.0}"),
+        )
+        for rel, old, new in cases:
+            with self.subTest(rel=rel, old=old):
+                self._mutate_file(rel, lambda text, old=old, new=new: text.replace(old, new, 1))
+                _, findings = check_facts.check_repo(self.tmp_root)
+                stale = {(f.fact, f.path) for f in findings if f.status == "stale"}
+                self.assertIn(("weavon_version", rel), stale)
+
+    def test_ci_and_ignored_workflow_pandoc_drift_fails(self) -> None:
+        """A stale Pandoc version in ci.yml or ignored-tests.yml fails check_repo."""
+        pver = D.PANDOC_VERSION
+        stale_ver = "3.13" if pver != "3.13" else "3.12"
+        for rel in (".github/workflows/ci.yml", ".github/workflows/ignored-tests.yml"):
+            with self.subTest(rel=rel):
+                self._mutate_file(rel, lambda text, pver=pver, stale_ver=stale_ver: text.replace(f"Pandoc {pver}", f"Pandoc {stale_ver}", 1))
+                _, findings = check_facts.check_repo(self.tmp_root)
+                stale = {(f.fact, f.path) for f in findings if f.status == "stale"}
+                self.assertIn(("pandoc_version", rel), stale)
 
     def test_table_bare_number_and_bracketed_noun_number_fail(self) -> None:
         """Bare numeric cells in triggered tables and bracketed noun/number forms fail."""
@@ -1108,7 +1143,7 @@ class TestSingleSourceFacts(unittest.TestCase):
         readme = self.tmp_root / "README.md"
         orig_al = al_path.read_text(encoding="utf-8")
         orig_rm = readme.read_text(encoding="utf-8")
-        planted = "Weavon targets Pandoc 3.14 in compat mode."
+        planted = f"Weavon targets Pandoc {D.PANDOC_VERSION} in compat mode."
         try:
             readme.write_text(orig_rm.rstrip("\n") + "\n\n" + planted + "\n", encoding="utf-8")
             for cls in ("not-a-fact", "pending"):
@@ -1116,7 +1151,7 @@ class TestSingleSourceFacts(unittest.TestCase):
                     doc = json.loads(orig_al)
                     entry = {"path": "README.md", "text": planted, "class": cls, "reason": "planted test"}
                     if cls == "pending":
-                        entry["branch"] = "fix/pandoc-3.14-proof"
+                        entry["branch"] = f"fix/pandoc-{D.PANDOC_VERSION}-proof"
                     doc["entries"].append(entry)
                     al_path.write_text(json.dumps(doc), encoding="utf-8")
                     _, findings = check_facts.check_repo(self.tmp_root)
@@ -1145,9 +1180,11 @@ class TestSingleSourceFacts(unittest.TestCase):
 
         oracle_path = self.tmp_root / "spec/inventory/oracle.json"
         orig_oracle = oracle_path.read_text(encoding="utf-8")
+        cur_pver = D.PANDOC_VERSION
+        next_pver = "9.99"
         try:
-            oracle_path.write_text(orig_oracle.replace("3.14", "3.15"), encoding="utf-8")
-            _record_server_matrix_against(self._mutate_file, "3.14", "3.15")
+            oracle_path.write_text(orig_oracle.replace(cur_pver, next_pver), encoding="utf-8")
+            _record_server_matrix_against(self._mutate_file, cur_pver, next_pver)
             _, findings = check_facts.check_repo(self.tmp_root)
             help_set = set(check_facts._USER_HELP_PANDOC_FILES)
             stale_help = [f for f in findings if f.status == "stale" and f.path in help_set]
@@ -1168,8 +1205,8 @@ class TestSingleSourceFacts(unittest.TestCase):
             self.assertEqual(stale_help_after, [])
             for rel, ln in stale_lines:
                 line_text = (self.tmp_root / rel).read_text(encoding="utf-8").splitlines()[ln - 1]
-                self.assertIn("3.15", line_text, msg=f"{rel}:{ln} not updated")
-                self.assertNotIn("3.14", line_text, msg=f"{rel}:{ln} kept 3.14")
+                self.assertIn(next_pver, line_text, msg=f"{rel}:{ln} not updated")
+                self.assertNotIn(cur_pver, line_text, msg=f"{rel}:{ln} kept {cur_pver}")
         finally:
             oracle_path.write_text(orig_oracle, encoding="utf-8")
             for rel, raw_b in before.items():
@@ -1231,10 +1268,10 @@ class TestSingleSourceFacts(unittest.TestCase):
             D.parse_lua_modules(self.tmp_root / "crates/weavon-lua/MODULES.md")
 
     def test_highlight_inventory_rejects_duplicate_names(self) -> None:
-        """PR 45 defect 2b: duplicate highlight language keeping length 194 fails."""
+        """PR 45 defect 2b: duplicate highlight language keeping the inventory length fails."""
         def plant_duplicate(text: str) -> str:
             items = json.loads(text)
-            self.assertEqual(len(items), 194)
+            self.assertEqual(len(items), D._REPO["highlightLanguages"])
             items[-1] = items[0]
             return json.dumps(items, indent=2) + "\n"
 
