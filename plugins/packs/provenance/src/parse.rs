@@ -1,5 +1,6 @@
 //! The parse of an XML file, after a count of its fuel.
 
+use std::collections::HashSet;
 use std::mem::ManuallyDrop;
 
 use weavon_core::shared::xml_scan::{Attributes, Kind, Scanner, split_name};
@@ -8,7 +9,7 @@ use weavon_plugin_kit::xml::{Document, MAX_ENTITY_BYTES, decode, parse_text};
 use weavon_plugin_sdk::Failure;
 
 /// Parses `bytes` when the host has the fuel for the parse and for the checks of the
-/// document. Each number of this module is a little above the measured fuel.
+/// document. The count of the fuel is an upper bound of the fuel of the parse.
 ///
 /// # Errors
 ///
@@ -21,13 +22,10 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<ManuallyDrop<Document>, Failure> {
     let mut count = Count::default();
     count.text(&text)?;
     let search = count.units_per_search();
-    let units = count
-        .units
-        .saturating_add(count.uri_units())
-        .saturating_add(count.names.saturating_mul(search));
+    let units = count.units_with(0, search);
     check_fuel(units)?;
     let max_entity_bytes = if count.has_entities {
-        max_entity_bytes(units, search)
+        count.max_entity_bytes(search)
     } else {
         MAX_ENTITY_BYTES
     };
@@ -49,21 +47,28 @@ struct Count<'t> {
     /// The prefixes of the namespaces. The parser compares a name with each of them, one
     /// after the other.
     prefixes: Vec<&'t str>,
-    prefix_bytes: usize,
-    /// The number of bytes of the longest prefix or URI of a namespace, and the number of
-    /// times that the parser compares two of them.
-    uri_bytes: usize,
+    prefix_bytes: u64,
+    uris: HashSet<&'t str>,
+    /// The number of bytes of the longest URI of a namespace, and the number of times that
+    /// the parser compares the URIs of two attributes.
+    uri_bytes: u64,
     compared_uris: u64,
     /// The number of tags and of names with a prefix.
     names: u64,
     has_entities: bool,
+    /// An entity can give a tag with attributes.
+    has_entity_attributes: bool,
+    /// An entity can give a part of a URI.
+    has_entity_uris: bool,
 }
 
 /// The fuel to compare a prefix with `count` prefixes that start with the same bytes,
 /// which are `equal_bytes` for all of them.
-fn search_units(count: usize, equal_bytes: usize) -> u64 {
+fn search_units(count: u64, equal_bytes: u64) -> u64 {
     const UNITS_PER_PREFIX: u64 = 40;
-    count as u64 * UNITS_PER_PREFIX + equal_bytes as u64 * UNITS_PER_EQUAL_BYTE
+    count
+        .saturating_mul(UNITS_PER_PREFIX)
+        .saturating_add(equal_bytes.saturating_mul(UNITS_PER_EQUAL_BYTE))
 }
 
 impl<'t> Count<'t> {
@@ -109,10 +114,15 @@ impl<'t> Count<'t> {
                 Kind::Comment | Kind::Pi | Kind::CData | Kind::Declaration | Kind::Doctype => {
                     if token.kind == Kind::Doctype && body.contains("<!ENTITY") {
                         self.has_entities = true;
+                        self.has_entity_attributes |= body.contains('=');
                         let mut declarations = body.split("xmlns").skip(1);
                         declarations.try_for_each(|rest| {
-                            let prefix = rest.split('=').next().unwrap_or_default();
-                            self.declaration(prefix, rest.len())
+                            let (prefix, value) = rest.split_once('=').unwrap_or_default();
+                            let mut value = value.trim_start().chars();
+                            let quote = value.next().unwrap_or_default();
+                            let value = value.as_str();
+                            let uri = value.split_once(quote).map_or(value, |(uri, _)| uri);
+                            self.declaration(prefix, uri)
                         })?;
                     }
                     self.add(UNITS_PER_HIDDEN_PART + len * UNITS_PER_NAME_BYTE)?;
@@ -166,7 +176,7 @@ impl<'t> Count<'t> {
                 self.add(UNITS_PER_WIDE_NAME)?;
             }
             if let Some(prefix) = attribute.name.strip_prefix("xmlns") {
-                self.declaration(prefix, attribute.value.len())?;
+                self.declaration(prefix, attribute.value)?;
             } else if attribute.name.contains(':') {
                 self.names += 1;
                 self.compared_uris += before.min(MAX_COMPARED);
@@ -179,32 +189,66 @@ impl<'t> Count<'t> {
         Ok(())
     }
 
-    /// Counts the declaration of a namespace that has `uri_bytes` bytes in its URI.
-    fn declaration(&mut self, prefix: &'t str, uri_bytes: usize) -> Result<(), Failure> {
-        const UNITS_PER_DECLARATION: u64 = 3_000;
+    /// Counts the declaration of a namespace.
+    fn declaration(&mut self, prefix: &'t str, uri: &'t str) -> Result<(), Failure> {
+        const UNITS_PER_DECLARATION: u64 = 1_000;
         // The parser searches at the start and at the end of an element, and this count
         // searches one time.
         const SEARCHES: u64 = 3;
-        // The parser keeps the prefixes and the URIs in order.
-        const COMPARED_URIS: u64 = 16;
-        self.compared_uris += COMPARED_URIS;
-        self.uri_bytes = self.uri_bytes.max(uri_bytes).max(prefix.len());
-        let search = search_units(self.prefixes.len(), self.prefix_bytes);
-        self.add(UNITS_PER_DECLARATION + SEARCHES.saturating_mul(search))?;
+        // The parser keeps the different prefixes and URIs in one list in order. It finds
+        // the place of a text with a binary search, and moves the texts after this place.
+        const TEXTS_PER_MOVE_UNIT: u64 = 8;
+        const FIRST_TEXTS: usize = 2;
+        self.uris.insert(uri);
+        let texts = (self.uris.len() + self.prefixes.len() + FIRST_TEXTS) as u64;
+        let compared = u64::from(texts.ilog2()) + 2;
+        let bytes = (prefix.len() + uri.len()) as u64;
+        self.add(compared * bytes * UNITS_PER_EQUAL_BYTE + texts / TEXTS_PER_MOVE_UNIT)?;
+        self.uri_bytes = self.uri_bytes.max(uri.len() as u64);
+        self.has_entity_uris |= uri.contains('&');
+        let search = search_units(self.prefixes.len() as u64, self.prefix_bytes);
+        self.add(UNITS_PER_DECLARATION.saturating_add(search.saturating_mul(SEARCHES)))?;
         if !self.prefixes.contains(&prefix) {
             self.prefixes.push(prefix);
-            self.prefix_bytes += prefix.len();
+            self.prefix_bytes += prefix.len() as u64;
         }
         Ok(())
     }
 
-    /// The fuel to compare the long URIs. The units of a declaration are sufficient for a
-    /// short URI.
-    fn uri_units(&self) -> u64 {
-        const USUAL_URI_BYTES: usize = 32;
-        let long = self.uri_bytes.saturating_sub(USUAL_URI_BYTES) as u64;
-        self.compared_uris
-            .saturating_mul(long * UNITS_PER_EQUAL_BYTE)
+    /// The fuel of the parse when the entities give `entity_bytes` bytes.
+    fn units_with(&self, entity_bytes: u64, units_per_search: u64) -> u64 {
+        const UNITS_PER_BYTE: u64 = 450;
+        const UNITS_PER_ATTRIBUTE_BYTE: u64 = 1_200;
+        /// The parser compares the URI of an attribute with the URIs of the attributes
+        /// before it. The smallest attribute with a prefix is ` a:b=""`.
+        const UNITS_PER_URI_BYTE: u64 = 60;
+        /// The smallest tag, which is `<x/>`.
+        const BYTES_PER_NAME: u64 = 4;
+        /// The URI of the prefix `xml`, which has no declaration.
+        const MIN_URI_BYTES: u64 = 36;
+        let mut uri_bytes = self.uri_bytes.max(MIN_URI_BYTES);
+        if self.has_entity_uris {
+            uri_bytes += entity_bytes;
+        }
+        let mut units_per_byte = UNITS_PER_BYTE;
+        if self.has_entity_attributes {
+            units_per_byte = UNITS_PER_ATTRIBUTE_BYTE + uri_bytes * UNITS_PER_URI_BYTE;
+        }
+        let units_per_byte = units_per_byte.saturating_add(units_per_search / BYTES_PER_NAME);
+        let uris = self.compared_uris.saturating_mul(uri_bytes);
+        self.units
+            .saturating_add(uris.saturating_mul(UNITS_PER_EQUAL_BYTE))
+            .saturating_add(self.names.saturating_mul(units_per_search))
+            .saturating_add(entity_bytes.saturating_mul(units_per_byte))
+    }
+
+    /// The number of bytes that the entities can give with the fuel of the host.
+    fn max_entity_bytes(&self, units_per_search: u64) -> usize {
+        let mut bytes = MAX_ENTITY_BYTES;
+        while bytes > 0 && check_fuel(self.units_with(bytes as u64, units_per_search)).is_err() {
+            bytes /= 2;
+        }
+        bytes
     }
 
     /// The fuel to find the namespace of one name, above the units of a tag.
@@ -216,25 +260,9 @@ impl<'t> Count<'t> {
             let bytes = a.bytes().zip(b.bytes());
             bytes.take_while(|(a, b)| a == b).count()
         });
-        let count = self.prefixes.len();
-        let units = search_units(count, count * equal_bytes.max().unwrap_or_default());
+        let count = self.prefixes.len() as u64;
+        let equal_bytes = equal_bytes.max().unwrap_or_default() as u64;
+        let units = search_units(count, count.saturating_mul(equal_bytes));
         units.saturating_sub(UNITS_IN_TAG)
     }
-}
-
-/// The number of bytes that the entities can give with the fuel after `units`.
-fn max_entity_bytes(units: u64, units_per_search: u64) -> usize {
-    const UNITS_PER_BYTE: u64 = 300;
-    /// The smallest tag, which is `<x/>`.
-    const BYTES_PER_NAME: u64 = 4;
-    let units_per_byte = UNITS_PER_BYTE + units_per_search / BYTES_PER_NAME;
-    let is_too_large = |bytes: usize| {
-        let entities = units_per_byte.saturating_mul(bytes as u64);
-        check_fuel(units.saturating_add(entities)).is_err()
-    };
-    let mut bytes = MAX_ENTITY_BYTES;
-    while bytes > 0 && is_too_large(bytes) {
-        bytes /= 2;
-    }
-    bytes
 }
