@@ -196,12 +196,16 @@ mod tests {
     }
 
     #[test]
-    fn observed_terms_are_those_of_pandoc_3_14() {
+    fn observed_terms_are_those_of_pandoc_3_15() {
         let term = |tag: &str, text: &str| {
             let xml = locale_xml(tag).unwrap_or_default();
             assert!(xml.contains(text), "{tag}: {text}\n{xml}");
         };
         term("de-DE", "Hrsg.\u{a0}u. Übers.");
+        term(
+            "es-ES",
+            "<term name=\"accessed\" form=\"long\">consultado</term>",
+        );
         term("fi-FI", "<multiple>ss.</multiple>");
         term(
             "ja-JP",
