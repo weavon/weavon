@@ -582,7 +582,9 @@ impl<'d> Layout<'d, '_> {
                 measure,
                 (&mut pieces, &mut paras),
             )?,
-            None => self.flow_into(blocks, style, depth, &mut pieces, measure)?,
+            None => {
+                self.flow_into(blocks, style, depth, &mut pieces, measure)?;
+            }
         }
         Ok((pieces, paras))
     }
@@ -644,9 +646,10 @@ impl<'d> Layout<'d, '_> {
             let start = pieces.len();
             pieces.append(&mut pending_anchors);
             let block_start = pieces.len();
-            self.flow_into(slice::from_ref(block), style, depth, pieces, measure)?;
+            let block_emitted =
+                self.flow_into(slice::from_ref(block), style, depth, pieces, measure)?;
             free_pictures(block, pieces.get_mut(block_start..).unwrap_or_default());
-            if !flow::has_visible_pieces(pieces.get(block_start..).unwrap_or_default()) {
+            if !block_emitted || pieces.len() == block_start {
                 if let Some(prev) = paras.last_mut()
                     && prev.pieces.end == mark
                 {

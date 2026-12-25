@@ -1,9 +1,5 @@
 use super::*;
 
-pub(super) fn has_visible_pieces(pieces: &[Piece]) -> bool {
-    pieces.iter().any(|p| !matches!(p, Piece::Anchor(_)))
-}
-
 impl<'d> Layout<'d, '_> {
     /// Flattens the blocks of a table cell or a term into one text flow,
     /// preserving monospace code blocks, list markers and line breaks, block
@@ -26,9 +22,11 @@ impl<'d> Layout<'d, '_> {
         depth: usize,
         out: &mut Vec<Piece>,
         measure: bool,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         if depth > self.max_depth {
-            return self.words(out, &stringify_blocks(blocks), style);
+            let start = out.len();
+            self.words(out, &stringify_blocks(blocks), style)?;
+            return Ok(out.len() > start);
         }
         let mut emitted = false;
         for block in blocks {
@@ -53,9 +51,10 @@ impl<'d> Layout<'d, '_> {
                     out.push(Piece::Anchor(id.to_owned()));
                 }
             }
-            match block {
+            let block_emitted = match block {
                 Block::Plain(inlines) | Block::Para(inlines) => {
                     self.inline_pieces(inlines, style, depth + 1, out, measure)?;
+                    true
                 }
                 Block::LineBlock(lines) => {
                     for (number, line) in lines.iter().enumerate() {
@@ -64,13 +63,16 @@ impl<'d> Layout<'d, '_> {
                         }
                         self.inline_pieces(line, style, depth + 1, out, measure)?;
                     }
+                    true
                 }
                 Block::CodeBlock(b) => {
                     let (attr, text) = &**b;
                     self.flow_code_block(attr, text, style, out)?;
+                    true
                 }
                 Block::BulletList(items) => {
                     self.flow_bullet_list(items, style, depth, out, measure)?;
+                    !items.is_empty()
                 }
                 Block::OrderedList(b) => {
                     let (attributes, items) = &**b;
@@ -83,6 +85,7 @@ impl<'d> Layout<'d, '_> {
                         out.push(Piece::Space(self.ts.intern(style)?));
                         self.flow_into(item, style, depth + 1, out, measure)?;
                     }
+                    !items.is_empty()
                 }
                 Block::BlockQuote(children) => {
                     let mut qstyle = style.clone();
@@ -91,6 +94,7 @@ impl<'d> Layout<'d, '_> {
                     self.words(out, "\u{2502}", &qstyle)?;
                     out.push(Piece::Space(self.ts.intern(&qstyle)?));
                     self.flow_into(children, &qstyle, depth + 1, out, measure)?;
+                    true
                 }
                 Block::DefinitionList(items) => {
                     let mut term_style = style.clone();
@@ -105,39 +109,31 @@ impl<'d> Layout<'d, '_> {
                             self.flow_into(def, style, depth + 1, out, measure)?;
                         }
                     }
+                    !items.is_empty()
                 }
                 Block::Header(b) => {
                     let (_, _, inlines) = &**b;
                     let mut hstyle = style.clone();
                     hstyle.bold = true;
                     self.inline_pieces(inlines, &hstyle, depth + 1, out, measure)?;
+                    true
                 }
                 Block::Div(b) => {
                     let (attr, children) = &**b;
-                    self.flow_div(attr, children, style, depth, out, measure)?;
+                    self.flow_div(attr, children, style, depth, out, measure)?
                 }
                 Block::Figure(b) => {
                     let (_, caption, children) = &**b;
-                    let fig_start = out.len();
                     self.flow_into(children, style, depth + 1, out, measure)?;
                     if !caption.long.is_empty() {
-                        let had_children =
-                            has_visible_pieces(out.get(fig_start..).unwrap_or_default());
-                        let cap_before = out.len();
-                        if had_children {
-                            out.push(Piece::Break);
-                        }
-                        let cap_start = out.len();
+                        out.push(Piece::Break);
                         self.flow_into(&caption.long, style, depth + 1, out, measure)?;
-                        if had_children
-                            && !has_visible_pieces(out.get(cap_start..).unwrap_or_default())
-                        {
-                            out.remove(cap_before);
-                        }
                     }
+                    true
                 }
                 Block::HorizontalRule => {
                     self.words(out, "---", style)?;
+                    true
                 }
                 Block::RawBlock(b) => {
                     let (format, text) = &**b;
@@ -149,21 +145,25 @@ impl<'d> Layout<'d, '_> {
                             self.html_ignored.extend(inline_html::tag_names(text));
                         }
                     }
+                    false
                 }
                 other => {
                     let text = stringify_blocks(slice::from_ref(other));
                     if !text.trim().is_empty() {
                         self.words(out, &text, style)?;
+                        true
+                    } else {
+                        false
                     }
                 }
-            }
-            if has_visible_pieces(out.get(content_start..).unwrap_or_default()) {
+            };
+            if block_emitted {
                 emitted = true;
             } else if content_start > before {
                 out.remove(before);
             }
         }
-        Ok(())
+        Ok(emitted)
     }
 
     fn flow_code_block(
@@ -328,13 +328,12 @@ impl<'d> Layout<'d, '_> {
         depth: usize,
         out: &mut Vec<Piece>,
         measure: bool,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let mut child_style = style.clone();
         self.apply_classes(attr, &mut child_style);
         let div_style = self.resolve_div_style(attr);
         self.apply_text_style(&div_style.text, &mut child_style);
-        self.flow_into(children, &child_style, depth + 1, out, measure)?;
-        Ok(())
+        self.flow_into(children, &child_style, depth + 1, out, measure)
     }
 
     /// Applies the CSS text declarations `text` to `style`.
