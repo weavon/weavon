@@ -671,3 +671,170 @@ fn css_pre_rules_control_code_block_size_line_height_colors_and_display() {
         "table-cell code block must honor pre font-size: {cell_ops}"
     );
 }
+
+#[test]
+fn empty_anchored_blocks_in_table_cells_keep_row_height_and_record_anchors() {
+    let jump = |id: &str| {
+        Block::Para(vec![Inline::link(
+            Attr::default(),
+            vec![Inline::Str(id.into())],
+            weavon_ast::Target::new(format!("#{id}"), ""),
+        )])
+    };
+    let make_doc = |with_ids: bool| {
+        let mut blocks = vec![
+            Block::Para(vec![Inline::Str("R1".into())]),
+            Block::Para(vec![Inline::Str("R2".into())]),
+            Block::Para(vec![Inline::Str("R3".into())]),
+            if with_ids {
+                jump("a0")
+            } else {
+                Block::Para(vec![Inline::Str("a0".into())])
+            },
+        ];
+        let rows: Vec<Vec<Vec<Block>>> = (0..6)
+            .map(|i| {
+                let div_attr = if with_ids {
+                    Attr::new(format!("a{i}"), vec![], vec![])
+                } else {
+                    Attr::default()
+                };
+                vec![
+                    vec![
+                        Block::Para(vec![Inline::Str("x".into())]),
+                        Block::div(div_attr, vec![]),
+                    ],
+                    vec![Block::Para(vec![Inline::Str("y".into())])],
+                ]
+            })
+            .collect();
+        blocks.push(test_table(rows));
+        blocks
+    };
+    let css = "@page { size: 400pt 320pt; margin: 40pt; } table { break-inside: avoid; }";
+    let with_ids = render_with_css(make_doc(true), css);
+    let without_ids = render_with_css(make_doc(false), css);
+    assert_eq!(without_ids.pages.len(), 1);
+    assert_eq!(
+        with_ids.pages.len(),
+        1,
+        "empty anchored div in cell must not add a blank line or split keep-together table"
+    );
+    assert_eq!(
+        with_ids.pages[0].drawn().text,
+        without_ids.pages[0].drawn().text,
+        "cell geometry must match when trailing empty div has an id"
+    );
+    for i in 0..6 {
+        let id = format!("a{i}");
+        assert!(
+            with_ids
+                .named_dests
+                .iter()
+                .any(|(name, _, _, _)| name == &id),
+            "missing destination {id}: {:?}",
+            with_ids.named_dests
+        );
+    }
+    assert_eq!(with_ids.annots.len(), 1, "link to #a0 must resolve");
+
+    let placement_table = |with_ids: bool| {
+        let div = |id: &str, children: Vec<Block>| {
+            let attr = if with_ids {
+                Attr::new(id, vec![], vec![])
+            } else {
+                Attr::default()
+            };
+            Block::div(attr, children)
+        };
+        test_table(vec![
+            vec![
+                vec![
+                    div("before", vec![]),
+                    Block::Para(vec![Inline::Str("x".into())]),
+                ],
+                vec![Block::Para(vec![Inline::Str("y".into())])],
+            ],
+            vec![
+                vec![div("only", vec![])],
+                vec![Block::Para(vec![Inline::Str("y".into())])],
+            ],
+            vec![
+                vec![
+                    Block::Para(vec![Inline::Str("x".into())]),
+                    div("mid", vec![]),
+                    Block::Para(vec![Inline::Str("z".into())]),
+                ],
+                vec![Block::Para(vec![Inline::Str("y".into())])],
+            ],
+            vec![
+                vec![
+                    Block::Para(vec![Inline::Str("x".into())]),
+                    div("outer", vec![div("inner", vec![])]),
+                ],
+                vec![Block::Para(vec![Inline::Str("y".into())])],
+            ],
+        ])
+    };
+    let placed_with = render_with_css(vec![placement_table(true)], "");
+    let placed_without = render_with_css(vec![placement_table(false)], "");
+    assert_eq!(
+        placed_with.pages[0].drawn().text,
+        placed_without.pages[0].drawn().text,
+        "leading, sole, middle, and nested empty anchored divs must match no-id geometry"
+    );
+    for id in ["before", "only", "mid", "outer", "inner"] {
+        assert!(
+            placed_with
+                .named_dests
+                .iter()
+                .any(|(name, _, _, _)| name == id),
+            "missing destination {id}: {:?}",
+            placed_with.named_dests
+        );
+    }
+}
+
+#[test]
+fn css_pre_per_side_borders_draw_configured_sides() {
+    let block = Block::code_block(Attr::default(), "plain code".into());
+
+    let left_only = render_with_css(
+        vec![block.clone()],
+        "pre { border-left: 3pt solid #ff0000; }",
+    );
+    let left_ops = &left_only.pages[0].drawn().text;
+    assert!(
+        left_ops.contains("paint: Fill")
+            && left_ops.contains("color: [1.0, 0.0, 0.0]")
+            && left_ops.contains("width: Some(3.0)")
+            && left_ops.contains("paint: Stroke"),
+        "pre border-left must draw red 3pt stroke: {left_ops}"
+    );
+
+    let top_bottom = render_with_css(
+        vec![block.clone()],
+        "pre { border-top: 1pt solid #0000ff; border-bottom: 2pt solid #00ff00; }",
+    );
+    let tb_ops = &top_bottom.pages[0].drawn().text;
+    assert!(
+        tb_ops.contains("color: [0.0, 0.0, 1.0]")
+            && tb_ops.contains("width: Some(1.0)")
+            && tb_ops.contains("color: [0.0, 1.0, 0.0]")
+            && tb_ops.contains("width: Some(2.0)"),
+        "pre border-top and border-bottom must draw both sides: {tb_ops}"
+    );
+
+    let mixed = render_with_css(
+        vec![block],
+        "pre { border: 1pt solid #000000; border-left: 3pt solid #ff0000; }",
+    );
+    let mixed_ops = &mixed.pages[0].drawn().text;
+    assert!(
+        mixed_ops.contains("color: [0.0, 0.0, 0.0]")
+            && mixed_ops.contains("width: Some(1.0)")
+            && mixed_ops.contains("color: [1.0, 0.0, 0.0]")
+            && mixed_ops.contains("width: Some(3.0)"),
+        "pre mixed shorthand and per-side override must draw all configured sides: {mixed_ops}"
+    );
+}

@@ -1083,3 +1083,86 @@ fn unstyled_code_blocks_produce_deterministic_default_pdf() {
         "68f24ac1ebbb9c857c3897ad507f2cef1ffc0b05"
     );
 }
+
+#[test]
+fn pre_per_side_border_and_empty_cell_anchor_emit_expected_pdf_ops() {
+    let border_doc = doc(
+        &[(
+            "pdf-css",
+            meta_text("pre { border-left: 3pt solid #ff0000; }"),
+        )],
+        vec![Block::code_block(Attr::default(), "plain code".into())],
+    );
+    let mut ctx = Context::pure();
+    let border_pdf =
+        write_embedded_pdf(&border_doc, &EmbeddedPdfOptions::default(), &mut ctx).unwrap();
+    check_structure(&border_pdf);
+    let border_streams = content_streams(&border_pdf);
+    assert_eq!(border_streams.len(), 1);
+    assert!(
+        border_streams[0].contains("1 0 0 RG 3 w ") && border_streams[0].contains(" l S"),
+        "expected red 3pt left bar stroke in PDF stream:\n{}",
+        border_streams[0]
+    );
+
+    let make_table_doc = |with_ids: bool| {
+        let mut blocks = vec![
+            para("R1"),
+            para("R2"),
+            para("R3"),
+            if with_ids {
+                Block::Para(vec![link("#a0", "R4")])
+            } else {
+                para("R4")
+            },
+        ];
+        let rows: Vec<Vec<Vec<Block>>> = (0..6)
+            .map(|i| {
+                let attr = if with_ids {
+                    Attr::new(format!("a{i}"), vec![], vec![])
+                } else {
+                    Attr::default()
+                };
+                vec![vec![para("x"), Block::div(attr, vec![])], vec![para("y")]]
+            })
+            .collect();
+        blocks.push(table_of(vec![], rows));
+        doc(
+            &[(
+                "pdf-css",
+                meta_text(
+                    "@page { size: 400pt 320pt; margin: 40pt; } table { break-inside: avoid; }",
+                ),
+            )],
+            blocks,
+        )
+    };
+    let pdf_with = render(&make_table_doc(true));
+    let pdf_without = render(&make_table_doc(false));
+    check_structure(&pdf_with);
+    let streams_with = content_streams(&pdf_with);
+    let streams_without = content_streams(&pdf_without);
+    assert_eq!(streams_without.len(), 1);
+    assert_eq!(
+        streams_with.len(),
+        1,
+        "table with empty anchored divs must stay on one page"
+    );
+    let rect_heights = |stream: &str| -> Vec<String> {
+        stream
+            .lines()
+            .filter(|line| line.ends_with(" re S"))
+            .filter_map(|line| line.split_whitespace().nth(9).map(str::to_owned))
+            .collect()
+    };
+    assert_eq!(
+        rect_heights(&streams_with[0]),
+        rect_heights(&streams_without[0]),
+        "cell heights with anchored empty divs must match cell heights without ids"
+    );
+    let raw = String::from_utf8_lossy(&inflate_streams(&pdf_with)).into_owned();
+    assert!(
+        raw.contains("/Subtype /Link") && raw.contains("/XYZ"),
+        "expected resolved link annotation for #a0"
+    );
+}
