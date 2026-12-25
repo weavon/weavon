@@ -178,11 +178,7 @@ pub struct Settings {
     pub cite_method: CiteMethod,
     pub bibliography: Vec<String>,
     pub csl: Option<String>,
-    /// The `citation-abbreviations` key of a defaults file. It replaces the
-    /// options in the metadata.
     pub citation_abbreviations: Option<String>,
-    /// The `--citation-abbreviations` options, as a repeated `-M` gives them.
-    pub citation_abbreviations_options: Vec<String>,
     pub html_math_method: HtmlMathMethod,
     pub trace: bool,
     pub dump_args: bool,
@@ -304,7 +300,6 @@ impl Default for Settings {
             bibliography: Vec::new(),
             csl: None,
             citation_abbreviations: None,
-            citation_abbreviations_options: Vec::new(),
             html_math_method: HtmlMathMethod::default(),
             trace: false,
             dump_args: false,

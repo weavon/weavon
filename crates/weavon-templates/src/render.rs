@@ -1,6 +1,7 @@
 //! The compiled form of a template, the pipes and the renderer
 //! (`Text.DocTemplates.Internal`).
 
+use weavon_ast::OrderedMap;
 use weavon_ast::slicing::EditExt as _;
 use weavon_layout::{
     Doc, cblock, chomp, lblock, literal, nest, nowrap, rblock, remove_final_newline, vfill,
@@ -275,7 +276,7 @@ fn map_doc(val: Val, f: &dyn Fn(Doc) -> Doc) -> Val {
     match val {
         Val::Simple(d) => Val::Simple(f(d)),
         Val::Map(Context(m)) => {
-            let mut out = std::collections::BTreeMap::new();
+            let mut out = OrderedMap::default();
             for (k, v) in m {
                 out.insert(k, map_doc(v, f));
             }
@@ -327,8 +328,8 @@ fn to_roman(mut x: i64) -> Option<String> {
 
 fn to_pair(key: String, value: Val) -> Val {
     let mut m = Context::default();
-    m.0.insert("key".to_owned(), Val::Simple(literal(key)));
-    m.0.insert("value".to_owned(), value);
+    m.insert("key", Val::text(key));
+    m.insert("value", value);
     Val::Map(m)
 }
 

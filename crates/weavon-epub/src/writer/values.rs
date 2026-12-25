@@ -1,5 +1,5 @@
 use weavon_ast::walk::walk_inlines_mut;
-use weavon_ast::{Block, Format, Inline, Meta, MetaValue};
+use weavon_ast::{Block, Format, Inline, Meta, MetaValue, OrderedMap};
 use weavon_core::{Context, WriterOptions};
 use weavon_html::{EpubVersion, write_epub_chapter};
 use weavon_templates::{Context as TemplateContext, Val};
@@ -58,7 +58,7 @@ impl<'a> Values<'a> {
                 Val::List(out)
             }
             MetaValue::MetaMap(items) => {
-                let mut map = std::collections::BTreeMap::new();
+                let mut map = OrderedMap::default();
                 for (key, item) in items {
                     map.insert(key.to_string(), self.render(item, context)?);
                 }

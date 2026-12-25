@@ -9,11 +9,11 @@
 //! `-t csljson`). `docs/ISSUES.md` lists the forms that the oracle matrix
 //! does not cover.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use weavon_ast::{
-    Attr, Block, Citation, CitationMode, Inline, MathType, Meta, MetaValue, Pandoc, QuoteType, Text,
+    Attr, Block, Citation, CitationMode, Inline, MathType, Meta, MetaValue, OrderedMap, Pandoc,
+    QuoteType, Text,
 };
 use weavon_core::shared::{stringify_meta, text_from, text_owned};
 use weavon_core::{
@@ -161,7 +161,7 @@ fn nocite_all() -> MetaValue {
 
 /// The metadata map of a reference, as the oracle gives it.
 pub fn reference_to_meta(reference: &Reference<Vec<Markup>>) -> MetaValue {
-    let mut map = BTreeMap::new();
+    let mut map = OrderedMap::new();
     map.insert(
         text_from("id"),
         MetaValue::MetaString(text_from(&reference.id)),
@@ -180,11 +180,12 @@ pub fn reference_to_meta(reference: &Reference<Vec<Markup>>) -> MetaValue {
         };
         map.insert(text_from(variable.as_str()), value);
     }
+    map.sort_keys();
     MetaValue::MetaMap(map)
 }
 
 fn name_to_meta(name: &Name) -> MetaValue {
-    let mut map = BTreeMap::new();
+    let mut map = OrderedMap::new();
     for (key, value) in name.texts() {
         if let Some(value) = value {
             map.insert(text_from(key), MetaValue::MetaString(text_from(value)));
@@ -196,6 +197,7 @@ fn name_to_meta(name: &Name) -> MetaValue {
     if name.static_ordering {
         map.insert(text_from("static-ordering"), MetaValue::MetaBool(true));
     }
+    map.sort_keys();
     MetaValue::MetaMap(map)
 }
 
@@ -421,7 +423,7 @@ fn too_deep() -> Error {
 /// A reference from its metadata map, or `None` when the map has no `id`
 /// with a text value: the oracle drops such an entry.
 pub(crate) fn meta_to_reference(
-    map: &BTreeMap<Text, MetaValue>,
+    map: &OrderedMap<MetaValue>,
     max_depth: usize,
 ) -> Result<Option<Reference<Vec<Markup>>>> {
     let mut reference = Reference::default();
@@ -573,7 +575,7 @@ fn list_date_parts(parts: &[MetaValue]) -> DateParts {
 
 /// The date of the `year`, `month` and `day` keys of a map, up to the first
 /// missing part. With no month, the season gives the month: 20 plus the season.
-fn map_date_parts(map: &BTreeMap<Text, MetaValue>) -> Option<DateParts> {
+fn map_date_parts(map: &OrderedMap<MetaValue>) -> Option<DateParts> {
     let season = map.get("season").and_then(read_int);
     let month = map
         .get("month")

@@ -1,7 +1,8 @@
 use std::io::Write;
 
 use weavon_ast::json::ToJson;
-use weavon_ast::{API_VERSION, Block, Inline, Meta, MetaValue};
+use weavon_ast::{Block, Inline, Meta, MetaValue, PANDOC_API_VERSION};
+use weavon_plugin_kit::doc::sorted_meta;
 use weavon_plugin_sdk::Failure;
 
 pub(crate) struct DocumentWriter<'a> {
@@ -16,11 +17,10 @@ fn encode<T: ToJson + ?Sized>(value: &T, json: &mut Vec<u8>) {
 
 impl<'a> DocumentWriter<'a> {
     pub(crate) fn start(out: &'a mut dyn Write, meta: &Meta) -> Result<Self, Failure> {
-        let [major, minor, patch, build] = API_VERSION;
-        let mut json =
-            format!("{{\"pandoc-api-version\":[{major},{minor},{patch},{build}],\"meta\":")
-                .into_bytes();
-        encode(meta, &mut json);
+        let mut json = b"{\"pandoc-api-version\":".to_vec();
+        encode(PANDOC_API_VERSION, &mut json);
+        json.extend_from_slice(b",\"meta\":");
+        encode(&sorted_meta(meta), &mut json);
         json.extend_from_slice(b",\"blocks\":[");
         let mut doc = DocumentWriter {
             out,

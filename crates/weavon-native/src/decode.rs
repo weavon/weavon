@@ -2,8 +2,8 @@ use std::slice::Iter;
 
 use weavon_ast::{
     Alignment, Attr, Block, Caption, Cell, Citation, CitationMode, ColSpec, ColWidth, Format,
-    Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, Meta, MetaValue, Pandoc,
-    QuoteType, Row, Table, TableBody, TableFoot, TableHead, Target, Text,
+    Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, Meta, MetaValue,
+    OrderedMap, Pandoc, QuoteType, Row, Table, TableBody, TableFoot, TableHead, Target, Text,
 };
 
 use crate::value::{Value, align_from, delim_from, math_from, mode_from, quote_from, style_from};
@@ -152,11 +152,11 @@ impl<'a> Decoder<'a> {
         })
     }
 
-    fn meta_map(&mut self) -> std::collections::BTreeMap<Text, MetaValue> {
+    fn meta_map(&mut self) -> OrderedMap<MetaValue> {
         let pairs = self.within(Shape::Con("fromList"), |this| {
             this.list(|this| this.within(Shape::Tuple, |this| (this.text(), this.meta_value())))
         });
-        let mut map = std::collections::BTreeMap::new();
+        let mut map = OrderedMap::new();
         for (key, value) in pairs {
             map.insert(key, value);
         }

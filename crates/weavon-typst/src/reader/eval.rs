@@ -413,7 +413,10 @@ pub(super) struct Evaluator<'a, 'c> {
     budget: &'c mut Budget,
     options: &'c ReaderOptions,
     pub context: &'c mut Context,
+    /// The fields that the elements of the body give.
     pub meta: Meta,
+    /// The fields of `#set document`.
+    pub document: Meta,
     pub settings: Rc<VecMap<Rc<Scope<'a>>>>,
     scopes: Vec<Bindings<'a>>,
     rules: Vec<Rule<'a>>,
@@ -462,13 +465,19 @@ pub(super) fn evaluate<'a>(
         options,
         context,
         meta: Meta::default(),
+        document: Meta::default(),
         settings: Rc::default(),
         scopes: Vec::new(),
         rules: Vec::new(),
         max_depth: depth,
     };
     let (flow, _) = eval.file(marks, depth)?;
-    let meta = eval.meta;
+    let (mut meta, mut document) = (eval.meta, eval.document);
+    for key in ["keywords", "date", "author", "title"] {
+        if let Some((key, value)) = document.0.remove_entry(key) {
+            meta.0.entry(key).or_insert(value);
+        }
+    }
     Ok(Pandoc {
         meta,
         blocks: finish(flow),

@@ -67,7 +67,6 @@ pub(crate) fn build_read_policy(
     let abbreviations = settings
         .citation_abbreviations
         .iter()
-        .chain(&settings.citation_abbreviations_options)
         .map(|name| abbreviations_file_name(name));
     for name in settings
         .bibliography

@@ -3,21 +3,20 @@
 //! Each decoder gives the error text and the error path of the generic
 //! `aeson` instances that `pandoc-types` uses. The fields of a constructor add
 //! no path item. The items of a list and of a tuple add an index. The fields of
-//! a record and the keys of a sorted map add a key.
-
-use std::collections::BTreeMap;
+//! a record add a key. An entry of a map adds an index.
 
 use super::categories::{is_letter, is_number};
 use super::parse::{Entries, Items, Kind, Value};
 use crate::keyword::{self, Names};
 use crate::slicing::SliceExt as _;
-use crate::sort::SortCold as _;
 use crate::{
-    API_VERSION, Alignment, Attr, Block, Caption, Cell, Citation, CitationMode, ColSpec, ColWidth,
-    Format, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, Meta, MetaValue,
-    OrderedMap, Pandoc, QuoteType, Row, Table, TableBody, TableFoot, TableHead, Target, Text,
+    Alignment, Attr, Block, Caption, Cell, Citation, CitationMode, ColSpec, ColWidth, Format,
+    Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, Meta, MetaValue,
+    OrderedMap, PANDOC_API_VERSION, Pandoc, QuoteType, Row, Table, TableBody, TableFoot, TableHead,
+    Target, Text,
 };
 use weavon_ast_core::json::decimal::{Decimal, small_int};
+use weavon_ast_core::json::reads_api_version;
 
 /// One item of an error path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -557,9 +556,7 @@ impl Decode for Inline {
 }
 
 const METAS: Constructors<MetaValue> = constructors![
-    ("MetaMap", |t| {
-        decode_map(t.content()?).map(MetaValue::MetaMap)
-    }),
+    ("MetaMap", |t| t.one().map(MetaValue::MetaMap)),
     ("MetaList", |t| t.one().map(MetaValue::MetaList)),
     ("MetaBool", |t| t.one().map(MetaValue::MetaBool)),
     ("MetaString", |t| t.one().map(MetaValue::MetaString)),
@@ -567,9 +564,35 @@ const METAS: Constructors<MetaValue> = constructors![
     ("MetaBlocks", |t| t.one().map(MetaValue::MetaBlocks)),
 ];
 
+/// The last `t` and the last `c` win, and the errors have texts of their own.
 impl Decode for MetaValue {
     fn decode(value: Value<'_>) -> Decoded<Self> {
-        decode_sum(value, "MetaValue", METAS)
+        if value.kind() != Kind::Object {
+            return Err(DecodeError::new(crate::join_text!(
+                "parsing MetaValue failed, expected Object, but encountered ",
+                value.type_name()
+            )));
+        }
+        let tag = value
+            .lookup_last("t")
+            .ok_or_else(|| DecodeError::new("key \"t\" not found"))?;
+        let tag: Text = at_key("t", Decode::decode(tag))?;
+        let ((names, _), read) = METAS;
+        let index = match names.lookup(&tag) {
+            u8::MAX => {
+                return Err(DecodeError::new(crate::join_text!(
+                    "Unknown MetaValue constructor ",
+                    tag
+                )));
+            }
+            index => usize::from(index),
+        };
+        let tagged = Tagged {
+            tag: &tag,
+            content: value.lookup_last("c"),
+        };
+        tagged.content()?;
+        at_key("c", read.at(index)(&tagged))
     }
 
     fn decode_map_text(text: &str, max_depth: usize) -> Option<OrderedMap<Self>> {
@@ -612,20 +635,6 @@ impl<V: Decode> Decode for OrderedMap<V> {
     }
 }
 
-/// Reads a map. The first of two equal keys wins, and the keys are read in sorted order.
-fn decode_map(value: Value<'_>) -> Decoded<BTreeMap<Text, MetaValue>> {
-    let mut entries: Vec<_> = object(value)?.collect();
-    entries.sort_cold_by_key(|(key, _)| *key);
-    entries.dedup_by_key(|(key, _)| *key);
-    // A plain loop: an iterator chain here uses a large stack frame at each level.
-    let mut out = BTreeMap::new();
-    for (key, item) in entries {
-        let value = at_key(key, MetaValue::decode(item))?;
-        out.insert(Text::new(key), value);
-    }
-    Ok(out)
-}
-
 /// The content of the constructor `Table` of `Block`. The errors name that constructor.
 impl Decode for Table {
     fn decode(value: Value<'_>) -> Decoded<Self> {
@@ -647,15 +656,9 @@ fn decode_table(value: Value<'_>) -> Decoded<Box<Table>> {
     Ok(table)
 }
 
-impl Decode for BTreeMap<Text, MetaValue> {
-    fn decode(value: Value<'_>) -> Decoded<Self> {
-        decode_map(value)
-    }
-}
-
 impl Decode for Meta {
     fn decode(value: Value<'_>) -> Decoded<Self> {
-        decode_map(value).map(Meta)
+        Decode::decode(value).map(Meta)
     }
 }
 
@@ -761,7 +764,7 @@ impl Decode for Pandoc {
             return Err(DecodeError::new("mempty"));
         }
         const VERSION_KEY: &str = "pandoc-api-version";
-        let version = match value.lookup(VERSION_KEY) {
+        let version = match value.lookup_last(VERSION_KEY) {
             None => {
                 return Err(DecodeError::new("JSON missing pandoc-api-version."));
             }
@@ -770,21 +773,21 @@ impl Decode for Pandoc {
             }
             Some(found) => at_key(VERSION_KEY, Vec::<i64>::decode(found))?,
         };
-        if version.len() < 2 || version[..2] != API_VERSION[..2] {
+        if !reads_api_version(&version) {
             return Err(DecodeError::new(crate::join_text!(
                 "Incompatible API versions: encoded with ",
                 show_int_list(&version),
                 " but attempted to decode with ",
-                show_int_list(&API_VERSION),
+                show_int_list(PANDOC_API_VERSION),
                 "."
             )));
         }
         let meta = value
-            .lookup("meta")
+            .lookup_last("meta")
             .ok_or_else(|| DecodeError::new("key \"meta\" not found"))?;
         let meta = at_key("meta", Meta::decode(meta))?;
         let blocks = value
-            .lookup("blocks")
+            .lookup_last("blocks")
             .ok_or_else(|| DecodeError::new("key \"blocks\" not found"))?;
         let blocks = at_key("blocks", Vec::decode(blocks))?;
         Ok(Pandoc { meta, blocks })
@@ -817,8 +820,9 @@ mod tests {
             ("1234567.5", "1234567.5"),
             ("99999999999999999999", "9.9999999999999999999e19"),
             ("0.09", "9.0e-2"),
-            ("1e99999999999999999999", "1.0e7766279631452241919"),
-            ("1e-99999999999999999999", "1.0e-7766279631452241919"),
+            ("1e9223372036854775807", "1.0e9223372036854775807"),
+            ("1.5e9223372036854775807", "1.5e9223372036854775807"),
+            ("1e-9223372036854775807", "1.0e-9223372036854775807"),
         ];
         for (text, expected) in shown {
             let number = Decimal::parse(text);
@@ -850,7 +854,6 @@ mod tests {
         let cases = [
             ("1e400", f64::INFINITY),
             ("-1e400", f64::NEG_INFINITY),
-            ("1e18446744073709551615", 0.1),
             ("0.5", 0.5),
             ("1e23", 1e23),
             ("5e-324", 5e-324),
@@ -860,13 +863,13 @@ mod tests {
             assert_eq!(Decimal::parse(text).to_f64(), expected, "{text}");
         }
         assert!(Decimal::parse("-0.0").to_f64().is_sign_positive());
-        // Trailing zeros of the coefficient must not wrap the exponent of `aeson` again.
+        // Trailing zeros of the coefficient must not wrap the exponent.
         let limits = [
             ("10e9223372036854775807", f64::INFINITY),
             ("-100e9223372036854775807", f64::NEG_INFINITY),
             ("1.50e9223372036854775807", f64::INFINITY),
             ("100e-9223372036854775808", 0.0),
-            ("10.0e-9223372036854775808", f64::INFINITY),
+            ("15e-9223372036854775808", 0.0),
         ];
         for (text, expected) in limits {
             assert_eq!(Decimal::parse(text).to_f64(), expected, "{text}");
@@ -906,23 +909,5 @@ mod tests {
         assert!(is_letter('z') && is_letter('a') && is_letter('\u{4e2d}'));
         assert!(is_number('9') && is_number('0') && is_number('\u{2163}'));
         assert!(!is_letter('{') && !is_letter('`') && !is_letter('\u{1c89}'));
-    }
-
-    #[test]
-    fn trailing_zeros_keep_the_aeson_exponent() {
-        // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> writes these column widths as "+inf" and "-inf".
-        assert_eq!(
-            Decimal::parse("1.0e-9223372036854775808").to_f64(),
-            f64::INFINITY
-        );
-        assert_eq!(
-            Decimal::parse("-1.0e-9223372036854775808").to_f64(),
-            f64::NEG_INFINITY
-        );
-        assert_eq!(
-            Decimal::parse("2.50e-9223372036854775807").to_f64(),
-            f64::INFINITY
-        );
-        assert_eq!(Decimal::parse("0.10e-9223372036854775806").to_f64(), 0.0);
     }
 }

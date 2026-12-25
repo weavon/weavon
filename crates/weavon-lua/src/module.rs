@@ -89,6 +89,11 @@ pub(crate) fn install(lua: &Lua, max_depth: usize) -> Peek<()> {
         run_chunk(lua, crate::chunks::docs(), &native)?,
     )?;
     lua.set_named_registry_value(NATIVE, native.clone())?;
+    let weak_keys = lua.create_table()?;
+    push::raw_set_text(lua, &weak_keys, "__mode", "k")?;
+    let key_positions = lua.create_table()?;
+    key_positions.set_metatable(Some(weak_keys))?;
+    lua.set_named_registry_value(push::KEY_POSITIONS, key_positions)?;
     crate::bridge::install(lua, &native)?;
     let pandoc_error = native_function(lua, |lua, arguments| {
         let value = push::nth(&arguments, 0);
@@ -159,8 +164,11 @@ fn run_chunk(lua: &Lua, source: &'static str, native: &Table) -> Peek<Value> {
 #[inline(never)]
 fn set_version_globals(lua: &Lua) -> Peek<()> {
     for (name, parts) in [
-        ("PANDOC_VERSION", vec![3, 14]),
-        ("PANDOC_API_VERSION", weavon_ast::API_VERSION.to_vec()),
+        ("PANDOC_VERSION", vec![3, 15]),
+        (
+            "PANDOC_API_VERSION",
+            weavon_ast::PANDOC_API_VERSION.to_vec(),
+        ),
     ] {
         let version = Node::Version(SVersion::new_lua(lua, parts)?);
         push::set_value(&lua.globals(), name, new_object(lua, version)?)?;

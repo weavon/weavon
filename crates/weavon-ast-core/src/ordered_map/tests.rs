@@ -269,3 +269,18 @@ fn a_map_of_metadata_is_not_larger_than_a_metadata_value() {
     assert_eq!(size_of::<OrderedMap<MetaValue>>(), 32);
     assert_eq!(size_of::<MetaValue>(), 32);
 }
+
+#[test]
+fn a_map_can_have_keys_of_another_text_type() {
+    let mut map: OrderedMap<usize, String> = OrderedMap::default();
+    for n in (0..40).rev() {
+        map.insert(n.to_string(), n);
+    }
+    *map.entry("39".to_owned()).or_default() += 1;
+    assert_eq!(map.remove("38"), Some(38));
+    let mut expected = vec![("39".to_owned(), 40)];
+    expected.extend((0..38).rev().map(|n| (n.to_string(), n)));
+    assert_eq!(map, expected.into_iter().collect());
+    let sorted = BTreeMap::from([("b".to_owned(), 1), ("a".to_owned(), 2)]);
+    assert!(OrderedMap::from(sorted).into_keys().eq(["a", "b"]));
+}

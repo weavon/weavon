@@ -883,10 +883,7 @@ impl InputReader {
                             context,
                         )?;
                         scope_file(&mut part, format, prefix, &paths);
-                        for (key, value) in part.meta.0 {
-                            combined.meta.0.entry(key).or_insert(value);
-                        }
-                        combined.blocks.extend(part.blocks);
+                        append(&mut combined, part);
                     }
                     // Each read replaces the span table with the spans of one
                     // file, relative to that file. The spans do not fit the

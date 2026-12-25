@@ -97,6 +97,13 @@ pub fn process_citations(context: &mut Context, doc: &mut Pandoc, hooks: Hooks) 
     process_citations_inner(context, doc, hooks).map_err(Error::from)
 }
 
+/// Pandoc takes `nocite` out of the metadata and puts it back as the last field.
+fn move_nocite_last(doc: &mut Pandoc) {
+    if let Some(nocite) = doc.meta.0.remove("nocite") {
+        doc.meta.insert("nocite", nocite);
+    }
+}
+
 #[inline(never)]
 fn process_citations_inner(
     context: &mut Context,
@@ -105,6 +112,7 @@ fn process_citations_inner(
 ) -> CoreResult<()> {
     let tf = weavon_core::shared::text_from;
     let to = weavon_core::shared::text_owned;
+    move_nocite_last(doc);
     let max_depth = context.limits.max_nesting_depth;
     crate::deep::check_document(doc, max_depth)
         .map_err(|_| Error::App(tf("the document is nested too deeply for the citations")))?;

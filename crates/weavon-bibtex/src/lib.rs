@@ -9,14 +9,12 @@ mod names;
 mod ris;
 mod syntax;
 mod write;
-
-use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::source::{NodeKind, NodePath, SourceSpan};
-use weavon_ast::{Citation, CitationMode, Inline, Meta, MetaValue, Pandoc, Text};
+use weavon_ast::{Citation, CitationMode, Inline, Meta, MetaValue, OrderedMap, Pandoc, Text};
 use weavon_citeproc::filter::BibFormat;
 use weavon_core::{
     Context, Error, FormatId, Limits, Reader, ReaderOptions, Sources, TemplateWriter, Writer,
@@ -24,7 +22,7 @@ use weavon_core::{
 };
 use weavon_latex_reader::{FieldOptions, parse_field_inlines};
 
-type Fields = BTreeMap<Text, MetaValue>;
+type Fields = OrderedMap<MetaValue>;
 
 type Located = (Range<usize>, MetaValue);
 
@@ -59,7 +57,7 @@ pub fn reader(format: &str) -> Option<Reader> {
                     .collect(),
             );
             let references = read_references(context, &text, format, &locations)?;
-            Ok(document(references, context))
+            Ok(document(references, format != BibFormat::Ris, context))
         },
     )))
 }
@@ -121,8 +119,10 @@ fn read_references(
     }
 }
 
-/// The path of a span is the index of its reference in `references`.
-fn document(references: Vec<Located>, context: &mut Context) -> Pandoc {
+/// The path of a span is the index of its reference in `references`. The
+/// field `nocite` comes before `references` for BibTeX and after it for RIS
+/// and EndNote (oracle).
+fn document(references: Vec<Located>, nocite_first: bool, context: &mut Context) -> Pandoc {
     if context.track_source_spans() {
         for (index, (place, _)) in (0..).zip(&references) {
             if let Some(span) =
@@ -135,7 +135,6 @@ fn document(references: Vec<Located>, context: &mut Context) -> Pandoc {
         }
     }
     let references = references.into_iter().map(|(_, value)| value).collect();
-    let mut meta = Meta::default();
     let citation = Citation {
         id: weavon_core::shared::text_from("*"),
         prefix: Vec::new(),
@@ -144,14 +143,21 @@ fn document(references: Vec<Located>, context: &mut Context) -> Pandoc {
         note_num: 0,
         hash: 0,
     };
-    meta.insert(
-        "nocite",
-        MetaValue::MetaInlines(vec![Inline::cite(
-            vec![citation],
-            vec![Inline::Str(weavon_core::shared::text_from("[@*]"))],
-        )]),
-    );
-    meta.insert("references", MetaValue::MetaList(references));
+    let nocite = MetaValue::MetaInlines(vec![Inline::cite(
+        vec![citation],
+        vec![Inline::Str(weavon_core::shared::text_from("[@*]"))],
+    )]);
+    let mut fields = [
+        ("nocite", nocite),
+        ("references", MetaValue::MetaList(references)),
+    ];
+    if !nocite_first {
+        fields.reverse();
+    }
+    let mut meta = Meta::default();
+    for (key, value) in fields {
+        meta.insert(key, value);
+    }
     Pandoc {
         meta,
         blocks: Vec::new(),
@@ -211,6 +217,12 @@ fn parse_field(
         Err(Error::Parse(_)) => Ok(None),
         Err(error) => Err(error.into()),
     }
+}
+
+/// The metadata map of a reference or a name. Pandoc sorts its keys.
+fn sorted(mut fields: Fields) -> MetaValue {
+    fields.sort_keys();
+    MetaValue::MetaMap(fields)
 }
 
 #[inline(never)]

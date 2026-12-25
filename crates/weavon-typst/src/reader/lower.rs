@@ -762,8 +762,7 @@ impl<'a> Evaluator<'a, '_> {
                 },
                 _ => continue,
             };
-            self.meta
-                .0
+            self.document
                 .insert(weavon_core::shared::text_owned(key.to_string()), value);
         }
         Ok(())

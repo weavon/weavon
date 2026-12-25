@@ -45,28 +45,29 @@ pub(crate) fn offline_from_env() -> bool {
 /// The Pandoc JSON API version written to external JSON filters in native mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FilterApiVersion {
-    /// Pandoc 3 JSON (`pandoc-api-version` 1.23.1.2, default).
+    /// Pandoc 3 JSON (`pandoc-api-version` 1.24, default).
     #[default]
-    V1_23,
+    V1_24,
     /// Legacy Pandoc 2 JSON (`pandoc-api-version` 1.22.2.1).
     V1_22,
 }
 
 impl FilterApiVersion {
-    /// Parses `1.22` or `1.23` (ignoring surrounding ASCII whitespace).
+    /// Parses `1.22` or `1.24` (ignoring surrounding ASCII whitespace). `1.23`
+    /// is an alias of `1.24`, which has the same form.
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim() {
             "1.22" => Some(Self::V1_22),
-            "1.23" => Some(Self::V1_23),
+            "1.24" | "1.23" => Some(Self::V1_24),
             _ => None,
         }
     }
 
-    /// Returns the canonical option value (`"1.22"` or `"1.23"`).
+    /// Returns the canonical option value (`"1.22"` or `"1.24"`).
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::V1_22 => "1.22",
-            Self::V1_23 => "1.23",
+            Self::V1_24 => "1.24",
         }
     }
 
@@ -91,7 +92,7 @@ pub struct NativeSettings {
     pub help_all: bool,
     /// `--diagnostics=human|json|sarif`.
     pub diagnostics: Option<DiagnosticFormat>,
-    /// `--filter-api=1.22|1.23`: Pandoc JSON API version for external filters.
+    /// `--filter-api=1.22|1.24`: Pandoc JSON API version for external filters.
     pub filter_api: Option<FilterApiVersion>,
     /// `--loss-report[=human|json|sarif]`: the form of the conversion loss
     /// report. `--loss-report-file` alone also sets it.
@@ -219,12 +220,12 @@ pub struct PasswordOption {
 
 impl NativeSettings {
     /// Returns the effective JSON filter API version for this run.
-    /// Compatibility mode always uses 1.23.
+    /// Compatibility mode always uses 1.24.
     pub fn effective_filter_api(&self) -> FilterApiVersion {
         if self.mode.is_native() {
             self.filter_api.unwrap_or_default()
         } else {
-            FilterApiVersion::V1_23
+            FilterApiVersion::V1_24
         }
     }
 
@@ -256,11 +257,11 @@ pub(crate) fn password_env(name: &str) -> Result<String> {
 ///
 /// # Errors
 ///
-/// A value other than `1.22` and `1.23` gives [`weavon::Error::Option`].
+/// A value other than `1.22`, `1.23` and `1.24` gives [`weavon::Error::Option`].
 pub fn parse_filter_api(value: &str) -> weavon::Result<FilterApiVersion> {
     Ok(FilterApiVersion::parse(value).ok_or_else(|| {
         opt_err!(
-            "Unknown --filter-api value '{}'. The values are 1.22 and 1.23.",
+            "Unknown --filter-api value '{}'. The values are 1.22, 1.23 and 1.24.",
             value
         )
     })?)
@@ -377,7 +378,7 @@ pub fn resolve_mode(
 
 fn parse_mode(value: &str, origin: &str) -> Result<CompatMode> {
     CompatMode::parse(value).ok_or_else(|| {
-        opt_err!("Unknown {} value '{}'. The values are pandoc, native, weavon, pandoc-3.14 and pandoc-3.13.", origin, value)
+        opt_err!("Unknown {} value '{}'. The values are pandoc, native, weavon, pandoc-3.15, pandoc-3.14 and pandoc-3.13.", origin, value)
     })
 }
 
@@ -1016,6 +1017,9 @@ mod tests {
                 at: 0,
             };
             assert!(apply(&mut native, &bad).is_err(), "{name}={val}");
+        }
+        for (value, version) in [("1.22", "1.22"), ("1.23", "1.24"), ("1.24", "1.24")] {
+            assert_eq!(parse_filter_api(value).unwrap().as_str(), version);
         }
         let err = parse_pdf_standard("x-4").unwrap_err().to_string();
         assert!(err.contains("none, pdfa-2b, pdfa-2u, pdfua-1"), "{err}");

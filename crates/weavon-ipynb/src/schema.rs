@@ -1,10 +1,10 @@
-use std::{borrow::Cow, collections::BTreeMap};
+use std::borrow::Cow;
 use weavon_core::shared::IntoText;
 
 use crate::{BoxError, CrateResult as Result};
 use weavon_ast::sort::SortCold;
 use weavon_ast::{
-    MetaValue,
+    MetaValue, OrderedMap,
     json::{JsonItems, JsonKind, JsonValue},
 };
 use weavon_core::{Context, Error};
@@ -185,7 +185,7 @@ pub(crate) fn metadata(
     context: &Context,
 ) -> Result<MetaValue> {
     enum Container {
-        Object(BTreeMap<weavon_ast::Text, MetaValue>),
+        Object(OrderedMap<MetaValue>),
         Array(Vec<MetaValue>),
     }
     let mut frames = Vec::new();
@@ -199,7 +199,7 @@ pub(crate) fn metadata(
                     frames.push((
                         key,
                         Children::Object(fields(value).into_iter()),
-                        Container::Object(BTreeMap::new()),
+                        Container::Object(OrderedMap::new()),
                     ));
                     next = frames.last_mut().and_then(|(_, items, _)| items.next());
                     continue;

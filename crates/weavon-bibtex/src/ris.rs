@@ -4,7 +4,7 @@ use crate::CrateResult as Result;
 use weavon_ast::MetaValue;
 use weavon_core::Context;
 
-use crate::{EndOfInput, Fields, Located, Locations, diagnostic, names, string, words};
+use crate::{EndOfInput, Fields, Located, Locations, diagnostic, names, sorted, string, words};
 
 pub(crate) fn read(
     text: &str,
@@ -221,7 +221,7 @@ fn reference(
     if !keywords.is_empty() {
         string(&mut map, "keyword", &keywords.join(", "));
     }
-    MetaValue::MetaMap(map)
+    sorted(map)
 }
 
 fn suffix(index: usize) -> String {

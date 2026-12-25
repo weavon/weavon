@@ -494,7 +494,7 @@ fn converts_json_with_metadata_and_heading_shifts() {
             ];
             s.bibliography = vec!["r.json".to_owned()];
             s.csl = Some("c.csl".to_owned());
-            s.citation_abbreviations_options = vec!["a.json".to_owned()];
+            s.citation_abbreviations = Some("a.json".to_owned());
             s.shift_heading_level_by = 1;
             s.eol = Eol::Crlf;
         },
@@ -534,41 +534,25 @@ fn command_line_files_follow_the_defaults_input_files() {
 }
 
 #[test]
-#[allow(
-    clippy::mutable_key_type,
-    reason = "the counter in the key does not change the order of the keys"
-)]
 fn many_metadata_values_take_linear_time() {
-    // A key that counts its comparisons, so that the test counts steps
-    // and does not depend on the load of the machine.
-    #[derive(Debug)]
-    struct Counted<'a>(usize, &'a std::cell::Cell<usize>);
-    impl PartialEq for Counted<'_> {
-        fn eq(&self, other: &Self) -> bool {
+    // A key that counts its reads, so that the test counts steps and does
+    // not depend on the load of the machine.
+    struct Counted<'a>(String, &'a std::cell::Cell<usize>);
+    impl AsRef<str> for Counted<'_> {
+        fn as_ref(&self) -> &str {
             self.1.set(self.1.get() + 1);
-            self.0 == other.0
-        }
-    }
-    impl Eq for Counted<'_> {}
-    impl PartialOrd for Counted<'_> {
-        fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-            Some(self.cmp(other))
-        }
-    }
-    impl Ord for Counted<'_> {
-        fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-            self.1.set(self.1.get() + 1);
-            self.0.cmp(&other.0)
+            &self.0
         }
     }
     let steps = |size: usize| {
         let counter = std::cell::Cell::new(0);
-        let grouped = group_by_key((0..size).map(|i| (Counted(i % (size / 2), &counter), i)));
+        let grouped =
+            group_by_key((0..size).map(|i| (Counted((i % (size / 2)).to_string(), &counter), i)));
         assert_eq!(grouped.len(), size / 2);
         counter.get()
     };
     let (small, large) = (steps(10_000), steps(40_000));
-    // n log n gives about 4.6 times the steps; a search of each group gives 16.
+    // One read for each value gives 4 times the steps; a search of each group gives 16.
     assert!(large < small * 6, "{small} {large}");
     let mut doc = Pandoc::default();
     let settings = Settings {
@@ -587,6 +571,32 @@ fn many_metadata_values_take_linear_time() {
             MetaValue::MetaBool(false)
         ]))
     );
+}
+
+#[test]
+fn metadata_keeps_the_order_of_the_files_the_document_and_the_options() {
+    let meta = |keys: &[&str], source: &str| {
+        let mut meta = Meta::default();
+        for key in keys {
+            meta.insert(*key, MetaValue::MetaString(source.into()));
+        }
+        meta
+    };
+    let mut doc = Pandoc {
+        meta: meta(&["z", "m", "f"], "document"),
+        blocks: Vec::new(),
+    };
+    let option = |key: &str| (key.to_owned(), MetaValue::MetaString("option".into()));
+    let settings = Settings {
+        metadata: vec![option("q"), option("m"), option("b"), option("q")],
+        ..Settings::default()
+    };
+    apply_metadata(&mut doc, meta(&["y", "f", "c"], "file"), &settings);
+    let keys: Vec<&str> = doc.meta.0.keys().map(|key| key.as_str()).collect();
+    assert_eq!(keys, ["y", "f", "c", "z", "m", "q", "b"]);
+    let value = |source: &str| Some(MetaValue::MetaString(source.into()));
+    assert_eq!(doc.meta.get("f").cloned(), value("document"));
+    assert_eq!(doc.meta.get("m").cloned(), value("option"));
 }
 
 #[test]
@@ -779,7 +789,7 @@ fn run_is_safe_on_a_small_stack_for_deep_documents() {
             let output = out_path(&format!("deep-{depth}-out.json"));
             let open = r#"{"t":"BlockQuote","c":["#;
             let text = format!(
-                r#"{{"pandoc-api-version":[1,23,1,2],"meta":{{}},"blocks":[{}{}{}]}}"#,
+                r#"{{"pandoc-api-version":[1,24],"meta":{{}},"blocks":[{}{}{}]}}"#,
                 open.repeat(depth),
                 r#"{"t":"Para","c":[{"t":"Str","c":"x"}]}"#,
                 "]}".repeat(depth)

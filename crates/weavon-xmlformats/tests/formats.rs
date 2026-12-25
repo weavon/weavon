@@ -5,6 +5,7 @@
     reason = "a failed step stops the test with a panic"
 )]
 
+use weavon_ast::OrderedMap;
 use weavon_ast::*;
 use weavon_core::{Context, Error, Reader, ReaderOptions, Sources, WrapOption, WriterOptions};
 use weavon_xmlformats::{reader, writer};
@@ -1210,10 +1211,7 @@ fn xml_depth_uses_context_limit() {
             assert!(matches!(&doc.blocks[299], Block::Header(b) if b.0 == 300));
             let info = "<info>".repeat(1_000) + "<title>T</title>" + &"</info>".repeat(1_000);
             let doc = read("docbook", &info, &mut context).unwrap();
-            assert_eq!(
-                doc.meta.get("title"),
-                Some(&MetaValue::MetaInlines(vec![Inline::Str("T".into())]))
-            );
+            assert_eq!(doc, Pandoc::default());
         })
         .unwrap()
         .join()
@@ -1276,7 +1274,7 @@ fn tei_code_blocks_use_the_first_language_class() {
 #[test]
 fn jats_element_citations_list_cited_references_in_metadata_order() {
     let reference = |id: &str| {
-        let mut fields = std::collections::BTreeMap::new();
+        let mut fields = OrderedMap::new();
         fields.insert("id".into(), MetaValue::MetaString(id.into()));
         fields.insert(
             "type".into(),

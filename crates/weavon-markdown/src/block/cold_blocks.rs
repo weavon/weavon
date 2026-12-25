@@ -643,26 +643,29 @@ impl Cold<'_> {
             i += 1;
         }
         let mut it = fields.into_iter();
-        if let Some(title) = it.next() {
-            self.title_field("title", &title);
-        }
-        if let Some(authors) = it.next() {
-            let list = title_block_authors(self.before_block_tag(&authors))
+        let title = it.next().map(|title| self.line_inlines(&title));
+        let authors = it.next().map(|authors| {
+            title_block_authors(self.before_block_tag(&authors))
                 .map(|a| MetaValue::MetaInlines(self.line_inlines(a)))
-                .collect();
-            self.meta.insert("author", MetaValue::MetaList(list));
-        }
-        if let Some(date) = it.next() {
-            self.title_field("date", &date);
+                .collect()
+        });
+        let date = it.next().map(|date| self.line_inlines(&date));
+        let inlines = |inlines: Option<Vec<Inline>>| {
+            inlines
+                .filter(|inlines| !inlines.is_empty())
+                .map(MetaValue::MetaInlines)
+        };
+        // Pandoc reads the title first and puts the date first.
+        for (key, value) in [
+            ("date", inlines(date)),
+            ("author", authors.map(MetaValue::MetaList)),
+            ("title", inlines(title)),
+        ] {
+            if let Some(value) = value {
+                self.meta.insert(key, value);
+            }
         }
         i
-    }
-
-    fn title_field(&mut self, key: &str, text: &str) {
-        let inlines = self.line_inlines(text);
-        if !inlines.is_empty() {
-            self.meta.insert(key, MetaValue::MetaInlines(inlines));
-        }
     }
 
     pub(crate) fn mmd_title_block(&mut self, lines: &[Ln]) -> usize {

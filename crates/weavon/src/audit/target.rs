@@ -322,10 +322,7 @@ impl Walker<'_> {
         self.emit(path, kind, rule, values, Some(format), Some(text));
     }
 
-    fn metadata(
-        &mut self,
-        meta: &std::collections::BTreeMap<weavon_ast::Text, weavon_ast::MetaValue>,
-    ) {
+    fn metadata(&mut self, meta: &weavon_ast::OrderedMap<weavon_ast::MetaValue>) {
         if self.profile.metadata == MetadataSupport::All || meta.is_empty() {
             return;
         }

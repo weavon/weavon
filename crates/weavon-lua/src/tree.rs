@@ -11,15 +11,14 @@
 //! (I-LUA-07).
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
 use std::mem::size_of;
 use std::rc::Rc;
 
 use mlua::{Lua, WeakLua};
 use weavon_ast::{
     Alignment, Attr, Block, Caption, Cell as AstCell, Citation, CitationMode, ColSpec, Format,
-    Inline, ListAttributes, MathType, Meta, MetaValue, Pandoc, QuoteType, Row, Table, TableBody,
-    TableFoot, TableHead, Target, Text,
+    Inline, ListAttributes, MathType, Meta, MetaValue, OrderedMap, Pandoc, QuoteType, Row, Table,
+    TableBody, TableFoot, TableHead, Target, Text,
 };
 
 use crate::peek::{Cx, Peek, PeekError};
@@ -553,7 +552,7 @@ impl SVersion {
 )]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SMetaValue {
-    MetaMap(BTreeMap<Text, SMetaValue>),
+    MetaMap(OrderedMap<SMetaValue>),
     MetaList(Vec<SMetaValue>),
     MetaBool(bool),
     MetaString(Text),
@@ -561,8 +560,8 @@ pub(crate) enum SMetaValue {
     MetaBlocks(Vec<SBlock>),
 }
 
-fn meta_map_to_ast(map: &BTreeMap<Text, SMetaValue>) -> BTreeMap<Text, MetaValue> {
-    let mut out = BTreeMap::new();
+fn meta_map_to_ast(map: &OrderedMap<SMetaValue>) -> OrderedMap<MetaValue> {
+    let mut out = OrderedMap::new();
     for (key, value) in map {
         out.insert(key.clone(), value.to_ast());
     }
@@ -574,7 +573,7 @@ impl SMetaValue {
         crate::bridge::ensure_stack(0)?;
         Ok(match value {
             MetaValue::MetaMap(map) => {
-                let mut out = BTreeMap::new();
+                let mut out = OrderedMap::new();
                 for (k, v) in map {
                     out.insert(k.clone(), Self::from_ast(lua, v)?);
                 }
@@ -669,11 +668,11 @@ impl SMetaValue {
 
 /// Shared metadata map.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct SMeta(pub(crate) BTreeMap<Text, SMetaValue>);
+pub(crate) struct SMeta(pub(crate) OrderedMap<SMetaValue>);
 
 impl SMeta {
     pub(crate) fn from_ast(lua: &Lua, meta: &Meta) -> Peek<Self> {
-        let mut out = BTreeMap::new();
+        let mut out = OrderedMap::new();
         for (k, v) in &meta.0 {
             out.insert(k.clone(), SMetaValue::from_ast(lua, v)?);
         }

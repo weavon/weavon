@@ -755,7 +755,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     pub(super) fn append_meta(&mut self, name: &str, value: MetaValue) {
-        use std::collections::btree_map::Entry;
+        use weavon_ast::ordered_map::Entry;
         match self.meta.0.entry(name.into_text()) {
             Entry::Vacant(entry) => {
                 entry.insert(value);

@@ -1,7 +1,15 @@
 # docs/CONTRIBUTING.md has the rules of this file.
 baseline = "0.3.2"
-release = "0.4.0"
+release = "0.3.3"
 
-# [[break]]
-# change = "CRATE: changed PATH [DIGEST]"
-# reason = "Why the release needs the change."
+[[break]]
+change = "weavon-ast-core: changed weavon_ast_core::Meta [61070a1b54ec]"
+reason = "Pandoc 3.15 writes metadata in the order of the document, so the map keeps the order of its keys."
+
+[[break]]
+change = "weavon-ast-core: changed weavon_ast_core::MetaValue [5b85880b6687]"
+reason = "A nested metadata map keeps the order of its keys, as Meta does."
+
+[[break]]
+change = "weavon-templates: changed weavon_templates::Context [38e8de8183c6]"
+reason = "A template loop over a map of the metadata gives the keys in the order of the document."

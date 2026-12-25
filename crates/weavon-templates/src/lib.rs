@@ -7,11 +7,9 @@
 //! line width.
 
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
-
-use std::collections::BTreeMap;
 use std::fmt;
 
-use weavon_ast::{Block, Inline, Meta, MetaValue};
+use weavon_ast::{Block, Inline, Meta, MetaValue, OrderedMap};
 use weavon_layout::{Doc, literal};
 
 mod categories;
@@ -88,7 +86,7 @@ impl Val {
     ) -> Val {
         match value {
             MetaValue::MetaMap(map) => {
-                let mut out = BTreeMap::new();
+                let mut out = OrderedMap::default();
                 for (k, v) in map {
                     out.insert(k.to_string(), Val::from_meta_value(v, blocks, inlines));
                 }
@@ -150,9 +148,9 @@ impl From<Doc> for Val {
     }
 }
 
-/// The variables that a template can use.
+/// The variables that a template can use, in the order of insertion.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Context(pub BTreeMap<String, Val>);
+pub struct Context(pub OrderedMap<Val, String>);
 
 impl Context {
     /// Makes an empty context.
@@ -182,7 +180,7 @@ impl Context {
         blocks: &mut dyn FnMut(&[Block]) -> Doc,
         inlines: &mut dyn FnMut(&[Inline]) -> Doc,
     ) -> Context {
-        let mut out = BTreeMap::new();
+        let mut out = OrderedMap::default();
         for (k, v) in &meta.0 {
             out.insert(k.to_string(), Val::from_meta_value(v, blocks, inlines));
         }

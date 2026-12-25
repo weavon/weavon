@@ -46,8 +46,44 @@ pub fn number_end(bytes: &[u8], mut pos: usize) -> Option<usize> {
     Some(pos)
 }
 
-/// Exact decimal representation of a valid JSON number, matching `aeson`'s
-/// `Scientific` conversion and wrapping exponent rules.
+/// A number that the JSON parser refuses because of its exponent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExponentError {
+    TooLarge,
+    TooSmall,
+}
+
+/// Checks a valid JSON number: its exponent, and the exponent of its last
+/// digit, must be in the 64-bit range. A zero has the same limits.
+pub fn check_exponent(text: &str) -> Result<(), ExponentError> {
+    let Some(at) = text.find(['e', 'E']) else {
+        return Ok(());
+    };
+    let (mantissa, exponent) = (&text[..at], &text[at + 1..]);
+    let fraction = mantissa
+        .split_once('.')
+        .map_or(0, |(_, digits)| digits.len());
+    last_digit_exponent(exponent, fraction).map(|_| ())
+}
+
+/// The exponent of the last digit of a number with `fraction` digits after its point.
+fn last_digit_exponent(exponent: &str, fraction: usize) -> Result<i64, ExponentError> {
+    let out_of_range = if exponent.starts_with('-') {
+        ExponentError::TooSmall
+    } else {
+        ExponentError::TooLarge
+    };
+    let value: i64 = if exponent.is_empty() {
+        0
+    } else {
+        exponent.parse().map_err(|_| out_of_range)?
+    };
+    value
+        .checked_sub_unsigned(fraction as u64)
+        .ok_or(ExponentError::TooSmall)
+}
+
+/// Exact decimal representation of a valid JSON number, as `aeson` reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Decimal<'a> {
     negative: bool,
@@ -55,7 +91,8 @@ pub struct Decimal<'a> {
     digits: Vec<u8>,
     /// The number of trailing zeros of the coefficient that `digits` does not hold.
     zeros: usize,
-    /// The exponent of the last digit of the coefficient, as `aeson` reads it.
+    /// The exponent of the last digit of the coefficient. The parsers refuse a
+    /// number for which it is not in the 64-bit range; here it stops at the limit.
     exponent: i64,
     text: &'a str,
 }
@@ -72,18 +109,11 @@ impl<'a> Decimal<'a> {
             None => (body, ""),
         };
         let (int_part, frac_part) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-        let (exp_negative, exp_digits) = match exp_text.as_bytes().first() {
-            Some(b'-') => (true, &exp_text[1..]),
-            Some(b'+') => (false, &exp_text[1..]),
-            _ => (false, exp_text),
+        let exponent = match last_digit_exponent(exp_text, frac_part.len()) {
+            Ok(exponent) => exponent,
+            Err(ExponentError::TooLarge) => i64::MAX,
+            Err(ExponentError::TooSmall) => i64::MIN,
         };
-        let mut exp = exp_digits.bytes().fold(0i64, |acc, byte| {
-            acc.wrapping_mul(10).wrapping_add(i64::from(byte - b'0'))
-        });
-        if exp_negative {
-            exp = exp.wrapping_neg();
-        }
-        let exponent = exp.wrapping_sub(frac_part.len() as i64);
         let mut digits: Vec<u8> = int_part
             .bytes()
             .chain(frac_part.bytes())
@@ -131,8 +161,7 @@ impl<'a> Decimal<'a> {
 
     /// Returns `true` when the conversion to an `Int` stops the Haskell
     /// library `scientific` with `magnitude: with negative argument`. It
-    /// stops when the value is not zero and the exponent of `aeson` wraps
-    /// to `i64::MIN`.
+    /// stops when the value is not zero and the exponent is `i64::MIN`.
     pub fn stops_int_conversion(&self) -> bool {
         !self.digits.is_empty() && self.exponent == i64::MIN
     }

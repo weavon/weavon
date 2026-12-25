@@ -9,7 +9,7 @@
 import { WeavonError, ResultCode } from "./core.mjs";
 
 /** The Pandoc API version of the documents that this module makes. */
-export const PANDOC_API_VERSION = Object.freeze([1, 23, 1, 2]);
+export const PANDOC_API_VERSION = Object.freeze([1, 24]);
 
 /**
  * The deepest JSON nesting, in arrays and objects, that `walk` and

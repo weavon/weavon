@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use crate::OrderedMap;
 
 pub use compact_str::CompactString;
 
@@ -16,6 +16,10 @@ pub fn text_from(s: &str) -> Text {
 }
 
 /// The version of the document model, as `pandoc -t json` writes it.
+pub const PANDOC_API_VERSION: &[i64] = &[1, 24];
+
+/// The version of the document model that an earlier release wrote.
+#[deprecated(since = "0.3.3", note = "use `PANDOC_API_VERSION`")]
 pub const API_VERSION: [i64; 4] = [1, 23, 1, 2];
 
 /// A document: metadata and a list of blocks.
@@ -27,9 +31,9 @@ pub struct Pandoc {
     pub blocks: Vec<Block>,
 }
 
-/// Document metadata: a map from a field name to a value.
+/// Document metadata: a map from a field name to a value, in the order of the fields.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Meta(pub BTreeMap<Text, MetaValue>);
+pub struct Meta(pub OrderedMap<MetaValue>);
 
 impl Meta {
     /// Returns the value of a metadata field.
@@ -52,7 +56,7 @@ impl Meta {
 #[derive(Debug, Clone, PartialEq)]
 pub enum MetaValue {
     /// A map from a field name to a value.
-    MetaMap(BTreeMap<Text, MetaValue>),
+    MetaMap(OrderedMap<MetaValue>),
     /// A list of values.
     MetaList(Vec<MetaValue>),
     /// A Boolean value.

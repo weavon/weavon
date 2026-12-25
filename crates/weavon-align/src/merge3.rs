@@ -61,12 +61,12 @@ mod order;
 mod places;
 mod table;
 
-use std::collections::BTreeMap;
-
 use weavon_ast::align::{Budget, NoteBodies, key};
 use weavon_ast::json::JsonWriter;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_ast::{Attr, Block, Caption, Inline, Meta, MetaValue, Pandoc, SortCold as _, Text};
+use weavon_ast::{
+    Attr, Block, Caption, Inline, Meta, MetaValue, OrderedMap, Pandoc, SortCold as _, Text,
+};
 use weavon_core::shared::stringify;
 
 use self::order::{Links, Slot, Triple, merge_order};
@@ -879,15 +879,13 @@ impl Merger<'_, '_> {
 
     fn meta(
         &mut self,
-        base: &BTreeMap<Text, MetaValue>,
-        ours: &BTreeMap<Text, MetaValue>,
-        theirs: &BTreeMap<Text, MetaValue>,
-    ) -> BTreeMap<Text, MetaValue> {
-        let mut names: Vec<&Text> = ours.keys().chain(theirs.keys()).collect();
-        names.sort_cold();
-        names.dedup();
-        let mut out = BTreeMap::new();
-        for name in names {
+        base: &OrderedMap<MetaValue>,
+        ours: &OrderedMap<MetaValue>,
+        theirs: &OrderedMap<MetaValue>,
+    ) -> OrderedMap<MetaValue> {
+        let new_in_theirs = theirs.keys().filter(|name| !ours.contains_key(name));
+        let mut out = OrderedMap::new();
+        for name in ours.keys().chain(new_in_theirs) {
             let values = Three { base, ours, theirs }.map(|map| map.get(name));
             let value = match pick(values.base, values.ours, values.theirs) {
                 Some(value) => value.cloned(),
@@ -902,7 +900,7 @@ impl Merger<'_, '_> {
 
     fn meta_value(&mut self, values: Three<Option<&MetaValue>>) -> MetaValue {
         use MetaValue::{MetaBlocks, MetaInlines, MetaMap};
-        let empty = BTreeMap::new();
+        let empty = OrderedMap::new();
         match (values.base, values.ours, values.theirs) {
             (Some(MetaMap(b)), Some(MetaMap(o)), Some(MetaMap(t))) => {
                 return MetaMap(self.meta(b, o, t));
@@ -938,7 +936,7 @@ impl Merger<'_, '_> {
             return MetaInlines(vec![inline_marker(number, kind, three)]);
         }
         let sides = [values.ours, values.base, values.theirs];
-        let mut map = BTreeMap::new();
+        let mut map = OrderedMap::new();
         for (name, value) in places::SIDE_KEYS.into_iter().zip(sides) {
             if let Some(value) = value {
                 map.insert(name.into(), value.clone());

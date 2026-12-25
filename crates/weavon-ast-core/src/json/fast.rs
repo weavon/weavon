@@ -15,7 +15,7 @@
 mod block;
 mod inline;
 
-use super::decimal::{Decimal, number_end, small_int};
+use super::decimal::{Decimal, check_exponent, number_end, small_int};
 use super::swar::{find_special, starts_with_5, starts_with_6, starts_with_10, starts_with_12};
 use super::unescape::unescape;
 use crate::{Attr, Block, Inline, MetaValue, OrderedMap, Pandoc, Target, Text};
@@ -31,7 +31,7 @@ pub fn decode_pandoc(text: &str, max_depth: usize) -> Option<Pandoc> {
 }
 
 pub fn decode_meta_map(text: &str, max_depth: usize) -> Option<OrderedMap<MetaValue>> {
-    decode(text, max_depth, Decoder::ordered_meta_map)
+    decode(text, max_depth, Decoder::meta_map)
 }
 
 fn decode<'a, T: Default>(
@@ -256,7 +256,8 @@ impl<'a> Decoder<'a> {
         self.skip_space();
         let start = self.pos;
         self.pos = number_end(self.bytes, start)?;
-        self.text.get(start..self.pos)
+        let text = self.text.get(start..self.pos)?;
+        check_exponent(text).ok().map(|()| text)
     }
 
     fn int(&mut self, out: &mut i64) -> Option<()> {

@@ -300,7 +300,7 @@ fn readme_pandoc_setup_saves_an_old_pandoc_and_undo_puts_it_back() {
         fs::read_link(bin.join("pandoc")).unwrap(),
         Path::new("weavon")
     );
-    assert!(run("pandoc", &["--version"]).starts_with("pandoc 3.14\nWeavon "));
+    assert!(run("pandoc", &["--version"]).starts_with("pandoc 3.15\nWeavon "));
 
     run("weavon", &["setup", "pandoc", "--undo"]);
     assert_eq!(fs::read(bin.join("pandoc")).unwrap(), old);
@@ -966,8 +966,9 @@ fn unknown_compat_value_lists_pandoc_and_native_first() {
     let res = work.run(&["--compat=bogus"]);
     assert_eq!(res.code, 6, "{}", res.stderr);
     assert!(
-        res.stderr
-            .contains("The values are pandoc, native, weavon, pandoc-3.14 and pandoc-3.13."),
+        res.stderr.contains(
+            "The values are pandoc, native, weavon, pandoc-3.15, pandoc-3.14 and pandoc-3.13."
+        ),
         "{}",
         res.stderr
     );

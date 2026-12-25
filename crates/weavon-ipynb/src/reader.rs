@@ -11,7 +11,7 @@ use crate::schema::{
 };
 use weavon_archive::media::{decode_percent_bytes, extension_for_mime, sha1_hex};
 use weavon_ast::{
-    Attr, Block, Format, Inline, Meta, MetaValue, Pandoc, Target, Text,
+    Attr, Block, Format, Inline, Meta, MetaValue, OrderedMap, Pandoc, Target, Text,
     json::{JsonKind, JsonValue, parse_value},
     source::{NodeKind, NodePath, SourceMap, SourceSpan},
     walk::walk_inlines_mut,
@@ -170,7 +170,7 @@ pub(crate) fn read(
         }
         cells
     };
-    let mut meta = std::collections::BTreeMap::new();
+    let mut meta = OrderedMap::new();
     for (key, value) in fields {
         meta.insert(
             key.into_text(),
@@ -181,6 +181,7 @@ pub(crate) fn read(
         let number = MetaValue::MetaString(number.to_string().into_text());
         meta.insert(key.into_text(), number);
     }
+    meta.sort_keys();
     let mut places = places.into_iter();
     let mut blocks = Vec::with_capacity(cells.len());
     for (number, cell) in (1_usize..).zip(cells) {
@@ -193,7 +194,7 @@ pub(crate) fn read(
         blocks.push(block);
     }
     *notebook.context.span_table_mut() = notebook.spans;
-    let mut doc_meta = std::collections::BTreeMap::new();
+    let mut doc_meta = OrderedMap::new();
     doc_meta.insert("jupyter".into_text(), MetaValue::MetaMap(meta));
     Ok(Pandoc {
         meta: Meta(doc_meta),

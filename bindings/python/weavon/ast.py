@@ -57,7 +57,7 @@ __all__ = [
 ]
 
 #: The Pandoc API version of the documents that this module makes.
-PANDOC_API_VERSION = [1, 23, 1, 2]
+PANDOC_API_VERSION = [1, 24]
 
 #: The deepest nesting of lists, dicts and nodes that the AST functions
 #: accept. A deeper value gives ``WeavonInvalidArgError``, not a

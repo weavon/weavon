@@ -1,6 +1,6 @@
 #![cfg(feature = "format-markdown")]
 
-use weavon_ast::{Attr, Format, Inline, MetaValue, Row, Table};
+use weavon_ast::{Attr, Format, Inline, MetaValue, OrderedMap, Row, Table};
 use weavon_core::{CompatMode, ReaderOptions, default_extensions};
 
 use super::split::{
@@ -365,7 +365,7 @@ fn llms_txt_lists_pages_and_the_full_text_holds_them() {
 fn metadata_maps_are_left_out() {
     let mut meta = Meta::default();
     meta.insert("title", MetaValue::MetaString("T".into()));
-    meta.insert("nested", MetaValue::MetaMap(BTreeMap::new()));
+    meta.insert("nested", MetaValue::MetaMap(OrderedMap::new()));
     let doc = Pandoc {
         meta,
         blocks: vec![Block::Para(vec![Inline::Str("x".into())])],

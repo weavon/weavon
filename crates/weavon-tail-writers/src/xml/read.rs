@@ -1,10 +1,9 @@
-use std::collections::BTreeMap;
 use std::sync::OnceLock;
 use weavon_ast::slicing::EditExt as _;
 
 use crate::CrateResult as Result;
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlNode, XmlOptions};
-use weavon_ast::SortCold as _;
+use weavon_ast::OrderedMap;
 use weavon_ast::*;
 use weavon_core::{Context, Error, ReaderOptions, Sources};
 
@@ -437,7 +436,7 @@ fn text(values: Vec<Value>) -> Result<Text> {
     Ok(out)
 }
 
-fn entries_map(values: Vec<Value>) -> Result<BTreeMap<Text, MetaValue>> {
+fn entries_map(values: Vec<Value>) -> Result<OrderedMap<MetaValue>> {
     let pairs = collect(values, "metadata entries", |value| {
         if let Value::Entry(pair) = value {
             Some(*pair)
@@ -445,11 +444,7 @@ fn entries_map(values: Vec<Value>) -> Result<BTreeMap<Text, MetaValue>> {
             None
         }
     })?;
-    let mut map = BTreeMap::new();
-    for (key, meta) in pairs {
-        map.insert(key, meta);
-    }
-    Ok(map)
+    Ok(pairs.into_iter().collect())
 }
 
 fn part(value: Value, name: &str) -> Result<Vec<Value>> {

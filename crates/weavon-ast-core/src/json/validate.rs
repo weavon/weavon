@@ -6,12 +6,10 @@ use super::swar::{
     starts_with_17, starts_with_37,
 };
 use super::unescape::unescape;
-use crate::{API_VERSION, Text};
+use crate::{OrderedMap, PANDOC_API_VERSION};
 
-const START: &[u8] = br#"{"pandoc-api-version":[1,23,1,2],"meta":"#;
-const _: () = assert!(
-    API_VERSION[0] == 1 && API_VERSION[1] == 23 && API_VERSION[2] == 1 && API_VERSION[3] == 2
-);
+const START: &[u8] = br#"{"pandoc-api-version":[1,24],"meta":"#;
+const _: () = assert!(matches!(PANDOC_API_VERSION, [1, 24]));
 
 enum Part {
     Nothing,
@@ -444,14 +442,13 @@ impl<'a> Validator<'a> {
         if let Some(end) = self.eat(pos, b'}') {
             return Some(end);
         }
-        let mut previous: Option<Text> = None;
+        let mut keys = OrderedMap::new();
         loop {
             let end = self.string(pos)?;
             let key = unescape(std::str::from_utf8(&self.bytes[pos + 1..end - 1]).ok()?)?;
-            if previous.is_some_and(|previous| previous >= key) {
+            if keys.insert(key, ()).is_some() {
                 return None;
             }
-            previous = Some(key);
             pos = self.eat(end, b':')?;
             pos = self.node(pos, room, META_VALUE)?;
             let Some(next) = self.eat(pos, b',') else {

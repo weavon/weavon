@@ -153,7 +153,7 @@ fn the_bash_script_completes_commands_options_and_values() {
         (&["weavon", "--pdf-engine", "emb"], &["embedded"]),
         (
             &["weavon", "--compat", "=", "pan"],
-            &["pandoc-3.14", "pandoc-3.13"],
+            &["pandoc-3.15", "pandoc-3.14", "pandoc-3.13"],
         ),
         (&["weavon", "completions", "p"], &["powershell"]),
         (&["weavon", "--math-s"], &["--math-svg"]),
@@ -1194,7 +1194,7 @@ fn version_fast_path_matches_worker_path_for_weavon_and_pandoc() {
         assert_eq!(pandoc_worker.code, 0, "{}", pandoc_worker.stderr);
         assert_eq!(pandoc_long.stdout, pandoc_short.stdout);
         assert_eq!(pandoc_long.stdout, pandoc_worker.stdout);
-        assert!(pandoc_long.stdout.starts_with("pandoc 3.14\n"));
+        assert!(pandoc_long.stdout.starts_with("pandoc 3.15\n"));
         fn after_features(s: &str) -> Option<&str> {
             s.find("Features:").map(|idx| &s[idx..])
         }
@@ -1341,7 +1341,7 @@ fn native_cli_ux_overhaul_preserves_pandoc_compat() {
     assert!(
         compat_html
             .stdout
-            .contains("<meta name=\"generator\" content=\"pandoc 3.14\" />"),
+            .contains("<meta name=\"generator\" content=\"pandoc 3.15\" />"),
         "{}",
         compat_html.stdout
     );

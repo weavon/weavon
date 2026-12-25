@@ -5,14 +5,14 @@ mod out;
 mod tree;
 mod words;
 
-use std::collections::BTreeMap;
 use std::slice::from_ref;
 
 use super::haskell::show_double;
 use crate::{
-    API_VERSION, Alignment, Attr, Block, Caption, Cell, Citation, CitationMode, ColSpec, ColWidth,
-    Format, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, Meta, MetaValue,
-    OrderedMap, Pandoc, QuoteType, Row, Table, TableBody, TableFoot, TableHead, Target, Text,
+    Alignment, Attr, Block, Caption, Cell, Citation, CitationMode, ColSpec, ColWidth, Format,
+    Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, Meta, MetaValue,
+    OrderedMap, PANDOC_API_VERSION, Pandoc, QuoteType, Row, Table, TableBody, TableFoot, TableHead,
+    Target, Text,
 };
 use out::Out;
 use tree::{Encoder, Part, encode_part, encode_rows};
@@ -356,7 +356,6 @@ encode_with_stack! {
     Row => |row| Part::Rows(from_ref(row));
     Cell => |cell| Part::Cells(from_ref(cell));
     TableBody => |body| Part::Bodies(from_ref(body));
-    BTreeMap<Text, MetaValue> => |map| Part::MetaMap(map);
     Meta => |meta| Part::MetaMap(&meta.0);
 }
 
@@ -394,15 +393,13 @@ pub fn encode_pandoc_to<W: std::io::Write + ?Sized>(
     Out::stream(&mut writer, |out| encode_pandoc(doc, out, false))
 }
 
-const _: () = assert!(
-    API_VERSION[0] == 1 && API_VERSION[1] == 23 && API_VERSION[2] == 1 && API_VERSION[3] == 2
-);
+const _: () = assert!(matches!(PANDOC_API_VERSION, [1, 24]));
 
 fn encode_pandoc(doc: &Pandoc, out: &mut Out<'_>, legacy_1_22: bool) {
     out.extend_from_slice(if legacy_1_22 {
         b"{\"pandoc-api-version\":[1,22,2,1],\"meta\":"
     } else {
-        b"{\"pandoc-api-version\":[1,23,1,2],\"meta\":"
+        b"{\"pandoc-api-version\":[1,24],\"meta\":"
     });
     let mut encoder = Encoder::new(out, legacy_1_22);
     encoder.run(Part::MetaMap(&doc.meta.0));
@@ -461,7 +458,7 @@ mod tests {
         let long: String = unit.repeat((256 << 10) / unit.len() + 1);
         let controls: String = "\u{1}".repeat(256 << 10);
         let text = |value: &str| Text::from(value);
-        let mut meta = BTreeMap::new();
+        let mut meta = OrderedMap::new();
         meta.insert(text("big"), MetaValue::MetaString(text(&long)));
         let many_words: Vec<Inline> = (0..40_000)
             .flat_map(|index| [Inline::Str(text(&format!("w{index}"))), Inline::Space])
@@ -599,7 +596,7 @@ mod tests {
 
     fn assert_plain_json(inlines: Vec<Inline>) {
         let expected = format!(
-            "{{\"pandoc-api-version\":[1,23,1,2],\"meta\":{{}},\"blocks\":[{{\"t\":\"Para\",\"c\":{}}}]}}",
+            "{{\"pandoc-api-version\":[1,24],\"meta\":{{}},\"blocks\":[{{\"t\":\"Para\",\"c\":{}}}]}}",
             plain_json(&inlines)
         );
         let doc = Pandoc {

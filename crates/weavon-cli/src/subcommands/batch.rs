@@ -29,7 +29,7 @@ mod output_plan;
 mod paths;
 mod target_steps;
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::io::Write as _;

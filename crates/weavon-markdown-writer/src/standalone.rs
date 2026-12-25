@@ -8,7 +8,6 @@
 //! variable does not already give them.
 
 use weavon_ast::slicing::SliceExt as _;
-use weavon_ast::sort::SortCold;
 use weavon_core::shared::{IntoText, text_from};
 
 use crate::Result;
@@ -129,13 +128,7 @@ impl W<'_> {
     /// with `; `; other kinds of values give no line.
     fn mmd_title_block(&self, meta: &TemplateContext) -> Doc {
         let mut lines = Vec::new();
-        let mut entries: Vec<_> = meta
-            .0
-            .iter()
-            .map(|(key, value)| (key.to_lowercase(), key, value))
-            .collect();
-        entries.sort_cold_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
-        for (_, key, value) in entries {
+        for (key, value) in &meta.0 {
             let doc = match value {
                 Val::List(items) if !items.is_empty() => {
                     literal(weavon_ast::join_text!(key, ":")) + space() + joined(items, "; ")
@@ -543,13 +536,7 @@ fn pandoc_title_block(meta: &TemplateContext) -> Doc {
 /// `key: {}`; other empty values give no line.
 fn yaml_map(map: &TemplateContext) -> Doc {
     let mut lines = Vec::new();
-    let mut entries: Vec<_> = map
-        .0
-        .iter()
-        .map(|(key, value)| (key.to_lowercase(), key, value))
-        .collect();
-    entries.sort_cold_by(|a, b| a.0.cmp(&b.0));
-    for (_, key, value) in entries {
+    for (key, value) in &map.0 {
         lines.push(match value {
             Val::List(items) if items.is_empty() => continue,
             Val::List(items) => literal(weavon_ast::join_text!(key, ":")) + cr() + yaml_list(items),
@@ -808,12 +795,12 @@ mod template_tests {
     }
 
     #[test]
-    fn yaml_metadata_sorts_keys_without_case() {
-        let json = r#"{"pandoc-api-version":[1,23,1,2],"meta":{"DOI":{"t":"MetaString","c":"d"},"URL":{"t":"MetaString","c":"u"},"abc":{"t":"MetaString","c":"a"},"author":{"t":"MetaString","c":"b"}},"blocks":[]}"#;
+    fn yaml_metadata_keeps_the_order_of_the_document() {
+        let json = r#"{"pandoc-api-version":[1,23,1,2],"meta":{"URL":{"t":"MetaString","c":"u"},"abc":{"t":"MetaString","c":"a"},"DOI":{"t":"MetaMap","c":{"z":{"t":"MetaString","c":"1"},"b":{"t":"MetaString","c":"2"}}}},"blocks":[]}"#;
         let result = write("markdown", json, compile("$titleblock$"), &[]);
         assert_eq!(
             result.trim_end(),
-            "---\nabc: a\nauthor: b\nDOI: d\nURL: u\n---"
+            "---\nURL: u\nabc: a\nDOI:\n  z: 1\n  b: 2\n---"
         );
     }
 
@@ -853,7 +840,7 @@ mod template_tests {
     fn the_default_templates_give_the_title_blocks_of_pandoc() {
         // `pandoc -f json -t FORMAT -s` for a title, two authors and a date.
         let json = r#"{"pandoc-api-version":[1,23,1,2],"meta":{"title":{"t":"MetaInlines","c":[{"t":"Str","c":"Field"},{"t":"Space"},{"t":"Str","c":"Notes"}]},"author":{"t":"MetaList","c":[{"t":"MetaInlines","c":[{"t":"Str","c":"Ann"},{"t":"Space"},{"t":"Str","c":"Lee"}]},{"t":"MetaInlines","c":[{"t":"Str","c":"Bo"}]}]},"date":{"t":"MetaInlines","c":[{"t":"Str","c":"2020-01-02"}]}},"blocks":[{"t":"Para","c":[{"t":"Str","c":"Body"},{"t":"Space"},{"t":"Str","c":"text."}]}]}"#;
-        let yaml = "---\nauthor:\n- Ann Lee\n- Bo\ndate: 2020-01-02\ntitle: Field Notes\n---\n\nBody text.\n";
+        let yaml = "---\ntitle: Field Notes\nauthor:\n- Ann Lee\n- Bo\ndate: 2020-01-02\n---\n\nBody text.\n";
         let cases = [
             ("markdown", "markdown", yaml),
             ("gfm", "commonmark", yaml),
@@ -866,7 +853,7 @@ mod template_tests {
             (
                 "markdown_mmd",
                 "markdown",
-                "author: Ann Lee; Bo\ndate: 2020-01-02\ntitle: Field Notes\n\nBody text.\n",
+                "title: Field Notes\nauthor: Ann Lee; Bo\ndate: 2020-01-02\n\nBody text.\n",
             ),
             ("markdown_strict", "markdown", "Body text.\n"),
             (

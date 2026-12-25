@@ -8,9 +8,7 @@ use crate::block::{Cold, Ln, SPACE, expand_tabs};
 use weavon_core::shared::{IntoText, text_from};
 use weavon_core::{Error, Result as ReadResult};
 
-use std::collections::BTreeMap;
-
-use weavon_ast::{Block, Inline, MetaValue, Text};
+use weavon_ast::{Block, Inline, MetaValue, OrderedMap, Text};
 use weavon_yaml::{Entrance, Limits, Node, ResolveOptions, Value};
 
 /// An error in a YAML metadata block.
@@ -163,7 +161,7 @@ impl Converter<'_> {
                     .collect::<Result<_, _>>()?,
             ),
             Value::Mapping(entries) => {
-                let mut map = BTreeMap::new();
+                let mut map = OrderedMap::new();
                 for (k, v) in self.fields(entries, path, depth)? {
                     map.insert(k, v);
                 }
@@ -629,18 +627,18 @@ mod tests {
             MetaValue::MetaBool(true),
         ]);
         assert_eq!(field("l: [one, 2, true]\n"), expected);
-        let map = MetaValue::MetaMap(BTreeMap::from([("k".into(), inlines("v"))]));
+        let map = MetaValue::MetaMap(OrderedMap::from([("k".into(), inlines("v"))]));
         assert_eq!(
             parse("a: &A\n  k: v\nb: *A\n"),
             Ok(Some(vec![("a".into(), map.clone()), ("b".into(), map)]))
         );
-        assert_eq!(field("m: {}\n"), MetaValue::MetaMap(BTreeMap::new()));
+        assert_eq!(field("m: {}\n"), MetaValue::MetaMap(OrderedMap::new()));
     }
 
     #[test]
     fn keys_ending_in_underscore_are_dropped_and_keys_keep_their_text() {
         let fields = parse("draft_: x\n_: y\nkeep: z\nm:\n  in_: 1\n  1.50: f\n  ~: n\n");
-        let nested = MetaValue::MetaMap(BTreeMap::from([
+        let nested = MetaValue::MetaMap(OrderedMap::from([
             ("1.50".into(), inlines("f")),
             ("~".into(), inlines("n")),
         ]));

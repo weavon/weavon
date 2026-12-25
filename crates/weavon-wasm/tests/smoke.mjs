@@ -88,7 +88,7 @@ async function rawInstance() {
 
 await check("version lists the versions and features", () => {
   const version = weavon.version();
-  assert.equal(version.pandoc_version, "3.14");
+  assert.equal(version.pandoc_version, "3.15");
   assert.match(version.version, /^\d+\.\d+\.\d+/);
   assert.ok(version.features.includes("markdown"));
   assert.ok(version.features.includes("html"));

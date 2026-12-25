@@ -9,7 +9,8 @@ use weavon_core::{Context, Limits};
 use weavon_latex_reader::FieldOptions;
 
 use crate::{
-    Fields, Located, Locations, charge, depth_error, names, parse_field, string, syntax, words,
+    Fields, Located, Locations, charge, depth_error, names, parse_field, sorted, string, syntax,
+    words,
 };
 
 pub(crate) fn read(
@@ -250,7 +251,7 @@ fn convert(entry: &syntax::Entry, latex: bool, limits: &Limits) -> Result<MetaVa
     publication_fields(&record, &mut map, kind)?;
     identifier_fields(&record, &mut map, kind);
     date_fields(&record, &mut map);
-    Ok(MetaValue::MetaMap(map))
+    Ok(sorted(map))
 }
 
 fn name_fields(record: &Record<'_>, map: &mut Fields) -> Result<()> {

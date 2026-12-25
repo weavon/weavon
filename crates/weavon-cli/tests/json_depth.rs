@@ -5,7 +5,7 @@ mod child_stdin;
 use std::process::{Command, Stdio};
 
 fn nested_block_quotes(depth: usize) -> String {
-    let mut text = String::from(r#"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":["#);
+    let mut text = String::from(r#"{"pandoc-api-version":[1,24],"meta":{},"blocks":["#);
     text.push_str(&r#"{"t":"BlockQuote","c":["#.repeat(depth));
     text.push_str(&"]}".repeat(depth));
     text.push_str("]}");

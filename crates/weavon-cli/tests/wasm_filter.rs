@@ -287,7 +287,7 @@ fn a_rust_wasi_filter_runs_in_the_sandbox() {
     assert_eq!(run.code, 0, "{run:?}");
     assert_eq!(
         run.stdout,
-        "<p>hello html-3.14-options:true-home:false-fs:false</p>\n"
+        "<p>hello html-3.15-options:true-home:false-fs:false</p>\n"
     );
     assert!(run.stderr.contains("the wasi filter ran"), "{run:?}");
 }
@@ -456,7 +456,7 @@ fn the_wasmtime_fallback_has_hard_limits_and_a_clean_environment() {
         "{arguments:?}"
     );
     assert!(!arguments.contains(&"--inherit-env"), "{arguments:?}");
-    assert!(arguments.contains(&"PANDOC_VERSION=3.14"), "{arguments:?}");
+    assert!(arguments.contains(&"PANDOC_VERSION=3.15"), "{arguments:?}");
     let environment = std::fs::read_to_string(work.path("wasmtime.env")).expect("the environment");
     assert!(!environment.contains("WEAVON_TEST_SECRET"), "{environment}");
     assert!(!environment.contains("PANDOC_VERSION"), "{environment}");

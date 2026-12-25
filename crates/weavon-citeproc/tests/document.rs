@@ -381,7 +381,7 @@ fn a_document_without_citations_or_references_skips_the_default_style() {
     for metadata in [
         String::new(),
         format!(
-            r#""nocite":{{"t":"MetaInlines","c":[{}]}},"link-citations":{{"t":"MetaBool","c":true}}"#,
+            r#""link-citations":{{"t":"MetaBool","c":true}},"nocite":{{"t":"MetaInlines","c":[{}]}}"#,
             cite_json("*", 1)
         ),
         r#""references":{"t":"MetaList","c":[]},"bibliography":{"t":"MetaList","c":[]}"#.into(),

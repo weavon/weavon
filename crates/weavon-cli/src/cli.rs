@@ -455,7 +455,7 @@ pub fn apply(
         Opt::Citeproc => s.filters.push(Filter::Citeproc),
         Opt::Bibliography => s.bibliography.push(arg.to_owned()),
         Opt::Csl => s.csl = Some(arg.to_owned()),
-        Opt::CitationAbbreviations => apply_citation_abbreviations(s, arg),
+        Opt::CitationAbbreviations => s.citation_abbreviations = Some(arg.to_owned()),
         Opt::Natbib => s.cite_method = CiteMethod::Natbib,
         Opt::Biblatex => s.cite_method = CiteMethod::Biblatex,
         // Native mode also accepts the SVG math of ADR 31 (`mathsvg` or `svg`).
@@ -753,14 +753,6 @@ fn ipynb_output(arg: &str) -> Result<IpynbOutput> {
             ));
         }
     })
-}
-
-fn apply_citation_abbreviations(s: &mut Settings, arg: &str) {
-    s.citation_abbreviations_options.push(arg.to_owned());
-    s.metadata.push((
-        "citation-abbreviations".to_owned(),
-        MetaValue::MetaString(arg.into_text()),
-    ));
 }
 
 fn completion_shell(arg: &str) -> Result<Shell> {

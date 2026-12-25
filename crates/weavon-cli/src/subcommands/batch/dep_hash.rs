@@ -2,7 +2,6 @@
 
 use super::*;
 use weavon::config::{is_inline_css, names_css_file};
-use weavon::shared::IntoText;
 
 fn hash_dep_path(builder: CacheKeyBuilder, label: &str, path: &str) -> CacheKeyBuilder {
     let builder = builder.field_str(label, path);
@@ -152,12 +151,12 @@ pub(super) fn build_dep_hash_for_batch(settings: &Settings) -> String {
 }
 
 fn hash_meta_value(builder: CacheKeyBuilder, v: &MetaValue) -> CacheKeyBuilder {
-    let mut map = BTreeMap::new();
-    map.insert("_".into_text(), v.clone());
+    let mut meta = weavon::ast::Meta::default();
+    meta.insert("_", v.clone());
     builder.field_str(
         "meta_v",
         &weavon::ast::json::to_json(&Pandoc {
-            meta: weavon::ast::Meta(map),
+            meta,
             blocks: Vec::new(),
         }),
     )

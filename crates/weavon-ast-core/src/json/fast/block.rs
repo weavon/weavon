@@ -1,9 +1,8 @@
-use std::collections::BTreeMap;
-
 use super::Decoder;
+use crate::json::reads_api_version;
 use crate::json::swar::{starts_with_5, starts_with_16, starts_with_17};
 use crate::{
-    API_VERSION, Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, Inline, ListAttributes,
+    Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, Inline, ListAttributes,
     ListNumberDelim, ListNumberStyle, MetaValue, OrderedMap, Pandoc, Row, Table, TableBody, Text,
 };
 
@@ -249,7 +248,7 @@ impl<'a> Decoder<'a> {
             return None;
         };
         *out = match name {
-            "MetaMap" => MetaValue::MetaMap(BTreeMap::new()),
+            "MetaMap" => MetaValue::MetaMap(OrderedMap::new()),
             "MetaList" => MetaValue::MetaList(Vec::new()),
             "MetaBool" => MetaValue::MetaBool(false),
             "MetaString" => MetaValue::MetaString(Text::default()),
@@ -271,19 +270,8 @@ impl<'a> Decoder<'a> {
         self.end()
     }
 
-    /// Reads a map of metadata. Two equal keys go to the tape path, where the first one wins.
-    fn meta_map(&mut self, out: &mut BTreeMap<Text, MetaValue>) -> Option<()> {
-        self.meta_entries(&mut |key, value| out.insert(key, value).is_none())
-    }
-
-    pub(super) fn ordered_meta_map(&mut self, out: &mut OrderedMap<MetaValue>) -> Option<()> {
-        self.meta_entries(&mut |key, value| {
-            out.insert(key, value);
-            true
-        })
-    }
-
-    fn meta_entries(&mut self, add: &mut dyn FnMut(Text, MetaValue) -> bool) -> Option<()> {
+    /// Reads a map of metadata. The last of two equal keys wins, at the position of the first one.
+    pub(super) fn meta_map(&mut self, out: &mut OrderedMap<MetaValue>) -> Option<()> {
         self.open(b'{')?;
         self.skip_space();
         if self.peek() == Some(b'}') {
@@ -294,9 +282,7 @@ impl<'a> Decoder<'a> {
             self.text(&mut key)?;
             self.byte(b':')?;
             self.meta_value(&mut value)?;
-            if !add(key, value) {
-                return None;
-            }
+            out.insert(key, value);
             if !self.more(b'}')? {
                 return Some(());
             }
@@ -312,7 +298,7 @@ impl<'a> Decoder<'a> {
                 "pandoc-api-version" => {
                     let mut numbers = Vec::new();
                     self.list(&mut numbers, Self::int)?;
-                    if numbers.get(..2)? != &API_VERSION[..2] {
+                    if !reads_api_version(&numbers) {
                         return None;
                     }
                     1

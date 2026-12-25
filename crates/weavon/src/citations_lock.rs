@@ -394,6 +394,7 @@ impl LockEntry {
                 map.insert(key, string(value));
             }
         }
+        map.0.sort_keys();
         map
     }
 

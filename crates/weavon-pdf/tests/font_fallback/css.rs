@@ -1,6 +1,7 @@
 //! CSS `font-family` lists as ordered fallback chains, with installed
 //! synthetic faces in an in-memory host (issue #192).
 
+use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -206,7 +207,7 @@ pub(super) fn run(fonts: &[&Font], sandboxed: bool, environment: &[(&str, &str)]
 }
 
 fn styled_doc(css: &str, blocks: Vec<Block>) -> Pandoc {
-    let mut meta = BTreeMap::new();
+    let mut meta = OrderedMap::new();
     meta.insert("pdf-css".into(), MetaValue::MetaString(css.into()));
     Pandoc {
         meta: Meta(meta),

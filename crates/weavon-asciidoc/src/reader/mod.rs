@@ -46,6 +46,7 @@ pub(super) fn read(
         expansion_allowance: expansion,
         input_bytes: source_bytes,
         meta: Meta::default(),
+        title_fields: Vec::new(),
         source_name: "",
         context,
         options,
@@ -94,7 +95,13 @@ pub(super) fn read(
         )?);
         state.includes.pop();
     }
+    // Pandoc sorts the attributes and puts the fields of the document header
+    // after them, the title last.
     document.meta = std::mem::take(&mut state.meta);
+    document.meta.0.sort_keys();
+    for (key, value) in std::mem::take(&mut state.title_fields).into_iter().rev() {
+        document.meta.insert(key, value);
+    }
     state.resolve(&mut document)?;
     let recorder = state.trace.take().map(|trace| trace.recorder);
     context.store_spans(recorder, &document.blocks);
@@ -115,7 +122,10 @@ struct State<'a> {
     header_chars: usize,
     trace: Option<trace::Trace<'a>>,
     source_name: &'a str,
+    /// The attributes.
     meta: Meta,
+    /// The title, the authors and the revision of the document header.
+    title_fields: Vec<(&'static str, MetaValue)>,
     input_bytes: u64,
     expansion_allowance: u64,
     remaining: u64,
@@ -152,7 +162,8 @@ impl State<'_> {
             .and_then(|line| line.strip_prefix("= ").or_else(|| line.strip_prefix("# ")))
         {
             let title = self.inlines(title, 0)?;
-            self.meta.insert("title", MetaValue::MetaInlines(title));
+            self.title_fields
+                .push(("title", MetaValue::MetaInlines(title)));
             i += 1;
             if let Some(authors) = lines
                 .get(i)
@@ -179,25 +190,21 @@ impl State<'_> {
                     }
                     values.push(MetaValue::MetaInlines(name));
                 }
-                self.meta.insert("author", MetaValue::MetaList(values));
+                self.title_fields
+                    .push(("author", MetaValue::MetaList(values)));
                 i += 1;
                 if let Some((version, date, remark)) = lines.get(i).and_then(|line| revision(line))
                 {
-                    self.meta.insert(
-                        "version",
-                        MetaValue::MetaString(weavon_core::shared::text_from(version)),
-                    );
-                    if !date.is_empty() {
-                        self.meta.insert(
-                            "date",
-                            MetaValue::MetaString(weavon_core::shared::text_from(date)),
-                        );
-                    }
-                    if let Some(remark) = remark {
-                        self.meta.insert(
-                            "remark",
-                            MetaValue::MetaString(weavon_core::shared::text_from(remark)),
-                        );
+                    let date = Some(date).filter(|date| !date.is_empty());
+                    for (key, value) in [
+                        ("version", Some(version)),
+                        ("date", date),
+                        ("remark", remark),
+                    ] {
+                        if let Some(value) = value {
+                            let value = weavon_core::shared::text_from(value);
+                            self.title_fields.push((key, MetaValue::MetaString(value)));
+                        }
                     }
                     i += 1;
                 }

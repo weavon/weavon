@@ -308,12 +308,12 @@ fn the_embedded_engine_keeps_the_metadata_settings_that_it_reads() {
     assert_eq!(
         dropped("context"),
         [
-            "custom_key",
-            "endnotes",
-            "mainfont",
-            "notes",
             "pdf-css",
-            "pdf-notes"
+            "mainfont",
+            "pdf-notes",
+            "notes",
+            "endnotes",
+            "custom_key"
         ]
     );
 }

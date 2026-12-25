@@ -52,7 +52,7 @@ fn compat_mode_answers_native_routes_with_the_pandoc_404() {
 fn native_mode_keeps_the_pandoc_routes() {
     let server = native_server();
     let reply = request(&server, "GET /version HTTP/1.1\r\nHost: localhost\r\n\r\n");
-    assert_eq!((reply.status, reply.body()), (200, "3.14"));
+    assert_eq!((reply.status, reply.body()), (200, "3.15"));
     let reply = post(&server, "/", "application/json", json!({"text":"*hi*"}));
     assert_eq!(reply.json()["output"], "<p><em>hi</em></p>");
     let reply = raw_reply(

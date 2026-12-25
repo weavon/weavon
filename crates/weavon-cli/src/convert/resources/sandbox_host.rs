@@ -117,7 +117,6 @@ impl SandboxHost {
             .chain(settings.epub_cover_image.iter())
             .chain(settings.csl.iter())
             .chain(settings.citation_abbreviations.iter())
-            .chain(&settings.citation_abbreviations_options)
             .cloned()
             .collect();
         for include in settings

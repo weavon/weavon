@@ -4,7 +4,8 @@
 use weavon_archive::zip::{Archive, ArchiveLimits};
 use weavon_ast::walk::{Visitor, Walkable};
 use weavon_ast::{
-    Attr, Block, Caption, Citation, CitationMode, Inline, Meta, MetaValue, Pandoc, Target, Text,
+    Attr, Block, Caption, Citation, CitationMode, Inline, Meta, MetaValue, OrderedMap, Pandoc,
+    Target, Text,
 };
 use weavon_core::shared::stringify;
 use weavon_core::{
@@ -162,7 +163,7 @@ fn citation(id: &str, prefix: &str, suffix: &str, mode: CitationMode) -> Citatio
 }
 
 fn reference(id: &str, title: &str) -> MetaValue {
-    let mut map = std::collections::BTreeMap::new();
+    let mut map = OrderedMap::new();
     map.insert("id".into(), MetaValue::MetaString(id.into()));
     map.insert("type".into(), MetaValue::MetaString("book".into()));
     map.insert("title".into(), MetaValue::MetaInlines(words(title)));

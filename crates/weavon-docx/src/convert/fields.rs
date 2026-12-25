@@ -4,7 +4,7 @@ use weavon_core::shared::{IntoText, text_from};
 
 use crate::Result;
 use weavon_ast::json::{JsonWriter, parse_value};
-use weavon_ast::{Attr, Citation, Inline, MetaValue, Text};
+use weavon_ast::{Attr, Citation, Inline, MetaValue, OrderedMap, Text};
 use weavon_core::Error;
 
 use super::Converter;
@@ -442,7 +442,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         if self.reference_index.contains_key(id) {
             return;
         }
-        let mut map = std::collections::BTreeMap::new();
+        let mut map = OrderedMap::new();
         map.insert("id".into_text(), MetaValue::MetaString(id.into_text()));
         map.insert(
             csl::URIS_KEY.into_text(),

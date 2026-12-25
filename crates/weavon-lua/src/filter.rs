@@ -247,7 +247,7 @@ pub(crate) fn version_hint() -> String {
          version of the filter for Pandoc {}.",
         weavon_core::PANDOC_VERSION,
         weavon_core::PANDOC_VERSION,
-        weavon_ast::json::show_version(&weavon_ast::API_VERSION),
+        weavon_ast::json::show_version(weavon_ast::PANDOC_API_VERSION),
         weavon_core::PANDOC_VERSION,
     )
 }

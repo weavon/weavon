@@ -248,9 +248,7 @@ fn set(
         "cite-method" => s.cite_method = cite_method(&decoded),
         "bibliography" => s.bibliography.extend(paths(decoded, path)),
         "csl" => s.csl = opt_path(decoded, path),
-        "citation-abbreviations" => {
-            s.citation_abbreviations = opt_path(decoded, path);
-        },
+        "citation-abbreviations" => s.citation_abbreviations = opt_path(decoded, path),
         "html-math-method" | "math-method" => {
             s.html_math_method = html_math_method(v, s.native.mode.is_native())?;
         },

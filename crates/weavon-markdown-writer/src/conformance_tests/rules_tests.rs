@@ -677,6 +677,10 @@ fn quoted_yaml_wraps_at_the_requested_width() {
         .collect(),
     );
     doc.meta.0.insert(
+        "multiline".into(),
+        MetaValue::MetaInlines(vec![text("one"), Inline::LineBreak, text("two")]),
+    );
+    doc.meta.0.insert(
         "references".into(),
         MetaValue::MetaList(vec![MetaValue::MetaMap(
             [
@@ -686,10 +690,6 @@ fn quoted_yaml_wraps_at_the_requested_width() {
             .into_iter()
             .collect(),
         )]),
-    );
-    doc.meta.0.insert(
-        "multiline".into(),
-        MetaValue::MetaInlines(vec![text("one"), Inline::LineBreak, text("two")]),
     );
     let prefix = "---\nmultiline: |\n  one\\\n  two\nreferences:\n- id: x\n";
     let title = r#"  title: "Survey: \"quoted\" C:\\\\Tools"#;

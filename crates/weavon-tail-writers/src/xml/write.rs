@@ -1,7 +1,6 @@
-use std::collections::btree_map;
-
 use crate::CrateResult as Result;
 use weavon_archive::xml::{escape_xml_attr, escape_xml_text_quot};
+use weavon_ast::OrderedMap;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::*;
 use weavon_core::{Context, WriterOptions};
@@ -23,7 +22,7 @@ enum Next<'a> {
     Rows(&'a [Row]),
     Cells(&'a [Cell]),
     Metas(&'a [MetaValue]),
-    Entries(Box<btree_map::Iter<'a, Text, MetaValue>>),
+    Entries(Box<ordered_map::Iter<'a, MetaValue>>),
 }
 
 struct XmlWriter<'a> {
@@ -205,7 +204,7 @@ impl<'a> XmlWriter<'a> {
         self.stack.push(Next::EndLines(name));
     }
 
-    fn entries(&mut self, name: &'static str, entries: &'a btree_map::BTreeMap<Text, MetaValue>) {
+    fn entries(&mut self, name: &'static str, entries: &'a OrderedMap<MetaValue>) {
         self.lines(name, Next::Entries(Box::new(entries.iter())));
     }
 

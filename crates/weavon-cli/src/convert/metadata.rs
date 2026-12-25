@@ -8,7 +8,7 @@ use weavon::ast::slicing::EditExt as _;
 use weavon::error::io_error;
 use weavon::shared::{IntoText, text_from};
 
-use weavon::ast::{Inline, Meta, MetaValue, Pandoc};
+use weavon::ast::{Inline, Meta, MetaValue, OrderedMap, Pandoc};
 use weavon::{
     Context, Error, Extension, FormatId, LogMessage, ReaderOptions, Sources, Text, Verbosity,
     formats,
@@ -33,7 +33,7 @@ fn yaml_to_meta(node: &Node, options: &ReaderOptions, context: &mut Context) -> 
             MetaValue::MetaList(out)
         }
         Value::Mapping(entries) => {
-            let mut map = BTreeMap::new();
+            let mut map = OrderedMap::new();
             for (key, value) in entries {
                 map.insert(
                     key.as_str().unwrap_or_default().into_text(),
@@ -230,11 +230,11 @@ pub(super) fn read_metadata_files(
 }
 
 /// Adds the metadata of the metadata files and the `-M` values to the
-/// document metadata.
+/// document metadata. The keys of the files come first. A value of the
+/// document replaces the value of a file at the position of the file key.
 pub(super) fn apply_metadata(doc: &mut Pandoc, from_files: Meta, settings: &Settings) {
-    for (key, value) in from_files.0 {
-        doc.meta.0.entry(key).or_insert(value);
-    }
+    let from_document = std::mem::replace(&mut doc.meta, from_files);
+    doc.meta.0.extend(from_document.0);
     for (key, mut values) in group_by_key(
         settings
             .metadata
@@ -250,12 +250,12 @@ pub(super) fn apply_metadata(doc: &mut Pandoc, from_files: Meta, settings: &Sett
     }
 }
 
-/// Groups the values of each key in the order of the input, with a sorted map,
-/// so that many keys do not take quadratic time.
-pub(super) fn group_by_key<K: Ord, V>(
+/// Groups the values of each key. The keys keep the order of their first
+/// values.
+pub(super) fn group_by_key<K: AsRef<str>, V>(
     entries: impl Iterator<Item = (K, V)>,
-) -> BTreeMap<K, Vec<V>> {
-    let mut grouped: BTreeMap<K, Vec<V>> = BTreeMap::new();
+) -> OrderedMap<Vec<V>, K> {
+    let mut grouped = OrderedMap::<Vec<V>, K>::default();
     for (key, value) in entries {
         grouped.entry(key).or_default().push(value);
     }
@@ -264,6 +264,12 @@ pub(super) fn group_by_key<K: Ord, V>(
 
 /// Sets the metadata fields of `--bibliography`, `--csl` and `--citation-abbreviations`.
 pub(super) fn add_citation_metadata(doc: &mut Pandoc, settings: &Settings) {
+    if let Some(file) = &settings.citation_abbreviations {
+        doc.meta.insert(
+            "citation-abbreviations",
+            MetaValue::MetaString(file.as_str().into_text()),
+        );
+    }
     if !settings.bibliography.is_empty() {
         let files = settings
             .bibliography
@@ -275,17 +281,6 @@ pub(super) fn add_citation_metadata(doc: &mut Pandoc, settings: &Settings) {
     if let Some(csl) = &settings.csl {
         doc.meta
             .insert("csl", MetaValue::MetaString(csl.as_str().into_text()));
-    }
-    // The key of a defaults file replaces the options. As for a repeated
-    // `-M`, one option is a string and more options are a list.
-    // The key of a defaults file replaces the options and `-M`. Each
-    // option is a `-M citation-abbreviations=FILE` in the order of the
-    // command line (`cli::apply`).
-    if let Some(file) = &settings.citation_abbreviations {
-        doc.meta.insert(
-            "citation-abbreviations",
-            MetaValue::MetaString(file.as_str().into_text()),
-        );
     }
 }
 

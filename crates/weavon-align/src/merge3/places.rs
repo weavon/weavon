@@ -49,7 +49,7 @@ fn markers(node: &TreeNode<'_>) -> Vec<(u32, Option<Step>)> {
             }
         }
         NodeRef::Meta(MetaValue::MetaMap(map))
-            if SIDE_KEYS.iter().any(|key| map.contains_key(*key)) =>
+            if SIDE_KEYS.iter().any(|key| map.contains_key(key)) =>
         {
             if let Some(MetaValue::MetaString(text)) = map.get(NUMBER) {
                 found.0.extend(text.parse::<u32>().ok());

@@ -116,7 +116,7 @@ or 'weavon help COMMAND' (or 'weavon COMMAND --help') for command help.
   --json                               Write errors as JSON, and the result too when it has a JSON form
   --error-format=text|json             Write errors as text or JSON (default text)
   --diagnostics=human|json|sarif       Format diagnostics as text, JSON, or SARIF
-  --filter-api=1.22|1.23               Pandoc JSON filter API version (default 1.23)
+  --filter-api=1.22|1.24               Pandoc JSON filter API version (default 1.24)
   --loss-report[=human|json|sarif]     Report content dropped or degraded by conversion
   --loss-report-file=PATH              Write the loss report to PATH
   --depfile=FILE                       Write a Make rule of the outputs and the files they read

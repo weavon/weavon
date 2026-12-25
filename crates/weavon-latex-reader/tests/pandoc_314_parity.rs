@@ -964,7 +964,7 @@ mod tests {
         assert_standalone(
             "latex",
             "\\documentclass{beamer}\n\\title{Main}\n\\subtitle{Sub}\n\\begin{document}\n\\maketitle\n\\end{document}\n",
-            "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"subtitle\" , MetaInlines [ Str \"Sub\" ] )\n          , ( \"title\" , MetaInlines [ Str \"Main\" ] )\n          ]\n    }\n  []\n",
+            "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"title\" , MetaInlines [ Str \"Main\" ] )\n          , ( \"subtitle\" , MetaInlines [ Str \"Sub\" ] )\n          ]\n    }\n  []\n",
         );
         assert_standalone(
             "latex",
@@ -979,12 +979,12 @@ mod tests {
         assert_standalone(
             "latex",
             "\\title{T}\\subtitle{}\n",
-            "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"subtitle\" , MetaInlines [] )\n          , ( \"title\" , MetaInlines [ Str \"T\" ] )\n          ]\n    }\n  []\n",
+            "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"title\" , MetaInlines [ Str \"T\" ] )\n          , ( \"subtitle\" , MetaInlines [] )\n          ]\n    }\n  []\n",
         );
         assert_standalone(
             "latex",
             "\\documentclass{elsarticle}\n\\begin{document}\n\\begin{frontmatter}\n\\title{T}\n\\author{A}\n\\address{Dept., University}\n\\end{frontmatter}\nBody.\n\\end{document}\n",
-            "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"address\"\n            , MetaInlines [ Str \"Dept.,\" , Space , Str \"University\" ]\n            )\n          , ( \"author\" , MetaList [ MetaInlines [ Str \"A\" ] ] )\n          , ( \"title\" , MetaInlines [ Str \"T\" ] )\n          ]\n    }\n  [ Div ( \"\" , [ \"frontmatter\" ] , [] ) []\n  , Para [ Str \"Body.\" ]\n  ]\n",
+            "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"title\" , MetaInlines [ Str \"T\" ] )\n          , ( \"author\" , MetaList [ MetaInlines [ Str \"A\" ] ] )\n          , ( \"address\"\n            , MetaInlines [ Str \"Dept.,\" , Space , Str \"University\" ]\n            )\n          ]\n    }\n  [ Div ( \"\" , [ \"frontmatter\" ] , [] ) []\n  , Para [ Str \"Body.\" ]\n  ]\n",
         );
         assert_standalone(
             "latex",
@@ -994,7 +994,7 @@ mod tests {
         assert_standalone(
             "latex",
             "\\dedication{D}\\publishers{P}\\subject{S}\\titlehead{H}\n\\extratitle{E}\\uppertitleback{U}\\lowertitleback{L}\n",
-            "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"dedication\" , MetaInlines [ Str \"D\" ] )\n          , ( \"extratitle\" , MetaInlines [ Str \"E\" ] )\n          , ( \"lowertitleback\" , MetaInlines [ Str \"L\" ] )\n          , ( \"publishers\" , MetaInlines [ Str \"P\" ] )\n          , ( \"subject\" , MetaInlines [ Str \"S\" ] )\n          , ( \"titlehead\" , MetaInlines [ Str \"H\" ] )\n          , ( \"uppertitleback\" , MetaInlines [ Str \"U\" ] )\n          ]\n    }\n  []\n",
+            "Pandoc\n  Meta\n    { unMeta =\n        fromList\n          [ ( \"dedication\" , MetaInlines [ Str \"D\" ] )\n          , ( \"publishers\" , MetaInlines [ Str \"P\" ] )\n          , ( \"subject\" , MetaInlines [ Str \"S\" ] )\n          , ( \"titlehead\" , MetaInlines [ Str \"H\" ] )\n          , ( \"extratitle\" , MetaInlines [ Str \"E\" ] )\n          , ( \"uppertitleback\" , MetaInlines [ Str \"U\" ] )\n          , ( \"lowertitleback\" , MetaInlines [ Str \"L\" ] )\n          ]\n    }\n  []\n",
         );
     }
 

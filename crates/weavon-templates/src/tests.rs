@@ -1,6 +1,7 @@
 //! Tests: the ported `doctemplates` tests and the oracle cases.
 
 use std::collections::BTreeMap;
+use weavon_ast::OrderedMap;
 
 use serde_json::Value;
 use weavon_layout::{Doc, hsep, literal};
@@ -361,7 +362,7 @@ fn meta_conversion() {
         "l",
         MetaValue::MetaList(vec![MetaValue::MetaInlines(vec![Inline::Str("x".into())])]),
     );
-    let mut nested = BTreeMap::new();
+    let mut nested = OrderedMap::new();
     nested.insert("k".into(), MetaValue::MetaBlocks(Vec::new()));
     meta.insert("m", MetaValue::MetaMap(nested));
     let mut inlines = |xs: &[Inline]| -> Doc {

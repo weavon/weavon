@@ -11,10 +11,8 @@ pub(crate) use crate::object::ActiveObjects;
 pub(crate) use budget::Budget;
 pub use budget::{AST_BYTE_LIMIT_MESSAGE, AST_NODE_LIMIT_MESSAGE};
 
-use std::collections::BTreeMap;
-
 use mlua::{Lua, Table, Value};
-use weavon_ast::{Block, Inline, Text};
+use weavon_ast::{Block, Inline, OrderedMap, Text};
 
 use crate::object::Node;
 use crate::push;
@@ -607,19 +605,37 @@ impl Cx<'_> {
         Ok(pairs)
     }
 
-    fn map<V>(
+    /// Reads the pairs of a table in a fixed order: first each key with a
+    /// position from [`push::set_ordered`], then the other keys in the order
+    /// of `K`.
+    pub(crate) fn ordered_pairs<K: Ord, V>(
         &self,
         value: &Value,
-        item: impl FnMut(&Value) -> Peek<V>,
-    ) -> Peek<BTreeMap<Text, V>> {
-        let pairs = self.key_value_pairs(value, |key| self.text(key), item);
-        retrieving("Map", pairs).map(|pairs| {
-            let mut out = BTreeMap::new();
-            for (k, v) in pairs {
-                out.insert(k, v);
-            }
-            out
-        })
+        mut key: impl FnMut(&Value) -> Peek<K>,
+        mut item: impl FnMut(&Value) -> Peek<V>,
+    ) -> Peek<impl Iterator<Item = (K, V)>> {
+        let positions = match push::registry_table(self.lua, push::KEY_POSITIONS)?.raw_get(value)? {
+            Value::Table(positions) => Some(positions),
+            _ => None,
+        };
+        let mut entries = Vec::new();
+        self.for_each_pair(value, &mut |k, v| {
+            let position = match &positions {
+                Some(positions) => positions.raw_get::<Option<usize>>(k)?,
+                None => None,
+            };
+            let k = retrieving("key", key(k))?;
+            let v = retrieving("value", item(v))?;
+            entries.push(((position.unwrap_or(usize::MAX), k), v));
+            Ok(())
+        })?;
+        entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+        Ok(entries.into_iter().map(|((_, k), v)| (k, v)))
+    }
+
+    fn map<V>(&self, value: &Value, item: impl FnMut(&Value) -> Peek<V>) -> Peek<OrderedMap<V>> {
+        let pairs = self.ordered_pairs(value, |key| self.text(key), item);
+        retrieving("Map", pairs).map(OrderedMap::from_iter)
     }
 
     /// Reads a shared `Inline` object (`O(1)` when unmodified).

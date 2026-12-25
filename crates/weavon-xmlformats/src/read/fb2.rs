@@ -108,57 +108,64 @@ impl<'a> Read<'a, '_> {
         skips
     }
 
+    /// Reads the fields in the order of the document, and the authors last.
     fn fb2_meta(&mut self, info: &'a Element, depth: usize) -> Result<()> {
-        for &(tag, key) in &[("book-title", "title"), ("date", "date")] {
-            if let Some(child) = info.child_local(tag) {
-                self.meta_inlines(key, child, depth)?;
-            }
-        }
         let compat = self.context.compat_mode().is_compat();
-        let authors: Vec<_> = info
-            .children_local("author")
-            .map(|el| {
-                MetaValue::MetaInlines(if compat {
-                    author(el)
-                } else {
-                    words(&name_parts(
-                        el,
-                        &["first-name", "middle-name", "last-name", "nickname"],
-                    ))
-                })
-            })
-            .collect();
+        let mut authors = Vec::new();
+        for child in info.elements() {
+            let (key, value) = match name(child) {
+                "author" => {
+                    authors.push(MetaValue::MetaInlines(if compat {
+                        author(child)
+                    } else {
+                        words(&name_parts(
+                            child,
+                            &["first-name", "middle-name", "last-name", "nickname"],
+                        ))
+                    }));
+                    continue;
+                }
+                "book-title" => (
+                    "title",
+                    MetaValue::MetaInlines(self.inlines(&child.children, depth)?),
+                ),
+                "date" => (
+                    "date",
+                    MetaValue::MetaInlines(self.inlines(&child.children, depth)?),
+                ),
+                "annotation" => (
+                    "abstract",
+                    MetaValue::MetaBlocks(self.blocks(&child.children, 1, depth)?),
+                ),
+                "keywords" => (
+                    "keywords",
+                    MetaValue::MetaList(
+                        child
+                            .all_text()
+                            .split(',')
+                            .map(|word| {
+                                MetaValue::MetaString(weavon_core::shared::text_from(word.trim()))
+                            })
+                            .collect(),
+                    ),
+                ),
+                "coverpage" => {
+                    let Some(image) = child.child_local("image") else {
+                        continue;
+                    };
+                    (
+                        "cover-image",
+                        MetaValue::MetaString(weavon_core::shared::text_from(
+                            attr(image, "href").trim_start_matches('#'),
+                        )),
+                    )
+                }
+                _ => continue,
+            };
+            self.meta.insert(key, value);
+        }
         if !authors.is_empty() {
             self.meta.insert("author", MetaValue::MetaList(authors));
-        }
-        if let Some(annotation) = info.child_local("annotation") {
-            let blocks = self.blocks(&annotation.children, 1, depth)?;
-            self.meta.insert("abstract", MetaValue::MetaBlocks(blocks));
-        }
-        if let Some(keywords) = info.child_local("keywords") {
-            self.meta.insert(
-                "keywords",
-                MetaValue::MetaList(
-                    keywords
-                        .all_text()
-                        .split(',')
-                        .map(|word| {
-                            MetaValue::MetaString(weavon_core::shared::text_from(word.trim()))
-                        })
-                        .collect(),
-                ),
-            );
-        }
-        if let Some(image) = info
-            .child_local("coverpage")
-            .and_then(|page| page.child_local("image"))
-        {
-            self.meta.insert(
-                "cover-image",
-                MetaValue::MetaString(weavon_core::shared::text_from(
-                    attr(image, "href").trim_start_matches('#'),
-                )),
-            );
         }
         Ok(())
     }

@@ -1,7 +1,7 @@
 //! The Pandoc document model for Weavon.
 //!
 //! This crate defines the same abstract syntax tree (AST) as the Haskell
-//! package `pandoc-types` 1.23.1.2, which <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses. The JSON form of
+//! package `pandoc-types` at API version 1.24, which <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> uses. The JSON form of
 //! the tree is the same as the output of `pandoc -t json`.
 //!
 //! ```

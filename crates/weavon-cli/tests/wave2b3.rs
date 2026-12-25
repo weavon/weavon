@@ -228,7 +228,7 @@ fn parity_i_cli_40_citation_abbreviations_json_suffix() {
         "hi\n",
     );
     assert_eq!(r_rep.code, 99, "stderr={}", r_rep.stderr);
-    assert_eq!(r_rep.stderr, "File 'z q.json' not found in resource path\n");
+    assert_eq!(r_rep.stderr, "File 'q.json' not found in resource path\n");
 
     // Existing file with implicit .json succeeds while keeping un-suffixed metadata in AST.
     work.write("abbr.json", r#"{"default":{}}"#);

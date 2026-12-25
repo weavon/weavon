@@ -9,7 +9,7 @@ use std::io::Write;
 
 use weavon_ast::json::value_to_json;
 use weavon_ast::{
-    API_VERSION, Attr, Block, Caption, Cell, ColSpec, Inline, Meta, MetaValue, Row, Table,
+    Attr, Block, Caption, Cell, ColSpec, Inline, Meta, MetaValue, PANDOC_API_VERSION, Row, Table,
     TableBody, TableFoot, TableHead,
 };
 
@@ -23,16 +23,24 @@ pub(crate) struct DocumentWriter<'a> {
     has_block: Vec<bool>,
 }
 
+/// The metadata with its keys in alphabetical order, so that the output does
+/// not depend on the order in which a reader finds the fields.
+fn sorted_meta(meta: &Meta) -> Meta {
+    let mut meta = meta.clone();
+    meta.0.sort_keys();
+    meta
+}
+
 impl<'a> DocumentWriter<'a> {
     pub(crate) fn new(out: &'a mut dyn Write, meta: &Meta) -> Result<Self, MailError> {
-        let [major, minor, patch, build] = API_VERSION;
         let mut doc = DocumentWriter {
             out,
             has_block: vec![false],
         };
         let start = format!(
-            "{{\"pandoc-api-version\":[{major},{minor},{patch},{build}],\"meta\":{},\"blocks\":[",
-            value_to_json(meta)
+            "{{\"pandoc-api-version\":{},\"meta\":{},\"blocks\":[",
+            value_to_json(PANDOC_API_VERSION),
+            value_to_json(&sorted_meta(meta))
         );
         doc.write(start.as_bytes())?;
         Ok(doc)

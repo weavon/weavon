@@ -5,7 +5,7 @@ use std::io;
 use std::path::Path;
 
 use weavon_archive::media::sha1_hex;
-use weavon_ast::{Attr, Block, Inline, MetaValue, Pandoc, Target};
+use weavon_ast::{Attr, Block, Inline, MetaValue, OrderedMap, Pandoc, Target};
 use weavon_core::{
     Context, Error, Host, MediaItem, Output, ProcessOutput, ProcessRequest, Result, Text,
     WriterOptions,
@@ -783,7 +783,7 @@ fn wkhtmltopdf_uses_only_text_metadata_for_page_flags() -> Result<()> {
     doc.meta
         .insert("pagetitle", MetaValue::MetaString("Browser title".into()));
     doc.meta
-        .insert("margin-top", MetaValue::MetaMap(BTreeMap::new()));
+        .insert("margin-top", MetaValue::MetaMap(OrderedMap::new()));
     doc.meta.insert(
         "margin-right",
         MetaValue::MetaInlines(vec![Inline::Str("2cm".into())]),

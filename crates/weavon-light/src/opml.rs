@@ -27,10 +27,13 @@ pub(crate) fn read(input: &str, options: &ReaderOptions, context: &mut Context) 
         check_tags(input)?;
     }
     let mut meta = Meta::default();
-    for field in ["title", "date"] {
-        meta.insert(field, MetaValue::MetaInlines(Vec::new()));
+    for (field, value) in [
+        ("date", MetaValue::MetaInlines(Vec::new())),
+        ("author", MetaValue::MetaList(Vec::new())),
+        ("title", MetaValue::MetaInlines(Vec::new())),
+    ] {
+        meta.insert(field, value);
     }
-    meta.insert("author", MetaValue::MetaList(Vec::new()));
 
     let Some(Reader::Text(markdown)) = weavon_markdown::reader("markdown") else {
         return Err(crate::BoxError::from(Error::UnknownReader(
