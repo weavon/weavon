@@ -297,8 +297,8 @@ impl W<'_> {
 
     pub(crate) fn write_line_break(&mut self) {
         let commonmark = self.variant == Variant::Commonmark;
-        if self.in_heading && !commonmark {
-            if self.in_script {
+        if self.in_heading && !self.heading_has_breaks {
+            if self.in_script && !commonmark {
                 self.out.text("\\ ");
             } else {
                 self.out.space();
@@ -568,7 +568,11 @@ impl W<'_> {
             (Some(_), true) => ("\\\\[", "\\\\]"),
             (Some(_), false) => ("\\\\(", "\\\\)"),
         };
-        self.out.parts(&[open, text, close]);
+        if !display && ends_with_tex_comment(text) {
+            self.out.parts(&[open, text, "\n", close]);
+        } else {
+            self.out.parts(&[open, text, close]);
+        }
         Ok(())
     }
 
@@ -586,12 +590,13 @@ impl W<'_> {
     fn math_fallback(&mut self, kind: MathType, tex: &str) -> Result<()> {
         let display = kind == MathType::DisplayMath;
         let remaining = self.max_depth.saturating_sub(self.depth);
-        let mut inlines = match weavon_math::to_inlines(kind, tex, remaining) {
+        let trimmed = tex.trim();
+        let mut inlines = match weavon_math::to_inlines(kind, trimmed, remaining) {
             Ok(inlines) => inlines,
             Err(error) => {
                 self.messages.push(LogMessage::CouldNotConvertTexMath(
                     text_from(tex),
-                    error.detail(tex).into_text(),
+                    error.detail(trimmed).into_text(),
                 ));
                 let delimiter = if display { "$$" } else { "$" };
                 vec![Inline::Str(
@@ -828,6 +833,20 @@ impl W<'_> {
         }
         self.write_inlines(content, false)
     }
+}
+
+/// Tells whether the last line of `text` contains an unescaped TeX `%` comment.
+fn ends_with_tex_comment(text: &str) -> bool {
+    let last_line = text.rsplit('\n').next().unwrap_or(text);
+    let mut backslashes = 0usize;
+    for b in last_line.bytes() {
+        match b {
+            b'\\' => backslashes += 1,
+            b'%' if backslashes.is_multiple_of(2) => return true,
+            _ => backslashes = 0,
+        }
+    }
+    false
 }
 
 /// The white space of Haskell's `isSpace`.

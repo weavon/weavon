@@ -198,7 +198,7 @@ fn alphabetic_numbers_wrap_after_z() {
 #[test]
 fn a_line_break_in_a_commonmark_heading() {
     let blocks = r##"[{"t":"Header","c":[4,["",[],[]],[{"t":"Str","c":"a"},{"t":"LineBreak"},{"t":"Str","c":"b"}]]},{"t":"Header","c":[1,["",[],[]],[{"t":"Str","c":"c"},{"t":"LineBreak"},{"t":"Str","c":"dd"}]]}]"##;
-    assert_eq!(write_json("gfm", blocks), "#### a\\\nb\n\nc\\\ndd\n==");
+    assert_eq!(write_json("gfm", blocks), "#### a b\n\nc\\\ndd\n==");
 }
 /// Writes JSON blocks in a format with extension changes, with the
 /// reference options of a command line.
