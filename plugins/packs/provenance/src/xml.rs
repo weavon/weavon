@@ -72,29 +72,6 @@ impl Writer {
     }
 }
 
-/// The fuel to parse `bytes` as XML. The number is a little above the measured fuel.
-pub(crate) fn units(bytes: &[u8]) -> u64 {
-    const UNITS_PER_BYTE: u64 = 55;
-    const UNITS_PER_NAMESPACE: u64 = 18_000;
-    const UNITS: [u16; 256] = {
-        let mut units = [0; 256];
-        units[b'<' as usize] = 700;
-        units[b'/' as usize] = 300;
-        units[b'=' as usize] = 1_000;
-        units[b'&' as usize] = 1_300;
-        units[b'\r' as usize] = 110;
-        units
-    };
-    let mut units = bytes.len() as u64 * UNITS_PER_BYTE;
-    for (at, &byte) in bytes.iter().enumerate() {
-        units += u64::from(UNITS[usize::from(byte)]);
-        if byte == b'x' && bytes[at..].starts_with(b"xmlns") {
-            units += UNITS_PER_NAMESPACE;
-        }
-    }
-    units
-}
-
 /// The text of `element` when it has one piece of text and no element.
 pub(crate) fn plain_text(element: &XmlElement) -> &str {
     use weavon_archive::xml::XmlNode;

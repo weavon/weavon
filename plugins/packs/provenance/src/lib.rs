@@ -29,11 +29,10 @@ pub mod digest;
 pub mod discovery;
 pub mod finding;
 mod page;
+mod parse;
 pub mod preservation;
 pub mod spacing;
 mod xml;
-
-use std::mem::ManuallyDrop;
 
 use weavon_plugin_kit::work::check_fuel;
 use weavon_plugin_kit::xml::{MAX_XML_BYTES, SNIFF_BYTES, local, root_name};
@@ -69,6 +68,7 @@ pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
     if c2pa::is_container(&head) {
         return c2pa::write(input, output);
     }
+    check_fuel(head.len() as u64 * UNITS_PER_HEAD_BYTE)?;
     if let Some(root) = root_name(&head) {
         let write = match local(&root) {
             "Root" | "EDRM" if edrm::is_load_file(&head) => edrm::write,
@@ -76,14 +76,7 @@ pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
             "mets" => mets::write,
             _ => return Err(Failure::UnknownFormat),
         };
-        check_fuel(input.len().saturating_mul(UNITS_PER_READ_BYTE))?;
-        let bytes = read_all(input, MAX_XML_BYTES)?;
-        let units = xml::units(&bytes);
-        check_fuel(units)?;
-        // The run ends after the document, so it uses no fuel to release the document.
-        let document = ManuallyDrop::new(weavon_plugin_kit::xml::parse(&bytes, false)?);
-        // The checks of the document use less than a half of these units.
-        check_fuel(units / 2)?;
+        let document = parse::parse(&read_all(input, MAX_XML_BYTES)?)?;
         return write(document.root(), output);
     }
     check_fuel(input.len().saturating_mul(UNITS_PER_BYTE_OF_TEXT_FILE))?;
@@ -94,9 +87,9 @@ pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
     )
 }
 
-/// The measured fuel to get one byte of an XML file from the host, before the parser
-/// starts.
-const UNITS_PER_READ_BYTE: u64 = 35;
+/// The measured fuel to find the root element in the slowest text, for each byte of the
+/// head.
+const UNITS_PER_HEAD_BYTE: u64 = 180;
 /// The measured fuel for one byte of a text file with its output. No text file needs
 /// less.
 const UNITS_PER_BYTE_OF_TEXT_FILE: u64 = 64;
