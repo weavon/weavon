@@ -16,7 +16,7 @@ use crate::styles::{StyleNames, heading_info};
 mod lists;
 mod mark_merge;
 
-use self::lists::ListRoot;
+use self::lists::{ListRoot, OpenItem, is_list_continuation};
 
 impl<'a, 'b> Converter<'a, 'b> {
     pub(super) fn build_blocks(
@@ -156,7 +156,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
 
             if is_source_code_style(&p.style_names) && !p.style_names.is_blockquote() {
-                idx = self.emit_source_code(merged, idx, blocks);
+                idx = self.emit_source_code_with(merged, idx, None, blocks);
                 continue;
             }
 
@@ -216,7 +216,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
 
             if is_blockquote_para(p) {
-                let (end, definition) = self.emit_blockquote(merged, idx, blocks);
+                let (end, definition) = self.emit_blockquote_with(merged, idx, None, blocks);
                 has_definitions |= definition;
                 idx = end;
                 continue;
@@ -267,10 +267,11 @@ impl<'a, 'b> Converter<'a, 'b> {
         idx + 1 + usize::from(caption_idx.is_some())
     }
 
-    fn emit_source_code(
-        &mut self,
+    fn emit_source_code_with(
+        &self,
         merged: &mut [BodyItem],
         idx: usize,
+        open: Option<OpenItem>,
         blocks: &mut Vec<Block>,
     ) -> usize {
         let BodyItem::Para(p) = &merged[idx] else {
@@ -281,6 +282,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             let name_text: Text = name.into_text();
             let rule = p.rule;
             let code = take_source_code_text(merged, idx);
+            let extra = take_extra(merged, idx);
             blocks.push(Block::div(
                 Attr::new("", vec![], vec![("custom-style".into_text(), name_text)]),
                 vec![Block::code_block(Attr::default(), code)],
@@ -288,14 +290,22 @@ impl<'a, 'b> Converter<'a, 'b> {
             if rule {
                 blocks.push(Block::HorizontalRule);
             }
-            blocks.extend(take_extra(merged, idx));
+            blocks.extend(extra);
             return idx + 1;
         }
         let mut rule = p.rule;
         let mut joined = take_source_code_text(merged, idx);
+        let extra = take_extra(merged, idx);
         let mut end = idx + 1;
         while !rule && let Some(BodyItem::Para(next_p)) = merged.get_mut(end) {
-            if is_source_code_style(&next_p.style_names) && !next_p.style_names.is_blockquote() {
+            let cont = open.is_none_or(|o| {
+                self.para_list_info(next_p).is_none()
+                    && is_list_continuation(next_p, o.root_ilvl, o.indent)
+            });
+            if cont
+                && is_source_code_style(&next_p.style_names)
+                && !next_p.style_names.is_blockquote()
+            {
                 joined.push('\n');
                 append_source_code_inlines(&mut next_p.inlines, &mut joined);
                 rule = next_p.rule;
@@ -310,7 +320,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         if rule {
             blocks.push(Block::HorizontalRule);
         }
-        blocks.extend(take_extra(merged, idx));
+        blocks.extend(extra);
         end
     }
 
@@ -389,17 +399,22 @@ impl<'a, 'b> Converter<'a, 'b> {
         blocks.extend(take_extra(merged, idx));
     }
 
-    fn emit_blockquote(
-        &mut self,
+    fn emit_blockquote_with(
+        &self,
         merged: &mut [BodyItem],
         idx: usize,
+        open: Option<OpenItem>,
         blocks: &mut Vec<Block>,
     ) -> (usize, bool) {
         let BodyItem::Para(p) = &merged[idx] else {
             return (idx + 1, false);
         };
         let style_name = primary_style_name(&p.style_names).map(Text::new);
-        let definition = definition_class(&p.style_names);
+        let definition = if open.is_none() {
+            definition_class(&p.style_names)
+        } else {
+            None
+        };
         let explicit = p.props.has_explicit_style;
         let mut rule = p.rule;
         let mut quote_paras: Vec<Block> = Vec::new();
@@ -418,14 +433,26 @@ impl<'a, 'b> Converter<'a, 'b> {
             end = idx + 1;
         } else {
             while let Some(BodyItem::Para(cur_p)) = merged.get(end) {
-                if end > idx
-                    && (definition.is_some()
-                        || definition_class(&cur_p.style_names).is_some()
-                        || !(is_blockquote_para(cur_p)
-                            && (is_source_code_style(&cur_p.style_names)
-                                || !cur_p.inlines.is_empty())))
-                {
-                    break;
+                if end > idx {
+                    let keep = match open {
+                        Some(o) => {
+                            self.para_list_info(cur_p).is_none()
+                                && cur_p.style_names.is_blockquote()
+                                && is_list_continuation(cur_p, o.root_ilvl, o.indent)
+                                && (is_source_code_style(&cur_p.style_names)
+                                    || !cur_p.inlines.is_empty())
+                        }
+                        None => {
+                            definition.is_none()
+                                && definition_class(&cur_p.style_names).is_none()
+                                && is_blockquote_para(cur_p)
+                                && (is_source_code_style(&cur_p.style_names)
+                                    || !cur_p.inlines.is_empty())
+                        }
+                    };
+                    if !keep {
+                        break;
+                    }
                 }
                 let is_code = is_source_code_style(&cur_p.style_names);
                 rule = cur_p.rule;
@@ -434,7 +461,12 @@ impl<'a, 'b> Converter<'a, 'b> {
                     extras.extend(take_extra(merged, end));
                     end += 1;
                     while !rule && let Some(BodyItem::Para(next_p)) = merged.get_mut(end) {
-                        if is_source_code_style(&next_p.style_names)
+                        let cont = open.is_none_or(|o| {
+                            self.para_list_info(next_p).is_none()
+                                && is_list_continuation(next_p, o.root_ilvl, o.indent)
+                        });
+                        if cont
+                            && is_source_code_style(&next_p.style_names)
                             && next_p.style_names.is_blockquote()
                         {
                             joined.push('\n');

@@ -23,8 +23,9 @@ mod scan;
 use self::bodies::{parse_abstract_num_body, parse_num_body, parse_overrides_slice};
 use self::lazy::try_parse_lazy;
 use self::scan::{
-    consume_close_tag, parse_ascii_i64, parse_ascii_u32, read_tag_name, scan_single_w_attr,
-    scan_tag_attrs, skip_balanced_element, skip_ws,
+    consume_close_tag, next_child, parse_ascii_i64, parse_ascii_u32, read_tag_name,
+    scan_single_w_attr, scan_tag_attrs, scan_val_and_skip, skip_balanced_element,
+    skip_element_after_name, skip_tag_attrs, skip_ws,
 };
 
 /// Maximum dense lookup table size for numeric `w:numId` values before falling back to a map.

@@ -23,7 +23,7 @@ pub(super) struct Layer {
     pub(super) needs_content: bool,
 }
 
-type Index = HashMap<u64, VecDeque<i64>>;
+type Index = HashMap<u64, Vec<i64>>;
 
 /// Nested wrappers, from the outer one to the inner one.
 #[derive(Debug, Default)]
@@ -130,7 +130,7 @@ impl Layers {
     pub(super) fn shared_places(
         &self,
         other: &Layers,
-        is_shared: impl Fn(&Inline) -> bool,
+        is_shared: &dyn Fn(&Inline) -> bool,
     ) -> Vec<i64> {
         if self.layer_count <= other.layer_count {
             let shares = |layer: &Layer| {
@@ -167,8 +167,9 @@ impl Layers {
         layers.sum()
     }
 
-    pub(super) fn remove_all(&mut self, places: impl IntoIterator<Item = i64>) -> Vec<Layer> {
-        let removed = places.into_iter().filter_map(|place| self.remove(place));
+    #[inline(never)]
+    pub(super) fn remove_all(&mut self, places: &mut dyn Iterator<Item = i64>) -> Vec<Layer> {
+        let removed = places.filter_map(|place| self.remove(place));
         let removed = removed.collect();
         self.drop_empty_slots();
         removed
@@ -220,7 +221,7 @@ impl Layers {
                 return;
             }
             count -= layer.count;
-            self.remove_all([place]);
+            self.remove_all(&mut std::iter::once(place));
         }
     }
 
@@ -230,17 +231,17 @@ impl Layers {
             let places: Vec<i64> = layers
                 .filter_map(|(place, layer)| layer.needs_content.then_some(place))
                 .collect();
-            self.remove_all(places);
+            self.remove_all(&mut places.into_iter());
         }
     }
 
-    pub(super) fn split_after(&mut self, ends: impl Fn(&Inline) -> bool) -> Layers {
+    pub(super) fn split_after(&mut self, ends: fn(&Inline) -> bool) -> Layers {
         let end = self.layers().rev().find(|(_, layer)| ends(&layer.wrapper));
         let Some(end) = end.map(|(place, _)| place) else {
             return std::mem::take(self);
         };
         let mut inner = Layers::default();
-        for layer in self.remove_all((end + 1..self.places().end).rev()) {
+        for layer in self.remove_all(&mut (end + 1..self.places().end).rev()) {
             inner.push(Edge::Start, layer);
         }
         inner
@@ -273,9 +274,9 @@ impl Layers {
 
 fn add_place(index: &mut Index, place: i64, wrapper: &Inline) {
     let places = index.entry(hash(index, wrapper)).or_default();
-    match places.front() {
-        Some(&first) if place < first => places.push_front(place),
-        _ => places.push_back(place),
+    match places.first() {
+        Some(&first) if place < first => places.insert(0, place),
+        _ => places.push(place),
     }
 }
 

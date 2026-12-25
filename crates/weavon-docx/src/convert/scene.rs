@@ -657,13 +657,16 @@ impl SceneFill {
 
     fn drawings(&mut self, ns: &DocxNs, el: ElemRef<'_>, format: RunFormatId, out: &mut ParaRuns) {
         out.has_drawing = true;
-        let frames: Vec<_> = if ns.is_w(el, "drawing") {
-            el.elements()
-                .filter_map(|c| Some((c, Frame::of_drawing(ns, c)?)))
-                .collect()
+        let mut frames = Vec::new();
+        if ns.is_w(el, "drawing") {
+            for c in el.elements() {
+                if let Some(frame) = Frame::of_drawing(ns, c) {
+                    frames.push((c, frame));
+                }
+            }
         } else {
-            vec![(el, Frame::of_vml(ns, el))]
-        };
+            frames.push((el, Frame::of_vml(ns, el)));
+        }
         for (container, frame) in frames {
             let parts = if self.in_body {
                 Vec::new()
@@ -871,24 +874,30 @@ fn leaf_paths(block: &Block, path: TreePath, out: &mut Vec<TreePath>, depth: usi
 /// The WordprocessingML children of `parent`. An `mc:AlternateContent` gives
 /// the children of its first `mc:Choice` that has such an element. If there is
 /// none, it gives the children of its `mc:Fallback`.
-fn shown_children<'a>(ns: &DocxNs, parent: ElemRef<'a>) -> impl Iterator<Item = ElemRef<'a>> {
-    parent
-        .elements()
-        .flat_map(move |child| {
+#[inline(never)]
+fn shown_children<'a>(ns: &DocxNs, parent: ElemRef<'a>) -> Vec<ElemRef<'a>> {
+    let mut out = Vec::new();
+    for child in parent.elements() {
+        if ns.is_mc(child, "AlternateContent") {
             let branch = |name| {
-                let mut branches = child.elements().filter(move |c| ns.is_mc(*c, name));
-                branches.find(|branch| branch.elements().any(|c| ns.in_w(c)))
+                child
+                    .elements()
+                    .find(|&c| ns.is_mc(c, name) && c.elements().any(|inner| ns.in_w(inner)))
             };
-            let shown = ns
-                .is_mc(child, "AlternateContent")
-                .then(|| branch("Choice").or_else(|| branch("Fallback")))
-                .flatten();
-            let itself = shown.is_none().then_some(child);
-            itself
-                .into_iter()
-                .chain(shown.into_iter().flat_map(ElemRef::elements))
-        })
-        .filter(|c| ns.in_w(*c))
+            if let Some(shown) = branch("Choice").or_else(|| branch("Fallback")) {
+                for inner in shown.elements() {
+                    if ns.in_w(inner) {
+                        out.push(inner);
+                    }
+                }
+                continue;
+            }
+        }
+        if ns.in_w(child) {
+            out.push(child);
+        }
+    }
+    out
 }
 
 fn positional_tab(ns: &DocxNs, ptab: ElemRef<'_>) -> RunKind {

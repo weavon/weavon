@@ -74,17 +74,18 @@ fn try_parse_lazy_borrowed(
 
     let mut w_uri: Option<&[u8]> = None;
     let mut other_ns_uris: Vec<&[u8]> = Vec::new();
-    let (after_root, root_empty) = scan_tag_attrs(bytes, after_root_name, true, |key, vs, ve| {
-        if key == b"xmlns:w" {
-            if w_uri.is_some() {
-                return false;
+    let (after_root, root_empty) =
+        scan_tag_attrs(bytes, after_root_name, true, &mut |key, vs, ve| {
+            if key == b"xmlns:w" {
+                if w_uri.is_some() {
+                    return false;
+                }
+                w_uri = Some(bytes.at(vs..ve));
+            } else if key == b"xmlns" || key.starts_with(b"xmlns:") {
+                other_ns_uris.push(bytes.at(vs..ve));
             }
-            w_uri = Some(bytes.at(vs..ve));
-        } else if key == b"xmlns" || key.starts_with(b"xmlns:") {
-            other_ns_uris.push(bytes.at(vs..ve));
-        }
-        true
-    })?;
+            true
+        })?;
     let Some(w_uri) = w_uri else {
         return Some(LazyParts::Empty);
     };
@@ -249,11 +250,7 @@ fn scan_numbering_children(
                 scan.push_num(source.at(ns_s..ns_e), entry);
             }
         } else {
-            let (after_open, empty) = scan_tag_attrs(bytes, after_name, false, |_, _, _| true)?;
-            pos = after_open;
-            if !empty {
-                pos = skip_balanced_element(bytes, pos, tag_name, child_max_depth)?;
-            }
+            pos = skip_element_after_name(bytes, after_name, tag_name, child_max_depth)?;
         }
     }
 }

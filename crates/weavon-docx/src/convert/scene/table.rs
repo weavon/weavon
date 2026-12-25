@@ -51,6 +51,7 @@ pub(super) struct TableProps {
 type Margins = [Option<Length>; 4];
 
 impl TableProps {
+    #[inline(never)]
     pub(super) fn read(ns: &DocxNs, tbl_pr: ElemRef<'_>) -> Self {
         let mut props = Self::default();
         if let Some(borders) = ns.w_child(tbl_pr, "tblBorders") {
@@ -119,6 +120,7 @@ pub(super) struct SourceTable {
 /// Reads a `w:tbl` over its table style. A cell side comes from `w:tcBorders`,
 /// then from `w:tblPr`, then from the style. Returns `None` for a table with
 /// no columns.
+#[inline(never)]
 pub(super) fn read(
     ns: &DocxNs,
     tbl: ElemRef<'_>,

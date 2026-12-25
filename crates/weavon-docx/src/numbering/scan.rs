@@ -63,11 +63,12 @@ pub(super) fn parse_ascii_i64(s: &str) -> Option<i64> {
 /// Invokes `on_attr(name, val_start, val_end)` for each attribute.
 /// Returns `Some((after_tag_pos, is_self_closing))` on clean attribute syntax without
 /// `&` entities or `xmlns` (unless `allow_xmlns`), or `None` to trigger fallback.
+#[inline(never)]
 pub(super) fn scan_tag_attrs(
     bytes: &[u8],
     mut pos: usize,
     allow_xmlns: bool,
-    mut on_attr: impl FnMut(&[u8], usize, usize) -> bool,
+    on_attr: &mut dyn FnMut(&[u8], usize, usize) -> bool,
 ) -> Option<(usize, bool)> {
     let len = bytes.len();
     let mut first_key: Option<&[u8]> = None;
@@ -162,10 +163,30 @@ pub(super) fn scan_tag_attrs(
     }
 }
 
-type ByteSpan = (usize, usize);
+pub(super) type ByteSpan = (usize, usize);
+
+#[inline(never)]
+pub(super) fn skip_tag_attrs(bytes: &[u8], pos: usize) -> Option<(usize, bool)> {
+    scan_tag_attrs(bytes, pos, false, &mut |_, _, _| true)
+}
+
+#[inline(never)]
+pub(super) fn skip_element_after_name(
+    bytes: &[u8],
+    after_name: usize,
+    tag_name: &[u8],
+    max_depth: usize,
+) -> Option<usize> {
+    let (after_open, empty) = skip_tag_attrs(bytes, after_name)?;
+    if empty {
+        Some(after_open)
+    } else {
+        skip_balanced_element(bytes, after_open, tag_name, max_depth)
+    }
+}
 
 /// Reads a single `w:local` (or unqualified `local`) attribute value span from a start tag.
-#[inline]
+#[inline(never)]
 pub(super) fn scan_single_w_attr(
     bytes: &[u8],
     pos: usize,
@@ -174,7 +195,7 @@ pub(super) fn scan_single_w_attr(
 ) -> Option<(usize, bool, Option<ByteSpan>)> {
     let mut qualified: Option<(usize, usize)> = None;
     let mut unqualified: Option<(usize, usize)> = None;
-    let (after, empty) = scan_tag_attrs(bytes, pos, false, |key, vs, ve| {
+    let (after, empty) = scan_tag_attrs(bytes, pos, false, &mut |key, vs, ve| {
         if key == w_key && qualified.is_none() {
             qualified = Some((vs, ve));
         } else if key == plain_key && unqualified.is_none() {
@@ -183,6 +204,38 @@ pub(super) fn scan_single_w_attr(
         true
     })?;
     Some((after, empty, qualified.or(unqualified)))
+}
+
+#[inline(never)]
+pub(super) fn scan_val_and_skip(
+    bytes: &[u8],
+    after_name: usize,
+    tag_name: &[u8],
+    max_depth: usize,
+) -> Option<(usize, Option<ByteSpan>)> {
+    let (after_open, empty, val) = scan_single_w_attr(bytes, after_name, b"w:val", b"val")?;
+    let next = if empty {
+        after_open
+    } else {
+        skip_balanced_element(bytes, after_open, tag_name, max_depth)?
+    };
+    Some((next, val))
+}
+
+#[inline(never)]
+pub(super) fn next_child<'a>(
+    bytes: &'a [u8],
+    pos: usize,
+    close_tag: &[u8],
+) -> Option<Result<(&'a [u8], usize), usize>> {
+    let pos = skip_ws(bytes, pos);
+    if pos + 1 >= bytes.len() || bytes.copy_at(pos) != b'<' {
+        return None;
+    }
+    if bytes[pos + 1] == b'/' {
+        return Some(Err(consume_close_tag(bytes, pos + 2, close_tag)?));
+    }
+    Some(Ok(read_tag_name(bytes, pos + 1)?))
 }
 
 #[inline]
@@ -259,7 +312,7 @@ pub(super) fn skip_balanced_element<'a>(
             }
         } else {
             let (child_name, after_name) = read_tag_name(bytes, pos + 1)?;
-            let (after_tag, empty) = scan_tag_attrs(bytes, after_name, false, |_, _, _| true)?;
+            let (after_tag, empty) = skip_tag_attrs(bytes, after_name)?;
             pos = after_tag;
             if !empty {
                 if depth >= limit {

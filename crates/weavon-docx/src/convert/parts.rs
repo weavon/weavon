@@ -30,7 +30,7 @@ use crate::xml::{
 mod find;
 mod rels;
 
-pub(super) use self::find::{find_blip_rids, find_in, find_txbx_content};
+pub(super) use self::find::{find_blip_rids, find_elem, find_txbx_content};
 pub(super) use self::rels::{RelRef, RelsIndex};
 
 #[derive(Clone, Copy)]

@@ -48,7 +48,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                         joiner.join(&mut out, run);
                     }
                 }
-                RawInline::Inline(inline) => joiner.join(&mut out, joiner.parts([inline])),
+                RawInline::Inline(inline) => joiner.join(&mut out, joiner.parts_one(inline)),
                 RawInline::Joined(parts) => joiner.join(&mut out, parts),
                 RawInline::Tracked {
                     class,
@@ -180,7 +180,7 @@ fn render_code_run(
         }
     }
     let code = (!text.is_empty()).then(|| Inline::code(Attr::default(), text));
-    let mut parts = joiner.parts(code.into_iter().chain(images));
+    let mut parts = joiner.parts_iter(&mut code.into_iter().chain(images));
     match props.vert_align() {
         Some(VertAlign::Superscript) => {
             parts = joiner.wrap(Inline::Superscript(Vec::new()), parts);
@@ -214,7 +214,7 @@ fn push_atoms(joiner: Joiner, atoms: &mut [RunAtom], text_buf: &str, out: &mut P
             }),
             RunAtom::Tab => out.edit_plain(|plain| joiner.push(plain, Inline::Space)),
             RunAtom::LineBreak => out.edit_plain(|plain| joiner.push(plain, Inline::LineBreak)),
-            RunAtom::Inline(inline) => out.extend(joiner.parts([*inline])),
+            RunAtom::Inline(inline) => out.extend(joiner.parts_one(*inline)),
         }
     }
 }
