@@ -77,13 +77,28 @@ impl Eqn {
             }
             Exp::Middle(text) => quote(text),
             Exp::Accent { body, mark } => {
-                let operator = if mark.under { "from" } else { "to" };
-                [
-                    &*self.argument(body),
-                    operator,
-                    &*symbol(accent_char(mark.mathml)),
-                ]
-                .join(" ")
+                let named = weavon_ast::match_name! { mark.mathml,
+                    "\u{0302}" => Some("hat"),
+                    "\u{0303}" => Some("tilde"),
+                    "‾" | "¯" => Some("bar"),
+                    "→" | "\u{20d7}" => Some("vec"),
+                    "\u{0307}" => Some("dot"),
+                    "\u{0308}" => Some("dotdot"),
+                    "_" => Some("under"),
+                    "\u{20e1}" => Some("dyad"),
+                    _ => None,
+                };
+                if let Some(name) = named {
+                    [&*self.argument(body), name].join(" ")
+                } else {
+                    let operator = if mark.under { "from" } else { "to" };
+                    [
+                        &*self.argument(body),
+                        operator,
+                        &*symbol(accent_char(mark.mathml)),
+                    ]
+                    .join(" ")
+                }
             }
             Exp::Space(space) => weavon_ast::match_name! { space.width.as_str(),
                 "0.167em" => "^".into(),
@@ -135,6 +150,11 @@ impl Eqn {
             Exp::Sym(Class::Op, text) if operator_text(text) => group(&value),
             Exp::Sym(..) | Exp::Num(..) | Exp::Space(..) if !value.is_empty() => value,
             Exp::Group(..) => value,
+            Exp::Enclose(_, body) => match body.as_ref() {
+                Exp::Sym(Class::Op, text) if operator_text(text) => group(&value),
+                Exp::Sym(..) | Exp::Num(..) | Exp::Space(..) if !value.is_empty() => value,
+                _ => group(&value),
+            },
             Exp::Styled(style, items)
                 if !weavon_ast::is_name!(
                     style.other,
@@ -182,13 +202,7 @@ impl Eqn {
     }
 
     fn table(&self, aligns: &Aligns, rows: &[Row]) -> String {
-        let count = match aligns {
-            Aligns::Columns(columns) => columns
-                .len()
-                .min(rows.iter().map(Vec::len).max().unwrap_or_default()),
-            Aligns::Pairs | Aligns::Cycle(_) => rows.iter().map(Vec::len).max().unwrap_or_default(),
-            _ => rows.first().map_or(0, Vec::len),
-        };
+        let count = rows.iter().map(Vec::len).max().unwrap_or_default();
         let mut output = String::from("matrix{\n");
         for column in 0..count {
             let align = match super::render::column_alignment(aligns, column, rows) {
@@ -197,11 +211,11 @@ impl Eqn {
                 _ => "ccol{ ",
             };
             output.push_str(align);
-            for (index, cell) in rows.iter().filter_map(|row| row.get(column)).enumerate() {
+            for (index, row) in rows.iter().enumerate() {
                 if index > 0 {
                     output.push_str(" above ");
                 }
-                match cell.as_slice() {
+                match row.get(column).map(Vec::as_slice).unwrap_or_default() {
                     [item] => output.push_str(&self.argument(item)),
                     items => output.push_str(&group(&self.list(items))),
                 }
@@ -238,6 +252,12 @@ fn quote(text: &str) -> String {
 }
 
 fn symbol(text: &str) -> String {
+    if text == "\\" {
+        return "\"\\[rs]\"".into();
+    }
+    if text == "^" {
+        return "\"^\"".into();
+    }
     if let Some(spelling) = name(text) {
         return spelling.into();
     }

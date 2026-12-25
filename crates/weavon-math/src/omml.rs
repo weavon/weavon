@@ -181,7 +181,7 @@ impl Omml {
             Exp::Fenced { open, body, close } => {
                 self.delimiter(open.as_deref(), body, close.as_deref())
             }
-            Exp::Middle(text) => self.symbol(Class::Ord, text),
+            Exp::Middle(text) => self.unstyled_run(text),
             Exp::Accent { body, mark } => self.accent(body, mark.mathml),
             Exp::Space(space) => {
                 let text = weavon_ast::match_name! { space.width.as_str(),
@@ -234,7 +234,7 @@ impl Omml {
             if normal_text {
                 self.empty("nor");
             }
-            if function {
+            if function && style.is_none() {
                 self.property("sty", "p");
             }
             if let Some(style) = style {
@@ -245,6 +245,8 @@ impl Omml {
                     "bold-script" => (Some("script"), "b"),
                     "bold-fraktur" => (Some("fraktur"), "b"),
                     "sans-serif-italic" => (Some("sans-serif"), "i"),
+                    "bold-sans-serif" => (Some("sans-serif"), "b"),
+                    "sans-serif-bold-italic" => (Some("sans-serif"), "bi"),
                     "normal" => (None, "p"),
                     alphabet => (Some(alphabet), "p"),
                 };
@@ -347,6 +349,8 @@ impl Omml {
     }
 
     fn open_nary(&mut self, operator: &str, sub: Option<&Exp>, sup: Option<&Exp>, stacked: bool) {
+        let sub = sub.filter(|exp| !exp.is_empty_base());
+        let sup = sup.filter(|exp| !exp.is_empty_base());
         self.open("nary");
         self.open("naryPr");
         self.property("chr", operator);
@@ -354,8 +358,16 @@ impl Omml {
         self.property("subHide", if sub.is_some() { "off" } else { "on" });
         self.property("supHide", if sup.is_some() { "off" } else { "on" });
         self.close("naryPr");
-        self.argument("sub", sub);
-        self.argument("sup", sup);
+        if let Some(sub) = sub {
+            self.argument("sub", Some(sub));
+        } else {
+            self.empty("sub");
+        }
+        if let Some(sup) = sup {
+            self.argument("sup", Some(sup));
+        } else {
+            self.empty("sup");
+        }
         self.open("e");
     }
 
@@ -368,23 +380,15 @@ impl Omml {
                 self.close("barPr");
                 "bar"
             },
-            "⏞" | "⎴" | "⏜" => {
+            "⏞" | "⎴" | "⏜" | "⏟" | "⎵" | "⏝" => {
+                let under = weavon_ast::is_name!(mark, "⏟" | "⎵" | "⏝");
                 self.open("groupChr");
                 self.open("groupChrPr");
                 self.property("chr", mark);
-                self.property("pos", "top");
-                self.property("vertJc", "bot");
+                self.property("pos", if under { "bot" } else { "top" });
+                self.property("vertJc", if under { "top" } else { "bot" });
                 self.close("groupChrPr");
                 "groupChr"
-            },
-            "⏟" | "⎵" | "⏝" => {
-                self.open("limLow");
-                self.argument("e", Some(body));
-                self.open("lim");
-                self.symbol(Class::Ord, mark);
-                self.close("lim");
-                self.close("limLow");
-                return;
             },
             _ => {
                 self.open("acc");
@@ -409,17 +413,23 @@ impl Omml {
     }
 
     fn delimiter(&mut self, open: Option<&str>, body: &[Exp], close: Option<&str>) {
-        let middle = body.iter().find_map(|item| match item {
+        let mut middles = body.iter().filter_map(|item| match item {
             Exp::Middle(text) => Some(text.as_str()),
             _ => None,
         });
+        let first = middles.next();
+        let uniform = first.filter(|&first| middles.all(|other| other == first));
         self.open_delimiter(
             open.unwrap_or_default(),
-            middle.unwrap_or_default(),
+            uniform.unwrap_or_default(),
             close.unwrap_or_default(),
         );
-        for part in body.split(|item| matches!(item, Exp::Middle(_))) {
-            self.container("e", part);
+        if uniform.is_some() {
+            for part in body.split(|item| matches!(item, Exp::Middle(_))) {
+                self.container("e", part);
+            }
+        } else {
+            self.container("e", body);
         }
         self.close("d");
     }
