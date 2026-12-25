@@ -793,7 +793,7 @@ end
 -- must return a string or a number; each error is a PandocError.
 do
   local globals_table = _ENV
-  local concat, sort = table.concat, table.sort
+  local concat, sort, lower = table.concat, table.sort, pandoc.text.lower
   local invoke
 
   -- Gets the global function `name`, then the arguments from `produce`,
@@ -832,7 +832,7 @@ do
   local function content_blocks(el) return render_blocks(el.content) end
   local function text_only(el) return el.text end
   local function text_attr(el) return el.text, attributes(el.attr) end
-  local function raw(el) return el.format, el.text end
+  local function raw(el) return lower(el.format), el.text end
   local function content_attr(el)
     local content = el.t == 'Div' and render_blocks(el.content) or render_inlines(el.content)
     return content, attributes(el.attr)

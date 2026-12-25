@@ -141,6 +141,18 @@ fn write_classic_reads_each_global_before_its_children() {
     assert_eq!(full(CALL_ORDER), CALL_ORDER_ORACLE);
 }
 
+#[test]
+fn write_classic_gives_the_format_of_raw_text_in_lower_case() {
+    let code = r#"
+        function RawInline(format, text) return format .. '=' .. text end
+        RawBlock, Para = RawInline, function(text) return text end
+        Blocksep, Doc = function() return '|' end, function(body) return body end
+        return pandoc.write_classic(pandoc.Pandoc {
+          pandoc.Para { pandoc.RawInline('HTML', '<B>') }, pandoc.RawBlock('ΟΔΟΣ İ', 'X') })
+    "#;
+    assert_eq!(full(code), "html=<B>|οδοσ i\u{307}=X");
+}
+
 /// A missing callback, results that are not strings, and bad arguments.
 const ERRORS: &str = r###"local out = {}
 local function try(...)
