@@ -11,7 +11,7 @@ fn value(c: char) -> u16 {
 }
 
 pub(crate) fn flags(c: char) -> u16 {
-    if c < '\u{A9}' {
+    if c < '\u{1100}' {
         return 0;
     }
     value(c) & ((1 << flags::BITS) - 1)

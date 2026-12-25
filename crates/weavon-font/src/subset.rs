@@ -281,9 +281,18 @@ fn to_u32(n: usize, t: [u8; 4]) -> Result<u32, FontError> {
 /// Returns searchRange, entrySelector and rangeShift for `n` items of `size`
 /// bytes.
 fn search_params(n: u16, size: u16) -> [u16; 3] {
-    let sel = n.checked_ilog2().unwrap_or(0) as u16;
-    let range = if n == 0 { 0 } else { size << sel };
-    [range, sel, n.saturating_mul(size).saturating_sub(range)]
+    let sel = n.checked_ilog2().unwrap_or(0);
+    let total = u32::from(n) * u32::from(size);
+    let range = if n == 0 {
+        0
+    } else {
+        u32::from(size).checked_shl(sel).unwrap_or(u32::MAX)
+    };
+    [
+        u16::try_from(range).unwrap_or(u16::MAX),
+        sel as u16,
+        u16::try_from(total.saturating_sub(range)).unwrap_or(u16::MAX),
+    ]
 }
 
 /// The traversal state of one glyph in [`closure`].
@@ -796,4 +805,19 @@ fn subset_glyf(face: &Face<'_>, used: &GlyphSet) -> Result<SubsetFont, FontError
 
     let bytes = build_sfnt(tables)?;
     Ok(finish(face, SubsetFormat::TrueType, bytes, &keep, texts))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::search_params;
+
+    #[test]
+    fn search_params_handles_large_counts_without_overflow() {
+        assert_eq!(search_params(0, 16), [0, 0, 0]);
+        assert_eq!(search_params(10, 16), [128, 3, 32]);
+        assert_eq!(search_params(16, 4096), [u16::MAX, 4, 0]);
+        assert_eq!(search_params(4096, 16), [u16::MAX, 12, 0]);
+        assert_eq!(search_params(u16::MAX, 16), [u16::MAX, 15, u16::MAX]);
+        assert_eq!(search_params(u16::MAX, u16::MAX), [u16::MAX, 15, u16::MAX]);
+    }
 }

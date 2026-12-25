@@ -50,12 +50,14 @@ pub struct Limits {
     /// The largest nesting depth of collections. Deeper input is an error.
     pub max_depth: usize,
     /// The smallest number of nodes and characters that aliases can add to a
-    /// document. A document can always add as much as its own size.
+    /// document, and the smallest number of bytes that `%TAG` directive
+    /// prefixes can add to tags across a stream. A document or stream can
+    /// always add as much as its own size.
     pub alias_budget: usize,
 }
 
 impl Default for Limits {
-    /// The library default depth of Weavon and the alias budget of Pandoc.
+    /// The library default depth of Weavon and the expansion budget of Pandoc.
     fn default() -> Self {
         Limits {
             max_depth: 128,
@@ -193,18 +195,24 @@ impl Node {
 /// ignored, and `\r\n` and a single `\r` are line breaks, as YAML defines
 /// them. Positions count lines with each of these line breaks.
 pub fn parse_all(text: &str, limits: Limits) -> Result<Vec<Node>, YamlError> {
+    let raw_len = text.len();
     let text = clean(text);
     let lines = error::LineIndex::new(&text);
-    read(&text, &lines, limits).map_err(|error| *error)
+    read(&text, &lines, limits, raw_len).map_err(|error| *error)
 }
 
-fn read(text: &str, lines: &error::LineIndex<'_>, limits: Limits) -> error::Result<Vec<Node>> {
+fn read(
+    text: &str,
+    lines: &error::LineIndex<'_>,
+    limits: Limits,
+    raw_len: usize,
+) -> error::Result<Vec<Node>> {
     if let Some((at, ch)) = text.char_indices().find(|&(_, ch)| {
         matches!(ch, '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')
     }) {
         return Err(lines.error(at, format!("invalid character U+{:04X}", u32::from(ch))));
     }
-    parser::parse(text, lines, limits)?
+    parser::parse(text, lines, limits, raw_len)?
         .iter()
         .map(|document| compose::compose(document, lines, limits))
         .collect()
@@ -425,6 +433,47 @@ mod tests {
             )
         );
         assert!(parse("--- [x,\n y]\n", Limits::default()).is_ok());
+    }
+
+    #[test]
+    fn empty_explicit_key_reports_position_after_question_mark() {
+        let cases = [
+            (
+                "---\n?   # c\n: a\n?     # d\n: b\n...\n",
+                Mark { line: 4, column: 2 },
+                Mark { line: 2, column: 2 },
+            ),
+            (
+                "---\n?\t# c\n: a\n?\t# d\n: b\n...\n",
+                Mark { line: 4, column: 2 },
+                Mark { line: 2, column: 2 },
+            ),
+            (
+                "---\n?   \n: a\n?     \n: b\n...\n",
+                Mark { line: 4, column: 2 },
+                Mark { line: 2, column: 2 },
+            ),
+            (
+                "---\n  ?   # c\n  : a\n  ?     # d\n  : b\n...\n",
+                Mark { line: 4, column: 4 },
+                Mark { line: 2, column: 4 },
+            ),
+            (
+                "---\n?   # c\n  \n: a\n?     # d\n  \n: b\n...\n",
+                Mark { line: 5, column: 2 },
+                Mark { line: 2, column: 2 },
+            ),
+            (
+                "---\n?   &k   # c\n: a\n?     !t   # d\n: b\n...\n",
+                Mark { line: 4, column: 9 },
+                Mark { line: 2, column: 7 },
+            ),
+        ];
+        for (text, second, first) in cases {
+            let e = error(text, Limits::default());
+            assert_eq!(e.error.mark, second, "{text:?}");
+            assert_eq!(e.more.first().map(|m| m.mark), Some(first), "{text:?}");
+        }
     }
 
     #[test]
@@ -823,6 +872,16 @@ mod tests {
             ),
             ("documents with ends", rep("a: 1\n...\n")),
             ("tags", (0..n).map(|i| format!("k{i}: !!str v\n")).collect()),
+            (
+                "tag handles",
+                format!(
+                    "{}---\n{}",
+                    (0..n)
+                        .map(|i| format!("%TAG !h{i}! tag:e:\n"))
+                        .collect::<String>(),
+                    (0..n).map(|i| format!("- !h{i}!x\n")).collect::<String>(),
+                ),
+            ),
             ("blank lines", format!("a: 1\n{}b: 2\n", rep("\n"))),
             (
                 "hexadecimal keys",

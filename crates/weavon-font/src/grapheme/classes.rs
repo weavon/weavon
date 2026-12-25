@@ -1,0 +1,9 @@
+pub(crate) const CONTROL: u8 = 1;
+pub(crate) const EXTEND: u8 = 2;
+pub(crate) const SPACING_MARK: u8 = 3;
+pub(crate) const PREPEND: u8 = 4;
+pub(crate) const HANGUL_L: u8 = 5;
+pub(crate) const HANGUL_V: u8 = 6;
+pub(crate) const HANGUL_T: u8 = 7;
+pub(crate) const EXT_PICT: u8 = 8;
+pub(crate) const INCB_CONSONANT: u8 = 9;
