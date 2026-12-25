@@ -151,30 +151,6 @@
       "reason": "workflow or verification timeout constant (90 minutes)"
     },
     {
-      "path": ".github/workflows/ignored-tests.yml",
-      "text": "- name: Get the test folder and the data folder of Pandoc 3.15",
-      "class": "record",
-      "reason": "the pinned Pandoc 3.15 oracle that the ignored-tests job installs and checks by SHA-256"
-    },
-    {
-      "path": ".github/workflows/ignored-tests.yml",
-      "text": "- name: Install the Pandoc 3.15 oracle with a SHA-256 check",
-      "class": "record",
-      "reason": "the pinned Pandoc 3.15 oracle that the ignored-tests job installs and checks by SHA-256"
-    },
-    {
-      "path": ".github/workflows/ignored-tests.yml",
-      "text": "PANDOC_URL: https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-linux-amd64.tar.gz",
-      "class": "record",
-      "reason": "the pinned Pandoc 3.15 oracle that the ignored-tests job installs and checks by SHA-256"
-    },
-    {
-      "path": ".github/workflows/ignored-tests.yml",
-      "text": "echo \"WEAVON_ORACLE_PANDOC=$RUNNER_TEMP/pandoc-3.15/bin/pandoc\" >> \"$GITHUB_ENV\"",
-      "class": "record",
-      "reason": "the pinned Pandoc 3.15 oracle that the ignored-tests job installs and checks by SHA-256"
-    },
-    {
       "path": "AGENTS.md",
       "text": "- **Limited memory.** A full build and test run needs much memory. On a machine with 16 GB, set `CARGO_BUILD_JOBS=2` and `RUST_TEST_THREADS=3`. On macOS, run a heavy or hostile input through `tools/measure/bin/limit-run MAX_MB SECONDS COMMAND`.",
       "class": "not-a-fact",
@@ -239,6 +215,12 @@
       "text": "From v0.3.1, the release page also has a `.deb` package and an `.rpm`",
       "class": "history",
       "reason": "names the first release with .deb and .rpm packages; the statement stays true after later releases"
+    },
+    {
+      "path": "README.md",
+      "text": "Weavon targets a sub-10 MB binary by `v0.4.0`.",
+      "class": "not-a-fact",
+      "reason": "planned v0.4.0 binary size target (Owner Decision 43)"
     },
     {
       "path": "README.md",
@@ -6209,24 +6191,6 @@
       "text": "//! | The same, weighted, no function words | 0.1 % | 1.9 % | 0.3 % |",
       "class": "not-a-fact",
       "reason": "calibration result of the similarity rule from tools/calibrate.py, stated only in the crate documents"
-    },
-    {
-      "path": ".github/workflows/ci.yml",
-      "text": "- name: Install the Pandoc 3.15 oracle with a SHA-256 check",
-      "class": "record",
-      "reason": "the pinned Pandoc 3.15 oracle that the check job installs and checks by SHA-256"
-    },
-    {
-      "path": ".github/workflows/ci.yml",
-      "text": "PANDOC_URL: https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-linux-amd64.tar.gz",
-      "class": "record",
-      "reason": "the pinned Pandoc 3.15 oracle that the check job installs and checks by SHA-256"
-    },
-    {
-      "path": ".github/workflows/ci.yml",
-      "text": "echo \"WEAVON_ORACLE_PANDOC=$RUNNER_TEMP/pandoc-3.15/bin/pandoc\" >> \"$GITHUB_ENV\"",
-      "class": "record",
-      "reason": "the pinned Pandoc 3.15 oracle that the check job installs and checks by SHA-256"
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
