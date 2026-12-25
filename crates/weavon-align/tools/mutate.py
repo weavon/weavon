@@ -268,7 +268,7 @@ MUTANTS = [
         "X18",
         "a mostly rewritten sequence pairs remaining equal-count blocks by position",
         f"{ALIGN}/seq.rs",
-        "    let whole_rewrite = chained.len() < src.keys.len().div_ceil(2);",
+        "    let whole_rewrite = is_whole_rewrite(src, &chained);",
         "    let whole_rewrite = false;",
         "weavon-align",
     ),
@@ -278,6 +278,41 @@ MUTANTS = [
         f"{ALIGN}/seq.rs",
         "    let positional = if in_cell || whole_rewrite {",
         "    let positional = if whole_rewrite {",
+        "weavon-align",
+    ),
+    (
+        "X20",
+        "a join in an equal-count gap stops leftover positional pairing",
+        f"{ALIGN}/similar.rs",
+        "    if equal_count && !had_join {",
+        "    if equal_count {",
+        "weavon-align",
+    ),
+    (
+        "X21",
+        "equal-count structural containers pair by position below the floor",
+        f"{ALIGN}/similar.rs",
+        "fn is_container(role: Role) -> bool {\n"
+        "    matches!(\n"
+        "        role,\n"
+        "        Role::Table | Role::BulletList | Role::OrderedList | Role::DefinitionList\n"
+        "    )\n"
+        "}",
+        "fn is_container(_role: Role) -> bool {\n"
+        "    false\n"
+        "}",
+        "weavon-align",
+    ),
+    (
+        "X22",
+        "whole-rewrite detection ignores non-translatable blocks",
+        f"{ALIGN}/seq.rs",
+        "fn is_translatable(role: Role) -> bool {\n"
+        "    !matches!(role, Role::Code | Role::Rule | Role::Raw)\n"
+        "}",
+        "fn is_translatable(_role: Role) -> bool {\n"
+        "    true\n"
+        "}",
         "weavon-align",
     ),
 ]
