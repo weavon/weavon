@@ -52,7 +52,7 @@ impl<'a> Container<'a> {
             })
         };
         let archive = CfbArchive::open(source, limits).map_err(failure)?;
-        let work = Work::default();
+        let work = Work::of(source.0);
         for entry in archive.entries() {
             work.spend(1, UNITS_PER_STREAM)?;
             work.spend(entry.name.chars().count(), UNITS_PER_NAME_CHAR)?;

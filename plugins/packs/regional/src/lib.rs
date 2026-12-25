@@ -29,7 +29,7 @@ mod ofd;
 mod rules;
 mod summary;
 
-use weavon_plugin_kit::work::Work;
+use weavon_plugin_kit::work::{Work, check_fuel};
 use weavon_plugin_kit::zip;
 use weavon_plugin_sdk::{Failure, Input, Output};
 
@@ -112,6 +112,13 @@ fn spend(left: &mut usize, count: usize) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Asks the host for the fuel to make the inlines of `chars` characters. The writer of
+/// the output asks for the fuel to write them.
+fn check_text(chars: usize) -> Result<(), Failure> {
+    const UNITS_PER_CHAR: u64 = 200;
+    check_fuel(chars as u64 * UNITS_PER_CHAR)
+}
+
 impl Budget {
     fn new(work: &Work) -> Self {
         Budget {
@@ -124,7 +131,9 @@ impl Budget {
         }
     }
 
+    /// Takes the characters of a text that the plugin reads next.
     fn spend_text(&mut self, chars: usize) -> Result<(), Failure> {
+        check_text(chars)?;
         spend(&mut self.chars, chars)
     }
 

@@ -116,6 +116,7 @@ An input that passes a cap ends with the failure `Limit`.
 | Streams of an Ichitaro text store, and the pieces of its text | `MAX_STREAMS` in `src/jtd/store.rs` |
 | Changes of the style in an Ichitaro text, and reads of its text store | `MAX_STYLES` and `MAX_STORE_READS` in `src/jtd/store.rs` |
 | Data records of an HWP stream | `MAX_RECORDS` in `src/hwp/record.rs` |
+| List numberings of an HWP document | `MAX_NUMBERINGS` in `src/hwp/styles.rs` |
 | Steps that can give no text, for example an empty block of deflate data | `Work` in `weavon-plugin-kit/src/work.rs` |
 
 These caps do not end the run. An equation with more groups in each other than `MAX_DEPTH` in `src/hwp/equation.rs` stays a script. A drawing with more lines than `MAX_SEGMENTS`, or a grid with more places than `MAX_PLACES`, in `src/rules.rs` gives text and no table.
@@ -124,15 +125,15 @@ These caps do not end the run. An equation with more groups in each other than `
 
 The host stops a plugin that uses more fuel than its limit, and the result is `PluginError::OutOfFuel`. `weavon` sets a limit of 500 million, and `weavon --sandbox` sets the restricted limit of 25 million. The default limit of the Rust library `weavon_wasm_filter` is 50 million. A plugin that uses more memory than its limit gives `PluginError::MemoryLimit`. With `PluginLimits::restricted()`, a large stream can need more memory than the limit before it passes `MAX_STREAM_BYTES`. The result is then `Limit`.
 
-The plugin cannot read the fuel limit of the host. So the steps that can give no text have a fixed budget (`Work` in `weavon-plugin-kit/src/work.rs`), which fits the restricted limit. Examples of these steps are a stream, a record, an entry of a ZIP archive, a block of compressed data, and the decryption of a distribution document. Each step takes its measured fuel from the budget, and a file that needs more ends with `Limit`.
+The plugin reads the fuel limit of the host at the start of the run. The steps that can give no text have a budget that scales with this limit (`Work` in `weavon-plugin-kit/src/work.rs`). Examples of these steps are a stream, a record, an entry of a ZIP archive, a block of compressed data, and the decryption of a distribution document. Each step takes its measured fuel from the budget. The plugin also asks the host for the fuel that is left before it writes a block. A file that needs more fuel ends with `Limit`.
 
-| Content | Fuel | Restricted limit, 25 million | Library default, 50 million |
+| Content | Fuel | `weavon --sandbox`, 25 million | `weavon`, 500 million |
 | --- | --- | --- | --- |
-| One word of a Hangul document with simple paragraphs | approximately 1,050 | 23,000 words | 47,000 words |
-| One word of an Ichitaro document with simple paragraphs | approximately 1,250 | 20,000 words | 40,000 words |
-| One cell of a Hangul table with one short word | approximately 6,200 | 4,000 cells | 8,000 cells |
-| One byte of the compressed text of a distribution document | approximately 200 | 90,000 | the same |
-| One OFD page with 40 lines of 20 characters | approximately 1.5 million | 16 pages | 32 pages |
+| One word of a Hangul document with simple paragraphs | approximately 1,100 | 21,000 words | 440,000 words |
+| One word of an Ichitaro document with simple paragraphs | approximately 1,450 | 16,000 words | 320,000 words |
+| One cell of a Hangul table with one short word | approximately 6,200 | 3,700 cells | 32,000 cells |
+| One byte of the compressed text of a distribution document | approximately 180 | 90,000 | 1,800,000 |
+| One OFD page with 40 lines of 20 characters | approximately 1.5 million | 15 pages | 320 pages |
 
 Most of the fuel of an OFD document is for the decompression and the scan of its XML files. An OFD invoice with one page and its tags uses 8 million to 15 million. A document with several invoice pages can need more fuel than the restricted limit gives.
 

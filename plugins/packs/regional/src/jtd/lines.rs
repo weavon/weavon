@@ -8,15 +8,16 @@ use std::ops::Range;
 
 use weavon_ast::Block;
 use weavon_plugin_kit::doc::DocumentWriter;
+use weavon_plugin_kit::work::check_fuel;
 use weavon_plugin_sdk::Failure;
 
 use super::store::Text;
-use crate::Budget;
 use crate::bytes::{push_utf16, utf16};
 use crate::flow::cell_content;
 use crate::grid::{self, Placed, Size};
 use crate::inline::{Line, Style, push_ruby};
 use crate::rules::{Ruled, Rules, Segment};
+use crate::{Budget, check_text, spend};
 
 const TAB: u16 = 0x09;
 const PARAGRAPH_END: u16 = 0x0A;
@@ -31,6 +32,9 @@ const INLINE: u16 = 0x01;
 const LINE_HEADER: u16 = 0x10;
 const CELL: u16 = 0x30;
 
+/// The number of UTF-16 units between two questions to the host. A unit that is not a
+/// control takes nothing from the budget.
+const UNASKED_LEN: usize = 2 << 10;
 /// The measured fuel of a control character that ends a paragraph, and of a
 /// different one.
 const UNITS_PER_PARAGRAPH: u64 = 650;
@@ -145,7 +149,12 @@ impl Reader<'_, '_> {
         let mut start = 0;
         let mut has_text = false;
         let mut next_rules = None;
+        let mut ask_at = 0;
         while let Some(token) = tokens.next()? {
+            if tokens.at > ask_at {
+                check_fuel(0)?;
+                ask_at = tokens.at + UNASKED_LEN;
+            }
             self.spend(&token)?;
             match token {
                 Token::Record {
@@ -262,7 +271,7 @@ impl Reader<'_, '_> {
     fn blocks(&mut self, parts: &[Range<usize>], blocks: &mut Vec<Block>) -> Result<(), Failure> {
         let mut line = Line::default();
         for part in parts {
-            self.budget.spend_text(part.len())?;
+            spend(&mut self.budget.chars, part.len())?;
             let units = self.text.units.get(..part.end).unwrap_or_default();
             let mut tokens = Tokens {
                 units,
@@ -280,11 +289,13 @@ impl Reader<'_, '_> {
                     Token::Unit(_) => {
                         let end = self.run_end(at, part.end);
                         let run = units.get(at..end).unwrap_or_default();
+                        check_text(run.len())?;
                         self.budget.spend_repeated_spaces(run)?;
                         push_utf16(line.text(self.style(at)), run.iter().copied());
                         tokens.at = end;
                     }
                     Token::Inline { kind, text } => {
+                        check_text(text.len())?;
                         let style = self.style(text.start);
                         let text = units.get(text).unwrap_or_default().iter().copied();
                         let text = utf16(text.filter(|&unit| unit >= 0x20));
