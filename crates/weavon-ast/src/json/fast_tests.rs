@@ -177,35 +177,107 @@ fn an_ordered_map_keeps_the_key_order_of_the_text() {
     assert_eq!(value_to_json(&lists), numbers);
 }
 
+const YES: &str = r#"{"t":"MetaBool","c":true}"#;
+const NO: &str = r#"{"t":"MetaBool","c":false}"#;
+
+/// The two JSON forms of a map: an object and an array of pairs.
+fn map_forms(entries: &[(&str, &str)]) -> [String; 2] {
+    let join = |entry: fn(&(&str, &str)) -> String| {
+        let entries: Vec<_> = entries.iter().map(entry).collect();
+        entries.join(",")
+    };
+    [
+        format!("{{{}}}", join(|(key, value)| format!(r#""{key}":{value}"#))),
+        format!("[{}]", join(|(key, value)| format!(r#"["{key}",{value}]"#))),
+    ]
+}
+
 #[test]
-fn the_last_of_two_equal_keys_wins_in_an_ordered_map() {
-    let expected = r#"{"a":{"t":"MetaBool","c":false},"b":{"t":"MetaBool","c":true}}"#;
-    let entry = |key: &str, value: &str| format!(r#""{key}":{value}"#);
-    let (yes, no) = (
-        r#"{"t":"MetaBool","c":true}"#,
-        r#"{"t":"MetaBool","c":false}"#,
-    );
-    for first in [yes, "5"] {
-        let entries = [entry("a", first), entry("b", yes), entry("\\u0061", no)];
-        let text = format!("{{{}}}", entries.join(","));
-        let map: MetaMap = value_from_json(&text).unwrap();
-        assert_eq!(value_to_json(&map), expected);
+fn an_ordered_map_reads_an_object_and_an_array_of_pairs() {
+    let cases: [(&[_], &[_]); 5] = [
+        (&[], &[]),
+        (&[("b", YES), ("a", NO)], &[("b", YES), ("a", NO)]),
+        (&[("", YES), ("\\u0061", NO)], &[("", YES), ("a", NO)]),
+        (
+            &[("a", YES), ("b", YES), ("\\u0061", NO)],
+            &[("a", NO), ("b", YES)],
+        ),
+        (
+            &[("b", YES), ("a", YES), ("c", YES), ("a", NO), ("b", NO)],
+            &[("b", NO), ("a", NO), ("c", YES)],
+        ),
+    ];
+    for (entries, expected) in cases {
+        let [expected, _] = map_forms(expected);
+        for text in map_forms(entries) {
+            let map: MetaMap = value_from_json(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            assert_eq!(value_to_json(&map), expected, "{text}");
+        }
     }
 }
 
 #[test]
-fn an_ordered_map_gives_the_errors_of_a_map() {
-    let error = |text| value_from_json::<MetaMap>(text).unwrap_err().to_string();
-    assert_eq!(
-        error("[]"),
-        "Error in $: parsing Map ~Text failed, expected Object, but encountered Array"
-    );
-    let text = r#"{"a":{"t":"MetaBool","c":true},"k":{"t":"MetaBool","c":1}}"#;
-    assert_eq!(
-        error(text),
-        "Error in $.k: expected Bool, but encountered Number"
-    );
-    assert_eq!(error("{} x"), "Trailing garbage");
+fn an_ordered_map_checks_each_value() {
+    let cases: [(&[_], usize); 4] = [
+        (&[("a", "5"), ("b", YES), ("\\u0061", NO)], 0),
+        (&[("a", YES), ("a", "5"), ("a", NO)], 1),
+        (&[("a", YES), ("b", NO), ("a", "5")], 2),
+        (&[("z", "5"), ("a", "[]")], 0),
+    ];
+    for (entries, index) in cases {
+        for text in map_forms(entries) {
+            let error = map_error(&text);
+            let path = format!("Error in $[{index}][1]: ");
+            assert!(error.starts_with(&path), "{text}: {error}");
+        }
+    }
+}
+
+#[test]
+fn an_ordered_map_refuses_other_forms() {
+    let cases = [
+        (
+            "null",
+            "$: parsing Map ~Text failed, expected Object, but encountered Null",
+        ),
+        (
+            r#""a""#,
+            "$: parsing Map ~Text failed, expected Object, but encountered String",
+        ),
+        (
+            "[[]]",
+            "$[0]: cannot unpack array of length 0 into a tuple of length 2",
+        ),
+        (
+            r#"[["a"]]"#,
+            "$[0]: cannot unpack array of length 1 into a tuple of length 2",
+        ),
+        (
+            r#"[["a",{"t":"MetaBool","c":true},5]]"#,
+            "$[0]: cannot unpack array of length 3 into a tuple of length 2",
+        ),
+        (
+            r#"[["a",{"t":"MetaBool","c":true}],5]"#,
+            "$[1]: parsing (a, b) failed, expected Array, but encountered Number",
+        ),
+        (
+            r#"[{"a":{"t":"MetaBool","c":true}}]"#,
+            "$[0]: parsing (a, b) failed, expected Array, but encountered Object",
+        ),
+        (
+            "[[1,5]]",
+            "$[0][0]: parsing Text failed, expected String, but encountered Number",
+        ),
+    ];
+    for (text, expected) in cases {
+        assert_eq!(map_error(text), format!("Error in {expected}"), "{text}");
+    }
+    assert_eq!(map_error("{} x"), "Trailing garbage");
+}
+
+#[track_caller]
+fn map_error(text: &str) -> String {
+    value_from_json::<MetaMap>(text).unwrap_err().to_string()
 }
 
 #[test]
