@@ -402,7 +402,6 @@ fn code_block_anchors_land_at_frame_top_across_pages_columns_and_table_cells() {
         )])
     };
 
-    // Top-level code block + code block inside right column of .columns.
     let top_code = Block::code_block(
         Attr::new("code-top", vec!["c".into()], vec![]),
         "int a = 1;".into(),
@@ -424,7 +423,6 @@ fn code_block_anchors_land_at_frame_top_across_pages_columns_and_table_cells() {
         ],
     );
 
-    // Table with 2 columns so build_table_flows runs a `measure: true` density probe first.
     let nested_table = Block::Table(Box::new(weavon_ast::Table {
         attr: Attr::new("cell-tbl", vec![], vec![]),
         caption: weavon_ast::Caption {
@@ -481,7 +479,6 @@ fn code_block_anchors_land_at_frame_top_across_pages_columns_and_table_cells() {
         ],
     ]]);
 
-    // Fill almost all of page 1 so the trailing break-inside: avoid code block moves to page 2.
     let mut blocks = vec![
         jump("code-top", "Top"),
         jump("code-col", "Col"),
@@ -495,7 +492,7 @@ fn code_block_anchors_land_at_frame_top_across_pages_columns_and_table_cells() {
         cols,
         tbl,
     ];
-    for i in 0..24 {
+    for i in 0..14 {
         blocks.push(Block::Para(vec![Inline::Str(
             format!("Spacer line {i}").into(),
         )]));
@@ -558,7 +555,6 @@ fn css_pre_rules_control_code_block_size_line_height_colors_and_display() {
     let code_text = "int x = 1;\nint y = 2;\nint z = 3;\nint w = 4;";
     let block = Block::code_block(Attr::new("styled-code", vec![], vec![]), code_text.into());
 
-    // 1. font-size + line-height + color + background + border
     let default_render = render_with_css(vec![block.clone()], "body { font-size: 10pt; }");
     let styled_render = render_with_css(
         vec![block.clone()],
@@ -568,8 +564,10 @@ fn css_pre_rules_control_code_block_size_line_height_colors_and_display() {
     let default_ops = &default_render.pages[0].drawn().text;
     let styled_ops = &styled_render.pages[0].drawn().text;
     assert!(
-        default_ops.contains("size: 8.6,"),
-        "default 10pt body code block should use 8.6pt: {default_ops}"
+        default_ops.contains("size: 8.6,")
+            && default_ops.contains("paint: Fill")
+            && default_ops.contains("paint: Stroke"),
+        "default 10pt body code block should use 8.6pt with fill and stroke: {default_ops}"
     );
     assert!(
         styled_ops.contains("size: 8.0,"),
@@ -580,13 +578,12 @@ fn css_pre_rules_control_code_block_size_line_height_colors_and_display() {
         "styled code block must not retain 8.6pt: {styled_ops}"
     );
     assert!(
-        styled_ops.contains("width: 1.5"),
-        "CSS pre border width must apply: {styled_ops}"
+        styled_ops.contains("width: Some(1.5)")
+            && styled_ops.contains("block_size: 50.4")
+            && styled_ops.contains("color: [0.06666666666666667, 0.13333333333333333, 0.2]"),
+        "CSS pre border width, line-height box height (50.4pt), and color must apply: {styled_ops}"
     );
 
-    // Height measurement (`measure.rs` via `break-inside: avoid`):
-    // With 34 body paragraphs before a 10-line code block, default 8.6pt*1.38
-    // spills to page 2 under `break-inside: avoid`, whereas 6pt*1.0 fits on page 1.
     let mut spill_blocks = Vec::new();
     for i in 0..27 {
         spill_blocks.push(Block::Para(vec![Inline::Str(format!("Row {i}").into())]));
@@ -618,9 +615,6 @@ fn css_pre_rules_control_code_block_size_line_height_colors_and_display() {
         "compact pre font-size/line-height must fit on page 1 via measure_block_height"
     );
 
-    // Initial fit height (`fit_height.rs` via `p { break-after: avoid; }` keep-with-next):
-    // Near the bottom of page 1, default 1-line code block fits with the preceding paragraph,
-    // whereas `pre { font-size: 40pt; line-height: 2.0; }` pushes the pair onto page 2.
     let mut keep_blocks = Vec::new();
     for i in 0..30 {
         keep_blocks.push(Block::Para(vec![Inline::Str(format!("Lead {i}").into())]));
@@ -644,30 +638,28 @@ fn css_pre_rules_control_code_block_size_line_height_colors_and_display() {
         keep_tall.pages.len()
     );
 
-    // 2. background: transparent and border: none omit fill/stroke.
     let plain_render = render_with_css(
         vec![block.clone()],
         "pre { background-color: transparent; border: none; }",
     );
     let plain_ops = &plain_render.pages[0].drawn().text;
     assert!(
-        !plain_ops.contains("PaintOp::Fill") && !plain_ops.contains("PaintOp::Stroke"),
+        !plain_ops.contains("paint: Fill") && !plain_ops.contains("paint: Stroke"),
         "transparent background and border: none must omit code frame fill/stroke: {plain_ops}"
     );
 
-    // 3. display: none hides the code block, omits its anchor, and contributes 0 fit height.
     let hidden_render = render_with_css(vec![block.clone()], "pre { display: none; }");
     assert!(
         hidden_render.named_dests.is_empty(),
         "hidden code block must not emit anchor: {:?}",
         hidden_render.named_dests
     );
+    let hidden_ops = &hidden_render.pages[0].drawn().text;
     assert!(
-        !hidden_render.pages[0].drawn().text.contains("int x = 1;"),
-        "hidden code block must not draw text"
+        !hidden_ops.contains("Text(") && !hidden_ops.contains("Path("),
+        "hidden code block must not draw text or frame: {hidden_ops}"
     );
 
-    // 4. Table-cell code block (flow_code_block) honors pre font-size.
     let cell_table = test_table(vec![vec![vec![block]]]);
     let cell_render = render_with_css(
         vec![cell_table],

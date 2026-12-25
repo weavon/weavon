@@ -34,6 +34,19 @@ impl<'d> Layout<'d, '_> {
             if emitted {
                 out.push(Piece::Break);
             }
+            if !measure {
+                let id = match block {
+                    Block::CodeBlock(b) => b.0.id.as_str(),
+                    Block::Header(b) => b.1.id.as_str(),
+                    Block::Div(b) => b.0.id.as_str(),
+                    Block::Figure(b) => b.0.id.as_str(),
+                    Block::Table(table) => table.attr.id.as_str(),
+                    _ => "",
+                };
+                if !id.is_empty() {
+                    out.push(Piece::Anchor(id.to_owned()));
+                }
+            }
             match block {
                 Block::Plain(inlines) | Block::Para(inlines) => {
                     self.inline_pieces(inlines, style, depth + 1, out, measure)?;
@@ -149,11 +162,20 @@ impl<'d> Layout<'d, '_> {
         style: &RunStyle,
         out: &mut Vec<Piece>,
     ) -> Result<()> {
+        let rule = self.resolve_element_box_rule("pre", attr);
         let highlighted = self.highlight_code_lines(attr, text)?;
         let mut code_style = style.clone();
         code_style.mono = true;
-        code_style.scale *= 0.92;
-        let (hl_style_opt, dark_cell_bg) = match (&highlighted, &self.s.highlight_style) {
+        if let Some(font_size) = rule.font_size {
+            let parent = code_style.size * code_style.scale;
+            let resolved = font_size.resolve(parent).clamp(1.0, 144.0);
+            if code_style.size > 0.0 {
+                code_style.scale = (resolved / code_style.size).max(0.01);
+            }
+        } else {
+            code_style.scale *= 0.92;
+        }
+        let (hl_style_opt, mut cell_bg) = match (&highlighted, &self.s.highlight_style) {
             (Some(_), Some(hl)) if self.mods.is_empty() => {
                 let bg = hl.background_color.map(hl_color_to_rgb);
                 let dark_bg = bg.filter(|&c| is_dark_rgb(c));
@@ -168,6 +190,14 @@ impl<'d> Layout<'d, '_> {
                 (None, None)
             }
         };
+        if let Some(color) = rule.color {
+            code_style.color = color;
+        }
+        if let Some(fill) = rule.fill {
+            code_style.bg = fill;
+            cell_bg = fill;
+        }
+        self.apply_code_rule_text(&rule, &mut code_style);
         let base_id = self.ts.intern(&code_style)?;
         if let (Some(lines), Some(hl_style)) = (highlighted, hl_style_opt) {
             let mut token_styles = [None; TokenType::ALL.len()];
@@ -186,7 +216,7 @@ impl<'d> Layout<'d, '_> {
                     if expanded.is_empty() {
                         continue;
                     }
-                    let tok_style = token_run_style(&code_style, hl_style, *tt, dark_cell_bg);
+                    let tok_style = token_run_style(&code_style, hl_style, *tt, cell_bg);
                     let slot = &mut token_styles[*tt as usize];
                     let tok_id = match *slot {
                         Some(id) => id,

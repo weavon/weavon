@@ -99,26 +99,27 @@ impl<'d> Layout<'d, '_> {
             }
             Block::CodeBlock(b) => {
                 let (attr, text) = &**b;
-                let size = self.s.font_size * 0.86;
-                let code_lh = size * 1.38;
-                let pad = FrameKind::Code {
-                    fill: CODE_FILL,
-                    border: CODE_BORDER,
-                }
-                .padding();
+                let (rule, size, code_lh) = self.code_block_metrics(attr);
+                let pad = FrameKind::CODE_PADDING;
                 let inset = (pad + 2.0).min((w - 1.0).max(0.0) / 2.0);
                 let mut inner_w = (w - 2.0 * inset).max(1.0);
+                let mut style = self.style(size);
+                style.mono = true;
+                self.apply_code_rule_text(&rule, &mut style);
                 if has_number_lines(attr) {
                     let line_count = text.split('\n').count().max(1);
                     let digits = code_line_number_digits(code_start_from(attr), line_count);
-                    let char_width = self.ts.fonts.measure(" ", Font::MONO) * size;
+                    let char_font = if rule.family.is_some() {
+                        style.font()
+                    } else {
+                        Font::MONO
+                    };
+                    let char_width = self.ts.fonts.measure(" ", char_font) * size;
                     let raw_gutter = (digits as f64 + 1.5) * char_width;
                     if raw_gutter < inner_w * 0.4 {
                         inner_w = (inner_w - raw_gutter).max(1.0);
                     }
                 }
-                let mut style = self.style(size);
-                style.mono = true;
                 let id = self.ts.intern(&style)?;
                 let mut total_lines = 0usize;
                 for raw_line in text.split('\n') {

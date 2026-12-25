@@ -958,7 +958,7 @@ fn code_block_id_produces_clickable_pdf_link_destination_and_honors_pre_css() {
             ]],
         ),
     ];
-    for i in 0..28 {
+    for i in 0..25 {
         blocks.push(para(&format!("Filler paragraph {i}")));
     }
     let p2_src: String = (0..12)
@@ -987,7 +987,6 @@ fn code_block_id_produces_clickable_pdf_link_destination_and_honors_pre_css() {
 
     let streams = content_streams(&pdf);
     assert!(streams.len() >= 2, "expected at least 2 pages");
-    // Code blocks must use 8pt (`/F5 8 Tf`), not the unstyled 8.6pt (`/F5 8.6 Tf`) or 8.28pt.
     assert!(
         streams[0].contains("/F5 8 Tf ")
             && !streams[0].contains("/F5 8.6 Tf ")
@@ -1049,5 +1048,38 @@ fn code_block_id_produces_clickable_pdf_link_destination_and_honors_pre_css() {
     assert!(
         found_top && found_p2 && found_cell,
         "expected all 3 link destinations: top={found_top}, p2={found_p2}, cell={found_cell}"
+    );
+}
+
+#[test]
+fn unstyled_code_blocks_produce_deterministic_default_pdf() {
+    let document = doc(
+        &[("title", meta_text("Default Code Blocks"))],
+        vec![
+            header(1, "sec", "Examples"),
+            para("Intro paragraph before code."),
+            Block::code_block(
+                Attr::default(),
+                "plain code line 1\nplain code line 2".into(),
+            ),
+            Block::code_block(
+                Attr::new("", vec!["c".into(), "numberLines".into()], vec![]),
+                "int main(void) {\n    return 0;\n}".into(),
+            ),
+            table_of(
+                vec![vec![para("Snippet")], vec![para("Notes")]],
+                vec![vec![
+                    vec![Block::code_block(Attr::default(), "x += 1;".into())],
+                    vec![para("Unstyled cell code.")],
+                ]],
+            ),
+        ],
+    );
+    let pdf = render(&document);
+    assert!(pdf.starts_with(HEADER));
+    assert_eq!(pdf.len(), 20_122);
+    assert_eq!(
+        weavon_archive::media::sha1_hex(&pdf),
+        "68f24ac1ebbb9c857c3897ad507f2cef1ffc0b05"
     );
 }

@@ -186,6 +186,9 @@ impl<'d> Layout<'d, '_> {
         extra_pad: f64,
         depth: usize,
     ) -> Result<(f64, bool)> {
+        if self.is_hidden_block(block) {
+            return Ok((0.0, false));
+        }
         let lh = self.body_lh();
         if depth > self.max_depth {
             return Ok((lh, false));
@@ -221,15 +224,9 @@ impl<'d> Layout<'d, '_> {
                 let (_, _, children) = &**b;
                 self.first_fit_height(children, w, extra_pad, depth, 0.0)
             }
-            Block::CodeBlock(_) => {
-                let size = self.s.font_size * 0.86;
-                let code_lh = size * 1.38;
-                let pad = FrameKind::Code {
-                    fill: CODE_FILL,
-                    border: CODE_BORDER,
-                }
-                .padding();
-                Ok((2.0 * pad + code_lh, false))
+            Block::CodeBlock(b) => {
+                let (_, _, code_lh) = self.code_block_metrics(&b.0);
+                Ok((2.0 * FrameKind::CODE_PADDING + code_lh, false))
             }
             Block::BlockQuote(children) => {
                 let pad = FrameKind::Quote.padding();

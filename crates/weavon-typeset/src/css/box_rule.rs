@@ -254,6 +254,10 @@ impl BoxRule {
         std::array::from_fn(|side| self.borders[side].resolved(default_color))
     }
 
+    pub(crate) fn has_border(&self) -> bool {
+        self.borders.iter().any(|edge| !edge.is_empty())
+    }
+
     /// Resolves a uniform border on all four sides, or `None` when the sides
     /// differ or no side is visible.
     pub(crate) fn resolved_border(&self, default_color: Rgb) -> Option<(Rgb, f64)> {

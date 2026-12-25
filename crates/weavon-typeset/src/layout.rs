@@ -407,8 +407,8 @@ enum FrameKind {
         fill: Rgb,
     },
     Code {
-        fill: Rgb,
-        border: Rgb,
+        fill: Option<Rgb>,
+        border: Option<(Rgb, f64)>,
     },
     Box {
         fill: Option<Rgb>,
@@ -426,13 +426,15 @@ enum FrameKind {
 }
 
 impl FrameKind {
+    const CODE_PADDING: f64 = 6.0;
+
     /// The vertical inset of a fixed symmetric frame, or the top padding of a
     /// styled box.
     fn padding(self) -> f64 {
         match self {
             FrameKind::Quote => 2.0,
             FrameKind::Callout { .. } => 8.0,
-            FrameKind::Code { .. } => 6.0,
+            FrameKind::Code { .. } => Self::CODE_PADDING,
             FrameKind::Box { pad_top, .. } => pad_top,
             FrameKind::Word { .. } => 0.0,
         }
