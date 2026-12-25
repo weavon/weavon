@@ -498,4 +498,285 @@ mod tests {
         assert_eq!((code, logs.as_str()), (0, ""));
         assert_eq!(native, "[ Para [ Str \"it's\" ] ]\n");
     }
+
+    #[test]
+    fn write18_unclosed_block_errors_and_valid_logs_skipped() {
+        let unclosed_block = "Intro.\n\n\\write18{ls\n\nChapter one has text.\n";
+        for from in ["latex", "latex+raw_tex"] {
+            let (code, _, logs) = eval(from, unclosed_block, false, true, &[]);
+            assert_eq!(code, 64, "unclosed block [{from}] logs: {logs}");
+            assert!(
+                logs.contains("unexpected end of input"),
+                "unclosed block [{from}] logs: {logs}"
+            );
+        }
+
+        let unclosed_after_text = "Intro \\write18{ls\n\nLost text.\n";
+        let (code, _, logs) = eval("latex", unclosed_after_text, false, false, &[]);
+        assert_eq!(code, 64, "unclosed after text logs: {logs}");
+        assert!(
+            logs.contains("unexpected end of input"),
+            "unclosed after text logs: {logs}"
+        );
+
+        let (code, _, logs) = eval("latex", "\\write18\\bgroup a\\egroup\n", false, false, &[]);
+        assert_eq!(code, 64, "bgroup logs: {logs}");
+
+        let (code, native, logs) = eval("latex", "\\write18{a}\n", false, true, &[]);
+        assert_eq!(code, 0);
+        assert_eq!(native, "[]\n");
+        assert_eq!(logs, "[INFO] Skipped '\\write18{a}' at line 1 column 12\n");
+
+        let (code, native, logs) = eval("latex+raw_tex", "\\write18{a}\n", false, true, &[]);
+        assert_eq!((code, logs.as_str()), (0, ""));
+        assert_eq!(native, "[ RawBlock (Format \"latex\") \"\\\\write18{a}\" ]\n");
+
+        let (code, native, logs) = eval("latex", "Intro \\write18{a}\n", false, true, &[]);
+        assert_eq!(code, 0);
+        assert_eq!(native, "[ Para [ Str \"Intro\" ] ]\n");
+        assert_eq!(logs, "[INFO] Skipped '\\write18{a}' at line 1 column 18\n");
+
+        let (code, native, logs) = eval("latex", "\\write{a}\n", false, true, &[]);
+        assert_eq!(code, 0);
+        assert_eq!(native, "[]\n");
+        assert_eq!(logs, "[INFO] Skipped '\\write{a}' at line 1 column 10\n");
+
+        let (code, native, logs) = eval(
+            "latex",
+            "\\begin{quote}\\write18{a\\end{quote}\n",
+            false,
+            false,
+            &[],
+        );
+        assert_eq!((code, logs.as_str()), (0, ""));
+        assert_eq!(native, "[]\n");
+    }
+
+    #[test]
+    fn write18_in_inline_argument_errors() {
+        for input in [
+            "\\emph{\\write18{a}}\n",
+            "\\textbf{\\write18{a}}\n",
+            "\\section{\\write18{a}}\n",
+        ] {
+            for from in ["latex", "latex+raw_tex"] {
+                let (code, _, logs) = eval(from, input, false, false, &[]);
+                assert_eq!(code, 64, "inline [{from}] {input} logs: {logs}");
+                assert!(
+                    logs.contains("unexpected 18"),
+                    "inline [{from}] {input} logs: {logs}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn failed_unknown_block_option_does_not_poison_later_raw_blocks() {
+        let cases: &[(&str, &str)] = &[
+            (
+                "\\qed [0,1)\n\n\\newpagex\n\nText [1] end.\n",
+                concat!(
+                    "[ Para [ RawInline (Format \"latex\") \"\\\\qed \" , Str \"[0,1)\" ]\n",
+                    ", RawBlock (Format \"latex\") \"\\\\newpagex\"\n",
+                    ", Para\n",
+                    "    [ Str \"Text\" , Space , Str \"[1]\" , Space , Str \"end.\" ]\n",
+                    "]\n",
+                ),
+            ),
+            (
+                "\\noindent [0,1) is a half-open interval.\n\n\\clearpage\n\nSee reference [1] for details.\n",
+                concat!(
+                    "[ Para\n",
+                    "    [ RawInline (Format \"latex\") \"\\\\noindent \"\n",
+                    "    , Str \"[0,1)\"\n",
+                    "    , Space\n",
+                    "    , Str \"is\"\n",
+                    "    , Space\n",
+                    "    , Str \"a\"\n",
+                    "    , Space\n",
+                    "    , Str \"half-open\"\n",
+                    "    , Space\n",
+                    "    , Str \"interval.\"\n",
+                    "    ]\n",
+                    ", RawBlock (Format \"latex\") \"\\\\clearpage\"\n",
+                    ", Para\n",
+                    "    [ Str \"See\"\n",
+                    "    , Space\n",
+                    "    , Str \"reference\"\n",
+                    "    , Space\n",
+                    "    , Str \"[1]\"\n",
+                    "    , Space\n",
+                    "    , Str \"for\"\n",
+                    "    , Space\n",
+                    "    , Str \"details.\"\n",
+                    "    ]\n",
+                    "]\n",
+                ),
+            ),
+            (
+                "\\qed [0,1)\n\n\\smallskip\n\nText [1] end.\n",
+                concat!(
+                    "[ Para [ RawInline (Format \"latex\") \"\\\\qed \" , Str \"[0,1)\" ]\n",
+                    ", RawBlock (Format \"latex\") \"\\\\smallskip\"\n",
+                    ", Para\n",
+                    "    [ Str \"Text\" , Space , Str \"[1]\" , Space , Str \"end.\" ]\n",
+                    "]\n",
+                ),
+            ),
+        ];
+        for &(input, expected) in cases {
+            let (code, native, logs) = eval("latex+raw_tex", input, false, false, &[]);
+            assert_eq!((code, logs.as_str()), (0, ""), "input: {input}");
+            assert_eq!(native, expected, "input: {input}");
+        }
+    }
+
+    #[test]
+    fn description_fast_path_bails_when_delimiters_can_hide_end() {
+        let math_dollar = concat!(
+            "\\begin{description}",
+            "\\item[a] \\title{T} $x\\end{description} y$ ",
+            "\\item[$q$] z",
+            "\\end{description}\n",
+        );
+        let (code, native, logs) = eval("latex", math_dollar, true, false, &[]);
+        assert_eq!((code, logs.as_str()), (0, ""));
+        assert_eq!(
+            native,
+            concat!(
+                "Pandoc\n",
+                "  Meta\n",
+                "    { unMeta =\n",
+                "        fromList [ ( \"title\" , MetaInlines [ Str \"T\" ] ) ]\n",
+                "    }\n",
+                "  [ DefinitionList\n",
+                "      [ ( [ Str \"a\" ]\n",
+                "        , [ [ Para [ Math InlineMath \"x\\\\end{description} y\" ] ] ]\n",
+                "        )\n",
+                "      , ( [ Math InlineMath \"q\" ] , [ [ Para [ Str \"z\" ] ] ] )\n",
+                "      ]\n",
+                "  ]\n",
+            )
+        );
+
+        let math_paren = concat!(
+            "\\begin{description}",
+            "\\item[a] \\title{T} \\(x\\end{description} y\\) ",
+            "\\item[$q$] z",
+            "\\end{description}\n",
+        );
+        let (code, native, logs) = eval("latex", math_paren, true, false, &[]);
+        assert_eq!((code, logs.as_str()), (0, ""));
+        assert_eq!(
+            native,
+            concat!(
+                "Pandoc\n",
+                "  Meta\n",
+                "    { unMeta =\n",
+                "        fromList [ ( \"title\" , MetaInlines [ Str \"T\" ] ) ]\n",
+                "    }\n",
+                "  [ DefinitionList\n",
+                "      [ ( [ Str \"a\" ]\n",
+                "        , [ [ Para [ Math InlineMath \"x\\\\end{description} y\" ] ] ]\n",
+                "        )\n",
+                "      , ( [ Math InlineMath \"q\" ] , [ [ Para [ Str \"z\" ] ] ] )\n",
+                "      ]\n",
+                "  ]\n",
+            )
+        );
+
+        let math_bracket = concat!(
+            "\\begin{description}",
+            "\\item[a] \\title{T} \\[x\\end{description} y\\] ",
+            "\\item[$q$] z",
+            "\\end{description}\n",
+        );
+        let (code, native, logs) = eval("latex", math_bracket, true, false, &[]);
+        assert_eq!((code, logs.as_str()), (0, ""));
+        assert_eq!(
+            native,
+            concat!(
+                "Pandoc\n",
+                "  Meta\n",
+                "    { unMeta =\n",
+                "        fromList [ ( \"title\" , MetaInlines [ Str \"T\" ] ) ]\n",
+                "    }\n",
+                "  [ DefinitionList\n",
+                "      [ ( [ Str \"a\" ]\n",
+                "        , [ [ Para [ Math DisplayMath \"x\\\\end{description} y\" ] ] ]\n",
+                "        )\n",
+                "      , ( [ Math InlineMath \"q\" ] , [ [ Para [ Str \"z\" ] ] ] )\n",
+                "      ]\n",
+                "  ]\n",
+            )
+        );
+
+        let bracket_option = concat!(
+            "\\begin{description}",
+            "\\item[a] \\title{T} \\foo[ \\end{description} ] w ",
+            "\\item[$q$] z",
+            "\\end{description}\n",
+        );
+        let (code, native, logs) = eval("latex", bracket_option, true, false, &[]);
+        assert_eq!((code, logs.as_str()), (0, ""));
+        assert_eq!(
+            native,
+            concat!(
+                "Pandoc\n",
+                "  Meta\n",
+                "    { unMeta =\n",
+                "        fromList [ ( \"title\" , MetaInlines [ Str \"T\" ] ) ]\n",
+                "    }\n",
+                "  [ DefinitionList\n",
+                "      [ ( [ Str \"a\" ] , [ [ Para [ Str \"w\" ] ] ] )\n",
+                "      , ( [ Math InlineMath \"q\" ] , [ [ Para [ Str \"z\" ] ] ] )\n",
+                "      ]\n",
+                "  ]\n",
+            )
+        );
+
+        let verb_end = concat!(
+            "\\begin{description}",
+            "\\item[a] \\title{T} \\verb|\\end{description}| ",
+            "\\item[$q$] z",
+            "\\end{description}\n",
+        );
+        let (code, native, logs) = eval("latex", verb_end, true, false, &[]);
+        assert_eq!((code, logs.as_str()), (0, ""));
+        assert_eq!(
+            native,
+            concat!(
+                "Pandoc\n",
+                "  Meta\n",
+                "    { unMeta =\n",
+                "        fromList [ ( \"title\" , MetaInlines [ Str \"T\" ] ) ]\n",
+                "    }\n",
+                "  [ DefinitionList\n",
+                "      [ ( [ Str \"a\" ]\n",
+                "        , [ [ Para [ Code ( \"\" , [] , [] ) \"\\\\end{description}\" ] ] ]\n",
+                "        )\n",
+                "      , ( [ Math InlineMath \"q\" ] , [ [ Para [ Str \"z\" ] ] ] )\n",
+                "      ]\n",
+                "  ]\n",
+            )
+        );
+
+        let error_retry = "\\begin{description}\\item[a] \\title{T} \\emph\\end{description}\n";
+        let (code, native, logs) = eval("latex", error_retry, true, false, &[]);
+        assert_eq!((code, logs.as_str()), (0, ""));
+        assert_eq!(native, "Pandoc Meta { unMeta = fromList [] } []\n");
+
+        let native_unclosed_math = "\\begin{description}\\item[a] x \\title{T} $\\end{description} z\n";
+        let (code, native, logs) =
+            eval_in(CompatMode::Native, "latex", native_unclosed_math, true, false, &[]);
+        assert_eq!((code, logs.as_str()), (0, ""));
+        assert!(
+            native.contains("\"title\" , MetaInlines [ Str \"T\" ]"),
+            "native mode doubled title: {native}"
+        );
+        assert!(
+            !native.contains("MetaList"),
+            "native mode doubled title: {native}"
+        );
+    }
 }
