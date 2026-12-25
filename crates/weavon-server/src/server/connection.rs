@@ -19,6 +19,7 @@ use super::{
     WRITE_GRACE,
 };
 
+#[inline(never)]
 pub(super) fn run_conversion(
     job: ConversionJob,
     timed_out: u16,
@@ -81,6 +82,7 @@ fn busy_response(structured: bool) -> Response {
 
 /// Fast-path handler for `/healthz` probes when the main connection pool is
 /// saturated. Always closes the connection and refuses non-health requests.
+#[inline(never)]
 pub(super) fn serve_health_connection(connection: Connection, shared: &Shared) {
     let Connection {
         stream,
@@ -132,6 +134,7 @@ pub(super) fn serve_health_connection(connection: Connection, shared: &Shared) {
 /// response keeps the connection open only with a keep-alive place
 /// ([`Shared::reserve_keep_alive`]) and inside the lifetime of the
 /// connection: the request timeout, at least [`MIN_CONNECTION_LIFETIME`].
+#[inline(never)]
 pub(super) fn serve_connection(
     connection: Connection,
     shared: &Shared,

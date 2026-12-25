@@ -194,16 +194,17 @@ const SETTLE_POLLS: u32 = 1;
 /// between the two calls.
 const SETTLE_EMPTY_POLLS: u32 = 50;
 
-/// The content security policy of a rendered document.
-///
-/// Scripts, plugins, forms, and base-URI overrides are strictly forbidden,
-/// while `sandbox allow-same-origin` lets the trusted same-origin preview shell
-/// read `[data-source-line]` elements and scroll the iframe without ever
-/// executing document JavaScript.
-const DOCUMENT_CSP: &str = "default-src 'none'; script-src 'none'; object-src 'none'; base-uri 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox allow-same-origin";
-/// The policy of slides: reveal.js runs, but has no network access of its
-/// own and no origin.
-const SLIDES_CSP: &str = "default-src 'none'; script-src 'unsafe-inline' https://unpkg.com; style-src 'unsafe-inline' https://unpkg.com; img-src data:; font-src data: https://unpkg.com; connect-src 'none'; sandbox allow-scripts";
+fn document_csp() -> &'static str {
+    cold!(
+        "default-src 'none'; script-src 'none'; object-src 'none'; base-uri 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox allow-same-origin"
+    )
+}
+
+fn slides_csp() -> &'static str {
+    cold!(
+        "default-src 'none'; script-src 'unsafe-inline' https://unpkg.com; style-src 'unsafe-inline' https://unpkg.com; img-src data:; font-src data: https://unpkg.com; connect-src 'none'; sandbox allow-scripts"
+    )
+}
 
 /// A WebSocket client. The lock keeps the frames of two writers apart.
 struct Client {
@@ -486,6 +487,7 @@ struct Conversion {
 }
 
 impl State {
+    #[inline(never)]
     fn show(&self, name: &str, bytes: &[u8]) {
         let mut order = lock(&self.show_order);
         let options = self.options(name);
@@ -498,10 +500,12 @@ impl State {
         }
     }
 
+    #[inline(never)]
     fn show_error(&self, message: &str) {
         self.replace(&mut lock(&self.show_order), error_page(message));
     }
 
+    #[inline(never)]
     fn edit(
         &self,
         order: &mut ShowOrder,
@@ -576,6 +580,7 @@ impl State {
         options
     }
 
+    #[inline(never)]
     fn render(&self, name: &str, bytes: &[u8]) -> Page {
         let mut options = self.options(name);
         let result = match self.config.format {
@@ -627,11 +632,14 @@ impl State {
         }
     }
 
+    #[inline(never)]
     fn announce(&self, version: u64, change: &Change) {
-        let reload = format!(
-            "{{\"type\":\"reload\",\"format\":\"{}\",\"version\":{}}}",
+        let reload = weavon_ast::join_text!(
+            "{\"type\":\"reload\",\"format\":\"",
             self.config.format.name(),
-            version
+            "\",\"version\":",
+            version,
+            "}"
         );
         let patch = match change {
             Change::Reload => None,
@@ -692,6 +700,7 @@ impl State {
         }
     }
 
+    #[inline(never)]
     fn sourcemap_json(&self) -> String {
         let (page, version) = self.shown();
         let mut writer = JsonWriter::new();
@@ -717,6 +726,7 @@ impl State {
         writer.into_string()
     }
 
+    #[inline(never)]
     fn cursor_json(&self) -> String {
         let cursor = lock(&self.cursor);
         let default_file = if cursor.file.is_empty() {
@@ -757,32 +767,48 @@ impl State {
         writer.into_string()
     }
 
-    fn handle_sync_post(&self, body: &[u8]) -> Result<String, String> {
-        let tape = JsonTape::parse_with_max_values(body, MAX_SYNC_JSON_VALUES)
-            .map_err(|err| weavon_ast::join_text!("malformed JSON: ", err))?;
-        let root = tape.root();
+    fn parse_line_range(root: weavon::ast::json::JsonValue<'_>) -> Result<(u32, u32), String> {
         if !root.is_object() {
-            return Err("expected a JSON object".to_owned());
+            return Err(cold!("expected a JSON object").to_owned());
         }
         let line = parse_positive_line(root.lookup("line"))
-            .ok_or_else(|| "field 'line' must be a positive integer".to_owned())?;
+            .ok_or_else(|| cold!("field 'line' must be a positive integer").to_owned())?;
         let end_line = match root.lookup("endLine") {
             Some(val) if !val.is_null() => {
-                let parsed = parse_positive_line(Some(val))
-                    .ok_or_else(|| "field 'endLine' must be a positive integer".to_owned())?;
+                let parsed = parse_positive_line(Some(val)).ok_or_else(|| {
+                    cold!("field 'endLine' must be a positive integer").to_owned()
+                })?;
                 if parsed < line {
-                    return Err("field 'endLine' must be >= 'line'".to_owned());
+                    return Err(cold!("field 'endLine' must be >= 'line'").to_owned());
                 }
                 parsed
             }
             _ => line,
         };
-        let file = match root.lookup("file") {
-            Some(val) if !val.is_null() => val
-                .as_str()
-                .ok_or_else(|| "field 'file' must be a string".to_owned())?
-                .to_owned(),
-            _ => lock(&self.page).source_name.clone(),
+        Ok((line, end_line))
+    }
+
+    fn parse_opt_str<'a>(
+        root: weavon::ast::json::JsonValue<'a>,
+        key: &str,
+        err: &'static str,
+    ) -> Result<Option<&'a str>, String> {
+        match root.lookup(key) {
+            Some(val) if !val.is_null() => val.as_str().map(Some).ok_or_else(|| err.to_owned()),
+            _ => Ok(None),
+        }
+    }
+
+    #[inline(never)]
+    fn handle_sync_post(&self, body: &[u8]) -> Result<String, String> {
+        let tape = JsonTape::parse_with_max_values(body, MAX_SYNC_JSON_VALUES)
+            .map_err(|err| weavon_ast::join_text!("malformed JSON: ", err))?;
+        let root = tape.root();
+        let (line, end_line) = Self::parse_line_range(root)?;
+        let file = match Self::parse_opt_str(root, "file", cold!("field 'file' must be a string"))?
+        {
+            Some(val) => val.to_owned(),
+            None => lock(&self.page).source_name.clone(),
         };
 
         let mut payload = JsonWriter::new();
@@ -807,44 +833,24 @@ impl State {
         Ok(reply.into_string())
     }
 
+    #[inline(never)]
     fn handle_cursor_post(&self, body: &[u8]) -> Result<String, String> {
         let tape = JsonTape::parse_with_max_values(body, MAX_SYNC_JSON_VALUES)
             .map_err(|err| weavon_ast::join_text!("malformed JSON: ", err))?;
         let root = tape.root();
-        if !root.is_object() {
-            return Err("expected a JSON object".to_owned());
-        }
-        let line = parse_positive_line(root.lookup("line"))
-            .ok_or_else(|| "field 'line' must be a positive integer".to_owned())?;
-        let end_line = match root.lookup("endLine") {
-            Some(val) if !val.is_null() => {
-                let parsed = parse_positive_line(Some(val))
-                    .ok_or_else(|| "field 'endLine' must be a positive integer".to_owned())?;
-                if parsed < line {
-                    return Err("field 'endLine' must be >= 'line'".to_owned());
-                }
-                parsed
-            }
-            _ => line,
-        };
-        let source = match root.lookup("source") {
-            Some(val) if !val.is_null() => val
-                .as_str()
-                .ok_or_else(|| "field 'source' must be a string".to_owned())?
-                .to_owned(),
-            _ => "preview".to_owned(),
-        };
-        let file = match root.lookup("file") {
-            Some(val) if !val.is_null() => val
-                .as_str()
-                .ok_or_else(|| "field 'file' must be a string".to_owned())?
-                .to_owned(),
-            _ => lock(&self.page).source_name.clone(),
+        let (line, end_line) = Self::parse_line_range(root)?;
+        let source = Self::parse_opt_str(root, "source", cold!("field 'source' must be a string"))?
+            .unwrap_or("preview")
+            .to_owned();
+        let file = match Self::parse_opt_str(root, "file", cold!("field 'file' must be a string"))?
+        {
+            Some(val) => val.to_owned(),
+            None => lock(&self.page).source_name.clone(),
         };
         let jump = match root.lookup("jump") {
             Some(val) if !val.is_null() => val
                 .as_bool()
-                .ok_or_else(|| "field 'jump' must be a boolean".to_owned())?,
+                .ok_or_else(|| cold!("field 'jump' must be a boolean").to_owned())?,
             _ => false,
         };
 
@@ -960,44 +966,10 @@ fn lossy_source_text(bytes: &[u8]) -> String {
     source_text(&String::from_utf8_lossy(bytes))
 }
 
-/// Returns the page for a format: a subtle sync toolbar, a sandboxed frame for
-/// the document, and the client script for live reload and bidirectional scroll
-/// synchronization. The HTML frame uses `sandbox="allow-same-origin"` without
-/// scripts so the trusted shell can inspect `[data-source-line]` elements while
-/// the document itself can execute zero JavaScript; the slide frame permits
-/// scripts in an opaque origin only.
-fn shell(format: PreviewFormat, version: u64) -> String {
-    let frame = match format {
-        PreviewFormat::Pdf => r#"<iframe id="preview-frame" src="/document.pdf"></iframe>"#,
-        PreviewFormat::Slides => {
-            r#"<iframe id="preview-frame" sandbox="allow-scripts" src="/content"></iframe>"#
-        }
-        PreviewFormat::Html => {
-            r#"<iframe id="preview-frame" sandbox="allow-same-origin" src="/content"></iframe>"#
-        }
-    };
-    let toolbar = if format == PreviewFormat::Html {
-        r#"<div id="wv-toolbar" role="toolbar" aria-label="Preview sync"><button id="wv-sync-toggle" type="button" aria-pressed="true">Sync: ON</button><span id="wv-line-status">Line 1</span></div>"#
-    } else {
-        ""
-    };
-    let frame_height = if format == PreviewFormat::Html {
-        "calc(100vh - 28px)"
-    } else {
-        "100vh"
-    };
-    crate::cold_text::get(crate::cold_text::PREVIEW_PAGE)
-        .replace("__HEIGHT__", frame_height)
-        .replace("__TOOLBAR__", toolbar)
-        .replace("__FRAME__", frame)
-        .replace("__FMT__", format.name())
-        .replace("__SCRIPT__", include_str!("preview/client.js"))
-        .replace("__VERSION__", &version.to_string())
-}
-
 #[cfg(test)]
 mod tests {
 
+    use super::connection::shell;
     use super::*;
     use std::io::{BufRead as _, BufReader, Read, Write};
 
@@ -1116,18 +1088,19 @@ mod tests {
                 && content.contains("Hello"),
             "{content}"
         );
+        let doc_csp = document_csp();
         assert!(
-            content.contains(&format!("Content-Security-Policy: {DOCUMENT_CSP}\r\n")),
+            content.contains(&format!("Content-Security-Policy: {doc_csp}\r\n")),
             "{content}"
         );
         assert!(
-            DOCUMENT_CSP.starts_with("default-src 'none';")
-                && DOCUMENT_CSP.contains("script-src 'none'")
-                && DOCUMENT_CSP.contains("object-src 'none'")
-                && DOCUMENT_CSP.contains("base-uri 'none'")
-                && DOCUMENT_CSP.contains("sandbox allow-same-origin")
-                && !DOCUMENT_CSP.contains("allow-scripts"),
-            "{DOCUMENT_CSP}"
+            doc_csp.starts_with("default-src 'none';")
+                && doc_csp.contains("script-src 'none'")
+                && doc_csp.contains("object-src 'none'")
+                && doc_csp.contains("base-uri 'none'")
+                && doc_csp.contains("sandbox allow-same-origin")
+                && !doc_csp.contains("allow-scripts"),
+            "{doc_csp}"
         );
         assert!(
             request_raw(addr, "GET / HTTP/1.1\r\nHost: evil.example\r\n\r\n")
@@ -1381,6 +1354,13 @@ mod tests {
             );
         }
 
+        let both_bad = post_json(addr, "/cursor", r#"{"file":1,"line":2,"source":1}"#);
+        assert!(
+            both_bad.starts_with("HTTP/1.1 400")
+                && both_bad.contains("field 'source' must be a string"),
+            "expected invalid source before invalid file, got: {both_bad}"
+        );
+
         handle.shutdown();
     }
 
@@ -1389,10 +1369,8 @@ mod tests {
         let page = shell(PreviewFormat::Slides, 0);
         assert!(page.contains(r#"sandbox="allow-scripts""#));
         assert!(!page.contains("allow-same-origin"));
-        assert!(
-            SLIDES_CSP.contains("connect-src 'none'")
-                && SLIDES_CSP.ends_with("sandbox allow-scripts")
-        );
+        let s_csp = slides_csp();
+        assert!(s_csp.contains("connect-src 'none'") && s_csp.ends_with("sandbox allow-scripts"));
     }
 
     #[test]

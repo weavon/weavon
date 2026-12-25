@@ -45,20 +45,36 @@ impl Lines<'_> {
         self.index.lsp_offset(self.text, at, self.unit)
     }
 
-    /// Returns an LSP range.
-    pub(super) fn range(&self, start: usize, end: usize) -> String {
+    pub(super) fn push_range(&self, out: &mut String, start: usize, end: usize) {
         let ((l1, c1), (l2, c2)) = (self.position(start), self.position(end));
-        format!(
-            r#"{{"start":{{"line":{l1},"character":{c1}}},"end":{{"line":{l2},"character":{c2}}}}}"#
-        )
+        out.push_str(r#"{"start":{"line":"#);
+        weavon_data::push_usize(out, l1);
+        out.push_str(r#","character":"#);
+        weavon_data::push_usize(out, c1);
+        out.push_str(r#"},"end":{"line":"#);
+        weavon_data::push_usize(out, l2);
+        out.push_str(r#","character":"#);
+        weavon_data::push_usize(out, c2);
+        out.push_str("}}");
+    }
+
+    /// Returns an LSP range.
+    #[inline(never)]
+    pub(super) fn range(&self, start: usize, end: usize) -> String {
+        let mut out = String::with_capacity(64);
+        self.push_range(&mut out, start, end);
+        out
     }
 
     /// Returns an LSP text edit.
+    #[inline(never)]
     pub(super) fn edit(&self, start: usize, end: usize, new_text: &str) -> String {
-        format!(
-            "{{\"range\":{},\"newText\":{}}}",
-            self.range(start, end),
-            json_str(new_text)
+        weavon_data::concat5(
+            r#"{"range":"#,
+            &self.range(start, end),
+            r#","newText":"#,
+            &json_str(new_text),
+            "}",
         )
     }
 }
@@ -135,7 +151,7 @@ pub(super) fn path_uri(path: &Path) -> String {
     let normalized = if cfg!(windows) {
         let stripped = raw
             .strip_prefix(r"\\?\UNC\")
-            .map(|rest| format!("//{rest}"))
+            .map(|rest| weavon_data::concat2("//", rest))
             .or_else(|| {
                 raw.strip_prefix(r"\\?\")
                     .filter(|rest| {

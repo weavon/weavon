@@ -384,7 +384,7 @@ impl Lsp<'_> {
                         self.docs.retain(|doc| doc.uri != uri);
                         notices.push(rpc::notification(
                             "textDocument/publishDiagnostics",
-                            &format!("{{\"uri\":{},\"diagnostics\":[]}}", json_str(uri)),
+                            &weavon_data::concat3("{\"uri\":", &json_str(uri), ",\"diagnostics\":[]}"),
                         ));
                         return;
                     },
@@ -483,10 +483,12 @@ impl Lsp<'_> {
             .iter()
             .map(|d| diagnostic(d, &lines))
             .collect();
-        let params = format!(
-            "{{\"uri\":{},\"diagnostics\":[{}]}}",
-            json_str(uri),
-            items.join(",")
+        let params = weavon_data::concat5(
+            "{\"uri\":",
+            &json_str(uri),
+            ",\"diagnostics\":[",
+            &items.join(","),
+            "]}",
         );
         Some(rpc::notification(
             "textDocument/publishDiagnostics",
@@ -523,11 +525,12 @@ fn diagnostic(d: &Diagnostic, lines: &Lines<'_>) -> String {
         Severity::Info => 3,
         Severity::Hint => 4,
     };
-    format!(
-        r#"{{"range":{},"severity":{severity},"code":{},"source":"weavon","message":{}}}"#,
-        lines.range(start, end),
-        json_str(&d.code),
-        json_str(&d.message)
+    say!(
+        r#"{"range":{},"severity":{},"code":{},"source":"weavon","message":{}}"#,
+        &lines.range(start, end),
+        &severity.to_string(),
+        &json_str(&d.code),
+        &json_str(&d.message)
     )
 }
 

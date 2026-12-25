@@ -14,12 +14,11 @@ const DOCUMENT: &str = "weavon://doc/";
 const RESOURCE_NOT_FOUND: i64 = -32002;
 const MAX_URI_BYTES: usize = 4096;
 
-const TEMPLATES: &str = concat!(
-    r#"{"resourceTemplates":[{"uriTemplate":"weavon://doc/{path}","name":"document","#,
-    r#""description":"The text of a document in the root. A binary format gives Markdown."},"#,
-    r#"{"uriTemplate":"weavon://doc/{path}#{locator}","name":"document part","#,
-    r#""description":"One part of a document, for example b2, h4.2, p3/b1 or Sheet/A1:C4."}]}"#,
-);
+fn templates_json() -> &'static str {
+    cold!(
+        r#"{"resourceTemplates":[{"uriTemplate":"weavon://doc/{path}","name":"document","description":"The text of a document in the root. A binary format gives Markdown."},{"uriTemplate":"weavon://doc/{path}#{locator}","name":"document part","description":"One part of a document, for example b2, h4.2, p3/b1 or Sheet/A1:C4."}]}"#
+    )
+}
 
 struct DocumentUri {
     path: String,
@@ -30,22 +29,24 @@ impl DocumentUri {
     fn parse(uri: &str) -> Result<Self, Fail> {
         let invalid = |message: &str| (INVALID_PARAMS, message.to_owned());
         if uri.len() > MAX_URI_BYTES {
-            return Err(invalid("the resource URI is longer than 4096 bytes"));
+            return Err(invalid(cold!("the resource URI is longer than 4096 bytes")));
         }
         let document = uri
             .strip_prefix(DOCUMENT)
-            .ok_or_else(|| invalid("the resource URI must start with weavon://doc/"))?;
+            .ok_or_else(|| invalid(cold!("the resource URI must start with weavon://doc/")))?;
         let (path, part) = document.split_once('#').unwrap_or((document, ""));
         if part.contains('#') {
-            return Err(invalid(
-                "the resource URI has more than one `#`; write `#` in a name as `%23`",
-            ));
+            return Err(invalid(cold!(
+                "the resource URI has more than one `#`; write `#` in a name as `%23`"
+            )));
         }
         let decode = |text| {
             decode_escapes(text)
                 .filter(|text| !text.contains('\0'))
                 .ok_or_else(|| {
-                    invalid("the resource URI has a NUL character or an escape that is not valid")
+                    invalid(cold!(
+                        "the resource URI has a NUL character or an escape that is not valid"
+                    ))
                 })
         };
         let path = decode(path)?;
@@ -92,7 +93,7 @@ impl McpServer {
         }
         match call.method {
             "resources/list" => Ok(r#"{"resources":[]}"#.to_owned()),
-            "resources/templates/list" => Ok(TEMPLATES.to_owned()),
+            "resources/templates/list" => Ok(templates_json().to_owned()),
             _ => self.read_resource(call, deadline),
         }
     }
@@ -106,10 +107,11 @@ impl McpServer {
         let address = part.map_or_else(String::new, |part| {
             weavon_data::concat2(r#","address":"#, &q(&part))
         });
-        let params = format!(
-            r#"{{"name":"read","arguments":{{"path":{},"tokens":{}{address}}}}}"#,
-            q(&path),
-            u32::MAX
+        let params = say!(
+            r#"{"name":"read","arguments":{"path":{},"tokens":{}{}}}"#,
+            &q(&path),
+            &u32::MAX.to_string(),
+            &address
         );
         let internal = |message| (INTERNAL_ERROR, message);
         let read = rpc::parse(params.as_bytes()).map_err(internal)?;
@@ -123,10 +125,10 @@ impl McpServer {
         let root = result.root().lookup("structuredContent");
         let member = |key: &str| root.and_then(|root| root.lookup(key));
         if let Some(text) = member("text").and_then(|text| text.as_str()) {
-            return Ok(format!(
-                r#"{{"contents":[{{"uri":{},"text":{}}}],"_meta":{{"untrusted":true}}}}"#,
-                q(uri),
-                q(text)
+            return Ok(say!(
+                r#"{"contents":[{"uri":{},"text":{}}],"_meta":{"untrusted":true}}"#,
+                &q(uri),
+                &q(text)
             ));
         }
         let diagnostic = member("diagnostics").and_then(|list| list.items().next());
@@ -182,9 +184,10 @@ impl McpServer {
                 let mut uri = DOCUMENT.to_owned();
                 percent_encode(&path, b"/-._~", &mut uri);
                 (uri.len() <= MAX_URI_BYTES).then(|| {
-                    format!(
-                        r#"{{"type":"resource_link","uri":"{uri}","name":{}}}"#,
-                        q(&path)
+                    say!(
+                        r#"{"type":"resource_link","uri":"{}","name":{}}"#,
+                        &uri,
+                        &q(&path)
                     )
                 })
             })

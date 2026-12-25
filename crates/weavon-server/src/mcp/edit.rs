@@ -23,9 +23,13 @@ use crate::rpc::quote as q;
 mod docx;
 
 #[cfg(feature = "office-edit")]
-const NOT_EDITABLE: &str = "edit changes UTF-8 text files and DOCX files only";
+fn not_editable() -> &'static str {
+    cold!("edit changes UTF-8 text files and DOCX files only")
+}
 #[cfg(not(feature = "office-edit"))]
-const NOT_EDITABLE: &str = "edit changes UTF-8 text files only";
+fn not_editable() -> &'static str {
+    cold!("edit changes UTF-8 text files only")
+}
 
 struct Edited {
     bytes: Vec<u8>,
@@ -45,38 +49,41 @@ struct Target {
 }
 
 impl McpServer {
+    #[inline(never)]
     pub(super) fn edit(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         let path = a.need("path")?;
         let (old, new) = (a.need("old")?, a.need("new")?);
         let dry_run = a.flag("dry_run");
         let Some(root) = &self.pinned_root else {
-            return Err(ToolError::option(
-                "edit is off in sandbox mode; start weavon mcp with --root",
-            ));
+            return Err(ToolError::option(cold!(
+                "edit is off in sandbox mode; start weavon mcp with --root"
+            )));
         };
         if !dry_run && !self.config.allow_write {
-            return Err(ToolError::option(
-                "edit needs --allow-write; `dry_run` writes nothing and needs no --allow-write",
-            ));
+            return Err(ToolError::option(cold!(
+                "edit needs --allow-write; `dry_run` writes nothing and needs no --allow-write"
+            )));
         }
         if old.is_empty() {
-            return Err(ToolError::option("argument `old` must not be empty"));
+            return Err(ToolError::option(cold!("argument `old` must not be empty")));
         }
         let expected = match a.str("expect_sha256") {
             Some(hex) => Some(hex.parse::<Sha256Digest>().map_err(|_| {
-                ToolError::option(
-                    "argument `expect_sha256` must be 64 lowercase hexadecimal digits",
-                )
+                ToolError::option(cold!(
+                    "argument `expect_sha256` must be 64 lowercase hexadecimal digits"
+                ))
             })?),
             None => None,
         };
         let destination = match (a.flag("in_place"), a.str("output"), expected) {
             (true, Some(_), _) => {
-                return Err(ToolError::option("give `output` or `in_place`, not both"));
+                return Err(ToolError::option(cold!(
+                    "give `output` or `in_place`, not both"
+                )));
             }
             (true, None, Some(expected)) => Destination::Source { expected },
             (true, None, None) => {
-                return Err(ToolError::option("`in_place` needs `expect_sha256`"));
+                return Err(ToolError::option(cold!("`in_place` needs `expect_sha256`")));
             }
             (false, output, _) => {
                 Destination::NewFile(output.map_or_else(|| edited_name(path), str::to_owned))
@@ -106,14 +113,23 @@ impl McpServer {
             Destination::NewFile(output) => output.as_str(),
             Destination::Source { .. } => path,
         };
-        Ok(Out::Members(format!(
-            r#""old_sha256":"{current}","new_sha256":"{result}","output_path":{},"in_place":{},"dry_run":{dry_run}{},"changes":[{changes_json}]"#,
-            q(output),
-            matches!(destination, Destination::Source { .. }),
-            comma_member("undo_path", undo.as_deref()),
+        Ok(Out::Members(say!(
+            r#""old_sha256":"{}","new_sha256":"{}","output_path":{},"in_place":{},"dry_run":{}{},"changes":[{}]"#,
+            &current.to_string(),
+            &result.to_string(),
+            &q(output),
+            if matches!(destination, Destination::Source { .. }) {
+                "true"
+            } else {
+                "false"
+            },
+            if dry_run { "true" } else { "false" },
+            &comma_member("undo_path", undo.as_deref()),
+            &changes_json,
         )))
     }
 
+    #[inline(never)]
     fn target(
         &self,
         root: &PinnedRoot,
@@ -191,6 +207,7 @@ impl McpServer {
     }
 }
 
+#[inline(never)]
 fn file_permissions(root: &PinnedRoot, path: &str, cx: &mut Context) -> io::Result<Permissions> {
     let path = cx.host().canonical_path(path)?;
     let path = Path::new(path.as_str());
@@ -201,6 +218,7 @@ fn file_permissions(root: &PinnedRoot, path: &str, cx: &mut Context) -> io::Resu
     Ok(file.metadata()?.permissions())
 }
 
+#[inline(never)]
 fn publish(
     root: &PinnedRoot,
     path: &str,
@@ -277,6 +295,7 @@ fn replace_if_unchanged(
     sync_folder(folder).map_err(|_| not_synced(shown))
 }
 
+#[inline(never)]
 fn replace(
     path: &str,
     bytes: &[u8],
@@ -289,43 +308,43 @@ fn replace(
         #[cfg(feature = "office-edit")]
         return docx::replace(path, bytes, old, new, a, cx);
         #[cfg(not(feature = "office-edit"))]
-        return Err(ToolError::option(
-            "a DOCX edit needs a build with the office-edit feature",
-        ));
+        return Err(ToolError::option(cold!(
+            "a DOCX edit needs a build with the office-edit feature"
+        )));
     }
     if has_binary_format(a, bytes, path) {
-        return Err(ToolError::option(NOT_EDITABLE));
+        return Err(ToolError::option(not_editable()));
     }
-    let text = std::str::from_utf8(bytes).map_err(|_| ToolError::option(NOT_EDITABLE))?;
+    let text = std::str::from_utf8(bytes).map_err(|_| ToolError::option(not_editable()))?;
     let parsed = parse_bytes(Some(path), bytes, a, cx);
     let (parsed, range) = if let Some(address) = a.str("address") {
         if a.str("expect_sha256").is_none() {
-            return Err(ToolError::option("`address` needs `expect_sha256`"));
+            return Err(ToolError::option(cold!("`address` needs `expect_sha256`")));
         }
         let analysis = a.need("analysis_id")?;
         let doc = parsed?;
         if doc.revision().analysis.segmentation_version != analysis {
             return Err(ToolError::new(
                 "E_ADDRESS_STALE",
-                "The block analysis changed. Read the file again.",
+                cold!("The block analysis changed. Read the file again."),
             )
             .untrusted());
         }
         let index = doc.resolve_block(address)?;
         let range = doc
             .block_range(index)
-            .ok_or_else(|| ToolError::option("This block has no source range."))?;
+            .ok_or_else(|| ToolError::option(cold!("This block has no source range.")))?;
         (Some(doc), raw_range(text, range))
     } else {
         if a.str("analysis_id").is_some() {
-            return Err(ToolError::option("`analysis_id` needs `address`"));
+            return Err(ToolError::option(cold!("`analysis_id` needs `address`")));
         }
         (parsed.ok(), 0..text.len())
     };
     let scope = a.str("address").unwrap_or(path);
     let selection = text
         .get(range.clone())
-        .ok_or_else(|| ToolError::option("The source range is invalid."))?;
+        .ok_or_else(|| ToolError::option(cold!("The source range is invalid.")))?;
     let replaced = match selection.matches(old).count() {
         0 => return Err(no_match(scope)),
         count if count > 1 && !a.flag("replace_all") => return Err(ambiguous(scope, count)),
@@ -360,9 +379,11 @@ fn replace(
         if number > 0 {
             changes.push(',');
         }
-        changes.push_str(&format!(
-            r#"{{"line":{line}{}}}"#,
-            comma_member("address", address.as_deref())
+        changes.push_str(&weavon_data::concat4(
+            r#"{"line":"#,
+            &line.to_string(),
+            &comma_member("address", address.as_deref()),
+            "}",
         ));
         if !fits(changes.len(), cx) {
             return Err(over_limit("list of changes", cx));
@@ -388,6 +409,7 @@ fn undo_path(path: &Path, hash: &Sha256Digest) -> PathBuf {
 }
 
 /// Saves `source` as the undo copy.
+#[inline(never)]
 fn save_undo(
     root: &PinnedRoot,
     cx: &mut Context,
@@ -406,18 +428,18 @@ fn save_undo(
             if !regular {
                 return Err(ToolError::new(
                     "E_IO",
-                    weavon_data::concat2(
-                        &undo.shown,
-                        " exists and is not a regular file; move it, then repeat the edit",
+                    say!(
+                        "{} exists and is not a regular file; move it, then repeat the edit",
+                        &undo.shown
                     ),
                 ));
             }
             read_back(undo, &undo.name, source).map_err(|_| {
                 ToolError::new(
                     "E_IO",
-                    weavon_data::concat2(
-                        &undo.shown,
-                        " exists and holds other data; move it, then repeat the edit",
+                    say!(
+                        "{} exists and holds other data; move it, then repeat the edit",
+                        &undo.shown
                     ),
                 )
             })
@@ -427,6 +449,7 @@ fn save_undo(
 
 /// Writes `bytes` to a new temporary file next to `target` and checks that
 /// the file reads back the same.
+#[inline(never)]
 fn stage(
     root: &PinnedRoot,
     cx: &mut Context,
@@ -546,6 +569,7 @@ fn sync_folder(_: &OpenFolder) -> io::Result<()> {
     Ok(())
 }
 
+#[inline(never)]
 fn read_back(target: &Target, name: &OsStr, bytes: &[u8]) -> Result<(), ToolError> {
     let shown = target.shown.as_str();
     let max_bytes = bytes.len().saturating_add(1);
@@ -553,12 +577,13 @@ fn read_back(target: &Target, name: &OsStr, bytes: &[u8]) -> Result<(), ToolErro
         Ok(written) if written == bytes => Ok(()),
         Ok(_) => Err(ToolError::new(
             "E_IO",
-            weavon_data::concat2(shown, ": the written file does not read back the same"),
+            say!("{}: the written file does not read back the same", shown),
         )),
         Err(error) => Err(write_error(shown, error.kind())),
     }
 }
 
+#[inline(never)]
 fn create(target: &Target, name: &OsStr, bytes: &[u8]) -> io::Result<()> {
     let mut file = target.folder.create_file(name, 0o600)?;
     let written = file.write_all(bytes).and_then(|()| {
@@ -693,11 +718,10 @@ fn no_match(scope: &str) -> ToolError {
 fn ambiguous(scope: &str, count: usize) -> ToolError {
     ToolError::new(
         "E_AMBIGUOUS",
-        weavon_ast::join_text!(
+        say!(
+            "{} holds `old` {} times; give more text in `old`, or set `replace_all`",
             scope,
-            " holds `old` ",
-            count,
-            " times; give more text in `old`, or set `replace_all`"
+            &count.to_string(),
         ),
     )
 }
@@ -705,9 +729,9 @@ fn ambiguous(scope: &str, count: usize) -> ToolError {
 #[cold]
 #[inline(never)]
 fn exists(shown: &str) -> ToolError {
-    ToolError::option(weavon_data::concat2(
-        shown,
-        " exists; give another `output`, or `in_place` with `expect_sha256`",
+    ToolError::option(say!(
+        "{} exists; give another `output`, or `in_place` with `expect_sha256`",
+        shown
     ))
 }
 
@@ -716,9 +740,9 @@ fn exists(shown: &str) -> ToolError {
 fn not_synced(shown: &str) -> ToolError {
     ToolError::new(
         "E_IO",
-        weavon_data::concat2(
-            shown,
-            " has the edit, but its folder did not sync to the disk; read the file again",
+        say!(
+            "{} has the edit, but its folder did not sync to the disk; read the file again",
+            shown
         ),
     )
 }
@@ -728,7 +752,12 @@ fn not_synced(shown: &str) -> ToolError {
 fn stale(path: &str, expected: &Sha256Digest, current: &Sha256Digest) -> ToolError {
     ToolError::new(
         "E_ADDRESS_STALE",
-        format!("the SHA-256 of {path} is {current}, not the expected {expected}"),
+        say!(
+            "the SHA-256 of {} is {}, not the expected {}",
+            path,
+            &current.to_string(),
+            &expected.to_string(),
+        ),
     )
     .untrusted()
 }
@@ -738,14 +767,14 @@ fn stale(path: &str, expected: &Sha256Digest, current: &Sha256Digest) -> ToolErr
 pub(super) fn write_error(path: &str, kind: io::ErrorKind) -> ToolError {
     let reason = match kind {
         io::ErrorKind::PermissionDenied if leaves_root(path) => return outside_root(path),
-        io::ErrorKind::PermissionDenied => "permission denied",
-        io::ErrorKind::ReadOnlyFilesystem => "the file system is read-only",
-        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "the disk is full",
-        io::ErrorKind::IsADirectory => "is a folder",
-        io::ErrorKind::NotFound => "its folder does not exist",
-        io::ErrorKind::InvalidFilename => "the file name is too long or not valid",
-        io::ErrorKind::Unsupported => "the file system cannot make the file",
-        _ => "cannot be written",
+        io::ErrorKind::PermissionDenied => cold!("permission denied"),
+        io::ErrorKind::ReadOnlyFilesystem => cold!("the file system is read-only"),
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => cold!("the disk is full"),
+        io::ErrorKind::IsADirectory => cold!("is a folder"),
+        io::ErrorKind::NotFound => cold!("its folder does not exist"),
+        io::ErrorKind::InvalidFilename => cold!("the file name is too long or not valid"),
+        io::ErrorKind::Unsupported => cold!("the file system cannot make the file"),
+        _ => cold!("cannot be written"),
     };
     ToolError::new("E_IO", weavon_data::concat3(path, ": ", reason))
 }
@@ -853,7 +882,7 @@ mod tests {
             let args = json!({"path": name, "old": "30 days", "new": "60 days"});
             let (failed, refused) = structured(&server, "edit", args);
             assert!(failed, "{name}: {refused}");
-            assert_eq!(refusal(&refused), ("E_OPTION", NOT_EDITABLE), "{name}");
+            assert_eq!(refusal(&refused), ("E_OPTION", not_editable()), "{name}");
         }
         assert_eq!(names(&root), ["late.pdf", "report.pdf", "report.txt"]);
         std::fs::remove_dir_all(&root).unwrap();

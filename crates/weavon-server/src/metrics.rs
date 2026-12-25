@@ -1,7 +1,6 @@
 //! Server counters, the cancel tokens of running jobs, and the native
 //! observability routes `/healthz` and `/metrics`.
 
-use std::fmt::Write as _;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -61,51 +60,42 @@ impl ServerMetrics {
     }
 
     /// Writes the counters in the Prometheus text format 0.0.4.
+    #[inline(never)]
     fn exposition(&self) -> String {
+        let counters = [
+            &self.requests,
+            &self.conversions,
+            &self.errors,
+            &self.timeouts,
+            &self.rejected,
+            &self.in_flight,
+        ];
+        let spec = cold!(
+            "weavon_requests_total\tcounter\tHTTP requests that got a response.\nweavon_conversions_total\tcounter\tJobs that the conversion pool completed.\nweavon_errors_total\tcounter\tResponses with a status of 400 or more.\nweavon_timeouts_total\tcounter\tRequests that passed the request deadline.\nweavon_rejected_503_total\tcounter\tRequests that got 503 because a queue was full.\nweavon_in_flight\tgauge\tRequests that a connection worker serves now."
+        );
         let mut text = String::new();
-        for (name, kind, help, value) in [
-            (
-                "weavon_requests_total",
-                "counter",
-                "HTTP requests that got a response.",
-                &self.requests,
-            ),
-            (
-                "weavon_conversions_total",
-                "counter",
-                "Jobs that the conversion pool completed.",
-                &self.conversions,
-            ),
-            (
-                "weavon_errors_total",
-                "counter",
-                "Responses with a status of 400 or more.",
-                &self.errors,
-            ),
-            (
-                "weavon_timeouts_total",
-                "counter",
-                "Requests that passed the request deadline.",
-                &self.timeouts,
-            ),
-            (
-                "weavon_rejected_503_total",
-                "counter",
-                "Requests that got 503 because a queue was full.",
-                &self.rejected,
-            ),
-            (
-                "weavon_in_flight",
-                "gauge",
-                "Requests that a connection worker serves now.",
-                &self.in_flight,
-            ),
-        ] {
-            let value = value.load(Ordering::Relaxed);
-            let _ = write!(
-                text,
-                "# HELP {name} {help}\n# TYPE {name} {kind}\n{name} {value}\n"
-            );
+        for (line, counter) in spec.lines().zip(counters) {
+            let mut parts = line.split('\t');
+            let (Some(name), Some(kind), Some(help)) = (parts.next(), parts.next(), parts.next())
+            else {
+                continue;
+            };
+            let value = counter.load(Ordering::Relaxed).to_string();
+            text.push_str(&weavon_data::concat_slices(&[
+                "# HELP ",
+                name,
+                " ",
+                help,
+                "\n# TYPE ",
+                name,
+                " ",
+                kind,
+                "\n",
+                name,
+                " ",
+                &value,
+                "\n",
+            ]));
         }
         text
     }
@@ -201,8 +191,9 @@ pub(crate) fn route(
             Response::with_body(
                 status,
                 HEALTH_TYPE,
-                format!(
-                    r#"{{"status":"{word}","version":"{}","mode":"native"}}"#,
+                say!(
+                    r#"{"status":"{}","version":"{}","mode":"native"}"#,
+                    word,
                     weavon::WEAVON_VERSION
                 ),
             )
