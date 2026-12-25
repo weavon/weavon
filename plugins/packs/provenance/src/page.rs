@@ -1,6 +1,8 @@
+use std::mem::ManuallyDrop;
+
 use weavon_ast::{Attr, Block, Inline};
 use weavon_plugin_kit::doc::{Cell, DocumentWriter, Item};
-use weavon_plugin_kit::work::collect;
+use weavon_plugin_kit::work::{check_fuel, collect};
 use weavon_plugin_sdk::{Failure, Output};
 
 use crate::MAX_ROWS;
@@ -49,7 +51,7 @@ impl<'a> Page<'a> {
         self.doc.finish()
     }
 
-    pub(crate) fn block(&mut self, block: &Block) -> Result<(), Failure> {
+    pub(crate) fn block(&mut self, block: Block) -> Result<(), Failure> {
         self.doc.block(block)
     }
 
@@ -90,11 +92,15 @@ impl<'a> Page<'a> {
         head: &[&str],
         rows: impl IntoIterator<Item = Vec<Cell>>,
     ) -> Result<(), Failure> {
-        let rows = collect(rows.into_iter().map(Ok))?;
+        /// The measured fuel to find the empty columns.
+        const UNITS_PER_ROW: u64 = 300;
+        // After a failure the run ends, so it uses no fuel to release the rows.
+        let rows = ManuallyDrop::new(collect(rows.into_iter().map(Ok))?);
         if rows.is_empty() {
             return Ok(());
         }
         self.take_rows(rows.len())?;
+        check_fuel(rows.len() as u64 * UNITS_PER_ROW)?;
         let is_used: Vec<bool> = (0..head.len())
             .map(|column| {
                 rows.iter()
@@ -108,7 +114,8 @@ impl<'a> Page<'a> {
                 .collect()
         };
         let head = keep(head.iter().map(|name| Cell::text(name)).collect());
-        self.doc.table(&head, rows.into_iter().map(keep))
+        let rows = ManuallyDrop::into_inner(rows).into_iter();
+        self.doc.table(&head, rows.map(keep))
     }
 
     /// Writes a table with `count` rows and all its columns. It makes each row only

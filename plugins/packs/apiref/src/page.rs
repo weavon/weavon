@@ -148,7 +148,7 @@ impl<'a> Page<'a> {
         Ok(())
     }
 
-    pub(crate) fn push(&mut self, block: &Block) -> Result<(), Failure> {
+    pub(crate) fn push(&mut self, block: Block) -> Result<(), Failure> {
         self.take_item()?;
         self.doc.block(block)
     }
@@ -162,7 +162,7 @@ impl<'a> Page<'a> {
         let is_new = self.ids.insert(id.to_owned());
         let id = if is_new { id } else { "" };
         let attr = Attr::new(id, Vec::new(), Vec::new());
-        self.push(&Block::header(level, attr, text))
+        self.push(Block::header(level, attr, text))
     }
 
     pub(crate) fn section(&mut self, level: i64, text: &str) -> Result<(), Failure> {
@@ -173,20 +173,20 @@ impl<'a> Page<'a> {
         if inlines.is_empty() {
             return Ok(());
         }
-        self.push(&Block::Para(inlines))
+        self.push(Block::Para(inlines))
     }
 
     pub(crate) fn code_block(&mut self, language: &str, text: &str) -> Result<(), Failure> {
         self.take_text(text)?;
         let attr = Attr::new("", vec![language.into()], Vec::new());
-        self.push(&Block::code_block(attr, text.into()))
+        self.push(Block::code_block(attr, text.into()))
     }
 
     pub(crate) fn describe(&mut self, text: &str, level: i64) -> Result<(), Failure> {
         self.take_text(text)?;
         let mut blocks = self.markdown.blocks(text)?;
         lower_headings(&mut blocks, level);
-        blocks.iter().try_for_each(|block| self.push(block))
+        blocks.into_iter().try_for_each(|block| self.push(block))
     }
 
     pub(crate) fn description(&mut self, text: &str, facts: Vec<Inline>) -> Result<Cell, Failure> {
@@ -221,7 +221,7 @@ impl<'a> Page<'a> {
         if entries.is_empty() {
             return Ok(());
         }
-        self.push(&Block::DefinitionList(entries))
+        self.push(Block::DefinitionList(entries))
     }
 
     pub(crate) fn table<const N: usize>(
@@ -250,6 +250,6 @@ impl<'a> Page<'a> {
         };
         let head = keep(head.map(text_cell));
         self.doc
-            .block(&doc::table(head, rows.into_iter().map(keep).collect()))
+            .block(doc::table(head, rows.into_iter().map(keep).collect()))
     }
 }

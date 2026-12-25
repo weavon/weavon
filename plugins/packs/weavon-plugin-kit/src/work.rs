@@ -33,16 +33,33 @@ pub fn check_fuel(units: u64) -> Result<(), Failure> {
 /// The first failure of `parts`, and the errors of [`check_fuel`].
 pub fn collect<T>(parts: impl IntoIterator<Item = Result<T, Failure>>) -> Result<Vec<T>, Failure> {
     let mut all = Vec::new();
-    for part in parts {
-        match check_fuel(0).and(part) {
-            Ok(part) => all.push(part),
-            Err(failure) => {
-                std::mem::forget(all);
-                return Err(failure);
-            }
-        }
+    let result = for_each(parts, |part| {
+        all.push(check_fuel(0).and(part)?);
+        Ok(())
+    });
+    if let Err(failure) = result {
+        std::mem::forget(all);
+        return Err(failure);
     }
     Ok(all)
+}
+
+/// Runs `step` for each of `items`. After a failure the run ends, so this does not use
+/// fuel to release the other items.
+///
+/// # Errors
+///
+/// The first failure of `step`.
+pub fn for_each<T>(
+    items: impl IntoIterator<Item = T>,
+    step: impl FnMut(T) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    let mut items = items.into_iter();
+    let result = items.by_ref().try_for_each(step);
+    if result.is_err() {
+        std::mem::forget(items);
+    }
+    result
 }
 
 /// The fuel that the steps of one run can use. A plugin spends the measured

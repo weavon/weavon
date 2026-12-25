@@ -17,7 +17,7 @@ use crate::flow::cell_content;
 use crate::grid::{self, Placed, Size};
 use crate::inline::{Line, Style, push_ruby};
 use crate::rules::{Ruled, Rules, Segment};
-use crate::{Budget, check_text, spend};
+use crate::{Budget, Kept, check_text, spend};
 
 const TAB: u16 = 0x09;
 const PARAGRAPH_END: u16 = 0x0A;
@@ -34,7 +34,7 @@ const CELL: u16 = 0x30;
 
 /// The number of UTF-16 units between two questions to the host. A unit that is not a
 /// control takes nothing from the budget.
-const UNASKED_LEN: usize = 2 << 10;
+const UNASKED_LEN: usize = 1 << 10;
 /// The measured fuel of a control character that ends a paragraph, and of a
 /// different one.
 const UNITS_PER_PARAGRAPH: u64 = 650;
@@ -43,6 +43,8 @@ const UNITS_PER_RECORD: u64 = 900;
 const UNITS_PER_RULED_LINE: u64 = 4_000;
 const UNITS_PER_RULE_UNIT: u64 = 16;
 const UNITS_PER_INLINE_UNIT: u64 = 100;
+/// The measured fuel to find the end of a run of text.
+const UNITS_PER_SCANNED_UNIT: u64 = 10;
 
 /// The height of a line of a ruled area. A rule can be below the line or in
 /// its middle.
@@ -257,21 +259,19 @@ impl Reader<'_, '_> {
         range: Range<usize>,
         doc: &mut DocumentWriter<'_>,
     ) -> Result<(), Failure> {
-        let mut blocks = Vec::new();
+        let mut blocks = Kept::new(Vec::new());
         self.blocks(&[range], &mut blocks)?;
         if !blocks.is_empty() {
             self.ruled_area(doc)?;
         }
-        for block in blocks {
-            doc.block(&block)?;
-        }
-        Ok(())
+        doc.blocks(Kept::into_inner(blocks))
     }
 
     fn blocks(&mut self, parts: &[Range<usize>], blocks: &mut Vec<Block>) -> Result<(), Failure> {
-        let mut line = Line::default();
+        let mut line = Kept::new(Line::default());
         for part in parts {
             spend(&mut self.budget.chars, part.len())?;
+            check_fuel(part.len() as u64 * UNITS_PER_SCANNED_UNIT)?;
             let units = self.text.units.get(..part.end).unwrap_or_default();
             let mut tokens = Tokens {
                 units,
@@ -281,9 +281,12 @@ impl Reader<'_, '_> {
                 let at = tokens.at;
                 let Some(token) = tokens.next()? else { break };
                 match token {
-                    Token::Unit(TAB) => line.text(self.style(at)).push(' '),
+                    Token::Unit(TAB) => {
+                        check_text(1)?;
+                        line.text(self.style(at))?.push(' ');
+                    }
                     Token::Unit(PARAGRAPH_END | PAGE_BREAK | ROW_END) => {
-                        push_paragraph(std::mem::take(&mut line), blocks);
+                        push_paragraph(std::mem::take(&mut *line), blocks)?;
                     }
                     Token::Unit(0..0x20) | Token::Record { .. } => {}
                     Token::Unit(_) => {
@@ -291,7 +294,7 @@ impl Reader<'_, '_> {
                         let run = units.get(at..end).unwrap_or_default();
                         check_text(run.len())?;
                         self.budget.spend_repeated_spaces(run)?;
-                        push_utf16(line.text(self.style(at)), run.iter().copied());
+                        push_utf16(line.text(self.style(at))?, run.iter().copied());
                         tokens.at = end;
                     }
                     Token::Inline { kind, text } => {
@@ -300,16 +303,15 @@ impl Reader<'_, '_> {
                         let text = units.get(text).unwrap_or_default().iter().copied();
                         let text = utf16(text.filter(|&unit| unit >= 0x20));
                         match kind {
-                            Kind::Shown => line.text(style).push_str(&text),
-                            Kind::Reading => push_ruby(line.text(style), &text),
+                            Kind::Shown => line.text(style)?.push_str(&text),
+                            Kind::Reading => push_ruby(line.text(style)?, &text),
                             Kind::Hidden => {}
                         }
                     }
                 }
             }
         }
-        push_paragraph(line, blocks);
-        Ok(())
+        push_paragraph(Kept::into_inner(line), blocks)
     }
 
     fn run_end(&self, at: usize, end: usize) -> usize {
@@ -372,25 +374,24 @@ impl Reader<'_, '_> {
         for part in order {
             match part {
                 Part::Text(range) => {
-                    let mut blocks = Vec::new();
+                    let mut blocks = Kept::new(Vec::new());
                     self.blocks(&[range], &mut blocks)?;
-                    for block in blocks {
-                        doc.block(&block)?;
-                    }
+                    doc.blocks(Kept::into_inner(blocks))?;
                 }
                 Part::Table(index) => {
                     let Some(table) = tables.get(index) else {
                         continue;
                     };
-                    let mut cells = Vec::with_capacity(table.parts.len());
+                    let mut cells = Kept::new(Vec::with_capacity(table.parts.len()));
                     for (parts, place) in table.parts.iter().zip(&table.ruled.places) {
-                        let mut content = Vec::new();
+                        let mut content = Kept::new(Vec::new());
                         self.blocks(parts, &mut content)?;
-                        cells.push(Placed::new(*place, cell_content(content)));
+                        cells.push(Placed::new(*place, cell_content(Kept::into_inner(content))));
                     }
                     if cells.iter().any(|cell| !cell.content.is_empty()) {
                         let size = Size::of(&table.ruled);
-                        doc.block(&grid::table(size, 0, Vec::new(), cells, self.budget)?)?;
+                        let cells = Kept::into_inner(cells);
+                        doc.block(grid::table(size, 0, Vec::new(), cells, self.budget)?)?;
                     }
                 }
             }
@@ -414,11 +415,12 @@ fn tops() -> impl Iterator<Item = f32> {
     (0_u32..).map(|line| line as f32 * LINE_HEIGHT)
 }
 
-fn push_paragraph(line: Line, blocks: &mut Vec<Block>) {
-    let inlines = line.finish();
+fn push_paragraph(line: Line, blocks: &mut Vec<Block>) -> Result<(), Failure> {
+    let inlines = line.finish()?;
     if !inlines.is_empty() {
         blocks.push(Block::Para(inlines));
     }
+    Ok(())
 }
 
 /// The values of the rules in the record of a line. A record is a list of

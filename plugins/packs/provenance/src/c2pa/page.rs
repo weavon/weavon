@@ -313,7 +313,7 @@ fn write_data(assertion: &Assertion<'_>, page: &mut Page<'_>) -> Result<(), Fail
     page.heading(3, assertion.label)?;
     check_fuel(output_units(shown_units(data)))?;
     for block in blocks(data, 0) {
-        page.block(&block)?;
+        page.block(block)?;
     }
     Ok(())
 }
@@ -392,7 +392,7 @@ fn write_boxes(boxes: &Boxes<'_>, output: &mut Output) -> Result<(), Failure> {
     let content = boxes.content.iter();
     items
         .extend(content.map(|(kind, bytes)| vec![Block::Plain(words(&content_text(kind, bytes)))]));
-    page.block(&Block::BulletList(items))?;
+    page.block(Block::BulletList(items))?;
     page.finish()
 }
 

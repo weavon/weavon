@@ -17,7 +17,9 @@ use weavon_plugin_kit::xml::{self, attr};
 use weavon_plugin_kit::zip::{Archive, Entry, Limits};
 use weavon_plugin_sdk::{Failure, Input, Output};
 
-use crate::{Budget, MAX_ENTRIES, MAX_INPUT_BYTES, MAX_PAGES, MAX_STREAM_BYTES, MAX_TOTAL_BYTES};
+use crate::{
+    Budget, Kept, MAX_ENTRIES, MAX_INPUT_BYTES, MAX_PAGES, MAX_STREAM_BYTES, MAX_TOTAL_BYTES,
+};
 use elements::Elements;
 use page::{Drawing, Page};
 
@@ -209,7 +211,7 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
         }
     }
     let mut meta = Meta::default();
-    let mut blocks = Vec::new();
+    let mut blocks = Kept::new(Vec::new());
     let mut bodies = root.children_local("DocBody").peekable();
     if bodies.peek().is_none() {
         return Err(Failure::Malformed);
@@ -234,9 +236,7 @@ pub(crate) fn write(input: &Input, output: &mut Output) -> Result<(), Failure> {
         meta.insert("ofd-warnings", MetaValue::MetaList(warnings.collect()));
     }
     let mut doc = DocumentWriter::start(output, &meta)?;
-    for block in &blocks {
-        doc.block(block)?;
-    }
+    doc.blocks(Kept::into_inner(blocks))?;
     doc.finish()
 }
 

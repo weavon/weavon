@@ -19,23 +19,21 @@ pub(super) fn write(quiz: &Quiz, output: &mut Output) -> Result<(), Failure> {
     let mut doc = DocumentWriter::start(output, &meta)?;
     let mut markdown = Markdown::new()?;
     if !quiz.student.is_empty() {
-        doc.block(&student_table(&quiz.student))?;
+        doc.block(student_table(&quiz.student))?;
     }
     if let Some(instructions) = &quiz.instructions {
-        for block in markdown.blocks(instructions)? {
-            doc.block(&block)?;
-        }
+        doc.blocks(markdown.blocks(instructions)?)?;
     }
     write_questions(quiz, &mut markdown, &mut doc)?;
     let sheet = vec![heading("Answer sheet"), answer_sheet(quiz)?];
-    doc.block(&page("answer-sheet", sheet))?;
+    doc.block(page("answer-sheet", sheet))?;
     if quiz.shows_key && quiz.questions().any(|question| question.answer.is_some()) {
         let mut key = vec![heading("Answer key"), answer_key(quiz, &mut markdown)?];
         key.push(Block::Para(words(&format!(
             "Total points {}",
             quiz.total()
         ))));
-        doc.block(&page("answer-key", key))?;
+        doc.block(page("answer-key", key))?;
     }
     doc.finish()
 }
@@ -80,14 +78,14 @@ fn write_questions(
     let mut number = 1;
     for section in &quiz.sections {
         if let Some(title) = &section.title {
-            doc.block(&heading(title))?;
+            doc.block(heading(title))?;
         }
         let items = section.questions.iter();
         let items = collect(items.map(|question| item(question, shows_points, markdown)))?;
         let style = (number, ListNumberStyle::Decimal);
         number += items.len() as i64;
         if !items.is_empty() {
-            doc.block(&list(style, items))?;
+            doc.block(list(style, items))?;
         }
     }
     Ok(())

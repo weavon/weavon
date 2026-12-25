@@ -340,10 +340,8 @@ pub(crate) fn write(container: &Container<'_>, out: &mut dyn Write) -> Result<()
         let mut shapes = Shapes::read(slide, &mut page.outline)?;
         let title = shapes.take_title(&context, &mut budget)?;
         let title = title.unwrap_or_else(|| words(&format!("Slide {slide_number}")));
-        doc.block(&heading(slide_number, title))?;
-        for block in shapes.blocks(&context, &mut budget)? {
-            doc.block(&block)?;
-        }
+        doc.block(heading(slide_number, title))?;
+        doc.blocks(shapes.blocks(&context, &mut budget)?)?;
         let Some(&persist) = notes.get(&atom.notes) else {
             continue;
         };
@@ -353,7 +351,7 @@ pub(crate) fn write(container: &Container<'_>, out: &mut dyn Write) -> Result<()
             let blocks = shapes.blocks(&context, &mut budget)?;
             if !blocks.is_empty() {
                 let class = Attr::new("", vec!["notes".into()], Vec::new());
-                doc.block(&Block::div(class, blocks))?;
+                doc.block(Block::div(class, blocks))?;
             }
         }
     }

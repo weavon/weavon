@@ -98,6 +98,11 @@ pub fn run(input: &Input, output: &mut Output) -> Result<(), Failure> {
     }
 }
 
+/// The parts of the document that a reader collects. A failure ends the run, so the
+/// reader then does not release them. The release of many parts uses more fuel than the
+/// run keeps.
+type Kept<T> = std::mem::ManuallyDrop<T>;
+
 struct Budget {
     work: Work,
     chars: usize,
@@ -112,8 +117,8 @@ fn spend(left: &mut usize, count: usize) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Asks the host for the fuel to make the inlines of `chars` characters. The writer of
-/// the output asks for the fuel to write them.
+/// Asks the host for the fuel to decode `chars` characters. The parts that make the
+/// inlines and write them ask for their own fuel.
 fn check_text(chars: usize) -> Result<(), Failure> {
     const UNITS_PER_CHAR: u64 = 200;
     check_fuel(chars as u64 * UNITS_PER_CHAR)

@@ -5,14 +5,15 @@ use std::collections::{BTreeMap, HashMap};
 
 use weavon_archive::xml::XmlElement;
 use weavon_ast::{Attr, Block, Inline};
-use weavon_plugin_kit::doc::push_words;
+use weavon_plugin_kit::doc::push_long_text;
+use weavon_plugin_kit::work::{check_fuel, collect};
 use weavon_plugin_kit::xml::attr;
 use weavon_plugin_sdk::Failure;
 
 use super::page::{Page, Piece, is_wide};
-use crate::Budget;
 use crate::grid::{self, Placed, Size};
 use crate::rules::{Ruled, Rules};
+use crate::{Budget, Kept};
 
 #[derive(Debug, Default)]
 pub(crate) struct Outline(HashMap<String, u8>);
@@ -70,6 +71,11 @@ pub(crate) fn blocks(
     budget: &mut Budget,
 ) -> Result<Vec<Block>, Failure> {
     const TOLERANCE: f32 = 0.6;
+    /// The measured fuel to put a short piece of text in its paragraph.
+    const UNITS_PER_PIECE: u64 = 3_500;
+    let drawings = page.drawings.iter();
+    let pieces: usize = drawings.map(|drawing| drawing.pieces.len()).sum();
+    check_fuel(pieces as u64 * UNITS_PER_PIECE)?;
     let mut rules = Rules::default();
     let mut pieces = Vec::new();
     for drawing in page.drawings {
@@ -100,18 +106,17 @@ pub(crate) fn blocks(
             None => text.push(piece),
         }
     }
-    let mut placed: Vec<(f32, Block)> = Vec::new();
+    let mut placed: Kept<Vec<(f32, Block)>> = Kept::new(Vec::new());
     for (table, cells) in tables.iter().zip(cells) {
         if let Some(block) = ruled_table(table, cells, budget)? {
             placed.push((table.rows.first().copied().unwrap_or_default(), block));
         }
     }
-    for column in columns(lines(text)) {
-        for paragraph in paragraphs(column, None) {
-            placed.push((paragraph.top, block(paragraph, body, outline)));
-        }
-    }
-    Ok(in_order(placed))
+    let columns = columns(lines(text)).into_iter();
+    let blocks = columns.flat_map(|column| paragraphs(column, None));
+    let blocks = blocks.map(|paragraph| Ok((paragraph.top, block(paragraph, body, outline)?)));
+    placed.extend(collect(blocks)?);
+    Ok(in_order(Kept::into_inner(placed)))
 }
 
 fn in_order(placed: Vec<(f32, Block)>) -> Vec<Block> {
@@ -131,7 +136,7 @@ fn in_order(placed: Vec<(f32, Block)>) -> Vec<Block> {
     blocks
 }
 
-fn block(paragraph: Paragraph, body: f32, outline: &Outline) -> Block {
+fn block(paragraph: Paragraph, body: f32, outline: &Outline) -> Result<Block, Failure> {
     const MAX_HEADING_CHARS: usize = 80;
     let level = outline.level(&paragraph.text).or_else(|| {
         let is_short = paragraph.lines <= 2 && paragraph.text.chars().count() <= MAX_HEADING_CHARS;
@@ -142,11 +147,11 @@ fn block(paragraph: Paragraph, body: f32, outline: &Outline) -> Block {
         }
     });
     let mut inlines = Vec::new();
-    push_words(&mut inlines, &paragraph.text);
-    match level {
+    push_long_text(&mut inlines, &paragraph.text)?;
+    Ok(match level {
         Some(level) => Block::header(level.into(), Attr::default(), inlines),
         None => Block::Para(inlines),
-    }
+    })
 }
 
 fn body_size(pieces: &[Piece]) -> f32 {
@@ -180,16 +185,16 @@ fn ruled_table(
             if !inlines.is_empty() {
                 inlines.push(Inline::LineBreak);
             }
-            push_words(&mut inlines, &paragraph.text);
+            push_long_text(&mut inlines, &paragraph.text)?;
         }
         let content = if inlines.is_empty() {
             Vec::new()
         } else {
             vec![Block::Plain(inlines)]
         };
-        Placed::new(*place, content)
+        Ok(Placed::new(*place, content))
     });
-    grid::table(Size::of(table), 0, Vec::new(), cells.collect(), budget).map(Some)
+    grid::table(Size::of(table), 0, Vec::new(), collect(cells)?, budget).map(Some)
 }
 
 impl Line {

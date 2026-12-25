@@ -1,16 +1,19 @@
 //! Pandoc JSON output, written one block at a time, and the inlines of
 //! plain text.
 
-use std::io::Write;
+mod units;
 
-use weavon_ast::json::{ToJson, write_escaped_str};
+use std::io::{self, Write};
+use std::mem::ManuallyDrop;
+
+use weavon_ast::json::{ToJson, to_json, write_escaped_str, write_json};
 use weavon_ast::{
-    self as ast, API_VERSION, Attr, Block, Caption, ColSpec, Inline, Meta, MetaValue, Row, Table,
-    TableBody, TableHead,
+    self as ast, API_VERSION, Attr, Block, Caption, ColSpec, Inline, Meta, MetaValue, Pandoc, Row,
+    Table, TableBody, TableHead,
 };
 use weavon_plugin_sdk::Failure;
 
-use crate::work::check_fuel;
+use crate::work::{check_fuel, for_each};
 
 /// A receiver of blocks, such as a list in memory or the output document.
 pub trait Sink {
@@ -33,9 +36,22 @@ fn encode<T: ToJson + ?Sized>(value: &T, json: &mut Vec<u8>) {
     value.encode(json);
 }
 
+/// Releases the memory of `value` when the host has `units` of fuel. Without this fuel
+/// the run is near its end, so the memory stays in use.
+fn release<T>(value: ManuallyDrop<T>, units: u64) {
+    if check_fuel(units).is_ok() {
+        drop(ManuallyDrop::into_inner(value));
+    }
+}
+
 const FLUSH_BYTES: usize = 64 << 10;
 /// The JSON that the writer makes for a long text between two questions to the host.
-const PART_BYTES: usize = 8 << 10;
+const PART_BYTES: usize = 1 << 10;
+/// The largest number of quotes and other bytes with an escape in the JSON that a cell
+/// makes without a question to the host.
+const UNASKED_ESCAPES: u64 = 64;
+/// The fuel of a block that is large. The encoder gives it to the host in parts.
+const LARGE_UNITS: u64 = 1_000_000;
 /// The memory of a new cell above the length of its text. A usual cell fits, so it
 /// does not copy its bytes to a larger memory.
 const CELL_BYTES: usize = 96;
@@ -95,6 +111,12 @@ fn add_words<'t>(
     text
 }
 
+/// Tells whether the JSON of `text` can need more fuel than the run keeps between two
+/// questions to the host.
+fn is_long(text: &str) -> bool {
+    text.len() > PART_BYTES || units::escapes(text) > UNASKED_ESCAPES
+}
+
 impl Cell {
     /// The words of `text`.
     pub fn text(text: &str) -> Cell {
@@ -116,7 +138,11 @@ impl Cell {
                 json.reserve(line.len().min(PART_BYTES) + CELL_BYTES);
             }
             let mut mark = LINE_BREAK;
-            let rest = add_words(json, &mut mark, &mut has_inline, line);
+            let rest = if units::escapes(line) > UNASKED_ESCAPES {
+                line
+            } else {
+                add_words(json, &mut mark, &mut has_inline, line)
+            };
             if next_word(rest).is_some() {
                 cell.rest = Some(Rest::Words(vec![(mark, rest.to_owned())]));
             }
@@ -131,7 +157,7 @@ impl Cell {
             return cell;
         }
         let start = r#"{"t":"Code","c":[["",[],[]],"#;
-        if text.len() > PART_BYTES {
+        if is_long(text) {
             cell.json.push_str(start);
             cell.rest = Some(Rest::Code(text.to_owned()));
         } else {
@@ -158,24 +184,33 @@ pub trait Item: Sized {
     fn children(&self) -> Vec<Self>;
 }
 
-/// The number of items that [`DocumentWriter`] writes in one step. To start the
-/// encoder for each item uses too much fuel.
-const GROUP: usize = 16;
+/// Gives the blocks of a document to `out`, without the start and the end of the
+/// document.
+struct Blocks<'a> {
+    out: &'a mut dyn Write,
+    /// The number of bytes of the start that are not here yet.
+    start: usize,
+    /// The bytes that can be the end of the document.
+    held: Vec<u8>,
+}
 
-/// The number of inlines that [`DocumentWriter`] writes in one step.
-const INLINE_GROUP: usize = 1 << 10;
+/// The end of a Pandoc JSON document, after its last block.
+const END: &[u8] = b"]}";
 
-/// Tells whether the block has more items, rows, or inlines than one step writes.
-fn is_large(block: &Block) -> bool {
-    match block {
-        Block::Para(inlines) | Block::Plain(inlines) => inlines.len() > INLINE_GROUP,
-        Block::BulletList(items) => items.len() > GROUP,
-        Block::OrderedList(list) => list.1.len() > GROUP,
-        Block::Table(table) => {
-            let rows = table.bodies.iter().map(|body| body.body.len());
-            rows.sum::<usize>() > GROUP
-        }
-        _ => false,
+impl Write for Blocks<'_> {
+    fn write(&mut self, json: &[u8]) -> io::Result<usize> {
+        let (start, blocks) = json.split_at(self.start.min(json.len()));
+        self.start -= start.len();
+        self.held.extend_from_slice(blocks);
+        let len = self.held.len().saturating_sub(END.len());
+        self.out
+            .write_all(self.held.get(..len).unwrap_or_default())?;
+        self.held.drain(..len);
+        Ok(json.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 
@@ -194,6 +229,7 @@ impl<'a> DocumentWriter<'a> {
     ///
     /// The errors of [`DocumentWriter::block`].
     pub fn start(out: &'a mut dyn Write, meta: &Meta) -> Result<Self, Failure> {
+        units::check_meta(meta)?;
         Self::start_with(out, |doc| {
             encode(meta, &mut doc.json);
             Ok(())
@@ -247,90 +283,43 @@ impl<'a> DocumentWriter<'a> {
     ///
     /// [`Failure::Output`] when the host refuses the write, and
     /// [`Failure::Limit`] when the host does not have the fuel for the next step.
-    pub fn block(&mut self, block: &Block) -> Result<(), Failure> {
+    pub fn block(&mut self, block: Block) -> Result<(), Failure> {
+        let block = ManuallyDrop::new(block);
+        let units = units::of_block(&block)?;
         self.separate();
-        match block {
-            Block::Div(div) if div.1.iter().any(is_large) => {
-                self.push(r#"{"t":"Div","c":["#);
-                self.encode(&div.0)?;
-                self.push(",[");
-                self.each(&div.1, |doc, block| {
-                    doc.parts(block)?;
-                    doc.flush_large()
-                })?;
-                self.push("]]}");
-            }
-            block => self.parts(block)?,
-        }
-        self.write()
-    }
-
-    /// Writes the parts of a long paragraph, list, or table one after the other. So
-    /// the block does not end the fuel of the host in one step.
-    fn parts(&mut self, block: &Block) -> Result<(), Failure> {
-        if !is_large(block) {
-            encode(block, &mut self.json);
+        if units < LARGE_UNITS {
+            encode(&*block, &mut self.json);
+            self.write()?;
+            release(block, units);
             return Ok(());
         }
-        match block {
-            Block::Para(inlines) => {
-                self.push(r#"{"t":"Para","c":"#);
-                self.long_inlines(inlines)?;
-                self.push("}");
-            }
-            Block::Plain(inlines) => {
-                self.push(r#"{"t":"Plain","c":"#);
-                self.long_inlines(inlines)?;
-                self.push("}");
-            }
-            Block::BulletList(items) => {
-                self.push(r#"{"t":"BulletList","c":"#);
-                self.list(items, GROUP)?;
-                self.push("}");
-            }
-            Block::OrderedList(list) => {
-                self.push(r#"{"t":"OrderedList","c":["#);
-                self.encode(&list.0)?;
-                self.push(",");
-                self.list(&list.1, GROUP)?;
-                self.push("]}");
-            }
-            Block::Table(table) => {
-                self.push(r#"{"t":"Table","c":["#);
-                self.encode(&table.attr)?;
-                self.push(",");
-                self.encode(&table.caption)?;
-                self.push(",");
-                self.encode(&table.col_specs)?;
-                self.push(",");
-                self.encode(&table.head)?;
-                self.push(",[");
-                self.each(&table.bodies, |doc, body| {
-                    doc.push("[");
-                    doc.encode(&body.attr)?;
-                    doc.push(&format!(",{},", body.row_head_columns));
-                    doc.encode(&body.head)?;
-                    doc.push(",");
-                    doc.list(&body.body, GROUP)?;
-                    doc.push("]");
-                    Ok(())
-                })?;
-                self.push("],");
-                self.encode(&table.foot)?;
-                self.push("]}");
-            }
-            block => self.encode(block)?,
-        }
+        self.write()?;
+        let mut document = ManuallyDrop::new(Pandoc::default());
+        let mut blocks = Blocks {
+            out: self.out,
+            start: to_json(&document).len() - END.len(),
+            held: std::mem::take(&mut self.json),
+        };
+        document.blocks.push(ManuallyDrop::into_inner(block));
+        let result = write_json(&document, &mut blocks);
+        self.json = blocks.held;
+        self.json.clear();
+        result.map_err(|_| Failure::Output)?;
+        release(document, units);
         Ok(())
+    }
+
+    /// Writes each of `blocks`.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`DocumentWriter::block`].
+    pub fn blocks(&mut self, blocks: impl IntoIterator<Item = Block>) -> Result<(), Failure> {
+        for_each(blocks, |block| self.block(block))
     }
 
     fn push(&mut self, json: &str) {
         self.json.extend_from_slice(json.as_bytes());
-    }
-
-    fn encode<T: ToJson + ?Sized>(&mut self, part: &T) -> Result<(), Failure> {
-        encode(part, &mut self.json);
-        self.flush_large()
     }
 
     fn flush_large(&mut self) -> Result<(), Failure> {
@@ -338,24 +327,6 @@ impl<'a> DocumentWriter<'a> {
             self.write()?;
         }
         check_fuel(0)
-    }
-
-    /// Writes `items` as a JSON list. The encoder writes each group of `size` items as
-    /// a list, and a comma replaces the brackets between two groups.
-    fn list<T>(&mut self, items: &[T], size: usize) -> Result<(), Failure>
-    where
-        [T]: ToJson,
-    {
-        let mut mark = b'[';
-        for group in items.chunks(size) {
-            let start = self.json.len();
-            encode(group, &mut self.json);
-            self.json.pop();
-            self.json[start] = std::mem::replace(&mut mark, b',');
-            self.flush_large()?;
-        }
-        self.push(if items.is_empty() { "[]" } else { "]" });
-        Ok(())
     }
 
     fn each<T>(
@@ -424,54 +395,19 @@ impl<'a> DocumentWriter<'a> {
         }
     }
 
-    /// Writes the inlines of a long paragraph in parts. The encoder uses much more
-    /// fuel for a list of inlines than for a paragraph, so this writes the words.
-    fn long_inlines(&mut self, inlines: &[Inline]) -> Result<(), Failure> {
-        let mut json = String::new();
-        let mut mark = "[";
-        for group in inlines.chunks(INLINE_GROUP) {
-            for inline in group {
-                json.push_str(std::mem::replace(&mut mark, ","));
-                match inline {
-                    Inline::Str(word) => {
-                        json.push_str(STR);
-                        write_escaped_str(&mut json, word);
-                        json.push('}');
-                    }
-                    Inline::Space => json.push_str(r#"{"t":"Space"}"#),
-                    inline => {
-                        self.push(&json);
-                        json.clear();
-                        encode(inline, &mut self.json);
-                    }
-                }
-            }
-            self.push(&json);
-            json.clear();
-            self.flush_large()?;
-        }
-        self.push("]");
-        Ok(())
-    }
-
     fn string(&mut self, mut text: &str) -> Result<(), Failure> {
         let mut json = String::new();
-        // A later part continues the string, so it does not have the first quote.
-        let mut start = 0;
-        while text.len() > PART_BYTES {
-            let is_end = |at: &usize| text.is_char_boundary(*at);
-            let end = (0..=PART_BYTES).rev().find(is_end).unwrap_or_default();
-            let (part, after) = text.split_at(end);
-            write_escaped_str(&mut json, part);
-            json.pop();
-            self.push(json.get(start..).unwrap_or_default());
-            self.flush_large()?;
+        self.push("\"");
+        while !text.is_empty() {
+            let (part, after) = split_part(text);
             json.clear();
-            start = 1;
+            write_escaped_str(&mut json, part);
+            let without_quotes = json.get(1..json.len() - 1);
+            self.push(without_quotes.unwrap_or_default());
+            self.flush_large()?;
             text = after;
         }
-        write_escaped_str(&mut json, text);
-        self.push(json.get(start..).unwrap_or_default());
+        self.push("\"");
         Ok(())
     }
 
@@ -576,7 +512,7 @@ impl<'a> DocumentWriter<'a> {
             self.row(head)?;
         }
         self.json.extend_from_slice(br#"]],[[["",[],[]],0,[],["#);
-        for (at, row) in rows.into_iter().enumerate() {
+        for_each(rows.into_iter().enumerate(), |(at, row)| {
             check_fuel(0)?;
             if at > 0 {
                 self.json.push(b',');
@@ -585,7 +521,8 @@ impl<'a> DocumentWriter<'a> {
             if self.json.len() > FLUSH_BYTES {
                 self.write()?;
             }
-        }
+            Ok(())
+        })?;
         self.push(r#"]]],[["",[],[]],[]]]}"#);
         self.write()
     }
@@ -601,19 +538,23 @@ impl<'a> DocumentWriter<'a> {
     ) -> Result<(), Failure> {
         self.separate();
         self.push(r#"{"t":"DefinitionList","c":["#);
-        for (at, (term, definition)) in entries.into_iter().enumerate() {
-            check_fuel(0)?;
-            if at > 0 {
-                self.push(",");
-            }
-            self.push("[[");
-            self.cell(&Cell::text(term))?;
-            if definition.is_empty() {
-                self.push("],[[]]]");
-            } else {
-                self.inlines(r#"],[[{"t":"Plain","c":["#, &definition, "]}]]]")?;
-            }
-        }
+        for_each(
+            entries.into_iter().enumerate(),
+            |(at, (term, definition))| {
+                check_fuel(0)?;
+                if at > 0 {
+                    self.push(",");
+                }
+                self.push("[[");
+                self.cell(&Cell::text(term))?;
+                if definition.is_empty() {
+                    self.push("],[[]]]");
+                } else {
+                    self.inlines(r#"],[[{"t":"Plain","c":["#, &definition, "]}]]]")?;
+                }
+                Ok(())
+            },
+        )?;
         self.push("]}");
         self.write()
     }
@@ -624,14 +565,14 @@ impl<'a> DocumentWriter<'a> {
     ///
     /// The errors of [`DocumentWriter::block`].
     pub fn finish(mut self) -> Result<(), Failure> {
-        self.json.extend_from_slice(b"]}");
+        self.json.extend_from_slice(END);
         self.write()
     }
 }
 
 impl Sink for DocumentWriter<'_> {
     fn push(&mut self, block: Block) -> Result<(), Failure> {
-        self.block(&block)
+        self.block(block)
     }
 }
 
@@ -680,6 +621,34 @@ pub fn push_words(inlines: &mut Vec<Inline>, text: &str) {
         }
         rest = tail.get(space_end..).unwrap_or_default();
     }
+}
+
+/// Appends the words of a text of any length, as [`push_words`] does. After a failure the
+/// run ends, so this uses no fuel to release the inlines.
+///
+/// # Errors
+///
+/// [`Failure::Limit`] when the host does not have the fuel or the memory for the next
+/// part of the text.
+pub fn push_long_text(inlines: &mut Vec<Inline>, text: &str) -> Result<(), Failure> {
+    let mut rest = text;
+    while !rest.is_empty() {
+        let (part, after) = split_part(rest);
+        if check_fuel(0).is_err() || inlines.try_reserve(part.len()).is_err() {
+            std::mem::forget(std::mem::take(inlines));
+            return Err(Failure::Limit);
+        }
+        push_words(inlines, part);
+        rest = after;
+    }
+    Ok(())
+}
+
+/// Splits `text` after at most [`PART_BYTES`] bytes.
+fn split_part(text: &str) -> (&str, &str) {
+    let is_end = |at: &usize| text.is_char_boundary(*at);
+    let end = (0..=PART_BYTES.min(text.len())).rev().find(is_end);
+    text.split_at(end.unwrap_or_default())
 }
 
 /// The words of `text`, with no space at the end.
@@ -766,8 +735,8 @@ mod tests {
     use weavon_ast::{Attr, Block, Inline, ListAttributes, Meta, Pandoc};
 
     use super::{
-        Cell, DocumentWriter, GROUP, INLINE_GROUP, Item, PART_BYTES, find_space, meta_text,
-        push_words, table, text_cell, words,
+        Cell, DocumentWriter, Item, PART_BYTES, find_space, meta_text, push_words, table,
+        text_cell, words,
     };
 
     #[test]
@@ -811,7 +780,7 @@ mod tests {
     fn written(write: impl FnOnce(&mut DocumentWriter<'_>)) -> String {
         let mut out = Vec::new();
         let mut doc = DocumentWriter::start(&mut out, &Meta::default()).unwrap();
-        doc.block(&Block::HorizontalRule).unwrap();
+        doc.block(Block::HorizontalRule).unwrap();
         write(&mut doc);
         doc.finish().unwrap();
         String::from_utf8(out).unwrap()
@@ -831,42 +800,47 @@ mod tests {
             let blocks = |text| vec![text_cell(text), code(text)];
             let texts = || TEXTS.into_iter().take(rows * 2);
             let expected = table(blocks("A head"), texts().map(blocks).collect());
-            let expected = written(|doc| doc.block(&expected).unwrap());
+            let expected = written(|doc| doc.block(expected).unwrap());
             let actual = written(|doc| doc.table(&cells("A head"), texts().map(cells)).unwrap());
             assert_eq!(actual, expected);
         }
     }
 
     #[test]
-    fn block_in_parts_has_the_bytes_of_the_whole_block() {
+    fn block_of_each_size_has_the_bytes_of_the_document() {
         let paras = |text: &str| vec![Block::Para(words(text)), Block::HorizontalRule];
         let row = |text: &str| vec![paras(text), Vec::new()];
-        for len in [0, 1, GROUP, GROUP + 1, 3 * GROUP] {
-            let texts = || (0..len).map(|at| "a b ".repeat(at * at));
+        for len in [0, 1, 40] {
+            let texts = || (0..len).map(|at| "a \"b ".repeat(at * at));
             let mut grid = table(row("A head"), texts().map(|text| row(&text)).collect());
             if let Block::Table(grid) = &mut grid {
-                let body = &mut grid.bodies[0];
-                body.row_head_columns = 1;
-                body.head = grid.head.rows.clone();
-                let mut second = body.clone();
+                let mut second = grid.bodies[0].clone();
                 second.attr = Attr::new("b", vec!["c".into()], Vec::new());
                 grid.bodies.push(second);
-                grid.foot.rows = grid.head.rows.clone();
                 grid.caption.long = paras("A caption");
             }
-            let inlines = words(&"a b ".repeat(len * INLINE_GROUP / GROUP / 4));
-            let long = [Block::Para(inlines.clone()), Block::Plain(inlines)];
+            let text = "a \u{E9}\\ ".repeat(len * PART_BYTES);
+            let mut inlines = words(&text);
+            inlines.push(Inline::Str(text.into()));
+            let bold = Block::Para(vec![Inline::Strong(vec![Inline::Emph(inlines.clone())])]);
             let items: Vec<_> = texts().map(|text| paras(&text)).collect();
             let list = Block::ordered_list(ListAttributes::default(), items.clone());
-            let lists = vec![Block::BulletList(items), list, grid];
-            let attr = Attr::new("id", Vec::new(), Vec::new());
-            let division = Block::div(attr, [&lists[..], &paras("end")].concat());
-            let nested = Block::div(Attr::default(), vec![division.clone()]);
-            for block in lists.into_iter().chain(long).chain([division, nested]) {
-                let blocks = vec![Block::HorizontalRule, block.clone()];
+            let all = vec![
+                Block::Para(inlines),
+                bold,
+                Block::BulletList(items),
+                list,
+                grid,
+            ];
+            let division = Block::div(Attr::new("id", Vec::new(), Vec::new()), all.clone());
+            for block in all.into_iter().chain([division]) {
+                let blocks = vec![Block::HorizontalRule, block.clone(), Block::HorizontalRule];
                 let meta = Meta::default();
                 let expected = to_json(&Pandoc { meta, blocks });
-                assert_eq!(written(|doc| doc.block(&block).unwrap()), expected);
+                let actual = written(|doc| {
+                    doc.blocks(vec![block, Block::HorizontalRule]).unwrap();
+                });
+                assert!(actual == expected, "a block of {} bytes", expected.len());
             }
         }
     }
@@ -876,7 +850,7 @@ mod tests {
         let block = |text| vec![Block::Plain(words(text))];
         let entries = [("A term", "one"), ("b", "two words")];
         let blocks = entries.map(|(term, text)| (words(term), vec![block(text)]));
-        let expected = written(|doc| doc.block(&Block::DefinitionList(blocks.into())).unwrap());
+        let expected = written(|doc| doc.block(Block::DefinitionList(blocks.into())).unwrap());
         let cells = entries.map(|(term, text)| (term, Cell::text(text)));
         assert_eq!(written(|doc| doc.definitions(cells).unwrap()), expected);
     }
@@ -974,7 +948,7 @@ mod tests {
         ];
         let nodes = [Node("a", "", leaves.clone()), Node("", "b", leaves)];
         let list = Block::BulletList(nodes.iter().map(blocks).collect());
-        let expected = written(|doc| doc.block(&list).unwrap());
+        let expected = written(|doc| doc.block(list).unwrap());
         let actual = written(|doc| doc.nested_list(&nodes).unwrap());
         assert_eq!(actual, expected);
         from_json(&actual).unwrap();
@@ -982,7 +956,7 @@ mod tests {
 
     #[test]
     fn table_with_no_column_has_no_header_row() {
-        let expected = written(|doc| doc.block(&table(Vec::new(), Vec::new())).unwrap());
+        let expected = written(|doc| doc.block(table(Vec::new(), Vec::new())).unwrap());
         let actual = written(|doc| doc.table(&[], []).unwrap());
         assert_eq!(actual, expected);
         from_json(&actual).unwrap();

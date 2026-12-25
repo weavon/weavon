@@ -95,10 +95,10 @@ pub(crate) fn write(
     let mut records = Records::new(&stream, 0)?;
     for (number, entry) in (1..).zip(&workbook.sheets) {
         let attr = Attr::new(format!("sheet-{number}"), Vec::new(), Vec::new());
-        doc.block(&Block::header(2, attr, words(&entry.name)))?;
+        doc.block(Block::header(2, attr, words(&entry.name)))?;
         records.seek(entry.offset)?;
         if let Some(table) = sheet::read(&mut records, &workbook, &mut budget)? {
-            doc.block(&table)?;
+            doc.block(table)?;
         }
     }
     doc.finish()

@@ -164,7 +164,7 @@ struct Top<'a, 'w> {
 
 impl Sink for Top<'_, '_> {
     fn push(&mut self, block: Block) -> Result<(), Failure> {
-        self.doc.block(&block)?;
+        self.doc.block(block)?;
         self.nodes.set(0);
         Ok(())
     }
