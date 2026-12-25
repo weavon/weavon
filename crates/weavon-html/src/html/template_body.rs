@@ -51,7 +51,7 @@ pub(super) fn join_template(
         return None;
     }
     let line_ends = if content.len() == body.len() {
-        1
+        0
     } else {
         known_line_ends?
     };
@@ -80,7 +80,7 @@ pub(super) fn join_template(
     }
     let mut tape = Tape::default();
     tape.text(LINE_BEFORE);
-    for _ in 1..line_ends {
+    for _ in 0..line_ends {
         tape.newline();
     }
     tape.append(&after);

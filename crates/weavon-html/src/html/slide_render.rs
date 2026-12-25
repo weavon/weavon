@@ -132,7 +132,7 @@ impl<'h> Html<'h> {
                 self.out.text("</section>");
             } else {
                 let count = self.last_group_ends();
-                self.out.cr();
+                self.out.newline();
                 self.group_ends = count.and_then(|count| self.group_ends_here(count + 1));
             }
         }
