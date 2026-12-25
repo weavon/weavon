@@ -377,6 +377,23 @@ fn m3_hook_gc_spin() {
     }
 }
 
+#[test]
+fn the_step_limit_stops_the_finalizers_that_run_when_a_state_closes() {
+    let limits = RuntimeLimits {
+        max_instructions: Some(50_000),
+        ..super::TEST_LIMITS
+    };
+    let runtime = LuaRuntime::with_limits(Mode::Full, limits).unwrap();
+    super::run(
+        &runtime,
+        "kept = {} for i = 1, 100 do \
+           kept[i] = setmetatable({}, { __gc = function() while true do end end }) \
+         end",
+    )
+    .unwrap();
+    drop(runtime);
+}
+
 /// The expected text is the output of the oracle.
 #[test]
 fn a_script_hook_gets_no_event_in_a_finalizer() {

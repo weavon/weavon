@@ -312,6 +312,10 @@ const INSTRUMENTED_FILES: &[(&str, &[(&str, &str)])] = &[
                 "  pc++;  /* reference is always next instruction */\n  ci->u.l.savedpc = pc;  /* save 'pc' */\n",
                 "  pc++;  /* reference is always next instruction */\n  ci->u.l.savedpc = pc;  /* save 'pc' */\n  if (l_unlikely(weavon_any_due()))\n    weavon_pay_debt(L, ci);\n",
             ),
+            (
+                "  if (counthook)\n    luaD_hook(L, LUA_HOOKCOUNT, -1, 0, 0);  /* call count hook */\n",
+                "  if (counthook) {\n    if (!L->allowhook)  /* 'luaD_hook' would skip the hook of the host */\n      weavon_charge_work(L, (unsigned int)G(L)->weavon_host_steps);\n    luaD_hook(L, LUA_HOOKCOUNT, -1, 0, 0);  /* call count hook */\n  }\n",
+            ),
         ],
     ),
     (
@@ -332,7 +336,7 @@ const INSTRUMENTED_FILES: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "#include \"ltm.h\"\n",
-                "#include \"ltm.h\"\n\nstatic int weavon_refuses_finalizer (lua_State *L, GCObject *o, Table *mt);\nstatic void weavon_mark_matches (global_State *g);\n",
+                "#include \"ltm.h\"\n#include \"weavon_poll.h\"\n\nstatic int weavon_refuses_finalizer (lua_State *L, GCObject *o, Table *mt);\nstatic void weavon_mark_matches (global_State *g);\n",
             ),
             (
                 "  markobject(g, L);  /* mark running thread */\n",
@@ -341,6 +345,10 @@ const INSTRUMENTED_FILES: &[(&str, &[(&str, &str)])] = &[
             (
                 "  if (tofinalize(o) ||                 /* obj. is already marked... */\n",
                 "  if (tofinalize(o) ||                 /* obj. is already marked... */\n      weavon_refuses_finalizer(L, o, mt) ||\n",
+            ),
+            (
+                "      luaE_warnerror(L, \"__gc\");\n      L->top.p--;  /* pops error object */\n",
+                "      luaE_warnerror(L, \"__gc\");\n      L->top.p--;  /* pops error object */\n      if (weavon_is_stopped(L))\n        L->hookcount = 1;  /* the next instruction gives the stop again */\n",
             ),
         ],
     ),

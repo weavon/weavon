@@ -115,6 +115,10 @@ changes the copy. The files in `lua-5.4.8/` stay unchanged. The comments of
   is short (`ldo.c`, `lstate.c`).
 - Restricted and sandboxed mode give no table a finalizer of a script
   (`lgc.c`, `src/weavon_finalizer.c`).
+- The instructions of a finalizer count against the limits of the state,
+  although Lua calls no hook there (`ldebug.c`). After a limit stops a
+  finalizer, the next instruction of its thread gives the stop again
+  (`lgc.c`).
 - The functions of `src/debug_guard.c` take the place of each function of
   `debug` except `traceback` (`ldblib.c`).
 - `global_State` has fields for the limits of the state, for the hook that
