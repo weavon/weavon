@@ -166,3 +166,18 @@ pub(super) fn exit_code(status: std::process::ExitStatus) -> i32 {
 pub(super) fn exit_code(status: std::process::ExitStatus) -> i32 {
     status.code().unwrap_or(-1)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pipe_collector_recv_handles_max_duration_without_panicking() {
+        let collector = PipeCollector::new(1);
+        collector.finish(Some((0, Ok(b"ok".to_vec()))));
+        match collector.recv(Some(Duration::MAX)) {
+            PipeRecv::Item(0, Ok(bytes)) => assert_eq!(bytes, b"ok"),
+            _ => panic!("expected pipe item"),
+        }
+    }
+}

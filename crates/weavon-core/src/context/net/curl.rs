@@ -697,4 +697,23 @@ mod tests {
                 .is_err()
         );
     }
+
+    #[test]
+    fn max_duration_timeout_does_not_panic_in_dns_resolution_or_fetch() {
+        let resolved = system_resolve_with_timeout("127.0.0.1", 80, Some(Duration::MAX))
+            .expect("literal loopback resolves with Duration::MAX timeout");
+        assert!(resolved.iter().any(IpAddr::is_loopback));
+
+        let mut host =
+            crate::context::GuardedNativeHost::for_mode(crate::CompatMode::Native, false, &[]);
+        let mut req = FetchRequest::new("http://localhost:1/", &[]);
+        req.timeout = Some(Duration::MAX);
+        assert!(host.fetch(&req).is_err());
+
+        req.timeout = Some(Duration::from_secs(u64::MAX));
+        assert!(host.fetch(&req).is_err());
+
+        let idle_req = FetchRequest::new("http://localhost:1/", &[]);
+        assert!(host.fetch_with_idle(&idle_req, Some(Duration::MAX)).is_err());
+    }
 }

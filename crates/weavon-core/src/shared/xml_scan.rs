@@ -627,4 +627,61 @@ mod tests {
         assert_eq!(scanner.position(), 4);
         assert!(matches!(scanner.read(), Ok(token) if token.kind == Kind::Eof));
     }
+
+    #[test]
+    fn attribute_names_handles_80k_descending_names_without_quadratic_blowup() {
+        use std::fmt::Write as _;
+        use std::time::{Duration, Instant};
+
+        const COUNT: usize = 80_000;
+        let mut raw = String::with_capacity(COUNT * 13 + 64);
+        raw.push_str("article");
+        for i in 0..COUNT {
+            let _ = write!(raw, " a{:07}=\"\"", COUNT - 1 - i);
+        }
+        let dup_first_pos = raw.len() + 1;
+        raw.push_str(" a0079999=\"dup1\"");
+        let dup_last_pos = raw.len() + 1;
+        raw.push_str(" a0000000=\"dup2\"");
+
+        let started = Instant::now();
+        let mut attributes = super::Attributes::new(&raw, "article".len());
+        let mut names = super::AttributeNames::new(&raw);
+        let mut unique = 0usize;
+        let mut duplicates = Vec::new();
+        while let Some(attr) = match attributes.read() {
+            Ok(attr) => attr,
+            Err(err) => panic!("unexpected attribute error at {}", err.at),
+        } {
+            if let Some(prev) = names.insert(&attr) {
+                duplicates.push((prev, attr.at, attr.name));
+            } else {
+                unique += 1;
+            }
+        }
+        let elapsed = started.elapsed();
+
+        assert_eq!(unique, COUNT);
+        assert_eq!(duplicates.len(), 2);
+        assert_eq!(duplicates[0].1, dup_first_pos);
+        assert_eq!(duplicates[0].2, "a0079999");
+        assert!(duplicates[0].0 < dup_first_pos);
+        assert_eq!(
+            raw.get(duplicates[0].0..duplicates[0].0 + "a0079999".len()),
+            Some("a0079999")
+        );
+        assert_eq!(duplicates[1].1, dup_last_pos);
+        assert_eq!(duplicates[1].2, "a0000000");
+        assert!(duplicates[1].0 < dup_last_pos);
+        assert_eq!(
+            raw.get(duplicates[1].0..duplicates[1].0 + "a0000000".len()),
+            Some("a0000000")
+        );
+        if std::env::var_os("WEAVON_TIMING").is_some() {
+            assert!(
+                elapsed < Duration::from_millis(500),
+                "80,000 descending attribute names took {elapsed:?}"
+            );
+        }
+    }
 }
