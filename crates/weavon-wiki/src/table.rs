@@ -198,6 +198,7 @@ impl Parser<'_> {
                 if !cells.is_empty() || explicit_row {
                     sources.rows.push((heading, std::mem::take(&mut cells)));
                 }
+                heading = false;
                 explicit_row = true;
             } else if trim.starts_with("|+") {
                 sources.caption = Some((first + 2, stop));
@@ -207,15 +208,7 @@ impl Parser<'_> {
                     && let Some(rest) = after_cell_attribute(field)
                 {
                     if cells.is_empty() {
-                        let offset = stop - rest.len();
-                        let token = weavon_core::shared::str_from(scan.text, offset)
-                            .chars()
-                            .next()
-                            .unwrap_or('\n');
-                        let quoted = quote_token(token);
-                        return Err(crate::BoxError::from(
-                            self.unexpected(scan.text, offset, &quoted),
-                        ));
+                        return Err(self.unexpected_at(scan.text, stop - rest.len()));
                     }
                     extend_cell(&mut cells, stop);
                     at = stop.saturating_add(1).min(close);
@@ -224,45 +217,32 @@ impl Parser<'_> {
                 if cells.is_empty() {
                     heading = trim.starts_with('!');
                 }
-                let mut physical_end = line_end(scan.text, first).min(stop);
-                let mut at = first + 1;
-                let mut cell_at = at;
-                while at < stop {
-                    if at == cell_at
-                        && let Some(prefix) =
-                            cell_attributes(weavon_core::shared::str_range(scan.text, at, stop))
-                    {
-                        at += prefix.len() + 1;
-                    } else if weavon_core::shared::str_from(scan.text, at).starts_with("{{")
-                        && let Some(r) = scan.region(at, stop)
-                        && r.end > physical_end
-                    {
-                        at = r.end;
-                        physical_end = line_end(scan.text, at).min(stop);
-                    } else if weavon_core::shared::str_range(scan.text, at, stop).starts_with("||")
-                        || trim.starts_with('!')
-                            && weavon_core::shared::str_range(scan.text, at, stop).starts_with("!!")
-                    {
-                        cells.push(CellSource {
-                            start: cell_at,
-                            first_end: at,
-                            end: at,
-                            rescan,
-                        });
-                        at += 2;
-                        cell_at = at;
-                    } else {
-                        at += char_len(weavon_core::shared::str_range(scan.text, at, stop));
-                    }
-                }
-                cells.push(CellSource {
-                    start: cell_at,
-                    first_end: stop,
-                    end: stop,
+                push_inline_cells(
+                    scan,
+                    first + 1,
+                    stop,
+                    trim.starts_with('!'),
                     rescan,
-                });
+                    &mut cells,
+                );
             } else if !trim.trim().is_empty() {
-                extend_cell(&mut cells, stop);
+                if explicit_row && cells.is_empty() {
+                    if self.media_row_start_non_cell(
+                        scan,
+                        RowLine {
+                            at,
+                            first,
+                            stop,
+                            rescan,
+                        },
+                        close,
+                        &mut cells,
+                    )? {
+                        break;
+                    }
+                } else {
+                    extend_cell(&mut cells, stop);
+                }
             }
             at = stop.saturating_add(1).min(close);
         }
@@ -271,6 +251,122 @@ impl Parser<'_> {
         }
         sources.multiline = multiline;
         Ok(sources)
+    }
+
+    fn unexpected_at(&self, text: &str, offset: usize) -> crate::BoxError {
+        let token = weavon_core::shared::str_from(text, offset)
+            .chars()
+            .next()
+            .unwrap_or('\n');
+        let quoted = quote_token(token);
+        crate::BoxError::from(self.unexpected(text, offset, &quoted))
+    }
+
+    fn media_row_start_non_cell(
+        &self,
+        scan: &Scan<'_>,
+        line: RowLine,
+        close: usize,
+        cells: &mut Vec<CellSource>,
+    ) -> Result<bool> {
+        let RowLine {
+            at,
+            first,
+            stop,
+            rescan,
+        } = line;
+        if first != at {
+            return Err(self.unexpected_at(scan.text, first));
+        }
+        let text = weavon_core::shared::str_range(scan.text, at, stop);
+        let mut cursor = at;
+        if text.starts_with("<!--") {
+            let Some(region) = scan.region(at, stop) else {
+                return Err(crate::BoxError::from(self.unexpected(
+                    scan.text,
+                    scan.text.len(),
+                    "end of input",
+                )));
+            };
+            cursor = region.end;
+        } else if text.starts_with("{{") {
+            while cursor < stop {
+                let tail = weavon_core::shared::str_range(scan.text, cursor, stop);
+                if !tail.starts_with("{{") || tail.starts_with("{{{") {
+                    break;
+                }
+                let Some(region) = scan.region(cursor, stop) else {
+                    break;
+                };
+                cells.push(CellSource {
+                    start: cursor,
+                    first_end: region.end,
+                    end: region.end,
+                    rescan,
+                });
+                cursor = region.end;
+            }
+            if cursor == at {
+                let after_braces = weavon_core::shared::str_range(scan.text, at + 2, stop);
+                if !text.starts_with("{{{")
+                    && after_braces.starts_with(|ch: char| {
+                        ch.is_alphanumeric() || matches!(ch, '_' | ':' | '#')
+                    })
+                {
+                    return Err(crate::BoxError::from(self.unexpected(
+                        scan.text,
+                        scan.text.len(),
+                        "end of input",
+                    )));
+                }
+                return Err(self.unexpected_at(scan.text, (at + 2).min(stop)));
+            }
+        } else {
+            return Err(self.unexpected_at(scan.text, first));
+        }
+
+        while cursor < stop && matches!(scan.text.as_bytes().get(cursor), Some(b' ' | b'\t')) {
+            cursor += 1;
+        }
+        if cursor < stop {
+            let rest = weavon_core::shared::str_range(scan.text, cursor, stop);
+            if rest.starts_with("||") || rest.starts_with("!!") {
+                push_inline_cells(
+                    scan,
+                    cursor + 2,
+                    stop,
+                    rest.starts_with("!!"),
+                    rescan,
+                    cells,
+                );
+                return Ok(false);
+            }
+            let offset = if rest.starts_with(['|', '!']) {
+                cursor + 1
+            } else {
+                cursor
+            };
+            return Err(self.unexpected_at(scan.text, offset));
+        }
+
+        let mut next = stop.saturating_add(1).min(close);
+        while next < close
+            && matches!(
+                scan.text.as_bytes().get(next),
+                Some(b' ' | b'\t' | b'\r' | b'\n')
+            )
+        {
+            next += 1;
+        }
+        if next == close {
+            return Ok(true);
+        }
+        let offset = if scan.text.as_bytes().get(next) == Some(&b'|') {
+            next + 1
+        } else {
+            next
+        };
+        Err(self.unexpected_at(scan.text, offset))
     }
 
     fn media_row(&mut self, scan: &Scan<'_>, sources: &[CellSource], depth: usize) -> Result<Row> {
@@ -638,6 +734,59 @@ fn percent_width(value: Option<&str>) -> Option<f64> {
     weavon_data::parse_f64(value?.strip_suffix('%')?)
         .filter(|width| width.is_finite() && *width >= 0.0)
         .map(|width| width / 100.0)
+}
+
+struct RowLine {
+    at: usize,
+    first: usize,
+    stop: usize,
+    rescan: bool,
+}
+
+fn push_inline_cells(
+    scan: &Scan<'_>,
+    start_at: usize,
+    stop: usize,
+    allow_bang: bool,
+    rescan: bool,
+    cells: &mut Vec<CellSource>,
+) {
+    let mut physical_end = line_end(scan.text, start_at).min(stop);
+    let mut at = start_at;
+    let mut cell_at = at;
+    while at < stop {
+        if at == cell_at
+            && let Some(prefix) =
+                cell_attributes(weavon_core::shared::str_range(scan.text, at, stop))
+        {
+            at += prefix.len() + 1;
+        } else if weavon_core::shared::str_from(scan.text, at).starts_with("{{")
+            && let Some(r) = scan.region(at, stop)
+            && r.end > physical_end
+        {
+            at = r.end;
+            physical_end = line_end(scan.text, at).min(stop);
+        } else if weavon_core::shared::str_range(scan.text, at, stop).starts_with("||")
+            || allow_bang && weavon_core::shared::str_range(scan.text, at, stop).starts_with("!!")
+        {
+            cells.push(CellSource {
+                start: cell_at,
+                first_end: at,
+                end: at,
+                rescan,
+            });
+            at += 2;
+            cell_at = at;
+        } else {
+            at += char_len(weavon_core::shared::str_range(scan.text, at, stop));
+        }
+    }
+    cells.push(CellSource {
+        start: cell_at,
+        first_end: stop,
+        end: stop,
+        rescan,
+    });
 }
 
 fn extend_cell(sources: &mut [CellSource], stop: usize) {
