@@ -335,10 +335,9 @@ impl<'a, 'c> Parser<'a, 'c> {
             && !matches!(inner.literal_tag(), KindTag::Open | KindTag::Close)
             && close.literal_tag() == KindTag::Close
         {
-            if self.spans.is_some() && close.depth == 0 && close.span.is_source() {
-                self.source_end = close.span.byte_start() + close.span.len();
-            }
             let inner_bumps = inner.bump_count();
+            let close = *close;
+            self.record_source_end(close);
             self.position += 3;
             self.bumps += 2 + inner_bumps;
             self.expansion_call = None;
@@ -428,12 +427,8 @@ impl<'a, 'c> Parser<'a, 'c> {
                 idx += 1;
             }
             if let Some((close_idx, end_byte)) = fast_end {
-                if self.spans.is_some() {
-                    let close = self.tokens[close_idx];
-                    if close.depth == 0 && close.span.is_source() {
-                        self.source_end = close.span.byte_start() + close.span.len();
-                    }
-                }
+                let close = self.tokens[close_idx];
+                self.record_source_end(close);
                 let consumed = close_idx + 1 - self.position + extra_bumps;
                 self.position = close_idx + 1;
                 self.bumps += consumed;
