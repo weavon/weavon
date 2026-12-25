@@ -8,9 +8,10 @@ const toLine=l=>{if(!on||!l)return;suppressUntil=Date.now()+400;lineTxt(l);try{c
 const watch=(doc,win)=>{const vis=new Set(),ac=new AbortController(),{signal}=ac;let tm=null;const rep=()=>{if(signal.aborted||Date.now()<suppressUntil)return;let a=Infinity,b=0;for(const e of vis.size?vis:doc.querySelectorAll(S)){const r=e.getBoundingClientRect();if(r.bottom<=0||r.top>=win.innerHeight)continue;const[s,t]=linesOf(e);a=M.min(a,s);b=M.max(b,t);}if(a!==Infinity)send(a,M.max(a,b),false);},io=typeof IntersectionObserver==='undefined'?null:new IntersectionObserver(es=>{for(const e of es)e.isIntersecting?vis.add(e.target):vis.delete(e.target);rep();},{root:null,threshold:.05}),each=(ns,fn)=>{for(const n of ns){if(n.nodeType!==1)continue;if(n.hasAttribute(L[0]))fn(n);n.querySelectorAll(S).forEach(fn);}},add=ns=>each(ns,e=>{if(io)io.observe(e);}),drop=ns=>each(ns,e=>{vis.delete(e);if(io)io.unobserve(e);});win.addEventListener('scroll',()=>{if(Date.now()<suppressUntil)return;clearTimeout(tm);tm=setTimeout(rep,80);},{passive:true,signal});doc.addEventListener('click',ev=>{if(!ev.altKey&&!ev.metaKey)return;const e=ev.target&&ev.target.closest?ev.target.closest(S):null;if(!e)return;ev.preventDefault();const[a,b]=linesOf(e);if(a>=1)send(a,M.max(a,b),true);},{signal});add(doc.body.children);return{doc,win,each,add,drop,stop:()=>{ac.abort();clearTimeout(tm);if(io)io.disconnect();}};};
 const bad=r=>{const q=[...r.children];while(q.length){const e=q.pop();if(/^(SCRIPT|LINK|STYLE|BASE|IFRAME|OBJECT|EMBED)$/i.test(e.tagName))return true;if(e.getAttributeNames&&e.getAttributeNames().some(a=>/^on/i.test(a)))return true;for(const c of e.children)q.push(c);}return false;};
 const walk=(ns,fn)=>{for(const n of ns){if(n.nodeType===3){if(fn(n))return true;}else if(n.childNodes&&walk(n.childNodes,fn))return true;}return false;};
-const tlen=n=>(n.nodeValue!=null?n.nodeValue:n.text||'').length;
-const tpos=(ns,t,o)=>{let s=0,p=-1;walk(ns,n=>{if(n===t){p=s+o;return true;}s+=tlen(n);});return p;};
-const tat=(ns,o)=>{let s=0,h=null,z=null;walk(ns,n=>{const l=tlen(n);z=n;if(o<=s+l){h=[n,M.max(0,o-s)];return true;}s+=l;});return h||(z?[z,tlen(z)]:null);};
+const tval=n=>n.nodeValue!=null?n.nodeValue:n.text||'';
+const ttxt=ns=>{let s='';walk(ns,n=>{s+=tval(n);});return s;};
+const tpos=(ns,t,o)=>{let s=0,p=-1;walk(ns,n=>{if(n===t){p=s+o;return true;}s+=tval(n).length;});return p;};
+const tat=(ns,o)=>{let s=0,h=null,z=null;walk(ns,n=>{const l=tval(n).length;z=n;if(o<=s+l){h=[n,M.max(0,o-s)];return true;}s+=l;});return h||(z?[z,tval(z).length]:null);};
 const patch=c=>{
 if(!view||!c||!N(c.from)||c.from<1||typeof c.html!=='string'||(c.until!=null&&(!N(c.until)||c.until<1))||(c.delta!=null&&!N(c.delta)))return false;
 const{doc,win,each,add,drop}=view;if(!doc||!doc.body)return false;
@@ -21,15 +22,15 @@ const old=[];for(let n=st0;n!==en;n=n.nextSibling){if(!n)return false;old.push(n
 const inOld=n=>!!n&&old.some(o=>o===n||(o.contains&&o.contains(n))),sx=(win&&win.scrollX)||0,sy=(win&&win.scrollY)||0;
 let anc=null,atop=0;if(sy>0&&st0.getBoundingClientRect().top<0){const vh=(win&&win.innerHeight)||Infinity;for(let e=en;e;e=e.nextElementSibling){const t=e.getBoundingClientRect().top;if(t>=0&&t<vh){anc=e;atop=t;break;}}}
 const ae=doc.activeElement,sf=inOld(ae)?{id:ae.id||(ae.getAttribute&&ae.getAttribute('id')),l:ae.getAttribute&&ae.getAttribute(L[0]),t:ae.tagName}:null;
-let ss=null;try{const sl=win&&win.getSelection&&win.getSelection();if(sl&&sl.rangeCount){const r=sl.getRangeAt(0);if(inOld(r.startContainer)&&inOld(r.endContainer)){const a=tpos(old,r.startContainer,r.startOffset),b=tpos(old,r.endContainer,r.endOffset);if(a>=0&&b>=0)ss=[a,b];}}}catch(_){}
+let ss=null;try{const sl=win&&win.getSelection&&win.getSelection();if(sl&&sl.rangeCount){const r=sl.getRangeAt(0);if(inOld(r.startContainer)&&inOld(r.endContainer)){const a=tpos(old,r.startContainer,r.startOffset),b=tpos(old,r.endContainer,r.endOffset);if(a>=0&&b>=a)ss=[a,b,ttxt(old).slice(a,b)];}}}catch(_){}
 suppressUntil=Date.now()+400;
 if(c.delta){const lat=[];for(let e=en;e;e=e.nextElementSibling)lat.push(e);each(lat,e=>{for(const k of L)if(e.hasAttribute(k))e.setAttribute(k,P(e.getAttribute(k))+c.delta);});}
 drop(old);for(const n of old)n.remove();
 const fr=Array.from(pd.body.childNodes),fg=doc.createDocumentFragment();fg.append(...fr);doc.body.insertBefore(fg,en);add(fr);
 try{
-if(anc){const dy=anc.getBoundingClientRect().top-atop;if(dy&&win.scrollTo)win.scrollTo(sx,M.max(0,sy+dy));}else if(win&&win.scrollTo&&(win.scrollX!==sx||win.scrollY!==sy))win.scrollTo(sx,sy);
+if(anc){const dy=anc.getBoundingClientRect().top-atop;if(dy&&win.scrollTo)win.scrollTo(sx,M.max(0,sy+dy));}
 if(sf){const q=fn=>{const s=fr.filter(n=>n.nodeType===1);while(s.length){const e=s.shift();if(fn(e))return e;for(const x of e.children)s.push(x);}return null;};const tg=(sf.id&&q(e=>(e.id||e.getAttribute('id'))===sf.id))||(sf.l&&q(e=>e.getAttribute(L[0])===sf.l))||q(e=>e.tagName===sf.t)||fr.find(n=>n.nodeType===1);if(tg&&tg.focus)tg.focus({preventScroll:true});}
-if(ss&&doc.createRange&&win&&win.getSelection){const a=tat(fr,ss[0]),b=tat(fr,ss[1]);if(a&&b){const r=doc.createRange();r.setStart(a[0],a[1]);r.setEnd(b[0],b[1]);const sl=win.getSelection();sl.removeAllRanges();sl.addRange(r);}}
+if(ss&&win&&win.getSelection){const sl=win.getSelection();sl.removeAllRanges();const nt=ttxt(fr);if(doc.createRange&&ss[1]<=nt.length&&nt.slice(ss[0],ss[1])===ss[2]){const a=tat(fr,ss[0]),b=tat(fr,ss[1]);if(a&&b){const r=doc.createRange();r.setStart(a[0],a[1]);r.setEnd(b[0],b[1]);sl.addRange(r);}}}
 }catch(_){}
 return true;
 };

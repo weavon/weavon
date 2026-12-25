@@ -261,7 +261,8 @@ pub(super) fn include(text: &str, at: usize) -> Option<&str> {
 /// Returns the heading outline as nested document symbols.
 #[inline(never)]
 fn symbols(heads: &[Heading], lines: &Lines<'_>, text_end: usize) -> String {
-    let mut out = String::from("[");
+    let mut out = String::with_capacity(heads.len().saturating_mul(160) + 2);
+    out.push('[');
     let mut open_levels: Vec<usize> = Vec::new();
     for (index, head) in heads.iter().enumerate() {
         while open_levels.pop_if(|level| *level >= head.level).is_some() {
@@ -276,16 +277,22 @@ fn symbols(heads: &[Heading], lines: &Lines<'_>, text_end: usize) -> String {
             &head.title
         };
         let end = section_end(heads, index, text_end);
-        out.push_str(&say!(
-            r#"{"name":{},"kind":15,"detail":"{}","range":{},"selectionRange":{},"children":["#,
-            &json_str(name),
-            &"#".repeat(head.level),
-            &lines.range(head.start, end.max(head.end)),
-            &lines.range(head.start, head.end),
-        ));
+        out.push_str(r#"{"name":"#);
+        out.push_str(&json_str(name));
+        out.push_str(r#","kind":15,"detail":""#);
+        for _ in 0..head.level {
+            out.push('#');
+        }
+        out.push_str(r#"","range":"#);
+        lines.push_range(&mut out, head.start, end.max(head.end));
+        out.push_str(r#","selectionRange":"#);
+        lines.push_range(&mut out, head.start, head.end);
+        out.push_str(r#","children":["#);
         open_levels.push(head.level);
     }
-    out.push_str(&"]}".repeat(open_levels.len()));
+    for _ in 0..open_levels.len() {
+        out.push_str("]}");
+    }
     out.push(']');
     out
 }

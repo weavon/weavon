@@ -45,17 +45,25 @@ impl Lines<'_> {
         self.index.lsp_offset(self.text, at, self.unit)
     }
 
+    pub(super) fn push_range(&self, out: &mut String, start: usize, end: usize) {
+        let ((l1, c1), (l2, c2)) = (self.position(start), self.position(end));
+        out.push_str(r#"{"start":{"line":"#);
+        weavon_data::push_usize(out, l1);
+        out.push_str(r#","character":"#);
+        weavon_data::push_usize(out, c1);
+        out.push_str(r#"},"end":{"line":"#);
+        weavon_data::push_usize(out, l2);
+        out.push_str(r#","character":"#);
+        weavon_data::push_usize(out, c2);
+        out.push_str("}}");
+    }
+
     /// Returns an LSP range.
     #[inline(never)]
     pub(super) fn range(&self, start: usize, end: usize) -> String {
-        let ((l1, c1), (l2, c2)) = (self.position(start), self.position(end));
-        say!(
-            r#"{"start":{"line":{},"character":{}},"end":{"line":{},"character":{}}}"#,
-            &l1.to_string(),
-            &c1.to_string(),
-            &l2.to_string(),
-            &c2.to_string()
-        )
+        let mut out = String::with_capacity(64);
+        self.push_range(&mut out, start, end);
+        out
     }
 
     /// Returns an LSP text edit.

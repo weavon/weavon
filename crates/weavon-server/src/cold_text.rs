@@ -14,16 +14,43 @@ pub(crate) const PREVIEW_PAGE: usize = weavon_data::cold::SRV_PREVIEW_PAGE;
 static COLD_BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/server_cold.bwt"));
 const MESSAGES: &[&str] = include!(concat!(env!("OUT_DIR"), "/messages.rs"));
 
-#[cold]
+struct Unpacked {
+    text: String,
+    starts: Vec<u32>,
+}
+
 #[inline(never)]
 fn unpacked(index: usize) -> &'static str {
-    static TEXT: OnceLock<String> = OnceLock::new();
-    let all = TEXT.get_or_init(|| {
-        weavon_core::decompress_bwt(COLD_BLOB)
+    static TABLE: OnceLock<Unpacked> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let text = weavon_core::decompress_bwt(COLD_BLOB)
             .and_then(|bytes| String::from_utf8(bytes).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let mut starts = Vec::new();
+        if !text.is_empty()
+            && let Ok(end) = u32::try_from(text.len().saturating_add(1))
+        {
+            starts.reserve(MESSAGES.len() + 2);
+            starts.push(0);
+            for (i, &byte) in text.as_bytes().iter().enumerate() {
+                if byte == 0x0c {
+                    starts.push((i + 1) as u32);
+                }
+            }
+            starts.push(end);
+        }
+        Unpacked { text, starts }
     });
-    all.split('\u{c}').nth(index).unwrap_or_default()
+    let Some(&start) = table.starts.get(index) else {
+        return "";
+    };
+    let Some(&next) = table.starts.get(index + 1) else {
+        return "";
+    };
+    table
+        .text
+        .get(start as usize..(next as usize).saturating_sub(1))
+        .unwrap_or_default()
 }
 
 #[cold]
@@ -82,13 +109,11 @@ pub(crate) const fn message_id(text: &str, values: usize) -> MessageId {
     MessageId((lo + 1) as u16)
 }
 
-#[cold]
 #[inline(never)]
 pub(crate) fn message(id: MessageId) -> &'static str {
     unpacked(usize::from(id.0))
 }
 
-#[cold]
 #[inline(never)]
 pub(crate) fn format_template(id: MessageId, values: &[&str]) -> String {
     let mut rest = message(id);
@@ -137,5 +162,6 @@ mod tests {
         for (i, text) in MESSAGES.iter().enumerate() {
             assert_eq!(message(MessageId((i + 1) as u16)), *text);
         }
+        assert_eq!(unpacked(usize::MAX), "");
     }
 }

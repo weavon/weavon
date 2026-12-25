@@ -464,7 +464,6 @@ impl<'a> Fields<'a, '_, '_> {
             ("html-q-tags", &mut options.html_q_tags),
             ("reference-links", &mut options.reference_links),
             ("ascii", &mut options.prefer_ascii),
-            ("list-tables", &mut options.list_tables),
             ("link-images", &mut options.link_images),
         ])?;
         options.setext_headers = self
@@ -481,6 +480,7 @@ impl<'a> Fields<'a, '_, '_> {
             self.caption("figure-caption-position", options.figure_caption_position)?;
         options.table_caption_position =
             self.caption("table-caption-position", options.table_caption_position)?;
+        options.list_tables = self.flag("list-tables")?;
         options.html_math_method = self.math_method();
         options.slide_level = self.integer("slide-level")?;
         options.number_offset = self

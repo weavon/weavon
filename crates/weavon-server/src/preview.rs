@@ -767,10 +767,7 @@ impl State {
         writer.into_string()
     }
 
-    fn parse_line_range(
-        &self,
-        root: weavon::ast::json::JsonValue<'_>,
-    ) -> Result<(u32, u32, String), String> {
+    fn parse_line_range(root: weavon::ast::json::JsonValue<'_>) -> Result<(u32, u32), String> {
         if !root.is_object() {
             return Err(cold!("expected a JSON object").to_owned());
         }
@@ -788,21 +785,31 @@ impl State {
             }
             _ => line,
         };
-        let file = match root.lookup("file") {
-            Some(val) if !val.is_null() => val
-                .as_str()
-                .ok_or_else(|| cold!("field 'file' must be a string").to_owned())?
-                .to_owned(),
-            _ => lock(&self.page).source_name.clone(),
-        };
-        Ok((line, end_line, file))
+        Ok((line, end_line))
+    }
+
+    fn parse_opt_str<'a>(
+        root: weavon::ast::json::JsonValue<'a>,
+        key: &str,
+        err: &'static str,
+    ) -> Result<Option<&'a str>, String> {
+        match root.lookup(key) {
+            Some(val) if !val.is_null() => val.as_str().map(Some).ok_or_else(|| err.to_owned()),
+            _ => Ok(None),
+        }
     }
 
     #[inline(never)]
     fn handle_sync_post(&self, body: &[u8]) -> Result<String, String> {
         let tape = JsonTape::parse_with_max_values(body, MAX_SYNC_JSON_VALUES)
             .map_err(|err| weavon_ast::join_text!("malformed JSON: ", err))?;
-        let (line, end_line, file) = self.parse_line_range(tape.root())?;
+        let root = tape.root();
+        let (line, end_line) = Self::parse_line_range(root)?;
+        let file = match Self::parse_opt_str(root, "file", cold!("field 'file' must be a string"))?
+        {
+            Some(val) => val.to_owned(),
+            None => lock(&self.page).source_name.clone(),
+        };
 
         let mut payload = JsonWriter::new();
         payload.object(|w| {
@@ -831,13 +838,14 @@ impl State {
         let tape = JsonTape::parse_with_max_values(body, MAX_SYNC_JSON_VALUES)
             .map_err(|err| weavon_ast::join_text!("malformed JSON: ", err))?;
         let root = tape.root();
-        let (line, end_line, file) = self.parse_line_range(root)?;
-        let source = match root.lookup("source") {
-            Some(val) if !val.is_null() => val
-                .as_str()
-                .ok_or_else(|| cold!("field 'source' must be a string").to_owned())?
-                .to_owned(),
-            _ => "preview".to_owned(),
+        let (line, end_line) = Self::parse_line_range(root)?;
+        let source = Self::parse_opt_str(root, "source", cold!("field 'source' must be a string"))?
+            .unwrap_or("preview")
+            .to_owned();
+        let file = match Self::parse_opt_str(root, "file", cold!("field 'file' must be a string"))?
+        {
+            Some(val) => val.to_owned(),
+            None => lock(&self.page).source_name.clone(),
         };
         let jump = match root.lookup("jump") {
             Some(val) if !val.is_null() => val
