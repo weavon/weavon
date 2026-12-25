@@ -735,49 +735,34 @@ impl<'a, 'b> Converter<'a, 'b> {
                 }
                 KnownTag::Sdt => {
                     if let Some(content) = ns.w_child_tag(el, KnownTag::SdtContent) {
-                        let inner = self.parse_body_children_with_skipped(
+                        out.extend(self.parse_body_children_with_skipped(
                             content,
                             ns,
                             part_path,
                             rels,
                             report_skipped,
-                        )?;
-                        out.extend(inner);
+                        )?);
                     }
                 }
-                KnownTag::SmartTag | KnownTag::CustomXml => {
-                    let inner = self.parse_body_children_with_skipped(
-                        el,
-                        ns,
-                        part_path,
-                        rels,
-                        report_skipped,
-                    )?;
-                    out.extend(inner);
-                }
-                KnownTag::Ins | KnownTag::MoveTo
-                    if self.options.track_changes != TrackChanges::RejectChanges =>
+                tag @ (KnownTag::SmartTag
+                | KnownTag::CustomXml
+                | KnownTag::Ins
+                | KnownTag::MoveTo
+                | KnownTag::Del
+                | KnownTag::MoveFrom)
+                    if matches!(tag, KnownTag::SmartTag | KnownTag::CustomXml)
+                        || (matches!(tag, KnownTag::Ins | KnownTag::MoveTo)
+                            && self.options.track_changes != TrackChanges::RejectChanges)
+                        || (matches!(tag, KnownTag::Del | KnownTag::MoveFrom)
+                            && self.options.track_changes != TrackChanges::AcceptChanges) =>
                 {
-                    let inner = self.parse_body_children_with_skipped(
+                    out.extend(self.parse_body_children_with_skipped(
                         el,
                         ns,
                         part_path,
                         rels,
                         report_skipped,
-                    )?;
-                    out.extend(inner);
-                }
-                KnownTag::Del | KnownTag::MoveFrom
-                    if self.options.track_changes != TrackChanges::AcceptChanges =>
-                {
-                    let inner = self.parse_body_children_with_skipped(
-                        el,
-                        ns,
-                        part_path,
-                        rels,
-                        report_skipped,
-                    )?;
-                    out.extend(inner);
+                    )?);
                 }
                 KnownTag::TcPr | KnownTag::SectPr | KnownTag::BookmarkStart => {}
                 _ if report_skipped => self.report_skipped_element(el, ns),
