@@ -345,6 +345,14 @@ impl<'a, 'c> Parser<'a, 'c> {
             self.line_cursor.set(lc);
         }
         if pos > self.position {
+            if self.spans.is_some()
+                && let Some(last) = self.tokens[self.position..pos]
+                    .iter()
+                    .rev()
+                    .find(|tok| tok.depth == 0 && tok.span.is_source())
+            {
+                self.source_end = last.span.byte_start() + last.span.len();
+            }
             self.bumps += (pos - self.position) + extra_bumps;
             self.position = pos;
             self.expansion_call = None;

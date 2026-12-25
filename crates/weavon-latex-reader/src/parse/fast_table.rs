@@ -28,7 +28,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             return Ok(false);
         }
         let mut pos = start_pos + 4;
-        let Some(after_opt) = skip_fast_table_option(tokens, pos) else {
+        let mut steps = 0usize;
+        let Some(after_opt) = skip_fast_table_option(tokens, pos, &mut steps, self.context)? else {
             return Ok(false);
         };
         pos = after_opt;
@@ -52,7 +53,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let mut rows: Vec<Row> = Vec::new();
         let mut saw_head_rule = false;
         let mut extra_bumps = 0usize;
-        let mut steps = 0usize;
         let mut scratch = Inlines(Vec::new());
         loop {
             steps += 1;
@@ -143,6 +143,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let input = self.input;
         let mut rule = false;
         loop {
+            *steps += 1;
+            if *steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
             pos = skip_table_ws(tokens, pos, true, steps, self.context)?;
             let Some(&tok) = tokens.get(pos) else {
                 return Ok(Some((pos, rule)));
@@ -208,31 +212,50 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 }
 
-fn skip_fast_table_option(tokens: &[Tok], mut pos: usize) -> Option<usize> {
-    let mut look = pos;
-    while tokens.get(look).is_some_and(|t| is_option_space(t.tag())) {
-        look += 1;
-    }
-    if !tokens
-        .get(look)
-        .is_some_and(|t| t.tag() == KindTag::Other && t.raw_payload() == u32::from(b'['))
-    {
-        return Some(pos);
-    }
-    pos = look + 1;
-    let limit = tokens.len().min(pos + 32);
-    while pos < limit {
-        let tok = tokens[pos];
-        match tok.tag() {
-            KindTag::Other if tok.raw_payload() == u32::from(b']') => {
-                pos += 1;
-                return skip_fast_table_option(tokens, pos);
+fn skip_fast_table_option(
+    tokens: &[Tok],
+    mut pos: usize,
+    steps: &mut usize,
+    context: &Context,
+) -> R<Option<usize>> {
+    loop {
+        *steps += 1;
+        if *steps & (DEADLINE_STEPS - 1) == 0 && context.check_deadline().is_err() {
+            return Err(Stop::Late);
+        }
+        let mut look = pos;
+        while tokens.get(look).is_some_and(|t| is_option_space(t.tag())) {
+            look += 1;
+            *steps += 1;
+            if *steps & (DEADLINE_STEPS - 1) == 0 && context.check_deadline().is_err() {
+                return Err(Stop::Late);
             }
-            KindTag::Letters | KindTag::Space | KindTag::Other => pos += 1,
-            _ => return None,
+        }
+        if !tokens
+            .get(look)
+            .is_some_and(|t| t.tag() == KindTag::Other && t.raw_payload() == u32::from(b'['))
+        {
+            return Ok(Some(pos));
+        }
+        pos = look + 1;
+        let limit = tokens.len().min(pos + 32);
+        let mut closed = false;
+        while pos < limit {
+            let tok = tokens[pos];
+            match tok.tag() {
+                KindTag::Other if tok.raw_payload() == u32::from(b']') => {
+                    pos += 1;
+                    closed = true;
+                    break;
+                }
+                KindTag::Letters | KindTag::Space | KindTag::Other => pos += 1,
+                _ => return Ok(None),
+            }
+        }
+        if !closed {
+            return Ok(None);
         }
     }
-    None
 }
 
 fn parse_fast_col_specs(

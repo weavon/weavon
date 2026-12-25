@@ -275,8 +275,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(super) fn unknown_block_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
         let raw_tex = self.raw_tex();
         let report = !raw_tex && self.field.is_none() && self.context.records_info();
-        let cacheable = !report
-            && self.pending.is_empty()
+        let cacheable = self.pending.is_empty()
             && self.skips.is_empty()
             && self.flags.is_empty()
             && self.toggles.is_empty()
@@ -294,8 +293,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let conditional_state = self.conditional_state();
         let mut rounds = Rounds::default();
         let toggles = self.toggles.clone();
+        let mut chain_len = 0usize;
         loop {
             self.round(&mut rounds)?;
+            chain_len += 1;
             let first = consumed.len();
             if raw_tex || report {
                 self.start_record();
@@ -336,7 +337,11 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             blocks.append(&mut raw_blocks);
             return Ok(true);
         }
-        if cacheable && self.pending.is_empty() && self.skips.is_empty() {
+        if cacheable
+            && (!report || chain_len > 16)
+            && self.pending.is_empty()
+            && self.skips.is_empty()
+        {
             self.failed_unknown_block_end = self.position;
         }
         self.toggles = toggles;

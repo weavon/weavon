@@ -27,6 +27,10 @@ impl<'a, 'c> Parser<'a, 'c> {
             if cells.len() >= columns {
                 return Ok(None);
             }
+            *steps += 1;
+            if *steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
             pos = skip_table_ws(tokens, pos, false, steps, self.context)?;
             if let Some((cell, next_pos, row_done)) = try_single_word_cell(tokens, pos, input) {
                 cells.push(cell);
@@ -57,7 +61,10 @@ impl<'a, 'c> Parser<'a, 'c> {
                 );
                 *extra_bumps += added;
                 pos = next_pos;
-                if pos == end && end < tokens.len() {
+                if pos >= end && pos < tokens.len() {
+                    if self.context.check_deadline().is_err() {
+                        return Err(Stop::Late);
+                    }
                     continue;
                 }
                 let Some(&tok) = tokens.get(pos) else {

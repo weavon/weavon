@@ -269,7 +269,6 @@ pub fn unescape(text: &str, escaped: &str) -> Text {
     unescape_impl(text, escaped, None).unwrap_or_default()
 }
 
-/// Deadline-checked variant of [`unescape`].
 pub fn unescape_checked(text: &str, escaped: &str, context: &Context) -> R<Text> {
     unescape_impl(text, escaped, Some(context))
 }
