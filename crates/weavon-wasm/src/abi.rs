@@ -657,7 +657,7 @@ mod tests {
         assert!(
             String::from_utf8(bytes)
                 .unwrap()
-                .contains("\"pandoc_version\":\"3.14\"")
+                .contains("\"pandoc_version\":\"3.15\"")
         );
     }
 }

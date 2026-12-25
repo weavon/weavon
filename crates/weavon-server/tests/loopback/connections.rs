@@ -4,7 +4,7 @@ use super::*;
 fn http_10_accepts_requests_without_host() {
     let server = server();
     let reply = request(&server, "GET /version HTTP/1.0\r\n\r\n");
-    assert_eq!((reply.status, reply.body()), (200, "3.14"));
+    assert_eq!((reply.status, reply.body()), (200, "3.15"));
 }
 
 /// `I-SERVER-02`: <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> `pandoc-server` keeps an `HTTP/1.1` connection
@@ -23,20 +23,20 @@ fn http_11_requests_share_one_connection() {
         "GET /version HTTP/1.1\r\nHost: localhost\r\n\r\n",
         false,
     );
-    assert_eq!((reply.status, reply.body()), (200, "3.14"));
+    assert_eq!((reply.status, reply.body()), (200, "3.15"));
     assert_eq!(reply.header("Connection"), None);
     let reply = send(
         &mut stream,
         "GET /version HTTP/1.1\r\nHost: localhost\r\nAccept: application/json\r\n\r\n",
         false,
     );
-    assert_eq!((reply.status, reply.json()), (200, json!("3.14")));
+    assert_eq!((reply.status, reply.json()), (200, json!("3.15")));
     let reply = send(
         &mut stream,
         "GET /version HTTP/1.1\r\nHost: localhost\r\nAccept: text/plain\r\n\r\n",
         false,
     );
-    assert_eq!((reply.status, reply.body()), (200, "3.14"));
+    assert_eq!((reply.status, reply.body()), (200, "3.15"));
     // A 404 is a normal response: the connection stays open.
     let reply = send(
         &mut stream,
@@ -228,7 +228,7 @@ fn a_request_that_comes_after_the_connect_gets_its_response() {
         .write_all(b"GET /version HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
         .unwrap();
     let reply = Reply::read(BufReader::new(stream));
-    assert_eq!((reply.status, reply.body()), (200, "3.14"));
+    assert_eq!((reply.status, reply.body()), (200, "3.15"));
 }
 
 #[test]

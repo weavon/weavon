@@ -454,7 +454,7 @@ fn convert(request: &Request, query: &str, scope: &Scope) -> Outcome {
         None => CompatMode::Native,
         Some(value) => CompatMode::parse(value).ok_or_else(|| {
             Failure::bad(cold!(
-                "The query parameter 'compat' must be native or pandoc-3.14."
+                "The query parameter 'compat' must be native or pandoc-3.15."
             ))
         })?,
     };

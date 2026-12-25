@@ -9,7 +9,7 @@ program and no subprocess.
     html = pypandoc.convert_text("# Hello", "html", format="md")
     pypandoc.convert_file("notes.md", "docx", outputfile="notes.docx")
 
-The functions write output that matches Pandoc 3.14. A PDF comes from the
+The functions write output that matches Pandoc 3.15. A PDF comes from the
 built-in PDF engine, so it needs no TeX. ``extra_args`` takes the options in
 ``SUPPORTED_EXTRA_ARGS``. An option that is not in this list raises
 ``CompatError``, which is a ``RuntimeError``, like the conversion errors of
@@ -44,7 +44,7 @@ __all__ = [
     "get_pandoc_version",
 ]
 
-PANDOC_VERSION = "3.14"
+PANDOC_VERSION = "3.15"
 """The Pandoc version whose output the functions match."""
 
 _BINARY_OUTPUTS = frozenset({"docx", "odt", "epub", "epub2", "epub3", "pptx", "pdf", "chunkedhtml"})
@@ -142,16 +142,16 @@ def _input_format(path: Path) -> str:
 
 
 def get_pandoc_version() -> str:
-    """Returns the Pandoc version whose output Weavon matches, for example ``"3.14"``."""
+    """Returns the Pandoc version whose output Weavon matches, for example ``"3.15"``."""
     return PANDOC_VERSION
 
 
 def get_pandoc_formats() -> Tuple[List[str], List[str]]:
-    """Returns ``(input_formats, output_formats)`` supported in Pandoc 3.14 compatibility mode."""
+    """Returns ``(input_formats, output_formats)`` supported in Pandoc 3.15 compatibility mode."""
     from . import formats
 
     try:
-        names = formats("pandoc-3.14")
+        names = formats("pandoc-3.15")
         return names["input"], names["output"]
     except WeavonLibraryNotFoundError:
         raise
@@ -320,9 +320,9 @@ def _convert(
         raise CompatError(f"Output to {to} only works with an outputfile, because {to} is a binary format.")
     if base_to not in ("docx", "odt", "pptx"):
         options.pop("reference_doc", None)
-    # PDF and SVG math are native Weavon features; all other conversions match Pandoc 3.14.
+    # PDF and SVG math are native Weavon features; all other conversions match Pandoc 3.15.
     native = base_to == "pdf" or options.get("math") == "svg"
-    options["mode"] = CompatMode.NATIVE if native else CompatMode.PANDOC_3_14
+    options["mode"] = CompatMode.NATIVE if native else CompatMode.PANDOC
     folders = [*search_dirs, *args.folders]
     try:
         if folders and _native_mod is not None:

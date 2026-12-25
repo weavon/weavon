@@ -41,9 +41,10 @@ class ImportTest(unittest.TestCase):
         self.assertIn("compat", weavon.__all__)
 
     def test_pandoc_version_matches_the_compat_mode(self) -> None:
-        self.assertEqual(pypandoc.get_pandoc_version(), "3.14")
-        self.assertEqual(CompatMode.PANDOC_3_14.name, "PANDOC_" + pypandoc.get_pandoc_version().replace(".", "_"))
-        self.assertEqual(CompatMode.PANDOC_3_13, CompatMode.PANDOC_3_14)
+        self.assertEqual(pypandoc.get_pandoc_version(), "3.15")
+        self.assertEqual(CompatMode["PANDOC_" + pypandoc.get_pandoc_version().replace(".", "_")], CompatMode.PANDOC)
+        self.assertEqual(CompatMode.PANDOC_3_14, CompatMode.PANDOC)
+        self.assertEqual(CompatMode.PANDOC_3_13, CompatMode.PANDOC)
 
     def test_errors_are_runtime_errors_like_pypandoc(self) -> None:
         self.assertTrue(issubclass(CompatError, RuntimeError))
@@ -157,7 +158,7 @@ class ConvertTextTest(CompatTestCase):
     def test_standalone_and_common_extra_args_work(self) -> None:
         html = pypandoc.convert_text("# A\n\n## B\n\nBody.", "html", extra_args=["--standalone"])
         self.assertIn("<!DOCTYPE html>", html)
-        self.assertIn("pandoc 3.14", html)
+        self.assertIn("pandoc 3.15", html)
 
         tex = pypandoc.convert_text("# A\n\nBody.", "latex", extra_args=["-s"])
         self.assertIn("\\documentclass", tex)

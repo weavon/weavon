@@ -90,7 +90,7 @@ const latin1 = (bytes) => new TextDecoder("latin1").decode(bytes);
 test("version and sniffFormat", () => {
   const info = weavon.version();
   assert.match(info.version, /^\d+\.\d+\.\d+/);
-  assert.equal(info.pandoc_version, "3.14");
+  assert.equal(info.pandoc_version, "3.15");
   assert.ok(info.features.includes("pdf"));
   assert.equal(weavon.sniffFormat("# plain text"), null);
   assert.equal(weavon.sniffFormat("<!DOCTYPE html><html><body><p>x</p></body></html>"), "html");
@@ -408,7 +408,7 @@ test("WASM limits, standalone HTML generator metadata, and 80-deep HTML nesting"
     standalone: true,
     compat: "pandoc-3.14",
   });
-  assert.ok(compatHtml.includes('<meta name="generator" content="pandoc 3.14" />'), compatHtml);
+  assert.ok(compatHtml.includes('<meta name="generator" content="pandoc 3.15" />'), compatHtml);
 
   const deepHtml = `${"<div>".repeat(80)}<p>nested</p>${"</div>".repeat(80)}`;
   const md = weavon.convert({ input: deepHtml, from: "html", to: "markdown" });

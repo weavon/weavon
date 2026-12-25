@@ -56,10 +56,11 @@ extern "C" {
 
 /* The Weavon behaviour, with the native extensions and steps. */
 #define WEAVON_MODE_NATIVE 0
-/* Output compatible with Pandoc 3.14. */
-#define WEAVON_MODE_COMPAT_PANDOC_3_14 1
+/* Output compatible with Pandoc 3.15. */
+#define WEAVON_MODE_COMPAT_PANDOC 1
 /* facts:history-start */
-/* Backward-compatible alias kept for callers targeting Pandoc 3.13. */
+/* Backward-compatible aliases kept for callers targeting an older Pandoc. */
+#define WEAVON_MODE_COMPAT_PANDOC_3_14 1
 #define WEAVON_MODE_COMPAT_PANDOC_3_13 1
 /* facts:history-end */
 
@@ -99,7 +100,7 @@ const char *weavon_version(void);
  * one name per line (each line ends with '\n'). Release the result with
  * weavon_result_free.
  *
- * mode  WEAVON_MODE_NATIVE or WEAVON_MODE_COMPAT_PANDOC_3_14.
+ * mode  WEAVON_MODE_NATIVE or WEAVON_MODE_COMPAT_PANDOC.
  */
 WeavonResult weavon_list_input_formats(int32_t mode);
 
@@ -112,7 +113,7 @@ WeavonResult weavon_list_input_formats(int32_t mode);
  * the native Markdown dialects. In compat mode, "pdf" is omitted because
  * the C ABI sandbox does not run an external PDF engine.
  *
- * mode  WEAVON_MODE_NATIVE or WEAVON_MODE_COMPAT_PANDOC_3_14.
+ * mode  WEAVON_MODE_NATIVE or WEAVON_MODE_COMPAT_PANDOC.
  */
 WeavonResult weavon_list_output_formats(int32_t mode);
 
@@ -155,7 +156,7 @@ void weavon_cancel_token_free(WeavonCancelToken *token);
  *       In native mode, "pdf" gives PDF 1.7 from the built-in engine,
  *       with no external program. In compat mode, "pdf" is an unknown
  *       output format (WEAVON_ERR_CONVERT), as in Pandoc 3.14.
- * mode  WEAVON_MODE_NATIVE or WEAVON_MODE_COMPAT_PANDOC_3_14.
+ * mode  WEAVON_MODE_NATIVE or WEAVON_MODE_COMPAT_PANDOC.
  */
 WeavonResult weavon_convert(const uint8_t *input, size_t input_len, const char *from,
                             const char *to, int32_t mode);
@@ -192,7 +193,7 @@ WeavonResult weavon_convert_with_options(const uint8_t *input, size_t input_len,
 typedef struct WeavonConvertOptions {
     /* Size of this struct in bytes (set to sizeof(WeavonConvertOptions)). */
     size_t struct_size;
-    /* WEAVON_MODE_NATIVE (0) or WEAVON_MODE_COMPAT_PANDOC_3_14 (1). */
+    /* WEAVON_MODE_NATIVE (0) or WEAVON_MODE_COMPAT_PANDOC (1). */
     int32_t mode;
     /* Not 0: HTML input keeps only the main article (native mode). */
     int32_t main_content;

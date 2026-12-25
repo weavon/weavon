@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn version_and_head() {
     let server = server();
-    for (method, body) in [("GET", "3.14"), ("HEAD", "")] {
+    for (method, body) in [("GET", "3.15"), ("HEAD", "")] {
         let reply = request(
             &server,
             format!("{method} /version HTTP/1.1\r\nHost: localhost\r\n\r\n"),
@@ -28,7 +28,7 @@ fn babelmark_query_order_and_decoding() {
     );
     assert_eq!(
         reply.json(),
-        json!({"html":"<p>café test+</p>","version":"3.14"})
+        json!({"html":"<p>café test+</p>","version":"3.15"})
     );
     let reply = request(
         &server,

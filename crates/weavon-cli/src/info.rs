@@ -509,7 +509,7 @@ mod tests {
     fn version_names_pandoc_first_when_the_program_name_is_pandoc() {
         let text = version_text("pandoc", "/h");
         let mut lines = text.lines();
-        assert_eq!(lines.next(), Some("pandoc 3.14"));
+        assert_eq!(lines.next(), Some("pandoc 3.15"));
         assert!(lines.next().is_some_and(|l| l.starts_with("Weavon ")));
         assert_eq!(
             lines.next().unwrap(),

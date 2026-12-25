@@ -954,10 +954,10 @@ mod tests {
     fn environment_variables_yield_to_the_options() {
         let none = Includes::default();
         let source = "s=[$for(sourcefile)$$sourcefile$;$endfor$] o=$outputfile$ c=$curdir$ v=$pandoc-version$";
-        assert_eq!(render(source, &[], &none), "s=[x.md;] o=- c=/cwd v=3.14");
+        assert_eq!(render(source, &[], &none), "s=[x.md;] o=- c=/cwd v=3.15");
         assert_eq!(
             render(source, &["-o", "out.txt"], &none),
-            "s=[x.md;] o=out.txt c=/cwd v=3.14"
+            "s=[x.md;] o=out.txt c=/cwd v=3.15"
         );
         assert_eq!(
             render(

@@ -63,7 +63,7 @@ text = weavon.convert(page, "markdown", "html",
                       main_content=True, clean=True, base_url="https://example.com/")
 ```
 
-With no input format, Weavon finds the format from the input. `CompatMode.PANDOC_3_14` gives output that is byte-identical to <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. `CompatMode.PANDOC_3_13` is an alias of `CompatMode.PANDOC_3_14`, so older code keeps working.
+With no input format, Weavon finds the format from the input. `CompatMode.PANDOC_3_14` gives output that is byte-identical to <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->. `CompatMode.PANDOC`, `CompatMode.PANDOC_3_15` and `CompatMode.PANDOC_3_13` are aliases of `CompatMode.PANDOC_3_14`, so older code keeps working.
 
 ```python
 from weavon import CompatMode

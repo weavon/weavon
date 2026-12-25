@@ -117,8 +117,9 @@ class ConvertTest(unittest.TestCase):
 
     def test_compat_mode(self) -> None:
         self.assertEqual(CompatMode.PANDOC, 1)
-        self.assertEqual(CompatMode.PANDOC_3_14, 1)
-        self.assertEqual(CompatMode.PANDOC_3_13, CompatMode.PANDOC_3_14)
+        self.assertEqual(CompatMode.PANDOC, 1)
+        for name in ("PANDOC_3_15", "PANDOC_3_14", "PANDOC_3_13"):
+            self.assertEqual(CompatMode[name], CompatMode.PANDOC)
         html = weavon.convert("*x*", "html", "markdown", mode=CompatMode.PANDOC_3_14)
         self.assertEqual(html.strip(), "<p><em>x</em></p>")
         html_alias = weavon.convert("*x*", "html", "markdown", compat="pandoc")
@@ -542,7 +543,7 @@ class StatusErrorMappingTest(unittest.TestCase):
         compat_html = weavon.convert(
             "# Hi", "html", "markdown", mode=CompatMode.PANDOC_3_14, standalone=True
         )
-        self.assertIn('<meta name="generator" content="pandoc 3.14" />', compat_html)
+        self.assertIn('<meta name="generator" content="pandoc 3.15" />', compat_html)
 
     def test_depth_256_nesting_is_safe_on_host_stack(self) -> None:
         deep_html = "<div>" * 250 + "<p>ok</p>" + "</div>" * 250

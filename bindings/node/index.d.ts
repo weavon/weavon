@@ -194,7 +194,7 @@ export type SelectiveWalkCallbacks = {
 export type NativeParseOptions = ParseOptions;
 
 export interface ToFormatOptions {
-  compat?: "native" | "pandoc-3.14" | "pandoc-3.13";
+  compat?: "native" | "pandoc-3.15" | "pandoc-3.14" | "pandoc-3.13";
   standalone?: boolean;
   math?: HtmlMathMethod;
   sourceDateEpoch?: number;
