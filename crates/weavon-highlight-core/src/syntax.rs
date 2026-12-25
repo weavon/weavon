@@ -1048,4 +1048,76 @@ mod tests {
         }
         assert!(!huge.has_non_ascii());
     }
+
+    #[test]
+    fn charset_shares_non_ascii_storage_across_clones_and_compacts_sparse_pages() {
+        let scattered: Vec<char> = (1..1088u32)
+            .filter_map(|p| {
+                let code = p * 1024 + 512;
+                (!(0xd800..=0xdfff).contains(&code)).then(|| char::from_u32(code))?
+            })
+            .collect();
+        assert_eq!(scattered.len(), 1085);
+
+        let set: CharSet = scattered.iter().copied().collect();
+        let mut cloned = set.clone();
+        assert_eq!(set, cloned);
+        assert_eq!(
+            set.other.as_deref().map(std::ptr::from_ref),
+            cloned.other.as_deref().map(std::ptr::from_ref),
+            "cloning CharSet must share non-ASCII storage"
+        );
+
+        let existing = scattered[0];
+        cloned.insert(existing);
+        cloned.remove('\u{00e9}');
+        assert_eq!(
+            set.other.as_deref().map(std::ptr::from_ref),
+            cloned.other.as_deref().map(std::ptr::from_ref),
+            "no-op insert or remove must keep sharing"
+        );
+
+        cloned.remove(existing);
+        assert!(set.contains(existing));
+        assert!(!cloned.contains(existing));
+        assert_ne!(set, cloned);
+
+        cloned.insert('\u{00e9}');
+        assert!(!set.contains('\u{00e9}'));
+        assert!(cloned.contains('\u{00e9}'));
+        assert_eq!(set.iter().collect::<Vec<_>>(), scattered);
+
+        let sparse_17: CharSet = (0..17u32)
+            .filter_map(|i| {
+                char::from_u32(if i == 16 {
+                    0x10ffff
+                } else {
+                    0x100 + i * 0x10000
+                })
+            })
+            .collect();
+        assert!(matches!(
+            sparse_17.other.as_deref(),
+            Some(NonAscii::Small(_))
+        ));
+
+        let sparse_80: CharSet = (0..80u32)
+            .filter_map(|i| {
+                let code = if i == 79 {
+                    0x10ffff
+                } else {
+                    0x100 + i * 0x2000
+                };
+                (!(0xd800..=0xdfff).contains(&code)).then(|| char::from_u32(code))?
+            })
+            .collect();
+        let Some(NonAscii::Bits(bits)) = sparse_80.other.as_deref() else {
+            panic!("expected Bits variant for 80 scattered non-ASCII chars");
+        };
+        assert!(
+            bits.pages.len() <= 80,
+            "sparse page table allocated {} slots for <= 80 pages",
+            bits.pages.len()
+        );
+    }
 }
