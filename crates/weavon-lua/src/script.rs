@@ -56,6 +56,9 @@ pub enum ScriptKind {
 
 /// A custom reader or writer script with its Lua state.
 pub struct CustomScript {
+    /// The global `Extensions`, or the result of the function in it. The drop
+    /// of `runtime` gives the state to the pool, so this value goes first.
+    extensions: Option<Value>,
     runtime: LuaRuntime,
     path: Text,
     environment: FilterEnvironment,
@@ -82,11 +85,19 @@ impl CustomScript {
         };
         let runtime = new_state(&environment, globals, &context.limits)
             .map_err(|error| Error::Lua(weavon_core::shared::text_owned(error.text())))?;
-        in_scope(&runtime, &environment, context, |cx| {
+        let extensions = in_scope(&runtime, &environment, context, |cx| {
             crate::filter::run_init(cx, &environment)?;
             let chunk = load_chunk(cx, script.path, script.source, environment.mode)?;
             traced(cx, &chunk, MultiValue::new())?;
-            Ok(())
+            Ok(
+                match push::raw_get_value(&cx.lua.globals(), "Extensions")? {
+                    Value::Nil => None,
+                    Value::Function(function) => {
+                        Some(first(traced(cx, &function, MultiValue::new())?))
+                    }
+                    value => Some(value),
+                },
+            )
         })
         .map_err(|error| {
             fatal_or(
@@ -99,6 +110,7 @@ impl CustomScript {
             runtime,
             path: weavon_core::shared::text_from(script.path),
             environment,
+            extensions,
         })
     }
 
@@ -174,12 +186,12 @@ impl CustomScript {
         };
         let tf = weavon_core::shared::text_from;
         let to = weavon_core::shared::text_owned;
-        let table = match self.global("Extensions")? {
-            Value::Nil => None,
-            Value::Table(table) => Some(table),
-            other => {
+        let table = match &self.extensions {
+            None => None,
+            Some(Value::Table(table)) => Some(table),
+            Some(other) => {
                 return Err(Error::Lua(to(crate::peek::mismatch(
-                    cx.lua, "table", &other,
+                    cx.lua, "table", other,
                 )
                 .text())));
             }
@@ -266,15 +278,18 @@ impl CustomScript {
         Ok((names, known))
     }
 
-    /// Reads the global `Template` (a string or a function returning a string)
-    /// and returns its text, or `None` when the script has no `Template`.
+    /// Reads the global `Template` (a string, a number, or a function that
+    /// returns one) and returns its text, or `None` when the script has no
+    /// `Template`.
     pub fn template(&mut self, context: &mut Context) -> Result<Option<Text>, Error> {
         match self.global("Template")? {
             Value::Nil => Ok(None),
-            Value::String(text) => Ok(Some(text.text())),
-            _ => self.run(context, |cx| {
-                let result = call(cx, "Template", MultiValue::new())?;
-                Ok(Some(cx.text(&result)?))
+            value => self.run(context, |cx| {
+                let text = match &value {
+                    Value::Function(function) => first(traced(cx, function, MultiValue::new())?),
+                    _ => value,
+                };
+                Ok(Some(cx.text(&text)?))
             }),
         }
     }
@@ -323,6 +338,12 @@ impl CustomScript {
             ScriptKind::Binary => "ByteStringWriter",
         };
         self.environment.writer_options = options.clone();
+        // The command line gives six zeros when it has no `--number-offset`.
+        let number_offset = &mut self.environment.writer_options.number_offset;
+        if number_offset.iter().all(|number| *number == 0) {
+            number_offset.clear();
+        }
+        let options = &self.environment.writer_options;
         let bytes = self.run(context, |cx| {
             let doc = push::pandoc(cx.lua, doc)?;
             let options = options::writer_object(cx, options, Some(extensions))?;
@@ -386,8 +407,11 @@ impl CustomScript {
 /// Calls the global `name` with `arguments` and a traceback for an error.
 fn call(cx: &Cx, name: &str, arguments: MultiValue) -> Peek<Value> {
     let function = push::raw_get_value(&cx.lua.globals(), name)?;
-    let results = traced_value(cx, function, arguments)?;
-    Ok(results.into_iter().next().unwrap_or(Value::Nil))
+    Ok(first(traced_value(cx, function, arguments)?))
+}
+
+fn first(results: MultiValue) -> Value {
+    results.into_iter().next().unwrap_or(Value::Nil)
 }
 
 /// Calls `function` through the traceback handler of the prelude.
