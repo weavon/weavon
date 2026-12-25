@@ -50,6 +50,56 @@ pub(super) fn include(
     Ok(())
 }
 
+fn diagram_output_for_writer(writer: &str) -> Option<DiagramOutput> {
+    if matches!(
+        FormatId::from_name(writer),
+        Some(FormatId::Latex | FormatId::Beamer)
+    ) {
+        Some(DiagramOutput::MediaBagSvg)
+    } else {
+        DiagramOutput::for_writer(writer)
+    }
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn expand_charts_for_source(
+    doc: &mut Pandoc,
+    source_file: Option<String>,
+    writer: &str,
+    settings: &Settings,
+    context: &mut Context,
+) -> Result<()> {
+    if let Some(output) = diagram_output_for_writer(writer) {
+        let charts = ChartOptions {
+            output,
+            source_file,
+            root: settings.native.include_root.clone(),
+            allow_outside_root: settings.native.allow_include_outside,
+            ..ChartOptions::default()
+        };
+        expand_charts(doc, &charts, context)?;
+    }
+    Ok(())
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn charts(
+    doc: &mut Pandoc,
+    inputs: &[String],
+    reader_options: &ReaderOptions,
+    writer: &str,
+    settings: &Settings,
+    context: &mut Context,
+) -> Result<()> {
+    if reader_options.extensions.contains(Extension::XCharts) {
+        let source_file = inputs.first().filter(|input| *input != "-").cloned();
+        expand_charts_for_source(doc, source_file, writer, settings, context)?;
+    }
+    Ok(())
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "native expansion takes document, inputs, options, settings, optional persistent cache state, and context"
@@ -69,14 +119,7 @@ pub(super) fn expand(
     context: &mut Context,
 ) -> Result<()> {
     let extensions = reader_options.extensions;
-    let diagram_output = if matches!(
-        FormatId::from_name(writer),
-        Some(FormatId::Latex | FormatId::Beamer)
-    ) {
-        Some(DiagramOutput::MediaBagSvg)
-    } else {
-        DiagramOutput::for_writer(writer)
-    };
+    let diagram_output = diagram_output_for_writer(writer);
     if extensions.contains(Extension::XDiagrams)
         && let Some(output) = diagram_output
     {
@@ -87,19 +130,12 @@ pub(super) fn expand(
         };
         expand_diagrams_with_cache(doc, &diagrams, persistent_cache, context)?;
     }
-    if extensions.contains(Extension::XCharts)
-        && let Some(output) = diagram_output
+    if settings.native.join.is_none()
+        && extensions.contains(Extension::XCharts)
+        && diagram_output.is_some()
     {
-        let charts = ChartOptions {
-            output,
-            source_file: inputs.first().filter(|input| *input != "-").cloned(),
-            root: settings.native.include_root.clone(),
-            allow_outside_root: settings.native.allow_include_outside,
-            ..ChartOptions::default()
-        };
         scan_reads(facts, context, &mut |context| {
-            expand_charts(doc, &charts, context)?;
-            Ok(())
+            charts(doc, inputs, reader_options, writer, settings, context)
         })?;
     }
     if extensions.contains(Extension::XCrossref) {

@@ -1,29 +1,28 @@
 use crate::Result;
 use weavon::byte_source::SliceSource;
 use weavon_cos::{CosDoc, StandardClaims, remove_claims};
-use weavon_pdf::{ComplianceStandard, check_pdf_compliance};
+use weavon_pdf::{ComplianceStandard, check_pdf_compliance, check_pdfa_2a};
 
 use super::edit::{failed, limits};
 
-/// The PDF/UA-1 checks that a claim of PDF/A-2 level A must also pass (ISO 19005-2, 6.7).
-const LEVEL_A: [&str; 5] = [
-    "pdfua.stopped",
-    "pdfua.mark_info",
-    "pdfua.lang",
-    "pdfua.struct_tree_root",
-    "pdfua.balanced_marked_content",
-];
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Checked {
+    Ua1,
+    PdfA2a,
+    PdfA2b,
+    PdfA2u,
+}
 
 pub(super) fn settle(bytes: &mut Vec<u8>) -> Result<Option<String>> {
     let source = SliceSource(&bytes[..]);
     let output = CosDoc::open(&source, limits(false)).map_err(failed)?;
     let claims = StandardClaims::of(&output).map_err(failed)?;
-    let ua = claims.is_pdfua1().then_some(ComplianceStandard::PdfUa1);
+    let ua = claims.is_pdfua1().then_some(Checked::Ua1);
     let pdfa = claims.pdfa.as_ref().filter(|claim| claim.part == "2");
     let archive = pdfa.map(|claim| match &*claim.conformance {
-        "A" => ComplianceStandard::All,
-        "B" => ComplianceStandard::PdfA2b,
-        _ => ComplianceStandard::PdfA2u,
+        "A" => Checked::PdfA2a,
+        "B" => Checked::PdfA2b,
+        _ => Checked::PdfA2u,
     });
     let mut broken = claims.invalid();
     let mut messages = Vec::new();
@@ -40,22 +39,23 @@ pub(super) fn settle(bytes: &mut Vec<u8>) -> Result<Option<String>> {
         let Some(standard) = standard else {
             continue;
         };
-        let mut report = check_pdf_compliance(settled.as_deref().unwrap_or(bytes), standard);
-        report.checks.retain(|check| {
-            let is_rule = standard != ComplianceStandard::All
-                || !check.id.starts_with("pdfua.")
-                || LEVEL_A.contains(&&*check.id);
-            is_rule && !check.passed
-        });
-        if report.checks.is_empty() {
+        let target = settled.as_deref().unwrap_or(bytes);
+        let mut checks = match standard {
+            Checked::Ua1 => check_pdf_compliance(target, ComplianceStandard::PdfUa1).checks,
+            Checked::PdfA2a => check_pdfa_2a(target),
+            Checked::PdfA2b => check_pdf_compliance(target, ComplianceStandard::PdfA2b).checks,
+            Checked::PdfA2u => check_pdf_compliance(target, ComplianceStandard::PdfA2u).checks,
+        };
+        checks.retain(|check| !check.passed);
+        if checks.is_empty() {
             continue;
         }
         match standard {
-            ComplianceStandard::PdfUa1 => broken.pdfua.clone_from(&claims.pdfua),
+            Checked::Ua1 => broken.pdfua.clone_from(&claims.pdfua),
             _ => broken.pdfa.clone_from(&claims.pdfa),
         }
         let mut message = say!("The new PDF does not claim {}.", name);
-        for check in &report.checks {
+        for check in &checks {
             message.push(' ');
             message.push_str(&check.message);
         }

@@ -988,3 +988,144 @@ fn rst_blocks_join_with_a_blank_line_when_one_of_them_has_one() {
         assert_eq!(run.stdout, eol::native(expected), "{input}");
     }
 }
+
+#[test]
+fn compat_markdown_github_deprecation_matches_pandoc_on_missing_and_present_inputs() {
+    let work = Work::new("markdown-github-deprecation");
+    let warning = "[WARNING] Deprecated: markdown_github. Use gfm instead.\n";
+
+    let missing = run_stdin(
+        &work,
+        &[
+            "--compat=pandoc",
+            "-f",
+            "markdown_github",
+            "missing.markdown_github",
+        ],
+        "",
+        |_| {},
+    );
+    assert_eq!(missing.code, 1, "{}", missing.stderr);
+    assert!(
+        missing.stderr.starts_with(warning),
+        "expected deprecation warning before missing-file error: {:?}",
+        missing.stderr
+    );
+    assert!(
+        missing.stderr.contains("missing.markdown_github"),
+        "{}",
+        missing.stderr
+    );
+
+    let both = run_stdin(
+        &work,
+        &[
+            "--compat=pandoc",
+            "-f",
+            "markdown_github",
+            "-t",
+            "markdown_github",
+            "missing.markdown_github",
+        ],
+        "",
+        |_| {},
+    );
+    assert_eq!(both.code, 1, "{}", both.stderr);
+    assert_eq!(both.stderr.matches(warning).count(), 1, "{}", both.stderr);
+
+    let ordered = run_stdin(
+        &work,
+        &[
+            "--compat=pandoc",
+            "-f",
+            "markdown_github",
+            "-t",
+            "asciidoctor",
+            "missing.md",
+        ],
+        "",
+        |_| {},
+    );
+    assert_eq!(ordered.code, 1, "{}", ordered.stderr);
+    let asciidoctor = "[WARNING] Deprecated: asciidoctor. use asciidoc instead\n";
+    let expected_prefix = format!("{asciidoctor}{warning}");
+    assert!(
+        ordered.stderr.starts_with(&expected_prefix),
+        "expected writer warning then reader warning: {:?}",
+        ordered.stderr
+    );
+
+    let quiet = run_stdin(
+        &work,
+        &[
+            "--compat=pandoc",
+            "-f",
+            "markdown_github",
+            "-t",
+            "html",
+            "--quiet",
+            "missing.markdown_github",
+        ],
+        "",
+        |_| {},
+    );
+    assert_eq!(quiet.code, 1, "{}", quiet.stderr);
+    assert!(!quiet.stderr.contains("[WARNING]"), "{}", quiet.stderr);
+
+    let present = run_stdin(
+        &work,
+        &["--compat=pandoc", "-f", "markdown_github", "-t", "html"],
+        "hi\n",
+        |_| {},
+    );
+    assert_eq!(present.code, 0, "{}", present.stderr);
+    assert_eq!(present.stdout, eol::native("<p>hi</p>\n"));
+    assert_eq!(present.stderr, warning);
+
+    let missing_abbrev = run_stdin(
+        &work,
+        &[
+            "--compat=pandoc",
+            "-f",
+            "markdown_github",
+            "--abbreviations",
+            "missing.txt",
+            "missing.md",
+        ],
+        "",
+        |_| {},
+    );
+    assert_eq!(missing_abbrev.code, 1, "{}", missing_abbrev.stderr);
+    assert!(
+        missing_abbrev.stderr.starts_with(warning),
+        "expected deprecation warning before missing abbreviations error: {:?}",
+        missing_abbrev.stderr
+    );
+    assert!(
+        missing_abbrev.stderr.contains("missing.txt"),
+        "{}",
+        missing_abbrev.stderr
+    );
+
+    let ordered_abbrev = run_stdin(
+        &work,
+        &[
+            "--compat=pandoc",
+            "-f",
+            "markdown_github",
+            "-t",
+            "asciidoctor",
+            "--abbreviations",
+            "missing.txt",
+            "missing.md",
+        ],
+        "",
+        |_| {},
+    );
+    assert_eq!(ordered_abbrev.code, 1, "{}", ordered_abbrev.stderr);
+    assert!(
+        ordered_abbrev.stderr.starts_with(&expected_prefix),
+        "expected writer warning then reader warning before abbreviations error: {:?}",
+        ordered_abbrev.stderr
+    );
+}

@@ -1424,3 +1424,93 @@ fn the_memory_watch_ends_before_the_json_output_starts() {
     assert!(json.starts_with("{\"pandoc-api-version\":"), "{json}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn doc_has_classified_code_detects_only_code_with_classes() {
+    use weavon::ast::{Attr, MetaValue};
+
+    let empty = Pandoc::default();
+    assert!(!super::doc_has_classified_code(&empty));
+
+    let plain_code = Pandoc {
+        blocks: vec![
+            Block::code_block(Attr::default(), "x".into()),
+            Block::Para(vec![Inline::code(Attr::default(), "y".into())]),
+        ],
+        ..Pandoc::default()
+    };
+    assert!(!super::doc_has_classified_code(&plain_code));
+
+    let with_block = Pandoc {
+        blocks: vec![Block::code_block(
+            Attr {
+                classes: vec!["tiny".into()],
+                ..Attr::default()
+            },
+            "x".into(),
+        )],
+        ..Pandoc::default()
+    };
+    assert!(super::doc_has_classified_code(&with_block));
+
+    let with_inline = Pandoc {
+        blocks: vec![Block::Para(vec![Inline::code(
+            Attr {
+                classes: vec!["tiny".into()],
+                ..Attr::default()
+            },
+            "y".into(),
+        )])],
+        ..Pandoc::default()
+    };
+    assert!(super::doc_has_classified_code(&with_inline));
+
+    let mut in_meta = Pandoc::default();
+    in_meta.meta.insert(
+        "title",
+        MetaValue::MetaInlines(vec![Inline::code(
+            Attr {
+                classes: vec!["tiny".into()],
+                ..Attr::default()
+            },
+            "z".into(),
+        )]),
+    );
+    assert!(super::doc_has_classified_code(&in_meta));
+
+    let tiny_xml = concat!(
+        r#"<language name="TinyLang" extensions="*.tinylang"><highlighting>"#,
+        r#"<list name="kw"><item>magicword</item></list>"#,
+        r#"<contexts><context name="Normal" attribute="Normal Text">"#,
+        r#"<keyword attribute="Keyword" String="kw"/>"#,
+        r#"</context></contexts>"#,
+        r#"<itemDatas><itemData name="Normal Text" defStyleNum="dsNormal"/>"#,
+        r#"<itemData name="Keyword" defStyleNum="dsKeyword"/></itemDatas>"#,
+        r#"</highlighting></language>"#,
+    );
+    let (plain_html, _) = convert_files(
+        &[("in.md", "No code here.\n"), ("tiny.xml", tiny_xml)],
+        &["in.md"],
+        |s| {
+            s.from = Some("markdown".into());
+            s.to = Some("html".into());
+            s.syntax_definitions.push_back("tiny.xml".into());
+        },
+    );
+    assert_eq!(plain_html.unwrap(), "<p>No code here.</p>\n");
+
+    let (code_html, _) = convert_files(
+        &[
+            ("in.md", "```tinylang\nmagicword\n```\n"),
+            ("tiny.xml", tiny_xml),
+        ],
+        &["in.md"],
+        |s| {
+            s.from = Some("markdown".into());
+            s.to = Some("html".into());
+            s.syntax_definitions.push_back("tiny.xml".into());
+        },
+    );
+    let code_html = code_html.unwrap();
+    assert!(code_html.contains("class=\"kw\""), "{code_html}");
+}

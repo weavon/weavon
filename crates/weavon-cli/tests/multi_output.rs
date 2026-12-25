@@ -796,6 +796,118 @@ fn a_defaults_file_cannot_replace_the_last_output() {
     assert!(work.exists("a.html") && work.exists("b.md") && !work.exists("c.html"));
 }
 
+#[test]
+fn x_charts_multi_output_shares_one_read_for_stdin_and_warnings() {
+    let work = Work::new("x-charts-shared-read");
+    let doc = b"text\n\n[dup]: /x\n[dup]: /y\n\n```chart\ntype: bar\ntitle: T\nlabels: [a, b]\nseries:\n  - name: S\n    data: [1, 2]\n```\n";
+
+    let stdin_tex = work.run_with_stdin(
+        &[
+            "--no-config",
+            "-f",
+            "markdown+x_charts",
+            "-o",
+            "o.html",
+            "-o",
+            "o.tex",
+        ],
+        doc,
+    );
+    assert!(stdin_tex.status.success(), "{}", stderr(&stdin_tex));
+    assert!(
+        work.text("o.html").contains("<svg"),
+        "{}",
+        work.text("o.html")
+    );
+    assert!(
+        work.text("o.tex").contains("\\includegraphics"),
+        "{}",
+        work.text("o.tex")
+    );
+    assert_eq!(
+        stderr(&stdin_tex)
+            .matches("Duplicate link reference")
+            .count(),
+        1,
+        "{}",
+        stderr(&stdin_tex)
+    );
+
+    let stdin_docx = work.run_with_stdin(
+        &[
+            "--no-config",
+            "-f",
+            "markdown+x_charts",
+            "-o",
+            "d.html",
+            "-o",
+            "d.docx",
+        ],
+        doc,
+    );
+    assert!(stdin_docx.status.success(), "{}", stderr(&stdin_docx));
+    assert!(work.exists("d.html") && work.exists("d.docx"));
+
+    work.write("in.md", doc);
+    let file_run = work.run(&[
+        "--no-config",
+        "-f",
+        "markdown+x_charts",
+        "in.md",
+        "-o",
+        "f.html",
+        "-o",
+        "f.tex",
+    ]);
+    assert!(file_run.status.success(), "{}", stderr(&file_run));
+    assert_eq!(
+        stderr(&file_run)
+            .matches("Duplicate link reference")
+            .count(),
+        1,
+        "{}",
+        stderr(&file_run)
+    );
+}
+
+#[test]
+fn deprecated_markdown_github_reader_warns_once_across_multiple_outputs() {
+    let work = Work::new("markdown-github-multi-output");
+    work.write("a.md", b"hi\n");
+    let warning = "[WARNING] Deprecated: markdown_github. Use gfm instead.";
+
+    let run = work.run(&[
+        "--no-config",
+        "-f",
+        "markdown_github",
+        "a.md",
+        "-o",
+        "o.html",
+        "-o",
+        "o.tex",
+    ]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(stderr(&run).matches(warning).count(), 1, "{}", stderr(&run));
+
+    let separate = work.run(&[
+        "--no-config",
+        "-f",
+        "markdown_github+x_include",
+        "a.md",
+        "-o",
+        "s.html",
+        "-o",
+        "s.tex",
+    ]);
+    assert!(separate.status.success(), "{}", stderr(&separate));
+    assert_eq!(
+        stderr(&separate).matches(warning).count(),
+        1,
+        "{}",
+        stderr(&separate)
+    );
+}
+
 fn assert_no_temporary_files(work: &Work) {
     let names: Vec<String> = fs::read_dir(&work.0)
         .unwrap()

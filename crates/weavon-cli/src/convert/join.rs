@@ -13,6 +13,7 @@ use weavon_archive::media::image_size_and_mime;
 
 use super::input::{self, InputReader, RawInput};
 use super::{native_steps, plugin, remove_east_asian_line_breaks};
+use crate::envelope::{Facts, scan_reads};
 use crate::settings::Settings;
 
 /// The settings of a build that joins its inputs.
@@ -51,7 +52,6 @@ pub(super) fn run_format(settings: &Settings) -> Option<String> {
 pub(super) fn wrap_for_join(
     reader: InputReader,
     settings: &Settings,
-    inputs: &[String],
     spec: &FormatSpec,
     data_dir: &str,
 ) -> InputReader {
@@ -59,20 +59,8 @@ pub(super) fn wrap_for_join(
         return reader;
     };
     let given = settings.from.is_some().then(|| Box::new(reader));
-    let one_read = match &given {
-        Some(reader) => reader.is_builtin(),
-        None => inputs.iter().all(|input| {
-            let format = formats::native_extension_format(input).and_then(FormatId::from_name);
-            image_document(input, "").is_some()
-                || !matches!(
-                    format,
-                    None | Some(FormatId::Ipynb | FormatId::Rst | FormatId::T2t)
-                )
-        }),
-    };
     InputReader::Join(JoinReader {
         given,
-        one_read,
         default_from: join.default_from.is_some().then(|| spec.clone()),
         data_dir: data_dir.to_owned(),
     })
@@ -81,11 +69,77 @@ pub(super) fn wrap_for_join(
 pub(super) struct JoinReader {
     /// The reader of `-f`, which reads each input.
     given: Option<Box<InputReader>>,
-    /// `true` when the document is the same for each output format, so one
-    /// read serves each `-o`.
-    pub(super) one_read: bool,
     default_from: Option<FormatSpec>,
     data_dir: String,
+}
+
+#[derive(Clone, Default)]
+pub(in crate::convert) struct JoinedRead {
+    parts: Vec<JoinedPart>,
+    images: Vec<(Text, MediaItem)>,
+    image_files: HashSet<Text>,
+    reusable: bool,
+}
+
+#[derive(Clone)]
+struct JoinedPart {
+    doc: Pandoc,
+    media: MediaBag,
+    source: String,
+    expand_charts: bool,
+}
+
+impl JoinedRead {
+    pub(super) fn is_reusable(&self) -> bool {
+        self.reusable
+    }
+
+    pub(super) fn has_charts(&self) -> bool {
+        self.parts.iter().any(|part| part.expand_charts)
+    }
+
+    pub(super) fn remove_east_asian_line_breaks(&mut self) {
+        for part in &mut self.parts {
+            remove_east_asian_line_breaks(&mut part.doc);
+        }
+    }
+
+    pub(super) fn finish(
+        self,
+        writer: &str,
+        settings: &Settings,
+        mut facts: Option<&mut Facts>,
+        context: &mut Context,
+    ) -> Result<Pandoc> {
+        let mut parts = Vec::with_capacity(self.parts.len());
+        for mut part in self.parts {
+            if part.expand_charts {
+                let earlier_media = std::mem::replace(&mut context.media, part.media);
+                let mut source =
+                    (!part.source.is_empty() && part.source != "-").then_some(part.source);
+                let result = scan_reads(facts.as_deref_mut(), context, &mut |context| {
+                    native_steps::expand_charts_for_source(
+                        &mut part.doc,
+                        source.take(),
+                        writer,
+                        settings,
+                        context,
+                    )
+                });
+                part.media = std::mem::replace(&mut context.media, earlier_media);
+                result?;
+            }
+            parts.push(Part {
+                doc: part.doc,
+                media: part.media,
+            });
+        }
+        let joined = join_parts(parts, &self.image_files, &mut context.media);
+        for (path, item) in self.images {
+            context.media.insert(path, item);
+        }
+        Ok(joined)
+    }
 }
 
 impl JoinReader {
@@ -119,6 +173,19 @@ impl JoinReader {
         options: &ReaderOptions,
         context: &mut Context,
     ) -> Result<Pandoc> {
+        let joined = self.read_parts(format, settings, raw, options, context)?;
+        let writer = options.output_format.as_deref().unwrap_or("");
+        joined.finish(writer, settings, None, context)
+    }
+
+    pub(super) fn read_parts(
+        &mut self,
+        format: &str,
+        settings: &Settings,
+        raw: Vec<RawInput>,
+        options: &ReaderOptions,
+        context: &mut Context,
+    ) -> Result<JoinedRead> {
         let format = format.into_text();
         let reads_images = self.given.is_none();
         let is_image = |name: &str| reads_images && image_document(name, "").is_some();
@@ -126,6 +193,7 @@ impl JoinReader {
             let names = raw.iter().map(|input| input.name.as_str());
             input::file_scope_paths(names.filter(|name| !is_image(name)))
         });
+        let mut reusable = self.given.as_ref().is_none_or(|reader| reader.is_builtin());
         let mut parts = Vec::new();
         let mut images = Vec::new();
         let mut image_files = HashSet::new();
@@ -140,9 +208,11 @@ impl JoinReader {
                 };
                 image_files.insert(path.into_text());
                 images.push((path.into_text(), item));
-                parts.push(Part {
+                parts.push(JoinedPart {
                     doc,
                     media: MediaBag::default(),
+                    source: name,
+                    expand_charts: false,
                 });
                 continue;
             }
@@ -151,14 +221,19 @@ impl JoinReader {
                 None => format.clone(),
             };
             let earlier_media = std::mem::take(&mut context.media);
-            let mut doc = match &mut self.given {
+            let (mut doc, expand_charts, part_reusable) = match &mut self.given {
                 Some(reader) => {
                     let mut doc = reader.read(&format, settings, vec![input], options, context)?;
                     include(&mut doc, &name, options, settings, context)?;
-                    doc
+                    (
+                        doc,
+                        options.extensions.contains(weavon::Extension::XCharts),
+                        true,
+                    )
                 }
                 None => self.read_in_own_format(settings, input, options, context)?,
             };
+            reusable &= part_reusable;
             let media = std::mem::replace(&mut context.media, earlier_media);
             if let Some(paths) = &file_scope
                 && let Some((_, prefix)) = paths.iter().find(|(path, _)| *path == name)
@@ -167,17 +242,23 @@ impl JoinReader {
             }
             let mut part = Part { doc, media };
             resolve_image_paths(&mut part, &name, &mut image_files, context);
-            parts.push(part);
+            parts.push(JoinedPart {
+                doc: part.doc,
+                media: part.media,
+                source: name,
+                expand_charts,
+            });
         }
         // The spans and the source package belong to one input, not to the
         // joined document.
         *context.span_table_mut() = weavon::SpanTable::default();
         context.office_shadow = None;
-        let joined = join_parts(parts, &image_files, &mut context.media);
-        for (path, item) in images {
-            context.media.insert(path, item);
-        }
-        Ok(joined)
+        Ok(JoinedRead {
+            parts,
+            images,
+            image_files,
+            reusable,
+        })
     }
 
     fn read_in_own_format(
@@ -186,17 +267,29 @@ impl JoinReader {
         input: RawInput,
         options: &ReaderOptions,
         context: &mut Context,
-    ) -> Result<Pandoc> {
+    ) -> Result<(Pandoc, bool, bool)> {
         let names = [input.name.clone()];
         if formats::native_extension_format(&input.name).is_none()
             && plugin::are_local_files(&names)
             && let Some(plugin) = plugin::plugin_for_inputs(&names, context)?
         {
-            return InputReader::Plugin(plugin).read("", settings, vec![input], options, context);
+            let doc =
+                InputReader::Plugin(plugin).read("", settings, vec![input], options, context)?;
+            return Ok((doc, false, false));
         }
         let spec = self.own_format(&input)?;
         let (mut reader, extensions) =
             InputReader::select(&spec, settings, &self.data_dir, context)?;
+        let is_run_format = self
+            .default_from
+            .as_ref()
+            .is_some_and(|run| run.name == spec.name);
+        let reusable = reader.is_builtin()
+            && (is_run_format
+                || !matches!(
+                    FormatId::from_name(&spec.name),
+                    Some(FormatId::Ipynb | FormatId::Rst | FormatId::T2t)
+                ));
         let mut options = options.clone();
         options.extensions = extensions;
         if settings.toc {
@@ -212,7 +305,8 @@ impl JoinReader {
             remove_east_asian_line_breaks(&mut part);
         }
         include(&mut part, &names[0], &options, settings, context)?;
-        Ok(part)
+        let expand_charts = options.extensions.contains(weavon::Extension::XCharts);
+        Ok((part, expand_charts, reusable))
     }
 }
 
