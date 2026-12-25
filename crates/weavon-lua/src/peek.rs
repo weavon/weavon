@@ -590,7 +590,7 @@ impl Cx<'_> {
         Ok(())
     }
 
-    fn key_value_pairs<K, V>(
+    pub(crate) fn key_value_pairs<K, V>(
         &self,
         value: &Value,
         mut key: impl FnMut(&Value) -> Peek<K>,

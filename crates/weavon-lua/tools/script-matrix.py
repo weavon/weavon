@@ -49,6 +49,12 @@ end
 
 DOC = '[Header 1 ("h",[],[]) [Str "Head"],Para [Emph [Str "a"],Space,Str "b"],BulletList [[Plain [Str "c"]]]]\n'
 
+SHOW_ERRORS = """local function try(label, f, ...)
+  print(label, (tostring(select(2, pcall(f, ...))):gsub('0x%x+', 'ADDRESS')))
+end
+"""
+
+
 CASES = [
     ("reader-sources", "reader", [], SHOW_SOURCES, "one\ntwo\n"),
     ("reader-markdown", "reader", [], "function Reader(input) return pandoc.read(tostring(input), 'markdown') end\n",
@@ -95,6 +101,19 @@ CASES = [
      "Para = function(text) return '[' .. text .. ']' end\nStr = function(text) return text:upper() end\n"
      "Space = function() return '_' end\nBlocksep = function() return '\\n' end\nDoc = function(body) return body end\n",
      '[Para [Str "a",Space,Str "b"]]\n'),
+    ("writer-template", "writer", [],
+     "local L, T = pandoc.layout, pandoc.template\n"
+     "function Writer()\n  local template = T.compile '[$a$]\\n  $b$\\n$for(c)$$c$$sep$;$endfor$\\n$m.x$$m.y$'\n"
+     "  local long = L.concat({'one', 'two', 'three', 'four'}, L.space)\n"
+     "  local doc = T.apply(template, {a = long, b = L.cblock('x', 5) .. L.cr .. 'y', c = {long, 2, true, 'z'}, m = {x = 1.5, y = {}}})\n"
+     "  return table.concat({pandoc.utils.type(doc), L.offset(doc), L.height(doc), L.render(doc, 10), L.render(doc)}, '\\n')\nend\n", DOC),
+    ("writer-template-errors", "writer", [],
+     SHOW_ERRORS.replace("print(", "out[#out + 1] = table.concat({").replace("')))\n", "'))}, ' ')\n")
+     + "out = {}\nlocal T = pandoc.template\nlocal template = T.compile '$a$'\n"
+     "function Writer()\n  try('value', T.apply, template, {a = print})\n  try('nested', T.apply, template, {a = {b = {print}}})\n"
+     "  try('context', T.apply, template, 5)\n  try('template', T.apply, 5, {})\n"
+     "  try('callback', T.meta_to_context, {a = pandoc.Inlines 'x'}, print, function() return {{}} end)\n"
+     "  return table.concat(out, '\\n')\nend\n", DOC),
     ("lua-arguments", "lua", ["b", "c-d"],
      "local out = {}\nfor i = -1, #arg do out[#out + 1] = i .. '=' .. (i == 1 and 'OUT' or tostring(arg[i])) end\n"
      "local rest = table.pack(...)\nout[#out + 1] = rest.n .. ' ' .. tostring(rest[2]) .. ' ' .. tostring(rest[3])\n"

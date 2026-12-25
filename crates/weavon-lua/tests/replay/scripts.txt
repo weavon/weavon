@@ -156,6 +156,35 @@ Blocksep = function() return '\n' end
 Doc = function(body) return body end
 --- input
 [Para [Str "a",Space,Str "b"]]
+@@@ case writer-template writer
+--- script
+local L, T = pandoc.layout, pandoc.template
+function Writer()
+  local template = T.compile '[$a$]\n  $b$\n$for(c)$$c$$sep$;$endfor$\n$m.x$$m.y$'
+  local long = L.concat({'one', 'two', 'three', 'four'}, L.space)
+  local doc = T.apply(template, {a = long, b = L.cblock('x', 5) .. L.cr .. 'y', c = {long, 2, true, 'z'}, m = {x = 1.5, y = {}}})
+  return table.concat({pandoc.utils.type(doc), L.offset(doc), L.height(doc), L.render(doc, 10), L.render(doc)}, '\n')
+end
+--- input
+[Header 1 ("h",[],[]) [Str "Head"],Para [Emph [Str "a"],Space,Str "b"],BulletList [[Plain [Str "c"]]]]
+@@@ case writer-template-errors writer
+--- script
+local function try(label, f, ...)
+  out[#out + 1] = table.concat({label, (tostring(select(2, pcall(f, ...))):gsub('0x%x+', 'ADDRESS'))}, ' ')
+end
+out = {}
+local T = pandoc.template
+local template = T.compile '$a$'
+function Writer()
+  try('value', T.apply, template, {a = print})
+  try('nested', T.apply, template, {a = {b = {print}}})
+  try('context', T.apply, template, 5)
+  try('template', T.apply, 5, {})
+  try('callback', T.meta_to_context, {a = pandoc.Inlines 'x'}, print, function() return {{}} end)
+  return table.concat(out, '\n')
+end
+--- input
+[Header 1 ("h",[],[]) [Str "Head"],Para [Emph [Str "a"],Space,Str "b"],BulletList [[Plain [Str "c"]]]]
 @@@ case lua-arguments lua b c-d
 --- script
 local out = {}
