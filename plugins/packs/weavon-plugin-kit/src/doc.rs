@@ -151,7 +151,8 @@ impl Cell {
 
 /// An item of a nested list.
 pub trait Item: Sized {
-    /// The text of the item, and a text with emphasis after it.
+    /// The text of the item, and a text with emphasis after it. Each of them can be
+    /// empty. The writer puts a space between two texts that are not empty.
     fn texts(&self) -> (Cell, Cell);
     /// The items in this item.
     fn children(&self) -> Vec<Self>;
@@ -535,8 +536,11 @@ impl<'a> DocumentWriter<'a> {
             doc.flush_large()?;
             let (text, emphasis) = item.texts();
             doc.inlines(r#"[{"t":"Plain","c":["#, &text, "")?;
+            if !text.is_empty() && !emphasis.is_empty() {
+                doc.push(SPACE);
+            }
             if !emphasis.is_empty() {
-                doc.inlines(r#",{"t":"Space"},{"t":"Emph","c":["#, &emphasis, "]}")?;
+                doc.inlines(r#"{"t":"Emph","c":["#, &emphasis, "]}")?;
             }
             doc.push("]}");
             let children = item.children();
@@ -551,8 +555,9 @@ impl<'a> DocumentWriter<'a> {
         Ok(())
     }
 
-    /// Writes a table with the header row `head`, and gives the rows to the host
-    /// in parts. Each row must have as many cells as `head`.
+    /// Writes a table with the header row `head`, or no header row when `head` is
+    /// empty. It gives the rows to the host in parts. Each row must have as many cells
+    /// as `head`.
     ///
     /// # Errors
     ///
@@ -567,7 +572,9 @@ impl<'a> DocumentWriter<'a> {
         let columns = vec![column; head.len()].join(",");
         let start = format!(r#"{{"t":"Table","c":[["",[],[]],[null,[]],[{columns}],[["",[],[]],["#);
         self.json.extend_from_slice(start.as_bytes());
-        self.row(head)?;
+        if !head.is_empty() {
+            self.row(head)?;
+        }
         self.json.extend_from_slice(br#"]],[[["",[],[]],0,[],["#);
         for (at, row) in rows.into_iter().enumerate() {
             check_fuel(0)?;
