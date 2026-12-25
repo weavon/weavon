@@ -797,3 +797,18 @@ fn subset_glyf(face: &Face<'_>, used: &GlyphSet) -> Result<SubsetFont, FontError
     let bytes = build_sfnt(tables)?;
     Ok(finish(face, SubsetFormat::TrueType, bytes, &keep, texts))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::search_params;
+
+    #[test]
+    fn search_params_handles_large_counts_without_overflow() {
+        assert_eq!(search_params(0, 16), [0, 0, 0]);
+        assert_eq!(search_params(10, 16), [128, 3, 32]);
+        assert_eq!(search_params(16, 4096), [u16::MAX, 4, 0]);
+        assert_eq!(search_params(4096, 16), [u16::MAX, 12, 0]);
+        assert_eq!(search_params(u16::MAX, 16), [u16::MAX, 15, u16::MAX]);
+        assert_eq!(search_params(u16::MAX, u16::MAX), [u16::MAX, 15, u16::MAX]);
+    }
+}

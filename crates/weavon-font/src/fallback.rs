@@ -411,6 +411,36 @@ mod tests {
     }
 
     #[test]
+    fn uax29_boundaries_cover_thaana_control_prepend_indic_spacing_hangul_and_ri() {
+        // Thaana Abafili U+07A6 is GCB=Extend.
+        assert_eq!(slice_clusters("\u{0780}\u{07A6}a"), vec!["\u{0780}\u{07A6}", "a"]);
+        assert_eq!(slice_clusters("a\u{07A6}b"), vec!["a\u{07A6}", "b"]);
+        assert_eq!(slice_clusters("\u{07A6}a"), vec!["\u{07A6}", "a"]);
+        // GB4 and GB5 break around Control characters even before Extend or ZWJ.
+        assert_eq!(slice_clusters("\0\u{0301}"), vec!["\0", "\u{0301}"]);
+        assert_eq!(slice_clusters("\u{200B}\u{0301}"), vec!["\u{200B}", "\u{0301}"]);
+        assert_eq!(slice_clusters("\u{200B}\u{200D}"), vec!["\u{200B}", "\u{200D}"]);
+        // GB9b keeps Prepend with the following non-control character.
+        assert_eq!(slice_clusters("\u{0600}a"), vec!["\u{0600}a"]);
+        assert_eq!(slice_clusters("\u{0600}\n"), vec!["\u{0600}", "\n"]);
+        // GB9c keeps Indic conjunct sequences together.
+        assert_eq!(slice_clusters("क\u{094D}ष"), vec!["क\u{094D}ष"]);
+        // GB11 allows Extend* before ZWJ, not SpacingMark.
+        assert_eq!(slice_clusters("👩\u{0301}\u{200D}💻"), vec!["👩\u{0301}\u{200D}💻"]);
+        assert_eq!(
+            slice_clusters("👩\u{0903}\u{200D}💻"),
+            vec!["👩\u{0903}\u{200D}", "💻"]
+        );
+        // GB6, GB7, GB8 Hangul sequences.
+        assert_eq!(slice_clusters("\u{1100}\u{1161}\u{11A8}"), vec!["\u{1100}\u{1161}\u{11A8}"]);
+        assert_eq!(slice_clusters("가\u{11A8}"), vec!["가\u{11A8}"]);
+        assert_eq!(slice_clusters("각\u{1161}"), vec!["각", "\u{1161}"]);
+        // GB12 and GB13 pair regional indicators from each non-RI boundary.
+        assert_eq!(slice_clusters("🇺🇸🇺"), vec!["🇺🇸", "🇺"]);
+        assert_eq!(slice_clusters("🇺🇸a🇺🇸"), vec!["🇺🇸", "a", "🇺🇸"]);
+    }
+
+    #[test]
     fn fallback_tier_ordering_matches_specification() {
         assert!(FallbackTier::Selected < FallbackTier::SameFamilyStyle);
         assert!(FallbackTier::SameFamilyStyle < FallbackTier::DocumentScriptLang);
