@@ -353,10 +353,24 @@ impl weavon::Host for SandboxHost {
         weavon::Host::processor_time(&mut weavon::NativeHost)
     }
 
+    /// Gives the time of `SOURCE_DATE_EPOCH`, else the time of the system.
+    fn current_time(&mut self) -> weavon::Timestamp {
+        let fixed = std::env::var("SOURCE_DATE_EPOCH")
+            .ok()
+            .and_then(|value| value.parse().ok());
+        match fixed {
+            Some(unix_seconds) => weavon::Timestamp {
+                unix_seconds,
+                ..weavon::Timestamp::default()
+            },
+            None => weavon::Host::current_time(&mut weavon::NativeHost),
+        }
+    }
+
     /// Gives the filter search and the filter runner their variables, as
     /// without `--sandbox`: Pandoc runs filters outside the sandbox. The
     /// readers and writers see no environment (oracle: `SOURCE_DATE_EPOCH`
-    /// gives no `pdf-trailer-id`, and `\today` is 1970-01-01).
+    /// gives no `pdf-trailer-id`).
     fn environment_variable(&mut self, name: &str) -> Option<weavon::Text> {
         if crate::filter::ENVIRONMENT_VARIABLES.contains(&name) {
             weavon::Host::environment_variable(&mut self.filter_host, name)

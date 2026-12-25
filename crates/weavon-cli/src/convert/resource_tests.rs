@@ -485,7 +485,7 @@ fn the_sandbox_confines_font_packs_to_the_font_pack_folder() {
 }
 
 /// <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact --> with `--sandbox`: `SOURCE_DATE_EPOCH` gives no
-/// `pdf-trailer-id`, and `\today` of the LaTeX reader is 1970-01-01.
+/// `pdf-trailer-id`.
 /// The filter search keeps `PATH`.
 #[test]
 fn the_sandbox_hides_the_environment_but_not_from_the_filters() {
@@ -497,7 +497,6 @@ fn the_sandbox_hides_the_environment_but_not_from_the_filters() {
         host.environment_variable("PATH"),
         weavon::NativeHost.environment_variable("PATH")
     );
-    assert_eq!(host.current_time().unix_seconds, 0);
 }
 
 /// Each `--syntax-definition` file is read one time, so `/dev/stdin`

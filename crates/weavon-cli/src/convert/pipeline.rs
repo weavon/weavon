@@ -711,6 +711,34 @@ fn configure_run(
     Ok(())
 }
 
+fn is_epub(format: &str) -> bool {
+    let format = FormatId::from_name(format);
+    matches!(
+        format,
+        Some(FormatId::Epub | FormatId::Epub2 | FormatId::Epub3)
+    )
+}
+
+/// Reads the cover image as Pandoc does, by its name as it is: not in the
+/// resource path, and with no URI. The writer finds a file in more places.
+fn check_epub_cover(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> Result<()> {
+    let variable = match options.variables.get("epub-cover-image") {
+        Some(weavon_templates::Val::Simple(text)) => Some(text.render(None)),
+        _ => None,
+    };
+    let metadata = || {
+        let value = doc.meta.get("cover-image")?;
+        Some(weavon::shared::stringify_meta(value).into_string())
+    };
+    if let Some(path) = variable.or_else(|| metadata().filter(|path| !path.is_empty())) {
+        context
+            .host()
+            .read_file(&path)
+            .map_err(|error| io_error(&path, "openBinaryFile", &error))?;
+    }
+    Ok(())
+}
+
 /// Extracts the media, then writes the document as PDF, as streamed JSON
 /// or as the bytes of the writer.
 #[expect(
@@ -832,6 +860,9 @@ fn write_document(
         for (k, _) in context.media.iter() {
             before_latex_media.insert(k.to_string());
         }
+    }
+    if mode.is_compat() && !settings.sandbox && is_epub(&to_spec.name) {
+        check_epub_cover(&doc, writer_options, context)?;
     }
     let written = writer.write(&doc, writer_options, context);
     report_template_messages(context);

@@ -507,6 +507,7 @@ type SandboxNamedFiles = fn(&Settings) -> Vec<&String>;
 
 const SANDBOX_NAMED_FILES: &[SandboxNamedFiles] = &[
     |s| s.reference_doc.iter().collect_vec(),
+    |s| s.epub_cover_image.iter().collect_vec(),
     |s| s.csl.iter().collect_vec(),
     |s| s.citation_abbreviations.iter().collect_vec(),
     |s| s.epub_fonts.iter().collect_vec(),
