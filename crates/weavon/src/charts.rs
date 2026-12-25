@@ -2,9 +2,12 @@
 //!
 //! [`expand_charts`] replaces each code block with the class `chart` or
 //! `weavon-chart` with a crisp, pure-Rust vector SVG chart. Supported chart
-//! types are `bar`, `line`, `scatter`, and `area`, fed either from inline
+//! types are `bar` (grouped or stacked), `line`, `scatter`, `area`, `pie`,
+//! `donut`, `histogram`, and `box`, fed either from inline
 //! YAML/JSON/key-value data or from an external `.csv`, `.tsv`, `.xlsx`, or
-//! `.json` file read through the sandboxed [`weavon_core::Host`].
+//! `.json` file read through the sandboxed [`weavon_core::Host`]. Bar, line,
+//! scatter, and area charts can put series on a right-hand axis, and each
+//! type can print data labels.
 //!
 //! Malformed specifications, unsupported chart types, or blocked external
 //! sources emit a `W_CHART_UNSUPPORTED` warning and leave the code block intact.
@@ -38,6 +41,25 @@ pub(crate) enum ChartKind {
     Line,
     Scatter,
     Area,
+    Pie,
+    Histogram,
+    Box,
+}
+
+impl ChartKind {
+    /// Bar and pie charts name each data point with a category label.
+    pub(crate) fn categorical(self) -> bool {
+        matches!(self, Self::Bar | Self::Pie)
+    }
+
+    /// Histograms and box plots need values only, so one column is enough.
+    pub(crate) fn min_columns(self) -> usize {
+        if matches!(self, Self::Histogram | Self::Box) {
+            1
+        } else {
+            2
+        }
+    }
 }
 
 /// One data series of a chart.
@@ -46,6 +68,8 @@ pub(crate) struct Series {
     pub(crate) name: String,
     pub(crate) color: Option<String>,
     pub(crate) points: Vec<(f64, f64)>,
+    /// The series uses the right-hand axis.
+    pub(crate) right: bool,
 }
 
 /// Fully resolved chart ready for SVG rendering.
@@ -55,10 +79,16 @@ pub(crate) struct ResolvedChart {
     pub(crate) title: Option<String>,
     pub(crate) x_label: Option<String>,
     pub(crate) y_label: Option<String>,
+    pub(crate) y2_label: Option<String>,
     pub(crate) width: f64,
     pub(crate) height: f64,
     pub(crate) show_grid: bool,
     pub(crate) show_legend: Option<bool>,
+    pub(crate) stacked: bool,
+    pub(crate) data_labels: bool,
+    /// The radius of the hole of a pie chart, as a share of its radius.
+    pub(crate) hole: f64,
+    pub(crate) bins: Option<usize>,
     pub(crate) labels: Vec<String>,
     pub(crate) series: Vec<Series>,
 }
@@ -131,10 +161,28 @@ pub fn render_chart_svg(
             " bytes (the source limit)"
         ));
     }
-    let parse::ParsedChartSpec { mut chart, source } = parse::parse_spec(source, options)?;
+    let parse::ParsedChartSpec {
+        mut chart,
+        source,
+        y2,
+    } = parse::parse_spec(source, options)?;
     if let Some(source) = &source {
         (chart.labels, chart.series) =
             data::load_external_source(source, chart.kind, options, context)?;
+    }
+    for name in y2 {
+        let mut named = false;
+        for series in chart.series.iter_mut().filter(|s| s.name == name) {
+            series.right = true;
+            named = true;
+        }
+        if !named {
+            return Err(weavon_ast::join_text!(
+                "`y2` names the unknown series '",
+                name,
+                "'"
+            ));
+        }
     }
     Ok(render::render_chart(&chart)?)
 }

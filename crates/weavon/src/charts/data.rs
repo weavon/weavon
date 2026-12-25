@@ -423,7 +423,7 @@ fn build_series_from_table(
     kind: ChartKind,
     options: &ChartOptions,
 ) -> crate::StrResult<(Vec<String>, Vec<Series>)> {
-    if headers.len() < 2 {
+    if headers.len() < kind.min_columns() {
         return Err(source_error(&spec.path, "needs at least 2 columns"));
     }
     let x_idx = match spec.x_col.as_deref() {
@@ -432,7 +432,9 @@ fn build_series_from_table(
         None => 0,
     };
     let y_indices: Vec<usize> = if spec.y_cols.is_empty() {
-        (0..headers.len()).filter(|&i| i != x_idx).collect()
+        (0..headers.len())
+            .filter(|&i| headers.len() == 1 || i != x_idx)
+            .collect()
     } else {
         let mut out = Vec::with_capacity(spec.y_cols.len());
         for col in &spec.y_cols {
@@ -466,6 +468,7 @@ fn build_series_from_table(
                 name,
                 color: None,
                 points: Vec::with_capacity(rows.len()),
+                right: false,
             }
         })
         .collect();

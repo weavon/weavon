@@ -4,17 +4,146 @@
 #![cfg(feature = "format-markdown")]
 #![allow(
     clippy::unwrap_used,
+    clippy::expect_used,
     clippy::panic,
     reason = "a failed step stops the test with a panic"
 )]
 
-use weavon::charts::{ChartOptions, render_chart_svg};
+use weavon::charts::{ChartOptions, expand_charts, render_chart_svg};
+use weavon::diagrams::DiagramOutput;
+use weavon::pipeline::{PipelineOptions, convert_bytes};
 use weavon::shared::sha256_hex;
-use weavon::Context;
+use weavon::{
+    CompatMode, Context, Extension, PureHost, Reader, ReaderOptions, Sources, default_extensions,
+};
 
 fn render(spec: &str) -> Result<String, String> {
     render_chart_svg(spec, &ChartOptions::default(), &mut Context::pure())
 }
+
+/// Renders `spec` and checks that the result is a well-formed SVG document.
+fn svg(spec: &str) -> String {
+    let svg = render(spec).unwrap_or_else(|error| panic!("{error}\n{spec}"));
+    assert_well_formed(&svg);
+    svg
+}
+
+fn error(spec: &str) -> String {
+    render(spec).expect_err(spec)
+}
+
+fn assert_well_formed(svg: &str) {
+    assert!(
+        svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\""),
+        "{svg}"
+    );
+    assert!(svg.contains(" role=\"img\" aria-label=\""), "{svg}");
+    assert!(svg.ends_with("</svg>"), "{svg}");
+    assert!(
+        !svg.contains("\n\n"),
+        "a blank line ends a Markdown HTML block"
+    );
+    assert!(!svg.contains("NaN") && !svg.contains("inf"), "{svg}");
+    let mut open = Vec::new();
+    for chunk in svg.split('<').skip(1) {
+        let end = chunk
+            .find('>')
+            .unwrap_or_else(|| panic!("unclosed tag in {svg}"));
+        let (tag, text) = chunk.split_at(end);
+        assert!(!text[1..].contains('>'), "raw > in {svg}");
+        assert_eq!(
+            tag.matches('"').count() % 2,
+            0,
+            "unbalanced quotes in <{tag}>"
+        );
+        if let Some(name) = tag.strip_prefix('/') {
+            assert_eq!(open.pop(), Some(name), "{svg}");
+        } else if !tag.ends_with('/') {
+            open.push(tag.split(' ').next().unwrap());
+        }
+    }
+    assert!(open.is_empty(), "unclosed {open:?} in {svg}");
+}
+
+type Element<'a> = Vec<(&'a str, &'a str)>;
+
+/// Returns the attributes of each `<tag>` element, in document order.
+fn elements<'a>(svg: &'a str, tag: &str) -> Vec<Element<'a>> {
+    svg.split('<')
+        .filter_map(|chunk| {
+            let rest = chunk.strip_prefix(tag)?.strip_prefix(' ')?;
+            Some(attributes(rest.split('>').next()?))
+        })
+        .collect()
+}
+
+fn attributes(head: &str) -> Element<'_> {
+    let parts: Vec<&str> = head.split('"').collect();
+    parts
+        .chunks(2)
+        .filter_map(|pair| match pair {
+            [key, value] => Some((key.trim().trim_end_matches('='), *value)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn attr<'a>(element: &Element<'a>, key: &str) -> &'a str {
+    element
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map_or_else(|| panic!("no {key} in {element:?}"), |(_, v)| *v)
+}
+
+fn num(element: &Element<'_>, key: &str) -> f64 {
+    attr(element, key).parse().unwrap()
+}
+
+fn has(element: &Element<'_>, key: &str, value: &str) -> bool {
+    element.iter().any(|(k, v)| *k == key && *v == value)
+}
+
+/// Returns the attributes and the text of each `<text>` element.
+fn texts(svg: &str) -> Vec<(Element<'_>, &str)> {
+    svg.split("<text ")
+        .skip(1)
+        .map(|chunk| {
+            let (head, rest) = chunk.split_once('>').unwrap();
+            (attributes(head), rest.split("</text>").next().unwrap())
+        })
+        .collect()
+}
+
+fn has_text(svg: &str, text: &str) -> bool {
+    texts(svg).iter().any(|(_, t)| *t == text)
+}
+
+/// Returns the text of each data label, with its position.
+fn data_labels(svg: &str) -> Vec<(f64, f64, &str)> {
+    texts(svg)
+        .into_iter()
+        .filter(|(e, _)| has(e, "font-size", "10.5"))
+        .map(|(e, text)| (num(&e, "x"), num(&e, "y"), text))
+        .collect()
+}
+
+/// Returns the top and the bottom of the plot, from the left axis line.
+fn plot_rows(svg: &str) -> (f64, f64) {
+    let axis = elements(svg, "line")
+        .into_iter()
+        .find(|e| has(e, "stroke", "#334155") && attr(e, "x1") == attr(e, "x2"))
+        .unwrap();
+    (num(&axis, "y1"), num(&axis, "y2"))
+}
+
+/// Compares coordinates. The SVG has one decimal, so each of up to four
+/// added coordinates can be off by 0.05.
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() < 0.21
+}
+
+const BLUE: &str = "#0072B2";
+const ORANGE: &str = "#E69F00";
 
 /// Specs of the four original chart types. Their SVG bytes must not change.
 const ORIGINAL: &[&str] = &[
@@ -61,4 +190,501 @@ fn original_chart_types_keep_their_bytes() {
         .map(|spec| sha256_hex(render(spec).unwrap().as_bytes()))
         .collect();
     assert_eq!(actual, ORIGINAL_SHA256, "{actual:#?}");
+}
+
+fn rects_with_fill<'a>(svg: &'a str, fill: &str) -> Vec<Element<'a>> {
+    elements(svg, "rect")
+        .into_iter()
+        .filter(|e| has(e, "fill", fill) && !has(e, "width", "12"))
+        .collect()
+}
+
+fn aria(svg: &str) -> &str {
+    svg.split("aria-label=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+}
+
+fn path_numbers(d: &str) -> Vec<f64> {
+    d.split(|c: char| c.is_ascii_alphabetic() || c == ' ')
+        .filter(|s| !s.is_empty())
+        .map(|s| s.parse().unwrap())
+        .collect()
+}
+
+const STACKED: &str = "labels: [Q1, Q2]\nseries:\n  A: [2, 3]\n  B: [4, -1]\n";
+
+#[test]
+fn stacked_bars_put_each_series_on_the_one_below() {
+    for head in [
+        "type: stacked-bar\n",
+        "type: stacked_bar\n",
+        "type: bar\nstacked: true\n",
+    ] {
+        let svg = svg(&format!("{head}{STACKED}"));
+        assert_eq!(aria(&svg), "Stacked bar chart");
+        let a = rects_with_fill(&svg, BLUE);
+        let b = rects_with_fill(&svg, ORANGE);
+        assert_eq!((a.len(), b.len()), (2, 2), "{svg}");
+        // Q1: B (4) sits on top of A (2) and is twice as tall.
+        assert!(close(
+            num(&b[0], "y") + num(&b[0], "height"),
+            num(&a[0], "y")
+        ));
+        assert!(close(num(&b[0], "height"), 2.0 * num(&a[0], "height")));
+        assert!(close(num(&a[0], "x"), num(&b[0], "x")));
+        // Q2: B (-1) hangs below the zero line where A (3) starts.
+        assert!(close(
+            num(&a[1], "y") + num(&a[1], "height"),
+            num(&b[1], "y")
+        ));
+        assert!(close(num(&a[1], "height"), 3.0 * num(&b[1], "height")));
+    }
+    let grouped = svg(&format!("type: bar\n{STACKED}"));
+    let (a, b) = (
+        rects_with_fill(&grouped, BLUE),
+        rects_with_fill(&grouped, ORANGE),
+    );
+    assert!(
+        num(&a[0], "x") < num(&b[0], "x"),
+        "a grouped bar chart puts bars side by side"
+    );
+    assert_eq!(aria(&grouped), "Bar chart");
+}
+
+#[test]
+fn pie_slices_go_clockwise_from_the_top() {
+    let svg = svg("type: pie\ndata:\n  Rust: 50\n  Go: 25\n  Zig: 25\n");
+    assert_eq!(aria(&svg), "Pie chart");
+    let paths = elements(&svg, "path");
+    assert_eq!(paths.len(), 3, "{svg}");
+    for (path, color) in paths.iter().zip([BLUE, ORANGE, "#009E73"]) {
+        assert!(has(path, "fill", color), "{path:?}");
+    }
+    for name in ["Rust", "Go", "Zig"] {
+        assert!(has_text(&svg, name), "{name} in the legend");
+    }
+    // M cx cy L x0 y0 A r r 0 large sweep x1 y1
+    let n = path_numbers(attr(&paths[0], "d"));
+    let (cx, cy, r) = (n[0], n[1], n[4]);
+    assert!(
+        close(n[2], cx) && close(n[3], cy - r),
+        "the first slice starts at the top"
+    );
+    assert!(
+        close(n[9], cx) && close(n[10], cy + r),
+        "half of the pie ends at the bottom"
+    );
+    assert_eq!(&n[6..9], [0.0, 0.0, 1.0], "a half slice is not a large arc");
+    let second = path_numbers(attr(&paths[1], "d"));
+    assert!(
+        close(second[9], cx - r) && close(second[10], cy),
+        "a quarter ends at the left"
+    );
+}
+
+#[test]
+fn donut_slices_leave_a_hole_and_one_slice_is_a_full_ring() {
+    let ring = svg("type: donut\ndata_labels: true\ndata: {Only: 7}\n");
+    assert_eq!(aria(&ring), "Donut chart");
+    let paths = elements(&ring, "path");
+    assert_eq!(paths.len(), 1);
+    assert_eq!(
+        attr(&paths[0], "d").matches('M').count(),
+        2,
+        "outer and inner circle"
+    );
+    assert!(has(&paths[0], "fill-rule", "evenodd"));
+    assert_eq!(data_labels(&ring).len(), 1);
+
+    let full = svg("type: pie\ndata_labels: true\ndata: {Only: 7}\n");
+    let paths = elements(&full, "path");
+    assert_eq!(attr(&paths[0], "d").matches('M').count(), 1);
+    let labels = data_labels(&full);
+    assert_eq!(labels[0].2, "7");
+
+    let holed = svg("type: pie\ninner_radius: 0.3\ndata: [1, 3]\n");
+    let d = attr(&elements(&holed, "path")[0], "d").to_owned();
+    assert_eq!(d.matches(" A").count(), 2, "{d}");
+    let n = path_numbers(&d);
+    assert!(
+        close(n[11], n[2] * 0.3),
+        "the hole has 0.3 of the radius: {d}"
+    );
+}
+
+#[test]
+fn pie_charts_reject_bad_values() {
+    assert!(error("type: pie\ndata: {A: 3, B: -3}\n").contains("negative value -3"));
+    assert!(error("type: pie\ndata: {A: 0, B: 0}\n").contains("add up to zero"));
+    assert!(error("type: pie\nseries:\n  A: [1]\n  B: [2]\n").contains("one series"));
+    let many: Vec<String> = (0..33).map(|i| format!("S{i}: 1")).collect();
+    let spec = format!("type: pie\ndata: {{{}}}\n", many.join(", "));
+    assert!(error(&spec).contains("more than 32 slices"));
+    assert!(error("type: pie\ndata: []\n").contains("empty"));
+    let zero = svg("type: pie\ndata: {A: 0, B: 2}\n");
+    assert_eq!(
+        elements(&zero, "path").len(),
+        1,
+        "a zero slice is not drawn"
+    );
+}
+
+#[test]
+fn histogram_counts_values_into_equal_bins() {
+    let spec = "type: histogram\ndata_labels: true\ndata: [0, 1, 2, 3, 4, 6, 7, 8]\n";
+    // Eight values give four bins without `bins` (Sturges), as `bins: 4` does.
+    for spec in [spec.to_owned(), format!("{spec}bins: 4\n")] {
+        let svg = svg(&spec);
+        assert_eq!(aria(&svg), "Histogram");
+        let bars = rects_with_fill(&svg, BLUE);
+        assert_eq!(bars.len(), 4, "{svg}");
+        let heights: Vec<f64> = bars.iter().map(|b| num(b, "height")).collect();
+        assert!(close(heights[0], heights[1]) && close(heights[0], heights[2] * 2.0));
+        assert!(close(heights[3], heights[2] * 3.0), "{heights:?}");
+        for pair in bars.windows(2) {
+            let end = num(&pair[0], "x") + num(&pair[0], "width");
+            assert!(close(end, num(&pair[1], "x")), "bins touch");
+        }
+        let counts: Vec<&str> = data_labels(&svg).into_iter().map(|l| l.2).collect();
+        assert_eq!(counts, ["2", "2", "1", "3"]);
+    }
+    let same = svg("type: histogram\ndata: [5, 5, 5]\nbins: 3\n");
+    assert_eq!(
+        rects_with_fill(&same, BLUE).len(),
+        1,
+        "equal values fill one bin"
+    );
+    let column = svg("type: histogram\ndata: [{ms: 1}, {ms: 2}, {ms: 9}]\nbins: 2\n");
+    assert_eq!(
+        rects_with_fill(&column, BLUE).len(),
+        2,
+        "one column is enough"
+    );
+    let two = svg("type: histogram\nseries:\n  A: [1, 2, 3]\n  B: [2, 3, 4]\n");
+    assert_eq!(rects_with_fill(&two, ORANGE).len(), 3, "{two}");
+}
+
+#[test]
+fn histogram_rejects_bad_bins_and_ranges() {
+    for bins in ["0", "2.5", "-1", "2049", "many"] {
+        let message = error(&format!("type: histogram\nbins: {bins}\ndata: [1, 2]\n"));
+        assert!(
+            message.contains("`bins` must be a whole number from 1 to 2048"),
+            "{message}"
+        );
+    }
+    let message = error("type: histogram\ndata: [-1e308, 1e308]\n");
+    assert!(message.contains("finite numeric bounds"), "{message}");
+    let rows: Vec<String> = (0..2049).map(|i| i.to_string()).collect();
+    let message = error(&format!("type: histogram\ndata: [{}]\n", rows.join(", ")));
+    assert!(message.contains("more than 2048"), "{message}");
+}
+
+#[test]
+fn box_plots_draw_quartiles_whiskers_and_medians() {
+    let chart = svg(
+        "type: box\ndata_labels: true\nseries:\n  Control: [9, 2, 1, 3, 2]\n  Treatment: [2, 4, 6, 8, 10, 12]\n",
+    );
+    assert_eq!(aria(&chart), "Box plot");
+    assert!(has_text(&chart, "Control") && has_text(&chart, "Treatment"));
+    assert!(rects_with_fill(&chart, BLUE).len() == 1 && rects_with_fill(&chart, ORANGE).len() == 1);
+    assert!(
+        !elements(&chart, "rect")
+            .iter()
+            .any(|e| has(e, "width", "12")),
+        "no legend by default"
+    );
+    let boxes: Vec<_> = elements(&chart, "rect")
+        .into_iter()
+        .filter(|e| has(e, "fill-opacity", "0.25"))
+        .collect();
+    let medians: Vec<_> = elements(&chart, "line")
+        .into_iter()
+        .filter(|e| has(e, "stroke-width", "2.4"))
+        .collect();
+    // Control: Q1 = median = 2, Q3 = 3, so the median is the bottom of the box.
+    let bottom = num(&boxes[0], "y") + num(&boxes[0], "height");
+    assert!(close(num(&medians[0], "y1"), bottom));
+    // Treatment: Q1 = 4.5, median = 7, Q3 = 9.5, so the median is in the middle.
+    let middle = num(&boxes[1], "y") + num(&boxes[1], "height") / 2.0;
+    assert!(close(num(&medians[1], "y1"), middle));
+    let labels: Vec<&str> = data_labels(&chart).into_iter().map(|l| l.2).collect();
+    assert_eq!(labels, ["2", "7"]);
+    // The whiskers of Control reach 1 and 9.
+    let whiskers: Vec<_> = elements(&chart, "line")
+        .into_iter()
+        .filter(|e| has(e, "stroke", BLUE) && has(e, "stroke-width", "1.4"))
+        .collect();
+    assert_eq!(whiskers.len(), 4);
+
+    let partial =
+        svg("type: box\nseries:\n  - name: A\n    values: [1, 2]\n  - name: B\n    values: []\n");
+    assert_eq!(rects_with_fill(&partial, BLUE).len(), 1);
+    assert!(
+        has_text(&partial, "B"),
+        "an empty series keeps its category"
+    );
+}
+
+#[test]
+fn right_axis_series_get_their_own_scale() {
+    let chart = svg(
+        "type: line\nlabels: [Jan, Feb, Mar]\ny_label: Users\ny2_label: Revenue (USD)\nseries:\n  - name: Users\n    values: [10, 20, 30]\n  - name: Revenue\n    axis: right\n    values: [1000, 3000, 2000]\n",
+    );
+    assert!(
+        has_text(&chart, "Revenue (right)"),
+        "the legend names the axis"
+    );
+    let right_ticks: Vec<&str> = texts(&chart)
+        .into_iter()
+        .filter(|(e, _)| has(e, "text-anchor", "start") && has(e, "font-size", "11.5"))
+        .map(|(_, t)| t)
+        .collect();
+    assert!(right_ticks.contains(&"3000"), "{right_ticks:?}");
+    assert!(
+        chart.contains(" transform=\"rotate(90 "),
+        "the right axis title"
+    );
+    assert!(chart.contains(">Revenue (USD)</text>"));
+    let users: Vec<f64> = elements(&chart, "circle")
+        .iter()
+        .filter(|e| has(e, "fill", BLUE) && has(e, "r", "3.5"))
+        .map(|e| num(e, "cy"))
+        .collect();
+    let spread = users.iter().copied().fold(f64::MIN, f64::max)
+        - users.iter().copied().fold(f64::MAX, f64::min);
+    assert!(
+        spread > 150.0,
+        "the left axis keeps its own scale: {users:?}"
+    );
+
+    let rows = svg(
+        "type: bar\ny2: [cost]\nx: q\ndata:\n  - { q: Q1, rev: 10, cost: 1000 }\n  - { q: Q2, rev: 12, cost: 1500 }\n",
+    );
+    assert!(has_text(&rows, "cost (right)") && has_text(&rows, "rev"));
+    let all_right = svg("type: line\nseries:\n  - name: R\n    axis: y2\n    values: [1, 2]\n");
+    assert!(!all_right.contains("(right)") && !all_right.contains("rotate(90 "));
+
+    let picked = svg(
+        "type: line\nx: q\ny: rev\ny2: cost\ndata:\n  - { q: Q1, rev: 10, tax: 5, cost: 1000 }\n  - { q: Q2, rev: 12, tax: 6, cost: 1500 }\n",
+    );
+    assert!(has_text(&picked, "rev") && has_text(&picked, "cost (right)"));
+    assert!(
+        !has_text(&picked, "tax"),
+        "`y` and `y2` select the columns together"
+    );
+
+    for kind in ["stacked-bar", "histogram", "box", "pie"] {
+        let message = error(&format!(
+            "type: {kind}\nseries:\n  - name: B\n    axis: right\n    values: [2]\n"
+        ));
+        assert!(
+            message.contains("cannot use the right axis"),
+            "{kind}: {message}"
+        );
+    }
+    let message = error("type: line\ny2: cots\nseries:\n  cost: [1, 2]\n");
+    assert!(message.contains("unknown series 'cots'"), "{message}");
+    let message = error("type: line\nseries:\n  - name: A\n    axis: top\n    values: [1]\n");
+    assert!(message.contains("unknown axis 'top'"), "{message}");
+}
+
+#[test]
+fn data_labels_show_values_inside_the_plot() {
+    for flag in ["data_labels: true", "data-labels: true", "labels: true"] {
+        let svg = svg(&format!(
+            "type: bar\n{flag}\ndata: {{A: 12.5, B: -4, C: 30}}\n"
+        ));
+        let (top, bottom) = plot_rows(&svg);
+        let labels = data_labels(&svg);
+        let values: Vec<&str> = labels.iter().map(|l| l.2).collect();
+        assert_eq!(values, ["12.5", "-4", "30"], "{flag}");
+        for &(_, y, _) in &labels {
+            assert!(y > top && y < bottom, "{y} outside {top}..{bottom}");
+        }
+    }
+    let categories = svg("type: bar\nlabels: [x, y]\ndata: [1, 2]\n");
+    assert!(data_labels(&categories).is_empty() && has_text(&categories, "x"));
+
+    for kind in ["line", "area", "scatter"] {
+        let svg = svg(&format!(
+            "type: {kind}\ndata_labels: true\nx: [1, 2, 3]\ny: [0.5, 1000000, 0.0001]\n"
+        ));
+        let values: Vec<&str> = data_labels(&svg).into_iter().map(|l| l.2).collect();
+        assert_eq!(values, ["0.5", "1000000", "1e-4"], "{kind}");
+        let (top, _) = plot_rows(&svg);
+        assert!(data_labels(&svg).iter().all(|l| l.1 > top), "{kind}");
+    }
+    let small = svg("type: bar\ndata_labels: true\ndata: [0.0015, 0.126, 1.005]\n");
+    let values: Vec<&str> = data_labels(&small).into_iter().map(|l| l.2).collect();
+    assert_eq!(values[..2], ["0.0015", "0.126"], "small values keep digits");
+    let dense: Vec<String> = (0..60).map(|i| (1000 + i % 2).to_string()).collect();
+    let dense = svg(&format!(
+        "type: line\ndata_labels: true\ndata: [{}]\n",
+        dense.join(", ")
+    ));
+    let labels = data_labels(&dense);
+    assert!(labels.len() >= 10, "{}", labels.len());
+    for (i, a) in labels.iter().enumerate() {
+        for b in &labels[..i] {
+            // A label of four digits is a little wider than this distance.
+            assert!(
+                (a.0 - b.0).abs() > 23.0 || (a.1 - b.1).abs() >= 10.5,
+                "{a:?} covers {b:?}"
+            );
+        }
+    }
+    let long: Vec<String> = (0..61).map(|i| i.to_string()).collect();
+    let crowded = svg(&format!(
+        "type: line\ndata_labels: true\ndata: [{}]\n",
+        long.join(", ")
+    ));
+    assert!(data_labels(&crowded).is_empty(), "61 points get no labels");
+    let narrow: Vec<String> = (0..400).map(|i| (i * 1000).to_string()).collect();
+    let narrow = svg(&format!(
+        "type: bar\ndata_labels: true\ndata: [{}]\n",
+        narrow.join(", ")
+    ));
+    assert!(
+        data_labels(&narrow).is_empty(),
+        "labels wider than their bars are left out"
+    );
+    assert!(data_labels(&svg("type: bar\ndata: [1, 2]\n")).is_empty());
+}
+
+#[test]
+fn bad_data_gives_a_message_and_no_chart() {
+    for (spec, message) in [
+        (
+            "type: histogram\ndata: [1, .nan, 3]\n",
+            "non-numeric value at index 1",
+        ),
+        (
+            "{\"type\": \"box\", \"data\": [1, 1e999]}",
+            "non-numeric value at index 1",
+        ),
+        ("type: box\ndata: []\n", "empty"),
+        ("type: donut\n", "no `series`, `data`, or `source`"),
+        (
+            "type: radar\ndata: [1]\n",
+            "expected bar, stacked-bar, line, scatter, area, pie, donut, histogram, or box",
+        ),
+    ] {
+        let error = error(spec);
+        assert!(error.contains(message), "{spec}: {error}");
+    }
+    let series: Vec<String> = (0..33).map(|i| format!("  S{i}: [1]")).collect();
+    let error = error(&format!("type: box\nseries:\n{}\n", series.join("\n")));
+    assert!(error.contains("more than 32 series"), "{error}");
+}
+
+const REPORT: &str = "# Report
+
+```chart
+type: stacked-bar
+data_labels: true
+labels: [Q1, Q2]
+series:
+  A: [2, 3]
+  B: [4, 1]
+```
+
+```chart
+type: pie
+data_labels: true
+data: {Rust: 5, Go: 3}
+```
+
+```chart
+type: donut
+data: {Rust: 5, Go: 3}
+```
+
+```chart
+type: histogram
+data: [1, 2, 2, 3, 3, 3, 4]
+```
+
+```chart
+type: box
+series:
+  A: [1, 2, 3, 4]
+  B: [2, 3, 5, 8]
+```
+
+```chart
+type: line
+y2_label: Revenue
+series:
+  - name: Users
+    values: [1, 2, 3]
+  - name: Revenue
+    axis: right
+    values: [100, 300, 200]
+```
+";
+
+#[test]
+fn new_chart_types_reach_html_and_the_pdf_media_bag() {
+    let mut options = PipelineOptions::new(CompatMode::Native, "html");
+    options.from = Some("markdown".into());
+    let mut extensions = default_extensions("markdown");
+    extensions.enable(Extension::XCharts);
+    options.reader_options.extensions = extensions;
+    let mut context = Context::new(Box::new(PureHost::sandboxed()));
+    let result = convert_bytes(REPORT.as_bytes(), None, &options, &mut context).unwrap();
+    let html = String::from_utf8(result.output.into_bytes()).unwrap();
+    assert!(
+        context.diagnostics().is_empty(),
+        "{:?}",
+        context.diagnostics()
+    );
+    let svgs: Vec<&str> = html
+        .split("<svg ")
+        .skip(1)
+        .map(|rest| rest.split("</svg>").next().unwrap())
+        .collect();
+    assert_eq!(svgs.len(), 6, "{html}");
+    for label in [
+        "Stacked bar chart",
+        "Pie chart",
+        "Donut chart",
+        "Histogram",
+        "Box plot",
+        "Line chart",
+    ] {
+        assert!(html.contains(&format!("aria-label=\"{label}\"")), "{label}");
+    }
+    for svg in svgs {
+        assert_well_formed(&format!("<svg {svg}</svg>"));
+    }
+
+    let Some(Reader::Text(reader)) = weavon::formats::reader("markdown") else {
+        panic!("no markdown reader");
+    };
+    let mut reader_options = ReaderOptions::default();
+    reader_options.extensions = default_extensions("markdown");
+    let mut context = Context::pure();
+    let mut doc = reader
+        .read(&Sources::from_text(REPORT), &reader_options, &mut context)
+        .unwrap();
+    let pdf = ChartOptions {
+        output: DiagramOutput::for_writer("pdf").unwrap(),
+        ..ChartOptions::default()
+    };
+    let stats = expand_charts(&mut doc, &pdf, &mut context).unwrap();
+    assert_eq!((stats.rendered, stats.unsupported), (6, 0));
+    assert_eq!(context.media.len(), 6);
+    for (path, item) in context.media.iter() {
+        assert!(
+            path.starts_with("media/chart-") && path.ends_with(".svg"),
+            "{path}"
+        );
+        assert_eq!(item.mime_type, "image/svg+xml");
+        assert_well_formed(std::str::from_utf8(&item.contents).unwrap());
+    }
 }
