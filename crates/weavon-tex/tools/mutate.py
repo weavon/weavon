@@ -613,7 +613,7 @@ FAULTS = [
 ]
 
 # A line that is a complete statement and only pays or checks.
-GATE = re.compile(r"(?m)^( *)(?:\w+\.charge|require)(\(.*\))\?;\n")
+GATE = re.compile(r"(?m)^( *)(?:[\w.]+\.charge|require)(\(.*\))\?;\n")
 
 
 def replace_once(file: Path, old: str, new: str):

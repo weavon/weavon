@@ -6,16 +6,15 @@
 //! ```
 //!
 //! Each file continues with the macros of the file before it, so a format can
-//! come first. `--texmf` finds the files of `\input` by name in a directory
-//! tree, as the file search of a TeX installation does. `--pages` writes the
-//! positions of each page in the form of `tools/dvi.py`. `--display` writes the
-//! display pages in a similar form, with their links. `--svg` writes the first
-//! page as SVG, or each page when the sign `%` in the name takes the number of
-//! the page. With `--display` or `--svg`, the option `--pages` gets no pages.
-//! `--written` puts the files of `\write` in a directory, so a second run
-//! can read them. `--dump` saves the state after the last file, and `--load`
-//! starts with a saved state. `SOURCE_DATE_EPOCH` gives the time of the run, in
-//! seconds.
+//! come first. `--texmf` finds the files of `\input` by name, or by name and
+//! folder, in a directory tree. `--pages` writes the positions of each page in
+//! the form of `tools/dvi.py`. `--display` writes the display pages in a
+//! similar form, with their links. `--svg` writes the first page as SVG, or
+//! each page when the sign `%` in the name takes the number of the page. With
+//! `--display` or `--svg`, the option `--pages` gets no pages. `--written` puts
+//! the files of `\write` in a directory, so a second run can read them.
+//! `--dump` saves the state after the last file, and `--load` starts with a
+//! saved state. `SOURCE_DATE_EPOCH` gives the time of the run, in seconds.
 
 use std::collections::HashMap;
 use std::io;
@@ -47,7 +46,11 @@ impl TreeHost {
             if path.is_dir() {
                 self.index(&path)?;
             } else if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
-                self.files.entry(name.to_owned()).or_insert(path);
+                let in_folder = Path::new(folder.file_name().unwrap_or_default()).join(name);
+                let in_folder = in_folder.to_string_lossy().into_owned();
+                for name in [name.to_owned(), in_folder] {
+                    self.files.entry(name).or_insert_with(|| path.clone());
+                }
             }
         }
         Ok(())
