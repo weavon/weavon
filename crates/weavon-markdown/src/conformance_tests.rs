@@ -421,7 +421,7 @@ fn inline_math_skips_unescaped_comments() {
             {"t": "Space"},
             {"t": "Math", "c": [{"t": "InlineMath"}, "a\\%b"]},
             {"t": "Space"},
-            {"t": "Math", "c": [{"t": "InlineMath"}, "a%comment"]}
+            {"t": "Math", "c": [{"t": "InlineMath"}, "a%comment\n"]}
         ])
     );
 }

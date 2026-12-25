@@ -220,23 +220,19 @@ impl Inl<'_, '_> {
         };
         self.i = span.end;
         let body_str = self.slice(span.body.start, span.body.end);
-        let (kind, slice) = if span.display {
-            (MathType::DisplayMath, Parser::trim_space(body_str))
+        let kind = if span.display {
+            MathType::DisplayMath
         } else {
-            let slice = if span.after_comment {
-                Parser::trim_end_space(body_str)
-            } else {
-                body_str
-            };
-            (MathType::InlineMath, slice)
+            MathType::InlineMath
         };
+        let trimmed = trim_math(body_str);
         let body = if self.p.has_macros
             && self.ext(Extension::LatexMacros)
-            && slice.as_bytes().contains(&b'\\')
+            && trimmed.as_bytes().contains(&b'\\')
         {
-            (self.p.cold.expand_math)(self.p, slice)
+            (self.p.cold.expand_math)(self.p, &trimmed)
         } else {
-            Text::new(slice)
+            Text::new(trimmed.as_ref())
         };
         out.push(Inline::Math(kind, body));
         true
@@ -258,7 +254,6 @@ impl Inl<'_, '_> {
             return Some(MathSpan {
                 display: true,
                 body: start..k,
-                after_comment: false,
                 end: k + 2,
             });
         }
@@ -298,7 +293,6 @@ impl Inl<'_, '_> {
         Some(MathSpan {
             display: false,
             body: start..k,
-            after_comment,
             end: k + 1,
         })
     }
@@ -458,6 +452,58 @@ impl Inl<'_, '_> {
             .extend(opens.into_iter().map(|open| (open, None)));
         None
     }
+}
+
+/// Trims outer ASCII whitespace of a Markdown math span while keeping one
+/// leading or trailing newline when outer whitespace held one, and keeping a
+/// trailing space after a final `\` when no trailing newline follows.
+pub fn trim_math(s: &str) -> Cow<'_, str> {
+    let bytes = s.as_bytes();
+    let is_ws = |b: u8| matches!(b, b' ' | b'\t' | b'\n');
+    let first_ws = bytes.first().is_some_and(|&b| is_ws(b));
+    let last_special = bytes.last().is_some_and(|&b| is_ws(b) || b == b'\\');
+    if !first_ws && !last_special {
+        return Cow::Borrowed(s);
+    }
+    let Some(start) = bytes.iter().position(|&b| !is_ws(b)) else {
+        return if bytes.contains(&b'\n') {
+            Cow::Borrowed("\n")
+        } else {
+            Cow::Borrowed("")
+        };
+    };
+    let end = bytes
+        .iter()
+        .rposition(|&b| !is_ws(b))
+        .map_or(start, |i| i + 1);
+    let lead_nl = bytes.get(..start).is_some_and(|b| b.contains(&b'\n'));
+    let trail_nl = bytes.get(end..).is_some_and(|b| b.contains(&b'\n'));
+    let core = s.get(start..end).unwrap_or("");
+    let trail_space = !trail_nl && core.ends_with('\\');
+    if !lead_nl && !trail_nl && !trail_space {
+        return Cow::Borrowed(core);
+    }
+    if !trail_space
+        && start == usize::from(lead_nl)
+        && end + usize::from(trail_nl) == bytes.len()
+        && (!lead_nl || bytes.first() == Some(&b'\n'))
+        && (!trail_nl || bytes.last() == Some(&b'\n'))
+    {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(
+        usize::from(lead_nl) + core.len() + usize::from(trail_nl || trail_space),
+    );
+    if lead_nl {
+        out.push('\n');
+    }
+    out.push_str(core);
+    if trail_nl {
+        out.push('\n');
+    } else if trail_space {
+        out.push(' ');
+    }
+    Cow::Owned(out)
 }
 
 pub fn raw_content(raw: &str) -> Vec<Inline> {
@@ -960,5 +1006,37 @@ impl AbbreviationEnds {
                 _ => self.empty,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod trim_math_tests {
+    use super::trim_math;
+    use std::borrow::Cow;
+
+    #[test]
+    fn normalizes_outer_whitespace_and_trailing_backslash() {
+        for (input, expected) in [
+            ("x+y", "x+y"),
+            (" x+y ", "x+y"),
+            ("\tx+y\t", "x+y"),
+            ("\nx+y\n", "\nx+y\n"),
+            (" \n  x+y  \n ", "\nx+y\n"),
+            ("\n x", "\nx"),
+            ("x \n ", "x\n"),
+            (" \n ", "\n"),
+            ("  ", ""),
+            ("a\\\\", "a\\\\ "),
+            ("a\\\\  ", "a\\\\ "),
+            ("a\\\\ \n", "a\\\\\n"),
+            ("a\\ ", "a\\ "),
+            ("a\\ \n", "a\\\n"),
+            ("\u{a0}x\u{a0}", "\u{a0}x\u{a0}"),
+        ] {
+            assert_eq!(trim_math(input).as_ref(), expected, "{input:?}");
+        }
+        assert!(matches!(trim_math("x+y"), Cow::Borrowed("x+y")));
+        assert!(matches!(trim_math(" x+y "), Cow::Borrowed("x+y")));
+        assert!(matches!(trim_math("\nx+y\n"), Cow::Borrowed("\nx+y\n")));
     }
 }

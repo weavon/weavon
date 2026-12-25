@@ -322,3 +322,55 @@ fn custom_non_ascii_abbreviation_joins_after_ascii_prefix() {
         [Block::Para(vec![Inline::Str("café\u{00a0}bar".into())])]
     );
 }
+
+#[test]
+fn math_spans_keep_outer_newlines_and_trailing_backslash_space() {
+    use weavon_ast::MathType::{DisplayMath, InlineMath};
+    for (format, input, expected) in [
+        ("markdown", "$$ x+y $$", (DisplayMath, "x+y")),
+        ("markdown", "$$\n  x+y  \n$$", (DisplayMath, "\nx+y\n")),
+        ("markdown", "$$ \n x \n $$", (DisplayMath, "\nx\n")),
+        ("markdown", "$$ \n $$", (DisplayMath, "\n")),
+        ("markdown", "$$  $$", (DisplayMath, "")),
+        ("markdown", "$a\\\\$", (InlineMath, "a\\\\ ")),
+        ("markdown", "$$a\\\\$$", (DisplayMath, "a\\\\ ")),
+        ("markdown", "$$a\\\\  $$", (DisplayMath, "a\\\\ ")),
+        ("markdown", "$$a\\\\ \n$$", (DisplayMath, "a\\\\\n")),
+        ("markdown", "$$a\\ $$", (DisplayMath, "a\\ ")),
+        ("markdown", "$$a\\ \n$$", (DisplayMath, "a\\\n")),
+        ("markdown", "$a % c \n$", (InlineMath, "a % c\n")),
+        (
+            "markdown+tex_math_single_backslash",
+            "\\(a\\\\\\)",
+            (InlineMath, "a\\\\ "),
+        ),
+        (
+            "markdown+tex_math_single_backslash",
+            "\\[\n  x  \n\\]",
+            (DisplayMath, "\nx\n"),
+        ),
+        (
+            "markdown+tex_math_double_backslash",
+            "\\\\(\n  x  \n\\\\)",
+            (InlineMath, "\nx\n"),
+        ),
+        (
+            "markdown+tex_math_double_backslash",
+            "\\\\[a\\\\\\\\\\\\]",
+            (DisplayMath, "a\\\\\\\\ "),
+        ),
+    ] {
+        let mut options = ReaderOptions::default();
+        options.extensions = weavon_core::FormatSpec::parse(format).extensions().unwrap();
+        let mut context = Context::pure();
+        let doc = read_markdown(input, "", &options, &mut context).unwrap();
+        assert_eq!(
+            doc.blocks,
+            [Block::Para(vec![Inline::Math(
+                expected.0,
+                expected.1.into()
+            )])],
+            "{format} {input:?}"
+        );
+    }
+}
