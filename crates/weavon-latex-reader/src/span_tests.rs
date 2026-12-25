@@ -110,3 +110,27 @@ fn the_blocks_of_a_document_environment_keep_their_spans() {
         "{entries:?}"
     );
 }
+
+#[test]
+fn fast_run_dashes_at_end_of_cell_keep_full_source_span() {
+    for text in [
+        "\\begin{tabular}{l}\\a--\\end{tabular}",
+        "\\begin{tabular}{l}\\a---\\end{tabular}",
+    ] {
+        let expected_cell = &text["\\begin{tabular}{l}".len()..text.len() - "\\end{tabular}".len()];
+        let (_, map) = read(text, true);
+        assert!(
+            map.invalid_spans(text).is_empty(),
+            "{:?}",
+            map.invalid_spans(text)
+        );
+        let cell_spans: Vec<_> = map
+            .iter()
+            .filter_map(|(_, entry)| entry.span.slice(text))
+            .collect();
+        assert!(
+            cell_spans.contains(&expected_cell),
+            "expected span {expected_cell:?} in {cell_spans:?} for {text:?}"
+        );
+    }
+}

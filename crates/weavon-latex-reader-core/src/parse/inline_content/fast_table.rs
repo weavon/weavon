@@ -279,3 +279,187 @@ pub fn skip_table_ws(
     }
     Ok(pos)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+    use weavon_core::{CancelToken, Context, Extensions};
+
+    fn dummy_hooks() -> &'static ColdHooks {
+        fn unimpl_expand(_: &mut Parser<'_, '_>) -> R<()> {
+            Ok(())
+        }
+        fn unimpl_expand_tokens(_: &mut Parser<'_, '_>, t: Vec<Tok>) -> R<Vec<Tok>> {
+            Ok(t)
+        }
+        fn unimpl_check(_: &Parser<'_, '_>, _: &str, _: usize) -> R<()> {
+            Ok(())
+        }
+        fn unimpl_cmd(
+            _: &mut Parser<'_, '_>,
+            _: &str,
+            _: &str,
+            _: u32,
+            _: &mut Inlines,
+            _: Until,
+        ) -> R<()> {
+            Ok(())
+        }
+        fn unimpl_accent(_: &mut Parser<'_, '_>, _: char, _: &mut Inlines) -> R<()> {
+            Ok(())
+        }
+        fn unimpl_auto_id(_: &[Inline], _: Extensions, _: &Context) -> R<Text> {
+            Ok(Text::default())
+        }
+        fn unimpl_def(_: &mut Parser<'_, '_>, _: &str, _: Origin) -> R<()> {
+            Ok(())
+        }
+        fn unimpl_active(_: &Parser<'_, '_>, _: &str) -> bool {
+            false
+        }
+        fn unimpl_field_name(_: &Parser<'_, '_>) -> Option<Text> {
+            None
+        }
+        fn unimpl_field_consume(_: &mut Parser<'_, '_>, _: &str) -> R<()> {
+            Ok(())
+        }
+        fn unimpl_bool(_: &Parser<'_, '_>) -> bool {
+            false
+        }
+        fn unimpl_raw(_: &mut Parser<'_, '_>) -> R<()> {
+            Ok(())
+        }
+        fn unimpl_expands_raw(_: &Parser<'_, '_>, _: &Tok) -> bool {
+            false
+        }
+        fn unimpl_math(_: &mut Parser<'_, '_>, _: &mut Inlines) -> R<()> {
+            Ok(())
+        }
+        fn unimpl_math_until(
+            _: &mut Parser<'_, '_>,
+            _: Kind,
+            _: MathType,
+            _: Option<Origin>,
+        ) -> R<Inline> {
+            Ok(Inline::Space)
+        }
+        fn unimpl_stray(_: &mut Parser<'_, '_>, _: End<'_>) -> Stop {
+            Stop::Late
+        }
+        fn unimpl_marks(_: &Parser<'_, '_>) -> EnvironmentMarks {
+            EnvironmentMarks::default()
+        }
+        fn unimpl_eval_cond(_: &Parser<'_, '_>, _: &str) -> Option<bool> {
+            None
+        }
+        fn unimpl_after_cond(_: &Parser<'_, '_>, _: usize) -> Option<usize> {
+            None
+        }
+        fn unimpl_read_changed(_: &Parser<'_, '_>) {}
+        fn unimpl_read_cond(_: &mut Parser<'_, '_>) -> bool {
+            false
+        }
+        fn unimpl_name(_: &str) -> bool {
+            false
+        }
+        fn unimpl_block(_: &mut Parser<'_, '_>, _: &str, _: &mut Vec<Block>) -> R<bool> {
+            Ok(false)
+        }
+        fn unimpl_raw_block(_: &mut Parser<'_, '_>, _: &mut Vec<Block>) -> R<bool> {
+            Ok(false)
+        }
+        fn unimpl_env(_: &mut Parser<'_, '_>, _: &str, _: &mut Vec<Block>) -> R<bool> {
+            Ok(false)
+        }
+        static HOOKS: ColdHooks = ColdHooks {
+            expand_slow: unimpl_expand,
+            expand_tokens: unimpl_expand_tokens,
+            check_argument_slow: unimpl_check,
+            command: unimpl_cmd,
+            accent: unimpl_accent,
+            auto_identifier_large: unimpl_auto_id,
+            definition: unimpl_def,
+            is_active_definition: unimpl_active,
+            field_definition_name: unimpl_field_name,
+            consume_field_definition: unimpl_field_consume,
+            group_holds_block: unimpl_bool,
+            color_holds_block: unimpl_bool,
+            raw_inline_suffix: unimpl_raw,
+            expands_raw_token: unimpl_expands_raw,
+            dollar_math: unimpl_math,
+            math_until: unimpl_math_until,
+            stray_end: unimpl_stray,
+            match_environments: unimpl_marks,
+            evaluated_condition: unimpl_eval_cond,
+            after_conditional_word: unimpl_after_cond,
+            read_changed_words: unimpl_read_changed,
+            read_conditional: unimpl_read_cond,
+            is_inline_environment: unimpl_name,
+            is_latex_block_only: unimpl_name,
+            block_command: unimpl_block,
+            raw_block_command: unimpl_raw_block,
+            begin_environment: unimpl_env,
+        };
+        &HOOKS
+    }
+
+    #[test]
+    fn fast_table_row_checks_deadline_and_cancel_within_one_scan_chunk() {
+        let cell = ", ".repeat(2_000);
+        let input = format!("{cell}\\\\");
+        {
+            let mut context = Context::pure();
+            let parser =
+                Parser::new(&input, Extensions::empty(), &mut context, dummy_hooks()).unwrap();
+            let mut extra = 0usize;
+            let mut steps = 0usize;
+            let mut scratch = Inlines::default();
+            let ok = parser.scan_fast_table_row(
+                0,
+                "tabular",
+                1,
+                false,
+                0,
+                false,
+                &mut extra,
+                &mut steps,
+                &mut scratch,
+            );
+            assert!(
+                matches!(ok, Ok(Some(_))),
+                "expected fast table row to succeed without deadline, got {ok:?}"
+            );
+        }
+        for use_cancel in [false, true] {
+            let mut context = Context::pure();
+            let parser =
+                Parser::new(&input, Extensions::empty(), &mut context, dummy_hooks()).unwrap();
+            if use_cancel {
+                let token = CancelToken::new();
+                token.cancel();
+                parser.context.set_cancel_token(Some(token));
+            } else {
+                parser.context.set_deadline(Some(Instant::now()));
+            }
+            let mut extra = 0usize;
+            let mut steps = 0usize;
+            let mut scratch = Inlines::default();
+            let result = parser.scan_fast_table_row(
+                0,
+                "tabular",
+                1,
+                false,
+                0,
+                false,
+                &mut extra,
+                &mut steps,
+                &mut scratch,
+            );
+            assert!(
+                matches!(result, Err(Stop::Late)),
+                "expected Stop::Late (use_cancel={use_cancel}), got {result:?}"
+            );
+        }
+    }
+}

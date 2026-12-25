@@ -987,3 +987,55 @@ pub fn after_document(tokens: &[Tok], input: &str, pool: &TextPool) -> Option<us
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::{Cell, OnceCell};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn line_cursor_backward_and_random_jumps_on_long_non_ascii_line_are_exact_and_fast() {
+        let unit = "é日本語😀";
+        let unit_bytes = unit.len();
+        let unit_chars = unit.chars().count();
+        let reps = 30_000;
+        let input = unit.repeat(reps);
+        assert!(input.len() > 300_000);
+
+        let line_cursor = Cell::new((0usize, 1u32, 0usize, 0u32));
+        let line_offsets = OnceCell::new();
+        let last_line_idx = Cell::new(0usize);
+        let context = Context::pure();
+
+        let start = Instant::now();
+        // Alternating small backward jumps and wide ping-pong jumps across the 360 KB line.
+        for i in (1..=4_000).rev() {
+            let hi = (reps - 1 - (i % 50)) * unit_bytes;
+            let lo = hi - 3 * unit_bytes;
+            let (l1, c1) = offset_line_column_in(
+                &input,
+                &line_cursor,
+                &line_offsets,
+                &last_line_idx,
+                hi,
+                &context,
+            );
+            assert_eq!((l1, c1), (1, ((hi / unit_bytes) * unit_chars + 1) as u32));
+            let (l2, c2) = offset_line_column_in(
+                &input,
+                &line_cursor,
+                &line_offsets,
+                &last_line_idx,
+                lo,
+                &context,
+            );
+            assert_eq!((l2, c2), (1, ((lo / unit_bytes) * unit_chars + 1) as u32));
+        }
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < Duration::from_millis(250),
+            "expected linear backward jumps on 360 KB non-ASCII line, took {elapsed:?}"
+        );
+    }
+}
