@@ -155,21 +155,17 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
     /// The first position of `d` at or after `from`. The memo makes the
     /// searches of one line linear in total.
     fn find_from(&mut self, d: char, from: usize) -> Option<usize> {
-        if let Some(&(_, start, found)) = self.range_memo.iter().find(|&&(k, _, _)| k == d)
+        if let Some(&(start, found)) = self.range_memo.get(&d)
             && start <= from
             && found.is_none_or(|f| f >= from)
         {
+            self.charge(1);
             return found;
         }
         let tail = self.line.get(from..)?;
         let found = tail.find(d).map(|i| from + i);
         self.charge(found.map_or(tail.len(), |f| f - from));
-        if let Some(entry) = self.range_memo.iter_mut().find(|(k, _, _)| *k == d) {
-            entry.1 = from;
-            entry.2 = found;
-        } else {
-            self.range_memo.push((d, from, found));
-        }
+        self.range_memo.insert(d, (from, found));
         found
     }
 
@@ -310,7 +306,7 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
             return Ok(None);
         };
         let key = std::ptr::from_ref(re);
-        if let Some((_, found)) = top.dynamic.iter().find(|(k, _)| *k == key) {
+        if let Some(found) = top.dynamic.as_ref().and_then(|map| map.get(&key)) {
             return Ok(found.clone());
         }
         let captures = &top.captures;
@@ -333,7 +329,9 @@ impl<'s, 'l> Tokenizer<'s, 'l> {
                 program: regex::ProgramCell::default(),
             })
         });
-        top.dynamic.push((key, sub.clone()));
+        top.dynamic
+            .get_or_insert_with(|| Box::new(regex::AddressMap::default()))
+            .insert(key, sub.clone());
         self.charge(work.get());
         Ok(sub)
     }

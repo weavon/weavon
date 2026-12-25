@@ -186,6 +186,34 @@ fn constructs_are_linear_part_3() {
     check_linear(14..usize::MAX);
 }
 
+#[test]
+fn many_range_detect_rules_are_linear() {
+    let run_rules = |n: u32| {
+        let rules: String = (0..n)
+            .filter_map(|i| char::from_u32(0x4e00 + i))
+            .map(|c| {
+                format!(
+                    "<RangeDetect char=\"a\" char1=\"{c}\" attribute=\"String\" context=\"#stay\"/>"
+                )
+            })
+            .collect();
+        let contexts = format!("{NORMAL}{rules}</context>");
+        let text = "a\n".repeat(10);
+        steps_for(&contexts, "", &text)
+    };
+    let small = run_rules(2_000);
+    let large = run_rules(8_000);
+    assert!(
+        matches!((small, large), (Some(a), Some(b)) if b <= a * 45 / 10),
+        "range_memo scaling was not linear: {small:?} vs {large:?}"
+    );
+    let max = run_rules(20_000);
+    assert!(
+        matches!((small, max), (Some(a), Some(c)) if c <= a * 11),
+        "20k range_memo scaling was not linear: {small:?} vs {max:?}"
+    );
+}
+
 /// The work of the tokenizer on a here document with a delimiter of
 /// `d` characters and `l` body lines, and the token of the last line.
 fn here_document_steps(syntax: &str, d: usize, l: usize) -> Option<(usize, usize, Token)> {

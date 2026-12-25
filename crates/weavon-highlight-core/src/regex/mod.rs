@@ -10,6 +10,7 @@ pub mod fast;
 mod memory;
 
 pub use characters::{CharPred, is_alpha_num, is_word_char};
+pub(crate) use memory::AddressMap;
 pub use memory::{AddressHasher, Arrivals, BOUNDARIES, Failed, Key, LineMemory};
 
 /// Fallback set-based matcher callback supplied by `weavon-highlight`.

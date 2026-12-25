@@ -58,7 +58,7 @@ impl Captures<'_> {
 pub(super) struct Frame<'s, 'l> {
     pub(super) context: &'s Context,
     pub(super) captures: Captures<'l>,
-    pub(super) dynamic: Vec<(*const Re, Option<Rc<Dynamic>>)>,
+    pub(super) dynamic: Option<Box<regex::AddressMap<*const Re, Option<Rc<Dynamic>>>>>,
     /// Cached stop mask for this frame (`None` = uncomputed, `Some(mask)` = cached).
     pub(super) stop_mask: Option<Option<u128>>,
 }
@@ -69,7 +69,7 @@ impl<'s, 'l> Frame<'s, 'l> {
         Frame {
             context,
             captures: Captures::default(),
-            dynamic: Vec::new(),
+            dynamic: None,
             stop_mask: None,
         }
     }
