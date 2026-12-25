@@ -10,6 +10,7 @@ pub(crate) mod compressed;
 pub(crate) mod credential;
 pub(crate) mod damage;
 pub(crate) mod der;
+pub(crate) mod entities;
 pub(crate) mod headers;
 pub(crate) mod long;
 pub(crate) mod names;

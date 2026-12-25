@@ -16,7 +16,7 @@ use weavon_wasm_filter::{PluginError, PluginLimits, run_plugin_to_writer_with_co
 
 use fixtures::archive::{FILE, PAX, gzip, pax, tar, tar_entry};
 use fixtures::tampered::{self, FORGED, Tampered, bag_tar, borrowed};
-use fixtures::{complete_files, damage, long, namespaces, trail};
+use fixtures::{complete_files, damage, entities, long, namespaces, trail};
 
 const LIMIT: i32 = Failure::Limit.status();
 
@@ -265,6 +265,57 @@ fn file_with_small_entities_fits_the_restricted_limits() {
     let outline = convert(provenance(), &namespaces::small_entities());
     let events = outline.lines().filter(|&line| line == "td: fixity check");
     assert_eq!(events.count(), 11, "{outline}");
+}
+
+#[test]
+fn files_with_many_references_to_entities_end_with_a_status_in_each_limit() {
+    check_no_host_error(provenance(), &entities::references());
+}
+
+#[test]
+fn file_with_a_long_document_type_has_no_format_in_each_limit() {
+    let file = entities::nested_references(5_000, 350);
+    for limits in [
+        PluginLimits::restricted(),
+        PluginLimits::default(),
+        usual_limits(),
+    ] {
+        let (status, _) = status(provenance(), &file, &limits);
+        assert_eq!(status, Failure::UnknownFormat.status());
+    }
+}
+
+#[test]
+fn premis_files_with_many_equal_elements_end_with_a_status_in_each_limit() {
+    check_no_host_error(provenance(), &entities::premis_streams());
+}
+
+#[test]
+fn mets_and_edrm_files_with_many_equal_elements_end_with_a_status_in_each_limit() {
+    check_no_host_error(provenance(), &entities::mets_and_edrm_streams());
+}
+
+#[test]
+fn files_with_many_expensive_parts_end_with_a_status_in_each_limit() {
+    check_no_host_error(provenance(), &entities::expensive_parts());
+}
+
+#[test]
+fn file_with_many_references_or_elements_from_entities_has_its_events() {
+    let events = |file: &[u8], limits: &PluginLimits| {
+        let (status, output) = status(provenance(), file, limits);
+        assert_eq!(status, 0);
+        let outline = canonical_outline(&output);
+        assert!(outline.contains("fixity check"), "{outline}");
+        outline
+    };
+    events(
+        &entities::nested_references(20, 2),
+        &PluginLimits::restricted(),
+    );
+    events(&entities::nested_references(500, 20), &usual_limits());
+    let outline = events(&entities::events(3_000), &usual_limits());
+    assert!(outline.contains("3001 errors"), "{outline}");
 }
 
 #[test]
