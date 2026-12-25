@@ -2,8 +2,9 @@
 //!
 //! The decoder reads the bytes one time and makes the document directly,
 //! without the tape of the parser. It reads only the form that
-//! `pandoc -t json` writes: `t` before `c` in each constructor, each key of a
-//! record one time, no unknown keys, and no `c` in a constructor without
+//! `pandoc -t json` writes, with or without white space: `t` before `c` in
+//! each constructor, the keys of a citation in the order of Pandoc, no
+//! unknown keys, no escapes in a name, and no `c` in a constructor without
 //! content. For all other text it gives `None`. The caller then reads the
 //! text again with the tape parser and the typed decoders, which accept all
 //! that Pandoc accepts and give the error texts of `aeson`.
@@ -14,45 +15,15 @@
 mod block;
 mod inline;
 
-use std::borrow::Cow;
-
 use super::decimal::{Decimal, small_int};
-use super::swar::{special_bits, starts_with_6, starts_with_10};
+use super::swar::{find_special, starts_with_5, starts_with_6, starts_with_10, starts_with_12};
 use super::unescape::unescape;
-use crate::{Attr, Block, Format, Inline, MetaValue, OrderedMap, Pandoc, Target, Text};
+use crate::{Attr, Block, Inline, MetaValue, OrderedMap, Pandoc, Target, Text};
 
 /// The largest depth of arrays and objects that this decoder reads. The
 /// decoder uses recursion, so a deeper document goes to the tape path, which
 /// has small stack frames up to the default depth limit.
 const MAX_DEPTH: usize = 128;
-
-/// Fast-path byte prefixes for compact `pandoc -t json` tags and common inlines.
-/// Every cursor advance derives from the prefix length so pattern and advance
-/// cannot diverge.
-const COMPACT_TAG_OPEN: &[u8; 6] = br#"{"t":""#;
-const COMPACT_TAG_CONTENT: &[u8; 6] = br#"","c":"#;
-const INLINE_SPACE: &[u8; 13] = br#"{"t":"Space"}"#;
-const INLINE_SOFTBREAK: &[u8; 17] = br#"{"t":"SoftBreak"}"#;
-const COMMA_INLINE_SPACE: &[u8; 14] = br#",{"t":"Space"}"#;
-const COMMA_INLINE_SOFTBREAK: &[u8; 18] = br#",{"t":"SoftBreak"}"#;
-const INLINE_STR_QUOTE: &[u8; 16] = br#"{"t":"Str","c":""#;
-const CLOSE_STR_COMMA_SPACE: &[u8; 16] = br#""},{"t":"Space"}"#;
-const BLOCK_PARA: &[u8; 16] = br#"{"t":"Para","c":"#;
-const BLOCK_PLAIN: &[u8; 17] = br#"{"t":"Plain","c":"#;
-const EMPTY_ATTR_JSON: &[u8; 10] = br#"["",[],[]]"#;
-const ROW_FAST_OPEN: &[u8; 13] = br#"[["",[],[]],["#;
-const CELL_FAST_P1: &[u8; 16] = br#"[["",[],[]],{"t""#;
-const CELL_FAST_P2: &[u8; 16] = br#":"AlignDefault"}"#;
-const CELL_FAST_P3: &[u8; 6] = br#"},1,1,"#;
-const CELL_PLAIN_OPEN: &[u8; 18] = br#"[{"t":"Plain","c":"#;
-
-/// Returns the index of the first byte of `bytes` that ends the plain part
-/// of a string: `"`, `\\` or a control character, which the tape parser
-/// refuses.
-#[inline]
-fn string_stop(bytes: &[u8]) -> Option<usize> {
-    super::swar::find_special(bytes, 0)
-}
 
 /// Reads a document. `None` means that the tape path must read the text.
 pub fn decode_pandoc(text: &str, max_depth: usize) -> Option<Pandoc> {
@@ -66,10 +37,10 @@ pub fn decode_meta_map(text: &str, max_depth: usize) -> Option<OrderedMap<MetaVa
     decode(text, max_depth, Decoder::ordered_meta_map)
 }
 
-fn decode<'a, T>(
+fn decode<'a, T: Default>(
     text: &'a str,
     max_depth: usize,
-    read: fn(&mut Decoder<'a>) -> Option<T>,
+    read: fn(&mut Decoder<'a>, &mut T) -> Option<()>,
 ) -> Option<T> {
     let mut decoder = Decoder {
         text,
@@ -77,13 +48,16 @@ fn decode<'a, T>(
         pos: 0,
         depth: 0,
         limit: max_depth.min(MAX_DEPTH),
-        inline_buffers: Vec::new(),
-        block_buffers: Vec::new(),
+        inlines: Vec::new(),
+        blocks: Vec::new(),
     };
-    let value = read(&mut decoder)?;
+    let mut value = T::default();
+    read(&mut decoder, &mut value)?;
     decoder.only_space_follows().then_some(value)
 }
 
+/// Each method reads one value. It puts the value into an empty value of the
+/// caller, so that no value moves and one owner frees the parts after a stop.
 struct Decoder<'a> {
     text: &'a str,
     bytes: &'a [u8],
@@ -91,12 +65,11 @@ struct Decoder<'a> {
     /// The number of open arrays and objects.
     depth: usize,
     limit: usize,
-    /// Free buffers for the items of inline lists. A list fills one buffer
-    /// and then moves the items to a vector of the exact length in one copy,
-    /// so no list vector grows.
-    inline_buffers: Vec<Vec<Inline>>,
-    /// Free buffers for the items of block lists, as for `inline_buffers`.
-    block_buffers: Vec<Vec<Block>>,
+    /// The items of the open inline lists. The end of a list moves its items
+    /// to a vector of the exact length, so no list vector grows.
+    inlines: Vec<Inline>,
+    /// The items of the open block lists.
+    blocks: Vec<Block>,
 }
 
 impl<'a> Decoder<'a> {
@@ -128,41 +101,45 @@ impl<'a> Decoder<'a> {
     }
 
     /// Reads `byte` after optional white space.
-    #[inline(always)]
     fn byte(&mut self, byte: u8) -> Option<()> {
-        if self.bytes.get(self.pos) == Some(&byte) {
+        if self.peek() == Some(byte) {
             self.pos += 1;
             return Some(());
         }
-        self.skip_space();
-        if self.peek() == Some(byte) {
-            self.pos += 1;
-            Some(())
-        } else {
-            None
+        self.byte_after_space(byte)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn byte_after_space(&mut self, byte: u8) -> Option<()> {
+        self.skip_space_slow();
+        (self.peek() == Some(byte)).then(|| self.pos += 1)
+    }
+
+    /// Reads `text` when it is next, without white space before it.
+    fn eat(&mut self, text: &[u8]) -> bool {
+        let found = self.bytes[self.pos..].starts_with(text);
+        if found {
+            self.pos += text.len();
         }
+        found
     }
 
     /// Reads the `[` or `{` of a new array or object.
-    #[inline(always)]
     fn open(&mut self, byte: u8) -> Option<()> {
         if self.depth >= self.limit {
             return None;
         }
-        self.byte(byte)?;
         self.depth += 1;
-        Some(())
+        self.byte(byte)
     }
 
     /// Reads the `]` or `}` of the last open array or object.
-    #[inline(always)]
     fn close(&mut self, byte: u8) -> Option<()> {
-        self.byte(byte)?;
         self.depth -= 1;
-        Some(())
+        self.byte(byte)
     }
 
-    #[inline(always)]
     fn comma(&mut self) -> Option<()> {
         self.byte(b',')
     }
@@ -170,143 +147,124 @@ impl<'a> Decoder<'a> {
     /// Opens an array. Returns `false` for an empty array, which is then closed.
     #[inline(always)]
     fn start(&mut self) -> Option<bool> {
-        self.open(b'[')?;
-        match self.bytes.get(self.pos) {
-            Some(b']') => {
-                self.pos += 1;
-                self.depth -= 1;
-                return Some(false);
-            }
-            Some(&b) if b > b' ' => return Some(true),
-            _ => {}
+        if self.depth >= self.limit {
+            return None;
+        }
+        if self.peek() == Some(b'[') {
+            self.pos += 1;
+        } else {
+            self.byte_after_space(b'[')?;
         }
         self.skip_space();
         if self.peek() == Some(b']') {
             self.pos += 1;
-            self.depth -= 1;
             return Some(false);
         }
+        self.depth += 1;
         Some(true)
     }
 
     /// Reads the text after an item of an array or an entry of an object:
     /// `true` for a comma, `false` for the end, which closes the container.
-    #[inline(always)]
     fn more(&mut self, close: u8) -> Option<bool> {
-        match self.bytes.get(self.pos) {
-            Some(b',') => {
-                self.pos += 1;
-                return Some(true);
-            }
-            Some(&byte) if byte == close => {
-                self.pos += 1;
-                self.depth -= 1;
-                return Some(false);
-            }
-            _ => {}
+        if self.peek() == Some(b',') {
+            self.pos += 1;
+            return Some(true);
         }
-        self.skip_space();
-        match self.peek() {
-            Some(b',') => {
-                self.pos += 1;
-                Some(true)
-            }
-            Some(byte) if byte == close => {
-                self.pos += 1;
-                self.depth -= 1;
-                Some(false)
-            }
-            _ => None,
+        if self.peek() == Some(close) {
+            self.pos += 1;
+            self.depth -= 1;
+            return Some(false);
         }
+        self.more_after_space(close)
     }
 
-    /// Reads an array with `item` for each item.
-    fn list<T>(&mut self, mut item: impl FnMut(&mut Self) -> Option<T>) -> Option<Vec<T>> {
-        let mut out = Vec::new();
+    #[cold]
+    #[inline(never)]
+    fn more_after_space(&mut self, close: u8) -> Option<bool> {
+        self.skip_space_slow();
+        if self.byte(b',').is_some() {
+            return Some(true);
+        }
+        self.close(close)?;
+        Some(false)
+    }
+
+    /// Reads an array and calls `item` for each item.
+    fn items(&mut self, item: &mut dyn FnMut(&mut Self) -> Option<()>) -> Option<()> {
         if self.start()? {
             loop {
-                out.push(item(self)?);
+                item(self)?;
                 if !self.more(b']')? {
                     break;
                 }
             }
         }
-        Some(out)
+        Some(())
     }
 
-    /// Reads a string literal with the rules of the tape parser.
-    fn string(&mut self) -> Option<Cow<'a, str>> {
+    /// Reads an array with `item` for each item.
+    fn list<T: Default>(
+        &mut self,
+        out: &mut Vec<T>,
+        item: fn(&mut Self, &mut T) -> Option<()>,
+    ) -> Option<()> {
+        self.items(&mut |decoder| {
+            out.push(T::default());
+            item(decoder, out.last_mut()?)
+        })
+    }
+
+    fn text(&mut self, out: &mut Text) -> Option<()> {
         self.byte(b'"')?;
-        let start = self.pos;
-        let mut escaped = false;
-        loop {
-            self.pos += string_stop(self.bytes.get(self.pos..)?)?;
-            match self.peek()? {
-                b'"' => break,
-                b'\\' => {
-                    escaped = true;
-                    self.pos += 2;
-                }
-                _ => return None,
-            }
-        }
-        // `start` and `self.pos` are next to ASCII bytes, so they are character boundaries.
-        let raw = self.text.get(start..self.pos)?;
-        self.pos += 1;
-        if escaped {
-            unescape(raw).map(|t| Cow::Owned(t.into_string()))
-        } else {
-            Some(Cow::Borrowed(raw))
-        }
+        *out = match self.rest_of_name() {
+            Some(text) => Text::new(text),
+            None => self.escaped()?,
+        };
+        Some(())
     }
 
-    fn text(&mut self) -> Option<Text> {
-        if self.bytes.get(self.pos) == Some(&b'"') {
-            self.pos += 1;
-        } else {
-            self.byte(b'"')?;
-        }
-        let start = self.pos;
-        #[cfg(target_endian = "little")]
-        if let Some((first, _)) = self.bytes[start..].split_first_chunk::<8>() {
-            let mask = special_bits(u64::from_ne_bytes(*first));
-            if mask != 0 {
-                let end = start + ((mask.trailing_zeros() as usize) >> 3);
-                if self.bytes[end] == b'"' {
-                    let raw = self.text.get(start..end)?;
-                    self.pos = end + 1;
-                    return Some(Text::new(raw));
-                }
-            }
-        }
-        let mut escaped = false;
-        loop {
-            self.pos += string_stop(self.bytes.get(self.pos..)?)?;
-            match self.peek()? {
-                b'"' => break,
-                b'\\' => {
-                    escaped = true;
-                    self.pos += 2;
-                }
-                _ => return None,
-            }
-        }
-        // `start` and `self.pos` are next to ASCII bytes, so they are character boundaries.
-        let raw = self.text.get(start..self.pos)?;
-        self.pos += 1;
-        if escaped {
-            unescape(raw)
-        } else {
-            Some(Text::new(raw))
-        }
+    /// Reads a string literal without escapes.
+    fn name(&mut self) -> Option<&'a str> {
+        self.byte(b'"')?;
+        self.rest_of_name()
     }
 
-    /// Reads a key and the `:` after it. The key must be `name`.
-    fn key(&mut self, name: &str) -> Option<()> {
-        if self.string()? != name {
+    /// Reads the text and the last quote of a string literal without escapes.
+    /// For all other text it reads nothing.
+    #[inline]
+    fn rest_of_name(&mut self) -> Option<&'a str> {
+        let end = find_special(self.bytes, self.pos)?;
+        if self.bytes[end] != b'"' {
             return None;
         }
-        self.byte(b':')
+        // `self.pos` and `end` are next to ASCII bytes, so they are character boundaries.
+        let name = self.text.get(self.pos..end);
+        self.pos = end + 1;
+        name
+    }
+
+    /// Reads the rest of a string literal with escapes, with the rules of the tape parser.
+    #[cold]
+    #[inline(never)]
+    fn escaped(&mut self) -> Option<Text> {
+        let start = self.pos;
+        loop {
+            let stop = find_special(self.bytes, self.pos)?;
+            self.pos = stop + 1;
+            match self.bytes[stop] {
+                b'"' => return unescape(self.text.get(start..stop)?),
+                b'\\' => self.pos += 1,
+                _ => return None,
+            }
+        }
+    }
+
+    /// Reads a key and the `:` after it.
+    fn key(&mut self) -> Option<&'a str> {
+        let key = self.name()?;
+        self.byte(b':')?;
+        Some(key)
     }
 
     /// Reads a number literal with the rules of the tape parser and returns its text.
@@ -323,60 +281,48 @@ impl<'a> Decoder<'a> {
                     return None;
                 }
             }
-            b'1'..=b'9' => self.digits(),
-            _ => return None,
+            _ => self.digits()?,
         }
         if self.peek() == Some(b'.') {
             self.pos += 1;
-            self.required_digits()?;
+            self.digits()?;
         }
         if let Some(b'e' | b'E') = self.peek() {
             self.pos += 1;
             if let Some(b'+' | b'-') = self.peek() {
                 self.pos += 1;
             }
-            self.required_digits()?;
+            self.digits()?;
         }
         self.text.get(start..self.pos)
     }
 
-    fn digits(&mut self) {
+    /// Reads one digit or more.
+    fn digits(&mut self) -> Option<()> {
+        let start = self.pos;
         while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
             self.pos += 1;
         }
+        (self.pos > start).then_some(())
     }
 
-    fn required_digits(&mut self) -> Option<()> {
-        if !self.peek()?.is_ascii_digit() {
-            return None;
-        }
-        self.digits();
-        Some(())
-    }
-
-    #[inline]
-    fn int(&mut self) -> Option<i64> {
-        self.skip_space();
-        if let Some(&b) = self.bytes.get(self.pos)
-            && b.is_ascii_digit()
-            && matches!(self.bytes.get(self.pos + 1), Some(b',' | b']' | b'}'))
-        {
+    fn int(&mut self, out: &mut i64) -> Option<()> {
+        if let [digit @ b'0'..=b'9', b',' | b']' | b'}', ..] = self.bytes[self.pos..] {
             self.pos += 1;
-            return Some(i64::from(b - b'0'));
+            *out = i64::from(digit - b'0');
+            return Some(());
         }
         let text = self.number()?;
-        small_int(text).or_else(|| Decimal::parse(text).to_i64())
+        *out = small_int(text).or_else(|| Decimal::parse(text).to_i64())?;
+        Some(())
     }
 
     /// Reads a `Double` as the typed decoder does: a number, `null`, `"+inf"` or `"-inf"`.
     fn double(&mut self) -> Option<f64> {
         self.skip_space();
         match self.peek()? {
-            b'n' => {
-                self.word(b"null")?;
-                Some(f64::NAN)
-            }
-            b'"' => match &*self.string()? {
+            b'n' => self.eat(b"null").then_some(f64::NAN),
+            b'"' => match self.name()? {
                 "+inf" => Some(f64::INFINITY),
                 "-inf" => Some(f64::NEG_INFINITY),
                 _ => None,
@@ -385,73 +331,38 @@ impl<'a> Decoder<'a> {
         }
     }
 
-    fn word(&mut self, word: &[u8]) -> Option<()> {
-        self.skip_space();
-        if !self.bytes.get(self.pos..)?.starts_with(word) {
-            return None;
-        }
-        self.pos += word.len();
-        Some(())
-    }
-
     fn bool(&mut self) -> Option<bool> {
         self.skip_space();
-        match self.peek()? {
-            b't' => self.word(b"true").map(|()| true),
-            b'f' => self.word(b"false").map(|()| false),
-            _ => None,
-        }
+        let value = self.eat(b"true");
+        (value || self.eat(b"false")).then_some(value)
     }
 
-    /// Reads `{"t":NAME` and the end of the object or `,"c":`. Returns the
-    /// name and `true` when the content follows; the caller then reads it and
-    /// calls `end`.
-    fn tag(&mut self) -> Option<(Cow<'a, str>, bool)> {
-        if let Some(found) = self.compact_tag() {
-            return Some(found);
+    /// Reads the start of a constructor, `{"t":NAME`.
+    fn tag(&mut self) -> Option<&'a str> {
+        if self.depth < self.limit && starts_with_6(&self.bytes[self.pos..], br#"{"t":""#) {
+            self.pos += 6;
+            self.depth += 1;
+            return self.rest_of_name();
         }
         self.open(b'{')?;
-        self.key("t")?;
-        let name = self.string()?;
-        if self.more(b'}')? {
-            self.key("c")?;
-            Some((name, true))
-        } else {
-            Some((name, false))
+        if self.key()? != "t" {
+            return None;
         }
+        self.name()
     }
 
-    /// Reads `{"t":"NAME"}` or `{"t":"NAME","c":` without white space and
-    /// without escapes in the name, the form of `pandoc -t json`. Gives
-    /// `None` and reads nothing for all other text.
-    #[inline]
-    fn compact_tag(&mut self) -> Option<(Cow<'a, str>, bool)> {
-        if self.depth >= self.limit {
+    /// Reads the text after the name of a constructor. It is `,"c":` before
+    /// the content, or the `}` of a constructor without content.
+    fn has_content(&mut self) -> Option<bool> {
+        if starts_with_5(&self.bytes[self.pos..], br#","c":"#) {
+            self.pos += 5;
+            return Some(true);
+        }
+        let content = self.more(b'}')?;
+        if content && self.key()? != "c" {
             return None;
         }
-        self.skip_space();
-        let tail = self.bytes.get(self.pos..)?;
-        if !starts_with_6(tail, COMPACT_TAG_OPEN) {
-            return None;
-        }
-        let start = self.pos + 6;
-        let end = start + string_stop(&tail[6..])?;
-        let after_name = self.bytes.get(end..)?;
-        let (content, next) =
-            if after_name.len() >= 2 && after_name[0] == b'"' && after_name[1] == b'}' {
-                (false, end + 2)
-            } else if starts_with_6(after_name, COMPACT_TAG_CONTENT) {
-                (true, end + 6)
-            } else {
-                return None;
-            };
-        // `start` and `end` are next to ASCII bytes, so they are character boundaries.
-        let name = self.text.get(start..end)?;
-        self.pos = next;
-        if content {
-            self.depth += 1;
-        }
-        Some((Cow::Borrowed(name), content))
+        Some(content)
     }
 
     /// Reads the `}` after the content of a constructor.
@@ -460,95 +371,79 @@ impl<'a> Decoder<'a> {
     }
 
     /// Reads a constructor without content, as `{"t":NAME}`.
-    fn bare(&mut self) -> Option<Cow<'a, str>> {
-        match self.tag()? {
-            (name, false) => Some(name),
-            (_, true) => None,
-        }
+    fn bare(&mut self) -> Option<&'a str> {
+        let name = self.tag()?;
+        self.end()?;
+        Some(name)
     }
 
-    fn pair(&mut self) -> Option<(Text, Text)> {
+    /// Reads an array of two texts.
+    fn texts(&mut self, first: &mut Text, second: &mut Text) -> Option<()> {
         self.open(b'[')?;
-        let first = self.text()?;
+        self.text(first)?;
         self.comma()?;
-        let second = self.text()?;
-        self.close(b']')?;
-        Some((first, second))
+        self.text(second)?;
+        self.close(b']')
     }
 
-    fn attr(&mut self) -> Option<Attr> {
-        if self.depth + 2 <= self.limit
-            && self
-                .bytes
-                .get(self.pos..)
-                .is_some_and(|tail| starts_with_10(tail, EMPTY_ATTR_JSON))
+    fn attr(&mut self, out: &mut Attr) -> Option<()> {
+        if self.depth + 2 <= self.limit && starts_with_10(&self.bytes[self.pos..], br#"["",[],[]]"#)
         {
             self.pos += 10;
-            return Some(Attr::default());
+            return Some(());
         }
         self.open(b'[')?;
-        let id = self.text()?;
+        self.text(&mut out.id)?;
         self.comma()?;
-        let classes = self.list(Self::text)?;
+        self.list(&mut out.classes, Self::text)?;
         self.comma()?;
-        let attributes = self.list(Self::pair)?;
-        self.close(b']')?;
-        Some(Attr {
-            id,
-            classes,
-            attributes,
-        })
+        self.list(&mut out.attributes, |decoder, (key, value)| {
+            decoder.texts(key, value)
+        })?;
+        self.close(b']')
+    }
+
+    /// Reads the `[`, an attribute and the `,` of an array of fields.
+    fn open_attr(&mut self, attr: &mut Attr) -> Option<()> {
+        if self.depth + 3 <= self.limit
+            && starts_with_12(&self.bytes[self.pos..], br#"[["",[],[]],"#)
+        {
+            self.pos += 12;
+            self.depth += 1;
+            return Some(());
+        }
+        self.open(b'[')?;
+        self.attr(attr)?;
+        self.comma()
     }
 
     /// Reads a field array of two items: an attribute and a text.
-    fn attr_text(&mut self) -> Option<(Attr, Text)> {
-        self.open(b'[')?;
-        let attr = self.attr()?;
-        self.comma()?;
-        let text = self.text()?;
-        self.close(b']')?;
-        Some((attr, text))
-    }
-
-    /// Reads a field array of two items: a format and a text.
-    fn format_text(&mut self) -> Option<(Format, Text)> {
-        self.open(b'[')?;
-        let format = Format(self.text()?);
-        self.comma()?;
-        let text = self.text()?;
-        self.close(b']')?;
-        Some((format, text))
+    fn attr_text(&mut self, (attr, text): &mut (Attr, Text)) -> Option<()> {
+        self.open_attr(attr)?;
+        self.text(text)?;
+        self.close(b']')
     }
 
     /// Reads a field array of two items: an attribute and inlines.
-    fn attr_inlines(&mut self) -> Option<(Attr, Vec<Inline>)> {
-        self.open(b'[')?;
-        let attr = self.attr()?;
-        self.comma()?;
-        let inlines = self.inlines()?;
-        self.close(b']')?;
-        Some((attr, inlines))
+    fn attr_inlines(&mut self, (attr, inlines): &mut (Attr, Vec<Inline>)) -> Option<()> {
+        self.open_attr(attr)?;
+        self.inlines(inlines)?;
+        self.close(b']')
     }
 
     /// Reads a field array of two items: an attribute and blocks.
-    fn attr_blocks(&mut self) -> Option<(Attr, Vec<Block>)> {
-        self.open(b'[')?;
-        let attr = self.attr()?;
-        self.comma()?;
-        let blocks = self.blocks()?;
-        self.close(b']')?;
-        Some((attr, blocks))
+    fn attr_blocks(&mut self, (attr, blocks): &mut (Attr, Vec<Block>)) -> Option<()> {
+        self.open_attr(attr)?;
+        self.blocks(blocks)?;
+        self.close(b']')
     }
 
     /// Reads the fields of a link or an image.
-    fn link(&mut self) -> Option<(Attr, Vec<Inline>, Target)> {
-        self.open(b'[')?;
-        let attr = self.attr()?;
+    fn link(&mut self, link: &mut (Attr, Vec<Inline>, Target)) -> Option<()> {
+        self.open_attr(&mut link.0)?;
+        self.inlines(&mut link.1)?;
         self.comma()?;
-        let inlines = self.inlines()?;
-        self.comma()?;
-        let (url, title) = self.pair()?;
-        self.close(b']')?;
-        Some((attr, inlines, Target { url, title }))
+        self.texts(&mut link.2.url, &mut link.2.title)?;
+        self.close(b']')
     }
 }

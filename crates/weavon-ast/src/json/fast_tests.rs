@@ -46,12 +46,12 @@ fn reads_the_oracle_outputs_in_one_pass() {
 
 #[test]
 fn white_space_and_escapes_take_the_general_paths() {
-    let text = " {\"pandoc-api-version\" : [ 1 , 23 ] ,\n \"blocks\" : [ { \"t\" : \"Para\" , \"c\" : [ {\"t\":\"Str\",\"c\":\"a\\u00e9\\n\"} , { \"t\" : \"Space\" } , {\"t\":\"S\\u0074r\",\"c\":\"b\"} ] } ] , \"meta\" : { \"k\" : { \"t\" : \"MetaBool\" , \"c\" : true } } }\n ";
+    let text = " {\"pandoc-api-version\" : [ 1 , 23 ] ,\n \"blocks\" : [ { \"t\" : \"Para\" , \"c\" : [ {\"t\":\"Str\",\"c\":\"a\\u00e9\\n\"} , { \"t\" : \"Space\" } , { \"t\" : \"Cite\" , \"c\" : [ [ { \"citationId\" : \"b\" , \"citationPrefix\" : [ ] , \"citationSuffix\" : [ ] , \"citationMode\" : { \"t\" : \"NormalCitation\" } , \"citationNoteNum\" : 1 , \"citationHash\" : 0 } ] , [ ] ] } ] } ] , \"meta\" : { \"k\" : { \"t\" : \"MetaBool\" , \"c\" : true } } }\n ";
     let doc = decode_pandoc(text, 1024).unwrap();
     assert_eq!(to_json(&doc), to_json(&tape::<Pandoc>(text).unwrap()));
     assert_eq!(
         to_json(&doc),
-        r#"{"pandoc-api-version":[1,23,1,2],"meta":{"k":{"t":"MetaBool","c":true}},"blocks":[{"t":"Para","c":[{"t":"Str","c":"aé\n"},{"t":"Space"},{"t":"Str","c":"b"}]}]}"#
+        r#"{"pandoc-api-version":[1,23,1,2],"meta":{"k":{"t":"MetaBool","c":true}},"blocks":[{"t":"Para","c":[{"t":"Str","c":"aé\n"},{"t":"Space"},{"t":"Cite","c":[[{"citationId":"b","citationPrefix":[],"citationSuffix":[],"citationMode":{"t":"NormalCitation"},"citationNoteNum":1,"citationHash":0}],[]]}]}]}"#
     );
 }
 
@@ -65,6 +65,7 @@ fn other_forms_go_to_the_tape_path() {
         format!(r#"{H}[{{"t":"Para","c":[],"c":5}}]}}"#),
         format!(r#"{H}[{{"t":"Para","t":"Plain","c":[]}}]}}"#),
         format!(r#"{H}[{{"t":"HorizontalRule","c":5}}]}}"#),
+        format!(r#"{H}[{{"t":"P\u0061ra","c":[]}}]}}"#),
         format!(r#"{H}[{{"t":"Para","c":[{{"t":"Space","c":[]}}]}}]}}"#),
         format!(
             r#"{H}[{{"t":"Table","c":[["",[],[]],[null,[]],[[{{"t":"AlignDefault","c":1}},{{"t":"ColWidthDefault"}}]],[["",[],[]],[]],[],[["",[],[]],[]]]}}]}}"#
@@ -78,6 +79,9 @@ fn other_forms_go_to_the_tape_path() {
         ),
         format!(
             r#"{H}[{{"t":"Para","c":[{{"t":"Cite","c":[[{{"citationId":"k","citationPrefix":[],"citationSuffix":[],"citationMode":{{"t":"NormalCitation"}},"citationNoteNum":1,"citationHash":0,"x":1}}],[]]}}]}}]}}"#
+        ),
+        format!(
+            r#"{H}[{{"t":"Para","c":[{{"t":"Cite","c":[[{{"citationHash":0,"citationId":"k","citationMode":{{"t":"NormalCitation"}},"citationNoteNum":1,"citationPrefix":[],"citationSuffix":[]}}],[]]}}]}}]}}"#
         ),
     ];
     for text in &valid {
@@ -103,6 +107,8 @@ fn invalid_text_goes_to_the_tape_path() {
         format!(r#"{H}[{{"t":"Header","c":[1.5,["",[],[]],[]]}}]}}"#),
         format!(r#"{H}[{{"t":"Header","c":[01,["",[],[]],[]]}}]}}"#),
         format!(r#"{H}[{{"t":"Para","c":[{{"t":"Str","c":"a\qb"}}]}}]}}"#),
+        format!(r#"{H}[{{"t":"Para","c":[{{"t":"Str","c":ab"}}]}}]}}"#),
+        format!(r#"{H}[{{"t":"Para","c":[{{"t":"Math","c":[{{"t":"InlineMath"}},a\n"]}}]}}]}}"#),
         format!("{H}[{{\"t\":\"Para\",\"c\":[{{\"t\":\"Str\",\"c\":\"a\u{1}\"}}]}}]}}"),
         format!(r#"{H}[{{"t":"Para","c":[{{"t":"Str","c":"\ud83d"}}]}}]}}"#),
         r#"{"pandoc-api-version":[1,22],"meta":{},"blocks":[]}"#.to_owned(),

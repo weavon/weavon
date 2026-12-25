@@ -22,10 +22,10 @@ pub fn is_special(byte: u8) -> bool {
 /// match.
 #[inline(always)]
 pub fn special_bits(word: u64) -> u64 {
-    let below_space = word.wrapping_sub(ONES * 0x20);
-    let quote = word ^ (ONES * u64::from(b'"'));
-    let backslash = word ^ (ONES * u64::from(b'\\'));
-    (below_space | quote.wrapping_sub(ONES) | backslash.wrapping_sub(ONES)) & !word & HIGHS
+    // The change of bit 1 puts `"` (0x22) next to the control characters.
+    let quote_or_below = (word ^ (ONES * 0x02)).wrapping_sub(ONES * 0x21);
+    let backslash = (word ^ (ONES * u64::from(b'\\'))).wrapping_sub(ONES);
+    (quote_or_below | backslash) & !word & HIGHS
 }
 
 /// Compares the first 8 bytes of `bytes` against an 8-byte literal using a
@@ -128,6 +128,16 @@ pub fn starts_with_18(bytes: &[u8], expected: &[u8; 18]) -> bool {
             == u16::from_ne_bytes([expected[16], expected[17]])
 }
 
+/// Compares the first 12 bytes of `bytes` against a 12-byte literal using two
+/// overlapping `u64` loads.
+#[inline(always)]
+pub fn starts_with_12(bytes: &[u8], expected: &[u8; 12]) -> bool {
+    let Some((chunk, _)) = bytes.split_first_chunk::<12>() else {
+        return false;
+    };
+    load_u64(chunk, 0) == load_u64(expected, 0) && load_u64(chunk, 4) == load_u64(expected, 4)
+}
+
 /// Compares the first 10 bytes of `bytes` against a 10-byte literal using two
 /// overlapping `u64` loads.
 #[inline(always)]
@@ -148,6 +158,17 @@ pub fn starts_with_6(bytes: &[u8], expected: &[u8; 6]) -> bool {
         == u32::from_ne_bytes([expected[0], expected[1], expected[2], expected[3]])
         && u16::from_ne_bytes([chunk[4], chunk[5]])
             == u16::from_ne_bytes([expected[4], expected[5]])
+}
+
+/// Compares the first 5 bytes of `bytes` against a 5-byte literal.
+#[inline(always)]
+pub fn starts_with_5(bytes: &[u8], expected: &[u8; 5]) -> bool {
+    let Some((chunk, _)) = bytes.split_first_chunk::<5>() else {
+        return false;
+    };
+    u32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])
+        == u32::from_ne_bytes([expected[0], expected[1], expected[2], expected[3]])
+        && chunk[4] == expected[4]
 }
 
 /// Compares the first 4 bytes of `bytes` against a 4-byte literal.
