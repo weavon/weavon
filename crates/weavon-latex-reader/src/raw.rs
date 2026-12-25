@@ -78,6 +78,8 @@ pub fn command_class(name: &str) -> CommandClass {
             | "bigskip"
             | "medskip"
             | "smallskip"
+            | "rule"
+            | "centerline"
     ) {
         CommandClass::BlockOrInline
     } else if !parse::is_unknown_command(name) || matches!(name, "noindent" | "ifstrequal" | "hl") {
@@ -105,13 +107,14 @@ pub fn raw_tex_inline_until(text: &str, can_read: &mut dyn FnMut() -> bool) -> O
         stopped = stopped || !can_read();
         !stopped
     };
-    let raw = raw_tex_with_letters(bounded(text), false, &mut can_read);
+    let raw = raw_tex_with_letters(bounded(text), false, false, &mut can_read);
     raw.filter(|_| !stopped)
 }
 
 fn raw_tex_with_letters(
     text: &str,
     at_letter: bool,
+    in_block: bool,
     can_read: &mut dyn FnMut() -> bool,
 ) -> Option<RawTex> {
     let name = control_word(text, at_letter)?;
@@ -134,6 +137,9 @@ fn raw_tex_with_letters(
                 "parbox" => scan.parbox()?,
                 "write" => scan.write_stream()?,
                 "graphicspath" => scan.graphicspath()?,
+                "centerline" => scan.required_arguments(1)?,
+                "rule" if in_block => scan.required_arguments(2)?,
+                "rule" => scan.rule_inline()?,
                 "par" => {
                     scan.spaces();
                     scan.options_with_spaces();
@@ -204,7 +210,7 @@ pub fn raw_tex_block_until(
             return None;
         }
         let rest = text.get(pos..)?;
-        let (len, raw, block) = match raw_tex_with_letters(rest, at_letter, &mut can_read) {
+        let (len, raw, block) = match raw_tex_with_letters(rest, at_letter, true, &mut can_read) {
             Some(RawTex {
                 len,
                 text,
@@ -470,6 +476,43 @@ impl<'t, 'c> Scan<'t, 'c> {
         self.known_group()?;
         self.spaces();
         self.known_group()
+    }
+
+    fn required_arguments(&mut self, count: usize) -> Option<()> {
+        self.options_with_spaces();
+        for k in 0..count {
+            if k > 0 {
+                self.spaces();
+            }
+            let rest = self.rest();
+            match rest.chars().next() {
+                Some('{') => self.known_group()?,
+                Some('\\') => {
+                    let len = control_word(rest, self.at_letter).map_or_else(
+                        || 1 + rest.chars().nth(1).map_or(0, char::len_utf8),
+                        |name| 1 + name.len(),
+                    );
+                    self.take(len);
+                }
+                Some('#') if rest.as_bytes().get(1).is_some_and(u8::is_ascii_digit) => {
+                    return None;
+                }
+                Some(c) if !c.is_whitespace() && c != '}' => self.take(c.len_utf8()),
+                _ => return None,
+            }
+        }
+        Some(())
+    }
+
+    fn rule_inline(&mut self) -> Option<()> {
+        self.options_with_spaces();
+        let mut groups = 0usize;
+        while self.rest().starts_with('{') {
+            let len = self.group_len()?;
+            self.take(len);
+            groups += 1;
+        }
+        (groups > 0).then_some(())
     }
 
     fn title_format(&mut self) -> Option<()> {
@@ -1148,5 +1191,45 @@ mod tests {
         let mut macros = Macros::default();
         macros.define("\\def\\a{\\a\\a}");
         assert_eq!(macros.expand_math("\\a"), "\\a");
+    }
+
+    #[test]
+    fn rule_and_centerline_follow_pandoc_315_block_and_inline_rules() {
+        let both = RawKind::Command(CommandClass::BlockOrInline);
+        assert_eq!(command_class("rule"), CommandClass::BlockOrInline);
+        assert_eq!(command_class("centerline"), CommandClass::BlockOrInline);
+        assert_eq!(
+            raw_tex_block(r"\rule{1}{2}{b} c"),
+            Some((11, r"\rule{1}{2}".into()))
+        );
+        assert_eq!(
+            raw_tex_block(r"\rule[1pt]{1}{2}{b} c"),
+            Some((16, r"\rule[1pt]{1}{2}".into()))
+        );
+        assert_eq!(
+            raw_tex_block(r"\rule{1} c"),
+            Some((10, r"\rule{1} c".into()))
+        );
+        assert_eq!(raw_tex_block(r"\rule{1}"), None);
+        assert_eq!(raw(r"\rule{1} c"), Some((8, r"\rule{1}".into(), both)));
+        assert_eq!(
+            raw(r"\rule{1}{2}{b} c"),
+            Some((14, r"\rule{1}{2}{b}".into(), both))
+        );
+        assert_eq!(raw(r"\rule c"), None);
+        assert_eq!(
+            raw_tex_block(r"\centerline{a}{b} c"),
+            Some((14, r"\centerline{a}".into()))
+        );
+        assert_eq!(
+            raw(r"\centerline{a}{b} c"),
+            Some((14, r"\centerline{a}".into(), both))
+        );
+        assert_eq!(
+            raw(r"\centerline x"),
+            Some((13, r"\centerline x".into(), both))
+        );
+        assert_eq!(raw(r"\centerline"), None);
+        assert_eq!(raw_tex_block(r"\centerline"), None);
     }
 }
