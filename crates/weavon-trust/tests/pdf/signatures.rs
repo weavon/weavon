@@ -509,7 +509,8 @@ fn a_pdf_signed_with_a_compressed_ecdsa_certificate_is_valid() {
         );
 
         let mut tampered = pdf.clone();
-        tampered[25] ^= 1;
+        let at = find(&tampered, "20260602");
+        tampered[at] = b'9';
         let bad = &check_signatures(&tampered, &options).unwrap()[0];
         assert_eq!(
             bad.integrity,
