@@ -112,10 +112,15 @@ impl<'a> PdfFile<'a> {
             root: 0,
         };
         let mut at = 0;
-        while let Some((next, word)) = find(&bytes[at..], &[b"obj", b"trailer"]) {
+        while let Some((next, word)) = find(&bytes[at..], &[b"%", b"obj", b"trailer"]) {
             engine.charge(1)?;
             let before = &bytes[..at + next];
             at += next + word.len();
+            if word == b"%" {
+                let rest = &bytes[at..];
+                at += find(rest, &[b"\r", b"\n"]).map_or(rest.len(), |(size, _)| size);
+                continue;
+            }
             if word == b"trailer" {
                 let end = at + end_of_values(engine, &bytes[at..])?;
                 file.read_trailer(engine, &bytes[at..end])?;
@@ -170,7 +175,7 @@ impl<'a> PdfFile<'a> {
                 let contents = &after[..size];
                 let objects = match (filters, get("DecodeParms")) {
                     ([], _) => read_all(engine, contents)?,
-                    ([Value::Name("FlateDecode")], None) => {
+                    ([Value::Name("FlateDecode")], None | Some(Value::Other)) => {
                         read_all(engine, ZlibDecoder::new(contents))?
                     }
                     _ => return Ok(data + size),

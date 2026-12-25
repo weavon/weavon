@@ -687,6 +687,7 @@ fn a_picture_file_pays_for_its_parts() -> Result<(), Halt> {
         found.end.map(|_| found.steps)
     };
     let junk = |start: &str| [start.as_bytes(), &[b'x'; 1 << 20]].concat();
+    let repeated = |text: &str, count| format!("%PDF-1.4\n{}", text.repeat(count)).into_bytes();
     let blanks = |header| blank_object_stream(1 << 20, header).expect("a vector grows");
     let page = |blanks: usize| {
         let page = format!("<</Type/Page{}>>", " ".repeat(blanks));
@@ -697,18 +698,18 @@ fn a_picture_file_pays_for_its_parts() -> Result<(), Halt> {
         ("an unknown file", junk(""), 16_000),
         ("a PNG file", junk("\u{89}PNG\r\n\x1a\n"), 16_000),
         ("a PDF file", junk("%PDF-1.4\n"), 16_000),
-        ("objects", b"%PDF- obj"[..].repeat(100_000), 100_000),
+        ("objects", repeated(" obj", 100_000), 100_000),
         ("a stream", blanks(4), 16_000),
         ("a header of a stream", blanks(1 << 20), 1 << 20),
         ("a page", page(500_000), 500_000),
         (
             "strings without an end",
-            b"%PDF- 1 0 obj(endobj"[..].repeat(1_000),
+            repeated(" 1 0 obj(endobj", 1_000),
             5_000_000,
         ),
         (
             "trailers without a value",
-            [&b"%PDF-1.4\n"[..], &b"trailer("[..].repeat(2_000)].concat(),
+            repeated("trailer(", 2_000),
             15_000_000,
         ),
     ] {
