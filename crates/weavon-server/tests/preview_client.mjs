@@ -21,7 +21,7 @@ class Target {
 
 class Text {
   nodeType = 3;
-  constructor(text) { this.text = text; }
+  constructor(text) { this.text = text; this.nodeValue = text; }
   get html() { return this.text; }
 }
 
@@ -30,6 +30,7 @@ class Element extends Target {
   childNodes = [];
   attributes = new Map();
   constructor(tagName) { super(); this.tagName = tagName; }
+  get id() { return this.getAttribute('id') ?? ''; }
   get children() { return this.childNodes.filter(node => node.nodeType === 1); }
   get content() { return this.getAttribute('content'); }
   get html() {
@@ -38,7 +39,18 @@ class Element extends Target {
   }
   hasAttribute(name) { return this.attributes.has(name); }
   getAttribute(name) { return this.attributes.get(name) ?? null; }
+  getAttributeNames() { return [...this.attributes.keys()]; }
   setAttribute(name, value) { this.attributes.set(name, String(value)); }
+  contains(node) {
+    for (let cur = node; cur; cur = cur.parentNode) if (cur === this) return true;
+    return false;
+  }
+  focus(opts) {
+    let root = this;
+    while (root.parentNode) root = root.parentNode;
+    root.activeElement = this;
+    this.lastFocusOpts = opts;
+  }
   append(...nodes) { for (const node of nodes) this.insertBefore(node, null); }
   insertBefore(node, before) {
     const nodes = node.tagName === '#FRAGMENT' ? [...node.childNodes] : [node];
@@ -66,7 +78,18 @@ class Element extends Target {
       ...child.querySelectorAll(selector),
     ]);
   }
-  getBoundingClientRect() { return { top: 0, bottom: 50, height: 50 }; }
+  getBoundingClientRect() {
+    if (this._rect) return this._rect();
+    const siblings = this.parentNode ? this.parentNode.children : [];
+    const idx = siblings.indexOf(this);
+    const height = Number(this.getAttribute('data-h') || 50);
+    let top = 0;
+    for (let i = 0; i < idx; i++) top += Number(siblings[i].getAttribute('data-h') || 50);
+    let root = this;
+    while (root.parentNode) root = root.parentNode;
+    top -= root._scrollY || 0;
+    return { top, bottom: top + height, height };
+  }
 }
 
 const define = node => {
@@ -79,7 +102,22 @@ const define = node => {
 
 const parse = html => {
   const [doc, head, body] = [new Element('#DOCUMENT'), new Element('HEAD'), new Element('BODY')];
-  Object.assign(doc, { head, body, readyState: 'complete', createDocumentFragment: () => new Element('#FRAGMENT') });
+  Object.assign(doc, {
+    head,
+    body,
+    readyState: 'complete',
+    activeElement: null,
+    _scrollY: 0,
+    createDocumentFragment: () => new Element('#FRAGMENT'),
+    createRange: () => ({
+      startContainer: null,
+      startOffset: 0,
+      endContainer: null,
+      endOffset: 0,
+      setStart(node, offset) { this.startContainer = node; this.startOffset = offset; },
+      setEnd(node, offset) { this.endContainer = node; this.endOffset = offset; },
+    }),
+  });
   doc.append(head, body);
   const open = [body];
   for (const [token, end, name, attributes] of html.matchAll(/<(\/?)([a-zA-Z][\w-]*)((?:"[^"]*"|[^">])*)>|[^<]+/g)) {
@@ -113,13 +151,35 @@ const open = ({ version = 1, page = PAGE, hasServerTiming = true, protocol = 'ht
   let timers = 0;
   tab.finish = (served, html) => {
     const entries = hasServerTiming ? [{ name: 'v', duration: served }] : [];
-    frame.contentDocument = parse(html);
-    frame.contentWindow = Object.assign(new Target(), {
+    const doc = parse(html);
+    frame.contentDocument = doc;
+    let ranges = [];
+    const selection = {
+      get rangeCount() { return ranges.length; },
+      getRangeAt(i) { return ranges[i]; },
+      removeAllRanges() { ranges = []; },
+      addRange(r) { ranges = [r]; },
+    };
+    const win = Object.assign(new Target(), {
       innerHeight: 800,
+      scrollX: 0,
       scrollY: 0,
-      scrollTo() {},
+      scrollCalls: [],
+      scrollTo(a, b) {
+        if (typeof a === 'object' && a) {
+          if (a.left != null) this.scrollX = a.left;
+          if (a.top != null) this.scrollY = a.top;
+        } else {
+          this.scrollX = a;
+          this.scrollY = b;
+        }
+        doc._scrollY = this.scrollY;
+        this.scrollCalls.push([this.scrollX, this.scrollY]);
+      },
+      getSelection: () => selection,
       performance: { getEntriesByType: () => [{ serverTiming: entries }] },
     });
+    frame.contentWindow = win;
     frame.emit('load');
   };
   const globals = {
@@ -370,4 +430,238 @@ test('the events of an old page do not stop the report of the new page', () => {
   const waiting = [...tab.timers.keys()];
   old.emit('scroll');
   assert.deepEqual([...tab.timers.keys()], waiting);
+});
+
+test('in-place patches handle replace, insert, remove, and line shifts without full reload', () => {
+  const tab = open();
+  tab.receive({
+    type: 'patch',
+    version: 2,
+    from: 1,
+    until: 3,
+    delta: 2,
+    html: '<p data-source-line="1" data-source-line-end="1">one</p>\n<p data-source-line="3" data-source-line-end="3">inserted</p>\n',
+  });
+  assert.deepEqual(tab.loads, []);
+  assert.deepEqual(tab.lines(), ['1', '3', '5', '7']);
+  assert.equal(tab.frame.contentDocument.body.children[1].childNodes[0].text, 'inserted');
+
+  tab.receive({
+    type: 'patch',
+    version: 3,
+    from: 3,
+    until: 5,
+    delta: -2,
+    html: '',
+  });
+  assert.deepEqual(tab.loads, []);
+  assert.deepEqual(tab.lines(), ['1', '3', '5']);
+
+  tab.receive({
+    type: 'patch',
+    version: 4,
+    from: 5,
+    delta: 0,
+    html: '<p data-source-line="5" data-source-line-end="6">five updated</p>\n',
+  });
+  assert.deepEqual(tab.loads, []);
+  assert.deepEqual(tab.lines(), ['1', '3', '5']);
+  assert.equal(tab.frame.contentDocument.body.children[2].childNodes[0].text, 'five updated');
+});
+
+test('in-place patch preserves scroll anchor when content above viewport changes height', () => {
+  const tallPage = '<p data-source-line="1" data-source-line-end="1" data-h="100">one</p>\n'
+    + '<p data-source-line="3" data-source-line-end="3" data-h="100">three</p>\n'
+    + '<p data-source-line="5" data-source-line-end="5" data-h="100">five</p>';
+  const tab = open({ page: tallPage });
+  const win = tab.frame.contentWindow;
+  win.scrollTo(0, 100);
+  const anchor = tab.frame.contentDocument.body.children[1];
+  assert.equal(anchor.getBoundingClientRect().top, 0);
+
+  tab.receive({
+    type: 'patch',
+    version: 2,
+    from: 1,
+    until: 3,
+    delta: 0,
+    html: '<p data-source-line="1" data-source-line-end="1" data-h="180">one taller</p>\n',
+  });
+  assert.deepEqual(tab.loads, []);
+  assert.equal(win.scrollY, 180);
+  assert.equal(anchor.getBoundingClientRect().top, 0);
+});
+
+test('in-place patch preserves focus inside and outside the replaced range', () => {
+  const page = '<p id="p1" data-source-line="1" data-source-line-end="1">first</p>\n'
+    + '<p id="p2" data-source-line="3" data-source-line-end="3">second</p>\n'
+    + '<p id="p3" data-source-line="5" data-source-line-end="5">third</p>';
+  const tab = open({ page });
+  const doc = tab.frame.contentDocument;
+  doc.body.children[0].focus();
+  assert.equal(doc.activeElement.id, 'p1');
+  tab.receive({
+    type: 'patch',
+    version: 2,
+    from: 1,
+    until: 3,
+    delta: 0,
+    html: '<p id="p1" data-source-line="1" data-source-line-end="1">first edited</p>\n',
+  });
+  assert.deepEqual(tab.loads, []);
+  assert.equal(doc.activeElement, doc.body.children[0]);
+  assert.equal(doc.activeElement.childNodes[0].text, 'first edited');
+  assert.equal(doc.activeElement.lastFocusOpts?.preventScroll, true);
+
+  const third = doc.body.children[2];
+  third.focus();
+  tab.receive({
+    type: 'patch',
+    version: 3,
+    from: 1,
+    until: 3,
+    delta: 0,
+    html: '<p id="p1" data-source-line="1" data-source-line-end="1">first again</p>\n',
+  });
+  assert.deepEqual(tab.loads, []);
+  assert.equal(doc.activeElement, third);
+});
+
+test('in-place patch preserves text selection inside and outside the replaced range', () => {
+  const tab = open();
+  const doc = tab.frame.contentDocument;
+  const win = tab.frame.contentWindow;
+  const sel = win.getSelection();
+
+  const firstText = doc.body.children[0].childNodes[0];
+  const r1 = doc.createRange();
+  r1.setStart(firstText, 1);
+  r1.setEnd(firstText, 3);
+  sel.addRange(r1);
+  tab.receive({
+    type: 'patch',
+    version: 2,
+    from: 1,
+    until: 3,
+    delta: 0,
+    html: '<p data-source-line="1" data-source-line-end="1">one more</p>\n',
+  });
+  assert.deepEqual(tab.loads, []);
+  assert.equal(sel.rangeCount, 1);
+  const restored = sel.getRangeAt(0);
+  assert.equal(restored.startContainer, doc.body.children[0].childNodes[0]);
+  assert.equal(restored.startOffset, 1);
+  assert.equal(restored.endOffset, 3);
+
+  const lastText = doc.body.children[2].childNodes[0];
+  const r2 = doc.createRange();
+  r2.setStart(lastText, 0);
+  r2.setEnd(lastText, 4);
+  sel.addRange(r2);
+  tab.receive({
+    type: 'patch',
+    version: 3,
+    from: 1,
+    until: 3,
+    delta: 0,
+    html: '<p data-source-line="1" data-source-line-end="1">one final</p>\n',
+  });
+  assert.deepEqual(tab.loads, []);
+  assert.equal(sel.getRangeAt(0).startContainer, lastText);
+  assert.equal(sel.getRangeAt(0).endOffset, 4);
+});
+
+test('mismatch, version skew, invalid selector, or unsafe markup falls back cleanly to full reload', () => {
+  const cases = [
+    ['version skew', { type: 'patch', version: 3, from: 1, until: 3, delta: 0, html: '<p data-source-line="1">x</p>' }, '/content?v=3'],
+    ['missing from node', { type: 'patch', version: 2, from: 99, until: 3, delta: 0, html: '<p data-source-line="99">x</p>' }, '/content?v=2'],
+    ['missing until node', { type: 'patch', version: 2, from: 1, until: 99, delta: 0, html: '<p data-source-line="1">x</p>' }, '/content?v=2'],
+    ['reversed from/until', { type: 'patch', version: 2, from: 5, until: 1, delta: 0, html: '<p data-source-line="5">x</p>' }, '/content?v=2'],
+    ['non-integer from', { type: 'patch', version: 2, from: '1"]', until: 3, delta: 0, html: '<p data-source-line="1">x</p>' }, '/content?v=2'],
+    ['script tag in html', { type: 'patch', version: 2, from: 1, until: 3, delta: 0, html: '<p data-source-line="1">ok</p><script>alert(1)</script>' }, '/content?v=2'],
+    ['iframe tag in html', { type: 'patch', version: 2, from: 1, until: 3, delta: 0, html: '<p data-source-line="1"><iframe src="x"></iframe></p>' }, '/content?v=2'],
+    ['inline event handler attr', { type: 'patch', version: 2, from: 1, until: 3, delta: 0, html: '<p data-source-line="1"><img src="x" onerror="alert(1)"></p>' }, '/content?v=2'],
+  ];
+  for (const [label, msg, expectedLoad] of cases) {
+    const tab = open();
+    tab.receive(msg);
+    assert.deepEqual(tab.loads, [expectedLoad], label);
+  }
+
+  const safe = open();
+  safe.receive({
+    type: 'patch',
+    version: 2,
+    from: 1,
+    until: 3,
+    delta: 0,
+    html: '<p data-source-line="1" data-source-line-end="1">Use &lt;script&gt; or onclick= in prose.</p>\n',
+  });
+  assert.deepEqual(safe.loads, []);
+});
+
+test('in-place patch does not jump scroll when content below or inside viewport changes height', () => {
+  const tallPage = '<p data-source-line="1" data-source-line-end="1" data-h="100">one</p>\n'
+    + '<p data-source-line="3" data-source-line-end="3" data-h="900">three</p>\n'
+    + '<p data-source-line="5" data-source-line-end="5" data-h="100">five</p>\n'
+    + '<p data-source-line="7" data-source-line-end="7" data-h="100">seven</p>';
+  const tab = open({ page: tallPage });
+  const win = tab.frame.contentWindow;
+  win.scrollTo(0, 100);
+  win.scrollCalls.length = 0;
+
+  tab.receive({
+    type: 'patch',
+    version: 2,
+    from: 5,
+    until: 7,
+    delta: 0,
+    html: '<p data-source-line="5" data-source-line-end="5" data-h="260">five taller below viewport</p>\n',
+  });
+  assert.deepEqual(tab.loads, []);
+  assert.equal(win.scrollY, 100);
+  assert.deepEqual(win.scrollCalls, []);
+});
+
+test('in-place patch preserves untouched math and svg nodes and patches math/svg blocks safely', () => {
+  const richPage = '<p data-source-line="1" data-source-line-end="1">intro</p>\n'
+    + '<div data-source-line="3" data-source-line-end="3"><math><mi>x</mi><mo>=</mo><mn>1</mn></math></div>\n'
+    + '<div data-source-line="5" data-source-line-end="5"><svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"></circle></svg></div>';
+  const tab = open({ page: richPage });
+  const doc = tab.frame.contentDocument;
+  const mathBlock = doc.body.children[1];
+  const svgBlock = doc.body.children[2];
+
+  tab.receive({
+    type: 'patch',
+    version: 2,
+    from: 1,
+    until: 3,
+    delta: 0,
+    html: '<p data-source-line="1" data-source-line-end="1">intro edited</p>\n',
+  });
+  assert.deepEqual(tab.loads, []);
+  assert.equal(doc.body.children[1], mathBlock);
+  assert.equal(doc.body.children[2], svgBlock);
+
+  tab.receive({
+    type: 'patch',
+    version: 3,
+    from: 3,
+    until: 5,
+    delta: 0,
+    html: '<div data-source-line="3" data-source-line-end="3"><math><mi>y</mi><mo>=</mo><mn>2</mn></math></div>\n',
+  });
+  assert.deepEqual(tab.loads, []);
+  assert.equal(doc.body.children[2], svgBlock);
+  assert.match(doc.body.children[1].html, /<MATH>/);
+
+  tab.receive({
+    type: 'patch',
+    version: 4,
+    from: 5,
+    delta: 0,
+    html: '<div data-source-line="5" data-source-line-end="5"><svg viewBox="0 0 10 10"><style>circle{fill:red}</style></svg></div>',
+  });
+  assert.deepEqual(tab.loads, ['/content?v=4']);
 });
