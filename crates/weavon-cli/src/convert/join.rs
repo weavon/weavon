@@ -280,11 +280,16 @@ impl JoinReader {
         let spec = self.own_format(&input)?;
         let (mut reader, extensions) =
             InputReader::select(&spec, settings, &self.data_dir, context)?;
+        let is_run_format = self
+            .default_from
+            .as_ref()
+            .is_some_and(|run| run.name == spec.name);
         let reusable = reader.is_builtin()
-            && !matches!(
-                FormatId::from_name(&spec.name),
-                Some(FormatId::Ipynb | FormatId::Rst | FormatId::T2t)
-            );
+            && (is_run_format
+                || !matches!(
+                    FormatId::from_name(&spec.name),
+                    Some(FormatId::Ipynb | FormatId::Rst | FormatId::T2t)
+                ));
         let mut options = options.clone();
         options.extensions = extensions;
         if settings.toc {
