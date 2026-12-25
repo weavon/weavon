@@ -10,7 +10,7 @@ use weavon_plugin_kit::doc::{text_cell, words};
 use weavon_plugin_kit::work::{Work, check_fuel};
 use weavon_plugin_sdk::Failure;
 
-use super::collection::{Collection, DeckPath, Note, NoteType};
+use super::collection::{Collection, Note, NoteType};
 use super::field;
 
 const MAX_LEVEL: usize = 6;
@@ -32,7 +32,7 @@ struct Page<'a> {
 }
 
 pub(super) fn write(
-    collection: Collection,
+    collection: &Collection,
     work: &Work,
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
@@ -46,10 +46,10 @@ pub(super) fn write(
         json: start.into_bytes(),
         work,
     };
-    let mut last = DeckPath::new();
+    let mut last: &[String] = &[];
     let mut is_first = true;
     for (path, notes) in decks {
-        let mut names = path.iter().zip(&last);
+        let mut names = path.iter().zip(last);
         let same = names.position(|(name, last)| name != last);
         let same = same.unwrap_or(path.len().min(last.len()));
         for (level, name) in path.iter().enumerate().skip(same) {
@@ -60,7 +60,7 @@ pub(super) fn write(
             encode(&heading, &mut page.json);
         }
         last = path;
-        let mut by_type: BTreeMap<i64, Vec<Note>> = BTreeMap::new();
+        let mut by_type: BTreeMap<i64, Vec<&Note>> = BTreeMap::new();
         for note in notes {
             by_type.entry(note.note_type).or_default().push(note);
         }
@@ -97,7 +97,7 @@ impl Page<'_> {
         Ok(())
     }
 
-    fn table(&mut self, note_type: Option<&NoteType>, notes: &[Note]) -> Result<(), Failure> {
+    fn table(&mut self, note_type: Option<&NoteType>, notes: &[&Note]) -> Result<(), Failure> {
         let mut has_text: Vec<bool> = Vec::new();
         for note in notes {
             for (at, field) in note.fields().map(|(field, _)| field).enumerate() {
@@ -107,7 +107,7 @@ impl Page<'_> {
                 }
             }
         }
-        let has_tags = notes.iter().any(Note::has_tags);
+        let has_tags = notes.iter().any(|note| note.has_tags());
         let shown = has_text.iter().filter(|has_text| **has_text).count();
         let columns = shown + usize::from(has_tags);
 

@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::mem::ManuallyDrop;
 
 use weavon_ast::json::{JsonValue, parse_value};
 use weavon_plugin_kit::work::{Work, check_fuel};
@@ -93,11 +94,12 @@ impl Collection {
         let table = db.table("notes")?.ok_or(Failure::Malformed)?;
         let cards = db.table("cards")?.ok_or(Failure::Malformed)?;
         let mut fuel = NoteFuel::new(work, caps, db.count(&table)?, db.count(&cards)?);
-        let all = notes(db, &table, &mut fuel)?;
-        let mut cards = first_cards(db, &cards, work)?.into_iter().peekable();
+        let all = ManuallyDrop::new(notes(db, &table, &mut fuel)?);
+        let cards = first_cards(db, &cards, work)?;
         fuel.end()?;
+        let mut cards = cards.into_iter().peekable();
         let mut notes: BTreeMap<Option<i64>, Vec<Note>> = BTreeMap::new();
-        for (id, note) in all {
+        for (id, note) in ManuallyDrop::into_inner(all) {
             while cards.next_if(|card| card.note < id).is_some() {}
             let deck = cards.peek().filter(|card| card.note == id);
             notes
@@ -146,7 +148,8 @@ fn notes(db: &Database<'_>, table: &Table, fuel: &mut NoteFuel<'_>) -> Result<Ve
     let [id, note_type, tags, fields] =
         ["id", "mid", "tags", "flds"].map(|name| table.column(name));
     let (id, note_type, tags, fields) = (id?, note_type?, tags?, fields?);
-    let mut notes = Vec::new();
+    // After a failure the run ends, so it uses no fuel to release the notes.
+    let mut notes = ManuallyDrop::new(Vec::new());
     let mut types: BTreeMap<i64, Size> = BTreeMap::new();
     db.rows(table, &mut |row| {
         let fields = row.text(fields)?.ok_or(Failure::Malformed)?;
@@ -170,7 +173,7 @@ fn notes(db: &Database<'_>, table: &Table, fuel: &mut NoteFuel<'_>) -> Result<Ve
         notes.push((row.int(id).ok_or(Failure::Malformed)?, note));
         Ok(())
     })?;
-    Ok(notes)
+    Ok(ManuallyDrop::into_inner(notes))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
