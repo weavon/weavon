@@ -743,3 +743,10 @@ fn table_cite_prefix_and_suffix_line_break_uses_paragraph_column() {
         );
     }
 }
+
+#[test]
+fn line_break_after_a_data_uri_image_keeps_the_strut() {
+    let doc = from_json(r###"{"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Image","c":[["",[],[]],[],["data:image/png;base64,iVBORw0KGgo=",""]]},{"t":"LineBreak"},{"t":"Str","c":"text"}]}]}"###).unwrap();
+    let text = crate::write_latex(&doc, &options(), &mut Context::pure()).unwrap();
+    assert_eq!(text, "\\strut \\\\\ntext");
+}

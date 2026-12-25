@@ -238,6 +238,8 @@ impl LatexWriter<'_> {
             | Inline::Link(..)
             | Inline::Quoted(..)
             | Inline::Cite(..) => true,
+            // An image with a `data:` URI writes nothing, so the line start stays.
+            Inline::Image(b) => b.2.url.starts_with("data:"),
             Inline::RawInline(b) => {
                 let (format, _) = &**b;
                 !self.is_raw_tex(format)
