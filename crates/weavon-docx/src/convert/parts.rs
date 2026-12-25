@@ -206,6 +206,16 @@ impl NotesPart {
     }
 }
 
+#[cold]
+#[inline(never)]
+fn expand_limit_err(limit: u64, unit: &str) -> weavon_core::error::BoxError {
+    Error::Parse(
+        weavon_data::wrap_u64(crate::cold::get(crate::cold::ERR_NOTE_EXPAND), limit, unit)
+            .into_text(),
+    )
+    .into()
+}
+
 pub(super) fn load_notes_part(
     archive: &mut PartSource<'_>,
     path: Option<String>,
@@ -352,12 +362,14 @@ impl<'a, 'b> Converter<'a, 'b> {
             || !self.active_comments.is_empty()
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn nesting_error(&self) -> Error {
         Error::Parse(
-            weavon_ast::join_text!(
-                "DOCX nesting exceeded limit of ",
-                self.context.limits.max_nesting_depth,
-                " levels"
+            weavon_data::wrap_u64(
+                crate::cold::get(crate::cold::ERR_NESTING_DEPTH),
+                self.context.limits.max_nesting_depth as u64,
+                " levels",
             )
             .into_text(),
         )
@@ -366,15 +378,7 @@ impl<'a, 'b> Converter<'a, 'b> {
     pub(super) fn charge_expanded_node(&mut self) -> Result<()> {
         self.expanded_nodes_used = self.expanded_nodes_used.saturating_add(1);
         if self.expanded_nodes_used > self.max_expanded_nodes {
-            return Err(Error::Parse(
-                weavon_ast::join_text!(
-                    "DOCX note/comment expansion exceeded limit of ",
-                    self.max_expanded_nodes,
-                    " nodes"
-                )
-                .into_text(),
-            )
-            .into());
+            return Err(expand_limit_err(self.max_expanded_nodes as u64, " nodes"));
         }
         Ok(())
     }
@@ -395,15 +399,10 @@ impl<'a, 'b> Converter<'a, 'b> {
                 .expanded_text_bytes_used
                 .saturating_add(text.len() as u64);
             if self.expanded_text_bytes_used > self.max_expanded_text_bytes {
-                return Err(Error::Parse(
-                    weavon_ast::join_text!(
-                        "DOCX note/comment expansion exceeded limit of ",
-                        self.max_expanded_text_bytes,
-                        " text bytes"
-                    )
-                    .into_text(),
-                )
-                .into());
+                return Err(expand_limit_err(
+                    self.max_expanded_text_bytes,
+                    " text bytes",
+                ));
             }
         }
         Ok(())
@@ -817,7 +816,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             self.layout_unsupported(
                 weavon_ast::join_text!(scope.path, "#txbxContent-", content.id()),
                 &weavon_core::shared::stringify_blocks(&blocks),
-                "The PDF places the text box in the document flow.",
+                crate::cold::get(crate::cold::WARN_TEXT_BOX),
             );
         }
         if is_cap {

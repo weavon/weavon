@@ -18,15 +18,7 @@ use super::runs::{Markup, comment_end, comment_start};
 use super::scan::{STRICT_WORD_URI, WORD_URI, WordPrefix};
 
 const CONTENT_TYPES: &str = "[Content_Types].xml";
-const COMMENTS_CONTENT_TYPE: &str =
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml";
-const RELATIONSHIPS_CONTENT_TYPE: &str = "application/vnd.openxmlformats-package.relationships+xml";
 const RELATIONSHIPS_URI: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
-const COMMENTS_RELATIONSHIP: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
-const STRICT_COMMENTS_RELATIONSHIP: &str =
-    "http://purl.oclc.org/ooxml/officeDocument/relationships/comments";
-const XML_DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n";
 
 /// The text that a comment marks. The text is in the main document part.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,9 +149,12 @@ impl<'a> NewCommentsPart<'a> {
         budget: &mut Budget,
     ) -> EditResult<Vec<PartEdit<'a>>> {
         let (uri, kind) = if package.main_part()?.tree.strict {
-            (STRICT_WORD_URI, STRICT_COMMENTS_RELATIONSHIP)
+            (
+                STRICT_WORD_URI,
+                crate::cold::get(crate::cold::REL_COMMENTS_STRICT),
+            )
         } else {
-            (WORD_URI, COMMENTS_RELATIONSHIP)
+            (WORD_URI, crate::cold::get(crate::cold::REL_COMMENTS))
         };
         let types = utf8(CONTENT_TYPES, self.types)?;
         let folder = self.main.rsplit_once('/').map_or("", |(folder, _)| folder);
@@ -175,7 +170,7 @@ impl<'a> NewCommentsPart<'a> {
             comment,
         );
         let part = concat_parts(&[
-            XML_DECLARATION,
+            crate::cold::get(crate::cold::XML_DECL_STANDALONE),
             "<w:comments xmlns:w=\"",
             uri,
             "\">",
@@ -209,7 +204,7 @@ impl<'a> NewCommentsPart<'a> {
             "Override PartName=\"/",
             &path,
             "\" ContentType=\"",
-            COMMENTS_CONTENT_TYPE,
+            crate::cold::get(crate::cold::MIME_COMMENTS),
             "\"",
         ])];
         let rels = match self.rels {
@@ -226,13 +221,13 @@ impl<'a> NewCommentsPart<'a> {
                 if !has_rels_type(&document, self.rels_path) {
                     overrides.push(concat_parts(&[
                         "Default Extension=\"rels\" ContentType=\"",
-                        RELATIONSHIPS_CONTENT_TYPE,
+                        crate::cold::get(crate::cold::MIME_RELS),
                         "\"",
                     ]));
                 }
                 let rel_elem = relationship_part("rId1", "");
                 let part = concat_parts(&[
-                    XML_DECLARATION,
+                    crate::cold::get(crate::cold::XML_DECL_STANDALONE),
                     "<Relationships xmlns=\"",
                     RELATIONSHIPS_URI,
                     "\">",
@@ -317,7 +312,7 @@ fn anchor<'p>(
             let found = resolve(package, &target)?
                 .into_iter()
                 .next()
-                .ok_or_else(|| DocxEditError::verify_box(None, "the anchor names no paragraph"))?;
+                .ok_or_else(|| DocxEditError::verify_cold(None, crate::cold::VER_NO_PARA_ANCHOR))?;
             let part = found.part;
             if part.kind != PartKind::Document {
                 return Err(outside(part));
@@ -501,16 +496,16 @@ fn free_part_name(package: &Package<'_>, folder: &str, types: &XmlDoc) -> String
 
 fn free_relationship_id(path: &str, text: &str, limits: ArchiveLimits) -> EditResult<String> {
     let relationships = parse_relationships(&parse_part(path, text, limits)?);
-    if relationships.iter().any(|rel| {
-        matches!(
-            rel.kind.as_str(),
-            COMMENTS_RELATIONSHIP | STRICT_COMMENTS_RELATIONSHIP
-        )
-    }) {
+    let rel_comments = crate::cold::get(crate::cold::REL_COMMENTS);
+    let rel_strict = crate::cold::get(crate::cold::REL_COMMENTS_STRICT);
+    if relationships
+        .iter()
+        .any(|rel| rel.kind.as_str() == rel_comments || rel.kind.as_str() == rel_strict)
+    {
         return Err(DocxEditError::malformed(
             path,
             0,
-            "the comments relationship has no comments part",
+            crate::cold::get(crate::cold::VER_NO_COMMENTS_PART),
         ));
     }
     let used: Vec<String> = relationships
@@ -600,7 +595,9 @@ fn root(source: &str) -> Option<Root> {
 }
 
 fn root_of(path: &str, source: &str) -> EditResult<Root> {
-    root(source).ok_or_else(|| DocxEditError::malformed(path, 0, "the part has no root element"))
+    root(source).ok_or_else(|| {
+        DocxEditError::malformed(path, 0, crate::cold::get(crate::cold::SCAN_NO_ROOT))
+    })
 }
 
 fn push_into_root(root: &Root, source: &str, content: &str, out: &mut dyn Sink) -> EditResult<()> {

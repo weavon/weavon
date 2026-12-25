@@ -24,8 +24,6 @@ use crate::writer::{LinkPart, PartLinks};
 use crate::xml::CompactDoc;
 
 const CORE_PATH: &str = "docProps/core.xml";
-const CORE_REL_KIND: &str =
-    "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
 const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
 const CP_NS: &str = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties";
 const DCTERMS_NS: &str = "http://purl.org/dc/terms/";
@@ -71,8 +69,9 @@ pub(super) fn load(package: &SourcePackage, context: &Context) -> Result<Referen
     let core = root_rels
         .as_deref()
         .and_then(|rels| {
-            rels.iter()
-                .find(|rel| !rel.external && rel.kind.as_str() == CORE_REL_KIND)
+            rels.iter().find(|rel| {
+                !rel.external && rel.kind.as_str() == crate::cold::get(crate::cold::REL_CORE)
+            })
         })
         .and_then(|rel| resolve_target("", &rel.target))
         .filter(|path| is_safe_media_path(path))
@@ -438,7 +437,7 @@ pub(super) fn finish(
             kind: "footnotes",
             part: LinkPart::Footnotes,
             path: new_parts.footnotes,
-            prefix: crate::writer::notes::SEPARATORS,
+            prefix: crate::writer::notes::separators(),
             content: renderer.notes,
         },
     ];
@@ -641,10 +640,9 @@ impl PackageUpdate<'_> {
             if let Some(original_root_rels) = self.package.get("_rels/.rels") {
                 let root = parse_part(original_root_rels, "_rels/.rels", self.context)?;
                 let existing = parse_relationships(&root);
-                if !existing
-                    .iter()
-                    .any(|rel| !rel.external && rel.kind.as_str() == CORE_REL_KIND)
-                {
+                if !existing.iter().any(|rel| {
+                    !rel.external && rel.kind.as_str() == crate::cold::get(crate::cold::REL_CORE)
+                }) {
                     let next_id = existing
                         .iter()
                         .filter_map(|rel| rel.id.strip_prefix("rId")?.parse::<u64>().ok())
@@ -652,7 +650,7 @@ impl PackageUpdate<'_> {
                         .map_or(1, |id| id.saturating_add(1));
                     let rel = Relationship {
                         id: weavon_ast::join_text!("rId", next_id).into_text(),
-                        kind: CORE_REL_KIND.into_text(),
+                        kind: crate::cold::get(crate::cold::REL_CORE).into_text(),
                         target: core.to_owned().into_text(),
                         external: false,
                     };

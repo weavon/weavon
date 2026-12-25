@@ -161,8 +161,8 @@ impl Renderer<'_> {
         let look = first_row * 0x20 + first_col * 0x80;
         let mut look_hex = String::with_capacity(4);
         weavon_data::push_hex(&mut look_hex, u64::from(look), 4, true);
-        tbl.fill(
-            "<w:tblLook w:firstRow=\"\0\" w:lastRow=\"0\" w:firstColumn=\"\0\" w:lastColumn=\"0\" w:noHBand=\"0\" w:noVBand=\"0\" w:val=\"\0\" />",
+        tbl.fill_cold(
+            crate::cold::TBL_LOOK,
             &[
                 Arg::U64(u64::from(first_row)),
                 Arg::U64(u64::from(first_col)),
@@ -199,17 +199,8 @@ impl Renderer<'_> {
         }
         tbl.raw("</w:tblGrid>");
         let mut active = vec![Span::default(); cols];
-        let sections = std::iter::once((table.head.rows.as_slice(), true, 0))
-            .chain(table.bodies.iter().flat_map(|body| {
-                let row_head = span_width(body.row_head_columns, cols, 0);
-                [
-                    (body.head.as_slice(), false, 0),
-                    (body.body.as_slice(), false, row_head),
-                ]
-            }))
-            .chain(std::iter::once((table.foot.rows.as_slice(), false, 0)));
         let mut remaining_rows = num_rows;
-        for (rows, header, row_head) in sections {
+        let mut emit_section = |rows: &[Row], header: bool, row_head: usize| -> Result<()> {
             for (index, row) in rows.iter().enumerate() {
                 let spec = RowSpec {
                     row,
@@ -224,7 +215,15 @@ impl Renderer<'_> {
                 self.table_row(&mut tbl, table, spec, &mut active, table_flow, depth + 1)?;
                 remaining_rows -= 1;
             }
+            Ok(())
+        };
+        emit_section(&table.head.rows, true, 0)?;
+        for body in &table.bodies {
+            let row_head = span_width(body.row_head_columns, cols, 0);
+            emit_section(&body.head, false, 0)?;
+            emit_section(&body.body, false, row_head)?;
         }
+        emit_section(&table.foot.rows, false, 0)?;
         tbl.raw("</w:tbl>");
         Ok(Some(tbl))
     }
@@ -413,7 +412,7 @@ impl Renderer<'_> {
     fn open_figure_table(&self, content: &mut Xml) {
         content.raw(r#"<w:tbl><w:tblPr><w:tblStyle w:val=""#);
         content.escaped(self.styles.id(Kind::Table, "FigureTable"));
-        content.raw(r#"" /><w:tblW w:type="auto" w:w="0" /><w:jc w:val="center" /><w:tblLook w:firstRow="0" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" /></w:tblPr>"#);
+        content.raw_cold(crate::cold::FIG_TBL_MID);
     }
 
     /// Writes the row of a figure table: one cell for each block.
@@ -541,8 +540,8 @@ impl Renderer<'_> {
         self.open_paragraph(out, &mut flow, None);
         let bookmarks: Vec<_> = names.iter().map(|name| self.bookmark(out, name)).collect();
         flow.run.text(out, &weavon_data::concat2(&label, "\u{a0}"));
-        out.fill(
-            "<w:fldSimple w:instr=\"SEQ \0 \\* ARABIC \"><w:r><w:t>\0</w:t></w:r></w:fldSimple>",
+        out.fill_cold(
+            crate::cold::SEQ_FIELD,
             &[Arg::Raw(field_name), Arg::U64(number as u64)],
         );
         for bookmark in bookmarks.into_iter().rev() {
@@ -729,5 +728,5 @@ fn pandoc_grid_width(fraction: f64) -> f64 {
 }
 
 fn table_limit() -> Error {
-    crate::writer::parse_err("DOCX table exceeds the cell limit.")
+    crate::writer::parse_err(crate::cold::get(crate::cold::ERR_TABLE_LIMIT))
 }

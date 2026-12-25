@@ -8,22 +8,13 @@ use weavon_archive::xml::{QName, XmlElement, XmlNode, escape_xml_text_apos};
 
 pub(super) const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 pub(super) const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-pub(super) const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 pub(super) const DECL: &str = r#"<?xml version="1.0" encoding="UTF-8"?>"#;
-pub(super) const WORD_NAMESPACES: &str = concat!(
-    r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
-    r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" "#,
-    r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
-    r#"xmlns:o="urn:schemas-microsoft-com:office:office" "#,
-    r#"xmlns:v="urn:schemas-microsoft-com:vml" "#,
-    r#"xmlns:w10="urn:schemas-microsoft-com:office:word" "#,
-    r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
-    r#"xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" "#,
-    r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing""#,
-);
+pub(super) fn word_namespaces() -> &'static str {
+    crate::cold::get(crate::cold::WORD_NAMESPACES)
+}
 
 pub(super) fn size_error() -> weavon_core::error::BoxError {
-    crate::writer::parse_err("DOCX output exceeds the byte limit.").into()
+    crate::writer::parse_err(crate::cold::get(crate::cold::ERR_SIZE_LIMIT)).into()
 }
 
 #[derive(Clone)]
@@ -112,6 +103,16 @@ impl Xml {
         if self.budget.charge(self.content.len() - start).is_err() {
             self.content.truncate_at(start);
         }
+    }
+
+    #[inline(never)]
+    pub(super) fn raw_cold(&mut self, slot: usize) {
+        self.raw(crate::cold::get(slot));
+    }
+
+    #[inline(never)]
+    pub(super) fn fill_cold(&mut self, slot: usize, args: &[Arg<'_>]) {
+        self.fill(crate::cold::get(slot), args);
     }
 
     #[inline(never)]

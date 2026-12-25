@@ -656,9 +656,7 @@ impl Renderer<'_> {
         match weavon_math::to_omml(kind, tex, max_depth) {
             Ok(xml) => {
                 if kind == MathType::DisplayMath {
-                    out.raw(
-                        r#"<m:oMathPara><m:oMathParaPr><m:jc m:val="center" /></m:oMathParaPr>"#,
-                    );
+                    out.raw_cold(crate::cold::MATH_PARA_OPEN);
                 }
                 out.raw(&xml);
                 if kind == MathType::DisplayMath {

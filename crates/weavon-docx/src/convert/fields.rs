@@ -42,6 +42,20 @@ pub(super) fn has_whole_fields(items: &[RawInline]) -> bool {
     open == 0
 }
 
+#[cold]
+#[inline(never)]
+fn field_depth_error(max_depth: usize) -> weavon_core::error::BoxError {
+    Error::Parse(
+        weavon_data::wrap_u64(
+            crate::cold::get(crate::cold::ERR_FIELD_DEPTH),
+            max_depth as u64,
+            " levels",
+        )
+        .into_text(),
+    )
+    .into()
+}
+
 impl<'a, 'b> Converter<'a, 'b> {
     pub(super) fn resolve_fields(
         &mut self,
@@ -63,15 +77,7 @@ impl<'a, 'b> Converter<'a, 'b> {
     ) -> Result<Vec<RawInline>> {
         let max_depth = self.context.limits.max_nesting_depth;
         if field_depth > max_depth {
-            return Err(Error::Parse(
-                weavon_ast::join_text!(
-                    "DOCX field nesting exceeded limit of ",
-                    max_depth,
-                    " levels"
-                )
-                .into_text(),
-            )
-            .into());
+            return Err(field_depth_error(max_depth));
         }
         let mut out: Vec<RawInline> = Vec::with_capacity(items.len());
         let mut stack: Vec<ActiveFieldSlot> = Vec::new();
@@ -81,15 +87,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             match item {
                 RawInline::FldBegin => {
                     if field_depth + stack.len() >= max_depth {
-                        return Err(Error::Parse(
-                            weavon_ast::join_text!(
-                                "DOCX field nesting exceeded limit of ",
-                                max_depth,
-                                " levels"
-                            )
-                            .into_text(),
-                        )
-                        .into());
+                        return Err(field_depth_error(max_depth));
                     }
                     stack.push(ActiveFieldSlot {
                         instr: String::new(),
@@ -223,7 +221,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             {
                 self.has_hash_links = true;
                 vec![RawInline::Link {
-                    target: format!("#{anchor}").into_text(),
+                    target: weavon_data::concat2("#", &anchor).into_text(),
                     title: Text::default(),
                     items: result,
                 }]
@@ -424,7 +422,12 @@ impl<'a, 'b> Converter<'a, 'b> {
                         ),
                     );
                 }
-                self.references.insert(text_from(&r.id), meta);
+                let id = text_from(&r.id);
+                if let Some((_, existing)) = self.references.iter_mut().find(|(k, _)| *k == id) {
+                    *existing = meta;
+                } else {
+                    self.references.push((id, meta));
+                }
             }
         }
     }
@@ -432,7 +435,7 @@ impl<'a, 'b> Converter<'a, 'b> {
     /// Preserves a citation item's Zotero `uris` in native mode even when
     /// `itemData` is absent, so live re-export keeps the original Zotero URI.
     fn add_uris_only_reference(&mut self, id: &str, uris: &[String]) {
-        if self.references.contains_key(id) {
+        if self.references.iter().any(|(k, _)| k.as_str() == id) {
             return;
         }
         let mut map = std::collections::BTreeMap::new();
@@ -446,7 +449,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             ),
         );
         self.references
-            .insert(text_from(id), MetaValue::MetaMap(map));
+            .push((text_from(id), MetaValue::MetaMap(map)));
     }
 }
 

@@ -72,9 +72,9 @@ pub(super) fn publish(
     paths.sort_cold();
     paths.dedup();
     if paths.len() != edits.len() {
-        return Err(DocxEditError::verify_box(
+        return Err(DocxEditError::verify_cold(
             None,
-            "the edit changes one part twice",
+            crate::cold::VER_PART_TWICE,
         ));
     }
     let mut added: Vec<String> = edits
@@ -117,17 +117,17 @@ pub(super) fn publish(
         .filter(|path| added.binary_search(path).is_err())
         .collect();
     if changed != replaced || new != added || !output.removed_parts.is_empty() {
-        return Err(DocxEditError::verify_box(
+        return Err(DocxEditError::verify_cold(
             None,
-            "the written package does not change exactly the edited parts",
+            crate::cold::VER_EXACT_PARTS,
         ));
     }
     let mut written = Archive::open(&output.bytes, limits)?;
     let untouched_entries = check_copies(source, &written, &replaced, &output.added_parts, limits)?;
     if untouched_entries != output.kept_count {
-        return Err(DocxEditError::verify_box(
+        return Err(DocxEditError::verify_cold(
             None,
-            "the count of copied entries is not the count of the writer",
+            crate::cold::VER_COPIED_COUNT,
         ));
     }
     let result = Revision::new(
@@ -175,9 +175,9 @@ fn check_copies(
     }
     for (entry, name) in written.raw_entries().skip(source.len()).zip(added) {
         if entry?.name() != name.as_bytes() {
-            return Err(DocxEditError::verify_box(
+            return Err(DocxEditError::verify_cold(
                 Some(name),
-                "an added part is not after the source entries",
+                crate::cold::VER_ADDED_AFTER,
             ));
         }
     }
@@ -186,9 +186,9 @@ fn check_copies(
         let (old, new) = (old?, new?);
         let name = String::from_utf8_lossy(old.name());
         if old.name() != new.name() {
-            return Err(DocxEditError::verify_box(
+            return Err(DocxEditError::verify_cold(
                 Some(&name),
-                "the written entry at this position has another name",
+                crate::cold::VER_ENTRY_NAME,
             ));
         }
         if std::str::from_utf8(old.name()).is_ok_and(|name| changed.contains(&name)) {
@@ -200,9 +200,9 @@ fn check_copies(
             && central::moved(old.central_header(), new.local_header_offset()).as_deref()
                 == Some(new.central_header());
         if !same {
-            return Err(DocxEditError::verify_box(
+            return Err(DocxEditError::verify_cold(
                 Some(&name),
-                "the written entry is not a byte copy of the source entry",
+                crate::cold::VER_BYTE_COPY,
             ));
         }
         untouched += 1;
@@ -217,17 +217,17 @@ fn check_part(
     limits: ArchiveLimits,
 ) -> EditResult<Vec<DocxParagraph>> {
     let path = part.path.as_str();
-    let bytes = written.read(path)?.ok_or_else(|| {
-        DocxEditError::verify_box(Some(path), "the written package has no such part")
-    })?;
+    let bytes = written
+        .read(path)?
+        .ok_or_else(|| DocxEditError::verify_cold(Some(path), crate::cold::VER_NO_SUCH_PART))?;
     if Sha256Digest::of(&bytes) != part.digest {
-        return Err(DocxEditError::verify_box(
+        return Err(DocxEditError::verify_cold(
             Some(path),
-            "the written part is not the edited part",
+            crate::cold::VER_NOT_EDITED,
         ));
     }
     let text = std::str::from_utf8(&bytes)
-        .map_err(|_| DocxEditError::verify_box(Some(path), "the part is not UTF-8"))?;
+        .map_err(|_| DocxEditError::verify_cold(Some(path), crate::cold::VER_NOT_UTF8))?;
     parse(text, &xml_limits(limits), XmlOptions::default()).map_err(|error| {
         let mut msg = String::new();
         push_parts(

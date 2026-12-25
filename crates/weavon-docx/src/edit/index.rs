@@ -154,9 +154,9 @@ impl FreshParaIds {
                 return Ok(id);
             }
         }
-        Err(DocxEditError::verify_box(
+        Err(DocxEditError::verify_cold(
             Some(part),
-            "the package has no free w14:paraId",
+            crate::cold::VER_NO_FREE_PARA_ID,
         ))
     }
 }
@@ -184,9 +184,9 @@ impl FreshIds {
                 }
             }
             if self.wrapped {
-                return Err(DocxEditError::verify_box(
+                return Err(DocxEditError::verify_cold(
                     None,
-                    "the package has no free w:id",
+                    crate::cold::VER_NO_FREE_ID,
                 ));
             }
             self.wrapped = true;
@@ -300,7 +300,7 @@ impl<'a> Package<'a> {
                     DocxEditError::malformed(
                         PACKAGE_RELATIONSHIPS,
                         0,
-                        "the package has no officeDocument relationship",
+                        crate::cold::get(crate::cold::VER_NO_OFFICE_REL),
                     )
                 })?,
         };
@@ -355,7 +355,7 @@ impl<'a> Package<'a> {
         self.parts
             .first()
             .filter(|part| part.kind == PartKind::Document)
-            .ok_or_else(|| DocxEditError::verify_box(None, "the package has no main part"))
+            .ok_or_else(|| DocxEditError::verify_cold(None, crate::cold::VER_NO_MAIN_PART))
     }
 
     pub(super) fn fresh_ids(&self) -> FreshIds {
@@ -453,7 +453,7 @@ pub(super) fn index_part(
                     DocxEditError::malformed(
                         path,
                         node.range.start,
-                        "the part has too many paragraphs",
+                        crate::cold::get(crate::cold::VER_TOO_MANY_PARAS),
                     )
                 })?;
             let text = runs.text(at).to_owned();

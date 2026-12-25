@@ -186,9 +186,9 @@ impl Styles {
                 let outline_s = weavon_data::usize_str(outline);
                 let size_s = weavon_data::usize_str(size);
                 weavon_data::concat_slices(&[
-                    r#"<w:basedOn w:val="Normal" /><w:pPr><w:keepNext /><w:keepLines /><w:spacing w:before="300" w:after="100" /><w:outlineLvl w:val=""#,
+                    crate::cold::get(crate::cold::NATIVE_HEADING_OPEN),
                     &outline_s,
-                    r#"" /></w:pPr><w:rPr><w:b /><w:bCs /><w:color w:val="17344A" /><w:sz w:val=""#,
+                    crate::cold::get(crate::cold::NATIVE_HEADING_MID),
                     &size_s,
                     r#"" /><w:szCs w:val=""#,
                     &size_s,
@@ -242,12 +242,7 @@ impl Styles {
         let table = if builtin_native {
             weavon_data::cold::get(weavon_data::cold::DOCX_STYLES_TABLE)
         } else {
-            concat!(
-                r#"<w:tblPr><w:tblInd w:w="0" w:type="dxa" /><w:tblCellMar><w:top w:w="0" w:type="dxa" />"#,
-                r#"<w:left w:w="108" w:type="dxa" /><w:bottom w:w="0" w:type="dxa" /><w:right w:w="108" w:type="dxa" />"#,
-                r#"</w:tblCellMar></w:tblPr><w:tblStylePr w:type="firstRow"><w:tcPr><w:tcBorders>"#,
-                r#"<w:bottom w:val="single" /></w:tcBorders><w:vAlign w:val="bottom" /></w:tcPr></w:tblStylePr>"#
-            )
+            crate::cold::get(crate::cold::COMPAT_TABLE_PROPS)
         };
         styles.standard(Kind::Table, "Table", "Table", table, reference.is_none());
         budget.check()?;
@@ -382,12 +377,7 @@ impl Styles {
             return;
         }
         let base = self.id(Kind::Paragraph, "BlockText").to_owned();
-        let properties = concat!(
-            r#"<w:pPr><w:keepLines /><w:shd w:val="clear" w:fill="F0F4F7" />"#,
-            r#"<w:spacing w:before="100" w:after="100" w:line="260" /><w:wordWrap w:val="off" /></w:pPr>"#,
-            r#"<w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:eastAsia="Consolas" w:cs="Consolas" />"#,
-            r#"<w:color w:val="233546" /><w:sz w:val="19" /><w:szCs w:val="19" /></w:rPr>"#,
-        );
+        let properties = crate::cold::get(crate::cold::BQ_SOURCE_CODE_PROPS);
         self.styled(
             Kind::Paragraph,
             id,
@@ -503,11 +493,9 @@ impl Styles {
 fn compat_heading(level: usize, heading: &Heading) -> String {
     let outline = level - 1;
     let mut out = String::with_capacity(256);
-    out.push_str(
-        r#"<w:basedOn w:val="Normal" /><w:next w:val="BodyText" /><w:link w:val="Heading"#,
-    );
+    out.push_str(crate::cold::get(crate::cold::COMPAT_HEADING_OPEN));
     weavon_data::push_usize(&mut out, level);
-    out.push_str(r#"Char" /><w:qFormat /><w:pPr><w:keepNext /><w:keepLines /><w:spacing"#);
+    out.push_str(crate::cold::get(crate::cold::COMPAT_HEADING_MID));
     if let Some(before) = heading.before {
         weavon_data::push_wrap_u64(&mut out, " w:before=\"", u64::from(before), "\"");
     }
@@ -568,12 +556,12 @@ fn doc_defaults(native: bool, language: Option<&DefaultLanguage>) -> String {
         (inner("<w:rPr>", "</w:rPr>"), inner("<w:pPr>", "</w:pPr>"))
     } else {
         (
-            r#"<w:rFonts w:ascii="Aptos" w:hAnsi="Aptos" /><w:sz w:val="24" /><w:szCs w:val="24" />"#,
+            crate::cold::get(crate::cold::COMPAT_DOC_DEFAULTS_RUN),
             r#"<w:spacing w:after="200" />"#,
         )
     };
     weavon_data::concat_slices(&[
-        "<w:docDefaults><w:rPrDefault><w:rPr>",
+        crate::cold::get(crate::cold::DOC_DEFAULTS_OPEN),
         run,
         "<w:lang w:val=\"",
         latin,
@@ -581,9 +569,9 @@ fn doc_defaults(native: bool, language: Option<&DefaultLanguage>) -> String {
         east_asian,
         "\" w:bidi=\"",
         bidi,
-        "\" /></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr>",
+        crate::cold::get(crate::cold::DOC_DEFAULTS_CLOSE),
         paragraph,
-        "</w:pPr></w:pPrDefault></w:docDefaults>",
+        crate::cold::get(crate::cold::DOC_DEFAULTS_END),
     ])
 }
 

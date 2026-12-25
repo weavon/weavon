@@ -140,7 +140,7 @@ impl Renderer<'_> {
             }
             Block::HorizontalRule => {
                 out.element();
-                out.raw(r#"<w:p><w:r><w:pict><v:rect style="width:0;height:1.5pt" o:hralign="center" o:hrstd="t" o:hr="t" /></w:pict></w:r></w:p>"#);
+                out.raw_cold(crate::cold::HR_XML);
                 self.first = true;
                 Ok(())
             }
@@ -478,9 +478,9 @@ impl Renderer<'_> {
         self.paragraph_mark_change(out);
         out.raw("</w:pPr>");
         if std::mem::take(&mut flow.note) {
-            out.raw("<w:r>\n  <w:rPr>\n    <w:rStyle w:val=\"");
+            out.raw_cold(crate::cold::FOOTNOTE_REF_OPEN);
             out.escaped(self.styles.id(Kind::Character, "FootnoteReference"));
-            out.raw("\" />\n  </w:rPr>\n  <w:footnoteRef />\n</w:r>");
+            out.raw_cold(crate::cold::FOOTNOTE_REF_CLOSE);
             flow.run.text(out, " ");
         }
         self.first = false;

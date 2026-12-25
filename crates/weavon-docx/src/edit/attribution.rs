@@ -110,16 +110,13 @@ fn push_attribute_value(value: &str, out: &mut String) {
 
 impl fmt::Display for AttributionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use crate::cold::{self, write_fmt};
         match self {
-            AttributionError::EmptyAuthor => f.write_str("the author is empty"),
-            AttributionError::InvalidChar { offset } => write!(
-                f,
-                "the author has a character that XML 1.0 does not allow at byte {offset}"
-            ),
-            AttributionError::Date(date) => write!(
-                f,
-                "the date {date} is not an ISO 8601 date and time such as 2026-12-17T09:30:00Z"
-            ),
+            AttributionError::EmptyAuthor => f.write_str(cold::get(cold::FMT_ATTR_EMPTY)),
+            AttributionError::InvalidChar { offset } => {
+                write_fmt(f, cold::FMT_ATTR_INVALID_CHAR, &[offset])
+            }
+            AttributionError::Date(date) => write_fmt(f, cold::FMT_ATTR_DATE, &[date]),
         }
     }
 }

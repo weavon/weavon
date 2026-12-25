@@ -84,17 +84,6 @@ impl Numbering {
     /// that it does not use, and no other child of the reference root.
     pub(super) fn finish(self, reference: Option<XmlDoc>, budget: &Budget) -> Result<String> {
         let native = self.native_offsets.is_some();
-        let kept = |local: &'static str, attr: &'static str, limit: i64| {
-            reference.iter().flat_map(move |reference| {
-                reference.root.children_ns(W, local).filter(move |el| {
-                    el.attr(W, attr)
-                        .and_then(|id| id.parse::<i64>().ok())
-                        .is_some_and(|id| native || id < limit)
-                })
-            })
-        };
-        let mut abstracts = kept("abstractNum", "abstractNumId", 990);
-        let mut nums = kept("num", "numId", 1000);
         let mut out = budget.xml();
         out.raw(DECL);
         match &reference {
@@ -102,15 +91,29 @@ impl Numbering {
             None => out.fill("<w:numbering xmlns:w=\"\0\"", &[Arg::Raw(W)]),
         }
         out.raw(">");
-        if native && let Some(reference) = &reference {
-            let mut bullets = reference.root.children_ns(W, "numPicBullet");
-            write_elements(&mut out, &mut bullets);
+        if let Some(reference) = &reference {
+            if native {
+                let mut bullets = reference.root.children_ns(W, "numPicBullet");
+                write_elements(&mut out, &mut bullets);
+            }
+            let mut abstracts = reference.root.children_ns(W, "abstractNum").filter(|el| {
+                el.attr(W, "abstractNumId")
+                    .and_then(|id| id.parse::<i64>().ok())
+                    .is_some_and(|id| native || id < 990)
+            });
+            write_elements(&mut out, &mut abstracts);
         }
-        write_elements(&mut out, &mut abstracts);
         for (id, marker) in self.definitions {
             definition(&mut out, id, marker);
         }
-        write_elements(&mut out, &mut nums);
+        if let Some(reference) = &reference {
+            let mut nums = reference.root.children_ns(W, "num").filter(|el| {
+                el.attr(W, "numId")
+                    .and_then(|id| id.parse::<i64>().ok())
+                    .is_some_and(|id| native || id < 1000)
+            });
+            write_elements(&mut out, &mut nums);
+        }
         for (id, abstract_id, start) in self.instances {
             out.fill(
                 "<w:num w:numId=\"\0\"><w:abstractNumId w:val=\"\0\" />",
@@ -118,8 +121,8 @@ impl Numbering {
             );
             if let Some(start) = start {
                 for level in 0..9u64 {
-                    out.fill(
-                        "<w:lvlOverride w:ilvl=\"\0\"><w:startOverride w:val=\"\0\" /></w:lvlOverride>",
+                    out.fill_cold(
+                        crate::cold::LVL_OVERRIDE,
                         &[Arg::U64(level), Arg::I64(start)],
                     );
                 }
@@ -163,8 +166,8 @@ fn definition(out: &mut Xml, id: i64, marker: Marker) {
     }
     nsid.push('A');
     nsid.push_str(&digits);
-    out.fill(
-        "<w:abstractNum w:abstractNumId=\"\0\"><w:nsid w:val=\"\0\" /><w:multiLevelType w:val=\"multilevel\" />",
+    out.fill_cold(
+        crate::cold::ABSTRACT_NUM_OPEN,
         &[Arg::I64(id), Arg::Raw(&nsid)],
     );
     for level in 0..9 {
@@ -206,14 +209,14 @@ fn definition(out: &mut Xml, id: i64, marker: Marker) {
                 );
             }
         }
-        out.fill(
-            "<w:lvlJc w:val=\"left\" /><w:pPr><w:ind w:left=\"\0\" w:hanging=\"360\" /></w:pPr>",
+        out.fill_cold(
+            crate::cold::LVL_IND,
             &[Arg::U64((720 * (level + 1)) as u64)],
         );
         if marker == Marker::Bullet {
             let font = ["Symbol", "Courier New", "Wingdings"][level % 3];
-            out.fill(
-                "<w:rPr><w:rFonts w:ascii=\"\0\" w:hAnsi=\"\0\" w:cs=\"\0\" w:hint=\"default\" /></w:rPr>",
+            out.fill_cold(
+                crate::cold::LVL_RFONTS,
                 &[Arg::Raw(font), Arg::Raw(font), Arg::Raw(font)],
             );
         }

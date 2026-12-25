@@ -197,7 +197,7 @@ fn paragraph<'p>(
             Some((found.part, node))
         });
     let (part, node) =
-        anchor.ok_or_else(|| DocxEditError::verify_box(None, "the anchor names no paragraph"))?;
+        anchor.ok_or_else(|| DocxEditError::verify_cold(None, crate::cold::VER_NO_PARA_ANCHOR))?;
     let mut xml = String::new();
     Source::of(part)?.paragraph(node, text, para_ids, &mut xml)?;
     Ok(New {

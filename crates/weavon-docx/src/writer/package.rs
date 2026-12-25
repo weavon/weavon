@@ -19,7 +19,7 @@ pub(super) use source::{IdKind, for_each_word_id, write_source};
 use super::Renderer;
 use super::media::{fetch_url, is_file, is_web_url, resource_path};
 use super::xml::{
-    A, Arg, Budget, DECL, R, W, WORD_NAMESPACES, Xml, size_error, write_elements, write_pretty,
+    Arg, Budget, DECL, R, W, Xml, size_error, word_namespaces, write_elements, write_pretty,
 };
 
 const DOC: &str = "word/document.xml";
@@ -32,11 +32,6 @@ const NUMBERING: &str = "word/numbering.xml";
 const RELS_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 
 const STANDARD_RELS_COUNT: usize = 8;
-const STANDARD_RELS: &str = concat!(
-    "comments\0comments.xml\0footnotes\0footnotes.xml\0theme\0theme/theme1.xml\0",
-    "fontTable\0fontTable.xml\0webSettings\0webSettings.xml\0settings\0settings.xml\0",
-    "styles\0styles.xml\0numbering\0numbering.xml",
-);
 
 const OOXML_DOC_PREFIX: &str = "application/vnd.openxmlformats-officedocument.";
 
@@ -70,16 +65,6 @@ const SETTINGS: &str = "word/settings.xml";
 
 type PartReader<'a> = dyn FnMut(&str, &mut Context) -> Result<Option<Vec<u8>>> + 'a;
 
-const SETTINGS_NAMESPACES: &str = concat!(
-    r#"xmlns:o="urn:schemas-microsoft-com:office:office" "#,
-    r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
-    r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" "#,
-    r#"xmlns:v="urn:schemas-microsoft-com:vml" "#,
-    r#"xmlns:w10="urn:schemas-microsoft-com:office:word" "#,
-    r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
-    r#"xmlns:sl="http://schemas.openxmlformats.org/schemaLibrary/2006/main""#,
-);
-
 const COPIED: [&str; 5] = [
     SETTINGS,
     "docProps/app.xml",
@@ -87,10 +72,6 @@ const COPIED: [&str; 5] = [
     "word/fontTable.xml",
     "word/webSettings.xml",
 ];
-
-/// The section properties of the default reference document. The text
-/// nodes inside `w:footnotePr` stay in the output.
-const FALLBACK_SECTION: &str = "<w:sectPr><w:footnotePr>\n        <w:numRestart w:val=\"eachSect\" />\n      </w:footnotePr></w:sectPr>";
 
 pub(super) struct Reference {
     pub(super) section: String,
@@ -152,7 +133,7 @@ impl Reference {
             "<w:document xmlns:w=\"",
             W,
             "\"><w:body>",
-            FALLBACK_SECTION,
+            crate::cold::get(crate::cold::FALLBACK_SECTION),
             "</w:body></w:document>",
         );
         reference.read_section(&parse_part(fallback.as_bytes(), DOC, context)?, context)?;
@@ -273,7 +254,7 @@ impl Reference {
             }
         }
         for name in COPIED {
-            let kind = pairs(STANDARD_RELS)
+            let kind = pairs(crate::cold::get(crate::cold::STANDARD_RELS))
                 .find(|(_, target)| name.strip_prefix("word/") == Some(*target))
                 .map_or("", |(kind, _)| kind);
             let path = self.part_path(&doc_path, name, kind);
@@ -396,7 +377,9 @@ impl Reference {
 
     fn copy(&mut self, name: String, bytes: Vec<u8>, context: &Context) -> Result<()> {
         if self.parts.len() >= context.limits.max_archive_entries {
-            return Err(crate::writer::parse_err("DOCX archive entry limit exceeded.").into());
+            return Err(
+                crate::writer::parse_err(crate::cold::get(crate::cold::ERR_ENTRY_LIMIT)).into(),
+            );
         }
         self.used = self
             .used
@@ -474,7 +457,7 @@ impl Reference {
             return (self.relations.clone(), id);
         }
         let mut result = Vec::new();
-        for (kind, target) in pairs(STANDARD_RELS) {
+        for (kind, target) in pairs(crate::cold::get(crate::cold::STANDARD_RELS)) {
             result.push(relationship(id, kind, target, false));
             id += 1;
         }
@@ -540,7 +523,7 @@ fn checked_target(owner: &str, target: &str) -> Result<String> {
         .filter(|path| is_safe_media_path(path))
         .ok_or_else(|| {
             crate::writer::parse_err(&weavon_data::concat2(
-                "Invalid DOCX relationship target: ",
+                crate::cold::get(crate::cold::ERR_INVALID_REL),
                 target,
             ))
             .into()
@@ -591,7 +574,7 @@ fn parse_part_with(bytes: &[u8], name: &str, budget: &XmlBudget) -> Result<XmlDo
 
 fn zip_error(error: ArchiveError) -> Error {
     crate::writer::parse_err(&weavon_data::concat2(
-        "Could not process DOCX archive: ",
+        crate::cold::get(crate::cold::ERR_ARCHIVE_PROC),
         &error.to_string(),
     ))
 }
@@ -665,7 +648,7 @@ fn relationships_dyn<'a>(
 fn wrapped(budget: &Budget, tag: &str, prefix: &str, inner: Xml) -> Result<String> {
     let mut out = budget.xml();
     out.raw(DECL);
-    out.fill("<w:\0 \0", &[Arg::Raw(tag), Arg::Raw(WORD_NAMESPACES)]);
+    out.fill("<w:\0 \0", &[Arg::Raw(tag), Arg::Raw(word_namespaces())]);
     if prefix.is_empty() && inner.is_empty() {
         out.raw(" />");
     } else {
@@ -726,7 +709,7 @@ impl Renderer<'_> {
             relationship(1, "officeDocument", DOC, false),
             relationship(4, "extended-properties", "docProps/app.xml", false),
             Relationship {
-                kind: "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties".into_text(),
+                kind: crate::cold::get(crate::cold::REL_CORE).into_text(),
                 ..relationship(3, "core-properties", "docProps/core.xml", false)
             },
             relationship(5, "custom-properties", "docProps/custom.xml", false),
@@ -744,7 +727,9 @@ impl Renderer<'_> {
             .saturating_add(media.len())
             > max_entries
         {
-            return Err(crate::writer::parse_err("DOCX archive entry limit exceeded.").into());
+            return Err(
+                crate::writer::parse_err(crate::cold::get(crate::cold::ERR_ENTRY_LIMIT)).into(),
+            );
         }
         let mut archive = ArchiveWriter::with_input_limit(total);
         let mut write = |name: &str, bytes: &[u8]| {
@@ -812,7 +797,7 @@ impl Renderer<'_> {
         )?;
         write(
             "word/footnotes.xml",
-            wrapped(budget, "footnotes", super::notes::SEPARATORS, self.notes)?.as_bytes(),
+            wrapped(budget, "footnotes", super::notes::separators(), self.notes)?.as_bytes(),
         )?;
         write(
             "word/comments.xml",
@@ -873,7 +858,7 @@ fn settings_part(budget: &Budget, reference: &XmlDoc) -> Result<String> {
     let mut out = budget.xml();
     out.raw(DECL);
     out.raw("<w:settings ");
-    out.raw(SETTINGS_NAMESPACES);
+    out.raw_cold(crate::cold::SETTINGS_NAMESPACES);
     out.raw(">");
     for name in weavon_data::cold::get(weavon_data::cold::DOCX_SETTINGS_CHILDREN).split(' ') {
         let mut children = reference.root.children_ns(W, name).peekable();
@@ -913,9 +898,9 @@ fn content_types(
             .or_else(|| mime_from_extension(name))
             .unwrap_or_else(|| {
                 if name.starts_with("word/header") {
-                    "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"
+                    crate::cold::get(crate::cold::MIME_HEADER)
                 } else if name.starts_with("word/footer") {
-                    "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"
+                    crate::cold::get(crate::cold::MIME_FOOTER)
                 } else if name.ends_with(".xml") {
                     "application/xml"
                 } else {
@@ -953,103 +938,16 @@ fn content_type(out: &mut Xml, name: &str, mime: &str) {
 /// Word opens a file with no `compatibilityMode` in compatibility mode and
 /// lays it out with the rules of Word 2007.
 fn native_settings() -> String {
-    weavon_data::concat4(
-        DECL,
-        "<w:settings xmlns:w=\"",
-        W,
-        "\"><w:footnotePr><w:footnote w:id=\"-1\" /><w:footnote w:id=\"0\" /></w:footnotePr><w:compat><w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"15\" /></w:compat></w:settings>",
-    )
+    crate::cold::get(crate::cold::NATIVE_SETTINGS_XML).to_owned()
 }
 
 fn fallback(name: &str) -> String {
-    weavon_ast::match_name! { name,
-        "word/settings.xml" => weavon_data::concat4(
-            DECL,
-            "<w:settings xmlns:w=\"",
-            W,
-            "\"><w:footnotePr><w:footnote w:id=\"-1\" /><w:footnote w:id=\"0\" /></w:footnotePr></w:settings>",
-        ),
-        "docProps/app.xml" => weavon_data::concat2(
-            DECL,
-            r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" />"#,
-        ),
-        "word/theme/theme1.xml" => theme(),
-        "word/fontTable.xml" => weavon_data::concat4(
-            DECL,
-            "<w:fonts xmlns:w=\"",
-            W,
-            "\"><w:font w:name=\"Courier New\" /><w:font w:name=\"Symbol\" /></w:fonts>",
-        ),
-        _ => weavon_data::concat4(DECL, "<w:webSettings xmlns:w=\"", W, "\" />"),
-    }
-}
-
-fn theme() -> String {
-    let mut out = weavon_data::concat4(
-        DECL,
-        "<a:theme xmlns:a=\"",
-        A,
-        "\" name=\"Default\"><a:themeElements><a:clrScheme name=\"Default\">",
-    );
-    for (name, color) in [
-        ("dk1", "000000"),
-        ("lt1", "FFFFFF"),
-        ("dk2", "222222"),
-        ("lt2", "EEEEEE"),
-        ("accent1", "0066AA"),
-        ("accent2", "AA4422"),
-        ("accent3", "557733"),
-        ("accent4", "664488"),
-        ("accent5", "228888"),
-        ("accent6", "AA7733"),
-        ("hlink", "0563C1"),
-        ("folHlink", "7030A0"),
-    ] {
-        weavon_data::push_slices(
-            &mut out,
-            &[
-                "<a:",
-                name,
-                "><a:srgbClr val=\"",
-                color,
-                "\" /></a:",
-                name,
-                ">",
-            ],
-        );
-    }
-    out.push_str("</a:clrScheme><a:fontScheme name=\"Default\">");
-    for (tag, font) in [("majorFont", "Arial"), ("minorFont", "Arial")] {
-        weavon_data::push_slices(
-            &mut out,
-            &[
-                "<a:",
-                tag,
-                "><a:latin typeface=\"",
-                font,
-                "\" /><a:ea typeface=\"\" /><a:cs typeface=\"\" /></a:",
-                tag,
-                ">",
-            ],
-        );
-    }
-    out.push_str("</a:fontScheme><a:fmtScheme name=\"Default\">");
-    for tag in [
-        "fillStyleLst",
-        "lnStyleLst",
-        "effectStyleLst",
-        "bgFillStyleLst",
-    ] {
-        weavon_data::push3(&mut out, "<a:", tag, ">");
-        for _ in 0..3 {
-            match tag {
-                "lnStyleLst" => out.push_str(r#"<a:ln w="9525"><a:solidFill><a:schemeClr val="phClr" /></a:solidFill></a:ln>"#),
-                "effectStyleLst" => out.push_str("<a:effectStyle><a:effectLst /></a:effectStyle>"),
-                _ => out.push_str(r#"<a:solidFill><a:schemeClr val="phClr" /></a:solidFill>"#),
-            }
-        }
-        weavon_data::push3(&mut out, "</a:", tag, ">");
-    }
-    out.push_str("</a:fmtScheme></a:themeElements></a:theme>");
-    out
+    let slot = weavon_ast::match_name! { name,
+        "word/settings.xml" => crate::cold::FALLBACK_SETTINGS_XML,
+        "docProps/app.xml" => crate::cold::FALLBACK_APP_XML,
+        "word/theme/theme1.xml" => crate::cold::THEME_XML,
+        "word/fontTable.xml" => crate::cold::FALLBACK_FONT_TABLE_XML,
+        _ => crate::cold::FALLBACK_WEB_SETTINGS_XML,
+    };
+    crate::cold::get(slot).to_owned()
 }

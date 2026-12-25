@@ -4,13 +4,12 @@ use weavon_ast::{Attr, Block, Inline};
 use super::blocks::Flow;
 use super::inlines::Run;
 use super::styles::Kind;
-use super::xml::{Arg, WORD_NAMESPACES, Xml};
+use super::xml::{Arg, Xml, word_namespaces};
 use super::{LinkPart, Renderer};
 
-pub(super) const SEPARATORS: &str = concat!(
-    r#"<w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator /></w:r></w:p></w:footnote>"#,
-    r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator /></w:r></w:p></w:footnote>"#,
-);
+pub(super) fn separators() -> &'static str {
+    crate::cold::get(crate::cold::FOOTNOTE_SEPARATORS)
+}
 
 impl Renderer<'_> {
     pub(super) fn note(&mut self, out: &mut Xml, blocks: &[Block], depth: usize) -> Result<()> {
@@ -18,7 +17,7 @@ impl Renderer<'_> {
         let mut note = self.budget.xml();
         note.fill("<w:footnote w:id=\"\0\"", &[Arg::U64(id)]);
         if self.part_links.is_some() {
-            note.fill(" \0", &[Arg::Raw(WORD_NAMESPACES)]);
+            note.fill(" \0", &[Arg::Raw(word_namespaces())]);
         }
         note.raw(">");
         let mut flow = Flow {
@@ -145,7 +144,7 @@ impl Renderer<'_> {
             comment.fill(" w:date=\"\0\"", &[Arg::Esc(&date)]);
         }
         if self.part_links.is_some() {
-            comment.fill(" \0", &[Arg::Raw(WORD_NAMESPACES)]);
+            comment.fill(" \0", &[Arg::Raw(word_namespaces())]);
         }
         comment.raw(">");
         let first = self.first;

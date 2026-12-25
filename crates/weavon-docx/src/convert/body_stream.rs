@@ -20,7 +20,7 @@ impl BodySink for BodyStream<'_, '_, '_> {
     fn root(&mut self, root: ElemRef<'_>, arena: &Arena) -> Result<SymId> {
         let main_ns = DocxNs::from_arena(arena);
         if main_ns.w_uri == 0 || !main_ns.is_w(root, "document") || root.prefix() != Some("w") {
-            return Err(Error::Some(DOC_ERROR.into_text()).into());
+            return Err(Error::Some(doc_error().into_text()).into());
         }
         self.ns = main_ns;
         Ok(main_ns.w_uri)

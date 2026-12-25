@@ -111,8 +111,8 @@ impl Renderer<'_> {
                 }
             };
             let alt = stringify(alt);
-            out.fill(
-                "<w:r><w:drawing><wp:inline><wp:extent cx=\"\0\" cy=\"\0\" /><wp:effectExtent b=\"0\" l=\"0\" r=\"0\" t=\"0\" /><wp:docPr descr=\"\0\" title=\"\0\" id=\"\0\" name=\"Picture\" /><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr descr=\"\0\" id=\"\0\" name=\"Picture\" /><pic:cNvPicPr><a:picLocks noChangeArrowheads=\"1\" noChangeAspect=\"1\" /></pic:cNvPicPr></pic:nvPicPr><pic:blipFill>",
+            out.fill_cold(
+                crate::cold::IMG_OPEN,
                 &[
                     Arg::I64(cx),
                     Arg::I64(cy),
@@ -132,16 +132,10 @@ impl Renderer<'_> {
                     if let Some(png) = png {
                         out.fill(" r:embed=\"rId\0\"", &[Arg::U64(png)]);
                     }
-                    out.fill(
-                        "><a:extLst><a:ext uri=\"{28A0092B-C50C-407E-A947-70E740481C1C}\"><a14:useLocalDpi xmlns:a14=\"http://schemas.microsoft.com/office/drawing/2010/main\" val=\"0\" /></a:ext><a:ext uri=\"{96DAC541-7B7A-43D3-8B79-37D633B846F1}\"><asvg:svgBlip xmlns:asvg=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" r:embed=\"rId\0\" /></a:ext></a:extLst></a:blip>",
-                        &[Arg::U64(id)],
-                    );
+                    out.fill_cold(crate::cold::IMG_SVG_EXT, &[Arg::U64(id)]);
                 }
             }
-            out.fill(
-                "<a:stretch><a:fillRect /></a:stretch></pic:blipFill><pic:spPr bwMode=\"auto\"><a:xfrm><a:off x=\"0\" y=\"0\" /><a:ext cx=\"\0\" cy=\"\0\" /></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst /></a:prstGeom><a:noFill /><a:ln w=\"9525\"><a:noFill /><a:headEnd /><a:tailEnd /></a:ln></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>",
-                &[Arg::I64(cx), Arg::I64(cy)],
-            );
+            out.fill_cold(crate::cold::IMG_CLOSE, &[Arg::I64(cx), Arg::I64(cy)]);
         }
         bookmark_end(out, bookmark);
         Ok(())
