@@ -20,9 +20,11 @@ use crate::block::{SPACE, escape_uri};
 mod abbreviations;
 mod attributes;
 mod scripts;
+mod spans;
 
 pub(crate) use abbreviations::join_abbreviations;
 pub(crate) use attributes::parse_attributes;
+use spans::bare_email_len;
 
 impl<'a, 's> ColdInl<'_, 'a, 's> {
     #[inline(always)]

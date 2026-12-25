@@ -36,12 +36,12 @@ mod section_tests;
 #[cfg(test)]
 mod span_tests;
 mod tables;
+pub(crate) mod tokens;
 #[cfg(test)]
 mod wave9_tests;
 mod yaml;
 
 pub(crate) use weavon_markdown_core::step;
-pub(crate) use weavon_markdown_core::tokens;
 #[cfg(test)]
 pub(crate) use weavon_markdown_core::{CACHE_MISMATCHES, STEPS, check_cache};
 

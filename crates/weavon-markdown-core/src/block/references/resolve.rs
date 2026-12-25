@@ -1,5 +1,5 @@
 use super::*;
-use crate::labels::Labels;
+use crate::tables::GRID_MARK;
 
 impl Parser {
     pub(in crate::block) fn resolve_document(
@@ -11,7 +11,9 @@ impl Parser {
         if !threads.is_some_and(|threads| threads.resolve(self, blocks, top_resolve)) {
             self.resolve_in_order(blocks, top_resolve);
         }
-        self.sort_log();
+        if !self.note_pos.is_empty() || !self.log.is_empty() {
+            (self.cold.sort_log)(self);
+        }
     }
 
     fn resolve_in_order(&mut self, blocks: &mut Vec<Block>, top_resolve: &[usize]) {
@@ -30,44 +32,6 @@ impl Parser {
             }
             self.depth -= 1;
         }
-    }
-
-    /// Adds the messages for unused notes, and puts the messages about notes
-    /// last.
-    fn sort_log(&mut self) {
-        if self.note_pos.is_empty() && self.log.is_empty() {
-            return;
-        }
-        let mut unused: Vec<(Text, SourcePos)> = Vec::new();
-        let mut known = Labels::default();
-        known.reserve(self.used_notes.len());
-        for key in std::mem::take(&mut self.used_notes) {
-            known.insert(key, ());
-        }
-        for (key, pos) in self.note_pos.iter().rev() {
-            if !known.contains(key) {
-                known.insert(key.clone(), ());
-                unused.push((key.clone(), pos.clone()));
-            }
-        }
-        if unused.is_empty() && self.log.is_empty() {
-            return;
-        }
-        unused.reverse();
-        let mut messages: Vec<LogMessage> = unused
-            .into_iter()
-            .map(|(key, pos)| LogMessage::NoteDefinedButNotUsed(key, pos))
-            .collect();
-        let mut others: Vec<LogMessage> = Vec::new();
-        for message in self.log.drain(..) {
-            if let LogMessage::DuplicateNoteReference(..) = message {
-                messages.push(message);
-            } else {
-                others.push(message);
-            }
-        }
-        others.extend(messages);
-        self.log = others;
     }
 
     pub fn resolve_blocks(&mut self, mut blocks: Vec<Block>) -> Vec<Block> {
@@ -117,46 +81,10 @@ impl Parser {
     }
 
     fn implicit_figure(&self, xs: &[Inline]) -> Option<Block> {
-        let [Inline::Image(b)] = xs else {
-            return None;
-        };
-        let (attr, alt, target) = &**b;
-        if !self.ext(Extension::ImplicitFigures) || alt.is_empty() {
+        if !matches!(xs, [Inline::Image(_)]) || !self.ext(Extension::ImplicitFigures) {
             return None;
         }
-        // An Obsidian embed stays an inline image: its alias is no caption.
-        if self.ext(Extension::XEmbeds) && attr.has_class("obsidian-embed") {
-            return None;
-        }
-        let mut image_attr = attr.clone();
-        let id = std::mem::take(&mut image_attr.id);
-        // The first `alt` value is the image description and the first
-        // `latex-placement` value moves to the figure. Each copy of the two
-        // keys leaves the image.
-        let first = |key: &str| {
-            image_attr
-                .attributes
-                .iter()
-                .find(|(k, _)| k == key)
-                .map(|(_, v)| v.clone())
-        };
-        let description = first("alt").map_or_else(|| alt.clone(), |text| words(&text));
-        let placement = first("latex-placement").map(|v| ("latex-placement".into(), v));
-        image_attr
-            .attributes
-            .retain(|(k, _)| k != "alt" && k != "latex-placement");
-        Some(Block::figure(
-            Attr::new(id, vec![], placement.into_iter().collect()),
-            Caption {
-                short: None,
-                long: vec![Block::Plain(alt.clone())],
-            },
-            vec![Block::Plain(vec![Inline::image(
-                image_attr,
-                description,
-                target.clone(),
-            )])],
-        ))
+        (self.cold.implicit_figure)(self, xs)
     }
 
     pub(in crate::block) fn resolve_block_in_place(&mut self, block: &mut Block) {

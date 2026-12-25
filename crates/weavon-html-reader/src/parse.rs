@@ -444,6 +444,11 @@ impl<'a> Parser<'a> {
     }
 
     #[inline]
+    pub(crate) fn at_close(&self, tag: Tag) -> bool {
+        self.is_close(self.pos, tag)
+    }
+
+    #[inline]
     pub(crate) fn is_close_at(&self, index: usize, tag: Tag) -> bool {
         self.is_close(index, tag)
     }

@@ -1,6 +1,7 @@
 //! Cold block rules and `ColdHooks` wiring for `weavon-markdown-core`.
 
 mod cold_blocks;
+mod cold_refs;
 mod html;
 mod html_containers;
 mod raw_ends;
@@ -453,6 +454,83 @@ fn hook_abbreviation(p: &mut Parser, lines: &[Ln]) -> Option<usize> {
     Cold(p).abbreviation(lines)
 }
 
+fn hook_finish_cold(p: &mut Parser, doc: &mut weavon_ast::Pandoc) {
+    Cold(p).finish_cold(doc);
+}
+fn hook_reference(p: &mut Parser, lines: &[Ln]) -> Option<usize> {
+    Cold(p).reference(lines)
+}
+fn hook_note_definition(p: &mut Parser, lines: &[Ln]) -> Result<Option<usize>> {
+    Cold(p).note_definition(lines)
+}
+fn hook_sort_log(p: &mut Parser) {
+    Cold(p).sort_log();
+}
+fn hook_split_pipes_slow(
+    p: &mut Parser,
+    line: &str,
+    extensions: Extensions,
+    out: &mut crate::tables::SmallBuf<(usize, usize)>,
+) -> bool {
+    crate::tables::split_pipes_slow(line, extensions, p, out)
+}
+fn hook_join_pipe_pi<'a>(
+    p: &mut Parser,
+    line: &str,
+    next_line: &mut dyn FnMut(usize) -> Option<&'a str>,
+    scanned_pi_end: &mut bool,
+) -> crate::tables::PipePiJoin {
+    crate::tables::join_pipe_pi(line, next_line, scanned_pi_end, p)
+}
+fn hook_inline_angle(inl: &mut crate::inline::Inl<'_, '_>, out: &mut Vec<Inline>) -> bool {
+    crate::inline::ColdInl(inl).angle(out)
+}
+fn hook_inline_bracketed_span(
+    inl: &mut crate::inline::Inl<'_, '_>,
+    attr: Attr,
+    range: Range<usize>,
+) -> Inline {
+    crate::inline::ColdInl(inl).bracketed_span(attr, range)
+}
+fn hook_inline_fill_brackets(inl: &mut crate::inline::Inl<'_, '_>) {
+    crate::inline::ColdInl(inl).fill_brackets();
+}
+fn hook_new_token_index() -> Box<dyn std::any::Any> {
+    Box::new(TokenIndex::default())
+}
+fn hook_new_bracket_regions() -> Box<dyn std::any::Any> {
+    Box::new(Vec::<crate::tokens::BracketRegion>::new())
+}
+fn hook_token_frontier(idx: &dyn std::any::Any) -> usize {
+    let Some(ti) = idx.downcast_ref::<TokenIndex>() else {
+        unreachable!("TokenIndex")
+    };
+    ti.frontier()
+}
+fn hook_token_reach(
+    idx: &mut dyn std::any::Any,
+    view: View<'_>,
+    line: usize,
+    rules: TokenRules,
+) -> usize {
+    let Some(ti) = idx.downcast_mut::<TokenIndex>() else {
+        unreachable!("TokenIndex")
+    };
+    ti.reach(view, line, rules)
+}
+fn hook_token_read_through(idx: &mut dyn std::any::Any, view: View<'_>, line: usize) {
+    let Some(ti) = idx.downcast_mut::<TokenIndex>() else {
+        unreachable!("TokenIndex")
+    };
+    ti.read_through(view, line);
+}
+fn hook_token_skip_to(idx: &mut dyn std::any::Any, view: View<'_>, line: usize) {
+    let Some(ti) = idx.downcast_mut::<TokenIndex>() else {
+        unreachable!("TokenIndex")
+    };
+    ti.skip_to(view, line);
+}
+
 pub(crate) static COLD_HOOKS: ColdHooks = ColdHooks {
     yaml_block: hook_yaml_block,
     html_block: hook_html_block,
@@ -479,7 +557,24 @@ pub(crate) static COLD_HOOKS: ColdHooks = ColdHooks {
     ends_inline_text: hook_ends_inline_text,
     checks_nesting,
     tex_text_env_end: hook_tex_text_env_end,
-    anchor_block_refs: crate::native::anchor_block_refs,
+    finish_cold: hook_finish_cold,
+    reference: hook_reference,
+    note_definition: hook_note_definition,
+    mmd_header_attr: cold_refs::mmd_header_attr,
+    implicit_figure: cold_refs::implicit_figure,
+    sort_log: hook_sort_log,
+    split_pipes_slow: hook_split_pipes_slow,
+    join_pipe_pi: hook_join_pipe_pi,
+    inline_angle: hook_inline_angle,
+    inline_bracketed_span: hook_inline_bracketed_span,
+    inline_fill_brackets: hook_inline_fill_brackets,
+    new_token_index: hook_new_token_index,
+    new_bracket_regions: hook_new_bracket_regions,
+    token_frontier: hook_token_frontier,
+    token_reach: hook_token_reach,
+    token_read_through: hook_token_read_through,
+    token_skip_to: hook_token_skip_to,
+    bracket_spans_at: crate::tokens::bracket_spans_at,
     callout_header: crate::native::callout_header,
     inline_embed: hook_inline_embed,
     inline_tag: hook_inline_tag,

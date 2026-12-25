@@ -42,7 +42,7 @@ pub struct Definitions {
     pub has_sections: bool,
 }
 
-pub(super) enum Definition {
+pub enum Definition {
     Reference(Text, Target, Attr),
     Note(NoteBody, u64),
 }
@@ -175,7 +175,7 @@ impl Parser {
     /// Adds the definition of `label`, which starts on line `line`. The
     /// parser of a section keeps it, because only the parser of the document
     /// knows whether it is the first one.
-    pub(super) fn define(&mut self, label: Text, line: u32, definition: Definition) {
+    pub fn define(&mut self, label: Text, line: u32, definition: Definition) {
         if let Some(later) = &mut self.later {
             later.push((self.log.len(), label, line, definition));
             return;

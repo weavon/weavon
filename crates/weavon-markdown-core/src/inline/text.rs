@@ -638,7 +638,7 @@ pub fn normalize(xs: Vec<Inline>) -> Vec<Inline> {
 /// Merges adjacent `Str` inlines and runs of white space, as `normalize`
 /// does, without trimming the ends. The merge works in place.
 pub(super) fn join_white_space(mut xs: Vec<Inline>) -> Vec<Inline> {
-    join_in_place(&mut xs, false);
+    join_in_place(&mut xs, None);
     // The document keeps the list, so it gives back the capacity that the
     // parse and the merge left empty. A shrink in place of a small list can
     // keep its block of memory, so a small list is a copy.
@@ -675,7 +675,7 @@ pub(crate) fn inline_merge_kind(item: &Inline) -> u8 {
 /// formatting wrappers (`Emph`, `Strong`, `Underline`, `Strikeout`,
 /// `Superscript`, `Subscript`) in place. Returns `true` when merging two `Str`
 /// items could have formed a new abbreviation ending.
-pub(super) fn join_in_place(xs: &mut Vec<Inline>, only_dot: bool) -> bool {
+pub(super) fn join_in_place(xs: &mut Vec<Inline>, ends: Option<&AbbreviationEnds>) -> bool {
     crate::step(xs.len());
     // Fast scan: if no empty `Str`, no adjacent `Str`s, no adjacent
     // whitespace items, and no adjacent matching formatting wrappers exist,
@@ -700,8 +700,10 @@ pub(super) fn join_in_place(xs: &mut Vec<Inline>, only_dot: bool) -> bool {
     xs.dedup_by(|next, last| {
         let merged = merge_adjacent(last, next);
         if merged
+            && let Some(ends) = ends
             && let Inline::Str(a) = last
-            && (!only_dot || a.as_bytes().last() == Some(&b'.'))
+            && (!ends.is_only_dot()
+                || (a.as_bytes().last() == Some(&b'.') && ends.contains(abbrev_tail(a))))
         {
             joined_str_abbrev = true;
         }
@@ -806,8 +808,30 @@ pub(super) fn drain_merged(xs: &mut Vec<Inline>, mark: usize) -> Vec<Inline> {
 /// Merges adjacent `Str` inlines, white space, and matching formatting
 /// wrappers, without trimming the ends.
 pub fn merge(mut xs: Vec<Inline>) -> Vec<Inline> {
-    join_in_place(&mut xs, false);
+    join_in_place(&mut xs, None);
     xs
+}
+
+/// Returns the trailing abbreviation candidate word of `s` (alphanumeric or `.`).
+#[inline]
+pub fn abbrev_tail(s: &str) -> &str {
+    if s.is_ascii() {
+        let bytes = s.as_bytes();
+        let mut start = bytes.len();
+        while start > 0 {
+            let b = bytes[start - 1];
+            if b.is_ascii_alphanumeric() || b == b'.' {
+                start -= 1;
+            } else {
+                break;
+            }
+        }
+        s.get(start..).unwrap_or(s)
+    } else {
+        s.rsplit(|c: char| !c.is_alphanumeric() && c != '.')
+            .next()
+            .unwrap_or(s)
+    }
 }
 
 /// The last characters of the abbreviations and a filter for their words, so

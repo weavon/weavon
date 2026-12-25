@@ -3,7 +3,6 @@ use weavon_ast::slicing::EditExt as _;
 use weavon_core::shared::text_from;
 
 impl<'a> CloserScan<'a> {
-    #[inline(always)]
     pub(super) fn close_ended_frames(
         self,
         st: &mut RunState,
@@ -18,7 +17,6 @@ impl<'a> CloserScan<'a> {
         }
     }
 
-    #[inline(always)]
     pub(super) fn byte_at(
         self,
         st: &mut RunState,
@@ -109,7 +107,6 @@ impl<'a> CloserScan<'a> {
         self.nested_open_tag(st, line, &name, rest, body, raw_ends)
     }
 
-    #[inline(always)]
     fn literal_token_at(
         self,
         st: &mut RunState,
@@ -145,7 +142,6 @@ impl<'a> CloserScan<'a> {
         Some(Step::Next)
     }
 
-    #[inline(always)]
     fn backslash_at(
         self,
         st: &mut RunState,
@@ -184,7 +180,6 @@ impl<'a> CloserScan<'a> {
         Step::Next
     }
 
-    #[inline(always)]
     fn cdata_at(self, st: &mut RunState, line: &ScanLine<'_>) -> Step {
         let (j, i) = (line.j, st.byte_index);
         let from = (j, i + 9);
@@ -224,7 +219,6 @@ impl<'a> CloserScan<'a> {
         Step::Next
     }
 
-    #[inline(always)]
     fn own_close_tag_at(
         self,
         st: &mut RunState,
@@ -250,7 +244,6 @@ impl<'a> CloserScan<'a> {
         Some(st.block_tag_end(line, end, true, false))
     }
 
-    #[inline(always)]
     fn other_tag_at(
         self,
         st: &mut RunState,
@@ -296,7 +289,6 @@ impl<'a> CloserScan<'a> {
         Step::Next
     }
 
-    #[inline(always)]
     fn nested_open_tag(
         self,
         st: &mut RunState,
@@ -351,7 +343,6 @@ impl<'a> CloserScan<'a> {
         }
     }
 
-    #[inline(always)]
     fn nested_kind(
         self,
         st: &mut RunState,
@@ -415,7 +406,6 @@ impl<'a> CloserScan<'a> {
         (kind, raw_end)
     }
 
-    #[inline(always)]
     fn open_element(
         self,
         st: &mut RunState,

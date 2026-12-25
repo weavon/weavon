@@ -84,15 +84,13 @@ fn has_marker_element(input: &str, tokens: &CompactTokens) -> bool {
                     && key.eq_ignore_ascii_case("content")
                     && tokens
                         .resolve(input, token.text)
-                        .eq_ignore_ascii_case("meta") =>
-                {
-                    if tokens
+                        .eq_ignore_ascii_case("meta")
+                    && tokens
                         .resolve(input, attr.value)
                         .trim()
-                        .eq_ignore_ascii_case(UTF8_CONTENT)
-                    {
-                        return true;
-                    }
+                        .eq_ignore_ascii_case(UTF8_CONTENT) =>
+                {
+                    return true;
                 }
                 _ => {}
             }

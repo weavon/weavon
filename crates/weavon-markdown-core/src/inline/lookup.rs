@@ -154,8 +154,8 @@ pub struct Tables {
     /// True once any field has been populated since the last reset.
     dirty: bool,
     /// For each `[`, the byte index of its `]`, or `u32::MAX`.
-    pub(super) brackets: Vec<u32>,
-    pub(super) brackets_ready: bool,
+    pub brackets: Vec<u32>,
+    pub brackets_ready: bool,
     /// Start byte offsets of maximal backtick runs of lengths 1..=4.
     pub(super) code_runs_small: [Vec<usize>; 4],
     /// Start byte offsets of maximal backtick runs of length > 4.
@@ -191,9 +191,9 @@ pub struct Tables {
     pub(super) parens: Vec<u32>,
     pub(super) parens_ready: bool,
     /// Reusable stack for bracket and parenthesis matching.
-    pub(super) pair_stack: Vec<usize>,
+    pub pair_stack: Vec<usize>,
     /// For each `<span>` tag, the byte start of its closing tag.
-    pub(super) spans: Option<FastHashMap<usize, usize>>,
+    pub spans: Option<FastHashMap<usize, usize>>,
 }
 
 /// Maximum number of distinct backtick run-length buckets retained across

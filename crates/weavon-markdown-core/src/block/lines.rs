@@ -689,7 +689,7 @@ pub struct FenceMemo {
     /// Local bracket-region fallback when an inner closed container cannot
     /// share the outer `Tokens` bracket cache because a `]` after the
     /// container matched a `[` inside it.
-    pub local_brackets: Option<BracketRegion>,
+    pub local_brackets: Option<Box<dyn std::any::Any>>,
 }
 
 /// The token index of a slice of lines. The blocks of a container are a
@@ -698,14 +698,14 @@ pub struct FenceMemo {
 /// level of nesting.
 #[derive(Clone, Default)]
 pub struct Tokens {
-    pub index: Option<Rc<RefCell<TokenIndex>>>,
+    pub index: Option<Rc<RefCell<Box<dyn std::any::Any>>>>,
     /// The line of the index that is the first line of the slice.
     pub offset: usize,
     /// The address of the slice, which names it while it is parsed.
     base: usize,
     pub len: usize,
     pub fences: Option<Rc<RefCell<FenceFailures>>>,
-    pub brackets: Option<Rc<RefCell<Vec<BracketRegion>>>>,
+    pub brackets: Option<Rc<RefCell<Box<dyn std::any::Any>>>>,
 }
 
 /// Which closing line a fence search looks for: the closer of a fenced
@@ -749,16 +749,24 @@ impl FenceFailures {
 }
 
 impl Tokens {
-    pub fn ensure_index(&mut self) -> &Rc<RefCell<TokenIndex>> {
-        self.index.get_or_insert_with(Rc::default)
+    pub fn ensure_index(
+        &mut self,
+        cold: &'static ColdHooks,
+    ) -> &Rc<RefCell<Box<dyn std::any::Any>>> {
+        self.index
+            .get_or_insert_with(|| Rc::new(RefCell::new((cold.new_token_index)())))
     }
 
     pub fn ensure_fences(&mut self) -> &Rc<RefCell<FenceFailures>> {
         self.fences.get_or_insert_with(Rc::default)
     }
 
-    pub fn ensure_brackets(&mut self) -> &Rc<RefCell<Vec<BracketRegion>>> {
-        self.brackets.get_or_insert_with(Rc::default)
+    pub fn ensure_brackets(
+        &mut self,
+        cold: &'static ColdHooks,
+    ) -> &Rc<RefCell<Box<dyn std::any::Any>>> {
+        self.brackets
+            .get_or_insert_with(|| Rc::new(RefCell::new((cold.new_bracket_regions)())))
     }
 
     pub fn fences_cover(
@@ -776,7 +784,13 @@ impl Tokens {
 
     /// Returns the last line of `all`, the slice of this index, that the
     /// complete tokens from line `j` on reach.
-    pub fn reach(&mut self, all: &[Ln], j: usize, rules: TokenRules) -> usize {
+    pub fn reach(
+        &mut self,
+        all: &[Ln],
+        j: usize,
+        rules: TokenRules,
+        cold: &'static ColdHooks,
+    ) -> usize {
         if let Some(ln) = all.get(j) {
             if !ln.has_token_start() {
                 return j;
@@ -792,29 +806,14 @@ impl Tokens {
             at: self.offset,
         };
         let offset = self.offset;
-        let reached = self
-            .ensure_index()
-            .write_ref()
-            .reach(view, offset + j, rules);
+        let idx = self.ensure_index(cold);
+        let reached = (cold.token_reach)(idx.write_ref().as_mut(), view, offset + j, rules);
         reached - offset
-    }
-
-    /// Scans the non-blank paragraph region starting at `start` of `all` and
-    /// returns matched multi-line bracket spans in `TokenIndex` view coordinates.
-    pub fn bracket_region(&mut self, all: &[Ln], start: usize, rules: TokenRules) -> BracketRegion {
-        let view = View {
-            lines: all,
-            at: self.offset,
-        };
-        let offset = self.offset;
-        self.ensure_index()
-            .write_ref()
-            .bracket_region(view, offset + start, rules)
     }
 
     /// Reads the lines of `all`, the slice of this index, up to line `j`, so
     /// that a part of the slice from line `j + 1` on can share the index.
-    pub fn read_through(&self, all: &[Ln], j: usize) {
+    pub fn read_through(&self, all: &[Ln], j: usize, cold: &'static ColdHooks) {
         let Some(index) = &self.index else {
             return;
         };
@@ -822,12 +821,12 @@ impl Tokens {
             lines: all,
             at: self.offset,
         };
-        index.write_ref().read_through(view, self.offset + j);
+        (cold.token_read_through)(index.write_ref().as_mut(), view, self.offset + j);
     }
 
     /// Advances the frontier to `j` without scanning lines `< j` that were
     /// already consumed by completed blocks.
-    pub fn skip_to(&self, all: &[Ln], j: usize) {
+    pub fn skip_to(&self, all: &[Ln], j: usize, cold: &'static ColdHooks) {
         let Some(index) = &self.index else {
             return;
         };
@@ -835,20 +834,20 @@ impl Tokens {
             lines: all,
             at: self.offset,
         };
-        index.write_ref().skip_to(view, self.offset + j);
+        (cold.token_skip_to)(index.write_ref().as_mut(), view, self.offset + j);
     }
 
     /// Returns the tokens of `lines` when they are a part of this slice and
     /// the index read the lines before them, so that it can go on with
     /// their lines.
-    fn part(&self, lines: &[Ln]) -> Option<Tokens> {
+    fn part(&self, lines: &[Ln], cold: &'static ColdHooks) -> Option<Tokens> {
         let index = self.index.as_ref()?;
         let size = std::mem::size_of::<Ln>();
         let distance = (lines.as_ptr() as usize).checked_sub(self.base)?;
         let k = distance / size;
         let inside = distance % size == 0 && k + lines.len() <= self.len;
         let offset = self.offset + k;
-        (inside && index.read_ref().frontier() >= offset).then(|| Tokens {
+        (inside && (cold.token_frontier)(index.read_ref().as_ref()) >= offset).then(|| Tokens {
             index: Some(Rc::clone(index)),
             offset,
             base: lines.as_ptr() as usize,
@@ -867,16 +866,17 @@ impl Parser {
     pub fn tokens_for(&self, lines: &[Ln]) -> Tokens {
         self.token_scopes
             .last()
-            .and_then(|scope| scope.part(lines))
+            .and_then(|scope| scope.part(lines, self.cold))
             .unwrap_or_else(|| {
                 let eager = lines.len() > 8 || lines.iter().any(|l| l.peek().len() > 256);
+                let cold = self.cold;
                 Tokens {
-                    index: eager.then(Rc::default),
+                    index: eager.then(|| Rc::new(RefCell::new((cold.new_token_index)()))),
                     offset: 0,
                     base: lines.as_ptr() as usize,
                     len: lines.len(),
                     fences: eager.then(Rc::default),
-                    brackets: eager.then(Rc::default),
+                    brackets: eager.then(|| Rc::new(RefCell::new((cold.new_bracket_regions)()))),
                 }
             })
     }
@@ -884,8 +884,12 @@ impl Parser {
     /// Reads the token index of the slice that `blocks` parses now up to
     /// line `j` of `lines`, a part of that slice.
     pub fn cover_tokens(&self, lines: &[Ln], j: usize) {
-        if let Some(part) = self.token_scopes.last().and_then(|scope| scope.part(lines)) {
-            part.read_through(lines, j);
+        if let Some(part) = self
+            .token_scopes
+            .last()
+            .and_then(|scope| scope.part(lines, self.cold))
+        {
+            part.read_through(lines, j, self.cold);
         }
     }
 

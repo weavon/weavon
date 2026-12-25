@@ -118,24 +118,3 @@ pub(crate) fn join_abbreviations(mut xs: Vec<Inline>, ends: &AbbreviationEnds) -
     xs.truncate(write);
     xs
 }
-
-#[inline]
-fn abbrev_tail(s: &str) -> &str {
-    if s.is_ascii() {
-        let bytes = s.as_bytes();
-        let mut start = bytes.len();
-        while start > 0 {
-            let b = bytes[start - 1];
-            if b.is_ascii_alphanumeric() || b == b'.' {
-                start -= 1;
-            } else {
-                break;
-            }
-        }
-        s.get(start..).unwrap_or(s)
-    } else {
-        s.rsplit(|c: char| !c.is_alphanumeric() && c != '.')
-            .next()
-            .unwrap_or(s)
-    }
-}

@@ -9,16 +9,17 @@ use weavon_ast::{
     TableFoot, TableHead,
 };
 
-mod closers;
 mod pipes;
 
-use closers::{
-    InlineDollarCache, chunked_contains_byte, chunked_is_blank, chunked_rsplit_once_pi,
-    closing_backslash_math, closing_backticks, closing_double_dollar, closing_inline_dollar,
-    find_comment_end_checked, find_gt_checked, html_tag_end_checked,
-};
-use pipes::split_pipes_plain;
-pub use pipes::{SmallBuf, split_pipes};
+pub use pipes::{SmallBuf, split_pipes_plain};
+
+/// Result of scanning continuation lines for an unclosed HTML processing
+/// instruction at the end of a pipe-table row.
+pub enum PipePiJoin {
+    None,
+    Joined(String, usize),
+    Stopped,
+}
 
 /// The callbacks that the main parser gives to the table parser.
 pub trait CellParser {
@@ -49,6 +50,24 @@ pub trait CellParser {
     fn fail(&mut self, _message: String) {}
     /// Marks that the enclosing top-level block requires phase-2 processing.
     fn mark_phase2(&mut self) {}
+    /// Slow pipe-row splitter fallback when `split_pipes_plain` returns `None`.
+    fn split_pipes_slow(
+        &mut self,
+        _line: &str,
+        _extensions: Extensions,
+        _out: &mut SmallBuf<(usize, usize)>,
+    ) -> bool {
+        false
+    }
+    /// Joins continuation lines of a multiline HTML processing instruction in a pipe row.
+    fn join_pipe_pi<'a>(
+        &mut self,
+        _line: &str,
+        _next_line: &mut dyn FnMut(usize) -> Option<&'a str>,
+        _scanned_pi_end: &mut bool,
+    ) -> PipePiJoin {
+        PipePiJoin::None
+    }
 }
 
 pub struct TableOptions {
@@ -533,7 +552,7 @@ pub fn pipe_table<L: AsRef<str>, P: CellParser>(
             Some(true) => true,
             Some(false) => return None,
             None => {
-                if !split_pipes(header_line, options.extensions, parser, &mut cells_buf) {
+                if !parser.split_pipes_slow(header_line, options.extensions, &mut cells_buf) {
                     return None;
                 }
                 false
@@ -568,52 +587,18 @@ pub fn pipe_table<L: AsRef<str>, P: CellParser>(
         let mut end = pos;
         let mut joined = String::new();
         if raw_html && !scanned_pi_end && (line.len() > 256 || line.as_bytes().contains(&b'<')) {
-            let tail = match chunked_rsplit_once_pi(line, parser) {
-                Ok(tail) => tail,
-                Err(()) => return None,
-            };
-            if let Some(tail) = tail
-                && tail.starts_with(|ch: char| ch.is_ascii_alphabetic())
-                && !match chunked_contains_byte(tail.as_bytes(), b'>', parser) {
-                    Ok(found) => found,
-                    Err(()) => return None,
+            let mut next_line = |offset: usize| lines.get(pos + 1 + offset).map(AsRef::as_ref);
+            match parser.join_pipe_pi(line, &mut next_line, &mut scanned_pi_end) {
+                PipePiJoin::Joined(s, extra) => {
+                    joined = s;
+                    end = pos + extra;
                 }
-            {
-                for (scanned_lines, next) in lines.at(pos + 1..).iter().enumerate() {
-                    if (scanned_lines & 255) == 0 && !parser.can_read() {
-                        return None;
-                    }
-                    let offset = pos + 1 + scanned_lines;
-                    let next = next.as_ref();
-                    crate::step(next.len() + 1);
-                    match chunked_is_blank(next, parser) {
-                        Ok(true) => break,
-                        Ok(false) => {}
-                        Err(()) => return None,
-                    }
-                    match chunked_contains_byte(next.as_bytes(), b'>', parser) {
-                        Ok(true) => {
-                            end = offset;
-                            for (join_idx, part) in lines.at(pos..=end).iter().enumerate() {
-                                if (join_idx & 255) == 0 && !parser.can_read() {
-                                    return None;
-                                }
-                                if !joined.is_empty() {
-                                    joined.push('\n');
-                                }
-                                joined.push_str(part.as_ref());
-                            }
-                            break;
-                        }
-                        Ok(false) => {}
-                        Err(()) => return None,
-                    }
-                }
-                scanned_pi_end = end == pos;
+                PipePiJoin::None => {}
+                PipePiJoin::Stopped => return None,
             }
         }
         let row = if joined.is_empty() { line } else { &joined };
-        if !split_pipes(row, options.extensions, parser, &mut cells_buf) {
+        if !parser.split_pipes_slow(row, options.extensions, &mut cells_buf) {
             break;
         }
         body.push(pipe_row(row, cells_buf.as_slice(), count, false, parser));
@@ -808,6 +793,24 @@ impl CellParser for Parser {
 
     fn mark_phase2(&mut self) {
         self.phase2_extra += 1;
+    }
+
+    fn split_pipes_slow(
+        &mut self,
+        line: &str,
+        extensions: Extensions,
+        out: &mut SmallBuf<(usize, usize)>,
+    ) -> bool {
+        (self.cold.split_pipes_slow)(self, line, extensions, out)
+    }
+
+    fn join_pipe_pi<'a>(
+        &mut self,
+        line: &str,
+        next_line: &mut dyn FnMut(usize) -> Option<&'a str>,
+        scanned_pi_end: &mut bool,
+    ) -> PipePiJoin {
+        (self.cold.join_pipe_pi)(self, line, next_line, scanned_pi_end)
     }
 }
 

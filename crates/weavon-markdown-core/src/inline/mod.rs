@@ -11,13 +11,13 @@ mod slice;
 mod spans;
 mod text;
 
-pub use links::{CiteGroup, autolink_len, bare_email_len, is_email};
+pub use links::CiteGroup;
 pub use text::trim_inlines;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use text::unescape;
 pub use text::{
-    AbbreviationEnds, decode_entities, decode_entities_cow, entity_at, is_comment_block,
-    is_one_comment, merge, normalize, raw_content, unescape_cow,
+    AbbreviationEnds, abbrev_tail, decode_entities, decode_entities_cow, entity_at,
+    is_comment_block, is_one_comment, merge, normalize, raw_content, unescape_cow,
 };
 use text::{SPECIAL_BYTE, drain_merged, join_in_place};
 use weavon_ast::slicing::SliceExt as _;
@@ -197,7 +197,7 @@ pub struct MathSpan {
     /// trailing spaces.
     after_comment: bool,
     /// The position after the closing dollars.
-    end: usize,
+    pub end: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -215,7 +215,8 @@ pub fn is_space(c: Option<char>) -> bool {
 }
 
 #[inline]
-fn inner_may_have_abbrev(xs: &[Inline], only_dot: bool) -> bool {
+fn inner_may_have_abbrev(xs: &[Inline], ends: &AbbreviationEnds) -> bool {
+    let only_dot = ends.is_only_dot();
     let len = xs.len();
     for (idx, item) in xs.iter().enumerate() {
         match item {
@@ -225,10 +226,13 @@ fn inner_may_have_abbrev(xs: &[Inline], only_dot: bool) -> bool {
             | Inline::Superscript(_)
             | Inline::Subscript(_)
             | Inline::Quoted(..) => return true,
-            Inline::Str(s) if idx + 1 < len => {
-                if !only_dot || s.as_bytes().last() == Some(&b'.') {
-                    return true;
-                }
+            Inline::Str(s)
+                if idx + 1 < len
+                    && (!only_dot
+                        || (s.as_bytes().last() == Some(&b'.')
+                            && ends.contains(abbrev_tail(s)))) =>
+            {
+                return true;
             }
             _ => {}
         }
@@ -457,10 +461,15 @@ impl<'s> Inl<'_, 's> {
                         out.push(Inline::Str(Text::new(slice)));
                         prev_kind = 1;
                     }
-                    if smart {
+                    if smart && !maybe_abbrev {
                         let last_b = bytes[k - 1];
                         if only_dot {
-                            if last_b == b'.' && k < hi && matches!(bytes[k], b' ' | b'\t') {
+                            if last_b == b'.'
+                                && k < hi
+                                && matches!(bytes[k], b' ' | b'\t')
+                                && let Some(Inline::Str(s)) = out.last()
+                                && self.p.abbreviation_ends.contains(abbrev_tail(s))
+                            {
                                 maybe_abbrev = true;
                             }
                         } else if self.p.abbreviation_ends.may_end_ascii(last_b) {
@@ -531,7 +540,9 @@ impl<'s> Inl<'_, 's> {
                         }
                         if smart && !maybe_abbrev {
                             if only_dot {
-                                if s.as_bytes().last() == Some(&b'.') {
+                                if s.as_bytes().last() == Some(&b'.')
+                                    && self.p.abbreviation_ends.contains(abbrev_tail(s))
+                                {
                                     maybe_abbrev = true;
                                 }
                             } else {
@@ -545,11 +556,11 @@ impl<'s> Inl<'_, 's> {
                     | Inline::Superscript(inner)
                     | Inline::Subscript(inner)
                     | Inline::Quoted(_, inner)
-                        if smart && !maybe_abbrev =>
+                        if smart
+                            && !maybe_abbrev
+                            && inner_may_have_abbrev(inner, &self.p.abbreviation_ends) =>
                     {
-                        if inner_may_have_abbrev(inner, only_dot) {
-                            maybe_abbrev = true;
-                        }
+                        maybe_abbrev = true;
                     }
                     _ => {}
                 }
@@ -827,7 +838,7 @@ impl<'s> Inl<'_, 's> {
             }
             '^' => (self.p.cold.inline_caret)(self, out),
             '~' => (self.p.cold.inline_tilde)(self, out),
-            '<' => self.angle(out),
+            '<' => (self.p.cold.inline_angle)(self, out),
             '$' if self.ext(Extension::TexMathDollars) => self.dollar_math(out),
             '&' => (self.p.cold.inline_entity)(self, out),
             '@' if self.ext(Extension::Citations) || self.ext(Extension::ExampleLists) => {

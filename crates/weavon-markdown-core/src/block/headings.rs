@@ -4,7 +4,7 @@ use weavon_core::shared::text_from;
 
 /// Removes the closing hashes of an ATX heading and the spaces before them.
 #[inline]
-fn strip_closing_hashes(text: &str) -> &str {
+pub fn strip_closing_hashes(text: &str) -> &str {
     trim_end_unescaped_space(trim_end_unescaped_byte(text, b'#'))
 }
 
@@ -62,7 +62,10 @@ impl Parser {
             // A code span that opens in the heading and closes on a later
             // line of the same block holds those lines too.
             let extra = if first.has_token_start() {
-                fences.tokens.reach(all, at, self.token_rules(true)) - at
+                fences
+                    .tokens
+                    .reach(all, at, self.token_rules(true), self.cold)
+                    - at
             } else {
                 0
             };
@@ -171,44 +174,10 @@ impl Parser {
             let text = trim_end_unescaped_space(content.get(..open).unwrap_or(""));
             return (Cow::Borrowed(text), attr, None);
         }
-        let mmd = if atx {
-            strip_closing_hashes(content)
-        } else {
-            content
-        };
-        if self.ext(Extension::MmdHeaderIdentifiers)
-            && let Some((before, label)) = mmd_label(mmd)
-            && !self.label_joins_link(before)
-        {
-            // Oracle probes: `[Chapter 1]` gives the identifier `chapter1`,
-            // and `[ΟΣ]` gives `οσ` (per-character `toLower`, not final sigma).
-            // An empty identifier gives an automatic one.
-            let id: Text = label
-                .chars()
-                .filter(|c| !c.is_whitespace())
-                .flat_map(char::to_lowercase)
-                .collect();
-            let attr = Attr::new(id, vec![], vec![]);
-            return (
-                Cow::Borrowed(before.trim_end_matches(SPACE)),
-                attr,
-                Some(text_from(label)),
-            );
+        if self.ext(Extension::MmdHeaderIdentifiers) {
+            return (self.cold.mmd_header_attr)(self, content, atx);
         }
         (Cow::Borrowed(content), Attr::default(), None)
-    }
-
-    /// Tells whether a heading label after `before` is the second part of a
-    /// reference link or of an image (`[a][b]`, `[a] [b]`, `![b]`), which
-    /// the inline parse reads first.
-    fn label_joins_link(&self, before: &str) -> bool {
-        before.ends_with(']')
-            || before.strip_suffix('!').is_some_and(|text| {
-                // An odd number of backslashes escapes the `!`.
-                text.bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 0
-            })
-            || (self.ext(Extension::SpacedReferenceLinks)
-                && before.trim_end_matches(SPACE).ends_with(']'))
     }
 
     /// Gives a heading its identifier and restores its true level from its [`PendingHeader`].

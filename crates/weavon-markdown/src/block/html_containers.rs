@@ -34,7 +34,6 @@ impl ElementTag<'_> {
 /// Joins the lines of the tag, past the quoted values and blank lines,
 /// as the closer scan reads them (oracle: `<section title="a>`, `b">`
 /// is one tag; so is `<section`, ``, `class=a>`).
-#[inline(always)]
 fn joined_tag_text<'l>(
     lines: &'l [Ln],
     first: &'l Ln,
@@ -75,7 +74,6 @@ fn joined_tag_text<'l>(
     (joined_lines, joined)
 }
 
-#[inline(always)]
 fn element_content(
     lines: &[Ln],
     t: &ElementTag<'_>,
@@ -128,7 +126,6 @@ fn element_content(
     (inner, closer_own_line)
 }
 
-#[inline(always)]
 fn closing_tag_text(
     lines: &[Ln],
     close_line: usize,
@@ -414,7 +411,6 @@ impl Cold<'_> {
         Ok(Some(j))
     }
 
-    #[inline(always)]
     fn raw_element_block(
         &mut self,
         lines: &[Ln],
@@ -472,7 +468,6 @@ impl Cold<'_> {
         )?))
     }
 
-    #[inline(always)]
     fn unclosed_element(
         &mut self,
         lines: &[Ln],

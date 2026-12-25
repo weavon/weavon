@@ -134,22 +134,6 @@ fn blank_doctype_subset(input: &str) -> Option<String> {
     String::from_utf8(blanked).ok()
 }
 
-pub(crate) fn push_usize(out: &mut Text, mut n: usize) {
-    let mut buf = [0u8; 20];
-    let mut pos = buf.len();
-    loop {
-        pos -= 1;
-        buf[pos] = b'0' + (n % 10) as u8;
-        n /= 10;
-        if n == 0 {
-            break;
-        }
-    }
-    if let Ok(s) = std::str::from_utf8(&buf[pos..]) {
-        out.push_str(s);
-    }
-}
-
 #[cold]
 #[inline(never)]
 fn stop_to_error(
@@ -159,17 +143,18 @@ fn stop_to_error(
     max_table_cells: usize,
     max_dom_bytes: usize,
 ) -> Error {
+    use std::fmt::Write as _;
     Error::Parse(match stop {
         Stop::TooDeep => text_from("the document is nested too deeply"),
         Stop::TooLarge => {
             let mut msg = text_from("the tables need more than ");
-            push_usize(&mut msg, max_table_cells);
+            let _ = write!(msg, "{max_table_cells}");
             msg.push_str(" cells that the input does not write");
             msg
         }
         Stop::MathMemory => {
             let mut msg = text_from("the MathML needs more than ");
-            push_usize(&mut msg, max_dom_bytes);
+            let _ = write!(msg, "{max_dom_bytes}");
             msg.push_str(" bytes of memory");
             msg
         }

@@ -577,35 +577,10 @@ fn link_title(raw: &str) -> Text {
     text_from(&decode_entities_cow(&unescape_cow(&lines)))
 }
 
-pub fn bare_email_len(s: &str) -> Option<usize> {
-    let at = s.find(|c: char| !(c.is_alphanumeric() || "._%+-".contains(c)))?;
-    if at == 0 || s.as_bytes().get(at) != Some(&b'@') {
-        return None;
-    }
-    let domain_part = s.get(at + 1..)?;
-    let end = domain_part
-        .find(|c: char| !(c.is_alphanumeric() || c == '.' || c == '-'))
-        .unwrap_or(domain_part.len());
-    let domain = domain_part.get(..end)?.trim_end_matches(['.', '-']);
-    if !domain.contains('.') || domain.starts_with('.') {
-        return None;
-    }
-    Some(at + 1 + domain.len())
-}
-
-pub fn is_email(s: &str) -> bool {
-    let Some((user, domain)) = s.split_once('@') else {
-        return false;
-    };
-    !user.is_empty()
-        && !domain.is_empty()
-        && !user.contains(':')
-        && user
-            .chars()
-            .all(|c| c.is_alphanumeric() || ".!#$%&'*+/=?^_`{|}~-".contains(c))
-        && domain
-            .chars()
-            .all(|c| c.is_alphanumeric() || c == '.' || c == '-')
+/// Matches `char::is_whitespace` for ASCII bytes (including U+000B vertical tab).
+#[inline]
+fn is_ascii_unicode_whitespace(b: u8) -> bool {
+    b == b' ' || (0x09..=0x0D).contains(&b)
 }
 
 /// Joins the lines of a link title: a line break and the spaces around it
@@ -622,93 +597,4 @@ fn title_lines(raw: &str) -> String {
         }
     }
     out
-}
-
-/// Matches `char::is_whitespace` for ASCII bytes (including U+000B vertical tab).
-#[inline]
-fn is_ascii_unicode_whitespace(b: u8) -> bool {
-    b == b' ' || (0x09..=0x0D).contains(&b)
-}
-
-/// Returns `(byte_len, is_email)` for an automatic link `<...>` at the start of `s`.
-pub(super) fn autolink_info(
-    s: &str,
-    html_tag_len: fn(&str) -> Option<usize>,
-) -> Option<(usize, bool)> {
-    let inner = s.strip_prefix('<')?;
-    let bytes = inner.as_bytes();
-    let mut end = None;
-    let mut has_at = false;
-    let mut has_amp = false;
-    let mut colon = None;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b < 0x80 {
-            if b == b'>' {
-                end = Some(i);
-                break;
-            }
-            if b == b'<' || is_ascii_unicode_whitespace(b) {
-                return None;
-            }
-            if b == b'@' {
-                has_at = true;
-            } else if b == b'&' {
-                has_amp = true;
-            } else if b == b':' && colon.is_none() {
-                colon = Some(i);
-            }
-            i += 1;
-        } else {
-            let ch = inner.at(i..).chars().next()?;
-            if ch.is_whitespace() {
-                return None;
-            }
-            i += ch.len_utf8();
-        }
-    }
-    let end = end?;
-    let body = &inner[..end];
-    if has_at {
-        let email = if has_amp {
-            is_email(&decode_entities(body))
-        } else {
-            is_email(body)
-        };
-        if email {
-            return Some((end + 2, true));
-        }
-    } else if has_amp && is_email(&decode_entities(body)) {
-        return Some((end + 2, true));
-    }
-    let colon = colon?;
-    let scheme = body.at(..colon);
-    let known_scheme = scheme.eq_ignore_ascii_case("https")
-        || scheme.eq_ignore_ascii_case("http")
-        || scheme.eq_ignore_ascii_case("mailto")
-        || scheme.eq_ignore_ascii_case("ftp")
-        || scheme.eq_ignore_ascii_case("file")
-        || scheme.eq_ignore_ascii_case("data")
-        || scheme.eq_ignore_ascii_case("irc")
-        || scheme.eq_ignore_ascii_case("tel")
-        || scheme.eq_ignore_ascii_case("doi")
-        || scheme.eq_ignore_ascii_case("urn");
-    if scheme.len() < 2
-        || !scheme.as_bytes()[0].is_ascii_alphabetic()
-        || !scheme
-            .as_bytes()
-            .iter()
-            .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'.' | b'-'))
-        || body.len() == colon + 1
-        || (!known_scheme && html_tag_len(s).is_some())
-    {
-        return None;
-    }
-    Some((end + 2, false))
-}
-
-/// Returns the byte length of an automatic link `<...>` at the start of `s`.
-pub fn autolink_len(s: &str, html_tag_len: fn(&str) -> Option<usize>) -> Option<usize> {
-    autolink_info(s, html_tag_len).map(|(len, _)| len)
 }

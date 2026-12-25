@@ -227,7 +227,7 @@ impl<'a> Parser<'a> {
             // Insert the child after this document has resolved its headings
             // and notes. The child has its own identifiers and note references.
             let mut idx = Text::default();
-            crate::push_usize(&mut idx, start);
+            let _ = std::fmt::Write::write_fmt(&mut idx, format_args!("{start}"));
             out.push(Block::raw_block(Format::new(IFRAME_FORMAT), idx));
         } else {
             self.skip_iframe(start, end);
@@ -380,7 +380,7 @@ impl<'a> Parser<'a> {
         } else {
             HeadingId::None
         };
-        crate::push_usize(&mut attr.id, self.headings.len());
+        let _ = std::fmt::Write::write_fmt(&mut attr.id, format_args!("{}", self.headings.len()));
         self.headings.push(Heading {
             id,
             end_token: self.pos.saturating_sub(1),

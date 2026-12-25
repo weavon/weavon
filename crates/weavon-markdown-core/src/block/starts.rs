@@ -144,10 +144,10 @@ impl Parser {
             return Ok(n);
         }
         if first_byte == b'[' {
-            if let Some(n) = self.note_definition(rest)? {
+            if let Some(n) = (self.cold.note_definition)(self, rest)? {
                 return Ok(n);
             }
-            if let Some(n) = self.reference(rest) {
+            if let Some(n) = (self.cold.reference)(self, rest) {
                 return Ok(n);
             }
         }

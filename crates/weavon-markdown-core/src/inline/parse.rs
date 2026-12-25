@@ -303,7 +303,7 @@ impl Parser {
         maybe_abbrev: bool,
     ) -> Vec<Inline> {
         let joined_str_abbrev = if needs_join {
-            join_in_place(&mut out, self.abbreviation_ends.is_only_dot())
+            join_in_place(&mut out, Some(&self.abbreviation_ends))
         } else {
             false
         };
