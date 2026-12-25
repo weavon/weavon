@@ -50,7 +50,14 @@ pub(crate) fn write(
     if options.template.is_some() {
         writer.push("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         writer.start("Pandoc");
-        writer.attr("api-version", "1,23,1,2");
+        let mut api_version = String::new();
+        for (index, part) in PANDOC_API_VERSION.iter().enumerate() {
+            if index > 0 {
+                api_version.push(',');
+            }
+            api_version.push_str(&weavon_data::i64_str(*part));
+        }
+        writer.attr("api-version", &api_version);
         writer.level = 1;
         writer.newline();
         writer.start("meta");
@@ -653,5 +660,30 @@ fn math_name(kind: weavon_ast::MathType) -> &'static str {
     match kind {
         weavon_ast::MathType::DisplayMath => "DisplayMath",
         weavon_ast::MathType::InlineMath => "InlineMath",
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, reason = "test setup failure stops the test")]
+mod tests {
+    use super::*;
+    use weavon_templates::Template;
+
+    #[test]
+    fn standalone_xml_writes_current_api_version() {
+        let doc = Pandoc {
+            meta: Meta::default(),
+            blocks: vec![Block::Para(vec![Inline::Str("hi".into())])],
+        };
+        let mut options = WriterOptions::default();
+        let mut load = |_: &str| Err::<String, &str>("");
+        options.template = Some(Template::compile("$body$", "", 16, &mut load).expect("template"));
+        let out = write(&doc, &options, &mut Context::pure()).expect("write standalone xml");
+        assert!(
+            out.starts_with(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Pandoc api-version=\"1,24\">\n"
+            ),
+            "unexpected xml header: {out}"
+        );
     }
 }
