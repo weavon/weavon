@@ -85,6 +85,9 @@ impl Parser<'_> {
                 }
             }
         }
+        if rows.is_empty() {
+            rows.push((false, Row::default()));
+        }
         let Some((_, first)) = rows.first() else {
             return Ok(None);
         };
@@ -203,17 +206,6 @@ impl Parser<'_> {
             } else if trim.starts_with("|+") {
                 sources.caption = Some((first + 2, stop));
             } else if trim.starts_with(['|', '!']) {
-                let field = weavon_core::shared::str_from(trim, 1);
-                if !field.contains('|')
-                    && let Some(rest) = after_cell_attribute(field)
-                {
-                    if cells.is_empty() {
-                        return Err(self.unexpected_at(scan.text, stop - rest.len()));
-                    }
-                    extend_cell(&mut cells, stop);
-                    at = stop.saturating_add(1).min(close);
-                    continue;
-                }
                 if cells.is_empty() {
                     heading = trim.starts_with('!');
                 }
@@ -453,7 +445,7 @@ impl Parser<'_> {
             };
             self.block_range(scan, allowance, stop, depth)
         } else if closed_block
-            || (line.starts_with("{{")
+            || ((line.starts_with("{{") && !line.starts_with("{{{"))
                 || scan.tags.get(&first).is_some_and(|tag| {
                     is_code_block_tag(tag.name)
                         || tag.name.eq_ignore_ascii_case("blockquote")
@@ -751,7 +743,6 @@ fn push_inline_cells(
     rescan: bool,
     cells: &mut Vec<CellSource>,
 ) {
-    let mut physical_end = line_end(scan.text, start_at).min(stop);
     let mut at = start_at;
     let mut cell_at = at;
     while at < stop {
@@ -761,11 +752,9 @@ fn push_inline_cells(
         {
             at += prefix.len() + 1;
         } else if weavon_core::shared::str_from(scan.text, at).starts_with("{{")
-            && let Some(r) = scan.region(at, stop)
-            && r.end > physical_end
+            && let Some(template) = scan.region(at, stop)
         {
-            at = r.end;
-            physical_end = line_end(scan.text, at).min(stop);
+            at = template.end;
         } else if weavon_core::shared::str_range(scan.text, at, stop).starts_with("||")
             || allow_bang && weavon_core::shared::str_range(scan.text, at, stop).starts_with("!!")
         {

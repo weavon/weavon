@@ -600,6 +600,9 @@ impl Parser<'_> {
             match name.as_str() {
                 "br" => return Ok(Some((tag.end, Some(Inline::LineBreak)))),
                 "nowiki" if tag.single => return Ok(Some((tag.end, None))),
+                "code" | "tt" if tag.single && self.wiki == Wiki::Media => {
+                    return Ok(Some((tag.end, None)));
+                }
                 "ref" if self.wiki == Wiki::Media && (tag.single || tag.attrs.contains('/')) => {
                     return Ok(Some((tag.end, Some(Inline::Note(vec![])))));
                 }
@@ -660,7 +663,11 @@ impl Parser<'_> {
             }
         }
         if self.wiki == Wiki::Media
-            && weavon_data::cold::contains_line(weavon_data::cold::WIKI_INLINE_TAGS, name.as_str())
+            && (matches!(name.as_str(), "code" | "tt")
+                || weavon_data::cold::contains_line(
+                    weavon_data::cold::WIKI_INLINE_TAGS,
+                    name.as_str(),
+                ))
         {
             return Ok(Some((
                 tag.end,

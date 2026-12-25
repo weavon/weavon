@@ -101,7 +101,8 @@ pub(crate) struct Scan<'a> {
     pub(crate) tables: PosMap<usize>,
     pub(crate) ref_definition_lines: PosMap<(usize, usize)>,
     regions: PosMap<Region>,
-    /// Opening code block and blockquote tags, which end the text of a table cell.
+    /// Opening code block and blockquote tags and closing `ref` and `nowiki`
+    /// tags, which end the text of a table cell when they have no partner.
     cell_breaks: Vec<usize>,
     /// Region starts that repeated calls of `skip` reach from the start of the text.
     top_regions: Vec<usize>,
@@ -181,9 +182,12 @@ impl<'a> Scan<'a> {
                 .iter()
                 .zip(&scan.tags.values)
                 .filter(|(_, tag)| {
-                    !tag.close
-                        && (is_code_block_tag(tag.name)
-                            || tag.name.eq_ignore_ascii_case("blockquote"))
+                    if tag.close {
+                        tag.name.eq_ignore_ascii_case("ref")
+                            || tag.name.eq_ignore_ascii_case("nowiki")
+                    } else {
+                        is_code_block_tag(tag.name) || tag.name.eq_ignore_ascii_case("blockquote")
+                    }
                 })
                 .map(|(at, _)| *at)
                 .collect();
@@ -224,7 +228,7 @@ impl<'a> Scan<'a> {
             .map_or(end, |&line| line.min(end))
     }
 
-    /// Returns the first opening code block or blockquote tag at or after `at`.
+    /// Returns the first tag of `cell_breaks` at or after `at`.
     pub(crate) fn next_cell_break(&self, at: usize) -> Option<usize> {
         self.cell_breaks
             .get(self.cell_breaks.partition_point(|&tag| tag < at))

@@ -692,11 +692,13 @@ fn mediawiki_table_splits_same_line_regions_and_keeps_attribute_continuations() 
     };
     assert_eq!(
         left.content,
-        [Block::Plain(vec![Inline::Str("{{x|a".into())])]
+        [Block::raw_block(
+            Format("mediawiki".into()),
+            "{{x|a||b}}".into()
+        )]
     );
-    assert!(matches!(right.content.as_slice(), [Block::Plain(items)]
-        if items.get(1) == Some(&Inline::SoftBreak)));
-    assert!(read("mediawiki", "{|\n| a=b more\n|}", &mut Context::pure()).is_err());
+    assert!(matches!(right.content.as_slice(), [Block::Para(items)]
+        if items.first() == Some(&Inline::Str("rowspan=2".into()))));
 }
 
 #[test]
