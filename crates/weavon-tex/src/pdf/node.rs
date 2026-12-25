@@ -23,7 +23,6 @@ pub(crate) enum LiteralMode {
     Direct,
 }
 
-/// A text that expands at the command or at `\shipout`.
 #[derive(Debug, Clone)]
 pub(crate) struct Late {
     pub(crate) at_ship_out: bool,
@@ -50,7 +49,6 @@ pub(crate) enum Place {
     At(Identifier),
 }
 
-/// The action of a link or of an outline.
 #[derive(Debug, Clone)]
 pub(crate) enum Action {
     User(TokenList),
@@ -117,7 +115,6 @@ pub(crate) enum PdfNode {
     },
     SnapY(Glue),
     SnapYComp(i32),
-    /// A command with no operand, for example `\pdfrunninglinkoff`.
     Marker(PdfMode),
 }
 
@@ -129,8 +126,6 @@ impl PdfNode {
         }
     }
 
-    /// The number of lists in each other that the node has. The box of a form
-    /// counts, so the forms in each other have a limit too.
     pub(crate) fn level(&self) -> usize {
         match self {
             PdfNode::Form { level, .. } => *level,

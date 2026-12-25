@@ -1,6 +1,6 @@
 //! The pages of a PDF file that `\pdfximage` includes. The reader finds each
 //! object by a walk over the file, so it does not need the cross-reference
-//! table, and a loop in the page tree cannot make it run without an end.
+//! table.
 
 use std::io::Read;
 use std::rc::Rc;
@@ -12,7 +12,6 @@ use crate::engine::{Engine, Run};
 use crate::files::BYTES_PER_STEP;
 use crate::values::{Value, entry, first_value};
 
-/// It limits the memory for the values of one object.
 const MAX_OBJECT_BYTES: usize = 1 << 20;
 
 /// The boxes of a page in points of PDF, as the left, lower, right and upper
@@ -27,7 +26,6 @@ pub(super) struct PageBoxes {
     pub(super) rotation: u16,
 }
 
-/// The place of the text of an object, in the file or in a stream of objects.
 #[derive(Debug, Clone, Copy)]
 struct Found {
     number: u32,
@@ -45,7 +43,6 @@ pub(super) struct PdfFile<'a> {
     root: i32,
 }
 
-/// The parts of a page that come from the nodes above it.
 #[derive(Debug, Clone, Default)]
 struct Inherited {
     media: Option<[f64; 4]>,
@@ -57,17 +54,14 @@ fn find(bytes: &[u8], word: &[u8]) -> Option<usize> {
     bytes.windows(word.len()).position(|window| window == word)
 }
 
-/// Finds the end of an object, and tells if the data of a stream follow.
-fn object_end(bytes: &[u8]) -> (usize, bool) {
+fn stream_or_object_end(bytes: &[u8]) -> usize {
     let is_end = |window: &[u8]| window == b"stream" || window == b"endobj";
-    match bytes.windows(6).position(is_end) {
-        Some(end) => (end, bytes[end] == b's'),
-        None => (bytes.len(), false),
-    }
+    bytes.windows(6).position(is_end).unwrap_or(bytes.len())
 }
 
 /// Reads the number `7` from the end of the text `7 0 `.
 fn object_number(before: &[u8]) -> Option<u32> {
+    const LONGEST_HEADER: usize = 40;
     let number = |text: &[u8]| -> Option<(u32, usize)> {
         let text = text.trim_ascii_end();
         let digits = text.iter().rev().take_while(|byte| byte.is_ascii_digit());
@@ -75,9 +69,7 @@ fn object_number(before: &[u8]) -> Option<u32> {
         let number = std::str::from_utf8(&text[start..]).ok()?.parse().ok()?;
         Some((number, start))
     };
-    // The numbers are at the end of the text, and a number of an object has at
-    // most ten digits.
-    let before = &before[before.len().saturating_sub(40)..];
+    let before = &before[before.len().saturating_sub(LONGEST_HEADER)..];
     let (_generation, start) = number(before)?;
     number(&before[..start]).map(|(number, _)| number)
 }
@@ -90,8 +82,6 @@ fn number_of(value: Option<&Value>) -> Option<f64> {
 }
 
 impl<'a> PdfFile<'a> {
-    /// Finds the objects of a file. Returns `None` for a file that has no page
-    /// tree.
     pub(super) fn open(engine: &mut Engine, bytes: &'a [u8]) -> Run<Option<Self>> {
         let mut file = PdfFile {
             bytes,
@@ -107,18 +97,16 @@ impl<'a> PdfFile<'a> {
             let Some(number) = object_number(&bytes[..word]) else {
                 continue;
             };
-            // The search stops at the first of the two words, so the reader sees
-            // each byte only one time.
-            let (end, is_stream) = object_end(&bytes[at..]);
+            let end = at + stream_or_object_end(&bytes[at..]);
             file.objects.push(Found {
                 number,
                 stream: None,
                 start: at as u32,
-                end: (at + end) as u32,
+                end: end as u32,
             })?;
-            at = match is_stream {
-                true => file.read_stream(engine, at, at + end)?,
-                false => at + end,
+            at = match bytes[end..].starts_with(b"stream") {
+                true => file.read_stream(engine, at, end)?,
+                false => end,
             };
         }
         file.objects.sort_by_key(|found| found.number);
@@ -126,15 +114,13 @@ impl<'a> PdfFile<'a> {
         Ok((file.root > 0).then_some(file))
     }
 
-    /// Reads the objects in a stream and the root in a cross-reference stream.
-    /// Returns the end of the stream.
     fn read_stream(&mut self, engine: &mut Engine, start: usize, stream: usize) -> Run<usize> {
         let bytes = self.bytes;
         let mut data = stream + "stream".len();
         data += usize::from(bytes.get(data) == Some(&b'\r'));
         data += usize::from(bytes.get(data) == Some(&b'\n'));
         let after = bytes.get(data..).unwrap_or(&[]);
-        let text = text_of(engine, &bytes[start..stream])?;
+        let text = lossy_text_of(engine, &bytes[start..stream])?;
         let value = text.as_deref().and_then(first_value);
         let values = value.as_ref().and_then(Value::as_dictionary);
         let get = |name: &str| values.and_then(|values| entry(values, &[name]));
@@ -205,7 +191,7 @@ impl<'a> PdfFile<'a> {
         while let Some(next) = find(&bytes[at..], b"trailer") {
             at += next + "trailer".len();
             let end = find(&bytes[at..], b"startxref").map_or(bytes.len(), |size| at + size);
-            let text = text_of(engine, &bytes[at..end])?;
+            let text = lossy_text_of(engine, &bytes[at..end])?;
             let value = text.as_deref().and_then(first_value);
             let values = value.as_ref().and_then(Value::as_dictionary);
             if let Some(Value::Reference(root)) = values.and_then(|values| entry(values, &["Root"]))
@@ -224,7 +210,6 @@ impl<'a> PdfFile<'a> {
         (self.objects[index].number == number).then_some(index)
     }
 
-    /// Runs `read` on the value of an object.
     fn read<T>(
         &self,
         engine: &mut Engine,
@@ -236,14 +221,13 @@ impl<'a> PdfFile<'a> {
             Some(stream) => &self.streams[stream as usize][..],
             None => self.bytes,
         };
-        let text = text_of(engine, &bytes[found.start as usize..found.end as usize])?;
+        let text = lossy_text_of(engine, &bytes[found.start as usize..found.end as usize])?;
         match text.as_deref().and_then(first_value) {
             Some(value) => read(engine, &value),
             None => Ok(None),
         }
     }
 
-    /// Follows a reference to a number or to a list of numbers.
     fn numbers(&self, engine: &mut Engine, value: &Value) -> Run<Option<Vec<f64>>> {
         let resolve = |engine: &mut Engine, value: &Value| match value {
             Value::Number(number) => Ok(Some(*number)),
@@ -286,7 +270,6 @@ impl<'a> PdfFile<'a> {
         })
     }
 
-    /// Finds the boxes of the page with this number, and counts the pages.
     pub(super) fn find_page(
         &self,
         engine: &mut Engine,
@@ -405,9 +388,10 @@ fn ends_stream(after: &[u8]) -> bool {
     after.trim_ascii_start().starts_with(word)
 }
 
-/// Returns the characters of an object. A byte that is not UTF-8 changes, but
-/// the engine uses no string of the file.
-fn text_of<'b>(engine: &mut Engine, bytes: &'b [u8]) -> Run<Option<std::borrow::Cow<'b, str>>> {
+fn lossy_text_of<'b>(
+    engine: &mut Engine,
+    bytes: &'b [u8],
+) -> Run<Option<std::borrow::Cow<'b, str>>> {
     if bytes.len() > MAX_OBJECT_BYTES {
         return Ok(None);
     }

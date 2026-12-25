@@ -6,8 +6,6 @@
 //! - `pdf:bann`, `pdf:eann`, `pdf:ann` and `pdf:dest` are specials of dvipdfmx.
 //! - `html:<a href="...">`, `html:<a name="...">` and `html:</a>` are specials
 //!   of HyperTeX.
-//!
-//! A link of the PDF mode has the same entries, so this module reads them too.
 
 use std::rc::Rc;
 
@@ -132,12 +130,9 @@ pub(crate) enum Mark {
         depth: Scaled,
     },
     DestinationHere(Rc<str>),
-    /// An anchor of HyperTeX with a target.
     OpenTarget(Target),
-    /// An anchor of HyperTeX with a name.
     OpenName(Rc<str>),
     CloseAnchor,
-    /// The address and the border of the next part of a link of breakurl.
     UrlAddress(Rc<str>),
     UrlBorder(Option<Border>),
     UrlStart,
@@ -148,11 +143,8 @@ pub(crate) enum Mark {
         target: Target,
         count: i32,
     },
-    /// The entries of the information dictionary.
     Information(Rc<str>),
-    /// The entries of the catalog.
     Catalog(Rc<str>),
-    /// The parts of the window and the place that a viewer shows first.
     FirstView {
         mode: Option<Rc<str>>,
         place: Option<Place>,
@@ -273,7 +265,6 @@ pub(crate) fn link_form(values: &[Value]) -> Option<LinkForm> {
     })
 }
 
-/// Reads the place that an annotation opens.
 pub(crate) fn target_of(values: &[Value]) -> Option<Target> {
     match entry(values, &["Action", "A"]) {
         Some(Value::Dictionary(action)) => action_target(action),

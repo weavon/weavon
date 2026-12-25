@@ -14,7 +14,6 @@ use crate::color::number;
 use crate::special::{Mark, border_of, link_form, place_of_values, target_of};
 use crate::values::{Value, all_values, entry, first_value};
 
-/// A picture of the special `psfile`.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Picture {
     pub(crate) path: Rc<str>,
@@ -25,7 +24,6 @@ pub(crate) struct Picture {
     pub(crate) size: [f64; 2],
 }
 
-/// Reads the text after `ps:`.
 pub(crate) fn postscript_mark(program: &str) -> Option<Mark> {
     match program.strip_prefix("SDict begin ") {
         Some(program) => hyperref_mark(program.strip_suffix(" end")?.trim_ascii()),
@@ -129,7 +127,7 @@ fn graphics_mark(program: &str) -> Option<Mark> {
     }
     let directions = match (operator, &numbers[..]) {
         ("scale", &[x, y]) => [x, 0.0, 0.0, y],
-        // The angles of dvips are clockwise.
+        // `y` goes down in the coordinates of dvips, so the angles are clockwise.
         ("rotate", &[angle]) => {
             let (sine, cosine) = (-angle).to_radians().sin_cos();
             [cosine, sine, -sine, cosine]

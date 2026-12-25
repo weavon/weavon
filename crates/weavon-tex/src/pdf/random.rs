@@ -1,10 +1,10 @@
 //! The numbers of `\pdfuniformdeviate` and `\pdfnormaldeviate`.
 //!
 //! D. E. Knuth describes both methods in volume 2 of "The Art of Computer
-//! Programming". The numbers come from the subtractive method of the sections
-//! 3.2.2 and 3.6, with the lags 24 and 55. The normal deviates come from the
-//! ratio method, which is the algorithm R of the section 3.4.1. The order of
-//! the numbers and the way to round them agree with the output of pdfTeX.
+//! Programming". The numbers come from the subtractive method with the lags 24
+//! and 55. The normal deviates come from the ratio method, which is the
+//! algorithm R. The order of the numbers and the way to round them agree with the
+//! output of pdfTeX.
 
 #![allow(
     unexpected_cfgs,
@@ -21,8 +21,7 @@ const MODULUS: i32 = 1 << 28;
 pub(crate) struct Random {
     pub(crate) seed: i32,
     numbers: [i32; SIZE],
-    /// The number of `numbers` that are not used yet.
-    left: usize,
+    unused: usize,
 }
 
 impl Random {
@@ -38,7 +37,7 @@ impl Random {
         let mut random = Random {
             seed,
             numbers: [0; SIZE],
-            left: SIZE - 1,
+            unused: SIZE - 1,
         };
         let mut next = 1;
         for index in 0..SIZE {
@@ -57,14 +56,13 @@ impl Random {
         }
     }
 
-    /// Returns a number from zero to the modulus.
     fn number(&mut self) -> i32 {
-        if self.left == 0 {
+        if self.unused == 0 {
             self.turn();
-            self.left = SIZE;
+            self.unused = SIZE;
         }
-        self.left -= 1;
-        self.numbers[self.left]
+        self.unused -= 1;
+        self.numbers[self.unused]
     }
 
     /// Returns a number between zero and `limit`, but not `limit` itself.
@@ -95,9 +93,11 @@ impl Random {
     }
 }
 
-/// Both callers keep the result in the range of the type.
 fn quotient(number: i64, divisor: i64) -> i32 {
-    rounded_quotient(number, divisor).unwrap_or(0) as i32
+    let quotient = rounded_quotient(number, divisor);
+    quotient
+        .and_then(|quotient| i32::try_from(quotient).ok())
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -141,7 +141,7 @@ mod proofs {
         Random {
             seed: 0,
             numbers: [number; SIZE],
-            left: SIZE,
+            unused: SIZE,
         }
     }
 

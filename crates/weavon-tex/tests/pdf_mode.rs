@@ -11,7 +11,6 @@ mod pdf_text;
 
 use pdf_text::is_same;
 
-/// Returns the first lines that are different.
 fn differences(found: &str, expected: &str) -> String {
     let (found, expected): (Vec<_>, Vec<_>) = (found.lines().collect(), expected.lines().collect());
     let mut text = String::new();

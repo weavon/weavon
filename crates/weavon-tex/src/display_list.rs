@@ -234,7 +234,6 @@ impl Area {
         }
     }
 
-    /// The lower left and the upper right corner.
     pub(crate) fn corners(&self) -> [Point; 2] {
         [self.at, self.upper_right()]
     }
@@ -274,12 +273,17 @@ struct Corners {
     destination: Point,
 }
 
+#[derive(Debug)]
+enum OpenAnchor {
+    Target,
+    Name,
+}
+
 /// The part of a link of breakurl on one line. `BU.SS` starts it and `BU.SE`
 /// ends it, and a second `BU.SS` at its end makes it longer.
 #[derive(Debug)]
 struct UrlPart {
     form: LinkForm,
-    /// The lower left and the upper right corner.
     corners: Option<[Point; 2]>,
 }
 
@@ -289,10 +293,8 @@ pub struct DisplayPages<'e, 'h> {
     paper: Option<Paper>,
     corners: Option<Corners>,
     open: Option<LinkForm>,
-    /// The open anchors of HyperTeX. The value tells if the anchor is a link.
-    anchors: MeteredVec<bool>,
+    anchors: MeteredVec<OpenAnchor>,
     url: UrlPart,
-    /// The forms of the pages before, by number.
     forms: HashMap<i32, Rc<Form>>,
     ended: bool,
 }
@@ -360,14 +362,12 @@ impl Iterator for DisplayPages<'_, '_> {
 #[derive(Debug)]
 struct Builder {
     magnification: i32,
-    /// Tells if a special can be a link or a destination.
     reads_marks: bool,
     items: Vec<DisplayItem>,
     links: Vec<Link>,
     destinations: Vec<Destination>,
     annotations: Vec<Annotation>,
     maps: Vec<Matrix>,
-    /// The number of scopes that the package graphics did not end.
     open_scopes: usize,
     open: Option<Link>,
 }
@@ -387,13 +387,11 @@ impl Builder {
         }
     }
 
-    /// Adds the links, destinations and annotations of the PDF mode, which
-    /// already have their places on the page.
     fn add_page_marks(&mut self, marks: &[PageMark]) {
         let mut places = HashMap::new();
         for mark in marks {
             match mark {
-                PageMark::LinkArea(number, form, area) => {
+                PageMark::LinkArea { number, form, area } => {
                     let place = *places.entry(*number).or_insert_with(|| {
                         self.links.push(Link::new((**form).clone()));
                         self.links.len() - 1
@@ -406,7 +404,6 @@ impl Builder {
         }
     }
 
-    /// Returns a size that the magnification does not change.
     fn true_points(&self, size: f64) -> Scaled {
         rounded(size * 65_536.0 * 1000.0 / f64::from(self.magnification))
     }
@@ -469,7 +466,6 @@ impl Builder {
         });
     }
 
-    /// Changes the directions of all later parts, or of the parts in a new scope.
     fn turn(&mut self, matrix: Matrix, starts_scope: bool) {
         if starts_scope {
             self.open_scopes += 1;
@@ -514,7 +510,6 @@ const MAX_BYTES_PER_ITEM: usize = 3 * size_of::<DisplayItem>()
     + size_of::<Destination>();
 
 impl DisplayPages<'_, '_> {
-    /// Pays for the time and the memory of the conversion of items.
     fn pay_for(&mut self, items: &[Item], marks: usize) -> Run<Lease> {
         let text = items.iter().map(|item| match item {
             Item::Special { text, .. } => text.len(),
@@ -557,9 +552,8 @@ impl DisplayPages<'_, '_> {
         })
     }
 
-    /// Converts the forms that the items use and the forms in these forms. A
-    /// form can use only a form with a smaller number, so the order of the
-    /// numbers is correct.
+    /// In pdfTeX, a form can use only a form with a smaller number, so the order
+    /// of the numbers is correct.
     fn prepare_forms(&mut self, items: &[Item]) -> Run<()> {
         let number_of = |item: &Item| match item {
             Item::Form { number, .. } => Some(*number),
@@ -673,7 +667,6 @@ impl DisplayPages<'_, '_> {
         }));
     }
 
-    /// Uses a mark, and returns false when it has no meaning in this place.
     fn add_mark(&mut self, builder: &mut Builder, at: Point, mark: Mark) -> Run<bool> {
         let points = |size: f64| builder.true_points(size);
         // hyperref makes the area larger by this size on each side.
@@ -751,15 +744,15 @@ impl DisplayPages<'_, '_> {
                 };
                 builder.close_link();
                 builder.open = Some(Link::new(form));
-                self.anchors.push(true)?;
+                self.anchors.push(OpenAnchor::Target)?;
             }
             (Mark::OpenName(name), _) => {
                 builder.add_destination(name, at);
-                self.anchors.push(false)?;
+                self.anchors.push(OpenAnchor::Name)?;
             }
             (Mark::CloseAnchor, _) => match self.anchors.pop() {
-                Some(true) => drop(builder.close_link()),
-                Some(false) => {}
+                Some(OpenAnchor::Target) => drop(builder.close_link()),
+                Some(OpenAnchor::Name) => {}
                 None => return Ok(false),
             },
             (Mark::UrlAddress(address), _) => self.url.form.target = Target::Uri(address),

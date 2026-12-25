@@ -22,7 +22,6 @@ impl Host for FolderHost {
         max_bytes: Option<usize>,
     ) -> std::io::Result<Vec<u8>> {
         let mut path = self.0.join(path);
-        // The cases of the PDF mode use the fonts of the other cases.
         if path.extension() == Some("tfm".as_ref()) {
             path = self
                 .0
@@ -120,7 +119,6 @@ pub(crate) fn result_of(folder: &Path, name: &str) -> Result<String, FormatError
     result_with(folder, name, page_texts)
 }
 
-/// Runs a case with a function that writes its pages.
 pub(crate) fn result_with(
     folder: &Path,
     name: &str,

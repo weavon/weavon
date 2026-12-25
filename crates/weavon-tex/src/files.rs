@@ -91,7 +91,6 @@ impl Engine<'_> {
         Ok(None)
     }
 
-    /// Returns the bytes of a file and the path with which the host found it.
     pub(crate) fn read_host_file(
         &mut self,
         name: &str,
@@ -236,7 +235,6 @@ impl Engine<'_> {
         }
     }
 
-    /// Expands the text of a command that waits for `\shipout`.
     pub(crate) fn expand_at_ship_out(&mut self, text: TokenList) -> Run<TokenList> {
         self.push_pending(Token::name(Name::END_WRITE))?;
         self.push_pending(Token::RIGHT_BRACE)?;
@@ -257,8 +255,6 @@ impl Engine<'_> {
         Ok(list)
     }
 
-    /// Adds the text of a `\write` to the file of the stream, or to the
-    /// messages when the stream has no file.
     fn write_to_stream(&mut self, stream: i32, text: TokenList) -> Run<()> {
         let list = self.expand_at_ship_out(text)?;
         if stream == SHELL_STREAM {

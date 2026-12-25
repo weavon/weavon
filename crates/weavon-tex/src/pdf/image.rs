@@ -61,7 +61,6 @@ fn natural(size: f64) -> Scaled {
 }
 
 impl Image {
-    /// The bounds of a page of a PDF file. A bitmap has none.
     pub(super) fn page_bounds(&self) -> [Scaled; 4] {
         let [left, bottom, right, top] = self.bounds;
         match self.kind {
@@ -84,8 +83,6 @@ impl Image {
         }
     }
 
-    /// The size on a page. A size that the program does not give comes from the
-    /// ratio of the image.
     pub(super) fn scaled_size(&self, asked: Rule) -> Rule {
         let (columns, rows) = self.ratio();
         let ratio = |size: Scaled, one: i64, other: i64| {
@@ -146,7 +143,6 @@ impl ImageBox {
 
 pub(super) enum PageChoice {
     Number(i32),
-    /// The name of a destination, which the reader does not know.
     Named,
 }
 
@@ -157,8 +153,6 @@ pub(super) struct ImageRequest {
     pub(super) attributes: Rc<str>,
 }
 
-/// The size of a bitmap in pixels, and its pixels in one inch when the file
-/// has them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Bitmap {
     kind: ImageKind,
@@ -181,7 +175,6 @@ fn number_at<const N: usize>(bytes: &[u8], at: usize) -> Option<u32> {
     )
 }
 
-/// Reads the chunks of a PNG file up to its first data.
 fn read_png(bytes: &[u8]) -> Option<Bitmap> {
     const METER: f64 = 0.0254;
     let mut at = PNG_START.len();
@@ -217,7 +210,6 @@ fn read_png(bytes: &[u8]) -> Option<Bitmap> {
     bitmap
 }
 
-/// Reads the segments of a JPEG file up to its frame.
 fn read_jpeg(bytes: &[u8]) -> Option<Bitmap> {
     const INCH: f64 = 2.54;
     let mut density = None;
@@ -282,7 +274,6 @@ fn natural_size(bitmap: &Bitmap, resolution: i32) -> [f64; 2] {
 }
 
 impl Engine<'_> {
-    /// Reads the size of a picture. Returns `None` after a problem.
     pub(super) fn read_image(&mut self, request: ImageRequest) -> Run<Option<Image>> {
         let name = request.path.replace('"', "");
         let Some((path, bytes)) = self.read_host_file(&name, "")? else {
@@ -315,8 +306,6 @@ impl Engine<'_> {
         Ok(image.filter(is_usable))
     }
 
-    /// Reads the file of the special `psfile`. The special gives the part of the
-    /// picture, because a PostScript file has no size that is always correct.
     pub(crate) fn read_picture(&mut self, picture: &Picture) -> Run<Option<Image>> {
         let Some((path, bytes)) = self.read_host_file(&picture.path, "")? else {
             return Ok(None);

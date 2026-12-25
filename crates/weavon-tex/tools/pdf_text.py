@@ -17,7 +17,6 @@ OWN_ENTRIES = {
 
 
 def value_text(value):
-    """A value in the language of PDF, with one space between two parts."""
     if isinstance(value, dict):
         return f"<< {entries_text(value)} >>"
     if isinstance(value, list):
@@ -43,7 +42,6 @@ def string_text(value):
 
 
 def ordered(area):
-    """Returns the lower left and the upper right corner of a rectangle."""
     return (*map(min, area[:2], area[2:]), *map(max, area[:2], area[2:]))
 
 
@@ -58,7 +56,6 @@ class CaseText:
         self.lines.append(" ".join(words))
 
     def place(self, target):
-        """The text of an explicit destination, which is an array."""
         target = self.pdf.get(target)
         page, view, *numbers = target["/D"] if isinstance(target, dict) else target
         # The first page of a different file has the number 0.

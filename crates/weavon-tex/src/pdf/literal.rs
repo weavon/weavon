@@ -11,19 +11,15 @@ use crate::error::Problem;
 use crate::pdf::image::BIG_POINT;
 use crate::values::{Value, entry};
 
-/// The operators that [`Engine::draw_operator`] can run.
-const KNOWN: [&str; 36] = [
+const KNOWN: [&str; 34] = [
     "m", "l", "c", "v", "y", "re", "h", "W", "W*", "n", "S", "s", "f", "F", "f*", "B", "B*", "b",
     "b*", "q", "Q", "cm", "w", "J", "j", "M", "d", "gs", "cs", "sc", "scn", "SC", "SCN", "CS",
-    "ri", "i",
 ];
 const COLORS: [&str; 6] = ["G", "g", "RG", "rg", "K", "k"];
 
-/// The words that a reader finds in a literal.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Word {
     Number(f64),
-    /// A name, a string or a dictionary.
     Operand,
     Operator,
 }
@@ -34,7 +30,6 @@ struct Words<'a> {
 }
 
 impl Words<'_> {
-    /// Returns the end of a string or of a dictionary, which starts at `at`.
     fn end_of_group(&self) -> usize {
         let bytes = &self.text.as_bytes()[self.at..];
         let mut depth = 0_usize;
@@ -102,8 +97,6 @@ fn resource_name(operand: &str) -> &str {
 }
 
 impl Engine<'_> {
-    /// Runs the operators of a literal. The operators that the engine does not
-    /// know stay on the page as a text.
     pub(super) fn draw_literal(&mut self, canvas: &mut Canvas, text: &str) -> Run<()> {
         let mut words = Words { text, at: 0 };
         let mut numbers = MeteredVec::new(&self.meter);
@@ -152,8 +145,6 @@ impl Engine<'_> {
         canvas.add_literal(text.into())
     }
 
-    /// Runs one operator with the lengths of PDF. Returns `false` when the
-    /// operands are not correct or when a resource is not known.
     fn draw_operator(
         &mut self,
         canvas: &mut Canvas,
@@ -167,10 +158,12 @@ impl Engine<'_> {
             _ => &mut [],
         };
         lengths.iter_mut().for_each(|length| *length *= BIG_POINT);
-        let zero = canvas.zero();
+        let origin = canvas.literal_origin();
         let name = match name {
             "F" => "f",
-            "s" | "b" | "b*" if !self.draw_operation(canvas, zero, "h", &[])? => return Ok(false),
+            "s" | "b" | "b*" if !self.draw_operation(canvas, origin, "h", &[])? => {
+                return Ok(false);
+            }
             "s" => "S",
             "b" => "B",
             "b*" => "B*",
@@ -178,13 +171,13 @@ impl Engine<'_> {
         };
         match (name, &*numbers, operand) {
             ("y", &[x1, y1, x, y], _) => {
-                self.draw_operation(canvas, zero, "c", &[x1, y1, x, y, x, y])
+                self.draw_operation(canvas, origin, "c", &[x1, y1, x, y, x, y])
             }
             ("v", &[x2, y2, x, y], _) => {
                 let Some(start) = canvas.current_point() else {
                     return Ok(false);
                 };
-                let [two, end] = [(x2, y2), (x, y)].map(|(x, y)| point_at(zero, x, y));
+                let [two, end] = [(x2, y2), (x, y)].map(|(x, y)| point_at(origin, x, y));
                 canvas.extend(Segment::Curve(start, two, end))
             }
             ("Q", ..) => self.end_scope(canvas),
@@ -219,19 +212,17 @@ impl Engine<'_> {
                 color.into_iter().for_each(|color| canvas.set_stroke(color));
                 Ok(color.is_some())
             }
-            ("sc" | "scn" | "SC" | "SCN" | "gs" | "cs" | "CS" | "ri" | "i" | "y" | "v", ..) => {
-                Ok(false)
-            }
-            (name, numbers, _) => self.draw_operation(canvas, zero, name, numbers),
+            ("sc" | "scn" | "SC" | "SCN" | "gs" | "cs" | "CS" | "y" | "v", ..) => Ok(false),
+            (name, numbers, _) => self.draw_operation(canvas, origin, name, numbers),
         }
     }
 
     /// Ends a scope of a literal. When its end is at a different place than its
     /// start, all later parts of the page move, as in a PDF file of pdfTeX.
     pub(super) fn end_scope(&mut self, canvas: &mut Canvas) -> Run<bool> {
-        let here = canvas.zero();
+        let end = canvas.literal_origin();
         match canvas.restore()? {
-            Some(start) => canvas.shift_from(start, here).map(|()| true),
+            Some(start) => canvas.shift(end, start).map(|()| true),
             None => {
                 self.report(Problem::UnbalancedSave, "Q")?;
                 Ok(true)

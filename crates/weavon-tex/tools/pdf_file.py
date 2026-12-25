@@ -16,11 +16,11 @@ ESCAPES = {ord("n"): 10, ord("r"): 13, ord("t"): 9, ord("b"): 8, ord("f"): 12}
 
 
 class Word(bytes):
-    """An operator, or a word such as `R`."""
+    pass
 
 
 class Ref(int):
-    """The number of an object."""
+    pass
 
 
 def string_at(data, at):
@@ -77,7 +77,6 @@ def close(stack, is_dictionary):
 
 
 def push(stack, token):
-    """Adds a token. Returns an operator."""
     if isinstance(token, Word):
         if token in (b"<<", b"["):
             stack.append([])
@@ -164,7 +163,6 @@ def color_text(color, opacity=1.0):
 
 
 def product(outer, inner):
-    """The map `inner` and then the map `outer`."""
     a, b, c, d, e, f = outer
     a2, b2, c2, d2, e2, f2 = inner
     return (
@@ -177,8 +175,7 @@ def product(outer, inner):
     )
 
 
-def box(matrix, x, y, width, height):
-    """The rectangle with parallel sides around a changed rectangle."""
+def bounding_box(matrix, x, y, width, height):
     corners = [
         product(matrix, (1, 0, 0, 1, x + dx, y + dy))[4:]
         for dx in (0, width)
@@ -211,11 +208,6 @@ STROKES = (b"S", b"B", b"B*")
 
 
 class Painter:
-    """Finds the places of the parts of one page.
-
-    `parts` has the parts in painting order, as `(kind, numbers, details)`.
-    """
-
     def __init__(self, pdf):
         self.pdf, self.fonts, self.parts = pdf, {}, []
 
@@ -314,7 +306,7 @@ class Painter:
             half = state.width / 2
             across = (0, half) if y1 == y2 else (half, 0)
             x1, y1, x2, y2 = x1 - across[0], y1 - across[1], x2 + across[0], y2 + across[1]
-        area = box(state.ctm, x1, y1, x2 - x1, y2 - y1)
+        area = bounding_box(state.ctm, x1, y1, x2 - x1, y2 - y1)
         self.parts.append(("rules", area, (color_text(state.fill, state.fill_opacity),)))
 
     def add_path(self, operator, state, path):
@@ -348,12 +340,12 @@ class Painter:
     def paint_object(self, reference, ctm):
         entries, body = self.pdf.stream(reference)
         if entries["/Subtype"] == "/Image":
-            self.parts.append(("images", box(ctm, 0, 0, 1, 1), ()))
+            self.parts.append(("images", bounding_box(ctm, 0, 0, 1, 1), ()))
             return
         ctm = product(ctm, tuple(self.pdf.get(entries.get("/Matrix")) or (1, 0, 0, 1, 0, 0)))
         if "/PTEX.FileName" in entries:
             left, bottom, right, top = self.pdf.get(entries["/BBox"])
-            area = box(ctm, left, bottom, right - left, top - bottom)
+            area = bounding_box(ctm, left, bottom, right - left, top - bottom)
             self.parts.append(("images", area, ()))
         else:
             outer = self.resources

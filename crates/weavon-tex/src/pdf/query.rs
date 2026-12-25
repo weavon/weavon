@@ -26,7 +26,8 @@ impl Engine<'_> {
             Query::LastLink => last.link,
             Query::ReturnValue => last.return_value,
             Query::RandomSeed => self.pdf.random.seed,
-            // The result of a run does not depend on the time.
+            // `\pdfelapsedtime` is zero, so the result of a run does not depend on the
+            // time.
             _ => 0,
         }
     }
@@ -89,7 +90,6 @@ impl Engine<'_> {
         self.push_string(&text)
     }
 
-    /// Runs `\pdffiledump`, which gives a part of a file in hexadecimal digits.
     fn push_file_dump(&mut self) -> Run<()> {
         let mut sizes = [0_usize; 2];
         for (word, size) in ["offset", "length"].into_iter().zip(&mut sizes) {
@@ -116,7 +116,6 @@ impl Engine<'_> {
         self.push_string(&digits)
     }
 
-    /// Gives one side of the part of a PDF page that an image shows.
     fn push_image_bound(&mut self) -> Run<()> {
         let number = self.scan_int()?;
         let side = self.scan_int()?;
@@ -124,7 +123,7 @@ impl Engine<'_> {
             .ok()
             .and_then(|side| side.checked_sub(1));
         let bounds = match self.pdf.entry(number) {
-            Some(Entry::Image(image)) => image.0.page_bounds(),
+            Some(Entry::Image(sized)) => sized.image.page_bounds(),
             _ => {
                 self.report(Problem::MissingObject, number.to_string())?;
                 [Scaled::ZERO; 4]
@@ -154,9 +153,8 @@ impl Engine<'_> {
     }
 
     fn primitive_with_name_of(&mut self, token: Token) -> Run<Option<Primitive>> {
-        // The search reads the names of all primitives.
-        const STEPS: usize = 64;
-        self.charge(STEPS)?;
+        const NAME_SEARCH_STEPS: usize = 64;
+        self.charge(NAME_SEARCH_STEPS)?;
         let name = token.as_name().map(|name| self.spelling(name));
         Ok(match name {
             Some(crate::token::Spelling::Control(text)) => Primitive::with_name(text),
@@ -164,8 +162,6 @@ impl Engine<'_> {
         })
     }
 
-    /// Returns a name with the meaning of a primitive that no program can
-    /// change.
     fn name_of_primitive(&mut self, primitive: Primitive) -> Run<Name> {
         if let Some(name) = self.pdf.primitives.get(&primitive.number()) {
             return Ok(*name);
@@ -181,7 +177,6 @@ impl Engine<'_> {
         Ok(name)
     }
 
-    /// Tells for `\ifpdfprimitive` if a token has its first meaning.
     pub(crate) fn is_primitive(&mut self, token: Token) -> Run<bool> {
         let primitive = self.primitive_with_name_of(token)?;
         Ok(primitive.is_some_and(|primitive| self.cmd(token) == Cmd::Primitive(primitive)))

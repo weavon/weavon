@@ -33,25 +33,22 @@ pub(crate) use random::Random;
 pub(crate) use scan::size_of_box;
 pub(crate) use ship::{OpenLink, PageMark};
 
-/// The contents of `\pdfobj`.
 #[derive(Debug)]
 pub(crate) struct Object {
     pub(crate) text: TokenList,
-    /// The entries of the dictionary when the object is a stream.
     stream: Option<TokenList>,
     is_file: bool,
 }
 
 #[derive(Debug)]
 pub(crate) struct Form {
-    /// The number of the form in the order of the program.
+    /// The number that `\pdfxformname` gives.
     name: i32,
     boxed: BoxRef,
     attributes: TokenList,
     resources: TokenList,
 }
 
-/// A form after its first use on a page.
 #[derive(Debug)]
 pub(crate) struct ShippedForm {
     pub(crate) items: MeteredVec<Item>,
@@ -62,25 +59,28 @@ pub(crate) struct ShippedForm {
     pub(crate) resources: Rc<str>,
 }
 
-/// What an object number of the PDF file names.
 #[derive(Debug)]
 enum Entry {
-    /// An object with no contents that a command can use.
-    Other,
+    NumberOnly,
     Reserved,
     Object(Held<Object>),
     Form(Held<Form>),
     ShippedForm(Held<ShippedForm>),
-    /// An image, and its size on a page.
-    Image(Held<(Rc<Image>, Rule)>),
+    Image(Held<SizedImage>),
+}
+
+#[derive(Debug)]
+struct SizedImage {
+    image: Rc<Image>,
+    size: Rule,
 }
 
 #[derive(Debug)]
 struct ColorStack {
     starts_page: bool,
     mode: LiteralMode,
-    /// The values of the pages and the values of the forms.
-    values: [StackValues; 2],
+    on_pages: StackValues,
+    in_forms: StackValues,
 }
 
 impl ColorStack {
@@ -92,7 +92,8 @@ impl ColorStack {
         ColorStack {
             starts_page,
             mode,
-            values: [values(), values()],
+            on_pages: values(),
+            in_forms: values(),
         }
     }
 }
@@ -103,7 +104,6 @@ struct StackValues {
     outer: MeteredVec<TokenList>,
 }
 
-/// The values of the queries such as `\pdflastximage`.
 #[derive(Debug, Default)]
 pub(crate) struct LastNumbers {
     pub(crate) object: i32,
@@ -118,26 +118,20 @@ pub(crate) struct LastNumbers {
 
 #[derive(Debug)]
 pub(crate) struct PdfState {
-    /// The first page fixes the kind of the output.
     makes_pdf: Option<bool>,
-    /// The entry at the index 0 has the number 1.
     entries: MeteredVec<Entry>,
     pub(crate) last: LastNumbers,
     form_count: i32,
     stacks: MeteredVec<ColorStack>,
-    /// The objects of the pages that `\pdfpageref` names.
     page_objects: BTreeMap<i32, i32>,
     font_objects: BTreeMap<u32, i32>,
-    /// The names that `\pdfprimitive` made, by the number of the primitive.
     primitives: BTreeMap<u16, Name>,
-    /// The forms that a page or a form uses and that have no contents yet.
     waiting_forms: VecDeque<i32>,
     links: MeteredVec<OpenLink>,
     link_count: u32,
     has_running_links: bool,
     destinations: HashSet<Anchor>,
-    /// The height of the last page.
-    pub(crate) page_height: Scaled,
+    pub(crate) last_page_height: Scaled,
     pub(crate) random: Random,
     pub(crate) document: Document,
 }
@@ -162,14 +156,13 @@ impl PdfState {
             link_count: 0,
             has_running_links: true,
             destinations: HashSet::new(),
-            page_height: Scaled::ZERO,
+            last_page_height: Scaled::ZERO,
             random: Random::new(0),
             document: Document::default(),
         })
     }
 
-    /// Tells if a format can leave out the state.
-    pub(crate) fn is_new(&self) -> bool {
+    pub(crate) fn fits_in_format(&self) -> bool {
         self.entries.is_empty() && self.stacks.len() == 1 && self.document == Document::default()
     }
 
@@ -226,12 +219,11 @@ impl Engine<'_> {
         Ok(fixed)
     }
 
-    /// Returns the object of a page for `\pdfpageref`.
     pub(crate) fn page_object(&mut self, page: i32) -> Run<i32> {
         if let Some(object) = self.pdf.page_objects.get(&page) {
             return Ok(*object);
         }
-        let object = self.pdf.add(Entry::Other)?;
+        let object = self.pdf.add(Entry::NumberOnly)?;
         self.pdf.page_objects.insert(page, object);
         Ok(object)
     }
@@ -240,7 +232,7 @@ impl Engine<'_> {
         if let Some(object) = self.pdf.font_objects.get(&font) {
             return Ok(*object);
         }
-        let object = self.pdf.add(Entry::Other)?;
+        let object = self.pdf.add(Entry::NumberOnly)?;
         self.pdf.font_objects.insert(font, object);
         Ok(object)
     }

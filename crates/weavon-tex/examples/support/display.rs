@@ -115,7 +115,6 @@ pub(crate) fn display_text(page: &DisplayPage) -> String {
     text
 }
 
-/// The outlines and the information of a document in the PDF mode.
 #[allow(
     dead_code,
     reason = "the test of the display pages uses only the pages"

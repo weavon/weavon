@@ -158,11 +158,10 @@ pub(crate) fn rounded(size: f64) -> Scaled {
 /// of the page.
 const INCH: Scaled = Scaled(4_736_286);
 
-/// The same distance in the PDF mode, where the default of `\pdfhorigin` is the
-/// value of `1in`.
+/// The default of `\pdfhorigin`. pdfTeX rounds one inch, and `1in` is one
+/// scaled point smaller.
 const PDF_INCH: i64 = 4_736_287;
 
-/// What the engine makes from a box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Medium {
     DviPage,
@@ -175,14 +174,10 @@ pub(crate) struct Shipper {
     pub(crate) canvas: Canvas,
     pub(crate) medium: Medium,
     pub(crate) at: Point,
-    /// The lower left corner of the paper or of the form.
-    pub(crate) corner: Point,
-    /// The number of boxes around the current point.
-    pub(crate) level: usize,
-    /// The product of the `\pdfsetmatrix` in the open scopes. It moves only the
-    /// parts that do not have paint, because the canvas has the matrix too.
-    pub(crate) map: Option<Matrix>,
-    pub(crate) maps: MeteredVec<Option<Matrix>>,
+    pub(crate) lower_left: Point,
+    pub(crate) box_depth: usize,
+    pub(crate) mark_map: Option<Matrix>,
+    pub(crate) outer_mark_maps: MeteredVec<Option<Matrix>>,
     pub(crate) marks: MeteredVec<PageMark>,
     in_leaders: bool,
 }
@@ -191,31 +186,29 @@ impl Shipper {
     pub(crate) fn new(
         medium: Medium,
         at: Point,
-        corner: Point,
+        lower_left: Point,
         resources: Rc<str>,
         meter: &Meter,
     ) -> Self {
         Shipper {
             canvas: match medium {
                 Medium::DviPage => Canvas::new(meter),
-                _ => Canvas::for_pdf(meter, corner, resources),
+                _ => Canvas::for_pdf(meter, lower_left, resources),
             },
             medium,
             at,
-            corner,
-            level: 0,
-            map: None,
-            maps: MeteredVec::new(meter),
+            lower_left,
+            box_depth: 0,
+            mark_map: None,
+            outer_mark_maps: MeteredVec::new(meter),
             marks: MeteredVec::new(meter),
             in_leaders: false,
         }
     }
 }
 
-/// The box around a node, whose sizes replace the running sizes of the node.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Around {
-    /// The reference point.
+pub(crate) struct EnclosingBox {
     pub(crate) at: Point,
     pub(crate) size: Rule,
 }
@@ -330,7 +323,7 @@ impl Engine<'_> {
         };
         let total = boxed.height + boxed.depth;
         let mut paper = None;
-        let mut corner = Point {
+        let mut lower_left = Point {
             x: -INCH,
             y: paper_size(DimenParam::PdfPageHeight, total, v_offset + INCH) - INCH,
         };
@@ -346,7 +339,7 @@ impl Engine<'_> {
             at.y += top - inch;
             let width = paper_size(DimenParam::PdfPageWidth, boxed.width, h_offset + left);
             let height = paper_size(DimenParam::PdfPageHeight, total, v_offset + top);
-            corner = Point {
+            lower_left = Point {
                 x: -inch,
                 y: height - inch,
             };
@@ -355,7 +348,7 @@ impl Engine<'_> {
                 width: magnified(width),
                 height: magnified(height),
             });
-            self.pdf.page_height = height;
+            self.pdf.last_page_height = height;
             resources = self.host_text(&self.vars.toks(ToksParam::PdfPageResources))?;
             attributes = self.host_text(&self.vars.toks(ToksParam::PdfPageAttr))?;
             self.add_output(resources.len() + attributes.len())?;
@@ -365,7 +358,7 @@ impl Engine<'_> {
         } else {
             Medium::DviPage
         };
-        let mut ship = Shipper::new(medium, at, corner, resources.clone(), &self.meter);
+        let mut ship = Shipper::new(medium, at, lower_left, resources.clone(), &self.meter);
         if makes_pdf {
             self.ship_page_colors(&mut ship)?;
         }
@@ -387,11 +380,11 @@ impl Engine<'_> {
     }
 
     pub(crate) fn ship_box(&mut self, ship: &mut Shipper, boxed: &BoxNode) -> Run<()> {
-        let around = Around {
+        let around = EnclosingBox {
             at: ship.at,
             size: size_of_box(boxed),
         };
-        ship.level += 1;
+        ship.box_depth += 1;
         match boxed.kind {
             BoxKind::Horizontal => {
                 self.start_line_of_links(ship)?;
@@ -400,7 +393,7 @@ impl Engine<'_> {
             }
             BoxKind::Vertical => self.ship_vbox(ship, boxed, around)?,
         }
-        ship.level -= 1;
+        ship.box_depth -= 1;
         Ok(())
     }
 
@@ -429,7 +422,7 @@ impl Engine<'_> {
         Ok(())
     }
 
-    fn ship_hbox(&mut self, ship: &mut Shipper, boxed: &BoxNode, around: Around) -> Run<()> {
+    fn ship_hbox(&mut self, ship: &mut Shipper, boxed: &BoxNode, around: EnclosingBox) -> Run<()> {
         let start = ship.at;
         let mut sum = GlueSum::default();
         let rule_at = |x: Scaled, rule: Rule| {
@@ -493,7 +486,7 @@ impl Engine<'_> {
         Ok(())
     }
 
-    fn ship_vbox(&mut self, ship: &mut Shipper, boxed: &BoxNode, around: Around) -> Run<()> {
+    fn ship_vbox(&mut self, ship: &mut Shipper, boxed: &BoxNode, around: EnclosingBox) -> Run<()> {
         let start = Point {
             x: ship.at.x,
             y: ship.at.y - boxed.height,
@@ -592,7 +585,12 @@ impl Engine<'_> {
         Ok(())
     }
 
-    fn ship_whatsit(&mut self, ship: &mut Shipper, whatsit: &Whatsit, around: Around) -> Run<()> {
+    fn ship_whatsit(
+        &mut self,
+        ship: &mut Shipper,
+        whatsit: &Whatsit,
+        around: EnclosingBox,
+    ) -> Run<()> {
         match whatsit {
             Whatsit::Special(late) => {
                 let text = self.late_text(late)?;
@@ -611,8 +609,8 @@ impl Engine<'_> {
             Whatsit::Pdf(node) => self.ship_pdf_node(ship, node, around),
             Whatsit::SavePosition => {
                 self.last_position = Point {
-                    x: ship.at.x - ship.corner.x,
-                    y: ship.corner.y - ship.at.y,
+                    x: ship.at.x - ship.lower_left.x,
+                    y: ship.lower_left.y - ship.at.y,
                 };
                 Ok(())
             }

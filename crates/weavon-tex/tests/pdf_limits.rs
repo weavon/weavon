@@ -131,7 +131,6 @@ fn forms(count: usize, uses: &str) -> String {
     )
 }
 
-/// The number of items when a painter paints each use of a form.
 fn painted(items: &[DisplayItem]) -> u64 {
     let count = |item: &DisplayItem| match item {
         DisplayItem::Form { form, .. } => painted(&form.items),
@@ -155,8 +154,8 @@ fn a_form_that_many_forms_use_has_its_items_one_time() -> Result<(), Halt> {
 
 #[test]
 fn forms_in_forms_obey_the_nesting_of_boxes() -> Result<(), Halt> {
-    // A form is in a box, and the box is in the next form.
-    let deepest = Limits::default().box_nesting / 2;
+    const BOXES_PER_FORM: usize = 2;
+    let deepest = Limits::default().box_nesting / BOXES_PER_FORM;
     let once = r"\pdfrefxform\count1 ";
     assert!(run(&forms(deepest - 2, once))?.end.is_ok());
     let found = run(&forms(deepest + 1, once))?;
@@ -279,7 +278,6 @@ fn pdf(objects: &[(u32, &str)], root: u32) -> Vec<u8> {
     (text + &format!("trailer\n<</Root {root} 0 R>>\nstartxref\n0\n%%EOF")).into()
 }
 
-/// Returns the number of pages that the engine finds, or the problems.
 fn page_count(file: Vec<u8>) -> Result<(String, Vec<Problem>), Halt> {
     let mut host = FileHost::with("a.pdf", file);
     let mut engine = Engine::new(&mut host, Config::default())?;

@@ -5,7 +5,6 @@ use std::rc::Rc;
 use crate::color::number;
 use crate::engine::{Engine, Run};
 
-/// The largest number of lists and dictionaries in each other.
 const MAX_DEPTH: usize = 8;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -52,7 +51,6 @@ pub(crate) fn all_values(text: &str) -> Option<Vec<Value<'_>>> {
     reader.rest.is_empty().then_some(values)
 }
 
-/// Reads the value at the start of a text.
 pub(crate) fn first_value(text: &str) -> Option<Value<'_>> {
     let mut reader = Reader { rest: text };
     reader.skip_blanks();
@@ -60,14 +58,11 @@ pub(crate) fn first_value(text: &str) -> Option<Value<'_>> {
 }
 
 impl Engine<'_> {
-    /// Reads all values of a text of the program. A text that is not correct
-    /// has none.
     pub(crate) fn values_of<'t>(&mut self, text: &'t str) -> Run<Vec<Value<'t>>> {
         self.pay_for_values(text.len())?;
         Ok(all_values(text).unwrap_or_default())
     }
 
-    /// Pays for the values of a text, which can have one value in each byte.
     pub(crate) fn pay_for_values(&mut self, bytes: usize) -> Run<()> {
         self.charge(bytes)?;
         self.meter.check_room(bytes * size_of::<Value>())

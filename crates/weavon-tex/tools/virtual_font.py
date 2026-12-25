@@ -27,8 +27,7 @@ def find(name):
 
 
 @functools.cache
-def widths(name):
-    """The width of each code, as a part of the size of the font."""
+def relative_widths(name):
     data = find(f"{name}.tfm")
     if data is None:
         return {}
@@ -116,7 +115,7 @@ def run_packet(font, packet, size, level):
             inner = parts(name, scale * size, code, level + 1)
             glyphs += [(x + dx, y + dy) for dx, dy in inner[0]]
             rules += [(x + dx, y + dy, wide, high) for dx, dy, wide, high in inner[1]]
-            x += widths(name).get(code, 0) * scale * size if opcode < 132 else 0
+            x += relative_widths(name).get(code, 0) * scale * size if opcode < 132 else 0
         elif opcode in (132, 137):
             height, width = operand(4), operand(4)
             if height > 0 and width > 0:

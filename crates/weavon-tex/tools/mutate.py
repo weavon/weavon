@@ -600,7 +600,7 @@ FAULTS = [
         "T80",
         "a run that has PDF objects saves a format",
         "format.rs",
-        "if !is_complete || !self.pdf.is_new() {",
+        "if !is_complete || !self.pdf.fits_in_format() {",
         "if !is_complete {",
     ),
     (

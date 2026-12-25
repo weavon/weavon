@@ -9,11 +9,10 @@ use crate::pdf::image::{ImageBox, ImageRequest, PageChoice};
 use crate::pdf::node::{
     Action, Identifier, Late, LiteralMode, PdfNode, Place, StackAction, ViewKind,
 };
-use crate::pdf::{ColorStack, Entry, Form, Object};
+use crate::pdf::{ColorStack, Entry, Form, Object, SizedImage};
 use crate::primitives::PdfMode;
 use crate::token::{Token, TokenList};
 
-/// What a command of the PDF mode makes.
 enum Made {
     Nothing,
     Node(PdfNode),
@@ -29,7 +28,7 @@ const ALL_RUNNING: Rule = Rule {
 
 impl Engine<'_> {
     /// Runs a command of the PDF mode. As in pdfTeX, the command stops the run
-    /// when `\pdfoutput` is zero.
+    /// when `\pdfoutput` is not positive.
     pub(crate) fn run_pdf_command(&mut self, token: Token, command: PdfMode) -> Run<()> {
         if !self.makes_pdf() {
             self.report_token(Problem::NeedsPdfMode, Some(token))?;
@@ -110,10 +109,10 @@ impl Engine<'_> {
             PdfMode::Image => return self.scan_image(),
             PdfMode::RefImage => {
                 let number = self.scan_int()?;
-                let Some(Entry::Image(image)) = self.pdf.entry(number) else {
+                let Some(Entry::Image(sized)) = self.pdf.entry(number) else {
                     return self.report_missing_object(number);
                 };
-                let size = image.1;
+                let size = sized.size;
                 PdfNode::Image { number, size }
             }
             PdfMode::Annotation => {
@@ -128,7 +127,7 @@ impl Engine<'_> {
                 PdfNode::Annotation { size, entries }
             }
             PdfMode::StartLink => {
-                self.pdf.last.link = self.pdf.add(Entry::Other)?;
+                self.pdf.last.link = self.pdf.add(Entry::NumberOnly)?;
                 let size = self.scan_running_size()?;
                 let attributes = self.scan_attributes("attr")?;
                 let Some(action) = self.scan_action()? else {
@@ -336,13 +335,14 @@ impl Engine<'_> {
             attributes: self.config.encoding.to_host_text(attributes).into(),
         };
         let Some(image) = self.read_image(request)? else {
-            self.pdf.last.image = self.pdf.add(Entry::Other)?;
+            self.pdf.last.image = self.pdf.add(Entry::NumberOnly)?;
             return Ok(Made::Nothing);
         };
         self.pdf.last.image_pages = image.pages as i32;
         self.pdf.last.image_depth = i32::from(image.color_depth);
         let size = image.scaled_size(size);
-        let image = self.hold((Rc::new(image), size))?;
+        let image = Rc::new(image);
+        let image = self.hold(SizedImage { image, size })?;
         self.pdf.last.image = self.pdf.add(Entry::Image(image))?;
         Ok(Made::Nothing)
     }
@@ -369,7 +369,6 @@ impl Engine<'_> {
         Ok(Some((stack.unwrap_or(0), action)))
     }
 
-    /// Runs `\pdfcolorstackinit` and returns the number of the new stack.
     pub(crate) fn add_color_stack(&mut self) -> Run<usize> {
         let starts_page = self.keyword("page")?;
         let mode = if self.keyword("direct")? {

@@ -347,7 +347,6 @@ pub(crate) enum Whatsit {
 }
 
 impl Whatsit {
-    /// The size of an image or of a form. The other parts have none.
     pub(crate) fn size(&self) -> Option<Rule> {
         match self {
             Whatsit::Pdf(node) => node.size(),

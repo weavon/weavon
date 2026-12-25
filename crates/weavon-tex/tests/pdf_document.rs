@@ -204,8 +204,6 @@ fn a_literal_can_fill_with_a_resource_of_the_page() -> Result<(), Halt> {
     Ok(())
 }
 
-/// The text of a PDF page and the paths have the same color, so the operation
-/// `reset` of the PGF driver keeps it.
 #[test]
 fn the_pgf_driver_keeps_the_color_of_the_color_stack() -> Result<(), Halt> {
     let square = "0 0 65536 65536 re f";

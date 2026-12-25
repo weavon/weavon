@@ -349,11 +349,10 @@ impl Svg {
     }
 }
 
-/// Writes a page. A page with no paper has the size `width` and `height`.
-pub(crate) fn page_svg(page: &DisplayPage, width: f64, height: f64) -> String {
+pub(crate) fn page_svg(page: &DisplayPage, default_width: f64, default_height: f64) -> String {
     let (width, height) = match page.paper {
         Some(paper) => (points(paper.width), points(paper.height)),
-        None => (width, height),
+        None => (default_width, default_height),
     };
     let black = Ink {
         color: Color::Gray(0.0),

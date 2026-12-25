@@ -71,7 +71,6 @@ fn words(text: &str) -> String {
 
 struct Writer {
     text: String,
-    /// The page and the text of the view of each destination.
     places: HashMap<Anchor, String>,
 }
 
@@ -311,7 +310,6 @@ impl Writer {
     }
 }
 
-/// The map to a page of a PDF file, and the size of the page.
 fn page_map(page: &DisplayPage) -> (Map, [f64; 2]) {
     let height = page.paper.map_or(Scaled(0), |paper| paper.height);
     let width = page.paper.map_or(Scaled(0), |paper| paper.width);
@@ -360,10 +358,9 @@ pub(crate) fn pdf_text(pages: &[DisplayPage], document: &Document) -> String {
     writer.text
 }
 
-/// Tells if the texts are equal, with a small difference between two numbers.
 pub(crate) fn is_same(found: &str, expected: &str) -> bool {
-    // A PDF file of pdfTeX has numbers with four decimal digits, and the
-    // distances on a line add up.
+    // `tools/pdf_text.py` rounds the recorded numbers, and the distances on a line
+    // add up.
     const TOLERANCE: f64 = 0.02;
     let (found, expected) = (found.split(' '), expected.split(' '));
     found.clone().count() == expected.clone().count()

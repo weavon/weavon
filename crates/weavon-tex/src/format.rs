@@ -37,8 +37,8 @@ const HEADER: usize = MAGIC.len() + 2 * DIGEST;
 /// The reason why the engine cannot save or load a format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FormatError {
-    /// The run did not end, it ended in a group, or it made an object of a PDF
-    /// file.
+    /// The run did not end, it ended in a group, or it made a part of a PDF file,
+    /// for example an object, a color stack or an entry of `\pdfinfo`.
     NotComplete,
     /// The data are not a format of this version of the engine.
     WrongVersion,
@@ -222,7 +222,7 @@ impl<'h> Engine<'h> {
     /// # Errors
     ///
     /// Returns [`FormatError::NotComplete`] when the run did not end, when a
-    /// group is open or when the run made an object of a PDF file, and
+    /// group is open or when the run made a part of a PDF file, and
     /// [`FormatError::Halt`] when the format does not fit in the limits.
     ///
     /// # Example
@@ -245,7 +245,7 @@ impl<'h> Engine<'h> {
     /// ```
     pub fn save_format(&mut self) -> Result<Vec<u8>, FormatError> {
         let is_complete = self.ended && self.groups.is_empty() && self.nest.is_empty();
-        if !is_complete || !self.pdf.is_new() {
+        if !is_complete || !self.pdf.fits_in_format() {
             return Err(FormatError::NotComplete);
         }
         let mut out = Writer::new(&self.meter)?;

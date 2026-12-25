@@ -59,7 +59,8 @@ impl TextColor {
 
 #[derive(Debug, Clone)]
 struct State {
-    /// Only a scope with a transformation or a clip needs a [`Graphic::Save`].
+    /// Only a scope with a transformation, a clip or an unknown literal needs a
+    /// [`Graphic::Save`].
     has_save: bool,
     stroke: Option<Color>,
     fill: Option<Filling>,
@@ -70,20 +71,18 @@ struct State {
     join: LineJoin,
     miter_limit: f32,
     dash: Dash,
-    /// The point (0, 0) of the literals.
-    zero: Point,
+    literal_origin: Point,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum Filling {
     Color(Color),
     Tiles(Rc<Tiles>),
-    /// The name of a pattern or of a color space of the PDF file.
     Resource(Rc<str>),
 }
 
 impl State {
-    fn new(zero: Point) -> Self {
+    fn new(origin: Point) -> Self {
         /// 0.4pt
         const WIDTH: Scaled = Scaled(26_214);
         State {
@@ -100,7 +99,7 @@ impl State {
                 lengths: Rc::new([]),
                 phase: Scaled::ZERO,
             },
-            zero,
+            literal_origin: origin,
         }
     }
 }
@@ -113,10 +112,9 @@ pub(crate) struct Canvas {
     outer: MeteredVec<State>,
     path: MeteredVec<Segment>,
     clip: Option<FillRule>,
-    /// The point (0, 0) of the literals after a glyph in the PDF mode. The text
-    /// then has the color of `g`, `rg` and `k`.
-    text_zero: Option<Point>,
-    /// The entries of the resource dictionary of the page or of the form.
+    /// Only the PDF mode has it. pdfTeX puts the origin of a literal here after a
+    /// glyph, and the text has the color of `g`, `rg` and `k`.
+    text_origin: Option<Point>,
     pub(crate) resources: Rc<str>,
 }
 
@@ -132,7 +130,7 @@ impl Canvas {
             outer: MeteredVec::new(meter),
             path: MeteredVec::new(meter),
             clip: None,
-            text_zero: None,
+            text_origin: None,
             resources: "".into(),
         }
     }
@@ -143,44 +141,42 @@ impl Canvas {
                 width: BIG_POINT,
                 ..State::new(corner)
             },
-            text_zero: Some(corner),
+            text_origin: Some(corner),
             resources,
             ..Canvas::new(meter)
         }
     }
 
-    pub(crate) fn set_text_zero(&mut self, at: Point) {
-        self.text_zero = Some(at);
+    pub(crate) fn set_text_origin(&mut self, at: Point) {
+        self.text_origin = Some(at);
     }
 
-    pub(crate) fn zero(&self) -> Point {
-        self.state.zero
+    pub(crate) fn literal_origin(&self) -> Point {
+        self.state.literal_origin
     }
 
-    pub(crate) fn set_zero(&mut self, at: Point) {
-        self.state.zero = at;
+    pub(crate) fn set_literal_origin(&mut self, at: Point) {
+        self.state.literal_origin = at;
     }
 
-    /// Adds a glyph.
     pub(crate) fn add_glyph(&mut self, glyph: Item, color: Color) -> Run<()> {
-        self.state.zero = self.text_zero.unwrap_or_default();
+        self.state.literal_origin = self.text_origin.unwrap_or_default();
         self.add_text(glyph, color)
     }
 
-    /// Moves all later parts from the point `there` to the point `here`.
-    pub(crate) fn shift_from(&mut self, here: Point, there: Point) -> Run<()> {
-        self.state.zero = there;
-        if here == there {
+    pub(crate) fn shift(&mut self, from: Point, to: Point) -> Run<()> {
+        self.state.literal_origin = from;
+        if from == to {
             return Ok(());
         }
-        let distance = |here: Scaled, there: Scaled| f64::from(here.0) - f64::from(there.0);
-        let (x, y) = (distance(here.x, there.x), distance(here.y, there.y));
+        let distance = |from: Scaled, to: Scaled| f64::from(to.0) - f64::from(from.0);
+        let (x, y) = (distance(from.x, to.x), distance(from.y, to.y));
         let values = [1.0, 0.0, 0.0, 1.0, x, y];
         self.add_scoped(Graphic::Transform(Matrix { values }.into()))
     }
 
     pub(crate) fn add_literal(&mut self, text: Rc<str>) -> Run<()> {
-        let at = self.state.zero;
+        let at = self.state.literal_origin;
         self.start_scope()?;
         self.items.push(Item::Literal { at, text })
     }
@@ -202,7 +198,6 @@ impl Canvas {
         self.state.stroke_opacity = stroke.unwrap_or(self.state.stroke_opacity);
     }
 
-    /// Returns the point where the next part of the path starts.
     pub(crate) fn current_point(&self) -> Option<Point> {
         match *self.path.last()? {
             Segment::Move(end) | Segment::Line(end) | Segment::Curve(_, _, end) => Some(end),
@@ -215,7 +210,7 @@ impl Canvas {
 
     pub(crate) fn add_text(&mut self, item: Item, color: Color) -> Run<()> {
         let color = match self.state.fill {
-            Some(Filling::Color(own)) if self.text_zero.is_some() => own,
+            Some(Filling::Color(own)) if self.text_origin.is_some() => own,
             _ => color,
         };
         let ink = Ink {
@@ -250,7 +245,6 @@ impl Canvas {
         self.outer.push(std::mem::replace(&mut self.state, inner))
     }
 
-    /// Ends a scope and returns the point (0, 0) of the literals at its start.
     pub(crate) fn restore(&mut self) -> Run<Option<Point>> {
         let Some(outer) = self.outer.pop() else {
             return Ok(None);
@@ -258,9 +252,12 @@ impl Canvas {
         if self.state.has_save {
             self.items.push(Item::Graphic(Graphic::Restore))?;
         }
-        let zero = self.state.zero;
-        let start = outer.zero;
-        self.state = State { zero, ..outer };
+        let origin = self.state.literal_origin;
+        let start = outer.literal_origin;
+        self.state = State {
+            literal_origin: origin,
+            ..outer
+        };
         Ok(Some(start))
     }
 
@@ -315,11 +312,10 @@ fn length(value: f64) -> Scaled {
     Scaled(value.clamp(-max, max) as i32)
 }
 
-/// Returns the point with this distance to the right and up.
-pub(crate) fn point_at(zero: Point, x: f64, y: f64) -> Point {
+pub(crate) fn point_at(origin: Point, x: f64, y: f64) -> Point {
     Point {
-        x: zero.x + length(x),
-        y: zero.y - length(y),
+        x: origin.x + length(x),
+        y: origin.y - length(y),
     }
 }
 
@@ -362,7 +358,7 @@ impl Engine<'_> {
                 None => self.report(Problem::BadSpecial, text)?,
             }
         } else if let Some(color) = text.strip_prefix("color ")
-            && canvas.text_zero.is_none()
+            && canvas.text_origin.is_none()
         {
             self.set_text_color(color)?;
         } else {
@@ -437,7 +433,7 @@ impl Engine<'_> {
     }
 
     pub(crate) fn finish_canvas(&mut self, canvas: &mut Canvas) -> Run<()> {
-        let problem = match canvas.text_zero {
+        let problem = match canvas.text_origin {
             Some(_) => Problem::UnbalancedSave,
             None => Problem::BadSpecial,
         };
@@ -562,7 +558,7 @@ impl Engine<'_> {
             ("g", [_]) | ("rg", [_, _, _]) | ("k", [_, _, _, _]) => {
                 state.fill = color_of(numbers).map(Filling::Color);
             }
-            ("reset", []) if canvas.text_zero.is_some() => {}
+            ("reset", []) if canvas.text_origin.is_some() => {}
             ("reset", []) => (state.stroke, state.fill) = (None, None),
             ("CA", &[opacity]) => state.stroke_opacity = part(opacity),
             ("ca", &[opacity]) => state.fill_opacity = part(opacity),

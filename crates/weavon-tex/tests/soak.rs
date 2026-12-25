@@ -293,7 +293,6 @@ fn a_program_of_the_pdf_mode_with_random_changes_does_not_stop_the_process() -> 
         "queries",
     ];
     let read = |name: &str| std::fs::read_to_string(pdf_cases().join(name));
-    // A format has no lines of the font map.
     let setup = read("setup.inc")?;
     let setup = setup
         .lines()

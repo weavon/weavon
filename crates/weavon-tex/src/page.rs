@@ -181,7 +181,6 @@ impl PageBuilder {
         }
     }
 
-    /// The height that the inserts of a class have on the current page.
     pub(crate) fn insert_height(&self, class: u32) -> Scaled {
         let insert = self
             .inserts

@@ -588,8 +588,7 @@ fn initial_scalar(table: usize, index: usize) -> i32 {
         const LAST_DEPTH: usize = DimenParam::PdfLastLineDepth as usize;
         const EACH_HEIGHT: usize = DimenParam::PdfEachLineHeight as usize;
         const EACH_DEPTH: usize = DimenParam::PdfEachLineDepth as usize;
-        /// -1000pt
-        const IGNORED_DIMEN: i32 = -65_536_000;
+        const IGNORED_DIMEN: i32 = -1000 * 65_536;
         match index {
             PIXEL => BIG_POINT,
             LEFT | TOP => INCH,

@@ -5,9 +5,9 @@
 
 `OWN.txt` is the file of `--display` of `examples/tex.rs` for a run in the PDF
 mode, and `pdflatex` made `REFERENCE.pdf` from the same files. The tool reads the
-places of the glyphs, the rules, the images, the links and the destinations from
-the content streams of the PDF file. It prints one line for each document and
-the first difference of each kind. The exit code is 1 when a page differs.
+places of the glyphs, the rules and the images from the content streams of the
+PDF file, and the links from the annotations of its pages. It prints one line for
+each document and the first difference of each kind. The exit code is 1 when a page differs.
 
 A size in a PDF file of pdfTeX has three decimal digits of 1/72 inch, and the
 distances in a line add up. So a place agrees when the distance is at most 0.05
@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 import virtual_font
-from pdf_file import Painter, Pdf, Ref, box, product
+from pdf_file import Painter, Pdf, Ref, bounding_box, product
 
 TOLERANCE = 0.05
 SCALED = 72 / 72.27 / 65536
@@ -46,7 +46,6 @@ def reference_pages(path):
 
 
 def own_pages(path):
-    """Reads the display pages. A place gets the coordinates of a PDF page."""
     text = Path(path).read_text(encoding="utf-8", errors="replace")
     for page in re.split(r"(?m)^(?=page \[)", text)[1:]:
         lines = page.splitlines()
@@ -75,12 +74,12 @@ def own_parts(lines, ctm):
         elif words[0] == "link":
             for area in re.findall(r" (-?\d+),(-?\d+),(\d+),(\d+)(?= |$)", line):
                 y, x, width, height = map(int, area)
-                parts["links"].append(box(ctm, x, y, width, -height))
+                parts["links"].append(bounding_box(ctm, x, y, width, -height))
         elif not re.fullmatch(r"-?\d+", words[0]):
             continue
         elif len(words) > 2 and words[1] in ("rule", "image"):
             y, x, width, height = int(words[0]), *map(int, words[2:5])
-            parts[f"{words[1]}s"].append(box(ctm, x, y, width, -height))
+            parts[f"{words[1]}s"].append(bounding_box(ctm, x, y, width, -height))
         elif len(words) > 3 and words[2].endswith(":"):
             y, size = int(words[0]), int(words[2][:-1])
             for glyph in words[3:]:
@@ -89,12 +88,11 @@ def own_parts(lines, ctm):
                 glyphs, rules = virtual_font.parts(words[1], size, code)
                 place = product(ctm, (1, 0, 0, 1, x, y))
                 parts["glyphs"] += [product(place, (1, 0, 0, 1, *at))[4:] for at in glyphs]
-                parts["rules"] += [box(place, *at, wide, -high) for *at, wide, high in rules]
+                parts["rules"] += [bounding_box(place, *at, wide, -high) for *at, wide, high in rules]
     return parts
 
 
 def missing(wanted, given, tolerance):
-    """The items of `wanted` that have no equal item in `given`."""
     cells = {}
     for item in given:
         cells.setdefault((round(item[0]), round(item[1])), []).append(item)

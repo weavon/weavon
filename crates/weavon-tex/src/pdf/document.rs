@@ -81,8 +81,7 @@ pub struct Document {
     pub map_files: Vec<Rc<str>>,
     /// The lines for the font map, from `\pdfmapline`.
     pub map_lines: Vec<Rc<str>>,
-    /// The numbers of entries that the open outlines still need.
-    open_outlines: Vec<u32>,
+    missing_children: Vec<u32>,
 }
 
 impl Document {
@@ -99,20 +98,20 @@ impl Document {
         count: i32,
         attributes: Rc<str>,
     ) {
-        while let Some(0) = self.open_outlines.last() {
-            self.open_outlines.pop();
+        while let Some(0) = self.missing_children.last() {
+            self.missing_children.pop();
         }
-        if let Some(left) = self.open_outlines.last_mut() {
-            *left -= 1;
+        if let Some(count) = self.missing_children.last_mut() {
+            *count -= 1;
         }
         self.outlines.push(Outline {
             title,
             target,
-            level: self.open_outlines.len(),
+            level: self.missing_children.len(),
             is_open: count >= 0,
             attributes,
         });
-        self.open_outlines.push(count.unsigned_abs());
+        self.missing_children.push(count.unsigned_abs());
     }
 }
 
