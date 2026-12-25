@@ -1198,3 +1198,153 @@ fn mediawiki_table_row_start_templates_match_pandoc_3_15() {
     };
     assert_eq!(table.bodies[0].body[0].cells.len(), 2);
 }
+
+fn native() -> Context {
+    Context::pure().with_compat(weavon_core::CompatMode::Native)
+}
+
+/// Returns the cells of each body row of the first block. A raw block gives its source.
+fn body_cells(doc: &Pandoc) -> Vec<Vec<String>> {
+    let Some(Block::Table(table)) = doc.blocks.first() else {
+        panic!("expected a table, found {:?}", doc.blocks);
+    };
+    let text = |block: &Block| match block {
+        Block::Plain(items) | Block::Para(items) => {
+            weavon_core::shared::stringify(items).to_string()
+        }
+        Block::RawBlock(raw) => raw.1.to_string(),
+        other => format!("{other:?}"),
+    };
+    table
+        .bodies
+        .iter()
+        .flat_map(|body| &body.body)
+        .map(|row| {
+            row.cells
+                .iter()
+                .map(|cell| cell.content.iter().map(text).collect())
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn mediawiki_native_mode_reads_cells_after_a_line_that_pandoc_3_15_refuses() {
+    for line in [
+        "<!-- first -->",
+        "<!-- a -->{{small|x}}",
+        "<!-- a\nb -->",
+        "<!-- a\n| z\n|-\nb -->",
+        "<!-- a\n|}\nb -->",
+        "  <!-- a -->",
+        "{{small|x}}",
+        "{{small\n|x}}",
+        "{{small|x}} text",
+        "{{small|x}}\n{{big|y}}",
+        "{{{x}}}",
+        "{{#if:x}}",
+        "text",
+        "[[A|b]]",
+        "<b>x</b>",
+        "<!-- a",
+        "{{small|x",
+    ] {
+        let text = format!("{{|\n|-\n{line}\n| 1 || 2\n| 3\n|}}\n");
+        let doc = read("mediawiki", &text, &mut native()).expect(line);
+        assert_eq!(body_cells(&doc), [["1", "2", "3"]], "{text:?}");
+        assert_eq!(doc.blocks.len(), 1, "{text:?}");
+        let error = read("mediawiki", &text, &mut Context::pure()).expect_err(line);
+        assert_eq!(error.exit_code(), 64, "{text:?}");
+    }
+}
+
+#[test]
+fn mediawiki_row_can_start_with_comments_then_templates() {
+    for (rows, cells) in [
+        ("|-\n<!-- a\nb -->\n", vec![vec![]]),
+        ("|-\n<!-- a\n\nb -->\n", vec![vec![]]),
+        ("|-\n\n<!-- a\nb -->\n\n", vec![vec![]]),
+        ("|-\n<!-- a --><!-- b\nc -->\n", vec![vec![]]),
+        ("|-\n<!-- a\n|-\n| y\nb -->\n", vec![vec![]]),
+        ("|-\n<!-- a\n|}\nb -->\n", vec![vec![]]),
+        ("|-\n<!-- a\n{|\nb -->\n", vec![vec![]]),
+        ("|-\n<!-- x -->{{tpl}}\n", vec![vec!["{{tpl}}"]]),
+        (
+            "|-\n<!-- x\ny -->{{a}}{{b\n|c}}\n",
+            vec![vec!["{{a}}", "{{b\n|c}}"]],
+        ),
+        ("|-\n<!-- a\nb --> || c\n| d\n", vec![vec!["c", "d"]]),
+        ("|-\n<!-- a -->!! c || d\n", vec![vec!["c", "d"]]),
+        ("|-\n<!-- x -->{{a}}|| b\n", vec![vec!["{{a}}", "b"]]),
+        ("|- <!-- a\nb -->\n| c\n", vec![vec!["c"]]),
+        ("|- <!-- a\n|}\nb -->\n| c\n", vec![vec!["c"]]),
+        ("| a\n|- <!-- a\n\nb -->\n| c\n", vec![vec!["a"], vec!["c"]]),
+    ] {
+        let text = format!("{{|\n{rows}|}}\nafter\n");
+        for mut context in [Context::pure(), native()] {
+            let doc = read("mediawiki", &text, &mut context).expect(rows);
+            assert_eq!(body_cells(&doc), cells, "{text:?}");
+            assert_eq!(
+                doc.blocks[1..],
+                [Block::Para(vec![Inline::Str("after".into())])],
+                "{text:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn mediawiki_row_start_errors_give_the_position_of_pandoc_3_15() {
+    for (row, expected) in [
+        (
+            "<!-- a\nb -->\n| c",
+            "(line 5, column 2):\nunexpected ' '\n| c\n ^",
+        ),
+        (
+            "<!-- a\nb --> c",
+            "(line 4, column 7):\nunexpected 'c'\nb --> c\n      ^",
+        ),
+        (
+            "<!-- a -->\n<!-- b -->",
+            "(line 4, column 1):\nunexpected '<'\n<!-- b -->\n^",
+        ),
+        (
+            "<!-- a -->{{t}}\n| c",
+            "(line 4, column 2):\nunexpected ' '\n| c\n ^",
+        ),
+        (
+            "{{t}}<!-- a -->",
+            "(line 3, column 6):\nunexpected '<'\n{{t}}<!-- a -->\n     ^",
+        ),
+        (
+            "<!-- a -->{{=x}}",
+            "(line 3, column 13):\nunexpected '='\n<!-- a -->{{=x}}\n            ^",
+        ),
+        (
+            "{{#if:x}}",
+            "(line 3, column 3):\nunexpected '#'\n{{#if:x}}\n  ^",
+        ),
+        (
+            "{{{x}}}",
+            "(line 3, column 4):\nunexpected '{'\n{{{x}}}\n   ^",
+        ),
+        ("{|\n| c\n|}", "(line 3, column 2):\nunexpected '|'\n{|\n ^"),
+        ("é", "(line 3, column 1):\nunexpected '\\233'\né\n^"),
+        (
+            "<!-- a",
+            "(line 6, column 1):\nunexpected end of input\n\n^",
+        ),
+        (
+            "<!-- a -->{{t",
+            "(line 6, column 1):\nunexpected end of input\n\n^",
+        ),
+    ] {
+        let text = format!("{{|\n|-\n{row}\n|}}\n");
+        let error = read("mediawiki", &text, &mut Context::pure()).expect_err(row);
+        assert_eq!(
+            error.to_string(),
+            format!("Error at {expected}"),
+            "{text:?}"
+        );
+    }
+}
