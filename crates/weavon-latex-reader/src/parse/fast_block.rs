@@ -303,10 +303,15 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 if nw == "global" && !self.native_features {
                     return Ok(None);
                 }
-                if !known_words::is_maybe_known_word_for(nw.as_bytes(), self.native_features)
+                if !known_words::is_maybe_known_word_for(nw.as_bytes(), self.native_features) {
+                    if !nw.starts_with("start") {
+                        continue;
+                    }
+                } else if is_latex_unknown_command(nw, self.native_features)
+                    && !self.is_active_definition(nw)
                     && !nw.starts_with("start")
                 {
-                    continue;
+                    return Ok(None);
                 }
             }
             break;
@@ -346,6 +351,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.expansion_call = None;
             Ok(Some(true))
         } else {
+            self.failed_unknown_block_end = pos;
             Ok(Some(false))
         }
     }

@@ -329,7 +329,7 @@ mod tests {
             ),
             (
                 "\\kern foo",
-                "[ Para [ RawInline (Format \"latex\") \"\\\\kern \" , Str \"foo\" ] ]\n",
+                "[ Para [ RawInline (Format \"latex\") \"\\\\kern \" , Str \"foo\" ]\n]\n",
             ),
             (
                 "\\textcolor{red}{hi}",

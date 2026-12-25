@@ -275,6 +275,15 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(super) fn unknown_block_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
         let raw_tex = self.raw_tex();
         let report = !raw_tex && self.field.is_none() && self.context.records_info();
+        let cacheable = !report
+            && self.pending.is_empty()
+            && self.skips.is_empty()
+            && self.flags.is_empty()
+            && self.toggles.is_empty()
+            && self.copies == 0;
+        if cacheable && self.position < self.failed_unknown_block_end {
+            return Ok(false);
+        }
         let mut consumed = Vec::new();
         let mut raw_blocks = Vec::new();
         // A rewind keeps the tokens in the input, where the caches of the
@@ -326,6 +335,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if self.raw_blocks_end_ahead() {
             blocks.append(&mut raw_blocks);
             return Ok(true);
+        }
+        if cacheable && self.pending.is_empty() && self.skips.is_empty() {
+            self.failed_unknown_block_end = self.position;
         }
         self.toggles = toggles;
         if let Some(snapshot) = snapshot {

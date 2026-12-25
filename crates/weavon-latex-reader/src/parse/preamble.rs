@@ -92,6 +92,18 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             if self.block_command(&name, &mut ignored)? {
                 return Ok(Item::Read);
             }
+            if !self.raw_tex()
+                && self.context.records_info()
+                && is_latex_unknown_command(&name, self.native_features)
+                && !self.is_active_definition(&name)
+            {
+                self.context.hold_messages();
+                let res =
+                    self.nested(|parser| parser.inline(&mut Inlines::default(), Until::Paragraph));
+                let _ = self.context.release_messages();
+                res?;
+                return Ok(Item::Read);
+            }
         }
         self.nested(|parser| parser.inline(&mut Inlines::default(), Until::Paragraph))?;
         Ok(Item::Read)

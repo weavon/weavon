@@ -22,138 +22,104 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if self.section_command(name, blocks)? {
             return Ok(true);
         }
-        weavon_ast::match_name! { name,
-            "rule" => self.rule_command(blocks),
-            "hypertarget" => self.hypertarget_command(blocks),
-            "centerline" => self.centerline_command(blocks),
-            "caption" => self.caption_command(),
-            "label" => {
-                if self.floats.last().is_some_and(|float| float.is_figure)
-                    && !self.starred_label_at(1)
-                {
-                    self.figure_label_command()
-                } else {
-                    Ok(false)
-                }
-            },
-            "item" | "raggedright" => self.item_command(name),
-            "bibliography" | "addbibresource" => self.bibliography_command(),
-            "epigraph" => self.epigraph_command(name, blocks),
-            "parbox" => self.parbox_command(blocks),
-            "write" => {
-                if self.write_stream() {
-                    self.write_command(blocks)
-                } else {
-                    Ok(false)
-                }
-            },
-            "hskip" | "kern" => {
-                if self.raw_tex() && self.field.is_none() {
-                    self.skip_command(name, blocks)
-                } else {
-                    Ok(false)
-                }
-            },
-            "endinput" => {
-                if !self.raw_tex() {
-                    self.finished = true;
-                    Ok(true)
-                } else if !self.in_preamble
-                    && is_latex_unknown_command(name, self.native_features)
-                    && !self.is_active_definition(name)
-                {
-                    self.unknown_block_command(blocks)
-                } else {
-                    Ok(false)
-                }
-            },
-            "subfile" => self.subfile_command(blocks),
-            "include" => {
-                if !self.raw_tex() {
-                    self.include_command()
-                } else {
-                    self.include_raw_command(blocks)
-                }
-            },
-            "newtheorem" | "theoremstyle" => {
+        let handled = weavon_ast::match_name! { name,
+            "rule" => Some(self.rule_command(blocks)),
+            "hypertarget" => Some(self.hypertarget_command(blocks)),
+            "centerline" => Some(self.centerline_command(blocks)),
+            "caption" => Some(self.caption_command()),
+            "label" => (self.floats.last().is_some_and(|float| float.is_figure)
+                && !self.starred_label_at(1))
+            .then(|| self.figure_label_command()),
+            "item" | "raggedright" => Some(self.item_command(name)),
+            "bibliography" | "addbibresource" => Some(self.bibliography_command()),
+            "epigraph" => Some(self.epigraph_command(name, blocks)),
+            "parbox" => Some(self.parbox_command(blocks)),
+            "write" => self.write_stream().then(|| self.write_command(blocks)),
+            "hskip" | "kern" => (self.raw_tex() && self.field.is_none())
+                .then(|| self.skip_command(name, blocks)),
+            "endinput" => (!self.raw_tex()).then(|| {
+                self.finished = true;
+                Ok(true)
+            }),
+            "subfile" => Some(self.subfile_command(blocks)),
+            "include" => Some(if !self.raw_tex() {
+                self.include_command()
+            } else {
+                self.include_raw_command(blocks)
+            }),
+            "newtheorem" | "theoremstyle" => Some({
                 self.theorem_definition(name)?;
                 Ok(true)
-            },
-            "lstinputlisting" => self.lstinputlisting_command(blocks),
-            "setmainlanguage" | "setdefaultlanguage" => self.main_language_command(),
-            "graphicspath" => self.graphicspath_command(),
-            "addtocounter" => self.addtocounter_command(blocks),
+            }),
+            "lstinputlisting" => Some(self.lstinputlisting_command(blocks)),
+            "setmainlanguage" | "setdefaultlanguage" => Some(self.main_language_command()),
+            "graphicspath" => Some(self.graphicspath_command()),
+            "addtocounter" => Some(self.addtocounter_command(blocks)),
             "maketitle" | "bibliographystyle" | "listoffigures" | "listoftables" => {
-                self.title_list_command(name, blocks)
+                Some(self.title_list_command(name, blocks))
             },
-            "usepackage" => self.usepackage_command(blocks),
-            "documentclass" => self.documentclass_command(blocks),
-            "textcolor" | "colorbox" => {
-                if self.color_holds_block() {
-                    self.color_block_command(name, blocks)
-                } else {
-                    Ok(false)
-                }
-            },
+            "usepackage" => Some(self.usepackage_command(blocks)),
+            "documentclass" => Some(self.documentclass_command(blocks)),
+            "textcolor" | "colorbox" => self
+                .color_holds_block()
+                .then(|| self.color_block_command(name, blocks)),
             "blockquote" | "blockcquote" | "foreignblockquote" => {
-                self.blockquote_command(name, blocks)
+                Some(self.blockquote_command(name, blocks))
             },
-            "DeclareTitlecaseExclusions" => self.titlecase_exclusions_command(),
+            "DeclareTitlecaseExclusions" => Some(self.titlecase_exclusions_command()),
             "ExplSyntaxOn" | "ExplSyntaxOff" => {
-                if !self.raw_tex() {
-                    self.expl_syntax_command()
-                } else {
-                    Ok(false)
-                }
+                (!self.raw_tex()).then(|| self.expl_syntax_command())
             },
-            _ => {
-                if is_meta_command(name) {
-                    self.meta_command(name)
-                } else if self.is_active_definition(name) {
-                    if !plain_scans()
-                        && name == "def"
-                        && self.extensions.contains(Extension::LatexMacros)
-                        && !self.global
-                        && self.pending.is_empty()
-                        && self.skips.is_empty()
-                        && self.recorders.is_empty()
-                        && self.spans.is_none()
-                        && !self.finished
-                        && self.field.is_none()
-                        && self.fast_def()?
-                    {
-                        return Ok(true);
-                    }
-                    self.active_definition_command(name)
-                } else if is_definition(name) {
-                    self.definition_command(blocks)
-                } else if !self.in_preamble && is_latex_unknown_command(name, self.native_features)
-                {
-                    if !plain_scans()
-                        && !self.raw_tex()
-                        && !self.context.records_info()
-                        && self.flags.is_empty()
-                        && self.toggles.is_empty()
-                        && self.pending.is_empty()
-                        && self.skips.is_empty()
-                        && self.recorders.is_empty()
-                        && self.spans.is_none()
-                        && self.field.is_none()
-                        && !self.finished
-                        && self.copies == 0
-                        && !known_words::is_maybe_known_word_for(
-                            name.as_bytes(),
-                            self.native_features,
-                        )
-                        && let Some(consumed_block) = self.try_fast_unknown_block_command()?
-                    {
-                        return Ok(consumed_block);
-                    }
-                    self.unknown_block_command(blocks)
-                } else {
-                    Ok(false)
+            _ => None,
+        };
+        if let Some(res) = handled {
+            return res;
+        }
+        if is_meta_command(name) {
+            self.meta_command(name)
+        } else if self.is_active_definition(name) {
+            if !plain_scans()
+                && name == "def"
+                && self.extensions.contains(Extension::LatexMacros)
+                && !self.global
+                && self.pending.is_empty()
+                && self.skips.is_empty()
+                && self.recorders.is_empty()
+                && self.spans.is_none()
+                && !self.finished
+                && self.field.is_none()
+                && self.fast_def()?
+            {
+                return Ok(true);
+            }
+            self.active_definition_command(name)
+        } else if is_definition(name) {
+            self.definition_command(blocks)
+        } else if is_latex_unknown_command(name, self.native_features) {
+            if !plain_scans()
+                && !self.raw_tex()
+                && !self.context.records_info()
+                && self.flags.is_empty()
+                && self.toggles.is_empty()
+                && self.pending.is_empty()
+                && self.skips.is_empty()
+                && self.recorders.is_empty()
+                && self.spans.is_none()
+                && self.field.is_none()
+                && !self.finished
+                && self.copies == 0
+                && !known_words::is_maybe_known_word_for(name.as_bytes(), self.native_features)
+            {
+                if self.position < self.failed_unknown_block_end {
+                    return Ok(false);
+                }
+                if let Some(consumed_block) = self.try_fast_unknown_block_command()? {
+                    return Ok(consumed_block);
                 }
             }
+            self.unknown_block_command(blocks)
+        } else {
+            Ok(false)
         }
     }
 

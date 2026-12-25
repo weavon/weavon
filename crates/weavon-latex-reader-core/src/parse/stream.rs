@@ -332,6 +332,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.environment_marks = std::cell::OnceCell::new();
         self.conditionals = std::cell::OnceCell::new();
         self.failed_arguments = None;
+        self.failed_unknown_block_end = 0;
         self.failed_delimiters.clear();
     }
 
@@ -639,6 +640,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             state: self.conditional_state(),
             block_tokens: std::mem::take(&mut self.next_block_tokens),
             failed: self.failed_arguments.take(),
+            failed_unknown_block_end: std::mem::replace(&mut self.failed_unknown_block_end, 0),
             delimiters: std::mem::take(&mut self.failed_delimiters),
         })
     }
@@ -657,6 +659,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.closes = saved.closes;
         self.next_block_tokens = saved.block_tokens;
         self.failed_arguments = saved.failed;
+        self.failed_unknown_block_end = saved.failed_unknown_block_end;
         self.failed_delimiters = saved.delimiters;
         self.tokens = saved.tokens;
         self.text_runs_end = saved.text_runs_end;
@@ -721,6 +724,7 @@ struct SavedStream {
     state: ConditionalState,
     block_tokens: std::cell::OnceCell<Vec<u32>>,
     failed: Option<(usize, usize, usize)>,
+    failed_unknown_block_end: usize,
     delimiters: Vec<Option<RangeInclusive<usize>>>,
 }
 

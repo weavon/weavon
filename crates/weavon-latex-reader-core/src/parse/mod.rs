@@ -551,6 +551,7 @@ pub struct Parser<'a, 'c> {
     /// Budget for bounded local block-group scans before building `next_block_tokens`.
     pub group_block_scans: std::cell::Cell<usize>,
     pub failed_arguments: Option<(usize, usize, usize)>,
+    pub failed_unknown_block_end: usize,
     /// By [`Delimiters::id`], the places where the macro has no match.
     pub failed_delimiters: Vec<Option<RangeInclusive<usize>>>,
     pub next_delimiter_id: usize,
@@ -699,6 +700,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             next_block_tokens: std::cell::OnceCell::new(),
             group_block_scans: std::cell::Cell::new(0),
             failed_arguments: None,
+            failed_unknown_block_end: 0,
             failed_delimiters: Vec::new(),
             next_delimiter_id: 0,
             restricted_inlines: false,
