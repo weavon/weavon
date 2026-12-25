@@ -198,7 +198,7 @@ fn apply(bytes: &[u8], edit: &PptxEdit, options: &EditOptions) -> EditResult<Edi
                     );
                     for (idx, count) in found {
                         error = error.with_secondary(
-                            session.locator(block(page, idx)?)?,
+                            session.locate(block(page, idx))?,
                             say!("The block has {} of the matches", count),
                         );
                     }

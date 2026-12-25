@@ -133,7 +133,7 @@ impl Renderer<'_> {
             if let Some(region) = region {
                 properties.push_str(&attribute("fo:country", region));
             }
-            for &(flag, attrs) in &[
+            for (flag, attrs) in [
                 (EMPH, " fo:font-style=\"italic\""),
                 (SMALL, " fo:font-variant=\"small-caps\""),
                 (STRONG, " fo:font-weight=\"bold\""),

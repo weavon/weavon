@@ -107,8 +107,8 @@ impl Book {
                             .iter()
                             .filter(|sheet| sheet.name.to_lowercase() == lower)
                         {
-                            if let Some(locator) = area
-                                .and_then(|area| session.locator(area.part(&sheet.name).ok()?).ok())
+                            if let Some(locator) =
+                                area.and_then(|area| session.locate(area.part(&sheet.name)).ok())
                             {
                                 error = error.with_secondary(
                                     locator,
@@ -185,7 +185,7 @@ impl Book {
                 );
                 for text in candidates {
                     if let Some(locator) = parse_reference(text)
-                        .and_then(|(sheet, area)| session.locator(area.part(&sheet).ok()?).ok())
+                        .and_then(|(sheet, area)| session.locate(area.part(&sheet)).ok())
                     {
                         error = error.with_secondary(
                             locator,
@@ -342,10 +342,7 @@ pub(super) fn recalculate(
             }) {
                 Some(next) => {
                     let at = tree.outer(next).start;
-                    Splice {
-                        range: at..at,
-                        bytes: element,
-                    }
+                    markup::insert(at, element)
                 }
                 None => markup::append_child(tree, 0, &element),
             }

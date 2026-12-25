@@ -1,6 +1,5 @@
 use std::num::NonZeroU32;
 
-use weavon_archive::xml::Splice;
 use weavon_ast::{Attr, Block, Pandoc};
 use weavon_core::locator::{PageNo, Part};
 use weavon_core::revision::{EditChange, Sha256Digest};
@@ -118,10 +117,7 @@ fn embed(
     let splice = match tree.child(tree_node, Vocab::Presentation, "extLst") {
         Some(ext) => {
             let at = tree.outer(ext).start;
-            Splice {
-                range: at..at,
-                bytes: shape,
-            }
+            markup::insert(at, shape)
         }
         None => markup::append_child(tree, tree_node, &shape),
     };

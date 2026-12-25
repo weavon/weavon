@@ -526,10 +526,7 @@ pub(super) fn plan(
                 match later.first() {
                     Some(next) => {
                         let at = tree.outer(next.node).start;
-                        splices.push(Splice {
-                            range: at..at,
-                            bytes,
-                        });
+                        splices.push(markup::insert(at, bytes));
                     }
                     None => appended.extend(bytes),
                 }
@@ -579,10 +576,7 @@ fn plan_row(
                 match next {
                     Some(next) => {
                         let at = tree.outer(next.node).start;
-                        splices.push(Splice {
-                            range: at..at,
-                            bytes,
-                        });
+                        splices.push(markup::insert(at, bytes));
                     }
                     None => appended.extend(bytes),
                 }
@@ -603,10 +597,7 @@ fn plan_row(
         && !appended.is_empty()
     {
         let at = tree.outer(ext).start;
-        splices.push(Splice {
-            range: at..at,
-            bytes: std::mem::take(&mut appended),
-        });
+        splices.push(markup::insert(at, std::mem::take(&mut appended)));
     }
     if !appended.is_empty() || spans.is_some() {
         splices.extend(markup::extend(tree, row.node, spans.as_slice(), &appended)?);

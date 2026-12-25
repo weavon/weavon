@@ -104,7 +104,7 @@ pub(super) fn edit_slide(
     }
     for (idx, (old, new)) in before.iter().zip(&expected).enumerate() {
         if old != new {
-            let locator = session.locator(block(page, idx)?)?;
+            let locator = session.locate(block(page, idx))?;
             session.replaced(locator, old, new);
         }
     }
@@ -244,10 +244,7 @@ fn fill_empty(tree: &Tree, node: usize, text: &str) -> EditResult<Splice> {
         },
         (None, Some(props)) => {
             let at = tree.outer(props).start;
-            Splice {
-                range: at..at,
-                bytes: runs,
-            }
+            markup::insert(at, runs)
         }
         (None, None) => markup::append_child(tree, node, &runs),
     })

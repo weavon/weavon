@@ -276,10 +276,7 @@ impl ContentTypes {
         let tree = &self.part.tree;
         let element = tree.sibling_name(node, "Override");
         let at = tree.outer(node).end;
-        Some(Splice {
-            range: at..at,
-            bytes: override_element(&element, name, &kind),
-        })
+        Some(markup::insert(at, override_element(&element, name, &kind)))
     }
 
     pub(super) fn add(&self, new_parts: &[(&str, &str)]) -> Splice {

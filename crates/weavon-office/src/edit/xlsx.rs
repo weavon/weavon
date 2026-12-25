@@ -152,7 +152,7 @@ fn apply(bytes: &[u8], edit: &XlsxEdit, options: &EditOptions) -> EditResult<Edi
             let (sheet, area) =
                 resolve(&session, &book, target).map_err(|error| at(error, &located))?;
             let sheet = sheet.clone();
-            let located = located.or_else(|| session.locator(area.part(&sheet.name).ok()?).ok());
+            let located = located.or_else(|| session.locate(area.part(&sheet.name)).ok());
             let written = set_cells(&mut session, &book, &sheet, area, values)
                 .map_err(|error| at(error, &located))?;
             return session.finish(read_without_tables, bytes, &|output, limits| {
@@ -167,7 +167,7 @@ fn apply(bytes: &[u8], edit: &XlsxEdit, options: &EditOptions) -> EditResult<Edi
         } => {
             let (sheet, area) = resolve(&session, &book, target)?;
             let sheet = sheet.clone();
-            let located = session.locator(area.part(&sheet.name)?)?;
+            let located = session.locate(area.part(&sheet.name))?;
             let written = cell_text::apply(&mut session, &book, &sheet, area, find, replace, *all)
                 .map_err(|error| error.at(located))?;
             book::values_changed(&mut session, &book, false)?;
@@ -214,7 +214,7 @@ fn fill(
             writes.iter().map(|(cell, value)| (*cell, value)).gather();
         let cells = write_cells(&mut session, &book, &sheet, &refs)?;
         for change in &cells.cells {
-            let locator = session.locator(Area::cell(change.cell).part(&sheet.name)?)?;
+            let locator = session.locate(Area::cell(change.cell).part(&sheet.name))?;
             session.replaced(locator, &change.before.text(), &change.after.text());
         }
         written.push(cells);
@@ -304,7 +304,7 @@ fn set_cells(
             .gather();
         lines.join("\n")
     };
-    let locator = session.locator(area.part(&sheet.name)?)?;
+    let locator = session.locate(area.part(&sheet.name))?;
     session.replaced(
         locator,
         &grid_text(|change| &change.before),

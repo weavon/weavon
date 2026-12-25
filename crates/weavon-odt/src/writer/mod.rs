@@ -336,18 +336,12 @@ impl Renderer<'_> {
                     }
                 }
                 Block::Table(table) => {
-                    let rows = table
-                        .head
-                        .rows
-                        .iter()
-                        .chain(
-                            table
-                                .bodies
-                                .iter()
-                                .flat_map(|body| body.head.iter().chain(&body.body)),
-                        )
-                        .chain(&table.foot.rows);
-                    for (index, row) in rows.enumerate() {
+                    let mut parts = vec![&table.head.rows];
+                    for body in &table.bodies {
+                        parts.extend([&body.head, &body.body]);
+                    }
+                    parts.push(&table.foot.rows);
+                    for (index, row) in parts.into_iter().flatten().enumerate() {
                         if index > 0 {
                             out.push(Inline::LineBreak);
                         }

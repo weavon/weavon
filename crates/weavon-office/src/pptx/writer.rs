@@ -446,6 +446,31 @@ fn is_captioned_picture(block: &Block) -> bool {
 
 type Heading<'a> = (&'a str, i64, &'a [Inline], usize);
 
+/// Adds the children of a block at `level` to a stack of blocks.
+fn queue<'a>(
+    work: &mut Vec<(&'a Block, usize)>,
+    blocks: &'a [Block],
+    level: usize,
+    reversed: bool,
+) {
+    let start = work.len();
+    work.extend(blocks.iter().map(|block| (block, level + 1)));
+    if reversed {
+        work.at_mut(start..).reverse();
+    }
+}
+
+fn queue_items<'a>(
+    work: &mut Vec<(&'a Block, usize)>,
+    items: &'a [Vec<Block>],
+    level: usize,
+    reversed: bool,
+) {
+    for blocks in items.iter().rev() {
+        queue(work, blocks, level, reversed);
+    }
+}
+
 fn index_headings<'a>(slides: &[Slide<'a>], depth: usize) -> Result<Vec<Heading<'a>>> {
     let mut headings = Vec::new();
     for (index, slide) in slides.iter().enumerate() {
@@ -460,34 +485,15 @@ fn index_headings<'a>(slides: &[Slide<'a>], depth: usize) -> Result<Vec<Heading<
                     let (rank, attr, inlines) = &**b;
                     headings.push((attr.id.as_str(), *rank, inlines, index))
                 }
-                Block::BlockQuote(blocks) => {
-                    work.extend(blocks.iter().rev().map(|block| (block, level + 1)));
-                }
-                Block::Div(b) => {
-                    let (_, blocks) = &**b;
-                    work.extend(blocks.iter().rev().map(|block| (block, level + 1)));
-                }
-                Block::Figure(b) => {
-                    let (_, _, blocks) = &**b;
-                    work.extend(blocks.iter().rev().map(|block| (block, level + 1)));
-                }
-                Block::BulletList(items) => {
-                    work.extend(items.iter().rev().flatten().map(|block| (block, level + 1)));
-                }
-                Block::OrderedList(b) => {
-                    let (_, items) = &**b;
-                    work.extend(items.iter().rev().flatten().map(|block| (block, level + 1)));
-                }
+                Block::BlockQuote(blocks) => queue(&mut work, blocks, level, true),
+                Block::Div(b) => queue(&mut work, &b.1, level, true),
+                Block::Figure(b) => queue(&mut work, &b.2, level, true),
+                Block::BulletList(items) => queue_items(&mut work, items, level, false),
+                Block::OrderedList(b) => queue_items(&mut work, &b.1, level, false),
                 Block::DefinitionList(items) => {
-                    work.extend(
-                        items
-                            .iter()
-                            .rev()
-                            .flat_map(|(_, defs)| {
-                                defs.iter().rev().flat_map(|blocks| blocks.iter().rev())
-                            })
-                            .map(|block| (block, level + 1)),
-                    );
+                    for (_, definitions) in items.iter().rev() {
+                        queue_items(&mut work, definitions, level, true);
+                    }
                 }
                 _ => {}
             }

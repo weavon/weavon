@@ -161,10 +161,10 @@ fn list_slide(
     deck.rels.edit(parts, |tree| {
         let at = tree.outer(like_rel.node).end;
         let target = retarget(&like_rel.target, &path);
-        vec![Splice {
-            range: at..at,
-            bytes: relationship(tree, &rel_id, &like_rel.kind, &target),
-        }]
+        vec![markup::insert(
+            at,
+            relationship(tree, &rel_id, &like_rel.kind, &target),
+        )]
     })?;
 
     let id = deck

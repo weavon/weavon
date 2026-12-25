@@ -384,19 +384,19 @@ fn record(
     };
     let change = match edit {
         RowEdit::Insert { at, .. } => EditChange::Inserted {
-            locator: session.locator(rows(at, last)?)?,
+            locator: session.locate(rows(at, last))?,
             after: text_digest(""),
         },
         RowEdit::Delete { at, .. } => EditChange::Removed {
-            locator: session.locator(rows(at, last)?)?,
+            locator: session.locate(rows(at, last))?,
             before: Sha256Digest::of(removed),
         },
     };
     session.changes.push(change);
     for &(old, new) in moved {
         let movement = AddressMove::new(
-            session.locator(rows(old, old)?)?,
-            session.locator(rows(new, new)?)?,
+            session.locate(rows(old, old))?,
+            session.locate(rows(new, new))?,
         );
         session.moves.push(movement);
     }

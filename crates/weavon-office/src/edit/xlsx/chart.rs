@@ -1,4 +1,4 @@
-use weavon_archive::xml::{Splice, first_invalid_xml_char};
+use weavon_archive::xml::first_invalid_xml_char;
 use weavon_core::Limits;
 use weavon_core::locator::{Cell, SheetName};
 
@@ -338,10 +338,7 @@ fn attach(
     let splice = match later {
         Some(next) => {
             let at = tree.outer(next).start;
-            Splice {
-                range: at..at,
-                bytes: element,
-            }
+            markup::insert(at, element)
         }
         None => markup::append_child(tree, 0, &element),
     };

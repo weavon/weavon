@@ -184,7 +184,7 @@ pub(super) fn write_fodt(
     let meta = parse_xml(&meta, "meta.xml", context)?.root;
     let styles = parse_xml(&styles, "styles.xml", context)?.root;
     Ok(weavon_core::shared::text_owned(flat_document(
-        content, &styles, meta,
+        &content, &styles, &meta,
     )))
 }
 

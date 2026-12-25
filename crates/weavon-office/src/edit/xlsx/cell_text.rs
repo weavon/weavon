@@ -65,7 +65,7 @@ pub(super) fn apply(
             );
             for cell in &found {
                 error = error.with_secondary(
-                    session.locator(Area::cell(cell.cell).part(&sheet.name)?)?,
+                    session.locate(Area::cell(cell.cell).part(&sheet.name))?,
                     say!("The cell has {} of the matches", cell.count),
                 );
             }
@@ -100,7 +100,7 @@ pub(super) fn apply(
                 });
             }
         }
-        let locator = session.locator(Area::cell(cell.cell).part(&sheet.name)?)?;
+        let locator = session.locate(Area::cell(cell.cell).part(&sheet.name))?;
         session.replaced(locator, &cell.before, &after);
         cells.push(CellChange {
             cell: cell.cell,
@@ -207,10 +207,7 @@ fn add_strings(
     let insert = match tree.child(0, Vocab::Spreadsheet, "extLst") {
         Some(ext) => {
             let at = tree.outer(ext).start;
-            Splice {
-                range: at..at,
-                bytes: added,
-            }
+            markup::insert(at, added)
         }
         None => markup::append_child(tree, 0, &added),
     };

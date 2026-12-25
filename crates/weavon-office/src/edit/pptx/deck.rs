@@ -185,7 +185,7 @@ impl SlideText {
                     edit_err!(AmbiguousLocator, "{} shapes have the id {}", count, shape);
                 for idx in found {
                     error = error.with_secondary(
-                        session.locator(block(page, idx)?)?,
+                        session.locate(block(page, idx))?,
                         say!("A shape with the id {} holds this block", shape),
                     );
                 }

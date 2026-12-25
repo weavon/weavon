@@ -155,6 +155,10 @@ impl<'a> Session<'a> {
             .map_err(|error| edit_err!(InvalidLocator, "{}", error))
     }
 
+    pub(super) fn locate(&self, part: EditResult<Part>) -> EditResult<Locator> {
+        self.locator(part?)
+    }
+
     pub(super) fn replaced(&mut self, locator: Locator, before: &str, after: &str) {
         self.changes.push(EditChange::Replaced {
             locator,

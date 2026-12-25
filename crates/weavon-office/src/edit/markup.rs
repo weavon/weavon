@@ -118,6 +118,13 @@ pub(super) fn rewrite_list(
     }
 }
 
+pub(super) fn insert(at: usize, bytes: Vec<u8>) -> Splice {
+    Splice {
+        range: at..at,
+        bytes,
+    }
+}
+
 pub(super) fn set_attr(tree: &Tree, idx: usize, name: &str, value: &str) -> Splice {
     if let Some(range) = tree.raw_attr_range(idx, name) {
         return Splice {
@@ -132,10 +139,7 @@ pub(super) fn set_attr(tree: &Tree, idx: usize, name: &str, value: &str) -> Spli
         1
     };
     let at = tag.end - close;
-    Splice {
-        range: at..at,
-        bytes: format!(" {name}=\"{}\"", attr(value)).into_bytes(),
-    }
+    insert(at, format!(" {name}=\"{}\"", attr(value)).into_bytes())
 }
 
 pub(super) fn append_child(tree: &Tree, idx: usize, content: &[u8]) -> Splice {
