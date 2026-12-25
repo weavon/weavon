@@ -798,6 +798,29 @@ impl Html<'_> {
         Ok(doc)
     }
 
+    /// Records metadata blocks or inlines as a document for a template.
+    /// Pandoc 3.15 keeps a trailing line break in HTML metadata values after
+    /// template interpolation removes one final newline.
+    pub(crate) fn record_meta_doc(
+        &mut self,
+        write: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<Doc> {
+        let mut tape = self.record(write)?;
+        let mut ends_with_break = false;
+        tape.for_each_event(|ev| {
+            ends_with_break = matches!(
+                ev,
+                weavon_layout::sink::TapeEvent::Cr | weavon_layout::sink::TapeEvent::NewLine
+            );
+        });
+        if ends_with_break {
+            tape.cr();
+        }
+        let doc = weavon_layout::tape_to_doc(&tape);
+        self.out.recycle(tape);
+        Ok(doc)
+    }
+
     /// Writes a recording and keeps its memory for a later recording.
     pub(crate) fn emit(&mut self, tape: Tape) {
         self.out.append(&tape);

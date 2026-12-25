@@ -131,7 +131,7 @@ fn only_a_usable_title_keeps_the_fallback_away() {
             "a line break field",
             format!(r#"{{"pagetitle":{}}}"#, inlines(r#"{"t":"LineBreak"}"#)),
             Vec::new(),
-            "[<br />]",
+            "[<br />\n]",
         ),
         (
             "a Boolean field",

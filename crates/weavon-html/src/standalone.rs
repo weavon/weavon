@@ -54,8 +54,16 @@ impl Html<'_> {
             meta,
             variables,
             max_depth,
-            &mut |blocks| Ok(writer.write_ref().record_doc(|w| w.blocks(blocks, 0))?),
-            &mut |inlines| Ok(writer.write_ref().record_doc(|w| w.inlines(inlines, 0))?),
+            &mut |blocks| {
+                Ok(writer
+                    .write_ref()
+                    .record_meta_doc(|w| w.blocks(blocks, 0))?)
+            },
+            &mut |inlines| {
+                Ok(writer
+                    .write_ref()
+                    .record_meta_doc(|w| w.inlines(inlines, 0))?)
+            },
         )?)
     }
 
@@ -820,6 +828,55 @@ mod tests {
             failures.is_empty(),
             "{} differences: {failures:#?}",
             failures.len()
+        );
+    }
+
+    #[test]
+    fn standalone_html_metadata_keeps_trailing_line_break() {
+        use weavon_ast::{Format, Meta, MetaValue, Pandoc};
+
+        let template = compile(
+            "probe",
+            "html",
+            "RAW=[$title$]|CHOMP=[$title/chomp$]|JSON=$meta-json$\n",
+        );
+        let render = |value: MetaValue| {
+            let mut meta = Meta::default();
+            meta.0.insert("title".into(), value);
+            let doc = Pandoc {
+                meta,
+                blocks: Vec::new(),
+            };
+            let mut options = WriterOptions::default();
+            options.template = Some(template.clone());
+            write(&doc, &options, &mut Context::pure(), Version::Html5).unwrap()
+        };
+        assert_eq!(
+            render(MetaValue::MetaInlines(vec![Inline::LineBreak])).as_str(),
+            "RAW=[<br />\n]|CHOMP=[<br />]|JSON={\"title\":\"<br />\\n\"}\n"
+        );
+        assert_eq!(
+            render(MetaValue::MetaInlines(vec![
+                Inline::Str("a".into()),
+                Inline::LineBreak,
+            ]))
+            .as_str(),
+            "RAW=[a<br />\n]|CHOMP=[a<br />]|JSON={\"title\":\"a<br />\\n\"}\n"
+        );
+        assert_eq!(
+            render(MetaValue::MetaInlines(vec![Inline::RawInline(Box::new((
+                Format::new("html"),
+                "x\n\n".into(),
+            )))]))
+            .as_str(),
+            "RAW=[x\n\n]|CHOMP=[x]|JSON={\"title\":\"x\\n\"}\n"
+        );
+        assert_eq!(
+            render(MetaValue::MetaBlocks(vec![Block::Para(vec![Inline::Str(
+                "a".into()
+            )])]))
+            .as_str(),
+            "RAW=[<p>a</p>]|CHOMP=[<p>a</p>]|JSON={\"title\":\"<p>a</p>\"}\n"
         );
     }
 }
