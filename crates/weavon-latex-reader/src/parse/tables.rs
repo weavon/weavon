@@ -21,7 +21,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         match self.tabular(name) {
             Ok(table) => blocks.push(table),
             Err(Stop::NestedDocument) => {
-                let (_, closed) = self.environment_body_tokens(name);
+                let (_, closed) = self.environment_body_tokens(name)?;
                 if !closed {
                     self.unclosed(name)?;
                 }
@@ -198,7 +198,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             for (index, tokens) in row.into_iter().enumerate() {
                 if specifications.get(index).is_some_and(|(_, math)| *math) {
                     let expanded = self.expand_tokens(tokens)?;
-                    let text = self.tokens_text(&expanded);
+                    let text = self.tokens_text_checked(&expanded)?;
                     cells.push(Cell {
                         content: vec![Block::Para(vec![Inline::Math(
                             MathType::InlineMath,
@@ -486,7 +486,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     if self.peek_raw().is_some_and(|tok| tok.is_other('(')) {
                         self.bump();
                         let mut depth = 1usize;
+                        let mut paren_rounds = Rounds::default();
                         while let Some(tok) = self.bump() {
+                            self.round(&mut paren_rounds)?;
                             match tok.kind() {
                                 Kind::Other('(') => depth += 1,
                                 Kind::Other(')') => {

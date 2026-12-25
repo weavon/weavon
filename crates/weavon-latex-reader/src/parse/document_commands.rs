@@ -58,7 +58,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             "ExplSyntaxOn" | "ExplSyntaxOff" if !self.raw_tex() => self.expl_syntax_command(),
             _ if self.is_active_definition(name) => self.active_definition_command(name),
             _ if is_definition(name) => self.definition_command(blocks),
-            _ if is_latex_unknown_command(name, self.native_features)
+            _ if !self.in_preamble
+                && is_latex_unknown_command(name, self.native_features)
                 && !self.is_active_definition(name) =>
             {
                 self.unknown_block_command(blocks)
@@ -110,7 +111,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 }
                 Some(tok) if tok.tag() == KindTag::Open => {
                     self.bump();
-                    if !self.tokens_until_close_or_end().1 {
+                    if !self.tokens_until_close_or_end_checked()?.1 {
                         self.ends_inside("unexpected ()")?;
                     }
                 }
@@ -407,9 +408,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     fn lstinputlisting_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
         self.bump();
-        let options = self
-            .bracket_tokens()?
-            .map_or_else(Text::default, |tokens| self.tokens_text(&tokens));
+        let options = match self.bracket_tokens()? {
+            Some(tokens) => self.tokens_text_checked(&tokens)?,
+            None => Text::default(),
+        };
         let path = self.argument_text()?;
         let mut attr = code_attributes("lstlisting", &weavon_ast::join_text!("[", options, "]")).0;
         if attr.classes.is_empty()
@@ -521,7 +523,15 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.skip_options()?;
         let packages = self.argument_text()?;
         if self.field.is_none() {
-            for package in packages.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+            for (idx, package) in packages
+                .split(',')
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .enumerate()
+            {
+                if idx & 255 == 255 && self.context.check_deadline().is_err() {
+                    return Err(Stop::Late);
+                }
                 self.use_package(package)?;
             }
         }
@@ -571,7 +581,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 CitationMode::NormalCitation,
                 (first, second),
                 &keys,
-            ))
+                self.context,
+            )?)
         } else {
             None
         };
@@ -646,7 +657,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let mut tokens = Vec::new();
         let mut close_tok = None;
         let mut depth = 0usize;
+        let mut rounds = Rounds::default();
         while let Some(tok) = self.bump() {
+            self.round(&mut rounds)?;
             match tok.kind() {
                 Kind::Open => {
                     depth += 1;
@@ -666,11 +679,33 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if tokens.is_empty() {
             return Ok(MetaValue::MetaList(Vec::new()));
         }
+        let mut has_and = false;
+        for (i, tok) in tokens.iter().enumerate() {
+            if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1
+                && self.context.check_deadline().is_err()
+            {
+                return Err(Stop::Late);
+            }
+            if tok.tag() == KindTag::Word && tok.is_word("and", self.input, &self.pool) {
+                has_and = true;
+                break;
+            }
+        }
+        if !has_and {
+            return Ok(MetaValue::MetaList(vec![MetaValue::MetaInlines(
+                self.inlines_of(tokens)?,
+            )]));
+        }
         let mut parts: Vec<Vec<Tok>> = vec![Vec::new()];
         let mut brace_depth = 0usize;
         let mut after_and = false;
         let mut idx = 0usize;
         while idx < tokens.len() {
+            if idx & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1
+                && self.context.check_deadline().is_err()
+            {
+                return Err(Stop::Late);
+            }
             let tok = tokens[idx];
             if after_and
                 && matches!(
@@ -716,7 +751,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.ends_inside("unexpected end of input")?;
         }
         let mut authors = Vec::with_capacity(parts.len());
-        for part in parts {
+        for (i, part) in parts.into_iter().enumerate() {
+            if i & 255 == 255 && self.context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
             authors.push(MetaValue::MetaInlines(self.inlines_of(part)?));
         }
         Ok(MetaValue::MetaList(authors))
@@ -767,7 +805,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         if attr.id.is_empty() && self.extensions.contains(Extension::AutoIdentifiers) {
             let exts = self.extensions;
-            attr.id = self.identifiers.unique(&auto_identifier(&title, exts));
+            let raw_id = auto_identifier_checked(&title, exts, self.context)?;
+            attr.id = self.identifiers.unique(&raw_id);
         }
         blocks.push(Block::header(level, attr, title));
         Ok(())

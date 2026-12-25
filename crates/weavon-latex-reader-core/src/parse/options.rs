@@ -118,7 +118,10 @@ impl<'a, 'c> Parser<'a, 'c> {
                 brackets_before_end(Conditionals::Source)?,
             ),
         };
-        for _ in 0..gap {
+        for i in 0..gap {
+            if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                return None;
+            }
             self.bump();
         }
         Some(OpenOption {
@@ -133,7 +136,10 @@ impl<'a, 'c> Parser<'a, 'c> {
     fn option_text(&mut self, option: &OpenOption, keep: &mut dyn FnMut(Tok)) -> R<()> {
         let mut inner_brackets = option.inner_brackets;
         for read in 0usize.. {
-            if read.is_multiple_of(DEADLINE_ROUNDS) && self.context.check_deadline().is_err() {
+            if read > 0
+                && read.is_multiple_of(DEADLINE_ROUNDS)
+                && self.context.check_deadline().is_err()
+            {
                 return Err(Stop::Late);
             }
             if option.conditionals == Conditionals::Evaluated

@@ -168,7 +168,12 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     pub fn take_raw_while(&mut self, consumed: &mut Vec<Tok>, keep: impl Fn(&Tok) -> bool) {
+        let mut steps = 0usize;
         while self.peek_raw().is_some_and(&keep) {
+            steps += 1;
+            if steps & (DEADLINE_STEPS - 1) == 0 && self.is_late() {
+                break;
+            }
             self.take_raw(consumed);
         }
     }
@@ -194,29 +199,39 @@ impl<'a, 'c> Parser<'a, 'c> {
         let start_pos = self.position;
         let mut pos = start_pos;
         let mut extra_bumps = 0usize;
+        let mut steps = 0usize;
         if skip_spaces {
             while self
-                .scan_token(pos)
+                .tokens
+                .get(pos)
                 .is_some_and(|tok| tok.tag() == KindTag::Space)
             {
                 pos += 1;
+                steps += 1;
+                if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
+                    return Err(Stop::Late);
+                }
             }
         }
         let source = self.option_source();
-        let Some(end) = raw_options_end(&self.tokens, pos, source, &mut extra_bumps) else {
+        let Some(end) = raw_options_end(&self.tokens, pos, source, &mut extra_bumps)? else {
             return Ok(false);
         };
         pos = end;
         if may_start_raw_dimension(&self.tokens, pos, self.input, &self.pool) {
             return Ok(false);
         }
-        while let Some(&tok) = self.scan_token(pos) {
+        while let Some(&tok) = self.tokens.get(pos) {
             if tok.literal_tag() == KindTag::Open {
                 pos += 1;
                 let mut nesting = 0usize;
                 let mut closed = false;
-                while let Some(&t) = self.scan_token(pos) {
+                while let Some(&t) = self.tokens.get(pos) {
                     pos += 1;
+                    steps += 1;
+                    if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
+                        return Err(Stop::Late);
+                    }
                     match t.literal_tag() {
                         KindTag::Open => nesting += 1,
                         KindTag::Close if nesting == 0 => {
@@ -267,13 +282,14 @@ impl<'a, 'c> Parser<'a, 'c> {
         OptionSource {
             input: self.input,
             pool: &self.pool,
+            context: self.context,
             macros_open: self.macros_open,
         }
     }
 
     fn try_raw_inline_suffix_zero_copy(&mut self) -> R<bool> {
         let source = self.option_source();
-        if raw_options_end(&self.tokens, self.position, source, &mut 0).is_none() {
+        if raw_options_end(&self.tokens, self.position, source, &mut 0)?.is_none() {
             return Ok(false);
         }
         let mut rounds = Rounds::default();
@@ -591,6 +607,7 @@ fn is_raw_dimension_unit(unit: &str) -> bool {
 pub(super) struct OptionSource<'r> {
     pub(super) input: &'r str,
     pub(super) pool: &'r TextPool,
+    pub(super) context: &'r Context,
     /// A command can be a macro that opens a conditional.
     pub(super) macros_open: bool,
 }
@@ -599,44 +616,56 @@ pub(super) struct OptionSource<'r> {
 /// spaces of its name. As in Pandoc, an option in brackets holds the spaces,
 /// the line end and the comments after it. None when a star, an overlay, a
 /// space before the first option, an option with `\else`, `\fi` or a word that
-/// starts with `if`, an option that no `]` ends within `MAX_OPTION_TOKENS`
-/// tokens, or more than `MAX_FAST_SCAN_TOKENS` tokens need the full grammar.
+/// starts with `if`, or an option that no `]` ends within `MAX_OPTION_TOKENS`
+/// tokens needs the full grammar.
 /// `extra` gets the bumps of the text runs in the options.
 pub(super) fn raw_options_end(
     tokens: &[Tok],
     mut scan: usize,
     source: OptionSource<'_>,
     extra: &mut usize,
-) -> Option<usize> {
-    let count = tokens.len();
-    let tokens = tokens.at(..count.min(scan + MAX_FAST_SCAN_TOKENS));
-    let is_cut = |at: usize| at == tokens.len() && at < count;
+) -> R<Option<usize>> {
+    let mut steps = 0usize;
     let mut gap = scan;
     while tokens
         .get(gap)
         .is_some_and(|tok| is_option_space(tok.tag()))
     {
         gap += 1;
+        steps += 1;
+        if steps & (DEADLINE_STEPS - 1) == 0 && source.context.check_deadline().is_err() {
+            return Err(Stop::Late);
+        }
     }
-    if gap > scan && (is_cut(gap) || tokens.get(gap).is_some_and(|tok| is_other(tok, b'['))) {
-        return None;
+    if gap > scan && tokens.get(gap).is_some_and(|tok| is_other(tok, b'[')) {
+        return Ok(None);
     }
     while let Some(tok) = tokens.get(scan) {
         if is_other(tok, b'*') || is_other(tok, b'<') {
-            return None;
+            return Ok(None);
         }
         if !is_other(tok, b'[') {
             break;
         }
         scan += 1;
+        steps += 1;
+        if steps & (DEADLINE_STEPS - 1) == 0 && source.context.check_deadline().is_err() {
+            return Err(Stop::Late);
+        }
         let option = scan;
         let mut nesting = 0usize;
         loop {
             if scan - option == MAX_OPTION_TOKENS {
-                return None;
+                return Ok(None);
             }
-            let inner = *tokens.get(scan)?;
+            let Some(&inner) = tokens.get(scan) else {
+                return Ok(None);
+            };
             scan += 1;
+            steps += 1;
+            if steps & (DEADLINE_STEPS - 1) == 0 && source.context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
             match inner.literal_tag() {
                 KindTag::Open => nesting += 1,
                 KindTag::Close => nesting = nesting.saturating_sub(1),
@@ -648,7 +677,7 @@ pub(super) fn raw_options_end(
                             .word(source.input, source.pool)
                             .is_some_and(is_conditional_word) =>
                 {
-                    return None;
+                    return Ok(None);
                 }
                 _ => {}
             }
@@ -658,9 +687,13 @@ pub(super) fn raw_options_end(
             .is_some_and(|inner| is_option_space(inner.tag()))
         {
             scan += 1;
+            steps += 1;
+            if steps & (DEADLINE_STEPS - 1) == 0 && source.context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
         }
     }
-    (!is_cut(scan)).then_some(scan)
+    Ok(Some(scan))
 }
 
 /// True for a token that Pandoc reads before and after an option: a space,

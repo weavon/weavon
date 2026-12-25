@@ -78,7 +78,7 @@ pub(super) fn definition_kind(name: &str) -> Option<Definition> {
 pub(super) trait SignatureExt: Sized {
     fn intern_tokens(&mut self, input: &str, pool: &mut TextPool) -> Result<(), SpanLimit>;
     fn remap_tokens(&mut self, arena_delta: u32, code_delta: u32) -> Result<(), SpanLimit>;
-    fn read(tokens: Vec<Tok>, input: &str, pool: &TextPool) -> Option<Self>;
+    fn read(tokens: Vec<Tok>, input: &str, pool: &TextPool, context: &Context) -> R<Option<Self>>;
 }
 
 impl SignatureExt for Signature {
@@ -128,14 +128,21 @@ impl SignatureExt for Signature {
         Ok(())
     }
 
-    fn read(tokens: Vec<Tok>, input: &str, pool: &TextPool) -> Option<Self> {
-        let mut tokens = spec_tokens(tokens, input, pool).into_iter().peekable();
+    fn read(tokens: Vec<Tok>, input: &str, pool: &TextPool, context: &Context) -> R<Option<Self>> {
+        let mut tokens = spec_tokens(tokens, input, pool, context)?
+            .into_iter()
+            .peekable();
         let mut signature = Vec::new();
         let mut count = 0;
         let mut long = false;
         let mut adjacent = false;
         let mut processors = Vec::new();
+        let mut steps = 0usize;
         while let Some(token) = tokens.next() {
+            steps += 1;
+            if steps & (DEADLINE_STEPS - 1) == 0 && context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
             if blank(&token) {
                 continue;
             }
@@ -150,70 +157,71 @@ impl SignatureExt for Signature {
                     continue;
                 },
                 "=" => {
-                    spec_argument(&mut tokens)?;
+                    if spec_argument(&mut tokens).is_none() {
+                        return Ok(None);
+                    }
                     continue;
                 },
                 ">" => {
-                    if let Some(processor) =
-                        Processor::read(spec_argument(&mut tokens)?, input, pool)
-                    {
-                        if processors.len() == MAX_OPTION_TOKENS {
-                            return None;
-                        }
-                        processors.push(processor);
+                    let Some(arg) = spec_argument(&mut tokens) else { return Ok(None); };
+                    if let Some(p) = Processor::read(arg, input, pool) {
+                        if processors.len() == MAX_OPTION_TOKENS { return Ok(None); }
+                        processors.push(p);
                     }
                     continue;
                 },
                 "m" => ParameterKind::Mandatory,
-                "o" | "O" => ParameterKind::Delimited(
-                    TokenPattern::Kind(Kind::Other('[')),
-                    TokenPattern::Kind(Kind::Other(']')),
-                    if text == "O" {
-                        Some(spec_argument(&mut tokens)?)
-                    } else {
-                        None
-                    },
-                ),
+                "o" | "O" => {
+                    let def = if text == "O" {
+                        let Some(arg) = spec_argument(&mut tokens) else { return Ok(None); };
+                        Some(arg)
+                    } else { None };
+                    ParameterKind::Delimited(
+                        TokenPattern::Kind(Kind::Other('[')),
+                        TokenPattern::Kind(Kind::Other(']')),
+                        def,
+                    )
+                },
                 "s" => ParameterKind::Test(TokenPattern::Kind(Kind::Other('*'))),
-                "t" => ParameterKind::Test(TokenPattern::from_tok(&tokens.next()?, input, pool)),
-                "d" | "D" | "r" | "R" => ParameterKind::Delimited(
-                    TokenPattern::from_tok(&tokens.next()?, input, pool),
-                    TokenPattern::from_tok(&tokens.next()?, input, pool),
-                    if matches!(text, "D" | "R") {
-                        Some(spec_argument(&mut tokens)?)
-                    } else {
-                        None
-                    },
-                ),
+                "t" => {
+                    let Some(next) = tokens.next() else { return Ok(None); };
+                    ParameterKind::Test(TokenPattern::from_tok(&next, input, pool))
+                },
+                "d" | "D" | "r" | "R" => {
+                    let (Some(a), Some(b)) = (tokens.next(), tokens.next()) else { return Ok(None); };
+                    let def = if matches!(text, "D" | "R") {
+                        let Some(arg) = spec_argument(&mut tokens) else { return Ok(None); };
+                        Some(arg)
+                    } else { None };
+                    ParameterKind::Delimited(
+                        TokenPattern::from_tok(&a, input, pool),
+                        TokenPattern::from_tok(&b, input, pool),
+                        def,
+                    )
+                },
                 "v" => ParameterKind::Verbatim,
                 "b" | "c" => ParameterKind::Body(text == "c"),
                 "e" | "E" => {
-                    let markers = spec_tokens(spec_argument(&mut tokens)?, input, pool);
+                    let Some(m_arg) = spec_argument(&mut tokens) else { return Ok(None); };
+                    let markers = spec_tokens(m_arg, input, pool, context)?;
                     let mut defaults = if text == "E" {
-                        spec_argument(&mut tokens)?
-                    } else {
-                        Vec::new()
-                    }
-                    .into_iter();
+                        let Some(d_arg) = spec_argument(&mut tokens) else { return Ok(None); };
+                        d_arg
+                    } else { Vec::new() }.into_iter();
                     let entries = markers
                         .into_iter()
                         .filter(|token| !blank(token))
                         .take(MAX_ARGUMENTS + 1)
-                        .map(|token| {
-                            (
-                                TokenPattern::from_tok(&token, input, pool),
-                                spec_argument(&mut defaults),
-                            )
-                        })
+                        .map(|token| (TokenPattern::from_tok(&token, input, pool), spec_argument(&mut defaults)))
                         .collect::<Vec<_>>();
                     count += entries.len().saturating_sub(1);
                     ParameterKind::Embellishments(entries)
                 },
-                _ => return None,
+                _ => return Ok(None),
             };
             count += 1;
             if count > MAX_ARGUMENTS {
-                return None;
+                return Ok(None);
             }
             signature.push(Parameter {
                 kind,
@@ -222,15 +230,18 @@ impl SignatureExt for Signature {
                 processors: std::mem::take(&mut processors),
             });
         }
-        Some(Self(signature))
+        Ok(Some(Self(signature)))
     }
 }
 
 /// Split letter runs between specifiers. Keep tokens inside groups intact.
-fn spec_tokens(tokens: Vec<Tok>, input: &str, pool: &TextPool) -> Vec<Tok> {
+fn spec_tokens(tokens: Vec<Tok>, input: &str, pool: &TextPool, context: &Context) -> R<Vec<Tok>> {
     let mut level = 0usize;
     let mut out = Vec::new();
-    for token in tokens {
+    for (i, token) in tokens.into_iter().enumerate() {
+        if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && context.check_deadline().is_err() {
+            return Err(Stop::Late);
+        }
         match token.kind() {
             Kind::Open => level += 1,
             Kind::Close => level = level.saturating_sub(1),
@@ -256,7 +267,7 @@ fn spec_tokens(tokens: Vec<Tok>, input: &str, pool: &TextPool) -> Vec<Tok> {
         }
         out.push(token);
     }
-    out
+    Ok(out)
 }
 
 fn spec_argument(tokens: &mut impl Iterator<Item = Tok>) -> Option<Vec<Tok>> {
@@ -354,15 +365,19 @@ impl Argument {
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// Pandoc reads a definition without its arguments as an unknown command.
-    fn definition_arguments_ahead(&self, definition: Definition) -> bool {
+    fn definition_arguments_ahead(&self, definition: Definition) -> R<bool> {
         let arguments = match definition {
             Definition::Command(_) => 3,
             Definition::Environment(_) => 4,
             Definition::CopyCommand | Definition::CopyEnvironment => 2,
         };
         let is_name = |tok: &Tok| matches!(tok.kind(), Kind::Open | Kind::Word | Kind::Symbol(_));
-        self.ahead().find(|tok| !blank(tok)).is_some_and(is_name)
-            && self.count_arguments(0, arguments).0
+        let ok = self.ahead().find(|tok| !blank(tok)).is_some_and(is_name)
+            && self.count_arguments(0, arguments).0;
+        if self.late.get() {
+            return Err(Stop::Late);
+        }
+        Ok(ok)
     }
 
     fn skip_groups(&mut self) -> R<()> {
@@ -378,7 +393,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     pub(super) fn document_definition(&mut self, definition: Definition, origin: Origin) -> R<()> {
-        if !self.definition_arguments_ahead(definition) {
+        if !self.definition_arguments_ahead(definition)? {
             return self.skip_groups();
         }
         let level = self.group_level;
@@ -402,7 +417,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     return Ok(());
                 }
                 if !definitions::is_ignored_macro_def(&name)
-                    && let Some(signature) = Signature::read(spec, self.input, &self.pool)
+                    && let Some(signature) =
+                        Signature::read(spec, self.input, &self.pool, self.context)?
                 {
                     let from_package = self.package_end.is_some();
                     self.define_macro(
@@ -418,7 +434,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         },
                         level,
                         false,
-                    );
+                    )?;
                 }
             }
             Definition::Environment(mode) => {
@@ -434,7 +450,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     return Ok(());
                 }
                 if !definitions::is_ignored_macro_def(&name)
-                    && let Some(signature) = Signature::read(spec, self.input, &self.pool)
+                    && let Some(signature) =
+                        Signature::read(spec, self.input, &self.pool, self.context)?
                 {
                     self.environments.define(
                         name,
@@ -467,7 +484,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         },
                     };
                     if !definitions::is_ignored_macro_def(&name) {
-                        self.define_macro(name, definition, level, false);
+                        self.define_macro(name, definition, level, false)?;
                     }
                 }
             }
@@ -534,7 +551,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         {
             (Vec::new(), true)
         } else {
-            self.environment_body_tokens(name)
+            self.environment_body_tokens(name)?
         };
         Ok((arguments, body, closed))
     }
@@ -577,9 +594,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     let Some(name) = environment else {
                         return Ok(None);
                     };
-                    let (mut body, _) = self.environment_body_tokens(name);
+                    let (mut body, _) = self.environment_body_tokens(name)?;
                     if *verbatim {
-                        let text = self.tokens_text(&body);
+                        let text = self.tokens_text_checked(&body)?;
                         body = self.verbatim_body(&text)?;
                     } else {
                         trim(&mut body);
@@ -619,9 +636,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             .collect();
         for (index, (entry, processors)) in entries.into_iter().enumerate() {
             if let Argument::Default(default) = entry {
-                *arguments.at_mut(index) = substitute(&default, &arguments, self.expansion_limit())
-                    .ok_or_else(|| self.budget_spent("document argument"))?
-                    .0;
+                *arguments.at_mut(index) =
+                    substitute(&default, &arguments, self.expansion_limit(), self.context)?
+                        .ok_or_else(|| self.budget_spent("document argument"))?
+                        .0;
             }
             for processor in processors.iter().rev() {
                 self.process_argument(processor, arguments.at_mut(index))?;
@@ -786,10 +804,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         parts.push(self.no_value()?);
                     }
                 }
-                if parts.iter().map(|part| token_cost(part) + 2).sum::<usize>()
-                    > self.expansion_limit()
-                {
-                    return Err(self.budget_spent("document argument"));
+                let mut total_cost = 0usize;
+                for part in &parts {
+                    total_cost += token_cost_checked(part, self.context)? + 2;
+                    if total_cost > self.expansion_limit() {
+                        return Err(self.budget_spent("document argument"));
+                    }
                 }
                 for part in parts {
                     let braced = self.braced(part)?;
@@ -917,9 +937,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 let limit = self.expansion_limit();
                 let mut out = Vec::new();
                 let mut cost = 0;
-                let command_cost = token_cost(&command);
+                let command_cost = token_cost_checked(&command, self.context)?;
+                let mut steps = 0usize;
                 while let Some(item) = spec_argument(&mut items) {
-                    cost += command_cost + token_cost(&item) + 2;
+                    steps += 1;
+                    if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
+                        return Err(Stop::Late);
+                    }
+                    cost += command_cost + token_cost_checked(&item, self.context)? + 2;
                     if cost > limit {
                         return Err(self.budget_spent(name));
                     }

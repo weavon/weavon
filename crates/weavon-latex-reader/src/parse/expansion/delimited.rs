@@ -244,6 +244,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             .inspect(|_| examined.set(examined.get() + 1));
         let mut found = 0usize;
         while found < count {
+            if examined.get() & (DEADLINE_STEPS - 1) == 0 && self.is_late() {
+                return (false, found, examined.get());
+            }
             let Some(tok) = tokens.next() else {
                 return (false, found, examined.get());
             };
@@ -256,6 +259,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 Kind::Open => {
                     let mut nesting = 1usize;
                     while nesting > 0 {
+                        if examined.get() & (DEADLINE_STEPS - 1) == 0 && self.is_late() {
+                            return (false, found, examined.get());
+                        }
                         match tokens.next().map(Tok::literal_kind) {
                             None => return (false, found, examined.get()),
                             Some(Kind::Open) => nesting += 1,
@@ -299,8 +305,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         while arguments.len() < count {
             self.skip_blank();
             let Some(argument) = self.argument_tokens() else {
+                if self.late.get() {
+                    return Err(Stop::Late);
+                }
                 break;
             };
+            if self.late.get() {
+                return Err(Stop::Late);
+            }
             arguments.push(argument);
         }
         Ok(arguments)

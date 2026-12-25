@@ -72,6 +72,10 @@ impl<'a, 'c> Parser<'a, 'c> {
         tokens_text_in(tokens, self.input, &self.pool)
     }
 
+    pub fn tokens_text_checked(&self, tokens: &[Tok]) -> R<Text> {
+        tokens_text_in_checked(tokens, self.input, &self.pool, self.context)
+    }
+
     pub fn line_offsets(&self) -> &[usize] {
         self.line_offsets
             .get_or_init(|| line_starts(self.input, &|line| self.must_stop_at(line)))
@@ -86,6 +90,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             &self.line_offsets,
             &self.last_line_idx,
             offset,
+            self.context,
         )
     }
 
@@ -747,6 +752,7 @@ pub fn advance_line_cursor(
     line_offsets: &std::cell::OnceCell<Vec<usize>>,
     last_line_idx: &std::cell::Cell<usize>,
     offset: usize,
+    context: &Context,
 ) -> (u32, u32) {
     let (cur_off, line, line_start) = cursor;
     let clamped = offset.min(input.len());
@@ -803,19 +809,73 @@ pub fn advance_line_cursor(
         line_offsets,
         last_line_idx,
         clamped,
+        context,
     )
 }
 
 #[inline(never)]
 fn line_starts(input: &str, must_stop_at: &dyn Fn(usize) -> bool) -> Vec<usize> {
     let mut starts = vec![0];
-    for (index, _) in input.match_indices('\n') {
-        if must_stop_at(starts.len()) {
-            break;
+    let bytes = input.as_bytes();
+    let mut base = 0usize;
+    while base < bytes.len() {
+        let end = bytes.len().min(base + BYTES_PER_DEADLINE_CHECK);
+        if let Some(chunk) = input.get(base..end) {
+            for (rel, _) in chunk.match_indices('\n') {
+                if must_stop_at(starts.len()) {
+                    return starts;
+                }
+                starts.push(base + rel + 1);
+            }
+        } else {
+            for (rel, &b) in bytes[base..end].iter().enumerate() {
+                if b == b'\n' {
+                    if must_stop_at(starts.len()) {
+                        return starts;
+                    }
+                    starts.push(base + rel + 1);
+                }
+            }
         }
-        starts.push(index + 1);
+        base = end;
+        if must_stop_at(starts.len()) {
+            return starts;
+        }
     }
     starts
+}
+
+#[inline(never)]
+fn line_starts_checked(input: &str, context: &Context) -> Option<Vec<usize>> {
+    let mut starts = vec![0];
+    let bytes = input.as_bytes();
+    let mut base = 0usize;
+    while base < bytes.len() {
+        if base > 0 && context.check_deadline().is_err() {
+            return None;
+        }
+        let end = bytes.len().min(base + BYTES_PER_DEADLINE_CHECK);
+        if let Some(chunk) = input.get(base..end) {
+            for (rel, _) in chunk.match_indices('\n') {
+                if starts.len() & (DEADLINE_STEPS - 1) == 0 && context.check_deadline().is_err() {
+                    return None;
+                }
+                starts.push(base + rel + 1);
+            }
+        } else {
+            for (rel, &b) in bytes[base..end].iter().enumerate() {
+                if b == b'\n' {
+                    if starts.len() & (DEADLINE_STEPS - 1) == 0 && context.check_deadline().is_err()
+                    {
+                        return None;
+                    }
+                    starts.push(base + rel + 1);
+                }
+            }
+        }
+        base = end;
+    }
+    Some(starts)
 }
 
 #[cold]
@@ -827,9 +887,17 @@ fn offset_line_column_slow(
     line_offsets: &std::cell::OnceCell<Vec<usize>>,
     last_line_idx: &std::cell::Cell<usize>,
     clamped: usize,
+    context: &Context,
 ) -> (u32, u32) {
     let (cur_off, line, line_start) = cursor;
-    let offsets = line_offsets.get_or_init(|| line_starts(input, &|_| false));
+    let offsets = if let Some(cached) = line_offsets.get() {
+        cached
+    } else {
+        let Some(built) = line_starts_checked(input, context) else {
+            return (*line, 1);
+        };
+        line_offsets.get_or_init(|| built)
+    };
     let cached = last_line_idx.get();
     let line_idx = if let Some(&start) = offsets.get(cached)
         && clamped >= start
@@ -870,6 +938,7 @@ pub fn offset_line_column_in(
     line_offsets: &std::cell::OnceCell<Vec<usize>>,
     last_line_idx: &std::cell::Cell<usize>,
     offset: usize,
+    context: &Context,
 ) -> (u32, u32) {
     let mut cursor = line_cursor.get();
     let res = advance_line_cursor(
@@ -879,6 +948,7 @@ pub fn offset_line_column_in(
         line_offsets,
         last_line_idx,
         offset,
+        context,
     );
     line_cursor.set(cursor);
     res

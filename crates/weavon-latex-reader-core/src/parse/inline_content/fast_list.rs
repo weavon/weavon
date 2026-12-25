@@ -59,7 +59,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 Ok(true)
             }
             Err(Stop::NestedDocument) => {
-                if !self.skip_environment_body(name) {
+                if !self.skip_environment_body(name)? {
                     self.ends_inside(&format!(
                         "unexpected end of input\nexpecting \\end{{{name}}}"
                     ))?;
@@ -149,18 +149,20 @@ impl<'a, 'c> Parser<'a, 'c> {
         })
     }
 
-    fn skip_environment_body(&mut self, name: &str) -> bool {
+    fn skip_environment_body(&mut self, name: &str) -> R<bool> {
         let mut nesting = 0usize;
-        while let Some(tok) = self.peek_raw() {
-            let begins = self.is_word(tok, "begin");
-            let ends = self.is_word(tok, "end");
+        let mut rounds = Rounds::default();
+        while let Some(&tok) = self.peek_raw() {
+            self.round(&mut rounds)?;
+            let begins = self.is_word(&tok, "begin");
+            let ends = self.is_word(&tok, "end");
             if begins || ends {
                 let ahead = self.environment_name_ahead_cow();
                 if ahead.as_deref() == Some(name) {
                     if ends && nesting == 0 {
                         self.bump();
                         self.skip_argument_tokens();
-                        return true;
+                        return Ok(true);
                     }
                     if begins {
                         nesting += 1;
@@ -171,7 +173,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
             self.bump();
         }
-        false
+        Ok(false)
     }
 
     pub fn skip_raw_environment(&mut self, name: &str, end: RawEnd) -> R<()> {
@@ -249,13 +251,13 @@ impl<'a, 'c> Parser<'a, 'c> {
             return self.fast_item(name, items);
         }
         if w == "def" && self.extensions.contains(Extension::LatexMacros) && !self.global {
-            return Ok(self.fast_def());
+            return self.fast_def();
         }
         if self.flags.is_empty()
             && self.copies == 0
             && !known_words::is_maybe_known_word_for(w.as_bytes(), self.native_features)
         {
-            return Ok(self.fast_list_word(tok, w));
+            return self.fast_list_word(tok, w);
         }
         Ok(LoopStep::Fallback)
     }
@@ -343,7 +345,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     #[inline(always)]
-    fn fast_def(&mut self) -> LoopStep {
+    fn fast_def(&mut self) -> R<LoopStep> {
         let mut scan = self.position + 1;
         while self
             .tokens
@@ -397,18 +399,18 @@ impl<'a, 'c> Parser<'a, 'c> {
                     },
                     self.group_level,
                     false,
-                );
+                )?;
                 self.bumps += end_idx + 1 - self.position;
                 self.position = end_idx + 1;
                 self.expansion_call = None;
-                return LoopStep::Continue;
+                return Ok(LoopStep::Continue);
             }
         }
-        LoopStep::Fallback
+        Ok(LoopStep::Fallback)
     }
 
     #[inline(always)]
-    fn fast_list_word(&mut self, tok: Tok, w: &str) -> LoopStep {
+    fn fast_list_word(&mut self, tok: Tok, w: &str) -> R<LoopStep> {
         let start = tok.span.byte_start();
         let mut scan = self.position + 1;
         if w.as_bytes()
@@ -426,7 +428,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         if let Some(&next) = self.tokens.get(scan)
             && next.span.is_source()
             && next.tag() != KindTag::Open
-            && raw_fast::raw_options_end(&self.tokens, scan, self.option_source(), &mut 0)
+            && raw_fast::raw_options_end(&self.tokens, scan, self.option_source(), &mut 0)?
                 == Some(scan)
             && !raw_fast::may_start_raw_dimension(&self.tokens, scan, self.input, &self.pool)
         {
@@ -441,7 +443,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 {
                     last_suffix.span.byte_start() + last_suffix.span.len()
                 } else {
-                    return LoopStep::Fallback;
+                    return Ok(LoopStep::Fallback);
                 }
             };
             if self.context.records_info() {
@@ -455,9 +457,9 @@ impl<'a, 'c> Parser<'a, 'c> {
             self.bumps += scan - self.position;
             self.position = scan;
             self.expansion_call = None;
-            return LoopStep::Continue;
+            return Ok(LoopStep::Continue);
         }
-        LoopStep::Fallback
+        Ok(LoopStep::Fallback)
     }
 
     pub(super) fn heading_fast(
@@ -486,9 +488,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
         if attr.id.is_empty() && self.extensions.contains(Extension::AutoIdentifiers) {
             let exts = self.extensions;
-            attr.id = self
-                .identifiers
-                .unique(&weavon_core::shared::auto_identifier(&title, exts));
+            let raw_id = sections::auto_identifier_checked(&title, exts, self.context)?;
+            attr.id = self.identifiers.unique(&raw_id);
         }
         blocks.push(Block::header(level, attr, title));
         Ok(())

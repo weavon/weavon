@@ -184,13 +184,9 @@ fn scan_plain_group_inlines(
         return Some((start_pos + 1, words * 2 - 2, Inlines(vec)));
     }
     let mut inner = Inlines(Vec::with_capacity(4));
-    let (pos, extra_bumps) = scan_plain_inlines(
-        tokens,
-        input,
-        start_pos..tokens.len(),
-        code_text,
-        &mut inner,
-    );
+    let end = tokens.len().min(start_pos + MAX_FAST_SCAN_TOKENS);
+    let (pos, extra_bumps) =
+        scan_plain_inlines(tokens, input, start_pos..end, code_text, &mut inner);
     tokens
         .get(pos)
         .is_some_and(|tok| tok.tag() == KindTag::Close && tok.span.len() == 1)
@@ -354,7 +350,8 @@ fn scan_plain_code_group<'a>(
     }
     let start_byte = first.span.byte_start();
     let mut expected_byte = start_byte;
-    while let Some(&tok) = tokens.get(pos) {
+    let window = tokens.at(..tokens.len().min(start_pos + MAX_FAST_SCAN_TOKENS));
+    while let Some(&tok) = window.get(pos) {
         if tok.tag() == KindTag::Close && tok.span.len() == 1 {
             return Some((pos, extra_bumps, input.at(start_byte..expected_byte)));
         }
@@ -390,10 +387,8 @@ fn scan_plain_url_arg<'a>(
     {
         let s = tok.span.byte_start();
         let url_slice = input.at(s..s + tok.span.len());
-        for &b in url_slice.as_bytes() {
-            if b == b'\\' {
-                return None;
-            }
+        if url_slice.len() > BYTES_PER_DEADLINE_CHECK || url_slice.as_bytes().contains(&b'\\') {
+            return None;
         }
         return Some((start_pos + 1, 0, url_slice));
     }
@@ -417,7 +412,8 @@ fn scan_plain_arg_text<'a>(
     }
     let start_byte = first.span.byte_start();
     let mut expected_byte = start_byte;
-    while let Some(&tok) = tokens.get(pos) {
+    let window = tokens.at(..tokens.len().min(start_pos + MAX_FAST_SCAN_TOKENS));
+    while let Some(&tok) = window.get(pos) {
         if tok.tag() == KindTag::Close && tok.span.len() == 1 {
             return Some((pos, extra_bumps, input.at(start_byte..expected_byte)));
         }

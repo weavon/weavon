@@ -372,45 +372,71 @@ impl<'a, 'c> Parser<'a, 'c> {
             from += 1;
             to -= 1;
         }
-        let tokens: Vec<_> = tokens.into_iter().skip(from).take(to - from).collect();
+        let tokens = if from == 0 && to == tokens.len() {
+            tokens
+        } else {
+            tokens.into_iter().skip(from).take(to - from).collect()
+        };
         if grouped
             && tokens
                 .first()
                 .is_some_and(|tok| tok.tag() == KindTag::Space)
-            && !tokens.iter().all(|tok| {
-                matches!(
+        {
+            let mut all_blank = true;
+            for (i, tok) in tokens.iter().enumerate() {
+                if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1
+                    && self.context.check_deadline().is_err()
+                {
+                    return Err(Stop::Late);
+                }
+                if !matches!(
                     tok.tag(),
                     KindTag::Space | KindTag::Newline | KindTag::Comment
-                )
-            })
-        {
-            let inlines = self.unrecorded(|parser| parser.inlines_of(tokens))?;
-            out.append(Inlines(inlines));
-            return Ok(());
-        }
-        let markup = |tok: &Tok| {
-            matches!(
-                tok.kind(),
-                Kind::Word | Kind::Symbol(_) | Kind::Open | Kind::Tilde
-            )
-        };
-        if grouped && tokens.len() > 1 && tokens.iter().any(markup) {
-            // The argument is read as inlines, and the accent
-            // goes on the first character of a leading `Str` only.
-            let mut inlines = self.unrecorded(|parser| parser.inlines_of(tokens))?;
-            if let Some(Inline::Str(text)) = inlines.first_mut() {
-                let mut chars = text.chars();
-                if let Some(base) = chars.next() {
-                    let mut combined = Text::default();
-                    combined.push(base);
-                    combined.push(combining);
-                    let mut accented = Text::new(nfc(&combined));
-                    accented.push_str(chars.as_str());
-                    *text = accented;
+                ) {
+                    all_blank = false;
+                    break;
                 }
             }
-            out.append(Inlines(inlines));
-            return Ok(());
+            if !all_blank {
+                let inlines = self.unrecorded(|parser| parser.inlines_of(tokens))?;
+                out.append(Inlines(inlines));
+                return Ok(());
+            }
+        }
+        if grouped && tokens.len() > 1 {
+            let mut has_markup = false;
+            for (i, tok) in tokens.iter().enumerate() {
+                if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1
+                    && self.context.check_deadline().is_err()
+                {
+                    return Err(Stop::Late);
+                }
+                if matches!(
+                    tok.kind(),
+                    Kind::Word | Kind::Symbol(_) | Kind::Open | Kind::Tilde
+                ) {
+                    has_markup = true;
+                    break;
+                }
+            }
+            if has_markup {
+                // The argument is read as inlines, and the accent
+                // goes on the first character of a leading `Str` only.
+                let mut inlines = self.unrecorded(|parser| parser.inlines_of(tokens))?;
+                if let Some(Inline::Str(text)) = inlines.first_mut() {
+                    let mut chars = text.chars();
+                    if let Some(base) = chars.next() {
+                        let mut combined = Text::default();
+                        combined.push(base);
+                        combined.push(combining);
+                        let mut accented = Text::new(nfc(&combined));
+                        accented.push_str(chars.as_str());
+                        *text = accented;
+                    }
+                }
+                out.append(Inlines(inlines));
+                return Ok(());
+            }
         }
         let text = match tokens.as_slice() {
             [tok] if tok.tag() == KindTag::Word => {
@@ -418,9 +444,12 @@ impl<'a, 'c> Parser<'a, 'c> {
                 if !grouped {
                     self.skip_word_spaces();
                 }
-                letter_symbol(&word).map_or_else(|| self.tokens_text(&tokens), Text::from)
+                match letter_symbol(&word) {
+                    Some(sym) => Text::from(sym),
+                    None => self.tokens_text_checked(&tokens)?,
+                }
             }
-            _ => self.tokens_text(&tokens),
+            _ => self.tokens_text_checked(&tokens)?,
         };
         let mut chars = text.chars();
         let Some(base) = chars

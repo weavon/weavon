@@ -4,9 +4,10 @@ use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     pub(super) fn measurement(&mut self, name: &str, out: &mut Inlines) -> R<()> {
-        let options = self
-            .bracket_tokens()?
-            .map_or_else(Text::default, |tokens| self.tokens_text(&tokens));
+        let options = match self.bracket_tokens()? {
+            Some(tokens) => self.tokens_text_checked(&tokens)?,
+            None => Text::default(),
+        };
         let per_symbol = weavon_ast::is_name!(name, "si" | "unit" | "SIlist" | "qtylist")
             && key_value_options(&options)
                 .any(|(key, value)| key == "per-mode" && value == "symbol");
@@ -55,16 +56,26 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     }
                     Some(Kind::Open) => {
                         if let Some(tokens) = self.argument_tokens() {
+                            if self.late.get() {
+                                return Err(Stop::Late);
+                            }
                             let expanded = self.expand_tokens(tokens)?;
                             append_measurement_unit(
-                                &mut unit, &expanded, per_symbol, self.input, &self.pool,
-                            );
+                                &mut unit,
+                                &expanded,
+                                per_symbol,
+                                self.input,
+                                &self.pool,
+                                self.context,
+                            )?;
                         }
                     }
                     Some(_) => {
                         let mut tokens = Vec::new();
                         let mut nesting = 0usize;
+                        let mut rounds = Rounds::default();
                         while let Some(&tok) = self.peek_raw() {
+                            self.round(&mut rounds)?;
                             match tok.kind() {
                                 Kind::Open => nesting += 1,
                                 Kind::Close if nesting == 0 => break,
@@ -85,13 +96,28 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         }
                         let expanded = self.expand_tokens(tokens)?;
                         append_measurement_unit(
-                            &mut unit, &expanded, per_symbol, self.input, &self.pool,
-                        );
+                            &mut unit,
+                            &expanded,
+                            per_symbol,
+                            self.input,
+                            &self.pool,
+                            self.context,
+                        )?;
                     }
                 }
             } else if let Some(tokens) = self.argument_tokens() {
+                if self.late.get() {
+                    return Err(Stop::Late);
+                }
                 let expanded = self.expand_tokens(tokens)?;
-                append_measurement_unit(&mut unit, &expanded, per_symbol, self.input, &self.pool);
+                append_measurement_unit(
+                    &mut unit,
+                    &expanded,
+                    per_symbol,
+                    self.input,
+                    &self.pool,
+                    self.context,
+                )?;
             } else {
                 self.ends_inside("unexpected ()")?;
             }
@@ -349,12 +375,28 @@ fn append_measurement_unit(
     per_symbol: bool,
     input: &str,
     pool: &TextPool,
-) {
-    if !tokens.iter().any(|token| token.tag() == KindTag::Word) {
+    context: &Context,
+) -> R<()> {
+    let mut has_word = false;
+    for (i, token) in tokens.iter().enumerate() {
+        if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && context.check_deadline().is_err() {
+            return Err(Stop::Late);
+        }
+        if token.tag() == KindTag::Word {
+            has_word = true;
+            break;
+        }
+    }
+    if !has_word {
         let mut tokens = tokens.iter().peekable();
         // Each sign, and the text after a sign or a power, is one unit.
         let mut ends_unit = false;
+        let mut steps = 0usize;
         while let Some(token) = tokens.next() {
+            steps += 1;
+            if steps & (DEADLINE_STEPS - 1) == 0 && context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
             let sign = matches!(token.kind(), Kind::Other(c) if !matches!(c, '.' | '/') && !c.is_ascii_digit());
             let text = matches!(token.kind(), Kind::Letters | Kind::Other(_));
             if (sign || ends_unit && text && token.kind() != Kind::Other('/'))
@@ -388,14 +430,19 @@ fn append_measurement_unit(
                 _ => out.push_str(token.text(input, pool)),
             }
         }
-        return;
+        return Ok(());
     }
     let mut tokens = tokens
         .iter()
         .filter(|tok| tok.tag() != KindTag::Comment)
         .peekable();
     let mut first = true;
+    let mut steps = 0usize;
     while tokens.peek().is_some() {
+        steps += 1;
+        if steps & (DEADLINE_STEPS - 1) == 0 && context.check_deadline().is_err() {
+            return Err(Stop::Late);
+        }
         let next = |tokens: &mut std::iter::Peekable<_>, word| {
             tokens
                 .next_if(|tok: &&Tok| tok.is_word(word, input, pool))
@@ -475,6 +522,7 @@ fn append_measurement_unit(
         }
         first = false;
     }
+    Ok(())
 }
 
 fn unit_power<'a>(

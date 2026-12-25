@@ -103,15 +103,37 @@ impl Parser<'_, '_> {
         Ok(opened.flatten())
     }
 
-    pub fn define_macro(&mut self, name: Text, definition: Macro, level: u32, global: bool) {
+    pub fn define_macro(
+        &mut self,
+        name: Text,
+        definition: Macro,
+        level: u32,
+        global: bool,
+    ) -> R<()> {
         let was_conditional = self.starts_conditional(&name);
-        self.macros_open |= *definition.facts.has_conditional_word.get_or_init(|| {
-            let mut body = definition.body.iter();
-            body.any(|tok| self.conditional_word(tok).is_some())
-        });
+        let has_cond = if let Some(&cached) = definition.facts.has_conditional_word.get() {
+            cached
+        } else {
+            let mut found = false;
+            for (i, tok) in definition.body.iter().enumerate() {
+                if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1
+                    && self.context.check_deadline().is_err()
+                {
+                    return Err(Stop::Late);
+                }
+                if self.conditional_word(tok).is_some() {
+                    found = true;
+                    break;
+                }
+            }
+            let _ = definition.facts.has_conditional_word.set(found);
+            found
+        };
+        self.macros_open |= has_cond;
         self.macros.define(name.clone(), definition, level, global);
         if self.starts_conditional(&name) != was_conditional {
             self.changed_words.push(name);
         }
+        Ok(())
     }
 }

@@ -25,7 +25,7 @@ pub use verbatim::listings_language;
 const MAX_NAME_LENGTH: usize = 64;
 /// The longest verbatim URL argument; a longer one is read as tokens.
 const MAX_URL_LENGTH: usize = 8192;
-const BYTES_PER_DEADLINE_CHECK: usize = 1 << 14;
+pub const BYTES_PER_DEADLINE_CHECK: usize = 1 << 14;
 
 /// High bit of `TextSpan::start`: 0 means slice of `Parser::input`, 1 means
 /// slice of `TextPool::arena`.
@@ -64,6 +64,26 @@ pub struct Tokenized {
     pub input_is_ascii: bool,
 }
 
+/// Checks whether `input` is pure ASCII, polling the deadline on large inputs.
+fn is_ascii_checked(input: &str, context: &Context) -> R<bool> {
+    if context.check_deadline().is_err() {
+        return Err(Stop::Late);
+    }
+    let bytes = input.as_bytes();
+    if bytes.len() <= 65_536 {
+        return Ok(bytes.is_ascii());
+    }
+    for chunk in bytes.chunks(65_536) {
+        if context.check_deadline().is_err() {
+            return Err(Stop::Late);
+        }
+        if !chunk.is_ascii() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Splits the primary input into tokens with source spans pointing into `input`.
 pub fn tokenize(
     input: &str,
@@ -72,7 +92,7 @@ pub fn tokenize(
     context: &Context,
 ) -> R<Tokenized> {
     let base_start = TextSpan::try_source(0, input.len())?.start;
-    let input_is_ascii = input.is_ascii();
+    let input_is_ascii = is_ascii_checked(input, context)?;
     let capacity = input.len() / 4 + 32;
     let mut tokenizer = Tokenizer {
         context,

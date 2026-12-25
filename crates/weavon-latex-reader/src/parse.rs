@@ -23,28 +23,28 @@ pub(crate) mod translations;
 mod xparse;
 
 pub(crate) use weavon_latex_reader_core::parse::{
-    Ahead, BASE_SPECULATIVE_ROUNDS, Body, BodyFacts, Branch, ColdHooks, CondMark, ConditionalMarks,
-    Conditionals, DEADLINE_STEPS, Delimiter, Delimiters, EXPANDED_PER_INPUT_TOKEN, End,
-    EnvironmentMacro, FOOTNOTE_MARK, FiProfile, Float, MAX_EXPANSION_DEPTH, MAX_OPTION_TOKENS,
-    Macro, MacroState, NBSP, NO_LIST, Nesting, NumberMark, Origin, Parameter, ParameterKind,
-    Parser, Processor, R, RawEnd, RecordMark, Role, Rounds, SPECULATIVE_ROUNDS_PER_TOKEN,
-    SectionUnit, Sectioning, Series, Signature, Stop, TheoremDefinition, TheoremStyle,
-    TokenPattern, URL_ESCAPES, Until, after_document, code_inlines_into, is_declaration,
-    is_option_space, is_stream_noop, is_tex_conditional, letter_symbol, name_in, parameter_count,
-    plain_cell_inlines, plain_scans, push_extracting_spaces_from, skip_option_gap, tokens_text_in,
-    unescape, without_comments,
+    Ahead, BASE_SPECULATIVE_ROUNDS, BYTES_PER_DEADLINE_CHECK, Body, BodyFacts, Branch, ColdHooks,
+    CondMark, ConditionalMarks, Conditionals, DEADLINE_STEPS, Delimiter, Delimiters,
+    EXPANDED_PER_INPUT_TOKEN, End, EnvironmentMacro, FOOTNOTE_MARK, FiProfile, Float,
+    MAX_EXPANSION_DEPTH, MAX_OPTION_TOKENS, Macro, MacroState, NBSP, NO_LIST, Nesting, NumberMark,
+    Origin, Parameter, ParameterKind, Parser, Processor, R, RawEnd, RecordMark, Role, Rounds,
+    SPECULATIVE_ROUNDS_PER_TOKEN, SectionUnit, Sectioning, Series, Signature, Stop,
+    TheoremDefinition, TheoremStyle, TokenPattern, URL_ESCAPES, Until, after_document,
+    auto_identifier_checked, code_inlines_into, is_declaration, is_option_space, is_stream_noop,
+    is_tex_conditional, letter_symbol, name_in, parameter_count, plain_cell_inlines, plain_scans,
+    push_extracting_spaces_from, skip_option_gap, tokens_text_in, unescape, unescape_checked,
+    without_comments,
 };
 #[cfg(test)]
 pub(crate) use weavon_latex_reader_core::parse::{BASE_ROUNDS, PLAIN_SCANS, ROUNDS_PER_TOKEN};
 
 pub(crate) use definitions::is_definition;
-use definitions::{dimension, is_def_word, iso_date, key_value_options};
+use definitions::{dimension, is_def_word, iso_date, key_value_options, key_value_options_checked};
 use document_commands::trim_number;
 #[cfg(test)]
 pub(crate) use environments::ENVIRONMENTS;
 pub(crate) use environments::{EnvironmentKind, environment_class, is_inline_environment};
-use expansion::substitute;
-use expansion::token_cost;
+use expansion::{substitute, token_cost_checked};
 use inline_commands::{
     babel_language, dir_attr, is_latex_block_only, is_latex_unknown_command, is_meta_command,
     is_unknown_to_pandoc, language_attr,
@@ -67,7 +67,6 @@ use weavon_ast::{
     Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, MetaValue, QuoteType, Row,
     Table, TableBody, TableHead, Target, Text,
 };
-use weavon_core::shared::auto_identifier;
 use weavon_core::{Context, Extension, Extensions, LogMessage, SourcePos};
 
 use crate::FieldOptions;

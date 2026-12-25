@@ -253,7 +253,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             return Ok(self.argument_tokens().unwrap_or_default());
         }
         self.bump();
-        let (tokens, closed) = self.tokens_until_close_or_end();
+        let (tokens, closed) = self.tokens_until_close_or_end_checked()?;
         if !closed {
             self.ends_inside("unexpected end of input")?;
         }
@@ -269,7 +269,12 @@ impl<'a, 'c> Parser<'a, 'c> {
     pub fn tokens_until_close_or_end(&mut self) -> (Vec<Tok>, bool) {
         let mut nesting = 0usize;
         let mut out = Vec::new();
+        let mut steps = 0usize;
         while let Some(tok) = self.bump() {
+            steps += 1;
+            if steps & (DEADLINE_STEPS - 1) == 0 && self.is_late() {
+                return (out, false);
+            }
             match tok.literal_tag() {
                 KindTag::Open => nesting += 1,
                 KindTag::Close if nesting == 0 => return (out, true),
@@ -281,11 +286,25 @@ impl<'a, 'c> Parser<'a, 'c> {
         (out, false)
     }
 
+    /// Deadline-checked variant of [`Self::tokens_until_close_or_end`].
+    pub fn tokens_until_close_or_end_checked(&mut self) -> R<(Vec<Tok>, bool)> {
+        let result = self.tokens_until_close_or_end();
+        if self.late.get() {
+            return Err(Stop::Late);
+        }
+        Ok(result)
+    }
+
     /// Consumes tokens up to and including the matching `}`, without
     /// allocating a `Vec<Tok>`. Returns false if input ends before `}`.
     pub fn skip_until_close_or_end(&mut self) -> bool {
         let mut nesting = 0usize;
+        let mut steps = 0usize;
         while let Some(tok) = self.bump() {
+            steps += 1;
+            if steps & (DEADLINE_STEPS - 1) == 0 && self.is_late() {
+                return false;
+            }
             match tok.literal_tag() {
                 KindTag::Open => nesting += 1,
                 KindTag::Close if nesting == 0 => return true,
@@ -294,6 +313,15 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
         }
         false
+    }
+
+    /// Deadline-checked variant of [`Self::skip_until_close_or_end`].
+    pub fn skip_until_close_or_end_checked(&mut self) -> R<bool> {
+        let closed = self.skip_until_close_or_end();
+        if self.late.get() {
+            return Err(Stop::Late);
+        }
+        Ok(closed)
     }
 
     /// The source text of a required argument, without macro expansion.
@@ -863,6 +891,61 @@ pub fn tokens_text_in(tokens: &[Tok], input: &str, pool: &TextPool) -> Text {
         out.push_str(tok.text(input, pool));
     }
     out
+}
+
+pub fn tokens_text_in_checked(
+    tokens: &[Tok],
+    input: &str,
+    pool: &TextPool,
+    context: &Context,
+) -> R<Text> {
+    if tokens.is_empty() {
+        return Ok(Text::default());
+    }
+    let mut cap = 0usize;
+    for (ci, chunk) in tokens.chunks(DEADLINE_STEPS).enumerate() {
+        if ci > 0 && context.check_deadline().is_err() {
+            return Err(Stop::Late);
+        }
+        for tok in chunk {
+            cap += tok.span.len();
+        }
+    }
+    let mut out = Text::with_capacity(cap);
+    let mut src_start: Option<usize> = None;
+    let mut src_end = 0usize;
+    for (ci, chunk) in tokens.chunks(DEADLINE_STEPS).enumerate() {
+        if ci > 0 && context.check_deadline().is_err() {
+            return Err(Stop::Late);
+        }
+        for tok in chunk {
+            if tok.span.is_source() {
+                let s = tok.span.byte_start();
+                let e = s + tok.span.len();
+                match src_start {
+                    Some(_) if s == src_end => src_end = e,
+                    Some(start) => {
+                        out.push_str(input.at(start..src_end));
+                        src_start = Some(s);
+                        src_end = e;
+                    }
+                    None => {
+                        src_start = Some(s);
+                        src_end = e;
+                    }
+                }
+            } else {
+                if let Some(start) = src_start.take() {
+                    out.push_str(input.at(start..src_end));
+                }
+                out.push_str(tok.text(input, pool));
+            }
+        }
+    }
+    if let Some(start) = src_start {
+        out.push_str(input.at(start..src_end));
+    }
+    Ok(out)
 }
 
 pub fn skip_option_gap(tokens: &mut Ahead, line_ends: usize) -> (usize, bool) {

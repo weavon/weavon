@@ -14,13 +14,14 @@ pub mod sections;
 pub mod stream;
 
 pub use arguments::{
-    name_in, name_in_cow, parameter_count, skip_option_gap, tokens_text_in, without_comments,
+    name_in, name_in_cow, parameter_count, skip_option_gap, tokens_text_in, tokens_text_in_checked,
+    without_comments,
 };
 pub use conditional_marks::{BranchEnd, CondMark, ConditionalMarks, FiProfile, Nesting, Role};
 pub use groups::{GroupDepths, GroupEnds};
 pub use inline_content::{
     RawEnd, URL_ESCAPES, is_declaration, letter_symbol, plain_cell_inlines,
-    push_extracting_spaces_from, unescape,
+    push_extracting_spaces_from, unescape, unescape_checked,
 };
 pub use known_words::is_maybe_known_word;
 pub use macros::{BodyFacts, Macro};
@@ -32,6 +33,7 @@ pub use raw_fast::{code_inlines_into, is_option_space};
 pub use recorders::{RecordMark, Recorders};
 pub use sections::{
     Identifiers, NumberMark, SectionCounter, SectionUnit, Sectioning, Series, SeriesCounts,
+    auto_identifier_checked,
 };
 pub use stream::{EnvironmentMarks, Rounds, after_document};
 use weavon_ast::slicing::SliceExt as _;
@@ -47,6 +49,7 @@ use weavon_core::{Context, Extension, Extensions, LogMessage, SourcePos};
 use crate::FieldOptions;
 use crate::inlines::Inlines;
 use crate::scope::Scoped;
+pub use crate::tokens::BYTES_PER_DEADLINE_CHECK;
 use crate::tokens::{
     Kind, KindTag, MAX_SPAN_BYTES, SpanLimit, TextPool, Tok, tokenize, tokenize_into_arena,
 };
@@ -284,17 +287,25 @@ pub struct Delimiter {
 }
 
 impl Delimiter {
-    pub fn new(tokens: Vec<Tok>, text_of: impl Fn(&Tok) -> Text) -> Self {
-        let keys: Vec<DelimiterKey> = tokens
-            .iter()
-            .map(|tok| match tok.literal_kind() {
+    pub fn try_new(tokens: Vec<Tok>, context: &Context, text_of: impl Fn(&Tok) -> Text) -> R<Self> {
+        let mut keys = Vec::with_capacity(tokens.len());
+        for (i, tok) in tokens.iter().enumerate() {
+            if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
+            keys.push(match tok.literal_kind() {
                 Kind::Letters => DelimiterKey::Word(text_of(tok)),
                 kind => DelimiterKey::Kind(kind),
-            })
-            .collect();
+            });
+        }
         let mut prefix = vec![0; keys.len()];
         let mut length = 0;
         for index in 1..keys.len() {
+            if index & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1
+                && context.check_deadline().is_err()
+            {
+                return Err(Stop::Late);
+            }
             while length > 0 && keys[length] != keys[index] {
                 length = prefix[length - 1];
             }
@@ -303,11 +314,11 @@ impl Delimiter {
             }
             *prefix.at_mut(index) = length;
         }
-        Self {
+        Ok(Self {
             tokens,
             keys,
             prefix,
-        }
+        })
     }
 
     /// True when the input token of `kind` and `text` is the delimiter
@@ -724,6 +735,9 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     #[inline]
     pub fn finish_inlines(&mut self, mut inlines: Inlines) -> Vec<Inline> {
+        if inlines.0.len() >= 4096 {
+            return inlines.0;
+        }
         let exact = inlines.drain_exact();
         self.recycle_inlines(inlines);
         exact
@@ -731,6 +745,17 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     #[inline]
     pub fn finish_inlines_trimmed(&mut self, mut inlines: Inlines) -> Vec<Inline> {
+        if inlines.0.len() >= 4096 {
+            let is_space = |inline: &Inline| matches!(inline, Inline::Space | Inline::SoftBreak);
+            while inlines.0.last().is_some_and(is_space) {
+                inlines.0.pop();
+            }
+            let lead = inlines.0.iter().take_while(|i| is_space(i)).count();
+            if lead > 0 {
+                inlines.0.drain(..lead);
+            }
+            return inlines.0;
+        }
         let exact = inlines.drain_trimmed_exact();
         self.recycle_inlines(inlines);
         exact

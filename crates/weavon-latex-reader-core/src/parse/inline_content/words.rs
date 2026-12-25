@@ -124,7 +124,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                             && parser.next_group_has_no_backslash() =>
                     {
                         let url = parser.argument_text()?;
-                        let url = unescape(&url, URL_ESCAPES);
+                        let url = unescape_checked(&url, URL_ESCAPES, parser.context)?;
                         out.push(Inline::link(
                             Attr::new("", vec!["uri".into_text()], vec![]),
                             vec![Inline::Str(url.clone())],
@@ -139,7 +139,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                             && parser.next_group_has_no_backslash() =>
                     {
                         let url = parser.argument_text()?;
-                        let url = unescape(&url, URL_ESCAPES);
+                        let url = unescape_checked(&url, URL_ESCAPES, parser.context)?;
                         parser.require_link_text()?;
                         let text = parser.argument_inlines_untrimmed()?;
                         out.push(Inline::link(
@@ -342,13 +342,75 @@ pub const URL_ESCAPES: &str = "#$%&\\^_~{}";
 
 /// The text without the `\` before each character of `escaped`.
 pub fn unescape(text: &str, escaped: &str) -> Text {
+    if !text.as_bytes().contains(&b'\\') {
+        return Text::new(text);
+    }
     let mut out = Text::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match chars.next_if(|next| c == '\\' && escaped.contains(*next)) {
-            Some(next) => out.push_cold(next),
-            None => out.push_cold(c),
+    let mut rest = text;
+    while let Some(bs) = rest.find('\\') {
+        out.push_str(&rest[..bs]);
+        let after = &rest[bs + 1..];
+        if let Some(next) = after.chars().next() {
+            if escaped.contains(next) {
+                out.push_cold(next);
+                rest = &after[next.len_utf8()..];
+            } else {
+                out.push_cold('\\');
+                rest = after;
+            }
+        } else {
+            out.push_cold('\\');
+            rest = "";
         }
     }
+    out.push_str(rest);
     out
+}
+
+/// Deadline-checked variant of [`unescape`].
+pub fn unescape_checked(text: &str, escaped: &str, context: &Context) -> R<Text> {
+    if text.len() <= BYTES_PER_DEADLINE_CHECK {
+        return Ok(unescape(text, escaped));
+    }
+    let mut has_bs = false;
+    for chunk in text.as_bytes().chunks(BYTES_PER_DEADLINE_CHECK) {
+        if context.check_deadline().is_err() {
+            return Err(Stop::Late);
+        }
+        if chunk.contains(&b'\\') {
+            has_bs = true;
+            break;
+        }
+    }
+    if !has_bs {
+        return Ok(Text::new(text));
+    }
+    let mut out = Text::with_capacity(text.len());
+    let mut rest = text;
+    let mut scanned = 0usize;
+    while let Some(bs) = rest.find('\\') {
+        scanned += bs + 1;
+        if scanned >= BYTES_PER_DEADLINE_CHECK {
+            scanned = 0;
+            if context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
+        }
+        out.push_str(&rest[..bs]);
+        let after = &rest[bs + 1..];
+        if let Some(next) = after.chars().next() {
+            if escaped.contains(next) {
+                out.push_cold(next);
+                rest = &after[next.len_utf8()..];
+            } else {
+                out.push_cold('\\');
+                rest = after;
+            }
+        } else {
+            out.push_cold('\\');
+            rest = "";
+        }
+    }
+    out.push_str(rest);
+    Ok(out)
 }

@@ -38,7 +38,7 @@ impl FastRun<'_> {
     pub(super) fn run(&mut self, out: &mut Inlines) -> R<()> {
         loop {
             let end = self.tokens.len().min(self.pos + TOKENS_PER_DEADLINE_CHECK);
-            self.run_to(end, out);
+            self.run_to(end, out)?;
             if self.pos < end || end == self.tokens.len() {
                 return Ok(());
             }
@@ -49,17 +49,17 @@ impl FastRun<'_> {
     }
 
     #[inline(always)]
-    fn run_to(&mut self, end: usize, out: &mut Inlines) {
+    fn run_to(&mut self, end: usize, out: &mut Inlines) -> R<()> {
         let tokens = self.tokens;
         let window = tokens.at(..end);
         while let Some(&tok) = window.get(self.pos) {
-            if overlay_may_follow(tokens, self.pos) {
-                break;
-            }
             let pos = self.pos;
             match tok.tag() {
                 KindTag::Word if self.fast_symbols && tok.span.is_source() && !tok.frozen => {
-                    if self.word_token(tok, out).is_break() {
+                    if overlay_may_follow(tokens, pos) {
+                        break;
+                    }
+                    if self.word_token(tok, out)?.is_break() {
                         break;
                     }
                 }
@@ -107,6 +107,7 @@ impl FastRun<'_> {
                 }
                 KindTag::Symbol
                     if self.fast_symbols
+                        && !overlay_may_follow(tokens, pos)
                         && tok.raw_payload() == u32::from(b'/')
                         && (self.macro_mask & (1u128 << b'/')) == 0 =>
                 {
@@ -114,6 +115,7 @@ impl FastRun<'_> {
                 }
                 KindTag::Symbol
                     if self.fast_symbols
+                        && !overlay_may_follow(tokens, pos)
                         && matches!(
                             tok.raw_payload(),
                             0x25 | 0x26 | 0x24 | 0x23 | 0x5F | 0x7B | 0x7D
@@ -124,6 +126,7 @@ impl FastRun<'_> {
                 }
                 KindTag::Symbol
                     if self.fast_symbols
+                        && !overlay_may_follow(tokens, pos)
                         && matches!(tok.raw_payload(), 0x5E | 0x7E | 0x27 | 0x60)
                         && (self.macro_mask & (1u128 << tok.raw_payload())) == 0
                         && tokens.get(pos + 1).is_some_and(|next| {
@@ -153,10 +156,11 @@ impl FastRun<'_> {
                 _ => break,
             }
         }
+        Ok(())
     }
 
     #[inline(always)]
-    fn word_token(&mut self, tok: Tok, out: &mut Inlines) -> ControlFlow<()> {
+    fn word_token(&mut self, tok: Tok, out: &mut Inlines) -> R<ControlFlow<()>> {
         let tokens = self.tokens;
         let pos = self.pos;
         let word_start = tok.span.byte_start();
@@ -193,10 +197,10 @@ impl FastRun<'_> {
                 self.last_inline = new_last;
                 self.extra_bumps += added_bumps;
                 self.pos = next_pos;
-                return ControlFlow::Continue(());
+                return Ok(ControlFlow::Continue(()));
             }
         }
-        ControlFlow::Break(())
+        Ok(ControlFlow::Break(()))
     }
 
     #[inline(always)]
@@ -205,7 +209,7 @@ impl FastRun<'_> {
         word_start: usize,
         word_len: usize,
         b0: u8,
-    ) -> ControlFlow<()> {
+    ) -> R<ControlFlow<()>> {
         let tokens = self.tokens;
         let pos = self.pos;
         // Super-common fast path: `\cmd{}` (e.g. `\textbar{}`) with no further args.
@@ -224,28 +228,33 @@ impl FastRun<'_> {
             let suffix_end = t2.span.byte_start() + t2.span.len();
             self.report_skipped(word_start, suffix_end, next.span.byte_start());
             self.pos += 3;
-            return ControlFlow::Continue(());
+            return Ok(ControlFlow::Continue(()));
         }
         let mut scan = pos + 1;
         let mut suffix_extra = 0usize;
+        let mut steps = 0usize;
         if b0.is_ascii_alphabetic() || b0 == b'@' || b0 >= 0x80 {
             while tokens.get(scan).is_some_and(|t| t.tag() == KindTag::Space) {
                 scan += 1;
+                steps += 1;
+                if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
+                    return Err(Stop::Late);
+                }
             }
         }
         let source = raw_fast::OptionSource {
             input: self.input,
             pool: self.pool,
+            context: self.context,
             macros_open: false,
         };
-        let Some(end) = raw_fast::raw_options_end(tokens, scan, source, &mut suffix_extra) else {
-            return ControlFlow::Break(());
+        let Some(end) = raw_fast::raw_options_end(tokens, scan, source, &mut suffix_extra)? else {
+            return Ok(ControlFlow::Break(()));
         };
         scan = end;
         let mut closed_ok = true;
-        let tokens = tokens.at(..tokens.len().min(pos + MAX_FAST_SCAN_TOKENS));
         if raw_fast::may_start_raw_dimension(tokens, scan, self.input, self.pool) {
-            return ControlFlow::Break(());
+            return Ok(ControlFlow::Break(()));
         }
         while let Some(&t) = tokens.get(scan) {
             if t.literal_tag() == KindTag::Open {
@@ -254,6 +263,10 @@ impl FastRun<'_> {
                 let mut closed = false;
                 while let Some(&inner) = tokens.get(scan) {
                     scan += 1;
+                    steps += 1;
+                    if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
+                        return Err(Stop::Late);
+                    }
                     match inner.literal_tag() {
                         KindTag::Open => nesting += 1,
                         KindTag::Close if nesting == 0 => {
@@ -290,15 +303,15 @@ impl FastRun<'_> {
                 {
                     last_suffix.span.byte_start() + last_suffix.span.len()
                 } else {
-                    return ControlFlow::Break(());
+                    return Ok(ControlFlow::Break(()));
                 }
             };
             self.report_skipped(word_start, suffix_end, next.span.byte_start());
             self.extra_bumps += suffix_extra;
             self.pos = scan;
-            return ControlFlow::Continue(());
+            return Ok(ControlFlow::Continue(()));
         }
-        ControlFlow::Break(())
+        Ok(ControlFlow::Break(()))
     }
 
     #[inline(always)]
@@ -312,6 +325,7 @@ impl FastRun<'_> {
                 self.line_offsets,
                 self.last_line_idx,
                 next_start,
+                self.context,
             );
             self.lc_dirty = true;
             self.context.report(LogMessage::SkippedContent(

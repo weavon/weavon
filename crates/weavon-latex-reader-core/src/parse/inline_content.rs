@@ -13,7 +13,7 @@ use fast_run::{FastRun, LastInline};
 use plain_scan::{coalesce_plain_text, is_plain_other_payload, try_fast_inline_cmd};
 pub use plain_scan::{plain_cell_inlines, push_extracting_spaces_from};
 pub use symbols::letter_symbol;
-pub use words::{URL_ESCAPES, unescape};
+pub use words::{URL_ESCAPES, unescape, unescape_checked};
 
 /// No character has this code, so it closes no inlines.
 const NO_DELIMITER: u32 = u32::MAX;
@@ -54,9 +54,11 @@ impl<'a, 'c> Parser<'a, 'c> {
             Vec::new()
         };
         let mut open_quotes: Vec<(QuoteType, Inlines, usize)> = Vec::new();
-        let result = self.inlines_into_loop(out, &mut open_quotes, until, trim_leading);
-        if !matches!(result, Err(Stop::TooDeep)) {
-            self.flush_open_quotes(out, &mut open_quotes);
+        let mut result = self.inlines_into_loop(out, &mut open_quotes, until, trim_leading);
+        if !matches!(result, Err(Stop::TooDeep | Stop::Late))
+            && let Err(err) = self.flush_open_quotes(out, &mut open_quotes)
+        {
+            result = Err(err);
         }
         if paragraph {
             self.end_group_trials();
@@ -81,8 +83,11 @@ impl<'a, 'c> Parser<'a, 'c> {
         &mut self,
         out: &mut Inlines,
         open_quotes: &mut Vec<(QuoteType, Inlines, usize)>,
-    ) {
-        for (kind, mut inner, _) in open_quotes.drain(..) {
+    ) -> R<()> {
+        for (idx, (kind, mut inner, _)) in open_quotes.drain(..).enumerate() {
+            if idx & 1023 == 1023 && self.context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
             out.push_str(if kind == QuoteType::DoubleQuote {
                 "\u{201c}"
             } else {
@@ -91,6 +96,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             out.append_from(&mut inner);
             self.recycle_inlines(inner);
         }
+        Ok(())
     }
 
     fn inlines_into_loop(
@@ -195,7 +201,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 (Until::Paragraph | Until::Quote(_), KindTag::Par) => break,
                 (Until::Argument | Until::Delimiter(_), KindTag::Par) => {
                     if !open_quotes.is_empty() {
-                        self.flush_open_quotes(root_out, open_quotes);
+                        self.flush_open_quotes(root_out, open_quotes)?;
                     }
                     if let Some(tok) = self.bump() {
                         if self.native_features {

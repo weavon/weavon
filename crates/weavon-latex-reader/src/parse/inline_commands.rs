@@ -766,7 +766,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             match self.peek_raw() {
                 Some(tok) if tok.tag() == KindTag::Open => {
                     self.bump();
-                    if !self.skip_until_close_or_end() {
+                    if !self.skip_until_close_or_end_checked()? {
                         return self.ends_inside("unexpected end of input");
                     }
                 }

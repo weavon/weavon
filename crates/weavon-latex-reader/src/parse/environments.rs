@@ -7,28 +7,30 @@ use weavon_core::shared::{IntoText, text_from};
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// The tokens up to the `\end{NAME}` that closes the environment, which
     /// it consumes, and false when the input ends before that `\end`.
-    pub(super) fn environment_body_tokens(&mut self, name: &str) -> (Vec<Tok>, bool) {
-        let (body, end) = self.environment_body_and_end(name);
-        (body, end.is_some())
+    pub(super) fn environment_body_tokens(&mut self, name: &str) -> R<(Vec<Tok>, bool)> {
+        let (body, end) = self.environment_body_and_end(name)?;
+        Ok((body, end.is_some()))
     }
 
     /// The tokens up to the `\end{NAME}` that closes the environment, which
     /// it consumes, and the origin of that `\end`. No origin when the input
     /// ends before the `\end`.
-    pub(super) fn environment_body_and_end(&mut self, name: &str) -> (Vec<Tok>, Option<Origin>) {
+    pub(super) fn environment_body_and_end(&mut self, name: &str) -> R<(Vec<Tok>, Option<Origin>)> {
         let mut nesting = 0usize;
         let mut body = Vec::new();
-        while let Some(tok) = self.peek_raw() {
-            let begins = self.is_word(tok, "begin");
-            let ends = self.is_word(tok, "end");
+        let mut rounds = Rounds::default();
+        while let Some(&tok) = self.peek_raw() {
+            self.round(&mut rounds)?;
+            let begins = self.is_word(&tok, "begin");
+            let ends = self.is_word(&tok, "end");
             if begins || ends {
                 let ahead = self.environment_name_ahead_cow();
                 if ahead.as_deref() == Some(name) {
                     if ends && nesting == 0 {
-                        let origin = self.tok_origin(tok);
+                        let origin = self.tok_origin(&tok);
                         self.bump();
                         self.skip_argument_tokens();
-                        return (body, Some(origin));
+                        return Ok((body, Some(origin)));
                     }
                     if begins {
                         nesting += 1;
@@ -41,7 +43,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 body.push(tok);
             }
         }
-        (body, None)
+        Ok((body, None))
     }
 
     /// The tokens of a math environment up to its `\end{NAME}`, which it
@@ -287,7 +289,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             EnvironmentKind::Figure => blocks.push(self.figure(name)?),
             EnvironmentKind::Tikz => {
-                let (_, closed) = self.environment_body_tokens(name);
+                let (_, closed) = self.environment_body_tokens(name)?;
                 if !closed {
                     self.unclosed(name)?;
                 }
@@ -372,7 +374,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             Ok(list) => blocks.push(list),
             Err(Stop::NestedDocument) => {
-                let (_, closed) = self.environment_body_tokens(name);
+                let (_, closed) = self.environment_body_tokens(name)?;
                 if !closed {
                     self.unclosed(name)?;
                 }
@@ -693,7 +695,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         if !closed {
             self.unclosed(name)?;
         }
-        let text = self.tokens_text(&body);
+        let text = self.tokens_text_checked(&body)?;
         // Pandoc keeps the leading spaces of a body, except in `displaymath`.
         let text = if name == "displaymath" {
             text.trim()

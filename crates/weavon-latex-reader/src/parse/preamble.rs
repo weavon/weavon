@@ -54,7 +54,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
             {
                 self.bump();
-                if !self.skip_until_close_or_end() {
+                if !self.skip_until_close_or_end_checked()? {
                     self.ends_inside("unexpected end of input")?;
                 }
                 return Ok(Item::Read);

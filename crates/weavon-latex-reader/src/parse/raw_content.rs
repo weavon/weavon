@@ -48,13 +48,24 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         // A word such as `\bgroup ` that holds its spaces takes no more.
         if !holds_spaces {
             self.take_raw_while(consumed, |tok| tok.tag() == KindTag::Space);
+            if self.late.get() {
+                return Err(Stop::Late);
+            }
         }
         if self.peek_raw().is_some_and(|tok| tok.is_other('*')) {
             self.take_raw_star(consumed);
+            if self.late.get() {
+                return Err(Stop::Late);
+            }
         }
+        let mut opt_rounds = Rounds::default();
         loop {
+            self.round(&mut opt_rounds)?;
             if let Some(len) = self.overlay_len(0, false) {
-                for _ in 0..len {
+                for i in 0..len {
+                    if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                        return Err(Stop::Late);
+                    }
                     self.take_raw(consumed);
                 }
                 continue;
@@ -63,21 +74,35 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 break;
             };
             if self.option_end_ahead(gap).is_none() {
+                if self.late.get() {
+                    return Err(Stop::Late);
+                }
                 break;
             }
-            for _ in 0..gap {
+            for i in 0..gap {
+                if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                    return Err(Stop::Late);
+                }
                 self.take_raw(consumed);
             }
             self.take_option(&mut |tok| consumed.push(tok))?;
             self.take_raw_while(consumed, |tok| is_option_space(tok.tag()));
+            if self.late.get() {
+                return Err(Stop::Late);
+            }
         }
         self.consume_raw_dimension(Some(consumed));
+        let mut group_steps = 0usize;
         while self
             .peek_raw()
             .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
         {
             let mut nesting = 0usize;
             while let Some(tok) = self.peek_raw() {
+                group_steps += 1;
+                if group_steps & (DEADLINE_STEPS - 1) == 0 && self.is_late() {
+                    return Err(Stop::Late);
+                }
                 let tag = tok.literal_tag();
                 if let Some(tok) = self.bump() {
                     consumed.push(tok);
@@ -93,6 +118,18 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
         }
         Ok(())
+    }
+
+    fn any_expands_raw(&self, tokens: &[Tok]) -> R<bool> {
+        for (i, tok) in tokens.iter().enumerate() {
+            if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                return Err(Stop::Late);
+            }
+            if self.expands_raw_token(tok) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub(super) fn take_raw_flag(&mut self, consumed: &mut Vec<Tok>) -> Option<Text> {
@@ -120,7 +157,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 self.bump();
             }
             self.bump();
-            self.tokens_until_close();
+            self.tokens_until_close_or_end_checked()?;
         } else {
             self.unknown_command_tokens(&mut Vec::new())?;
         }
@@ -155,7 +192,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let Some((count, line, column, after)) = closing else {
             return Ok(false);
         };
-        for _ in 0..count {
+        for i in 0..count {
+            if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                return Err(Stop::Late);
+            }
             self.bump();
         }
         let lhs = self.extensions.contains(Extension::LiterateHaskell);
@@ -206,20 +246,20 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 self.bump();
                 if raw_tex {
                     let recorded = self.recorders.mark();
-                    let (body, closed) = self.tokens_until_close_or_end();
+                    let (body, closed) = self.tokens_until_close_or_end_checked()?;
                     if !closed {
                         self.ends_inside("unexpected end of input")?;
                     }
-                    if body.iter().any(|tok| self.expands_raw_token(tok)) {
+                    if self.any_expands_raw(&body)? {
                         let body = self.expand_tokens(body)?;
-                        let body = self.tokens_text(&body);
+                        let body = self.tokens_text_checked(&body)?;
                         self.recorders.truncate(recorded);
                         self.recorders.push_str(&body);
                         if closed {
                             self.recorders.push_str("}");
                         }
                     }
-                } else if !self.skip_until_close_or_end() {
+                } else if !self.skip_until_close_or_end_checked()? {
                     self.ends_inside("unexpected end of input")?;
                 }
             } else {
@@ -257,13 +297,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             if raw_tex {
                 let raw = self.stop_record();
                 let command = consumed.at(first..);
-                let raw = if command
-                    .iter()
-                    .skip(1)
-                    .any(|tok| self.expands_raw_token(tok))
-                {
+                let raw = if self.any_expands_raw(command.at(1..))? {
                     let expanded = self.expand_tokens(command.to_vec())?;
-                    self.tokens_text(&expanded)
+                    self.tokens_text_checked(&expanded)?
                 } else {
                     raw
                 };
