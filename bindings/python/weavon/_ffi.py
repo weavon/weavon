@@ -639,7 +639,7 @@ class WeavonClient:
         in ``progress`` stops the conversion and raises ``WeavonConvertError``.
         ``KeyboardInterrupt`` and ``SystemExit`` reach the caller unchanged.
         """
-        self._require("weavon_convert_with_diagnostics", "progress and diagnostics", "0.4.0")
+        self._require("weavon_convert_with_diagnostics", "progress and diagnostics", "0.3.3")
         data = _source_bytes(source)
         to_c = _c_string(to_format, "to_format")
         if to_c is None:
