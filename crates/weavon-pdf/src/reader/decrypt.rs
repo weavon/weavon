@@ -18,6 +18,7 @@ use weavon_cos::BaseEncoding;
 
 use self::crypto::{Aes, Decryption, Rc4};
 use super::parser::{Dict, Object, parse_error};
+use crate::messages::Message;
 use crate::{BoxError, PdfResult as Result};
 
 /// The most bytes of UTF-8 that revisions 5 and 6 take from a password
@@ -93,25 +94,23 @@ pub(crate) struct Decryptor {
 #[cold]
 #[inline(never)]
 fn unsupported(what: &str, value: &dyn fmt::Display) -> BoxError {
-    parse_error(weavon_ast::join_text!(
-        "the file uses ",
+    parse_error(say!(
+        "the file uses {}{}, which the reader does not support",
         what,
-        "",
-        value,
-        ", which the reader does not support"
+        value
     ))
 }
 
 #[cold]
 #[inline(never)]
 fn not_valid() -> BoxError {
-    parse_error("the encryption dictionary of the file is not valid")
+    parse_error(note!("the encryption dictionary of the file is not valid"))
 }
 
 #[cold]
 #[inline(never)]
-fn object_error(id: u32, what: &str) -> BoxError {
-    parse_error(weavon_ast::join_text!("object ", id, " has ", what))
+fn object_error(id: u32, what: Message) -> BoxError {
+    parse_error(weavon_ast::join_text!("object ", id, " has ", what.text()))
 }
 
 /// `/AESV3` takes the AES-256 key of `/V 5`, and `/V2` and `/AESV2` take
@@ -134,7 +133,7 @@ fn crypt_filter_method(crypt_filters: &Dict, name: &str, aes256: bool) -> Result
         ("AESV2", false) => Ok(Method::Aes),
         ("AESV3", true) => Ok(Method::Aes256),
         ("V2" | "AESV2" | "AESV3", _) => Err(not_valid()),
-        (other, _) => Err(unsupported("the crypt filter method /", &other)),
+        (other, _) => Err(unsupported(cold!("the crypt filter method /"), &other)),
     }
 }
 
@@ -154,7 +153,7 @@ impl Decryptor {
         let handler = dict.get("Filter").and_then(Object::as_name);
         if handler != Some("Standard") {
             return Err(unsupported(
-                "the security handler /",
+                cold!("the security handler /"),
                 &handler.unwrap_or_default(),
             ));
         }
@@ -238,7 +237,9 @@ impl Decryptor {
                 (.., Some(bits)) if (40..=128).contains(&bits) && bits % 8 == 0 => {
                     bits as usize / 8
                 }
-                (.., bits) => return Err(unsupported("the key /Length ", &bits.unwrap_or(0))),
+                (.., bits) => {
+                    return Err(unsupported(cold!("the key /Length "), &bits.unwrap_or(0)));
+                }
             };
             let (Some(owner), Some(user)) = (owner.first_chunk(), user.first_chunk()) else {
                 return Err(not_valid());
@@ -257,9 +258,9 @@ impl Decryptor {
         };
         let Some(key) = key else {
             return Err(parse_error(if given.is_empty() {
-                "the file is encrypted and needs a password"
+                cold!("the file is encrypted and needs a password")
             } else {
-                "the password does not open the encrypted file"
+                cold!("the password does not open the encrypted file")
             }));
         };
         Ok(Self {
@@ -330,12 +331,12 @@ impl Decryptor {
 }
 
 fn decrypt_strings(object: &mut Object, cipher: &Cipher, id: u32, context: &Context) -> Result<()> {
-    let shared = || object_error(id, "shared data before decryption");
+    let shared = || object_error(id, note!("shared data before decryption"));
     match object {
         Object::Str(bytes) => {
             let plain = cipher
                 .decrypt(bytes, context)?
-                .ok_or_else(|| object_error(id, "an encrypted string that is not valid"))?;
+                .ok_or_else(|| object_error(id, note!("an encrypted string that is not valid")))?;
             *bytes = plain.into();
         }
         Object::Array(items) => {

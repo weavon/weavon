@@ -19,7 +19,7 @@ pub(in super::super) fn decode_webp(
     max_bytes: usize,
 ) -> Result<DecodedImage, Failure> {
     if !is_webp(bytes) {
-        return skip("the WebP header is invalid");
+        return skip(note!("the WebP header is invalid"));
     }
     let max_peak = source_decode_budget(max_bytes);
     let mut pos = 12usize;
@@ -37,7 +37,7 @@ pub(in super::super) fn decode_webp(
         ]) as usize;
         pos += 8;
         let Some(chunk) = bytes.get(pos..pos.saturating_add(size)) else {
-            return skip("the WebP chunk is truncated");
+            return skip(note!("the WebP chunk is truncated"));
         };
         pos = pos.saturating_add(size).saturating_add(size & 1);
         match fourcc {
@@ -107,7 +107,7 @@ pub(in super::super) fn decode_webp(
             _ => {}
         }
     }
-    skip("the WebP file contains no supported image stream")
+    skip(note!("the WebP file contains no supported image stream"))
 }
 
 fn decode_webp_alph(
@@ -129,7 +129,7 @@ fn decode_webp_alph(
             check_source_budget(n, max_peak)?;
             let n = n.unwrap_or(0);
             if payload.len() < n {
-                return skip("truncated raw WebP ALPH plane");
+                return skip(note!("truncated raw WebP ALPH plane"));
             }
             payload[..n].to_vec()
         }
@@ -143,7 +143,7 @@ fn decode_webp_alph(
                 .map(|px| ((px >> 8) & 0xFF) as u8)
                 .collect()
         }
-        _ => return skip("unknown WebP ALPH compression method"),
+        _ => return skip(note!("unknown WebP ALPH compression method")),
     };
     let width = w as usize;
     let height = h as usize;

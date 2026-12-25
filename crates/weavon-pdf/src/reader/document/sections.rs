@@ -91,13 +91,14 @@ impl<'a> Document<'a> {
         loop {
             self.check_deadline()?;
             if !visited.insert(offset) {
-                return Err(parse_error("the cross-reference /Prev chain has a cycle"));
+                return Err(parse_error(note!(
+                    "the cross-reference /Prev chain has a cycle"
+                )));
             }
             if visited.len() > MAX_XREF_SECTIONS {
-                return Err(parse_error(weavon_ast::join_text!(
-                    "the cross-reference /Prev chain has more than ",
-                    MAX_XREF_SECTIONS,
-                    " sections"
+                return Err(parse_error(say!(
+                    "the cross-reference /Prev chain has more than {} sections",
+                    MAX_XREF_SECTIONS
                 )));
             }
             let section = match self.read_section_at(offset) {

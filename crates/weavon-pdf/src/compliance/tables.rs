@@ -29,17 +29,15 @@ pub(super) fn check_table_regularity(doc: &mut Document<'_>, catalog: &Dict) -> 
         return (false, incomplete(doc, AUDIT));
     }
     if issues.is_empty() {
-        let message = weavon_ast::join_text!(
-            "The rows of each table span the same number of columns across ",
-            tables,
-            " table(s)."
+        let message = say!(
+            "The rows of each table span the same number of columns across {} table(s).",
+            tables
         );
         return (true, message);
     }
-    let message = weavon_ast::join_text!(
-        "Irregular table rows (ISO 14289-1, 7.2): ",
-        shown(&issues, ", "),
-        "."
+    let message = say!(
+        "Irregular table rows (ISO 14289-1, 7.2): {}.",
+        shown(&issues, ", ")
     );
     (false, message)
 }
@@ -89,18 +87,16 @@ fn irregularity(
         }
         let empty = cells.is_empty();
         let Some((covered, below)) = place(&cells, above) else {
-            return Some(weavon_ast::join_text!(
-                "row ",
-                index + 1,
-                " has cells that intersect"
-            ));
+            return Some(say!("row {} has cells that intersect", index + 1));
         };
         let covered = if empty { 0 } else { covered };
         let expected = *columns.get_or_insert(covered);
         if covered != expected {
-            return Some(format!(
-                "row {} spans {covered} column(s) and not {expected}",
-                index + 1
+            return Some(say!(
+                "row {} spans {} column(s) and not {}",
+                index + 1,
+                covered,
+                expected
             ));
         }
         above = below;
@@ -110,7 +106,7 @@ fn irregularity(
         .windows(2)
         .all(|pair| matches!(pair, [a, b] if a.rows == b.rows));
     let regular = above.is_empty() || (level && Some(covered) == columns);
-    (!regular).then(|| "has a cell that spans rows after the last row".to_owned())
+    (!regular).then(|| say!("has a cell that spans rows after the last row"))
 }
 
 /// Puts the cells of a row, given as (columns, rows), in the first columns
@@ -161,11 +157,8 @@ pub(super) fn children(
     let mut found = Vec::new();
     for kid in kids.iter().take(*budget) {
         *budget -= 1;
-        let Ok(kid) = doc.resolve(kid) else {
-            continue;
-        };
-        if let Some(dict) = kid.shared_dict()
-            && let Ok(Object::Name(tag)) = doc.lookup(dict, "S")
+        if let Some(dict) = doc.value(kid).shared_dict()
+            && let Object::Name(tag) = doc.entry(dict, "S")
             && let Some(role) = role_map.role(&tag)
         {
             found.push((role, Rc::clone(dict)));
@@ -178,19 +171,20 @@ pub(super) fn children(
 fn spans(doc: &mut Document<'_>, root: &Dict, cell: &Dict) -> (u64, u64) {
     let mut owners = Vec::new();
     push_attributes(doc, cell, "A", &mut owners);
-    if let Ok(classes) = doc.lookup(cell, "C") {
-        let map = doc.lookup_dict(root, "ClassMap").unwrap_or_default();
-        let names = match &classes {
-            Object::Array(names) => names.iter().filter_map(Object::as_name).collect(),
-            class => Vec::from_iter(class.as_name()),
-        };
-        for name in names {
+    let classes = doc.entry(cell, "C");
+    let map = doc.entry_dict(root, "ClassMap").unwrap_or_default();
+    let classes = match &classes {
+        Object::Array(classes) => classes,
+        class => std::slice::from_ref(class),
+    };
+    for class in classes {
+        if let Some(name) = class.as_name() {
             push_attributes(doc, &map, name, &mut owners);
         }
     }
     let mut span = |key: &str| {
         let value = owners.iter().find_map(|owner| {
-            let Object::Int(value) = doc.lookup(owner, key).ok()? else {
+            let Object::Int(value) = doc.entry(owner, key) else {
                 return None;
             };
             Some(u64::try_from(value).unwrap_or(0))
@@ -202,14 +196,13 @@ fn spans(doc: &mut Document<'_>, root: &Dict, cell: &Dict) -> (u64, u64) {
 
 /// Adds the attribute objects of the entry `key` whose owner is `/Table`.
 fn push_attributes(doc: &mut Document<'_>, dict: &Dict, key: &str, out: &mut Vec<Rc<Dict>>) {
-    let items = match doc.lookup(dict, key) {
-        Ok(Object::Array(items)) => items.to_vec(),
-        Ok(item) => vec![item],
-        Err(_) => return,
+    let items = doc.entry(dict, key);
+    let items = match &items {
+        Object::Array(items) => items,
+        item => std::slice::from_ref(item),
     };
-    for item in &items {
-        if let Ok(item) = doc.resolve(item)
-            && let Some(dict) = item.shared_dict()
+    for item in items {
+        if let Some(dict) = doc.value(item).shared_dict()
             && dict.get("O").and_then(Object::as_name) == Some("Table")
         {
             out.push(Rc::clone(dict));

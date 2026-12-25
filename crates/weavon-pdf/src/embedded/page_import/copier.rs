@@ -84,7 +84,7 @@ impl<'s, 'a> Copier<'s, 'a> {
 
     pub(super) fn copy_inner(&mut self, obj: &Obj, depth: usize, mode: CopyMode) -> IResult<Obj> {
         if depth > MAX_DEPTH {
-            return Err("the objects nest too deeply".into());
+            return Err(cold!("the objects nest too deeply").into());
         }
         Ok(match obj {
             Obj::Ref(number) => {
@@ -95,7 +95,7 @@ impl<'s, 'a> Copier<'s, 'a> {
                     return Ok(Obj::Ref(local as u32));
                 }
                 if self.locals.len() >= self.max_objects {
-                    return Err("the page uses too many objects".into());
+                    return Err(cold!("the page uses too many objects").into());
                 }
                 let local = self.locals.len();
                 self.locals.insert(*number, local);

@@ -18,12 +18,10 @@ pub(super) fn check_no_forbidden_actions(
     let mut truncated = false;
 
     // Catalog /Names /JavaScript name tree
-    if let Ok(names_obj) = doc.lookup(catalog, "Names")
-        && let Some(names) = names_obj.as_dict()
-        && let Ok(js_tree) = doc.lookup(names, "JavaScript")
-        && !js_tree.is_null()
+    if let Some(names) = doc.entry_dict(catalog, "Names")
+        && !doc.entry(&names, "JavaScript").is_null()
     {
-        found.push("Catalog /Names /JavaScript".to_owned());
+        found.push(say!("Catalog /Names /JavaScript"));
     }
 
     let mut stack: Vec<(String, Object)> = Vec::new();
@@ -35,19 +33,16 @@ pub(super) fn check_no_forbidden_actions(
     if let Some(outlines) = catalog.get("Outlines") {
         stack.push(("Outlines".to_owned(), outlines.clone()));
     }
-    if let Ok(acro_obj) = doc.lookup(catalog, "AcroForm")
-        && let Some(acro) = acro_obj.as_dict()
+    if let Some(acro) = doc.entry_dict(catalog, "AcroForm")
         && let Some(fields) = acro.get("Fields")
     {
-        stack.push(("AcroForm /Fields".to_owned(), fields.clone()));
+        stack.push((say!("AcroForm /Fields"), fields.clone()));
     }
     for (idx, page) in pages.iter().enumerate() {
         if let Some(aa) = page.dict.get("AA") {
             stack.push((weavon_ast::join_text!("Page ", idx + 1, " /AA"), aa.clone()));
         }
-        if let Ok(annots_obj) = doc.lookup(&page.dict, "Annots")
-            && let Some(annots) = annots_obj.as_array()
-        {
+        if let Some(annots) = doc.entry(&page.dict, "Annots").as_array() {
             if stack.len() + annots.len() > MAX_ACTION_NODES {
                 truncated = true;
                 break;
@@ -72,10 +67,7 @@ pub(super) fn check_no_forbidden_actions(
         {
             continue;
         }
-        let Ok(resolved) = doc.resolve(&obj) else {
-            continue;
-        };
-        match resolved {
+        match doc.value(&obj) {
             Object::Dict(dict) => {
                 if let Some(s) = dict.get("S").and_then(Object::as_name)
                     && PROHIBITED_PDFA_ACTIONS.split(' ').any(|a| a == s)
@@ -116,20 +108,19 @@ pub(super) fn check_no_forbidden_actions(
         doc.limited = true;
         return (
             false,
-            weavon_ast::join_text!(
-                "Action traversal exceeded ",
-                MAX_ACTION_NODES,
-                "-node limit; forbidden-action audit is incomplete."
+            say!(
+                "Action traversal exceeded {}-node limit; forbidden-action audit is incomplete.",
+                MAX_ACTION_NODES
             ),
         );
     }
 
     if found.is_empty() {
-        (true, "No prohibited PDF/A-2 actions detected.".to_owned())
+        (true, say!("No prohibited PDF/A-2 actions detected."))
     } else {
         (
             false,
-            weavon_ast::join_text!("Forbidden action(s) found: ", shown(&found, ", "), "."),
+            say!("Forbidden action(s) found: {}.", shown(&found, ", ")),
         )
     }
 }
@@ -148,9 +139,7 @@ fn check_each_annotation(
 ) -> (bool, String) {
     let mut bad: Vec<String> = Vec::new();
     'pages: for (page_idx, page) in pages.iter().enumerate() {
-        let Ok(annots) = doc.lookup(&page.dict, "Annots") else {
-            continue;
-        };
+        let annots = doc.entry(&page.dict, "Annots");
         let annots = annots.as_array().unwrap_or_default();
         if !doc.visit(annots.len()) {
             break;
@@ -159,15 +148,14 @@ fn check_each_annotation(
             let (defect, is_dict) = match doc.resolve(annot) {
                 Ok(Object::Null) => continue,
                 Ok(Object::Dict(annot)) => {
-                    let subtype = doc.lookup(&annot, "Subtype").unwrap_or(Object::Null);
+                    let subtype = doc.entry(&annot, "Subtype");
                     let subtype = subtype.as_name().unwrap_or_default();
                     (defect(doc, &annot, subtype), true)
                 }
-                _ => ("is not a dictionary", false),
+                _ => (cold!("is not a dictionary"), false),
             };
             if !defect.is_empty() {
-                let place =
-                    weavon_ast::join_text!("page ", page_idx + 1, " annotation ", idx + 1, " ");
+                let place = say!("page {} annotation {} ", page_idx + 1, idx + 1);
                 list(&mut bad, place + defect);
             }
             if !is_dict {
@@ -176,13 +164,10 @@ fn check_each_annotation(
         }
     }
     if bad.is_empty() {
-        return (true, "Each annotation satisfies the rules.".to_owned());
+        return (true, say!("Each annotation satisfies the rules."));
     }
     let bad = shown(&bad, "; ");
-    (
-        false,
-        weavon_ast::join_text!("Annotation(s) not permitted: ", bad, "."),
-    )
+    (false, say!("Annotation(s) not permitted: {}.", bad))
 }
 
 /// The annotation types that PDF/A-2 permits (ISO 19005-2, 6.3.1).
@@ -195,22 +180,21 @@ const ANNOTATION_TYPES: &str = "Text Link FreeText Line Square Circle Polygon Po
 pub(super) fn check_annotations(doc: &mut Document<'_>, pages: &[Page]) -> (bool, String) {
     check_each_annotation(doc, pages, |doc, annot, subtype| {
         if !ANNOTATION_TYPES.split(' ').any(|known| known == subtype) {
-            return "has a type that PDF/A-2 does not permit";
+            return cold!("has a type that PDF/A-2 does not permit");
         }
-        let flags = doc.lookup(annot, "F").unwrap_or(Object::Null).as_i64();
+        let flags = doc.entry(annot, "F").as_i64();
         if flags.map_or(subtype != "Popup", |flags| {
             flags & (PRINT | UNSEEN) != PRINT
         }) {
-            return "has no Print flag or is hidden";
+            return cold!("has no Print flag or is hidden");
         }
-        let appearance = doc.lookup(annot, "AP").unwrap_or(Object::Null);
-        if let Some(appearance) = appearance.as_dict() {
-            return appearance_defect(doc, annot, subtype, appearance);
+        if let Some(appearance) = doc.entry_dict(annot, "AP") {
+            return appearance_defect(doc, annot, subtype, &appearance);
         }
-        let rect = doc.lookup(annot, "Rect").unwrap_or(Object::Null);
+        let rect = doc.entry(annot, "Rect");
         let is_point = match rect.as_array() {
             Some([x0, y0, x1, y1, rest @ ..]) if doc.visit(rest.len()) => {
-                let mut number = |value: &Object| doc.resolve(value).ok()?.as_f64();
+                let mut number = |value: &Object| doc.value(value).as_f64();
                 let mut is_same = |a, b| number(a).is_some_and(|a| number(b) == Some(a));
                 is_same(x0, x1)
                     && is_same(y0, y1)
@@ -221,7 +205,7 @@ pub(super) fn check_annotations(doc: &mut Document<'_>, pages: &[Page]) -> (bool
         if is_point || matches!(subtype, "Popup" | "Link") {
             ""
         } else {
-            "has no appearance"
+            cold!("has no appearance")
         }
     })
 }
@@ -236,27 +220,29 @@ fn appearance_defect(
     let is_only_normal =
         entries.next().is_some_and(|(key, _)| key == "N") && entries.next().is_none();
     if !is_only_normal {
-        return "has an /AP entry that is not only /N";
+        return cold!("has an /AP entry that is not only /N");
     }
-    let normal = doc.lookup(appearance, "N").unwrap_or(Object::Null);
+    let normal = doc.entry(appearance, "N");
     if subtype == "Widget" && is_button(doc, annot) {
         let Object::Dict(states) = &normal else {
-            return "is a button and has an /N appearance that is not a dictionary of states";
+            return cold!(
+                "is a button and has an /N appearance that is not a dictionary of states"
+            );
         };
-        if doc.visit(states.len()) && states.values().any(|state| is_stream(doc.resolve(state))) {
+        if doc.visit(states.len()) && states.values().any(|state| is_stream(&doc.value(state))) {
             ""
         } else {
-            "is a button and has no state with an appearance"
+            cold!("is a button and has no state with an appearance")
         }
-    } else if is_stream(Ok(normal)) {
+    } else if is_stream(&normal) {
         ""
     } else {
-        "has an /N appearance that is not a stream"
+        cold!("has an /N appearance that is not a stream")
     }
 }
 
-fn is_stream(object: crate::PdfResult<Object>) -> bool {
-    matches!(object, Ok(Object::Stream(_)))
+fn is_stream(object: &Object) -> bool {
+    matches!(object, Object::Stream(_))
 }
 
 /// A field inherits its type (ISO 32000-1, 12.7.3.1).
@@ -277,7 +263,7 @@ fn is_button(doc: &mut Document<'_>, widget: &Dict) -> bool {
 
 pub(super) fn check_mark_info(doc: &mut Document<'_>, catalog: &Dict) -> (bool, String) {
     let Ok(mi) = doc.lookup(catalog, "MarkInfo") else {
-        return (false, "Catalog /MarkInfo could not be resolved.".to_owned());
+        return (false, say!("Catalog /MarkInfo could not be resolved."));
     };
     let Some(dict) = mi.as_dict() else {
         return (
@@ -285,29 +271,23 @@ pub(super) fn check_mark_info(doc: &mut Document<'_>, catalog: &Dict) -> (bool, 
             "Catalog is missing /MarkInfo << /Marked true >>.".to_owned(),
         );
     };
-    if matches!(doc.lookup(dict, "Suspects"), Ok(Object::Bool(true))) {
-        (false, "Catalog /MarkInfo sets /Suspects true.".to_owned())
-    } else if matches!(doc.lookup(dict, "Marked"), Ok(Object::Bool(true))) {
+    if doc.is_true(dict, "Suspects") {
+        (false, say!("Catalog /MarkInfo sets /Suspects true."))
+    } else if doc.is_true(dict, "Marked") {
         (true, "Catalog has /MarkInfo << /Marked true >>.".to_owned())
     } else {
-        (
-            false,
-            "Catalog /MarkInfo does not set /Marked true.".to_owned(),
-        )
+        (false, say!("Catalog /MarkInfo does not set /Marked true."))
     }
 }
 
 /// Checks the mark of a tagged file (ISO 19005-2, 6.7.2.2). The rule permits
 /// `/Suspects`.
 pub(super) fn check_archive_mark_info(doc: &mut Document<'_>, catalog: &Dict) -> (bool, String) {
-    let mark_info = doc.lookup_dict(catalog, "MarkInfo").unwrap_or_default();
-    if matches!(doc.lookup(&mark_info, "Marked"), Ok(Object::Bool(true))) {
+    let mark_info = doc.entry_dict(catalog, "MarkInfo").unwrap_or_default();
+    if doc.is_true(&mark_info, "Marked") {
         (true, "Catalog has /MarkInfo << /Marked true >>.".to_owned())
     } else {
-        (
-            false,
-            "Catalog /MarkInfo does not set /Marked true.".to_owned(),
-        )
+        (false, say!("Catalog /MarkInfo does not set /Marked true."))
     }
 }
 
@@ -315,7 +295,7 @@ pub(super) fn check_viewer_preferences(doc: &mut Document<'_>, catalog: &Dict) -
     let Ok(vp) = doc.lookup(catalog, "ViewerPreferences") else {
         return (
             false,
-            "Catalog /ViewerPreferences could not be resolved.".to_owned(),
+            say!("Catalog /ViewerPreferences could not be resolved."),
         );
     };
     let Some(dict) = vp.as_dict() else {
@@ -324,7 +304,7 @@ pub(super) fn check_viewer_preferences(doc: &mut Document<'_>, catalog: &Dict) -
             "Catalog is missing /ViewerPreferences << /DisplayDocTitle true >>.".to_owned(),
         );
     };
-    if matches!(doc.lookup(dict, "DisplayDocTitle"), Ok(Object::Bool(true))) {
+    if doc.is_true(dict, "DisplayDocTitle") {
         (
             true,
             "Catalog has /ViewerPreferences << /DisplayDocTitle true >>.".to_owned(),
@@ -332,7 +312,7 @@ pub(super) fn check_viewer_preferences(doc: &mut Document<'_>, catalog: &Dict) -
     } else {
         (
             false,
-            "Catalog /ViewerPreferences does not set /DisplayDocTitle true.".to_owned(),
+            say!("Catalog /ViewerPreferences does not set /DisplayDocTitle true."),
         )
     }
 }
@@ -347,30 +327,27 @@ pub(crate) fn is_language(tag: &str) -> bool {
 }
 
 pub(super) fn check_catalog_lang(doc: &mut Document<'_>, catalog: &Dict) -> (bool, String) {
-    match doc.lookup(catalog, "Lang") {
-        Ok(Object::Str(bytes)) => {
+    match doc.entry(catalog, "Lang") {
+        Object::Str(bytes) => {
             let lang = text_string(&bytes);
             if is_language(&lang) {
-                (
-                    true,
-                    weavon_ast::join_text!("Catalog sets /Lang (", lang, ")."),
-                )
+                (true, say!("Catalog sets /Lang ({}).", lang))
             } else {
-                (false, "Catalog /Lang is not a language tag.".to_owned())
+                (false, say!("Catalog /Lang is not a language tag."))
             }
         }
-        _ => (false, "Catalog is missing /Lang entry.".to_owned()),
+        _ => (false, say!("Catalog is missing /Lang entry.")),
     }
 }
 
 /// Checks the optional default language of the file (ISO 19005-2, 6.7.4).
 pub(super) fn check_archive_lang(doc: &mut Document<'_>, catalog: &Dict) -> (bool, String) {
     if Rulebook::PdfA2a.has_wrong_language(doc, catalog) {
-        (false, "Catalog /Lang is not a language tag.".to_owned())
+        (false, say!("Catalog /Lang is not a language tag."))
     } else {
         (
             true,
-            "Catalog /Lang is a language tag, or the language is unknown.".to_owned(),
+            say!("Catalog /Lang is a language tag, or the language is unknown."),
         )
     }
 }
@@ -379,14 +356,13 @@ pub(super) fn check_archive_lang(doc: &mut Document<'_>, catalog: &Dict) -> (boo
 /// 7.18), and that each link has a description.
 pub(super) fn check_tagged_annotations(doc: &mut Document<'_>, pages: &[Page]) -> (bool, String) {
     check_each_annotation(doc, pages, |doc, annot, subtype| {
-        let flags = doc.lookup(annot, "F").unwrap_or(Object::Null);
-        let is_hidden = flags.as_i64().unwrap_or(0) & HIDDEN != 0;
+        let is_hidden = doc.entry(annot, "F").as_i64().unwrap_or(0) & HIDDEN != 0;
         if is_hidden || subtype == "PrinterMark" {
             ""
-        } else if !matches!(doc.lookup(annot, "StructParent"), Ok(Object::Int(_))) {
-            "has no /StructParent"
+        } else if !matches!(doc.entry(annot, "StructParent"), Object::Int(_)) {
+            cold!("has no /StructParent")
         } else if subtype == "Link" && !has_non_empty_pdf_string(doc, annot, "Contents") {
-            "has no /Contents"
+            cold!("has no /Contents")
         } else {
             ""
         }
@@ -397,38 +373,26 @@ pub(super) fn check_page_tabs(doc: &mut Document<'_>, pages: &[Page]) -> (bool, 
     let mut annotated_pages = 0usize;
     let mut bad_pages: Vec<String> = Vec::new();
     for (page_idx, page) in pages.iter().enumerate() {
-        let Ok(annots_obj) = doc.lookup(&page.dict, "Annots") else {
-            continue;
-        };
-        let Some(annots) = annots_obj.as_array() else {
-            continue;
-        };
-        if annots.is_empty() {
+        let annots = doc.entry(&page.dict, "Annots");
+        if annots.as_array().is_none_or(<[Object]>::is_empty) {
             continue;
         }
         annotated_pages += 1;
-        let tabs_s = doc
-            .lookup(&page.dict, "Tabs")
-            .ok()
-            .and_then(|o| o.as_name().map(str::to_owned))
-            .as_deref()
-            == Some("S");
-        if !tabs_s {
+        if !doc.has_name(&page.dict, "Tabs", "S") {
             bad_pages.push(weavon_ast::join_text!("page ", page_idx + 1));
         }
     }
     if bad_pages.is_empty() {
         (
             true,
-            weavon_ast::join_text!("All ", annotated_pages, " annotated page(s) set /Tabs /S."),
+            say!("All {} annotated page(s) set /Tabs /S.", annotated_pages),
         )
     } else {
         (
             false,
-            weavon_ast::join_text!(
-                "Page(s) with /Annots missing required /Tabs /S: ",
-                shown(&bad_pages, ", "),
-                "."
+            say!(
+                "Page(s) with /Annots missing required /Tabs /S: {}.",
+                shown(&bad_pages, ", ")
             ),
         )
     }

@@ -162,13 +162,13 @@ pub(super) fn check_struct_tree_root(doc: &mut Document<'_>, catalog: &Dict) -> 
     let Ok(root_obj) = doc.lookup(catalog, "StructTreeRoot") else {
         return (
             false,
-            "Catalog /StructTreeRoot could not be resolved.".to_owned(),
+            say!("Catalog /StructTreeRoot could not be resolved."),
         );
     };
     let Some(root) = root_obj.as_dict() else {
         return (
             false,
-            "Catalog is missing /StructTreeRoot dictionary.".to_owned(),
+            say!("Catalog is missing /StructTreeRoot dictionary."),
         );
     };
     if !matches!(doc.lookup(root, "ParentTree"), Ok(tree) if tree.as_dict().is_some()) {
@@ -179,10 +179,9 @@ pub(super) fn check_struct_tree_root(doc: &mut Document<'_>, catalog: &Dict) -> 
     }
     let role_map = RoleMap::read(doc, root);
     if !role_map.mapped_standard_types.is_empty() {
-        let message = weavon_ast::join_text!(
-            "The /RoleMap maps these standard structure types: /",
-            shown(&role_map.mapped_standard_types, ", /"),
-            "."
+        let message = say!(
+            "The /RoleMap maps these standard structure types: /{}.",
+            shown(&role_map.mapped_standard_types, ", /")
         );
         return (false, message);
     }
@@ -190,7 +189,7 @@ pub(super) fn check_struct_tree_root(doc: &mut Document<'_>, catalog: &Dict) -> 
         Some(defect) => (false, defect),
         None => (
             true,
-            "Catalog contains /StructTreeRoot with /ParentTree.".to_owned(),
+            say!("Catalog contains /StructTreeRoot with /ParentTree."),
         ),
     }
 }
@@ -201,7 +200,7 @@ pub(super) fn check_archive_structure(doc: &mut Document<'_>, catalog: &Dict) ->
     let Ok(Object::Dict(root)) = doc.lookup(catalog, "StructTreeRoot") else {
         return (
             false,
-            "Catalog is missing /StructTreeRoot dictionary.".to_owned(),
+            say!("Catalog is missing /StructTreeRoot dictionary."),
         );
     };
     let role_map = RoleMap::read(doc, &root);
@@ -209,8 +208,7 @@ pub(super) fn check_archive_structure(doc: &mut Document<'_>, catalog: &Dict) ->
         Some(defect) => (false, defect),
         None => (
             true,
-            "Each structure type and each /Lang of the structure tree satisfies the rules."
-                .to_owned(),
+            say!("Each structure type and each /Lang of the structure tree satisfies the rules."),
         ),
     }
 }
@@ -237,23 +235,22 @@ fn element_defect(
         }
     });
     if !is_complete {
-        return Some("The structure tree has too many nodes.".to_owned());
+        return Some(say!("The structure tree has too many nodes."));
     }
     if !wrong.is_empty() {
         let types = shown(&wrong, ", /");
-        let message = weavon_ast::join_text!(
-            "The /RoleMap does not map these structure types to one standard type: /",
-            types,
-            "."
+        let message = say!(
+            "The /RoleMap does not map these structure types to one standard type: /{}.",
+            types
         );
         return Some(message);
     }
     if has_untyped {
-        let message = "The structure tree has an element with no structure type.";
+        let message = cold!("The structure tree has an element with no structure type.");
         return Some(message.to_owned());
     }
     (!languages_are_correct)
-        .then(|| "The structure tree has a /Lang that is not a language tag.".to_owned())
+        .then(|| say!("The structure tree has a /Lang that is not a language tag."))
 }
 
 pub(super) fn numbered_heading_level(tag: &str) -> Option<u8> {
@@ -280,11 +277,7 @@ pub(super) fn walk_struct_tree(
 ) -> std::result::Result<(), String> {
     let root = doc.lookup(catalog, "StructTreeRoot").ok();
     let Some(root) = root.as_ref().and_then(Object::as_dict) else {
-        return Err(weavon_ast::join_text!(
-            "Missing /StructTreeRoot; cannot verify ",
-            audit,
-            "."
-        ));
+        return Err(say!("Missing /StructTreeRoot; cannot verify {}.", audit));
     };
     let mut role_map = RoleMap::read(doc, root);
     let is_complete = each_element(doc, root, |doc, element, tag| {
@@ -301,12 +294,10 @@ pub(super) fn walk_struct_tree(
 
 pub(super) fn incomplete(doc: &mut Document<'_>, audit: &str) -> String {
     doc.limited = true;
-    weavon_ast::join_text!(
-        "Structure tree exceeded ",
+    say!(
+        "Structure tree exceeded {}-node limit; {} audit is incomplete.",
         MAX_STRUCT_NODES,
-        "-node limit; ",
-        audit,
-        " audit is incomplete."
+        audit
     )
 }
 
@@ -314,24 +305,25 @@ pub(super) fn check_heading_hierarchy(doc: &mut Document<'_>, catalog: &Dict) ->
     let mut prev_level: Option<u8> = None;
     let mut heading_count = 0usize;
     let mut skips: Vec<String> = Vec::new();
-    let walk = walk_struct_tree(doc, catalog, "heading hierarchy", |_, _, _, tag, _| {
-        let Some(level) = numbered_heading_level(tag) else {
-            return;
-        };
-        heading_count += 1;
-        match prev_level {
-            Some(prev) if level > prev + 1 => {
-                skips.push(weavon_ast::join_text!("H", prev, " -> H", level));
+    let walk = walk_struct_tree(
+        doc,
+        catalog,
+        cold!("heading hierarchy"),
+        |_, _, _, tag, _| {
+            let Some(level) = numbered_heading_level(tag) else {
+                return;
+            };
+            heading_count += 1;
+            match prev_level {
+                Some(prev) if level > prev + 1 => {
+                    skips.push(weavon_ast::join_text!("H", prev, " -> H", level));
+                }
+                None if level > 1 => skips.push(say!("first heading is H{} (expected H1)", level)),
+                _ => {}
             }
-            None if level > 1 => skips.push(weavon_ast::join_text!(
-                "first heading is H",
-                level,
-                " (expected H1)"
-            )),
-            _ => {}
-        }
-        prev_level = Some(level);
-    });
+            prev_level = Some(level);
+        },
+    );
     if let Err(message) = walk {
         return (false, message);
     }
@@ -339,19 +331,17 @@ pub(super) fn check_heading_hierarchy(doc: &mut Document<'_>, catalog: &Dict) ->
     if skips.is_empty() {
         (
             true,
-            weavon_ast::join_text!(
-                "Heading hierarchy is sequential across ",
-                heading_count,
-                " numbered heading(s)."
+            say!(
+                "Heading hierarchy is sequential across {} numbered heading(s).",
+                heading_count
             ),
         )
     } else {
         (
             false,
-            weavon_ast::join_text!(
-                "Invalid heading hierarchy (PDF/UA-1 checkpoints 14-002/14-003): ",
-                shown(&skips, ", "),
-                "."
+            say!(
+                "Invalid heading hierarchy (PDF/UA-1 checkpoints 14-002/14-003): {}.",
+                shown(&skips, ", ")
             ),
         )
     }
@@ -380,13 +370,12 @@ pub(super) fn check_contents_lists(doc: &mut Document<'_>, catalog: &Dict) -> (b
         return (false, incomplete(doc, AUDIT));
     }
     if issues.is_empty() {
-        let message = "Each /TOC element has only /TOC, /TOCI and /Caption elements.";
+        let message = cold!("Each /TOC element has only /TOC, /TOCI and /Caption elements.");
         return (true, message.to_owned());
     }
-    let message = weavon_ast::join_text!(
-        "A /TOC element has other elements (ISO 14289-1, 7.2): ",
-        shown(&issues, ", "),
-        "."
+    let message = say!(
+        "A /TOC element has other elements (ISO 14289-1, 7.2): {}.",
+        shown(&issues, ", ")
     );
     (false, message)
 }
@@ -465,10 +454,8 @@ impl MarkedContent {
     ) -> bool {
         if level > MAX_XOBJECT_DEPTH {
             doc.limited = true;
-            self.issues.push(weavon_ast::join_text!(
-                place,
-                ": form XObject nesting exceeded limit"
-            ));
+            self.issues
+                .push(say!("{}: form XObject nesting exceeded limit", place));
             return false;
         }
         let mut depth: isize = 0;
@@ -597,38 +584,40 @@ impl MarkedContent {
                 Ok(None) => break,
                 Err(_) => {
                     doc.limited |= parser.lexer.at_token_limit();
-                    self.issues.push(weavon_ast::join_text!(
-                        place,
-                        ": content stream tokenization exceeded limit"
+                    self.issues.push(say!(
+                        "{}: content stream tokenization exceeded limit",
+                        place
                     ));
                     break;
                 }
             }
         }
         if has_language_issue {
-            self.issues.push(weavon_ast::join_text!(
-                place,
-                ": marked content with a /Lang that is not a language tag"
+            self.issues.push(say!(
+                "{}: marked content with a /Lang that is not a language tag",
+                place
             ));
         }
         if text.has_unreplaced_private_use {
-            self.issues.push(weavon_ast::join_text!(
-                place,
-                ": text with a private use character and no /ActualText"
+            self.issues.push(say!(
+                "{}: text with a private use character and no /ActualText",
+                place
             ));
         }
         if depth < 0 {
-            self.issues.push(weavon_ast::join_text!(
-                place,
-                ": unmatched EMC (closed without matching BDC/BMC)"
+            self.issues.push(say!(
+                "{}: unmatched EMC (closed without matching BDC/BMC)",
+                place
             ));
         } else if depth != 0 && rules == Rules::TagsAndLanguages {
             self.issues
-                .push(format!("{place}: {depth} unclosed BDC/BMC sequence(s)"));
+                .push(say!("{}: {} unclosed BDC/BMC sequence(s)", place, depth));
         }
         if let Some(op) = untagged_op {
-            self.issues.push(format!(
-                "{place}: untagged content operator '{op}' outside BDC/BMC or /Artifact sequence"
+            self.issues.push(say!(
+                "{}: untagged content operator '{}' outside BDC/BMC or /Artifact sequence",
+                place,
+                op
             ));
         }
         text.uses_inherited_font
@@ -683,16 +672,13 @@ impl MarkedContent {
                 let resources = own.as_ref().or(font_resources).unwrap_or(&page);
                 return self.scan(doc, &content, resources, place, scope);
             }
-            Ok(Err(reason)) => self.issues.push(weavon_ast::join_text!(
-                place,
-                ": stream decode failed: ",
-                reason
-            )),
-            Err(error) => self.issues.push(weavon_ast::join_text!(
-                place,
-                ": stream budget error: ",
-                error
-            )),
+            Ok(Err(reason)) => {
+                self.issues
+                    .push(say!("{}: stream decode failed: {}", place, reason))
+            }
+            Err(error) => self
+                .issues
+                .push(say!("{}: stream budget error: {}", place, error)),
         }
         false
     }
@@ -743,10 +729,8 @@ impl MarkedContent {
                 Ok(Object::Null) => continue,
                 Ok(Object::Dict(annotation)) => annotation,
                 _ => {
-                    self.issues.push(weavon_ast::join_text!(
-                        place,
-                        ": an annotation that is not a dictionary"
-                    ));
+                    self.issues
+                        .push(say!("{}: an annotation that is not a dictionary", place));
                     return;
                 }
             };
@@ -858,20 +842,15 @@ pub(super) fn check_balanced_marked_content(
     if issues.is_empty() {
         (
             true,
-            weavon_ast::join_text!(
-                "Marked-content BDC/BMC/EMC operators are balanced and cover all page content across ",
-                pages.len(),
-                " page(s)."
+            say!(
+                "Marked-content BDC/BMC/EMC operators are balanced and cover all page content across {} page(s).",
+                pages.len()
             ),
         )
     } else {
         (
             false,
-            weavon_ast::join_text!(
-                "Marked-content/tagging issue(s): ",
-                shown(&issues, "; "),
-                "."
-            ),
+            say!("Marked-content/tagging issue(s): {}.", shown(&issues, "; ")),
         )
     }
 }
@@ -881,14 +860,15 @@ pub(super) fn check_balanced_marked_content(
 pub(super) fn check_archive_content(doc: &mut Document<'_>, pages: &[Page]) -> (bool, String) {
     let issues = MarkedContent::scan_pages(Rulebook::PdfA2a, Rules::Languages, doc, pages);
     if issues.is_empty() {
-        let message =
-            "Each language and each private use character of the content satisfies the rules.";
+        let message = cold!(
+            "Each language and each private use character of the content satisfies the rules."
+        );
         return (true, message.to_owned());
     }
     let issues = shown(&issues, "; ");
     (
         false,
-        weavon_ast::join_text!("PDF/A-2 level A does not permit the content: ", issues, "."),
+        say!("PDF/A-2 level A does not permit the content: {}.", issues),
     )
 }
 
@@ -898,15 +878,15 @@ pub(super) fn page_content_bytes(
 ) -> std::result::Result<Vec<u8>, String> {
     let contents = match doc.lookup(&page.dict, "Contents") {
         Ok(obj) => obj,
-        Err(err) => return Err(weavon_ast::join_text!("could not resolve /Contents: ", err)),
+        Err(err) => return Err(say!("could not resolve /Contents: {}", err)),
     };
     let mut out = Vec::new();
     match contents {
         Object::Null => {}
         Object::Stream(stream) => match doc.decode_stream(&stream) {
             Ok(Ok(data)) => out.extend_from_slice(&data),
-            Ok(Err(msg)) => return Err(weavon_ast::join_text!("stream decode failed: ", msg)),
-            Err(err) => return Err(weavon_ast::join_text!("stream budget error: ", err)),
+            Ok(Err(msg)) => return Err(say!("stream decode failed: {}", msg)),
+            Err(err) => return Err(say!("stream budget error: {}", err)),
         },
         Object::Array(items) => {
             for item in items.iter() {
@@ -919,9 +899,9 @@ pub(super) fn page_content_bytes(
                         out.push(b'\n');
                     }
                     Ok(Err(msg)) => {
-                        return Err(weavon_ast::join_text!("stream decode failed: ", msg));
+                        return Err(say!("stream decode failed: {}", msg));
                     }
-                    Err(err) => return Err(weavon_ast::join_text!("stream budget error: ", err)),
+                    Err(err) => return Err(say!("stream budget error: {}", err)),
                 }
             }
         }

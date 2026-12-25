@@ -24,7 +24,7 @@ struct BoolDec<'a> {
 impl<'a> BoolDec<'a> {
     fn new(data: &'a [u8]) -> Result<Self, Failure> {
         if data.len() < 2 {
-            return skip("truncated VP8 bool stream");
+            return skip(note!("truncated VP8 bool stream"));
         }
         let value = (u32::from(data[0]) << 8) | u32::from(data[1]);
         Ok(BoolDec {
@@ -99,15 +99,15 @@ pub(super) fn decode_vp8_lossy(
     has_alpha: bool,
 ) -> Result<(u32, u32, Vec<u8>), Failure> {
     if bytes.len() < 10 {
-        return skip("truncated VP8 frame header");
+        return skip(note!("truncated VP8 frame header"));
     }
     let tag = u32::from(bytes[0]) | (u32::from(bytes[1]) << 8) | (u32::from(bytes[2]) << 16);
     if (tag & 1) != 0 {
-        return skip("VP8 inter-frame is not supported in still WebP");
+        return skip(note!("VP8 inter-frame is not supported in still WebP"));
     }
     let part0_len = (tag >> 5) as usize;
     if bytes[3] != 0x9D || bytes[4] != 0x01 || bytes[5] != 0x2A {
-        return skip("invalid VP8 keyframe start code");
+        return skip(note!("invalid VP8 keyframe start code"));
     }
     let width = u32::from(u16::from_le_bytes([bytes[6], bytes[7]]) & 0x3FFF);
     let height = u32::from(u16::from_le_bytes([bytes[8], bytes[9]]) & 0x3FFF);
@@ -137,7 +137,7 @@ pub(super) fn decode_vp8_lossy(
     let part0_end = 10usize
         .checked_add(part0_len)
         .filter(|&e| e <= bytes.len())
-        .ok_or_else(|| skip_str("truncated VP8 partition 0".to_owned()))?;
+        .ok_or_else(|| skip_str(say!("truncated VP8 partition 0")))?;
 
     let mut hdr = BoolDec::new(&bytes[10..part0_end])?;
     let header = read_vp8_frame_header(&mut hdr);
@@ -146,7 +146,7 @@ pub(super) fn decode_vp8_lossy(
     // Token partitions.
     let mut part_start = part0_end + (num_parts - 1) * 3;
     if part_start > bytes.len() {
-        return skip("truncated VP8 token partition table");
+        return skip(note!("truncated VP8 token partition table"));
     }
     let mut parts = Vec::with_capacity(num_parts);
     for i in 0..num_parts {

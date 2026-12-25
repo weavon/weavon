@@ -4,6 +4,8 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use weavon_core::shared::IntoText;
+#[macro_use]
+mod messages;
 mod assembly;
 pub mod compliance;
 mod driver;
@@ -107,7 +109,7 @@ pub fn make_pdf(
 ) -> Result<Vec<u8>> {
     if host.is_sandboxed() {
         return Err(Error::Pdf(
-            "The sandbox does not permit PDF engine execution.".into_text(),
+            cold!("The sandbox does not permit PDF engine execution.").into_text(),
         ));
     }
 
@@ -123,14 +125,18 @@ pub fn make_pdf(
     )?;
     let output = render(&prepared, writer_options, context)?;
     let input = driver::intermediate_bytes(plan.engine, output, context, staging.host)?;
-    check_size(input.len(), limits.max_input_size, "Intermediate document")?;
+    check_size(
+        input.len(),
+        limits.max_input_size,
+        cold!("Intermediate document"),
+    )?;
     driver::run(plan, doc, &input, &mut staging, &mut options, limits)
 }
 
 fn check_size(size: usize, limit: u64, label: &str) -> Result<()> {
     if size as u64 > limit {
         return Err(Error::Pdf(
-            weavon_ast::join_text!(label, " exceeds ", limit, " bytes.").into(),
+            say!("{} exceeds {} bytes.", label, limit).into(),
         ));
     }
     Ok(())

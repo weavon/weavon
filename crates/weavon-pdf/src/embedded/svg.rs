@@ -60,13 +60,9 @@ pub(super) fn write_content_streams(
                 context.emit_diagnostic(
                     Diagnostic::warning(
                         "W_PDF_IMAGE_FALLBACK",
-                        weavon_ast::join_text!(
-                            "The SVG image ",
-                            source,
-                            " exceeds the PDF content stream limit. The PDF shows a placeholder."
-                        ),
+                        say!("The SVG image {} exceeds the PDF content stream limit. The PDF shows a placeholder.", source),
                     )
-                    .with_help("Simplify the SVG image, or convert it to PNG."),
+                    .with_help(cold!("Simplify the SVG image, or convert it to PNG.")),
                 );
                 ops.push_str(PLACEHOLDER);
                 (1.0, 1.0, PdfResources::default())
@@ -163,13 +159,14 @@ fn is_mono(font_family: &str) -> bool {
 fn pattern_text_warning(source: &str) -> Diagnostic {
     Diagnostic::warning(
         "W_SVG_FEATURE_UNSUPPORTED",
-        weavon_ast::join_text!(
-            "The SVG image ",
-            source,
-            " fills text with a pattern. The PDF shows the text in one color."
+        say!(
+            "The SVG image {} fills text with a pattern. The PDF shows the text in one color.",
+            source
         ),
     )
-    .with_help("Convert the text to paths, or convert the image to PNG.")
+    .with_help(cold!(
+        "Convert the text to paths, or convert the image to PNG."
+    ))
 }
 
 impl SvgText<'_> {

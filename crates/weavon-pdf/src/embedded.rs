@@ -269,12 +269,11 @@ pub fn write_embedded_pdf_from_writer_options_with_assembly(
             warn_help(
                 context,
                 "W_PDF_PAPERSIZE_INVALID",
-                weavon_ast::join_text!(
-                    "The embedded PDF engine does not recognize the papersize '",
-                    size_text,
-                    "' and falls back to Letter."
+                say!(
+                    "The embedded PDF engine does not recognize the papersize '{}' and falls back to Letter.",
+                    size_text
                 ),
-                "Use letter, a4, a3, a5, legal, or two dimensions such as 210mm x 297mm.",
+                cold!("Use letter, a4, a3, a5, legal, or two dimensions such as 210mm x 297mm."),
             );
         }
     }
@@ -571,9 +570,11 @@ fn render(
     )?;
     let total_pages = attached_pages.saturating_add(rendered.pages.len());
     if total_pages > options.max_pages {
-        return Err(pdf_err(format!(
-            "The assembled PDF has {total_pages} pages, exceeding the {}-page limit. Increase the limit with -V pdf-max-pages=N (up to {MAX_EMBEDDED_MAX_PAGES}) or shorten the document.",
-            options.max_pages
+        return Err(pdf_err(say!(
+            "The assembled PDF has {} pages, exceeding the {}-page limit. Increase the limit with -V pdf-max-pages=N (up to {}) or shorten the document.",
+            total_pages,
+            options.max_pages,
+            MAX_EMBEDDED_MAX_PAGES
         )));
     }
 
@@ -664,24 +665,26 @@ fn import_attachments(
         for (index, pdf_bytes) in list.iter().enumerate() {
             context.check_deadline()?;
             if pdf_bytes.len() > remaining_raw_bytes {
-                return Err(pdf_err(format!(
-                    "The {kind} PDF #{} exceeds the {max_import_bytes}-byte cumulative assembly import limit.",
-                    index + 1
+                return Err(pdf_err(say!(
+                    "The {} PDF #{} exceeds the {}-byte cumulative assembly import limit.",
+                    kind,
+                    index + 1,
+                    max_import_bytes
                 )));
             }
             remaining_raw_bytes = remaining_raw_bytes.saturating_sub(pdf_bytes.len());
             let remaining_pages = options.max_pages.saturating_sub(attached_pages);
             if remaining_pages == 0 {
-                return Err(pdf_err(format!(
-                    "The assembled PDF exceeds the {}-page limit. Increase the limit with -V pdf-max-pages=N (up to {MAX_EMBEDDED_MAX_PAGES}) or shorten the document.",
-                    options.max_pages
+                return Err(pdf_err(say!(
+                    "The assembled PDF exceeds the {}-page limit. Increase the limit with -V pdf-max-pages=N (up to {}) or shorten the document.",
+                    options.max_pages,
+                    MAX_EMBEDDED_MAX_PAGES
                 )));
             }
             if remaining_objects == 0 {
-                return Err(pdf_err(weavon_ast::join_text!(
-                    "The assembled PDF exceeds the ",
-                    MAX_ASSEMBLY_OBJECTS,
-                    "-object import limit."
+                return Err(pdf_err(say!(
+                    "The assembled PDF exceeds the {}-object import limit.",
+                    MAX_ASSEMBLY_OBJECTS
                 )));
             }
             let imported = page_import::import_all_pages(
@@ -691,9 +694,11 @@ fn import_attachments(
                 remaining_import_bytes,
             )
             .map_err(|reason| {
-                pdf_err(format!(
-                    "Cannot import {kind} PDF #{}: {reason}.",
-                    index + 1
+                pdf_err(say!(
+                    "Cannot import {} PDF #{}: {}.",
+                    kind,
+                    index + 1,
+                    reason
                 ))
             })?;
             attached_pages = attached_pages.saturating_add(imported.pages.len());
@@ -755,12 +760,9 @@ fn layout_with_font_retry(
         unusable.push(
             Diagnostic::warning(
                 "W_PDF_FONT_DAMAGED",
-                format!(
-                    "The embedded PDF engine cannot embed the font {} ({error}). The text uses the other fonts.",
-                    face.postscript_name().unwrap_or("without a name")
-                ),
+                say!("The embedded PDF engine cannot embed the font {} ({}). The text uses the other fonts.", face.postscript_name().unwrap_or_else(|| cold!("without a name")), error),
             )
-            .with_help("Repair the font file, or use a different font."),
+            .with_help(cold!("Repair the font file, or use a different font.")),
         );
         fonts = rendered.fonts.without(&face)?;
     };
@@ -838,12 +840,13 @@ fn verify_profile(
                 warn_help(
                     context,
                     "W_PDF_UA_NONCOMPLIANT",
-                    weavon_ast::join_text!(
-                        "The document does not satisfy PDF/UA-1 checks (",
-                        reasons.join("; "),
-                        "); omitting the PDF/UA-1 claim from XMP metadata."
+                    say!(
+                        "The document does not satisfy PDF/UA-1 checks ({}); omitting the PDF/UA-1 claim from XMP metadata.",
+                        reasons.join("; ")
                     ),
-                    "Start headings at H1 without skipping levels, provide alt text for figures, and verify with --pdf-check=pdfua-1.",
+                    cold!(
+                        "Start headings at H1 without skipping levels, provide alt text for figures, and verify with --pdf-check=pdfua-1."
+                    ),
                 );
             }
         }
@@ -864,9 +867,10 @@ fn verify_profile(
                 .collect();
             let detail = reasons.join("; ");
             if explicit_standards {
-                let message = format!(
-                    "Cannot claim {} on assembled PDF (--pdf-prepend/--pdf-append): imported pages fail compliance checks ({detail}).",
-                    std.as_str()
+                let message = say!(
+                    "Cannot claim {} on assembled PDF (--pdf-prepend/--pdf-append): imported pages fail compliance checks ({}).",
+                    std.as_str(),
+                    detail
                 );
                 context.emit_diagnostic(Diagnostic::error(
                     "E_PDF_PDFA_ATTACHMENT_NONCOMPLIANT",
@@ -878,11 +882,12 @@ fn verify_profile(
             warn_help(
                 context,
                 "W_PDF_ASSEMBLY_NON_PDFA",
-                format!(
-                    "Omitting the {} compliance claim on assembled PDF because imported pages fail PDF/A checks ({detail}).",
-                    std.as_str()
+                say!(
+                    "Omitting the {} compliance claim on assembled PDF because imported pages fail PDF/A checks ({}).",
+                    std.as_str(),
+                    detail
                 ),
-                "Use PDF/A-2u compliant input PDFs or pass --pdf-standard=none.",
+                cold!("Use PDF/A-2u compliant input PDFs or pass --pdf-standard=none."),
             );
         }
     }

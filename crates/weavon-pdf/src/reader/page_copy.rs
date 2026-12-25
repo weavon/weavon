@@ -41,12 +41,7 @@ pub fn copy_pdf_page(bytes: &[u8], page_number: usize, context: &Context) -> Res
         .checked_sub(1)
         .and_then(|index| pages.get(index))
     else {
-        return Err(pdf_err(weavon_ast::join_text!(
-            "The PDF file has no page ",
-            page_number,
-            "."
-        ))
-        .into());
+        return Err(pdf_err(say!("The PDF file has no page {}.", page_number)).into());
     };
     let max = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
     let mut file = PageFile::default();
@@ -88,10 +83,9 @@ pub fn copy_pdf_page(bytes: &[u8], page_number: usize, context: &Context) -> Res
             Object::Stream(stream) => {
                 let filters = document.stream_filters(&stream.dict)?;
                 let Some(data) = document.decrypted(&stream, filters.crypt.as_deref())? else {
-                    return Err(parse_error(weavon_ast::join_text!(
-                        "object ",
-                        id,
-                        " has encrypted stream data that is not valid"
+                    return Err(parse_error(say!(
+                        "object {} has encrypted stream data that is not valid",
+                        id
                     ))
                     .into());
                 };
@@ -131,12 +125,7 @@ pub fn copy_pdf_page(bytes: &[u8], page_number: usize, context: &Context) -> Res
         }
         file.out.extend_from_slice(b"\nendobj\n");
         if file.out.len() > max {
-            return Err(pdf_err(weavon_ast::join_text!(
-                "The one-page PDF file exceeds ",
-                max,
-                " bytes."
-            ))
-            .into());
+            return Err(pdf_err(say!("The one-page PDF file exceeds {} bytes.", max)).into());
         }
     }
     let start = file.out.len();
@@ -188,8 +177,9 @@ pub(super) fn check_streams(
         match document.get(id).unwrap_or(Object::Null) {
             Object::Stream(stream) => {
                 if document.encoded_stream_bytes(&stream)?.is_none() {
-                    return Err(parse_error(format!(
-                        "object {id} has encrypted stream data that is not valid"
+                    return Err(parse_error(say!(
+                        "object {} has encrypted stream data that is not valid",
+                        id
                     )));
                 }
                 for (key, value) in stream.dict.iter() {

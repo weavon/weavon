@@ -370,20 +370,15 @@ fn refuse(
     context: &mut Context,
 ) -> Result<()> {
     if is_asked {
-        return Err(crate::pdf_err(join_text!(
-            standard,
-            " (--pdf-standard) is not possible with these --pdf-prepend and --pdf-append files, because ",
-            reason,
-            "."
-        ))
+        return Err(crate::pdf_err(say!("{} (--pdf-standard) is not possible with these --pdf-prepend and --pdf-append files, because {}.", standard, reason))
         .into());
     }
     context.emit_diagnostic(
         Diagnostic::warning(
             code,
-            join_text!("The PDF does not claim ", standard, ", because ", reason, "."),
+            say!("The PDF does not claim {}, because {}.", standard, reason),
         )
-        .with_help("Run --pdf-check on each file of --pdf-prepend and --pdf-append, and make the files that fail again with the standard. For PDF/A, each file also needs an output intent for the same color space."),
+        .with_help(cold!("Run --pdf-check on each file of --pdf-prepend and --pdf-append, and make the files that fail again with the standard. For PDF/A, each file also needs an output intent for the same color space.")),
     );
     Ok(())
 }
@@ -418,10 +413,9 @@ impl Attached<'_> {
             Ok(merged) => merged,
             Err(error) => {
                 context.check_deadline()?;
-                let reason = join_text!(
-                    "the structure tags of the files cannot be joined (",
-                    error,
-                    ")"
+                let reason = say!(
+                    "the structure tags of the files cannot be joined ({})",
+                    error
                 );
                 (pdf, Some(Gap::Files(reason)))
             }
@@ -436,13 +430,9 @@ impl Attached<'_> {
             (UaClaim::Asked, Some(Gap::Checks(reasons))) => context.emit_diagnostic(
                 Diagnostic::warning(
                     NONCOMPLIANT,
-                    join_text!(
-                        "The document does not satisfy PDF/UA-1 checks (",
-                        reasons,
-                        "); omitting the PDF/UA-1 claim from XMP metadata."
-                    ),
+                    say!("The document does not satisfy PDF/UA-1 checks ({}); omitting the PDF/UA-1 claim from XMP metadata.", reasons),
                 )
-                .with_help("Start headings at H1 without skipping levels, provide alt text for figures, and verify with --pdf-check=pdfua-1."),
+                .with_help(cold!("Start headings at H1 without skipping levels, provide alt text for figures, and verify with --pdf-check=pdfua-1.")),
             ),
         }
         Ok(pdf)
@@ -489,7 +479,7 @@ impl Attached<'_> {
             return Ok(pdf);
         };
         context.check_deadline()?;
-        let reason = join_text!(name, " does not claim ", standard);
+        let reason = say!("{} does not claim {}", name, standard);
         refuse(&standard, NOT_ARCHIVE, is_asked, &reason, context)?;
         let mut settled = Vec::with_capacity(pdf.len());
         remove_claims(&main, &claims, &mut settled).map_err(cos_err)?;
@@ -521,7 +511,7 @@ impl Attached<'_> {
         let gap = if claim == UaClaim::Refused {
             None
         } else if let Some(file) = self.first_without(&claims_ua, limits) {
-            Some(Gap::Files(join_text!(file, " does not claim PDF/UA-1")))
+            Some(Gap::Files(say!("{} does not claim PDF/UA-1", file)))
         } else {
             let packet = ua_packet(&main)?;
             let tagged = write(packet.as_deref().map(str::as_bytes))?;

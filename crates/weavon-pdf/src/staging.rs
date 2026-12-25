@@ -49,7 +49,7 @@ impl<'a> Staging<'a> {
     ) -> Result<Self> {
         let cwd = host
             .working_directory()
-            .map_err(|err| file_error("Working directory", err))?;
+            .map_err(|err| file_error(cold!("Working directory"), err))?;
         let parent = if engine.temp_file_extension().is_some() {
             cwd.clone()
         } else {
@@ -100,7 +100,9 @@ impl<'a> Staging<'a> {
         Path::new(&self.root)
             .file_name()
             .and_then(|name| name.to_str())
-            .ok_or_else(|| Error::Pdf("The staging directory has an invalid name.".into_text()))
+            .ok_or_else(|| {
+                Error::Pdf(cold!("The staging directory has an invalid name.").into_text())
+            })
     }
 
     pub(crate) fn write(&mut self, relative: &str, bytes: &[u8]) -> Result<()> {

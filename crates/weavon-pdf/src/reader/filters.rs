@@ -23,19 +23,19 @@ impl From<CosError> for FilterError {
     fn from(error: CosError) -> Self {
         match error {
             CosError::Malformed { reason, .. } => other(match reason {
-                "the Flate data is not valid" => "the compressed stream data is not valid",
+                "the Flate data is not valid" => cold!("the compressed stream data is not valid"),
                 "ASCIIHexDecode data has a byte that is not a hex digit" => {
-                    "the ASCIIHexDecode data is not valid"
+                    cold!("the ASCIIHexDecode data is not valid")
                 }
                 "ASCII85Decode data has a byte outside the alphabet" => {
-                    "the ASCII85Decode data is not valid"
+                    cold!("the ASCII85Decode data is not valid")
                 }
                 "ASCII85Decode data ends in a group of one character" => {
-                    "the ASCII85Decode data ends in a partial group"
+                    cold!("the ASCII85Decode data ends in a partial group")
                 }
-                "an ASCII85Decode group is too large" => "an ASCII85 group is too large",
+                "an ASCII85Decode group is too large" => cold!("an ASCII85 group is too large"),
                 "the predictor has a Colors, BitsPerComponent or Columns value out of range" => {
-                    "the predictor parameters are not valid"
+                    cold!("the predictor parameters are not valid")
                 }
                 reason => reason,
             }),
@@ -61,7 +61,7 @@ pub(crate) fn decode(
     budget: &mut usize,
 ) -> FilterResult {
     if filters.len() > MAX_FILTERS {
-        return Err(other("too many stream filters"));
+        return Err(other(note!("too many stream filters")));
     }
     if filters.is_empty() {
         if data.len() > max_stream.min(*budget) {
@@ -73,13 +73,8 @@ pub(crate) fn decode(
     let mut current: Option<Vec<u8>> = None;
     for (index, name) in filters.iter().enumerate() {
         let input = current.as_deref().unwrap_or(data);
-        let filter = Filter::from_name(name.as_bytes()).ok_or_else(|| {
-            other(weavon_ast::join_text!(
-                "the stream filter /",
-                &**name,
-                " is not supported"
-            ))
-        })?;
+        let filter = Filter::from_name(name.as_bytes())
+            .ok_or_else(|| other(say!("the stream filter /{} is not supported", &**name)))?;
         let parms = parms.get(index).and_then(Option::as_ref);
         let int = |key: &str| parms?.get(key)?.as_i64();
         let parms = FilterParms::new(int);
@@ -100,11 +95,7 @@ pub(crate) fn decode(
                     reason: "the predictor is not 1, 2 or 10 to 15",
                     ..
                 },
-            ) => other(weavon_ast::join_text!(
-                "the predictor ",
-                predictor,
-                " is not supported"
-            )),
+            ) => other(say!("the predictor {} is not supported", predictor)),
             (_, error) => error.into(),
         })?);
     }

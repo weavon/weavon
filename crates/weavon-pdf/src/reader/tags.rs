@@ -220,7 +220,9 @@ impl Walker<'_, '_> {
         if let Some(id) = object.ref_id()
             && !self.visited.insert(id)
         {
-            return Err(WalkError::invalid("the structure tree has a cycle".into()));
+            return Err(WalkError::invalid(
+                cold!("the structure tree has a cycle").into(),
+            ));
         }
         Ok(self.document.resolve(object)?)
     }
@@ -255,20 +257,18 @@ impl Walker<'_, '_> {
     fn node(&mut self, object: &Object, page: Option<usize>, depth: usize) -> Walk<Option<Node>> {
         self.nodes += 1;
         if self.nodes > MAX_NODES {
-            return Err(WalkError::invalid(weavon_ast::join_text!(
-                "the structure tree has more than ",
-                MAX_NODES,
-                " nodes"
+            return Err(WalkError::invalid(say!(
+                "the structure tree has more than {} nodes",
+                MAX_NODES
             )));
         }
         if self.nodes.is_multiple_of(1024) {
             self.document.check_deadline()?;
         }
         if depth > self.max_depth {
-            return Err(WalkError::invalid(weavon_ast::join_text!(
-                "the structure tree is deeper than ",
-                self.max_depth,
-                " levels"
+            return Err(WalkError::invalid(say!(
+                "the structure tree is deeper than {} levels",
+                self.max_depth
             )));
         }
         let object = self.visit(object)?;

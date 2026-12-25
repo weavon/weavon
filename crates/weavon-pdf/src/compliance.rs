@@ -15,7 +15,7 @@ use crate::reader::budget::Budget;
 use crate::reader::cmap;
 use crate::reader::content::{self, ResourceCache, TextRun};
 use crate::reader::document::{Document, Page};
-use crate::reader::parser::{Dict, Lexer, Object, Parser, Token, is_delimiter, is_white};
+use crate::reader::parser::{Dict, Lexer, Object, Parser, Stream, Token, is_delimiter, is_white};
 use crate::reader::text::text_string;
 
 mod audit;
@@ -188,6 +188,45 @@ impl ComplianceReport {
     }
 }
 
+/// Reads for the checks: an object that cannot be read is null.
+impl Document<'_> {
+    #[inline(never)]
+    fn value(&mut self, object: &Object) -> Object {
+        self.resolve(object).unwrap_or(Object::Null)
+    }
+
+    #[inline(never)]
+    fn entry(&mut self, dict: &Dict, key: &str) -> Object {
+        self.lookup(dict, key).unwrap_or(Object::Null)
+    }
+
+    #[inline(never)]
+    fn entry_dict(&mut self, dict: &Dict, key: &str) -> Option<Rc<Dict>> {
+        self.entry(dict, key).shared_dict().cloned()
+    }
+
+    #[inline(never)]
+    fn has_name(&mut self, dict: &Dict, key: &str, name: &str) -> bool {
+        self.entry(dict, key).as_name() == Some(name)
+    }
+
+    #[inline(never)]
+    fn is_true(&mut self, dict: &Dict, key: &str) -> bool {
+        matches!(self.entry(dict, key), Object::Bool(true))
+    }
+
+    /// The decoded data. The error starts with `what`.
+    #[inline(never)]
+    fn data(&mut self, stream: &Stream, what: &str) -> std::result::Result<Vec<u8>, String> {
+        let (problem, reason) = match self.decode_stream(stream) {
+            Ok(Ok(data)) => return Ok(data),
+            Ok(Err(reason)) => ("decode failed: ", reason),
+            Err(error) => ("budget error: ", error.to_string()),
+        };
+        Err([what, problem, &reason].concat())
+    }
+}
+
 #[inline(never)]
 fn list(names: &mut Vec<String>, name: String) {
     if names.len() < MAX_LISTED {
@@ -326,7 +365,7 @@ fn run_checks(
                 "pdf.parse",
                 std_label,
                 false,
-                weavon_ast::join_text!("PDF structure could not be parsed: ", err),
+                say!("PDF structure could not be parsed: {}", err),
             );
             return checks;
         }
@@ -344,9 +383,9 @@ fn run_checks(
             pdfa_label,
             !encrypted,
             if encrypted {
-                "Trailer contains /Encrypt; PDF/A-2 forbids encryption."
+                cold!("Trailer contains /Encrypt; PDF/A-2 forbids encryption.")
             } else {
-                "No /Encrypt dictionary present."
+                cold!("No /Encrypt dictionary present.")
             },
         );
         let (id_ok, id_msg) = check_trailer_id(&mut doc);
@@ -366,7 +405,7 @@ fn run_checks(
                 "pdf.catalog",
                 std_label,
                 false,
-                weavon_ast::join_text!("Document catalog is invalid: ", err),
+                say!("Document catalog is invalid: {}", err),
             );
             return checks;
         }
@@ -380,7 +419,7 @@ fn run_checks(
                 "pdf.pages",
                 std_label,
                 false,
-                weavon_ast::join_text!("Page tree is invalid: ", err),
+                say!("Page tree is invalid: {}", err),
             );
             return checks;
         }
@@ -468,7 +507,7 @@ fn run_checks(
             "pdfua.stopped",
             "pdfua-1",
             false,
-            weavon_ast::join_text!("The PDF/UA-1 checks stopped: ", err),
+            say!("The PDF/UA-1 checks stopped: {}", err),
         );
     }
 
@@ -478,7 +517,7 @@ fn run_checks(
             "pdf.limits",
             std_label,
             false,
-            "A limit stopped a part of the work, so the checks are not complete.",
+            cold!("A limit stopped a part of the work, so the checks are not complete."),
         );
     }
 
@@ -511,7 +550,7 @@ fn push_encrypted_checks(
                 id,
                 level.label(),
                 false,
-                "Skipped because the PDF is encrypted.",
+                cold!("Skipped because the PDF is encrypted."),
             );
         }
     }
@@ -521,7 +560,7 @@ fn push_encrypted_checks(
             "pdfua.no_encryption",
             "pdfua-1",
             false,
-            "PDF is encrypted and cannot be validated for PDF/UA-1.",
+            cold!("PDF is encrypted and cannot be validated for PDF/UA-1."),
         );
     }
 }
@@ -631,10 +670,9 @@ fn check_header_and_binary_comment(bytes: &[u8]) -> (bool, String) {
         let preview = std::str::from_utf8(&bytes[..bytes.len().min(12)]).unwrap_or("<binary>");
         return (
             false,
-            weavon_ast::join_text!(
-                "Expected %PDF-1.4 through %PDF-1.7 header at byte 0, found '",
-                preview,
-                "'."
+            say!(
+                "Expected %PDF-1.4 through %PDF-1.7 header at byte 0, found '{}'.",
+                preview
             ),
         );
     }
@@ -643,10 +681,7 @@ fn check_header_and_binary_comment(bytes: &[u8]) -> (bool, String) {
         .iter()
         .position(|&b| b == b'\n' || b == b'\r')
     else {
-        return (
-            false,
-            weavon_ast::join_text!("Missing newline after ", version, " header."),
-        );
+        return (false, say!("Missing newline after {} header.", version));
     };
     let mut pos = nl;
     while matches!(bytes.get(pos), Some(b'\n' | b'\r')) {
@@ -655,10 +690,9 @@ fn check_header_and_binary_comment(bytes: &[u8]) -> (bool, String) {
     if bytes.get(pos) != Some(&b'%') {
         return (
             false,
-            weavon_ast::join_text!(
-                "Missing binary comment line (%...) immediately after ",
-                version,
-                " header."
+            say!(
+                "Missing binary comment line (%...) immediately after {} header.",
+                version
             ),
         );
     }
@@ -675,63 +709,49 @@ fn check_header_and_binary_comment(bytes: &[u8]) -> (bool, String) {
     if high_bytes < 4 {
         return (
             false,
-            weavon_ast::join_text!(
-                "Binary comment line has only ",
-                high_bytes,
-                " high-bit byte(s); PDF/A-2u requires at least 4 bytes >= 0x80."
+            say!(
+                "Binary comment line has only {} high-bit byte(s); PDF/A-2u requires at least 4 bytes >= 0x80.",
+                high_bytes
             ),
         );
     }
     (
         true,
-        weavon_ast::join_text!(
-            "Header is ",
-            version,
-            " followed by a 4-byte binary comment."
-        ),
+        say!("Header is {} followed by a 4-byte binary comment.", version),
     )
 }
 
 fn check_trailer_id(doc: &mut Document<'_>) -> (bool, String) {
     let Some(id_obj) = doc.trailer.get("ID").cloned() else {
-        return (false, "Trailer is missing required /ID array.".to_owned());
+        return (false, say!("Trailer is missing required /ID array."));
     };
     let resolved = match doc.resolve(&id_obj) {
         Ok(obj) => obj,
         Err(err) => {
-            return (
-                false,
-                weavon_ast::join_text!("Trailer /ID could not be resolved: ", err),
-            );
+            return (false, say!("Trailer /ID could not be resolved: {}", err));
         }
     };
     let Some(items) = resolved.as_array() else {
-        return (false, "Trailer /ID is not an array.".to_owned());
+        return (false, say!("Trailer /ID is not an array."));
     };
     if items.len() != 2 {
         return (
             false,
-            weavon_ast::join_text!("Trailer /ID has ", items.len(), " element(s); expected 2."),
+            say!("Trailer /ID has {} element(s); expected 2.", items.len()),
         );
     }
     for (idx, item) in items.iter().enumerate() {
         let Ok(val) = doc.resolve(item) else {
-            return (
-                false,
-                weavon_ast::join_text!("Trailer /ID[", idx, "] could not be resolved."),
-            );
+            return (false, say!("Trailer /ID[{}] could not be resolved.", idx));
         };
         if val.as_bytes().is_none_or(|b| b.is_empty()) {
             return (
                 false,
-                weavon_ast::join_text!("Trailer /ID[", idx, "] is not a non-empty byte string."),
+                say!("Trailer /ID[{}] is not a non-empty byte string.", idx),
             );
         }
     }
-    (
-        true,
-        "Trailer contains a valid 2-element /ID array.".to_owned(),
-    )
+    (true, say!("Trailer contains a valid 2-element /ID array."))
 }
 
 #[cfg(test)]

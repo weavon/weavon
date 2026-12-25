@@ -418,7 +418,7 @@ pub(super) fn import_first_page(
     let root = source.resolve(&root)?;
     let pages = root
         .get("Pages")
-        .ok_or("the catalog has no /Pages entry")?
+        .ok_or_else(|| cold!("the catalog has no /Pages entry"))?
         .clone();
     let mut node = source.resolve(&pages)?;
     let mut resources = None;
@@ -442,18 +442,17 @@ pub(super) fn import_first_page(
             Obj::Array(items) => items.first().cloned(),
             _ => None,
         }) else {
-            return Err("the page tree has no pages".into());
+            return Err(cold!("the page tree has no pages").into());
         };
         node = source.resolve(&first)?;
     }
     if node.get("Kids").is_some() {
-        return Err("the page tree nests too deeply".into());
+        return Err(cold!("the page tree nests too deeply").into());
     }
     let bbox = match parse_box(&mut source, crop_box.as_ref())? {
         Some(rect) => rect,
-        None => {
-            parse_box(&mut source, media_box.as_ref())?.ok_or("the page has no valid media box")?
-        }
+        None => parse_box(&mut source, media_box.as_ref())?
+            .ok_or_else(|| cold!("the page has no valid media box"))?,
     };
     let content = decode_page_contents(&mut source, &node)?;
 
@@ -495,7 +494,7 @@ pub(super) fn import_all_pages(
     let root = source.resolve(&root)?;
     let pages_root = root
         .get("Pages")
-        .ok_or("the catalog has no /Pages entry")?
+        .ok_or_else(|| cold!("the catalog has no /Pages entry"))?
         .clone();
 
     struct RawPage {
@@ -526,16 +525,16 @@ pub(super) fn import_all_pages(
 
     while let Some((node_ref, mut inherited, depth)) = stack.pop() {
         if depth > MAX_DEPTH {
-            return Err("the page tree nests too deeply".into());
+            return Err(cold!("the page tree nests too deeply").into());
         }
         nodes_seen += 1;
         if nodes_seen > MAX_PAGE_NODES {
-            return Err("the page tree has too many nodes".into());
+            return Err(cold!("the page tree has too many nodes").into());
         }
         if let Obj::Ref(number) = node_ref
             && !visited_nodes.insert(number)
         {
-            return Err("the page tree has a cycle".into());
+            return Err(cold!("the page tree has a cycle").into());
         }
         let node = source.resolve(&node_ref)?;
         if let Some(value) = node.get("Resources") {
@@ -566,10 +565,10 @@ pub(super) fn import_all_pages(
                 continue;
             };
             let Obj::Array(items) = source.resolve(kids_val)? else {
-                return Err("a /Pages node has an invalid /Kids entry".into());
+                return Err(cold!("a /Pages node has an invalid /Kids entry").into());
             };
             if nodes_seen + stack.len() + items.len() > MAX_PAGE_NODES {
-                return Err("the page tree has too many nodes".into());
+                return Err(cold!("the page tree has too many nodes").into());
             }
             for kid in items.into_iter().rev() {
                 stack.push((kid, inherited.clone(), depth + 1));
@@ -578,14 +577,10 @@ pub(super) fn import_all_pages(
         }
 
         if raw_pages.len() >= max_pages {
-            return Err(weavon_ast::join_text!(
-                "the PDF exceeds the ",
-                max_pages,
-                "-page limit"
-            ));
+            return Err(say!("the PDF exceeds the {}-page limit", max_pages));
         }
         let media_box = parse_box(&mut source, inherited.media_box.as_deref())?
-            .ok_or("a page in the PDF has no valid /MediaBox")?;
+            .ok_or_else(|| cold!("a page in the PDF has no valid /MediaBox"))?;
         let crop_box = parse_box(&mut source, inherited.crop_box.as_deref())?;
         let annots = match node.get("Annots") {
             Some(value) => match source.resolve(value)? {
@@ -619,7 +614,7 @@ pub(super) fn import_all_pages(
     }
 
     if raw_pages.is_empty() {
-        return Err("the PDF has no pages".into());
+        return Err(cold!("the PDF has no pages").into());
     }
 
     let mut copier = Copier::new(&mut source, max_objects, page_obj_to_index);

@@ -25,7 +25,7 @@ pub(crate) fn intermediate_bytes(
             check_size(
                 html.len(),
                 context.limits.max_input_size,
-                "Intermediate document",
+                cold!("Intermediate document"),
             )?;
             let html = if context.host().is_sandboxed() {
                 weavon_embed::embed_resources_with_host(&html, context, host)?
@@ -84,9 +84,9 @@ pub(crate) fn run(
         }
         Engine::Groff | Engine::PdfRoff => {
             let flags = if plan.engine == Engine::Groff {
-                "-ms -Tpdf -e -t -k -KUTF-8"
+                cold!("-ms -Tpdf -e -t -k -KUTF-8")
             } else {
-                "-ms -mpdfmark -mspdf -e -t -k -KUTF-8 -i"
+                cold!("-ms -mpdfmark -mspdf -e -t -k -KUTF-8 -i")
             };
             invocation.arguments.extend(text_words(flags));
             if let Some(paper) = options.variables.get("papersize") {
@@ -130,11 +130,13 @@ impl Invocation<'_> {
             })
             .unwrap_or(&staging.root);
         self.arguments = if engine == Engine::LatexMk {
-            let mut a = text_words("-interaction=batchmode -halt-on-error -pdf -quiet");
+            let mut a = text_words(cold!("-interaction=batchmode -halt-on-error -pdf -quiet"));
             a.push(text_owned(weavon_ast::join_text!("-outdir=", directory)));
             a
         } else {
-            let mut a = text_words("-halt-on-error -interaction nonstopmode -output-directory");
+            let mut a = text_words(cold!(
+                "-halt-on-error -interaction nonstopmode -output-directory"
+            ));
             a.push(text_from(directory));
             a
         };
@@ -173,7 +175,9 @@ impl Invocation<'_> {
         options: &PdfOptions<'_>,
     ) -> Result<()> {
         let extension = engine.temp_file_extension().ok_or_else(|| {
-            Error::Pdf(text_from("The engine has no intermediate file extension."))
+            Error::Pdf(text_from(cold!(
+                "The engine has no intermediate file extension."
+            )))
         })?;
         let source = staging.caller_file(&weavon_ast::join_text!("0.", extension), input)?;
         let output = staging.caller_file("1.pdf", &[])?;
@@ -244,7 +248,7 @@ impl Invocation<'_> {
                 None => Ok(output.stdout),
             };
         }
-        Err(Error::Pdf(text_from("The PDF engine did not run.")))
+        Err(Error::Pdf(text_from(cold!("The PDF engine did not run."))))
     }
 }
 
@@ -279,13 +283,13 @@ pub(crate) fn check_process_output(
         check_size(
             output.stdout.len(),
             limits.max_resource_size,
-            "Engine standard output",
+            cold!("Engine standard output"),
         )?;
     }
     check_size(
         output.stderr.len(),
         limits.max_resource_size,
-        "Engine standard error",
+        cold!("Engine standard error"),
     )?;
     if let Some(stderr) = &mut options.stderr {
         let _ = stderr.write_all(&output.stderr);
