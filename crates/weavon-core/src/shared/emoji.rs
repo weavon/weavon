@@ -80,48 +80,83 @@ type Span = (u32, u32);
 /// inflates them on the first use.
 #[derive(Default)]
 struct Tables {
-    /// The inflated blob: one line `{flag}{alias}\t{emoji}\n` for each row.
+    /// Decoded emoji and alias strings.
     text: String,
     /// The aliases of `emojis` 0.1.5 and their emoji, sorted by alias.
     by_alias: Vec<(Span, Span)>,
-    /// Each emoji and its first alias, sorted by emoji: the index of the row
-    /// of `by_alias` with them.
-    alias_by_emoji: Vec<u32>,
+    /// Each emoji and its first alias, sorted by emoji.
+    alias_by_emoji: Vec<(Span, Span)>,
 }
 
 impl Tables {
     /// Reads the blob of `build.rs`: see `pack_emoji` there.
-    fn parse(text: String) -> Option<Self> {
-        let mut by_alias = Vec::new();
-        let mut first_rows = Vec::new();
-        let mut offset = 0usize;
-        for line in text.split_terminator('\n') {
-            let start = u32::try_from(offset).ok()?;
-            offset = offset.checked_add(line.len() + 1)?;
-            let (flag, rest) = line.split_at_checked(1)?;
-            let (alias, emoji) = rest.split_once('\t')?;
-            let alias_start = start.checked_add(1)?;
-            let alias_end = alias_start.checked_add(u32::try_from(alias.len()).ok()?)?;
-            let emoji_start = alias_end.checked_add(1)?;
-            let emoji_end = emoji_start.checked_add(u32::try_from(emoji.len()).ok()?)?;
-            match flag {
-                "+" => first_rows.push(u32::try_from(by_alias.len()).ok()?),
-                "-" => {}
-                _ => return None,
+    fn parse(raw: &[u8]) -> Option<Self> {
+        let mut reader = packed::Reader(raw);
+        let count = reader.count()?;
+        let mut text = String::new();
+        let mut emoji_spans = Vec::with_capacity(count);
+        let mut prev_first = 0u32;
+        for _ in 0..count {
+            let head = reader.varint()?;
+            let tail_len = (head & 7) as usize;
+            let first = prev_first.checked_add(head >> 3)?;
+            prev_first = first;
+            let start = u32::try_from(text.len()).ok()?;
+            text.push(char::from_u32(first)?);
+            for _ in 0..tail_len {
+                text.push(reader.char()?);
             }
-            by_alias.push(((alias_start, alias_end), (emoji_start, emoji_end)));
+            let end = u32::try_from(text.len()).ok()?;
+            emoji_spans.push((start, end));
         }
-        if !text.ends_with('\n') {
+
+        let alias_str = std::str::from_utf8(reader.0).ok()?;
+        if count > 0 && !alias_str.ends_with('\n') {
             return None;
         }
-        let mut tables = Self {
+        let base = text.len();
+        text.push_str(alias_str);
+
+        let mut by_alias = Vec::with_capacity(count);
+        let mut alias_by_emoji = Vec::with_capacity(count);
+        let mut offset = base;
+        let mut lines = alias_str.split_terminator('\n');
+        for emoji_span in emoji_spans {
+            let line = lines.next()?;
+            if line.is_empty() {
+                return None;
+            }
+            let mut pos = offset;
+            let mut first_alias = true;
+            for alias in line.split(',') {
+                if alias.is_empty() {
+                    return None;
+                }
+                let start = u32::try_from(pos).ok()?;
+                let end = start.checked_add(u32::try_from(alias.len()).ok()?)?;
+                let alias_span = (start, end);
+                by_alias.push((alias_span, emoji_span));
+                if first_alias {
+                    alias_by_emoji.push((emoji_span, alias_span));
+                    first_alias = false;
+                }
+                pos = pos.checked_add(alias.len() + 1)?;
+            }
+            offset = offset.checked_add(line.len() + 1)?;
+        }
+        if lines.next().is_some() {
+            return None;
+        }
+        by_alias.sort_cold_by(|&(a, _), &(b, _)| {
+            let sa = text.get(a.0 as usize..a.1 as usize).unwrap_or_default();
+            let sb = text.get(b.0 as usize..b.1 as usize).unwrap_or_default();
+            sa.cmp(sb)
+        });
+        Some(Self {
             text,
             by_alias,
-            alias_by_emoji: Vec::new(),
-        };
-        first_rows.sort_cold_by(|&a, &b| tables.row(a).1.cmp(tables.row(b).1));
-        tables.alias_by_emoji = first_rows;
-        Some(tables)
+            alias_by_emoji,
+        })
     }
 
     fn str(&self, (start, end): Span) -> &str {
@@ -131,16 +166,6 @@ impl Tables {
             .and_then(|(start, end)| self.text.get(start..end))
             .unwrap_or_default()
     }
-
-    /// Returns the alias and the emoji of a row of `by_alias`.
-    fn row(&self, index: u32) -> (&str, &str) {
-        usize::try_from(index)
-            .ok()
-            .and_then(|index| self.by_alias.get(index))
-            .map_or(("", ""), |&(alias, emoji)| {
-                (self.str(alias), self.str(emoji))
-            })
-    }
 }
 
 /// Returns the emoji tables. The first call inflates them.
@@ -149,10 +174,12 @@ fn tables() -> &'static Tables {
     TABLE_USES.set(TABLE_USES.get() + 1);
     static TABLES: OnceLock<Tables> = OnceLock::new();
     TABLES.get_or_init(|| {
-        crate::decompress_bwt(include_bytes!(concat!(env!("OUT_DIR"), "/emoji.bwt")))
-            .and_then(|raw| String::from_utf8(raw).ok())
-            .and_then(Tables::parse)
-            .unwrap_or_default()
+        crate::lzma_decompress_prefix(
+            include_bytes!(concat!(env!("OUT_DIR"), "/emoji.lzma")),
+            usize::MAX,
+        )
+        .and_then(|raw| Tables::parse(&raw))
+        .unwrap_or_default()
     })
 }
 
@@ -191,12 +218,12 @@ pub fn alias_from_emoji(emoji: &str) -> Option<&'static str> {
     let tables = tables();
     let index = tables
         .alias_by_emoji
-        .binary_search_by(|&index| tables.row(index).1.cmp(emoji))
+        .binary_search_by(|&(key, _)| tables.str(key).cmp(emoji))
         .ok()?;
     tables
         .alias_by_emoji
         .get(index)
-        .map(|&index| tables.row(index).0)
+        .map(|&(_, alias)| tables.str(alias))
 }
 
 /// Replaces each emoji in a text with its first alias.
@@ -272,35 +299,33 @@ mod tests {
     /// The emoji and the first alias of each row of `alias_by_emoji`.
     fn by_emoji() -> impl Iterator<Item = (&'static str, &'static str)> {
         let tables = tables();
-        tables.alias_by_emoji.iter().map(|&index| {
-            let (alias, emoji) = tables.row(index);
-            (emoji, alias)
-        })
+        tables
+            .alias_by_emoji
+            .iter()
+            .map(|&(emoji, alias)| (tables.str(emoji), tables.str(alias)))
     }
 
     #[test]
     fn tables_are_sorted_and_the_length_limit_holds() {
         let tables = tables();
         assert_eq!(tables.by_alias.len(), 1913);
-        assert!(
-            tables
-                .alias_by_emoji
-                .iter()
-                .all(|&row| usize::try_from(row).is_ok_and(|row| row < tables.by_alias.len()))
-        );
         assert!(by_alias().zip(by_alias().skip(1)).all(|(a, b)| a.0 < b.0));
         assert!(by_emoji().zip(by_emoji().skip(1)).all(|(a, b)| a.0 < b.0));
         let longest = by_emoji().map(|(emoji, _)| emoji.chars().count()).max();
         assert_eq!(longest, Some(MAX_EMOJI_CHARS));
     }
 
-    // A blob with a bad flag or a cut line gives no tables.
     #[test]
     fn a_damaged_blob_gives_no_tables() {
-        assert!(Tables::parse("+a\tb\n".to_owned()).is_some());
-        assert!(Tables::parse("*a\tb\n".to_owned()).is_none());
-        assert!(Tables::parse("+a\tb".to_owned()).is_none());
-        assert!(Tables::parse("+ab\n".to_owned()).is_none());
+        let mut valid = Vec::new();
+        valid.extend_from_slice(&1u32.to_le_bytes());
+        valid.push(0x80 | ((b'b' << 3) & 0x7F));
+        valid.push((b'b' as u32 >> 4) as u8);
+        valid.extend_from_slice(b"a\n");
+        assert!(Tables::parse(&valid).is_some());
+        assert!(Tables::parse(&valid[..valid.len() - 1]).is_none());
+        assert!(Tables::parse(&[1, 0, 0, 0]).is_none());
+        assert!(Tables::parse(&[1, 0, 0, 0, 0, b'\n']).is_none());
     }
 
     // The fingerprints of the two `[(&str, &str)]` tables before they were packed.

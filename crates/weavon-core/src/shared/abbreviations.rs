@@ -8,11 +8,9 @@
 
 use std::sync::OnceLock;
 
-use super::abbreviation_table::{ABBREVIATION_COUNT, unpack};
+use super::abbreviation_table::unpack;
 
-/// Zero-initialized in `.bss` so the binary stores no static `&str` pointers
-/// in `__DATA_CONST` for the loader to rebase at process start.
-static ABBREVIATIONS_CACHE: OnceLock<[&'static str; ABBREVIATION_COUNT]> = OnceLock::new();
+static ABBREVIATIONS_CACHE: OnceLock<Box<[&'static str]>> = OnceLock::new();
 
 /// Returns the default abbreviations, sorted by bytes.
 ///
@@ -26,12 +24,14 @@ static ABBREVIATIONS_CACHE: OnceLock<[&'static str; ABBREVIATION_COUNT]> = OnceL
 /// assert!(set.binary_search(&"mr.").is_err());
 /// ```
 pub fn default_abbreviations() -> &'static [&'static str] {
-    ABBREVIATIONS_CACHE.get_or_init(unpack).as_slice()
+    ABBREVIATIONS_CACHE.get_or_init(|| Box::new(unpack()))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::abbreviation_table::{ABBREVIATIONS_SPANS, ABBREVIATIONS_TEXT};
+    use super::super::abbreviation_table::{
+        ABBREVIATION_COUNT, ABBREVIATIONS_SPANS, ABBREVIATIONS_TEXT,
+    };
     use super::super::packed::{assert_valid, fingerprint};
     use super::*;
 

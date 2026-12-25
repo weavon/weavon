@@ -185,7 +185,11 @@ mod unix {
     pub(crate) struct Volume;
 
     pub(crate) fn entry_access(paths: &[&str]) -> io::Result<Vec<EntryAccess>> {
-        paths.iter().map(|path| entry(path)).collect()
+        let mut out = Vec::with_capacity(paths.len());
+        for &path in paths {
+            out.push(entry(path)?);
+        }
+        Ok(out)
     }
 
     #[cfg(target_os = "linux")]
@@ -202,7 +206,9 @@ mod unix {
         } else {
             path
         };
-        facts(entry, &volume_of(volume)?, |group| acl_writers(path, group))
+        facts(entry, &volume_of(volume)?, &mut |group| {
+            acl_writers(path, group)
+        })
     }
 
     #[cfg(target_os = "linux")]
@@ -211,7 +217,7 @@ mod unix {
         // `fgetxattr` refuses a file that `O_PATH` opened. This path names
         // the open file itself.
         let path = weavon_ast::join_text!("/proc/self/fd/", file.as_raw_fd());
-        facts(Entry::of_open(file)?, &open_volume(file)?, |group| {
+        facts(Entry::of_open(file)?, &open_volume(file)?, &mut |group| {
             acl_writers(&path, group).map_err(name_proc)
         })
     }
@@ -219,9 +225,9 @@ mod unix {
     #[cfg(any(target_os = "linux", test))]
     fn name_proc(error: io::Error) -> io::Error {
         match error.kind() {
-            io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied => io::Error::other(
-                "Weavon cannot read the access control list of an open file through /proc",
-            ),
+            io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied => io::Error::other(cold!(
+                "Weavon cannot read the access control list of an open file through /proc"
+            )),
             _ => error,
         }
     }
@@ -253,23 +259,23 @@ mod unix {
         // and the volume has no access control lists.
         const NO_LISTS: [&str; 3] = ["devfs", "exfat", "msdos"];
         if entry.kind() == PathKind::SymbolicLink {
-            return facts(entry, &volume()?, |_| Ok(Vec::new()));
+            return facts(entry, &volume()?, &mut |_| Ok(Vec::new()));
         }
         let path = number_path(entry.stat());
         match volume_of(&path) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let volume = volume()?;
-                facts(entry, &volume, |_| {
+                facts(entry, &volume, &mut |_| {
                     if NO_LISTS.contains(&volume.filesystem_type_name()) {
                         Ok(Vec::new())
                     } else {
-                        Err(io::Error::other(
-                            "the volume does not give the access control list of an open entry",
-                        ))
+                        Err(io::Error::other(cold!(
+                            "the volume does not give the access control list of an open entry"
+                        )))
                     }
                 })
             }
-            volume => facts(entry, &volume?, |group| acl_writers(&path, group)),
+            volume => facts(entry, &volume?, &mut |group| acl_writers(&path, group)),
         }
     }
 
@@ -283,13 +289,16 @@ mod unix {
         entry: Entry,
         volume: impl FnOnce() -> io::Result<Volume>,
     ) -> io::Result<EntryAccess> {
-        facts(entry, &volume()?, |group| acl_writers("the entry", group))
+        facts(entry, &volume()?, &mut |group| {
+            acl_writers("the entry", group)
+        })
     }
 
+    #[inline(never)]
     fn facts(
         entry: Entry,
         volume: &Volume,
-        acl_writers: impl FnOnce(&str) -> io::Result<Vec<Principal>>,
+        acl_writers: &mut dyn FnMut(&str) -> io::Result<Vec<Principal>>,
     ) -> io::Result<EntryAccess> {
         use nix::unistd::{Gid, Group, Uid, User};
         let (kind, stat) = (entry.kind(), entry.stat());
@@ -302,9 +311,9 @@ mod unix {
             .flatten()
             .map_or_else(|| stat.st_gid.to_string(), |group| group.name);
         if network_volume(volume) {
-            return Err(io::Error::other(
-                "the entry is on a network volume, and only its server knows who can change it",
-            ));
+            return Err(io::Error::other(cold!(
+                "the entry is on a network volume, and only its server knows who can change it"
+            )));
         }
         let acl_writers = if kind == PathKind::SymbolicLink {
             Vec::new()
@@ -419,7 +428,7 @@ mod unix {
         let unreadable = || {
             io::Error::new(
                 io::ErrorKind::InvalidData,
-                "the entry has an access control list that Weavon cannot read",
+                cold!("the entry has an access control list that Weavon cannot read"),
             )
         };
         let mut writers = match xattr(path, "system.nfs4_acl")? {

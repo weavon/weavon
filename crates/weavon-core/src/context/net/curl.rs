@@ -145,19 +145,54 @@ pub(crate) fn system_resolve_with_timeout(
             "the request timed out during host resolution",
         ));
     }
+    let Some(deadline) = std::time::Instant::now().checked_add(limit) else {
+        return system_resolve(host, port);
+    };
     let host_owned = host.to_owned();
-    let (tx, rx) = std::sync::mpsc::channel();
+    let slot = std::sync::Arc::new((
+        std::sync::Mutex::new(None::<io::Result<Vec<IpAddr>>>),
+        std::sync::Condvar::new(),
+    ));
+    let worker = std::sync::Arc::clone(&slot);
     std::thread::Builder::new()
         .name("weavon-dns".to_owned())
         .spawn(move || {
-            let _ = tx.send(system_resolve(&host_owned, port));
+            let res = system_resolve(&host_owned, port);
+            let (lock, cvar) = &*worker;
+            let mut guard = lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *guard = Some(res);
+            cvar.notify_one();
         })?;
-    match rx.recv_timeout(limit) {
-        Ok(result) => result,
-        Err(_) => Err(io::Error::new(
-            io::ErrorKind::TimedOut,
-            "the request timed out during host resolution",
-        )),
+    let (lock, cvar) = &*slot;
+    let mut guard = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    loop {
+        if let Some(result) = guard.take() {
+            return result;
+        }
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the request timed out during host resolution",
+            ));
+        }
+        let (next, waited) = cvar
+            .wait_timeout(guard, left)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard = next;
+        if let Some(result) = guard.take() {
+            return result;
+        }
+        if waited.timed_out() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the request timed out during host resolution",
+            ));
+        }
     }
 }
 
@@ -169,8 +204,8 @@ pub(crate) fn system_resolve_with_timeout(
 /// the host name with the system resolver under [`FetchRequest::timeout`],
 /// or under `idle_timeout` without one. `curl` stops when no data arrives
 /// for `idle_timeout`.
-pub(crate) fn curl_fetch_once<H: Host + ?Sized>(
-    host: &mut H,
+pub(crate) fn curl_fetch_once(
+    host: &mut dyn Host,
     request: &FetchRequest<'_>,
     idle_timeout: Option<Duration>,
 ) -> Result<FetchResponse> {
@@ -201,15 +236,19 @@ impl CurlCall {
     }
 }
 
-fn curl_call<H: Host + ?Sized>(
-    host: &mut H,
+#[inline(never)]
+fn curl_call(
+    host: &mut dyn Host,
     request: &FetchRequest<'_>,
     idle_timeout: Option<Duration>,
-    resolve: impl FnOnce(&str, u16) -> io::Result<Vec<IpAddr>>,
+    resolve: &mut dyn FnMut(&str, u16) -> io::Result<Vec<IpAddr>>,
 ) -> Result<CurlCall> {
     let url = request.url;
     if http_scheme(url).is_none() {
-        return Err(http_error(url, "only http and https URLs can be fetched"));
+        return Err(http_error(
+            url,
+            cold!("only http and https URLs can be fetched"),
+        ));
     }
     let started = now();
     let pin = pin_address(url, request.addresses, resolve)?;
@@ -218,7 +257,7 @@ fn curl_call<H: Host + ?Sized>(
         let elapsed = now().map_or(Duration::ZERO, |t| t.saturating_duration_since(start));
         let left = limit.saturating_sub(elapsed);
         if left.is_zero() {
-            return Err(http_error(url, "the request timed out"));
+            return Err(http_error(url, cold!("the request timed out")));
         }
         effective_request.timeout = Some(left);
     }
@@ -238,7 +277,7 @@ fn curl_call<H: Host + ?Sized>(
     );
     let path_variable = host.environment_variable("PATH").unwrap_or_default();
     let program = crate::context::start::find_on_absolute_path("curl", &path_variable, host)
-        .ok_or_else(|| http_error(url, "the curl program is not available"))?;
+        .ok_or_else(|| http_error(url, cold!("the curl program is not available")))?;
     Ok(CurlCall {
         program,
         arguments,
@@ -250,17 +289,18 @@ fn curl_call<H: Host + ?Sized>(
 fn too_large(url: &str, max_bytes: u64) -> Error {
     http_error(
         url,
-        weavon_ast::join_text!("the response exceeds ", max_bytes, " bytes"),
+        say!("the response exceeds {} bytes", display: max_bytes),
     )
 }
 
 fn start_error(url: &str, error: &io::Error) -> Error {
     match error.kind() {
-        io::ErrorKind::NotFound => http_error(url, "the curl program is not available"),
-        _ => http_error(url, weavon_ast::join_text!("curl: ", error)),
+        io::ErrorKind::NotFound => http_error(url, cold!("the curl program is not available")),
+        _ => http_error(url, say!("curl: {}", display: error)),
     }
 }
 
+#[inline(never)]
 fn check_transfer(
     url: &str,
     max_bytes: u64,
@@ -274,13 +314,13 @@ fn check_transfer(
             63 => too_large(url, max_bytes),
             _ if messages.is_empty() => http_error(
                 url,
-                weavon_ast::join_text!("curl failed with exit code ", exit_code),
+                say!("curl failed with exit code {}", display: exit_code),
             ),
             _ => http_error(url, messages),
         });
     }
-    let metadata =
-        metadata.ok_or_else(|| http_error(url, "curl did not report the response status"))?;
+    let metadata = metadata
+        .ok_or_else(|| http_error(url, cold!("curl did not report the response status")))?;
     if let Some(pin) = pin {
         let peer = metadata
             .remote_ip
@@ -289,7 +329,7 @@ fn check_transfer(
         if peer != Some(pin.ip) {
             return Err(http_error(
                 url,
-                "curl connected to an address that was not checked",
+                cold!("curl connected to an address that was not checked"),
             ));
         }
     }
@@ -297,11 +337,30 @@ fn check_transfer(
 }
 
 /// [`curl_fetch_once`] with the resolver `resolve`.
-pub(crate) fn curl_fetch_once_with<H: Host + ?Sized>(
-    host: &mut H,
+pub(crate) fn curl_fetch_once_with(
+    host: &mut dyn Host,
     request: &FetchRequest<'_>,
     idle_timeout: Option<Duration>,
     resolve: impl FnOnce(&str, u16) -> io::Result<Vec<IpAddr>>,
+) -> Result<FetchResponse> {
+    let mut resolve = Some(resolve);
+    curl_fetch_once_dyn(
+        host,
+        request,
+        idle_timeout,
+        &mut |h, p| match resolve.take() {
+            Some(f) => f(h, p),
+            None => Ok(Vec::new()),
+        },
+    )
+}
+
+#[inline(never)]
+fn curl_fetch_once_dyn(
+    host: &mut dyn Host,
+    request: &FetchRequest<'_>,
+    idle_timeout: Option<Duration>,
+    resolve: &mut dyn FnMut(&str, u16) -> io::Result<Vec<IpAddr>>,
 ) -> Result<FetchResponse> {
     let url = request.url;
     let call = curl_call(host, request, idle_timeout, resolve)?;
@@ -369,7 +428,7 @@ pub(crate) fn native_fetch_stream(
 
 fn check_network(network: NetworkPolicy, url: &str) -> Result<()> {
     match network {
-        NetworkPolicy::Disabled => Err(http_error(url, "network access is not available")),
+        NetworkPolicy::Disabled => Err(http_error(url, cold!("network access is not available"))),
         NetworkPolicy::Enabled => Ok(()),
     }
 }
@@ -377,7 +436,10 @@ fn check_network(network: NetworkPolicy, url: &str) -> Result<()> {
 fn check_hop(guard: &NetworkGuard, url: &str) -> Result<()> {
     match http_scheme(url) {
         Some(_) => check_native_url_guard(guard, url),
-        None => Err(http_error(url, "only http and https URLs can be fetched")),
+        None => Err(http_error(
+            url,
+            cold!("only http and https URLs can be fetched"),
+        )),
     }
 }
 
@@ -395,7 +457,7 @@ pub(crate) fn curl_stream_once(
         &mut NativeHost,
         request,
         Some(idle_timeout),
-        |host, port| system_resolve_with_timeout(host, port, Some(timeout)),
+        &mut |host, port| system_resolve_with_timeout(host, port, Some(timeout)),
     )?;
     call.arguments.extend(crate::shared::text_words(
         "--include --suppress-connect-headers --speed-limit 1 --speed-time",
@@ -405,11 +467,16 @@ pub(crate) fn curl_stream_once(
     ));
     let mut child =
         start_process(&call.process(request)).map_err(|error| start_error(url, &error))?;
-    let stderr = child.stderr.take();
+    let mut stderr = child.stderr.take();
     let mut body = CurlBody {
         stdout: child.stdout.take().map(BufReader::new),
         stderr: Some(std::thread::spawn(move || {
-            read_process_pipe(stderr, Some(MAX_STDERR_BYTES), "Standard error", None)
+            read_process_pipe(
+                stderr.as_mut().map(|p| p as &mut dyn Read),
+                Some(MAX_STDERR_BYTES),
+                "Standard error",
+                None,
+            )
         })),
         child,
         url: url.to_owned(),
@@ -629,6 +696,28 @@ mod tests {
         assert!(
             offline
                 .fetch_stream(&FetchRequest::new(refused, &[]))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn max_duration_timeout_does_not_panic_in_dns_resolution_or_fetch() {
+        let resolved = system_resolve_with_timeout("127.0.0.1", 80, Some(Duration::MAX))
+            .expect("literal loopback resolves with Duration::MAX timeout");
+        assert!(resolved.iter().any(IpAddr::is_loopback));
+
+        let mut host =
+            crate::context::GuardedNativeHost::for_mode(crate::CompatMode::Native, false, &[]);
+        let mut req = FetchRequest::new("http://localhost:1/", &[]);
+        req.timeout = Some(Duration::MAX);
+        assert!(host.fetch(&req).is_err());
+
+        req.timeout = Some(Duration::from_secs(u64::MAX));
+        assert!(host.fetch(&req).is_err());
+
+        let idle_req = FetchRequest::new("http://localhost:1/", &[]);
+        assert!(
+            host.fetch_with_idle(&idle_req, Some(Duration::MAX))
                 .is_err()
         );
     }

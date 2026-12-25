@@ -10,6 +10,8 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+#[macro_use]
+mod cold_text;
 mod bwt;
 pub mod byte_source;
 pub mod cfb;
@@ -118,6 +120,6 @@ pub fn compile_default_template(
         .map(Some)
         .map_err(|error| match error {
             weavon_templates::CompileError::Partial(error) => error,
-            other => Error::Template(format!("{other}").into()),
+            other => Error::Template(other.to_string().into()),
         })
 }

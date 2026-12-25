@@ -14,10 +14,11 @@ use weavon_ast::Text;
 use super::open_folder::OpenFolder;
 use super::{Host, PathKind, Timestamp};
 
-pub(super) fn too_large(max_bytes: impl std::fmt::Display) -> io::Error {
+#[inline(never)]
+pub(super) fn too_large(max_bytes: u64) -> io::Error {
     io::Error::new(
         io::ErrorKind::FileTooLarge,
-        weavon_ast::join_text!("the file is larger than ", max_bytes, " bytes"),
+        say!("the file is larger than {} bytes", display: max_bytes),
     )
 }
 
@@ -90,7 +91,7 @@ pub(super) fn validate_relative_media_path(rel_path: &str) -> io::Result<(&str, 
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            weavon_ast::join_text!("unsafe media extraction path: ", rel_path),
+            say!("unsafe media extraction path: {}", rel_path),
         ));
     }
     Ok((filename, dirs))
@@ -108,7 +109,7 @@ pub(super) fn media_root(root_dir: &str) -> io::Result<&str> {
         Some(root) if !root.is_empty() => Ok(root),
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "empty media extraction directory",
+            cold!("empty media extraction directory"),
         )),
     }
 }
@@ -213,7 +214,7 @@ pub(super) fn replace_media_file(
         Some(_) => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "media destination is not a regular file",
+                cold!("media destination is not a regular file"),
             ));
         }
     }
@@ -313,13 +314,13 @@ pub(super) fn require_regular(file: std::fs::File, path: &Path) -> io::Result<st
     if meta.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::IsADirectory,
-            weavon_ast::join_text!(path.display(), ": is a directory"),
+            say!("{}: is a directory", display: path.display()),
         ));
     }
     if !meta.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            weavon_ast::join_text!(path.display(), ": not a regular file"),
+            say!("{}: not a regular file", display: path.display()),
         ));
     }
     Ok(file)
@@ -335,11 +336,11 @@ pub fn read_regular_nofollow_file(path: &Path, max_bytes: Option<usize>) -> io::
         Some(max) => {
             let limit = u64::try_from(max).unwrap_or(u64::MAX);
             if file.metadata()?.len() > limit {
-                return Err(too_large(max));
+                return Err(too_large(limit));
             }
             file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
             if bytes.len() > max {
-                return Err(too_large(max));
+                return Err(too_large(limit));
             }
         }
         None => {
@@ -355,7 +356,7 @@ pub(super) fn read_open_file(file: std::fs::File, max_bytes: Option<usize>) -> i
     let mut bytes = Vec::new();
     file.take(limit).read_to_end(&mut bytes)?;
     match max_bytes {
-        Some(max) if bytes.len() > max => Err(too_large(max)),
+        Some(max) if bytes.len() > max => Err(too_large(max as u64)),
         _ => Ok(bytes),
     }
 }
@@ -393,7 +394,7 @@ pub fn read_real_file_limited(path: &str, max_bytes: usize) -> io::Result<Vec<u8
     file.take(limit - bytes.len() as u64)
         .read_to_end(&mut bytes)?;
     if bytes.len() > max_bytes {
-        return Err(too_large(max_bytes));
+        return Err(too_large(max_bytes as u64));
     }
     Ok(bytes)
 }
@@ -539,12 +540,16 @@ fn open_input(path: &str) -> io::Result<(Vec<u8>, std::fs::File)> {
     }
     let descriptor = is_open_descriptor(path);
     if !(kind.is_fifo() || descriptor && (kind.is_socket() || file.is_terminal())) {
-        return Err(refused("not a regular file"));
+        return Err(refused(cold!("not a regular file")));
     }
     if !descriptor {
         let mut first = [0];
         match file.read(&mut first) {
-            Ok(0) => return Err(refused("not a regular file, but a pipe without a writer")),
+            Ok(0) => {
+                return Err(refused(cold!(
+                    "not a regular file, but a pipe without a writer"
+                )));
+            }
             Ok(_) => start.extend(first),
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
             Err(error) => return Err(error),
@@ -575,14 +580,14 @@ fn is_open_descriptor(path: &str) -> bool {
 pub(super) fn unsupported(path: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::Unsupported,
-        weavon_ast::join_text!(path, ": file access is not available"),
+        say!("{}: file access is not available", path),
     )
 }
 
 pub(super) fn not_available(what: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::Unsupported,
-        weavon_ast::join_text!(what, ": system access is not available"),
+        say!("{}: system access is not available", what),
     )
 }
 
@@ -591,7 +596,7 @@ pub(super) fn copy_real_file(from: &str, to: &str) -> io::Result<()> {
     let Some(name) = destination.file_name() else {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            weavon_ast::join_text!(to, ": the destination has no file name"),
+            say!("{}: the destination has no file name", to),
         ));
     };
     let folder = match destination.parent() {
@@ -616,16 +621,18 @@ pub(super) fn make_writable(path: &Path) {
 }
 
 pub(super) fn list_real_directory(path: &str) -> io::Result<Vec<Text>> {
-    std::fs::read_dir(path)?
-        .map(|entry| name_text(entry?.file_name()))
-        .collect()
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(path)? {
+        out.push(name_text(entry?.file_name())?);
+    }
+    Ok(out)
 }
 
 pub(super) fn name_text(name: std::ffi::OsString) -> io::Result<Text> {
     name.into_string().map(Text::from).map_err(|name| {
         io::Error::new(
             io::ErrorKind::InvalidData,
-            weavon_ast::join_text!(name.display(), ": the name is not UTF-8"),
+            say!("{}: the name is not UTF-8", display: name.display()),
         )
     })
 }
@@ -754,7 +761,7 @@ impl Host for PureHost {
     fn read_file_limited(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
         let bytes = self.lookup(path).ok_or_else(|| not_found(path))?;
         if bytes.len() > max_bytes {
-            return Err(too_large(max_bytes));
+            return Err(too_large(max_bytes as u64));
         }
         Ok(bytes.clone())
     }

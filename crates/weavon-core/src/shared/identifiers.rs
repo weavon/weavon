@@ -10,13 +10,17 @@
 //! has different rules ([`commonmark_auto_identifier`],
 //! [`CommonmarkIdentifierSet`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use weavon_ast::slicing::EditExt as _;
 
 use weavon_ast::ucd::{self, GeneralCategory};
 use weavon_ast::{Attr, Inline, Text};
 
 use super::emoji::replace_emoji_with_aliases;
+use std::sync::OnceLock;
+
+use super::packed::Reader;
+#[cfg(test)]
 use super::tables::PANDOC_ASCII;
 use super::text::{Purpose, identifier_text, is_html_break};
 use crate::{Extension, Extensions};
@@ -108,15 +112,46 @@ enum AsciiFold {
     Commonmark,
 }
 
+fn pandoc_ascii() -> &'static [(u16, u8)] {
+    static TABLE: OnceLock<Vec<(u16, u8)>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let Some(raw) = crate::lzma_decompress_prefix(
+            include_bytes!(concat!(env!("OUT_DIR"), "/pandoc_ascii.lzma")),
+            usize::MAX,
+        ) else {
+            return Vec::new();
+        };
+        let mut reader = Reader(&raw);
+        let Some(count) = reader.count() else {
+            return Vec::new();
+        };
+        let mut cps = Vec::with_capacity(count);
+        let mut prev = 0u32;
+        for _ in 0..count {
+            let Some(delta) = reader.varint() else {
+                return Vec::new();
+            };
+            prev = prev.saturating_add(delta);
+            let Ok(cp) = u16::try_from(prev) else {
+                return Vec::new();
+            };
+            cps.push(cp);
+        }
+        let Some(values) = reader.bytes(count) else {
+            return Vec::new();
+        };
+        cps.into_iter().zip(values.iter().copied()).collect()
+    })
+}
+
 fn ascii_form(mode: AsciiFold, c: char) -> Option<char> {
     if mode == AsciiFold::None || c.is_ascii() {
         return Some(c);
     }
     let cp = u16::try_from(u32::from(c)).ok()?;
-    let index = PANDOC_ASCII
-        .binary_search_by_key(&cp, |&[lo, hi, _]| u16::from_le_bytes([lo, hi]))
-        .ok()?;
-    let byte = PANDOC_ASCII.get(index)?[2];
+    let table = pandoc_ascii();
+    let index = table.binary_search_by_key(&cp, |&(code, _)| code).ok()?;
+    let byte = table.get(index)?.1;
     if mode == AsciiFold::Commonmark && (byte & 0x80) == 0 {
         return None;
     }
@@ -643,7 +678,7 @@ pub fn commonmark_auto_identifier(inlines: &[Inline], extensions: Extensions) ->
     sink.finish()
 }
 
-fn push_usize(out: &mut String, mut n: usize) {
+pub(super) fn push_usize(out: &mut String, mut n: usize) {
     let mut buf = [0u8; 20];
     let mut i = buf.len();
     loop {
@@ -674,8 +709,7 @@ fn push_usize(out: &mut String, mut n: usize) {
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct IdentifierSet {
-    used: HashSet<Text>,
-    next_suffix: HashMap<Text, usize>,
+    used: HashMap<Text, usize>,
     #[cfg(test)]
     probes: usize,
 }
@@ -703,10 +737,11 @@ impl IdentifierSet {
     /// assert!(!ids.register("a-1"));
     /// ```
     pub fn register(&mut self, id: &str) -> bool {
-        if self.used.contains(id) {
+        if self.used.contains_key(id) {
             return false;
         }
-        self.used.insert(super::text_from(id))
+        self.used.insert(super::text_from(id), 1);
+        true
     }
 
     /// Returns a unique identifier for `base` and records it.
@@ -722,15 +757,14 @@ impl IdentifierSet {
     /// ```
     pub fn unique(&mut self, base: &str) -> Text {
         let base = if base.is_empty() { "section" } else { base };
-        if !self.used.contains(base) {
+        let Some(next_slot) = self.used.get_mut(base) else {
             let text = super::text_from(base);
-            self.used.insert(text.clone());
+            self.used.insert(text.clone(), 1);
             return text;
-        }
-        let next = match self.next_suffix.get_mut(base) {
-            Some(next) => next,
-            None => self.next_suffix.entry(super::text_from(base)).or_insert(1),
         };
+        let initial_next = *next_slot;
+        *next_slot = initial_next + 1;
+        let mut next = initial_next;
         let mut candidate = String::with_capacity(base.len() + 12);
         candidate.push_str(base);
         candidate.push('-');
@@ -741,11 +775,16 @@ impl IdentifierSet {
                 self.probes += 1;
             }
             candidate.truncate_at(prefix_len);
-            push_usize(&mut candidate, *next);
-            *next += 1;
-            if !self.used.contains(candidate.as_str()) {
+            push_usize(&mut candidate, next);
+            next += 1;
+            if !self.used.contains_key(candidate.as_str()) {
+                if next != initial_next + 1
+                    && let Some(slot) = self.used.get_mut(base)
+                {
+                    *slot = next;
+                }
                 let text = super::text_from(&candidate);
-                self.used.insert(text.clone());
+                self.used.insert(text.clone(), 1);
                 return text;
             }
         }
@@ -868,6 +907,12 @@ mod tests {
             PANDOC_ASCII.iter().filter(|e| (e[2] & 0x80) != 0).count(),
             381
         );
+        let unpacked = pandoc_ascii();
+        assert_eq!(unpacked.len(), PANDOC_ASCII.len());
+        for (&(cp, byte), &[lo, hi, expected]) in unpacked.iter().zip(PANDOC_ASCII.iter()) {
+            assert_eq!(cp, u16::from_le_bytes([lo, hi]));
+            assert_eq!(byte, expected);
+        }
     }
 
     // <!-- fact:pandoc_version -->Pandoc 3.14<!-- /fact -->, `-f markdown`: U+1C89 is new in Unicode 16.0 and goes; U+0131 gives `i`.

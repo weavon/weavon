@@ -3,8 +3,6 @@
     reason = "`NativeHost` makes the real file system, environment and process calls"
 )]
 
-use weavon_ast::slicing::SliceExt as _;
-
 use std::io;
 use std::sync::OnceLock;
 
@@ -620,22 +618,28 @@ fn run_process_inner(
     };
     check_abort(false)?;
     let mut child = start_process(request)?;
-    let (ready, done) = std::sync::mpsc::channel();
+    let collector = PipeCollector::new(2);
     spawn_pipe_reader(
         0,
-        child.stdout.take(),
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn io::Read + Send>),
         request.max_stdout_bytes,
         "Standard output",
         idle_timeout.map(|_| (started, Arc::clone(&last_activity_ms))),
-        ready.clone(),
+        collector.clone(),
     );
     spawn_pipe_reader(
         1,
-        child.stderr.take(),
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn io::Read + Send>),
         request.max_stderr_bytes,
         "Standard error",
         None,
-        ready,
+        collector.clone(),
     );
     let stop = |child: &mut std::process::Child, error: io::Error| {
         let _ = child.kill();
@@ -648,14 +652,8 @@ fn run_process_inner(
     let mut finished = 0;
     let mut stdout_done = false;
     while finished < 2 {
-        let received = match step {
-            Some(step) => done.recv_timeout(step),
-            None => done
-                .recv()
-                .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected),
-        };
-        match received {
-            Ok((index, Ok(bytes))) => {
+        match collector.recv(step) {
+            PipeRecv::Item(index, Ok(bytes)) => {
                 if index == 0 {
                     stdout_done = true;
                 }
@@ -664,13 +662,13 @@ fn run_process_inner(
                 }
                 finished += 1;
             }
-            Ok((_, Err(error))) => return stop(&mut child, error),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            PipeRecv::Item(_, Err(error)) => return stop(&mut child, error),
+            PipeRecv::Timeout => {
                 if let Err(error) = check_abort(stdout_done) {
                     return stop(&mut child, error);
                 }
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            PipeRecv::Disconnected => {
                 return stop(
                     &mut child,
                     io::Error::other("process pipe channel disconnected"),
@@ -699,68 +697,6 @@ fn run_process_inner(
     })
 }
 
-/// Reads a pipe of a child process on a detached thread and sends the bytes
-/// with the index of the pipe.
-fn spawn_pipe_reader(
-    index: usize,
-    pipe: Option<impl io::Read + Send + 'static>,
-    limit: Option<u64>,
-    name: &'static str,
-    activity: Option<(
-        std::time::Instant,
-        std::sync::Arc<std::sync::atomic::AtomicU64>,
-    )>,
-    ready: std::sync::mpsc::Sender<(usize, io::Result<Vec<u8>>)>,
-) {
-    std::thread::spawn(move || {
-        let _ = ready.send((index, read_process_pipe(pipe, limit, name, activity)));
-    });
-}
-
-/// Reads a pipe of a child process in chunks, enforcing an optional byte limit
-/// and updating `activity` on each received chunk.
-pub(super) fn read_process_pipe(
-    pipe: Option<impl io::Read>,
-    limit: Option<u64>,
-    name: &str,
-    activity: Option<(
-        std::time::Instant,
-        std::sync::Arc<std::sync::atomic::AtomicU64>,
-    )>,
-) -> io::Result<Vec<u8>> {
-    use std::sync::atomic::Ordering;
-
-    let mut bytes = Vec::new();
-    let Some(mut pipe) = pipe else {
-        return Ok(bytes);
-    };
-    let mut chunk = [0u8; 16384];
-    loop {
-        match io::Read::read(&mut pipe, &mut chunk) {
-            Ok(0) => break,
-            Ok(n) => {
-                if let Some((started, ref last_ms)) = activity {
-                    let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-                    last_ms.store(elapsed, Ordering::Relaxed);
-                }
-                if let Some(limit) = limit {
-                    let new_len = (bytes.len() as u64).saturating_add(n as u64);
-                    if new_len > limit {
-                        return Err(io::Error::new(
-                            io::ErrorKind::FileTooLarge,
-                            weavon_ast::join_text!(name, " exceeds ", limit, " bytes."),
-                        ));
-                    }
-                }
-                bytes.extend_from_slice(chunk.at(..n));
-            }
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(bytes)
-}
-
 #[cfg(unix)]
 pub(super) fn exit_code(status: std::process::ExitStatus) -> i32 {
     use std::os::unix::process::ExitStatusExt;
@@ -774,6 +710,10 @@ pub(super) fn exit_code(status: std::process::ExitStatus) -> i32 {
 pub(super) fn exit_code(status: std::process::ExitStatus) -> i32 {
     status.code().unwrap_or(-1)
 }
+
+pub(super) use super::native_pipe::{
+    PipeCollector, PipeRecv, read_process_pipe, spawn_pipe_reader,
+};
 
 /// A [`NativeHost`] with a [`NetworkPolicy`] of its own.
 ///

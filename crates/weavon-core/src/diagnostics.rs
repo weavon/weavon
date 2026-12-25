@@ -818,6 +818,16 @@ pub fn did_you_mean<'a>(
     input: &str,
     candidates: impl IntoIterator<Item = &'a str>,
 ) -> Option<&'a str> {
+    let mut iter = candidates.into_iter();
+    did_you_mean_dyn(input, &mut iter)
+}
+
+#[cold]
+#[inline(never)]
+fn did_you_mean_dyn<'a>(
+    input: &str,
+    candidates: &mut dyn Iterator<Item = &'a str>,
+) -> Option<&'a str> {
     let wanted = normalize_name(input);
     if wanted.is_empty() {
         return None;
