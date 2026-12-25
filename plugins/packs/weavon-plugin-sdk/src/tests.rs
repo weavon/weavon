@@ -1,9 +1,12 @@
 use std::io::Write;
 
-use super::{Error, Failure, Input, MAX_READ, Output, run_on_bytes};
+use super::{
+    Error, Failure, Input, MAX_READ, Output, RESTRICTED_FUEL, is_sufficient, known_fuel,
+    run_on_bytes,
+};
 
 fn input(len: usize) -> Input {
-    Input::from_bytes((0..len).map(|i| i as u8).collect())
+    Input::from_bytes((0..len).map(|i| i as u8).collect(), RESTRICTED_FUEL)
 }
 
 #[test]
@@ -52,6 +55,7 @@ fn read_slice_at_refuses_a_range_that_is_larger_than_the_memory() {
     let len = u64::MAX;
     let input = Input {
         len,
+        fuel: RESTRICTED_FUEL,
         bytes: Vec::new(),
     };
     let result = input.read_slice_at(0, len, len);
@@ -113,4 +117,29 @@ fn a_write_of_one_large_piece_passes_the_buffer_unchanged() {
     assert_eq!(&run.output[..4], b"head");
     assert_eq!(&run.output[4..100_004], large.as_slice());
     assert_eq!(&run.output[100_004..], b"tail");
+}
+
+#[test]
+fn a_budget_scales_with_the_fuel_of_the_host_and_never_overflows() {
+    let scale = |fuel, units| Input::from_bytes(Vec::new(), fuel).scale(units);
+    assert_eq!(scale(RESTRICTED_FUEL, 18_000_000), 18_000_000);
+    assert_eq!(scale(500_000_000, 18_000_000), 360_000_000);
+    assert_eq!(scale(1_000_000, 18_000_000), 720_000);
+    assert_eq!(scale(u64::MAX, 50_000_000), u64::MAX);
+}
+
+#[test]
+fn a_step_leaves_a_part_of_the_used_fuel() {
+    assert!(is_sufficient(1_000, 1_000, 1_000));
+    assert!(!is_sufficient(1_000, 1_000, 1_001));
+    assert!(is_sufficient(1_000, 500, 480));
+    assert!(!is_sufficient(1_000, 500, 481));
+    assert!(!is_sufficient(1_000, 500, u64::MAX));
+}
+
+#[test]
+fn a_host_that_tells_no_fuel_gives_no_known_fuel() {
+    assert_eq!([0, -1, i64::MIN].map(known_fuel), [None; 3]);
+    assert_eq!(known_fuel(1), Some(1));
+    assert_eq!(known_fuel(i64::MAX), Some(i64::MAX as u64));
 }
