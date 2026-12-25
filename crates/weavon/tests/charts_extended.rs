@@ -275,7 +275,7 @@ fn pie_slices_go_clockwise_from_the_top() {
         "the first slice starts at the top"
     );
     assert!(
-        close(n[9], cx) && close(n[10], cy + r),
+        close(n[n.len() - 2], cx) && close(n[n.len() - 1], cy + r),
         "half of the pie ends at the bottom"
     );
     assert_eq!(&n[6..9], [0.0, 0.0, 1.0], "a half slice is not a large arc");
@@ -314,6 +314,153 @@ fn donut_slices_leave_a_hole_and_one_slice_is_a_full_ring() {
         close(n[11], n[2] * 0.3),
         "the hole has 0.3 of the radius: {d}"
     );
+}
+
+/// Returns the points of an SVG path of `M`, `L`, `A` and `Z` commands. Each
+/// arc becomes 64 chords, with the center from SVG 1.1 appendix F.6.5.
+fn flatten(d: &str) -> Vec<(f64, f64)> {
+    let mut points: Vec<(f64, f64)> = Vec::new();
+    let starts: Vec<usize> = d
+        .char_indices()
+        .filter(|(_, c)| c.is_ascii_uppercase())
+        .map(|(i, _)| i)
+        .collect();
+    for (i, &start) in starts.iter().enumerate() {
+        let command = &d[start..starts.get(i + 1).copied().unwrap_or(d.len())];
+        let n = path_numbers(command);
+        match command.as_bytes()[0] {
+            b'M' | b'L' => points.push((n[0], n[1])),
+            b'A' => {
+                let (x1, y1) = *points.last().unwrap();
+                let (r, large, sweep, x2, y2) = (n[0], n[3], n[4], n[5], n[6]);
+                assert!((x1, y1) != (x2, y2), "a renderer omits this arc: {d}");
+                let (dx, dy) = ((x1 - x2) / 2.0, (y1 - y2) / 2.0);
+                let half_chord = dx.hypot(dy);
+                let r = r.max(half_chord);
+                let side = if large == sweep { -1.0 } else { 1.0 };
+                let k = side * ((r * r / (half_chord * half_chord)) - 1.0).max(0.0).sqrt();
+                let (cx, cy) = ((x1 + x2) / 2.0 + k * dy, (y1 + y2) / 2.0 - k * dx);
+                let from = (y1 - cy).atan2(x1 - cx);
+                let turn = (y2 - cy).atan2(x2 - cx) - from;
+                let tau = std::f64::consts::TAU;
+                let turn = if sweep == 1.0 {
+                    turn.rem_euclid(tau)
+                } else {
+                    turn.rem_euclid(tau) - tau
+                };
+                points.extend((1..=64).map(|i| {
+                    let angle = from + turn * f64::from(i) / 64.0;
+                    (cx + r * angle.cos(), cy + r * angle.sin())
+                }));
+            }
+            _ => {}
+        }
+    }
+    points
+}
+
+fn area(points: &[(f64, f64)]) -> f64 {
+    let next = points.iter().cycle().skip(1);
+    let sum: f64 = points
+        .iter()
+        .zip(next)
+        .map(|(a, b)| a.0 * b.1 - b.0 * a.1)
+        .sum();
+    sum.abs() / 2.0
+}
+
+#[test]
+fn a_dominant_slice_keeps_its_area_and_its_hole() {
+    for (head, center, radius, hole) in [
+        ("type: pie\n", (320.0, 206.0), 158.0, 0.0),
+        ("type: donut\n", (320.0, 206.0), 158.0, 0.55),
+        (
+            "type: donut\ninner_radius: 0.1\nwidth: 240\nheight: 180\n",
+            (120.0, 106.0),
+            58.0,
+            0.1,
+        ),
+    ] {
+        for data in [
+            vec![20_000.0, 1.0],
+            vec![1.0, 20_000.0, 1.0],
+            vec![12_000.0, 1.0],
+            vec![100_000.0, 1.0],
+            vec![1_000.0, 1.0],
+            vec![99.0, 1.0],
+            vec![1.0, 98.0, 1.0],
+            vec![2.0, 1.0],
+            vec![3.0, 10.0, 7.0],
+        ] {
+            let spec = format!("{head}data: {data:?}\n");
+            let svg = svg(&spec);
+            let paths = elements(&svg, "path");
+            assert_eq!(paths.len(), data.len());
+            let total: f64 = data.iter().sum();
+            let full = std::f64::consts::PI * radius * radius;
+            for (path, value) in paths.iter().zip(&data) {
+                let points = flatten(attr(path, "d"));
+                let expected = value / total * full * (1.0 - hole * hole);
+                assert!(
+                    (area(&points) - expected).abs() < 0.005 * full,
+                    "area {} is not {expected}: {spec}{path:?}",
+                    area(&points)
+                );
+                for (x, y) in points {
+                    let from_center = (x - center.0).hypot(y - center.1);
+                    assert!(
+                        from_center < radius + 0.3 && from_center > radius * hole - 0.3,
+                        "({x}, {y}) is off the ring: {spec}{path:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_pie_with_a_long_legend_stays_inside_the_chart() {
+    let long: Vec<String> = (0..32)
+        .map(|i| format!("Long_Category_Name_With_Details_Number_{i:02}: 1"))
+        .collect();
+    let long = long.join(", ");
+    for head in [
+        "type: pie\ntitle: 32 Long Labels\n",
+        "type: donut\nwidth: 240\nheight: 180\n",
+    ] {
+        let svg = svg(&format!("{head}data: {{{long}}}\n"));
+        let (width, height) = canvas(&svg);
+        let legend_end = texts(&svg)
+            .iter()
+            .map(|(e, _)| num(e, "y"))
+            .fold(0.0, f64::max);
+        let paths = elements(&svg, "path");
+        assert_eq!(paths.len(), 32);
+        for (x, y) in paths.iter().flat_map(|p| flatten(attr(p, "d"))) {
+            assert!(x > 0.0 && x < width, "x {x} outside 0..{width}");
+            assert!(
+                y > legend_end && y <= height - 16.0 + 0.1,
+                "y {y} outside {legend_end}..{height}"
+            );
+        }
+        let backdrop = &elements(&svg, "rect")[0];
+        assert_eq!(num(backdrop, "height"), height);
+    }
+
+    let eight = "data: {A: 1, B: 1, C: 1, D: 1, E: 1, F: 1, G: 1, H: 1}\n";
+    for (size, expected) in [
+        ("", (640.0, 380.0)),
+        ("width: 240\nheight: 180\n", (240.0, 180.0)),
+    ] {
+        let svg = svg(&format!("type: pie\ntitle: Short\n{size}{eight}"));
+        assert_eq!(canvas(&svg), expected, "a short legend keeps the size");
+    }
+}
+
+fn canvas(svg: &str) -> (f64, f64) {
+    let view_box = svg.split("viewBox=\"0 0 ").nth(1).unwrap();
+    let (width, height) = view_box.split('"').next().unwrap().split_once(' ').unwrap();
+    (width.parse().unwrap(), height.parse().unwrap())
 }
 
 #[test]
@@ -491,6 +638,94 @@ fn right_axis_series_get_their_own_scale() {
     assert!(message.contains("unknown series 'cots'"), "{message}");
     let message = error("type: line\nseries:\n  - name: A\n    axis: top\n    values: [1]\n");
     assert!(message.contains("unknown axis 'top'"), "{message}");
+}
+
+#[test]
+fn an_axis_title_follows_series_that_are_all_on_the_right_axis() {
+    let series = "series:\n  - name: R\n    axis: right\n    values: [10, 20, 30]\n";
+    let left_title = |spec: &str| {
+        let svg = svg(spec);
+        assert!(!svg.contains("rotate(90 "), "{svg}");
+        texts(&svg)
+            .into_iter()
+            .find(|(e, _)| attr(e, "x") == "16")
+            .map(|(e, text)| {
+                assert!(attr(&e, "transform").starts_with("rotate(-90 "));
+                text.to_owned()
+            })
+    };
+    let only_y2 = left_title(&format!("type: line\ny2_label: Revenue\n{series}"));
+    assert_eq!(only_y2.as_deref(), Some("Revenue"));
+    let both = left_title(&format!(
+        "type: line\ny_label: USD\ny2_label: Revenue\n{series}"
+    ));
+    assert_eq!(both.as_deref(), Some("USD"));
+    assert_eq!(left_title(&format!("type: line\n{series}")), None);
+}
+
+#[test]
+fn data_labels_in_a_bar_read_on_named_and_hex_colors() {
+    let ink = |color: &str| {
+        let svg = svg(&format!(
+            "type: stacked-bar\ndata_labels: true\nseries:\n  - name: A\n    color: \"{color}\"\n    values: [50]\n"
+        ));
+        texts(&svg)
+            .into_iter()
+            .find(|(e, _)| has(e, "font-size", "10.5"))
+            .map(|(e, _)| attr(&e, "fill").to_owned())
+            .unwrap()
+    };
+    for dark in [
+        "black",
+        "Navy",
+        "darkblue",
+        "darkgreen",
+        "darkred",
+        "indigo",
+        "midnightblue",
+        "maroon",
+        "purple",
+        "darkslategray",
+        "darkslategrey",
+        "teal",
+        "brown",
+        "crimson",
+        "blue",
+        "green",
+        "red",
+        "rebeccapurple",
+        "#000",
+        "#000080",
+    ] {
+        assert_eq!(ink(dark), "#ffffff", "{dark}");
+    }
+    for light in [
+        "white",
+        "gold",
+        "yellow",
+        "orange",
+        "pink",
+        "lightblue",
+        "silver",
+        "#fff",
+        "#E69F00",
+    ] {
+        assert_eq!(ink(light), "#1e293b", "{light}");
+    }
+}
+
+#[test]
+fn the_chart_name_has_the_label_limit() {
+    for data in [
+        "data: [1, 2, 3]\n",
+        "data: {A: 1, B: 2}\n",
+        "x: [1, 2]\ny: [3, 4]\n",
+    ] {
+        let spec = |length| format!("type: box\nname: {}\n{data}", "X".repeat(length));
+        assert!(has_text(&svg(&spec(256)), &"X".repeat(256)), "{data}");
+        let message = error(&spec(257));
+        assert!(message.contains("exceeds 256 characters"), "{message}");
+    }
 }
 
 #[test]

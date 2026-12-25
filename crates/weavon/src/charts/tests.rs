@@ -243,6 +243,50 @@ fn external_csv_source_renders_and_sandbox_blocks_it() {
 
 #[cfg(feature = "format-office")]
 #[test]
+fn y2_selects_a_csv_column_by_name_or_by_number() {
+    let mut host = PureHost::default();
+    host.files.insert(
+        "dual.csv".into(),
+        b"Quarter,North,South\nQ1,12,800\nQ2,19,1400\n".to_vec(),
+    );
+    host.files.insert(
+        "years.csv".into(),
+        b"Quarter,3,2024\nQ1,12,800\nQ2,19,1400\n".to_vec(),
+    );
+    let mut ctx = Context::new(Box::new(host));
+    let mut render = |file: &str, columns: &str| {
+        let spec = format!("type: line\nsource: {file}\n{columns}");
+        render_chart_svg(&spec, &ChartOptions::default(), &mut ctx)
+    };
+
+    let by_name = render("dual.csv", "y: [North]\ny2: [South]\n").unwrap();
+    assert!(by_name.contains(">North</text>") && by_name.contains(">South (right)</text>"));
+    for columns in [
+        "y: [2]\ny2: [3]\n",
+        "y2: 3\n",
+        "y2: South\n",
+        "y: [2, 3]\ny2: South\n",
+        "y: [North, South]\ny2: 3\n",
+    ] {
+        assert_eq!(render("dual.csv", columns).unwrap(), by_name, "{columns}");
+    }
+
+    let header_first = render("years.csv", "y2: 3\n").unwrap();
+    assert!(
+        header_first.contains(">3 (right)</text>") && header_first.contains(">2024</text>"),
+        "a header with the text 3 has priority over column number 3"
+    );
+    for column in ["0", "4", "West", "Quarter"] {
+        let error = render("dual.csv", &format!("y2: {column}\n")).unwrap_err();
+        assert!(
+            error.contains(&format!("`y2` names the unknown series '{column}'")),
+            "{error}"
+        );
+    }
+}
+
+#[cfg(feature = "format-office")]
+#[test]
 fn a_histogram_reads_a_csv_file_with_one_column() {
     let mut host = PureHost::default();
     host.files
