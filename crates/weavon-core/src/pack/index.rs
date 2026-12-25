@@ -168,6 +168,7 @@ impl PackIndex {
         self.packs.iter().find(|pack| &pack.name == name)
     }
 
+    #[inline(never)]
     fn parse(bytes: &[u8]) -> Result<PackIndex, String> {
         let tape = fields::parse(bytes, bytes.len().max(1))?;
         let object = Object::new(tape.root(), "The index")?;
@@ -218,6 +219,7 @@ impl PackIndex {
     }
 }
 
+#[inline(never)]
 fn parse_key(value: JsonValue<'_>) -> Result<(&str, SigningKeyInfo), String> {
     let object = Object::new(value, "A key of the index")?;
     let public_key = object.str("public_key")?;
@@ -252,6 +254,7 @@ fn parse_key(value: JsonValue<'_>) -> Result<(&str, SigningKeyInfo), String> {
     Ok((key_id, info))
 }
 
+#[inline(never)]
 fn parse_pack(value: JsonValue<'_>) -> Result<(&str, IndexPackEntry), String> {
     let object = Object::new(value, "A pack of the index")?;
     let kind = object.str("kind")?;

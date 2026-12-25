@@ -423,7 +423,7 @@ pub fn nfc_with_spans(text: &str) -> Option<(String, NfcSpans)> {
     Some((normalized, spans))
 }
 
-fn decompose(tables: &Tables, c: char, out: &mut Vec<(char, u8)>) {
+fn decompose_char(tables: &Tables, c: char, push: &mut dyn FnMut(char, u8)) {
     let code = u32::from(c);
     if let Some(index) = code.checked_sub(S_BASE).filter(|&index| index < S_COUNT) {
         let jamo = [
@@ -433,15 +433,23 @@ fn decompose(tables: &Tables, c: char, out: &mut Vec<(char, u8)>) {
         ];
         for code in jamo.into_iter().filter(|&code| code != T_BASE) {
             if let Some(c) = char::from_u32(code) {
-                out.push((c, 0));
+                push(c, 0);
             }
         }
         return;
     }
     match tables.decomposition(c) {
-        Some(parts) => out.extend(parts.iter().map(|&part| (part, class_in(tables, part)))),
-        None => out.push((c, class_in(tables, c))),
+        Some(parts) => {
+            for &part in parts {
+                push(part, class_in(tables, part));
+            }
+        }
+        None => push(c, class_in(tables, c)),
     }
+}
+
+fn decompose(tables: &Tables, c: char, out: &mut Vec<(char, u8)>) {
+    decompose_char(tables, c, &mut |ch, class| out.push((ch, class)));
 }
 
 /// Sorts each run of characters with a combining class that is not zero, by class.
@@ -451,6 +459,7 @@ fn order(chars: &mut [(char, u8)]) {
     }
 }
 
+#[inline(never)]
 fn compose_pair(tables: &Tables, first: char, second: char) -> Option<char> {
     let (a, b) = (u32::from(first), u32::from(second));
     if let (Some(l), Some(v)) = (a.checked_sub(L_BASE), b.checked_sub(V_BASE))
@@ -510,28 +519,9 @@ fn decompose_with_span(
     end: usize,
     out: &mut Vec<(char, u8, usize, usize)>,
 ) {
-    let code = u32::from(c);
-    if let Some(index) = code.checked_sub(S_BASE).filter(|&index| index < S_COUNT) {
-        let jamo = [
-            L_BASE + index / N_COUNT,
-            V_BASE + (index % N_COUNT) / T_COUNT,
-            T_BASE + index % T_COUNT,
-        ];
-        for code in jamo.into_iter().filter(|&code| code != T_BASE) {
-            if let Some(c) = char::from_u32(code) {
-                out.push((c, 0, start, end));
-            }
-        }
-        return;
-    }
-    match tables.decomposition(c) {
-        Some(parts) => out.extend(
-            parts
-                .iter()
-                .map(|&part| (part, class_in(tables, part), start, end)),
-        ),
-        None => out.push((c, class_in(tables, c), start, end)),
-    }
+    decompose_char(tables, c, &mut |ch, class| {
+        out.push((ch, class, start, end))
+    });
 }
 
 fn order_with_spans(chars: &mut [(char, u8, usize, usize)]) {

@@ -15,6 +15,88 @@ pub(super) fn text(text: &'static str, (start, end): Span) -> &'static str {
         .unwrap_or_default()
 }
 
+/// Returns `true` when `target` is in a sorted ASCII front-coded table where
+/// each entry starts with `0x80 | prefix_len` followed by ASCII suffix bytes.
+#[inline(never)]
+pub(super) fn front_coded_contains(table: &[u8], target: &str, ignore_ascii_case: bool) -> bool {
+    let target = target.as_bytes();
+    if target.is_empty() || target.len() > 64 {
+        return false;
+    }
+    let first = if ignore_ascii_case {
+        target[0].to_ascii_lowercase()
+    } else {
+        target[0]
+    };
+    let mut cur = [0u8; 64];
+    let mut i = 0;
+    let mut in_bucket = false;
+    while i < table.len() {
+        let prefix = usize::from(table[i] & 0x7F);
+        i += 1;
+        if prefix == 0 {
+            if in_bucket {
+                return false;
+            }
+            let Some(&lead) = table.get(i) else {
+                return false;
+            };
+            if lead > first {
+                return false;
+            }
+            if lead < first {
+                while i < table.len() && table[i] != 0x80 {
+                    i += 1;
+                }
+                continue;
+            }
+            in_bucket = true;
+        }
+        let mut len = prefix;
+        while i < table.len() && table[i] < 0x80 {
+            if len < cur.len() {
+                cur[len] = table[i];
+                len += 1;
+            }
+            i += 1;
+        }
+        let entry = &cur[..len];
+        let ord = if ignore_ascii_case {
+            entry
+                .iter()
+                .copied()
+                .cmp(target.iter().map(u8::to_ascii_lowercase))
+        } else {
+            entry.cmp(target)
+        };
+        match ord {
+            std::cmp::Ordering::Equal => return true,
+            std::cmp::Ordering::Greater => return false,
+            std::cmp::Ordering::Less => {}
+        }
+    }
+    false
+}
+
+/// Decodes every entry of a front-coded ASCII table for tests.
+#[cfg(test)]
+pub(super) fn front_coded_entries(table: &[u8]) -> Vec<String> {
+    let mut entries = Vec::new();
+    let mut cur = Vec::new();
+    let mut i = 0;
+    while i < table.len() {
+        let prefix = usize::from(table[i] & 0x7F);
+        i += 1;
+        cur.truncate(prefix);
+        while i < table.len() && table[i] < 0x80 {
+            cur.push(table[i]);
+            i += 1;
+        }
+        entries.push(String::from_utf8(cur.clone()).expect("ASCII entry"));
+    }
+    entries
+}
+
 /// FNV-1a 64 over each field of each row, in order, with 0xFF after each field.
 ///
 /// The tests compare it with the fingerprint of the table before it was packed.

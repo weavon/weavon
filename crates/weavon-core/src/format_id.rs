@@ -21,10 +21,30 @@ macro_rules! format_ids {
             /// Each variant, in alphabetical order of the names.
             pub const ALL: &'static [FormatId] = &[$(FormatId::$variant,)*];
 
+            const NAMES: &'static str = concat!($($name,)*);
+            const OFFSETS: &'static [u16] = &const {
+                let lens: &[usize] = &[$($name.len(),)*];
+                let mut offsets = [0u16; Self::ALL.len() + 1];
+                let mut pos = 0usize;
+                let mut i = 0usize;
+                while i < lens.len() {
+                    pos += lens[i];
+                    offsets[i + 1] = pos as u16;
+                    i += 1;
+                }
+                offsets
+            };
+
             /// Returns the name as the command line spells it.
             pub const fn as_str(self) -> &'static str {
-                match self {
-                    $(FormatId::$variant => $name,)*
+                let index = self as usize;
+                let start = Self::OFFSETS[index] as usize;
+                let end = Self::OFFSETS[index + 1] as usize;
+                let (_, tail) = Self::NAMES.as_bytes().split_at(start);
+                let (bytes, _) = tail.split_at(end - start);
+                match core::str::from_utf8(bytes) {
+                    Ok(name) => name,
+                    Err(_) => "",
                 }
             }
 

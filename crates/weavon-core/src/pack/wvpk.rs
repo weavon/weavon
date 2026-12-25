@@ -367,6 +367,7 @@ pub fn unverified_plugin_descriptor(
     PluginDescriptor::parse(&bytes)
 }
 
+#[inline(never)]
 fn parse_manifest(bytes: &[u8], limits: &PackLimits) -> Result<PackManifest, PackError> {
     let max_values = limits
         .max_files
@@ -376,6 +377,7 @@ fn parse_manifest(bytes: &[u8], limits: &PackLimits) -> Result<PackManifest, Pac
     PackManifest::parse(tape.root())
 }
 
+#[inline(never)]
 fn read_manifest_len(source: &dyn ByteSource, limits: &PackLimits) -> Result<u64, PackError> {
     if source.len() < HEADER_LEN {
         return Err(PackError::Truncated);
@@ -425,6 +427,7 @@ fn check_totals(manifest: &PackManifest, limits: &PackLimits) -> Result<(), Pack
     Ok(())
 }
 
+#[inline(never)]
 fn hash_range(
     source: &dyn ByteSource,
     start: u64,

@@ -108,12 +108,12 @@ pub fn sniff_format(bytes: &[u8]) -> SniffedFormat {
         return sniff_zip(bytes);
     }
     if bytes.starts_with(b"%PDF-") {
-        return SniffedFormat::high("pdf", "starts with %PDF-");
+        return SniffedFormat::high("pdf", cold!("starts with %PDF-"));
     }
     let text = decode_whole_chars(bytes, TEXT_PREFIX);
     let text = text.trim_start();
     if text.starts_with("{\\rtf") {
-        return SniffedFormat::high("rtf", "starts with {\\rtf");
+        return SniffedFormat::high("rtf", cold!("starts with {\\rtf"));
     }
     if let Some(found) = sniff_json(text) {
         return found;
@@ -123,7 +123,7 @@ pub fn sniff_format(bytes: &[u8]) -> SniffedFormat {
     {
         return found;
     }
-    sniff_lines(text).unwrap_or_else(|| SniffedFormat::fallback("no format signature"))
+    sniff_lines(text).unwrap_or_else(|| SniffedFormat::fallback(cold!("no format signature")))
 }
 
 // ---------------------------------------------------------------------------
@@ -221,52 +221,76 @@ fn read_central_directory<'a>(bytes: &'a [u8], entries: &mut ZipEntries<'a>) {
     }
 }
 
+#[inline(never)]
 fn sniff_zip(bytes: &[u8]) -> SniffedFormat {
     let mut entries = ZipEntries::default();
     read_local_headers(bytes, &mut entries);
     read_central_directory(bytes, &mut entries);
-    let has = |name: &[u8]| entries.names.contains(&name);
     let mimetype = entries.mimetype.map(<[u8]>::trim_ascii);
     if mimetype == Some(b"application/epub+zip".as_slice()) {
-        return SniffedFormat::high("epub", "ZIP mimetype application/epub+zip");
+        return SniffedFormat::high("epub", cold!("ZIP mimetype application/epub+zip"));
     }
     if mimetype == Some(b"application/vnd.oasis.opendocument.text".as_slice()) {
         return SniffedFormat::high(
             "odt",
-            "ZIP mimetype application/vnd.oasis.opendocument.text",
+            cold!("ZIP mimetype application/vnd.oasis.opendocument.text"),
         );
     }
-    if has(b"word/document.xml") {
-        return SniffedFormat::high("docx", "ZIP entry word/document.xml");
-    }
-    if has(b"ppt/presentation.xml") {
-        return SniffedFormat::high("pptx", "ZIP entry ppt/presentation.xml");
-    }
-    if has(b"xl/workbook.xml") {
-        return SniffedFormat::high("xlsx", "ZIP entry xl/workbook.xml");
-    }
-    if has(b"META-INF/container.xml") {
-        return SniffedFormat::high("epub", "ZIP entry META-INF/container.xml");
+    for (entry, format, reason) in [
+        (
+            b"word/document.xml".as_slice(),
+            "docx",
+            cold!("ZIP entry word/document.xml"),
+        ),
+        (
+            b"ppt/presentation.xml".as_slice(),
+            "pptx",
+            cold!("ZIP entry ppt/presentation.xml"),
+        ),
+        (
+            b"xl/workbook.xml".as_slice(),
+            "xlsx",
+            cold!("ZIP entry xl/workbook.xml"),
+        ),
+        (
+            b"META-INF/container.xml".as_slice(),
+            "epub",
+            cold!("ZIP entry META-INF/container.xml"),
+        ),
+    ] {
+        if entries.names.contains(&entry) {
+            return SniffedFormat::high(format, reason);
+        }
     }
     if entries.names.is_empty() {
-        return SniffedFormat::fallback("empty ZIP archive");
+        return SniffedFormat::fallback(cold!("empty ZIP archive"));
     }
-    SniffedFormat::fallback("ZIP archive of an unknown kind")
+    SniffedFormat::fallback(cold!("ZIP archive of an unknown kind"))
 }
 
 // ---------------------------------------------------------------------------
 // JSON
 
+#[inline(never)]
 fn sniff_json(text: &str) -> Option<SniffedFormat> {
     if text.starts_with('{') {
         if text.contains("\"pandoc-api-version\"") {
-            return Some(SniffedFormat::high("json", "JSON with pandoc-api-version"));
+            return Some(SniffedFormat::high(
+                "json",
+                cold!("JSON with pandoc-api-version"),
+            ));
         }
         if text.contains("\"nbformat\"") && text.contains("\"cells\"") {
-            return Some(SniffedFormat::high("ipynb", "JSON with nbformat and cells"));
+            return Some(SniffedFormat::high(
+                "ipynb",
+                cold!("JSON with nbformat and cells"),
+            ));
         }
         if text.contains("\"blocks\"") && text.contains("\"meta\"") {
-            return Some(SniffedFormat::medium("json", "JSON with blocks and meta"));
+            return Some(SniffedFormat::medium(
+                "json",
+                cold!("JSON with blocks and meta"),
+            ));
         }
         return None;
     }
@@ -274,7 +298,7 @@ fn sniff_json(text: &str) -> Option<SniffedFormat> {
     if rest.starts_with('{') && text.contains("\"id\"") && text.contains("\"type\"") {
         return Some(SniffedFormat::high(
             "csljson",
-            "JSON array with id and type",
+            cold!("JSON array with id and type"),
         ));
     }
     None
@@ -374,6 +398,7 @@ fn doctype_header(doctype: &str) -> &str {
     doctype
 }
 
+#[inline(never)]
 fn sniff_markup(text: &str) -> Option<SniffedFormat> {
     let (root, doctype) = root_element(text);
     let doctype_lower = doctype
@@ -382,10 +407,9 @@ fn sniff_markup(text: &str) -> Option<SniffedFormat> {
         .unwrap_or_default();
     let has_declaration = text.starts_with("<?xml");
     if doctype_lower.starts_with("<!doctype html") {
-        return Some(SniffedFormat::high("html", "HTML document type"));
+        return Some(SniffedFormat::high("html", cold!("HTML document type")));
     }
     let root = root?;
-    // The local name, without a namespace prefix such as `db:`.
     let local = root.rsplit(':').next().unwrap_or(root);
     let jats = doctype_lower.contains("jats")
         || doctype_lower.contains("nlm")
@@ -394,25 +418,32 @@ fn sniff_markup(text: &str) -> Option<SniffedFormat> {
     let docbook =
         doctype_lower.contains("docbook") || text.contains("http://docbook.org/ns/docbook");
     match local {
-        "TEI" | "teiCorpus" => Some(SniffedFormat::high("tei", "root element TEI")),
-        "opml" => Some(SniffedFormat::high("opml", "root element opml")),
-        "FictionBook" => Some(SniffedFormat::high("fb2", "root element FictionBook")),
-        "Pandoc" => Some(SniffedFormat::high("xml", "root element Pandoc")),
-        "article" if jats => Some(SniffedFormat::high("jats", "article with JATS markers")),
+        "TEI" | "teiCorpus" => Some(SniffedFormat::high("tei", cold!("root element TEI"))),
+        "opml" => Some(SniffedFormat::high("opml", cold!("root element opml"))),
+        "FictionBook" => Some(SniffedFormat::high(
+            "fb2",
+            cold!("root element FictionBook"),
+        )),
+        "Pandoc" => Some(SniffedFormat::high("xml", cold!("root element Pandoc"))),
+        "article" if jats => Some(SniffedFormat::high(
+            "jats",
+            cold!("article with JATS markers"),
+        )),
         "article" | "book" | "chapter" | "section" | "set" if docbook => Some(SniffedFormat::high(
             "docbook",
-            "root element with the DocBook namespace",
+            cold!("root element with the DocBook namespace"),
         )),
         "book" | "chapter" | "refentry" if has_declaration => Some(SniffedFormat::medium(
             "docbook",
-            "XML root element of DocBook",
+            cold!("XML root element of DocBook"),
         )),
-        "article" if has_declaration => {
-            Some(SniffedFormat::medium("docbook", "XML article element"))
-        }
-        "html" => Some(SniffedFormat::high("html", "root element html")),
+        "article" if has_declaration => Some(SniffedFormat::medium(
+            "docbook",
+            cold!("XML article element"),
+        )),
+        "html" => Some(SniffedFormat::high("html", cold!("root element html"))),
         _ if is_html_element(&local.to_ascii_lowercase()) => {
-            Some(SniffedFormat::medium("html", "leading HTML element"))
+            Some(SniffedFormat::medium("html", cold!("leading HTML element")))
         }
         _ => None,
     }
@@ -456,7 +487,14 @@ fn is_bibtex_entry(line: &str) -> bool {
         .find(|c: char| !c.is_ascii_alphabetic())
         .unwrap_or(rest.len());
     let (kind, after) = rest.split_at(end);
-    is_bibtex_type(&kind.to_ascii_lowercase()) && after.trim_start().starts_with(['{', '('])
+    if kind.len() > 16 || !after.trim_start().starts_with(['{', '(']) {
+        return false;
+    }
+    let mut lower = [0u8; 16];
+    for (slot, byte) in lower.iter_mut().zip(kind.bytes()) {
+        *slot = byte.to_ascii_lowercase();
+    }
+    std::str::from_utf8(&lower[..kind.len()]).is_ok_and(is_bibtex_type)
 }
 
 /// Returns `true` for an Org keyword line such as `#+TITLE: x`.
@@ -464,7 +502,6 @@ fn is_org_keyword(line: &str) -> bool {
     let Some(rest) = line.strip_prefix("#+") else {
         return false;
     };
-    let upper = rest.to_ascii_uppercase();
     [
         "TITLE:",
         "AUTHOR:",
@@ -474,7 +511,11 @@ fn is_org_keyword(line: &str) -> bool {
         "STARTUP:",
     ]
     .iter()
-    .any(|keyword| upper.starts_with(keyword))
+    .any(|keyword| {
+        rest.as_bytes()
+            .get(..keyword.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(keyword.as_bytes()))
+    })
 }
 
 /// Returns `true` for a line of one repeated punctuation character, at least
@@ -494,9 +535,7 @@ fn is_rst_directive(line: &str) -> bool {
     let Some(rest) = line.strip_prefix(".. ") else {
         return false;
     };
-    rest.starts_with('_')
-        || rest.starts_with('[')
-        || rest.starts_with('|')
+    rest.starts_with(['_', '[', '|'])
         || rest
             .split_once("::")
             .is_some_and(|(head, _)| head.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
@@ -504,76 +543,84 @@ fn is_rst_directive(line: &str) -> bool {
 
 /// Returns `true` for a MediaWiki heading such as `== Title ==`.
 fn is_wiki_heading(line: &str) -> bool {
-    let line = line.trim_end();
-    let level = line.chars().take_while(|c| *c == '=').count();
+    let bytes = line.trim_end().as_bytes();
+    let level = bytes.iter().take_while(|&&b| b == b'=').count();
     (2..=6).contains(&level)
-        && line.len() > 2 * level
-        && line.ends_with(&"=".repeat(level))
-        && line.get(level..).is_some_and(|s| s.starts_with(' '))
+        && bytes.len() > 2 * level
+        && bytes.get(level) == Some(&b' ')
+        && bytes[bytes.len() - level..].iter().all(|&b| b == b'=')
 }
 
+#[inline(never)]
 fn sniff_lines(text: &str) -> Option<SniffedFormat> {
     let lines: Vec<&str> = text.lines().take(MAX_LINES).collect();
-    let any = |test: &dyn Fn(&str) -> bool| lines.iter().any(|line| test(line));
-
-    if any(&|line| line.starts_with("\\documentclass")) {
+    if lines.iter().any(|line| line.starts_with("\\documentclass")) {
         return Some(SniffedFormat::high("latex", "\\documentclass"));
     }
-    if any(&|line| {
-        line.starts_with("\\begin{document}")
-            || line.starts_with("\\usepackage")
-            || line.starts_with("\\section{")
-            || line.starts_with("\\chapter{")
+    if lines.iter().any(|line| {
+        [
+            "\\begin{document}",
+            "\\usepackage",
+            "\\section{",
+            "\\chapter{",
+        ]
+        .iter()
+        .any(|p| line.starts_with(p))
     }) {
         return Some(SniffedFormat::medium(
             "latex",
-            "LaTeX command at a line start",
+            cold!("LaTeX command at a line start"),
         ));
     }
     let first_entry = lines
         .iter()
         .find(|line| !line.trim().is_empty() && !line.starts_with('%'));
     if first_entry.is_some_and(|line| is_bibtex_entry(line)) {
-        return Some(SniffedFormat::high("bibtex", "BibTeX entry"));
+        return Some(SniffedFormat::high("bibtex", cold!("BibTeX entry")));
     }
-    if any(&is_org_keyword) {
-        return Some(SniffedFormat::high("org", "Org keyword line"));
+    if lines.iter().any(|line| is_org_keyword(line)) {
+        return Some(SniffedFormat::high("org", cold!("Org keyword line")));
     }
-    if any(&|line| line.trim() == ":PROPERTIES:") && any(&|line| line.starts_with("* ")) {
+    if lines.iter().any(|line| line.trim() == ":PROPERTIES:")
+        && lines.iter().any(|line| line.starts_with("* "))
+    {
         return Some(SniffedFormat::medium(
             "org",
-            "Org heading with a property drawer",
+            cold!("Org heading with a property drawer"),
         ));
     }
-    let roff = |line: &str| line.starts_with(".\\\"") || line.starts_with("'\\\"");
-    let man_line = lines.iter().find(|line| !roff(line) && !line.is_empty());
+    let man_line = lines
+        .iter()
+        .find(|line| !line.is_empty() && !line.starts_with(".\\\"") && !line.starts_with("'\\\""));
     if man_line.is_some_and(|line| line.starts_with(".TH ")) {
-        return Some(SniffedFormat::high("man", ".TH macro"));
+        return Some(SniffedFormat::high("man", cold!(".TH macro")));
     }
     if man_line.is_some_and(|line| line.starts_with(".SH ")) {
-        return Some(SniffedFormat::medium("man", ".SH macro"));
+        return Some(SniffedFormat::medium("man", cold!(".SH macro")));
     }
-    if any(&|line| {
+    if lines.iter().any(|line| {
         ["#set ", "#show ", "#import ", "#let "]
             .iter()
             .any(|keyword| line.starts_with(keyword))
     }) {
-        return Some(SniffedFormat::medium("typst", "Typst code line"));
+        return Some(SniffedFormat::medium("typst", cold!("Typst code line")));
     }
-    if any(&is_rst_directive) {
+    if lines.iter().any(|line| is_rst_directive(line)) {
         let underline = lines.windows(2).any(|pair| {
             !pair[0].trim().is_empty() && is_underline(pair[1], &['=', '-', '~', '^', '*'])
         });
         return Some(if underline {
-            SniffedFormat::high("rst", "RST directive and heading underline")
+            SniffedFormat::high("rst", cold!("RST directive and heading underline"))
         } else {
-            SniffedFormat::medium("rst", "RST directive")
+            SniffedFormat::medium("rst", cold!("RST directive"))
         });
     }
-    if any(&is_wiki_heading) && (text.contains("[[") || text.contains("'''")) {
+    if lines.iter().any(|line| is_wiki_heading(line))
+        && (text.contains("[[") || text.contains("'''"))
+    {
         return Some(SniffedFormat::medium(
             "mediawiki",
-            "MediaWiki heading and markup",
+            cold!("MediaWiki heading and markup"),
         ));
     }
     None

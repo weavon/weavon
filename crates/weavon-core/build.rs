@@ -33,6 +33,10 @@ mod emoji_tables;
 #[path = "data/entity_tables.rs"]
 mod entity_tables;
 
+#[rustfmt::skip]
+#[path = "data/schemes_table.rs"]
+mod schemes_table;
+
 fn varint(out: &mut Vec<u8>, mut value: u32) {
     while value >= 0x80 {
         out.push((value as u8) | 0x80);
@@ -252,11 +256,103 @@ fn pack_messages(manifest: &Path, out_dir: &Path) -> io::Result<()> {
     )
 }
 
+fn pack_front_coded<'a>(
+    name: &str,
+    entries: impl IntoIterator<Item = &'a str>,
+) -> io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut prev: Option<&str> = None;
+    for entry in entries {
+        if entry.is_empty() || entry.len() > 64 || !entry.is_ascii() {
+            return Err(invalid(name));
+        }
+        let prefix = match prev {
+            Some(before) => {
+                if before >= entry {
+                    return Err(invalid(name));
+                }
+                before
+                    .bytes()
+                    .zip(entry.bytes())
+                    .take_while(|(a, b)| a == b)
+                    .count()
+            }
+            None => 0,
+        };
+        out.push(0x80 | u8::try_from(prefix).map_err(io::Error::other)?);
+        out.extend_from_slice(&entry.as_bytes()[prefix..]);
+        prev = Some(entry);
+    }
+    Ok(out)
+}
+
+fn pack_schemes() -> io::Result<Vec<u8>> {
+    let mut entries = Vec::with_capacity(schemes_table::SCHEMES.len());
+    for &span in &schemes_table::SCHEMES {
+        entries.push(
+            packed::text(schemes_table::SCHEME_TEXT, span).ok_or_else(|| invalid("SCHEMES"))?,
+        );
+    }
+    pack_front_coded("SCHEMES", entries)
+}
+
+fn pack_html_attributes(manifest: &Path) -> io::Result<Vec<u8>> {
+    let source = fs::read_to_string(manifest.join("src/shared/html_attributes.rs"))?;
+    let text_section = source
+        .split_once("const ATTRIBUTE_TEXT: &str = concat!(")
+        .and_then(|(_, rest)| rest.split_once(");"))
+        .ok_or_else(|| invalid("ATTRIBUTE_TEXT"))?
+        .0;
+    let mut text = String::new();
+    let mut rest = text_section;
+    while let Some((_, after_open)) = rest.split_once('"') {
+        let Some((chunk, after_close)) = after_open.split_once('"') else {
+            return Err(invalid("ATTRIBUTE_TEXT"));
+        };
+        text.push_str(chunk);
+        rest = after_close;
+    }
+    let span_section = source
+        .split_once("static HTML5_ATTRIBUTES:")
+        .and_then(|(_, rest)| rest.split_once("];"))
+        .ok_or_else(|| invalid("HTML5_ATTRIBUTES"))?
+        .0;
+    let mut entries = Vec::new();
+    let mut rest = span_section;
+    while let Some((_, after)) = rest.split_once("Span::new(") {
+        let Some((pair, tail)) = after.split_once(')') else {
+            return Err(invalid("HTML5_ATTRIBUTES"));
+        };
+        let Some((start, end)) = pair.split_once(',') else {
+            return Err(invalid("HTML5_ATTRIBUTES"));
+        };
+        let start: usize = start
+            .trim()
+            .parse()
+            .map_err(|_| invalid("HTML5_ATTRIBUTES"))?;
+        let end: usize = end
+            .trim()
+            .parse()
+            .map_err(|_| invalid("HTML5_ATTRIBUTES"))?;
+        entries.push(
+            text.get(start..end)
+                .ok_or_else(|| invalid("HTML5_ATTRIBUTES"))?,
+        );
+        rest = tail;
+    }
+    if entries.is_empty() {
+        return Err(invalid("HTML5_ATTRIBUTES"));
+    }
+    pack_front_coded("HTML5_ATTRIBUTES", entries)
+}
+
 fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=data/nfc_tables.rs");
     println!("cargo:rerun-if-changed=data/emoji_tables.rs");
     println!("cargo:rerun-if-changed=data/entity_tables.rs");
+    println!("cargo:rerun-if-changed=data/schemes_table.rs");
+    println!("cargo:rerun-if-changed=src/shared/html_attributes.rs");
     let manifest = PathBuf::from(
         env::var_os("CARGO_MANIFEST_DIR")
             .ok_or_else(|| io::Error::other("CARGO_MANIFEST_DIR is missing"))?,
@@ -275,6 +371,11 @@ fn main() -> io::Result<()> {
     fs::write(
         out_dir.join("entities.bwt"),
         weavon_buildutil::bwt_compress(&pack_entities()?)?,
+    )?;
+    fs::write(out_dir.join("schemes.fc"), pack_schemes()?)?;
+    fs::write(
+        out_dir.join("html_attrs.fc"),
+        pack_html_attributes(&manifest)?,
     )?;
     pack_messages(&manifest, &out_dir)?;
     Ok(())

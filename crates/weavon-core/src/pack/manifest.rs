@@ -121,6 +121,7 @@ impl PackManifest {
         out
     }
 
+    #[inline(never)]
     pub(super) fn check_metadata(&self) -> Result<(), PackError> {
         if self.version.is_empty() || self.key_id.is_empty() {
             return Err(PackError::InvalidManifest(
@@ -147,6 +148,7 @@ impl PackManifest {
         }
     }
 
+    #[inline(never)]
     pub(super) fn check_files_cover_payload_once(
         &self,
         payload_start: u64,
